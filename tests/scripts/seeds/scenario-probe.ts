@@ -168,6 +168,7 @@ async function checkRosterRefusals(origin: string, path: string, spawns: () => n
 }
 
 async function interactiveJourney(origin: string, path: string, spawns: () => number) {
+  completed("profile-readback");
   const { client, roster, detail, target } = await checkRosterRefusals(origin, path, spawns);
   completed("roster-refusals");
   const { control, controlDetail, controlTarget } = await exerciseLookupControls(client, path);
@@ -244,7 +245,6 @@ async function readDashboard(directory: string, interactive: boolean) {
       try {
         const origin = `http://127.0.0.1:${String(app.port)}`;
         const readback = await readProfile(origin, profileId);
-        if (interactive) completed("profile-readback");
         const interactiveIsolation = interactive ? await interactiveJourney(origin, statePath, () => spawnAttempts) : false;
         return { ...readback, loginCleared, saves, rosterEvents, interactiveIsolation };
       } finally { await app.stop(); }
