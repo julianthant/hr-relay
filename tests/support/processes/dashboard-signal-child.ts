@@ -231,6 +231,11 @@ function observeRefusal(directory: string) {
 }
 
 const refusal = fault === "shutdown-note-foreign" ? observeRefusal(barrier) : undefined;
+function rethrowLifetimeFailure(error: unknown): never {
+  refusal?.set("lifetime", error);
+  throw error;
+}
+
 const lifetime = await RuntimeLifetimeLock.acquire(0);
 const clock = capturedAt === undefined ? systemClock : capturedInstantClock(capturedAt);
 try {
@@ -286,8 +291,5 @@ try {
   });
 } finally {
   try { await lifetime.close(); }
-  catch (error) {
-    refusal?.set("lifetime", error);
-    throw error;
-  }
+  catch (error) { rethrowLifetimeFailure(error); }
 }
