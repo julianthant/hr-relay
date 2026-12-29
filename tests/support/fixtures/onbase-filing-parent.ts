@@ -20,7 +20,7 @@ export const onbaseFilingParent = compileWorkflow(defineWorkflow({
   id: "synthetic-onbase-filing-parent", version: 1, code: "sof", label: "Synthetic OnBase filing parent", icon: "Upload", category: "documents",
   summary: "Test-only parent for focused OnBase executor coverage with the unchanged Emergency Contact filing delegate.",
   requiredWorkbookFields: [], workbookCheck: { id: "reference-check", keyFieldId: "eid" }, input: EmergencyContactMemberInputSchema, canonicalInput: EmergencyContactMemberCanonicalInput,
-  surface: { shape: "operation-member" }, enqueue: "reject-active", actions: STANDARD_WORKFLOW_ACTIONS, surfaces: {},
+  surface: { shape: "operation-member" }, enqueue: "reject-active", actions: STANDARD_WORKFLOW_ACTIONS, surfaces: {}, details: [],
   role: defineWorkflowRole({ kind: "composition" }),
   identity: { matchKey: input => `${input.approval.sourceRunId}:${input.record.recordId}` },
   presentation: { title: () => "Synthetic OnBase filing" }, scenarios: ["synthetic-onbase-filing/executor"],
