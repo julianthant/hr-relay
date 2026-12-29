@@ -7,6 +7,7 @@ import { TooltipProvider } from "../../../../../src/dashboard/ds/ui.js";
 import { LogDecisionBlock, type DecisionAnswerHandler } from "../../../../../src/dashboard/surfaces/run-detail/logs/log-decision.js";
 import type { LogDecisionAnswer } from "../../../../../src/dashboard/surfaces/run-detail/logs/log-decision-model.js";
 import { workbookReferenceLogDecision } from "../../../../../src/dashboard/surfaces/run-detail/logs/workbook-write-model.js";
+import { PositiveIntSchema } from "../../../../../src/rules/identity/ids.js";
 import { ROSTER_A, ROSTER_B } from "../../../../support/fixtures/dashboard/roster-conflict-choice.js";
 import { onboardingRosterChoice, workbookReferenceChoice } from "../../../../support/fixtures/workbook-reference-choice.js";
 
@@ -150,7 +151,7 @@ describe("two saved roster rows that disagree about one person", () => {
     await draw(choice, accept);
     assert.deepEqual(checked(), [ROSTER_B.label], "an unchanged reread keeps the pick");
     const [first, second] = resolution.candidates;
-    await draw({ ...choice, resolution: { ...resolution, candidates: [first, { ...second, workbookVersion: 8 }] } }, accept);
+    await draw({ ...choice, resolution: { ...resolution, candidates: [first, { ...second, workbookVersion: PositiveIntSchema.parse(8) }] } }, accept);
     assert.deepEqual(checked(), []);
     assert.equal(button("Confirm").disabled, true);
   });
