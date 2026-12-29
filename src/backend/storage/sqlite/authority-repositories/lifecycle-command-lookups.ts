@@ -128,8 +128,7 @@ function matchesPriorSettlement(connection: SettlementConnection, { request }: S
   if (!command || !("kind" in command) || command.kind !== "run-lifecycle" || command.operation !== "delegation-retry") return false;
   const retry = DelegationRetryRequestSchema.parse(command.request);
   return retry.dependencyId === request.dependencyId && retry.previousRunId === request.runId && retry.previousAttempt === request.childAttempt
-    && retry.resultDigest === request.resultDigest && retry.expectedVersion === request.expectedVersion + 1
-    && Date.parse(command.recordedAt) >= Date.parse(request.now);
+    && retry.resultDigest === request.resultDigest && retry.expectedVersion === request.expectedVersion + 1;
 }
 
 function matchesSettlementDependency(connection: SettlementConnection, proof: SettlementProof) {
