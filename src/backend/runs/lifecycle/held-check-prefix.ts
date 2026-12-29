@@ -16,7 +16,7 @@ import { jsonLeafPaths } from "../provenance/task-provenance.js";
 import { deriveStableUuid } from "../../../rules/identity/identifiers.js";
 import { canonicalJsonStringify, type JsonValue } from "../../../rules/validation/canonical-json.js";
 import { descriptorRuntimeNodes, type AnyWorkflowDescriptor } from "../../../workflow-kit/workflow.js";
-import { claimExecutions, transactionSteps, uncreditedEntry, finishedControl, interruptedRead, observedRead, readAttempts } from "./held-check-steps.js";
+import { savedRelease, claimExecutions, transactionSteps, uncreditedEntry, finishedControl, interruptedRead, observedRead, readAttempts } from "./held-check-steps.js";
 import type { AuthorityRepositories } from "../../storage/sqlite/authority-repositories.js";
 import { continuationEvidenceDigest, readContinuationGate } from "../../storage/sqlite/run-continuation.js";
 import { AuthenticatedRunContinuation } from "../../storage/sqlite/run-continuation-delegation.js";
@@ -288,21 +288,34 @@ function advancePrefixNode(walk: Walk, node: RuntimeFlowNode, remaining: string[
   return "matched";
 }
 
+function savedOmissions(walk: Walk, nodes: readonly RuntimeFlowNode[]) {
+  if (walk.entered || !savedRelease(walk)) return false;
+  const { manual, omitted, asserted } = walk.omissions;
+  for (const node of nodes) {
+    const step = manual.get(node.id) ?? omitted.get(node.id);
+    if (!step || !nodes.some(next => asserted.get(next.id)?.step === step) || !omittedNode(walk, node)) return false;
+    if (!walk.executions.size) return true;
+  }
+  return false;
+}
+
 function checkPrefix(walk: Walk, observed: readonly string[]) {
-  const { descriptor, run } = walk;
-  const nodes = descriptorRuntimeNodes(descriptor);
-  const target = nodes.findIndex(node => node.id === run.envelope.startAt && node.kind === "transaction");
+  const nodes = descriptorRuntimeNodes(walk.descriptor);
+  const target = nodes.findIndex(node => node.id === walk.run.envelope.startAt && node.kind === "transaction");
   if (target < 0) return false;
   const skipped = new Set<string>();
-  if (!orderedEvents(walk, nodes.slice(0, target))) return false;
+  const ancestors = nodes.slice(0, target);
+  if (!orderedEvents(walk, ancestors)) return false;
   const needed = requiredReads(walk, nodes, target);
   const remaining = [...observed];
-  for (const node of nodes.slice(0, target)) {
+  for (const [index, node] of ancestors.entries()) {
+    if (!remaining.length && !walk.pending) {
+      if (walk.executions.size && !savedOmissions(walk, ancestors.slice(index))) return false;
+      break;
+    }
     const advance = advancePrefixNode(walk, node, remaining, { needed, skipped });
     if (advance === "invalid") return false;
     if (advance === "interrupted") return true;
-    if (advance === "skipped") continue;
-    if (!remaining.length && !walk.pending) break;
   }
   return matchesTarget(walk, nodes[target], skipped, remaining);
 }
@@ -377,7 +390,7 @@ export function provedCheckPrefix(repositories: AuthorityRepositories, run: RunR
   const node = finalNode(run, descriptor, prefix);
   const executions = claimExecutions(repositories, run, generation, { node, answer, entered: prefix.entered, events: history.events });
   if (!executions) return false;
-  if (!nodes.length && !history.events.size) return !executions.size;
+  if (!nodes.length && !history.events.size && !executions.size) return true;
   if (!planningWindow(answer)) return false;
   if (!matchesDescriptor(run, descriptor)) return parked && !history.events.size && onlyParkedTransaction(run, descriptor, nodes, executions);
   const omissions = planStepOmissions(stepOmissionGraphView(descriptor), run.envelope.stepOmissions ?? []);

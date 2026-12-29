@@ -1,3 +1,5 @@
+import { confirmsSavedWrite } from "../../../rules/write-safety/parked-resolution.js";
+import { CanonicalWriteResolutionTransitionRequestSchema } from "../../storage/sqlite/run-store-contracts.js";
 import { checkpointFacts, jsonLeafPaths, sourceFor } from "../provenance/task-provenance.js";
 import { canonicalJsonStringify } from "../../../rules/validation/canonical-json.js";
 import { readObservationPath, observationLeafPaths, type DataObservationOrigin } from "../../../models/events/data-observation-origin.js";
@@ -127,15 +129,16 @@ export function claimExecutions(repositories: AuthorityRepositories, run: RunRec
   const claims = rows.filter(row => row.fact.kind === "claimed");
   const first = claims[generation - 1], next = claims[generation];
   if (!first) return undefined;
-  const steps = rows.filter(row => row.cursor > first.cursor && (!next || row.cursor < next.cursor));
+  const steps = rows.slice(rows.indexOf(first) + 1, next ? rows.indexOf(next) : undefined);
+  if (next && (steps.at(-1)?.cursor ?? first.cursor) >= next.cursor) return undefined;
   if (steps.some((row, index) => row.cursor <= (steps[index - 1]?.cursor ?? first.cursor))) return undefined;
   if (!validTail(run, steps, generation, last)) return undefined;
   if (last.node?.kind === "transaction" && last.node.id === run.envelope.startAt
     && !missingResult({ repositories, run, generation, events: last.events }, last.node.id)) return undefined;
-  return stepExecutions(run, steps);
+  return stepExecutions(run, steps, last.entered === undefined && Boolean(run.envelope.stepOmissions?.length));
 }
 
-function stepExecutions(run: RunRecord, steps: FactRow[]) {
+function stepExecutions(run: RunRecord, steps: FactRow[], beforeEntry: boolean) {
   const seen = new Set<string>();
   const executions = new Set<string>();
   for (let index = 0; index < steps.length; index += 2) {
@@ -148,9 +151,25 @@ function stepExecutions(run: RunRecord, steps: FactRow[]) {
     const end = start && pairedExecution(start, steps[index + 1], run);
     if (!end || seen.has(end.execution)) return undefined;
     seen.add(end.execution);
-    if (end.outcome !== "skipped" || end.notRunReason === "step-omitted") executions.add(end.execution);
+    if (beforeEntry || end.outcome !== "skipped" || end.notRunReason === "step-omitted") executions.add(end.execution);
   }
   return executions;
+}
+
+export function savedRelease({ repositories, run, generation, answer }: Steps) {
+  if (answer.absent || answer.release !== "pause" && answer.release !== "interrupted") return false;
+  const { runId } = run.envelope;
+  const version = repositories.lifecycleJournal.claimVersions(runId)[generation - 1];
+  if (!version) return false;
+  const queued = repositories.lifecycleJournal.runRevisions(runId).findLast(row => row.version < version && row.operation === "transition" && row.state === "queued");
+  if (!queued) return false;
+  const owner = repositories.lifecycleJournal.findRunRevision(runId, queued.version);
+  const parsed = CanonicalWriteResolutionTransitionRequestSchema.safeParse(owner?.request);
+  if (!parsed.success || parsed.data.commandId !== queued.commandId) return false;
+  const resolution = parsed.data.writeResolution;
+  if (resolution.kind !== "recheck" || resolution.writeIntentId !== answer.writeIntentId || resolution.generation !== answer.intentGeneration) return false;
+  const command = repositories.commands.get(resolution.commandId);
+  return command !== undefined && command.commandId === resolution.commandId && confirmsSavedWrite(command);
 }
 
 export function transactionSteps(executions: Set<string>, run: RunRecord, nodeId: string) {
