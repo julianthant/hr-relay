@@ -11,6 +11,7 @@ import { loseCheckAtEntry } from "../../../support/helpers/backend/held-check-re
 import { recoverInterruptedCheck } from "../../../support/helpers/backend/held-check-interrupts.js";
 import { refuseDamagedHistory } from "../../../support/helpers/backend/held-check-replays.js";
 import { createOnboardingRunWorld } from "../../../support/helpers/backend/onboarding-run-world.js";
+import { CrmReadHireData } from "../../../../src/models/systems/crm/read-hire-data.js";
 import { descriptorRuntimeNodes } from "../../../../src/workflow-kit/workflow.js";
 
 const onboarding = createOnboardingRunWorld();
@@ -165,6 +166,12 @@ async function releaseAfterPair(f: Fixture, count: Boundary, release: Release, {
     : typeof count === "string" ? count : count.entered;
   const transact = database.withAuthorityTransaction.bind(database);
   let reached = false;
+  let enteredAt: string | undefined;
+  const now = clock.now.bind(clock);
+  const tick = typeof count === "object" ? vi.spyOn(clock, "now").mockImplementation(() => {
+    clock.advanceWall(1);
+    return now();
+  }) : undefined;
   const spy = vi.spyOn(database, "withAuthorityTransaction").mockImplementation(<Result>(work: (ports: AuthorityRepositories) => Result) => {
     const result = transact(work);
     if (reached || database.hasOpenTransaction()) return result;
@@ -176,6 +183,7 @@ async function releaseAfterPair(f: Fixture, count: Boundary, release: Release, {
     reached = true;
     if (!stepped) clock.advanceWall(2);
     assert.equal(run.lifecycle.currentNodeId, entered);
+    enteredAt = run.lifecycle.heartbeatAt;
     if (release === "pause") {
       const pause = execution.kernel.execute({ commandId: randomUUID(), family: "run", type: "pause", source: "dashboard", requestedBy: "local-operator",
         requestedAt: clock.now().toISOString(), target: { runId, expectedVersion: run.version } });
@@ -189,8 +197,12 @@ async function releaseAfterPair(f: Fixture, count: Boundary, release: Release, {
   });
   try {
     await execution.execute(f.run, world.SIGNAL);
-  } finally { spy.mockRestore(); }
+  } finally {
+    tick?.mockRestore();
+    spy.mockRestore();
+  }
   assert.equal(reached, true);
+  return enteredAt;
 }
 
 function splitFinish(runId: string, execution: string) {
@@ -295,7 +307,7 @@ async function pauseCheck(f: Fixture, count: Boundary, release: Release, { stepp
   let parked = parkedSaveOf(database, runId).run;
   const originalVersion = parked.version;
   answer();
-  await releaseAfterPair(f, count, release, { stepped, choice });
+  const enteredAt = await releaseAfterPair(f, count, release, { stepped, choice });
   if (release === "loss") {
     parked = parkedSaveOf(database, runId).run;
     answer();
@@ -305,7 +317,7 @@ async function pauseCheck(f: Fixture, count: Boundary, release: Release, { stepp
   }
   const paused = database.authority.runs.get(runId);
   assert.ok(paused?.pause?.state === "paused" && paused.lifecycle.state === "queued");
-  return { parked, paused, originalVersion };
+  return { parked, paused, originalVersion, enteredAt };
 }
 
 const boundaries = [
@@ -397,14 +409,18 @@ it.each(["split", "before replay", "after replay"] as const)("holds Saved with i
   assert.equal(queuedCheckControl({ ...ports, runStateFacts: { ...runStateFacts, list: id => id === runId ? changed : runStateFacts.list(id) } }, paused, descriptor), "held");
 });
 
-async function parkedHire() {
+async function parkedHire(asserted = false) {
   const h = await onboarding.executionFixture(false, { match: "unique", selectedRow: true,
     hire: { submitFailure: new Error("Synthetic lost hire response") } });
   const { database, descriptor: hire } = h;
-  const stepOmissions = [{ step: "reference-check", facts: { referenceResult: "Not checked" } }];
-  const run = h.start({ ...h.request, selectedStepKeys: hire.timeline.map(step => step.key).filter(key => key !== "reference-check"), stepOmissions });
+  const { fields, department, recruitmentNumber, recordUrl, personalEmail } = CrmReadHireData.example;
+  const reference = { step: "reference-check", facts: { referenceResult: "Not checked" } };
+  const stepOmissions = [reference, ...asserted ? [{ step: "crm-data", facts: { ...fields, department, recruitmentNumber, recordUrl,
+    personalEmail, workEmail: null, middleName: null, ssn: null, addressLine2: null, phone: null } }] : []];
+  const run = h.start({ ...h.request, selectedStepKeys: hire.timeline.map(step => step.key).filter(key => !stepOmissions.some(item => item.step === key)), stepOmissions });
   const { runId } = run.envelope;
-  assert.deepEqual(run.envelope.stepOmissions, [{ ...stepOmissions[0], labels: { referenceResult: "Reference spreadsheet result" } }]);
+  assert.equal(run.envelope.stepOmissions?.length, stepOmissions.length);
+  assert.deepEqual(run.envelope.stepOmissions?.filter(item => item.step === reference.step), [{ ...reference, labels: { referenceResult: "Reference spreadsheet result" } }]);
   assert.deepEqual(descriptorRuntimeNodes(hire).slice(0, 2).map(node => node.id), prerequisites.slice(0, 2).map(node => node.nodeId));
   assert.deepEqual(hire.stepOmissions.find(spec => spec.step === "reference-check")?.produces, {});
   await h.execution.execute(run, world.SIGNAL);
@@ -455,12 +471,15 @@ const hireStages = ["crm-source", "hire-plan", "ucpath-source", "hire-subject", 
 const hireBoundaries = hireStages.flatMap(stage => ["reference-fields", "reference-field-review"].flatMap(kind =>
   (["pause", "loss"] as const).map(release => ({ stage, target: `${kind}-${stage}`, release }))));
 
-it.each(hireBoundaries)("restores hire Check on $release after $target only with ordered replays", async ({ stage, target, release }) => {
-  const f = await parkedHire();
+const hireWalks = hireBoundaries.flatMap(row => [false, true].map(asserted => ({ ...row, asserted })));
+for (const release of ["pause", "loss"] as const) hireWalks.push({ stage: "crm-source", target: "crm-source", release, asserted: true });
+
+it.each(hireWalks)("restores hire Check on $release after $target with asserted CRM $asserted only in order", async ({ stage, target, release, asserted }) => {
+  const f = await parkedHire(asserted);
   const { h, run, database, hire, clock } = f;
   const { runId, traceId } = run.envelope;
-  const entered = stage === "write-plan" ? "i9-lookup-child" : undefined;
-  const { parked, paused } = await pauseCheck(f, { target, entered }, release, { stepped: true, choice: "recheck-write" });
+  const entered = stage === "write-plan" ? "i9-lookup-child" : asserted ? "crm-source" : undefined;
+  const { parked, paused, enteredAt } = await pauseCheck(f, { target, entered }, release, { stepped: true, choice: "recheck-write" });
   const ports = database.authority;
   const { timelineEvents, runStateFacts } = ports;
   const generation = paused.claimGeneration;
@@ -469,14 +488,15 @@ it.each(hireBoundaries)("restores hire Check on $release after $target only with
   assert.ok(index > 0 && index < nodes.findIndex(node => node.id === paused.envelope.startAt));
   const prefix = nodes.slice(0, index + 1);
   const skipped = prefix.filter(node => node.id.startsWith("reference-"));
+  const pairs = prefix.filter(node => skipped.includes(node) || asserted && node.id === "crm-source");
   const rows = runStateFacts.list(runId);
-  assert.equal(rows.at(-2 * skipped.length - 1)?.fact.kind, "claimed");
-  assert.deepEqual(rows.slice(-2 * skipped.length).map(({ fact }) => {
+  assert.equal(rows.at(-2 * pairs.length - 1)?.fact.kind, "claimed");
+  assert.deepEqual(rows.slice(-2 * pairs.length).map(({ fact }) => {
     assert.ok(fact.kind === "step-started" || fact.kind === "step-finished");
     return [fact.execution, fact.kind === "step-started" ? fact.kind : fact.notRunReason];
-  }), skipped.flatMap(({ id }) => {
+  }), pairs.flatMap(({ id }) => {
     const execution = `${traceId}/${id}#${generation}.1`;
-    return [[execution, "step-started"], [execution, "step-omitted"]];
+    return [[execution, "step-started"], [execution, id === "crm-source" ? "operator-asserted" : "step-omitted"]];
   }));
   const events = timelineEvents.page({ runId, after: 0, limit: 1000 });
   const replays = events.flatMap(event => event.payload.kind === "checkpoint-replayed" && event.payload.claimGeneration === generation
@@ -488,16 +508,51 @@ it.each(hireBoundaries)("restores hire Check on $release after $target only with
     const page: typeof timelineEvents.page = request => timelineEvents.page(request).filter(row => row.eventId !== event.eventId);
     assert.equal(queuedCheckControl({ ...ports, timelineEvents: { ...timelineEvents, page } }, paused, hire), "held", id);
   }
+  function moveReplay(id: string, at: ReturnType<typeof IsoInstantSchema.parse>) {
+    const event = replays.find(row => row.id === id)?.event;
+    assert.ok(event);
+    const changed = { ...event, recordedAt: at, occurredAt: at };
+    return queuedCheckControl({ ...ports, timelineEvents: { ...timelineEvents,
+      page: request => timelineEvents.page(request).map(row => row.eventId === event.eventId ? changed : row),
+      get: (key, owner) => key === event.eventId ? changed : timelineEvents.get(key, owner),
+    } }, paused, hire);
+  }
+  function settled(id: string) {
+    const [start, end] = rows.flatMap(({ fact }) => "execution" in fact && fact.execution === `${traceId}/${id}#${generation}.1` ? [fact] : []);
+    assert.ok(start?.kind === "step-started" && end?.kind === "step-finished" && start.at === end.at);
+    return end.at;
+  }
   const replay = replays.at(-1)?.event;
-  const first = rows.find(({ fact }) => fact.kind === "step-started" && fact.execution === `${traceId}/reference-fields-${stage}#${generation}.1`)?.fact;
-  assert.ok(replay && first?.kind === "step-started" && replay.occurredAt <= first.at);
-  const at = IsoInstantSchema.parse(new Date(Date.parse(first.at) + 1).toISOString());
-  const late = { ...replay, recordedAt: at, occurredAt: at };
-  const changed: typeof timelineEvents = { ...timelineEvents,
-    page: request => timelineEvents.page(request).map(row => row.eventId === late.eventId ? late : row),
-    get: (id, owner) => id === late.eventId ? late : timelineEvents.get(id, owner),
-  };
-  assert.equal(queuedCheckControl({ ...ports, timelineEvents: changed }, paused, hire), "held");
+  const first = settled(target === stage ? stage : `reference-fields-${stage}`);
+  assert.ok(replay && replay.occurredAt < first);
+  assert.equal(moveReplay(stage, IsoInstantSchema.parse(new Date(Date.parse(first) + 1).toISOString())), "held");
+  if (asserted) {
+    const crm = replays.find(row => row.id === "crm-source")?.event;
+    const at = settled("crm-source");
+    assert.ok(crm && crm.occurredAt < at);
+    assert.equal(moveReplay("crm-source", at), "resume");
+    assert.equal(moveReplay("crm-source", IsoInstantSchema.parse(new Date(Date.parse(at) + 1).toISOString())), "held");
+    const execution = `${traceId}/crm-source#${generation}.1`;
+    if (target !== "crm-source") {
+      const missingPair = changePair(runId, execution, (start, finish, facts) => facts.filter(row => row !== start && row !== finish));
+      assert.equal(queuedCheckControl({ ...ports, ...missingPair(ports) }, paused, hire), "held");
+    }
+    const late = changePair(runId, execution, (start, finish, facts) => facts.map(row => (row === start || row === finish) && "execution" in row.fact
+      ? { ...row, fact: { ...row.fact, at: IsoInstantSchema.parse("2100-01-01T00:00:00.000Z") } } : row));
+    for (const damage of [late, splitFinish(runId, execution), changePair(runId, execution, insertSkip(`${traceId}/extra#${generation}.1`, "condition-false"))]) {
+      assert.equal(queuedCheckControl({ ...ports, ...damage(ports) }, paused, hire), "held");
+    }
+  }
+  if (stage === "write-plan") {
+    const prior = settled("reference-field-review-hire-subject");
+    const lookup = replays.find(row => row.id === "i9-lookup")?.event;
+    assert.ok(enteredAt && lookup && prior < enteredAt && enteredAt < lookup.occurredAt && lookup.occurredAt < replay.occurredAt);
+    assert.equal(moveReplay("i9-lookup", prior), "held");
+    assert.equal(moveReplay("i9-lookup", IsoInstantSchema.parse(enteredAt)), "resume");
+    const late = changePair(runId, `${traceId}/reference-field-review-hire-subject#${generation}.1`, (start, finish, facts) =>
+      facts.map(row => (row === start || row === finish) && "execution" in row.fact ? { ...row, fact: { ...row.fact, at: lookup.occurredAt } } : row));
+    assert.equal(queuedCheckControl({ ...ports, ...late(ports) }, paused, hire), "held");
+  }
   const extra = changePair(runId, `${traceId}/${target}#${generation}.1`, insertSkip(`${traceId}/unplanned#${generation}.1`, "condition-false", true));
   assert.equal(queuedCheckControl({ ...ports, ...extra(ports) }, paused, hire), "held");
   const wrong = changePair(runId, `${traceId}/${target}#${generation}.1`, (_start, finish, facts) =>
