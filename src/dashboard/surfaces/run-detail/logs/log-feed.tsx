@@ -3,7 +3,7 @@ import { Virtuoso } from "react-virtuoso";
 import { ArrowDownToLine, ClipboardList } from "lucide-react";
 import { Button, EmptyState } from "../../../ds/ui.js";
 import { cn } from "../../../lib/class-names.js";
-import { logPlainText, type LogStep } from "./log-feed-model.js";
+import { logPlainText, type DecisionArrival, type LogStep } from "./log-feed-model.js";
 import { ServedDraftsContext } from "./log-decision-model.js";
 import { feedReach, useFeedBrowsing, useFeedSteps } from "./log-feed-browsing-model.js";
 import { alwaysDrawn } from "./log-feed-text.js";
@@ -67,7 +67,7 @@ function feedItemContent(index: number, step: LogStep, ctx: FeedContext) {
   return <div className="flow-root">{feedStep(index, step, ctx)}</div>;
 }
 
-type FeedArea = Readonly<{ trailingContent?: ReactNode; covered?: boolean }>;
+type FeedArea = Readonly<{ trailingContent?: ReactNode; covered?: boolean; data?: ReactNode; arrival?: DecisionArrival }>;
 
 function feedSteps(visual: readonly LogStep[], windowed: boolean, scroll: ReturnType<typeof useLogScroll>, ctx: FeedContext) {
   return windowed
@@ -101,7 +101,9 @@ export function LogFeed({ onCancelRun, steps, afterStep, area, navigation, onDec
   const needle = query.trim();
   const { reach, entering, stops, sparse } = feedReach(model, needle, browsing);
   const windowed = reach === "listed";
-  const scroll = useLogScroll(visual, reach, stops, openingReady ? initialStepId ?? opening : null);
+  const arrival = area?.arrival;
+  const target = visual.find(step => step.id === arrival?.stepId)?.id ?? initialStepId ?? opening;
+  const scroll = useLogScroll(visual, reach, stops, { stepId: openingReady ? target : null, arrival: arrival?.count ?? 0 });
   const search = useLogSearch(needle, visual, area?.covered ? undefined : searchNotes, scroll);
   const tools: LogTools = {
     query, position: search.position, total: search.total, searchFailed: search.searchFailed, step: search.step, copyState, canCopy: visual.length > 0,
@@ -117,7 +119,7 @@ export function LogFeed({ onCancelRun, steps, afterStep, area, navigation, onDec
   };
   const { headings, entryTargets, heights, near } = scroll;
   const feed = useMemo(() => ({ id, headings, entryTargets, heights, onDecision, onCancelRun }), [id, headings, entryTargets, heights, onDecision, onCancelRun]);
-  const canSkip = (step: LogStep) => sparse && step.id !== browsing && step.id !== (initialStepId ?? opening) && !alwaysDrawn(step.entries);
+  const canSkip = (step: LogStep) => sparse && step.id !== browsing && step.id !== target && !alwaysDrawn(step.entries);
   const ctx: FeedContext = [feed, starts, windowed ? undefined : near, search, afterStep, canSkip];
   const covered = area?.covered;
   return <ServedDraftsContext.Provider value={drafts}><div className={cn("min-h-0 min-w-0 flex-1 bg-ui-panel font-ui text-body text-ui-primary",
@@ -126,7 +128,8 @@ export function LogFeed({ onCancelRun, steps, afterStep, area, navigation, onDec
       setBrowsing(step);
       scroll.jump(step, entry);
     }, tools)}
-    <div className={cn("relative flex min-h-0 min-w-0 flex-1 flex-col", covered && "invisible col-start-1 row-start-4")}>
+    <div className={cn("relative flex min-h-0 min-w-0 flex-1 flex-col", covered && "invisible col-start-1 row-start-4", area?.data !== undefined && "invisible")}>
+    {area?.data}
     {!scroll.atEnd && visual.length > 0 && <div className="order-last flex flex-none justify-center border-t border-ui-stroke px-4 py-1.5">
       <Button size="sm" variant="ghost" icon={<ArrowDownToLine aria-hidden className="size-4" />} onClick={scroll.goLatest}>Jump to latest</Button>
     </div>}

@@ -17,7 +17,7 @@ const LOOKUP: LogStep = { id: "lookup", title: "Find the person", system: "UCPat
 const waiting = (id: string): LogStep => ({ id, title: "Save the termination", time: TIME, entries: [
   { kind: "decision", id, time: TIME, decision: RUN_DECISIONS["write-parked"] },
 ] });
-const TIMELINE: readonly LogTimelineStage[] = [{ id: "lookup", label: "Find the person", state: "done", stepId: "lookup", substeps: [] }];
+const TIMELINE: readonly LogTimelineStage[] = [{ id: "lookup", label: "Find the person", state: "completed", stepId: "lookup", substeps: [] }];
 
 let host: HTMLElement;
 let root: Root;

@@ -3,6 +3,7 @@ import type { DelegatedRecordRef } from "../../../../models/workflow/delegated-r
 import type { RunWiringConfirm } from "../../../state/run-wiring-adapter.js";
 import type { DashboardActionHandler } from "../../shared/actions/actions.js";
 import { LogFeedPadding, LogSkeleton, LogTimelineSkeleton } from "../../shared/loading/loading.js";
+import { isTerminalQueueStatus } from "../../../../models/dashboard/projection.js";
 import { queueRowTitle, type LinkedRunWire } from "../../queue/queue-model.js";
 import { LogPanel, type LogPanelBody, type LogPanelHeader } from "../log-panel.js";
 import { StartedByLine } from "../run-state-chips.js";
@@ -51,12 +52,13 @@ function headerOf({ selection, onAction, onOpenLinked, filingAttempts, links, re
 type BodyInput = Readonly<{
   unconfirmed: RunCommands["unconfirmed"]; refreshFailed: boolean;
   content: ReactNode; searchNotes: LogData["searchNotes"]; initialStepId: string | undefined; openingReady: boolean;
-  lastStepId: string | undefined; preview: DryRunPreview | undefined;
+  lastStepId: string | undefined; preview: DryRunPreview | undefined; row: LogSelection["row"];
 }>;
 
 function bodyOf(input: BodyInput): LogPanelBody {
-  const { content, searchNotes, initialStepId, lastStepId, preview } = input;
+  const { content, searchNotes, initialStepId, lastStepId, preview, row: { facts, status } } = input;
   return {
+    summary: { facts: facts.state === "present" ? facts.value : [], ended: isTerminalQueueStatus(status) },
     notices: <LogNotices unconfirmed={input.unconfirmed} />,
     content, searchNotes, initialStepId, openingReady: input.openingReady, cover: input.refreshFailed ? <LogsNotLoaded /> : undefined,
     afterStep: id => id === lastStepId && dryRunPreviewShown(preview) ? <div className="col-start-2 mt-4 min-w-0"><DryRunPreviewRegion preview={preview} /></div> : undefined,
@@ -91,9 +93,9 @@ export function LogSample({ selection, initialStepId, confirm, reviewOpen, revie
   const content = useMemo(() => placeholderFor({ failureMissing, snapshot, state, retryable, error }), [failureMissing, snapshot, state, retryable, error]);
   const body = useMemo(() => bodyOf({
     unconfirmed, refreshFailed, content, searchNotes, initialStepId: shownStepId, openingReady: state === "loaded",
-    lastStepId, preview,
+    lastStepId, preview, row: selection.row,
   }),
-    [unconfirmed, refreshFailed, content, searchNotes, shownStepId, state, lastStepId, preview]);
+    [unconfirmed, refreshFailed, content, searchNotes, shownStepId, state, lastStepId, preview, selection.row]);
   const title = selection.row.logTitle ?? snapshot?.detail.header.title ?? queueRowTitle(selection.row);
   const live = isLogLive(selection.row, state);
   return <><LogPanel live={live} title={title} steps={commands.steps} timeline={shown.timeline}
