@@ -14,7 +14,7 @@ import { planStepOmissions, type StepOmissionPlan } from "../../../models/workfl
 import { stepOmissionGraphView } from "../start/step-selection.js";
 import { jsonLeafPaths } from "../provenance/task-provenance.js";
 import { deriveStableUuid } from "../../../rules/identity/identifiers.js";
-import { canonicalJsonStringify, type JsonValue } from "../../../rules/validation/canonical-json.js";
+import { canonicalJsonStringify, JsonValueSchema, type JsonValue } from "../../../rules/validation/canonical-json.js";
 import { descriptorRuntimeNodes, type AnyWorkflowDescriptor } from "../../../workflow-kit/workflow.js";
 import { noLaterStep, omissionRelease, claimExecutions, transactionSteps, uncreditedEntry, finishedControl, interruptedRead, observedRead, readAttempts } from "./held-check-steps.js";
 import type { AuthorityRepositories } from "../../storage/sqlite/authority-repositories.js";
@@ -141,9 +141,9 @@ function provedAssertion(walk: Walk, node: Task) {
   const { assertedAt } = original.assertion;
   if (Date.parse(assertedAt) > Date.parse(original.writtenAt)) return false;
   const parsed = node.uses.output.safeParse(assertion.produce({ facts: assertion.facts, assertedAt, scope: taskScope(walk, node) }));
-  const provenance = jsonLeafPaths(original.output.value).map(path => ({ path, source: "operator", observedAt: assertedAt, originalObservedAt: assertedAt }));
-  return parsed.success && canonicalJsonStringify(parsed.data) === canonicalJsonStringify(original.output.value)
-    && canonicalJsonStringify(provenance) === canonicalJsonStringify(original.provenance);
+  if (!parsed.success || canonicalJsonStringify(parsed.data) !== canonicalJsonStringify(original.output.value)) return false;
+  const provenance = jsonLeafPaths(JsonValueSchema.parse(parsed.data)).map(path => ({ path, source: "operator", observedAt: assertedAt, originalObservedAt: assertedAt }));
+  return canonicalJsonStringify(provenance) === canonicalJsonStringify(original.provenance);
 }
 
 function freshTask(walk: Walk, node: Task, observed: string[]) {
