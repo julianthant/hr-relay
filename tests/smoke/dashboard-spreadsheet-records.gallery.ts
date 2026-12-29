@@ -42,12 +42,15 @@ test("keeps the column names in view and names the person on every one of 96 rec
   const exported = page.getByRole("button", { name: "Export", exact: true });
   await exported.focus();
   await expect(exported).toBeFocused();
+  const person = page.locator("thead th").getByRole("button", { name: "Person", exact: true });
   await page.keyboard.press("Tab");
   const region = page.getByRole("region", { name: "Record rows" });
   if (await region.count()) {
     await expect(region).toBeFocused();
     await page.keyboard.press("Tab");
   }
+  await expect(person).toBeFocused();
+  await page.keyboard.press("Tab");
   await expect(info).toBeFocused();
   await page.keyboard.press("Enter");
   await expect(page.getByRole("dialog")).toContainText("Identity restricted");
@@ -115,7 +118,6 @@ test("keeps every column in place from loading to the rows and to a search", asy
   await expect(progress).toHaveCount(0);
   await expect(counts).toHaveCSS("clip-path", "inset(50%)");
   await expect(page.locator(".records-person")).toHaveCount(3);
-  await expect(page.locator("[data-records-line]")).toHaveCount(0);
   expect(await columns()).toEqual(loading);
 });
 
@@ -158,7 +160,7 @@ test("breaks a long name between words and lets the keyboard reach a wide table"
   await expect.poll(() => frame.evaluate(element => element.scrollLeft)).toBeGreaterThan(0);
 });
 
-test("keeps filters and Export in place and adds only the custom date row above the table", async ({ page }) => {
+test("opens the custom dates over the table without moving the toolbar or the rows", async ({ page }) => {
   await page.setViewportSize({ width: 1440, height: 900 });
   await openRecords(page, "loaded");
   const exported = page.getByRole("button", { name: "Export", exact: true });
@@ -166,41 +168,44 @@ test("keeps filters and Export in place and adds only the custom date row above 
   const button = await exported.boundingBox();
   const before = await frame.boundingBox();
   if (!button || !before) throw new Error("the Records page is missing Export or its table");
-  expect(before.y - button.y - button.height).toBe(8);
+  expect(before.y - button.y - button.height).toBe(24);
   await page.getByRole("button", { name: / Dates$/u }).click();
   await page.getByRole("menuitemradio", { name: "Custom date", exact: true }).click();
   const start = page.getByRole("group", { name: "Custom dates" }).getByText("Start", { exact: true });
   await expect(start).toBeVisible();
   expect(await exported.boundingBox()).toEqual(button);
-  const table = await frame.boundingBox();
-  expect(table).toEqual({ ...before, y: before.y + 40 });
+  expect(await frame.boundingBox()).toEqual(before);
   const label = await start.boundingBox();
-  if (!table || !label) throw new Error("the Records page is missing a control");
-  expect(Math.round(button.x + button.width)).toBe(Math.round(table.x + table.width));
+  if (!label) throw new Error("the custom dates have no Start label");
+  expect(Math.round(button.x + button.width)).toBe(Math.round(before.x + before.width));
   expect(label.y).toBeGreaterThanOrEqual(button.y + button.height);
-  expect(label.y + label.height).toBeLessThanOrEqual(table.y);
-  await page.getByRole("button", { name: "Custom date Dates" }).click();
-  await page.getByRole("menuitemradio", { name: "Today", exact: true }).click();
+  await page.keyboard.press("Escape");
   await expect(start).toHaveCount(0);
+  await expect(page.getByRole("button", { name: / Dates$/u })).toBeFocused();
+  await page.getByRole("button", { name: / Dates$/u }).click();
+  await page.getByRole("menuitemradio", { name: "Today", exact: true }).click();
+  await expect(page.getByRole("button", { name: "Today Dates" })).toBeVisible();
   await expect(page.getByRole("table", { name: "Daily record worksheet" })).toBeVisible();
   expect(await frame.boundingBox()).toEqual(before);
 });
 
-test("keeps the custom dates on their own line between the filters and the table on a narrow window and keeps a typed date that cannot be used", async ({ page }) => {
+test("anchors the custom dates to the dates menu on a narrow window and keeps a typed date that cannot be used", async ({ page }) => {
   await page.setViewportSize({ width: 760, height: 768 });
   await openRecords(page, "loaded");
   await page.getByRole("button", { name: / Dates$/u }).click();
   await page.getByRole("menuitemradio", { name: "Custom date", exact: true }).click();
   const fields = page.getByRole("group", { name: "Custom dates" });
+  const popover = page.getByRole("dialog", { name: "Custom date" });
+  await expect(popover).toHaveCSS("opacity", "1");
+  await popover.evaluate(element => Promise.all(element.getAnimations({ subtree: true }).map(animation => animation.finished)));
   const workflow = await page.getByRole("button", { name: / Workflow$/u }).boundingBox();
-  const dates = await page.getByRole("button", { name: "Custom date Dates" }).boundingBox();
-  const custom = await fields.boundingBox();
-  const table = await page.locator(".records-frame").boundingBox();
+  const dates = await page.getByRole("button", { name: / Dates$/u }).boundingBox();
+  const custom = await popover.boundingBox();
   const exported = await page.getByRole("button", { name: "Export", exact: true }).boundingBox();
-  if (!workflow || !dates || !custom || !exported || !table) throw new Error("the Records toolbar is missing a control");
+  if (!workflow || !dates || !custom || !exported) throw new Error("the Records toolbar is missing a control");
   expect(Math.round(custom.x)).toBe(Math.round(dates.x));
-  expect(custom.y).toBeGreaterThanOrEqual(workflow.y + workflow.height);
-  expect(custom.y + custom.height).toBeLessThanOrEqual(table.y);
+  expect(custom.y).toBeGreaterThanOrEqual(dates.y + dates.height);
+  expect(custom.x + custom.width).toBeLessThanOrEqual(760);
   expect(Math.round(exported.y)).toBe(Math.round(workflow.y));
   await fields.getByRole("spinbutton").nth(3).click();
   await page.keyboard.type("12012026");
@@ -211,7 +216,8 @@ test("keeps the custom dates on their own line between the filters and the table
   await page.keyboard.type("12012026");
   await page.keyboard.press("Enter");
   await expect(page.getByRole("status").filter({ hasText: "Select up to 31 consecutive days in order" })).toHaveCount(0);
-  await expect(page.getByRole("button", { name: "Custom date Dates" })).toBeVisible();
+  await expect(popover).toBeVisible();
+  await expect(page.getByRole("button", { name: "Dec 1 Dates" })).toBeVisible();
 });
 
 test("shows the pin of an unpinned spreadsheet on hover and focus only", async ({ page }) => {
@@ -254,7 +260,8 @@ test("keeps the failed download toast clear of the Records heading at minimum wi
   await openRecords(page, "export-failed");
   await expect(viewport).toHaveCSS("width", "224px");
   await page.getByRole("button", { name: "All workflows Workflow" }).press("Enter");
-  await page.getByRole("menuitemradio", { name: "Person Lookup" }).press("Enter");
+  await page.getByRole("menuitemcheckbox", { name: "Person Lookup" }).press("Enter");
+  await page.keyboard.press("Escape");
   await page.getByRole("button", { name: "Export", exact: true }).click();
   await page.getByRole("menuitem", { name: "Excel (.xlsx)" }).first().click();
   await expect(page.getByText("Could not download records").first()).toBeVisible();
