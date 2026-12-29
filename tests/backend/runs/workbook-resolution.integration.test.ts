@@ -83,14 +83,23 @@ it("binds the anchor version independently of B and preserves valid choice, repl
   assert.deepEqual(f.database.authority.runs.get(run.envelope.runId), run);
   assert.deepEqual(f.database.authority.gateResults.listByRun(run.envelope.runId), []);
   assert.deepEqual(readTimelineRecords(f.database.authority.timelineEvents, 0, run.envelope.runId), events);
+  const malformed = { ...command, commandId: world.nextCommandId(), payload: { ...command.payload, workbookVersion: undefined } };
+  assert.throws(() => f.kernel.execute(malformed), { message: "canonical-json-invalid" });
+  assert.equal(f.database.authority.commands.get(malformed.commandId), undefined);
+  assert.equal(f.database.authority.commandAudits.findByCommand(malformed.commandId), undefined);
+  const { workbookVersion: _workbookVersion, ...missingVersion } = command.payload;
   for (const payload of [
     { ...command.payload, referenceDigest: "b".repeat(64) },
     { ...command.payload, workbookVersion: record.version },
-    { ...command.payload, workbookVersion: undefined },
+    missingVersion,
     { ...command.payload, sheetId: "archive" },
     { ...command.payload, rowId: "missing-row" },
   ]) {
-    assert.equal(f.kernel.execute({ ...command, commandId: world.nextCommandId(), payload }).state, "rejected");
+    const attempt = { ...command, commandId: world.nextCommandId(), payload };
+    const result = f.kernel.execute(attempt);
+    assert.ok(result.state === "rejected" && result.code === "invalid-state");
+    assert.deepEqual(f.database.authority.commands.get(attempt.commandId), attempt);
+    assert.deepEqual(f.database.authority.commandAudits.findByCommand(attempt.commandId)?.result, result);
   }
   assert.deepEqual(f.database.authority.runs.get(run.envelope.runId), run);
   assert.deepEqual(f.database.authority.gateResults.listByRun(run.envelope.runId), []);
