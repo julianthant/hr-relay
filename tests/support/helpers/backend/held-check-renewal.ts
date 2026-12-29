@@ -6,6 +6,7 @@ import type { AuthorityRepositories } from "../../../../src/backend/storage/sqli
 import { IsoInstantSchema, PositiveIntSchema } from "../../../../src/rules/identity/ids.js";
 import type { RunRecord } from "../../../../src/models/run/record.js";
 import type { WriteIntentRecord } from "../../../../src/rules/write-safety/write-safety.js";
+import { timelineCheckpointReference } from "../../../../src/models/events/timeline.js";
 import type { refuseDamagedHistory } from "./held-check-replays.js";
 import { WRITE_FIXTURE_RUN_ID } from "../../fixtures/write-sequencer-contracts.js";
 import assert from "node:assert/strict";
@@ -120,13 +121,53 @@ export function commitDamage(): Damage[] {
   ];
 }
 
+type EntryPrerequisite = { nodeId: string; name: string };
+
+function assertEntryPrefix(database: AuthorityDatabase, run: RunRecord, prerequisites: readonly EntryPrerequisite[]) {
+  assert.ok(run.lifecycle.state === "running");
+  const { runId, traceId, attempt } = run.envelope;
+  const { workerId, claimedAt } = run.lifecycle;
+  const facts = database.authority.runStateFacts.list(runId);
+  const claims = facts.filter(row => row.fact.kind === "claimed");
+  assert.equal(claims.length, Number(run.claimGeneration));
+  const claim = facts.at(-1 - prerequisites.length * 2);
+  assert.equal(claim?.fact.kind, "claimed");
+  assert.deepEqual(claim, claims.at(-1));
+  assert.ok(claim);
+  assert.deepEqual(claim.fact, { kind: "claimed", workerId, attempt, at: claimedAt });
+  const steps = facts.filter(row => row.cursor > claim.cursor);
+  assert.deepEqual(steps.map(({ fact }) => {
+    assert.ok("at" in fact);
+    const { at, ...event } = fact;
+    assert.ok(Date.parse(at) >= Date.parse(claimedAt));
+    return event;
+  }), prerequisites.flatMap(({ nodeId, name }) => {
+    const identity = { attempt, execution: `${traceId}/${nodeId}#${run.claimGeneration}.1` };
+    return [{ kind: "step-started", ...identity, name }, { kind: "step-finished", ...identity, outcome: "skipped", notRunReason: "step-omitted" }];
+  }));
+  for (const [index, row] of steps.entries()) {
+    const previous = steps[index - 1] ?? claim;
+    assert.equal(row.runId, runId);
+    assert.ok(row.cursor > previous.cursor);
+    assert.ok("at" in row.fact && "at" in previous.fact && Date.parse(row.fact.at) >= Date.parse(previous.fact.at));
+  }
+  return facts;
+}
+
 export async function loseCheckAtEntry({ database, execution: { lifecycle } }: { database: AuthorityDatabase; execution: { lifecycle: RunRecordService } },
-  { runId, nodeId, boundary }: { runId: string; nodeId: string; boundary: "entry" | "replay" }, execute: () => Promise<unknown>) {
+  { runId, nodeId, boundary, prerequisites = [] }: { runId: string; nodeId: string; boundary: "entry" | "replay";
+    prerequisites?: readonly EntryPrerequisite[] }, execute: () => Promise<unknown>) {
   const transact = database.withAuthorityTransaction.bind(database);
   let released = false;
+  let factsAtLoss: readonly Fact[] = [];
+  const initial = database.authority.runs.get(runId);
+  assert.ok(initial);
+  const { workflow, itemId } = initial.envelope;
+  const checkpoint = database.authority.runCheckpoints.latest(workflow, itemId, nodeId);
   const release = () => {
     const run = database.authority.runs.get(runId);
     assert.ok(run?.lifecycle.state === "running" && run.lifecycle.currentNodeId === nodeId);
+    factsAtLoss = assertEntryPrefix(database, run, prerequisites);
     released = true;
     const claim = { workerId: run.lifecycle.workerId, claimGeneration: run.claimGeneration };
     const result = lifecycle.requeue({ commandId: randomUUID(), runId, claim, expectedVersion: run.version, cause: "recovery" });
@@ -153,8 +194,15 @@ export async function loseCheckAtEntry({ database, execution: { lifecycle } }: {
   const parked = database.authority.runs.get(runId);
   assert.ok(parked?.lifecycle.state === "parked-write");
   const id = lifecycleCommandId("timeline-checkpoint-replayed", { runId, nodeId, claimGeneration: parked.claimGeneration });
-  assert.equal(Boolean(database.authority.timelineEvents.get(id)), boundary === "replay");
-  assert.equal(database.authority.runStateFacts.list(runId).at(-1)?.fact.kind, "claimed");
+  const replay = database.authority.timelineEvents.get(id);
+  assert.equal(Boolean(replay), boundary === "replay");
+  if (boundary === "replay") {
+    assert.ok(checkpoint?.assertion);
+    assert.deepEqual(replay?.payload, { kind: "checkpoint-replayed", runId, workflow: parked.envelope.workflow,
+      attempt: parked.envelope.attempt, claimGeneration: parked.claimGeneration, checkpoint: timelineCheckpointReference(checkpoint) });
+  }
+  assert.deepEqual(database.authority.runCheckpoints.latest(workflow, itemId, nodeId), checkpoint);
+  assert.deepEqual(database.authority.runStateFacts.list(runId), factsAtLoss);
   return parked;
 }
 

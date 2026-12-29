@@ -419,7 +419,13 @@ it.each(["entry", "replay"] as const)("restores Saved after worker loss at asser
   const { database, execution } = f;
   const { lifecycle } = execution;
   const nodeId = "reference-fields-read-contacts";
-  const parked = await loseCheckAtEntry(f, { runId, nodeId, boundary }, () => execution.execute(f.run, world.SIGNAL));
+  const prerequisites = [
+    { nodeId: "reference-fields-start", name: "Compare reference fields" },
+    { nodeId: "reference-field-review-start", name: "reference-field-review-start" },
+    { nodeId: "reference-fields-map-contact", name: "Compare reference fields" },
+    { nodeId: "reference-field-review-map-contact", name: "reference-field-review-map-contact" },
+  ];
+  const parked = await loseCheckAtEntry(f, { runId, nodeId, boundary, prerequisites }, () => execution.execute(f.run, world.SIGNAL));
   await queueAnswer(f, runId);
   const queued = database.authority.runs.get(runId);
   assert.ok(queued?.lifecycle.state === "queued");
