@@ -235,6 +235,8 @@ function omittedWindow(walk: Steps, start: FactRow, finish: FactRow) {
   const rows = walk.repositories.runStateFacts.list(walk.run.envelope.runId);
   const prior = walk.lastStep ? rows.find(row => row.cursor === walk.lastStep) : rows.filter(row => row.fact.kind === "claimed")[walk.generation - 1];
   if (!prior || !("at" in prior.fact) || !walk.answer.running) return false;
+  const index = rows.indexOf(prior) + 1;
+  if (rows[index]?.cursor !== start.cursor || rows[index + 1]?.cursor !== finish.cursor) return false;
   const from = Date.parse(start.fact.at), through = Date.parse(finish.fact.at);
   return from >= Date.parse(prior.fact.at) && from >= Date.parse(walk.answer.running)
     && from >= Date.parse(walk.answer.requestedAt) && through >= from && through <= Date.parse(walk.answer.released);
