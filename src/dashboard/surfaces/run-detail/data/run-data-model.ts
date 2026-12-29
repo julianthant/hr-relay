@@ -1,7 +1,7 @@
 import type { LogField, LogStep } from "../logs/log-feed-model.js";
 
-export type RunDataField = Readonly<Pick<LogField, "id" | "kind" | "label" | "value" | "mark" | "unread">>;
-export type RunDataGroup = Readonly<{ id: string; title: string; system?: string; fields: readonly RunDataField[] }>;
+type RunDataField = Readonly<Pick<LogField, "id" | "kind" | "label" | "value" | "mark" | "unread">>;
+type RunDataGroup = Readonly<{ id: string; title: string; system?: string; fields: readonly RunDataField[] }>;
 export type RunSummary = Readonly<{ facts: readonly Readonly<{ label: string; value: string }>[]; ended: boolean }>;
 
 export const NO_SUMMARY: RunSummary = { facts: [], ended: false };
