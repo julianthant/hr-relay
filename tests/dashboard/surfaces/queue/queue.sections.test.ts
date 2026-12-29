@@ -96,7 +96,7 @@ it("treats the people of a queued group that already works as those of a running
   await render(surfaces);
   assert.deepEqual(people(), ["FoxFailed"]);
   await render(surfaces, { wells: [queueItemKey(parent)] });
-  assert.deepEqual(["Eve", "Fox", "Gus", "Hal"].map(wordOf), [undefined, "Failed", "Queued", "Running"]);
+  assert.deepEqual(["Eve", "Fox", "Gus", "Hal"].map(wordOf), ["Done", "Failed", "Queued", "Running"]);
 });
 
 const PAUSED = { pauseControl: { state: "paused", expectedVersion: 1, command: "resume" } };
