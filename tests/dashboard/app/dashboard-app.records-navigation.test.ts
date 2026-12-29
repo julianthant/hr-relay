@@ -287,6 +287,7 @@ it("keeps a pending download, the second page and a date draft when Settings sea
     expect(view()?.settingsQuery).toBe("date");
     expect(to?.value).toBe("2026-11-18");
     expect(datesStatus()).toBe("Select up to 31 consecutive days in order");
+    expect(host.textContent).toContain("101–101 of 101");
     expect(host.textContent).not.toContain("Showing ");
     expect(dailyRecords).toHaveBeenCalledTimes(2);
   } finally {
