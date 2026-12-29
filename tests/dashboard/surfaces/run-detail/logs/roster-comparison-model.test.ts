@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import { describe, it } from "vitest";
 import { rosterComparison } from "../../../../../src/dashboard/surfaces/run-detail/logs/roster-comparison-model.js";
+import { PositiveIntSchema } from "../../../../../src/rules/identity/ids.js";
 import { ROSTER_A, ROSTER_B, servedRosterConflict } from "../../../../support/fixtures/dashboard/roster-conflict-choice.js";
 import { onboardingRosterChoice, workbookReferenceChoice } from "../../../../support/fixtures/workbook-reference-choice.js";
 
@@ -76,8 +77,8 @@ describe("the roster rows an Onboarding run compares", () => {
   it("changes its revision when the run or a source moves on", () => {
     const [first, second] = resolution.candidates;
     const moved = [
-      { ...resolution, target: { ...resolution.target, expectedVersion: 5 } },
-      { ...resolution, candidates: [first, { ...second, workbookVersion: 8 }] },
+      { ...resolution, target: { ...resolution.target, expectedVersion: PositiveIntSchema.parse(5) } },
+      { ...resolution, candidates: [first, { ...second, workbookVersion: PositiveIntSchema.parse(8) }] },
     ].map(next => rosterComparison({ ...choice, resolution: next })?.revision);
     assert.equal(new Set([rosterComparison(choice)?.revision, ...moved]).size, 3);
   });

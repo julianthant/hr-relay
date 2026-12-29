@@ -6,6 +6,7 @@ import { it } from "vitest";
 import { RunDecisionWireSchema } from "../../../../../src/models/dashboard/run-decision.js";
 import { LogDecisionBlock } from "../../../../../src/dashboard/surfaces/run-detail/logs/log-decision.js";
 import { failureCardFacts, type LogDecision } from "../../../../../src/dashboard/surfaces/run-detail/logs/log-decision-model.js";
+import { IsoInstantSchema } from "../../../../../src/rules/identity/ids.js";
 Reflect.set(globalThis, "IS_REACT_ACT_ENVIRONMENT", true);
 
 const retry = RunDecisionWireSchema.parse({ type: "failed-retryable", title: "A step failed", choiceLabel: "Next step",
@@ -81,7 +82,7 @@ it("shows the earlier save, links its run and offers no Retry step when none is 
 });
 
 it("uses the table in an answered failed card too and keeps the lines of an unconfirmed write", async () => {
-  const at = "2026-11-07T17:41:00.000Z";
+  const at = IsoInstantSchema.parse("2026-11-07T17:41:00.000Z");
   const answered: LogDecision["answered"] = { optionId: "retry", label: "Retry step", at, actor: { kind: "person", name: "Sky Example" } };
   const failed = await mount({ ...base, served: retry, answered });
   try {
