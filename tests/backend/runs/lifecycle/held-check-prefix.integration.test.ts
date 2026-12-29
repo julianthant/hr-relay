@@ -295,3 +295,21 @@ it.each(["pause", "loss"] as const)("restores Not saved after %s at the first co
   assert.deepEqual(f.children(), []);
   assert.equal(f.filing.imports(), 0);
 });
+
+it.each(["split", "before replay", "after replay"] as const)("holds Saved with in-window omission damage at %s", async damage => {
+  const { f, paused } = await pausedAfterPair("pause", 3, "Saved", true);
+  const { runId } = paused.envelope;
+  const ports = f.database.authority;
+  const { runStateFacts, timelineEvents } = ports;
+  const rows = runStateFacts.list(runId);
+  const second = rows.at(-3)?.fact, third = rows.at(-1)?.fact;
+  assert.ok(second?.kind === "step-finished" && third?.kind === "step-finished");
+  const replay = timelineEvents.page({ runId, after: 0, limit: 1000 }).find(({ payload }) =>
+    payload.kind === "checkpoint-replayed" && payload.claimGeneration === paused.claimGeneration && payload.checkpoint.nodeId === "map-contact");
+  assert.ok(replay && Date.parse(second.at) < Date.parse(replay.occurredAt) && Date.parse(replay.occurredAt) <= Date.parse(third.at));
+  const at = damage === "before replay" ? second.at : IsoInstantSchema.parse(new Date(Date.parse(third.at) + 1).toISOString());
+  const count = damage === "split" ? 1 : damage === "before replay" ? 2 : 4;
+  const changed = rows.map((row, index) => index >= rows.length - count && "execution" in row.fact ? { ...row, fact: { ...row.fact, at } } : row);
+  assert.equal(queuedCheckControl(ports, paused, descriptor), "resume");
+  assert.equal(queuedCheckControl({ ...ports, runStateFacts: { ...runStateFacts, list: id => id === runId ? changed : runStateFacts.list(id) } }, paused, descriptor), "held");
+});
