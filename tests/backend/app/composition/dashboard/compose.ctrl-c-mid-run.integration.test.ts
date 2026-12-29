@@ -525,8 +525,8 @@ it("Ctrl+C cancels health admission cleanly when its real shutdown note changes 
   using _release = { [Symbol.dispose]() { writeFileSync(join(barrier, "registry-release"), ""); } };
   await until(() => existsSync(join(barrier, "registry-reading")) || undefined, "the after-grant registry read", diagnostics, 10_000);
   assert.deepEqual(JSON.parse(readFileSync(join(barrier, "registry-reading"), "utf8")), {
-    rootSampled: true, rootUnchangedBeforeHold: true, machineLockAbsent: true,
-  });
+    parentReadyBeforeSample: true, rootSampled: true, rootUnchangedBeforeHold: true, machineLockAbsent: true,
+  }, diagnostics());
   assert.equal(child.kill("SIGINT"), true);
   await until(() => existsSync(join(barrier, "note-observed")) || undefined, "the real shutdown note publication", diagnostics, 10_000);
   assert.deepEqual(JSON.parse(readFileSync(join(barrier, "note-observed"), "utf8")), {
@@ -538,11 +538,18 @@ it("Ctrl+C cancels health admission cleanly when its real shutdown note changes 
   let exit: Awaited<typeof exited> | undefined;
   void exited.then(result => { exit = result; });
   await until(() => exit, "dashboard exit after the registry observation", diagnostics, 90_000);
+  assert.ok(existsSync(join(barrier, "admission-closed")), diagnostics());
   assert.deepEqual(JSON.parse(readFileSync(join(barrier, "admission-closed"), "utf8")), {
     helpers: 1, owned: 1, closed: 1, sent: ["lock", "grant", "cancel"], received: ["request-admission", "ready"],
     exit: { code: 0, signal: null }, healthUnchanged: true, generationUnchanged: true, notificationsUnchanged: true,
     writesUnchanged: true, witnessUnchanged: true, pinAndImageUnchanged: true, witnessLockAbsent: true,
-  });
+  }, diagnostics());
+  assert.deepEqual(readFileSync(join(barrier, "admission-events"), "utf8").trim().split("\n").map(line => JSON.parse(line)), [
+    { kind: "sent", category: "lock" }, { kind: "received", category: "request-admission" },
+    { kind: "sent", category: "grant" }, { kind: "sent", category: "cancel" },
+    { kind: "received", category: "ready" },
+    { kind: "close", cleanExit: true, noSignal: true, snapshotCompared: true },
+  ], diagnostics());
   assert.deepEqual(exit, { code: 0, signal: null }, diagnostics());
   assert.doesNotMatch(output(), /dashboardStopOrigins|unhandled-rejection|uncaught-exception|UnhandledPromiseRejection/iu);
   assert.doesNotMatch(output(), CUSTODY_FAULTS);
