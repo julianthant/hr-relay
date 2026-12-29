@@ -233,9 +233,10 @@ each bound to an exact test blob and recording its source job URL and commit. A 
 a completed file block with no failed case, every session ready and every cleanup returned;
 the enclosing job may fail or be cancelled elsewhere. Missing or malformed input fails planning.
 Counts apply only to matching, already-selected files during final landing distribution.
-Files with counts go first in descending session count, breaking ties by effective duration
-then path. Each goes to the eligible shard with the fewest known sessions, breaking ties by
-duration load then shard order. Remaining files go longest first to the lightest eligible shard.
+Files with counts go first in descending effective duration, breaking ties by higher session
+count then path. Each goes to the eligible shard with the lowest total duration, breaking ties
+by fewer sessions then shard order. Remaining files go longest first to the lightest eligible
+shard, breaking load ties by shard order.
 Eligibility preserves the ordinary unknown-file cap throughout both phases. Counts never become
 durations or change admission, `pastCap`, shard count, two-job plans, deadlines or isolation.
 Without applicable counts, distribution keeps the duration balance and cap repair above;
