@@ -25,7 +25,10 @@ import { STANDARD_WORKFLOW_ACTIONS } from "../../../../src/models/workflow/prese
 import { defineWorkflowDescriptor, type AnyWorkflowDescriptor } from "../../../../src/workflow-kit/workflow.js";
 import { flow } from "../../../../src/workflow-kit/flow.js";
 import { createDeterministicI9Driver } from "../../../../src/backend/systems/i9/driver/fake.js";
-import { taskStoreRegistry } from "../../../../src/backend/app/registries/task-registry.js";
+import { registryForTaskStores } from "../../../../src/backend/app/registries/task-store-loaders.js";
+import { I9CreateRemoteRecord as syntheticRemote } from "../../fixtures/onboarding-remote.js";
+import { syntheticI9Store } from "../../fixtures/onboarding-module.js";
+import { TASK_STORES, taskStoreRegistry } from "../../../../src/backend/app/registries/task-registry.js";
 import { runWorkerLoop } from "../../../../src/backend/runtime/workers/worker-loop.js";
 import { createWriteSequencer, type WriteSequencerRepositories } from "../../../../src/backend/runtime/writes/write-sequencer.js";
 import { RunRecordSchema } from "../../../../src/models/run/record.js";
@@ -57,7 +60,7 @@ const descriptorBase = {
   surface: { shape: "single" }, enqueue: "reject-active", actions: STANDARD_WORKFLOW_ACTIONS, surfaces: {}, details: [],
   identity: { matchKey: (input: typeof example) => input.email }, presentation: { title: (input: typeof example) => input.email }, scenarios: ["onboarding/write-transactions"],
 } as const;
-const i9Flow = () => flow(Input).branch("profile-route", {
+const i9Flow = (remote = I9CreateRemoteRecord) => flow(Input).branch("profile-route", {
     dependsOn: [], cases: { create: ["profile-create", "remote-create"], existing: ["skip-profile"] }, choose: () => "create",
   }).transaction("profile-create", {
     dependsOn: [], prepare: { uses: I9StageProfile, bind: ({ input }) => profileTarget(input) },
@@ -67,7 +70,7 @@ const i9Flow = () => flow(Input).branch("profile-route", {
     dependsOn: ["profile-create"],
     prepare: { uses: I9StageRemoteRecord, bind: ({ input, outputs }) => ({ ...profileTarget(input), startDate: input.startDate,
       profileId: outputs["profile-create"].output.receipt.profileId }) },
-    commit: { uses: I9CreateRemoteRecord, bind: ({ input, outputs }) => ({ ...profileTarget(input), startDate: input.startDate,
+    commit: { uses: remote, bind: ({ input, outputs }) => ({ ...profileTarget(input), startDate: input.startDate,
       profileId: outputs["profile-create"].output.receipt.profileId }) },
     previewBind: ({ input, dryRun }) => {
       const source = dryRun?.transactions.find(step => step.nodeId === "profile-create");
@@ -106,8 +109,8 @@ const hireTarget = (input: typeof example, profileId: string) => {
     employee: { ...OnboardingReadHirePlan.example.employee, ...person, effectiveDate: input.startDate,
       ...input.hirePosition === undefined ? {} : { positionNumber: input.hirePosition } }, expectedName, comments: "Synthetic onboarding hire" };
 };
-const combinedDescriptor = defineWorkflowDescriptor({ ...descriptorBase, id: "onboarding-write-proof", code: "owp",
-  flow: i9Flow().transaction("hire-create", {
+const combinedWriteDescriptor = (remote = I9CreateRemoteRecord) => defineWorkflowDescriptor({ ...descriptorBase, id: "onboarding-write-proof", code: "owp",
+  flow: i9Flow(remote).transaction("hire-create", {
     dependsOn: ["remote-create"], prepare: { uses: UcpathStageHire, bind: ({ input, outputs }) => hireTarget(input, outputs["remote-create"].output.receipt.profileId) },
     commit: { uses: UcpathCreateHire, bind: ({ input, outputs }) => hireTarget(input, outputs["remote-create"].output.receipt.profileId) },
     previewBind: ({ input, dryRun }) => {
@@ -154,17 +157,28 @@ const hireOnlyDescriptor = defineWorkflowDescriptor({ ...descriptorBase, id: "uc
   }).build({ schema: UcpathCreateHire.output, dependsOn: ["hire-create"], derive: ({ outputs }) => outputs["hire-create"].output }),
 });
 
-const remoteOnlyDescriptor = defineWorkflowDescriptor({
+const remoteWriteDescriptor = (remote = I9CreateRemoteRecord) => defineWorkflowDescriptor({
   ...descriptorBase, id: "i9-remote-write-proof", code: "irwp",
   flow: flow(Input).transaction("remote-create", {
     dependsOn: [],
     prepare: { uses: I9StageRemoteRecord, bind: ({ input }) => ({ ...profileTarget(input), startDate: input.startDate,
       profileId: I9RecordIdsSchema.shape.profileId.parse(input.existingProfileId) }) },
-    commit: { uses: I9CreateRemoteRecord, bind: ({ input }) => ({ ...profileTarget(input), startDate: input.startDate,
+    commit: { uses: remote, bind: ({ input }) => ({ ...profileTarget(input), startDate: input.startDate,
       profileId: I9RecordIdsSchema.shape.profileId.parse(input.existingProfileId) }) },
     dryRun: "stop-after-prepare", probePolicy: "always", probeToFenceMaxMs: 120_000,
   }).build({ schema: I9CreateRemoteRecord.output, dependsOn: ["remote-create"], derive: ({ outputs }) => outputs["remote-create"].output }),
 });
+
+const combinedDescriptor = combinedWriteDescriptor();
+const remoteOnlyDescriptor = remoteWriteDescriptor();
+const syntheticWriteDescriptor = defineWorkflowDescriptor({ ...descriptorBase,
+  flow: i9Flow(syntheticRemote).build({ schema: syntheticRemote.output, dependsOn: ["remote-create"], derive: ({ outputs }) => outputs["remote-create"].output }),
+});
+const syntheticCombinedDescriptor = combinedWriteDescriptor(syntheticRemote);
+const syntheticRemoteDescriptor = remoteWriteDescriptor(syntheticRemote);
+const syntheticStores = registryForTaskStores(TASK_STORES.map(store => store.namespace === "i9" ? syntheticI9Store : store));
+const productionWrites = { stores: taskStoreRegistry, remote: remoteOnlyDescriptor, i9: i9WriteDescriptor, combined: combinedDescriptor };
+const syntheticWrites = { stores: syntheticStores, remote: syntheticRemoteDescriptor, i9: syntheticWriteDescriptor, combined: syntheticCombinedDescriptor };
 
 function queuedRun({ descriptor, runId, itemId, attempt, dryRun, input, now, withUcpath }: Readonly<{
   descriptor: Pick<AnyWorkflowDescriptor, "id" | "version" | "contractFingerprint">; runId: string; itemId: string; attempt: number;
@@ -204,7 +218,9 @@ async function onboardingStore(disposers: (() => Promise<void>)[]) {
   return { profile, clock, database };
 }
 
-export function createOnboardingWriteWorld({ hireOnly = false, profileOnly = false }: { hireOnly?: boolean; profileOnly?: boolean } = {}) {
+export function createOnboardingWriteWorld({ hireOnly = false, profileOnly = false, syntheticRemote = false }:
+  { hireOnly?: boolean; profileOnly?: boolean; syntheticRemote?: boolean } = {}) {
+  const { stores, remote: remoteDescriptor, i9: i9Descriptor, combined } = syntheticRemote ? syntheticWrites : productionWrites;
   const disposers: (() => Promise<void>)[] = [];
   async function harness(options: DriverOptions = {}, hireOptions?: HireOptions,
     flushDiagnostics: () => Promise<void> = () => Promise.resolve(),
@@ -216,8 +232,8 @@ export function createOnboardingWriteWorld({ hireOnly = false, profileOnly = fal
     const emitter = recordingTimelineEmitter(database, clock);
     const captures: string[] = [];
     async function run(dryRun = false, input = example, itemId: string = randomUUID(), poolIndex = 1) {
-      const descriptor = profileOnly ? profileOnlyDescriptor : input.existingProfileId !== undefined ? remoteOnlyDescriptor
-        : hireOptions === undefined ? i9WriteDescriptor : hireOnly ? hireOnlyDescriptor : combinedDescriptor;
+      const descriptor = profileOnly ? profileOnlyDescriptor : input.existingProfileId !== undefined ? remoteDescriptor
+        : hireOptions === undefined ? i9Descriptor : hireOnly ? hireOnlyDescriptor : combined;
       const runId = randomUUID(), now = clock.now().toISOString();
       const attempt = database.authority.runs.nextItemAttempt({ workflow: descriptor.id, itemId });
       const ports = testWorkerPorts(database, clock, { path: profile.path, descriptor, poolIndex });
@@ -226,14 +242,14 @@ export function createOnboardingWriteWorld({ hireOnly = false, profileOnly = fal
       const record = queuedRun({ descriptor, runId, itemId, attempt, dryRun, input, now, withUcpath: hireOptions !== undefined });
       assert.equal(database.authority.runs.enqueue(record).state, "inserted");
       await runWorkerLoop({ ...ports, workflowId: WorkflowIdSchema.parse(descriptor.id), workerId: WorkerIdSchema.parse(worker.workerId),
-        descriptor, stores: taskStoreRegistry, authority: database, sessionFactory: sessions.factory,
+        descriptor, stores, authority: database, sessionFactory: sessions.factory,
         browserScreenshotCapture: { capture: async context => {
           assert.equal(context.screenshot.state, "available");
           if (context.trigger.kind === "task-point") captures.push(`${context.trigger.nodeId}:${context.trigger.boundary}`);
         } }, emitter: emitter.emitter, clock, ids, scheduler, taskDeadlineMs: 60_000, sessionAcquireMs: 20_000,
         duoCeremony: duoCeremonyGatesOver(database, clock, scheduler), heartbeatIntervalMs: 600_000, idleRepollMs: 1_000,
         log, stopSignal: new AbortController().signal, exitWhenIdle: true,
-        writeSequencerFor: manager => createWriteSequencer({ lifecycle: testRunLifecycle(database, clock), stores: taskStoreRegistry,
+        writeSequencerFor: manager => createWriteSequencer({ lifecycle: testRunLifecycle(database, clock), stores,
           authority: checkpointReads === undefined ? database : {
             authority: { ...database.authority, runCheckpoints: { ...database.authority.runCheckpoints, ...checkpointReads } },
             withAuthorityTransaction: work => database.withAuthorityTransaction(work), writes: database.writes, runLifecycle: database.runLifecycle,
@@ -246,7 +262,7 @@ export function createOnboardingWriteWorld({ hireOnly = false, profileOnly = fal
       return current;
     }
     return { database, clock, driver, hire, captures, run, example, logs: logger.entries, spans: emitter.events,
-      path: profile.path, profile, descriptor: hireOnly ? hireOnlyDescriptor : combinedDescriptor };
+      path: profile.path, profile, descriptor: profileOnly ? profileOnlyDescriptor : hireOnly ? hireOnlyDescriptor : combined };
   }
   return { harness, cleanup: async () => {
     for (const dispose of disposers.splice(0).reverse()) await dispose();

@@ -318,7 +318,8 @@ Paths are relative to `tests/support/`. Modules under `fixtures/` supply parsed 
 | `fixtures/onboarding-module.ts` | Synthetic Onboarding module with the remote I-9 task bound to its live fixture contract. |
 | `fixtures/onbase-filing-parent.ts` | Synthetic parent that files through the unchanged Emergency Contact delegate for OnBase executor tests. |
 | `helpers/backend/onbase-execution-world.ts` | Runs OnBase filings through the synthetic parent with the real executor and write sequencer. |
-| `fixtures/onboarding-remote.ts` | Remote I-9 task contract with live launch availability for synthetic tests. |
+| `fixtures/onboarding-remote.ts` | Fixture-only remote I-9 commit contract for synthetic execution; production remote creation remains preview-only. |
+| `helpers/backend/onboarding-write-world.ts` | Runs production profile-only and preview proofs, hire-only proofs, and explicitly synthetic remote write proofs in isolated stores. |
 
 ## File fixtures
 
