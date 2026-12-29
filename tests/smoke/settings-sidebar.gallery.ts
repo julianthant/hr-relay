@@ -33,13 +33,39 @@ async function sidebarBoxes(page: Page) {
   });
 }
 
-const HOVER_STYLES = ["background-color", "background-image", "color", "outline-style", "border-top-width", "box-shadow",
+const center = ({ y, height }: { y: number; height: number }) => y + height / 2;
+
+const HOVER_STYLES = ["background-color", "background-image", "color", "outline-style", "border-top-width", "border-top-color", "box-shadow",
   "opacity", "filter", "transform", "text-decoration-line"];
 
 function hoverStyles(control: Locator) {
   return control.evaluate((element, names) => {
     const style = getComputedStyle(element);
     return names.map(name => [name, style.getPropertyValue(name)]);
+  }, HOVER_STYLES);
+}
+
+function searchLook(pill: Locator) {
+  return pill.evaluate((group, names) => {
+    const part = (slot: string) => {
+      const element = group.querySelector(`[data-slot="${slot}"]`);
+      if (!element) throw new Error(`Missing ${slot}`);
+      return element;
+    };
+    const look = (element: Element, pseudo?: string) => {
+      const style = getComputedStyle(element, pseudo);
+      return Object.fromEntries(names.map(name => [name, style.getPropertyValue(name)]));
+    };
+    const box = (element: Element) => {
+      const { x, y, width, height } = element.getBoundingClientRect();
+      return [x, y, width, height];
+    };
+    const icon = part("search-field-search-icon");
+    const input = part("search-field-input");
+    return {
+      pill: look(group), icon: look(icon), input: look(input), placeholder: look(input, "::placeholder"),
+      boxes: [group, icon, input].map(box),
+    };
   }, HOVER_STYLES);
 }
 
@@ -55,8 +81,10 @@ for (const { width, sidebar } of [{ width: 1024, sidebar: 232 }, { width: 1440, 
     expect(boxes.content.x).toBe(nav.right);
     expect(boxes.headings[0].y - search.bottom).toBe(16);
     expect(boxes.headings.map((heading, index) => heading.x - nav.x + boxes.headingInsets[index])).toEqual(boxes.headings.map(() => 16));
-    expect(boxes.groups.slice(1).map((group, index) => group.y - boxes.groups[index].bottom)).toEqual(boxes.groups.slice(1).map(() => 16));
-    expect(boxes.groupRows.map((rows, index) => rows[0].y - boxes.headings[index].bottom)).toEqual(boxes.groupRows.map(() => 4));
+    expect(boxes.groups.slice(1).map((group, index) => group.y - boxes.groups[index].bottom)).toEqual([21, 21]);
+    expect(boxes.groupRows.map((rows, index) => rows[0].y - boxes.headings[index].bottom)).toEqual([9, 9, 9]);
+    expect(boxes.groupRows.map((rows, index) => center(rows[0]) - center(boxes.headings[index]))).toEqual([34, 34, 34]);
+    expect(boxes.headings.slice(1).map((heading, index) => center(heading) - center(boxes.groupRows[index].at(-1) ?? heading))).toEqual([46, 46]);
     for (const rows of boxes.groupRows) expect(rows.slice(1).map((row, index) => row.y - rows[index].y)).toEqual(rows.slice(1).map(() => 31));
     expect([boxes.back.x - nav.x, boxes.back.y - nav.y, boxes.back.height]).toEqual([8, 6, 32]);
     for (const row of boxes.rows) expect([row.x - nav.x, row.height]).toEqual([8, 30]);
@@ -141,4 +169,55 @@ test("Back to app shows a focus ring for the keyboard without a fill", { tag: "@
   await back.hover();
   await expect(back).toHaveCSS("outline-style", "solid");
   await expect(back).toHaveCSS("background-color", "rgba(0, 0, 0, 0)");
+});
+
+test("the Settings search looks the same under the pointer", { tag: "@settings" }, async ({ page }) => {
+  await mount(page, "settings/load/loading", 1440);
+  const nav = page.getByRole("navigation", { name: "Settings sections" });
+  const pill = nav.locator('[data-slot="search-field-group"]');
+  const atRest = await searchLook(pill);
+  expect(atRest.pill).toMatchObject({ "background-color": "rgba(0, 0, 0, 0)", "border-top-width": "1px", "box-shadow": "none" });
+  expect(atRest.pill["border-top-color"]).toBe(await nav.evaluate(node => getComputedStyle(node).borderRightColor));
+  await pill.hover();
+  expect(await pill.evaluate(group => group.matches(":hover"))).toBe(true);
+  expect(await searchLook(pill)).toEqual(atRest);
+});
+
+test("the Settings search keeps its focus ring, typing and clear control under the pointer", { tag: "@settings" }, async ({ page }) => {
+  await mount(page, "settings/load/loading", 1440);
+  const nav = page.getByRole("navigation", { name: "Settings sections" });
+  const pill = nav.locator('[data-slot="search-field-group"]');
+  const field = page.getByRole("searchbox", { name: "Search settings" });
+  await expect(page.getByRole("region", { name: "Settings", exact: true })).toBeFocused();
+  await pill.hover();
+  await page.keyboard.press("Tab");
+  await page.keyboard.press("Tab");
+  await expect(field).toBeFocused();
+  await expect(pill).toHaveCSS("outline-style", "solid");
+  await expect(pill).toHaveCSS("outline-width", "2px");
+  await expect(pill).toHaveCSS("background-color", "rgba(0, 0, 0, 0)");
+  await page.keyboard.type("keyboard");
+  await expect(nav.locator(".settings-search-result").first()).toContainText("Keyboard");
+  const clear = nav.getByRole("button", { name: "Clear search" });
+  await clear.hover();
+  await expect(clear).not.toHaveCSS("background-color", "rgba(0, 0, 0, 0)");
+  await clear.click();
+  await expect(field).toHaveValue("");
+  await expect(field).toBeFocused();
+  await expect(clear).toBeHidden();
+  await expect(nav.locator(".settings-nav-group")).toHaveCount(3);
+});
+
+test("a short Settings sidebar scrolls to its last section", { tag: "@settings" }, async ({ page }) => {
+  await mount(page, "settings/load/loading", 1024);
+  const nav = page.getByRole("navigation", { name: "Settings sections" });
+  const last = nav.getByRole("link", { name: "Keyboard", exact: true });
+  await expect(last).toBeInViewport({ ratio: 1 });
+  await page.evaluate(() => document.documentElement.style.setProperty("--ds-h-desktop-min", "0px"));
+  await page.setViewportSize({ width: 1024, height: 360 });
+  await expect(last).not.toBeInViewport();
+  await nav.hover();
+  await page.mouse.wheel(0, 720);
+  await expect(last).toBeInViewport({ ratio: 1 });
+  expect(await nav.evaluate(node => node.scrollTop)).toBeGreaterThan(0);
 });
