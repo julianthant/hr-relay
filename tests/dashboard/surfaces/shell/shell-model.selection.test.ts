@@ -82,7 +82,7 @@ it("sends no Settings command for the current workflow and canonically saves a d
   const initial = await client.editableSettings();
   assert.equal(initial.revision, revision);
   const preferences = createPersonPreferences("person");
-  const close = preferences.connect(client, binding, () => binding);
+  const close = preferences.connect(client, binding, () => binding, () => {});
   const ready = () => preferences.snapshot().state === "ready" ? Promise.resolve() : new Promise<void>((resolve, reject) => {
     const unsubscribe = preferences.subscribe(() => {
       const snapshot = preferences.snapshot();
