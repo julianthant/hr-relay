@@ -428,9 +428,9 @@ async function parkedHire(asserted = false) {
   return { h, run, database, hire, execution: h.rawExecution, clock: h.clock };
 }
 
-it.each([["pause", 1], ["pause", 2], ["loss", 1], ["loss", 2]] as const)(
-  "restores the Onboarding hire Check on %s only with exactly %i planned reference pairs", async (release, count) => {
-    const { h, run, database, hire, execution, clock } = await parkedHire();
+it.each(boundaries.filter(([, count]) => count <= 2).flatMap(([release, count]) => [false, true].map(asserted => ({ release, count, asserted }))))(
+  "restores hire Check on $release with asserted CRM $asserted only with exactly $count starting pairs", async ({ release, count, asserted }) => {
+    const { h, run, database, hire, execution, clock } = await parkedHire(asserted);
     const { runId, traceId } = run.envelope;
     const { parked, paused } = await pauseCheck({ database, execution, clock, run }, count, release, { stepped: true, choice: "recheck-write" });
     const ports = database.authority;
@@ -526,10 +526,11 @@ it.each(hireWalks)("restores hire Check on $release after $target with asserted 
   const first = settled(target === stage ? stage : `reference-fields-${stage}`);
   assert.ok(replay && replay.occurredAt < first);
   assert.equal(moveReplay(stage, IsoInstantSchema.parse(new Date(Date.parse(first) + 1).toISOString())), "held");
-  if (asserted) {
+  function checkAssertion() {
     const crm = replays.find(row => row.id === "crm-source")?.event;
     const at = settled("crm-source");
     assert.ok(crm && crm.occurredAt < at);
+    assert.equal(moveReplay("crm-source", settled("reference-field-review-start")), "held");
     assert.equal(moveReplay("crm-source", at), "resume");
     assert.equal(moveReplay("crm-source", IsoInstantSchema.parse(new Date(Date.parse(at) + 1).toISOString())), "held");
     const execution = `${traceId}/crm-source#${generation}.1`;
@@ -543,10 +544,12 @@ it.each(hireWalks)("restores hire Check on $release after $target with asserted 
       assert.equal(queuedCheckControl({ ...ports, ...damage(ports) }, paused, hire), "held");
     }
   }
+  if (asserted) checkAssertion();
   if (stage === "write-plan") {
     const prior = settled("reference-field-review-hire-subject");
     const lookup = replays.find(row => row.id === "i9-lookup")?.event;
-    assert.ok(enteredAt && lookup && prior < enteredAt && enteredAt < lookup.occurredAt && lookup.occurredAt < replay.occurredAt);
+    assert.ok(enteredAt && lookup);
+    assert.ok(prior < enteredAt && enteredAt < lookup.occurredAt && lookup.occurredAt < replay.occurredAt);
     assert.equal(moveReplay("i9-lookup", prior), "held");
     assert.equal(moveReplay("i9-lookup", IsoInstantSchema.parse(enteredAt)), "resume");
     const late = changePair(runId, `${traceId}/reference-field-review-hire-subject#${generation}.1`, (start, finish, facts) =>
