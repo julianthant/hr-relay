@@ -64,7 +64,7 @@ export function requireReplayProof({ database, clock }: { database: AuthorityDat
   for (const fault of ["missing replay", "missing chain", "missing record", "changed replay", "missing original"] as const) {
     const spy = intercept(fault);
     try {
-      assert.equal(database.withAuthorityTransaction(ports => queuedCheckControl(ports, paused, descriptor)), "held", fault);
+      assert.equal(database.withAuthorityTransaction((ports): ReturnType<typeof queuedCheckControl> => queuedCheckControl(ports, paused, descriptor)), "held", fault);
       assert.equal(service.resumePaused({ runId, commandId: randomUUID(), expectedVersion: paused.version }).state, "refused", fault);
       assert.deepEqual(runs.get(runId), paused);
     } finally { spy.mockRestore(); }

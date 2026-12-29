@@ -1,5 +1,6 @@
 import { runLifecycleRequestFingerprint } from "../../../../src/backend/storage/sqlite/native-lifecycle-request.js";
 import assert from "node:assert/strict";
+import { CommandIdSchema } from "../../../../src/rules/identity/ids.js";
 import { CommandAuditRecordSchema } from "../../../../src/rules/commands/command-records.js";
 import { randomUUID } from "node:crypto";
 import { join } from "node:path";
@@ -485,7 +486,7 @@ async function assertResumeEvidence(fixture: CheckFixture, { origin, resume, res
           if (id !== resume.commandId || audit?.result.state !== "applied") return audit;
           if (fault === "missing") return undefined;
           if (fault === "versions") return { ...audit, versionChanges: [] };
-          if (fault === "identity") return { ...audit, result: { ...audit.result, commandId: prior.commandId } };
+          if (fault === "identity") return { ...audit, result: { ...audit.result, commandId: CommandIdSchema.parse(prior.commandId) } };
           return { ...audit, result: { ...audit.result, affectedTargets: [] } };
         } },
       })));

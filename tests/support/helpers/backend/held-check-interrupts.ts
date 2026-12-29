@@ -160,14 +160,18 @@ export function recoverInterruptedCheck(input: { beforeRestore?: (database: Auth
         assert.deepEqual(service.claimNext(claim, () => assert.fail("held Check executed")), { state: "refused", refusal: { reason: "none-eligible" } });
       } finally { hold.mockRestore(); }
     }
-    const restored = database.authority.runs.get(runId);
-    assert.deepEqual(restored?.lifecycle, parked.lifecycle);
-    assert.equal(restored?.claimGeneration, queued.claimGeneration);
+    assertRestoredCheck(database, parked, queued);
     assert.deepEqual(database.authority.runs.listChildren(runId), children);
     assert.deepEqual(database.authority.writeAttempts.listByIntent(writeIntentId), attempts);
     const after = database.authority.writeIntents.get(writeIntentId);
     assert.ok(after?.status === "parked" && !after.recheck && after.currentAttemptId === pending.currentAttemptId);
   } finally { database.close(); }
+}
+
+function assertRestoredCheck(database: AuthorityDatabase, parked: RunRecord, queued: RunRecord) {
+  const restored = database.authority.runs.get(parked.envelope.runId);
+  assert.deepEqual(restored?.lifecycle, parked.lifecycle);
+  assert.equal(restored?.claimGeneration, queued.claimGeneration);
 }
 
 export function checkResumeSources(input: { clock: Clock; path: string; recovery?: "cold" | "held"; resolve: (id: string) => AnyWorkflowDescriptor | undefined },
@@ -189,7 +193,7 @@ export function checkResumeSources(input: { clock: Clock; path: string; recovery
     const siblings = database.authority.runs.listChildren(run.envelope.parent?.runId ?? runId);
     if (run.pause) assert.equal(queuedCheckControl(database.authority, run, resolve(workflow)), "resume");
     for (const command of commands) {
-      requireResumeSource({ database, service, run, resolve, home, claim, intents, siblings }, command);
+      requireResumeSource({ database, service, run, resolve, home, claim, intents, siblings: [...siblings] }, command);
     }
     if (input.recovery === "held") claim();
     if (input.recovery === "cold") assert.equal(coldPreflightRecheckPort(service).restoreColdPreflightRechecks([run], home), true);
@@ -257,7 +261,7 @@ export function requireTaskProof({ database, clock }: { database: Harness["datab
     const event = timelineEvents.get(id);
     const payload = event?.payload;
     if ((payload?.kind === "checkpoint-recorded" || payload?.kind === "checkpoint-replayed")
-      && payload.claimGeneration === claimGeneration && payload.checkpoint.nodeId === node) return undefined;
+      && Number(payload.claimGeneration) === claimGeneration && payload.checkpoint.nodeId === node) return undefined;
     return event;
   } } }), "held");
   assert.equal(control({ runCheckpoints: { ...runCheckpoints, get: key => key.nodeId === node ? undefined : runCheckpoints.get(key) } }), "held");

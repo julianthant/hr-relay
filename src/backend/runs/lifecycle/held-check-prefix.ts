@@ -88,12 +88,14 @@ function retainedGate(walk: Walk, node: Extract<RuntimeFlowNode, { kind: "gate" 
   }
   if (!gate || Date.parse(gate.resolvedAt) > Date.parse(walk.answer.fencedAt) || !heldGateSettlement(repositories, run, node, gate)
     || gate.result.schemaHash !== deriveSchemaHash(node.result, "output") || !node.result.safeParse(gate.result.value).success) return false;
-  if (gate.runId !== run.envelope.runId) {
-    const ref = walk.answer.continuation?.gates.find(row => row.nodeId === node.id);
-    if (!ref || ref.runId !== gate.runId || ref.gateId !== gate.gateId || ref.digest !== continuationEvidenceDigest(gate)) return false;
-  }
+  if (gate.runId !== run.envelope.runId && !inheritedGate(walk, node.id, gate)) return false;
   walk.outputs.set(node.id, gate.result.value);
   return true;
+}
+
+function inheritedGate(walk: Walk, nodeId: string, gate: NonNullable<ReturnType<typeof readContinuationGate>>) {
+  const ref = walk.answer.continuation?.gates.find(row => row.nodeId === nodeId);
+  return ref !== undefined && ref.runId === gate.runId && ref.gateId === gate.gateId && ref.digest === continuationEvidenceDigest(gate);
 }
 
 function taskScope(walk: Walk, node: RuntimeFlowNode) {
