@@ -5,12 +5,14 @@ import { afterAll, afterEach, it, vi } from "vitest";
 import { createTimelineEmitter } from "../../../../src/backend/storage/events/timeline-emitter.js";
 import { AuthorityHealthPreflightRunner } from "../../../../src/backend/storage/sqlite/authority-health-runner.js";
 import { doctorAuthorityStorage } from "../../../../src/backend/storage/sqlite/storage-doctor.js";
+import type { TimelineEventRecord } from "../../../../src/models/events/timeline.js";
 import { RunRecordSchema, type RunRecord } from "../../../../src/models/run/record.js";
 import { manualClock } from "../../../../src/rules/time/clock.js";
-import { CONFIG_SNAPSHOT, NOW } from "../../../support/fixtures/phase1c-contract-fixtures.js";
+import { CONFIG_SNAPSHOT, LATER, NOW } from "../../../support/fixtures/phase1c-contract-fixtures.js";
 import { QUEUED_RUN } from "../../../support/fixtures/phase1f-run-fixtures.js";
 import { createProfileFixtureSet } from "../../../support/helpers/admission-fixture.js";
 import { createCredentialDoctorFixtures } from "../../../support/helpers/credential-doctor-fixtures.js";
+import { bindFixtureLogFiles } from "../../../support/helpers/storage/captured-logs.js";
 import { AuthorityDatabase, doctorAuthorityStorage as doctorStore } from "../../../support/helpers/synthetic-storage-admission.js";
 
 const hashedLabels = vi.hoisted((): string[] => []);
@@ -146,4 +148,62 @@ it("formats the span source label once for an event with several diagnostics", a
   assert.match(JSON.stringify(report.spanAuthority), /precedes the prior run event timestamp/u);
   assert.match(JSON.stringify(report.spanAuthority), /spanPath does not match the run root spanPath/u);
   assert.equal(labels.length, 1);
+});
+
+function spanOrder({ cursor, payload }: TimelineEventRecord) {
+  assert.ok(payload.kind === "span");
+  return [cursor, payload.event.t, payload.event.ts];
+}
+
+it.each([
+  { position: "before", overtaken: false },
+  { position: "after", overtaken: true },
+])("checks a log-only task start delivered $position a later gate twice", async ({ overtaken }) => {
+  const profile = await profiles.create();
+  cleanups.push(() => profile.close());
+  const { stateRoot, path: authorityPath, admission } = profile;
+  const record = queuedRun();
+  const { workflow, runId, attempt, traceId } = record.envelope;
+  const database = AuthorityDatabase.open({ path: authorityPath, busyTimeoutMs: 500, migrationOwner: "task-order-test" }, { clock });
+  try {
+    database.authority.runtimeConfig.initialize(CONFIG_SNAPSHOT);
+    database.authority.runs.enqueue(record);
+    using logs = bindFixtureLogFiles(database, profile);
+    const repository = database.authority.timelineEvents;
+    const emitter = createTimelineEmitter({ repository, clock, pid: 4242 });
+    const start = { t: "span.started", kind: "task", ts: NOW, workflow, runId, attempt, traceId,
+      spanPath: `${traceId}/lookup#1.1`, parentSpanPath: traceId, name: "Lookup" };
+    const gate = gateSpan(record.envelope, LATER);
+    emitter.emit(rootEvent(record.envelope));
+    for (const event of overtaken ? [gate, start] : [start, gate]) emitter.emit(event);
+    assert.deepEqual(repository.page({ runId }).map(spanOrder), [[1, "run.queued", NOW], [2, "gate.opened", LATER]]);
+    assert.deepEqual(logs.reader.page({ runId }).map(spanOrder), overtaken
+      ? [[1, "run.queued", NOW], [2, "gate.opened", LATER], [3, "span.started", NOW]]
+      : [[1, "run.queued", NOW], [2, "span.started", NOW], [3, "gate.opened", LATER]]);
+  } finally {
+    database.close();
+  }
+
+  const options = { stateRootTrustAnchor: stateRoot, stateRoot, authorityPath, backupDirectory: join(stateRoot, "backups", "authority"), busyTimeoutMs: 500 };
+  const check = async () => {
+    const readiness = await doctorAuthorityStorage(admission, options, clock, undefined, undefined, true);
+    const report = await doctorAuthorityStorage(admission, options, clock);
+    assert.equal(readiness.authority.state, "healthy");
+    assert.equal(report.authority.state, "healthy");
+    assert.deepEqual(readiness.spanAuthority, { state: "reconciled", streamRunCount: 1, liveRunCount: 1, deleted: [] });
+    if (!overtaken) assert.deepEqual(report.spanAuthority, readiness.spanAuthority);
+    else {
+      assert.ok(report.spanAuthority.state === "degraded");
+      const { problems } = report.spanAuthority;
+      assert.equal(problems.length, 1);
+      const [problem] = problems;
+      assert.ok(problem?.state === "malformed");
+      assert.equal(problem.runId, runId);
+      assert.equal(problem.table, "span_stream");
+      assert.match(problem.summary, /^span\.started at \S+:3 precedes the prior run event timestamp$/u);
+    }
+    return report.spanAuthority;
+  };
+  const first = await check();
+  assert.deepEqual(await check(), first);
 });
