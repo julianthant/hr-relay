@@ -130,9 +130,9 @@ function GeneralRegion({ focus }: { focus: RefObject<"content" | "preserve" | un
       else if (active !== shell && !entering(active)) focus.current = "preserve";
     };
   }, [focus]);
-  return <div className="settings-takeover ml-[var(--ds-settings-sidebar-width)] flex min-h-0 flex-1">
+  return <div className="settings-takeover flex min-h-0 flex-1">
     <div id="dashboard-settings-content" ref={content} tabIndex={-1}
-      className="settings-content min-w-0 flex-1 overflow-y-auto">
+      className="settings-content ml-[var(--ds-settings-sidebar-width)] min-w-0 flex-1 overflow-y-auto">
       <DsBodyScope className="settings-tab-body">
         <GeneralLayout assistant={<AssistantLoading />}><GeneralSkeleton /></GeneralLayout>
       </DsBodyScope>

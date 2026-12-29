@@ -1,5 +1,6 @@
 import type { Page } from "@playwright/test";
 import type { DashboardPage } from "../support/helpers/dashboard/smoke/dashboard-page.js";
+import { holdSettingsCode } from "../support/helpers/dashboard/smoke/hold-dashboard-skeleton-read.js";
 import { expect, test } from "../support/helpers/dashboard/smoke/smoke-fixtures.js";
 
 const MAC = "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Relay/1.0.0 Chrome/140.0.0.0 Electron/38.0.0 Safari/537.36";
@@ -23,6 +24,15 @@ async function openHidden({ page, dashboard, address }: { page: Page; dashboard:
 
 async function top(page: Page, selector: string) {
   return (await page.locator(selector).boundingBox())?.y;
+}
+
+function settingsEdges(page: Page) {
+  return page.locator(".settings-takeover").evaluate(frame => {
+    const content = frame.querySelector(".settings-content");
+    if (!content) throw new Error("Missing Settings page");
+    const titleRow = frame.getBoundingClientRect().left + Number.parseFloat(getComputedStyle(frame, "::before").left);
+    return { titleRow, content: content.getBoundingClientRect().left };
+  });
 }
 
 async function rowCentres(page: Page) {
@@ -167,6 +177,26 @@ for (const viewport of VIEWPORTS) {
       const skip = page.getByRole("link", { name: "Skip to content" });
       await skip.focus();
       expect((await skip.boundingBox())?.x).toBe(90);
+    });
+  });
+}
+
+for (const { viewport, sidebar } of [{ viewport: VIEWPORTS[0], sidebar: 280 }, { viewport: VIEWPORTS[1], sidebar: 232 }]) {
+  test.describe(`Mac window opening Settings at ${String(viewport.width)}x${String(viewport.height)}`, () => {
+    test.use({ viewport });
+
+    test("the title row meets the sidebar edge before and after the page code arrives", async ({ dashboard, page, seeded }) => {
+      const { script } = await holdSettingsCode(page, seeded.baseUrl);
+      await openHidden({ page, dashboard, address: `${seeded.baseUrl}/?day=${seeded.day}` });
+      await (await floatSidebar(page, "Settings")).click();
+      const code = await script;
+      const sections = page.getByRole("navigation", { name: "Settings sections" });
+      await expect(page.locator("#dashboard-settings-content")).toBeVisible();
+      await expect(sections).toBeHidden();
+      expect(await settingsEdges(page)).toEqual({ titleRow: sidebar - 1, content: sidebar });
+      await code.continue();
+      await expect(sections).toBeVisible();
+      expect(await settingsEdges(page)).toEqual({ titleRow: sidebar - 1, content: sidebar });
     });
   });
 }
