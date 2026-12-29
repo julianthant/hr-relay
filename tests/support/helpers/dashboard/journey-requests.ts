@@ -75,7 +75,7 @@ export function journeyRequests(origin: string) {
       assert.equal(result.state, "applied", JSON.stringify(result));
     },
     start: async (workflowId: string, submission: Submission, options: StartOptions = {}) => (await startRuns(origin, workflowId, [submission], options))[0],
-    startBatch: (workflowId: string, submissions: readonly Submission[]) => startRuns(origin, workflowId, submissions, {}),
+    startBatch: (workflowId: string, submissions: readonly Submission[], options: StartOptions = {}) => startRuns(origin, workflowId, submissions, options),
     importSpreadsheet: (spreadsheet: Spreadsheet) => importSpreadsheet(origin, spreadsheet),
     spreadsheetRows: (libraryId: string) => spreadsheetRows(origin, libraryId),
   };

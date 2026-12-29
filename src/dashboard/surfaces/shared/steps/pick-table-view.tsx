@@ -26,6 +26,18 @@ function moveChoice(event: KeyboardEvent<HTMLButtonElement>) {
   next.click();
 }
 
+export function PickRadio({ label, selected, active, disabled, onPick, children }: {
+  label: string; selected: boolean; active: boolean; disabled: boolean; onPick: () => void; children?: ReactNode;
+}) {
+  return <button type="button" role="radio" tabIndex={active ? 0 : -1} onKeyDown={moveChoice}
+    aria-checked={selected} aria-label={label} disabled={disabled} onClick={event => { event.stopPropagation(); onPick(); }}
+    className={cn("block outline-none focus-visible:ring-2 focus-visible:ring-ui-info", selected ? "text-ui-info" : "text-ui-muted",
+      children === undefined ? "rounded-full" : "flex min-w-0 items-start gap-2 rounded-md text-left [&>svg]:mt-0.5 [&>svg]:shrink-0")}>
+    {selected ? <CircleCheck aria-hidden className="size-3.5" /> : <Circle aria-hidden className="size-3.5" />}
+    {children !== undefined && <span className="min-w-0 font-medium text-ui-primary">{children}</span>}
+  </button>;
+}
+
 function TypedCell({ typed, span, disabled, onText }: { typed: PickTyped; span: number; disabled: boolean; onText: (value: string) => void }) {
   return <TD colSpan={span} className="px-0 py-1"><div className="sticky left-9 flex w-[calc(100cqw-2.25rem)] items-center justify-between gap-2 pr-2">
     <span className="whitespace-normal font-medium text-ui-primary">{typed.label}</span>
@@ -43,10 +55,7 @@ export function PickTableView({ title, columns, rows, typed, chosen, onChoose, o
     const selected = chosen === id;
     const pick = () => { if (!disabled) onChoose(id); };
     return <TR key={id} selected={selected} interactive={!disabled && !selected} onClick={pick}>
-      <TableMark className="ds-table-held"><button type="button" role="radio" tabIndex={active === id ? 0 : -1} onKeyDown={moveChoice}
-        aria-checked={selected} aria-label={label} disabled={disabled} onClick={event => { event.stopPropagation(); pick(); }}
-        className={cn("block rounded-full outline-none focus-visible:ring-2 focus-visible:ring-ui-info", selected ? "text-ui-info" : "text-ui-muted")}>
-        {selected ? <CircleCheck aria-hidden className="size-3.5" /> : <Circle aria-hidden className="size-3.5" />}</button></TableMark>
+      <TableMark className="ds-table-held"><PickRadio label={label} selected={selected} active={active === id} disabled={disabled} onPick={pick} /></TableMark>
       {cells}
     </TR>;
   };

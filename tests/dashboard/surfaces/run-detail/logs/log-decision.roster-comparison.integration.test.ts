@@ -1,0 +1,72 @@
+// @vitest-environment jsdom
+import assert from "node:assert/strict";
+import { act } from "react";
+import { afterEach, it } from "vitest";
+import { ONBOARDING_ROSTER_FIELDS, OnboardingRosterChoiceSchema } from "../../../../../src/models/workflows/onboarding/roster.js";
+import { buttonsIn, createRunJourneyWorld } from "../../../../support/helpers/dashboard/run-journey-world.js";
+import { JOURNEY_HIRE_EMAIL } from "../../../../support/helpers/onboarding-journey-data.js";
+
+const NEXT_EMAIL = "next.hire@example.test";
+const FIRST = '"Roster A" · People · Row 12';
+const SECOND = '"Roster B" · People · Row 8';
+const row = (email: string, fullName: string) => [email, fullName, null, null, null];
+const others = (count: number, list: string) => Array.from({ length: count }, (_, index) => row(`${list}${String(index)}@example.test`, "Another Hire"));
+const ROSTER_A = [...others(10, "a"), row(JOURNEY_HIRE_EMAIL, "Fixture Marie Hire"), row(NEXT_EMAIL, "Next Hire")];
+const ROSTER_B = [...others(6, "b"), row(JOURNEY_HIRE_EMAIL, "Fixture Maria Hire"), row(NEXT_EMAIL, "Nest Hire")];
+const world = createRunJourneyWorld();
+afterEach(world.cleanup, 60_000);
+
+const card = () => document.querySelector<HTMLFormElement>('[data-decision-state="review"] form[aria-label="Which row should Relay use?"]');
+const reviewCard = () => document.querySelector('[data-decision-state="review"] form[aria-label="Review before writing"]');
+const lines = (table: string) => [...card()?.querySelectorAll("table") ?? []].filter(node => node.getAttribute("aria-label") === table).flatMap(node => [...node.querySelectorAll("tbody tr")])
+  .map(line => [...line.querySelectorAll("th, td")].map(cell => cell.textContent));
+const chosen = () => [...card()?.querySelectorAll('[role="radio"][aria-checked="true"]') ?? []].map(radio => radio.getAttribute("aria-label"));
+const shownRun = () => new URLSearchParams(window.location.search).get("run");
+
+it("compares one hire's two roster rows, stores the exact row picked and moves to the next hire in the group", async () => {
+  const relay = await world.open();
+  const roster = (name: string, rows: typeof ROSTER_A) => relay.importSpreadsheet({ name, sheet: "People", fields: ONBOARDING_ROSTER_FIELDS, rows });
+  const [first, second] = [await roster("Roster A", ROSTER_A), await roster("Roster B", ROSTER_B)];
+  const submissions = [JOURNEY_HIRE_EMAIL, NEXT_EMAIL].map(email => ({ email, mode: "new-hire", configuredJobEndDate: "06/30/2027" }));
+  const [runId, nextRunId] = await relay.startBatch("onboarding", submissions, {
+    workbookReferences: [1, 2].flatMap(entry => [first, second].map(source => ({ ...source, entry }))),
+  });
+  await relay.waitingOnAnswer(runId);
+  await relay.waitingOnAnswer(nextRunId);
+  await relay.groupBatch(relay.stored.batch(runId));
+  await relay.show(runId);
+
+  await relay.waitFor(() => card()?.querySelector('[role="radio"]:enabled'), "the row question to accept an answer");
+  assert.deepEqual(lines("Roster rows compared"), [
+    ["Row", FIRST, SECOND],
+    ["Legal name", "Fixture Marie Hire (differs)", "Fixture Maria Hire (differs)"],
+    ["Full row", "Show", "Show"],
+  ]);
+  assert.deepEqual(chosen(), []);
+  assert.equal(buttonsIn(card() ?? document).find(button => button.textContent === "Confirm")?.disabled, true);
+
+  await relay.pick(card, SECOND);
+  await relay.press(card, new RegExp(`^Show ${FIRST}$`, "u"));
+  assert.deepEqual(lines(FIRST).slice(0, 2), [["Email", JOURNEY_HIRE_EMAIL], ["Legal name", "Fixture Marie Hire"]]);
+  assert.deepEqual(chosen(), [SECOND], "reading the other row keeps the pick");
+  assert.deepEqual(relay.stored.gateAnswers(runId), [], "nothing is stored before the operator confirms");
+  await relay.press(card, /^Confirm$/u);
+
+  await relay.waitFor(reviewCard, "the hire review that follows the roster row");
+  const [answer, ...later] = relay.stored.gateAnswers(runId);
+  assert.deepEqual(later, []);
+  assert.equal(answer.gateId, "roster-choice");
+  const { binding, references } = OnboardingRosterChoiceSchema.parse(answer.answer).row;
+  assert.deepEqual([binding.workbookId, binding.workbookVersion, binding.sheetId, binding.rowId, binding.rowKey.email, references.legalName],
+    [second.libraryId, second.expectedVersion, second.sheetId, "row-8", JOURNEY_HIRE_EMAIL, "Fixture Maria Hire"]);
+
+  await act(async () => { document.body.dispatchEvent(new KeyboardEvent("keydown", { key: "n", bubbles: true, cancelable: true })); });
+  await relay.waitFor(() => shownRun() === nextRunId ? true : undefined, "the next hire in the group");
+  await relay.waitFor(() => card()?.textContent?.includes("Nest Hire") === true ? true : undefined, "the next hire's own rows");
+  assert.deepEqual(chosen(), [], "the last hire's pick does not carry over");
+  assert.deepEqual(relay.stored.gateAnswers(nextRunId), []);
+  assert.equal(relay.stored.writeIntents(), 0);
+  assert.deepEqual(relay.stored.writeAttempts(), []);
+  assert.deepEqual(await relay.spreadsheetRows(first.libraryId), ROSTER_A);
+  assert.deepEqual(await relay.spreadsheetRows(second.libraryId), ROSTER_B);
+}, 180_000);

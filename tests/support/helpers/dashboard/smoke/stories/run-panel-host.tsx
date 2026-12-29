@@ -8,6 +8,7 @@ import { LogPanel } from "../../../../../../src/dashboard/surfaces/run-detail/lo
 import type { LogStep } from "../../../../../../src/dashboard/surfaces/run-detail/logs/log-feed-model.js";
 import type { LogTimelineStage } from "../../../../../../src/dashboard/surfaces/run-detail/logs/log-timeline-model.js";
 import { OperatorLabelContext } from "../../../../../../src/dashboard/state/operator-label.js";
+import { ROSTER_CONFLICT_RUN } from "../../../../fixtures/dashboard/roster-conflict-run.js";
 import { withInlineCaptures } from "../../../../fixtures/dashboard/run-panel-story-fixtures.js";
 import type { Story } from "../story-catalogue.js";
 import { StoryFrame } from "./story-frame.js";
@@ -72,4 +73,9 @@ export function duoPanel(timeline: readonly LogTimelineStage[], nowIso: string):
   const view = claimedLogView({ steps, timeline }, { time, duo: { system: "CRM", since, nowIso } });
   const row = queueStoryRow("running", 44, { operatorWait: { state: "present", kind: "duo", system: "crm", since } });
   return panel("A run waiting for the Duo sign-in", { ...view, status: <RunStateChips row={row} /> });
+}
+
+export function rosterPanel(title: string): Story {
+  const row = queueStoryRow("awaiting-approval", 45, { workflowId: "onboarding", title: ROSTER_CONFLICT_RUN.name });
+  return panel(title, { ...ROSTER_CONFLICT_RUN, status: <RunStateChips row={row} /> }, DECISION_READY);
 }

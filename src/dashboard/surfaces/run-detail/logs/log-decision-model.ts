@@ -2,6 +2,7 @@ import { exactVerified, type UcpathFoundPresentation } from "./ucpath-found-mode
 import type { CandidateTableWire, DecisionAnswerWire, DecisionOptionWire, RunDecisionWire } from "../../../../models/dashboard/run-decision.js";
 import type { FailureDisplaySchema } from "../../../../models/dashboard/failure-display.js";
 import type { LogScreenshot } from "./log-feed-model.js";
+import type { RosterComparison } from "./roster-comparison-model.js";
 import type { z } from "zod";
 import { createContext, useContext, useState } from "react";
 
@@ -28,6 +29,7 @@ export type LogDecision = Readonly<{
   unavailableCapture?: string;
   footer?: string;
   served?: RunDecisionWire;
+  rosterComparison?: RosterComparison;
   answered?: DecisionAnswerWire;
   answerNoun?: string;
   answeredInput?: string;
