@@ -1100,10 +1100,10 @@ Origin-wide browser preferences are never read or adopted.
 
 Spreadsheets lists the served library and workflow outputs. The list supports search, tag filters and pinning. An opened workbook shows one row with the search and the worksheet picker above the grid, and a Columns panel beside it. A read-only workbook, including one with formulas or formatting Relay cannot edit, has Columns in that row instead of the panel. For formulas or formatting, the region around the grid describes the reason to screen readers. Mapping edits use revision-bound saves, and eligible worksheets with matching headers can copy a mapping. The view retains the workbook header while serving the opening, loaded or failed grid.
 Records is a read-only page of its own in Settings, under Spreadsheets. `app/dashboard-takeovers.tsx` loads it from
-`surfaces/spreadsheets/design/daily-records.tsx`. Choose a workflow and one day or range of up to
+`surfaces/spreadsheets/design/daily-records.tsx`. Choose any workflows and results and one day or range of up to
 31 Pacific days through today. The workflow choice includes declared workflows in every month. The page
-keeps the server's order, newest first over all workflows, and names the person on every row.
-The table follows the toolbar directly unless Custom date adds Start and End fields. A live region
+keeps the server's order, newest first unless a column name sorts it, and names the person on every row.
+Custom date opens Start and End in a popover at the dates menu, which shows the range when closed. A live region
 announces record and person counts. While earlier rows remain on screen, the Result header shows
 a spinner named “Searching records” for a search or “Previous result” for a page change or refresh.
 When records are not fully identified, the info button beside
@@ -1115,7 +1115,7 @@ unverified identities, older evidence, and identified people whose labels are un
 a row for its evidence, copy the run ID or open Logs at the served run partition. Closed rows and their
 button labels omit job numbers. Open evidence and exports include the job when available.
 
-The URL retains the page, workflow, month, dates and result for Back from Logs. Records
+The URL retains the page, workflows, month, dates, results and sort for Back from Logs. Records
 saves its initial dates in its own history entry, and opening Records from Settings or Search starts
 from today again. The server decides whether a date is in the future, and a refused date shows
 "Choose dates through today (Pacific)" without Retry. Today reads the later of the
@@ -1132,13 +1132,15 @@ resumes. Hiding the window leaves an explicit download alone. A new or cleared
 search starts at the first page. An export sends the search text in its request body, never in the address. A pending download disables paging.
 Changing the trimmed search cancels pending reads and downloads immediately. Paging and Export stay
 disabled until the new results arrive. Export also stays disabled while custom dates differ from the
-loaded dates. Changing Records filters invalidates paging and downloads. Settings search leaves them intact. A failed read or
+loaded dates. Changing Records filters or the sort invalidates paging and downloads.
+A sort keeps the old rows until the answer arrives. Choosing one workflow removes the Workflow column and a sort on it.
+Export covers exactly one workflow. With none or several chosen, its menu asks for one first and keeps the chosen results. Settings search leaves them intact. A failed read or
 a stale digest hides the previous results and disables exports until the operator reads again. A failed
 export keeps them. An unreadable run message includes the workflow when available and omits the run ID.
 Open Logs opens that exact run.
 Retry shows loading without previous rows or an empty message. Export waits for current workflow choices. Opening Records again reads it again.
 Day and range downloads include every matching page and are disabled when the selection is empty.
-Workbook exports include all retained dates for the selected workflow, result and search, even from an
+Workbook exports include all retained dates for the selected workflow, results and search, even from an
 empty day. Export is off when no records are retained at all. Exports require an installed dashboard and verify the attachment against the current
 selection digest before saving. OCR Records remains in run review.
 
