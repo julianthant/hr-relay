@@ -172,13 +172,13 @@ function maskedDifferent(actual: unknown, expected: unknown) {
 export function assertShutdownRefusal(barrier: string, exit: unknown, output: string) {
   const events = readFileSync(join(barrier, "admission-events"), "utf8").trim().split("\n");
   const terminal = z.strictObject({
-    phase: z.enum(["monitor-rejection", "monitor-exception", "rejection-event"]),
+    phase: z.literal("handled-refusal"),
     runtimeFailed: z.boolean(), raceFailed: z.boolean(), lifetimeFailed: z.boolean(),
     sameRuntime: z.boolean(), sameRace: z.boolean(), sameLifetime: z.boolean(),
   }).safeParse(json(events[events.length - 1] ?? ""));
   assert.ok(terminal.success, "foreign refusal terminal evidence required");
   assert.deepEqual(terminal.data, {
-    phase: "monitor-rejection", runtimeFailed: true, raceFailed: false, lifetimeFailed: false,
+    phase: "handled-refusal", runtimeFailed: true, raceFailed: false, lifetimeFailed: false,
     sameRuntime: true, sameRace: false, sameLifetime: false,
   });
   const value: unknown = json(readFileSync(join(barrier, "admission-closed"), "utf8"));
@@ -189,7 +189,31 @@ export function assertShutdownRefusal(barrier: string, exit: unknown, output: st
     writesUnchanged: true, witnessUnchanged: false, pinAndImageUnchanged: false, witnessLockAbsent: true,
   });
   maskedEqual(exit, { code: 1, signal: null });
+  assertRefusalOutput(output);
+  for (const diagnostic of [
+    { area: "dashboard-shutdown", reason: "stream-close" },
+    { message: "shutdown diagnostic unavailable", step: "read-lane-force-terminated" },
+  ]) {
+    assert.throws(() => assertRefusalOutput(`${output}\n${JSON.stringify(diagnostic)}\n`), /unexpected shutdown step failure/u);
+  }
+}
+
+function assertRefusalOutput(output: string) {
+  assert.ok(!/"area":"dashboard-shutdown"|shutdown diagnostic unavailable/u.test(output), "unexpected shutdown step failure");
   assert.match(output, /Witness admission refused with admission and lifetime held/u);
   assert.match(output, /dashboardStopOrigins/u);
+  const origins = output.split("\n").filter(line => line.startsWith('{"dashboardStopOrigins":'));
+  assert.equal(origins.length, 1);
+  const stop = z.strictObject({ dashboardStopOrigins: z.array(z.string()) }).parse(json(origins[0] ?? ""));
+  const health = stop.dashboardStopOrigins[8];
+  assert.ok(health === "health-active-stop" || health === "health-prepared-stop");
+  const order = stop.dashboardStopOrigins.at(-1);
+  assert.ok(order === "witness-reply-before-stop" || order === "witness-reply-after-stop");
+  maskedEqual(stop.dashboardStopOrigins, [
+    "custody-unproved", "custody-unproved", "custody-unproved", "authority-source-closure-unproved",
+    "witness-write-admission-release-unproved", "witness-write-admission-exited", "health-observation-stopped", "witness-write-exit-code-1",
+    health, "witness-admitting", "witness-disconnect-observed", "witness-failed-reply-received", "witness-filtered-1",
+    "witness-stage-profile-registry", "witness-registry-observation-changed", order,
+  ]);
   assert.doesNotMatch(output, /unhandled-rejection|uncaught-exception|UnhandledPromiseRejection|"phase":"(?:closing store|backing up|done)"/iu);
 }

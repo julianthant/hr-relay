@@ -1,5 +1,6 @@
 import { z } from "zod";
 import { dashboardStopCauses } from "../../../../src/backend/app/bootstrap/process-crash.js";
+import { RuntimeCustodyUncertainError } from "../../../../src/backend/storage/maintenance/startup-person-stores.js";
 import { AuthoritySourceClosureUnprovedError } from "../../../../src/backend/storage/source-closure.js";
 import { WitnessFailureStageSchema, WitnessRegistryRefusalSchema } from "../../../../src/backend/storage/sqlite/witness-write-client.js";
 
@@ -53,4 +54,30 @@ export function dashboardStopOrigins(error: unknown) {
     current = current.cause;
   }
   return origins;
+}
+
+function plainError(value: unknown, message: string): value is Error {
+  return value instanceof Error && value.constructor === Error && value.message === message;
+}
+
+export function isShutdownRefusal(error: RuntimeCustodyUncertainError) {
+  let current: unknown = error;
+  for (let depth = 0; depth < 3; depth++) {
+    if (!(current instanceof RuntimeCustodyUncertainError) || current.errors.length !== 1 || current.errors[0] !== current.cause) return false;
+    current = current.cause;
+  }
+  if (!(current instanceof AuthoritySourceClosureUnprovedError) || current.errors.length !== 3) return false;
+  const errors: readonly unknown[] = current.errors;
+  const [release, exit, cancellation] = errors;
+  if (current.cause !== release || !plainError(release, "witness-write-admission-release-unproved") || release.cause !== undefined) return false;
+  if (!plainError(cancellation, "health-observation-stopped") || cancellation.cause !== undefined || healthStop(cancellation) === undefined) return false;
+  return isRegistryExit(exit) && dashboardStopOrigins(error).includes("witness-registry-observation-changed");
+}
+
+function isRegistryExit(exit: unknown) {
+  if (!plainError(exit, "witness-write-admission-exited")) return false;
+  const code = exit.cause;
+  if (!plainError(code, "witness-write-exit-code-1") || !("code" in code) || code.code !== "WITNESS_WRITE_EXIT_CODE_1") return false;
+  const helper = code.cause;
+  return plainError(helper, "runtime-control") && "code" in helper && helper.code === "RUNTIME_CONTROL" && helper.cause === undefined;
 }
