@@ -81,7 +81,13 @@ export function activeState(person: RuntimeAdmission) {
   try {
     return authority.withAuthorityReadSnapshot(() => {
       const saved = readBootSettings(authority.authority);
-      return { paths: activeSettingsConfig(authority.authority).paths, saved: saved.settings, revision: saved.revision,
+      const current = authority.authority.settingsCurrent.get();
+      const history = current && {
+        current,
+        command: authority.authority.commands.getSettingsHistory(current.commandId),
+        audit: authority.authority.commandAudits.findSettingsHistory(current.commandId),
+      };
+      return { history, paths: activeSettingsConfig(authority.authority).paths, saved: saved.settings, revision: saved.revision,
         active: authority.authority.runtimeConfig.get(), admission: authority.authority.runs.admission(),
         runs: authority.authority.runs.listNonTerminal() };
     });

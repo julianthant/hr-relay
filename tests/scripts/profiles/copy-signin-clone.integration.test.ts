@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
 import { existsSync, linkSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { join, sep } from "node:path";
+import { dirname, join, sep } from "node:path";
 import { afterEach, it, vi } from "vitest";
 import { adoptDisposableCopy } from "../../../scripts/profiles/copy-signin-clone.js";
 import { copyDisposableProfile, rebindControlWorkspace } from "../../../scripts/verify/prelogin-rehearsal.js";
@@ -26,6 +26,27 @@ const copy = vi.hoisted((): { workspace: string | undefined } => {
   process.env.RELAY_RUNTIME_PROFILE = "development";
   return { workspace: undefined };
 });
+const access = vi.hoisted(() => ({ directory: "", attempts: 0 }));
+vi.mock("node:fs", async importOriginal => {
+  const fs = await importOriginal<typeof import("node:fs")>();
+  const observed: Record<string, unknown> = {};
+  const entries: [string, unknown][] = Object.entries(fs);
+  for (const [name, operation] of entries) {
+    if (!name.endsWith("Sync") || typeof operation !== "function") continue;
+    observed[name] = new Proxy(operation, {
+      apply(target, receiver, args: unknown[]) {
+        const directory = access.directory;
+        if (directory && args.some(arg => typeof arg === "string" && (arg === directory || arg.startsWith(directory + sep)))) {
+          access.attempts++;
+          throw new Error("external copy target accessed");
+        }
+        return Reflect.apply(target, receiver, args);
+      },
+    });
+  }
+  return { ...fs, ...observed };
+});
+
 vi.mock("../../../src/backend/app/config/runtime-isolation.js", async importOriginal => {
   const actual = await importOriginal<typeof import("../../../src/backend/app/config/runtime-isolation.js")>();
   return { ...actual, get disposableProfileWorkspace() { return copy.workspace; },
@@ -92,6 +113,17 @@ async function refuseLaunch(profileId: string, message: string): Promise<ReturnT
   return after;
 }
 
+async function refuseWithoutAccess(profileId: string, directory: string) {
+  access.attempts = 0;
+  access.directory = directory;
+  try {
+    return await refuseLaunch(profileId, "copy-signin-external-settings-path-refused");
+  } finally {
+    access.directory = "";
+    assert.equal(access.attempts, 0);
+  }
+}
+
 async function withStoppedCopy(work: (stopped: Readonly<{ profileId: string; root: string }>) => Promise<void>, hold: "shutdown" | "update" = "shutdown",
   paths?: (workspace: string) => Record<string, string>): Promise<void> {
   const root = realpathSync(mkdtempSync(join(tmpdir(), "relay-signin-copy-")));
@@ -153,17 +185,52 @@ it.each(["update", "logout"] as const)("stops the reopen of an adjusted copy wit
   });
 });
 
-it("stops the reopen of an adjusted copy whose saved downloads folder leaves the copy", async () => {
+const savedPaths = ["reportsDir", "downloadsDir", "onboardingDocsDir", "i9CheckTrackerPath", "duoExtensionDir"] as const;
+type SavedPath = typeof savedPaths[number];
+
+const manifest = JSON.stringify({ manifest_version: 3, name: "synthetic" });
+
+function outsideSettings(directory: string, keys: readonly SavedPath[]) {
+  mkdirSync(directory, { mode: 0o700 });
+  const paths: Partial<Record<SavedPath, string>> = {};
+  for (const key of keys) {
+    const target = join(directory, key === "i9CheckTrackerPath" ? "tracker.xlsx" : key);
+    paths[key] = target;
+    if (key === "i9CheckTrackerPath") writeFileSync(target, "original");
+    else mkdirSync(target, { mode: 0o700 });
+    if (key === "duoExtensionDir") {
+      writeFileSync(join(target, "workflow-manifest.json"), manifest, { mode: 0o600 });
+    }
+  }
+  return paths;
+}
+
+const overrides = [...savedPaths, "all"] as const;
+const refusals = overrides.flatMap(key => ["first start", "reopen"].map(stage => ({ key, stage })));
+
+it.each(refusals)("refuses external $key on $stage before activation or access to the target", async ({ key, stage }) => {
+  const keys: readonly SavedPath[] = key === "all" ? savedPaths : [key];
+  const prepare = (root: string) => outsideSettings(join(root, "copy-external"), keys);
   await withStoppedCopy(async ({ profileId, root }) => {
-    const downloadsDir = join(root, "downloads");
-    mkdirSync(downloadsDir, { mode: 0o700 });
-    await start(adoptDisposableCopy, machine => {
-      mount(machine);
-      withPerson(machine, profileId, person => { saveSettings(person, { downloadsDir }); });
-    });
-    const { saved } = await refuseLaunch(profileId, "copy-signin-external-settings-path-refused");
-    assert.equal(saved.paths?.downloadsDir, downloadsDir);
-  });
+    const outside = join(root, "copy-external");
+    if (stage === "reopen") {
+      const paths = prepare(root);
+      await start(adoptDisposableCopy, machine => {
+        mount(machine);
+        withPerson(machine, profileId, person => { saveSettings(person, paths); });
+      });
+    }
+    const contents = () => readdirSync(outside, { recursive: true, encoding: "utf8" }).sort();
+    const before = contents();
+    const { saved, history } = await refuseWithoutAccess(profileId, outside);
+    assert.ok(history?.command && history.audit);
+    for (const name of keys) {
+      assert.equal(saved.paths?.[name], join(outside, name === "i9CheckTrackerPath" ? "tracker.xlsx" : name));
+    }
+    assert.deepEqual(contents(), before);
+    if (keys.includes("i9CheckTrackerPath")) assert.equal(readFileSync(join(outside, "tracker.xlsx"), "utf8"), "original");
+    if (keys.includes("duoExtensionDir")) assert.equal(readFileSync(join(outside, "duoExtensionDir", "workflow-manifest.json"), "utf8"), manifest);
+  }, "shutdown", stage === "first start" ? workspace => prepare(dirname(workspace)) : undefined);
 });
 
 type Registry = ProfileRegistryDocument;
