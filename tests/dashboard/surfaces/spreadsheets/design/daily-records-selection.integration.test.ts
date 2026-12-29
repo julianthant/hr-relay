@@ -206,22 +206,64 @@ it("exports one workflow with its result group in the chosen order and never sev
     expect(downloads).toHaveLength(1);
   }, cancelRuns([5000, 5001, 5002, 5004])));
 
+const press = (host: HTMLElement, label: string) =>
+  act(async () => [...host.querySelectorAll("button")].find(button => button.textContent?.trim() === label)?.click());
+const activeSort = (host: HTMLElement) => [...host.querySelectorAll('th[aria-sort="ascending"], th[aria-sort="descending"]')]
+  .map(cell => `${cell.textContent} ${cell.getAttribute("aria-sort")}`);
+
+it("orders the stored records by Result and returns to the server's newest-first order", () =>
+  withSearchableRecords(async world => {
+    const { host, view } = world;
+    const names = () => [...host.querySelectorAll("tbody th")].slice(0, 3).map(cell => cell.textContent);
+    const newest = ["Example, Person 102", "Example, Person 101", "Example, Person 100"];
+    await vi.waitFor(() => expect(names()).toEqual(newest));
+    expect(activeSort(host)).toEqual([]);
+    const steps = [
+      { sort: { sort: "result-desc" }, active: ["Result descending"], first: newest },
+      { sort: { sort: "result-asc" }, active: ["Result ascending"], first: ["Example, Person 2", "Example, Person 1", "O'Example, José María"] },
+      { sort: {}, active: [], first: newest },
+    ];
+    for (const { sort, active, first } of steps) {
+      await press(host, "Result");
+      await vi.waitFor(() => expect(activeSort(host)).toEqual(active));
+      expect(names()).toEqual(first);
+      expect(lastRead(world).sent).toEqual({ ...DAY, ...sort });
+      expect(view().dailyRecords).toEqual({ ...DAY, ...sort });
+    }
+  }, { prepare: cancelRuns([5000, 5001, 5002]) }));
+
+it("keeps the second page on screen while Time returns to page 1 in the same order", () =>
+  withSearchableRecords(async world => {
+    const { host, hold } = world;
+    await vi.waitFor(() => expect(host.textContent).toContain(`1–100 of ${RECORDS_ON_FILE}`));
+    await press(host, "Next");
+    await vi.waitFor(() => expect(host.textContent).toContain(`101–${RECORDS_ON_FILE} of ${RECORDS_ON_FILE}`));
+    const release = hold();
+    await press(host, "Time");
+    expect(host.textContent).toContain(`101–${RECORDS_ON_FILE} of ${RECORDS_ON_FILE}`);
+    expect(host.querySelectorAll("tbody th")).toHaveLength(3);
+    expect(activeSort(host)).toEqual([]);
+    await release();
+    await vi.waitFor(() => expect(host.textContent).toContain(`1–100 of ${RECORDS_ON_FILE}`));
+    expect(activeSort(host)).toEqual(["Time descending"]);
+    expect(lastRead(world).sent).toEqual(DAY);
+  }));
+
 it("returns to the first row after a sort without moving sideways and resets both on a page turn", () =>
   withSearchableRecords(async ({ host, hold }) => {
-    const press = (label: string) => act(async () => [...host.querySelectorAll("button")].find(button => button.textContent?.trim() === label)?.click());
     await vi.waitFor(() => expect(host.textContent).toContain(`1–100 of ${RECORDS_ON_FILE}`));
     const frame = host.querySelector('[aria-label="Daily record worksheet"]')?.closest(".records-frame");
     if (!frame) throw new Error("the Records table has no frame");
     const position = () => ({ top: frame.scrollTop, left: frame.scrollLeft });
     Object.assign(frame, { scrollTop: 900, scrollLeft: 240 });
     const release = hold();
-    await press("Time");
+    await press(host, "Person");
     expect(position()).toEqual({ top: 900, left: 240 });
-    expect(host.querySelector('th[aria-sort="descending"]')?.textContent).toBe("Time");
+    expect(activeSort(host)).toEqual([]);
     await release();
-    await vi.waitFor(() => expect(host.querySelector('th[aria-sort="ascending"]')?.textContent).toBe("Time"));
+    await vi.waitFor(() => expect(activeSort(host)).toEqual(["Person descending"]));
     expect(position()).toEqual({ top: 0, left: 240 });
-    await press("Next");
+    await press(host, "Next");
     await vi.waitFor(() => expect(host.textContent).toContain(`101–${RECORDS_ON_FILE} of ${RECORDS_ON_FILE}`));
     expect(position()).toEqual({ top: 0, left: 0 });
   }));

@@ -205,13 +205,13 @@ it('shows selection totals, expands evidence, opens Logs and binds paging and ex
     assert.equal(exportDailyRecords.mock.calls.length, 3);
     await click(button('Export'));
     assert.equal(button('Open Logs')?.getAttribute('aria-disabled'), 'true');
-    assert.match(host.textContent ?? '', /Previous result/u);
-    assert.deepEqual([...host.querySelectorAll('thead .records-result [role="status"]:not(.sr-only)')].map(node => node.textContent), ['Previous result']);
+    assert.equal(host.querySelector('thead .records-result')?.textContent, 'Result');
+    assert.deepEqual([...host.querySelectorAll('thead .records-result [role="status"]')].map(node => node.getAttribute('aria-label')), ['Updating records']);
     await click(button('Open Logs'));
     assert.equal(onOpenRun.mock.calls.length, 2);
     await chooseRecordFilter(host, 'Result', 'Failed');
     await vi.waitFor(() => assert.match(host.textContent ?? '', /1 record · 1 person/u));
-    assert.doesNotMatch(host.textContent ?? '', /Previous result|Updating results|Searching records/u);
+    assert.doesNotMatch(host.textContent ?? '', /Previous result/u);
     assert.ok(!host.querySelector('thead [role="status"]'));
     await verifyRangeExportAfterStalePage();
     const pendingDownload = Promise.withResolvers<Awaited<ReturnType<typeof exportDailyRecords>>>();

@@ -10,7 +10,7 @@ import { DashboardClientProvider } from "../../../../../src/dashboard/state/clie
 import { createServedClock, ServedClockContext } from "../../../../../src/dashboard/state/served-clock.js";
 import { DailyRecords } from "../../../../../src/dashboard/surfaces/spreadsheets/design/daily-records.js";
 import type { DailyRecordsQuery, DailyRecordsWire } from "../../../../../src/models/dashboard/daily-records.js";
-import { dailyRecordsFixture, RECORD_DIGEST } from "../../../../support/fixtures/dashboard/daily-records-fixture.js";
+import { dailyRecordsFixture, RECORD_DIGEST, RECORDS_STALE } from "../../../../support/fixtures/dashboard/daily-records-fixture.js";
 import { peopleRecordsFixture } from "../../../../support/fixtures/dashboard/daily-records-people-fixture.js";
 import { sheetsStoryServer } from "../../../../support/fixtures/dashboard/spreadsheets-story-fixtures.js";
 import { checkedChoices, chooseRecordFilter, filterChoices, filterLabel, toggleRecordFilter } from "../../../../support/helpers/dashboard/records-filters.js";
@@ -28,6 +28,10 @@ const button = (host: HTMLElement, label: string) => {
   assert.ok(found, `there is no ${label} button`);
   return found;
 };
+const activeSorts = (host: HTMLElement) => sorts(host).filter(entry => !entry.endsWith(" none"));
+const arrows = (host: HTMLElement) => [...host.querySelectorAll("thead th[aria-sort] button svg:not(.invisible)")].map(arrow => arrow.closest("th")?.textContent);
+const people = (host: HTMLElement) => [...host.querySelectorAll("tbody th")].map(cell => cell.textContent);
+const busy = (host: HTMLElement) => host.querySelector('thead [role="status"]');
 const exportItems = () => [...document.querySelectorAll<HTMLElement>('[role="menu"][aria-label="Export records"] [role="menuitem"]')];
 
 type Read = (query: DailyRecordsQuery) => DailyRecordsWire | Promise<DailyRecordsWire>;
@@ -111,29 +115,93 @@ it("asks which of the checked workflows to export and keeps the checked results 
       ["person-lookup", undefined, ["completed", "pending"], RECORD_DIGEST]);
   }));
 
-it("sorts from each column name, shows the direction and returns to newest first without a sort", () =>
+it.each(["Person", "Workflow", "Result", "Time"])("turns %s descending, ascending and back to the normal order, then starts again", label =>
   withRecords(peopleRecordsFixture, async ({ host, last }) => {
-    assert.deepEqual(sorts(host), ["Person none", "Workflow none", "Result none", "Time descending"]);
+    const column = label.toLowerCase();
+    assert.deepEqual(sorts(host), ["Person none", "Workflow none", "Result none", "Time none"]);
+    assert.deepEqual(arrows(host), []);
+    const falling = { sort: `${column}-desc`, active: [`${label} descending`] };
+    const steps = [falling, { sort: `${column}-asc`, active: [`${label} ascending`] }, { sort: undefined, active: [] }, falling];
+    for (const { sort, active } of steps) {
+      await act(async () => sortButton(host, label).click());
+      assert.equal(last().sort, sort === "time-desc" ? undefined : sort);
+      assert.deepEqual(activeSorts(host), active);
+      assert.deepEqual(arrows(host), active.map(() => label));
+    }
+  }));
+
+it("starts every other column at descending and reads nothing again for newest first", () =>
+  withRecords(peopleRecordsFixture, async ({ host, last, reads }) => {
+    await act(async () => sortButton(host, "Time").click());
+    assert.deepEqual([activeSorts(host), reads(), busy(host) === null], [["Time descending"], 1, true]);
     const steps = [
-      ["Person", "person-asc"], ["Person", "person-desc"], ["Workflow", "workflow-asc"], ["Workflow", "workflow-desc"],
-      ["Result", "result-asc"], ["Result", "result-desc"], ["Time", undefined], ["Time", "time-asc"], ["Time", undefined],
+      ["Person", "person-desc"], ["Time", undefined], ["Time", "time-asc"], ["Result", "result-desc"], ["Result", "result-asc"],
+      ["Workflow", "workflow-desc"], ["Person", "person-desc"],
     ] as const;
     for (const [label, sort] of steps) {
       await act(async () => sortButton(host, label).click());
       assert.equal(last().sort, sort);
-      const [by = "time", way = "desc"] = sort?.split("-") ?? [];
-      const active = sorts(host).filter(entry => !entry.endsWith(" none"));
-      assert.deepEqual(active.map(entry => entry.toLowerCase()), [`${by} ${way}ending`]);
+      assert.deepEqual(activeSorts(host), [`${label} ${sort?.endsWith("-asc") ? "ascending" : "descending"}`]);
     }
+  }));
+
+it("keeps the shown rows and their sort through quick clicks and ignores answers that arrive late", () =>
+  withRecords(peopleRecordsFixture, async ({ host, last, answerWith }) => {
+    const normal = people(host);
+    const answers: (() => void)[] = [];
+    answerWith(query => {
+      const { promise, resolve } = Promise.withResolvers<DailyRecordsWire>();
+      answers.push(() => resolve(peopleRecordsFixture(query)));
+      return promise;
+    });
+    const unchanged = () => {
+      assert.deepEqual([people(host), activeSorts(host)], [normal, []]);
+      assert.equal(busy(host)?.getAttribute("aria-label"), "Updating records");
+      assert.ok(button(host, "Export").hasAttribute("disabled"));
+    };
+    for (const sort of ["person-desc", "person-asc", undefined]) {
+      await act(async () => sortButton(host, "Person").click());
+      assert.equal(last().sort, sort);
+      unchanged();
+    }
+    await act(async () => answers[1]?.());
+    unchanged();
+    await act(async () => answers[0]?.());
+    unchanged();
+    await act(async () => answers[2]?.());
+    assert.deepEqual([people(host), activeSorts(host), busy(host) === null], [normal, [], true]);
+
+    await act(async () => sortButton(host, "Person").click());
+    unchanged();
+    await act(async () => answers[3]?.());
+    assert.deepEqual([people(host)[0], activeSorts(host)], ["Unidentified", ["Person descending"]]);
+    await act(async () => sortButton(host, "Time").click());
+    assert.deepEqual([people(host)[0], activeSorts(host)], ["Unidentified", ["Person descending"]]);
+    await act(async () => answers[4]?.());
+    assert.deepEqual([people(host), activeSorts(host)], [normal, ["Time descending"]]);
+  }));
+
+it("hides the old rows and says Records changed when a sort finds them stale, then reads the same sort", () =>
+  withRecords(peopleRecordsFixture, async ({ host, last, reads, answerWith }) => {
+    answerWith(() => Promise.reject(RECORDS_STALE));
+    await act(async () => sortButton(host, "Result").click());
+    assert.match(host.querySelector('[role="alert"]')?.textContent ?? "", /Records changed/u);
+    assert.deepEqual(people(host), []);
+    assert.ok(button(host, "Export").hasAttribute("disabled"));
+    answerWith(peopleRecordsFixture);
+    await act(async () => button(host, "Refresh").click());
+    assert.deepEqual([last().sort, reads()], ["result-desc", 3]);
+    assert.deepEqual(activeSorts(host), ["Result descending"]);
+    assert.ok(host.querySelector('[role="alert"]') === null);
   }));
 
 it("drops a workflow sort when one workflow leaves no Workflow column", () =>
   withRecords(peopleRecordsFixture, async ({ host, last }) => {
     await act(async () => sortButton(host, "Workflow").click());
-    assert.equal(last().sort, "workflow-asc");
+    assert.equal(last().sort, "workflow-desc");
     await chooseRecordFilter(host, "Workflow", "Separations");
     assert.deepEqual([last().workflow, last().sort], ["separations", undefined]);
-    assert.deepEqual(sorts(host), ["Person none", "Result none", "Time descending"]);
+    assert.deepEqual(sorts(host), ["Person none", "Result none", "Time none"]);
   }));
 
 it("keeps the rows, the open row and the focus while a second page is sorted from the start", () =>
@@ -154,13 +222,16 @@ it("keeps the rows, the open row and the focus while a second page is sorted fro
     const person = sortButton(host, "Person");
     await act(async () => person.focus());
     await act(async () => person.click());
-    assert.deepEqual([last().sort, last().offset, last().selectionDigest], ["person-asc", undefined, undefined]);
+    assert.deepEqual([last().sort, last().offset, last().selectionDigest], ["person-desc", undefined, undefined]);
     assert.ok(document.activeElement === person);
     assert.ok(host.querySelector('tbody button[aria-expanded="true"]'));
-    assert.match(host.querySelector("thead .records-result")?.textContent ?? "", /Previous result/u);
+    assert.equal(host.querySelector("thead .records-result")?.textContent, "Result");
+    assert.equal(busy(host)?.getAttribute("aria-label"), "Updating records");
+    assert.ok(busy(host)?.closest(".invisible"));
+    await vi.waitFor(() => assert.ok(busy(host)?.closest(".invisible") === null));
     assert.equal(button(host, "Previous").getAttribute("aria-disabled"), "true");
     await act(async () => answer.resolve());
     assert.ok(document.activeElement === person);
     assert.equal(host.querySelectorAll("tbody button[aria-expanded]").length, 100);
-    assert.doesNotMatch(host.textContent ?? "", /Previous result/u);
+    assert.ok(busy(host) === null);
   }));
