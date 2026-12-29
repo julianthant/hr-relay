@@ -197,6 +197,22 @@ function prefixDamage(runId: string, traceId: string, generation: number, count:
   return changes.concat(conflictingOmissions(runId, generation).slice(0, count * 2));
 }
 
+function ordinaryCheck({ commands, commandAudits }: AuthorityRepositories, runId: string) {
+  const answers = commands.listRunWriteAnswers(runId);
+  const first = answers.filter(command => command.family === "run" && command.type === "recheck-write")
+    .sort((a, b) => a.target.expectedVersion - b.target.expectedVersion)[0];
+  assert.ok(first?.family === "run" && first.type === "recheck-write" && first.payload.operatorConfirmedSaved);
+  const audit = commandAudits.findByCommand(first.commandId);
+  assert.ok(audit);
+  const request = { ...first, payload: { occurrenceKeyDigest: first.payload.occurrenceKeyDigest } };
+  const changed: Partial<AuthorityRepositories> = {
+    commands: { ...commands, get: id => id === first.commandId ? request : commands.get(id),
+      listRunWriteAnswers: id => id === runId ? answers.map(command => command === first ? request : command) : commands.listRunWriteAnswers(id) },
+    commandAudits: { ...commandAudits, findByCommand: id => id === first.commandId ? { ...audit, request } : commandAudits.findByCommand(id) },
+  };
+  return changed;
+}
+
 it.each([
   ["pause", 1], ["pause", 2], ["pause", 3], ["pause", 4],
   ["loss", 1], ["loss", 2], ["loss", 3], ["loss", 4],
@@ -237,6 +253,11 @@ it.each([
   assert.equal(queuedCheckControl(database.authority, paused, descriptor), "resume");
   const spaced = { ...runStateFacts, list: (id: string) => runStateFacts.list(id).map(row => ({ ...row, cursor: PositiveIntSchema.parse(row.cursor * 3) })) };
   assert.equal(queuedCheckControl({ ...database.authority, runStateFacts: spaced }, paused, descriptor), "resume");
+  assert.equal(queuedCheckControl({ ...database.authority, ...ordinaryCheck(database.authority, runId) }, paused, descriptor), "held");
+  if (count === 1) {
+    const empty = { ...runStateFacts, list: (id: string) => id === runId ? rows.slice(0, -2) : runStateFacts.list(id) };
+    assert.equal(queuedCheckControl({ ...database.authority, runStateFacts: empty }, paused, descriptor), "resume");
+  }
   for (const nodeId of replays) {
     const page: typeof timelineEvents.page = request => timelineEvents.page(request).filter(({ payload }) =>
       payload.kind !== "checkpoint-replayed" || payload.claimGeneration !== generation || payload.checkpoint.nodeId !== nodeId);
