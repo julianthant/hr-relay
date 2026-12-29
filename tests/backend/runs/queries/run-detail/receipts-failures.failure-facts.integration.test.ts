@@ -265,7 +265,7 @@ describe("served failure card facts", () => {
   it("serves a retry that the existing lifecycle accepts for an actual unwritten SQLite failure", async () => {
     const h = await trustWorld(profiles.create);
     trustWorlds.push(h);
-    const run = h.fail(h.create(451), 452);
+    const run = h.fail(h.createRead(451), 452);
     assert.equal(run.envelope.dryRun, false);
     const section = buildRunSection({ ...h.deps, descriptors: { resolve: () => personLookupDescriptor },
       canonical: { reader: h.reader, database: h.database, descriptors: { resolve: () => personLookupDescriptor } } }, run.envelope.runId, "failure");

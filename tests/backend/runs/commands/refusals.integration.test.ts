@@ -29,7 +29,9 @@ describe("canonical trust linkage", () => {
 afterEach(_afterEachFixture0);
 
   it("keeps independent retry receipts and notification replay, then refuses deleted live doors", async () => {
-    const f = await fixture(); const source = f.fail(f.create(10), 11); const id = source.envelope.runId;
+    const f = await fixture();
+    const source = f.fail(f.createRead(10), 11);
+    const id = source.envelope.runId;
     assert.equal(source.envelope.dryRun, false);
     const sourceReceipt = canonicalJsonStringify(f.receipts.ensureReceipt(id));
     const notifications = inbox(f);
