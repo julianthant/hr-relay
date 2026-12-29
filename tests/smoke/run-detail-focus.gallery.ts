@@ -1,15 +1,28 @@
-import type { Page } from "@playwright/test";
+import type { Locator, Page } from "@playwright/test";
 import { DESKTOP_VIEWPORTS } from "../support/helpers/dashboard/smoke/dashboard-page.js";
 import { expect, test } from "../support/helpers/dashboard/smoke/gallery-fixtures.js";
 
 async function showRun(page: Page, story: string) {
   await page.goto("/");
+  await updateRun(page, story);
+}
+
+async function updateRun(page: Page, story: string) {
   await page.evaluate(id => {
     const render: unknown = Reflect.get(window, "mount");
     if (typeof render !== "function") throw new Error("Missing gallery mount");
     Reflect.apply(render, window, [{ story: `run-panel/${id}` }]);
   }, story);
 }
+
+const textLines = (locator: Locator) => locator.evaluate(node => {
+  const tops = [...node.childNodes].filter(child => child instanceof Text).flatMap(text => {
+    const range = document.createRange();
+    range.selectNodeContents(text);
+    return Array.from(range.getClientRects(), line => line.top);
+  });
+  return new Set(tops).size;
+});
 
 test("an unclear answer leaves the first Data row in place", async ({ page }) => {
   const first = page.getByRole("region", { name: "Run data", exact: true }).locator("dt").first();
@@ -175,6 +188,34 @@ for (const viewport of DESKTOP_VIEWPORTS) {
     expect(await data.evaluate(node => node.scrollWidth - node.clientWidth)).toBeLessThanOrEqual(0);
   });
 
+  test(`the viewer keeps its compared screenshot, says when one is gone and closes to a visible place at ${viewport.width}`, async ({ page }) => {
+    await page.setViewportSize(viewport);
+    await showRun(page, "data/same-second");
+    const data = page.getByRole("region", { name: "Run data", exact: true });
+    const opener = data.getByRole("button", { name: "Enlarge screenshot captured at 09:12:01, UCPath Browser 1 of 2", exact: true });
+    await expect(data.locator("figcaption", { hasText: "Before submit" })).toContainText("09:12:01");
+    await opener.press("Enter");
+    const dialog = page.getByRole("dialog");
+    await dialog.getByRole("button", { name: "Compare captures", exact: true }).press("Enter");
+    const alts = () => dialog.locator(".log-viewer-image").evaluateAll(images => images.map(image => image.getAttribute("alt")));
+    const caption = dialog.locator(".log-viewer-caption");
+    const compared = ["Open form for Alex Morgan", "Filled form for Alex Morgan"];
+    await expect.poll(alts).toEqual(compared);
+    const before = await caption.boundingBox();
+    await updateRun(page, "data/same-second-moved");
+    await expect(dialog.getByText("5 captures", { exact: true })).toBeVisible();
+    expect(await alts()).toEqual(compared);
+    await expect(caption.getByRole("status")).toBeEmpty();
+    await updateRun(page, "data/same-second-gone");
+    await expect(caption.getByRole("status")).toHaveText("Previous screenshot no longer available");
+    expect(await alts()).toEqual([compared[0], "Termination form for Alex Morgan"]);
+    expect((await caption.boundingBox())?.height).toBe(before?.height);
+    await updateRun(page, "data/same-second-not-refreshed");
+    await page.keyboard.press("Escape");
+    await expect(dialog).toBeHidden();
+    await expect(page.getByRole("region", { name: "Selected run logs", exact: true })).toBeFocused();
+  });
+
   test(`Data loads a far screenshot when its step comes near at ${viewport.width}`, async ({ page }) => {
     await page.setViewportSize(viewport);
     await showRun(page, "data/many-captures");
@@ -204,3 +245,26 @@ for (const viewport of DESKTOP_VIEWPORTS) {
     await expect(field).toBeFocused();
   });
 }
+
+test("the viewer keeps its position, notice and comparison control on one line at 820", async ({ page }) => {
+  await page.setViewportSize({ width: 820, height: 760 });
+  await showRun(page, "data/same-second");
+  await page.getByRole("button", { name: "Enlarge screenshot captured at 09:12:01, UCPath Browser 1 of 2", exact: true }).press("Enter");
+  const dialog = page.getByRole("dialog");
+  await dialog.getByRole("button", { name: "Compare captures", exact: true }).press("Enter");
+  const caption = dialog.locator(".log-viewer-caption");
+  const comparison = caption.getByRole("combobox", { name: "Comparison capture", exact: true });
+  await expect(comparison).toBeVisible();
+  await expect(dialog.getByRole("button", { name: "UCPath Browser 1 of 2, captured at 09:12:01", exact: true })).toHaveAttribute("aria-pressed", "true");
+  const before = await caption.boundingBox();
+  await updateRun(page, "data/same-second-gone");
+  const notice = caption.getByRole("status");
+  await expect(notice).toHaveText("Previous screenshot no longer available");
+  expect((await caption.boundingBox())?.height).toBe(before?.height);
+  for (const text of [notice, caption.locator("label"), dialog.getByText("1 / 3", { exact: true })]) expect(await textLines(text)).toBe(1);
+  const chosen = comparison.getByText("UCPath · Before submit", { exact: true });
+  expect(await chosen.evaluate(node => node.scrollWidth <= node.clientWidth)).toBe(true);
+  for (const row of [caption, dialog.locator(".log-viewer-toolbar")]) {
+    expect(await row.evaluate(node => node.scrollWidth <= node.clientWidth)).toBe(true);
+  }
+});

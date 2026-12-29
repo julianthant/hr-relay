@@ -1,7 +1,8 @@
 import { useCallback, useMemo, useState, type ContextType } from "react";
 import type { ServedDraftsContext } from "./log-decision-model.js";
 import { keepUnchanged, openingStep, visualLogSteps, type DecisionArrival, type FeedOpening, type KeptLog, type LogStep } from "./log-feed-model.js";
-import { blockCount, screenshotBlocks } from "./log-feed-text.js";
+import { blockCount, screenshotBlocks, screenshotsIn } from "./log-feed-text.js";
+import { sameSecondNames } from "./log-screenshots-model.js";
 
 const LOG_WINDOW_FROM = 200;
 
@@ -19,7 +20,7 @@ export function useFeedSteps(steps: readonly LogStep[]) {
     const visual = keepUnchanged(visualLogSteps(steps), kept);
     const many = visual.length > LOG_WINDOW_FROM;
     return { drafts, visual, many, opening: openingStep(visual), starts: blockStarts(visual), stops: screenshotBlocks(visual),
-      long: many || visual.reduce((count, step) => count + step.entries.length, 0) > LOG_WINDOW_FROM };
+      captureNames: sameSecondNames(screenshotsIn(visual)), long: many || visual.reduce((count, step) => count + step.entries.length, 0) > LOG_WINDOW_FROM };
   }, [steps, kept, drafts]);
 }
 

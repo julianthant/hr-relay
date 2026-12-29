@@ -27,6 +27,21 @@ export const CAPTURED_STEPS: readonly LogStep[] = [
   ] },
 ];
 
+const TOGETHER = {
+  added: shot("Added page", "09:12:01"),
+  form: shot("Open form", "09:12:01"),
+  filled: shot("Filled form", "09:12:01"),
+  before: shot("Termination form", "09:12:01", { kind: "form", label: "Before submit", boundary: "before-submit" }),
+  after: shot("Saved termination", "09:12:09", { label: "After submit", boundary: "after-submit" }),
+};
+
+const capturedTogether = (...names: readonly (keyof typeof TOGETHER)[]): readonly LogStep[] => [{ id: "save", title: "Save the termination", system: "UCPath", time: TIME,
+  entries: names.map(name => captured(name, [TOGETHER[name]])) }];
+
+export const SAME_SECOND_STEPS = capturedTogether("form", "filled", "before", "after");
+export const SAME_SECOND_MOVED_STEPS = capturedTogether("added", "after", "filled", "form", "before");
+export const SAME_SECOND_GONE_STEPS = capturedTogether("form", "before", "after");
+
 export const MANY_CAPTURED_STEPS: readonly LogStep[] = Array.from({ length: 24 }, (_, index) => {
   const minute = String(index + 10);
   return { id: `page-${minute}`, title: `Read page ${minute}`, system: "UCPath", time: TIME, entries: [captured(`page-${minute}`, [shot("Page", `09:${minute}:01`)])] };

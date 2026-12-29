@@ -2,10 +2,51 @@ import type { LogScreenshot } from "./log-feed-model.js";
 
 export const captureIdentity = ({ logId, src }: LogScreenshot): string => JSON.stringify([logId, src]);
 
+export function captureKeys(screenshots: readonly LogScreenshot[]): readonly string[] {
+  const counts = new Map<string, number>();
+  return screenshots.map(screenshot => {
+    const identity = captureIdentity(screenshot), occurrence = counts.get(identity) ?? 0;
+    counts.set(identity, occurrence + 1);
+    return `${identity}-${occurrence}`;
+  });
+}
+
 export type CaptureMode = "width" | "whole" | "actual";
 export function captureKindLabel(kind: LogScreenshot["kind"]): string {
   return kind === "fields" ? "Filled fields" : kind === "form" ? "Full form" : kind === "person" ? "Person record" : kind === "browser" ? "Browser" : "Screenshot";
 }
+
+export type CaptureNames = ReadonlyMap<LogScreenshot, string>;
+
+const captureDetail = ({ system, label, kind }: LogScreenshot): string => [system, label ?? captureKindLabel(kind)].filter(Boolean).join(" ");
+
+export function sameSecondNames(screenshots: readonly LogScreenshot[]): CaptureNames {
+  const names = new Map<LogScreenshot, string>();
+  for (const together of Map.groupBy(new Set(screenshots), ({ time }) => time).values()) {
+    if (together.length === 1) continue;
+    for (const [detail, alike] of Map.groupBy(together, captureDetail)) {
+      alike.forEach((screenshot, index) => names.set(screenshot, alike.length === 1 ? detail : `${detail} ${index + 1} of ${alike.length}`));
+    }
+  }
+  return names;
+}
+
+export function captureMoment(screenshot: LogScreenshot, names: CaptureNames): string {
+  const name = names.get(screenshot);
+  return name === undefined ? screenshot.time : `${screenshot.time}, ${name}`;
+}
+
+export function captureThumbnailName(screenshot: LogScreenshot, names: CaptureNames): string {
+  const name = names.get(screenshot) ?? captureDetail(screenshot);
+  return `${screenshot.system === undefined ? "Capture " : ""}${name}, captured at ${screenshot.time}`;
+}
+
+export function comparisonName(screenshots: readonly LogScreenshot[], index: number): string {
+  const { system, label } = screenshots[index];
+  const repeated = screenshots.some((other, at) => at !== index && other.system === system && other.label === label);
+  return [system ?? "Capture", label, (label === undefined || repeated) && index + 1].filter(Boolean).join(" · ");
+}
+
 type CaptureView = Readonly<{ mode: CaptureMode; zoom: number | undefined; rotation: number }>;
 
 export function captureGeometry(

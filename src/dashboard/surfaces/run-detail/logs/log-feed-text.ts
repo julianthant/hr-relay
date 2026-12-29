@@ -16,6 +16,8 @@ export const alwaysDrawn = (entries: readonly LogEntry[]): boolean => entries.so
 
 export const screenshotsOf = (entry: LogEntry) => entry.kind === "decision" ? entry.decision.screenshots : entry.kind === "note" ? undefined : entry.screenshots;
 
+export const screenshotsIn = (steps: readonly LogStep[]): readonly LogScreenshot[] => steps.flatMap(step => step.entries.flatMap(entry => screenshotsOf(entry) ?? []));
+
 const opensScreenshot = (entry: LogEntry): boolean => Boolean(screenshotsOf(entry)?.length) && (entry.kind !== "decision" || onlyScreenshots(entry.decision));
 
 export function screenshotBlocks(steps: readonly LogStep[]): readonly number[] {

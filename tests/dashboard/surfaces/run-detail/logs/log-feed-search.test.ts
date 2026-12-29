@@ -49,7 +49,7 @@ it("asks the server for the last typed text and again only when the log has a ne
   await asked(searchNotes, 2);
 });
 
-it.each(["covered", "hidden"])("stops queued and active note searches while %s and resumes only the current search", async mode => {
+it.each(["covered", "hidden", "showing Data"])("stops queued and active note searches while %s and resumes only the current search", async mode => {
   const visibility = vi.spyOn(document, "visibilityState", "get").mockReturnValue("visible");
   vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
   try {
@@ -61,16 +61,16 @@ it.each(["covered", "hidden"])("stops queued and active note searches while %s a
       tools = next;
       return null;
     };
-    const feed = (covered: boolean, entries: LogEntry[]) => createElement(TooltipProvider, null, createElement(LogFeed, {
-      steps: [{ id: "step", time, title: "Look up", entries }], navigation, searchNotes, area: { covered },
+    const feed = (area: { covered?: boolean; data?: string }, entries: LogEntry[]) => createElement(TooltipProvider, null, createElement(LogFeed, {
+      steps: [{ id: "step", time, title: "Look up", entries }], navigation, searchNotes, area,
     }));
-    const root = await mount(feed(false, [note("a")]));
+    const root = await mount(feed({}, [note("a")]));
     const suspend = (off: boolean, entries = [note("a")]) => act(async () => {
       if (mode === "hidden") {
         visibility.mockReturnValue(off ? "hidden" : "visible");
         document.dispatchEvent(new Event("visibilitychange"));
       }
-      root.render(feed(mode === "covered" && off, entries));
+      root.render(feed({ covered: mode === "covered" && off, data: mode === "showing Data" && off ? "Recorded values" : undefined }, entries));
     });
     const flush = () => act(async () => { await vi.advanceTimersByTimeAsync(SEARCH_PAUSE_MS); });
     await act(async () => tools?.setQuery(" record "));
@@ -100,7 +100,9 @@ it.each(["covered", "hidden"])("stops queued and active note searches while %s a
   }
 });
 
-it.each(["success", "failure"])("keeps settled note search %s and its position across cover until notes or text change", async outcome => {
+it.each([
+  ["success", "cover"], ["failure", "cover"], ["success", "Data"], ["failure", "Data"],
+])("keeps settled note search %s and its position across %s until notes or text change", async (outcome, over) => {
   vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
   try {
     const searchNotes = vi.fn<SearchLogNotes>().mockResolvedValue({
@@ -112,13 +114,13 @@ it.each(["success", "failure"])("keeps settled note search %s and its position a
       tools = next;
       return null;
     };
-    const feed = (covered: boolean, ids = ["a", "b", "c"]) => createElement(TooltipProvider, null, createElement(LogFeed, {
-      steps: [{ id: "step", time, title: "Look up", entries: ids.map(note) }], navigation, searchNotes, area: { covered },
+    const feed = (away: boolean, ids = ["a", "b", "c"]) => createElement(TooltipProvider, null, createElement(LogFeed, {
+      steps: [{ id: "step", time, title: "Look up", entries: ids.map(note) }], navigation, searchNotes, area: over === "Data" ? { data: away ? "Recorded values" : undefined } : { covered: away },
     }));
     const root = await mount(feed(false));
     const flush = () => act(async () => { await vi.advanceTimersByTimeAsync(SEARCH_PAUSE_MS); });
-    const show = async (covered: boolean, ids?: string[]) => {
-      await act(async () => root.render(feed(covered, ids)));
+    const show = async (away: boolean, ids?: string[]) => {
+      await act(async () => root.render(feed(away, ids)));
       await flush();
     };
     await act(async () => tools?.setQuery("record"));

@@ -5,8 +5,9 @@ import { cn } from "../../../lib/class-names.js";
 import { FieldRow, FieldRows } from "../../shared/steps/field-row.js";
 import { PageCard } from "../../shared/steps/page-card.js";
 import type { LogStep } from "../logs/log-feed-model.js";
+import { CaptureNamesContext } from "../logs/log-capture-viewer-model.js";
 import { LogScreenshots } from "../logs/log-screenshots.js";
-import { submitPresentation } from "../logs/log-screenshots-model.js";
+import { sameSecondNames, submitPresentation } from "../logs/log-screenshots-model.js";
 import { RosterRows } from "../logs/pick-table.js";
 import { keepPanelFocus } from "../run-view-model.js";
 import { runDataGroups, type RunDataGroup, type RunSummary } from "./run-data-model.js";
@@ -26,6 +27,7 @@ function stepCard({ id, title, system, fields, roster, screenshots }: RunDataGro
 
 export function RunData({ steps, covered, summary: { facts, ended } }: { steps: readonly LogStep[]; covered: boolean; summary: RunSummary }) {
   const groups = useMemo(() => runDataGroups(steps), [steps]);
+  const captureNames = useMemo(() => sameSecondNames(groups.flatMap(({ screenshots }) => screenshots)), [groups]);
   const empty = facts.length === 0 && groups.length === 0;
   return <div ref={keepPanelFocus} role="region" aria-label="Run data" tabIndex={0}
     className={cn("@container absolute inset-0 overflow-y-auto bg-ui-panel px-4 py-5 focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-ui-info", !covered && "visible")}>
@@ -34,7 +36,7 @@ export function RunData({ steps, covered, summary: { facts, ended } }: { steps: 
         {facts.length > 0 && <PageCard heading="h3" title="Key facts"><FieldRows padded>
           {facts.map(({ label, value }) => <FieldRow key={label} kind="read" label={label} value={value} />)}
         </FieldRows></PageCard>}
-        {groups.map(stepCard)}
+        <CaptureNamesContext.Provider value={captureNames}>{groups.map(stepCard)}</CaptureNamesContext.Provider>
       </div>}
   </div>;
 }

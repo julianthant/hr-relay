@@ -4,6 +4,7 @@ import { ArrowDownToLine, ClipboardList } from "lucide-react";
 import { Button, EmptyState } from "../../../ds/ui.js";
 import { cn } from "../../../lib/class-names.js";
 import { logPlainText, type DecisionArrival, type LogStep } from "./log-feed-model.js";
+import { CaptureNamesContext, LogsHiddenContext } from "./log-capture-viewer-model.js";
 import { ServedDraftsContext } from "./log-decision-model.js";
 import { feedOpening, feedReach, useFeedBrowsing, useFeedSteps } from "./log-feed-browsing-model.js";
 import { alwaysDrawn } from "./log-feed-text.js";
@@ -99,14 +100,14 @@ export function LogFeed({ onCancelRun, steps, afterStep, area = NO_AREA, navigat
   const [query, setQuery] = useState("");
   const [copyState, setCopyState] = useState<LogTools["copyState"]>("idle");
   const model = useFeedSteps(steps);
-  const { drafts, visual, starts } = model;
+  const { drafts, visual, starts, captureNames } = model;
   const { covered, data, arrival } = area;
   const needle = query.trim();
   const { reach, entering, stops, sparse } = feedReach(model, needle, browsing);
   const windowed = reach === "listed";
   const { target, at } = feedOpening(model, { arrival, initialStepId, openingReady });
   const scroll = useLogScroll(visual, reach, stops, at);
-  const search = useLogSearch(needle, visual, covered ? undefined : searchNotes, scroll);
+  const search = useLogSearch(needle, visual, covered || data !== undefined ? undefined : searchNotes, scroll);
   const tools: LogTools = {
     query, position: search.position, total: search.total, searchFailed: search.searchFailed, step: search.step, copyState, canCopy: visual.length > 0,
     setQuery: next => {
@@ -143,8 +144,10 @@ export function LogFeed({ onCancelRun, steps, afterStep, area = NO_AREA, navigat
         if (!windowed && (!entering || event.target !== event.currentTarget)) setBrowsing(true);
         scroll.onFocus(event);
       }} ref={scroll.attachScroller} role="region" aria-label="Run logs" tabIndex={0}>
-      {feedSteps(visual, windowed, scroll, ctx)}
-      {feedEnd(area, visual.length === 0)}
+      <LogsHiddenContext.Provider value={data !== undefined}><CaptureNamesContext.Provider value={captureNames}>
+        {feedSteps(visual, windowed, scroll, ctx)}
+        {feedEnd(area, visual.length === 0)}
+      </CaptureNamesContext.Provider></LogsHiddenContext.Provider>
       <div ref={entering ? watchReverseTab : undefined} />
     </div>
     </div>

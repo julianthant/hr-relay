@@ -1,23 +1,25 @@
-import { useCallback, useEffect, useRef, useState, type CSSProperties, type ReactNode, type Ref } from "react";
+import { useCallback, useContext, useEffect, useRef, useState, type CSSProperties, type ReactNode, type Ref } from "react";
 import { ChevronLeft, ChevronRight, Columns2, Expand, ImageOff, LockKeyhole, Minus, Monitor, Plus, RotateCw } from "lucide-react";
 import { Select, Button, Dialog, DialogBody, DialogContent, DialogTrigger, IconButton, SegmentedChoice } from "../../../ds/ui.js";
 import { cn } from "../../../lib/class-names.js";
 import { useAuthenticatedImage, type AuthenticatedImage } from "../../shared/authenticated-image.js";
 import { DASHBOARD_LOGS_REGION_ID } from "../../settings/settings-model.js";
 import type { LogScreenshot } from "./log-feed-model.js";
-import { captureGeometry, captureIdentity, captureKindLabel, captureLoadProblem, captureSourceDimensions, FULL_FORM_HINT } from "./log-screenshots-model.js";
-import { useCaptureViewer, useNearView, type CaptureViewer } from "./log-capture-viewer-model.js";
+import { captureGeometry, captureKeys, captureKindLabel, captureLoadProblem, captureSourceDimensions, comparisonName, FULL_FORM_HINT, submitPresentation } from "./log-screenshots-model.js";
+import { canTakeFocus, LogsHiddenContext, useCaptureMoments, useCaptureViewer, useNearView, type CaptureGroup, type CaptureViewer } from "./log-capture-viewer-model.js";
 import "./log-presentation.css";
 
 const LOAD_FAILED = "Could not load screenshot";
+const CAPTURE_GONE = "Previous screenshot no longer available";
 const FOCUS_HOMES = [':is([aria-label="Run logs"], [aria-label="Run data"])[role="region"]', `#${DASHBOARD_LOGS_REGION_ID}`];
 
-type Preview = { trigger: Ref<HTMLButtonElement>; onChoose: (button: HTMLButtonElement) => void; submit: boolean; near: boolean };
+type Preview = { moment: string; trigger: Ref<HTMLButtonElement>; onChoose: (button: HTMLButtonElement) => void; submit: boolean; near: boolean };
 
 function CaptureImage({ screenshot, className, style, preview }: { screenshot: LogScreenshot; className?: string; style?: CSSProperties; preview?: Preview }) {
   const [problem, setProblem] = useState<{ image: AuthenticatedImage; reason: string }>();
   const [attempt, setAttempt] = useState(0);
-  const image = useAuthenticatedImage(preview?.near === false ? undefined : screenshot.src, attempt);
+  const logsHidden = useContext(LogsHiddenContext);
+  const image = useAuthenticatedImage(preview?.near === false ? undefined : screenshot.src, attempt, logsHidden && preview !== undefined);
   const failure = problem?.image === image ? problem.reason : image.failed ? LOAD_FAILED : undefined;
   const retry = () => {
     setProblem(undefined);
@@ -45,22 +47,22 @@ function CaptureThumb({ src }: { src: string }) {
   const image = useAuthenticatedImage(src);
   return image.src === undefined ? <span aria-hidden /> : <img src={image.src} alt="" loading="lazy" />;
 }
-function CapturePreview({ screenshot, trigger, onChoose, submit, retry, children }: Omit<Preview, "near"> & { screenshot: LogScreenshot; retry: (() => void) | undefined; children: ReactNode }) {
+function CapturePreview({ screenshot, moment, trigger, onChoose, submit, retry, children }: Omit<Preview, "near"> & { screenshot: LogScreenshot; retry: (() => void) | undefined; children: ReactNode }) {
   return <figure className={cn("log-capture", submit && "log-capture--submit")} data-kind={screenshot.kind} data-log-capture-id={screenshot.logId}>
     {!submit && <div className="log-capture-header"><span><Monitor aria-hidden className="size-3.5" />{screenshot.system ?? "Capture"}</span><span>{captureKindLabel(screenshot.kind)}</span></div>}
-    <DialogTrigger asChild><button ref={trigger} type="button" onClick={event => onChoose(event.currentTarget)} className="log-capture-open" aria-label={`Enlarge screenshot captured at ${screenshot.time}`}>
+    <DialogTrigger asChild><button ref={trigger} type="button" onClick={event => onChoose(event.currentTarget)} className="log-capture-open" aria-label={`Enlarge screenshot captured at ${moment}`}>
       <div className="log-capture-viewport">{children}</div>
       {!retry && <span className="log-capture-expand"><Expand aria-hidden className="size-3.5" /></span>}
       {screenshot.kind === "form" && !retry && <span className="log-form-hint">{FULL_FORM_HINT}</span>}
     </button></DialogTrigger>
     <figcaption>
       <span className={screenshot.label === "Failed action" ? "text-ui-danger" : undefined}>{screenshot.label ?? screenshot.time}</span>
-      {submit && !retry && <time className="tabular-nums text-ui-muted">{screenshot.time}</time>}
+      {(submit || submitPresentation([screenshot])) && !retry && <time className="tabular-nums text-ui-muted">{screenshot.time}</time>}
       {retry && <Button size="sm" variant="ghost" onClick={retry}>Retry</Button>}
     </figcaption>
   </figure>;
 }
-function ImagePane({ capture, viewer, pane }: { capture: LogScreenshot; viewer: CaptureViewer; pane: CaptureViewer["main"] }) {
+function ImagePane({ capture, moment, viewer, pane }: { capture: LogScreenshot; moment: string; viewer: CaptureViewer; pane: CaptureViewer["main"] }) {
   const { mode, zoom, rotation } = viewer;
   const viewport = useRef<HTMLDivElement | null>(null);
   const attachSize = pane.attach;
@@ -70,24 +72,16 @@ function ImagePane({ capture, viewer, pane }: { capture: LogScreenshot; viewer: 
   }, [attachSize]);
   const geometry = captureGeometry(capture, pane.size, { mode, zoom, rotation });
   useEffect(() => { viewport.current?.scrollTo({ top: 0, left: 0 }); }, [capture.src, mode]);
-  return <div ref={attach} className="log-image-viewport" role="region" aria-label={`${capture.system ?? "Capture"} screenshot image`} tabIndex={0}>
+  return <div ref={attach} className="log-image-viewport" role="region" aria-label={`${capture.system ?? "Capture"} screenshot image, captured at ${moment}`} tabIndex={0}>
     <div className="log-image-canvas" style={{ minWidth: geometry.width + 32, minHeight: geometry.height + 32 }}><div className="log-image-stage" style={{ width: geometry.width, height: geometry.height }}>
       <CaptureImage key={`${capture.src}-${capture.width}-${capture.height}`} screenshot={capture} className="log-viewer-image" style={{ width: geometry.imageWidth, height: geometry.imageHeight, transform: `translate(-50%, -50%) rotate(${rotation}deg)` }} />
     </div></div>
   </div>;
 }
-function captureKeys(screenshots: readonly LogScreenshot[]) {
-  const counts = new Map<string, number>();
-  return screenshots.map(screenshot => {
-    const identity = captureIdentity(screenshot), occurrence = counts.get(identity) ?? 0;
-    counts.set(identity, occurrence + 1);
-    return `${identity}-${occurrence}`;
-  });
-}
-const captureSidebar = (screenshots: readonly LogScreenshot[], keys: readonly string[], selected: number, onSwitch: (index: number) => void) => <aside className="log-capture-sidebar" aria-label="Capture selection">
+const captureSidebar = ({ screenshots, keys, thumbnails, selected }: CaptureGroup, onSwitch: (index: number) => void) => <aside className="log-capture-sidebar" aria-label="Capture selection">
   <p>{screenshots.length} {screenshots.length === 1 ? "capture" : "captures"}</p>
   {screenshots.map((item, index) => <button key={keys[index]} type="button" className="log-capture-tab"
-    aria-pressed={index === selected} onClick={() => onSwitch(index)}>
+    aria-label={thumbnails[index]} aria-pressed={index === selected} onClick={() => onSwitch(index)}>
     <CaptureThumb src={item.src} />
     <strong>{item.system ?? "Capture"}</strong>
     <span>{item.label ?? captureKindLabel(item.kind)}</span>
@@ -113,29 +107,27 @@ function viewerToolbar(viewer: CaptureViewer, selected: number, count: number) {
   </div>;
 }
 const paneTitle = (capture: LogScreenshot) => <div className="log-pane-title">{capture.system ?? "Capture"}<span>{capture.label}</span></div>;
-function viewerPanes(viewer: CaptureViewer, screenshots: readonly LogScreenshot[]) {
+function viewerPanes(viewer: CaptureViewer, { screenshots, moments, selected }: CaptureGroup) {
   const { capture, compare, main, second } = viewer;
   const partner = screenshots[viewer.other];
   return <div className={cn("log-image-panes", compare && "log-image-panes--compare")}>
-    <div className="log-image-pane">{compare && paneTitle(capture)}<ImagePane capture={capture} viewer={viewer} pane={main} /></div>
-    {compare && partner && <div className="log-image-pane">{paneTitle(partner)}<ImagePane capture={partner} viewer={viewer} pane={second} /></div>}
+    <div className="log-image-pane">{compare && paneTitle(capture)}<ImagePane capture={capture} moment={moments[selected]} viewer={viewer} pane={main} /></div>
+    {compare && partner && <div className="log-image-pane">{paneTitle(partner)}<ImagePane capture={partner} moment={moments[viewer.other]} viewer={viewer} pane={second} /></div>}
   </div>;
 }
-const viewerCaption = (viewer: CaptureViewer, screenshots: readonly LogScreenshot[], selected: number) => <div className="log-viewer-caption">
+const viewerCaption = (viewer: CaptureViewer, { screenshots, keys, selected }: CaptureGroup) => <div className="log-viewer-caption">
   <span>{captureKindLabel(viewer.capture.kind)}</span>
-  {viewer.compare && <label>Compare with<Select aria-label="Comparison capture" value={viewer.other} onChange={event => viewer.setOther(Number(event.target.value))}>
-    {screenshots.map((item, index) => index !== selected && <option key={index} value={index}>{item.system ?? "Capture"} · {item.label ?? index + 1}</option>)}
+  <span role="status" className="text-ui-primary">{viewer.replaced && CAPTURE_GONE}</span>
+  {viewer.compare && <label ref={viewer.attachChoice}>Compare with<Select aria-label="Comparison capture" value={keys[viewer.other]} onChange={event => viewer.compareWith(event.target.value)}>
+    {screenshots.map((item, index) => index !== selected && <option key={keys[index]} value={keys[index]}>{comparisonName(screenshots, index)}</option>)}
   </Select></label>}
 </div>;
-function CaptureWorkspace({ screenshots, keys, selected, choose }: { screenshots: readonly LogScreenshot[]; keys: readonly string[]; selected: number; choose: (index: number) => void }) {
-  const state = useCaptureViewer({ screenshots, selected, choose });
-  const viewer = screenshots.length === 1 ? { ...state, compare: false } : state;
-  if (screenshots.length > 1 && (viewer.other === selected || !screenshots[viewer.other])) {
-    viewer.setOther(selected === 0 ? 1 : 0);
-  }
+function CaptureWorkspace({ group }: { group: CaptureGroup }) {
+  const { screenshots, selected } = group;
+  const viewer = useCaptureViewer(group);
   return <div className={cn("log-viewer", screenshots.length === 1 && "log-viewer--single")} onKeyDown={viewer.onKeyDown}>
-    {screenshots.length > 1 && captureSidebar(screenshots, keys, selected, viewer.switchCapture)}
-    <div className="log-image-workspace">{viewerToolbar(viewer, selected, screenshots.length)}{viewerPanes(viewer, screenshots)}{viewerCaption(viewer, screenshots, selected)}</div>
+    {screenshots.length > 1 && captureSidebar(group, viewer.switchCapture)}
+    <div className="log-image-workspace">{viewerToolbar(viewer, selected, screenshots.length)}{viewerPanes(viewer, group)}{viewerCaption(viewer, group)}</div>
   </div>;
 }
 export function LogScreenshots({ screenshots, presentation, deferred = false }: { screenshots: readonly LogScreenshot[]; presentation?: "submit"; deferred?: boolean }) {
@@ -145,6 +137,7 @@ export function LogScreenshots({ screenshots, presentation, deferred = false }: 
   const homes = useRef<readonly (HTMLElement | null)[]>([]);
   const [near, watchNear] = useNearView(deferred);
   const keys = captureKeys(screenshots);
+  const { moments, thumbnails } = useCaptureMoments(screenshots);
   const choose = (index: number) => setSelection(keys[index]);
   const selected = selection === undefined ? 0 : Math.max(0, keys.indexOf(selection));
   if (selection !== undefined && selection !== keys[selected]) choose(selected);
@@ -160,7 +153,7 @@ export function LogScreenshots({ screenshots, presentation, deferred = false }: 
   return <Dialog>
     <div ref={watchNear} className={cn("log-capture-group", browsers && "log-capture-group--browsers", screenshots.length === 1 && "log-capture-group--single", presentation === "submit" && "log-capture-group--submit")} aria-label="Screenshots">
       {screenshots.map((item, index) => <CaptureImage key={`${keys[index]}-${item.width}-${item.height}`} screenshot={item}
-        preview={{ near, submit: presentation === "submit", trigger: index === selected ? selectedTrigger : null, onChoose: button => open(button, index) }} />)}
+        preview={{ moment: moments[index], near, submit: presentation === "submit", trigger: index === selected ? selectedTrigger : null, onChoose: button => open(button, index) }} />)}
     </div>
     <DialogContent className="log-viewer-dialog font-ui text-ui-primary" size="lg"
       title={`${capture.system ?? "Capture"} · ${capture.label ?? captureKindLabel(capture.kind)}`}
@@ -168,11 +161,11 @@ export function LogScreenshots({ screenshots, presentation, deferred = false }: 
       onCloseAutoFocus={event => {
         event.preventDefault();
         if (document.activeElement !== document.body) return;
-        const target = opener.current?.isConnected ? opener.current : selectedTrigger.current;
-        if (target?.isConnected) target.focus();
-        else homes.current.find(home => home?.isConnected)?.focus({ preventScroll: true });
+        const trigger = [opener.current, selectedTrigger.current].find(canTakeFocus);
+        if (trigger) trigger.focus();
+        else homes.current.find(canTakeFocus)?.focus({ preventScroll: true });
       }}>
-      <DialogBody><CaptureWorkspace screenshots={screenshots} keys={keys} selected={selected} choose={choose} /></DialogBody>
+      <DialogBody><CaptureWorkspace group={{ screenshots, keys, moments, thumbnails, selected, choose }} /></DialogBody>
     </DialogContent>
   </Dialog>;
 }

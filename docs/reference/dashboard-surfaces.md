@@ -450,7 +450,7 @@ when a later producer introduces paging.
 
 ## Logs and timeline
 
-The run header ends with Search, then a View logs button while Data shows or a View data button while Logs shows, then More. Tab follows that order. More starts with the same action. Both are disabled while a failed refresh covers the run. A run opens on Data, which lists the Queue key facts and then the fields each step recorded, from the same redacted steps the feed renders. The screenshots a step captured sit under its fields in the same card and open the same viewer as Logs. Each recorded capture shows once, at the first step that holds it, and loads when its card comes near the visible area. Captures of an unchanged page stay separate, each with its own step, label and time. While an Onboarding run waits on conflicting roster rows, that step's card also compares them: each saved row's name, its legal name and every other value that differs, masked as in Logs. The comparison has no controls and goes away once the choice is no longer offered. The choice itself and the full rows stay in Logs. A step with no fields, comparison or screenshots has no card. Notes, clicks, computed values and the reason a screenshot is unavailable stay in Logs. A run with nothing recorded says so. Logs opens instead when a dry-run preview is all the run has, and for a linked step, a timeline step, a log search or an unresolved decision, including one that arrives while Data is showing. An operator's own pause does not count. The chosen view then stays through updates and answered decisions until another run is selected. While Data shows, the feed stays mounted and hidden, so drafts, scroll and streaming continue. View logs, in the header or in More, returns to the same place in Logs. While a decision waits, it brings the newest waiting step into view and moves focus there. A failed refresh covers both views.
+The run header ends with Search, then a View logs button while Data shows or a View data button while Logs shows, then More. Tab follows that order. More starts with the same action. Both are disabled while a failed refresh covers the run. A run opens on Data, which lists the Queue key facts and then the fields each step recorded, from the same redacted steps the feed renders. The screenshots a step captured sit under its fields in the same card and open the same viewer as Logs. Each recorded capture shows once, at the first step that holds it, and loads when its card comes near the visible area. Captures of an unchanged page stay separate, each with its own step, label and time. While an Onboarding run waits on conflicting roster rows, that step's card also compares them: each saved row's name, its legal name and every other value that differs, masked as in Logs. The comparison has no controls and goes away once the choice is no longer offered. The choice itself and the full rows stay in Logs. A step with no fields, comparison or screenshots has no card. Notes, clicks, computed values and the reason a screenshot is unavailable stay in Logs. A run with nothing recorded says so. Logs opens instead when a dry-run preview is all the run has, and for a linked step, a timeline step, a log search or an unresolved decision, including one that arrives while Data is showing. An operator's own pause does not count. The chosen view then stays through updates and answered decisions until another run is selected. While Data shows, the feed stays mounted and hidden, so drafts, scroll and streaming continue. The hidden feed reads no screenshots: a read still in progress is cancelled and starts again when Logs shows, while images already loaded and refused ones stay as they were. View logs, in the header or in More, returns to the same place in Logs. While a decision waits, it brings the newest waiting step into view and moves focus there. A failed refresh covers both views.
 
 In live Logs, the latest Running note for each active node in the current attempt and the timeline card’s active or cancelling substeps spin. Earlier starts keep their text and still rings, even when the same node restarts in one attempt. Logs kept during a refresh or after a refusal stay still until current detail arrives. Waiting, paused and past runs keep still icons. Reduced motion and Animations off stop both spinners.
 
@@ -487,7 +487,7 @@ the loaded lines stay with decisions off. When the next read fails too, or when 
 under its icon, in the middle of the panel below the header. The covered `LogFeed` stays mounted, so the next good read brings back the reading
 position and every typed or chosen value. A run whose last two reads failed shows the message at once when it is opened again,
 also from another day, until a read works. Search and log exports are off while it is covered. An unconfirmed answer keeps its row.
-Covering Logs or hiding the window cancels queued and in-flight note searches. When Logs is visible
+Covering Logs, showing Data or hiding the window cancels queued and in-flight note searches. When Logs is visible
 again, it searches once for the current text if a search was interrupted or the text or indexed notes changed.
 Otherwise it keeps the matches and current position or the search failure without another read.
 Clearing the text cancels the search and discards its result even while Logs is covered or hidden.
@@ -505,11 +505,20 @@ append a result note and may continue a preview timeline; those transitions are 
 States are `completed`, `active`, `waiting`, `failed`, `pending`, `skipped`, and `cancelled`.
 The timeline strip sits under the Logs header: one equal-width bar per planned step, the waiting bar hatched in the warning colour. A claimed run shows it with the first step's heading before any step logs. During a Duo wait, the step name stays above the hatched bar. One amber line below it shows “Duo · 11m 39s” with the live elapsed time. The Run Detail header omits the Needs Duo badge and its dot beside the name, leaving no gap. The DRY RUN badge stays visible for a dry run. The log entry under the step title reads “Approve the Duo push on your phone to sign in to &lt;system&gt;.” The log time column shows only the timestamp. A paused run marks the step it stopped in, or the last finished step, "Paused".
 
-The screenshot workspace follows the selected source when captures move. If that source disappears,
-the viewer shows the first remaining capture. Comparison needs two captures. Closing the viewer
+Each screenshot button is named by its capture time. When several captures in the view share a
+second, their names add the system and label or kind, then a number if those match too, as in
+"Browser 1 of 2". Data, Logs and the viewer use the same names. A viewer thumbnail puts the
+system and label or kind before the time.
+
+The screenshot workspace follows the selected source when captures move, and the comparison pane
+follows the capture it is compared with. If the selected source disappears, the viewer shows the
+first remaining capture. If the compared capture disappears, the pane shows another one. Either way
+the caption reads "Previous screenshot no longer available" until the operator selects a capture,
+turns Compare on or off, or closes the viewer. Comparison needs two captures. Typing in Compare with
+picks a capture and leaves the zoom and rotation unchanged. Closing the viewer
 returns focus to its opener. If the opener disappeared, focus goes to the selected screenshot in
 that group, to the Run logs or Run data region it was in if the group emptied, or to the run
-panel if that view was replaced. Focus already moved elsewhere stays there.
+panel if that view was replaced or a failed refresh covers it. Focus already moved elsewhere stays there.
 Changing the dashboard
 client or retrying a protected image clears the previous image and error while the new read is pending.
 Loading, unavailable bytes, and a verified image are different states. Controls stay clear of

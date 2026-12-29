@@ -57,6 +57,14 @@ const settleFocus = () => act(async () => { await new Promise(resolve => setTime
 const times = () => [...data().querySelectorAll("figure button.log-capture-open")]
   .map(node => node.getAttribute("aria-label")?.replace("Enlarge screenshot captured at ", ""));
 const reads = (name: string) => fetchAuthenticatedResource.mock.calls.filter(([url]) => url === `/artifacts/v1/${name}`).length;
+const requested = () => fetchAuthenticatedResource.mock.calls.map(([url]) => String(url).replace("/artifacts/v1/", ""));
+function logs() {
+  const region = host.querySelector<HTMLElement>('[role="region"][aria-label="Run logs"]');
+  assert.ok(region);
+  return region;
+}
+const logImages = () => [...logs().querySelectorAll("img")].map(node => node.getAttribute("src"));
+const loadingInLogs = () => logs().querySelectorAll('[aria-label="Loading screenshot"]').length;
 const comparedLines = () => [...data().querySelectorAll("tbody tr")].map(row => [...row.querySelectorAll("th, td")].map(cell => cell.textContent));
 async function showBehindChoice(steps: readonly LogStep[]) {
   await show(steps);
@@ -91,6 +99,11 @@ describe("screenshots in the Data view", () => {
     assert.deepEqual(times(), ["09:10:01", "09:11:01", "09:11:09"]);
     assert.deepEqual([...data().querySelectorAll("figcaption")].map(node => node.textContent), ["09:10:01", "Before submit09:11:01", "After submit09:11:09"]);
     assert.equal(data().querySelector("img")?.getAttribute("src"), "blob:/artifacts/v1/person");
+  });
+
+  it("keeps the time under Before and After submit when the step also holds an ordinary screenshot", async () => {
+    await show([{ ...SAVED, entries: [captureEntry("open", shot("open", "09:10:55", { boundary: "step" })), ...SAVED.entries] }]);
+    assert.deepEqual([...data().querySelectorAll("figcaption")].map(node => node.textContent), ["09:10:55", "Before submit09:11:01", "After submit09:11:09"]);
   });
 
   it("shows a run whose only record is a screenshot and draws no group without one", async () => {
@@ -132,6 +145,23 @@ describe("screenshots in the Data view", () => {
     assert.equal(document.activeElement?.getAttribute("aria-label"), "Enlarge screenshot captured at 09:11:01");
   });
 
+  it("names screenshots of the same second apart in Data, the viewer and Logs, and leaves the others alone", async () => {
+    const second = "09:11:01";
+    const plain = { system: undefined, boundary: "step" } as const;
+    await show([{ ...LOOKUP, entries: [captureEntry("log-1", shot("search", second, plain)), captureEntry("log-2", shot("result", second, plain))] },
+      { ...SAVED, entries: [captureEntry("log-3", shot("page", second, plain)), ...SAVED.entries] }]);
+    const named = [`${second}, Browser 1 of 3`, `${second}, Browser 2 of 3`, `${second}, Browser 3 of 3`, `${second}, UCPath Before submit`, "09:11:09"];
+    assert.deepEqual(times(), named);
+    await click(enlarge(named[2]));
+    assert.deepEqual([...document.querySelectorAll('[aria-label="Capture selection"] button')].map(node => node.getAttribute("aria-label")), [
+      `Capture Browser 3 of 3, captured at ${second}`, `UCPath Before submit, captured at ${second}`, "UCPath After submit, captured at 09:11:09",
+    ]);
+    await click(button("Close"));
+    await settleFocus();
+    await click(button("View logs"));
+    for (const name of named) assert.ok(button(`Enlarge screenshot captured at ${name}`, logs()));
+  });
+
   it("returns focus to Run data when the open step loses its screenshots", async () => {
     await show([LOOKUP]);
     await click(enlarge("09:10:01"));
@@ -139,6 +169,28 @@ describe("screenshots in the Data view", () => {
     await settleFocus();
     assert.equal(document.querySelector('[role="dialog"]') === null, true);
     assert.equal(document.activeElement === data(), true);
+  });
+
+  it.each([["Data", data], ["Logs", logs]] as const)("returns focus to the run panel instead of a %s screenshot a failed refresh hides, and to the screenshot once it recovers", async (view, region) => {
+    const styles = document.createElement("style");
+    styles.textContent = ".invisible { visibility: hidden; } .visible { visibility: visible; }";
+    document.body.append(styles);
+    await show([LOOKUP]);
+    if (view === "Logs") await click(button("View logs"));
+    const opener = button("Enlarge screenshot captured at 09:10:01", region());
+    const closeAfter = async (...bodies: readonly LogPanelBody[]) => {
+      await click(opener);
+      for (const body of bodies) await show([LOOKUP], body);
+      assert.ok(document.querySelector('[role="dialog"]'));
+      await click(button("Close"));
+      await settleFocus();
+      assert.equal(opener.isConnected, true);
+    };
+    await closeAfter({ cover: "Could not load logs" });
+    assert.equal(document.activeElement?.getAttribute("aria-label"), "Selected run logs");
+    await show([LOOKUP], {});
+    await closeAfter({ cover: "Could not load logs" }, {});
+    assert.equal(document.activeElement === opener, true);
   });
 
   it("keeps focus in the run when a decision replaces Data under an open screenshot", async () => {
@@ -176,7 +228,7 @@ describe("screenshots in the Data view", () => {
       return new DOMRect(0, this.querySelector('[aria-label$="09:11:01"]') ? top : 0, 800, 200);
     });
     await show([LOOKUP, SAVED]);
-    const before = reads("before");
+    assert.equal(reads("before"), 0);
     const far = enlarge("09:11:01");
     assert.equal(far.querySelector("img") === null, true);
     assert.ok(far.querySelector('[aria-label="Loading screenshot"]'));
@@ -184,12 +236,85 @@ describe("screenshots in the Data view", () => {
     far.focus();
     top = VIEW + 500;
     await act(async () => { data().dispatchEvent(new Event("scroll")); });
-    assert.equal(reads("before"), before + 1);
+    assert.equal(reads("before"), 1);
     assert.equal(far.querySelector("img")?.getAttribute("src"), "blob:/artifacts/v1/before");
     assert.equal(document.activeElement === far, true);
     top = 5_000;
     await act(async () => { data().dispatchEvent(new Event("scroll")); });
     assert.equal(far.querySelector("img")?.getAttribute("src"), "blob:/artifacts/v1/before");
+  });
+});
+
+describe("Logs screenshots while Data shows", () => {
+  it("reads each screenshot once for Data, again when Logs first shows, and keeps the Logs images after that", async () => {
+    const release = vi.fn();
+    fetchAuthenticatedResource.mockImplementation(async (url: string) => ({ url: `blob:${url}`, release }));
+    await show([LOOKUP, SAVED]);
+    assert.deepEqual(requested(), ["person", "before", "after"]);
+    assert.deepEqual([logImages(), loadingInLogs()], [[], 3]);
+    await click(button("View logs"));
+    assert.deepEqual(requested().slice(3), ["person", "before", "after"]);
+    assert.deepEqual(logImages(), ["blob:/artifacts/v1/person", "blob:/artifacts/v1/before", "blob:/artifacts/v1/after"]);
+    assert.equal(release.mock.calls.length, 3);
+    const kept = logs().querySelector("img");
+    await click(button("View data"));
+    assert.deepEqual(requested().slice(6), ["person", "before", "after"]);
+    assert.equal(data().querySelectorAll("img").length, 3);
+    await click(button("View logs"));
+    assert.equal(requested().length, 9);
+    assert.equal(release.mock.calls.length, 6);
+    assert.equal(kept !== null && logs().querySelector("img") === kept, true);
+  });
+
+  it("holds back a screenshot that arrives while Data shows until Logs shows", async () => {
+    await show([LOOKUP]);
+    await click(button("View logs"));
+    await click(button("View data"));
+    await show([LOOKUP, SAVED]);
+    assert.deepEqual(requested(), ["person", "person", "person", "before", "after"]);
+    assert.deepEqual([logImages(), loadingInLogs()], [["blob:/artifacts/v1/person"], 2]);
+    await click(button("View logs"));
+    assert.deepEqual(requested().slice(5), ["before", "after"]);
+    assert.equal(loadingInLogs(), 0);
+  });
+
+  it.each(["loads", "is refused"])("cancels a Logs read when Data shows and ignores one that %s late", async outcome => {
+    await show([LOOKUP]);
+    const late = Promise.withResolvers<{ url: string; release: () => void }>();
+    fetchAuthenticatedResource.mockReturnValueOnce(late.promise);
+    await click(button("View logs"));
+    const signal: AbortSignal = fetchAuthenticatedResource.mock.calls[1][1];
+    assert.equal(signal.aborted, false);
+    await click(button("View data"));
+    assert.equal(signal.aborted, true);
+    const release = vi.fn();
+    await act(async () => {
+      if (outcome === "loads") late.resolve({ url: "blob:late", release });
+      else late.reject(new Error("late refusal"));
+    });
+    assert.equal(release.mock.calls.length, outcome === "loads" ? 1 : 0);
+    assert.deepEqual([logImages(), loadingInLogs()], [[], 1]);
+    assert.deepEqual(requested(), ["person", "person", "person"]);
+    await click(button("View logs"));
+    assert.equal(requested().length, 4);
+    assert.deepEqual(logImages(), ["blob:/artifacts/v1/person"]);
+  });
+
+  it("keeps a refused Logs screenshot and its Retry across Data without reading it again", async () => {
+    fetchAuthenticatedResource.mockRejectedValue(new Error("refused"));
+    await show([LOOKUP]);
+    assert.deepEqual([requested().length, loadingInLogs()], [1, 1]);
+    await click(button("View logs"));
+    const refusal = logs().querySelector('[role="alert"]');
+    assert.match(refusal?.textContent ?? "", /Could not load screenshot/u);
+    await click(button("View data"));
+    await click(button("View logs"));
+    assert.equal(requested().length, 3);
+    assert.equal(refusal !== null && logs().querySelector('[role="alert"]') === refusal, true);
+    fetchAuthenticatedResource.mockImplementation(async (url: string) => ({ url: `blob:${url}`, release: () => undefined }));
+    await click(button("Retry", logs()));
+    assert.equal(requested().length, 4);
+    assert.deepEqual(logImages(), ["blob:/artifacts/v1/person"]);
   });
 });
 

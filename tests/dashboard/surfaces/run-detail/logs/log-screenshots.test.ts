@@ -10,7 +10,7 @@ import { LogScreenshots } from "../../../../../src/dashboard/surfaces/run-detail
 
 Reflect.set(globalThis, "IS_REACT_ACT_ENVIRONMENT", true);
 Reflect.set(HTMLElement.prototype, "scrollTo", () => {});
-Reflect.set(globalThis, "ResizeObserver", class { observe() {} disconnect() {} });
+Reflect.set(globalThis, "ResizeObserver", class { observe() {} unobserve() {} disconnect() {} });
 let root: Root | undefined;
 afterEach(async () => {
   await act(async () => root?.unmount());
@@ -39,6 +39,8 @@ function choice(name: string): HTMLInputElement {
   assert.ok(match, `missing choice: ${name}`);
   return match;
 }
+const GONE = "Previous screenshot no longer available";
+const notice = () => document.querySelector('.log-viewer-caption [role="status"]')?.textContent;
 async function pick(name: string) { await act(async () => choice(name).click()); }
 async function click(name: string) { await act(async () => button(name).click()); }
 
@@ -199,8 +201,11 @@ describe("classified log screenshot viewer", () => {
     assert.deepEqual(pressed(), ["false", "false", "true"]);
     assert.equal(tabs()[2] === second, true);
     await click("Compare captures");
+    assert.deepEqual(panes(), ["Second form", "First form"]);
+    assert.equal(notice(), "");
     await render([captures[1], third]);
     assert.deepEqual(panes(), ["Second form", "Third form"]);
+    assert.equal(notice(), GONE);
     assert.deepEqual(pressed(), ["true", "false"]);
     assert.equal(tabs()[0] === second, true);
     await pick("100%");
@@ -213,6 +218,55 @@ describe("classified log screenshot viewer", () => {
     assert.equal(button("Previous screenshot").disabled, true);
     await render([]);
     assert.equal(document.querySelector('[role="dialog"]') === null, true);
+  });
+  it("keeps the compared capture through insertion, reordering and refresh, and follows a deliberate choice", async () => {
+    const third = { ...captures[0], src: "/third.svg", alt: "Third form" };
+    const added = { ...captures[0], src: "/added.svg", alt: "Added form" };
+    await mount([...captures, third]);
+    const render = (screenshots: readonly LogScreenshot[]) => act(async () => root?.render(createElement(LogScreenshots, { screenshots })));
+    const panes = () => [...document.querySelectorAll(".log-viewer-image")].map(node => node.getAttribute("alt"));
+    await click("Enlarge screenshot captured at 09:33:29");
+    await click("Previous screenshot");
+    await click("Compare captures");
+    assert.deepEqual(panes(), ["First form", "Second form"]);
+    const compared = document.querySelectorAll(".log-viewer-image")[1];
+    for (const next of [[added, ...captures, third], [third, captures[1], added, captures[0]], [captures[1], captures[0]].map(item => ({ ...item })), [...captures, third]]) {
+      await render(next);
+      assert.deepEqual(panes(), ["First form", "Second form"]);
+      assert.equal(document.querySelectorAll(".log-viewer-image")[1] === compared, true);
+      assert.equal(notice(), "");
+    }
+    await click("Comparison capture");
+    const option = [...document.querySelectorAll<HTMLElement>('[role="option"]')].at(-1);
+    assert.ok(option);
+    await act(async () => option.click());
+    assert.deepEqual(panes(), ["First form", "Third form"]);
+    await render([third, added, ...captures]);
+    assert.deepEqual(panes(), ["First form", "Third form"]);
+    await click("Previous screenshot");
+    assert.deepEqual(panes(), ["Added form", "Third form"]);
+  });
+  it.each<[string, () => Promise<void>]>([
+    ["a new capture", () => click("Next screenshot")],
+    ["leaving the comparison", () => click("Compare captures")],
+    ["closing the viewer", async () => {
+      await click("Close");
+      await act(async () => { await new Promise(resolve => setTimeout(resolve, 0)); });
+      await click("Enlarge screenshot captured at 09:33:29");
+    }],
+  ])("says a shown capture is gone until %s", async (_choice, settle) => {
+    const third = { ...captures[0], src: "/third.svg", alt: "Third form", time: "09:34:10" };
+    await mount([...captures, third]);
+    const render = (screenshots: readonly LogScreenshot[]) => act(async () => root?.render(createElement(LogScreenshots, { screenshots })));
+    await click("Enlarge screenshot captured at 09:32:38");
+    await click("Compare captures");
+    await render([captures[1], third]);
+    assert.deepEqual([...document.querySelectorAll(".log-viewer-image")].map(node => node.getAttribute("alt")), ["Second form", "Third form"]);
+    assert.equal(notice(), GONE);
+    await render([captures[1], { ...third }]);
+    assert.equal(notice(), GONE);
+    await settle();
+    assert.equal(notice(), "");
   });
   it("reuses the selected protected preview and viewer when earlier captures disappear", async () => {
     const fetchAuthenticatedResource = vi.fn().mockResolvedValue({ url: "blob:retained", release: vi.fn() });
