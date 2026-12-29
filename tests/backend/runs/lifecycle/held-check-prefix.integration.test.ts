@@ -163,6 +163,7 @@ async function releaseAfterPair(f: Fixture, count: number, release: Release, ste
     if (stepped && last?.kind === "step-finished") clock.advanceWall(2);
     if (last?.kind !== "step-finished" || last.execution !== `${traceId}/${prerequisites[count - 1]?.nodeId}#${run.claimGeneration}.1`) return result;
     reached = true;
+    if (!stepped) clock.advanceWall(2);
     assert.equal(run.lifecycle.currentNodeId, undefined);
     if (release === "pause") {
       const pause = execution.kernel.execute({ commandId: randomUUID(), family: "run", type: "pause", source: "dashboard", requestedBy: "local-operator",
@@ -181,8 +182,14 @@ async function releaseAfterPair(f: Fixture, count: number, release: Release, ste
   assert.equal(reached, true);
 }
 
+function splitFinish(runId: string, execution: string) {
+  return changePair(runId, execution, (_start, finish, rows) => rows.map(row => row === finish && row.fact.kind === "step-finished"
+    ? { ...row, fact: { ...row.fact, at: IsoInstantSchema.parse(new Date(Date.parse(row.fact.at) + 1).toISOString()) } } : row));
+}
+
 function prefixDamage(runId: string, traceId: string, generation: number, count: number) {
   const changes = extraSkips(runId, traceId, generation, count);
+  changes.push(splitFinish(runId, `${traceId}/${prerequisites[count - 1]?.nodeId}#${generation}.1`));
   for (const [index, { nodeId }] of prerequisites.slice(0, count).entries()) {
     const pair = (change: Parameters<typeof changePair>[2]) => changePair(runId, `${traceId}/${nodeId}#${generation}.1`, change);
     if (index + 1 < count) changes.push(pair((start, finish, rows) => rows.filter(row => row !== start && row !== finish)));
@@ -286,8 +293,7 @@ it.each(["pause", "loss"] as const)("restores Not saved after %s at the first co
   const { runId, traceId } = paused.envelope;
   const ports = f.database.authority;
   const execution = `${traceId}/reference-fields-start#${paused.claimGeneration}.1`;
-  const split = changePair(runId, execution, (_start, finish, rows) => rows.map(row => row === finish && row.fact.kind === "step-finished"
-    ? { ...row, fact: { ...row.fact, at: IsoInstantSchema.parse(new Date(Date.parse(row.fact.at) + 1).toISOString()) } } : row));
+  const split = splitFinish(runId, execution);
   assert.equal(queuedCheckControl(ports, paused, descriptor), "resume");
   assert.equal(queuedCheckControl({ ...ports, ...split(ports) }, paused, descriptor), "held");
   recoverInterruptedCheck({ ...f, profile: f.authority }, parked, descriptor, release === "pause" ? "cold" : "held");
