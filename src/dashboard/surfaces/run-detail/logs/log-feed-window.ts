@@ -3,7 +3,7 @@ import { useRef, useState, type KeyboardEvent, type RefObject } from "react";
 export type Near = readonly [from: number, to: number, ...kept: number[]];
 export const EVERY_BLOCK: Near = [0, Infinity];
 export const NO_BLOCK: Near = [0, 0];
-const NEAR_VIEW = 600;
+export const NEAR_VIEW = 600;
 const AT_END_SLACK = 48;
 
 export function useLogEnd(scroller: RefObject<HTMLDivElement | null>) {

@@ -127,7 +127,7 @@ describe("the Data and Logs views", () => {
     assert.ok(open);
     await act(async () => open.click());
     assertView("logs");
-    assert.equal(button("Open decision"), undefined);
+    assert.equal(button("Open decision") === undefined, true);
   });
 
   it("opens Logs when a decision arrives, and again for a different one, without losing focus", async () => {

@@ -116,6 +116,38 @@ for (const viewport of DESKTOP_VIEWPORTS) {
     });
   }
 
+  test(`Data screenshots open from the keyboard and return focus at ${viewport.width}`, async ({ page }) => {
+    await page.setViewportSize(viewport);
+    await showRun(page, "data/captured");
+    const data = page.getByRole("region", { name: "Run data", exact: true });
+    const shots = data.getByRole("button", { name: /^Enlarge screenshot/u });
+    await expect(shots).toHaveCount(4);
+    await data.focus();
+    await page.keyboard.press("Tab");
+    await expect(shots.first()).toBeFocused();
+    await expect(shots.first()).toBeInViewport({ ratio: 1 });
+    await page.keyboard.press("Enter");
+    await expect(page.getByRole("dialog")).toBeVisible();
+    await page.keyboard.press("Escape");
+    await expect(page.getByRole("dialog")).toBeHidden();
+    await expect(shots.first()).toBeFocused();
+    expect(await data.evaluate(node => node.scrollWidth - node.clientWidth)).toBeLessThanOrEqual(0);
+  });
+
+  test(`Data loads a far screenshot when its step comes near at ${viewport.width}`, async ({ page }) => {
+    await page.setViewportSize(viewport);
+    await showRun(page, "data/many-captures");
+    const data = page.getByRole("region", { name: "Run data", exact: true });
+    const last = data.getByRole("button", { name: "Enlarge screenshot captured at 09:33:01" });
+    await expect(data.getByRole("button", { name: "Enlarge screenshot captured at 09:10:01" }).locator("img")).toBeVisible();
+    await expect(last).toBeAttached();
+    await expect(last.locator("img")).toHaveCount(0);
+    await last.focus();
+    await expect(last).toBeFocused();
+    await expect(last.locator("img")).toBeVisible();
+    await expect(last).toBeInViewport({ ratio: 1 });
+  });
+
   test(`Relationship keeps keyboard choices inside the menu at ${viewport.width}`, async ({ page }) => {
     await page.setViewportSize(viewport);
     await showRun(page, "review-notice/field-menu");

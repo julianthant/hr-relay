@@ -5,7 +5,7 @@ import { Button, EmptyState } from "../../../ds/ui.js";
 import { cn } from "../../../lib/class-names.js";
 import { logPlainText, type DecisionArrival, type LogStep } from "./log-feed-model.js";
 import { ServedDraftsContext } from "./log-decision-model.js";
-import { feedReach, useFeedBrowsing, useFeedSteps } from "./log-feed-browsing-model.js";
+import { feedOpening, feedReach, useFeedBrowsing, useFeedSteps } from "./log-feed-browsing-model.js";
 import { alwaysDrawn } from "./log-feed-text.js";
 import { EVERY_BLOCK, type Near } from "./log-feed-window.js";
 import { FeedStep, StepGap, type LogDecisionHandler, type StepFeed } from "./log-feed-entry.js";
@@ -69,6 +69,8 @@ function feedItemContent(index: number, step: LogStep, ctx: FeedContext) {
 
 type FeedArea = Readonly<{ trailingContent?: ReactNode; covered?: boolean; data?: ReactNode; arrival?: DecisionArrival }>;
 
+const NO_AREA: FeedArea = {};
+
 function feedSteps(visual: readonly LogStep[], windowed: boolean, scroll: ReturnType<typeof useLogScroll>, ctx: FeedContext) {
   return windowed
     ? scroll.viewport !== null && <Virtuoso ref={scroll.list} customScrollParent={scroll.viewport} totalListHeightChanged={scroll.listHeightChanged}
@@ -77,11 +79,11 @@ function feedSteps(visual: readonly LogStep[], windowed: boolean, scroll: Return
     : visual.map((step, index) => feedStep(index, step, ctx));
 }
 
-function feedEnd(area: FeedArea | undefined, empty: boolean) {
-  return area?.trailingContent ?? (empty && <EmptyState icon={<ClipboardList aria-hidden />} className="h-full" title="No actions yet" />);
+function feedEnd({ trailingContent }: FeedArea, empty: boolean) {
+  return trailingContent ?? (empty && <EmptyState icon={<ClipboardList aria-hidden />} className="h-full" title="No actions yet" />);
 }
 
-export function LogFeed({ onCancelRun, steps, afterStep, area, navigation, onDecision, initialStepId, openingReady = true, searchNotes }: {
+export function LogFeed({ onCancelRun, steps, afterStep, area = NO_AREA, navigation, onDecision, initialStepId, openingReady = true, searchNotes }: {
   steps: readonly LogStep[];
   onDecision?: LogDecisionHandler;
   onCancelRun?: (entryId: string) => void;
@@ -97,14 +99,14 @@ export function LogFeed({ onCancelRun, steps, afterStep, area, navigation, onDec
   const [query, setQuery] = useState("");
   const [copyState, setCopyState] = useState<LogTools["copyState"]>("idle");
   const model = useFeedSteps(steps);
-  const { drafts, visual, opening, starts } = model;
+  const { drafts, visual, starts } = model;
+  const { covered, data, arrival } = area;
   const needle = query.trim();
   const { reach, entering, stops, sparse } = feedReach(model, needle, browsing);
   const windowed = reach === "listed";
-  const arrival = area?.arrival;
-  const target = visual.find(step => step.id === arrival?.stepId)?.id ?? initialStepId ?? opening;
-  const scroll = useLogScroll(visual, reach, stops, { stepId: openingReady ? target : null, arrival: arrival?.count ?? 0 });
-  const search = useLogSearch(needle, visual, area?.covered ? undefined : searchNotes, scroll);
+  const { target, at } = feedOpening(model, { arrival, initialStepId, openingReady });
+  const scroll = useLogScroll(visual, reach, stops, at);
+  const search = useLogSearch(needle, visual, covered ? undefined : searchNotes, scroll);
   const tools: LogTools = {
     query, position: search.position, total: search.total, searchFailed: search.searchFailed, step: search.step, copyState, canCopy: visual.length > 0,
     setQuery: next => {
@@ -121,15 +123,14 @@ export function LogFeed({ onCancelRun, steps, afterStep, area, navigation, onDec
   const feed = useMemo(() => ({ id, headings, entryTargets, heights, onDecision, onCancelRun }), [id, headings, entryTargets, heights, onDecision, onCancelRun]);
   const canSkip = (step: LogStep) => sparse && step.id !== browsing && step.id !== target && !alwaysDrawn(step.entries);
   const ctx: FeedContext = [feed, starts, windowed ? undefined : near, search, afterStep, canSkip];
-  const covered = area?.covered;
   return <ServedDraftsContext.Provider value={drafts}><div className={cn("min-h-0 min-w-0 flex-1 bg-ui-panel font-ui text-body text-ui-primary",
     covered ? "grid grid-cols-1 grid-rows-[auto_auto_auto_minmax(0,1fr)]" : "flex flex-col")}>
     {navigation?.((step, entry) => {
       setBrowsing(step);
       scroll.jump(step, entry);
     }, tools)}
-    <div className={cn("relative flex min-h-0 min-w-0 flex-1 flex-col", covered && "invisible col-start-1 row-start-4", area?.data !== undefined && "invisible")}>
-    {area?.data}
+    <div className={cn("relative flex min-h-0 min-w-0 flex-1 flex-col", covered && "invisible col-start-1 row-start-4", data !== undefined && "invisible")}>
+    {data}
     {!scroll.atEnd && visual.length > 0 && <div className="order-last flex flex-none justify-center border-t border-ui-stroke px-4 py-1.5">
       <Button size="sm" variant="ghost" icon={<ArrowDownToLine aria-hidden className="size-4" />} onClick={scroll.goLatest}>Jump to latest</Button>
     </div>}

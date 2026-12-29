@@ -1,6 +1,6 @@
 import { useCallback, useMemo, useState, type ContextType } from "react";
 import type { ServedDraftsContext } from "./log-decision-model.js";
-import { keepUnchanged, openingStep, visualLogSteps, type KeptLog, type LogStep } from "./log-feed-model.js";
+import { keepUnchanged, openingStep, visualLogSteps, type DecisionArrival, type FeedOpening, type KeptLog, type LogStep } from "./log-feed-model.js";
 import { blockCount, screenshotBlocks } from "./log-feed-text.js";
 
 const LOG_WINDOW_FROM = 200;
@@ -41,4 +41,12 @@ export function feedReach({ many, long, stops }: ReturnType<typeof useFeedSteps>
   const entering = many && !needle && browsing === false;
   const reach = entering && stops.length === 0 ? "listed" : long ? "near" : "every";
   return { reach, entering, sparse: many && !needle && reach === "near", stops: entering ? [] : stops } as const;
+}
+
+type FeedStart = Readonly<{ arrival?: DecisionArrival; initialStepId?: string; openingReady: boolean }>;
+
+export function feedOpening({ visual, opening }: ReturnType<typeof useFeedSteps>, { arrival, initialStepId, openingReady }: FeedStart) {
+  const target = visual.find(step => step.id === arrival?.stepId)?.id ?? initialStepId ?? opening;
+  const at: FeedOpening = { stepId: openingReady ? target : null, arrival: arrival?.count ?? 0 };
+  return { target, at };
 }

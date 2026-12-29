@@ -1,7 +1,8 @@
-import type { LogField, LogStep } from "../logs/log-feed-model.js";
+import type { LogField, LogScreenshot, LogStep } from "../logs/log-feed-model.js";
+import { screenshotsOf } from "../logs/log-feed-text.js";
 
-export type RunDataField = Readonly<Pick<LogField, "id" | "kind" | "label" | "value" | "mark" | "unread">>;
-export type RunDataGroup = Readonly<{ id: string; title: string; system?: string; fields: readonly RunDataField[] }>;
+type RunDataField = Readonly<Pick<LogField, "id" | "kind" | "label" | "value" | "mark" | "unread">>;
+export type RunDataGroup = Readonly<{ id: string; title: string; system?: string; fields: readonly RunDataField[]; screenshots: readonly LogScreenshot[] }>;
 export type RunSummary = Readonly<{ facts: readonly Readonly<{ label: string; value: string }>[]; ended: boolean }>;
 
 export const NO_SUMMARY: RunSummary = { facts: [], ended: false };
@@ -16,9 +17,19 @@ function recordedFields({ entries }: LogStep): readonly RunDataField[] {
   });
 }
 
+function newScreenshots({ entries }: LogStep, shown: Set<string>): readonly LogScreenshot[] {
+  return entries.flatMap(entry => screenshotsOf(entry) ?? []).filter(({ src }) => {
+    const repeated = shown.has(src);
+    shown.add(src);
+    return !repeated;
+  });
+}
+
 export function runDataGroups(steps: readonly LogStep[]): readonly RunDataGroup[] {
+  const shown = new Set<string>();
   return steps.flatMap(step => {
-    const fields = recordedFields(step);
-    return fields.length === 0 ? [] : [{ id: step.id, title: step.title, ...(step.system !== undefined && { system: step.system }), fields }];
+    const fields = recordedFields(step), screenshots = newScreenshots(step, shown);
+    return fields.length === 0 && screenshots.length === 0 ? []
+      : [{ id: step.id, title: step.title, ...(step.system !== undefined && { system: step.system }), fields, screenshots }];
   });
 }
