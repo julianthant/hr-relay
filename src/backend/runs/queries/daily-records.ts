@@ -1,5 +1,5 @@
 import { createHmac } from "node:crypto";
-import { DAILY_RECORDS_EXPORT_EMPTY, DAILY_RECORDS_FUTURE, DAILY_RECORDS_MAX_ROWS, DAILY_RECORDS_PAGE_SIZE,
+import { DAILY_RECORD_RESULT_LABELS, DAILY_RECORDS_EXPORT_EMPTY, DAILY_RECORDS_FUTURE, DAILY_RECORDS_MAX_ROWS, DAILY_RECORDS_PAGE_SIZE,
   DailyRecordsExportRequestSchema, DailyRecordsQuerySchema, DailyRecordsSelectionSchema, DailyRecordsWireSchema,
   type DailyRecord, type DailyRecordsExportRequest, type DailyRecordsExportRow, type DailyRecordsQuery, type DailyRecordsWire } from "../../../models/dashboard/daily-records.js";
 import { UNAVAILABLE_WORKFLOW_LABEL } from "../../../models/dashboard/queue-fields.js";
@@ -37,17 +37,37 @@ function worksheets(counts: readonly RunCount[], { workbooks, label }: Pick<Sele
     .sort((a, b) => a.label.localeCompare(b.label) || a.workflowId.localeCompare(b.workflowId));
 }
 
-function selectDailyRecordRows(population: readonly DailyRecord[], { workflow, outcome }: DailyRecordsQuery) {
-  return population.filter(row => (workflow === undefined || row.workflowId === workflow)
-    && (outcome === undefined || row.outcome === outcome))
-    .sort((a, b) => b.day.localeCompare(a.day) || Date.parse(b.queuedAt) - Date.parse(a.queuedAt) || a.id.localeCompare(b.id));
+function personLabel({ identityRestricted, unavailableReason, person }: DailyRecord): string {
+  if (identityRestricted) return "Identity restricted";
+  if (unavailableReason === "older-evidence-format") return "Not identified, older evidence";
+  if (unavailableReason === "identity-not-verified") return "Identity not verified";
+  return person === null ? "Unidentified" : person.label ?? "Identified, name unavailable";
 }
 
-function checkedRows(source: Pick<SelectionSource, "sourceIdentity" | "generation" | "personKey">, query: DailyRecordsQuery,
+function selectDailyRecordRows(population: readonly DailyRecord[], query: DailyRecordsQuery, label: SelectionSource["label"]) {
+  const { workflow, workflowIds, outcome, outcomes, sort = "time-desc" } = query;
+  const rows = population.filter(row => (workflow === undefined || row.workflowId === workflow)
+    && (workflowIds === undefined || workflowIds.includes(row.workflowId))
+    && (outcome === undefined || row.outcome === outcome)
+    && (outcomes === undefined || outcomes.includes(row.outcome)));
+  const value = (row: DailyRecord) => {
+    if (sort.startsWith("person-")) return personLabel(row);
+    if (sort.startsWith("workflow-")) return label(row.workflowId);
+    return DAILY_RECORD_RESULT_LABELS[row.outcome];
+  };
+  const direction = sort.endsWith("-asc") ? 1 : -1;
+  return rows.sort((a, b) => {
+    const time = Date.parse(a.queuedAt) - Date.parse(b.queuedAt);
+    const primary = sort.startsWith("time-") ? time : value(a).localeCompare(value(b));
+    return direction * primary || -time || a.id.localeCompare(b.id);
+  });
+}
+
+function checkedRows(source: Pick<SelectionSource, "sourceIdentity" | "generation" | "personKey" | "label">, query: DailyRecordsQuery,
   population: readonly DailyRecord[]) {
-  const { from, to, workflow, outcome, month, search } = query;
-  const selection = DailyRecordsSelectionSchema.parse({ from, to, ...(workflow === undefined ? {} : { workflow }), ...(outcome === undefined ? {} : { outcome }) });
-  const rows = selectDailyRecordRows(population, query);
+  const { month, search, offset: _offset, selectionDigest: _digest, ...filters } = query;
+  const selection = DailyRecordsSelectionSchema.parse(filters);
+  const rows = selectDailyRecordRows(population, query, source.label);
   const selectionDigest = createHmac("sha256", source.personKey).update(canonicalJsonStringify({
     domain: "daily-records-v1", sourceIdentity: source.sourceIdentity, generation: source.generation, month, selection, ...(search === undefined ? {} : { search }), rows,
   })).digest("hex");
@@ -103,11 +123,12 @@ export const dailyRecordsRefusalMessages: readonly string[] = [
   dailyRecordsRangeLimit, dailyRecordsExportLimit, DAILY_RECORDS_EXPORT_EMPTY,
 ];
 
-function dailyRecordsSnapshot({ database, clock, personKey, sourceIdentity, records }: SnapshotDeps, query: DailyRecordsQuery) {
+function dailyRecordsSnapshot({ database, clock, personKey, sourceIdentity, records, labels }: ReaderDeps, query: DailyRecordsQuery) {
   const today = searchPartitionDay(clock.now());
   if (query.to > today) throw new SectionUnavailableError(DAILY_RECORDS_FUTURE + today);
   const keyOf = (eid: string) => FingerprintSchema.parse(createHmac("sha256", personKey).update(sourceIdentity).update("\0").update(eid).digest("hex"));
-  return { today, keyOf, records, sourceIdentity, personKey, generation: database.getMeta().authorityGeneration };
+  return { today, keyOf, records, sourceIdentity, personKey, generation: database.getMeta().authorityGeneration,
+    label: (id: string) => workflowLabel({ records, labels }, id) };
 }
 
 type SelectedSnapshot = {
@@ -125,10 +146,10 @@ export function* readDailyRecords(deps: ReaderDeps, query: DailyRecordsQuery, ch
   const { database } = deps;
   const snapshot = dailyRecordsSnapshot(deps, query);
   const { today, records, sourceIdentity, keyOf } = snapshot;
-  const { month, from, to, workflow, outcome, search, selectionDigest } = query;
+  const { month, from, to, workflow, workflowIds, outcome, outcomes, sort, search, selectionDigest } = query;
   const key = canonicalJsonStringify([database.changeKey(), sourceIdentity, deps.personKey, today, month, from, to,
     workflow ?? null]);
-  const filter = canonicalJsonStringify([outcome ?? null, search ?? null]);
+  const filter = canonicalJsonStringify([workflowIds ?? null, outcome ?? null, outcomes ?? null, sort ?? null, search ?? null, deps.labels]);
   let saved = selectedSnapshots.get(database);
   if (saved === undefined || saved.records !== records || saved.key !== key
     || search === undefined && saved.selected.selectionDigest !== selectionDigest) {
@@ -162,7 +183,7 @@ export function* readDailyRecordsExportRows(deps: ReaderDeps, { selection, scope
     const workbook = searchDailyRecords(yield* readDailyRecordRows(deps.database,
       { from: "0000-01-01", to: snapshot.today, workflow }, snapshot, chunked), search, snapshot.keyOf);
     checkedRows(snapshot, selection, workbook.filter(row => row.day >= from && row.day <= to));
-    return exportedRows(deps, selectDailyRecordRows(workbook, selection));
+    return exportedRows(deps, selectDailyRecordRows(workbook, selection, snapshot.label));
   } catch (error) {
     if (error instanceof SectionUnavailableError && error.message === dailyRecordsRangeLimit) {
       throw new SectionUnavailableError(dailyRecordsExportLimit);
