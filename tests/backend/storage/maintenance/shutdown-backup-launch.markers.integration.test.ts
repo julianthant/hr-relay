@@ -1,6 +1,5 @@
 import assert from "node:assert/strict";
 import { once } from "node:events";
-import type { ChildProcess } from "node:child_process";
 import { existsSync, mkdtempSync, readFileSync, readdirSync, realpathSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -26,6 +25,8 @@ import { createProfileSessionWorld } from "../../../support/helpers/backend/prof
 import { persistRegistry } from "../../../support/helpers/backend/historical-profile.js";
 import { runRecordOf } from "../../../support/helpers/backend/dashboard-harness.js";
 import { CONFIG_SNAPSHOT } from "../../../support/fixtures/phase1c-contract-fixtures.js";
+
+type ChildProcess = Parameters<typeof createAdmissionChildFixtures>[0][number];
 
 it("keeps live root custody valid while ordinary shutdown publishers use only control", async () => {
   const workspace = realpathSync(mkdtempSync(join(tmpdir(), "shutdown-consumers-")));
