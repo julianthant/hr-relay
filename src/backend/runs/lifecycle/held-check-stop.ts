@@ -97,7 +97,7 @@ function endingRevision(repositories: AuthorityRepositories, runId: string, rows
   return undefined;
 }
 
-function provedEnding(repositories: AuthorityRepositories, runId: string, rows: Revision[]) {
+function provedEnding(repositories: AuthorityRepositories, stop: Stop, runId: string, rows: Revision[]) {
   const row = endingRevision(repositories, runId, rows);
   if (!row) return false;
   const settlement = repositories.runResults.getSettlement(runId, row.version);
@@ -106,6 +106,7 @@ function provedEnding(repositories: AuthorityRepositories, runId: string, rows: 
   const entry = appliedRevision(repositories, runId, row);
   if (!entry || lifecycle.state !== "terminal") return false;
   const { command } = entry;
+  if (cancellationSource(command)?.commandId === stop.commandId) return false;
   if (completion) return (command.operation === "terminalize" || command.operation === "recover-crash")
     && same(command.fence, { kind: "terminal", expectedVersion: row.version - 1, ...completion.claim });
   return matchesSettlement(settlement.result, entry, lifecycle);
@@ -145,7 +146,7 @@ function followsCascade(repositories: AuthorityRepositories, stop: Stop, parentR
     if (edge.policy.cascadeCancel !== "cascade") return true;
     cascade.dependencyIds.push(edge.dependencyId);
     if (state === "open") cascade.targets.push(runId);
-    else if (!provedEnding(repositories, runId, state)) return false;
+    else if (!provedEnding(repositories, stop, runId, state)) return false;
     return followsCascade(repositories, stop, runId, cascade);
   });
 }
