@@ -5,7 +5,7 @@ import { taskStoreRegistry } from "../../../../src/backend/app/registries/task-r
 import { RunCheckpointRecordSchema } from "../../../../src/models/workflow/checkpoint.js";
 import { contradictoryRead, changedRead, substituteCheckpoint, earlierAnswerDamage, refuseDamagedHistory,
   interruptedBinding, rejectChangedRead, rejectCheckDamage, requireReplayProof, OTHER_EID } from "../../../support/helpers/backend/held-check-replays.js";
-import { timelineCheckpointReference } from "../../../../src/models/events/timeline.js";
+import { TimelineCheckpointReferenceSchema, timelineCheckpointReference } from "../../../../src/models/events/timeline.js";
 import { PositiveIntSchema } from "../../../../src/rules/identity/ids.js";
 import { WORK_CONTROL_POLL_MS } from "../../../../src/backend/runtime/workers/worker-loop.js";
 import { queuedCheckControl } from "../../../../src/backend/runs/lifecycle/held-write-recheck.js";
@@ -316,7 +316,7 @@ it.each([
   const { timelineEvents } = database.authority;
   const replay = timelineEvents.page({ runId, limit: 1000 }).find(({ payload }) => payload.kind === "checkpoint-replayed" && payload.claimGeneration === generation);
   assert.ok(replay?.payload.kind === "checkpoint-replayed" && replay.payload.checkpoint.nodeId === "confirmed");
-  const extra = { ...replay, payload: { ...replay.payload, checkpoint: timelineCheckpointReference(original) } };
+  const extra = { ...replay, payload: { ...replay.payload, checkpoint: TimelineCheckpointReferenceSchema.parse(timelineCheckpointReference(original)) } };
   assert.equal(queuedCheckControl({ ...database.authority, timelineEvents: { ...timelineEvents,
     page: input => [...timelineEvents.page(input), extra] } }, paused, descriptor), "held");
   assert.equal(queuedCheckControl({ ...database.authority, runCheckpoints: { ...runCheckpoints,

@@ -1,4 +1,3 @@
-import { launchModes } from "../../../../src/backend/runs/start/launch-modes.js";
 import assert from "node:assert/strict";
 import { afterAll, afterEach, describe, it } from "vitest";
 import { z } from "zod";
@@ -146,7 +145,7 @@ function children(h: Harness, run: RunRecord) {
 
 function startWorkflow(descriptor: AnyWorkflowDescriptor): RunStartWorkflow {
   return { workflowId: descriptor.id, version: descriptor.version, label: descriptor.label, categoryId: descriptor.category, role: { kind: "standalone" },
-    launchModes: launchModes(descriptor), icon: descriptor.icon, enqueue: descriptor.enqueue, requiredWorkbookFields: [],
+    icon: descriptor.icon, enqueue: descriptor.enqueue, requiredWorkbookFields: [],
     inputRun: { state: "absent", reason: "upload" }, steps: projectWorkflowStartSteps(descriptor), rows: projectStartRows(descriptor).map(startRowWire) };
 }
 
