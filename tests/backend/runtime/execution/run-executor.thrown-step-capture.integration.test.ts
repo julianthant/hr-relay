@@ -109,13 +109,17 @@ describe("a task that throws", () => {
     const h = await executorHarness({ stores: registryWithUcpathSearch(thrownTask("declared")) });
     const { database, clock, profile, path, stateRoot } = h.authority;
     const emitter = createTimelineEmitter({ repository: database.authority.timelineEvents, clock });
-    const claimed = enqueueAndClaim(database, personLookupQueuedRun({ dryRun: true }), clock.now().toISOString());
+    const claimed = enqueueAndClaim(database, personLookupQueuedRun({ dryRun: false }), clock.now().toISOString());
     const publish = (run: typeof claimed.run) => emitter.emit(runQueuedSpanEvent({
       run, actorId: ActorIdSchema.parse("local-operator"), title: "Person lookup fixture",
     }));
     publish(claimed.run);
     const outcome = await executeClaimedRun(h.deps, { ...claimed, signal: SIGNAL });
     assert.equal(outcome.state, "failed");
+    const failure = database.authority.failures.listByRun(claimed.run.envelope.runId)[0];
+    assert.ok(failure);
+    assert.equal(failure.code, "PERSON_LOOKUP_UCPATH_SEARCH_FAILED");
+    assert.equal(failure.summary, "UCPath search stopped");
 
     const { runId, itemId: _item, traceId: _trace, attempt: _attempt, enqueuedAt: _enqueued, buildId: _build,
       contractFingerprint, configFingerprint, configSnapshotId, ...start } = claimed.run.envelope;
