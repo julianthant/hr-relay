@@ -48,7 +48,7 @@ async function glass(page: Page) {
   });
 }
 
-async function useTheme(page: Page, theme: (typeof THEMES)[number]) {
+async function applyTheme(page: Page, theme: (typeof THEMES)[number]) {
   await page.evaluate(name => {
     for (const element of [document.documentElement, document.body]) element.setAttribute("data-demo-theme", name);
   }, theme);
@@ -110,7 +110,7 @@ test("the search window type and shortcut hint follow its compact scale without 
 for (const theme of THEMES) {
   test(`the search window is frosted in the ${theme} theme and solid where glass is unavailable`, async ({ page }) => {
     await openSearch(page, "shell/search/results");
-    await useTheme(page, theme);
+    await applyTheme(page, theme);
     const frosted = await glass(page);
     expect(frosted.backdropFilter).toContain("blur(");
     expect(frosted.alpha).toBeGreaterThan(0.6);
