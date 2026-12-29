@@ -60,7 +60,8 @@ describe("THE run/queue projection", () => {
       lifecycle: { state: "parked-gate", gateId: "identity-approval", parkedAt: instantOffsetOf(0, 3_000), resumeAt: "identity-approval" },
       claimGeneration: 1, version: 3 }));
     assert.deepEqual(w.projection.queueSurface(uuidOf(1))?.pipeline.map(({ state }) => state),
-      ["active", "pending", "pending", "blocked", "pending", "pending", "pending"]);
+      ["pending", "pending", "pending", "blocked", "pending", "pending", "pending"]);
+    assert.deepEqual(w.projection.queueSurface(uuidOf(1))?.pipeline.filter(step => step.state === "active"), []);
 
     w.writer.emit({ ...base, t: "span.ended", kind: "task", spanPath: second, outcome: "done", ts: instantOffsetOf(0, 3_600) });
     assert.equal(w.projection.queueSurface(uuidOf(1))?.pipeline.find(step => step.id === "kuali-extraction")?.durationSec, 2,
