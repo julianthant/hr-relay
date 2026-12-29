@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import sqlite, { constants, DatabaseSync } from "node:sqlite";
@@ -11,7 +11,8 @@ import { systemClock } from "../../../../../src/rules/time/clock.js";
 import { replacePrivateFile, writePrivateStage } from "../../../../../src/backend/storage/private-path.js";
 import { observeView } from "../../../../../src/backend/storage/sqlite/read-model/recorded-reads.js";
 import { configureWritableConnection } from "../../../../../src/backend/storage/sqlite/authority-connection.js";
-import { normalizedNativeSchema } from "../../../../../src/backend/storage/sqlite/authority-inspection.js";
+import { assertRunReferences } from "../../../../../src/backend/storage/sqlite/authority-stored-rows.js";
+import { checkSqliteIntegrity, normalizedNativeSchema } from "../../../../../src/backend/storage/sqlite/authority-inspection.js";
 import { CURRENT_AUTHORITY_SCHEMA_VERSION, SQLITE_MIGRATIONS } from "../../../../../src/backend/storage/sqlite/migrations.js";
 import { createRunSearchIndex } from "../../../../../src/backend/storage/sqlite/run-search-index.js";
 import { RUN_SEARCH_FTS_MISMATCH_SQL } from "../../../../../src/backend/storage/sqlite/run-search-fts.js";
@@ -183,7 +184,7 @@ type Control = typeof controls[number];
 
 it.each(controls)(
   "uses the complete shutdown oracle for real native control %s", control => {
-    const directory = mkdtempSync(join(tmpdir(), "relay-shutdown-oracle-"));
+    const directory = realpathSync(mkdtempSync(join(tmpdir(), "relay-shutdown-oracle-")));
     const owned = join(directory, "owned.db"), foreign = join(directory, "foreign.db");
     const paths = [join(directory, "stopped-store-control.pin"), join(directory, "stopped-store-control.json"), owned] as const;
     const side = control.startsWith("parent-") ? "parent" : "helper";
@@ -205,8 +206,9 @@ it.each(controls)(
       for (const writer of ["helper", "parent"] as const) recordOracleWriter({ directory, writer, control, paths });
       const check = () => assertShutdownNativeEvidence(directory, true, [], paths);
       if (control === "none" || control === "refused") check();
-      else if (["extra-memory", "extra-read", "attached", "foreign-replay"].includes(control)) assert.throws(check, /helper isolated replay/u);
-      else if (["rolled-back", "extra-temp"].includes(control)) assert.throws(check, /no helper authority mutation/u);
+      else if (["extra-memory", "extra-read", "attached", "foreign-replay", "missing-replay", "second-memory"].includes(control)) assert.throws(check, /helper isolated replay/u);
+      else if (["rolled-back", "extra-temp", "extra-generation", "write-restore", "publication", "owned-mode-change"].includes(control)) assert.throws(check, /no helper authority mutation/u);
+      else if (["immediate", "exclusive"].includes(control)) assert.throws(check, /no helper outer write transaction/u);
       else if (control === "refused-open") assert.throws(check, /helper refusal/u);
       else assert.throws(check, side === "helper" ? /helper/u : /exact native parent mutation|exact canonical role-authenticated/u);
     } finally { rmSync(directory, { recursive: true, force: true }); }
@@ -269,7 +271,10 @@ function coldInspection(database: DatabaseSync, control: Control, foreign: strin
       second.exec("SELECT 1");
     }
   }
+  checkSqliteIntegrity(database);
+  assertRunReferences(database);
   assert.equal(database.prepare(RUN_SEARCH_FTS_MISMATCH_SQL).get(), undefined);
+  database.prepare("SELECT count(*) AS count FROM artifacts f,json_each(f.payload_json,'$.updates') u WHERE f.kind='generated' AND json_extract(u.value,'$.record.state')='pending'").get();
   database.exec("COMMIT");
   createRunSearchIndex(database).installTracking();
 }
@@ -291,11 +296,9 @@ function recordConnection(writer: "parent" | "helper", control: Control, paths: 
 }
 
 function exerciseOracleChange(database: DatabaseSync, control: Control, image: string, writer: "helper" | "parent") {
-  if (writer === "helper") {
-    if (control === "immediate" || control === "exclusive") {
-      database.exec("BEGIN " + control.toUpperCase());
-      database.exec("ROLLBACK");
-    }
+  if (writer === "helper" && (control === "immediate" || control === "exclusive")) {
+    database.exec("BEGIN " + control.toUpperCase());
+    database.exec("ROLLBACK");
   }
   assert.equal(database.prepare("PRAGMA journal_mode").get()?.journal_mode, "wal", "real WAL configuration completed");
   const change = control.replace(/^parent-/u, "");
