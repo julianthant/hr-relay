@@ -16,7 +16,7 @@ import { jsonLeafPaths } from "../provenance/task-provenance.js";
 import { deriveStableUuid } from "../../../rules/identity/identifiers.js";
 import { canonicalJsonStringify, type JsonValue } from "../../../rules/validation/canonical-json.js";
 import { descriptorRuntimeNodes, type AnyWorkflowDescriptor } from "../../../workflow-kit/workflow.js";
-import { savedRelease, claimExecutions, transactionSteps, uncreditedEntry, finishedControl, interruptedRead, observedRead, readAttempts } from "./held-check-steps.js";
+import { omissionRelease, claimExecutions, transactionSteps, uncreditedEntry, finishedControl, interruptedRead, observedRead, readAttempts } from "./held-check-steps.js";
 import type { AuthorityRepositories } from "../../storage/sqlite/authority-repositories.js";
 import { continuationEvidenceDigest, readContinuationGate } from "../../storage/sqlite/run-continuation.js";
 import { AuthenticatedRunContinuation } from "../../storage/sqlite/run-continuation-delegation.js";
@@ -288,8 +288,8 @@ function advancePrefixNode(walk: Walk, node: RuntimeFlowNode, remaining: string[
   return "matched";
 }
 
-function savedOmissions(walk: Walk, nodes: readonly RuntimeFlowNode[]) {
-  if (walk.entered || !savedRelease(walk)) return false;
+function trailingOmissions(walk: Walk, nodes: readonly RuntimeFlowNode[]) {
+  if (walk.entered || !omissionRelease(walk)) return false;
   const { manual, omitted, asserted } = walk.omissions;
   for (const node of nodes) {
     const step = manual.get(node.id) ?? omitted.get(node.id);
@@ -310,7 +310,7 @@ function checkPrefix(walk: Walk, observed: readonly string[]) {
   const remaining = [...observed];
   for (const [index, node] of ancestors.entries()) {
     if (!remaining.length && !walk.pending) {
-      if (walk.executions.size && !savedOmissions(walk, ancestors.slice(index))) return false;
+      if (walk.executions.size && !trailingOmissions(walk, ancestors.slice(index))) return false;
       break;
     }
     const advance = advancePrefixNode(walk, node, remaining, { needed, skipped });

@@ -156,8 +156,8 @@ function stepExecutions(run: RunRecord, steps: FactRow[], beforeEntry: boolean) 
   return executions;
 }
 
-export function savedRelease({ repositories, run, generation, answer }: Steps) {
-  if (answer.absent || answer.release !== "pause" && answer.release !== "interrupted") return false;
+export function omissionRelease({ repositories, run, generation, answer }: Steps) {
+  if (answer.release !== "pause" && answer.release !== "interrupted") return false;
   const { runId } = run.envelope;
   const version = repositories.lifecycleJournal.claimVersions(runId)[generation - 1];
   if (!version) return false;
@@ -169,7 +169,8 @@ export function savedRelease({ repositories, run, generation, answer }: Steps) {
   const resolution = parsed.data.writeResolution;
   if (resolution.kind !== "recheck" || resolution.writeIntentId !== answer.writeIntentId || resolution.generation !== answer.intentGeneration) return false;
   const command = repositories.commands.get(resolution.commandId);
-  return command !== undefined && command.commandId === resolution.commandId && confirmsSavedWrite(command);
+  if (!command || command.commandId !== resolution.commandId || command.family !== "run") return false;
+  return answer.absent ? command.type === "resolve-write-absent" : confirmsSavedWrite(command);
 }
 
 export function transactionSteps(executions: Set<string>, run: RunRecord, nodeId: string) {
