@@ -11,6 +11,11 @@ import { systemClock } from "../../../../../src/rules/time/clock.js";
 import { replacePrivateFile, writePrivateStage } from "../../../../../src/backend/storage/private-path.js";
 import { observeView } from "../../../../../src/backend/storage/sqlite/read-model/recorded-reads.js";
 import { configureWritableConnection } from "../../../../../src/backend/storage/sqlite/authority-connection.js";
+import { normalizedNativeSchema } from "../../../../../src/backend/storage/sqlite/authority-inspection.js";
+import { CURRENT_AUTHORITY_SCHEMA_VERSION, SQLITE_MIGRATIONS } from "../../../../../src/backend/storage/sqlite/migrations.js";
+import { createRunSearchIndex } from "../../../../../src/backend/storage/sqlite/run-search-index.js";
+import { RUN_SEARCH_FTS_MISMATCH_SQL } from "../../../../../src/backend/storage/sqlite/run-search-fts.js";
+import { execMigrationStatement } from "../../../../../src/backend/storage/sqlite/worker-custody-migration.js";
 import { assertShutdownNativeEvidence } from "./compose.shutdown-native-evidence.js";
 
 vi.mock("node:sqlite", async importOriginal => {
@@ -26,7 +31,7 @@ it("records construction before first access and refuses connections opened befo
   assert.throws(() => existing.exec("CREATE TABLE missed(id INTEGER)"), /shutdown-observer-install-before-connections-required/u);
   assert.throws(() => existing.setAuthorizer(null), /shutdown-observer-install-before-connections-required/u);
   using fresh = new DatabaseSync(":memory:");
-  assert.deepEqual(events, [{ kind: "installed" }, { kind: "connection", connection: 1, database: null, journalMode: "memory" }]);
+  assert.deepEqual(events, [{ kind: "installed" }, { kind: "connection", connection: 1, literalMemory: true, database: null, journalMode: "memory" }]);
   fresh.exec("CREATE TABLE observed(id INTEGER)");
   assert.ok(events[2]?.kind === "sql" && events[2].phase === "start" && events[2].connection === 1);
 });
@@ -104,11 +109,13 @@ it("detects real parent and witness helper health commits and helper publication
       const helper = readFileSync(join(directory, "helper-native-events"), "utf8").trim().split("\n").map((line): unknown => JSON.parse(line));
       assert.deepEqual(helper[0], { kind: "installed" });
       assert.deepEqual(helper.at(-1), { kind: "finalized" });
-      const writes = (items: readonly unknown[]) => items.filter(value => typeof value === "object" && value !== null
+      const healthWrite = (value: unknown) => typeof value === "object" && value !== null
         && "kind" in value && value.kind === "sql" && "phase" in value && value.phase === "finish"
-        && "mutations" in value && Array.isArray(value.mutations) && value.mutations.length > 0);
-      assert.ok(writes(events.slice(before)).length > 0, "real parent native mutation detected");
-      assert.ok(writes(helper).length > 0, "real witness helper native mutation detected");
+        && "database" in value && value.database === fixture.path && "mutations" in value && Array.isArray(value.mutations)
+        && value.mutations.some((item: unknown) => typeof item === "object" && item !== null && "action" in item
+          && item.action === constants.SQLITE_INSERT && "table" in item && item.table === "notification_states");
+      assert.ok(events.slice(before).some(healthWrite), "real parent health insert detected");
+      assert.ok(helper.some(healthWrite), "real witness helper health insert detected");
       assert.equal(helper.filter(value => typeof value === "object" && value !== null && "kind" in value && value.kind === "file"
         && "phase" in value && value.phase === "finish" && "operation" in value && value.operation === "write").length, 3,
       "real helper pending pin, witness and settled pin staging detected");
@@ -169,8 +176,12 @@ it("retains a refusing authorizer result and identity after successful and faile
   } finally { authorization.mockRestore(); }
 });
 
-it.each(["none", "extra-generation", "write-restore", "publication", "immediate", "exclusive", "owned-mode-change", "foreign-wal", "foreign-unchanged-wal",
-  "parent-extra-generation", "parent-write-restore", "parent-publication"] as const)(
+const controls = ["none", "extra-memory", "extra-read", "attached", "rolled-back", "extra-temp", "second-memory", "foreign-replay",
+  "missing-replay", "refused", "refused-open", "extra-generation", "write-restore", "publication", "immediate", "exclusive", "owned-mode-change", "foreign-wal", "foreign-unchanged-wal",
+  "parent-extra-generation", "parent-write-restore", "parent-publication"] as const;
+type Control = typeof controls[number];
+
+it.each(controls)(
   "uses the complete shutdown oracle for real native control %s", control => {
     const directory = mkdtempSync(join(tmpdir(), "relay-shutdown-oracle-"));
     const owned = join(directory, "owned.db"), foreign = join(directory, "foreign.db");
@@ -179,14 +190,24 @@ it.each(["none", "extra-generation", "write-restore", "publication", "immediate"
     try {
       {
         using seed = new DatabaseSync(owned);
-        seed.exec("PRAGMA journal_mode = WAL; CREATE TABLE database_states(authority_generation INTEGER); INSERT INTO database_states VALUES(0)");
+        seed.exec("PRAGMA journal_mode = WAL; BEGIN");
+        migrate(seed);
+        seed.exec(`PRAGMA user_version = ${String(CURRENT_AUTHORITY_SCHEMA_VERSION)}; COMMIT`);
+        seed.prepare("INSERT INTO database_states VALUES(1,?,0,?,NULL,'unbuilt',?,?)")
+          .run(CURRENT_AUTHORITY_SCHEMA_VERSION, systemClock.now().toISOString(), "0".repeat(36), "1".repeat(36));
         using foreignSeed = new DatabaseSync(foreign);
         if (control === "foreign-unchanged-wal") foreignSeed.exec("PRAGMA journal_mode = WAL");
       }
       writeFileSync(paths[1], "original");
+      const response = control.startsWith("refused")
+        ? { kind: "failed", stage: "profile-registry", registryRefusal: "observation-changed" } : "ready";
+      writeFileSync(join(directory, "admission-closed"), JSON.stringify({ received: ["request-admission", response] }));
       for (const writer of ["helper", "parent"] as const) recordOracleWriter({ directory, writer, control, paths });
       const check = () => assertShutdownNativeEvidence(directory, true, [], paths);
-      if (control === "none") check();
+      if (control === "none" || control === "refused") check();
+      else if (["extra-memory", "extra-read", "attached", "foreign-replay"].includes(control)) assert.throws(check, /helper isolated replay/u);
+      else if (["rolled-back", "extra-temp"].includes(control)) assert.throws(check, /no helper authority mutation/u);
+      else if (control === "refused-open") assert.throws(check, /helper refusal/u);
       else assert.throws(check, side === "helper" ? /helper/u : /exact native parent mutation|exact canonical role-authenticated/u);
     } finally { rmSync(directory, { recursive: true, force: true }); }
   },
@@ -212,30 +233,69 @@ it("observes repeated cached SQL tags through get, all, iterate and run without 
 });
 
 function recordOracleWriter({ directory, writer, control, paths }: {
-  directory: string; writer: "helper" | "parent"; control: string; paths: readonly [string, string, string];
+  directory: string; writer: "helper" | "parent"; control: Control; paths: readonly [string, string, string];
 }) {
   const events: (ShutdownMutationEvent | { kind: "interval-open" | "interval-closed" })[] = [];
   {
     using _observer = installShutdownMutationObserver(sqlite, event => events.push(event));
     if (writer === "parent") events.push({ kind: "interval-open" });
-    using database = new DatabaseSync(writer === "helper" && control.startsWith("foreign") ? join(directory, "foreign.db") : paths[2]);
-    if (writer === "parent") {
-      database.exec("BEGIN IMMEDIATE");
-      database.exec("COMMIT");
-    }
-    if (writer === (control.startsWith("parent-") ? "parent" : "helper")) exerciseOracleChange(database, control, paths[1], writer);
+    if (writer === "parent" || control !== "refused") recordConnection(writer, control, paths);
     if (writer === "parent") events.push({ kind: "interval-closed" });
   }
   writeFileSync(join(directory, writer + "-native-events"), events.map(event => JSON.stringify(event)).join("\n"));
 }
 
-function exerciseOracleChange(database: DatabaseSync, control: string, image: string, writer: "helper" | "parent") {
+function migrate(database: DatabaseSync) {
+  for (const migration of SQLITE_MIGRATIONS) {
+    for (const statement of migration.statements) execMigrationStatement(database, statement);
+  }
+}
+
+function coldInspection(database: DatabaseSync, control: Control, foreign: string) {
+  database.exec("BEGIN");
+  const schema = normalizedNativeSchema(database);
+  if (control !== "missing-replay") {
+    using replay = new DatabaseSync(control === "foreign-replay" ? foreign : ":memory:");
+    migrate(replay);
+    assert.ok(normalizedNativeSchema(replay) === schema, "real current schema replay");
+    if (control === "extra-memory") replay.exec("CREATE TABLE extra(id INTEGER)");
+    if (control === "extra-read") replay.prepare("SELECT 1").get();
+    if (control === "attached") {
+      replay.prepare("ATTACH DATABASE ? AS other").run(foreign);
+      replay.exec("CREATE TABLE other.extra(id INTEGER)");
+    }
+    if (control === "second-memory") {
+      using second = new DatabaseSync(":memory:");
+      second.exec("SELECT 1");
+    }
+  }
+  assert.equal(database.prepare(RUN_SEARCH_FTS_MISMATCH_SQL).get(), undefined);
+  database.exec("COMMIT");
+  createRunSearchIndex(database).installTracking();
+}
+
+function recordConnection(writer: "parent" | "helper", control: Control, paths: readonly [string, string, string]) {
+  const foreign = join(dirname(paths[2]), "foreign.db");
+  const wrongFile = control === "foreign-wal" || control === "foreign-unchanged-wal";
+  using database = new DatabaseSync(writer === "helper" && wrongFile ? foreign : paths[2]);
+  if (writer === "parent") {
+    database.exec("BEGIN IMMEDIATE");
+    database.exec("COMMIT");
+  } else {
+    configureWritableConnection(database, 250);
+    if (!wrongFile && control !== "refused-open") coldInspection(database, control, foreign);
+    if (control === "rolled-back") database.exec("BEGIN; UPDATE database_states SET authority_generation=1; ROLLBACK");
+    if (control === "extra-temp") database.exec("CREATE TEMP TABLE extra(id INTEGER)");
+  }
+  if (writer === (control.startsWith("parent-") ? "parent" : "helper")) exerciseOracleChange(database, control, paths[1], writer);
+}
+
+function exerciseOracleChange(database: DatabaseSync, control: Control, image: string, writer: "helper" | "parent") {
   if (writer === "helper") {
     if (control === "immediate" || control === "exclusive") {
       database.exec("BEGIN " + control.toUpperCase());
       database.exec("ROLLBACK");
     }
-    configureWritableConnection(database, 250);
   }
   assert.equal(database.prepare("PRAGMA journal_mode").get()?.journal_mode, "wal", "real WAL configuration completed");
   const change = control.replace(/^parent-/u, "");
