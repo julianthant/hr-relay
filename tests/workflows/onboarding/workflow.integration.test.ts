@@ -230,8 +230,10 @@ describe("onboarding workflow", () => {
 
 const { harness, cleanup } = createOnboardingWriteWorld();
 const hireWorld = createOnboardingWriteWorld({ hireOnly: true });
+const profileWorld = createOnboardingWriteWorld({ profileOnly: true });
 afterEach(cleanup);
 afterEach(hireWorld.cleanup);
+afterEach(profileWorld.cleanup);
 
 it("onboarding/write-transactions — saves the profile and remote record through separate fenced, verified writes", async () => {
   const h = await harness(), run = await h.run();
@@ -281,7 +283,7 @@ it("refuses a real numeric sample before opening a browser or probing, and rejec
 });
 
 for (const role of ["profile", "remote"] as const) it(`parks an UNKNOWN ${role} submit and refuses another unattended attempt`, async () => {
-  const h = await harness({ [role === "profile" ? "profileSubmitFailure" : "remoteSubmitFailure"]: new Error("synthetic lost submit response") });
+  const h = await (role === "profile" ? profileWorld.harness : harness)({ [role === "profile" ? "profileSubmitFailure" : "remoteSubmitFailure"]: new Error("synthetic lost submit response") });
   const run = await h.run(); assert.equal(run.lifecycle.state, "parked-write");
   const key = role === "profile" ? i9ProfileKey(h.example) : i9RemoteKey({ ...h.example, profileId: "900001" });
   const intent = h.database.authority.writeIntents.findByPermanentKey("i9", key); assert.equal(intent?.status, "parked");
@@ -294,7 +296,7 @@ for (const role of ["profile", "remote"] as const) it(`parks an UNKNOWN ${role} 
 });
 
 for (const role of ["profile", "remote"] as const) it(`preserves an UNKNOWN ${role} fence during a preview`, async () => {
-  const h = await harness({ [role === "profile" ? "profileSubmitFailure" : "remoteSubmitFailure"]: new Error("synthetic lost submit response") });
+  const h = await (role === "profile" ? profileWorld.harness : harness)({ [role === "profile" ? "profileSubmitFailure" : "remoteSubmitFailure"]: new Error("synthetic lost submit response") });
   const initial = await h.run();
   assert.ok(initial.lifecycle.state === "parked-write");
   const intent = h.database.authority.writeIntents.get(initial.lifecycle.writeIntentId);
@@ -311,7 +313,7 @@ for (const role of ["profile", "remote"] as const) it(`preserves an UNKNOWN ${ro
 });
 
 it("keeps the unresolved I-9 profile fence after an email correction", async () => {
-  const h = await harness({ profileSubmitFailure: new Error("synthetic lost profile response") });
+  const h = await profileWorld.harness({ profileSubmitFailure: new Error("synthetic lost profile response") });
   const initial = await h.run();
   assert.equal(initial.lifecycle.state, "parked-write");
   const [intent] = h.database.authority.writeIntents.listByRun(initial.envelope.runId);
@@ -371,7 +373,7 @@ it("re-probes a foreign remote I-9 checkpoint before a fresh run can replay it",
 });
 
 it("refuses to reuse a settled I-9 profile for a distinct person sharing its key", async () => {
-  const h = await harness({}, {});
+  const h = await profileWorld.harness({}, {});
   const first = await h.run(false, { ...h.example, ssn: "123456789" });
   assert.ok(first.lifecycle.state === "terminal" && first.lifecycle.outcome === "done");
   const key = i9ProfileKey(h.example);

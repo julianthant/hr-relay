@@ -88,6 +88,13 @@ const i9Flow = () => flow(Input).branch("profile-route", {
     dependsOn: [], replay: "always-rerun",
     bind: () => ({ plan: OnboardingReadHirePlan.example, lookup: { state: "not-required", subjectState: "existing-person" } }),
   });
+const profileOnlyDescriptor = defineWorkflowDescriptor({ ...descriptorBase, id: "i9-profile-write-proof", code: "ipwp",
+  flow: flow(Input).transaction("profile-create", {
+    dependsOn: [], prepare: { uses: I9StageProfile, bind: ({ input }) => profileTarget(input) },
+    commit: { uses: I9CreateProfile, bind: ({ input }) => profileTarget(input) },
+    dryRun: "stop-after-prepare", probePolicy: "always", probeToFenceMaxMs: 120_000,
+  }).build({ schema: I9CreateProfile.output, dependsOn: ["profile-create"], derive: ({ outputs }) => outputs["profile-create"].output }),
+});
 export const i9WriteDescriptor = defineWorkflowDescriptor({ ...descriptorBase,
   flow: i9Flow().build({ schema: I9CreateRemoteRecord.output, dependsOn: ["remote-create"], derive: ({ outputs }) => outputs["remote-create"].output }),
 });
@@ -197,7 +204,7 @@ async function onboardingStore(disposers: (() => Promise<void>)[]) {
   return { profile, clock, database };
 }
 
-export function createOnboardingWriteWorld({ hireOnly = false }: { hireOnly?: boolean } = {}) {
+export function createOnboardingWriteWorld({ hireOnly = false, profileOnly = false }: { hireOnly?: boolean; profileOnly?: boolean } = {}) {
   const disposers: (() => Promise<void>)[] = [];
   async function harness(options: DriverOptions = {}, hireOptions?: HireOptions,
     flushDiagnostics: () => Promise<void> = () => Promise.resolve(),
@@ -209,7 +216,7 @@ export function createOnboardingWriteWorld({ hireOnly = false }: { hireOnly?: bo
     const emitter = recordingTimelineEmitter(database, clock);
     const captures: string[] = [];
     async function run(dryRun = false, input = example, itemId: string = randomUUID(), poolIndex = 1) {
-      const descriptor = input.existingProfileId !== undefined ? remoteOnlyDescriptor
+      const descriptor = profileOnly ? profileOnlyDescriptor : input.existingProfileId !== undefined ? remoteOnlyDescriptor
         : hireOptions === undefined ? i9WriteDescriptor : hireOnly ? hireOnlyDescriptor : combinedDescriptor;
       const runId = randomUUID(), now = clock.now().toISOString();
       const attempt = database.authority.runs.nextItemAttempt({ workflow: descriptor.id, itemId });
