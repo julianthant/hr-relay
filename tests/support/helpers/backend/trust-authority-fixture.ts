@@ -34,8 +34,9 @@ async function openTrustWorld(profileFixture: () => Promise<BoundProfileStorageF
   const runtimeConfig = RuntimeConfigClaimTokenSchema.parse({ generation: active.generation, settingsRevision: active.settingsRevision,
     settingsFingerprint: active.settingsFingerprint, configFingerprint: active.configFingerprint });
   let next = 900;
+  const ids = { uuid: () => uuidOf(next++) };
   const service = new RunRecordService({ database, clock: world.clock,
-    ids: { uuid: () => uuidOf(next++) }, publishQueued: () => {} });
+    ids, publishQueued: () => {} });
   const reader = createTrustRunReader(database, world.clock);
   const receipts = createReceiptService({ database, runReader: reader, descriptors: [personLookupDescriptor] });
   const deps: RunDetailQueryDeps = { timeline: database.authority.timelineEvents, stateRoot: profile.stateRoot, projection: world.projection, runReader: reader,
@@ -45,10 +46,10 @@ async function openTrustWorld(profileFixture: () => Promise<BoundProfileStorageF
       getWriteIntent: id => database.authority.writeIntents.get(id),
       listGateResults: id => database.authority.gateResults.listByRun(id) },
     descriptors: { resolve: id => id === personLookupDescriptor.id ? personLookupDescriptor : undefined }, trust: receipts };
-  return { world, profile, database, workerId, service, reader, receipts, deps, runtimeConfig };
+  return { world, profile, database, workerId, service, reader, receipts, deps, runtimeConfig, ids };
 }
 
-function trustCommands({ world, database, workerId, service, reader, runtimeConfig }: Awaited<ReturnType<typeof openTrustWorld>>) {
+function trustCommands({ world, database, workerId, service, reader, runtimeConfig, ids }: Awaited<ReturnType<typeof openTrustWorld>>) {
   const create = (seed: number) => {
     const template = RunRecordSchema.parse(personLookupQueuedRun({ runId: uuidOf(seed) }));
     return seedHistoricalRun(database, world.clock, { commandId: uuidOf(seed), code: personLookupDescriptor.code,
@@ -56,7 +57,7 @@ function trustCommands({ world, database, workerId, service, reader, runtimeConf
       descriptorVersion: personLookupDescriptor.version, contractFingerprint: personLookupDescriptor.contractFingerprint,
       configFingerprint: CONFIG_SNAPSHOT.fingerprint, configSnapshotId: CONFIG_SNAPSHOT.configSnapshotId,
       resolvedInstance: template.envelope.resolvedInstance, priority: "bulk", shape: "single", dryRun: true,
-      input: template.input, runtimeConfig });
+      input: template.input, runtimeConfig }, ids);
   };
   const cancel = (run: RunRecord, seed: number) => {
     const outcome = service.transition({ commandId: uuidOf(seed), runId: run.envelope.runId, expectedVersion: run.version,
