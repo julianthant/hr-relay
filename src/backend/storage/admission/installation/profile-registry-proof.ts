@@ -2,16 +2,20 @@ import { lstatSync } from "node:fs";
 import { join } from "node:path";
 import { ProfileOperationSchema, ProfileRegistryDocumentSchema, type ProfileOperation, type ProfileRegistryDocument } from "../../../../models/profiles/profile.js";
 import { deepFreeze } from "../../../../rules/validation/immutability.js";
-import { outermostOperationProof, withOperationProof } from "../../configuration/credential-safe-file.js";
+import { outermostOperationProof, PROFILE_CUSTODY_PROOF, withOperationProof } from "../../configuration/credential-safe-file.js";
 import { lstatMaybe } from "../process-root.js";
 import { fail, readProfileEvidence } from "./control-files.js";
 import type { InstallationMutation } from "./installation-types.js";
 import { hasDefaultLayoutSource, type InstallationLocator } from "./locator-records.js";
 import { readProfileOperations } from "./profile-registry-evidence.js";
-import { asyncRegistryWitness, captureProfileRegistryWitness, observeDashboardReadCustody, profileRegistryStatWitness } from "./registry-file-witness.js";
+import { asyncRegistryWitness, captureProfileRegistryWitness, observeDashboardReadCustody, profileObservation, profileRegistryStatWitness } from "./registry-file-witness.js";
 
 const PROFILE_REGISTRY_PROOF = "profile-registry";
-export const PROFILE_CUSTODY_PROOF = "profile-custody";
+
+export function captureProfileRegistryCheck(control: string, locator: InstallationLocator): () => boolean {
+  const before = profileObservation(control, locator);
+  return () => profileObservation(control, locator) === before;
+}
 
 function profileRegistryProofKey(control: string, locator: InstallationLocator): string {
   return `${PROFILE_REGISTRY_PROOF}\0${control}\0${locator.installationId}\0${String(locator.generation)}\0${locator.stateRoot}`;

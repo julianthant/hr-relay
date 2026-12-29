@@ -16,7 +16,7 @@ import { lstatMaybe } from "./process-root.js";
 import type { ValidateWorkspaceRow } from "./workspace-registration-custody.js";
 
 export { readProfilePublicationRegistry, type ProfilePublicationRead } from "./installation/machine-registry.js";
-export { PROFILE_CUSTODY_PROOF } from "./installation/profile-registry-proof.js";
+export { captureProfileRegistryCheck } from "./installation/profile-registry-proof.js";
 
 type RegistryInput = Parameters<typeof createStoppedProfileLogout>[0];
 type LeaseInput = Pick<RegistryInput, "control" | "workspace" | "lifetime" | "coldLogoutObservations"> & {

@@ -17,7 +17,7 @@ export {
   type ExclusiveInstallationLease, type InstallationLease, type StoppedControlInspection, type StoppedProfileControlUpgradeAdmission,
   type ExistingAuthorityEvidence, type FreshInitializationWitness, type FixedLayoutPublication,
 } from "./installation-runtime.js";
-export { readProfilePublicationRegistry, type ProfilePublicationRead, PROFILE_CUSTODY_PROOF } from "./installation-registry.js";
+export { captureProfileRegistryCheck, readProfilePublicationRegistry, type ProfilePublicationRead } from "./installation-registry.js";
 export {
   withDefaultLayoutSource,
   type AuthorityRestoreEvent, type AuthorityRestoreInput, type AuthorityRestoreStage, type AuthorityRestoreTransition,

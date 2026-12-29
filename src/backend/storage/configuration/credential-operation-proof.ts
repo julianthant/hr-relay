@@ -10,6 +10,8 @@ export class PrivateFileLockUnavailableError extends Error {
   constructor() { super("private file lock is unavailable"); this.name = "PrivateFileLockUnavailableError"; }
 }
 
+export const PROFILE_CUSTODY_PROOF = "profile-custody";
+
 export type OperationProof = {
   active: boolean;
   readonly slots: Map<string, unknown>;
