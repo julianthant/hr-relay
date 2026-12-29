@@ -149,7 +149,7 @@ it.each(["entry", "replay"] as const)("restores Saved only with the planned orde
 type Fixture = Awaited<ReturnType<typeof world.memberFixture>>;
 type Release = "pause" | "loss";
 
-async function releaseAfterPair(f: Fixture, count: number, release: Release) {
+async function releaseAfterPair(f: Fixture, count: number, release: Release, stepped: boolean) {
   const { database, execution, clock } = f;
   const { runId, traceId } = f.run.envelope;
   const transact = database.withAuthorityTransaction.bind(database);
@@ -160,6 +160,7 @@ async function releaseAfterPair(f: Fixture, count: number, release: Release) {
     const run = database.authority.runs.get(runId);
     if (run?.lifecycle.state !== "running") return result;
     const last = database.authority.runStateFacts.list(runId).at(-1)?.fact;
+    if (stepped && last?.kind === "step-finished") clock.advanceWall(2);
     if (last?.kind !== "step-finished" || last.execution !== `${traceId}/${prerequisites[count - 1]?.nodeId}#${run.claimGeneration}.1`) return result;
     reached = true;
     assert.equal(run.lifecycle.currentNodeId, undefined);
@@ -212,21 +213,18 @@ function ordinaryCheck({ commands, commandAudits }: AuthorityRepositories, runId
   return changed;
 }
 
-it.each([
-  ["pause", 1], ["pause", 2], ["pause", 3], ["pause", 4],
-  ["loss", 1], ["loss", 2], ["loss", 3], ["loss", 4],
-] as const)("restores Saved on %s after exactly %i omission pairs before assertion entry", async (release, count) => {
-  const options: NonNullable<Parameters<typeof world.memberFixture>[0]> = { failure: "save-after", useRunClock: true,
+async function pausedAfterPair(release: Release, count: number, choice: "Saved" | "resolve-write-absent", stepped = false) {
+  const options: NonNullable<Parameters<typeof world.memberFixture>[0]> = { failure: choice === "Saved" ? "save-after" : "save-before", useRunClock: true,
     stepOmissions: [{ step: "reference-check", facts: { referenceResult: "Confirmed" } }] };
   const f = await world.memberFixture(options);
   delete options.failure;
   const { database, execution, clock } = f;
-  const { runId, traceId } = f.run.envelope;
-  const answer = () => assert.equal(answerParkedSave({ database, kernel: execution.kernel, clock }, runId, "Saved").state, "applied");
+  const { runId } = f.run.envelope;
+  const answer = () => assert.equal(answerParkedSave({ database, kernel: execution.kernel, clock }, runId, choice).state, "applied");
   let parked = parkedSaveOf(database, runId).run;
   const originalVersion = parked.version;
   answer();
-  await releaseAfterPair(f, count, release);
+  await releaseAfterPair(f, count, release, stepped);
   if (release === "loss") {
     parked = parkedSaveOf(database, runId).run;
     answer();
@@ -236,6 +234,16 @@ it.each([
   }
   const paused = database.authority.runs.get(runId);
   assert.ok(paused?.pause?.state === "paused" && paused.lifecycle.state === "queued");
+  return { f, parked, paused, originalVersion };
+}
+
+it.each([
+  ["pause", 1], ["pause", 2], ["pause", 3], ["pause", 4],
+  ["loss", 1], ["loss", 2], ["loss", 3], ["loss", 4],
+] as const)("restores Saved on %s after exactly %i omission pairs before assertion entry", async (release, count) => {
+  const { f, parked, paused, originalVersion } = await pausedAfterPair(release, count, "Saved");
+  const { database } = f;
+  const { runId, traceId } = paused.envelope;
   const generation = paused.claimGeneration;
   const { runStateFacts, timelineEvents } = database.authority;
   const rows = runStateFacts.list(runId);
@@ -269,6 +277,21 @@ it.each([
   }
   recoverInterruptedCheck({ ...f, profile: f.authority }, parked, descriptor, release === "pause" ? "cold" : "held");
   assert.equal(f.persistence.submissions.length, 1);
+  assert.deepEqual(f.children(), []);
+  assert.equal(f.filing.imports(), 0);
+});
+
+it.each(["pause", "loss"] as const)("restores Not saved after %s at the first complete omission only", async release => {
+  const { f, parked, paused } = await pausedAfterPair(release, 1, "resolve-write-absent", true);
+  const { runId, traceId } = paused.envelope;
+  const ports = f.database.authority;
+  const execution = `${traceId}/reference-fields-start#${paused.claimGeneration}.1`;
+  const split = changePair(runId, execution, (_start, finish, rows) => rows.map(row => row === finish && row.fact.kind === "step-finished"
+    ? { ...row, fact: { ...row.fact, at: IsoInstantSchema.parse(new Date(Date.parse(row.fact.at) + 1).toISOString()) } } : row));
+  assert.equal(queuedCheckControl(ports, paused, descriptor), "resume");
+  assert.equal(queuedCheckControl({ ...ports, ...split(ports) }, paused, descriptor), "held");
+  recoverInterruptedCheck({ ...f, profile: f.authority }, parked, descriptor, release === "pause" ? "cold" : "held");
+  assert.equal(f.persistence.submissions.length, 0);
   assert.deepEqual(f.children(), []);
   assert.equal(f.filing.imports(), 0);
 });
