@@ -199,6 +199,7 @@ export function assertShutdownRefusal(barrier: string, exit: unknown, output: st
 }
 
 function assertRefusalOutput(output: string) {
+  assert.ok(!/"area":"dashboard-shutdown"|shutdown diagnostic unavailable/u.test(output), "unexpected shutdown step failure");
   assert.match(output, /Witness admission refused with admission and lifetime held/u);
   assert.match(output, /dashboardStopOrigins/u);
   const origins = output.split("\n").filter(line => line.startsWith('{"dashboardStopOrigins":'));
