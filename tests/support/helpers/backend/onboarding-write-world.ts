@@ -1,10 +1,13 @@
 import { OnboardingReadWritePlan } from "../../../../src/models/workflows/onboarding/read-write-plan.js";
-import { JsonValueSchema } from "../../../../src/rules/validation/canonical-json.js";
+import { matchHireSubject } from "../../../../src/rules/onboarding/match-hire-subject.js";
 import { currentBuildId } from "../../../../src/backend/runtime/build-id.js";
 import { OnboardingReadI9ProfilePlan } from "../../../../src/models/workflows/onboarding/read-i9-profile-plan.js";
+import { OnboardingReadI9Lookup } from "../../../../src/models/workflows/onboarding/read-i9-lookup.js";
+import { UcpathReadHireFindings } from "../../../../src/models/systems/ucpath/read-hire-findings.js";
 import { OnboardingReadHirePlan } from "../../../../src/models/workflows/onboarding/read-hire-plan.js";
 import { UcpathStageHire } from "../../../../src/models/systems/ucpath/stage-hire.js";
 import { UcpathCreateHire } from "../../../../src/models/systems/ucpath/create-hire.js";
+import { SearchPersonMatchOutputSchema } from "../../../../src/models/systems/ucpath/search-person-match.js";
 import { UCPATH_HIRE_SUBJECT, UcpathHireQuerySchema } from "../../../../src/models/ui/ucpath-hire.js";
 import { deterministicHireOperations } from "../../../../src/backend/systems/ucpath/driver/hire-fake.js";
 import { createDeterministicUcpathPersonOrgDriver } from "../../../../src/backend/systems/ucpath/driver/fake.js";
@@ -116,6 +119,34 @@ const combinedDescriptor = defineWorkflowDescriptor({ ...descriptorBase, id: "on
   }).build({ schema: UcpathCreateHire.output, dependsOn: ["hire-create"], derive: ({ outputs }) => outputs["hire-create"].output }),
 });
 
+function hirePlanInput(input: typeof example) {
+  const { employee, mode, emplId } = hireTarget(input, "900001");
+  const person = { emplId, name: input.expectedName };
+  const match = SearchPersonMatchOutputSchema.parse({ hits: emplId === null ? [] : [person],
+    confirmed: emplId === null ? [] : [person], dropped: [] });
+  const subject = matchHireSubject({ mode, firstName: employee.firstName, lastName: employee.lastName,
+    ssnSearched: employee.ssn !== null, match });
+  return OnboardingReadWritePlan.input.parse({ mode, plan: { ...OnboardingReadHirePlan.example, employee,
+      roster: { ...OnboardingReadHirePlan.example.roster, rowKey: { email: employee.email } } },
+    subject, match, lookup: emplId === null ? OnboardingReadI9Lookup.example : { state: "not-required", subjectState: subject.state },
+    findings: UcpathReadHireFindings.example,
+    approval: { ...emplId === null ? { decision: "new-hire", ruledOut: [] } : { decision: "existing-person", emplId, confirmedBy: "person-org" },
+      ...input.reviewedTransactionIds === undefined ? {} : { transactionIds: input.reviewedTransactionIds } },
+  });
+}
+const hireOnlyDescriptor = defineWorkflowDescriptor({ ...descriptorBase, id: "ucpath-hire-proof", code: "uhp",
+  flow: flow(Input).step("write-plan", OnboardingReadWritePlan, {
+    dependsOn: [], replay: "always-rerun", bind: ({ input }) => hirePlanInput(input),
+  }).transaction("hire-create", {
+    dependsOn: ["write-plan"],
+    prepare: { uses: UcpathStageHire, bind: ({ input, outputs }) => ({ ...outputs["write-plan"].hire,
+      comments: outputs["write-plan"].comments, profileId: input.concurrentEmplId === undefined ? "900001" : null }) },
+    commit: { uses: UcpathCreateHire, bind: ({ input, outputs }) => ({ ...outputs["write-plan"].hire,
+      comments: outputs["write-plan"].comments, profileId: input.concurrentEmplId === undefined ? "900001" : null }) },
+    dryRun: "stop-after-prepare", probePolicy: "always", probeToFenceMaxMs: 120_000,
+  }).build({ schema: UcpathCreateHire.output, dependsOn: ["hire-create"], derive: ({ outputs }) => outputs["hire-create"].output }),
+});
+
 const remoteOnlyDescriptor = defineWorkflowDescriptor({
   ...descriptorBase, id: "i9-remote-write-proof", code: "irwp",
   flow: flow(Input).transaction("remote-create", {
@@ -139,18 +170,6 @@ function queuedRun({ descriptor, runId, itemId, attempt, dryRun, input, now, wit
   input: { raw: input, parsed: { schemaHash: deriveSchemaHash(canonicalInput, "output"), value: input, protectedBindings: [] },
     ingressSchemaHash: deriveSchemaHash(Input, "input") }, lifecycle: { state: "queued" }, claimGeneration: 0,
   version: 1, createdAt: now, updatedAt: now });
-}
-
-export function withHirePlan(database: AuthorityDatabase, { envelope, input }: ReturnType<typeof queuedRun>) {
-  const { authority } = database;
-  const { workflow, itemId, runId, attempt } = envelope;
-  const [row] = authority.runCheckpoints.listByRunAttempt(workflow, itemId, runId, attempt);
-  assert.ok(row);
-  const { profileId: _profileId, comments: _comments, ...hire } = hireTarget(Input.parse(input.raw), "900001");
-  const value = JsonValueSchema.parse({ ...OnboardingReadWritePlan.example, hire });
-  const runCheckpoints = { ...authority.runCheckpoints, listByRunNodeAttempt: (key: { runId: string }) =>
-    key.runId === runId ? [{ ...row, output: { schemaHash: row.output.schemaHash, value } }] : [] };
-  return { authority: { ...authority, runCheckpoints }, withAuthorityReadSnapshot: database.withAuthorityReadSnapshot.bind(database) };
 }
 
 type DriverOptions = Partial<Parameters<typeof createDeterministicI9Driver>[0]>;
@@ -178,7 +197,7 @@ async function onboardingStore(disposers: (() => Promise<void>)[]) {
   return { profile, clock, database };
 }
 
-export function createOnboardingWriteWorld() {
+export function createOnboardingWriteWorld({ hireOnly = false }: { hireOnly?: boolean } = {}) {
   const disposers: (() => Promise<void>)[] = [];
   async function harness(options: DriverOptions = {}, hireOptions?: HireOptions,
     flushDiagnostics: () => Promise<void> = () => Promise.resolve(),
@@ -190,7 +209,8 @@ export function createOnboardingWriteWorld() {
     const emitter = recordingTimelineEmitter(database, clock);
     const captures: string[] = [];
     async function run(dryRun = false, input = example, itemId: string = randomUUID(), poolIndex = 1) {
-      const descriptor = input.existingProfileId !== undefined ? remoteOnlyDescriptor : hireOptions === undefined ? i9WriteDescriptor : combinedDescriptor;
+      const descriptor = input.existingProfileId !== undefined ? remoteOnlyDescriptor
+        : hireOptions === undefined ? i9WriteDescriptor : hireOnly ? hireOnlyDescriptor : combinedDescriptor;
       const runId = randomUUID(), now = clock.now().toISOString();
       const attempt = database.authority.runs.nextItemAttempt({ workflow: descriptor.id, itemId });
       const ports = testWorkerPorts(database, clock, { path: profile.path, descriptor, poolIndex });
@@ -218,7 +238,8 @@ export function createOnboardingWriteWorld() {
       assert.ok(current);
       return current;
     }
-    return { database, clock, driver, hire, captures, run, example, logs: logger.entries, spans: emitter.events, path: profile.path, profile, combinedDescriptor };
+    return { database, clock, driver, hire, captures, run, example, logs: logger.entries, spans: emitter.events,
+      path: profile.path, profile, descriptor: hireOnly ? hireOnlyDescriptor : combinedDescriptor };
   }
   return { harness, cleanup: async () => {
     for (const dispose of disposers.splice(0).reverse()) await dispose();
