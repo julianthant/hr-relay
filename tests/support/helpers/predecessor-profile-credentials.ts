@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { createCipheriv, randomBytes, randomUUID } from "node:crypto";
-import { authenticateDocument } from "../../../src/backend/storage/configuration/credential-store.js";
+import { authenticateDocument } from "../../../src/backend/storage/configuration/current-credential-document.js";
 import { inspectProtectedSettingsSource, STOPPED_PROTECTED_SETTINGS_SCHEMA_HASH } from "../../../src/backend/storage/configuration/protected-settings-upgrade.js";
 import { readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";

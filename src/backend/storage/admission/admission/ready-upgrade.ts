@@ -122,15 +122,15 @@ async function qualifyReadySource(self: RuntimeAdmission, inspection: Inspection
     const current = fileStatus(source.path);
     if (current.size !== source.physical.size || fileModified(current) !== fileModified(source.physical) || fileChanged(current) !== fileChanged(source.physical)) throw new Error("profile-stopped-upgrade-source-changed");
   };
-  const { AuthorityDatabase } = await import("../../sqlite/authority-database.js");
+  const { stoppedUpgradeInspection } = await import("../../sqlite/authority-database/stopped-upgrade-inspection.js");
   assertUnpublishedSource();
-  const before = AuthorityDatabase.stopped.inspectStoppedUpgrade({ admission, path: source.path, processLockRoot: source.processLockRoot, clock, snapshotLifetime: "reader" });
+  const before = stoppedUpgradeInspection.inspectStoppedUpgrade({ admission, path: source.path, processLockRoot: source.processLockRoot, clock, snapshotLifetime: "reader" });
   const { readStoppedProfileUpgradeInventory, readStoppedProfileLayoutInventory, probeStoppedProfileBrowsersClosed } = await import("../../maintenance/profile-inventory.js");
   assertUnpublishedSource();
   await probeStoppedProfileBrowsersClosed(admission, clock, browserClosure);
   if (!inspection.plan && purpose !== "layout") await admission.stopped.reclaimBeforeInventory(before.authorityContentFingerprint);
   (purpose === "layout" ? readStoppedProfileLayoutInventory : readStoppedProfileUpgradeInventory)({ machine: self, admission, clock, hostFacts, browserClosure });
-  const after = AuthorityDatabase.stopped.inspectStoppedUpgrade({ admission, path: source.path, processLockRoot: source.processLockRoot, clock });
+  const after = stoppedUpgradeInspection.inspectStoppedUpgrade({ admission, path: source.path, processLockRoot: source.processLockRoot, clock });
   if (before.schemaVersion !== source.schemaVersion || before.authorityGeneration !== after.authorityGeneration
     || before.authorityContentFingerprint !== after.authorityContentFingerprint) throw new Error("profile-stopped-upgrade-source-changed");
   qualification.current = { kind: "qualified", sourceFingerprint: before.authorityContentFingerprint };

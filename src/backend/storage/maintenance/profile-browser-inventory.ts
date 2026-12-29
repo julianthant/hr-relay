@@ -14,11 +14,11 @@ import type { RuntimeAdmission } from "../admission/admission.js";
 import type { InstallationLease } from "../admission/installation.js";
 import type { OfflineMaintenanceOperation } from "../admission/lifetime-lock.js";
 import { assertOfflineMaintenanceForProcessRoot } from "../admission/process-root.js";
-import { createAutomaticRestoreBrowserRoots, createBrowserRoots } from "../browser-roots.js";
+import { readBrowserRootInventory } from "../browser-root-inventory.js";
 import { readPrivateFile } from "../configuration/credential-safe-file.js";
 import { privatePathRejects } from "../private-path.js";
 import { AuthoritySourceClosureUnprovedError, hasUnprovedSourceClosure, retainAuthoritySourceClosure, retainUnprovedSourceOwners } from "../source-closure.js";
-import { AuthorityDatabase } from "../sqlite/authority-database.js";
+import { stoppedReadProfileRestoreBrowserInventory, stoppedReadStoppedBrowserInventory } from "../sqlite/authority-database/stopped-inventory-reads.js";
 import { readProbedMaintenanceFacts } from "./maintenance-facts.js";
 import { PROFILE_LOG_FILES } from "../events/log-mutations.js";
 import { retainedBrowserProfiles, type BrowserProfileCustody, type BrowserRegistryMembership } from "./profile-custody.js";
@@ -59,7 +59,7 @@ export async function probeRetainedBrowsersClosed(input: Readonly<{
 export function stoppedBrowserFacts(admission: RuntimeAdmission, clock: Clock, processLockRoot?: string) {
   admission.assertLive();
   const custody = processLockRoot === undefined ? readProbedMaintenanceFacts(admission)
-    : AuthorityDatabase.stopped.readStoppedBrowserInventory(admission,processLockRoot,clock);
+    : stoppedReadStoppedBrowserInventory(admission, processLockRoot, clock);
   const settings = custody.settingsAuthority.state === "never-initialized" ? initialSettingsFileRecord().settings
     : custody.settingsAuthority.record.saved?.settings ?? custody.settingsAuthority.record.initialization.settings.settings;
   const config = resolveConfigWithProvenance(settings,{primaryDisplay:null},clock,
@@ -74,10 +74,6 @@ export async function probeStoppedProfileBrowsersClosed(admission: RuntimeAdmiss
   admission.assertLive();
 }
 
-function inventoryBrowserRoots(admission: RuntimeAdmission) {
-  return hasAutomaticRestoreCustody(admission) ? createAutomaticRestoreBrowserRoots(admission) : createBrowserRoots(admission);
-}
-
 export function registryMembership(admission: RuntimeAdmission): BrowserRegistryMembership | undefined {
   if (!admission.browserRegistry.hasCurrentBrowserRegistry()) return undefined;
   return captureBrowserMembership(admission);
@@ -86,7 +82,8 @@ export function registryMembership(admission: RuntimeAdmission): BrowserRegistry
 function captureBrowserMembership(admission: RuntimeAdmission): BrowserRegistryMembership {
   const binding = admission.browserRegistry.captureBrowserRegistryContext();
   if (binding.profileId === null) throw new Error('profile-inventory-browser-membership-unavailable');
-  return { machineRoot: binding.machineRoot, profileId: binding.profileId, roots: inventoryBrowserRoots(admission).inventory().roots };
+  const { roots } = readBrowserRootInventory(admission, hasAutomaticRestoreCustody(admission));
+  return { machineRoot: binding.machineRoot, profileId: binding.profileId, roots };
 }
 
 export function assertSetupRootDraft(value: unknown, root: Readonly<{ profileId: string; owner: Readonly<{ operationId: string; accountId: string; providerGeneration: number }> }>): void {
@@ -116,8 +113,8 @@ export async function probeRestoreProfileBrowsersClosed(admission: RuntimeAdmiss
   admission = owner.stopped.forStoppedMaintenance(restore);
   let retain = false;
   try {
-    let custody: ReturnType<typeof AuthorityDatabase.stopped.readProfileRestoreBrowserInventory>;
-    try { custody = AuthorityDatabase.stopped.readProfileRestoreBrowserInventory(admission, processLockRoot, restore); }
+    let custody: ReturnType<typeof stoppedReadProfileRestoreBrowserInventory>;
+    try { custody = stoppedReadProfileRestoreBrowserInventory(admission, processLockRoot, restore); }
     catch (error) {
       if (!unreadableRestoreSqlite(error)) throw error;
       await probeUnreadableRestoreBrowsersClosed(admission, processLockRoot, restore, { clock, browserClosure });
