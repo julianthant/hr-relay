@@ -3,7 +3,7 @@
 .date-range-line { flex-wrap:wrap; }
 .date-range-line.date-range-line .ds-date-picker { flex:none; width:auto; }
 .date-range-line.date-range-line .ds-date-label { flex:none; white-space:nowrap; overflow-wrap:normal; }
-.date-range-line.date-range-line .date-input-group { flex:none; width:136px; }
+.date-range-line.date-range-line .ds-date-group { flex:none; width:136px; }
 @media (max-width:480px) {
   .date-range-line { flex-direction:column; }
   .date-range-line.date-range-line .ds-date-label { min-width:32px; }

@@ -91,7 +91,7 @@ export function dateInputView(options: { textEntry: boolean; hideLabel: boolean;
     pickerName: textEntry ? undefined : name,
     pickerClass: cn("ds-date-picker min-w-0", inline && "ds-date-picker--inline", textEntry && "ds-date-picker--text", className),
     labelClass: cn("ds-date-label", (textEntry || hideLabel) && "sr-only"),
-    groupClass: textEntry ? "ds-date-text-group" : undefined,
+    groupClass: cn("ds-date-group", textEntry && "ds-date-text-group"),
     controls,
   };
 }

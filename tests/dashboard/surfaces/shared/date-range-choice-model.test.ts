@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { it } from "vitest";
+import { expect, it } from "vitest";
 import { customDatesProblem, datesLabel, shiftDay } from "../../../../src/dashboard/surfaces/shared/date-range-choice-model.js";
 
 it.each([
