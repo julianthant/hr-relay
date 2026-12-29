@@ -26,12 +26,15 @@ export const helpTopics: readonly Topic[] = [
     detail: `Open Search in the workspace rail (or press ${SEARCH_KEY} by default) to jump to actions, workflows, spreadsheets and retained runs across dates.` },
   { title: "Queue", source: "Dashboard → Queue",
     terms: "queued pending running pause resume cancel delegated rows date filter sort group status run type started by",
-    detail: "Choose a workflow in the workspace rail. In Queue, open Options → Date to pick a day or return to Today. " +
-      "Use Group by, Sort by, Status and Attention first in the same menu. Select a row to open its Logs. Point at a row, or move the keyboard focus to it, for its buttons, such as Pause, Resume, Cancel run or Rerun. They depend on the run's current state." },
+    detail: "Choose a workflow in the workspace rail. In Queue, open Options → Date and pick a day in the calendar. To return to Today, pick the current day there. " +
+      "Use Group by, Sort by, Status and Attention first in the same menu. Select a row to open its run. Point at a row, or move the keyboard focus " +
+      "to it, for the buttons its current state allows. These can include Pause, Resume, Cancel run or Rerun, and some rows have none." },
   { title: "Run logs", source: "Queue → Run → Logs",
     terms: "timeline log logs steps evidence receipt debug screenshot copy download",
-    detail: "Select a run in Queue to open its Logs, timeline, step details, decisions and retained evidence. Use More actions to rerun, copy or download logs, or " +
-      "open OCR Records when served. Missing evidence cannot establish the outcome of a write." },
+    detail: "Select a run in Queue. It opens on Data, which lists its key facts and the fields each step recorded. Choose View logs for step details, " +
+      "decisions and retained evidence, and View data to return. The timeline shows above both. A run opens on Logs instead when a decision is waiting, " +
+      "when a link names a step or when it has only a dry run preview. Use More actions to rerun, copy or download logs, or open OCR Records when served. " +
+      "Missing evidence cannot establish the outcome of a write." },
   { title: "Start or rerun", source: "Dashboard → Queue → Start run or Rerun",
     terms: "start run rerun retry launch preview upload input",
     detail: `Use Start run in the Queue header (or press ${START_KEY} by default) for fresh input, or choose Rerun from an eligible Queue row or a run's Logs More ` +

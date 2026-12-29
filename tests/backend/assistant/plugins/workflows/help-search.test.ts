@@ -102,6 +102,7 @@ const SURFACES = "src/dashboard/surfaces/";
 it.each([
   ["Queue", "queue/queue-header.tsx", ["Options", "Date", "Today", "Group by", "Sort by", "Status", "Attention first"]],
   ["Run logs", "run-detail/logs/log-actions-menu.tsx", ["More actions"]],
+  ["Run logs", "run-detail/run-view-model.ts", ["View logs", "View data"]],
   ["Start or rerun", "queue/queue-header.tsx", ["Start run"]],
   ["Start or rerun", "run-start/run-start.tsx", ["Rerun"]],
   ["Run checks", "run-start/run-checks.tsx", ["Checks", "Check again"]],
@@ -156,6 +157,13 @@ it("places Checks on the Start stage and says where Assistant is hidden", () => 
   assert.ok(topic("Run checks").detail.startsWith("Checks appears on the Start stage of the"));
   for (const title of ["Records", "Explorer", "Analytics"]) assert.ok(topic(title).detail.endsWith(`Assistant is hidden when ${title} is opened from Settings or Search.`));
   assert.doesNotMatch(helpTopics.map(entry => `${entry.source} ${entry.detail}`).join("\n"), /dashboard header|served day's sessions|provider choice|References \| Records/iu);
+});
+
+it("says a selected run opens on Data and Today is picked in the calendar", () => {
+  assert.match(topic("Queue").detail, /pick a day in the calendar\. To return to Today, pick the current day there\./u);
+  assert.match(topic("Queue").detail, /Select a row to open its run\./u);
+  assert.match(topic("Run logs").detail, /^Select a run in Queue\. It opens on Data/u);
+  assert.match(topic("Run logs").detail, /opens on Logs instead when a decision is waiting, when a link names a step or when it has only a dry run preview\./u);
 });
 
 it.each(["[[E1.g1]] [redacted email]", "private-synthetic-record", "hidden-child-workflow", "../../private/runtime.json"])(
