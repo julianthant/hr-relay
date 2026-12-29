@@ -174,7 +174,8 @@ clone. Each launch uses that store’s workspace and run targets. The backend co
 inherits notes from an earlier sample.
 When log metrics are selected, the builder adds one synthetic interrupted dry run alongside
 the requested native runs before rebuilding search. Run Detail ends at the first log row on a seeded store and the
-first labelled log entry on a copy. Compare only runs with the same data mode and endpoint.
+first labelled log entry on a copy, after the read chooses View logs when the run opens on Data.
+Compare only runs with the same data mode and endpoint.
 
 ## Dashboard checkpoint
 
@@ -286,7 +287,8 @@ missing. Only the seeded checkpoint adds a finished native OCR run and its page 
 counts. It verifies the review record before launch and measures the first and warm reads of OCR review.
 Both modes throw `checkpoint-review-run-missing` without a finished review target.
 The background runs carry no page-read cards or screenshots, so on a seeded store the Run Detail with Logs read ends at the
-first log row; on a copy it ends at the first labelled log entry. The table header and `report.json`
+first log row; on a copy it ends at the first labelled log entry. When the run opens on Data, the read chooses View logs
+first and that step counts in the time. The table header and `report.json`
 (`runDetailReady`) name the endpoint, and figures with different endpoints are not comparable. `--seed-runs` and `--seed-paused` set the
 scale, and the other `--seed-*` options are refused without `--seeded`. The #2531 seeded modes are 1x, 5x and 20x the
 Development copy's run count, each with 0, 5 and 25 paused runs. Seeding the 20x store takes a few minutes:
@@ -368,8 +370,8 @@ node --import tsx scripts/bench/logs-window.ts --bench-snapshot "$snapshot" <bas
 
 The benchmark launches the baseline first because the target upgrades the log files.
 It uses one Chromium window per launch and measures twenty opens on each commit by default.
-It times opening Logs from Queue, then entering the query, through the rendered
-result and two animation frames. The target must serve a matching step-note search response.
+It times opening Logs from Queue, including View logs when the run opens on Data, then entering
+the query, through the rendered result and two animation frames. The target must serve a matching step-note search response.
 The report contains timings, match counts, failures, and host load. It omits the fixture
 values. Each SHA runs in a temporary worktree.
 
