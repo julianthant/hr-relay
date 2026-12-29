@@ -207,7 +207,7 @@ it.each(controls)(
       writeFileSync(join(directory, "admission-closed"), JSON.stringify({ received: ["request-admission", response] }));
       for (const writer of ["helper", "parent"] as const) recordOracleWriter({ directory, writer, control, paths });
       const check = () => assertShutdownNativeEvidence(directory, true, [], paths);
-      if (control === "none" || control === "refused" || control === "closing") check();
+      if (["none", "refused", "closing"].includes(control)) check();
       else if (control === "extra-read-only-open") {
         assert.throws(check, {
           message: "helper isolated replay requires exactly one owned WAL and one literal memory open"
