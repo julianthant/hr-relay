@@ -104,6 +104,24 @@ describe("screenshots in the Data view", () => {
     assert.equal(document.activeElement === opener, true);
   });
 
+  it("opens the chosen capture of an unchanged page and stays on it when an earlier one goes away", async () => {
+    const same = (logId: string, time: string, extra: Partial<LogScreenshot> = {}) => captureEntry(logId, shot("same", time, { logId, ...extra }));
+    const before = same("log-2", "09:11:01", { label: "Before submit", boundary: "before-submit" });
+    const after = same("log-3", "09:11:09", { label: "After submit", boundary: "after-submit" });
+    const pressed = () => document.querySelector('[aria-label="Capture selection"] [aria-pressed="true"] span:last-child')?.textContent;
+    await show([{ ...SAVED, entries: [same("log-1", "09:10:55", { boundary: "step" }), before, after] }]);
+    assert.deepEqual(times(), ["09:10:55", "09:11:01", "09:11:09"]);
+    const opener = enlarge("09:11:01");
+    await click(opener);
+    assert.equal(pressed(), "Before submit");
+    await show([{ ...SAVED, entries: [before, after] }]);
+    assert.equal(pressed(), "Before submit");
+    await click(button("Close"));
+    await settleFocus();
+    assert.equal(document.activeElement === opener, true);
+    assert.equal(document.activeElement?.getAttribute("aria-label"), "Enlarge screenshot captured at 09:11:01");
+  });
+
   it("returns focus to Run data when the open step loses its screenshots", async () => {
     await show([LOOKUP]);
     await click(enlarge("09:10:01"));
