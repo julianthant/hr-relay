@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
-import { afterEach, it, vi } from "vitest";
+import { afterAll, afterEach, it, vi } from "vitest";
 import { lifecycleCommandId, RunLifecycleRefusedError } from "../../../../src/backend/runs/lifecycle/run-record-service.js";
 import { queuedCheckControl } from "../../../../src/backend/runs/lifecycle/held-write-recheck.js";
 import type { AuthorityRepositories } from "../../../../src/backend/storage/sqlite/authority-repositories.js";
@@ -10,7 +10,11 @@ import { answerParkedSave, parkedSaveOf } from "../../../support/helpers/backend
 import { loseCheckAtEntry } from "../../../support/helpers/backend/held-check-renewal.js";
 import { recoverInterruptedCheck } from "../../../support/helpers/backend/held-check-interrupts.js";
 import { refuseDamagedHistory } from "../../../support/helpers/backend/held-check-replays.js";
+import { createOnboardingRunWorld } from "../../../support/helpers/backend/onboarding-run-world.js";
+import { descriptorRuntimeNodes } from "../../../../src/workflow-kit/workflow.js";
 
+const onboarding = createOnboardingRunWorld();
+afterAll(onboarding.close);
 const world = createEmergencyContactSaveWorld();
 const descriptor = contactSaveMember.descriptor;
 type Row = ReturnType<AuthorityRepositories["runStateFacts"]["list"]>[number];
@@ -25,6 +29,7 @@ const prerequisites = [
 afterEach(async () => {
   vi.restoreAllMocks();
   await world.cleanup();
+  await onboarding.cleanup();
 });
 
 function changePair(runId: string, execution: string, change: (start: Row, finish: Row, rows: Row[]) => Row[]): Damage {
@@ -146,7 +151,7 @@ it.each(["entry", "replay"] as const)("restores Saved only with the planned orde
   assert.equal(f.filing.imports(), 0);
 });
 
-type Fixture = Awaited<ReturnType<typeof world.memberFixture>>;
+type Fixture = Pick<Awaited<ReturnType<typeof world.memberFixture>>, "database" | "execution" | "clock" | "run">;
 type Release = "pause" | "loss";
 
 type Choice = "Saved" | "resolve-write-absent" | "recheck-write";
@@ -204,13 +209,25 @@ function prefixDamage(runId: string, traceId: string, generation: number, count:
       pair((start, finish, rows) => rows.map(row => row === start || row === finish ? { ...row, cursor: PositiveIntSchema.parse(1) } : row)),
     );
   }
-  return changes.concat(conflictingOmissions(runId, generation).slice(0, count * 2));
+  return changes;
+}
+
+function insertSkip(execution: string, notRunReason: "condition-false" | "operator-asserted") {
+  return (start: Row, finish: Row, rows: Row[]) => {
+    assert.ok(start.fact.kind === "step-started" && finish.fact.kind === "step-finished");
+    const changed = [...rows];
+    changed.splice(rows.indexOf(start), 0,
+      { ...start, fact: { ...start.fact, execution } },
+      { ...finish, fact: { ...finish.fact, execution, at: start.fact.at, outcome: "skipped", notRunReason } });
+    return changed.map((row, index) => ({ ...row, cursor: PositiveIntSchema.parse(3 * (index + 1)) }));
+  };
 }
 
 function readDamage(runId: string, traceId: string, generation: number): Damage[] {
   const pair = (id: string, change: Parameters<typeof changePair>[2]) => changePair(runId, `${traceId}/${id}#${generation}.1`, change);
   return [
     ...["approved-record", "map-contact"].flatMap(id => [
+      ...(["condition-false", "operator-asserted"] as const).map(reason => pair(id, insertSkip(`${traceId}/unplanned#${generation}.1`, reason))),
       pair(id, (start, finish, rows) => rows.filter(row => row !== start && row !== finish)),
       pair(id, (start, _finish, rows) => {
         const prior = rows[rows.indexOf(start) - 1]?.fact;
@@ -263,6 +280,10 @@ async function pausedAfterPair(release: Release, count: number, choice: Choice, 
     stepOmissions: [{ step: "reference-check", facts: { referenceResult: "Confirmed" } }] };
   const f = await world.memberFixture(options);
   delete options.failure;
+  return { f, ...await pauseCheck(f, count, release, { stepped, choice }) };
+}
+
+async function pauseCheck(f: Fixture, count: number, release: Release, { stepped, choice }: { stepped: boolean; choice: Choice }) {
   const { database, execution, clock } = f;
   const { runId } = f.run.envelope;
   const answer = () => assert.equal(answerParkedSave({ database, kernel: execution.kernel, clock }, runId, choice).state, "applied");
@@ -279,7 +300,7 @@ async function pausedAfterPair(release: Release, count: number, choice: Choice, 
   }
   const paused = database.authority.runs.get(runId);
   assert.ok(paused?.pause?.state === "paused" && paused.lifecycle.state === "queued");
-  return { f, parked, paused, originalVersion };
+  return { parked, paused, originalVersion };
 }
 
 const boundaries = [
@@ -335,6 +356,9 @@ it.each(boundaries.flatMap(([release, count]) => (["Saved", "recheck-write", "re
     assert.equal(queuedCheckControl({ ...database.authority, timelineEvents: { ...timelineEvents, page } }, paused, descriptor), "held");
   }
   const changes = prefixDamage(runId, traceId, generation, count);
+  changes.push(...conflictingOmissions(runId, generation).slice(0, count * 2));
+  changes.push(({ runCheckpoints }) => ({ runCheckpoints: { ...runCheckpoints, get: key =>
+    key.runId === runId && key.nodeId === "reference-fields-read-contacts" ? undefined : runCheckpoints.get(key) } }));
   changes.push(
     () => ({ writeAttempts: { ...writeAttempts, listByIntent: () => [] } }),
     () => ({ lifecycleJournal: { ...lifecycleJournal, findRunRevision: (id, version, pausedEdit) =>
@@ -367,3 +391,31 @@ it.each(["split", "before replay", "after replay"] as const)("holds Saved with i
   assert.equal(queuedCheckControl(ports, paused, descriptor), "resume");
   assert.equal(queuedCheckControl({ ...ports, runStateFacts: { ...runStateFacts, list: id => id === runId ? changed : runStateFacts.list(id) } }, paused, descriptor), "held");
 });
+
+it.each([["pause", 1], ["pause", 2], ["loss", 1], ["loss", 2]] as const)(
+  "restores the Onboarding hire Check on %s only with exactly %i planned reference pairs", async (release, count) => {
+    const h = await onboarding.executionFixture(false, { match: "unique", selectedRow: true,
+      hire: { submitFailure: new Error("Synthetic lost hire response") } });
+    const { database, clock, rawExecution: execution, descriptor: hire } = h;
+    const stepOmissions = [{ step: "reference-check", facts: { referenceResult: "Not checked" } }];
+    const run = h.start({ ...h.request, selectedStepKeys: hire.timeline.map(step => step.key).filter(key => key !== "reference-check"), stepOmissions });
+    const { runId, traceId } = run.envelope;
+    assert.deepEqual(run.envelope.stepOmissions, stepOmissions);
+    assert.deepEqual(descriptorRuntimeNodes(hire).slice(0, 2).map(node => node.id), prerequisites.slice(0, 2).map(node => node.nodeId));
+    assert.deepEqual(hire.stepOmissions.find(spec => spec.step === "reference-check")?.produces, {});
+    await h.execution.execute(run, world.SIGNAL);
+    assert.equal(parkedSaveOf(database, runId).intent.taskId, "ucpath/create-hire");
+    const { parked, paused } = await pauseCheck({ database, execution, clock, run }, count, release, { stepped: true, choice: "recheck-write" });
+    const ports = database.authority;
+    const rows = ports.runStateFacts.list(runId);
+    assert.equal(rows.at(-2 * count - 1)?.fact.kind, "claimed");
+    assert.equal(queuedCheckControl(ports, paused, hire), "resume");
+    assert.equal(queuedCheckControl(ports, { ...paused, envelope: { ...paused.envelope, stepOmissions: [] } }, hire), "held");
+    for (const damage of prefixDamage(runId, traceId, paused.claimGeneration, count)) {
+      assert.equal(queuedCheckControl({ ...ports, ...damage(ports) }, paused, hire), "held");
+    }
+    recoverInterruptedCheck({ database, clock, profile: h.profile }, parked, hire, release === "pause" ? "cold" : "held");
+    assert.deepEqual(h.hire.events.filter(event => event === "commit:hire"), ["commit:hire"]);
+    assert.deepEqual(h.repository.runOperations(runId), []);
+  },
+);
