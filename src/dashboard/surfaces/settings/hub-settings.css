@@ -1,11 +1,11 @@
 .dashboard-shell .settings-takeover > nav.settings-panel-nav { display:flex;flex-direction:column;flex-shrink:0;width:var(--ds-settings-sidebar-width);padding:0 8px 16px;overflow-y:auto;border-right:1px solid var(--ui-stroke);background:var(--ui-canvas); }
 .settings-panel-nav > * { flex-shrink:0; }
-.settings-nav-header { position:relative;display:flex;align-items:center;height:44px; }
+.settings-nav-header { position:relative;display:flex;align-items:center;height:52px; }
 .settings-nav-back,.settings-nav-group a { font-size:var(--ds-text-title);line-height:var(--ds-lh-title); }
 .settings-nav-header .settings-nav-back { width:auto;gap:12px;padding:0 8px 0 4px;background:transparent; }
 .settings-nav-group a { height:30px;gap:8px;padding:0 8px; }
 :is(.settings-nav-back,.settings-nav-group a) :is(span[aria-hidden],svg) { width:16px;height:16px; }
-.settings-panel-nav .settings-nav-search { --field:transparent;--field-hover:transparent;--field-focus:transparent;width:100%;margin:8px 0 16px; }
+.settings-panel-nav .settings-nav-search { --field:transparent;--field-hover:transparent;--field-focus:transparent;width:100%;margin:0 0 16px; }
 .settings-panel-nav .settings-nav-search [data-slot="search-field-group"] { gap:9px;padding-inline-start:8px; }
 .settings-panel-nav .settings-nav-search [data-slot="search-field-input"] { font-size:var(--ds-text-title);line-height:var(--ds-lh-title); }
 .settings-nav-group { display:flex;flex-direction:column;gap:1px; }

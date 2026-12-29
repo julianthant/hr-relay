@@ -198,14 +198,15 @@ One level per role; the shared step components in `surfaces/shared/steps/` and
   Below 1200px window width the rail starts collapsed and its toggle still expands it
   (`surfaces/shell/workflow-rail-model.ts`).
 - The Settings sidebar is `--ds-settings-sidebar-width` wide: 280px, and the rail's 232px below 1200px
-  window width. It starts with a 44px row holding Back to app, then a 32px outlined search pill 8px
-  below. The pill has no fill and does not change under the pointer. The first group heading sits 16px
-  under the search, groups are 21px apart and the first row is 9px under its heading: 34px from a
-  heading's center to its first row's, 31px between rows and 46px from the last row to the next
-  heading. The sidebar scrolls when the window is short. Rows are 30px high with 1px between them, 8px
-  from the sidebar edge, with 8px padding, a 16px icon and an 8px gap. Headings and rows are regular
-  14px text. Row icons and headings start at 16px, the Back to app arrow is centered at 20px, and
-  every label and the search text start at 40px (`surfaces/settings/hub-settings.css`).
+  window width. It starts with a 52px row holding the 32px Back to app, 10px from the sidebar top and
+  from the 32px outlined search pill under it. The pill has no fill and does not change under the
+  pointer. The first group heading sits 16px under the search, groups are 21px apart and the first row
+  is 9px under its heading: 34px from a heading's center to its first row's, 31px between rows and
+  46px from the last row to the next heading. The sidebar scrolls when the window is short. Rows are
+  30px high with 1px between them, 8px from the sidebar edge, with 8px padding, a 16px icon and an 8px
+  gap. Headings and rows are regular 14px text. Row icons and headings start at 16px, the Back to app
+  arrow is centered at 20px, and every label and the search text start at 40px
+  (`surfaces/settings/hub-settings.css`).
 - The queue column is `--ds-w-queue-column`: 360px, where a name, its tag and
   its time fit one line, and 336px below 1100px window width. Logs takes the rest
   (`surfaces/shell/permanent-shell.css`).
