@@ -5,7 +5,7 @@ import { cn } from "../../../lib/class-names.js";
 import { useAuthenticatedImage, type AuthenticatedImage } from "../../shared/authenticated-image.js";
 import { DASHBOARD_LOGS_REGION_ID } from "../../settings/settings-model.js";
 import type { LogScreenshot } from "./log-feed-model.js";
-import { captureGeometry, captureKindLabel, captureLoadProblem, captureSourceDimensions, FULL_FORM_HINT } from "./log-screenshots-model.js";
+import { captureGeometry, captureIdentity, captureKindLabel, captureLoadProblem, captureSourceDimensions, FULL_FORM_HINT } from "./log-screenshots-model.js";
 import { useCaptureViewer, useNearView, type CaptureViewer } from "./log-capture-viewer-model.js";
 import "./log-presentation.css";
 
@@ -78,10 +78,10 @@ function ImagePane({ capture, viewer, pane }: { capture: LogScreenshot; viewer: 
 }
 function captureKeys(screenshots: readonly LogScreenshot[]) {
   const counts = new Map<string, number>();
-  return screenshots.map(({ src }) => {
-    const occurrence = counts.get(src) ?? 0;
-    counts.set(src, occurrence + 1);
-    return `${src}-${occurrence}`;
+  return screenshots.map(screenshot => {
+    const identity = captureIdentity(screenshot), occurrence = counts.get(identity) ?? 0;
+    counts.set(identity, occurrence + 1);
+    return `${identity}-${occurrence}`;
   });
 }
 const captureSidebar = (screenshots: readonly LogScreenshot[], keys: readonly string[], selected: number, onSwitch: (index: number) => void) => <aside className="log-capture-sidebar" aria-label="Capture selection">
