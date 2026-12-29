@@ -498,6 +498,11 @@ it.each(hireBoundaries)("restores hire Check on $release after $target only with
     get: (id, owner) => id === late.eventId ? late : timelineEvents.get(id, owner),
   };
   assert.equal(queuedCheckControl({ ...ports, timelineEvents: changed }, paused, hire), "held");
+  const extra = changePair(runId, `${traceId}/${target}#${generation}.1`, insertSkip(`${traceId}/unplanned#${generation}.1`, "condition-false", true));
+  assert.equal(queuedCheckControl({ ...ports, ...extra(ports) }, paused, hire), "held");
+  const wrong = changePair(runId, `${traceId}/${target}#${generation}.1`, (_start, finish, facts) =>
+    facts.map(row => row === finish && row.fact.kind === "step-finished" ? { ...row, fact: { ...row.fact, notRunReason: "condition-false" } } : row));
+  assert.equal(queuedCheckControl({ ...ports, ...wrong(ports) }, paused, hire), "held");
   const missing = changePair(runId, `${traceId}/reference-field-review-start#${generation}.1`, (start, finish, facts) =>
     facts.filter(row => row !== start && row !== finish));
   assert.equal(queuedCheckControl({ ...ports, ...missing(ports) }, paused, hire), "held");
