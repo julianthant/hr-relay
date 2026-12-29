@@ -36,13 +36,14 @@ vi.mock("node:fs", async importOriginal => {
   for (const [name, operation] of entries) {
     if (!name.endsWith("Sync") || typeof operation !== "function") continue;
     observed[name] = new Proxy(operation, {
-      apply(target, receiver, args: unknown[]) {
+      apply(target, receiver, args: unknown[]): unknown {
         const directory = access.directory;
         if (directory && args.some(arg => typeof arg === "string" && (arg === directory || arg.startsWith(directory + sep)))) {
           access.attempts++;
           throw new Error("external copy target accessed");
         }
-        return Reflect.apply(target, receiver, args);
+        const result: unknown = Reflect.apply(target, receiver, args);
+        return result;
       },
     });
   }
