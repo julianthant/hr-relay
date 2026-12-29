@@ -12,14 +12,16 @@ import { SeparationsMatchTerminationType } from "../../src/models/workflows/sepa
 import { SeparationsReadSeparationDates } from "../../src/models/workflows/separations/read-separation-dates.js";
 import { SeparationsReadSeparationPlan } from "../../src/models/workflows/separations/read-separation-plan.js";
 import { SeparationsVerifyIdentityApproval } from "../../src/models/workflows/separations/verify-identity-approval.js";
-import { resolveKualiDepartmentOption } from "../../src/rules/separations/department-option.js";
-import { selectSeparationEmployment } from "../../src/rules/separations/employment-selection.js";
-import { verifyIdentityApproval } from "../../src/rules/separations/identity-approval.js";
-import { buildIdentityEvidencePacket, deriveIdentityEvidenceDigest } from "../../src/rules/separations/identity-evidence.js";
-import { reconcileSeparationDates } from "../../src/rules/separations/separation-dates.js";
-import { planSeparationDates } from "../../src/rules/separations/separation-plan.js";
-import { resolveSeparationSubject } from "../../src/rules/separations/separation-subject.js";
-import { resolveTerminationType } from "../../src/rules/separations/termination-type.js";
+import {
+  buildIdentityEvidencePacket,
+  deriveIdentityEvidenceDigest,
+  resolveKualiDepartmentOption,
+  resolveSeparationSubject,
+  resolveTerminationType,
+  selectSeparationEmployment,
+  verifyIdentityApproval,
+} from "../../src/rules/separations/index.js";
+import { planSeparationDates, reconcileSeparationDates } from "../../src/rules/separations/separation-dates.js";
 import { employmentSearch, sampleDepartment } from "./person-outputs.js";
 import { absentCell, presentCell, usDay, type SampleFacts, type SampleOutputs } from "./sample-facts.js";
 
