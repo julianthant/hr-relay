@@ -1,11 +1,11 @@
 import assert from "node:assert/strict";
 import { createHash } from "node:crypto";
 import { it } from "vitest";
-import { requireLifecycleApplied } from "../../../../src/backend/runs/lifecycle/run-record-service.js";
 import { deriveRunEvidenceReceipt } from "../../../../src/backend/runs/provenance/evidence-receipt.js";
 import { deriveSchemaHash } from "../../../../src/models/validation/schema-bound-value.js";
 import { PersonLookupCanonicalInput, PersonLookupInput } from "../../../../src/models/workflows/person-lookup/input.js";
 import { CONFIG_SNAPSHOT } from "../../../support/fixtures/phase1c-contract-fixtures.js";
+import { seedHistoricalRun } from "../../../support/fixtures/historical-run.js";
 import { uuidOf } from "../../../support/helpers/backend/dashboard-harness.js";
 import { trustWorld } from "../../../support/helpers/backend/trust-authority-fixture.js";
 import { personLookupDescriptor } from "../../../support/helpers/registered-workflows.js";
@@ -15,11 +15,11 @@ const PRIOR_DIGEST = createHash("sha256")
   .update(`hrauto:redaction-digest:v1\0${JSON.stringify(SYNTHETIC_SSN)}`)
   .digest("hex");
 
-function cancelMatch(fixture: Awaited<ReturnType<typeof trustWorld>>) {
+function cancelHistoricalMatch(fixture: Awaited<ReturnType<typeof trustWorld>>) {
   const raw = { mode: "match", lastName: "Example", firstName: "Avery", ssn: SYNTHETIC_SSN };
   const value = PersonLookupCanonicalInput.parse(PersonLookupInput.parse(raw));
   assert.ok(value.mode === "match" && value.ssn === SYNTHETIC_SSN);
-  const queued = requireLifecycleApplied(fixture.service.create({
+  const queued = seedHistoricalRun(fixture.database, fixture.world.clock, {
     commandId: uuidOf(1),
     code: personLookupDescriptor.code,
     matchKey: "synthetic-ssn-receipt",
@@ -38,12 +38,12 @@ function cancelMatch(fixture: Awaited<ReturnType<typeof trustWorld>>) {
       parsed: { value, schemaHash: deriveSchemaHash(PersonLookupCanonicalInput, "output"), protectedBindings: [] },
     },
     runtimeConfig: fixture.runtimeConfig,
-  }));
+  }, fixture.ids);
   return fixture.cancel(queued, 2);
 }
 
 function storePriorReceipt(fixture: Awaited<ReturnType<typeof trustWorld>>, digest: string) {
-  const run = cancelMatch(fixture);
+  const run = cancelHistoricalMatch(fixture);
   const { authority } = fixture.database;
   const receipt = deriveRunEvidenceReceipt({
     descriptor: personLookupDescriptor,
@@ -66,7 +66,7 @@ function storePriorReceipt(fixture: Awaited<ReturnType<typeof trustWorld>>, dige
 it("keeps the unkeyed SSN digest out of a persisted receipt", async () => {
   const fixture = await trustWorld();
   try {
-    const runId = cancelMatch(fixture).envelope.runId;
+    const runId = cancelHistoricalMatch(fixture).envelope.runId;
     const receipt = fixture.receipts.ensure(runId);
     assert.equal(receipt.state, "derived");
     const stored = fixture.database.authority.evidenceReceipts.findByRun(runId);
