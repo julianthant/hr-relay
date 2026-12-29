@@ -531,6 +531,11 @@ it("Ctrl+C cancels health admission cleanly when its real shutdown note changes 
   const { barrier, child, exited, output, diagnostics, lockPort } = await startDashboard(0, "shutdown-note-race");
   using _release = { [Symbol.dispose]() { writeFileSync(join(barrier, "registry-release"), ""); } };
   await until(() => existsSync(join(barrier, "registry-reading")) || undefined, "the after-grant registry read", diagnostics, 10_000);
+  assert.deepEqual(readFileSync(join(barrier, "admission-events"), "utf8").trim().split("\n").map(line => JSON.parse(line)), [
+    { kind: "sent", category: "lock" }, { kind: "sent", category: "grant" },
+    { kind: "received", category: "request-admission" },
+    { kind: "barrier", parentReadyBeforeSample: true, reading: true },
+  ], diagnostics());
   assert.deepEqual(JSON.parse(readFileSync(join(barrier, "registry-reading"), "utf8")), {
     parentReadyBeforeSample: true, rootSampled: true, rootUnchangedBeforeHold: true, machineLockAbsent: true,
   }, diagnostics());
