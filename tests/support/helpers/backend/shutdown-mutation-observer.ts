@@ -13,7 +13,8 @@ type SqlDetails = Authorization & { kind: "sql"; method: Method; sql: string; da
 type FileDetails = { kind: "file"; operation: "open" | "write" | "replace"; path: string; bytes?: string };
 type Details = SqlDetails | FileDetails;
 export type ShutdownMutationEvent = { kind: "installed" | "finalized" }
-  | { kind: "connection"; connection: number; literalMemory: boolean; database: string | null; journalMode: string } | (Phase & Details);
+  | { kind: "close"; connection: number }
+  | { kind: "connection"; connection: number; readOnly: boolean; literalMemory: boolean; database: string | null; journalMode: string } | (Phase & Details);
 type Authorizer = Parameters<DatabaseSync["setAuthorizer"]>[0];
 type State = { sqlite: SQLite; record(event: ShutdownMutationEvent): void; restores: (() => void)[]; sequence: number;
   statements: WeakMap<StatementSync, Authorization & { database: DatabaseSync }>; descriptors: Map<number, string>;
@@ -44,7 +45,7 @@ function observeAuthorization<Result>(state: State, database: DatabaseSync, run:
   finally { state.authorize.call(database, previous); }
 }
 
-function installConnections(state: State) {
+function installConnections(state: State, close: DatabaseSync["close"]) {
   const { sqlite } = state;
   const { DatabaseSync } = sqlite;
   let sequence = 0;
@@ -53,10 +54,16 @@ function installConnections(state: State) {
       const database = Reflect.construct(target, args, receiver);
       const connection = ++sequence;
       state.connections.set(database, connection);
-      state.record({ kind: "connection", connection, literalMemory: args[0] === ":memory:", database: database.location(), journalMode: state.readMode(database) });
+      state.record({ kind: "connection", connection, readOnly: args[1]?.readOnly === true,
+        literalMemory: args[0] === ":memory:", database: database.location(), journalMode: state.readMode(database) });
       return database;
     },
   }));
+  patch(state, DatabaseSync.prototype, "close", function(this: DatabaseSync, ...args: Parameters<typeof close>) {
+    const connection = state.connections.get(this);
+    Reflect.apply(close, this, args);
+    if (connection !== undefined) state.record({ kind: "close", connection });
+  });
   patch(state, DatabaseSync.prototype, "setAuthorizer", function(this: DatabaseSync, ...args: [Authorizer]) {
     connectionOf(state, this);
     const result: unknown = Reflect.apply(state.authorize, this, args);
@@ -242,7 +249,7 @@ function installFilePublications(state: State) {
 export function installShutdownMutationObserver(sqlite: SQLite, record: (event: ShutdownMutationEvent) => void) {
   const { DatabaseSync, StatementSync } = sqlite;
   // eslint-disable-next-line @typescript-eslint/unbound-method -- forwards the native receiver.
-  const { prepare, setAuthorizer } = DatabaseSync.prototype;
+  const { prepare, setAuthorizer, close } = DatabaseSync.prototype;
   // eslint-disable-next-line @typescript-eslint/unbound-method -- forwards the native receiver.
   const { get } = StatementSync.prototype;
   const state: State = { sqlite, record, restores: [], sequence: 0, statements: new WeakMap(), descriptors: new Map(),
@@ -263,7 +270,7 @@ export function installShutdownMutationObserver(sqlite: SQLite, record: (event: 
   installSqlPreparation(state);
   installStatementExecution(state);
   installTaggedExecution(state);
-  installConnections(state);
+  installConnections(state, close);
   installFileDescriptors(state);
   installFilePublications(state);
   // eslint-disable-next-line @typescript-eslint/unbound-method -- forwards the process receiver.

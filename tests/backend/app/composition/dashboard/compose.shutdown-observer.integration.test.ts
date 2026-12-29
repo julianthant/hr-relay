@@ -258,6 +258,9 @@ function recordOracleWriter({ directory, writer, control, paths }: {
     using _observer = installShutdownMutationObserver(sqlite, event => events.push(event));
     if (writer === "parent") events.push({ kind: "interval-open" });
     if (writer === "helper" && !["admission-missing", "admission-late", "refused", "refused-open"].includes(control)) recordAdmission(paths[2], control);
+    if (writer === "helper" && control === "extra-read-only-open") {
+      using _reader = new DatabaseSync(paths[2], { readOnly: true });
+    }
     if (writer === "parent" || control !== "refused") recordConnection(writer, control, paths);
     if (writer === "parent") events.push({ kind: "interval-closed" });
   }
@@ -343,9 +346,6 @@ function recordAdmission(path: string, control: Control) {
 }
 
 function recordConnection(writer: "parent" | "helper", control: Control, paths: readonly [string, string, string]) {
-  if (writer === "helper" && control === "extra-read-only-open") {
-    using _reader = new DatabaseSync(paths[2], { readOnly: true });
-  }
   const foreign = join(dirname(paths[2]), "foreign.db");
   const wrongFile = control === "foreign-wal" || control === "foreign-unchanged-wal";
   using database = new DatabaseSync(writer === "helper" && wrongFile ? foreign : paths[2]);
