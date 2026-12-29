@@ -76,8 +76,9 @@ async function startDashboard(expectedExit: 0 | 1 | "SIGKILL" = 0, fault?: Dashb
       assert.equal(result.state, "applied", JSON.stringify(result));
     } finally { database.close(); }
   }
+  const machineRoot = f.machine.stateRoot;
   await f.closeController();
-  return launchDashboard(f, expectedExit, fault, capturedAt);
+  return { machineRoot, ...await launchDashboard(f, expectedExit, fault, capturedAt) };
 }
 
 async function launchDashboard(f: Awaited<ReturnType<typeof createBoundProfileFixture>>, expectedExit: 0 | 1 | "SIGKILL" = 0, fault?: DashboardFixtureMode, capturedAt?: string) {
@@ -533,7 +534,7 @@ it("Ctrl+C refuses store release and backup when the stream close rejects before
 
 async function shutdownRaceScenario(held: boolean, foreign = false) {
   const fault = foreign ? "shutdown-note-foreign" : held ? "shutdown-note-held" : "shutdown-note-race";
-  const { f, barrier, child, exited, output, diagnostics, lockPort } = await startDashboard(foreign ? 1 : 0, fault);
+  const { machineRoot, barrier, child, exited, output, diagnostics, lockPort } = await startDashboard(foreign ? 1 : 0, fault);
   using _release = { [Symbol.dispose]() { writeFileSync(join(barrier, "registry-release"), ""); } };
   await until(() => existsSync(join(barrier, "registry-reading")) || undefined, "the after-grant registry read", diagnostics, 10_000);
   assert.deepEqual(readFileSync(join(barrier, "admission-events"), "utf8").trim().split("\n").map((line): unknown => JSON.parse(line)), [
@@ -544,7 +545,7 @@ async function shutdownRaceScenario(held: boolean, foreign = false) {
   assert.deepEqual(JSON.parse(readFileSync(join(barrier, "registry-reading"), "utf8")), {
     parentReadyBeforeSample: true, rootSampled: true, rootUnchangedBeforeHold: true, machineLockAbsent: true,
   }, diagnostics());
-  if (foreign) writeFileSync(join(f.machine.stateRoot, "foreign-root-member"), "synthetic foreign change");
+  if (foreign) writeFileSync(join(machineRoot, "foreign-root-member"), "synthetic foreign change");
   if (held) {
     writeFileSync(join(barrier, "hold-update"), "");
     await until(() => existsSync(join(barrier, "update-held")) || undefined, "the genuine failed installer hold", diagnostics, 10_000);
@@ -596,5 +597,4 @@ it("Ctrl+C preserves the failed installer admission hold and all original store 
   () => shutdownRaceScenario(true), 180_000);
 it("Ctrl+C propagates a foreign root registry refusal with helper closure and retained custody",
   () => shutdownRaceScenario(false, true), 180_000);
-
 it.each(["membership", "metadata"] as const)("diagnoses an actual %s change at the historical shutdown root", assertShutdownRootMutation);
