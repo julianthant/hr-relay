@@ -23,6 +23,8 @@ it.each([
   { outcomes: [] }, { outcomes: ["pending"] }, { outcomes: ["pending", "pending"] },
   { outcome: "pending", outcomes: ["pending", "cancelled"] }, { sort: "person" },
 ])("rejects contradictory or noncanonical Records filters %j", filters => {
+  expect(DailyRecordsSelectionSchema.safeParse({ ...dates, workflowIds: ["person-lookup", "separations"],
+    outcomes: ["pending", "cancelled"], sort: "person-asc" }).success).toBe(true);
   expect(DailyRecordsSelectionSchema.safeParse({ ...dates, ...filters }).success).toBe(false);
   expect(DailyRecordsViewSchema.safeParse({ ...query, ...filters }).success).toBe(false);
   expect(DailyRecordsQuerySchema.safeParse({ ...query, ...filters }).success).toBe(false);
@@ -39,6 +41,10 @@ it.each([
   { workflow: "person-lookup", workflowIds: ["person-lookup", "separations"] },
   { workflow: "person-lookup", outcome: "pending", outcomes: ["pending", "cancelled"] },
 ])("requires one unambiguous workflow on every Records export %j", filters => {
+  expect(DailyRecordsExportRequestSchema.safeParse({
+    selection: { ...query, workflow: "person-lookup", outcomes: ["pending", "cancelled"], selectionDigest: "a".repeat(64) },
+    scope: "workbook", format: "xlsx",
+  }).success).toBe(true);
   expect(DailyRecordsExportRequestSchema.safeParse({
     selection: { ...query, ...filters, selectionDigest: "a".repeat(64) }, scope: "workbook", format: "xlsx",
   }).success).toBe(false);
