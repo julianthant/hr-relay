@@ -21,17 +21,20 @@ type State = { sqlite: SQLite; record(event: ShutdownMutationEvent): void; resto
 function observeAuthorization<Result>(state: State, database: DatabaseSync, run: () => Result, mutations: Mutation[]): Result {
   const { constants } = state.sqlite;
   const previous = state.authorizers.get(database) ?? null;
-  state.authorize.call(database, (...args: Parameters<NonNullable<Authorizer>>) => {
-    const [action, table, column, source] = args;
-    const read = [constants.SQLITE_READ, constants.SQLITE_SELECT, constants.SQLITE_FUNCTION,
-      constants.SQLITE_RECURSIVE, constants.SQLITE_TRANSACTION, constants.SQLITE_SAVEPOINT].includes(action);
-    if (!read && action !== constants.SQLITE_PRAGMA) mutations.push({ action, table, column, database: source });
-    if (action === constants.SQLITE_PRAGMA && column !== null
-      && ["application_id", "user_version", "schema_version", "journal_mode", "auto_vacuum", "writable_schema"].includes(table ?? "")) {
-      mutations.push({ action, table, column, database: source });
-    }
-    return previous === null ? constants.SQLITE_OK : previous(...args);
-  });
+  const authorize: NonNullable<Authorizer> = previous ?? (() => constants.SQLITE_OK);
+  state.authorize.call(database, new Proxy(authorize, {
+    apply(target, _receiver: unknown, args: Parameters<typeof authorize>) {
+      const [action, table, column, source] = args;
+      const read = [constants.SQLITE_READ, constants.SQLITE_SELECT, constants.SQLITE_FUNCTION,
+        constants.SQLITE_RECURSIVE, constants.SQLITE_TRANSACTION, constants.SQLITE_SAVEPOINT].includes(action);
+      if (!read && action !== constants.SQLITE_PRAGMA) mutations.push({ action, table, column, database: source });
+      if (action === constants.SQLITE_PRAGMA && column !== null
+        && ["application_id", "user_version", "schema_version", "journal_mode", "auto_vacuum", "writable_schema"].includes(table ?? "")) {
+        mutations.push({ action, table, column, database: source });
+      }
+      return target(...args);
+    },
+  }));
   try { return run(); }
   finally { state.authorize.call(database, previous); }
 }
