@@ -4,6 +4,7 @@ import { join } from 'node:path';
 import { expect, it } from 'vitest';
 import { z } from 'zod';
 import { Workbook, writeXlsx } from '@shbernal/ts-xlsx';
+import { workbookMatches } from '../../../src/backend/workbooks/master-changes.js';
 import { validateWorkbookLibrary } from '../../../src/backend/storage/sqlite/workbook-library-repository.js';
 import { encodeSavedWorkbook, type WorkbookOperation } from '../../../src/models/dashboard/workbooks.js';
 import { IsoInstantSchema } from '../../../src/rules/identity/ids.js';
@@ -13,14 +14,14 @@ import { at, masterWorkbookFixture } from "./master-workbook.js";
 const runId = '10000000-0000-4000-8000-000000000001';
 const { open, roots } = masterWorkbookFixture();
 
-function fixture(path?: string) {
+function fixture(path?: string, repeatedHeader = false) {
   const f = open(path);
   const headers = ['EID', 'Legal name', 'Notes'];
   const saved = f.service.create({ name: 'Roster.xlsx', themes: [], hasFormulas: false, sheets: [{ id: 'people', name: 'People', width: 3, hidden: [], headerRow: 1,
     columnBindings: ['eid', 'fullName', 'roster.notes'].map((fieldId, i) => ({ id: `col${i}`, sourceColumn: i, sourceHeader: headers[i], fieldId, basis: 'manual' })),
     rows: [{ id: 'header', cells: headers.map(value => ({ value })) },
       { id: 'alice', cells: [{ value: '001' }, { value: new Date('2000-01-01T00:00:00.000Z') }, { value: null }] },
-      { id: 'bob', cells: [{ value: '002' }, { value: 'Bob' }, { value: '' }] }] }] });
+      { id: 'bob', cells: (repeatedHeader ? headers : ['002', 'Bob', '']).map(value => ({ value })) }] }] });
   f.repository.putType({ id: 'roster', name: 'Roster', keyFieldId: 'eid', fields: ['eid', 'fullName', 'roster.notes'], defaultWorkbookId: null });
   f.service.operatorOperation(saved.libraryId, 'type', { kind: 'metadata', expectedVersion: 1, metadata: { typeId: 'roster', sharePoint: null } });
   const rosterType = f.repository.types().find(type => type.id === 'roster');
@@ -361,4 +362,28 @@ it('does not treat booleans, dates, blanks or null as canonical string keys', as
   f.service.save(f.id, current.version, edited);
   const snapshot = f.service.snapshot({ kind: 'selected-source', mode: 'keys', sheetId: edited.sheets[0].id, expectedVersion: f.service.read(f.id).version, keyFieldId: 'eid', writableFields: [], libraryId: f.id, typeId: 'roster', keys: ['true', '2026-01-01T00:00:00.000Z', 'null'], fields: ['eid'] });
   expect(snapshot.rows).toEqual(['true', '2026-01-01T00:00:00.000Z', 'null'].map(key => ({ key, state: 'missing', matches: [] })));
+});
+
+it('refuses Save when a repeated header hides a keyed edit but allows the same move on unprotected rows', () => {
+  const f = fixture(undefined, true);
+  expect(f.repository.operation(f.id, f.patch('owned', '001', 'protected')).state).toBe('applied');
+  const record = f.service.read(f.id);
+  const owners = f.database.prepare('SELECT ownership_json FROM workbook_library WHERE id=?');
+  const original = owners.get(f.id);
+  const revision = f.repository.libraryState(f.id).revision;
+  const header = { headerRow: 3, sourceHeaderRow: 3 };
+  const edited = structuredClone(record.workbook);
+  Object.assign(edited.sheets[0], header);
+  expect(() => f.service.save(f.id, record.version, edited)).toThrow(expect.objectContaining({ code: 'WORKBOOK_INVALID' }));
+  const current = f.service.read(f.id);
+  expect(current).toEqual(record);
+  expect(f.repository.libraryState(f.id).revision).toBe(revision);
+  expect(owners.get(f.id)).toEqual(original);
+  expect(workbookMatches(encodeSavedWorkbook(current).workbook, 'eid', '001').map(match => match.rowId)).toEqual(['alice']);
+
+  const control = fixture(undefined, true);
+  const { workbook, version } = control.service.read(control.id);
+  Object.assign(workbook.sheets[0], header);
+  control.service.save(control.id, version, workbook);
+  expect(control.service.read(control.id)).toEqual(expect.objectContaining({ version: version + 1, workbook }));
 });
