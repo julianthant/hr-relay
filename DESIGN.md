@@ -231,7 +231,8 @@ One level per role; the shared step components in `surfaces/shared/steps/` and
   popovers, tooltips and the floating Logs search, `dsElev.high` for dialogs and drawers (`ds/theme/tokens.ts`).
 - `dsSurface.recess` is `ui-fill`, for a well on a panel.
 - Border widths are `--ds-border-w` 1px for structure, `--ds-border-w-emphasis` 2px for selection
-  and the active tab, and `--ds-border-w-rail` 3px for the left marker on attention rows.
+  and the active tab, and `--ds-border-w-rail` 3px for the left marker on attention rows
+  and on the chosen workflow in the Start run dialog.
 - A status label has a fill and no frame.
 
 ## Shapes
@@ -530,7 +531,8 @@ the last item is passive text. Wizard Back changes stages, while dismissal close
 `DsBodyScope` supplies a shared content width and body rhythm. Tables hold dense records, grids
 hold aligned peer facts, and short chips carry facts that tolerate truncation.
 The workflow rail groups workflows under category headings, each with its own icon, and keeps a heading even over a single workflow of the same name.
-Workflow labels are plain text. The current workflow has a rounded neutral fill and no left marker. Keyboard focus keeps its outline.
+Workflow labels are plain text. The current workflow has a rounded neutral fill and no left marker.
+The workflow list in the Start run dialog adds a left marker to its chosen workflow. Keyboard focus keeps its outline.
 A workflow with a start action reserves a 24 px square for the plus, with 8 px between it and the label.
 The label stays on one line and ends in an ellipsis when space runs out. Hovering the row or moving keyboard
 focus into it reveals the plus without shifting the label. For a truncated label, the full name appears 8 px to the right
