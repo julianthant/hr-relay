@@ -3,9 +3,9 @@ import { randomUUID } from "node:crypto";
 import { existsSync, linkSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, renameSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join, sep } from "node:path";
-import { DatabaseSync } from "node:sqlite";
 import { afterEach, it, vi } from "vitest";
 import { adoptDisposableCopy } from "../../../scripts/profiles/copy-signin-clone.js";
+import { rebaseUpgradedCopy } from "../../../scripts/verify/disposable-clone-settings.js";
 import { copyDisposableProfile, rebindControlWorkspace } from "../../../scripts/verify/prelogin-rehearsal.js";
 import { runSecureEnvironmentBootstrap } from "../../../src/backend/app/bootstrap/secure-env-bootstrap.js";
 import { composeSelectedProfileStorage } from "../../../src/backend/app/composition/profile-runtime.js";
@@ -20,11 +20,12 @@ import { startupStandingForProfile } from "../../../src/backend/storage/maintena
 import { advanceStartupStanding, startupStandingsFor } from "../../../src/backend/storage/maintenance/startup-standing.js";
 import { upgradeProfileAtStartup } from "../../../src/backend/storage/maintenance/upgrade.js";
 import { parseBackupManifestFile } from "../../../src/backend/storage/sqlite/backup-service.js";
+import { hostConfigFacts } from "../../../src/models/config/host-display.js";
 import type { ProfileRegistryDocument } from "../../../src/models/profiles/profile.js";
 import { IsoInstantSchema } from "../../../src/rules/identity/ids.js";
 import { systemClock } from "../../../src/rules/time/clock.js";
-import { createBoundProfileFixture, prepareUnenrolledPredecessor } from "../../support/helpers/admission-fixture.js";
-import { activeState, assertSettingsWrites, holdAdmission, queueCopiedRuns, saveSettings } from "../../support/helpers/backend/copied-profile-settings.js";
+import { createBoundProfileFixture } from "../../support/helpers/admission-fixture.js";
+import { activeState, assertSettingsWrites, holdAdmission, queueCopiedRuns, replaceUpgradeBackup, restoreSchema65, saveSettings } from "../../support/helpers/backend/copied-profile-settings.js";
 import { persistRegistry } from "../../support/helpers/backend/historical-profile.js";
 import { storageTree } from "../../support/helpers/integration/storage-recovery-fixture.js";
 
@@ -393,16 +394,6 @@ it("refuses a noncanonical saved path before first activation", async () => {
   }, "shutdown", workspace => ({ reportsDir: reports(workspace) }));
 });
 
-function restoreSchema65(source: Source): void {
-  prepareUnenrolledPredecessor(source.machine, source.admission.profileBinding.profileId);
-  using database = new DatabaseSync(source.path);
-  database.exec(`BEGIN EXCLUSIVE;
-    DROP INDEX commands_target_write_attempt_idx;
-    UPDATE database_states SET schema_version=65;
-    PRAGMA user_version=65;
-    COMMIT`);
-}
-
 async function upgradeSource(source: Source): Promise<void> {
   restoreSchema65(source);
   const report = await upgradeProfileAtStartup(profileBrowserClosure, source.machine, source.admission.profileBinding.profileId,
@@ -545,6 +536,15 @@ const gates: readonly Gate[] = [
     changed[changed.length - 1] ^= 1;
     writeFileSync(backupPath, changed);
     return () => { writeFileSync(backupPath, original); };
+  } },
+  { when: "a valid backup differs from the recorded upgrade digest", refusal: "copy-signin-upgrade-backup-unverified", close({ machine, profileId, root }) {
+    return withPerson(machine, profileId, person => {
+      const restore = replaceUpgradeBackup(person), sourceWorkspace = launch.installedApplicationDataWorkspace(hostAt(root), "development");
+      const target = { person, workspace: join(root, "copy"), sourceWorkspace, host: hostConfigFacts({}), owner: "copy-signin" };
+      assert.throws(() => assertSettingsWrites(() => rebaseUpgradedCopy(target), 0, 0), (error: unknown) =>
+        error instanceof Error && error.message === "copy-signin-upgrade-backup-unverified" && error.cause instanceof Error && error.cause.message === "copy-upgrade-backup-mismatch");
+      return restore;
+    });
   } },
   { when: "a saved folder inside the copy is linked", refusal: "copy-signin-external-settings-path-refused", close({ root }) {
     const kept = join(root, "copy", "kept"), target = join(root, "linked");

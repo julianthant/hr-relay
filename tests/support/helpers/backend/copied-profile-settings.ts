@@ -1,6 +1,8 @@
 import assert from "node:assert/strict";
-import { randomUUID } from "node:crypto";
-import { join } from "node:path";
+import { createHash, randomUUID } from "node:crypto";
+import { readFileSync, writeFileSync } from "node:fs";
+import { dirname, join } from "node:path";
+import { DatabaseSync } from "node:sqlite";
 import { vi } from "vitest";
 import type { AuthorityRepositories } from "../../../../src/backend/storage/sqlite/authority-repositories.js";
 import { resolveConfigWithProvenance } from "../../../../src/backend/app/config/resolve.js";
@@ -10,12 +12,14 @@ import { requireLifecycleApplied } from "../../../../src/backend/runs/lifecycle/
 import { activeSettingsConfig, readBootSettings } from "../../../../src/backend/runtime/settings/settings-runtime.js";
 import type { RuntimeAdmission } from "../../../../src/backend/storage/admission/admission.js";
 import { AuthorityDatabase } from "../../../../src/backend/storage/sqlite/authority-database.js";
+import { parseBackupManifestFile, verifyStoppedBackupManifestAtPath } from "../../../../src/backend/storage/sqlite/backup-service.js";
 import { hostConfigFacts } from "../../../../src/models/config/host-display.js";
 import { deriveSettingsPatchFingerprint, SettingsPatchSchema } from "../../../../src/models/config/settings.js";
 import { systemIdFactory } from "../../../../src/rules/identity/identifiers.js";
 import { LOCAL_OPERATOR_ACTOR_ID } from "../../../../src/rules/identity/ids.js";
 import { systemClock } from "../../../../src/rules/time/clock.js";
 import { testRunService } from "../../fixtures/run-lifecycle-fixtures.js";
+import { prepareUnenrolledPredecessor, type BoundProfileStorageFixture } from "../admission-fixture.js";
 import { createProfileFixtureCredentials } from "../synthetic-database-admission.js";
 import { runRecordOf } from "./dashboard-run-seeds.js";
 
@@ -144,4 +148,36 @@ export function assertSettingsWrites(adopt: () => void, snapshots: number, audit
   });
   try { adopt(); }
   finally { assert.deepEqual(attempts, { inserts: snapshots, activations: snapshots, audits }); }
+}
+
+export function restoreSchema65(source: BoundProfileStorageFixture): void {
+  prepareUnenrolledPredecessor(source.machine, source.admission.profileBinding.profileId);
+  using database = new DatabaseSync(source.path);
+  database.exec(`BEGIN EXCLUSIVE;
+    DROP INDEX commands_target_write_attempt_idx;
+    UPDATE database_states SET schema_version=65;
+    PRAGMA user_version=65;
+    COMMIT`);
+}
+
+export function replaceUpgradeBackup(person: RuntimeAdmission) {
+  const record = activeState(person).upgrades.at(-1);
+  assert.ok(record?.phase === "settled");
+  const { manifestPath } = record.backup;
+  assert.equal(dirname(manifestPath), join(person.stateRoot, "backups", "authority"));
+  const manifest = parseBackupManifestFile(manifestPath), backupPath = join(dirname(manifestPath), manifest.backupFileName);
+  const original = readFileSync(backupPath), metadata = readFileSync(manifestPath);
+  assert.equal(manifest.sha256, record.backup.sha256);
+  {
+    using database = new DatabaseSync(backupPath);
+    database.exec(`PRAGMA user_version=${String(manifest.schemaVersion)}`);
+  }
+  const sha256 = createHash("sha256").update(readFileSync(backupPath)).digest("hex");
+  writeFileSync(manifestPath, JSON.stringify({ ...manifest, sha256 }));
+  const verified = verifyStoppedBackupManifestAtPath(person, manifestPath);
+  assert.notEqual(verified.manifest.sha256, record.backup.sha256);
+  return () => {
+    writeFileSync(backupPath, original);
+    writeFileSync(manifestPath, metadata);
+  };
 }
