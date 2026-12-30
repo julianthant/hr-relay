@@ -98,6 +98,7 @@
 
 nav:has(> .log-strip):has(+ [data-log-notices]) { padding-bottom: 0; }
 nav:has(> .log-strip) + [data-log-notices] ~ div > :is([aria-label="Run logs"], [aria-label="Run data"]) { padding-top: 3px; }
+nav:has(> .log-strip) + [data-log-notices] ~ div > [aria-label="Run logs"] :is(h3, [data-log-block] > div, form) { outline-offset: var(--ds-focus-ring-offset); }
 .log-strip {
   position: relative;
   display: grid;
