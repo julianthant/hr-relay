@@ -1016,7 +1016,10 @@ If a catalog refresh fails, the last loaded entries, search and list actions sta
 A retained entry cannot authorize a change until a current list is served. A rename completion
 closes only the dialog that submitted it, and preserves any newer typed value.
 
-Opening a row moves focus to Back. Repeated Enter keydowns on Back, list rows and the failed-open Retry are consumed.
+Opening a row moves focus to the Spreadsheets link, the only control in the breadcrumb. The
+breadcrumb sits at the top left of the Settings pane, outside the centered body, and names the open
+workbook or import draft. A long name truncates and shows in full on hover. Repeated Enter keydowns
+on the link, list rows and the failed-open Retry are consumed.
 A failed open announces the problem and offers Retry.
 Back and the breadcrumb restore the list's search, filters, ordering, scroll position and focused row.
 When the row is gone, focus goes to a nearby visible row or the search field. A late reply leaves
