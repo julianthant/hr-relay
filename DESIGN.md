@@ -176,7 +176,6 @@ One level per role; the shared step components in `surfaces/shared/steps/` and
 
 | Role | Level |
 | --- | --- |
-| Section title ("Run options" in Explorer) | `text-section` |
 | Step title, decision question | `text-heading` |
 | Field label and value | `text-body`, the label medium |
 | Step time, field mark, option hint | `text-caption` muted |
@@ -660,7 +659,8 @@ Built in `surfaces/explorer/`.
 
 Explorer is a generated review spec of what a workflow does. It never shows simulated runs or action buttons.
 
-- Run options sit above the step list as a "Run options" section: a label above each select, in one row.
+- Run options sit above the step list, a label above each select, in one row with no visible title. The
+  group and its heading are named "Run options" for screen readers.
 - A same-authority refresh keeps the mounted definition, choices and focus. A passive recovery moves focus to the definition when it removes the focused Retry.
 - Step 1 is "Open browser sessions", with a chip for each system the run signs in to. Logs never show this step.
 - A step reads: title and system, page cards, clicks as plain lines ("Clicks Search"). Its description and checks are in the hover label of the info button beside the title, never on the page.
