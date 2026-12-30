@@ -1,7 +1,7 @@
 // @vitest-environment jsdom
 import assert from "node:assert/strict";
-import { act, createElement } from "react";
-import { it, vi } from "vitest";
+import { act, createElement, type ComponentProps } from "react";
+import { afterEach, beforeEach, describe, it, vi, type MockInstance } from "vitest";
 import { TooltipProvider } from "../../../../../src/dashboard/ds/ui.js";
 import { LogFeed, type LogTools } from "../../../../../src/dashboard/surfaces/run-detail/logs/log-feed.js";
 import { LogSearch } from "../../../../../src/dashboard/surfaces/run-detail/logs/log-search.js";
@@ -47,6 +47,143 @@ it("asks the server for the last typed text and again only when the log has a ne
 
   await act(async () => root.render(feed([note("a"), read("b"), read("c"), note("d")])));
   await asked(searchNotes, 2);
+});
+
+describe("while Logs is out of view", () => {
+  type FeedProps = Partial<ComponentProps<typeof LogFeed>>;
+  const NOTES = ["a", "b", "c"];
+  const answer = (matchedNoteIds: string[], indexedNoteIds = NOTES) => ({ runId: RunIdSchema.parse(RUN), indexedNoteIds, matchedNoteIds });
+  let visibility: MockInstance<() => DocumentVisibilityState>;
+  beforeEach(() => {
+    visibility = vi.spyOn(document, "visibilityState", "get").mockReturnValue("visible");
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+  });
+  afterEach(() => {
+    vi.useRealTimers();
+    visibility.mockRestore();
+  });
+
+  const settle = () => act(async () => { await vi.advanceTimersByTimeAsync(SEARCH_PAUSE_MS); });
+  const showWindow = (state: DocumentVisibilityState) => act(async () => {
+    visibility.mockReturnValue(state);
+    document.dispatchEvent(new Event("visibilitychange"));
+  });
+  const openSearch = async (searchNotes: SearchLogNotes) => {
+    let tools: LogTools | undefined;
+    const navigation = (_jump: unknown, next: LogTools) => {
+      tools = next;
+      return null;
+    };
+    const feed = (props: FeedProps, ids: readonly string[]) => createElement(TooltipProvider, null, createElement(LogFeed, {
+      steps: [{ id: "step", time, title: "Look up", entries: ids.map(note) }], navigation, searchNotes, ...props,
+    }));
+    const root = await mount(feed({}, NOTES));
+    const current = () => {
+      assert.ok(tools);
+      return tools;
+    };
+    return {
+      current,
+      type: (query: string) => act(async () => current().setQuery(query)),
+      show: (props: FeedProps, ids: readonly string[] = NOTES) => act(async () => root.render(feed(props, ids))),
+    };
+  };
+
+  it("stops queued and active note searches in a hidden window and searches once when it shows again", async () => {
+    const interrupted = Promise.withResolvers<Awaited<ReturnType<SearchLogNotes>>>();
+    const searchNotes = vi.fn<SearchLogNotes>().mockReturnValueOnce(interrupted.promise).mockResolvedValue(answer(["a", "c"]));
+    const search = await openSearch(searchNotes);
+    await search.type("record");
+    await showWindow("hidden");
+    await settle();
+    assert.equal(searchNotes.mock.calls.length, 0);
+
+    await showWindow("visible");
+    await settle();
+    assert.equal(searchNotes.mock.calls.length, 1);
+    const signal = searchNotes.mock.calls[0]?.[1];
+    assert.equal(signal?.aborted, false);
+    await showWindow("hidden");
+    assert.equal(signal?.aborted, true);
+    await settle();
+    assert.equal(searchNotes.mock.calls.length, 1);
+
+    await showWindow("visible");
+    await settle();
+    assert.equal(searchNotes.mock.calls.length, 2);
+    await act(async () => interrupted.resolve(answer([])));
+    assert.equal(search.current().total, 2);
+
+    await showWindow("hidden");
+    await showWindow("visible");
+    await settle();
+    assert.equal(searchNotes.mock.calls.length, 2);
+    assert.equal(search.current().total, 2);
+  });
+
+  it.each<[string, FeedProps]>([
+    ["the refresh cover", { area: { covered: true } }],
+    ["Data", { area: { data: createElement("div") } }],
+  ])("keeps a completed note search and its position behind %s until the notes or text change", async (_name, away) => {
+    const searchNotes = vi.fn<SearchLogNotes>().mockResolvedValue(answer(["a", "c"]));
+    const search = await openSearch(searchNotes);
+    await search.type("record");
+    await settle();
+    await act(async () => search.current().step(1));
+    const kept = () => {
+      assert.equal(searchNotes.mock.calls.length, 1);
+      assert.equal(search.current().total, 2);
+      assert.equal(search.current().position, 2);
+    };
+    kept();
+    await search.show(away);
+    await settle();
+    kept();
+    await search.show({});
+    await settle();
+    kept();
+
+    const longer = [...NOTES, "d"];
+    await search.show(away, longer);
+    await settle();
+    assert.equal(searchNotes.mock.calls.length, 1);
+    await search.show({}, longer);
+    await settle();
+    assert.equal(searchNotes.mock.calls.length, 2);
+
+    searchNotes.mockRejectedValueOnce(new Error("Unavailable"));
+    await search.type("read");
+    await settle();
+    assert.equal(search.current().searchFailed, true);
+    await search.show(away, longer);
+    await search.show({}, longer);
+    await settle();
+    assert.deepEqual(searchNotes.mock.calls.map(([query]) => query), ["record", "record", "read", "read"]);
+    assert.equal(search.current().searchFailed, false);
+  });
+
+  it("shows neither a completed nor a late note search from another run", async () => {
+    const late = Promise.withResolvers<Awaited<ReturnType<SearchLogNotes>>>();
+    const first = vi.fn<SearchLogNotes>().mockResolvedValueOnce(answer([])).mockReturnValueOnce(late.promise);
+    const second = vi.fn<SearchLogNotes>().mockResolvedValue(answer(["b"]));
+    const search = await openSearch(first);
+    await search.type("record");
+    await settle();
+    assert.equal(search.current().total, 0);
+    await search.show({ searchNotes: second, area: { covered: true } });
+    assert.equal(search.current().total, 3);
+
+    await search.show({ searchNotes: first });
+    await search.type("read");
+    await settle();
+    assert.equal(first.mock.calls.length, 2);
+    await search.show({ searchNotes: second });
+    await act(async () => late.resolve(answer([])));
+    assert.equal(search.current().total, 3);
+    await settle();
+    assert.equal(second.mock.calls.length, 1);
+    assert.equal(search.current().total, 1);
+  });
 });
 
 it("searches both sections of a parked stage without dimming the question", async () => {
