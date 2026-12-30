@@ -4,6 +4,7 @@ import { mkdtempSync,rmSync,writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach,describe,expect,it } from "vitest";
+import { validateRunLogSnapshot } from "../../../../../src/dashboard/state/run-log-identity.js";
 import { FrontendBootstrapWireSchema } from "../../../../../src/models/dashboard/bootstrap.js";
 import { DashboardDayWireSchema } from "../../../../../src/models/dashboard/projection.js";
 import {
@@ -124,6 +125,13 @@ describe("seeded mock BFF (adapter #2 — real machinery)", () => {
       expect(failure.payload.state).toBe("available");
       if (failure.payload.state === "available") {
         expect(failure.payload.value.failureId).toBe(server.runIds.failureId);
+        expect(failure.payload.value.native).toMatchObject({
+          runId,
+          attempt: detail.header.attempt,
+          traceId: detail.header.traceId,
+          spanPath: detail.header.traceId,
+          nodeId: "crm-dates",
+        });
       }
     }
 
@@ -133,6 +141,7 @@ describe("seeded mock BFF (adapter #2 — real machinery)", () => {
     if (logs.section !== "logs") throw new Error("expected the logs section");
     expect(logs.payload.notes.length).toBeGreaterThan(0);
     expect(logs.payload.notes.some(({ level }) => level === "error")).toBe(true);
+    validateRunLogSnapshot({ detail, logs: logs.payload, sections: [failure], unavailableEvidence: [] });
   });
 
 
