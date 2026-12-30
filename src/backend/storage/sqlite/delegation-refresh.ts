@@ -111,6 +111,12 @@ export function authenticateDelegationRefresh(repositories: RefreshEvidenceRepos
   }
 }
 
+export function readDelegationRefreshHandoff(repositories: RefreshEvidenceRepositories, run: PredecessorRunRecord) {
+  const generation = authenticateDelegationRefresh(repositories, run), refresh = run.delegationRefresh;
+  if (refresh === undefined) return { nodeId: undefined, generation: 0 };
+  return { nodeId: run.lifecycle.state === "queued" ? refresh.nodeId : undefined, generation };
+}
+
 export function authenticateDelegationRevisionRefresh(repositories: RefreshEvidenceRepositories, parent: PredecessorRunRecord,
   revision: Readonly<{ refreshCommandId: string; settlementCommandId: string }>, appliedVersion: number) {
   const settled = refreshCommand(repositories,revision.settlementCommandId);

@@ -1,4 +1,4 @@
-import { authenticateDelegationRefresh, authenticateDelegationRevisionRefresh } from "./delegation-refresh.js";
+import { authenticateDelegationRevisionRefresh, readDelegationRefreshHandoff } from "./delegation-refresh.js";
 import { descriptorRuntimeNodes, type AnyWorkflowDescriptor } from "../../../workflow-kit/workflow.js";
 import { authenticateRootRun, authenticateRunPriority, type RootRunProof } from "./delegation-root-authority.js";
 import { z } from "zod";
@@ -442,11 +442,11 @@ export function readDelegationWaitState(repositories: AuthorityRepositories, par
   const continued = wait === undefined && parent.lifecycle.state === "queued" && parent.envelope.continuation !== undefined
     ? repositories.dependencies.groups(parent.envelope.runId).find(({ manifest, group }) => manifest.join !== "none"
       && group.children.some(member => member.attempt === "retry" || member.child.lifecycle.state !== "terminal")) : undefined;
-  const refreshGeneration = authenticateDelegationRefresh(repositories, parent);
-  const nodeId = wait?.nodeId ?? continued?.group.invocation.nodeId ?? (parent.lifecycle.state === "queued" ? parent.delegationRefresh?.nodeId : undefined);
+  const refresh = readDelegationRefreshHandoff(repositories, parent);
+  const nodeId = wait?.nodeId ?? continued?.group.invocation.nodeId ?? refresh.nodeId;
   if (nodeId === undefined) return null;
   const readiness = readDelegationReadiness(repositories, parent.envelope.runId, parent.cancelRequested === true ? "cancel" : "join");
-  const handoffGeneration = wait !== undefined || readiness.state !== "ready" ? undefined : parent.delegationRefresh === undefined ? 0 : refreshGeneration;
+  const handoffGeneration = wait !== undefined || readiness.state !== "ready" ? undefined : refresh.generation;
   return { nodeId, state: readiness.state === "blocked" ? "blocked" as const : "running" as const, handoffGeneration };
 }
 
