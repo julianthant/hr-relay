@@ -111,7 +111,7 @@ export function ExplorerSpecView({ spec, onWorkflow, blocked = false }: { spec: 
 
   return <>
     {options.length > 0 && <section aria-labelledby="run-options">
-      <h2 id="run-options" className="m-0 mb-4 text-section">Run options</h2>
+      <h2 id="run-options" className="sr-only">Run options</h2>
       <div className="grid grid-cols-4 gap-4">{options.map(option => <div key={option.id} className="flex min-w-0 flex-col justify-end gap-1.5">
         <span id={`option-${option.id}`} className="text-body font-medium text-ui-secondary">{isStepToggle(option.id) ? `Step: ${option.label}` : option.label}</span>
         <Select aria-labelledby={`option-${option.id}`} value={values[option.id]} onChange={event => choose(option.id, event.target.value)}>

@@ -82,7 +82,7 @@ for labels, ordinary counts, and shared `Table` values—including confirmed tra
 evidence coverage, and Run performance (12px / 18px, weight 400); `text-caption` for notes and
 metadata; and `text-section` for group headings. Keep metric values tabular; unavailable durations
 and evidence remain explicit. The Activity chart uses opaque bars. Explorer uses `text-workflow` for
-its title and `text-section` for major groups. Logs uses `text-heading` for step and panel titles,
+its title. Logs uses `text-heading` for step and panel titles,
 `text-body` for rows and supporting copy, and `text-caption` for timestamps, timeline labels and
 metadata. Its restored compact timeline uses equal-width 10px bars above the logs. Sessions uses
 `text-heading` for its panel label, `text-control` for workflow titles, `text-body` for current actions,

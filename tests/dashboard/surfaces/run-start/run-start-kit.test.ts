@@ -9,7 +9,7 @@ import { WORK_STUDY_INPUT_PARSER, WORK_STUDY_TYPED_INPUT } from "../../../../src
 describe("Work Study's typed input", () => {
   const surface = InputRunSurfaceSchema.parse({ placeholder: "10000001, 10000002", parser: WORK_STUDY_INPUT_PARSER, typedInput: WORK_STUDY_TYPED_INPUT });
   const render = (draft: Record<string, string>) => renderToStaticMarkup(createElement(TypedInput, {
-    surface, workflowId: "work-study", text: "", onText: () => undefined, preview: { entries: [], submissions: [], problem: null }, draft }));
+    surface, text: "", onText: () => undefined, preview: { entries: [], submissions: [], problem: null }, draft }));
 
   it("asks for the Effective date as a typed date, not a switch, and offers no mode choice", () => {
     const markup = render({ effectiveDate: "08/03/2026" });
