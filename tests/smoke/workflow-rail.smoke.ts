@@ -1,10 +1,7 @@
 import type { Locator } from "@playwright/test";
 import { DESKTOP_VIEWPORTS, type DashboardPage } from "../support/helpers/dashboard/smoke/dashboard-page.js";
+import { wrongPointers } from "../support/helpers/dashboard/smoke/pointer-rule.js";
 import { expect, SEEDED_PREFERENCE_WRITE, test } from "../support/helpers/dashboard/smoke/smoke-fixtures.js";
-
-const wrongPointers = (found: Element[]) => found
-  .filter(element => getComputedStyle(element).cursor !== (element.matches(":disabled, [aria-disabled=true]") ? "default" : "pointer"))
-  .map(element => element.getAttribute("aria-label") ?? element.textContent);
 
 const headerButtons = (found: Element[]) => found.map(button => {
   const { x, width } = button.getBoundingClientRect();
@@ -149,13 +146,12 @@ for (const viewport of DESKTOP_VIEWPORTS) {
 
     test("everything clickable shows the hand and everything else the arrow", async ({ dashboard, page }) => {
       await dashboard.open();
-      const wrong = await page.locator("button, a[href], summary, select, [role=button], [role=tab]").evaluateAll(wrongPointers);
+      const wrong = await wrongPointers(page, "button, a[href], summary, select, [role=button], [role=tab]");
       expect(wrong).toEqual([]);
       await expect(page.locator("body")).toHaveCSS("cursor", "default");
       await page.getByRole("button", { name: "Settings", exact: true }).click();
-      const switches = page.getByRole("switch");
-      await expect(switches.first()).toBeAttached();
-      expect(await switches.evaluateAll(wrongPointers)).toEqual([]);
+      await expect(page.getByRole("switch").first()).toBeAttached();
+      expect(await wrongPointers(page, "[role=switch]")).toEqual([]);
     });
 
     test("the sidebar header is the word Relay in the title face beside three equal icon buttons", async ({ dashboard, page }) => {

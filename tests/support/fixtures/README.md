@@ -283,6 +283,7 @@ Paths are relative to `tests/support/`. Modules under `fixtures/` supply parsed 
 | `helpers/dry-run-runner.ts` | verification-only orchestration and result persistence |
 | `helpers/dashboard/smoke/control-rules.ts` | button and disabled-control checks |
 | `helpers/dashboard/smoke/focus-rule.ts` | keyboard focus walk and browser probes |
+| `helpers/dashboard/smoke/pointer-rule.ts` | hand and arrow pointer check |
 | `helpers/dashboard/smoke/viewport-rule.ts` | viewport and text clipping checks |
 
 | `helpers/dashboard/search-page-fixtures.ts` | fresh authored zero-match search page |
