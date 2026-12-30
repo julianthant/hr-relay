@@ -169,8 +169,12 @@ step with only recorded skips is skipped. Logs retain each durable skip and any 
 A node without execution evidence remains pending unless a review, authenticated replay, or retained
 terminal dependency record for the displayed run accounts for it. After a recorded step failure,
 Logs marks later categories and later members of the failed category with no recorded activity
-as Not reached. A parked write carries its separate confirmation state.
-While a run has not ended, Logs show at most one step In progress. The first match below is the current step:
+as Not reached. A blocked run whose served `parked-write` section has no answer shows the step of that write
+as Parked, whatever its submission recorded. That step is the current step. Its open substep for the write
+reads Parked and that substep's last log line ends with Write parked. Finished substeps and earlier attempts keep
+their recorded outcomes. A cancelled, answered or resumed run shows no Parked step.
+While a run without a parked step has not ended, Logs show at most one step In progress. The first match below is
+the current step:
 
 1. The step that waits on child runs, when its substeps alone would give another state than the served one.
 2. The step with the newest event of the current attempt, when that event is still running or the step is Waiting.

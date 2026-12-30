@@ -44,12 +44,12 @@ function shownRun({ snapshot, projection: logs }: Pick<RunResource, "snapshot" |
   if (snapshot === undefined || logs === undefined) return { steps: [], timeline: [] };
   const { pauseControl, interrupt, status } = row;
   return { ...logs, steps: withoutRepeatedFacts(withFindings(logs)),
-    timeline: runStatusTimeline(pauseTimeline(logs.timeline, pauseControl?.state, interrupt), status, snapshot.detail.decision?.type) };
+    timeline: runStatusTimeline(pauseTimeline(logs.timeline, pauseControl?.state, interrupt), status) };
 }
 
 function claimedView(projection: ClaimedLogView, row: Pick<Row, "updatedAt" | "status">, duoWait: Extract<Row["operatorWait"], { state: "present" }> | undefined): ClaimedLogView {
   const view = claimedLogView(projection, { time: formatTimeWithSeconds(row.updatedAt), ...(duoWait === undefined ? {} : { duoSystem: SYSTEM_NAME[duoWait.system] }) });
-  return { ...view, timeline: runStatusTimeline(view.timeline, row.status, undefined) };
+  return { ...view, timeline: runStatusTimeline(view.timeline, row.status) };
 }
 
 function setupProblemOf(row: Row): string | undefined {

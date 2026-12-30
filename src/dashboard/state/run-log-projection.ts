@@ -7,7 +7,7 @@ import type { LogTimelineStage } from "../surfaces/run-detail/logs/log-timeline-
 import { REPLACED_READING, typedValuesEntry, usesTypedEntry } from "../surfaces/run-detail/logs/typed-values-model.js";
 import { ucpathFoundPresentation, type UcpathFoundPresentation } from "../surfaces/run-detail/logs/ucpath-found-model.js";
 import { plainStepLabel } from "./log-display.js";
-import { decisionEventIds, decisionSteps } from "./run-log-decisions.js";
+import { decisionEventIds, decisionSteps, unansweredParkedWrite } from "./run-log-decisions.js";
 import { requireNative, RunLogIdentityError, validateRunLogSnapshot, type CategoryOf, type RunLogSnapshot, type TimelineCategory, type TimelineEvent } from "./run-log-identity.js";
 import { cancelledEnding, entryWithSystem, heldSteps, reasoned, runDecisionStep, systemName, timelineState } from "./run-log-notes.js";
 import { passedStages } from "./run-log-passed-stages.js";
@@ -51,7 +51,16 @@ function eventEntry(event: TimelineEvent, detail: RunDetailWire, time: string, l
   return { kind: "note", id, time, message: reason === "condition-false" || reason === "branch-not-selected" ? `${label} · ${message}` : message };
 }
 
-function eventSteps({ detail, sections }: RunLogSnapshot): PlacedStep[] {
+function parkedEvent({ detail, sections }: RunLogSnapshot): TimelineEvent | undefined {
+  const parked = unansweredParkedWrite(detail, sections);
+  if (parked === undefined) return undefined;
+  const newest = detail.timeline.events.filter(event => event.native?.nodeId === parked.nodeId && event.native.attempt === parked.attempt)
+    .toSorted((left, right) => requireNative(left.native).order - requireNative(right.native).order).at(-1);
+  return newest?.state === "active" ? newest : undefined;
+}
+
+function eventSteps(snapshot: RunLogSnapshot): PlacedStep[] {
+  const { detail, sections } = snapshot, parked = parkedEvent(snapshot);
   const { gate } = detail;
   const shown = decisionEventIds(detail, sections);
   const events = detail.timeline.events.filter(event => !shown.has(requireNative(event.native).eventId));
@@ -65,7 +74,7 @@ function eventSteps({ detail, sections }: RunLogSnapshot): PlacedStep[] {
       return [{ step: { id, time, title: plainStepLabel(gate.label), entries: [{ kind: "decision", id, time, decision }] }, order, nodeId }];
     }
     const title = actionLabel(event.label);
-    const entry = eventEntry(event, detail, time, title);
+    const entry: LogEntry | undefined = event === parked ? { kind: "note", id: event.noteId, time, message: `${title} · Write parked` } : eventEntry(event, detail, time, title);
     return entry === undefined ? [] : [{ step: { id: event.noteId, time, title, entries: [entry] }, order, nodeId, groupable: true }];
   });
 }
@@ -156,7 +165,8 @@ export function projectRunLogs(snapshot: RunLogSnapshot, client: Pick<DashboardC
   const { categories, categoryOf } = validateRunLogSnapshot(snapshot);
   const { detail, sections } = snapshot;
   const grouped = groupSteps([...rowSteps(snapshot, client), ...decisionSteps(detail, sections), ...eventSteps(snapshot)], categoryOf);
-  const stages = passedStages(categories.map(category => timelineStage(category, grouped.find(({ nodeId }) => categoryOf(nodeId) === category)?.step)), detail);
+  const served = categories.map(category => timelineStage(category, grouped.find(({ nodeId }) => categoryOf(nodeId) === category)?.step));
+  const stages = passedStages(served, detail, unansweredParkedWrite(detail, sections)?.nodeId);
   const lastReached = stages.findLastIndex(stage => stage.state !== "pending"
     || stage.substeps.some(step => step.state !== "pending"));
   const stoppedAtFailure = detail.header.status === "failed" && stages[lastReached]?.state === "failed";

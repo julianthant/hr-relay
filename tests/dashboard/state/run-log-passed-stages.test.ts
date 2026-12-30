@@ -3,14 +3,15 @@ import { describe, it } from "vitest";
 import { projectRunLogs } from "../../../src/dashboard/state/run-log-projection.js";
 import { claimedLogView } from "../../../src/dashboard/surfaces/run-detail/logs/duo-wait-model.js";
 import { LOG_TIMELINE_STYLES, pauseTimeline, runStatusTimeline, type LogTimelineStage, type LogTimelineSubstep } from "../../../src/dashboard/surfaces/run-detail/logs/log-timeline-model.js";
-import { RunDetailWireSchema, type RunDetailWire } from "../../../src/models/dashboard/run-detail.js";
+import { RunDetailSectionResponseSchema, RunDetailWireSchema, type RunDetailSectionResponse, type RunDetailWire } from "../../../src/models/dashboard/run-detail.js";
 import { projectRunTimeline } from "../../../src/workflow-kit/workflow-definition.js";
+import { FIXTURE_PARKED_WRITE } from "../../support/fixtures/dashboard/run-detail/gates-park.js";
 import { AT, RUN, detail, longPage, nativeOf } from "../../support/fixtures/dashboard/run-wiring-logs-fixtures.js";
 
 type ServedState = NonNullable<RunDetailWire["timeline"]["steps"]>[number]["state"];
 type ServedStep = readonly [key: string, state: ServedState, members: Readonly<Record<string, ServedState>>];
 type ServedEvent = readonly [nodeId: string, state: ServedState, attempt?: number];
-type ServedRun = Readonly<{ steps: readonly ServedStep[]; events: readonly ServedEvent[]; ended?: boolean; seconds?: Readonly<Record<string, number>> }>;
+type ServedRun = Readonly<{ steps: readonly ServedStep[]; events: readonly ServedEvent[]; ended?: boolean; status?: RunDetailWire["header"]["status"]; seconds?: Readonly<Record<string, number>> }>;
 
 const ATTEMPT = 2;
 const APPROVE: ServedStep = ["approve", "active", { compare: "skipped", approval: "pending", employee: "done" }];
@@ -19,7 +20,7 @@ const UCPATH: ServedStep = ["ucpath", "active", { open: "active", save: "pending
 const APPROVED: readonly ServedEvent[] = [["compare", "skipped"], ["employee", "done"]];
 const REACHED_UCPATH: readonly ServedEvent[] = [...APPROVED, ["pending", "done"], ["open", "active"]];
 
-function servedDetail({ steps, events, ended = false, seconds = {} }: ServedRun) {
+function servedDetail({ steps, events, ended = false, status = "running", seconds = {} }: ServedRun) {
   const base = detail();
   const categoryOf = (nodeId: string) => steps.find(([, , members]) => Object.hasOwn(members, nodeId))?.[0];
   const served = events.map(([nodeId, state, attempt = ATTEMPT], index) => {
@@ -28,17 +29,18 @@ function servedDetail({ steps, events, ended = false, seconds = {} }: ServedRun)
       notRun: { state: "absent", reason: "not needed here" } };
   });
   return RunDetailWireSchema.parse({ ...base,
-    header: { ...base.header, status: ended ? "failed" : "running", attempt: ATTEMPT },
+    header: { ...base.header, status: ended ? "failed" : status, attempt: ATTEMPT },
     ...(ended ? { outcome: { state: "terminal", result: "failed", completedAt: AT } } : {}),
     timeline: { events: served.toReversed(), steps: steps.map(([key, state, members]) => ({ key, label: key, state,
       members: Object.entries(members).map(([nodeId, member]) => ({ nodeId, categoryKey: key, label: nodeId, state: member, durationSec: seconds[nodeId],
         ...(member === "replayed" ? { replayedFrom: { attempt: 1 } } : {}) })) })) } });
 }
 
-function timelineOf(run: ServedRun): readonly LogTimelineStage[] {
-  const snapshot = { detail: servedDetail(run), logs: longPage(0), sections: [], unavailableEvidence: [] };
-  return projectRunLogs(snapshot, { artifactUrl: id => id }).timeline;
+function logsOf(run: ServedRun, sections: readonly RunDetailSectionResponse[] = []) {
+  return projectRunLogs({ detail: servedDetail(run), logs: longPage(0), sections, unavailableEvidence: [] }, { artifactUrl: id => id });
 }
+
+const timelineOf = (run: ServedRun): readonly LogTimelineStage[] => logsOf(run).timeline;
 
 const labelOf = ({ statusLabel, state }: LogTimelineSubstep) => statusLabel ?? LOG_TIMELINE_STYLES[state].label;
 const labelsOf = (steps: readonly LogTimelineSubstep[]) => Object.fromEntries(steps.map(step => [step.id, labelOf(step)]));
@@ -162,9 +164,8 @@ describe("a running run's timeline after it moves past a step with missing outco
 
   it.each([
     { name: "Paused", show: (timeline: readonly LogTimelineStage[]) => pauseTimeline(timeline, "paused") },
-    { name: "Interrupted", show: (timeline: readonly LogTimelineStage[]) => runStatusTimeline(timeline, "interrupted", undefined) },
-    { name: "Cancelling", show: (timeline: readonly LogTimelineStage[]) => runStatusTimeline(timeline, "cancelling", undefined) },
-    { name: "Parked", show: (timeline: readonly LogTimelineStage[]) => runStatusTimeline(timeline, "blocked", "write-parked") },
+    { name: "Interrupted", show: (timeline: readonly LogTimelineStage[]) => runStatusTimeline(timeline, "interrupted") },
+    { name: "Cancelling", show: (timeline: readonly LogTimelineStage[]) => runStatusTimeline(timeline, "cancelling") },
   ])("shows $name on the current step only", ({ name, show }) => {
     const timeline = timelineOf({ steps: [APPROVE, TERMINATIONS, UCPATH], events: REACHED_UCPATH });
     assert.deepEqual(labelsOf(show(timeline)), { approve: "Partly recorded", terminations: "Done", ucpath: name });
@@ -188,5 +189,86 @@ describe("a running run's timeline after it moves past a step with missing outco
   it("applies only while the run has not ended", () => {
     const run = { steps: [APPROVE, TERMINATIONS, UCPATH], events: REACHED_UCPATH };
     assert.deepEqual([false, true].map(ended => timelineOf({ ...run, ended })[0].state), ["unrecorded", "active"]);
+  });
+});
+
+const PARKED_NATIVE = { ...nativeOf(RUN, 40, "save"), attempt: ATTEMPT };
+const parkedWrite = (decision: Readonly<Record<string, unknown>> = {}) => RunDetailSectionResponseSchema.parse({ section: "parked-write",
+  payload: { ...FIXTURE_PARKED_WRITE, runId: RUN, runAttempt: ATTEMPT, native: PARKED_NATIVE, decision: { ...FIXTURE_PARKED_WRITE.decision, ...decision } } });
+const answer = { optionId: "saved", label: "Saved", at: AT, actor: { kind: "person" } };
+const FINALIZE: ServedStep = ["finalize", "pending", { finish: "pending" }];
+
+function submitting(recorded: "active" | "done" | "failed", status: ServedRun["status"] = "blocked"): ServedRun {
+  return { status, steps: [APPROVE, TERMINATIONS, ["ucpath", recorded, { open: "done", save: recorded }], FINALIZE],
+    events: [["save", "failed", 1], ...APPROVED, ["pending", "done"], ["open", "done"], ["save", recorded]] };
+}
+
+const messagesOf = ({ steps }: ReturnType<typeof logsOf>) => steps.flatMap(step => step.entries.flatMap(entry => entry.kind === "note" ? [entry.message] : []));
+const runningNotes = ({ steps }: ReturnType<typeof logsOf>) => steps.flatMap(step => step.entries.filter(entry => entry.kind === "note" && entry.state === "active"));
+
+describe("a blocked run's timeline while a write waits for its answer", () => {
+  it.each((["write-parked", "write-unknown", "read-back-failed"] as const).flatMap(type => [
+    { type, recorded: "active" as const, save: "Parked", last: "Save · Write parked" },
+    { type, recorded: "done" as const, save: "Done", last: "Save · Done" },
+    { type, recorded: "failed" as const, save: "Failed", last: "Save · Failed" },
+  ]))("shows the $type step as Parked when its save was recorded $recorded", ({ type, recorded, save, last }) => {
+    const logs = logsOf(submitting(recorded), [parkedWrite({ type })]);
+    assert.deepEqual(labelsOf(logs.timeline), { approve: "Partly recorded", terminations: "Done", ucpath: "Parked", finalize: "Upcoming" });
+    assert.deepEqual(labelsOf(logs.timeline[2].substeps), { open: "Done", save });
+    assert.equal(messagesOf(logs).at(-1), last);
+    assert.equal(messagesOf(logs)[0], "Save · Failed", "the first attempt's outcome changed");
+  });
+
+  it("stops the running line of the parked save and keeps the first attempt's line", () => {
+    const events: readonly ServedEvent[] = [["save", "active", 1], ...APPROVED, ["save", "active"]];
+    const parked = logsOf({ ...submitting("active"), events }, [parkedWrite()]);
+    const running = logsOf({ ...submitting("active", "running"), events });
+    assert.equal(runningNotes(running).length, 2);
+    assert.deepEqual(runningNotes(parked), runningNotes(running).slice(0, 1));
+    assert.equal(messagesOf(parked).length, messagesOf(running).length);
+  });
+
+  it("does not leave another unfinished substep of the parked step in progress", () => {
+    const run: ServedRun = { ...submitting("active"), steps: [["ucpath", "active", { open: "active", save: "active", receipt: "pending" }]] };
+    const [ucpath] = logsOf({ ...run, events: [["open", "active"], ["save", "active"]] }, [parkedWrite()]).timeline;
+    assert.deepEqual([labelOf(ucpath), labelsOf(ucpath.substeps)], ["Parked", { open: "Partly recorded", save: "Parked", receipt: "Upcoming" }]);
+  });
+
+  it.each([
+    { name: "a blocked run without a parked write", run: submitting("active"), sections: [] },
+    { name: "an answered parked write", run: submitting("active"), sections: [parkedWrite({ answer })] },
+    { name: "a resumed run", run: submitting("active", "running"), sections: [parkedWrite()] },
+    { name: "a cancelled run", run: submitting("active", "cancelled"), sections: [parkedWrite()] },
+  ])("shows no parked step for $name", ({ run, sections }) => {
+    const logs = logsOf(run, sections);
+    assert.deepEqual(logs.timeline, timelineOf(run));
+    assert.ok(logs.timeline.every(stage => stage.state !== "parked" && stage.substeps.every(step => step.state !== "parked")));
+    assert.ok(messagesOf(logs).every(message => !message.includes("Write parked")));
+  });
+
+  it("does not mark another step when the parked step is not in the timeline", () => {
+    const run: ServedRun = { status: "blocked", steps: [APPROVE, TERMINATIONS, ["ucpath", "active", { open: "active" }]], events: REACHED_UCPATH };
+    assert.deepEqual(labelsOf(logsOf(run, [parkedWrite()]).timeline), { approve: "Partly recorded", terminations: "Done", ucpath: "In progress" });
+  });
+
+  it.each([
+    { name: "In progress", claim: { time: "09:31:00" } },
+    { name: "Duo", claim: { time: "09:31:00", duoSystem: "UCPath" } },
+  ])("shows $name on the parked step once the run is claimed again", ({ name, claim }) => {
+    const { timeline } = logsOf(submitting("done"), [parkedWrite()]);
+    assert.deepEqual(labelsOf(claimedLogView({ steps: [], timeline }, claim).timeline), { approve: "Partly recorded", terminations: "Done", ucpath: name, finalize: "Upcoming" });
+  });
+
+  it("heads a claimed run without logs with its first step and puts the Duo line in place of the running one", () => {
+    const run = submitting("active", "running"), { steps, timeline } = logsOf({ ...run, events: [["save", "active"]] });
+    assert.deepEqual(claimedLogView({ steps: [], timeline }, { time: "09:31:00" }).steps.map(step => [step.title, step.time, step.entries.length]), [["Approve", "09:31:00", 0]]);
+    const waiting = claimedLogView({ steps, timeline }, { time: "09:31:00", duoSystem: "UCPath" });
+    assert.equal(waiting.waitStepId, steps[0].id);
+    assert.deepEqual(waiting.steps[0].entries.map(entry => entry.kind === "note" && entry.message), ["Approve the Duo push on your phone to sign in to UCPath."]);
+  });
+
+  it("shows Cancelling on the parked step once the run is being cancelled", () => {
+    const { timeline } = logsOf(submitting("done"), [parkedWrite()]);
+    assert.equal(labelOf(runStatusTimeline(timeline, "cancelling")[2]), "Cancelling");
   });
 });
