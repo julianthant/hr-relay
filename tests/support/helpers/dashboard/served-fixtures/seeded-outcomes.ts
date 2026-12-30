@@ -1,3 +1,4 @@
+import { testRunService } from "../../../fixtures/run-lifecycle-fixtures.js";
 import { PERSON_LOOKUP_ACTIVE, personLookupTerminalIdentityEvidence } from "../../run-integration-world.js";
 import { fenceWriteFixture } from "../../write-fence-fixture.js";
 import { buildRunResult } from "../../../../../src/backend/runs/lifecycle/run-result.js";
@@ -89,7 +90,7 @@ export function fenceAndParkWrite(world: SeedWorld, run: RunRecord): void {
 
 export function terminalizeFailed(world: SeedWorld, run: RunRecord, failureId: string): void {
   const summary = "CRM onboarding dates were unavailable";
-  world.database.runLifecycle.terminalizeFailure(personLookupDescriptor, {
+  const terminal = {
     failure: {
       failureId,
       fingerprint: FAILURE_FINGERPRINT,
@@ -124,7 +125,13 @@ export function terminalizeFailed(world: SeedWorld, run: RunRecord, failureId: s
       authorizedAt: SEEDED_NOW,
       failureId,
     },
-  });
+  };
+  const settled = testRunService(world.database, world.clock).terminalize({
+    kind: "failure",
+    commandId: uuidOf(912),
+    terminal,
+  }, personLookupDescriptor);
+  if (settled.state !== "applied") throw new Error(`seed failure settlement answered ${settled.state}`);
 }
 
 export function terminalizeDone(world: SeedWorld, run: RunRecord, _outboxId: string): void {
