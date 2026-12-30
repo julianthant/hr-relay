@@ -1,14 +1,26 @@
 // @vitest-environment jsdom
 import assert from "node:assert/strict";
-import { act } from "react";
+import { act, createElement } from "react";
 import { createRoot } from "react-dom/client";
 import { afterEach,describe,it,vi } from "vitest";
+import { CommandExecutor } from "../../../../src/dashboard/app/commands/command-executor.js";
 import { ProtectedSettingsNameSchema } from "../../../../src/models/config/protected-settings.js";
 import { ProtectedSettingsCommandRequestSchema,SettingsCommandRequestSchema } from "../../../../src/rules/commands/commands.js";
 import { mountSettingsHarness,settingsAction,syntheticSettingsAuthority } from "../../../support/helpers/dashboard/settings-harness.js";
+import { createDashboardClient, type DashboardClient } from "../../../../src/dashboard/client/index.js";
+import { button, host, mountReopenable } from "./settings.editor-harness.js";
 const cleanups: (() => void | Promise<void>)[] = [];
 afterEach(async () => { for (const cleanup of cleanups.splice(0).reverse()) await cleanup(); });
 async function setup() { const authority = await syntheticSettingsAuthority(); cleanups.push(authority.close); const mounted = await mountSettingsHarness(authority, "protected-store"); cleanups.push(mounted.close); return { ...mounted, authority }; }
+function captureExecutor() {
+  const execute = vi.spyOn(CommandExecutor.prototype, "execute");
+  cleanups.push(() => { execute.mockRestore(); });
+  return () => {
+    const executor = execute.mock.contexts[0];
+    assert.ok(executor instanceof CommandExecutor);
+    return executor;
+  };
+}
 function savedText(host: HTMLElement): string {
   const copy = host.cloneNode(true) as HTMLElement;
   copy.querySelectorAll("input").forEach(input => input.remove());
@@ -120,34 +132,114 @@ describe("independent protected Settings surface", () => {
     assert.equal(ProtectedSettingsCommandRequestSchema.parse(h.commands[1]).target.expectedRevision, credentialRevision + 1);
     assert.equal(h.controller().protectedEditor.save.state, "applied");
   });
-  for (const failure of ["lost-response", "failed-readback", "pending-reply", "intervening-writer", "foreign-result", "legacy-readback"] as const) {
-    it(`reads the protected attempt back by itself, never resending it, and settles after ${failure}`, async () => {
-      const h = await setup();
-      h.ports.execute = input => {
-        const result = h.authority.execute(input); const request = ProtectedSettingsCommandRequestSchema.parse(input);
-        if (failure === "lost-response") throw new Error("raw-secret-server-sentinel");
-        if (failure === "failed-readback") h.ports.read = () => { throw new Error("raw-secret-server-sentinel"); };
-        if (failure === "pending-reply") return { state: "pending", commandId: request.commandId };
-        if (failure === "intervening-writer") h.authority.protectedApply({ sharepointOnboardingRosterUrl: { set: "https://example.test/later-secret-sentinel" } });
-        if (failure === "foreign-result") return { ...result, commandId: "00000000-0000-4000-8000-000000000099" };
-        if (failure === "legacy-readback" && "entries" in result) return { ...result, entries: { ...result.entries, personLookupCanaryEid: { present: false }, separationsKualiFinalizationCanaryDocumentNumber: { present: false } } };
-        return result;
-      };
-      await settingsAction(() => h.controller().protectedEditor.update("sharepointOnboardingRosterUrl", "https://example.test/draft-secret-sentinel"));
-      await settingsAction(() => h.controller().protectedEditor.submit());
-      h.ports.read = h.authority.read; h.ports.execute = h.authority.execute;
-      await vi.waitFor(async () => { await settingsAction(() => undefined); assert.equal(h.controller().protectedEditor.locked, false); }, { timeout: 5000, interval: 50 });
-      assert.equal(h.controller().protectedEditor.save.state, "idle");
-      assert.equal(h.controller().protectedEditor.dirtyCount, 0);
-      assert.equal(h.commands.length, 1, "an unknown outcome is read back, never resent");
-      if (failure === "intervening-writer") assert.deepEqual(h.problems.map(problem => problem.title), ["Credentials weren't saved"]);
-      else assert.deepEqual(h.problems, [], "the stored write is found by the read-back");
-      assert.deepEqual(h.notices, [], "a save found by reading back shows no message");
-      assert.doesNotMatch(savedText(h.host), /raw-secret-server-sentinel|unconfirmed|Retry exact attempt/u);
-      await settingsAction(() => h.controller().protectedEditor.update("sharepointOnboardingRosterUrl", "https://example.test/next-secret-sentinel"));
-      await settingsAction(() => h.controller().protectedEditor.submit());
-      assert.equal(h.commands.length, 2, "the read-back freed the lock: the next save reaches Relay");
+  it("drops only submitted input when a later write supersedes the receipt and keeps the hold through section changes and Discard", async () => {
+    const h = await setup();
+    const editor = () => h.controller().protectedEditor;
+    const revision = h.authority.credentials.read().revision;
+    const getExecutor = captureExecutor();
+    h.ports.execute = input => {
+      const result = h.authority.execute(input);
+      assert.equal(result.state, "applied");
+      assert.equal(h.authority.protectedApply({ ucpathUserId: { set: "synthetic-later" } }).state, "applied");
+      return result;
+    };
+    await settingsAction(() => {
+      editor().update("ucpathPassword", "synthetic-unsent", true);
+      editor().update("ucpathUserId", "synthetic-submitted");
     });
+    await settingsAction(() => editor().submit());
+    const held = (draft: ReturnType<typeof editor>["draft"]) => {
+      assert.deepEqual(editor().draft, draft);
+      assert.equal(editor().locked, true);
+      assert.equal(editor().save.state, "unconfirmed");
+      assert.equal(editor().verification?.retry, undefined);
+      const field = h.host.querySelector<HTMLInputElement>('input[name="ucpathUserId"]');
+      assert.equal(field?.value, "synthetic-later");
+      assert.equal(field?.disabled, true);
+      assert.equal(h.commands.length, 1);
+    };
+    await vi.waitFor(async () => {
+      await settingsAction(() => undefined);
+      held({ ucpathPassword: { kind: "set", raw: "synthetic-unsent", explicit: true } });
+    }, { timeout: 5000, interval: 50 });
+    const executor = getExecutor();
+    const attempt = executor.retainedAttempts()[0];
+    const reply = attempt?.outcome?.reply;
+    assert.ok(attempt && attempt.outcome?.kind === "uncertain");
+    assert.ok(reply && "state" in reply && reply.state === "applied" && reply.commandId === attempt.request.commandId);
+    assert.equal(executor.resolve(attempt.request.commandId, true, attempt.scope, h.authority.read()), undefined);
+    await h.render("keyboard");
+    await h.render("protected-store");
+    await settingsAction(() => editor().submit("ucpathPassword"));
+    held({ ucpathPassword: { kind: "set", raw: "synthetic-unsent", explicit: true } });
+    await settingsAction(() => editor().discard());
+    held({});
+    assert.deepEqual(ProtectedSettingsCommandRequestSchema.parse(h.commands[0]).payload.entries, { ucpathUserId: { set: "synthetic-submitted" } });
+    assert.equal(h.authority.credentials.read().revision, revision + 2);
+    assert.equal(executor.retainedAttempts()[0]?.outcome?.reply, reply);
+  });
+  const unresolved = ["lost-response", "pending-reply", "intervening-writer", "foreign-result", "legacy-readback"] as const;
+  it.each(unresolved)("requires exact protected evidence without resending after %s", checkEvidence);
+  it("retains the applied receipt after a failed first readback", () => checkEvidence("failed-readback"));
+
+  async function checkEvidence(failure: typeof unresolved[number] | "failed-readback") {
+    const h = await setup();
+    const getExecutor = captureExecutor();
+    const editor = () => h.controller().protectedEditor;
+    let reads = 0;
+    h.ports.read = () => {
+      reads++;
+      if (failure === "failed-readback" && reads === 1) throw new Error("raw-secret-server-sentinel");
+      return h.authority.read();
+    };
+    h.ports.execute = input => {
+      const result = h.authority.execute(input);
+      const request = ProtectedSettingsCommandRequestSchema.parse(input);
+      if (failure === "lost-response") throw new Error("raw-secret-server-sentinel");
+      if (failure === "pending-reply") return { state: "pending", commandId: request.commandId };
+      if (failure === "intervening-writer") h.authority.protectedApply({ sharepointOnboardingRosterUrl: { set: "https://example.test/later-secret-sentinel" } });
+      if (failure === "foreign-result") return { ...result, commandId: "00000000-0000-4000-8000-000000000099" };
+      if (failure === "legacy-readback" && "entries" in result) return { ...result, entries: {
+        ...result.entries, personLookupCanaryEid: { present: false }, separationsKualiFinalizationCanaryDocumentNumber: { present: false },
+      } };
+      return result;
+    };
+    await settingsAction(() => h.controller().protectedEditor.update("sharepointOnboardingRosterUrl", "https://example.test/draft-secret-sentinel"));
+    await settingsAction(() => h.controller().protectedEditor.submit());
+    h.ports.execute = h.authority.execute;
+    const proven = failure === "failed-readback";
+    await vi.waitFor(async () => {
+      await settingsAction(() => undefined);
+      assert.ok(reads >= (proven || failure === "intervening-writer" ? 2 : 1));
+      assert.equal(editor().locked, !proven);
+      assert.equal(editor().save.state, proven ? "idle" : "unconfirmed");
+      assert.equal(editor().verification?.retry, undefined);
+    }, { timeout: 5000, interval: 50 });
+    const executor = getExecutor();
+    const attempt = executor.retainedAttempts()[0];
+    assert.ok(attempt);
+    assert.equal(attempt.outcome?.kind, proven ? "confirmed" : "uncertain");
+    if (proven || failure === "intervening-writer") {
+      const reply = attempt.outcome?.reply;
+      assert.ok(reply && "state" in reply && reply.state === "applied" && reply.commandId === attempt.request.commandId);
+    }
+    if (!proven) assert.equal(executor.resolve(attempt.request.commandId, true, attempt.scope), undefined);
+    const draft = structuredClone(editor().draft);
+    assert.equal(editor().dirtyCount, 0);
+    assert.equal(h.commands.length, 1, "an unknown outcome is read back, never resent");
+    assert.deepEqual(h.problems, []);
+    assert.deepEqual(h.notices, [], "a save found by reading back shows no message");
+    assert.doesNotMatch(savedText(h.host), /raw-secret-server-sentinel|unconfirmed|Retry exact attempt/u);
+    await settingsAction(() => editor().update("sharepointOnboardingRosterUrl", "https://example.test/next-secret-sentinel"));
+    await settingsAction(() => editor().submit());
+    assert.equal(h.commands.length, proven ? 2 : 1);
+    if (proven) assert.equal(editor().save.state, "applied");
+    else {
+      assert.deepEqual(editor().draft, draft);
+      assert.equal(editor().locked, true);
+      assert.equal(editor().save.state, "unconfirmed");
+      assert.equal(editor().verification?.retry, undefined);
+    }
   }
   it("recovers definitive write-id reuse with new identity and the unchanged draft", async () => {
     const h = await setup(); const credentialRevision = h.authority.credentials.read().revision;
@@ -185,7 +277,6 @@ describe("independent protected Settings surface", () => {
   });
 });
 
-import { createElement } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import type { SettingsSaveState } from "../../../../src/dashboard/surfaces/settings/editor/settings-attempt-model.js";
 import { SettingsSaveFeedback } from "../../../../src/dashboard/surfaces/settings/editor/settings-feedback.js";
@@ -222,7 +313,6 @@ it("retains applied feedback until the next draft changes its state", async () =
   }
 });
 
-import type { DashboardClient } from "../../../../src/dashboard/client/index.js";
 import { DashboardClientProvider } from "../../../../src/dashboard/state/client-context.js";
 import { SettingsPage } from "../../../../src/dashboard/surfaces/settings/settings.js";
 
@@ -259,3 +349,171 @@ describe("closing Settings", () => {
     }
   });
 });
+
+async function reopenCredentialSave(verify: () => Promise<void>, mode: "confirmed" | "pending" | "lost" = "confirmed", staleReads = [3], previous?: string) {
+  const authority = await syntheticSettingsAuthority();
+  cleanups.push(authority.close);
+  if (previous) assert.equal(authority.protectedApply({ ucpathUserId: { set: previous } }).state, "applied");
+  const before = authority.read();
+  const revision = authority.credentials.read().revision;
+  const resume = Promise.withResolvers<void>();
+  const counts = { writes: 0, readsAfterWrite: 0 };
+  const client = createDashboardClient({ baseUrl: "http://fixture.test", fetchImpl: async (url, init) => {
+    if (url.endsWith("/commands") && typeof init?.body === "string") {
+      counts.writes++;
+      await resume.promise;
+      const result = authority.execute(ProtectedSettingsCommandRequestSchema.parse(JSON.parse(init.body)));
+      if (mode === "lost") throw new Error("lost reply");
+      return Response.json(result);
+    }
+    if (!url.endsWith("/settings/editable")) throw new Error("unexpected request");
+    if (authority.credentials.read().revision === revision) return Response.json(before);
+    const readsAfterWrite = ++counts.readsAfterWrite;
+    if (readsAfterWrite === (mode === "lost" ? 1 : 2)) await verify();
+    return Response.json(staleReads.includes(readsAfterWrite) ? before : authority.read());
+  } });
+  const render = mountReopenable(client, () => createElement(SettingsPage, {
+    navigation: { section: "credentials", onClose: () => undefined, onSection: () => undefined },
+    profile: { actorId: "local-operator", profileName: "Synthetic Operator", descriptorFingerprint: "d".repeat(64) },
+  }));
+  const field = () => host?.querySelector<HTMLInputElement>('input[name="ucpathUserId"]') ?? assert.fail("missing username");
+  const notice = () => host?.querySelector(".settings-save-problem")?.textContent;
+  await render(true);
+  const input = field();
+  await act(async () => {
+    Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")?.set?.call(input, "synthetic-reopened");
+    input.dispatchEvent(new Event("input", { bubbles: true }));
+  });
+  await act(async () => input.form?.requestSubmit());
+  assert.equal(counts.writes, 1);
+  await render(false);
+  await render(true);
+  assert.equal(field().disabled, true);
+  const finish = async () => { await act(async () => resume.resolve()); };
+  if (mode === "lost") vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+  if (mode !== "pending") await finish();
+  if (mode === "lost") await act(async () => { await vi.advanceTimersByTimeAsync(1); });
+  assert.equal(counts.readsAfterWrite, mode === "pending" ? 0 : mode === "lost" ? 1 : 2);
+  return { authority, revision, counts, field, notice, render, finish };
+}
+
+it("keeps reopened credentials locked through failed and mismatched verification until Retry reads the saved revision", async () => {
+  const { authority, revision, counts, field, notice } = await reopenCredentialSave(async () => { throw new Error("offline"); });
+  assert.equal(notice(), "Could not confirm the save");
+  assert.equal(field().disabled, true);
+  const first = host?.querySelector(".settings-save-problem");
+  assert.ok(first);
+  await act(async () => button("Retry").click());
+  assert.equal(first.isConnected, false);
+  assert.equal(counts.readsAfterWrite, 3);
+  assert.equal(notice(), "Could not confirm the save");
+  assert.equal(field().disabled, true);
+  await act(async () => button("Retry").click());
+  assert.equal(counts.readsAfterWrite, 4);
+  assert.equal(notice(), undefined);
+  assert.equal(field().disabled, false);
+  assert.equal(field().value, "synthetic-reopened");
+  assert.equal(authority.credentials.read().revision, revision + 1);
+  assert.equal(authority.credentials.read().entries.ucpathUserId?.value, "synthetic-reopened");
+  assert.equal(counts.writes, 1);
+});
+
+it.each(["pending", "failed"])("explains the credential hold across visits when authority changes with %s verification", async phase => {
+  const read = Promise.withResolvers<void>();
+  const { authority, revision, counts, field, notice, render } = await reopenCredentialSave(async () => {
+    if (phase === "failed") throw new Error("offline");
+    await read.promise;
+  });
+  const retry = phase === "failed" ? button("Retry") : undefined;
+  if (phase === "failed") assert.ok(retry);
+  const replacement = "2026-08-28T18:01:00.000Z";
+  const held = (readsAfterWrite: number) => {
+    assert.equal(notice(), "The dashboard changed before the result could be confirmed.");
+    assert.equal(host?.querySelector(".settings-save-problem button") === null, true);
+    assert.equal(field().disabled, true);
+    assert.deepEqual(counts, { writes: 1, readsAfterWrite });
+    assert.equal(authority.credentials.read().revision, revision + 1);
+    assert.equal(authority.credentials.read().entries.ucpathUserId?.value, "synthetic-reopened");
+  };
+  await render(true, replacement);
+  held(3);
+  await act(async () => retry?.click());
+  held(3);
+  await render(false, replacement);
+  await render(true, replacement);
+  held(4);
+  await act(async () => read.resolve());
+  held(4);
+});
+
+it("ignores an earlier day’s matching credential verification until the current day verifies", async () => {
+  const read = Promise.withResolvers<void>();
+  const { authority, revision, counts, field, notice, render } = await reopenCredentialSave(() => read.promise, "confirmed", [3, 4]);
+  const previous = field().value;
+  await render(true, undefined, 1);
+  const held = () => {
+    assert.equal(notice(), "Could not confirm the save");
+    assert.equal(field().disabled, true);
+    assert.equal(field().value, previous);
+    assert.deepEqual(counts, { writes: 1, readsAfterWrite: 4 });
+  };
+  held();
+  await act(async () => read.resolve());
+  held();
+  await act(async () => button("Retry").click());
+  assert.equal(notice(), undefined);
+  assert.equal(field().disabled, false);
+  assert.equal(field().value, "synthetic-reopened");
+  assert.equal(authority.credentials.read().revision, revision + 1);
+  assert.deepEqual(counts, { writes: 1, readsAfterWrite: 5 });
+});
+
+it.each(["pending", "lost"] as const)("explains a %s credential reply across replacement and reopening", async mode => {
+  const read = Promise.withResolvers<void>();
+  const { authority, revision, counts, field, notice, render, finish } = await reopenCredentialSave(() => read.promise, mode, [2, 3], "synthetic-previous");
+  const replacement = "2026-08-28T18:01:00.000Z";
+  const held = () => {
+    assert.equal(notice(), "The dashboard changed before the result could be confirmed.");
+    assert.equal(host?.querySelector(".settings-save-problem button") === null, true);
+    assert.equal(field().disabled, true);
+    assert.equal(field().value, "");
+    assert.equal(counts.writes, 1);
+  };
+  await render(true, replacement);
+  held();
+  await render(false, replacement);
+  await finish();
+  if (mode === "pending") assert.deepEqual(counts, { writes: 1, readsAfterWrite: 0 });
+  await act(async () => read.resolve());
+  await render(true, replacement);
+  held();
+  assert.equal(authority.credentials.read().revision, revision + 1);
+  assert.equal(authority.credentials.read().entries.ucpathUserId?.value, "synthetic-reopened");
+  assert.equal(counts.readsAfterWrite, mode === "pending" ? 1 : 3);
+});
+
+it("follows a pending credential reply after a day change without another save", () => followDayChange("pending"));
+it("holds a lost credential reply after a day change without another save", () => followDayChange("lost"));
+
+async function followDayChange(mode: "pending" | "lost") {
+  const read = Promise.withResolvers<void>();
+  const { authority, revision, counts, field, notice, render, finish } = await reopenCredentialSave(() => read.promise, mode, []);
+  await render(true, undefined, 1);
+  assert.equal(field().disabled, true);
+  assert.equal(host?.querySelector(".settings-save-problem button") === null, true);
+  if (mode === "pending") await finish();
+  assert.deepEqual(counts, { writes: 1, readsAfterWrite: 2 });
+  assert.equal(field().disabled, true);
+  await act(async () => read.resolve());
+  if (mode === "lost") {
+    assert.equal(field().disabled, true);
+    await act(async () => { await vi.advanceTimersByTimeAsync(1); });
+    assert.equal(notice(), "Could not confirm the save");
+    assert.equal(host?.querySelector(".settings-save-problem button") === null, true);
+  }
+  assert.equal(field().disabled, mode === "lost");
+  assert.equal(field().value, "synthetic-reopened");
+  if (mode === "pending") assert.equal(notice(), undefined);
+  assert.equal(authority.credentials.read().revision, revision + 1);
+  assert.deepEqual(counts, { writes: 1, readsAfterWrite: mode === "pending" ? 2 : 3 });
+}

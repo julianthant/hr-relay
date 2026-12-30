@@ -3,8 +3,7 @@ import assert from "node:assert/strict";
 import { act } from "react";
 import { afterEach, describe, it, vi } from "vitest";
 import { createPersonPreferences } from "../../../src/dashboard/state/person-preferences-model.js";
-import { ProtectedSettingsApplyInputSchema } from "../../../src/models/config/protected-settings.js";
-import { CommandRequestSchema, deriveSettingsCommandFingerprint, ProtectedSettingsCommandRequestSchema } from "../../../src/rules/commands/commands.js";
+import { CommandRequestSchema } from "../../../src/rules/commands/commands.js";
 import { createDashboardAppTransport, settle } from "../../support/helpers/dashboard/dashboard-app-transport.js";
 import { syntheticSettingsAuthority } from "../../support/helpers/dashboard/settings-harness.js";
 
@@ -303,70 +302,6 @@ describe("real mounted dashboard through the typed mock transport", () => {
     assert.equal(warnings(), 1, "a closed editor cannot give the reason");
   });
 
-  for (const landed of [true, false]) it(`reads a lost credentials save back without resending it (${landed ? "landed" : "not landed"}) and the next save reaches Relay`, async () => {
-    const commands: unknown[] = [];
-    const authority = await syntheticSettingsAuthority(); disposers.push(authority.close);
-    let readbackStarted = false;
-    const readback = Promise.withResolvers<void>(); disposers.push(() => readback.resolve());
-    const h = await mount({ accountless: true, search: "settings=credentials", settingsRead: async () => {
-      const document = authority.read();
-      if (commands.length > 0) {
-        readbackStarted = true;
-        await readback.promise;
-      }
-      return document;
-    }, command: body => {
-      commands.push(body);
-      const command = ProtectedSettingsCommandRequestSchema.parse(body);
-      if (landed || commands.length > 1) {
-        const applied = authority.credentials.apply(ProtectedSettingsApplyInputSchema.parse({
-          ...command.payload,
-          commandId: command.commandId,
-          commandFingerprint: deriveSettingsCommandFingerprint(command),
-          expectedRevision: command.target.expectedRevision,
-          updatedAt: command.requestedAt,
-        }));
-        assert.equal(applied.state, "applied");
-      }
-      if (commands.length > 1) return Promise.resolve(Response.json(authority.execute(command)));
-      return Promise.reject(new Error("private-transport-sentinel"));
-    } });
-    const type = async (value: string) => {
-      const label = [...h.host.querySelectorAll("label")].find(candidate => candidate.textContent?.trim() === "UCSD username");
-      assert.ok(label, "missing UCSD username label");
-      const input = document.getElementById(label.htmlFor);
-      assert.ok(input instanceof HTMLInputElement);
-      await act(async () => {
-        input.focus();
-        const descriptor = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value");
-        if (typeof descriptor?.set !== "function") throw new Error("fixture input setter missing");
-        descriptor.set.call(input, value);
-        input.dispatchEvent(new Event("input", { bubbles: true }));
-      });
-      await act(async () => input.blur());
-      return input;
-    };
-    const input = await type("private-credential-sentinel");
-    await vi.waitFor(() => assert.equal(readbackStarted, true), { timeout: 3000 });
-    assert.equal(liveToasts().length, 0, "nothing is shown while the save is read back");
-    if (landed) assert.equal(input.disabled, true, "the credential stays locked during read-back");
-    await act(async () => readback.resolve());
-    if (landed) {
-      await vi.waitFor(async () => {
-        await act(async () => {});
-        assert.equal(input.disabled, false, "the credential unlocks after read-back");
-      }, { timeout: 3000 });
-    } else await settledRow(/Credentials weren't saved/u);
-    assert.equal(liveToasts().length, 0, "the failure is no toast");
-    assert.equal(saveRows().length, landed ? 0 : 1, landed ? "a save found by reading back shows no message" : "one failure row");
-    assert.equal(commands.length, 1, "a lost reply is read back, never resent");
-    assert.doesNotMatch(document.body.textContent ?? "", /unconfirmed|outcome is uncertain|Command result|private-credential-sentinel|private-transport-sentinel/u);
-    assert.equal([...document.querySelectorAll("button")].some(candidate => candidate.textContent === "Retry exact attempt"), false);
-    await type("Synthetic credential");
-    await settledToast(/Saved UCSD username/u);
-    assert.equal(saveRows().length, 0, "a save that works takes the row away");
-    assert.equal(commands.length, 2, "the read-back freed the lock: the next save reaches Relay");
-  });
   it("settles a lost ordinary save and a lost credentials save independently, each with its own result", async () => {
     const commands: ReturnType<typeof CommandRequestSchema.parse>[] = [];
     const authority = await syntheticSettingsAuthority(); disposers.push(authority.close);
@@ -382,7 +317,9 @@ describe("real mounted dashboard through the typed mock transport", () => {
     const credentials = [...h.host.querySelectorAll<HTMLAnchorElement>("a")].find(button => button.textContent?.trim() === "Account");
     assert.ok(credentials); await act(async () => credentials.click()); await settle();
     await edit("UCSD username", "Synthetic credential");
-    await settledRow(/Credentials weren't saved/u);
+    await settledRow(/^Could not confirm the save$/u);
+    assert.ok(!saveRows()[0]?.querySelector("button"));
+    assert.equal(liveToasts().length, 0);
     assert.equal(commands.length, 2, "each lost save is read back, never resent");
     assert.notEqual(commands[0]?.commandId, commands[1]?.commandId);
     assert.doesNotMatch(document.body.textContent ?? "", /unconfirmed|Retry exact attempt|outcome is uncertain/u);
