@@ -16,7 +16,7 @@ import { SettingsSearchTargetContext } from "./navigation/settings-search-target
 import { useExitGuard, useSectionArrival, useAccessNoticeId } from "./settings-page-model.js";
 import type { AccountPage } from "./account/account-settings.js";
 import type { AccountDeletionControl } from "./general/delete-account-model.js";
-import { SETTINGS_DATA_SECTION_IDS, buildSettingsNav, resolveSettingsSection } from "./settings-model.js";
+import { CREDENTIALS_UNKNOWN, SETTINGS_DATA_SECTION_IDS, buildSettingsNav, resolveSettingsSection } from "./settings-model.js";
 import { DiscardDialog, SettingsBody, SettingsNav, SettingsNavHeader } from "./settings-panels.js";
 import { type StorageHealthSummary } from "./storage/storage-settings-model.js";
 
@@ -68,7 +68,7 @@ function openedCheck(backToRun: boolean, requestedTarget: string | undefined) {
 }
 
 function SettingsNotices({ checkName, missingTarget, stale, saveProblem }: {
-  checkName: string | undefined; missingTarget: boolean; stale: boolean; saveProblem: Readonly<{ attempt: number; title?: string | undefined; retry?: () => void }>;
+  checkName: string | undefined; missingTarget: boolean; stale: boolean; saveProblem: Readonly<{ attempt: number | string; title?: string | undefined; retry?: () => void }>;
 }) {
   const failure = saveProblem.title !== undefined && <FailureNotice className="settings-save-problem" key={saveProblem.attempt} form="row" sentence={saveProblem.title}
     {...(saveProblem.retry && { action: { label: "Retry", onClick: saveProblem.retry } })} />;
@@ -103,6 +103,19 @@ function showMissingTarget(searchTarget: string | undefined, document: EditableS
   return searchTarget !== undefined && document !== undefined && target === undefined;
 }
 
+function settingsProblem(editor: ReturnType<typeof useEditableSettings>, problem: ReturnType<typeof useSettingsSaveProblem>, account: boolean) {
+  const { attempt } = problem;
+  const verification = editor.protectedEditor.verification;
+  if (verification) return { attempt: `credentials-${verification.failures}`, title: verification.title, ...(verification.retry && { retry: verification.retry }) };
+  if (editor.credentialsUncertain) return { attempt, title: "Could not confirm the save", retry: editor.reload };
+  if (editor.save.state === "conflict") return { attempt, title: editor.save.message };
+  if (editor.uncertain) return { attempt, title: "Could not confirm the save" };
+  if (account && !problem.title && editor.editor.state === "loaded" && editor.editor.document.protectedSettings.state === "unknown") {
+    return { attempt, title: CREDENTIALS_UNKNOWN };
+  }
+  return problem;
+}
+
 export function SettingsPage(page: SettingsPageProps) {
   const { section, searchTarget: requestedTarget, onClose, onSection, onExitGuardChange, backToRun = false } = page.navigation;
   const { actorId, descriptorFingerprint } = page.profile;
@@ -114,12 +127,10 @@ export function SettingsPage(page: SettingsPageProps) {
   };
   const editor = useEditableSettings({ actorId, descriptorFingerprint, onSaved, onSaveProblem: problem.report });
   const exit = useExitGuard(editor, onClose, onExitGuardChange);
-  const saveProblem = editor.credentialsUncertain ? { ...problem, title: "Could not confirm the save", retry: editor.reload }
-    : editor.save.state === "conflict" ? { ...problem, title: editor.save.message }
-    : editor.uncertain ? { ...problem, title: "Could not confirm the save" } : problem;
   const settingsDocument = editor.editor.state === "loaded" ? editor.editor.document : undefined;
   const groups = useMemo(() => buildSettingsNav(settingsDocument), [settingsDocument]);
   const { resolution, activeId } = settingsDestination(groups, section);
+  const saveProblem = settingsProblem(editor, problem, activeId === "account" && page.profile.accountPage !== undefined);
   const accessNoticeId = useAccessNoticeId();
   const isDataSection = settingsDataSection(activeId, page.dataContent);
   const index = useMemo(() => settingsSearchIndex(groups, settingsDocument), [groups, settingsDocument]);
