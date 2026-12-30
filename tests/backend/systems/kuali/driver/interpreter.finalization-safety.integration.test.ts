@@ -365,8 +365,9 @@ describe("Kuali finalization safety", () => {
         return route.fulfill({ contentType: "text/html", body: twoTaskForm(active) });
       });
       await page.goto(DOCUMENT_URL);
-      assert.equal((await driver.readSavedSeparationFinalization(TARGET)).state, "absent");
-      assert.equal((await driver.readSeparationDocument({ actionId: TARGET.actionId, documentNumber: DOCUMENT_NUMBER })).state, "read");
+      assert.equal(kualiFinalizationVerdict(TARGET, await driver.readSavedSeparationFinalization(TARGET)).state, "absent");
+      const intake = await driver.readSeparationDocument({ actionId: TARGET.actionId, documentNumber: DOCUMENT_NUMBER });
+      assert.equal(intake.state === "read" && intake.document.finalTransactions.transactionNumber.state, "absent");
       active = instruction;
       const allowed = active === taskOne;
       const read = await driver.readSeparationDocument({ actionId: TARGET.actionId, documentNumber: DOCUMENT_NUMBER });
