@@ -59,8 +59,8 @@ describe("a running run's timeline after it moves past a step with missing outco
       steps: [APPROVE, TERMINATIONS, UCPATH], events: REACHED_UCPATH,
       expected: { approve: "Partly recorded", terminations: "Done", ucpath: "In progress" } },
     { name: "a substep whose end was lost does not hold its step open",
-      steps: [["approve", "active", { employee: "done", approval: "active" }], ["terminations", "active", { pending: "active" }], UCPATH], events: REACHED_UCPATH.slice(1),
-      expected: { approve: "Partly recorded", terminations: "Not recorded", ucpath: "In progress" } },
+      steps: [["approve", "active", { employee: "done", approval: "active" }], ["terminations", "active", { pending: "active" }], UCPATH], events: [["employee", "done"], ["approval", "active"], ["pending", "active"], ["open", "active"]],
+      expected: { approve: "Partly recorded", terminations: "Partly recorded", ucpath: "In progress" } },
     { name: "the current step stays in progress between two substeps",
       steps: [APPROVE, TERMINATIONS, ["ucpath", "active", { open: "done", save: "pending" }]], events: [...APPROVED, ["pending", "done"], ["open", "done"]],
       expected: { approve: "Partly recorded", terminations: "Done", ucpath: "In progress" } },
@@ -99,6 +99,12 @@ describe("a running run's timeline after it moves past a step with missing outco
       expected: { check: "Waiting", match: "Failed", roster: "Cancelled", approve: "Partly recorded", ucpath: "In progress" } },
   ] satisfies readonly (ServedRun & { name: string; expected: Record<string, string> })[])("$name", ({ steps, events, expected }) => {
     assert.deepEqual(labelsOf(timelineOf({ steps, events })), expected);
+  });
+
+  it("names a substep that started without a recorded finish Partly recorded", () => {
+    const [approve] = timelineOf({ steps: [["approve", "active", { employee: "active", approval: "pending" }], UCPATH], events: [["employee", "active"], ["open", "active"]] });
+    assert.equal(labelOf(approve), "Partly recorded");
+    assert.deepEqual(labelsOf(approve.substeps), { employee: "Partly recorded", approval: "Not recorded" });
   });
 
   it("does not take measured reference checks for a wait on child runs", () => {
