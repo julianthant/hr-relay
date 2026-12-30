@@ -54,7 +54,7 @@ export function EditTextDialog({ label, value, close, onSave }: { label: string;
   };
   return <form onSubmit={event => { void submit(event); }} className="flex min-h-0 flex-col">
     <DialogBody>
-      <div className="h-11">{problem && <FailureNotice form="row" sentence={problem.replace(/\.$/u, "")} />}</div>
+      {problem && <FailureNotice form="row" sentence={problem.replace(/\.$/u, "")} />}
       <Field label={label}><Input autoFocus readOnly={saving} aria-label={label} aria-invalid={!!problem} autoComplete="off" spellCheck={false} value={draft} onChange={event => {
       setDraft(event.target.value);
       setProblem(undefined);

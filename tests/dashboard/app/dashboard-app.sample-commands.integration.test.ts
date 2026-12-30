@@ -237,10 +237,13 @@ function runActionButton(label: string): HTMLButtonElement {
   return control;
 }
 
-async function openRunDialog(triggerLabel: string) {
+async function openRunDialog(triggerLabel: string, focus: "button" | "row" = "button") {
   const trigger = runActionButton(triggerLabel);
   assert.equal(trigger.disabled, false);
-  trigger.focus();
+  const origin = focus === "row" ? trigger.closest("[data-demo-row-id]")?.querySelector<HTMLElement>("[data-queue-open]") : trigger;
+  assert.ok(origin);
+  await act(async () => origin.focus());
+  assert.ok(document.activeElement === origin);
   await click(trigger);
   return vi.waitFor(() => {
     const dialog = document.querySelector<HTMLElement>('[role="dialog"]');
@@ -290,6 +293,51 @@ it.each([
   assert.ok(runActionButton(trigger).disabled);
   assert.equal(document.querySelector('[role="dialog"]') === null, true);
   await click(staleSubmit);
+  await vi.waitFor(() => assert.equal(document.activeElement === document.getElementById(DASHBOARD_MAIN_REGION_ID), true));
+
+  await act(async () => {
+    recovery.resolve("installed");
+    await recovery.promise;
+  });
+  assert.equal(document.querySelector('[role="dialog"]') === null, true);
+  await click(staleSubmit);
+  assert.deepEqual([...writes], []);
+  const fresh = await openRunDialog(trigger);
+  if (rename) {
+    assert.equal(renameField(fresh).value, original);
+    await fillName(renameField(fresh), "Fresh rename");
+  }
+  assert.deepEqual([...writes], []);
+  await click(button(submit));
+  await vi.waitFor(() => assert.equal(writes.filter(path => path.includes("command")).length, 1));
+});
+
+it.each([
+  { trigger: "Pause", submit: "Confirm pause", rename: false },
+  { trigger: "Rename run", submit: "Save the name", rename: true },
+])("dismisses $trigger opened with row focus on access loss and requires a fresh action after recovery", async ({ trigger, submit, rename }) => {
+  const recovery = Promise.withResolvers<"installed">();
+  let revoke: (() => void) | undefined;
+  function Access({ children }: { children: ReactNode }) {
+    const [value, setValue] = useState<"installed" | "unavailable">("installed");
+    revoke = () => {
+      setValue("unavailable");
+      void recovery.promise.then(setValue);
+    };
+    return createElement(DashboardAccessContext.Provider, { value }, children);
+  }
+  const writes = await mount(async () => INSTALLED, undefined, dashboard => createElement(Access, { children: dashboard }));
+  const dialog = await openRunDialog(trigger, "row");
+  const original = rename ? renameField(dialog).value : undefined;
+  if (rename) await fillName(renameField(dialog), "Abandoned rename");
+  const staleSubmit = button(submit);
+  assert.equal(staleSubmit.disabled, false);
+  assert.ok(revoke);
+  await act(async () => revoke?.());
+  assert.ok(runActionButton(trigger).disabled);
+  assert.equal(document.querySelector('[role="dialog"]') === null, true);
+  await click(staleSubmit);
+  assert.deepEqual([...writes], []);
   await vi.waitFor(() => assert.equal(document.activeElement === document.getElementById(DASHBOARD_MAIN_REGION_ID), true));
 
   await act(async () => {
