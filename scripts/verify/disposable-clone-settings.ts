@@ -34,9 +34,13 @@ type CloneSettings = Readonly<{
   resolve: (settings: unknown) => ReturnType<typeof resolveConfigWithProvenance>;
 }>;
 
-function admitCloneSettings({ workspace, owner, saved, patch, resolve }: CloneSettings, repositories: AuthorityRepositories) {
+function assertCloneAdmission(repositories: AuthorityRepositories, owner: string): void {
   const admission = repositories.runs.admission();
   if (admission.state === "draining" && admission.hold !== "shutdown") throw new Error(`${owner}-admission-held`);
+}
+
+function admitCloneSettings({ workspace, owner, saved, patch, resolve }: CloneSettings, repositories: AuthorityRepositories) {
+  assertCloneAdmission(repositories, owner);
   const resolved = resolve(patch === undefined ? saved.settings : mergeSettingsPatch(saved.settings, patch));
   const installationSupplied = resolved.provenance["paths.duoExtensionDir"] === "default" ? "duoExtensionDir" : undefined;
   if (Object.entries(resolved.config.paths).some(([key, location]) => key !== installationSupplied && !within(workspace, location))) {
@@ -131,6 +135,7 @@ function copiedBrowserRoot({ sourceWorkspace, workspace, person }: CopiedTarget)
 function copyUpgradeRecord(target: CopiedTarget): AuthorityForwardUpgradeRecord | undefined {
   return withCloneAuthority(target, ({ authority, workspace }) => authority.withAuthorityReadSnapshot(() => {
     const repositories = authority.authority;
+    assertCloneAdmission(repositories, target.owner);
     if (outsideSavedPaths(readBootSettings(repositories), workspace).length === 0 || repositories.runtimeConfig.get() === undefined
       || activeSettingsConfig(repositories).paths.browserProfileRoot !== copiedBrowserRoot(target)) return undefined;
     const journal = authorityUpgradeJournalOf(authority.custody.readProfileResourceCustody().upgrades);
