@@ -2,6 +2,11 @@ import { bindFixtureLogFiles } from "../../../support/helpers/storage/captured-l
 import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
 import { afterEach, it } from "vitest";
+import { z } from "zod";
+import { EidSchema } from "../../../../src/rules/identity/ids.js";
+import { STANDARD_WORKFLOW_ACTIONS } from "../../../../src/models/workflow/presentation.js";
+import { defineWorkflowRole } from "../../../../src/workflow-kit/validation/module-role.js";
+import { compileWorkflow, composeWorkflowModule, defineWorkflow } from "../../../../src/workflow-kit/workflow-definition.js";
 import { requireLifecycleApplied } from "../../../../src/backend/runs/lifecycle/run-record-service.js";
 import { testAdmittedWorker } from "../../../support/fixtures/run-lifecycle-fixtures.js";
 import { descriptorSetHash } from "../../../../src/backend/app/registries/workflow-registry.js";
@@ -16,14 +21,54 @@ import { createTransactionHistory } from "../../../../src/backend/storage/sqlite
 import { ERROR_CATALOG } from "../../../../src/models/failures/error-catalog.js";
 import {
   childExecutionModules, childExecutionRoot, childExecutionParallelModules, childExecutionParallelRoot,
-  childSettledObservationModules, childSettledReviewModules, childWaitModules, manualThenWaitModules, twoReviewModules,
+  childSettledObservationModules, childSettledReviewModules, childWaitModules,
 } from "../../../support/fixtures/child-execution-workflows.js";
-import { plan1ControlledFailureStores, plan1Leaf, plan1TransientFailureStores } from "../../../support/fixtures/plan1-operation-workflows.js";
+import {
+  Plan1CanonicalInput, Plan1Input, Plan1Output, plan1ControlledFailureStores, plan1Leaf, plan1Stores, plan1TransientFailureStores,
+} from "../../../support/fixtures/plan1-operation-workflows.js";
 import { createDelegationExecutionWorld } from "../../../support/helpers/backend/delegation-execution-world.js";
 
 const world = createDelegationExecutionWorld({ root: plan1Leaf, modules: childExecutionModules });
 afterEach(world.cleanup);
 type Fixture = Awaited<ReturnType<typeof world.fixture>>;
+
+const common = { version: 1, label: "Synthetic child execution", icon: "Search" as const, category: "operations" as const,
+  input: Plan1Input, canonicalInput: Plan1CanonicalInput, inputSubject: "eid" as const, surface: { shape: "single" as const },
+  enqueue: "reject-active" as const, actions: STANDARD_WORKFLOW_ACTIONS, surfaces: {}, details: [],
+  identity: { matchKey: (input: { emplId: string }) => input.emplId }, presentation: { title: () => "Synthetic child execution" },
+  scenarios: ["fixture-plan1/happy"] as const, role: defineWorkflowRole({ kind: "standalone" }) };
+const policy = { onChildFailed: "fail-parent" as const, cascadeCancel: "cascade" as const,
+  afterChildRetry: "resume-parent" as const, visibility: "inline" as const };
+const leaf = { id: plan1Leaf.descriptor.id, input: Plan1Input, result: Plan1Output };
+
+const twoReviewRoot = compileWorkflow(defineWorkflow({ ...common, id: "fixture-two-review-groups", code: "ftg",
+  steps: ({ delegate, gate, result }) => {
+    const groups = (["identities", "signers"] as const).map(id => delegate({
+      id, target: leaf, edgeId: id, cardinality: "many", await: "terminal", join: "all-settled",
+      policy: { ...policy, onChildFailed: "allow-partial" },
+    }, [], {
+      bind: ({ input }) => [{ ...input, emplId: EidSchema.parse(id === "identities" ? "10800001" : "10800002") }],
+      deriveChildItemId: (_input, identity) => identity.canonicalItemId,
+    }));
+    const review = gate({ id: "review", label: "Review", result: z.strictObject({ approved: z.boolean() }) }, groups);
+    return { steps: [...groups.map(group => [{ key: group.id, label: group.id }, [group]] as const),
+      [{ key: "review", label: "Review" }, [review]]], result: result(Plan1Input, [review], ({ input }) => input) };
+  } }));
+const twoReviewModules = { root: twoReviewRoot,
+  modules: [composeWorkflowModule(plan1Leaf, plan1Stores.stores), composeWorkflowModule(twoReviewRoot, plan1Stores.stores)] };
+
+const manualThenWaitRoot = compileWorkflow(defineWorkflow({ ...common, id: "fixture-manual-then-wait", code: "fmw",
+  steps: ({ delegate, result }) => {
+    const first = delegate({ id: "first", target: leaf, edgeId: "first", cardinality: "one", await: "terminal", join: "one",
+      policy: { ...policy, onChildFailed: "block-parent", afterChildRetry: "manual-parent-resume" } }, [],
+    { bind: ({ input }) => input, deriveChildItemId: (_input, identity) => identity.canonicalItemId });
+    const second = delegate({ id: "second", target: leaf, edgeId: "second", cardinality: "one", await: "terminal", join: "one", policy }, [first],
+      { bind: ({ input }) => ({ ...input, emplId: EidSchema.parse("10800002") }), deriveChildItemId: (_input, identity) => identity.canonicalItemId });
+    return { steps: [[{ key: "first", label: "First" }, [first]], [{ key: "second", label: "Second" }, [second]]],
+      result: result(Plan1Input, [second], ({ input }) => input) };
+  } }));
+const manualThenWaitModules = { root: manualThenWaitRoot,
+  modules: [composeWorkflowModule(plan1Leaf, plan1Stores.stores), composeWorkflowModule(manualThenWaitRoot, plan1Stores.stores)] };
 
 function command(f: Fixture, type: "cancel" | "pause" | "resume" | "retry", runId = f.run.envelope.runId) {
   const run = f.database.authority.runs.get(runId);
@@ -276,7 +321,8 @@ function observePanel(f: Fixture, deps: RunDetailQueryDeps, id: string) {
   const parent = database.authority.runs.get(id);
   assert.ok(parent);
   model.runs.set(id, runEvidence(database.authority, parent));
-  const { reads, value } = observeView(source, () => renderRun(source, model, `run-panel:${id}`, id));
+  const { reads, value } = database.withAuthorityReadSnapshot(() =>
+    observeView(source, () => renderRun(source, model, `run-panel:${id}`, id)));
   assert.ok(value && typeof value === "object" && "state" in value && value.state === "served");
   for (const child of database.authority.runs.listChildren(id).filter(run => run.envelope.retryOf !== undefined)) {
     assert.ok(readsChanged(reads, { rows: new Set([child.envelope.runId]), tables: new Set(), items: new Set(),
