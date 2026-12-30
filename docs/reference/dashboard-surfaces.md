@@ -1098,6 +1098,11 @@ leaving Spreadsheets and returning.
 Retry in that row reads the result without sending the change again. The page also checks it before the
 next change to that spreadsheet.
 
+The line under a linked spreadsheet's name starts with its served Sync status, also while an unconfirmed
+change or a column save uses the rest of that line. A failed Sync stays there until the served status changes,
+and its tooltip has the remedy and the time. Only a Sync requested in this window reports a confirmed or refused
+result as a toast. A later one for the same spreadsheet replaces it; other spreadsheets keep theirs.
+
 Add to library saves a local workbook with its prepared columns and draft tags in one request.
 The line under the name on the import page counts the rows without a usable employee ID, so the grid
 stays in place when the file opens. If the result is unconfirmed, that line says so instead, and choosing
