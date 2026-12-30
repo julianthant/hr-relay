@@ -11,7 +11,7 @@ import { authorizeWorkflowDelegationRefresh,assertWorkflowDelegationRefreshAutho
 import { currentDelegationManifests,readDelegationEvidence,readDelegationScopeEvidence } from "../../../../src/backend/storage/sqlite/delegation-authority.js";
 import { childSettledReviewModules,childSettledObservationModules,childRevisedMembershipModules,childRevisedExpiringModules } from "../../../support/fixtures/child-execution-workflows.js";
 import {
-  Plan1CanonicalInput, Plan1Input, Plan1Output, plan1ExpiringFailureStores, plan1ControlledFailureStores, plan1TransientFailureStores, plan1Leaf, plan1Stores,
+  Plan1CanonicalInput, Plan1Input, Plan1Output, plan1Contract, plan1ExpiringFailureStores, plan1ControlledFailureStores, plan1TransientFailureStores, plan1Leaf, plan1Stores,
 } from "../../../support/fixtures/plan1-operation-workflows.js";
 import { bindFixtureLogFiles, captureLogs } from "../../../support/helpers/storage/captured-logs.js";
 import { createDelegationExecutionWorld } from "../../../support/helpers/backend/delegation-execution-world.js";
@@ -116,11 +116,9 @@ function currentRun(f: Awaited<ReturnType<typeof fixture>>, runId: string) {
   assert.ok(owner);
   return owner;
 }
-
 const pipelineState = ({ pipeline }: Pick<QueueSurfaceWire, "pipeline">, id: string) => pipeline.find(step => step.id === id)?.state;
 const timelineStep = ({ timeline }: ReturnType<typeof buildRunDetail>, key: string) => timeline.steps?.find(step => step.key === key);
 const childWaits = ({ timeline }: ReturnType<typeof buildRunDetail>) => timeline.steps?.filter(step => step.childWait);
-
 function observePublication(projection: ReturnType<typeof waitDisplays>["projection"], day: string) {
   projection.rebuildFromAuthority();
   projection.recordPublishedDay(day, projection.buildDashboardDayWire(day).queueSurfaces);
@@ -240,15 +238,17 @@ function continuationReviewFixture() {
   const policy = { onChildFailed: "fail-parent", cascadeCancel: "cascade", afterChildRetry: "resume-parent", visibility: "inline" } as const;
   const leaf = { id: plan1Leaf.descriptor.id, input: Plan1Input, result: Plan1Output };
   const middle = compileWorkflow(defineWorkflow({ ...group, id: "fixture-continuation-review-middle", code: "frm",
-    steps: ({ delegate, gate, result }) => {
+    steps: ({ delegate, gate, result, task }) => {
       const child = delegate({ id: "child", target: leaf, edgeId: "child", cardinality: "one", await: "terminal", join: "one",
         policy: { ...policy, afterChildRetry: "manual-parent-resume" } }, [],
       { bind: ({ input }) => input, deriveChildItemId: (_input, identity) => identity.canonicalItemId });
-      const review = gate({ id: "review", label: "Review", result: z.strictObject({ approved: z.boolean() }) }, [child]);
+      const reviewData = task({ id: "review-data", contract: plan1Contract, replay: "checkpoint" }, [child],
+        ({ input, outputs }) => ({ ...input, mode: "ok" as const, text: outputs.child.state }));
+      const review = gate({ id: "review", label: "Review", result: z.strictObject({ approved: z.boolean() }) }, [reviewData]);
       const next = delegate({ id: "next", target: leaf, edgeId: "next", cardinality: "one", await: "terminal", join: "one", policy }, [review],
         { bind: ({ input }) => ({ ...input, emplId: EidSchema.parse("10800002") }), deriveChildItemId: (_input, identity) => identity.canonicalItemId });
-      return { steps: [[{ key: "child", label: "Child" }, [child]], [{ key: "review", label: "Review" }, [review]],
-        [{ key: "next", label: "Next" }, [next]]], result: result(Plan1Input, [next], ({ input }) => input) };
+      return { steps: [[{ key: "child", label: "Child" }, [child]], [{ key: "review-data", label: "Review data" }, [reviewData]],
+        [{ key: "review", label: "Review" }, [review]], [{ key: "next", label: "Next" }, [next]]], result: result(Plan1Input, [next], ({ input }) => input) };
     } }));
   const root = compileWorkflow(defineWorkflow({ ...group, id: "fixture-continuation-review-root", code: "frr",
     steps: ({ delegate, result }) => {
