@@ -31,7 +31,7 @@ function confirmedDetailResult({ authority, deps, readCheckpoints }: Pick<Detail
   return attested ? "operator-confirmed" as const : undefined;
 }
 
-export function detailOutcome({ authority, status, deps, readCheckpoints }: DetailFacts, omittedSteps: readonly string[]) {
+export function detailOutcome({ authority, displayStatus, deps, readCheckpoints }: DetailFacts, omittedSteps: readonly string[]) {
   const { lifecycle } = authority;
 
   const rehearsed = lifecycle.state === "terminal"
@@ -55,7 +55,7 @@ export function detailOutcome({ authority, status, deps, readCheckpoints }: Deta
         completedAt: lifecycle.endedAt,
         ...(rehearsed ? { rehearsal: true } : {}),
       }
-    : { state: "absent", reason: `run is ${status}` };
+    : { state: "absent", reason: `run is ${displayStatus}` };
 
   return outcome;
 }
@@ -75,7 +75,7 @@ export function detailCancellation({ deps, authority, runId }: DetailFacts) {
 }
 
 export function detailHeader(facts: DetailFacts, admission: ReturnType<RunDetailQueryDeps["projection"]["admission"]>) {
-  const { runId, authority, workflowAvailable, storedWorkflow, descriptorView, deps, checkpoints, status } = facts;
+  const { runId, authority, workflowAvailable, storedWorkflow, descriptorView, deps, checkpoints, displayStatus } = facts;
   return {
     runId,
     ...(authority.envelope.parent === undefined ? {} : { parentRunId: authority.envelope.parent.runId }),
@@ -93,7 +93,7 @@ export function detailHeader(facts: DetailFacts, admission: ReturnType<RunDetail
         checkpoints,
       )
       ?? admission?.title ?? authority.envelope.runId),
-    status: facts.delegationWait?.consumedHandoff === true ? "queued" : status,
+    status: displayStatus,
     ...(runClaim(authority) === undefined ? {} : { claimed: true as const }),
     attempt: authority.envelope.attempt,
   };

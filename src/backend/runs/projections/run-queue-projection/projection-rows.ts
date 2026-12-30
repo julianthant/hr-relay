@@ -64,7 +64,7 @@ function gateOpenedAt(run: RunRecord, status: RowStatus): QueueSurfaceWire["gate
   return { state: "absent", reason: "run reads awaiting-approval but no parked-gate lifecycle dates the gate" };
 }
 
-function liveMessage({ run }: QueueRowInput, { status, failure }: PreparedRow): QueueSurfaceWire["liveMessage"] {
+function liveMessage({ run }: QueueRowInput, { displayStatus: status, failure }: PreparedRow): QueueSurfaceWire["liveMessage"] {
   const { lifecycle } = run;
   if (lifecycle.state !== "terminal" || lifecycle.outcome !== "failed") {
     if (status === "failed") {
@@ -156,6 +156,7 @@ function prepareRow(input: QueueRowInput) {
   const damaged = run.lifecycle.state === "queued" && deps.authority.unreadableEnding?.(run) === true;
   const status = damaged ? "blocked" : sourceStatus;
   const consumedHandoff = status === "running" && delegationWait?.consumedHandoff === true;
+  const displayStatus = consumedHandoff ? "queued" : status;
   const receipt = read.receipt(run, status);
   const descriptor = deps.descriptors.resolve(queued.workflow);
   const warningVerdict = receiptWarningVerdict(status, receipt, descriptor === undefined);
@@ -170,7 +171,7 @@ function prepareRow(input: QueueRowInput) {
   const pauseControl = damaged || review.recordsUnavailable ? { state: "unavailable" as const, expectedVersion: run.version } : pauseControlOf(run, descriptor, resumeAwaitsRetries);
   const claim = runClaim(run);
   const interrupt = claim === undefined ? undefined : stepInterruptOf(run, deps.authority.writeInFlight?.(queued.runId) === true);
-  return { state, delegationWait, consumedHandoff, operatorWait, sourceStatus, damaged, status, receipt, descriptor, warningVerdict, ...review, members,
+  return { state, delegationWait, consumedHandoff, operatorWait, sourceStatus, damaged, status, displayStatus, receipt, descriptor, warningVerdict, ...review, members,
     operation, memberChildIds, failedTerminalMembers, terminalMembers, displayName, pauseControl, resumeAwaitsRetries, claim, interrupt,
     ...failureFacts(input), unresolvedWrite: endedWithUnresolvedWrite(input), notStarting: notStarting(deps.authority, queued.workflow, status) };
 }
@@ -201,7 +202,7 @@ function rowIdentity(input: QueueRowInput, { descriptor, state }: PreparedRow) {
   };
 }
 
-function rowExecution(input: QueueRowInput, { pauseControl, interrupt, operation, status }: PreparedRow) {
+function rowExecution(input: QueueRowInput, { pauseControl, interrupt, operation, displayStatus }: PreparedRow) {
   const { run, children, read, waitView } = input;
   return {
     dryRun: run.envelope.dryRun,
@@ -214,8 +215,8 @@ function rowExecution(input: QueueRowInput, { pauseControl, interrupt, operation
     linkedRuns: children.filter(child => read.parentFact(child)?.visibility === "linked").map(child => read.runLink(child, waitView)),
     startedAt: run.envelope.enqueuedAt,
     updatedAt: run.updatedAt,
-    endedAt: endedAt(run, status),
-    gateOpenedAt: gateOpenedAt(run, status),
+    endedAt: endedAt(run, displayStatus),
+    gateOpenedAt: gateOpenedAt(run, displayStatus),
   };
 }
 
@@ -286,7 +287,7 @@ function rowPresentation(input: QueueRowInput, row: PreparedRow) {
     subtitle: rowSubtitle(run, row),
     outcome: filingException ? { label: "Done with a filing exception", tone: "warning" } : projectResultOutcome(run, receipt, descriptor?.outcomeProjection),
     facts: projectQueueFacts({ run, descriptor, stored: row.state.queueFacts, lookup: id => read.findRun(id) }),
-    status: row.consumedHandoff ? "queued" : status,
+    status: row.displayStatus,
     operatorWait,
     ...(row.notStarting === undefined ? {} : { notStarting: row.notStarting }),
     ...cancellationFields(input, row),
