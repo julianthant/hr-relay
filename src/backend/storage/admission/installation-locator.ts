@@ -4,9 +4,6 @@ import { canonicalJsonStringify } from "../../../rules/validation/canonical-json
 import { checkRestoreInput, JournalSchema, restoreJournalFormat } from "./installation/authority-restore-evidence.js";
 import { fail, readStrict } from "./installation/control-files.js";
 import { epochsOf, equalLocator, rawLocator, type InstallationLocator } from "./installation/locator-records.js";
-import type { InstallationLease } from "./installation.js";
-import { RuntimeLifetimeLock, type OfflineMaintenanceOperation } from "./lifetime-lock.js";
-import { assertIssuedInstallationLease, assertRestoreHeld } from "./stopped-lease-checks.js";
 import { lstatMaybe } from "./process-root.js";
 import {
   assertKnownDefaults, checkMarker, CONTROL, FENCE, fixedLockRoot, type RuntimePair
@@ -49,14 +46,4 @@ export function assertLocatorRootOwnership(workspace: string, locator: Installat
   checkMarker(locator.stateRoot, { installationId: locator.installationId, workspace, role: "state", generation: epochs.state });
   checkMarker(locator.artifactRoot, { installationId: locator.installationId, workspace, role: "artifact", generation: epochs.artifact });
   if (lstatMaybe(join(locator.stateRoot, FENCE)) || lstatMaybe(join(locator.artifactRoot, FENCE))) fail("locator points to a fenced source");
-}
-
-export function assertStoppedMachineMaintenance(lease: InstallationLease, restore: OfflineMaintenanceOperation): void {
-  assertIssuedInstallationLease(lease);
-  if (lease.mode !== "exclusive") fail("profile-control-upgrade-runtime-active");
-  const workspace = lease.readInstallationContext().workspace;
-  assertRestoreHeld(workspace, restore);
-  if (!(lease.lifetime instanceof RuntimeLifetimeLock)) fail("offline-maintenance-exclusive-root-required");
-  lease.lifetime.assertOfflineMaintenance(restore, workspace);
-  if (!equalLocator(readLocator(join(workspace, CONTROL), workspace), lease.locator)) fail("profile-control-upgrade-locator-changed");
 }

@@ -401,7 +401,7 @@
       "folder": "src/backend/storage/admission",
       "interfaces": ["src/backend/storage/admission/installation.ts"],
       "private": ["src/backend/storage/admission/flat-worker-custody.ts"],
-      "privateImporters": ["src/backend/storage/admission/installation-runtime.ts"],
+      "privateImporters": ["src/backend/storage/admission/installation-recovery.ts"],
       "frozenImports": []
     },
     {
@@ -691,7 +691,7 @@
       "interfaces": ["src/backend/storage/admission/installation-recovery.ts"],
       "private": ["src/backend/storage/admission/stopped-lease-checks.ts"],
       "privateImporters": [
-        "src/backend/storage/admission/installation-locator.ts",
+        "src/backend/storage/admission/installation-recovery.ts",
         "src/backend/storage/admission/installation/stopped-control-upgrade.ts"
       ],
       "frozenImports": []

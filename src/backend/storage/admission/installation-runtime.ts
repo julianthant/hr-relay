@@ -9,18 +9,18 @@ import { requireRuntimeAdmission } from "./admission-identity.js";
 import type { RuntimeAdmission, StartupRegistrationProof } from "./admission.js";
 import { RuntimeLifetimeLock, WorkerRuntimeLifetimeLock, type OfflineMaintenanceOperation } from "./lifetime-lock.js";
 import { assertNoOldBuildRuntimeArtifacts, assertNoSymlinkComponents } from "./process-root.js";
-import { inspectFlatOfflineRunMaintenance as inspectFlatCustody } from "./flat-worker-custody.js";
+import { assertInstallationLease, assertStoppedMachineMaintenance, inspectFlatOfflineRunMaintenance } from "./installation-recovery.js";
 import { fixedLayoutAdmits, readFixedLayoutIntent, type FixedLayoutIntent } from "../maintenance/fixed-layout.js";
 import { createAuthorityRestore } from "./installation/authority-restore-lease.js";
 import { fixedLayoutBindings as readFixedLayoutBindings, prepareFixedLayoutPublication as prepareLayoutPublication, type FixedLayoutPublication } from "./installation/fixed-layout-publication.js";
-import type { ExclusiveInstallationLease, InstallationLease, InstallationLeaseIdentity, InstallationMode, StoppedControlInspection } from "./installation/installation-types.js";
+import type { ExclusiveInstallationLease, InstallationLease, InstallationMode, StoppedControlInspection } from "./installation/installation-types.js";
 import { adoptInstallation, prepareInstallationControl, type AuthorityVerifier, type FreshInitializer } from "./installation/installation-adoption.js";
 import { createStoppedProfileUpgrade } from "./installation/stopped-profile-upgrade.js";
 import { createFlatStartClean } from "./installation/flat-start-clean.js";
 import { initializeInstallationWorkspace, settleLoginControl } from "./installation/startup-control-recovery.js";
 import { openStoppedProfileControlUpgrade, type StoppedProfileControlUpgradeAdmission } from "./installation/stopped-control-upgrade.js";
-import { assertIssuedInstallationLease, assertLoginUpgradeCustody, assertRestoreHeld, hasLocalAdmission, issueInstallationLease, openLeaseCustody, withInstallationControl } from "./installation/lease-custody.js";
-import { assertStoppedMachineMaintenance, CONTROL, equalLocator, fail, fixedLockRoot, readLocator, type RuntimePair } from "./installation-locator.js";
+import { assertLoginUpgradeCustody, assertRestoreHeld, hasLocalAdmission, issueInstallationLease, openLeaseCustody, withInstallationControl } from "./installation/lease-custody.js";
+import { CONTROL, equalLocator, fail, fixedLockRoot, readLocator, type RuntimePair } from "./installation-locator.js";
 import { convertStoppedLogin, readMachineRegistry, prepareLeaseMethods, observeColdLogoutLifetime,
   preflightProfileFormats, prepareRegistryWrite, hasPublishedWorkspace, settlePublishedWorkspace } from "./installation-registry.js";
 import { bindWorkspaceRegistration } from "./workspace-registration-custody.js";
@@ -44,7 +44,6 @@ export function prepareFixedLayoutPublication(options: Readonly<{
   const { lease } = options;
   return prepareLayoutPublication({ ...options, readLocator: () => lease.locator });
 }
-export function assertInstallationLease(value: InstallationLeaseIdentity): asserts value is InstallationLease { assertIssuedInstallationLease(value); }
 type InstallationLifetime = RuntimeLifetimeLock | WorkerRuntimeLifetimeLock;
 type SharedOptions = Readonly<{ machine?: true; readonlyControl?: true; inspectOnly?: never }>;
 type ExclusiveOptions = SharedOptions & Readonly<{
@@ -233,10 +232,7 @@ function assembleExclusiveLease({ control, workspace, options }: LeaseInput, cus
     }),
   });
 }
-export function inspectFlatOfflineRunMaintenance(workspacePath: string) {
-  return inspectFlatCustody(workspacePath, readLocator);
-}
-export { assertStoppedMachineMaintenance };
+export { assertInstallationLease, assertStoppedMachineMaintenance, inspectFlatOfflineRunMaintenance };
 export function acquireStoppedProfileControlUpgrade(workspacePath: string, restore: OfflineMaintenanceOperation, lifetime: RuntimeLifetimeLock, heldLease?: InstallationLease): StoppedProfileControlUpgradeAdmission {
   return openStoppedProfileControlUpgrade({ workspacePath, restore, lifetime, heldLease, readLocator,
     readMachineRegistry(control, locator, lease) {
