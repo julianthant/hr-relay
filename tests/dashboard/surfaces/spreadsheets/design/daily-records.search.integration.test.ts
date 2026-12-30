@@ -2,7 +2,7 @@
 import readXlsxFile from "read-excel-file/node";
 import { act } from "react";
 import { expect, it, vi } from "vitest";
-import { chooseRecordDates } from "../../../../support/helpers/dashboard/records-dates.js";
+import { chooseRecordDates, chooseRecordFieldDay, typeRecordDate } from "../../../../support/helpers/dashboard/records-dates.js";
 import { RECORDS_ON_FILE, withSearchableRecords } from "../../../../support/helpers/dashboard/records-search-world.js";
 
 const text = (host: HTMLElement) => host.textContent ?? "";
@@ -155,6 +155,53 @@ it("drops a pending download and turns the export choices off from the first typ
     await release();
     await vi.waitFor(() => expect(names(host)).toEqual([FOUND]));
     expect(exported()).toHaveLength(1);
+    expect(downloads).toHaveLength(0);
+  }));
+
+it.each([
+  { edit: "a Start day typed but not finished", field: "from" as const, change: (host: HTMLElement) => typeRecordDate(host, 1, ["1"], false) },
+  { edit: "a cleared Start day", field: "from" as const, change: (host: HTMLElement) => typeRecordDate(host, 1, ["Backspace"], false) },
+  { edit: "an End after today", field: "to" as const, change: (host: HTMLElement) => typeRecordDate(host, 4, ["1", "0"]) },
+  { edit: "a calendar day before Start", field: "to" as const, change: (host: HTMLElement) => chooseRecordFieldDay(host, "to", "August 1") },
+])("drops a pending download at $edit and exports again once the dates return", ({ field, change }) =>
+  withSearchableRecords(async ({ host, exchanges, hold, downloads }) => {
+    await vi.waitFor(() => expect(text(host)).toContain(all));
+    await chooseFiling(host);
+    await vi.waitFor(() => expect(names(host)).toHaveLength(52));
+    await chooseRecordDates(host, "Custom date");
+    const release = hold();
+    await chooseExport(host, 0);
+    expect(text(host)).toContain("Preparing download");
+    const sent = exchanges.length;
+    await change(host);
+    expect(names(host)).toEqual([]);
+    expect(text(host)).not.toContain("Preparing download");
+    await release();
+    await chooseRecordFieldDay(host, field, "August 3");
+    expect(names(host)).toHaveLength(52);
+    expect(exchanges).toHaveLength(sent);
+    await chooseExport(host, 1);
+    await vi.waitFor(() => expect(downloads).not.toHaveLength(0));
+    expect(await exportedRows(downloads[0], "csv")).toHaveLength(52);
+    expect(downloads).toHaveLength(1);
+  }));
+
+it("reports no refusal of a download that an edited date dropped", () =>
+  withSearchableRecords(async ({ host, arrive, hold, downloads }) => {
+    await vi.waitFor(() => expect(text(host)).toContain(all));
+    await chooseFiling(host);
+    await vi.waitFor(() => expect(names(host)).toHaveLength(52));
+    await chooseRecordDates(host, "Custom date");
+    arrive();
+    const release = hold();
+    await chooseExport(host, 0);
+    await typeRecordDate(host, 4, ["1", "0"]);
+    expect(text(host)).toContain("End is after today");
+    expect(text(host)).not.toContain("Preparing download");
+    await release();
+    await chooseRecordFieldDay(host, "to", "August 3");
+    expect(names(host)).toHaveLength(52);
+    expect(text(host)).not.toContain("Records changed");
     expect(downloads).toHaveLength(0);
   }));
 
