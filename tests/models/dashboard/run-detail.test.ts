@@ -296,6 +296,13 @@ it("accepts only one true child wait on a matching live timeline step", () => {
     timeline: { ...candidate.timeline, steps: [{ ...step, state: "blocked" }] } };
   assert.ok(RunDetailWireSchema.safeParse(candidate).success);
   assert.ok(RunDetailWireSchema.safeParse(blocked).success);
+  const header = { ...DETAIL.header, claimed: true };
+  assert.ok(RunDetailWireSchema.safeParse({ ...DETAIL, header }).success);
+  assert.ok(RunDetailWireSchema.safeParse({ ...DETAIL, header: { ...header, status: "cancelling" } }).success);
+  assert.equal(RunDetailWireSchema.safeParse({ ...candidate, header }).success, false);
+  assert.equal(RunDetailWireSchema.safeParse({ ...DETAIL, header: { ...header, claimed: false } }).success, false);
+  assert.equal(RunDetailWireSchema.safeParse({ ...DETAIL, header: { ...header, status: "queued" } }).success, false);
+  assert.equal(RunDetailWireSchema.safeParse({ ...DETAIL, header, outcome: { state: "terminal", result: "verified-done", completedAt: NOW } }).success, false);
   for (const steps of [
     [step, { ...step, key: "another" }], [{ ...step, childWait: false }], [{ ...step, state: "done" }],
     [{ ...step, state: "blocked" }], [{ ...step, childRunId: RUN_2 }],
