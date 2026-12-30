@@ -215,7 +215,7 @@ it("clears the consumed refresh wait in Queue and Run Detail after the operator 
   assert.ok(parked.claimGeneration > ready.claimGeneration);
   const { beforeAnswer, publication, resumed, wire, row, detail } = answerReview(f, views, parked);
   assert.equal(beforeAnswer.detail.gate.state, "open");
-  assert.deepEqual(resumed.envelope, ready.envelope);
+  assert.deepEqual(resumed.envelope, { ...ready.envelope, startAt: "review" });
   assert.deepEqual(resumed.delegationRefresh, ready.delegationRefresh);
   assert.deepEqual(f.database.authority.dependencies.waitState(runId), { nodeId: "members", state: "running" });
   assert.deepEqual(row.endedAt, { state: "absent", reason: "run is queued and has not ended" });
@@ -297,7 +297,7 @@ it("clears a consumed continuation wait and shows the next authenticated release
   assert.equal(nextClaim.outcome.state, "parked-gate");
   const parked = read();
   const { publication, resumed, wire, row } = answerReview(f, views, parked);
-  assert.deepEqual(resumed.envelope, ready.envelope);
+  assert.deepEqual(resumed.envelope, { ...ready.envelope, startAt: "next" });
   assert.equal(resumed.delegationRefresh, undefined);
   assert.deepEqual(f.database.authority.dependencies.waitState(runId), { nodeId: "child", state: "running" });
   const rootId = f.run.envelope.runId;
