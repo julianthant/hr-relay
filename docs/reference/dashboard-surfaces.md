@@ -172,26 +172,28 @@ Logs marks later categories and later members of the failed category with no rec
 as Not reached. A parked write carries its separate confirmation state.
 While a run has not ended, Logs show at most one step In progress. The first match below is the current step:
 
-1. The step that waits on child runs, when its substeps alone would give another state than the served one.
+1. The step served with `childWait: true`. A blocked one reads Waiting, and then no step is In progress.
 2. The step with the newest event of the current attempt, when that event is still running or the step is Waiting.
 3. The last step served In progress, from the step with that event onward. Without an event in the attempt, all steps count.
 
 Historical steps come last whatever order their nodes ran in. Their events do not count, and that group is
 current only when no other step is served In progress. Every other step served In progress reads Partly recorded,
-whether it comes before or after the current step. Its open substeps read Not recorded, or Partly recorded when a
-start or an earlier execution in that attempt was recorded. A step without any record stays Upcoming. Recorded
+or Not recorded when none of its substeps has a record, whether it comes before or after the current step. Its open
+substeps read Not recorded, or Partly recorded when a start or an earlier execution in that attempt was recorded.
+A step served Upcoming stays Upcoming. Recorded
 outcomes and open reviews keep their state, and Logs never infer Done, Skipped, Failed or Interrupted.
 
-The served timeline does not name the step that waits on child runs. `waitsOnChildRuns` in
-[`run-log-passed-stages.ts`](../../src/dashboard/state/run-log-passed-stages.ts) infers it, and a served wait
-field belongs there in its place.
-Until the next event, these cases can show the wrong step In progress:
+Logs take a child wait only from the [served marker](frontend-backend-integration.md#command-outcomes-and-recovery), never from a step's state.
+The marker belongs to the header attempt and is read again from every snapshot, so a snapshot without it
+clears the wait. Without a marker, only rules 2 and 3 apply. If neither matches, no step is In progress.
+The server omits the marker while a run is cancelling, while retries span several steps and when it
+cannot confirm the wait. Older snapshots can omit it too.
+Until the next event or marker, these cases can show the wrong step In progress, or none:
 
-- A running wait with both finished and pending substeps, when another step matches rule 2 or a later step matches rule 3.
+- An unmarked wait. A step before the newest event reads Partly recorded or Not recorded, and a later open step can read In progress.
 - A step that is between two substeps, when a later step is Partly recorded.
 - A step whose newest substep lost its finish, when the run is already past it.
 - An attempt without an event, when a step before the last partly recorded one runs first.
-- Combined reference checks that mix replayed and pending checks, because they can look like a wait.
 - An unfinished Historical step, when the run is between two other steps.
 
 The Queue displays selected workflow/day rows with title, status, outcome/warnings, timing,

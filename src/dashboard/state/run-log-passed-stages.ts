@@ -1,7 +1,6 @@
 import type { RunDetailWire } from "../../models/dashboard/run-detail.js";
-import { foldCategoryState } from "../../rules/runs/run-status.js";
 import type { LogTimelineStage, LogTimelineSubstep } from "../surfaces/run-detail/logs/log-timeline-model.js";
-import { requireNative, type TimelineCategory } from "./run-log-identity.js";
+import { requireNative } from "./run-log-identity.js";
 
 type RunPosition = Pick<RunDetailWire, "header" | "outcome" | "timeline">;
 
@@ -11,14 +10,8 @@ const isOpen = (step: LogTimelineSubstep): boolean => step.state === "pending" |
 const hasRecord = (step: LogTimelineSubstep): boolean => step.state !== "pending" || step.durationLabel !== undefined;
 const recordLabel = (recorded: boolean): string => recorded ? "Partly recorded" : "Not recorded";
 
-function waitsOnChildRuns({ state, members }: TimelineCategory): boolean {
-  if (state !== "active" && state !== "blocked") return false;
-  const states = members.map(member => member.state === "pending" && member.durationSec !== undefined ? "active" : member.state);
-  return foldCategoryState(states, false) !== state;
-}
-
 function currentStageId(stages: readonly LogTimelineStage[], { header, timeline }: RunPosition): string | undefined {
-  const waiting = timeline.steps?.find(waitsOnChildRuns);
+  const waiting = timeline.steps?.find(step => step.childWait);
   if (waiting !== undefined) return waiting.key;
   const historical = stages.slice(-1).find(stage => HISTORICAL_STEPS_KEY.test(stage.id))?.id;
   const newest = timeline.events.filter(event => requireNative(event.native).attempt === header.attempt && event.categoryKey !== historical)
