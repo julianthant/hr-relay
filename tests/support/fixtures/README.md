@@ -10,8 +10,8 @@ The fixture BFFs retain separate profile data and route closures. Both use `help
 
 `../helpers/dashboard/run-start-dialog-harness.ts` supplies per-caller Run Start DOM setup and cleanup for the dialog and omitted-step unit suites; importing it performs no DOM setup.
 
-
 `createBoundProfileFixture` distinguishes raw storage setup (`pending: "storage"`) from a retained private draft (`pending: "onboarding"`). `finish()` consumes that held draft; it never reopens raw setup.
+
 ## Module catalogue
 
 Paths are relative to `tests/support/`. Modules under `fixtures/` supply parsed inputs or fixture authority; modules under `helpers/` build harnesses or support fixture consumers; `processes/` contains executable child entrypoints.
@@ -26,6 +26,12 @@ Paths are relative to `tests/support/`. Modules under `fixtures/` supply parsed 
 | `helpers/backend/journey-worker-controls.ts` | Lets a journey hold the UCPath person search, make a sign-in wait for a Duo push, or start a worker with Duo not set up. |
 | `helpers/onboarding-journey-sessions.ts` | Fake CRM, UCPath and I-9 sessions for Onboarding journeys. |
 | `helpers/onboarding-journey-data.ts` | Synthetic hire email and the two possible matches used by Onboarding journeys. |
+| `helpers/onboarding-journey-preload.ts` | Loads the synthetic I-9 contract in the hire journey’s dashboard and worker processes. |
+| `fixtures/onboarding-remote.ts` | Enables the remote record creation task for fake I-9 sessions. |
+| `fixtures/onboarding-module.ts` | Binds the synthetic I-9 store and contract to the Onboarding workflow. |
+| `fixtures/historical-run.ts` | Seeds a run in the authority database from a validated run request. |
+| `fixtures/process-eid.ts` | Supplies roster rows, workbook references and UCPath lookup results for Process EID. |
+| `fixtures/process-eid-page.ts` | Builds synthetic UCPath search pages for Process EID, including delayed and conflicting results. |
 | `helpers/checkout-git.ts` | Initializes temporary Git repositories for checkout binding and profile copy tests. |
 | `helpers/chatgpt-status-fixture.ts` | Parses synthetic account states into the strict ChatGPT status envelope shared by dashboard tests. |
 | `helpers/predecessor-profile-credentials.ts` | Captures disposable profile credential custody and installs predecessor fixture bytes after closure; credential authentication runs only in the explicit installer callback. |
@@ -34,6 +40,11 @@ Paths are relative to `tests/support/`. Modules under `fixtures/` supply parsed 
 | `helpers/interleaving-harness.ts` | Replays an async open with close at each wrapped dependency and reports any retained resources. |
 | `helpers/browser/fake-onbase-page.ts` | synthetic OnBase import/retrieval page with exact filters and saved-PDF evidence |
 | `fixtures/backend/dashboard-lane-reads.ts` | lane-read fixtures (sleeping, cached, process-fact, history, write and stuck-transaction reads) and the lane entry that serves them beside Relay's reads |
+| `helpers/pay-rule-journey-preload.ts` | Loads the synthetic pay rule contract in the dashboard and worker processes. |
+| `fixtures/kronos-pay-rule-save.ts` | Pay rule commit contract for fake People sessions in executor and dashboard journeys. |
+| `fixtures/kronos-pay-rule-journey.ts` | People reads and a single Save across synthetic dashboard workers |
+| `fixtures/new-kronos-people.ts` | Intercepted People editor and dated pay rule rows |
+| `fixtures/new-kronos.ts` | Refuses People operations in timecard-only fixtures |
 | `fixtures/read-lanes.ts` | G2 startup reports and eligibility receipts, plus G4 contention samples and runs. |
 | `fixtures/bench/out-of-order-cpu-profile.ts` | Inspector CPU profile whose negative timeDeltas record samples out of order |
 | `fixtures/bench/v8-heap-sampling-profile.ts` | Trimmed Node `HeapProfiler.getSamplingProfile` replies read while sampling continues: node 125068 keeps its `selfSize` with no sample, and a second reply adds sample 32894 naming a node missing from the tree |
@@ -54,7 +65,13 @@ Paths are relative to `tests/support/`. Modules under `fixtures/` supply parsed 
 | `fixtures/person-lookup-workflow-presentation.ts` | Expected Person Lookup timeline and manual forms for the workflow descriptor unit test. |
 | `fixtures/person-lookup-log-snapshots.ts` | fictional served Person Lookup run-log snapshots (success, multiple matches, no match, CRM off, failed) for log projection tests |
 | `fixtures/ucpath-person-org.ts` | Serializes synthetic Person Org assignments into the grid cells used by driver and Person Lookup tests. |
+| `fixtures/comp-update/journey.ts` | Compensation dry-run sessions and a submission counter for the dashboard journey. |
+| `fixtures/comp-update/executor.ts` | Synthetic compensation workflow sessions and separately supplied first-absence proof for protected-write tests. |
+| `fixtures/comp-update/legacy-resolution.ts` | Prior-policy command fixture queues an authenticated absence request for the current Compensation worker to refuse. |
+| `fixtures/comp-update/job-history.ts` | Fictional compensation employment history and eligible job data. |
+| `fixtures/comp-update/paypath-record.ts` | Synthetic PayPath form, header ambiguity and receipt page evidence. |
 | `fixtures/crm-doc-download.ts` | synthetic verified CRM identities and retained worksheet roster rows |
+| `fixtures/crm-pdf.ts` | labeled one-page CRM samples and a damaged page tree |
 | `fixtures/oath-signature.ts` | Synthetic approved OCR signer, CRM witness and UCPath Oath Signature evidence. |
 | `helpers/backend/oath-signature-world.ts` | Real signer workflow executor with deterministic CRM and UCPath drivers. |
 | `helpers/backend/oath-signature-recovery.ts` | Real command kernel for current and stale signer recovery requests. |
@@ -97,6 +114,9 @@ Paths are relative to `tests/support/`. Modules under `fixtures/` supply parsed 
 | `fixtures/image-geometry.ts` | image geometry |
 | `fixtures/intake-kernel-seams.ts` | unstored configuration identity for command tests |
 | `fixtures/intake-workflow-fixture.ts` | intake workflow fixture |
+| `fixtures/integration/executor-contracts.ts` | Replaces transaction commit contracts and task stores for synthetic executor runs. |
+| `fixtures/integration/pay-rule-executor.ts` | Binds the synthetic pay rule Save to the New Kronos store and workflow. |
+| `fixtures/salary-cost-transfer/retained.ts` | Seeds retained Salary Cost Transfer and compensation runs for executor tests. |
 | `fixtures/integration/separations-run-fixtures.ts` | canonical Separations run fixtures |
 | `fixtures/integration/settings-runtime-corruption-fixtures.ts` | settings runtime corruption fixtures |
 | `fixtures/integration/source-bound-fixtures.ts` | source bound fixtures |
@@ -135,6 +155,7 @@ Paths are relative to `tests/support/`. Modules under `fixtures/` supply parsed 
 | `fixtures/workflow/step-omission-terminal-fixtures.ts` | step omission terminal fixtures |
 | `fixtures/workflow-definition-fixtures.ts` | workflow definition fixtures |
 | `fixtures/workflow-layout-fixtures.ts` | Synthetic workflow trees, step helper imports and layout violations. |
+| `fixtures/work-study-drivers.ts` | Synthetic Work-Study UCPath Person Org, caller-supplied PayPath and New Kronos punch drivers for workflow, executor, eligibility, planner and served-fixture tests. |
 | `fixtures/write-prerequisite-fixtures.ts` | Write workflow prerequisites with checkpoint and always-rerun policies |
 | `fixtures/write-sequencer-contracts.ts` | Write task contracts and probe outcomes |
 | `fixtures/write-sequencer-descriptors.ts` | Write workflow variants and queued runs |

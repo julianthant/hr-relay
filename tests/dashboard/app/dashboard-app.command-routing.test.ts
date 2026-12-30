@@ -134,7 +134,7 @@ it("Queue group Retry sends one retry for each served failed member", async () =
   const day = DashboardDayWireSchema.parse({ ...FIXTURE_DAY_WIRE, queueSurfaces: FIXTURE_DAY_WIRE.queueSurfaces.map(row =>
     failed.includes(row) ? { ...row, actions: [...row.actions, {
       key: "retry-member", label: "Retry failed member", kind: "command", command: "retry",
-      expectedVersion: row.rowRevision, intent: "primary", icon: "retry", placement: ["footer", "menu"],
+      expectedVersion: row.rowRevision, intent: "primary", icon: "retry", placement: ["footer", "menu", "group"],
     }] } : row) });
   const { sent, reruns } = await mountApp(`/?day=${day.day}`, MOCK_WORKFLOW_COMPOSITION, false, { day });
   await click(button(rowOf(title).element, "Retry 2 failed"));

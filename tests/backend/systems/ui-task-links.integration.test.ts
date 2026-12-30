@@ -37,6 +37,17 @@ function assertReferenceSources(wire: Wire): void {
     { state: "resolved", path: "src/backend/processing/workbooks/tasks/read-reference.ts" });
 }
 
+function assertSalaryCostTransferSources(wire: Wire): void {
+  const transfer = wire.workflows.find(workflow => workflow.id === "salary-cost-transfer");
+  assert.ok(transfer);
+  const tasks = transfer.nodes.flatMap(node => node.tasks);
+  for (const taskId of ["ucpath/save-sct-draft", "ucpath/create-sct-redistribution", "ucpath/save-sct-validation", "ucpath/submit-sct"]) {
+    const task = tasks.find(candidate => candidate.taskId === taskId);
+    assert.deepEqual(task?.contractSource, { state: "resolved", path: "src/models/systems/ucpath/save-sct-phase.ts" }, taskId);
+    assert.deepEqual(task?.implSource, { state: "resolved", path: "src/backend/systems/ucpath/tasks/save-sct-phase.ts" }, taskId);
+  }
+}
+
 function assertNodeShape(node: RuntimeNode, view: ExplorerNodeWire, counts: Counts): void {
   if (node.kind === "task") {
     assert.equal(view.shape.kind, "task");
@@ -114,6 +125,7 @@ describe("Explorer registered graph and service acceptance", () => {
     assert.deepEqual(wire.workflows.map(w => w.id), query.modules.map(m => m.descriptor.id));
     const counts: Counts = { conditional: 0, transactions: 0, delegated: 0 };
     assertReferenceSources(wire);
+    assertSalaryCostTransferSources(wire);
     for (const module of query.modules) {
       const served = wire.workflows.find(w => w.id === module.descriptor.id);
       assert.ok(served);

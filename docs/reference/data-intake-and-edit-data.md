@@ -83,9 +83,9 @@ OCR admission uses the canonical field coercers and schemas. Invalid readings re
 
 ### 4.2 The OCR task and connection refusal
 
-`ocr/extract-form-page` builds the generated instruction, calls the `ocr.extract` capability, and passes its response to the shared gate. The task output is `AdmittedExtraction`, not a separate provider shape. Its declared errors are `ocr-provider-not-connected`, `provider-unavailable`, `incomplete-extraction`, and `unreadable-page`. The contract's default freshness limit is four hours with overrides forbidden.
+`ocr/extract-form-page` builds the generated instruction, calls the `ocr.extract` capability, and passes its response to the shared gate. The task output is `AdmittedExtraction`, not a separate provider shape. Its declared errors are `provider-unavailable`, `incomplete-extraction`, and `unreadable-page`. The contract's default freshness limit is four hours with overrides forbidden.
 
-`createProviderClient` in `src/backend/processing/providers/provider-client.ts` requires the registered OCR adapter policy. With no adapter, an OCR call returns `unavailable` / `adapter-unavailable` / `OCR provider not connected`. The task maps that result to `ocr-provider-not-connected`.
+`createProviderClient` in `src/backend/processing/providers/provider-client.ts` requires the registered OCR adapter policy. With no adapter, an OCR call returns `unavailable` / `adapter-unavailable` / `OCR provider not connected`. The task reports `provider-unavailable`. Only the client can record `ocrDispatch: "adapter-absent"` before issuing a request ID. An adapter response with the same message carries no such evidence.
 
 Worker composition registers `ChatGptOcrAdapter` against its issued profile and account owner. The adapter validates artifact bytes, singleton PDFs and response metadata before returning a submitted extraction to the task's admission gate. Its fixed backend model is `gpt-6.1-sol`, independently of assistant preference. Production uses Subscription. Development and staging use the current Settings access choice for Start readiness and OCR. An account or model refusal stops the operation. Each account establishes a single-use operation before page reads and checks profile custody and cancellation before publishing a response. The subscription account also checks account revision and permits its authenticated initial refresh.
 
@@ -179,6 +179,18 @@ together; later schema additions do not rewrite that evidence or substitute toda
 The retained value must still parse through the current review schema. Workflow replay and snapshot
 release keep their separate current-build and freshness checks.
 
+Under Documents, choose Standalone OCR, select Oath, Emergency Contact or I-9 and attach a PDF.
+Saved roster requires a current spreadsheet and worksheet. No roster is an explicit choice and
+sends no workbook references. An unavailable roster blocks a saved selection. Start shows the
+form, roster choice and selected worksheet names. Planning and confirmation check the PDF name
+against the retained upload. Rerun keeps the PDF, form and roster revision and waits for Start.
+Retry verifies and reuses a successful extraction even when cancellation came before the page
+reading was saved. A failed page can be sent again only when its failure evidence proves the
+adapter was absent before invocation. Direct page Retry checks the original PDF before offering
+the action and again before queuing a replacement. A lost response requires a new reading.
+Notifications for this run and its children omit filenames and people.
+Records keeps the original pages and editable corrections. Standalone OCR has no approval or filing step.
+
 OCR defaults to review-only completion. Explicit release mode parks on its registered operator
 gate. `resolve-gate` verifies the exact current revision, digest and selected record IDs, freezes
 the snapshot and settles the gate in one authority transaction. Approval rechecks the registered
@@ -219,9 +231,22 @@ A skipped, missing or unverified signer stops the inquiry. A dry run stops at th
 because the inquiry needs the completed signer results. Live starts and resumes are blocked before
 the first signer Save until ServiceNow can verify the ticket and saved attachment together.
 
+#### OnBase Import
+
+OnBase Import uses the Emergency Contact review and its existing required fields. Each selected
+record needs a name, an asserted employee ID consistent with the reviewed ID, and one original
+page in the uploaded PDF. No other active record may claim that page. Before release, Relay
+checks pending approvals and retained OnBase imports for the same PDF digest and page.
+A confirmed or unresolved import for another employee blocks release, even after run deletion
+or when Emergency Contact filed the page. Previews and proven absence leave no filing claim.
+
 #### Approved Emergency Contact consumption
 
 The Emergency Contact PDF operation awaits OCR release before reading or acquiring contacts.
+When the run will file pages in OnBase, approval refuses selected records that assign the same
+source page to different employees. Records for the same employee and page share one filing.
+This check covers selected records only. [Review the entire page](../guides/workflow-authoring.md#15--example-approve-a-pdf-save-and-file)
+before release.
 The local `ocr.approved-snapshot` capability authenticates the current run, attempt, claim and
 registered task, its exact native OCR child, and the reference returned by that child's terminal
 result. Member reads additionally authenticate native membership and exact canonical record/EID
@@ -286,13 +311,16 @@ descendant transaction still refuse dry-run admission.
 `createArtifactSinkProjector` in `src/backend/storage/artifacts/artifact-sink-projector.ts` resolves pending updates through `artifactOutbox`, `artifactSinkHeads`, and `generatedArtifacts` repositories over the native artifact store. It acquires an exclusive destination lock, checks update order and publication generation, and skips already-projected updates. Head advancement and acknowledgment commit together after file publication. Failed publication remains `failed` or `conflict` and propagates. Lock and descriptor closure failures
 retain actual custody and block worker admission release.
 
-`named-file-output-sink.ts` publishes one named artifact for a run through the closed `documents-file`
+`named-file-output-sink.ts` publishes one named file or one collection per run through the closed `documents-file`
 sink kind. Its durable sink key includes the original run ID. `src/backend/app/composition/worker/artifact-output.ts` composes the
 projector and resolves the configured documents directory from the source run's retained, verified
-configuration snapshot. The named artifact sink validates the artifact and destination filename. The sink verifies retained bytes, syncs a private stage, records preparation, and atomically
-links to an absent destination before head/ack settlement. Existing files, directories and symlinks
-refuse; even byte-identical unowned destinations are collisions. A run cannot register a second named
-output. The zip's folder membership belongs to the producing workflow; publication preserves its bytes.
+configuration snapshot. The sink checks destination names, the collection manifest when present and each
+file's retained bytes. It syncs private stages, records preparation and atomically links each file to
+an absent destination. Existing files, directories and symlinks block publication. Even byte-identical
+unowned destinations are collisions. A run cannot register a second named output.
+CRM Doc Download produces one ZIP per nonempty worksheet in a single run. The workflow chooses
+each ZIP's folder contents. The sink preserves the bytes and acknowledges the collection as one
+output after verifying all published files.
 
 `createXlsxRetentionSink` in `xlsx-retention-sink.ts` owns the four-column layout `stableKey`, `keyValues`, `record`, `projectedAt`. It upserts by stable key and verifies the current head and retained bytes before writing. Existing unowned files, missing recorded files, symbolic-link destinations, and changed bytes refuse. A head-hash conflict preserves the operator file and writes the intended update beside it as `.pending-<outboxId>.xlsx`.
 
@@ -343,6 +371,9 @@ The descriptor's `rerunValues` mappings name exact source node/field and target 
 When plain-parser source input is withheld as protected, Rerun offers only declared ingress identity fields accepted unchanged by the current input and canonical schemas. Each field is checked separately against protected bindings and embedded protected values. Safe identity fields use the partial source-input response; protected identity remains unavailable. Unprotected source-input responses keep their existing shape. Server-owned values such as `timekeeperName` stay off this wire; new Rerun plans reuse their retained source bindings through protected-input admission.
 
 Omitted-step assertions are unfinished facts, not observed completion. The response contains source coordinates, steps, values, and transaction warning facts. It creates no plan, repeat consent, run, checkpoint, or settings change.
+
+Salary Cost Transfer applies its declared field transforms to Context Data and Logs.
+Payroll collections expose counts. Pay dates and transfer comments stay in local evidence.
 
 ## 7. Intake boundary protections
 

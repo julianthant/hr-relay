@@ -1,4 +1,3 @@
-
 import { z } from "zod";
 import { levenshteinDistance } from "./levenshtein.js";
 
@@ -14,7 +13,6 @@ export function matchesExactPersonName(displayed: string, requested: string): bo
   return key(displayed) === key(requested);
 }
 
-/** 0..1 confidence plus which tier produced it. */
 export const NameMatchResultSchema = z.strictObject({
   score: z.number().min(0).max(1),
   reason: z.enum(["exact", "token-set", "fuzzy", "none"]),
@@ -25,7 +23,6 @@ function tokenizeName(value: string): string[] {
   return normalizeName(value).match(/\p{L}[\p{L}\p{M}]*/gu) ?? [];
 }
 
-// Two distinct tokens per name prevent spurious token-set matches.
 export function scoreNameMatch(a: string, b: string): NameMatchResult {
   const at = tokenizeName(a);
   const bt = tokenizeName(b);
@@ -48,17 +45,15 @@ export function scoreNameMatch(a: string, b: string): NameMatchResult {
   return { score: 0, reason: "none" };
 }
 
-/** Max per-token Levenshtein distance still counted as a spelling variant. */
 const TOKEN_VARIANT_MAX = 2;
 
-/** Three-way name comparison with one-to-one token matches, independent of name order. */
 export const NameSimilarityTierSchema = z.enum(["same", "similar", "different"]);
 export type NameSimilarityTier = z.infer<typeof NameSimilarityTierSchema>;
 
-export function classifyNameSimilarity(a: string, b: string): NameSimilarityTier {
+export function classifyNameSimilarity(a: string, b: string, minimumTokens: 1 | 2 = 1): NameSimilarityTier {
   const at = tokenizeName(a);
   const bt = tokenizeName(b);
-  if (at.length === 0 || bt.length === 0) return "different";
+  if (at.length < minimumTokens || bt.length < minimumTokens) return "different";
 
   const [small, large] = at.length <= bt.length ? [at, bt] : [bt, at];
   const exactTokens = [...large];
@@ -75,7 +70,6 @@ export function classifyNameSimilarity(a: string, b: string): NameSimilarityTier
     for (const [index, candidate] of large.entries()) {
       if (visited.has(index) || levenshteinDistance(token, candidate) > TOKEN_VARIANT_MAX) continue;
       visited.add(index);
-      // Move the previous match if it can use another occurrence.
       const previous = matchedTokens.get(index);
       if (previous !== undefined && !matchToken(previous, visited)) continue;
       matchedTokens.set(index, token);

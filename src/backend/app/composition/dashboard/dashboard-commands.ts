@@ -12,11 +12,14 @@ import { createDashboardCommandService } from "../../../runs/commands/command-se
 import type { createOcrSourceService } from "../../../runs/commands/ocr-source-service.js";
 import { createRunWorkerCapacity } from "../../../runs/commands/run-worker-capacity.js";
 import { createStartPlanService } from "../../../runs/commands/start-plan-service.js";
+import type { VerifyOcrRerunPdf } from "../../../runs/start/standalone-ocr-rerun.js";
+import { inspectArtifactDeletionFile } from "../../../storage/artifacts/content-addressed-artifact-writer.js";
 import { createApplicationLifecycle } from "../../../runs/lifecycle/application-lifecycle.js";
 import { createRunWorkbookService } from "../../../runs/workbooks.js";
 import type { createWorkbookLibraryService } from "../../../workbooks/workbook-library-service.js";
 import { DESCRIPTORS, READABLE_WORKFLOW_MODULES } from "../../registries/workflow-registry.js";
 
+import { listedWorkflow } from "./shell-reads.js";
 import { composeExplorer } from "./explorer.js";
 import { composeFailureResolution } from "./failure-resolution.js";
 import { createCanaryStartAdmission } from "./canary-start.js";
@@ -34,10 +37,17 @@ type Deferred = {
 function applicationServices(ctx: Ready) {
   const { clock, setHash, workflowSources, repoRoot, database, readableDescriptors, input, reportSupervisorFault, startupCleanups, ocrAccount } = ctx;
   const explorerBoundary = composeExplorer({ clock, descriptorSetHash: setHash });
-  const assistantDescriptors = DESCRIPTORS.filter(descriptor => servesWorkflowRuns(workflowSources[descriptor.id]));
+  const registered = DESCRIPTORS.filter(descriptor => servesWorkflowRuns(workflowSources[descriptor.id]));
+  const assistantDescriptors = registered.filter(descriptor => listedWorkflow(descriptor));
   const factsSha256 = assistantWorkflowFacts(assistantDescriptors).sha256;
   let pinnedFacts: AssistantWorkflowFacts | undefined;
-  const assistantFacts = () => pinnedFacts ??= loadAssistantWorkflowFacts(repoRoot, assistantDescriptors);
+  const assistantFacts = () => {
+    if (pinnedFacts === undefined) {
+      const all = loadAssistantWorkflowFacts(repoRoot, registered);
+      pinnedFacts = registered.length === assistantDescriptors.length ? all : assistantWorkflowFacts(assistantDescriptors);
+    }
+    return pinnedFacts;
+  };
   let resolveQuit: () => void = () => undefined;
   const shutdownRequested = new Promise<void>(resolve => { resolveQuit = resolve; });
   const applicationLifecycle = createApplicationLifecycle({ database, model: ctx.readLanes.model,
@@ -50,7 +60,12 @@ function applicationServices(ctx: Ready) {
   const settingsChanges = new Set<() => void>();
   const publishSettingsChanged = () => { for (const listener of [...settingsChanges]) listener(); };
   const ocrReadiness = createOcrStartReadiness(ocrAccount, CHATGPT_OCR_MODEL);
-  return { explorerBoundary, assistantDescriptors, factsSha256, assistantFacts, shutdownRequested, applicationLifecycle, settingsChanges, publishSettingsChanged, ocrReadiness };
+  const verifyOcrRerunPdf: VerifyOcrRerunPdf = ref => {
+    ctx.assertCurrent();
+    inspectArtifactDeletionFile(ctx.admission, ref);
+    ctx.assertCurrent();
+  };
+  return { explorerBoundary, assistantDescriptors, factsSha256, assistantFacts, shutdownRequested, applicationLifecycle, settingsChanges, publishSettingsChanged, ocrReadiness, verifyOcrRerunPdf };
 }
 
 type Application = Ready & ReturnType<typeof applicationServices>;
@@ -89,6 +104,7 @@ function commandKernel(ctx: Application, deferred: Deferred) {
     applicationQuitAvailable: true,
     preflight: runtimePreflight.admission,
     ...ocrReadiness,
+    verifyOcrRerunPdf: ctx.verifyOcrRerunPdf,
     assistantSurface: () => { const assistantSurface = deferred.surface(); if (assistantSurface === undefined) throw new Error("assistant-surface-unavailable"); return assistantSurface; },
     workflowSources,
     assistantFactsSha256: () => factsSha256,
@@ -123,6 +139,7 @@ function startPlanning(ctx: Application, deferred: Deferred) {
       ocr: deferred.ocr(), mintReadingId: ids.uuid, assertCurrent })(ingress, signal),
     preflight: runtimePreflight.admission,
     ...ocrReadiness,
+    verifyOcrRerunPdf: ctx.verifyOcrRerunPdf,
     protectedSecrets,
     authority: { withAuthorityTransaction: (work) => database.withAuthorityTransaction(repositories => { assertCurrent(); const result = work(repositories); assertCurrent(); return result; }) },
     authorityRead: database,

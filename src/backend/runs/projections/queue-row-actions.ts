@@ -42,6 +42,8 @@ export interface QueueRowActionFacts {
   readonly hasReviewPanel: boolean;
   readonly batchMemberRetryAvailable?: boolean;
   readonly aggregateMemberRetryAvailable?: boolean;
+  readonly individualRetryOnly?: boolean;
+  readonly cancelledReadingRetryAvailable?: boolean;
 }
 
 type ServedCommand = "cancel" | "bump" | "rename" | "delete";
@@ -147,12 +149,16 @@ function retryActions(policy: WorkflowActionPolicy, facts: QueueRowActionFacts) 
   const memberRetry = facts.aggregateMemberRetryAvailable === true && facts.status === "failed" && facts.isChild && !facts.parkedWrite
     && policyEnables(policy, "retry", facts)
     ? [ActionDescriptorWireSchema.parse({ key: "retry-member", label: "Retry failed member", kind: "command", command: "retry",
-      expectedVersion: facts.rowRevision, intent: "primary", icon: "retry", placement: ["footer", "menu"] })] : [];
+      expectedVersion: facts.rowRevision, intent: "primary", icon: "retry",
+      placement: facts.individualRetryOnly ? ["footer", "menu"] : ["footer", "menu", "group"] })] : [];
   const retry = facts.batchMemberRetryAvailable === true && facts.status === "failed" && !facts.isChild && !facts.parkedWrite
     && policyEnables(policy, "retry", facts)
     ? [ActionDescriptorWireSchema.parse({ key: "retry-batch-member", label: "Retry", kind: "command", command: "retry",
       expectedVersion: facts.rowRevision, intent: "neutral", icon: "retry", placement: ["banner"] })] : [];
-  return [...memberRetry, ...retry];
+  const cancelledRetry = facts.cancelledReadingRetryAvailable === true && policyEnables(policy, "retry", facts)
+    ? [ActionDescriptorWireSchema.parse({ key: "retry", label: "Retry", kind: "command", command: "retry",
+      expectedVersion: facts.rowRevision, intent: "primary", icon: "retry", placement: ["footer", "menu"] })] : [];
+  return [...memberRetry, ...retry, ...cancelledRetry];
 }
 
 function rerunActions(policy: WorkflowActionPolicy, facts: QueueRowActionFacts) {

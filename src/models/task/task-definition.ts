@@ -74,6 +74,12 @@ const RuntimeTaskContractCommonShape = {
   scenarios: z.array(ScenarioIdSchema),
   example: RuntimeDeferredExampleSchema,
 };
+const CommitLaunchSchema = z.discriminatedUnion("state", [
+  z.strictObject({ state: z.literal("live") }),
+  z.strictObject({ state: z.literal("preview-only"), reason: z.string().trim().min(1), stopPoint: z.string().trim().min(1) }),
+]);
+export type CommitLaunch = z.infer<typeof CommitLaunchSchema>;
+
 export const RuntimeTaskContractDefinitionSchema = z.discriminatedUnion("effect", [
   z.strictObject({
     ...RuntimeTaskContractCommonShape,
@@ -90,6 +96,7 @@ export const RuntimeTaskContractDefinitionSchema = z.discriminatedUnion("effect"
   z.strictObject({
     ...RuntimeTaskContractCommonShape,
     effect: z.literal("commit"),
+    launch: CommitLaunchSchema.optional(),
     writeSafety: WriteSafetyRuntimeSchema,
   }),
 ]);

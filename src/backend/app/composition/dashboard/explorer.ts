@@ -1,12 +1,15 @@
+import { listedWorkflow } from "./shell-reads.js";
 import type { Clock } from "../../../../rules/time/clock.js";
 import type { Fingerprint } from "../../../../rules/identity/ids.js";
-import { READABLE_WORKFLOW_MODULES, readPendingImplBindings } from "../../registries/workflow-registry.js";
+import { runtimeProfile } from "../../config/runtime-isolation.js";
+import { listedWorkflowModules, READABLE_WORKFLOW_MODULES, readPendingImplBindings } from "../../registries/workflow-registry.js";
 import { buildUiTaskLinks } from "../../../systems/ui-task-links.js";
 import { EXPLORER_SOURCE_ROOT, readScenarioSources, registerExplorerCatalog, type ExplorerCatalog, type ExplorerModuleView,
   type ExplorerQueryDeps } from "../../../runs/queries/explorer.js";
 import type { ExplorerRouteDeps } from "../../../transports/http/routes/explorer-types.js";
 import { yieldToTimersAndRequests } from "./startup-turn.js";
 
+const listedModules = listedWorkflowModules(READABLE_WORKFLOW_MODULES, runtimeProfile);
 const registered = new Map<Fingerprint, ExplorerRouteDeps>();
 
 function catalogOnFirstRead(build: () => Promise<ExplorerCatalog>): ExplorerQueryDeps {
@@ -25,11 +28,12 @@ function catalogOnFirstRead(build: () => Promise<ExplorerCatalog>): ExplorerQuer
 }
 
 export function composeExplorer(input: { clock: Clock; descriptorSetHash: Fingerprint },
-  modules: readonly ExplorerModuleView[] = READABLE_WORKFLOW_MODULES): ExplorerRouteDeps {
-  const processCatalog = modules === READABLE_WORKFLOW_MODULES;
+  modules: readonly ExplorerModuleView[] = listedModules): ExplorerRouteDeps {
+  const processCatalog = modules === listedModules;
   const retained = processCatalog ? registered.get(input.descriptorSetHash) : undefined;
   if (retained !== undefined) return retained;
-  const deps = Object.freeze({ explorer: catalogOnFirstRead(() => registerExplorerCatalog({ ...input, modules,
+  const deps = Object.freeze({ explorer: catalogOnFirstRead(() => registerExplorerCatalog({ ...input,
+    modules: modules.filter(({ descriptor }) => listedWorkflow(descriptor)),
     pendingImplBindings: readPendingImplBindings(EXPLORER_SOURCE_ROOT), uiTaskLinks: buildUiTaskLinks(),
     listScenarioSources: () => readScenarioSources(EXPLORER_SOURCE_ROOT) }, yieldToTimersAndRequests)) });
   if (processCatalog) registered.set(input.descriptorSetHash, deps);

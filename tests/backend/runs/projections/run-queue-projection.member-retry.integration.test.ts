@@ -111,6 +111,7 @@ it("serves a native admitted failed-member Retry and withdraws it after replacem
   assert.equal(retry.command, "retry");
   assert.equal(retry.expectedVersion, failed.version);
   assert.ok(retry.placement.includes("footer"));
+  assert.ok(retry.placement.includes("group"));
   assert.ok(!projection.queueSurface(successful.envelope.runId)?.actions.some(action => action.key === "retry-member"));
   const command = { ...f.runCommand("retry", failed), target: { runId: failed.envelope.runId, expectedVersion: retry.expectedVersion } };
   assert.equal(f.canonical.kernel.execute(command).state, "applied");

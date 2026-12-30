@@ -467,3 +467,56 @@ describe("Emergency Contact approvals", () => {
     }, 180_000);
   });
 });
+
+async function openImport() {
+  vi.stubGlobal("crypto", webcrypto);
+  vi.stubEnv("RELAY_RUNTIME_PROFILE", "development");
+  const relay = await world.open().finally(() => vi.unstubAllEnvs());
+  await relay.client.readProfileSession();
+  const roster = await relay.importSpreadsheet({ name: "Example roster", sheet: "People", fields: ["eid", "fullName"], rows: [["10800001", "Example, Manual"]] });
+  const pdf = await PDFDocument.create({ updateMetadata: false });
+  pdf.addPage([100, 200]);
+  const fileName = "Filing.pdf";
+  const { artifact } = await relay.client.uploadOcrSource({ fileName, bytes: await pdf.save() });
+  const start = async (dryRun: boolean) => {
+    const parent = await relay.start("onbase-import", { document: artifact, fileName, readingId: crypto.randomUUID(),
+      roster: null, reading: { kind: "subscription" }, extractWithOcr: false }, { dryRun, workbookReferences: [roster] });
+    const owner = await relay.waitFor(() => relay.stored.parkedReview(parent), "OnBase PDF review");
+    return { parent, owner };
+  };
+  return { relay, start };
+}
+
+it("reviews a page, previews it and files it once across a fresh approval without changing contacts", async () => {
+  const { relay, start } = await openImport();
+  for (const dryRun of [true, false, false]) {
+    const { parent, owner } = await start(dryRun);
+    const recordId = await contactReview(relay, owner, 1, { name: "Jordan North", phone: "2025550111" });
+    await relay.show(parent, "review");
+    await relay.waitFor(() => document.querySelector(`[data-review-record-id="${recordId}"]`), "the selected page");
+    await relay.press(() => document, /^Approve records$/u);
+    await relay.ends(parent, "done");
+    await relay.show(parent);
+    const row = await relay.waitFor(() => document.querySelector(`[data-queue-record-id="${recordId}"]`), "the approved page");
+    assert.match(row.textContent ?? "", /Manual/u);
+    assert.deepEqual(relay.stored.gateAnswers(owner).map(answer => answer.gateId), ["approve-records"]);
+    assert.deepEqual(relay.stored.writes().map(write => [write.task, write.status]), dryRun ? [] : [["onbase/upload-import", "committed"]]);
+    assert.equal(relay.stored.writeAttempts().length, dryRun ? 0 : 1);
+    assert.deepEqual(relay.contact.submissions(), []);
+  }
+}, 180_000);
+
+it("keeps an empty PDF review unapproved and cancels its group before filing", async () => {
+  const { relay, start } = await openImport();
+  const { parent, owner } = await start(false);
+  await relay.show(parent, "review");
+  await relay.waitFor(() => [...document.querySelectorAll('[role="status"]')].find(node => node.textContent === "No records extracted"), "the empty PDF review");
+  assert.ok(!buttonsIn(document).some(button => button.textContent === "Approve records" && !button.disabled));
+  await relay.show(parent);
+  await relay.press(() => document, /^Cancel (?:group|run)$/u);
+  await relay.press(confirmDialog, /^Cancel the (?:group|run)$/u);
+  await relay.ends(parent, "cancelled");
+  assert.deepEqual(relay.stored.gateAnswers(owner), []);
+  assert.deepEqual(relay.stored.writes(), []);
+  assert.deepEqual(relay.contact.submissions(), []);
+}, 180_000);

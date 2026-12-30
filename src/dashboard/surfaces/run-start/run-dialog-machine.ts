@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import type { RerunValuesSnapshot } from "../../../models/dashboard/rerun-values.js";
+import { DashboardClientError } from "../../client/errors.js";
 import type { CommandOutcome } from "../../app/commands/command-executor.js";
 import { commandAttemptView } from "../../app/commands/command-outcome.js";
 import type { RunDialogEffect, RunDialogEffects, RunDialogEvent, RunDialogState, RunDialogStep, RunStartStage } from "./run-dialog-model.js";
@@ -56,7 +57,7 @@ function runEffect(machine: Machine, fx: RunDialogEffects, effect: RunDialogEffe
     case "request-plan": {
       const { request, planRequest } = effect;
       void fx.requestPlan(planRequest).then(plan => dispatch(machine, { type: "plan-settled", request, plan, planRequest }),
-        (caught: unknown) => dispatch(machine, { type: "plan-failed", request, message: messageOf(caught) }));
+        (caught: unknown) => dispatch(machine, { type: "plan-failed", request, message: messageOf(caught), code: caught instanceof DashboardClientError ? caught.code : undefined }));
       break;
     }
     case "submit":

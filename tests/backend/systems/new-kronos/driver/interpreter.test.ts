@@ -42,13 +42,11 @@ function fakeTimecardPage(script: Script, clock: ReturnType<typeof manualClock>)
   let selectionRegistered = false;
   let harvestIndex = 0;
   let scrollTop = 0;
-
   const fieldFor = (key: string): FakeField | undefined => {
     if (key === "css:#startDateTimeInput") return script.startField;
     if (key === "css:#endDateTimeInput") return script.endField;
     return undefined;
   };
-
   const handlers = new Map<string, Handler>([
     ["role:button:Employee Search", { count: () => Promise.resolve(1), click: () => Promise.resolve() }],
     [`role:textbox:${NEW_KRONOS_SEARCH_QUERY_LABEL}`, {
@@ -81,7 +79,6 @@ function fakeTimecardPage(script: Script, clock: ReturnType<typeof manualClock>)
       click: () => { if (script.gridHarvests === undefined) throw new Error(APPLY_BOUNDARY_MARKER); return Promise.resolve(); },
     }],
   ]);
-
   const slatLocator = (): Locator => {
     const base = genericLocator(`css:${SLAT_SELECTOR}`, {
       count: () => Promise.resolve(1),
@@ -105,7 +102,6 @@ function fakeTimecardPage(script: Script, clock: ReturnType<typeof manualClock>)
     } as unknown as Locator;
     return slat;
   };
-
   const fieldLocator = (key: string): Locator => {
     const field = fieldFor(key);
     if (field === undefined) unscripted(key, "resolve");
@@ -118,7 +114,6 @@ function fakeTimecardPage(script: Script, clock: ReturnType<typeof manualClock>)
       press: (key: string) => field.press(key),
     } as unknown as Locator;
   };
-
   const rootSurface = () => ({
     getByRole: (role: string, options: Readonly<{ name?: string }>): Locator => {
       const key = `role:${role}:${options.name ?? ""}`;
@@ -134,7 +129,6 @@ function fakeTimecardPage(script: Script, clock: ReturnType<typeof manualClock>)
       return genericLocator(key, handlers.get(key));
     },
   });
-
   const page = {
     ...rootSurface(),
     frameLocator: () => emptyFrameRoot(),
@@ -209,6 +203,11 @@ describe("timecard grid structural completeness", () => {
   const readGrid = (...gridHarvests: NonNullable<Script["gridHarvests"]>) => driveTimecardRead({
     startField: new FakeField("08/27/2026"), endField: new FakeField("08/27/2026"), gridHarvests,
   });
+  it("rejects a malformed date beside an In punch instead of carrying forward the preceding day", async () => {
+    const dataRows = [{ key: "day-1", cells: empty }, { key: "day-2", cells: punches }];
+    await assert.rejects(readGrid({ headers, dateRows: [dateRows[0], { key: "day-2", label: "Tue 6/2 or 6/3" }], dataRows }),
+      /Ambiguous timecard date/u);
+  });
 
   it("refuses equal-sized panes shifted by one row before attributing a punch to the previous day", async () => {
     const dataRows = [{ key: "day-2", cells: punches }, { key: "day-3", cells: empty }];
@@ -248,6 +247,15 @@ describe("timecard grid structural completeness", () => {
     assert.deepEqual(endField.log, []);
   });
 
+  it("withholds Work-Study evidence for a partial In column while retaining separation punches", async () => {
+    const dataRows = [{ key: "day-1", cells: ["", "Loading…", ...empty.slice(2)] }, { key: "day-2", cells: punches }];
+    const read = await readGrid({ headers, dateRows, dataRows });
+    assert.equal(read.grid.daysCovered, 2);
+    assert.deepEqual(read.grid.punchDates, ["06/02/2026"]);
+    assert.equal(read.grid.inPunchDates, undefined);
+    const complete = await readGrid({ headers, dateRows, dataRows: [{ key: "day-1", cells: empty }, dataRows[1]] });
+    assert.deepEqual(complete.grid.inPunchDates, ["06/02/2026"]);
+  });
   it.each([false, true])("keeps a last-day punch when the data pane rotates (virtualized: %s)", async virtualizedGrid => {
     const dataRows = dateRows.map(({ key }) => ({ key, cells: empty }));
     const opening = { headers, dateRows, dataRows };
@@ -262,6 +270,7 @@ describe("timecard grid structural completeness", () => {
       gridHarvests: virtualizedGrid ? [opening, opening, opening, rotated] : [ordered, rotated],
     });
     assert.deepEqual(read.grid.punchDates, ["06/02/2026"]);
+    assert.deepEqual(read.grid.inPunchDates, ["06/02/2026"]);
     assert.equal(read.grid.lastPunchDate, "06/02/2026");
     assert.equal(read.grid.populatedRows, 1);
   });

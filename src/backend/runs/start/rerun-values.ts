@@ -9,12 +9,14 @@ import type { RunRecord } from "../../../models/run/record.js";
 import type { BrowserPresentationMode } from "../../../models/run/envelope.js";
 import type { AuthorityDatabase } from "../../storage/sqlite/authority-database.js";
 import { parseRunWorkbookReference } from "../../../models/dashboard/workbooks.js";
+import { StandaloneOcrCanonicalInput } from "../../../models/workflows/standalone-ocr/input.js";
 import { interruptedRetainedSteps, isInterruptedRerunSource } from "./recovery-plan.js";
 import { RunContinuationRefusedError } from "../../storage/sqlite/run-continuation.js";
 import { serveRunProjection, type ServedRunProjection } from "../projections/served-run-projection.js";
 import { SourceRefused, refuse, readSource, type RerunValuesDependencies, type ValueSource } from "./rerun-value-source.js";
 import { childSteps, nodeFacts, type NodeFact } from "./rerun-value-steps.js";
 import { readProtection, containsProtected, mappedValues, typedOmissions, projectedInput, type ProtectedSource } from "./rerun-value-input.js";
+import { standaloneOcrSourceEvidence, verifyInterruptedStandaloneOcrPdf } from "./standalone-ocr-rerun.js";
 
 export function sourceBrowserMode(repositories: AuthorityDatabase["authority"], { envelope }: RunRecord): BrowserPresentationMode | undefined {
   if (envelope.browserMode !== undefined) return envelope.browserMode;
@@ -76,25 +78,36 @@ function timelineSteps({ descriptor, older }: ValueSource, facts: ReadonlyMap<st
   return steps;
 }
 
+function sourceSpreadsheets(source: ProtectedSource, sourceInput: RerunValuesSnapshot["sourceInput"]) {
+  const { run, repositories, descriptor, deps } = source;
+  if (descriptor.canonicalInput === StandaloneOcrCanonicalInput) {
+    if (!isInterruptedRerunSource(repositories, run)) {
+      if (sourceInput.state !== "available") refuse("source-invalid");
+      return standaloneOcrSourceEvidence(repositories, run, descriptor, deps.verifyOcrRerunPdf).spreadsheets;
+    }
+    verifyInterruptedStandaloneOcrPdf(repositories, run, descriptor, deps.verifyOcrRerunPdf);
+  }
+  return (run.input.workbookReferences ?? []).flatMap((bound) => {
+    const { request: picked, snapshot } = parseRunWorkbookReference(bound);
+    return snapshot.worksheets.map(({ sheetId }) => ({ typeId: picked.typeId, libraryId: snapshot.libraryId, sheetId }));
+  });
+}
+
 function projectedValues(source: ProtectedSource): { state: "available"; snapshot: ServedRunProjection<RerunValuesSnapshot> } {
   const { run, descriptor, repositories, request, lifecycle, older } = source;
+  const input = projectedInput(source);
+  const spreadsheets = sourceSpreadsheets(source, input.sourceInput);
   const facts = nodeFacts(source);
   const transactions = transactionEvidence(source, facts);
   const values = mappedValues(source, facts);
   const steps = timelineSteps(source, facts);
   const { children, failedMembers } = childSteps(source);
-  const typed = typedOmissions(source);
-  const sourceInput = projectedInput(source);
-  const references = run.input.workbookReferences ?? [];
-  const spreadsheets = references.flatMap((bound) => {
-    const { request: picked, snapshot } = parseRunWorkbookReference(bound);
-    return snapshot.worksheets.map(({ sheetId }) => ({ typeId: picked.typeId, libraryId: snapshot.libraryId, sheetId }));
-  });
+  const typed = input.failedDownloads === undefined ? typedOmissions(source) : [];
   const browserMode = sourceBrowserMode(repositories, run);
   const retainedSteps = !older && isInterruptedRerunSource(repositories, run) && run.envelope.parent === undefined
     ? interruptedRetainedSteps(repositories, descriptor, run) : undefined;
   return { state: "available", snapshot: serveRunProjection(RerunValuesSnapshotSchema, {
-    sourceInput,
+    ...input,
     source: { runId: request.runId, version: run.version, workflow: descriptor.id,
       descriptorVersion: run.envelope.descriptorVersion, contractFingerprint: run.envelope.contractFingerprint, outcome: lifecycle.outcome,
       dryRun: run.envelope.dryRun, priority: run.envelope.priority, ...(browserMode === undefined ? {} : { browserMode }) },

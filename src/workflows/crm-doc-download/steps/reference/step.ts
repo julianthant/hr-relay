@@ -80,7 +80,8 @@ export function buildReference(author: WorkflowAuthor<typeof CrmDocDownloadInput
   const call = reuseTask(group, { id: "workbook-reference", contract: ReadWorkbookReference, replay: "checkpoint" },
     (input: z.output<typeof CrmDocumentRecordsSchema>) => ({ typeId: ONBOARDING_ROSTER_TYPE_ID, keys: crmDocumentReferenceKeys(input) }));
   const reference = author.task(call.identity, [search.records], ({ outputs }) => call.bind({ input: outputs["document-records"] }));
-  const rows = author.task(entries.task("document-rows", ReadCrmDocumentRows, { replay: "checkpoint" }), [search.records, reference], ({ outputs }) => ({
+  const rows = author.task(entries.task("document-rows", ReadCrmDocumentRows, { replay: "checkpoint" }), [search.records, reference], ({ input, outputs }) => ({
+    ...(input.sourceRows === undefined ? {} : { sourceRows: input.sourceRows }),
     records: outputs["document-records"],
     sources: outputs["workbook-reference"].sources.map(source => CrmDocumentReferenceSourceSchema.parse({
       referenceDigest: source.referenceDigest, reference: decodeWorkbookReference(source.reference),

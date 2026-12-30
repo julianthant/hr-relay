@@ -1,6 +1,6 @@
 import { expect, it } from "vitest";
 import { demoPeople, demoPersonName, demoPlan, previewSeedPlan } from "../../../scripts/seeds/everyday-runs.js";
-import { demoRunInput } from "../../../scripts/seeds/everyday.js";
+import { demoRunInput, everydayHistory } from "../../../scripts/seeds/everyday.js";
 import { planCopySeed } from "../../../scripts/profiles/seed-copy.js";
 import { WORKFLOW_MODULES, workflowQueueCapabilities } from "../../../src/backend/app/registries/workflow-registry.js";
 import { COPY_HISTORY_SEED_BUILD } from "../../../src/backend/storage/sqlite/isolated-history-store.js";
@@ -9,14 +9,20 @@ import { SpanEventWireSchema } from "../../../src/models/events/span-wire.js";
 const seed = { now: new Date("2026-11-24T20:00:00.000Z"), existing: [], modules: WORKFLOW_MODULES, capabilities: workflowQueueCapabilities,
   profileId: "11111111-1111-4111-8111-111111111111", buildId: COPY_HISTORY_SEED_BUILD };
 
+function planSnapshot(plan: ReturnType<typeof planCopySeed>) {
+  const workflows = [...new Set(plan.runs.map(row => row.workflow))];
+  const runs = plan.runs.map(row => ({ ...row, workflow: workflows.indexOf(row.workflow) }));
+  return [JSON.stringify({ ...plan, runs }), ...workflows.map(workflow => JSON.stringify(workflow))];
+}
+
 it("names every demo run after a made-up person and records the values its finished steps read", () => {
   const copy = planCopySeed(seed);
-  const before = JSON.stringify(copy);
+  const before = planSnapshot(copy);
   const demo = demoPlan(planCopySeed({ ...seed, inputFor: demoRunInput }));
   const names = new Set<string>(demoPeople.map(([name]) => name));
 
   demoPlan(copy);
-  expect(JSON.stringify(copy)).toBe(before);
+  expect(planSnapshot(copy)).toEqual(before);
   expect(copy.runs.every(row => row.run.displayName?.startsWith("Synthetic ") === true)).toBe(true);
   for (const { run, events } of copy.runs) {
     expect(names).toContain(run.displayName);
@@ -54,6 +60,12 @@ it("records write-free preview runs as real headless runs and leaves notificatio
   expect(lookup.find(row => row.state === "needs-duo")?.run.displayName).toBe("Synthetic Morgan");
   expect(preview.readOnlyWorkflows).toContain("person-lookup");
   expect(preview.readOnlyWorkflows).not.toContain("separations");
+  for (const id of ["process-eid", "onbase-import", "emergency-contact", "comp-update"]) {
+    const rows = preview.runs.filter(row => row.workflow.id === id);
+    expect(rows.length).toBeGreaterThan(0);
+    expect(rows.every(row => row.run.envelope.dryRun && row.write === undefined)).toBe(true);
+    expect(preview.readOnlyWorkflows).not.toContain(id);
+  }
   expect(preview.notifications).toEqual([]);
   const separations = preview.runs.filter(row => row.workflow.id === "separations");
   expect(separations.some(row => row.write !== undefined && row.run.envelope.dryRun === false)).toBe(true);
@@ -76,5 +88,18 @@ it("plans an Oath Upload PDF preview without a ticket write or an approved signe
     expect(write).toBeUndefined();
     expect(run.input.parsed.value).toMatchObject({ fileName: "Oaths.pdf", roster: null, reading: { kind: "subscription" } });
     expect(run.input.parsed.value).not.toHaveProperty("approval");
+  }
+});
+
+it("keeps standalone OCR in everyday history with no saved roster binding", () => {
+  const history = everydayHistory(seed.now, seed.profileId).build([]);
+  const standalone = history.runs.filter(({ run }) => run.envelope.workflow === "standalone-ocr");
+
+  expect(history.readOnlyWorkflows).toContain("standalone-ocr");
+  expect(standalone.length).toBeGreaterThan(0);
+  for (const { run, write } of standalone) {
+    expect(run.input.parsed.value).toMatchObject({ rosterMode: "none", rosterChoice: "not-required", roster: null });
+    expect(run.input.workbookReferences).toBeUndefined();
+    expect(write).toBeUndefined();
   }
 });

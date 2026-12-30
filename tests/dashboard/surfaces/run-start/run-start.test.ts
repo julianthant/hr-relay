@@ -154,7 +154,8 @@ describe("a plan outlives nothing that shaped it, in the dialog", () => {
   it.each([false, true])("drops the plan for every choice and switch on the last page (Customize steps %s)", async customize => {
     const workflow = WORKFLOWS.find(entry => entry.workflowId === WORKFLOW_ID);
     assert.ok(workflow?.inputRun.state === "present");
-    const dryRuns = { ...workflow, inputRun: { ...workflow.inputRun, surface: { ...workflow.inputRun.surface, supportsDryRun: true } } };
+    const dryRuns = { ...workflow, launchModes: { state: "live" as const, supportsDryRun: true },
+    inputRun: { ...workflow.inputRun, surface: { ...workflow.inputRun.surface, supportsDryRun: true } } };
     const offered = () => [...document.querySelectorAll<HTMLInputElement>('.launch-content :is(input[type="radio"], [role="switch"], [role="checkbox"])')]
       .filter(node => !node.matches(":disabled") && !(node.type === "radio" && node.checked));
     const planned = async () => {

@@ -110,7 +110,7 @@ export function useRunStartDialog(props: RunStartDialogProps) {
   const checksStage = currentStage === "Start" || (!isRerun && currentStage === "Steps");
   const { duoNotSetUp, duoKeys } = props.settingsFix ?? {};
   const checks = useRunChecks(lifecycle.client, { workflowId: workflow?.workflowId, active: open && !hidden, duoNotSetUp, duoKeys,
-    prepare: checksStage, open, requiresOcr: requiresOcrOf(lifecycle, typedOcr) });
+    revision: lifecycle.view.checksRevision, prepare: checksStage, open, requiresOcr: requiresOcrOf(lifecycle, typedOcr) });
   const { fixCheck, recheck, releaseReviewFocus, settleReview } = useRunCheckNavigation(checks, props, lifecycle);
   useEffect(settleReview);
   const typedInputRef = useRef<HTMLTextAreaElement>(null);

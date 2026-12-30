@@ -1,3 +1,5 @@
+import { createCompensationOperations } from "./compensation-operation.js";
+import { createSctOperations } from "./salary-cost-transfer-operation.js";
 import { createUcpathHireOperations } from "./hire-operation.js";
 import { createUcpathOathOperations } from "./oath-operation.js";
 import { createUcpathPayPathOperations } from "./paypath-operation.js";
@@ -26,6 +28,7 @@ import type { Clock } from "../../../../rules/time/clock.js";
 import { systemClock } from "../../../../rules/time/clock.js";
 import type { UcpathJobSummaryRead } from "../../../../models/ui/ucpath-job-summary.js";
 import { searchPersonOrgOnPage } from "./person-org-operation.js";
+import { readTransactionEmployeeOnPage } from "./transaction-employee-operation.js";
 import { readExactTransactionOnPage } from "./transaction-findings-operation.js";
 import { readWorkforceJobSummaryOnPage } from "./workforce-job-summary-operation.js";
 import {
@@ -42,7 +45,7 @@ export interface UcpathPersonOrgOperations {
     assertCurrent: () => void,
     page: Page,
     input: z.output<typeof SearchPersonOrgInputSchema>,
-    retainAssignments?: true,
+    retainAssignments?: true | "work-study",
   ) => Promise<SearchPersonOrgOutput>;
   readonly readJobSummary: (
     assertCurrent: () => void,
@@ -59,8 +62,10 @@ const ucpathPersonOrgOperations: UcpathPersonOrgOperations = Object.freeze({
 
 function transactionOperations(assertCurrent: () => void, page: Page, clock: Clock,
   { smartHr, sweep }: { smartHr: UcpathSmartHrOperations; sweep: { emplId?: Eid } }):
-  Pick<UcpathStoreDriver, "readTransactionFindings" | "readExactTransaction" | "scanTerminationTransactions" | "stageTermination" | "stagePendingTerminationSweep" | "commit"> {
+  Pick<UcpathStoreDriver, "readTransactionEmployee" | "readTransactionFindings" | "readExactTransaction"
+    | "scanTerminationTransactions" | "stageTermination" | "stagePendingTerminationSweep" | "commit"> {
   return {
+    readTransactionEmployee: input => readTransactionEmployeeOnPage(assertCurrent, page, input),
     async readTransactionFindings(input) {
       assertCurrent();
       const result = await smartHr.readTransactionFindings(assertCurrent, page, input, nowIso(clock));
@@ -145,11 +150,14 @@ export function createUcpathPersonOrgDriver(
 ): UcpathStoreDriver {
   const sweep: { emplId?: Eid } = {};
   const hire = createUcpathHireOperations(assertCurrent, page, clock);
+  const sct = createSctOperations(assertCurrent, page, clock);
   const paypath = createUcpathPayPathOperations(assertCurrent, page, clock);
   return {
     ...hire,
     ...createUcpathOathOperations({ assertCurrent, page, clock }),
     ...paypath,
+    ...createCompensationOperations(assertCurrent, page, clock),
+    ...sct,
     ...createUcpathContactOperations(assertCurrent, page, clock),
     system: "ucpath",
     searchPersonMatch: async (input) => {
@@ -174,6 +182,6 @@ export function createUcpathPersonOrgDriver(
       assertCurrent();
       return result;
     },
-    ...navigation(assertCurrent, page, subjectReader(assertCurrent, page, { hire, paypath, sweep })),
+    ...navigation(assertCurrent, page, subjectReader(assertCurrent, page, { hire, paypath, sweep, sct })),
   };
 }

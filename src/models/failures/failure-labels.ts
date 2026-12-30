@@ -1,11 +1,8 @@
 import { ErrorCatalogCodeSchema, type ErrorCatalogCode } from "./error-catalog.js";
-
 const UNLISTED_STORAGE_FAILURES: ReadonlySet<ErrorCatalogCode> = new Set<ErrorCatalogCode>([
   "WORKBOOK_OPERATION_CONFLICT", "WORKBOOK_METADATA_UNSUPPORTED", "WORKBOOK_REVISION_UNAVAILABLE", "WORKBOOK_OUTPUT_SOURCE_UNAVAILABLE",
-  "WORKBOOK_STORAGE_FAILED", "WORKBOOK_STORAGE_CORRUPT", "WORKBOOK_NOT_FOUND", "WORKBOOK_INVALID", "WORKBOOK_VERSION_CONFLICT",
-  "WORKBOOK_PROVIDER_UNAVAILABLE",
+  "WORKBOOK_STORAGE_FAILED", "WORKBOOK_STORAGE_CORRUPT", "WORKBOOK_NOT_FOUND", "WORKBOOK_INVALID", "WORKBOOK_VERSION_CONFLICT", "WORKBOOK_PROVIDER_UNAVAILABLE",
 ]);
-
 const FAILURE_LABELS: Readonly<Partial<Record<ErrorCatalogCode, string>>> = {
   ADDRESS_CHOICE_UNRESOLVED: "Contact address not chosen",
   AMBIGUOUS_ACTION_LIST_MATCH: "Several Action List matches",
@@ -17,6 +14,7 @@ const FAILURE_LABELS: Readonly<Partial<Record<ErrorCatalogCode, string>>> = {
   BULK_CHILD_ERRORED: "Batch stopped at this person",
   CAPABILITY_UNAVAILABLE: "Something it needs is unavailable",
   COMMENTS_CHANGED_SINCE_READ: "Kuali comments changed",
+  COMPENSATION_RECONCILE_REQUIRED: "Compensation target differs",
   CONCURRENT_ACTIVE_EMPLOYMENTS: "Several active jobs",
   CONTACT_APPROVED_FIELDS_INVALID: "Approved contact incomplete",
   CONTACT_APPROVED_PLAN_CONFLICT: "Approved contacts conflict",
@@ -108,14 +106,10 @@ const FAILURE_LABELS: Readonly<Partial<Record<ErrorCatalogCode, string>>> = {
   ONBOARDING_NAME_UNRESOLVED: "Name parts unclear",
   ONBOARDING_WRITE_REVIEW_REFUSED: "Hire evidence incomplete",
   PAGE_OUT_OF_RANGE: "Page out of range",
-  PAYPATH_ALERT_SHOWN: "PayPath alert",
-  PAYPATH_HR_TASKS_NOT_SHOWN: "PayPath link missing",
-  PAYPATH_IDENTITY_UNREADABLE: "Employee name not shown",
-  PAYPATH_MULTIPLE_RECORDS: "Several job records",
-  PAYPATH_POSITION_ALREADY_DATED: "Position change already dated",
-  PAYPATH_POSITION_MISMATCH: "PayPath position changed",
-  PAYPATH_SEARCH_NOT_SHOWN: "PayPath search missing",
-  PAYPATH_SUBMIT_REFUSED: "Submit answered with alert",
+  PAYPATH_ALERT_SHOWN: "PayPath alert", PAYPATH_HR_TASKS_NOT_SHOWN: "PayPath link missing",
+  PAYPATH_IDENTITY_UNREADABLE: "Employee name not shown", PAYPATH_MULTIPLE_RECORDS: "Several job records",
+  PAYPATH_POSITION_ALREADY_DATED: "Position change already dated", PAYPATH_POSITION_MISMATCH: "PayPath position changed",
+  PAYPATH_SEARCH_NOT_SHOWN: "PayPath search missing", PAYPATH_SUBMIT_REFUSED: "Submit answered with alert",
   PAYROLL_TITLE_CODE_UNREADABLE: "Job code unreadable",
   PAYROLL_TITLE_UNREADABLE: "Job title unreadable",
   PERSON_LOOKUP_CRM_CHECK_FAILED: "CRM check failed",
@@ -129,6 +123,10 @@ const FAILURE_LABELS: Readonly<Partial<Record<ErrorCatalogCode, string>>> = {
   PERSON_LOOKUP_MULTIPLE_MATCHES: "Several people, none chosen",
   PERSON_LOOKUP_NOT_FOUND: "Person not found",
   PERSON_LOOKUP_UCPATH_SEARCH_FAILED: "UCPath search failed",
+  PROCESS_EID_NAME_MISMATCH: "Transaction name differs",
+  PROCESS_EID_ROSTER_CONFLICT: "Repeated roster transaction",
+  PROCESS_EID_ROSTER_INVALID: "Roster unreadable",
+  PROCESS_EID_TRANSACTION_UNREADABLE: "Transaction unreadable",
   PROVIDER_UNAVAILABLE: "Reading service unavailable",
   REASON_CODE_NOT_OFFERED: "Reason not offered",
   RELATIONSHIP_UNMAPPED: "Relationship not offered",
@@ -168,6 +166,9 @@ const FAILURE_LABELS: Readonly<Partial<Record<ErrorCatalogCode, string>>> = {
   TERMINATION_TYPE_OPTIONS_DRIFTED: "Termination types changed",
   TIMECARD_NAVIGATION_FAILED: "Timecard not opened",
   TIMECARD_RANGE_NOT_APPLIED: "Date range not applied",
+  WORK_STUDY_CLOCK_IN: "Work-Study clock-in unverified",
+  WORK_STUDY_ASSIGNMENT: "Work-Study employment unverified",
+  WORK_STUDY_DATE: "Work-Study date needs review",
   TIMECARD_UNREADABLE: "Timecard unreadable",
   TOO_MANY_PAGES: "PDF too long",
   TRANSACTION_NOT_REVIEWED: "Transaction not reviewed",
@@ -193,7 +194,6 @@ export function isUnlistedStorageFailure(code: string): boolean {
   const registered = ErrorCatalogCodeSchema.safeParse(code);
   return registered.success && UNLISTED_STORAGE_FAILURES.has(registered.data);
 }
-
 export function operatorFailureLabel(code: string): string | undefined {
   const registered = ErrorCatalogCodeSchema.safeParse(code);
   return registered.success ? FAILURE_LABELS[registered.data] : undefined;

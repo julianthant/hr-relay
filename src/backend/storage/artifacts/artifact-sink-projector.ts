@@ -1,11 +1,13 @@
-import { asyncFileStatus, asyncDescriptorStatus, privateFileNumber } from "../file-identity.js";
+import { asyncFileStatus, asyncDescriptorStatus, privateFileNumber, sameDirectory } from "../file-identity.js";
+import { readPrivateFile } from "../configuration/credential-safe-file.js";
 import { mkdir, open, realpath, unlink } from "node:fs/promises";
 import { dirname } from "node:path";
 import { hasUnprovedSourceClosure, retainAuthoritySourceClosure } from "../source-closure.js";
 import type { ArtifactOutboxStorageRecord } from "../sqlite/storage-records.js";
 import type { Clock } from "../../../rules/time/clock.js";
 import type { AuthorityRepositories } from "../sqlite/authority-repositories.js";
-import { ArtifactSinkConflictError, type ArtifactSink } from "./artifact-sink.js";
+import { assertCrmLockAvailable, isCrmArchive, releaseCrmArchiveLock } from "./crm-archive-stages.js";
+import { ArtifactSinkConflictError, type ArtifactSink, type ArtifactSinkProjectionRequest } from "./artifact-sink.js";
 
 
 export class ArtifactSinkBusyError extends Error {
@@ -46,27 +48,57 @@ async function openSinkLock(row: ArtifactOutboxStorageRecord, lockPath: string) 
   return { handle, identity };
 }
 
+function assertOwnerRecord(lockPath: string, identity: { dev: number | bigint; ino: number | bigint }, bytes: Buffer) {
+  const owner = readPrivateFile(lockPath, { label: "lock", maxBytes: bytes.length });
+  if (!owner?.bytes.equals(bytes) || !sameDirectory(owner.identity, { device: identity.dev, inode: identity.ino })) {
+    throw new Error("artifact-sink-lock-custody-changed");
+  }
+}
+
 const withSinkLock = async <Result>(options: ArtifactSinkProjectorOptions, row: ArtifactOutboxStorageRecord, sink: ArtifactSink,
-  work: (lockPath: string, assertCurrent: () => Promise<void>) => Promise<Result>): Promise<Result> => {
-  options.assertCurrent?.(); await mkdir(options.lockDir, { recursive: true }); options.assertCurrent?.();
+  work: (lock: Pick<ArtifactSinkProjectionRequest, "lockPath" | "assertCurrent" | "recordStage">) => Promise<Result>): Promise<Result> => {
+  const assertCurrent = () => { options.assertCurrent?.(); };
+  assertCurrent();
+  await mkdir(options.lockDir, { recursive: true });
+  assertCurrent();
   const lockPath = await sink.writerLockPath(row), directory = dirname(lockPath), parent = await asyncFileStatus(directory);
   const { handle, identity } = await openSinkLock(row, lockPath);
-  const assertCurrent = () => { options.assertCurrent?.(); };
+  const crm = isCrmArchive(row);
+  let record = "";
   const assertLock = async () => {
-    assertCurrent(); const current = await asyncFileStatus(lockPath), currentParent = await asyncFileStatus(directory);
+    assertCurrent();
+    const current = await asyncFileStatus(lockPath), currentParent = await asyncFileStatus(directory);
     if (current.isSymbolicLink() || current.dev !== identity.dev || current.ino !== identity.ino || privateFileNumber(current.nlink) !== 1
       || currentParent.dev !== parent.dev || currentParent.ino !== parent.ino || await realpath(directory) !== directory) throw new Error("artifact-sink-lock-custody-changed");
+    if (crm) assertOwnerRecord(lockPath, identity, Buffer.from(record));
     assertCurrent();
+  };
+  const writeRecord = async (entry: string) => {
+    await handle.writeFile(entry);
+    record += entry;
   };
   let result: { value: Result } | undefined, primary: { error: unknown } | undefined;
   try {
-    await handle.writeFile(`${String(process.pid)}\n${options.clock.now().toISOString()}\n`); await assertLock();
-    result = { value: await work(lockPath, assertLock) }; await assertLock();
+    if (crm) assertCrmLockAvailable(lockPath);
+    const recordStage = async ({ dev, ino }: { dev: number | bigint; ino: number | bigint }) => {
+      await assertLock();
+      await writeRecord(`${String(dev)}:${String(ino)}\n`);
+      await handle.sync();
+      await assertLock();
+    };
+    await writeRecord(`${String(process.pid)}\n${options.clock.now().toISOString()}\n${crm ? row.outboxId + "\n" : ""}`);
+    await assertLock();
+    result = { value: await work({ lockPath, assertCurrent: assertLock, ...(crm ? { recordStage } : {}) }) };
+    await assertLock();
   } catch (error) { primary = { error }; }
   if (primary !== undefined && hasUnprovedSourceClosure(primary.error)) throw retainAuthoritySourceClosure([primary.error], { directory: { handle, lockPath } });
   try { await handle.close(); }
   catch (error) { throw retainAuthoritySourceClosure(primary === undefined ? [error] : [primary.error, error], { directory: { handle, lockPath } }); }
-  try { await assertLock(); await unlink(lockPath); }
+  try {
+    await assertLock();
+    if (crm) releaseCrmArchiveLock(lockPath, identity, Buffer.from(record), row.outboxId);
+    else await unlink(lockPath);
+  }
   catch (error) { throw retainAuthoritySourceClosure(primary === undefined ? [error] : [primary.error, error], { directory: { lockPath } }); }
   if (primary !== undefined) throw primary.error;
   if (result === undefined) throw new Error("artifact-sink-result-missing");
@@ -86,7 +118,7 @@ function pendingProjection(options: ArtifactSinkProjectorOptions, row: ArtifactO
 }
 
 async function projectLocked(options: ArtifactSinkProjectorOptions, row: ArtifactOutboxStorageRecord, sink: ArtifactSink,
-  { lockPath, assertCurrent, settle, outboxId }: { lockPath: string; assertCurrent: () => Promise<void>; settle: (() => void) | undefined; outboxId: string }) {
+  { lock, settle, outboxId }: { lock: Pick<ArtifactSinkProjectionRequest, "lockPath" | "assertCurrent" | "recordStage">; settle: (() => void) | undefined; outboxId: string }) {
   if (!pendingProjection(options, row, outboxId, settle)) return false;
   const head = options.authority.artifactSinkHeads.get(row.sinkId);
   const identity = { sinkId: row.sinkId, updateId: row.outboxId, expectedGeneration: head?.generation ?? 0 };
@@ -96,7 +128,7 @@ async function projectLocked(options: ArtifactSinkProjectorOptions, row: Artifac
     let prepared = false;
     const version = options.authority.generatedArtifacts.get(`sink:${row.sinkId}`)?.versions.at(-1);
     const previousArtifact = version?.state === "verified" ? version.artifact : undefined;
-    const { contentSha256, artifact } = await sink.project({ row, head, previousArtifact, lockPath, assertCurrent, prepare: (artifact) => {
+    const { contentSha256, artifact } = await sink.project({ row, head, previousArtifact, ...lock, prepare: (artifact) => {
       publication.prepare({ ...identity, artifact });
       prepared = true;
     }, assertPrepared: artifact => publication.assertPrepared({ ...identity, artifact }) });
@@ -142,8 +174,8 @@ export function createArtifactSinkProjector(options: ArtifactSinkProjectorOption
             `no ${row.sinkId} sink is composed; a blocking projection cannot proceed without its sink`,
           );
         }
-        const settled = await withSinkLock(options, row, sink, (lockPath, assertCurrent) =>
-          projectLocked(options, row, sink, { lockPath, assertCurrent, settle, outboxId }));
+        const settled = await withSinkLock(options, row, sink, lock =>
+          projectLocked(options, row, sink, { lock, settle, outboxId }));
         if (settled) projected += 1;
       }
       return Object.freeze({ projected });

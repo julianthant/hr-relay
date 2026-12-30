@@ -110,8 +110,12 @@ For a new operator workflow:
    the proof takes different inputs. Reference typed build results directly, never search the
    parent graph by group key or entry id. Declare proof result dependencies in the step module.
    Add `records` when Records should name the person, as in [Records declaration](#records-declaration).
-3. Add one line to `src/workflows/registry.ts`: put operator-started registrations in `PUBLIC_WORKFLOWS` in Run picker order. Use `ASSISTANT_ONLY_WORKFLOWS` with `surfaces.inputRun.assistantOnly: true` for Assistant-only entries and `CHILD_ONLY_WORKFLOWS` for workflows admitted through delegation. `src/backend/app/registries/workflow-registry.ts` composes each entry
-   against the task-store inventory; a store or contract that does not bind fails at startup.
+3. In `src/workflows/registry.ts`, put operator starts in `PUBLIC_WORKFLOWS` in Run picker order.
+   Use `ASSISTANT_ONLY_WORKFLOWS` with `surfaces.inputRun.assistantOnly: true` for Assistant starts.
+   Register delegated workflows directly in `CHILD_ONLY_WORKFLOWS` in
+   `src/backend/app/registries/workflow-registrations.ts`. Import each registration from its own index.
+   `src/backend/app/registries/workflow-bindings.ts` composes each entry against the task-store
+   inventory. A store or contract that does not bind fails at startup.
 4. Add the workflow's failure codes to `src/models/failures/error-catalog.ts`.
 5. Record copied source provenance, acceptance evidence and unfinished checks in the brief's
    evidence folder.
@@ -154,7 +158,7 @@ Harnesses derived from the step definitions in `index.ts` enter `STEP_PROOF_MODU
 They do not enter the operator tuple or picker.
 A group without a harness needs no step folder.
 
-List delegated-only workflows in `CHILD_ONLY_WORKFLOWS` in `src/workflows/registry.ts`, outside
+List delegated-only workflows in `CHILD_ONLY_WORKFLOWS`, outside
 `PUBLIC_WORKFLOWS`. Give them no start surface.
 The registry resolves a child only for a parent that declares its delegation edge. A child may
 remain registered without a parent; I-9 Lookup uses this shape.
@@ -541,8 +545,10 @@ a rule for mixed statuses. The request authorizes reads and a new workbook.
 
 **Prepare the subjects.** Resolve missing IDs with Person Lookup where possible and submit each
 confirmed ID once. Keep the original worksheet and row numbers for manual reconciliation.
-The keyed workbook reader needs the submitted IDs. Taking every roster row as a run subject
-is a missing capability.
+The keyed workbook reader needs the submitted IDs. For a worksheet-only start, see
+[Process EID](../../src/workflows/process-eid/workflow.ts). Its `worksheetInput` supplies the
+parser value internally. The operator picks mapped worksheets and Relay captures every row
+in `all` mode, including any mapped `optionalFields`.
 
 **Reuse the contracts.**
 
@@ -702,7 +708,6 @@ roster output and historical-status verification are also unimplemented.
 - Generic Assistant starts and reruns that accept a required spreadsheet selection. Emergency
   Contact's PDF proposal uses its saved roster (§15).
 - Assistant duplicate review for a batch of employee IDs (§14).
-- A run that takes every row of a saved roster as its subjects.
 
 ## Activation
 

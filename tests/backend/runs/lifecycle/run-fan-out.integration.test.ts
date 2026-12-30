@@ -40,6 +40,13 @@ async function openDatabase(profile?: Awaited<ReturnType<typeof createBoundProfi
   return database;
 }
 
+function fanOutService(database: AuthorityDatabase, clock = manualClock(new Date(NOW))) {
+  return new RunRecordService({
+    database, clock, ids: sequentialIdFactory("a"), publishQueued: () => {},
+    resolveDescriptor: id => id === personLookupDescriptor.id ? personLookupDescriptor : undefined,
+  });
+}
+
 function plannedEntry(eid: string) {
   return {
     itemId: deriveItemId("person-lookup", `eid:${eid}`),
@@ -49,7 +56,7 @@ function plannedEntry(eid: string) {
     parsedInput: {
       protectedBindings: [],
       schemaHash: deriveSchemaHash(PersonLookupCanonicalInput, "output"),
-      value: { emplId: eid, keepNonHdh: false, includeCrmDates: false },
+      value: PersonLookupInput.parse({ emplId: eid }),
     },
   };
 }
@@ -83,7 +90,7 @@ describe("fanOutQueuedRuns", () => {
     const profile = await createBoundProfileFixture();
     const database = await openDatabase(profile);
     const clock = manualClock(new Date(NOW));
-    const lifecycle = new RunRecordService({ database, clock, ids: sequentialIdFactory("a"), publishQueued: () => {} });
+    const lifecycle = fanOutService(database, clock);
     const descriptor = { ...personLookupDescriptor, enqueue: "supersede-active" as const };
     const seed = (sessionId: string, eid: string) => database.withAuthorityTransaction(repositories => fanOutQueuedRuns(
       repositories, lifecycle, message => { throw new Error(message); }, {
@@ -130,7 +137,7 @@ describe("fanOutQueuedRuns", () => {
 
   it("refuses to adopt an existing session id and enqueues nothing for it", async () => {
     const database = await openDatabase();
-    const lifecycle = new RunRecordService({ database, clock: manualClock(new Date(NOW)), ids: sequentialIdFactory("a"), publishQueued: () => {} });
+    const lifecycle = fanOutService(database);
     const sessionId = "bbbbbbbb-0007-4000-8000-000700000000";
     const fanOut = (commandId: string, eid: string) => database.withAuthorityTransaction(repositories => fanOutQueuedRuns(
       repositories, lifecycle, message => { throw new Error(message); }, {
@@ -152,7 +159,7 @@ describe("fanOutQueuedRuns", () => {
 
   it("refuses a later active item and leaves none of the fan-out enqueued", async () => {
     const database = await openDatabase();
-    const lifecycle = new RunRecordService({ database, clock: manualClock(new Date(NOW)), ids: sequentialIdFactory("a"), publishQueued: () => {} });
+    const lifecycle = fanOutService(database);
     const fanOut = (sessionId: string, eids: readonly string[]) => database.withAuthorityTransaction(repositories => fanOutQueuedRuns(
       repositories, lifecycle, message => { throw new Error(message); }, {
         descriptor: personLookupDescriptor,
@@ -174,7 +181,7 @@ describe("fanOutQueuedRuns", () => {
 
   it("refuses a retired archive relaunch before opening a session", async () => {
     const database = await openDatabase();
-    const lifecycle = new RunRecordService({ database, clock: manualClock(new Date(NOW)), ids: sequentialIdFactory("a"), publishQueued: () => {} });
+    const lifecycle = fanOutService(database);
     const sessionId = "bbbbbbbb-0011-4000-8000-001100000000";
     const refusals: unknown[] = [];
 
@@ -201,7 +208,7 @@ describe("fanOutQueuedRuns", () => {
     );
     databases.push(database);
     assert.equal(database.authority.runtimeConfig.get(), undefined);
-    const lifecycle = new RunRecordService({ database, clock: manualClock(new Date(NOW)), ids: sequentialIdFactory("a"), publishQueued: () => {} });
+    const lifecycle = fanOutService(database);
 
     assert.throws(() => database.withAuthorityTransaction(repositories => fanOutQueuedRuns(
       repositories, lifecycle, message => { throw new Error(message); }, {
@@ -219,7 +226,7 @@ describe("fanOutQueuedRuns", () => {
     const stepOmissions = [{ step: "kronos-timecard", facts: { lastDayWorked: "06/18/2026", separationDate: "06/19/2026" } }];
     database.withAuthorityTransaction((repositories) => fanOutQueuedRuns(
       repositories,
-      new RunRecordService({ database, clock: manualClock(new Date(NOW)), ids: sequentialIdFactory("a"), publishQueued: () => {} }),
+      fanOutService(database),
       (message) => { throw new Error(message); },
       {
         descriptor: personLookupDescriptor,
@@ -238,7 +245,7 @@ describe("fanOutQueuedRuns", () => {
     const database = await openDatabase();
     database.withAuthorityTransaction((repositories) => fanOutQueuedRuns(
       repositories,
-      new RunRecordService({ database, clock: manualClock(new Date(NOW)), ids: sequentialIdFactory("a"), publishQueued: () => {} }),
+      fanOutService(database),
       (message) => { throw new Error(message); },
       {
         descriptor: personLookupDescriptor,

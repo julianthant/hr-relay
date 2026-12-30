@@ -1,19 +1,16 @@
 import type { ComponentProps } from "react";
-import { TriangleAlert } from "lucide-react";
-import { FailureNotice, NoticeLine } from "../../ds/primitives/failure-notice.js";
+import { FailureNotice } from "../../ds/primitives/failure-notice.js";
 import { RunList, RunListRow } from "../../ds/primitives/run-list.js";
-import { Banner, Button, Tooltip, DialogBody, KeyValueList, Skeleton, Table, TBody, TD, TH, THead, TR } from "../../ds/ui.js";
+import { Banner, DialogBody, KeyValueList, Skeleton } from "../../ds/ui.js";
 import { SYSTEM_NAME } from "../../../models/dashboard/status-vocabulary.js";
 import { LoadingRegion } from "../shared/loading/loading.js";
 import type { RunCheckRow } from "./run-checks-model.js";
 import { RunChecksStage } from "./run-checks.js";
-import type { RunStartNoticeText } from "./run-start-launch-view.js";
 import type { RunDialogView } from "./run-dialog-view.js";
 import * as launchDraft from "./run-launch-draft-model.js";
 import * as launchOptions from "./run-launch-draft-options.js";
 import { RunChoice, RunOptionsLayout, RunSwitchRow } from "./run-launch-layout.js";
-import { RunStartInput } from "./run-start-input.js";
-import { workbookRowLookupText, workbookRowsRunCount } from "./run-workbook-rows-model.js";
+import { RunStartInput, WorksheetRows } from "./run-start-input.js";
 import { typedDateControls, typedInputMode, usDateText } from "./run-start-typed-draft.js";
 import { pdfRunSelectValue, pdfRunSwitchValue } from "./run-start-pdfs.js";
 import { RunStartSteps } from "./run-start-steps.js";
@@ -35,19 +32,20 @@ function typedDateFacts({ input: { draft, typedValues }, typedDeclaration }: Run
   });
 }
 
-function referenceFacts({ input: { pdfSurface, draft: { referenceSelections }, spreadsheets: { library, requiredTypes } } }: RunDialogView): Fact[] {
+function referenceFacts({ input: { pdfSurface, draft: { referenceSelections }, spreadsheets: { library, requiredTypes, rosterChoice } } }: RunDialogView): Fact[] {
   return (pdfSurface === undefined ? [] : requiredTypes).flatMap(typeId => {
     const selection = referenceSelections[typeId];
     const chosen = library.catalog.find(entry => entry.libraryId === selection?.libraryId);
     if (selection === undefined || chosen === undefined) return [];
-    return [{ key: "Reference spreadsheet", value: chosen.name }];
+    const names = rosterChoice ? chosen.worksheets.filter(sheet => selection.sheetIds.includes(sheet.id)).map(sheet => sheet.name) : [];
+    return [{ key: "Reference spreadsheet", value: [chosen.name, ...names].join(" · ") }];
   });
 }
 
 function launchFieldFacts({ launchFields, input: { pdfInput } }: RunDialogView): Fact[] {
   return launchFields.flatMap(field => {
     if (field.kind === "boolean") return [];
-    const option = field.options.find(candidate => candidate.value === pdfInput.picks[field.field]);
+    const option = field.options.find(candidate => candidate.value === pdfRunSelectValue(field, pdfInput.picks));
     return option === undefined ? [] : [{ key: field.label, value: option.label }];
   });
 }
@@ -106,9 +104,21 @@ function LaunchFieldRow({ field, view }: { field: RunDialogView["launchFields"][
   </RunListRow>;
 }
 
+function LaunchFields({ view }: { view: RunDialogView }) {
+  return view.launchFields.map(field => <LaunchFieldRow key={field.field} field={field} view={view} />);
+}
+
+function InputSection({ view, update }: { view: RunDialogView; update: SectionActions["update"] }) {
+  return <>
+    {!view.isRerun && view.input.spreadsheets.rosterChoice && <RunList label="Document options"><LaunchFields view={view} /></RunList>}
+    <RunStartInput view={view.input} referencesOnly={view.isRerun} update={update} />
+  </>;
+}
+
 function StartOptions({ view, actions }: { view: RunDialogView; actions: SectionActions }) {
-  const { isRerun, customizeSteps, defaultStepKeys, priority, browserMode, supportsDryRun, dryRun, launchFields, input: { workflow, workflowId, sending } } = view;
+  const { isRerun, customizeSteps, defaultStepKeys, priority, browserMode, supportsDryRun, dryRun, input: { workflow, workflowId, sending } } = view;
   const { update, setCustomizeSteps } = actions;
+  const { hold } = view;
   const changeCustomizeSteps = (next: boolean) => {
     setCustomizeSteps(next);
     update(current => ({ ...(next ? current : launchDraft.leaveCustomization(current, workflow)),
@@ -118,56 +128,23 @@ function StartOptions({ view, actions }: { view: RunDialogView; actions: Section
     browserMode={browserMode} onBrowserModeChange={next => update(current => launchOptions.changeBrowserMode(current, next))}
     flags={<>
       {!isRerun && <RunSwitchRow label="Customize steps" locked={sending} checked={customizeSteps} onChange={changeCustomizeSteps} />}
-      {!isRerun && supportsDryRun && <RunSwitchRow label="Dry run" note={view.input.pdfSurface ? "No submission or saving" : "No submission"}
-        locked={sending} checked={dryRun}
+      {(hold !== undefined || !isRerun && supportsDryRun) && <RunSwitchRow label="Dry run" note={hold ?? (view.input.pdfSurface ? "No submission or saving" : "No submission")}
+        locked={sending || hold !== undefined && (dryRun || !supportsDryRun)} checked={dryRun}
         onChange={next => update(current => launchOptions.changeDryRun(current, next))} />}
-      {launchFields.map(field => <LaunchFieldRow key={field.field} field={field} view={view} />)}
+      {!view.input.spreadsheets.rosterChoice && <LaunchFields view={view} />}
     </>} />;
 }
 
-function omittedText(steps: readonly string[]): string {
-  return steps.length === 0 ? "no steps" : steps.join(", ");
+function confirmationFacts(view: RunDialogView) {
+  if (!view.onLastStage) return null;
+  const items = [...typedDateFacts(view), ...referenceFacts(view), ...launchFieldFacts(view)];
+  return items.length > 0 && <KeyValueList items={items} />;
 }
 
-function SkippedWorkbookRows({ view }: { view: RunDialogView }) {
-  const { savedRows: { workbookRows }, preview } = view.input;
-  if (workbookRows.state !== "ready") return null;
-  const rows = workbookRows.choices;
-  const skipped = rows.length - workbookRowsRunCount(rows, preview);
-  if (skipped === 0) return null;
-  const skippedRows = rows.filter(choice => workbookRowLookupText(choice, preview).startsWith("Skipped:"));
-  return <section aria-label="Skipped spreadsheet rows" className="launch-section">
-    <p role="status">{`${skipped} skipped`}</p>
-    <Table label="Skipped spreadsheet rows" on="panel" density="tight"><THead><TR><TH>Source row</TH><TH>Lookup key</TH></TR></THead><TBody>{skippedRows.map(choice => <TR key={JSON.stringify([choice.sheetId, choice.rowId])}>
-      <TD>{choice.sourceLabel}</TD>
-      <TD className="break-all">{workbookRowLookupText(choice, preview)}</TD></TR>)}</TBody></Table>
-  </section>;
-}
-
-function PlanSection({ view }: { view: RunDialogView }) {
-  const { expiredPlan, omissionMismatch, sentOmittedSteps, planOmittedSteps } = view;
-  return <section id="run-start-plan" aria-label="Plan" className="flex flex-col gap-[var(--ds-space-cozy)]">
-    {expiredPlan && <p className="text-body text-ui-secondary">The plan expired and was rebuilt. Review it again.</p>}
-    {omissionMismatch && <FailureNotice form="row" sentence={`You omitted ${omittedText(sentOmittedSteps)}, but the plan omits ${omittedText(planOmittedSteps)}.`} />}
-  </section>;
-}
-
-export function RunStartNotice({ view, notice, onGoToQueue }: {
-  view: RunDialogView; notice: RunStartNoticeText | null; onGoToQueue: () => void;
-}) {
-  const { unanswered, error, planRefusal } = view;
-  const { name, sentence, prefix, queue } = planRefusal ?? {};
-  return <div className="flex min-h-[60px] shrink-0 flex-col gap-2 px-5 pt-3">
-    {unanswered && <Banner form="row" title="The run may have started, check the Queue first" />}
-    {error !== null && <FailureNotice form="row" sentence={error} />}
-    {name !== undefined ? <NoticeLine live="alert" form="row" icon={<TriangleAlert className="text-ui-muted" />}
-      title={<span className="flex gap-1 whitespace-nowrap">{prefix && `${sentence} `}<Tooltip content={name} variant="wrap" whenCut>
-        <span role="group" aria-label={name} tabIndex={0} className="ds-focus truncate">{name}</span>
-      </Tooltip>{!prefix && ` ${sentence}`}</span>}
-      action={queue && <Button size="sm" variant="link" onClick={onGoToQueue}>Go to queue</Button>} />
-      : planRefusal && <FailureNotice form="row" sentence={planRefusal.sentence} />}
-    {notice !== null && <FailureNotice form="row" {...notice} />}
-  </div>;
+function confirmationRows({ onLastStage, input }: RunDialogView) {
+  if (!onLastStage) return false;
+  const { workbookRows } = input.savedRows;
+  return workbookRows.state === "ready" && <WorksheetRows rows={workbookRows.choices} preview={input.preview} />;
 }
 
 export function RunStartSections({ view, actions, reportRef }: { view: RunDialogView; actions: SectionActions; reportRef?: ComponentProps<typeof DialogBody>["ref"] }) {
@@ -175,21 +152,21 @@ export function RunStartSections({ view, actions, reportRef }: { view: RunDialog
   const { update, fixCheck, recheck } = actions;
   const { workflow, sending } = input;
   const stepLabel = stepLabelOf(steps);
-  const lastStageFacts = [...typedDateFacts(view), ...referenceFacts(view), ...launchFieldFacts(view)];
+  const facts = confirmationFacts(view);
   return (
     <DialogBody key={currentStage} ref={reportRef} className="launch-content @container">
       <SourceNotices view={view} actions={actions} />
-      <div className="launch-sections">
-        {showInput && <RunStartInput view={input} referencesOnly={isRerun} update={update} />}
+      <section className="launch-sections" {...(onLastStage && plan !== null ? { id: "run-start-plan", "aria-label": "Plan" } : {})}>
+        {showInput && <InputSection view={view} update={update} />}
         {onLastStage && <RepeatWarning view={view} stepLabel={stepLabel} />}
         {onLastStage && isRerun && warning === null && <FiledBySource view={view} stepLabel={stepLabel} />}
+        {input.spreadsheets.rosterChoice && facts}
         {currentStage === "Start" && <StartOptions view={view} actions={actions} />}
         {showSteps && workflow !== undefined && <RunStartSteps view={stepsView} workflow={workflow} isRerun={isRerun} sending={sending} stepLabel={stepLabel} update={update} />}
         {showChecks && <RunChecksStage checks={checks} onFix={fixCheck} onRecheck={recheck} />}
-        {onLastStage && lastStageFacts.length > 0 && <KeyValueList items={lastStageFacts} />}
-        {onLastStage && plan !== null && <PlanSection view={view} />}
-        {onLastStage && <SkippedWorkbookRows view={view} />}
-      </div>
+        {!input.spreadsheets.rosterChoice && facts}
+        {confirmationRows(view)}
+      </section>
     </DialogBody>
   );
 }

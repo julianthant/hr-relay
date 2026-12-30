@@ -1,3 +1,5 @@
+import { refuseCompensationOperations } from "./compensation-fake.js";
+import { unavailableSctOperations } from "./salary-cost-transfer-operation.js";
 import { refuseHireOperations } from "./hire-fake.js";
 import { refuseOathOperations } from "./oath-fake.js";
 import { refusePayPathOperations } from "./paypath-fake.js";
@@ -76,16 +78,24 @@ export function createDeterministicUcpathPersonOrgDriver(
   contactPage?: UcpathContactPagePort,
   contactSave?: UcpathContactSavePort,
 ): UcpathStoreDriver {
-  let screen: UcpathPersonOrgScreens = UCPATH_PERSON_ORG_SEARCH_SCREEN;
-  let eid: ReturnType<typeof EidSchema.parse> | undefined;
   return {
     ...refuseHireOperations(),
     ...refuseOathOperations(),
     ...refusePayPathOperations(),
+    ...refuseCompensationOperations(),
+    ...unavailableSctOperations,
     ...deterministicContactOperations(contactPage, contactSave),
     ...refuseUnimplementedSmartHrHalf("the Person Org fixture"),
     system: "ucpath",
     ...fixtureQueries(result, jobSummary),
+    ...personOrgNavigation(contactPage),
+  };
+}
+
+function personOrgNavigation(contactPage?: UcpathContactPagePort): Pick<UcpathStoreDriver, "goto" | "waitFor" | "fill" | "read" | "click"> {
+  let screen: UcpathPersonOrgScreens = UCPATH_PERSON_ORG_SEARCH_SCREEN;
+  let eid: ReturnType<typeof EidSchema.parse> | undefined;
+  return {
     async goto(nextScreen) {
       if (nextScreen !== UCPATH_PERSON_ORG_SEARCH_SCREEN && nextScreen !== UCPATH_PERSON_ORG_DETAIL_SCREEN) {
         throw new Error(`the Person Org fixture has no screen ${String(nextScreen)}`);

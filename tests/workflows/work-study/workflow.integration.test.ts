@@ -13,7 +13,7 @@ import { createReceiptService } from "../../../src/backend/runs/trust/receipt-se
 import { createWriteSequencer } from "../../../src/backend/runtime/writes/write-sequencer.js";
 import { createNoteTimelineWriter } from "../../../src/backend/storage/events/note-timeline-writer.js";
 import { createTransactionHistory } from "../../../src/backend/storage/sqlite/transaction-history.js";
-import { createDeterministicUcpathPersonOrgDriver } from "../../../src/backend/systems/ucpath/driver/fake.js";
+import { workStudyDrivers } from "../../support/fixtures/work-study-drivers.js";
 import { deterministicPayPathOperations } from "../../../src/backend/systems/ucpath/driver/paypath-fake.js";
 import { projectRunLogs } from "../../../src/dashboard/state/run-wiring-adapter.js";
 import { logPlainText } from "../../../src/dashboard/surfaces/run-detail/logs/log-feed-model.js";
@@ -66,9 +66,8 @@ type StartSelection = Pick<Parameters<ReturnType<typeof canonicalChildExecution>
 async function workStudyRun(options: Parameters<typeof deterministicPayPathOperations>[0] & { dryRun?: boolean; selection?: StartSelection } = {}) {
   const { dryRun, selection, ...paypathOptions } = options;
   const paypath = deterministicPayPathOperations({ read, ...paypathOptions });
-  const sessions = sessionFactoryHarness({ ucpath: () => ({
-    ...createDeterministicUcpathPersonOrgDriver(), ...paypath, readTransactionFindings: paypath.readTransactionFindings, read: paypath.read,
-  }) });
+  const sessions = sessionFactoryHarness(workStudyDrivers(paypath, selection?.stepOmissions?.some(item => item.step === "ucpath-auth")
+    ? { name: "Fixture, PayPath", positionNumber: "40012346" } : {}));
   const h = await world.executorHarness({ descriptor: compiled.descriptor, sessions });
   const { database, clock, path } = h.authority;
   const sequencer = createWriteSequencer({ lifecycle: testRunLifecycle(database, clock), stores: h.deps.stores, authority: database,
@@ -293,7 +292,7 @@ it.each([
 
 it("rechecks a parked PayPath Save after a compatible build change without clicking again", async () => {
   const paypath = deterministicPayPathOperations({ read, submit: "answer-lost" });
-  const sessions = sessionFactoryHarness({ ucpath: () => ({ ...createDeterministicUcpathPersonOrgDriver(), ...paypath }) });
+  const sessions = sessionFactoryHarness(workStudyDrivers(paypath));
   const f = await referenceWorld.fixture(compiled.descriptor, sessions);
   const reference = f.spreadsheet("Fall roster", "Awards", ["eid", "fullName"], [[INPUT.emplId, "Other, Person"]]);
   const review = await f.execute(f.start(INPUT, [reference]));
@@ -325,7 +324,7 @@ it("rechecks a parked PayPath Save after a compatible build change without click
 
 it("refuses a new PayPath Save approved under an earlier build", async () => {
   const paypath = deterministicPayPathOperations({ read });
-  const sessions = sessionFactoryHarness({ ucpath: () => ({ ...createDeterministicUcpathPersonOrgDriver(), ...paypath }) });
+  const sessions = sessionFactoryHarness(workStudyDrivers(paypath));
   const f = await referenceWorld.fixture(compiled.descriptor, sessions);
   const started = f.start(INPUT, []);
   build.id = "b".repeat(64);
@@ -340,7 +339,7 @@ it("refuses a new PayPath Save approved under an earlier build", async () => {
 
 it("rechecks a parked PayPath Save using the workbook capture held by the fenced run", async () => {
   const paypath = deterministicPayPathOperations({ read, submit: "answer-lost" });
-  const sessions = sessionFactoryHarness({ ucpath: () => ({ ...createDeterministicUcpathPersonOrgDriver(), ...paypath }) });
+  const sessions = sessionFactoryHarness(workStudyDrivers(paypath));
   const f = await referenceWorld.fixture(compiled.descriptor, sessions);
   const reference = f.spreadsheet("Fall roster", "Awards", ["eid"], [[INPUT.emplId]]);
   const preview = await f.execute(f.start(INPUT, [reference], true));
@@ -382,5 +381,7 @@ it.each<[string, Parameters<typeof deterministicPayPathOperations>[0], RegExp]>(
   assert.equal(f.commits(), 0);
   assert.deepEqual(f.intents, []);
   assert.equal(f.lifecycle, "terminal");
+  if (summary === PROBE_UNKNOWN) assert.equal(f.paypath.events.some(event => event.startsWith("prepare:")), false);
+  if (options.observedName !== undefined) assert.ok(f.paypath.events.some(event => event.startsWith("prepare:")));
   assert.equal(WorkStudyResultSchema.safeParse(f.stored?.result.value).success, false, "a refused person has no saved result");
 });

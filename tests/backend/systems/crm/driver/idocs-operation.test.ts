@@ -1,5 +1,6 @@
 // @vitest-environment jsdom
 import assert from "node:assert/strict";
+import { CrmSessionLost } from "../../../../../src/models/systems/crm/documents.js";
 import type { Frame } from "playwright";
 import { it } from "vitest";
 import { findCrmDocumentRecordOnPage, readCrmIdocsOnPage } from "../../../../../src/backend/systems/crm/driver/idocs-operation.js";
@@ -47,6 +48,7 @@ it("verifies displayed identity before fetching the mapped PDFs with the owned b
   assert.deepEqual(f.requests.map(request => new URL(request.url).searchParams.get("i")), ["0", "2"]);
   assert.ok(f.requests.every(request => request.maxRedirects === 0 && request.disposed));
   assert.ok(result.documents.every(doc => new TextDecoder().decode(doc.bytes).startsWith("%PDF-")));
+  for (const doc of result.documents) assert.match(new TextDecoder().decode(doc.bytes), /\(fixture document +\) Tj/u);
 });
 
 it("accepts an exact email with a proved blank EID and the verified viewer count element", async () => {
@@ -79,7 +81,7 @@ it("refuses a partly out-of-range explicit selection before downloading its firs
 it("refuses the batch and disposes the response when the viewer navigates during the final response", async () => {
   const f = await createCrmIdocsFixturePage();
   let viewerUrl = "https://crickportal-ext.bfs.ucsd.edu/iDocsForSalesforce/Content/pdfjs/web/PDFjsViewer.aspx?h=fixture-token&c=9";
-  const frame = { url: () => viewerUrl } as unknown as Frame;
+  const frame = { isDetached: () => false, url: () => viewerUrl } as unknown as Frame;
   const { request } = f.page.context();
   Object.assign(f.page, { frames: () => [frame], context: () => ({ request: { async get(url: string, config: { timeout: number; maxRedirects: number }) {
     const response = await request.get(url, config);
@@ -92,4 +94,49 @@ it("refuses the batch and disposes the response when the viewer navigates during
   await assert.rejects(readCrmIdocsOnPage(() => {}, f.page, subject), /CRM iDocs viewer changed/u);
   assert.equal(f.requests.length, 2);
   assert.ok(f.requests.every(request => request.disposed));
+});
+
+it("reads an explicit zero in the verified viewer URL without fetching a PDF", async () => {
+  const f = await createCrmIdocsFixturePage({ frameUrls: ["https://crickportal-ext.bfs.ucsd.edu/iDocsForSalesforce/Content/pdfjs/web/PDFjsViewer.aspx?h=fixture-token&c=0"] });
+  const result = await readCrmIdocsOnPage(() => {}, f.page, subject);
+  assert.equal(result.totalDocuments, 0);
+  assert.deepEqual(result.documents, []);
+  assert.deepEqual(f.requests, []);
+});
+
+it.each([
+  ["partial response", { status: 206 }, 1],
+  ["truncated second file", { secondBody: "%PDF-1.7 incomplete" }, 2],
+] as const)("rejects a %s and disposes every response", async (_reason, options, requests) => {
+  const f = await createCrmIdocsFixturePage(options);
+  await assert.rejects(readCrmIdocsOnPage(() => {}, f.page, subject), /PDF/u);
+  assert.equal(f.requests.length, requests);
+  assert.ok(f.requests.every(request => request.disposed));
+});
+
+it("distinguishes an expired document session from a failed file", async () => {
+  const f = await createCrmIdocsFixturePage({ status: 401 });
+  await assert.rejects(readCrmIdocsOnPage(() => {}, f.page, subject), CrmSessionLost);
+  assert.ok(f.requests[0]?.disposed);
+});
+
+it.each(["replaced", "detached", "duplicate", "identity"] as const)("refuses a %s viewer binding during the request even at the same URL", async change => {
+  const f = await createCrmIdocsFixturePage();
+  const [original] = f.page.frames();
+  assert.ok(original);
+  const { request } = f.page.context();
+  const alternate = createCrmHireFixturePage(() => ({ html: `<table><tbody><tr><th>UCPath Employee ID</th><td>10000001</td></tr>
+    <tr><th>UCSD Email Address</th><td>changed@example.test</td></tr><tr><th>Personal Email Address</th><td></td></tr></tbody></table>` }));
+  await alternate.page.goto(f.page.url());
+  Object.assign(f.page, { context: () => ({ request: { async get(url: string) {
+    const response = await request.get(url, { maxRedirects: 0 });
+    if (change === "identity") Object.assign(f.page, { locator: alternate.page.locator.bind(alternate.page) });
+    if (change === "detached") Object.assign(original, { isDetached: () => true });
+    if (change === "duplicate") Object.assign(f.page, { frames: () => [original, original] });
+    if (change === "replaced") Object.assign(f.page, { frames: () => [{ ...original }] });
+    return response;
+  } } }) });
+  await assert.rejects(readCrmIdocsOnPage(() => {}, f.page, subject), /viewer changed|identity mismatch/u);
+  assert.equal(f.requests.length, 1);
+  assert.ok(f.requests[0]?.disposed);
 });

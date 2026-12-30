@@ -244,12 +244,18 @@ describe("the write-proof redaction table (declared, never guessed)", () => {
       "i9/create-profile",
       "i9/create-remote-record",
       "kuali/save-separation-finalization",
+      "new-kronos/save-pay-rule",
       "servicenow/submit-inquiry",
       "ucpath/create-hire",
+      "ucpath/create-sct-redistribution",
       "ucpath/create-termination",
       "ucpath/delete-pending-terminations",
       "ucpath/save-oath-signature",
+      "ucpath/save-sct-draft",
+      "ucpath/save-sct-validation",
+      "ucpath/submit-compensation",
       "ucpath/submit-paypath-work-study",
+      "ucpath/submit-sct",
     ]);
   });
 });

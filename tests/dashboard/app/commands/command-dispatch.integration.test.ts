@@ -76,6 +76,7 @@ async function createHarness(): Promise<{
 
   const ids = sequentialIdFactory_m0("d");
   const lifecycle = new RunRecordService_m0({
+    resolveDescriptor: id => id === personLookupDescriptor_m0.id ? personLookupDescriptor_m0 : undefined,
     database,
     clock,
     ids,

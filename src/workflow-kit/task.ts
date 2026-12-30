@@ -92,7 +92,7 @@ export interface TaskCtxCommon<Codes extends readonly string[]> {
   readonly fail: (
     code: Codes[number],
     message: string,
-    options?: Readonly<{ subject?: string; transient?: boolean; cause?: unknown }>,
+    options?: Readonly<{ subject?: string; transient?: boolean; cause?: unknown; privateCause?: unknown }>,
   ) => never;
   readonly recordData: (point: DataPoint | readonly DataPoint[]) => void;
 }

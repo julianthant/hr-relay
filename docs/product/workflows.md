@@ -8,12 +8,16 @@ What a workflow is, which ones exist and how bigger workflows hand work to small
 | --- | --- | --- | --- |
 | Person Lookup | Finds an employee by name or employee ID and reports whether they are active | UCPath, CRM | Running |
 | Search Smart HR Transactions | Reads one employee’s Smart HR transactions by exact T-number, status, action or start-date range | UCPath | In review |
+| Kronos Pay Rules | Matches each employee ID to the July 2026 election roster, checks the current pay rule and verifies any change | New Kronos | In review |
+| Process EID | Checks missing employee IDs against Smart HR transactions and saves a separate result workbook | UCPath | Built |
 | Separations | Processes a separation request end to end: reads the request, checks timecards, files the termination, completes the request | Kuali, Kronos, UCPath | Running |
+| OnBase Import | Files approved Emergency Contact PDF pages without changing contacts | OnBase | Development only |
 | OnBase Document Lookup | Checks for Emergency Contact documents of that type by employee ID and reports whether retrieval proves an outcome | OnBase | In review |
 | Emergency Contact | Reads scanned emergency-contact forms, waits for my review, then updates each person's record and files the form | UCPath, OnBase | In review |
 | Onboarding | Pulls a new hire's onboarding record, finds them in UCPath and starts their I-9 | CRM, UCPath, I-9 Complete | In review |
 | I-9 Check | Checks a scanned I-9 packet against UCPath and looks up who signed Section 2 | UCPath, I-9 Complete | In review |
-| Work-Study | Plans and files one employee's work-study pay transaction, after checking it is not already filed | UCPath | In review |
+| Salary Cost Transfer | Checks payroll by employee, effective date and position | UCPath | Hidden, dry runs only |
+| Work-Study | Checks active employment, an In punch this Pacific month and duplicate transactions before filing in PayPath | UCPath, New Kronos | In review |
 | Oath Signature | Checks the signed oath in CRM and records one exact date for the employee in UCPath | CRM, UCPath | In review |
 | Oath Upload | Reads a scanned oath PDF, waits for my review, then previews the Oath Signature change for each approved signer | CRM, UCPath, ServiceNow | Dry run only |
 | CRM Document Download | Downloads the documents on an employee's onboarding record | CRM | Built |
@@ -22,6 +26,16 @@ What a workflow is, which ones exist and how bigger workflows hand work to small
 dashboard, and is waiting on a full dry run against the real systems and my sign-off before it
 touches real records. "Dry run only" means the dashboard offers it, but Relay refuses every live
 start. "Built" means the code is there and the dashboard does not offer it yet.
+
+Work-Study appears on development lists only. If PayPath refuses a date, a dry run can preview a verified hire date. A live run stops.
+
+### Process EID
+
+Choose a saved worksheet with Lived name, Transaction number and Employee ID mapped.
+Map Legal name to check a second spelling. Relay skips assigned IDs and invalid transaction
+numbers, records the reason and keeps the worksheet and row identity. Repeated transactions,
+unreadable results and name mismatches leave the employee ID blank. An exact transaction
+without an ID stays pending. A new results workbook preserves the source and any earlier results.
 
 Oath Upload holds live runs until ServiceNow can verify the ticket and its saved attachment
 together. Relay checks the hold when it plans the run, when I confirm it and when the run executes,
@@ -38,6 +52,13 @@ automating.
 [`config/dashboard-workflow-sources.json`](../../config/dashboard-workflow-sources.json) decides
 which workflows the dashboard offers. One more, Check in UCPath, is reachable only through the
 Assistant.
+
+### Salary Cost Transfer
+
+The development fixture accepts an employee ID, date (MM/DD/YYYY) and eight-digit position
+on each line. A dry run compares Job Summary with the eligible payroll rows through today.
+The UCPath reader stops before selecting rows until it can verify stable payroll identifiers.
+Relay keeps the workflow off operator lists and [blocks live starts](../reference/write-safety.md#current-write-keys).
 
 ## A workflow is a declaration
 
@@ -69,6 +90,7 @@ Queue as rows under it. A child never starts on its own. A parent must declare t
 | Parent | Delegates to |
 | --- | --- |
 | Emergency Contact | `ocr`, then one `emergency-contact-member` per approved person |
+| `onbase-import` | `ocr` for review, then `onbase` for each approved page |
 | `emergency-contact-member` | `onbase`, which files the page |
 | I-9 Check | `ocr`, then one `i9-check` per approved person |
 | Oath Upload | `ocr`, then one `oath-signature` per approved signer |

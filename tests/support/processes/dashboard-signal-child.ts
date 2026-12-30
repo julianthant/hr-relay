@@ -161,7 +161,7 @@ try {
   await startRebuildRuntime({ isolation: rebuildRuntimeIsolation, args: ["dashboard"],
     dashboard: () => composeDashboardApplication({ admission, isolation: rebuildRuntimeIsolation, repoRoot: workspace, lifetimeLock: lifetime,
       backendPortOverride: 0, frontendPortOverride: 0, clock, env: {}, preflightRunnerFactory: healthyRuntimePreflightRunners,
-      workerProcess: { launch: fixtureWorkerLaunch(lifetime, barrier), spawn: fault === "unclaimed-worker" ? request => {
+      workerProcess: { launch: fixtureWorkerLaunch(lifetime, barrier, fault), spawn: fault === "unclaimed-worker" ? request => {
         const child = spawnUnclaimed(request);
         process.stdout.write("UNCLAIMED FIXTURE WORKER\n");
         return child;

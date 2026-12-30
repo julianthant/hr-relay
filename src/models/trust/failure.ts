@@ -29,6 +29,7 @@ export const FailureCauseSchema = z.strictObject({
   code: ErrorCodeSchema,
   summary: z.string().min(1),
   role: z.enum(["primary", "secondary"]),
+  ocrDispatch: z.literal("adapter-absent").optional(),
   transient: z.boolean(),
 });
 

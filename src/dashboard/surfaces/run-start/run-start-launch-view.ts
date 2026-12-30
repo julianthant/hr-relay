@@ -2,7 +2,7 @@ import type { RefObject } from "react";
 import { READ_ONLY_REASONS } from "../../state/dashboard-access-model.js";
 import type { useRunChecks } from "./run-checks-model.js";
 import { runDialogView, type RunDialogPrimaryInput } from "./run-dialog-view.js";
-import { DRY_RUN_GONE, previewSubjectCount } from "./run-start-model.js";
+import { previewSubjectCount } from "./run-start-model.js";
 import * as launchOptions from "./run-launch-draft-options.js";
 import { RERUN_INPUT_GONE, type useRunStartLifecycle } from "./run-start-lifecycle-model.js";
 import { runStartGates } from "./run-start-gates.js";
@@ -20,10 +20,10 @@ function pdfNotice({ currentStage, pdfSurface, pdfInput, sending }: Lifecycle): 
   return { sentence: pdfInput.error, ...(pdfInput.retryable && !sending ? { action: { label: "Retry", onClick: pdfInput.retry } } : {}) };
 }
 
-function launchNotice(lifecycle: Lifecycle, { rerunInputGone, dryRunGone }: Gates, spreadsheetsError: boolean): RunStartNoticeText | null {
+function launchNotice(lifecycle: Lifecycle, { rerunInputGone }: Gates, { spreadsheetsError, rosterGone }: ReturnType<typeof runStartSpreadsheetReadiness>): RunStartNoticeText | null {
   const { sending, spreadsheets: { library } } = lifecycle;
+  if (rosterGone) return { sentence: "The original roster version is unavailable. Use Start run." };
   if (rerunInputGone) return { sentence: RERUN_INPUT_GONE };
-  if (dryRunGone) return { sentence: DRY_RUN_GONE };
   if (spreadsheetsError) return { sentence: "Spreadsheets cannot be checked", ...(sending ? {} : { action: { label: "Retry", onClick: () => void library.adapter.refreshCatalog() } }) };
   return pdfNotice(lifecycle);
 }
@@ -55,7 +55,7 @@ export function runStartDerived({ lifecycle, checks, preview, openRows, typedOcr
     stepsView: { ...lifecycle, ...gates, openRows, manualRows: draft.manualRows, copiedOmissions: draft.copiedOmissions },
   });
   const unavailable = checks.readOnlyReason === READ_ONLY_REASONS.unavailable ? { sentence: checks.readOnlyReason } : null;
-  const notice = launchNotice(lifecycle, gates, readiness.spreadsheetsError) ?? unavailable;
+  const notice = launchNotice(lifecycle, gates, readiness) ?? unavailable;
   const primaryInput: RunDialogPrimaryInput = { gates: gates.gates, authority: lifecycle.authority(), planRequest, prepare: target => lifecycle.launchService.prepareFinal(target) };
   return { gates, dialogView, notice, primaryInput, spreadsheetsReading: readiness.spreadsheetsReading };
 }

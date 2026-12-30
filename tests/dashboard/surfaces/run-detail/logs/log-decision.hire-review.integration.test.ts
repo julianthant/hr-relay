@@ -20,7 +20,7 @@ const confirmDisabled = (scope: () => ParentNode | null) => buttonsIn(scope() ??
 const chosenRows = () => [...rowCard()?.querySelectorAll('[role="radio"]') ?? []].filter(node => node.getAttribute("aria-checked") === "true").map(node => node.getAttribute("aria-label"));
 
 async function startHire(rows: readonly (readonly (string | null)[])[]) {
-  const relay = await world.open();
+  const relay = await world.open("hire-journey");
   const roster = await relay.importSpreadsheet({ name: "Onboarding roster", sheet: "People", fields: ONBOARDING_ROSTER_FIELDS, rows });
   const runId = await relay.start("onboarding", { email: JOURNEY_HIRE_EMAIL, mode: "new-hire", configuredJobEndDate: "06/30/2027" }, { workbookReferences: [roster] });
   await relay.waitingOnAnswer(runId);

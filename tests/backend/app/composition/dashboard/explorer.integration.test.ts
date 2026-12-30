@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import { Hono } from "hono";
 import { it, vi } from "vitest";
 import { composeExplorer } from "../../../../../src/backend/app/composition/dashboard/explorer.js";
+import { runtimeProfile } from "../../../../../src/backend/app/config/runtime-isolation.js";
 import { READABLE_WORKFLOW_MODULES, descriptorSetHash } from "../../../../../src/backend/app/registries/workflow-registry.js";
 import * as reviewSpec from "../../../../../src/backend/runs/queries/explorer-review-spec.js";
 import type { DashboardApp } from "../../../../../src/backend/transports/http/routes/api-types.js";
@@ -33,6 +34,8 @@ it("refuses a read page without a row example when the Explorer catalog is first
 
 it("builds the Explorer catalog on its first read and serves that one document across registrations and sends no body for its ETag", async () => {
   const clock = clockAtStart();
+  const expected = READABLE_WORKFLOW_MODULES.filter(({ descriptor }) => runtimeProfile === "development" || !/^work-study(?:-|$)/u.test(descriptor.id)
+    && descriptor.id !== "onbase-import" && descriptor.id !== "comp-update");
   const build = vi.spyOn(reviewSpec, "buildExplorerReviewSpec");
   try {
     const app: DashboardApp = new Hono();
@@ -41,8 +44,9 @@ it("builds the Explorer catalog on its first read and serves that one document a
     const first = await app.request("/api/v1/explorer");
     assert.equal(first.status, 200);
     const body = await first.text();
-    assert.equal(build.mock.calls.length, READABLE_WORKFLOW_MODULES.length);
+    assert.equal(build.mock.calls.length, expected.length);
     const wire = WorkflowExplorerWireSchema.parse(JSON.parse(body));
+    assert.deepEqual(wire.workflows.map(entry => entry.id).sort(), expected.map(module => module.descriptor.id).sort());
     const tag = first.headers.get("ETag");
     assert.ok(tag?.startsWith(`"${wire.buildId}-`));
     assert.equal(wire.descriptorHash, hash);
@@ -60,6 +64,6 @@ it("builds the Explorer catalog on its first read and serves that one document a
     assert.equal(second.status, 200);
     assert.equal(second.headers.get("ETag"), tag);
     assert.equal(await second.text(), body);
-    assert.equal(build.mock.calls.length, READABLE_WORKFLOW_MODULES.length);
+    assert.equal(build.mock.calls.length, expected.length);
   } finally { build.mockRestore(); }
 });

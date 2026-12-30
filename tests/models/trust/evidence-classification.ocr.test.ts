@@ -4,6 +4,7 @@ import { z } from "zod";
 import type { JSONSchema } from "zod/v4/core";
 import { redactObservedDataPoints } from "../../../src/backend/logs/observed-data.js";
 import { ExtractPdfPages } from "../../../src/models/processing/extraction/extract-pdf-pages.js";
+import { WORKSHEET_ROW_CHOICE_GATE, WorksheetRowChoiceSchema } from "../../../src/models/processing/workbooks/reference-choice.js";
 import { classifyEvidenceLeaf, evidenceScopeKey, type EvidenceValueScope } from "../../../src/models/trust/evidence-classification.js";
 import { OcrInputSchema } from "../../../src/models/workflows/ocr/input.js";
 import { EmergencyContactInputSchema } from "../../../src/models/workflows/emergency-contact/input.js";
@@ -14,6 +15,8 @@ import { OcrApprovalReferenceSchema, OcrWorkflowResultSchema } from "../../../sr
 import { OcrPageWorkflowInputSchema } from "../../../src/models/workflows/ocr-page/input.js";
 import { ReadManualOcrReading } from "../../../src/models/workflows/ocr-page/read-manual-reading.js";
 import { ReadOcrPageReading } from "../../../src/models/workflows/ocr-page/read-page-reading.js";
+import { StandaloneOcrCanonicalValue } from "../../../src/models/workflows/standalone-ocr/input.js";
+import { ReadStandaloneOcrReview } from "../../../src/models/workflows/standalone-ocr/read-review.js";
 import { GateIdSchema, TaskIdSchema, WorkflowIdSchema } from "../../../src/rules/identity/ids.js";
 import { redactValue } from "../../../src/rules/redaction/redaction.js";
 import { JsonValueSchema } from "../../../src/rules/validation/canonical-json.js";
@@ -55,7 +58,8 @@ function schemaLeaves(schema: JSONSchema.JSONSchema | boolean, prefix = ""): rea
 }
 
 const contracts = [ExtractPdfPages, ReadOcrSourcePages, ReadOcrReviewSeed, ReadOcrResult,
-  ReadManualOcrReading, ReadOcrPageReading] as const;
+  ReadManualOcrReading, ReadOcrPageReading, ReadStandaloneOcrReview] as const;
+const standaloneOcrWorkflows = ["standalone-ocr", "standalone-ocr-read-document"].map(id => WorkflowIdSchema.parse(id));
 const scopes: readonly Readonly<{ scope: EvidenceValueScope; schema: z.ZodType }>[] = [
   ...contracts.map(contract => ({ scope: { kind: "task-output" as const, taskId: contract.id }, schema: contract.output })),
   ...["ocr", "ocr-source-pages"].map(id => ({
@@ -73,6 +77,11 @@ const scopes: readonly Readonly<{ scope: EvidenceValueScope; schema: z.ZodType }
   { scope: { kind: "workflow-result", workflowId: WorkflowIdSchema.parse("ocr") }, schema: OcrWorkflowResultSchema },
   { scope: { kind: "workflow-result", workflowId: WorkflowIdSchema.parse("ocr-source-pages") }, schema: ReadOcrSourcePages.output },
   { scope: { kind: "gate-result", workflowId: WorkflowIdSchema.parse("ocr"), gateId: GateIdSchema.parse("approve-records") }, schema: OcrApprovalReferenceSchema },
+  ...standaloneOcrWorkflows.flatMap(workflowId => [
+    { scope: { kind: "workflow-input", workflowId }, schema: StandaloneOcrCanonicalValue },
+    { scope: { kind: "workflow-result", workflowId }, schema: ReadStandaloneOcrReview.output },
+    { scope: { kind: "gate-result", workflowId, gateId: GateIdSchema.parse(WORKSHEET_ROW_CHOICE_GATE) }, schema: WorksheetRowChoiceSchema },
+  ] as const),
 ];
 
 describe("OCR producer evidence classifications", () => {
@@ -87,7 +96,7 @@ describe("OCR producer evidence classifications", () => {
   }
 
   it("drops the uploaded PDF file name on every OCR and Emergency Contact workflow input", () => {
-    for (const id of ["ocr", "ocr-source-pages", "emergency-contact", "emergency-contact-read-document", "emergency-contact-members"]) {
+    for (const id of ["ocr", "ocr-source-pages", ...standaloneOcrWorkflows, "emergency-contact", "emergency-contact-read-document", "emergency-contact-members"]) {
       const declaration = classifyEvidenceLeaf({ kind: "workflow-input", workflowId: WorkflowIdSchema.parse(id) }, "fileName");
       assert.equal(declaration.classification, "sensitive-hr", id); assert.equal(declaration.transform, "drop", id);
     }

@@ -178,9 +178,14 @@ describe("the workflow explorer projection", () => {
     assert.equal(roles.has("separations-kuali-read"), false);
     assert.deepEqual(roles.get("person-lookup"), { kind: "composition" });
     assert.deepEqual(roles.get("onboarding"), { kind: "composition" });
+    assert.deepEqual(roles.get("comp-update"), { kind: "composition" });
+    assert.deepEqual(roles.get("process-eid"), { kind: "composition" });
+    assert.deepEqual(roles.get("process-eid-row"), { kind: "composition" });
+    assert.deepEqual(roles.get("process-eid-results"), { kind: "composition" });
     assert.deepEqual(roles.get("emergency-contact"), { kind: "composition" });
     assert.deepEqual(roles.get("oath-upload"), { kind: "composition" });
     assert.deepEqual(roles.get("oath-signature"), { kind: "composition" });
+    assert.deepEqual(roles.get("kronos-pay-rule"), { kind: "composition" });
     assert.deepEqual(roles.get("emergency-contact-member"), { kind: "composition" });
     assert.equal(roles.has("onboarding-i9-search"), false);
     assert.deepEqual(
@@ -192,8 +197,10 @@ describe("the workflow explorer projection", () => {
           )
           .map(({ id }) => `${String(workflow.id)}:${String(id)}`),
       ),
-      ["onboarding:i9-lookup-child", "onboarding:i9-route", "i9-check-start:read-documents", "i9-check-start:check-people", "emergency-contact:read-document", "emergency-contact:members",
-        "oath-signature:signer-route", "oath-upload:read-document", "oath-upload:members", "emergency-contact-member:onbase-filing",
+      ["process-eid:members", "process-eid:read-results", "onboarding:i9-lookup-child", "onboarding:i9-route", "salary-cost-transfer:route", "i9-check-start:read-documents", "i9-check-start:check-people", "emergency-contact:read-document", "emergency-contact:members",
+        "oath-signature:signer-route", "oath-upload:read-document", "oath-upload:members", "onbase-import:read-document", "onbase-import:members",
+        "comp-update:eligibility-route", "comp-update:work-history-route",
+        "kronos-pay-rule:election-route", "standalone-ocr:read-document", "emergency-contact-member:onbase-filing",
         "i9-check:reference-person-lookup", "ocr:read-pages", "ocr:lookup-identities", "ocr:lookup-signers"],
 
     );

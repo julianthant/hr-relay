@@ -74,7 +74,7 @@ function employeeStatus(hrStatus: string): UcpathCandidate["employeeStatus"] {
   return "unknown";
 }
 
-function candidatesFromDetail(detail: PersonOrgDetail, expectedLastName: string, retainAssignments?: true): readonly UcpathCandidate[] {
+function candidatesFromDetail(detail: PersonOrgDetail, expectedLastName: string, retainAssignments?: true | "work-study"): readonly UcpathCandidate[] {
   const assignments = detail.instances.flatMap(({ cells, dates }) =>
     cells.map(row => ({ ...deriveAssignmentDetailsFromCells(row), dates })));
   const rows = retainAssignments
@@ -84,6 +84,7 @@ function candidatesFromDetail(detail: PersonOrgDetail, expectedLastName: string,
   return rows.map(({ dates, ...assignment }) => UcpathCandidateSchema.parse({
     emplId: detail.observedEid,
     name,
+    ...(retainAssignments === "work-study" ? { emplRecord: assignment.emplRecord, positionNumber: assignment.positionNumber } : {}),
     department: assignment.department,
     jobTitle: assignment.jobCodeDescription,
     employeeStatus: employeeStatus(assignment.hrStatus),
@@ -136,7 +137,7 @@ interface SearchContext {
   assertCurrent: () => void;
   pagePort: PersonOrgPagePort;
   input: z.output<typeof SearchPersonOrgInputSchema>;
-  retainAssignments?: true | undefined;
+  retainAssignments?: true | "work-study" | undefined;
 }
 
 async function candidatesFromGrid(
@@ -242,7 +243,7 @@ export async function searchPersonOrgWithPagePort(
   assertCurrent: () => void,
   pagePort: PersonOrgPagePort,
   inputValue: z.output<typeof SearchPersonOrgInputSchema>,
-  retainAssignments?: true,
+  retainAssignments?: true | "work-study",
 ): Promise<SearchPersonOrgOutput> {
   const input = SearchPersonOrgInputSchema.parse(inputValue);
   if (input.kind === "by-eid") return searchByEid({ assertCurrent, pagePort, input, retainAssignments });
@@ -322,11 +323,34 @@ export async function searchPersonOrgOnPage(
   assertCurrent: () => void,
   page: Page,
   input: z.output<typeof SearchPersonOrgInputSchema>,
-  retainAssignments?: true,
+  retainAssignments?: true | "work-study",
 ): Promise<SearchPersonOrgOutput> {
   const result = await searchPersonOrgWithPagePort(assertCurrent, createPlaywrightPersonOrgPage(assertCurrent, page, classifyPersonOrgSearchOutcome), input, retainAssignments);
   assertCurrent();
   return result;
+}
+
+export async function readPersonOrgDetailForEid(assertCurrent: () => void, page: Page, eid: Eid) {
+  const port = createPlaywrightPersonOrgPage(assertCurrent, page, classifyPersonOrgSearchOutcome);
+  const found = await port.search({ kind: "by-eid", eid });
+  if (found.kind === "not-found") throw new Error("Person Org employee was not found");
+  if (found.kind === "detail") {
+    if (found.detail.observedEid !== eid) throw new Error("Person Org displayed subject differs");
+    return found.detail;
+  }
+  const rows = found.rows.filter(row => row.emplId === eid);
+  const drillRow = rows.find(row => row.businessUnit === SAN_DIEGO_BUSINESS_UNIT);
+  if (drillRow === undefined) throw new Error("Person Org has no exact employee result");
+  const detail = await port.drill(drillRow.rowIndex);
+  assertCurrent();
+  if (detail.observedEid !== eid) throw new Error("Person Org displayed subject differs");
+  const detailRecords = new Set(detail.instances.flatMap(({ cells }) =>
+    cells.map(row => deriveAssignmentDetailsFromCells(row).emplRecord)));
+  const missing = rows.find(row => /^(?:A|Active)$/iu.test(row.hrStatus) && !detailRecords.has(row.emplRecord));
+  if (missing !== undefined) {
+    throw new Error(`Person Org assignment coverage is incomplete: details are missing active record ${JSON.stringify(missing.emplRecord)}`);
+  }
+  return detail;
 }
 
 export const UCPATH_PERSON_ORG_OPERATION_ELEMENTS: readonly ElementId[] = Object.freeze([

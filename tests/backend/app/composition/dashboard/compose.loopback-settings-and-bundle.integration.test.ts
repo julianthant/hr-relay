@@ -9,7 +9,7 @@ import { join } from "node:path";
 import { afterEach, describe, it, vi } from "vitest";
 import { writeDashboardBuildIdentity } from "../../../../../src/backend/app/composition/dashboard/build-identity.js";
 import { type DashboardRuntime } from "../../../../../src/backend/app/composition/dashboard/compose.js";
-import { rebuildRuntimeIsolation } from "../../../../../src/backend/app/config/runtime-isolation.js";
+import { rebuildRuntimeIsolation, runtimeProfile } from "../../../../../src/backend/app/config/runtime-isolation.js";
 import { CHILD_ONLY_WORKFLOW_MODULES, DESCRIPTORS, READABLE_WORKFLOW_MODULES } from "../../../../../src/backend/app/registries/workflow-registry.js";
 import { createDashboardClient, DashboardClientError, type DashboardClient, type SubscriptionState } from "../../../../../src/dashboard/client/index.js";
 import { WorkflowBootstrapPrimitiveSchema } from "../../../../../src/models/dashboard/bootstrap.js";
@@ -256,7 +256,9 @@ settingsSchemaHash: SETTINGS_SCHEMA_HASH,
       assert.equal(bootstrap.appVersion, "0.1.0");
 
       const workflows = WorkflowBootstrapPrimitiveSchema.array().parse(bootstrap.workflows);
-      const publicIds = DESCRIPTORS.map(({ id }) => String(id)).toSorted();
+      const developmentOnly = ["comp-update", "onbase-import", "work-study"];
+      const publicIds = DESCRIPTORS.map(({ id }) => String(id))
+        .filter(id => runtimeProfile === "development" || !developmentOnly.includes(id)).toSorted();
       const reviewIds = READABLE_WORKFLOW_MODULES.filter(({ descriptor }) => descriptor.capabilities?.review === true)
         .map(({ descriptor }) => String(descriptor.id));
       assert.deepEqual(workflows.map(({ id }) => String(id)).toSorted(), [...new Set([...publicIds, ...reviewIds])].toSorted());

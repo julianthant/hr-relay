@@ -1,3 +1,4 @@
+import { BrowserLoginError } from "../../../src/backend/systems/browser-shared/login-contract.js";
 import assert from "node:assert/strict";
 import { afterEach, describe, it } from "vitest";
 import { dataOriginViewsOf } from "../../../src/backend/app/composition/dashboard/run-detail-descriptors.js";
@@ -174,6 +175,17 @@ describe("Separations composition with a reference spreadsheet", () => {
     const parkedAt = (run: RunRecord) => run.lifecycle.state === "parked-gate" ? String(run.lifecycle.gateId) : run.lifecycle.state;
     return { ...f, commits, begin, writeIntents, holding, missing, renamed, parkedAt, searches, ucpath, kuali, systemClock: clock };
   }
+
+  it("keeps the UCPath sign-in failure when Separations reads Job Summary", async () => {
+    const c = await composition({ onJobSummary() {
+      throw new BrowserLoginError("ucpath", "verify-landing", "Session expired", { observedUrl: "https://example.invalid/" });
+    } });
+    const run = await c.execute(c.begin([], true));
+    const [failure] = c.database.authority.failures.listByRun(run.envelope.runId);
+    assert.equal(failure?.nodeId, "job-summary");
+    assert.equal(failure.code, "UCPATH_SIGN_IN_FAILED");
+    assert.deepEqual(c.writeIntents(run), []);
+  });
 
   it("stops before searching UCPath when the Kuali document has no Employee ID", async () => {
     const c = await composition({ documentEid: "" });

@@ -23,7 +23,7 @@ export async function serializeRunDialogWorkflow(workflowId: string): Promise<st
 }
 
 if (import.meta.main) {
-  for (const workflowId of ["work-study", "separations", "onboarding"]) {
+  for (const workflowId of ["work-study", "separations", "onboarding", "process-eid"]) {
     writeFileSync(new URL(`./run-dialog-${workflowId}.json`, import.meta.url), await serializeRunDialogWorkflow(workflowId));
   }
 }

@@ -18,6 +18,7 @@ import { FIXTURE_CHATGPT_OCR_AVAILABLE } from "./fixture-chatgpt-account.js";
 import bootstrapSnapshot from "./run-dialog-bootstrap.json" with { type: "json" };
 import workStudySnapshot from "./run-dialog-work-study.json" with { type: "json" };
 import separationsSnapshot from "./run-dialog-separations.json" with { type: "json" };
+import processEidSnapshot from "./run-dialog-process-eid.json" with { type: "json" };
 import onboardingSnapshot from "./run-dialog-onboarding.json" with { type: "json" };
 
 export const RUN_DIALOG_BOOTSTRAP = FrontendBootstrapWireSchema.parse(bootstrapSnapshot);
@@ -35,7 +36,7 @@ const startWorkflows = (workflows: readonly unknown[]): readonly RunStartWorkflo
     workflowId: String(entry.id), label: entry.label, categoryId: entry.categoryId, role: entry.role, icon: entry.icon,
     ...(entry.code === undefined ? {} : { code: entry.code }),
     ...(start.summary === undefined ? {} : { summary: start.summary }),
-    enqueue: start.enqueue, version: start.version, steps: start.steps,
+    launchModes: start.launchModes, enqueue: start.enqueue, version: start.version, steps: start.steps,
     ...(start.rows === undefined ? {} : { rows: start.rows }),
     inputRun: start.inputRun === undefined ? { state: "absent", reason: START_DOOR_ABSENCE["no-typed-input"] } : { state: "present", surface: start.inputRun },
     requiredWorkbookFields: start.requiredWorkbookFields, workbookReference: start.workbookReference,
@@ -46,13 +47,14 @@ export const RUN_DIALOG_WORKFLOWS = startWorkflows(FIXTURE_BOOTSTRAP.workflows);
 export const RUN_DIALOG_CATALOG = buildWorkflowCatalog(RUN_DIALOG_WORKFLOWS,
   Object.freeze(Object.fromEntries(RUN_DIALOG_WORKFLOWS.map(flow => [flow.workflowId, "served" as const]))));
 
+export const EID_CATALOG = buildWorkflowCatalog(startWorkflows([processEidSnapshot]), { "process-eid": "served" });
 export const RUN_DIALOG_ONBOARDING_CATALOG = buildWorkflowCatalog(startWorkflows([onboardingSnapshot]), { onboarding: "served" });
 
 const catalogOf = (patch: (flow: RunStartWorkflow) => RunStartWorkflow) => { const flows = RUN_DIALOG_WORKFLOWS.map(patch);
   return buildWorkflowCatalog(flows, Object.freeze(Object.fromEntries(flows.map(flow => [flow.workflowId, "served" as const])))); };
 const literal = (text: string) => ({ segments: [{ kind: "literal" as const, text }] });
 const typedInput = (flow: RunStartWorkflow, supportsDryRun: boolean): RunStartWorkflow => flow.inputRun.state === "present"
-  ? { ...flow, inputRun: { state: "present", surface: { ...flow.inputRun.surface, supportsDryRun } } } : flow;
+  ? { ...flow, launchModes: { state: "live", supportsDryRun }, inputRun: { state: "present", surface: { ...flow.inputRun.surface, supportsDryRun } } } : flow;
 export const RUN_DIALOG_DRY_RUN_CATALOG = catalogOf(flow => typedInput(flow, true));
 export const RUN_DIALOG_REFERENCE_CATALOG = catalogOf(flow => ({ ...flow, requiredWorkbookFields: ["eid"], workbookReference: { id: "roster-type", keyFieldId: "eid", mode: "keys", writableFields: [] } }));
 export const RUN_DIALOG_CRM = "crm-doc-download";
@@ -62,7 +64,7 @@ export const RUN_DIALOG_SEVERAL_SHEETS_CATALOG = catalogOf(flow => ({ ...flow, w
 export const RUN_DIALOG_SAVED_ROWS_CATALOG = catalogOf(flow => ({ ...flow, requiredWorkbookFields: ["eid"], workbookReference: { id: "roster-type", keyFieldId: "eid", mode: "keys", writableFields: [] },
   inputRun: flow.inputRun.state === "present" ? { state: "present", surface: { ...flow.inputRun.surface, workbookRows: { typeId: "roster-type", inputField: "eid" } } } : flow.inputRun }));
 export const RUN_DIALOG_CHECK_CATALOG = catalogOf(flow => ({ ...flow, workbookCheck: { id: "reference-check", keyFieldId: "eid" } }));
-const pdfFlow = (flow: RunStartWorkflow): RunStartWorkflow => ({ ...flow, inputRun: { state: "absent", reason: "PDF input" }, uploadRun: {
+const pdfFlow = (flow: RunStartWorkflow): RunStartWorkflow => ({ ...flow, launchModes: { state: "live", supportsDryRun: true }, inputRun: { state: "absent", reason: "PDF input" }, uploadRun: {
   pdfInput: { documentField: "document", fileNameField: "fileName", readingIdField: "readingId", fixed: {} }, title: literal("Upload PDFs"),
   fields: [{ kind: "boolean", field: "extractWithOcr", label: "Read with OCR", initial: true, description: "Turn off for text PDFs." },
     { kind: "select", field: "form", label: "Form", required: true, options: [{ value: "i9", label: "I-9" }, { value: "w4", label: "W-4" }] }],

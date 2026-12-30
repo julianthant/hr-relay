@@ -31,6 +31,7 @@ function includedSteps(choice: LaunchDraft, workflow: RunStartWorkflow): readonl
 }
 
 function preselectRerunSteps(draft: LaunchDraft, snapshot: RerunValuesSnapshot, workflow: RunStartWorkflow): LaunchDraft {
+  if (snapshot.failedDownloads) return draft;
   if (snapshot.retainedSteps !== undefined) {
     const retained = new Set(snapshot.retainedSteps.map(step => step.key));
     return withSteps(draft, workflow.workflowId, workflow.steps.map(step => step.key).filter(key => !retained.has(key)));

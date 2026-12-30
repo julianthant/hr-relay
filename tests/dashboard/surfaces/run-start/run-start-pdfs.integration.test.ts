@@ -1,8 +1,14 @@
 // @vitest-environment jsdom
 import { SavedWorkbookSchema } from "../../../../src/models/dashboard/workbooks.js";
 import { emergencyContactModule, i9CheckStartModule } from "../../../support/helpers/registered-workflows.js";
+import { launchModes } from "../../../../src/backend/runs/start/launch-modes.js";
 import assert from "node:assert/strict";
-import { act } from "react";
+import { act, createElement, type ReactElement } from "react";
+import { useWorkbookSession } from "../../../../src/dashboard/state/spreadsheet-wiring-adapter.js";
+import { OCR_INPUT_EXAMPLE } from "../../../../src/models/workflows/ocr/input.js";
+import { RerunValuesSnapshotSchema } from "../../../../src/models/dashboard/rerun-values.js";
+import { RerunWarningRequestSchema, RerunWarningWireSchema } from "../../../../src/models/dashboard/rerun-warning.js";
+import { snapshot, settleAll } from "./run-start.dialog-plan.js";
 import { afterEach, expect, it, vi } from "vitest";
 import { createRunStartDialogHarness } from "../../../support/helpers/dashboard/run-start-dialog-harness.js";
 import { FIXTURE_CHATGPT_OCR_SIGNED_OUT } from "../../../support/fixtures/dashboard/fixture-chatgpt-account.js";
@@ -18,14 +24,14 @@ import { DashboardClientError } from "../../../../src/dashboard/client/errors.js
 import { WorkbookLibraryEntrySchema, projectWorkbookCompatibility } from "../../../../src/models/dashboard/workbook-library.js";
 import type { DashboardClient } from "../../../../src/dashboard/client/index.js";
 import { compileWorkflow } from "../../../../src/workflow-kit/workflow-definition.js";
-import { emergencyContactWorkflow } from "../../../../src/workflows/emergency-contact/workflow.js";
+import { standaloneOcrWorkflow } from "../../../../src/workflows/standalone-ocr/workflow.js";
 import { EmergencyContactInputSchema } from "../../../../src/models/workflows/emergency-contact/input.js";
 
 const h = createRunStartDialogHarness();
 afterEach(h.cleanup);
 const descriptor = i9CheckStartModule.descriptor;
 const plannedOutputs = descriptor.plannedOutputs; assert.ok(plannedOutputs);
-const workflow: RunStartWorkflow = { ...h.WORKFLOWS[0], workflowId: descriptor.id, label: descriptor.label, version: descriptor.version,
+const workflow: RunStartWorkflow = { ...h.WORKFLOWS[0], launchModes: launchModes(descriptor), workflowId: descriptor.id, label: descriptor.label, version: descriptor.version,
   steps: projectStartSteps(descriptor), inputRun: { state: "absent", reason: "PDF input" }, uploadRun: descriptor.surfaces.uploadRun,
   requiredWorkbookFields: descriptor.requiredWorkbookFields, workbookReference: descriptor.workbookReference };
 const reference = WorkbookLibraryEntrySchema.parse({ libraryId: "action-history-file", version: 3, name: "Action History.xlsx", updatedAt: "2026-11-01T00:00:00Z", rowCount: 2,
@@ -37,7 +43,7 @@ const workbookFor = (fields: readonly string[], worksheets: typeof reference.wor
   sheets: worksheets.map(({ id, name }) => ({ id, name, width: fields.length, hidden: [],
     columnBindings: fields.map((fieldId, column) => ({ id: `binding-${column}`, sourceColumn: column, sourceHeader: fieldId, fieldId, basis: 'manual' as const })),
     rows: [{ id: 'header', cells: fields.map(value => ({ value })) }, { id: 'person', cells: fields.map(value => ({ value: value === 'eid' ? '10800000' : '' })) }] })) });
-const compatibilityFor = (workflow: Parameters<typeof projectWorkbookCompatibility>[0][number], fields: readonly string[], worksheets: typeof reference.worksheets) => projectWorkbookCompatibility([workflow], [{ libraryId: reference.libraryId, version: reference.version, origin: { kind: 'local' }, removed: false,
+const compatibilityFor = (workflow: Parameters<typeof projectWorkbookCompatibility>[0][number], fields: readonly string[], worksheets: typeof reference.worksheets, version = reference.version) => projectWorkbookCompatibility([workflow], [{ libraryId: reference.libraryId, version, origin: { kind: 'local' }, removed: false,
   sheets: worksheets.map(({ id, name }) => ({ id, name, mappings: fields.map((fieldId, column) => ({ fieldId, column, basis: 'manual' as const })) })) }]);
 function client(served: Partial<DashboardClient>, fields: readonly string[] = descriptor.requiredWorkbookFields, workflow: Parameters<typeof projectWorkbookCompatibility>[0][number] = descriptor, worksheets = reference.worksheets) {
   return h.stubClient({ workbookCatalog: async () => [{ ...reference, worksheets }], workbookCompatibility: async () => compatibilityFor(workflow, fields, worksheets),
@@ -59,11 +65,12 @@ async function attach(files: readonly File[]) {
 }
 
 it.each([
-  { parent: descriptor, row: "Read I-9 forms", start: "Start live run" },
-  { parent: emergencyContactModule.descriptor, row: "Read emergency contact", start: "Start run" },
-])("starts $parent.label with manual OCR values from the picker while subscription OCR is unavailable", async ({ parent, row, start }) => {
+  { parent: descriptor, row: "Read I-9 forms" },
+  { parent: emergencyContactModule.descriptor, row: "Read emergency contact" },
+])("starts $parent.label with manual OCR values from the picker while subscription OCR is unavailable", async ({ parent, row }) => {
+  const start = "Start live run";
   const plans: unknown[] = [], commands: unknown[] = [];
-  const flow: RunStartWorkflow = { ...workflow, workflowId: parent.id, label: parent.label, version: parent.version,
+  const flow: RunStartWorkflow = { ...workflow, launchModes: launchModes(parent), workflowId: parent.id, label: parent.label, version: parent.version,
     steps: projectStartSteps(parent), rows: projectStartRows(parent).map(startRowWire), uploadRun: parent.surfaces.uploadRun,
     requiredWorkbookFields: parent.requiredWorkbookFields, workbookReference: parent.workbookReference };
   const dialog = await h.openDialog(client({
@@ -107,6 +114,7 @@ it.each([
   expect(dialog.disabled("Include Review extracted records")).toBe(false);
   assert.equal(dialog.disabled(start), false, dialog.text());
   await dialog.press(start);
+  expect(StartPlanRequestSchema.parse(plans.at(-1)).dryRun).toBe(false);
   expect(StartPlanRequestSchema.parse(plans.at(-1)).stepOmissions).toEqual([
     { workflow: "ocr", step: "page-readings", facts: { readings: [reading] } },
   ]);
@@ -313,7 +321,7 @@ it("keeps what was typed after picking a workflow in the list, and says so on re
 });
 
 it("plans one Emergency Contact run per uploaded PDF", async () => {
-  const contact = compileWorkflow(emergencyContactWorkflow).descriptor, uploads: string[] = [], plans: unknown[] = [];
+  const contact = emergencyContactModule.descriptor, uploads: string[] = [], plans: unknown[] = [];
   const served = client({
     uploadOcrSource: async request => {
       uploads.push(request.fileName);
@@ -323,7 +331,8 @@ it("plans one Emergency Contact run per uploaded PDF", async () => {
       return { ...plan, dryRun: true, workflowId: contact.id, planned: ["first.pdf", "second.pdf"].map(title => ({ ...plan.planned[0], title,
         workbookReferences: [{ libraryId: reference.libraryId, version: reference.version, worksheets: [{ sheetId: "history", name: "Action History" }], type: reference.type }] })) }; } }, [...contact.requiredWorkbookFields], contact);
   const flow: RunStartWorkflow = { ...h.WORKFLOWS[0], workflowId: contact.id, label: contact.label, version: contact.version, steps: projectStartSteps(contact),
-    inputRun: { state: "absent", reason: "PDF input" }, uploadRun: contact.surfaces.uploadRun && { ...contact.surfaces.uploadRun, supportsDryRun: true }, requiredWorkbookFields: contact.requiredWorkbookFields, workbookReference: contact.workbookReference };
+    inputRun: { state: "absent", reason: "PDF input" }, launchModes: launchModes(contact), uploadRun: contact.surfaces.uploadRun,
+    requiredWorkbookFields: contact.requiredWorkbookFields, workbookReference: contact.workbookReference };
   const dialog = await h.openDialog(served, { workflows: [flow], panelWorkflowId: flow.workflowId });
   await attach([pdf("first.pdf", "%PDF first"), pdf("second.pdf", "%PDF second")]);
   await h.chooseReference('Action History.xlsx', 'Action History');
@@ -349,7 +358,7 @@ it("plans one Emergency Contact run per uploaded PDF", async () => {
 });
 
 async function contactDialog(plans: unknown[], options: { withoutOcrFields?: boolean; ocrUnavailable?: boolean } = {}) {
-  const contact = compileWorkflow(emergencyContactWorkflow).descriptor;
+  const contact = emergencyContactModule.descriptor;
   const uploadRun = contact.surfaces.uploadRun; assert.ok(uploadRun);
   const served = client({
     ...(options.ocrUnavailable === true ? { checkChatGptAccount: async (_signal, check) => {
@@ -361,7 +370,7 @@ async function contactDialog(plans: unknown[], options: { withoutOcrFields?: boo
     submitStartPlan: async request => { plans.push(request); const plan = h.planResponse("5a000000-0000-4000-8000-000000000002");
       return { ...plan, workflowId: contact.id, planned: plan.planned.map(entry => ({ ...entry, workbookReferences: [{ libraryId: reference.libraryId, version: reference.version, worksheets: [{ sheetId: "history", name: "Action History" }], type: reference.type }] })) }; } }, [...contact.requiredWorkbookFields], contact);
   const flow: RunStartWorkflow = { ...h.WORKFLOWS[0], workflowId: contact.id, label: contact.label, version: contact.version, steps: projectStartSteps(contact),
-    inputRun: { state: "absent", reason: "PDF input" },
+    inputRun: { state: "absent", reason: "PDF input" }, launchModes: launchModes(contact),
     uploadRun: options.withoutOcrFields ? { ...uploadRun, fields: uploadRun.fields.filter(field => field.kind !== "boolean") } : uploadRun,
     requiredWorkbookFields: contact.requiredWorkbookFields, workbookReference: contact.workbookReference };
   const dialog = await h.openDialog(served, { workflows: [flow], panelWorkflowId: flow.workflowId });
@@ -378,12 +387,12 @@ it("shows unavailable OCR in Checks and keeps manual entry available", async () 
   const plans: unknown[] = [];
   const dialog = await contactDialog(plans, { ocrUnavailable: true });
   expect(dialog.text()).toContain(ERROR_CATALOG.PROVIDER_UNAVAILABLE.text);
-  expect(dialog.disabled("Start run")).toBe(true);
+  expect(dialog.disabled("Start live run")).toBe(true);
   expect(plans).toHaveLength(0);
   const control = ocrSwitch(); assert.ok(control);
   await act(async () => control.click()); await h.settle();
   expect(dialog.text()).not.toContain(ERROR_CATALOG.PROVIDER_UNAVAILABLE.text);
-  expect(dialog.disabled("Start run")).toBe(false);
+  expect(dialog.disabled("Start live run")).toBe(false);
 });
 
 it("offers Extract with OCR on by default as a switch row, and the footer says OCR on", async () => {
@@ -404,14 +413,14 @@ it("turning the switch off changes the footer and the start request carries extr
   expect((ocrSwitch() as HTMLInputElement).checked).toBe(false);
   expect(dialog.text()).toContain("· OCR off");
   expect(dialog.text()).not.toContain("· OCR on");
-  await dialog.press("Start run");
+  await dialog.press("Start live run");
   expect(EmergencyContactInputSchema.parse(StartPlanRequestSchema.parse(plans[0]).submissions[0]).extractWithOcr).toBe(false);
 });
 
 it("sends extractWithOcr true when the switch is left on", async () => {
   const plans: unknown[] = [];
   const dialog = await contactDialog(plans);
-  await dialog.press("Start run");
+  await dialog.press("Start live run");
   expect(EmergencyContactInputSchema.parse(StartPlanRequestSchema.parse(plans[0]).submissions[0]).extractWithOcr).toBe(true);
 });
 
@@ -472,3 +481,119 @@ it("lists five PDFs of a large pick until the rest are asked for", async () => {
   await dialog.press("Show 2 more");
   expect(listed()).toBe(7);
 });
+
+function standaloneFlow() {
+  const parent = compileWorkflow(standaloneOcrWorkflow).descriptor;
+  const flow: RunStartWorkflow = { ...workflow, launchModes: launchModes(parent), workflowId: parent.id, label: parent.label, version: parent.version,
+    steps: projectStartSteps(parent), rows: projectStartRows(parent).map(startRowWire), uploadRun: parent.surfaces.uploadRun,
+    requiredWorkbookFields: parent.requiredWorkbookFields, workbookReference: parent.workbookReference };
+  return { parent, flow };
+}
+
+it.each(["saved", "none"])("reviews the %s roster choice before planning standalone OCR", async mode => {
+  const { parent, flow } = standaloneFlow();
+  const plans: unknown[] = [];
+  const executeCommand = vi.fn();
+  const dialog = await h.openDialog(client({
+    uploadOcrSource: async request => OcrSourceUploadSchema.parse({
+      fileName: request.fileName, uploadedBy: "local-operator", uploadedAt: "2026-08-03T00:00:00.000Z",
+      artifact: { id: "00000000-0000-4000-8000-000000000001", mediaType: "application/pdf",
+        bytes: request.bytes.length, sha256: createHash("sha256").update(request.bytes).digest("hex") },
+    }),
+    submitStartPlan: async request => {
+      plans.push(request);
+      throw new DashboardClientError({ kind: "network", message: "Plan unavailable" });
+    },
+    executeCommand,
+  }, parent.requiredWorkbookFields, parent), { workflows: [flow], panelWorkflowId: flow.workflowId });
+  const radio = (value: string) => {
+    const control = document.querySelector<HTMLInputElement>(`input[type="radio"][value="${value}"]`);
+    assert.ok(control);
+    return control;
+  };
+  await attach([pdf("sample.pdf", "%PDF sample")]);
+  expect(radio("saved").checked).toBe(true);
+  await act(async () => radio("oath").click());
+  expect(dialog.disabled("Next")).toBe(true);
+  await act(async () => radio("none").click());
+  expect(dialog.disabled("Next")).toBe(false);
+  await act(async () => radio("saved").click());
+  expect(dialog.disabled("Next")).toBe(true);
+  await h.chooseReference("Action History.xlsx", "Action History");
+  if (mode === "none") await act(async () => radio("none").click());
+  await dialog.press("Next");
+  expect(dialog.text()).toContain(mode === "none" ? "No roster" : "Saved roster");
+  expect(dialog.text().includes("Action History.xlsx · Action History")).toBe(mode === "saved");
+  expect(plans).toEqual([]);
+  await dialog.press("Start run");
+  expect(plans).toHaveLength(1);
+  const request = StartPlanRequestSchema.parse(plans[0]);
+  expect(request.dryRun).toBe(false);
+  expect(request.submissions).toMatchObject([{ formType: "oath", rosterMode: mode }]);
+  if (mode === "none") expect(request).not.toHaveProperty("workbookReferences");
+  else expect(request.workbookReferences).toMatchObject([{ libraryId: reference.libraryId, sheetId: "history", expectedVersion: 3 }]);
+  expect(executeCommand).not.toHaveBeenCalled();
+});
+
+async function checkRosterRerun(revision: string) {
+  const { parent, flow } = standaloneFlow();
+  const { document, readingId, formType } = OCR_INPUT_EXAMPLE;
+  const restored = RerunValuesSnapshotSchema.parse({
+    ...snapshot, source: { ...snapshot.source, workflow: flow.workflowId, descriptorVersion: flow.version, outcome: "done" }, steps: [],
+    sourceInput: { state: "available", value: { document, readingId, formType, fileName: "sample.pdf", rosterMode: "saved", reading: { kind: "subscription" } } },
+    spreadsheets: TWO_SHEETS.map(({ id }, index) => ({ typeId: flow.workbookReference?.id, libraryId: reference.libraryId, sheetId: id,
+      ...(revision === "missing" && index === 1 ? {} : { version: reference.version }) })),
+  });
+  let version = reference.version;
+  const plans: unknown[] = [], executeCommand = vi.fn();
+  const served = client({
+    rerunValues: async () => ({ state: "available", snapshot: restored }),
+    workbookCatalog: async () => [{ ...reference, version, worksheets: revision === "incomplete catalog" ? reference.worksheets : TWO_SHEETS }],
+    workbookCompatibility: async () => {
+      const result = compatibilityFor(parent, parent.requiredWorkbookFields, TWO_SHEETS, version);
+      if (revision === "stale worksheet") result.workflows[0].sources[1].version++;
+      return result;
+    },
+    previewRerunWarnings: async request => RerunWarningWireSchema.parse({ workflowId: flow.workflowId,
+      rerun: { source: RerunWarningRequestSchema.parse(request).source, warnings: [], warningDigest: h.HASH } }),
+    submitStartPlan: async request => {
+      plans.push(request);
+      throw new DashboardClientError({ kind: "network", message: "Plan unavailable" });
+    },
+    executeCommand,
+  });
+  let session: ReturnType<typeof useWorkbookSession> | undefined;
+  function CaptureSession({ dialog }: { dialog: ReactElement }) {
+    session = useWorkbookSession(served);
+    return dialog;
+  }
+  const dialog = await h.openDialog(served, { workflows: [flow], panelWorkflowId: flow.workflowId,
+    rerunSource: { runId: restored.source.runId, expectedVersion: restored.source.version } }, undefined, child => createElement(CaptureSession, { dialog: child }));
+  await settleAll();
+  const unavailable = "The original roster version is unavailable. Use Start run.";
+  if (revision !== "current" && revision !== "edited") {
+    expect(dialog.disabled("Next")).toBe(true);
+    expect(dialog.text()).toContain(unavailable);
+    await dialog.press("Next");
+  } else {
+    await dialog.press("Next");
+    await settleAll();
+    expect(dialog.disabled("Start run")).toBe(false);
+    if (revision === "edited") {
+      version += 1;
+      await act(async () => { assert.ok(session); await session.refreshCatalog(); });
+      expect(dialog.text()).toContain(unavailable);
+      expect(dialog.disabled("Start run")).toBe(true);
+    }
+    await dialog.press("Start run");
+  }
+  await settleAll();
+  expect(plans).toHaveLength(revision === "current" ? 1 : 0);
+  if (revision === "current") expect(StartPlanRequestSchema.parse(plans[0]).workbookReferences).toMatchObject(
+    TWO_SHEETS.map(({ id }) => ({ libraryId: reference.libraryId, sheetId: id, expectedVersion: reference.version })));
+  expect(executeCommand).not.toHaveBeenCalled();
+}
+
+it("plans a completed OCR rerun with both current saved roster sheets", () => checkRosterRerun("current"));
+it.each(["edited", "missing", "stale worksheet", "incomplete catalog"])(
+  "refuses a completed OCR rerun with an unavailable saved roster (%s)", revision => checkRosterRerun(revision));

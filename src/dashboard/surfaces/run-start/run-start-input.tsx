@@ -26,6 +26,7 @@ export type RunStartInputView = {
   pdfInput: ReturnType<typeof usePdfRunInput>;
   draft: launchDraft.LaunchDraft;
   typedValues: TypedInputDraft;
+  errorId?: string | undefined;
   typedInputRef: RefObject<HTMLTextAreaElement | null>;
   preview: RunInputPreview;
   busy: boolean;
@@ -36,15 +37,25 @@ export type RunStartInputView = {
 type InputUpdate = (change: (current: launchDraft.LaunchDraft) => launchDraft.LaunchDraft) => void;
 type InputScope = Readonly<{ view: RunStartInputView; update: InputUpdate; referencesOnly: boolean; locked: boolean }>;
 
-function WorksheetRows({ rows, preview, worksheetName }: { rows: readonly WorkbookRowChoice[]; preview: RunInputPreview; worksheetName: string }) {
-  if (rows.length === 0) return null;
-  const runCount = workbookRowsRunCount(rows, preview), skipped = rows.length - runCount;
-  return <>
-    <p role="status">{`${runCount} ${runCount === 1 ? "person" : "people"} from ${worksheetName}${skipped > 0 ? `, ${skipped} skipped` : ""}`}</p>
-    <Table label="Saved spreadsheet rows" on="panel" density="tight"><THead><TR><TH>Source row</TH><TH>Lookup key</TH></TR></THead><TBody>{rows.map(choice => <TR key={JSON.stringify([choice.sheetId, choice.rowId])}>
-      <TD>{choice.sourceLabel}</TD>
-      <TD className="break-all">{workbookRowLookupText(choice, preview)}</TD></TR>)}</TBody></Table>
+export function WorksheetRows({ rows, preview, worksheetName }: { rows: readonly WorkbookRowChoice[]; preview: RunInputPreview; worksheetName?: string }) {
+  const count = workbookRowsRunCount(rows, preview);
+  const skipped = rows.length - count;
+  const saved = worksheetName !== undefined;
+  if (!saved && skipped === 0) return null;
+  const shown = saved ? rows : rows.filter(choice => workbookRowLookupText(choice, preview).startsWith("Skipped:"));
+  if (shown.length === 0) return null;
+  const label = saved ? "Saved spreadsheet rows" : "Skipped spreadsheet rows";
+  const content = <>
+    <p role="status">{saved ? `${count} ${count === 1 ? "person" : "people"} from ${worksheetName}${skipped > 0 ? `, ${skipped} skipped` : ""}` : `${skipped} skipped`}</p>
+    <Table label={label} on="panel" density="tight">
+      <THead><TR><TH>Source row</TH><TH>Lookup key</TH></TR></THead>
+      <TBody>{shown.map(choice => <TR key={JSON.stringify([choice.sheetId, choice.rowId])}>
+        <TD>{choice.sourceLabel}</TD>
+        <TD className="[overflow-wrap:anywhere]">{workbookRowLookupText(choice, preview)}</TD>
+      </TR>)}</TBody>
+    </Table>
   </>;
+  return saved ? content : <section aria-label={label} className="launch-section">{content}</section>;
 }
 
 function ReferenceLoading({ optional }: { optional?: boolean }) {
@@ -98,7 +109,8 @@ function ReferenceSpreadsheet({ scope, typeId, check }: { scope: InputScope; typ
       onWorksheets: sheetIds => {
         const sources = worksheetSources.filter(candidate => sheetIds.includes(candidate.sheetId));
         const [source] = sources;
-        if (source !== undefined) update(current => launchOptions.pickWorksheet(current, typeId, { libraryId: source.libraryId, sheetIds: sources.map(picked => picked.sheetId) }));
+        update(current => source === undefined ? launchOptions.removeReference(current, typeId)
+          : launchOptions.pickWorksheet(current, typeId, { libraryId: source.libraryId, sheetIds: sources.map(picked => picked.sheetId) }));
       },
       onRemove: () => update(current => launchOptions.removeReference(current, typeId)) }} />;
 }
@@ -155,12 +167,14 @@ function InputSource({ scope }: { scope: InputScope }) {
       <EmptyState className="p-[var(--ds-space-base)]" icon={<Keyboard aria-hidden className={dsIcon.lg} />} title="No typed start for this workflow" description={inputRun.reason} />
     </Well>;
   }
+  if (inputRun.surface.worksheetInput !== undefined) return null;
   return <TypedInput
     surface={inputRun.surface}
-    workflowId={view.workflowId}
+    key={view.workflowId}
     text={view.draft.text}
     onText={next => update(current => launchOptions.changeText(current, next))}
     preview={view.preview}
+    footerErrorId={view.errorId}
     inputRef={view.typedInputRef}
     draft={view.typedValues}
     locked={sending}

@@ -1,3 +1,5 @@
+import { publishesCrmArchives } from "../../../rules/crm-doc-download/documents.js";
+import { crmRerunSubmissions } from "../start/crm-rerun.js";
 import { parseRunWorkbookReference } from "../../../models/dashboard/workbooks.js";
 import { z } from "zod";
 import { sourceBrowserMode } from "../start/rerun-values.js";
@@ -7,11 +9,12 @@ import { canonicalJsonStringify, JsonValueSchema } from "../../../rules/validati
 import type { RunRecord } from "../../../models/run/record.js";
 import { type StartPlanIngress } from "../../../models/dashboard/start-plan.js";
 import { type AnyWorkflowDescriptor } from "../../../workflow-kit/workflow.js";
-import { validateRerunSourcePlan, RerunRefusedError } from "../start/rerun-source.js";
+import { requireRerunSource, validateRerunSourcePlan, RerunRefusedError } from "../start/rerun-source.js";
 import { type PlannedRun, type StartPlanRecord } from "../../../models/run/start-plan.js";
 import { StartStepOmissionRefusedError, resolveStartStepOmissions } from "../start/step-selection.js";
 import { isInterruptedRerunSource } from "../start/recovery-plan.js";
 import type { StartPlanServiceDeps } from "./start-plan-service.js";
+import { assertCompletedStandaloneOcrSelection } from "../start/standalone-ocr-rerun.js";
 
 interface RerunInput {
   readonly input: RunRecord["input"]["parsed"];
@@ -55,9 +58,8 @@ function assertInterruptedSource(run: RunRecord, rerunSource: NonNullable<StartP
 function rerunInput(deps: StartPlanServiceDeps, ingress: StartPlanIngress, descriptor: AnyWorkflowDescriptor) {
   const rerunSource = ingress.rerunSource;
   return rerunSource === undefined ? undefined : deps.authority.withAuthorityTransaction((repositories): RerunInput => {
-    if (repositories.deletedRuns.get(rerunSource.runId) !== undefined) throw new RerunRefusedError("target-deleted", "Rerun source was deleted");
-    const run = repositories.runs.get(rerunSource.runId);
-    if (run === undefined) throw new RerunRefusedError("target-not-found", "Rerun source does not exist");
+    const run = requireRerunSource(repositories, rerunSource);
+    assertCompletedStandaloneOcrSelection(descriptor, run, ingress, rerunSource);
     const testSubject = validateRerunSourcePlan(repositories, run)?.testSubject;
     if (testSubject !== undefined && !ingress.dryRun)
       throw new RerunRefusedError("invalid-value", "A test subject can only be rerun as a dry run.");
@@ -67,6 +69,7 @@ function rerunInput(deps: StartPlanServiceDeps, ingress: StartPlanIngress, descr
       return { ...retained, stepOmissions: run.envelope.stepOmissions, interruptedRun: run };
     }
     if (ingress.submissions.length === 0) throw new RerunRefusedError("invalid-value", "Provide the input for this rerun.");
+    if (publishesCrmArchives(descriptor)) return { ...retained, submissions: crmRerunSubmissions(repositories, run, ingress.submissions) };
     const correction = rerunSource.failureCorrection;
     if (correction === undefined) return retained;
     const submission = failureCorrectionSubmission(descriptor, run, repositories.failures.get(correction.failureId), { request: ingress, sourceBrowserMode: sourceBrowserMode(repositories, run) });

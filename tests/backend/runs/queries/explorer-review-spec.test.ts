@@ -25,6 +25,23 @@ const decisions = (spec: ExplorerReviewSpec) => spec.steps.flatMap(step => step.
 type Decision = ReturnType<typeof decisions>[number];
 const decision = (spec: ExplorerReviewSpec, id: string): Decision => { const found = decisions(spec).find(block => block.id === id); assert.ok(found, id); return found; };
 
+it("gives compensation reconciliation a short operator label and leaves storage failures generic", () => {
+  assert.equal(operatorFailureLabel("COMPENSATION_RECONCILE_REQUIRED"), "Compensation target differs");
+  assert.equal(isUnlistedStorageFailure("WORKBOOK_STORAGE_FAILED"), true);
+  assert.equal(isUnlistedStorageFailure("COMPENSATION_RECONCILE_REQUIRED"), false);
+  assert.equal(operatorFailureLabel("NOT_A_CATALOG_CODE"), undefined);
+});
+
+it("gives Process EID's declared failures short operator labels and leaves unlisted storage failures generic", () => {
+  assert.equal(operatorFailureLabel("PROCESS_EID_ROSTER_INVALID"), "Roster unreadable");
+  assert.equal(operatorFailureLabel("PROCESS_EID_ROSTER_CONFLICT"), "Repeated roster transaction");
+  assert.equal(operatorFailureLabel("PROCESS_EID_NAME_MISMATCH"), "Transaction name differs");
+  assert.equal(operatorFailureLabel("PROCESS_EID_TRANSACTION_UNREADABLE"), "Transaction unreadable");
+  assert.equal(isUnlistedStorageFailure("WORKBOOK_STORAGE_FAILED"), true);
+  assert.equal(isUnlistedStorageFailure("PROCESS_EID_ROSTER_INVALID"), false);
+  assert.equal(operatorFailureLabel("NOT_A_CATALOG_CODE"), undefined);
+});
+
 it("serves every readable definition with its ordered steps and every declared task failure as a stopping outcome", () => {
   const entries = workflows();
   assert.deepEqual(entries.map(entry => entry.id), READABLE_WORKFLOW_MODULES.map(module => module.descriptor.id));
@@ -47,6 +64,16 @@ it("serves every readable definition with its ordered steps and every declared t
     }
     assert.ok(decisions(review).every(block => block.outcomes.every(outcome => outcome.label !== "Anything else")), entry.id);
   }
+});
+
+it("serves the Standalone OCR review failures with short operator labels", () => {
+  const review = workflow("standalone-ocr").reviewSpec;
+  const outcomes = decision(review, "read-document-result").outcomes;
+  assert.deepEqual(outcomes.map(({ value, label, stops }) => [value, label, stops]), [
+    ["succeeded", "Finishes", false],
+    ["OCR_NO_REVIEWABLE_RECORDS", "No records found in the PDF", true],
+    ["OCR_REVIEW_REFUSED", "Review changed", true],
+  ]);
 });
 
 it("derives run options from Start run declarations only", () => {

@@ -27,6 +27,17 @@ function displayOrigins() {
 export function checkDisplayOrigins(): void {
   const reviewed = displayOrigins();
   assert.equal(reviewed.length, 16);
+  for (const [surface, prefix] of [
+    ["wire/queue-surface", ""],
+    ["wire/dashboard-day", "queueSurfaces[]."],
+    ["wire/stream-envelope", "payload.queueSurfaces[]."],
+    ["wire/stream-envelope", "day.replacement."],
+  ] as const) {
+    for (const leaf of ["label", "value"]) {
+      reviewed.push({ surface, path: `${prefix}personResults[].${leaf}`, origin: "captured-hr-value" });
+    }
+  }
+  assert.equal(reviewed.length, 24);
   for (const expected of reviewed) {
     const entry = SURFACE_LEAF_ORIGINS.find(entry => entry.surface === expected.surface && entry.path === expected.path);
     assert.ok(entry, `${expected.surface}|${expected.path}`);
@@ -151,6 +162,10 @@ export function checkAssistantEgress(): void {
 export function checkHistoryOrigins(): void {
   const reviewed = [
     ["wire/bootstrap", "workflows[].start.inputRun.typedInput.controls[].refusal", "repository-authored"],
+    ["wire/bootstrap", "workflows[].start.liveHold", "repository-authored"],
+    ["wire/bootstrap", "workflows[].start.launchModes.reason", "repository-authored"],
+    ["wire/bootstrap", "workflows[].start.launchModes.stopPoint", "repository-authored"],
+    ["wire/bootstrap", "workflows[].start.launchModes.liveInputMode", "repository-authored"],
     ["wire/dashboard-day", "attemptHistory[].endedAt.reason", "repository-authored"],
     ["wire/stream-envelope", "payload.attemptHistory[].endedAt.reason", "repository-authored"],
     ["wire/run-detail-section", "payload.notes[].operatorAction.value", "captured-hr-value"],

@@ -4,6 +4,7 @@ import { resolve } from "node:path";
 import { it, vi } from "vitest";
 import * as reviewSpec from "../../../../src/backend/runs/queries/explorer-review-spec.js";
 import { EXPLORER_SOURCE_ROOT, buildWorkflowExplorer, registerExplorerCatalog } from "../../../../src/backend/runs/queries/explorer.js";
+import { WorkflowExplorerWireSchema } from "../../../../src/models/dashboard/explorer.js";
 import { FingerprintSchema } from "../../../../src/rules/identity/ids.js";
 import { manualClock } from "../../../../src/rules/time/clock.js";
 import { explorerQueryDeps } from "../../../support/fixtures/explorer-seams.js";
@@ -24,6 +25,16 @@ it("yields during the first workflow and preserves the complete ordered catalog"
   assert.deepEqual([...new Set(completedByTurn)], Array.from({ length: input.modules.length + 1 }, (_, count) => count));
   assert.equal(catalog.body, whole);
   assert.equal(catalog.etag, `"${document.buildId}-${createHash("sha256").update(whole).digest("base64url")}"`);
+});
+
+it("registers a fictional employee ID on the read-only Process EID transaction page", async () => {
+  const catalog = await registerExplorerCatalog(deps(), async () => {});
+  const { workflows } = WorkflowExplorerWireSchema.parse(JSON.parse(catalog.body));
+  const lookup = workflows.find(workflow => workflow.id === "process-eid-row");
+  assert.ok(lookup);
+  const page = lookup.reviewSpec.steps.flatMap(step => step.blocks).find(block => block.kind === "card" && block.id === "transaction-lookup");
+  assert.ok(page?.kind === "card" && page.mode === "read");
+  assert.equal(page.rows.find(row => row.id === "employee-id")?.value, "10000001");
 });
 
 it("refuses a task that no module store implements and no pending binding tracks", () => {

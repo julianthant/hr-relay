@@ -1,3 +1,5 @@
+import { CatalogedError } from "../../../../models/failures/cataloged-error.js";
+import { sharedCrmRows } from "../../../../rules/crm-doc-download/reference.js";
 import type { z } from "zod";
 import { CrmDownloadedPeopleSchema, CrmDocumentRecordsSchema } from "../../../../models/systems/crm/documents.js";
 import { CrmDocDownloadInput } from "../../../../models/workflows/crm-doc-download/input.js";
@@ -74,8 +76,14 @@ const group = Object.freeze({
 export function buildReadIdocs(author: WorkflowAuthor<typeof CrmDocDownloadInput>, search: ReturnType<typeof buildSearchRecords>, reference?: ReturnType<typeof buildReference>) {
   const call = reuseTask(group, { id: "document-pdfs", contract: CrmReadIdocs, replay: "checkpoint" },
     (input: z.output<typeof CrmDocumentRecordsSchema>) => input);
-  const dependencies = reference === undefined ? [search.records] as const : [search.records, reference.choice] as const;
-  const documents = author.task(call.identity, dependencies, ({ outputs }) => call.bind({ input: outputs["document-records"] }));
+  const dependencies = reference === undefined ? [search.records] as const : [search.records, reference.rows, reference.choice] as const;
+  const documents = author.task(call.identity, dependencies, ({ outputs }) => {
+    const selected = reference === undefined ? undefined : outputs["document-row-choice"] ?? outputs["document-rows"];
+    if (selected !== undefined && sharedCrmRows(selected).length) {
+      throw new CatalogedError("CRM_DOCUMENT_REFERENCE_UNAVAILABLE", { disposition: "failed", retryable: false, wireText: "catalog" });
+    }
+    return call.bind({ input: outputs["document-records"] });
+  });
   return { documents, steps: [[reference === undefined ? group : author.group(group, { manual: CRM_DOCUMENT_READ_IDOCS_MANUAL }), [documents]]] as const,
     result: author.result(CrmDownloadedPeopleSchema, [documents], ({ outputs }) => outputs["document-pdfs"]) };
 }

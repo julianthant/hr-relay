@@ -1,7 +1,7 @@
 import type { StartPlanRequest } from "../../../models/dashboard/start-plan.js";
 import type { StartPlanResponse } from "../../client/commands/start-commands.js";
 import type { TypedInputSurface } from "../../../models/workflow/ingress.js";
-import { failedCheckSentence, type RunChecksState } from "./run-checks-model.js";
+import { failedCheckSentence, runChecksBlocked, type RunChecksState } from "./run-checks-model.js";
 import type { AuthorityCheck, LaunchGates, RunDialogEvent, RunDialogState } from "./run-dialog-model.js";
 import type { LaunchFinalCommand } from "./run-launch-readback.js";
 import { continueRefusal, startRefusal } from "./run-dialog-refusals.js";
@@ -43,6 +43,7 @@ type RunDialogViewInput = Readonly<{
   priority: StartPriority;
   typedOcr: boolean;
   browserMode: BrowserMode;
+  hold?: ReturnType<typeof runStartGates>["hold"];
   supportsDryRun: boolean;
   dryRun: boolean;
   launchFields: ReturnType<typeof runStartGates>["launchFields"];
@@ -74,8 +75,10 @@ function visibleStages(stage: RunDialogState["stage"], display: Pick<RunDialogVi
   return { showSteps, showInput, showChecks: stage === "Start" };
 }
 
-const hideInputHint = ({ preview, pdfInput }: RunDialogViewInput["input"]): boolean =>
-  preview.problem !== null ? preview.rowProblems === undefined : preview.entries.length === 0 && !pdfInput.loading;
+function hideInputHint({ preview, pdfInput, spreadsheets, savedRows }: RunDialogViewInput["input"]): boolean {
+  if (spreadsheets.compatibilityMissing || savedRows.workbookRows.state === "error") return true;
+  return preview.problem !== null ? preview.rowProblems === undefined : preview.entries.length === 0 && !pdfInput.loading;
+}
 
 function footerView(hint: string | null, inFooter: boolean, checks: RunChecksState, sending: boolean) {
   return {
@@ -84,25 +87,38 @@ function footerView(hint: string | null, inFooter: boolean, checks: RunChecksSta
   };
 }
 
+function refusalOf(problem: RunDialogState["problem"], plan: StartPlanResponse | null, { input, isRerun }: Pick<RunDialogViewInput, "input" | "isRerun">) {
+  if (typeof problem === "object" && "activeEntry" in problem) {
+    return { name: `Entry ${problem.activeEntry}`, sentence: "is already running, so nothing started", queue: true, prefix: false };
+  }
+  return plan && planRefusalNotice(plan.refused, submittedPreviewEntries(input.preview), isRerun, true);
+}
+
+function checkFeedback(rechecking: boolean, checks: RunChecksState, error: string | null) {
+  return rechecking && !runChecksBlocked(checks) ? "Checks changed, try again" : error;
+}
+
 export function runDialogView(view: RunDialogState, gates: LaunchGates, fingerprint: string, {
   blockedReason, stepsBlockedReason, optionsBlockedReason, ...display
 }: RunDialogViewInput) {
-  const { input, isRerun, checks } = display;
+  const { input, checks } = display;
   const currentStage = view.stage;
   const onLastStage = gates.next === null;
   const stages = visibleStages(currentStage, display);
   const plan = view.shown?.plan ?? null;
-  const planRefusal = typeof view.problem === "object"
-    ? { name: `Entry ${view.problem.activeEntry}`, sentence: "is already running, so nothing started", queue: true, prefix: false }
-    : onLastStage && plan !== null ? planRefusalNotice(plan.refused, submittedPreviewEntries(input.preview), isRerun, failedCheckSentence(checks) !== undefined) : null;
+  const { problem } = view;
+  const rechecking = onLastStage && typeof problem === "object" && "checks" in problem;
+  const planRefusal = refusalOf(problem, onLastStage ? plan : null, display);
   const reasons: Reasons = [blockedReason, stepsBlockedReason, optionsBlockedReason];
   const hint = stageHint(currentStage, onLastStage, reasons, {
-    hideInput: input.spreadsheets.compatibilityMissing || input.savedRows.workbookRows.state === "error" || hideInputHint(input),
+    hideInput: hideInputHint(input),
     rowFailure: (display.stepsView.stepsFailure?.rowKey ?? "") !== "",
   });
   const { primary } = runDialogControls(view, gates, fingerprint);
   return {
     ...display, currentStage, onLastStage, ...stages, plan, planRefusal,
+    showChecks: stages.showChecks || rechecking,
+    error: checkFeedback(rechecking && plan === null, checks, display.error),
     warning: shownRepeatWarning(view, fingerprint) ?? null, expiredPlan: view.shown?.expired ?? false,
     omissionMismatch: gates.omissionMismatch, unanswered: startUnanswered(view), primary,
     footer: footerView(hint, onLastStage || stages.showChecks, checks, primary.loading),

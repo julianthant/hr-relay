@@ -121,8 +121,14 @@ function deriveRow(row: QueueRowProps): RowDerived {
   return { members, actionsOf, actions, view, title, solo, damage, sentence, selected: rowSelected(row, solo), group: rowGroup(row, solo) };
 }
 
+function memberCount(surface: QueueSurfaceWire): number {
+  if (surface.personResults !== undefined) return surface.personResults.length;
+  if (surface.surfaceKind !== "operation") return 0;
+  return Math.max(surface.memberRollup.total, surface.recordMembers?.members.length ?? 0);
+}
+
 function rowGroup({ surface, batch, itemGroup, state: { openWells } }: QueueRowProps, solo: QueueMemberLine | undefined): RowDerived["group"] {
-  const total = batch?.items.length ?? (surface.surfaceKind === "operation" ? Math.max(surface.memberRollup.total, surface.recordMembers?.members.length ?? 0) : 0);
+  const total = batch?.items.length ?? memberCount(surface);
   if (solo !== undefined || total === 0) return undefined;
   const key = batch?.key ?? itemGroup?.key ?? String(surface.runId);
   return { key, fold: !openWells.has(key) ? "folded" : openWells.has(allMembersKey(key)) ? "all" : "open" };

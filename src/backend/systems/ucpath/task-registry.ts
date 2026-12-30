@@ -1,3 +1,4 @@
+import { salaryCostTransferTasks } from "./salary-cost-transfer-tasks.js";
 import { personnelTasks } from "./personnel-tasks.js";
 import { oathTasks } from "./oath-tasks.js";
 import { defineBrowserStore } from "../../../workflow-kit/task-registry.js";
@@ -15,7 +16,6 @@ import { verifyPendingTerminationsClearedTask } from "./tasks/verify-pending-ter
 import { verifyTerminationTask } from "./tasks/verify-termination.js";
 import { readPendingTerminationSetTask } from "./tasks/read-pending-termination-set.js";
 import { readTransactionFindingsTask } from "./tasks/read-transaction-findings.js";
-import { readExactTransactionTask } from "./tasks/read-exact-transaction.js";
 import { verifyTerminationFilingPresentTask } from "./tasks/verify-termination-filing-present.js";
 import { searchTransactionsTask } from "./tasks/search-transactions.js";
 
@@ -26,6 +26,7 @@ export const ucpathStore = defineBrowserStore(
   {
     ...personnelTasks,
     ...oathTasks,
+    ...salaryCostTransferTasks,
     searchPersonOrg: searchPersonOrgTask,
     searchPersonOrgAssignments: searchPersonOrgAssignmentsTask,
     readJobSummary: readJobSummaryTask,
@@ -36,7 +37,6 @@ export const ucpathStore = defineBrowserStore(
     verifyTerminationFilingPresent: verifyTerminationFilingPresentTask,
     readPendingTerminationSet: readPendingTerminationSetTask,
     readTransactionFindings: readTransactionFindingsTask,
-    readExactTransaction: readExactTransactionTask,
     searchTransactions: searchTransactionsTask,
     probePendingTerminations: matchPendingTerminationsTask,
     preparePendingTerminationSweep: stagePendingTerminationSweepTask,

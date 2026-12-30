@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { PRODUCT_WORKFLOW_COMPOSITION, WORKFLOW_SOURCES, workflowSource } from "../../../src/dashboard/app/workflow-sources.js";
 
-const RETIRED = ["kronos-pay-rule", "old-kronos-reports"];
+const RETIRED = ["old-kronos-reports"];
 
 describe("the product workflow sources", () => {
   it("declare workflow sources and exclude retired mock workflows", () => {
@@ -11,6 +11,10 @@ describe("the product workflow sources", () => {
 
   it("keeps CRM Document Download, which the backend registers, hidden until it is ready", () => {
     expect(workflowSource("crm-doc-download")).toBe("hidden");
+  });
+
+  it("keeps Kronos Pay Rules out of the product workflow list", () => {
+    expect(workflowSource("kronos-pay-rule")).toBe("hidden");
   });
   it("serves the independently executable Oath Signature workflow", () => {
     expect(workflowSource("oath-upload")).toBe("served");

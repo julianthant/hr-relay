@@ -1,5 +1,5 @@
 import { deepFreeze } from "../../../rules/validation/immutability.js";
-import { identifierDigest, open, person, population, privateHr, taskOutput, workflowInput, workflowResult, writeProof } from "./support/row-builders.js";
+import { gateResult, identifierDigest, open, person, population, privateHr, taskOutput, workflowInput, workflowResult, writeProof } from "./support/row-builders.js";
 import type { EvidenceValueScope } from "../evidence-classification.js";
 
 import { approvedOcrRecordLeaves, approvedOcrReferenceLeaves } from "./support/approved-ocr-leaves.js";
@@ -11,20 +11,72 @@ function payPathReadLeaves(scope: EvidenceValueScope, prefix: string): unknown[]
 }
 function workStudyPlanLeaves(scope: EvidenceValueScope, prefix: string): unknown[] {
   return [...person(scope, `${prefix}emplId`, `${prefix}name`),
-    ...open(scope, ...["effectiveDate", "positionChangeReason", "positionPool", "comments"].map(field => `${prefix}${field}`),
+    ...privateHr(scope, `${prefix}effectiveDate`, `${prefix}comments`),
+    ...open(scope, ...["positionChangeReason", "positionPool"].map(field => `${prefix}${field}`),
       ...PAYPATH_POSITION_FIELDS.map(field => `${prefix}current.${field}`))];
 }
 function workStudyProofLeaves(scope: EvidenceValueScope, prefix: string): unknown[] {
   return [...person(scope, `${prefix}emplId`, `${prefix}displayedName`),
-    ...open(scope, ...["kind", "effectiveDate", "transactionId", "action", "approvalStatus", "source"].map(field => `${prefix}${field}`))];
+    ...privateHr(scope, `${prefix}effectiveDate`),
+    ...open(scope, ...["kind", "transactionId", "action", "approvalStatus", "source"].map(field => `${prefix}${field}`))];
 }
-const WORK_STUDY_STAGED_FIELDS = ["effectiveDate", "positionChangeReason", "positionPool", "jobDataComments", "initiatorComments"] as const;
+const stage = taskOutput("ucpath/stage-paypath-work-study");
+
+function compensationTargetLeaves(scope: EvidenceValueScope, prefix: string): unknown[] {
+  return [...person(scope, `${prefix}emplId`, `${prefix}expectedName`),
+    ...privateHr(scope, ...["emplRecord", "positionNumber", "oldRate", "newRate", "comments"].map(key => prefix + key)),
+    ...open(scope, ...["effectiveDate", "action", "actionReason"].map(key => prefix + key))];
+}
+function compensationProofLeaves(scope: EvidenceValueScope, prefix: string): unknown[] {
+  return [...compensationTargetLeaves(scope, prefix), ...open(scope, ...["kind", "workflowStatus", "requestStatus", "source"].map(key => prefix + key)),
+    ...privateHr(scope, `${prefix}transactionId`)];
+}
+function compensationOutcomeLeaves(scope: EvidenceValueScope): unknown[] {
+  return [...compensationTargetLeaves(scope, "target."), ...compensationProofLeaves(scope, "receipt."),
+    ...open(scope, "state", "reason", "effectiveDate", "throughDate", "lastDateWorked", "lastClockInDate")];
+}
+const compensationEligibilityLeaves = (scope: EvidenceValueScope) => [
+  ...person(scope, "emplId", "expectedName"), ...privateHr(scope, "emplRecord", "positionNumber"),
+  ...open(scope, "state", "reason", "jobCode", "stdt3StartDate", "effectiveDate", "throughDate"),
+];
+
+export const compensationRows: readonly unknown[] = deepFreeze([
+  ...compensationEligibilityLeaves(taskOutput("ucpath/read-compensation-eligibility")),
+  ...["comp-update", "comp-update-eligibility", "comp-update-work-history", "comp-update-transaction"].flatMap(id => person(workflowInput(id), "emplId")),
+  ...compensationEligibilityLeaves(workflowResult("comp-update-eligibility")),
+  ...[taskOutput("workflow:comp-update/read-transaction-plan"), workflowResult("comp-update-work-history")].flatMap(scope => [
+    ...compensationTargetLeaves(scope, "target."),
+    ...open(scope, "state", "reason", "lastDateWorked", "lastClockInDate", "effectiveDate", "throughDate"),
+  ]),
+  ...[taskOutput("workflow:comp-update/read-outcome"), workflowResult("comp-update"), workflowResult("comp-update-transaction")].flatMap(compensationOutcomeLeaves),
+  ...person(taskOutput("new-kronos/read-compensation-work-history"), "emplId", "expectedName"),
+  ...open(taskOutput("new-kronos/read-compensation-work-history"), "rangeStart", "rangeEnd", "lastDateWorked", "lastClockInDate", "complete", "observedAt"),
+  ...compensationTargetLeaves(taskOutput("ucpath/stage-compensation"), "staged.target."),
+  ...person(taskOutput("ucpath/stage-compensation"), "staged.displayedName"),
+  ...open(taskOutput("ucpath/stage-compensation"), "stagedPageState", "staged.pageStateId", "staged.observedAt"),
+  ...compensationProofLeaves(taskOutput("ucpath/submit-compensation"), "receipt."),
+  ...compensationProofLeaves(writeProof("ucpath/submit-compensation"), ""),
+  ...["match", "verify"].flatMap(verb => {
+    const scope = taskOutput(`ucpath/${verb}-compensation`);
+    return [...compensationProofLeaves(scope, "proof."), ...open(scope, "state", "reason", "matches", "observedAt", "evidence.source", "evidence.sourceState", "evidence.observedAt"),
+      ...identifierDigest(scope, "queryDigest", "evidence.idempotencyKeyDigest", "evidence.queryDigest", "evidence.evidenceRef"), ...population(scope, "evidence")];
+  }),
+]);
 
 const workStudyRows: readonly unknown[] = deepFreeze([
+  ...person(taskOutput("ucpath/read-work-study-assignment"), "emplId", "expectedName"),
+  ...privateHr(taskOutput("ucpath/read-work-study-assignment"), "emplRecord", "positionNumber", "requestedDate", "hireDate"),
+  ...open(taskOutput("ucpath/read-work-study-assignment"), "observedAt", "correction", "source"),
+  { scope: taskOutput("ucpath/read-work-study-assignment"), path: "alertText", classification: "direct-identifier", transform: "drop" },
+  ...privateHr(taskOutput("new-kronos/read-work-study-clock-in"), "rangeStart", "rangeEnd", "punchDate"),
+  ...["work-study", "work-study-transaction"].flatMap(id => {
+    const scope = gateResult(id, "review-work-study-date");
+    return [...open(scope, "decision"), ...identifierDigest(scope, "evidenceDigest")];
+  }),
   ...payPathReadLeaves(taskOutput("ucpath/read-paypath-position"), ""),
-  ...person(taskOutput("ucpath/stage-paypath-work-study"), "staged.emplId", "staged.displayedName"),
-  ...open(taskOutput("ucpath/stage-paypath-work-study"), "stagedPageState", "staged.pageStateId", "staged.observedAt",
-    ...WORK_STUDY_STAGED_FIELDS.map(field => `staged.values.${field}`)),
+  ...person(stage, "staged.emplId", "staged.displayedName"),
+  ...open(stage, "stagedPageState", "staged.pageStateId", "staged.observedAt", "staged.values.positionChangeReason", "staged.values.positionPool"),
+  ...privateHr(stage, "staged.values.effectiveDate", "staged.values.jobDataComments", "staged.values.initiatorComments"),
   ...["stage", "submit"].map(verb => ({ scope: taskOutput(`ucpath/${verb}-paypath-work-study`), path: "alertText", classification: "direct-identifier", transform: "drop" })),
   ...workStudyProofLeaves(taskOutput("ucpath/submit-paypath-work-study"), "receipt."),
   ...workStudyProofLeaves(writeProof("ucpath/submit-paypath-work-study"), ""),

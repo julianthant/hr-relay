@@ -5,6 +5,7 @@ import { assertSeededNativeCounts, CHECKPOINT_OCR_FLAG, seededRunRows, seededSto
 import { nativeTemplates } from "../../../scripts/bench/seeded-store-native.js";
 import { SeededStoreSizeSchema } from "../../../scripts/bench/seeded-store-options.js";
 import { WORKFLOW_MODULES, workflowQueueCapabilities } from "../../../src/backend/app/registries/workflow-registry.js";
+import { artifactReferencesIn } from "../../../src/backend/storage/sqlite/artifact-references.js";
 import { COPY_HISTORY_SEED_BUILD } from "../../../src/backend/storage/sqlite/isolated-history-store.js";
 
 vi.mock("node:child_process", async importOriginal => ({
@@ -26,8 +27,13 @@ const scaleInput = { now: new Date("2026-12-10T12:00:00.000Z"), existing: [], mo
 const template = planCopySeed(scaleInput);
 
 function countingPlanner() {
+  const batches = Math.ceil(scaleInput.modules.length / 10);
+  const batchByWorkflow = new Map(scaleInput.modules.map(({ descriptor }, index) => [descriptor.id, index % batches]));
+  const plans = Array.from({ length: batches }, (_, batch) => ({
+    ...template, runs: template.runs.filter(row => batchByWorkflow.get(row.workflow.id) === batch),
+  }));
   const copies: string[] = [];
-  const plan: typeof planCopySeed = input => { copies.push(input.profileId); return template; };
+  const plan: typeof planCopySeed = input => { copies.push(input.profileId); return plans[(copies.length - 1) % batches]; };
   return { copies, plan };
 }
 
@@ -37,13 +43,16 @@ it.each([[4_565, 25], [18_260, 25]])("gathers %i native waiting runs with %i pau
   expect(rows).toHaveLength(runs);
   expect(rows.filter(row => row.state === "paused")).toHaveLength(pausedRuns);
   expect(rows.filter(row => row.state !== "paused").every(row => row.state === "waiting")).toBe(true);
+  const waiting = rows.filter(row => row.state === "waiting");
+  expect(new Set(waiting.map(row => row.workflow.id))).toEqual(new Set(template.runs
+    .filter(row => !("live" in row) && row.state === "waiting" && timelineCanPad(row.events, 2) && artifactReferencesIn(row.run).length === 0)
+    .map(row => row.workflow.id)));
   expect(copies.length).toBeGreaterThan(400);
   expect(new Set(copies).size).toBe(copies.length);
 });
 
 it("gathers the 20x archive history with its paused runs", () => {
-  const { plan } = countingPlanner();
-  const rows = seededRunRows({ runs: 18_260, pausedRuns: 25, timelineEntries: 14, notifications: 0 }, scaleInput, undefined, plan).runs;
+  const rows = seededRunRows({ runs: 18_260, pausedRuns: 25, timelineEntries: 14, notifications: 0 }, scaleInput, undefined, () => template).runs;
   expect(rows).toHaveLength(18_260);
   expect(rows.filter(row => row.state === "paused")).toHaveLength(25);
 });

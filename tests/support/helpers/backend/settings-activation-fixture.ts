@@ -41,7 +41,9 @@ function settingsResolver(root: string, clock: ReturnType<typeof manualClock>, i
 function settingsRunService(database: AuthorityDatabase, clock: ReturnType<typeof manualClock>) {
   const emitter = createTimelineEmitter({ repository: database.authority.timelineEvents, clock });
   const published: string[] = [];
-  const service = new RunRecordService({ database, clock, ids: { uuid: randomUUID }, publishQueued: (run) => {
+  const service = new RunRecordService({
+    resolveDescriptor: id => id === personLookupDescriptor.id ? personLookupDescriptor : undefined,
+    database, clock, ids: { uuid: randomUUID }, publishQueued: (run) => {
     emitter.emit(runQueuedSpanEvent({ run, actorId: LOCAL_OPERATOR_ACTOR_ID, title: "Settings proof" }));
     database.afterAuthorityCommit(() => published.push(run.envelope.runId));
   } });
@@ -77,7 +79,7 @@ export async function settingsFixture(isolateBrowser = false) {
     commandId: randomUUID(), code: "pl", matchKey: "settings-proof", workflow: "person-lookup",
     descriptorVersion: personLookupDescriptor.version, contractFingerprint: personLookupDescriptor.contractFingerprint,
     configFingerprint: snapshot.fingerprint, configSnapshotId: snapshot.configSnapshotId,
-    resolvedInstance: RunEnvelopeSchema.shape.resolvedInstance.parse(QUEUED_RUN.envelope.resolvedInstance), priority: "bulk", shape: "single", dryRun: true,
+    resolvedInstance: RunEnvelopeSchema.shape.resolvedInstance.parse(QUEUED_RUN.envelope.resolvedInstance), priority: "bulk", shape: "single", dryRun: false,
     input: QUEUED_RUN.input, runtimeConfig: selectRunRuntime(database.authority), ...overrides,
   });
   let databaseClosed = false;

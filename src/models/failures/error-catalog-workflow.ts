@@ -1,6 +1,10 @@
 import { catalogEntry, EmptyParametersSchema } from "./error-catalog-entry.js";
 
 export const WORKFLOW_ERRORS = Object.freeze({
+  PROCESS_EID_ROSTER_INVALID: catalogEntry("Could not read the roster", EmptyParametersSchema),
+  PROCESS_EID_ROSTER_CONFLICT: catalogEntry("The roster repeats this transaction", EmptyParametersSchema),
+  PROCESS_EID_TRANSACTION_UNREADABLE: catalogEntry("Could not verify the UCPath transaction", EmptyParametersSchema),
+  PROCESS_EID_NAME_MISMATCH: catalogEntry("Neither roster name matches UCPath", EmptyParametersSchema),
   OATH_IDENTITY_MISMATCH: catalogEntry("The displayed employee does not match the Oath Signature signer.", EmptyParametersSchema),
   OATH_DATE_CONFLICT: catalogEntry("The Oath Signature dates conflict. Review the existing and requested dates before saving.", EmptyParametersSchema),
   OATH_PROFILE_UNREADABLE: catalogEntry("UCPath did not show a complete, unambiguous Oath Signature date set.", EmptyParametersSchema),
@@ -72,6 +76,9 @@ export const WORKFLOW_ERRORS = Object.freeze({
   TERMINATION_TYPE_OPTIONS_DRIFTED: catalogEntry("The termination types changed during this run. Choose again.", EmptyParametersSchema),
   TIMECARD_NAVIGATION_FAILED: catalogEntry("Kronos could not open the employee’s timecard.", EmptyParametersSchema),
   TIMECARD_RANGE_NOT_APPLIED: catalogEntry("Kronos did not apply the requested date range.", EmptyParametersSchema),
+  WORK_STUDY_CLOCK_IN: catalogEntry("New Kronos did not verify an In punch this Pacific month on or after the hire and effective dates.", EmptyParametersSchema),
+  WORK_STUDY_ASSIGNMENT: catalogEntry("UCPath did not confirm one active record for the reviewed employee and position.", EmptyParametersSchema),
+  WORK_STUDY_DATE: catalogEntry("The hire date or original transaction could not be verified. Review UCPath before filing.", EmptyParametersSchema),
   TIMECARD_UNREADABLE: catalogEntry("Kronos could not verify the timecard. Enter the separation dates by hand.", EmptyParametersSchema),
   UCPATH_UNAVAILABLE: catalogEntry("UCPath could not be reached. Check the connection.", EmptyParametersSchema),
   UNEXPECTED_PAGE_STATE: catalogEntry("The expected page did not appear. Review the current page.", EmptyParametersSchema),

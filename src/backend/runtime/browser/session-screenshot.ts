@@ -1,3 +1,5 @@
+import { NEW_KRONOS_SEARCH_QUERY_LABEL } from "../../../models/ui/new-kronos-timecard.js";
+import { peopleSelectors } from "../../systems/new-kronos/driver/pay-rule-ui-registry.js";
 import { UCPATH_PENDING_READ_RECIPES } from "../../systems/ucpath/driver/ui-registry.js";
 import { UCPATH_HIRE_UI } from "../../systems/ucpath/driver/hire-ui-registry.js";
 import { I9_CREATION_UI, I9_UI_REGISTRY } from "../../systems/i9/driver/ui-registry.js";
@@ -167,7 +169,11 @@ function captureOptions(scope: Scope, sampleLabels: readonly string[] | undefine
       assertCurrent();
       if (!after.authenticated || events.pageVersion !== version) throw new FullPageCaptureRefusedError("page-changed");
     },
-    mask: frame => [frame.locator(`[${CAPTURE_MASK_ATTRIBUTE}]`), frame.locator(UCPATH_PENDING_READ_RECIPES.ssn)],
+    mask: frame => [frame.locator(`[${CAPTURE_MASK_ATTRIBUTE}]`), frame.locator(UCPATH_PENDING_READ_RECIPES.ssn),
+      ...binding.system === "new-kronos" ? [
+        frame.locator(peopleSelectors.person), frame.getByRole("textbox", { name: NEW_KRONOS_SEARCH_QUERY_LABEL, exact: true }),
+        frame.locator('[role="menuitemradio"]'),
+      ] : []],
     assertSafe: async () => {
       assertCurrent();
       if (events.pageVersion !== version) throw new FullPageCaptureRefusedError("page-changed");

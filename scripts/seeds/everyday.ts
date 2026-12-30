@@ -36,7 +36,7 @@ const books = [
   ["Sample Hiring Plan.xlsx", "Plan status", ["Approved", "Draft", "Approved", "Waiting on budget"], ["Onboarding", "Fall 2026"], false, 410],
   ["Sample Timekeeper Contacts.xlsx", "Timecard group", ["Group A", "Group B"], [], false, 1130],
 ] as const;
-const [rosterBook, , lookupBook] = books;
+const [rosterBook, onboardingBook, lookupBook] = books;
 const bookState = (states: readonly string[], index: number) => states[index % states.length];
 
 function lookupOrigin({ now, profileId }: Seed) {
@@ -51,14 +51,21 @@ function lookupOrigin({ now, profileId }: Seed) {
 function seedWorkbooks(repository: Authority["workbooks"], seed: Seed): string {
   const at = seed.now.toISOString(), current = new Map<string, string>();
   for (const [name, column, states, tags, pinned, hours] of books) {
-    const values = [["Name", "EID", "Email", column], ...demoPeople.map((person, index) => [...person, bookState(states, index)])];
+    const onboarding = name === onboardingBook[0];
+    const values = onboarding
+      ? [["Lived name", "Employee ID", "Transaction number", "Full name", column],
+        ...demoPeople.map(([person, eid], index) => [person, index === 1 ? eid : "", index === 2 ? "" : `T00900000${index + 1}`, person, bookState(states, index)])]
+      : [["Name", "EID", "Email", column], ...demoPeople.map((person, index) => [...person, bookState(states, index)])];
+    const columnBindings = onboarding ? ["livedName", "eid", "transactionNumber", "fullName", null].map((fieldId, sourceColumn) => ({
+      id: `column-${sourceColumn}`, sourceColumn, sourceHeader: values[0][sourceColumn], fieldId, basis: fieldId === null ? "unmapped" : "manual",
+    })) : undefined;
     const origin = name === lookupBook[0] ? lookupOrigin(seed) : { kind: "local" as const };
     const libraryId = demoId(name, sha256Hex(canonicalJsonStringify({ values, tags, pinned, origin })));
     current.set(name, libraryId);
     if (repository.read(libraryId) === undefined) {
       const savedAt = new Date(seed.now.getTime() - hours * 3_600_000).toISOString();
       const workbook = { name, libraryId, themes: [], hasFormulas: false,
-        sheets: [{ id: "roster", name: "Roster", hidden: [], width: values[0]?.length, headerRow: 1,
+        sheets: [{ id: "roster", name: "Roster", columnBindings, hidden: [], width: values[0]?.length, headerRow: 1,
           rows: values.map((cells, index) => ({ id: `row-${index + 1}`, cells: cells.map(value => ({ value })) })) }] };
       repository.create(SavedWorkbookSchema.parse({ libraryId, version: 1, createdAt: savedAt, savedAt, workbook }), origin);
     }

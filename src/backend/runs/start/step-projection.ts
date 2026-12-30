@@ -1,4 +1,6 @@
 import { descriptorRuntimeNodes, workflowDelegatedDescriptor, type AnyWorkflowDescriptor } from "../../../workflow-kit/workflow.js";
+import { ReadApprovedOcrSnapshot } from "../../../models/processing/ocr/read-approved-snapshot.js";
+import { WORKSHEET_ROW_CHOICE_GATE } from "../../../models/processing/workbooks/reference-choice.js";
 import type { WorkflowStartWire } from "../../../models/dashboard/bootstrap.js";
 import { stepOmissionCascade, type StartRowKind, type StartRowLockReason, type StartRowMember, type StepOmissionGraphView, type StepOmissionSpec } from "../../../models/workflow/step-omission.js";
 import type { StartRowProjection, StartStepProjection } from "./step-selection.js";
@@ -154,7 +156,8 @@ function lockReason(members: readonly StartRowMember[], viewOf: ViewOf): StartRo
   if (shown.some(({ node }) => node.kind === "transaction" || node.kind === "task" && node.dryRun === "stop-before-publish")) return "form-action";
   if (shown.some(({ node, view, ownStartOnly }) => ownStartOnly && node.kind === "task"
     && [...view.nodes.values()].some(other => other.kind === "transaction" && other.dependsOn.includes(node.id)))) return "bound-read";
-  if (shown.some(({ node }) => node.kind === "gate")) return "approval";
+  if (shown.some(({ node }) => node.kind === "gate" && node.id !== WORKSHEET_ROW_CHOICE_GATE
+    || node.kind === "task" && node.uses.id === ReadApprovedOcrSnapshot.id)) return "approval";
   return undefined;
 }
 

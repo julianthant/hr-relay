@@ -12,7 +12,7 @@ import { failureStatus as failureStatus_m3 } from "../../../src/backend/transpor
 import { registerQueueRoutes as registerQueueRoutes_m3 } from "../../../src/backend/transports/http/routes/queue.js";
 import { createDashboardClient as createDashboardClient_m0,createDashboardClient as createDashboardClient_m1,createDashboardClient as createDashboardClient_m2,createDashboardClient as createDashboardClient_m3,createDashboardClient as createDashboardClient_m5,StartPlanRefusalError as StartPlanRefusalError_m3 } from "../../../src/dashboard/client/index.js";
 import { addLogPage as addLogPage_m5 } from "../../../src/dashboard/surfaces/run-detail/logs-model.js";
-import { createRunLaunchService as createRunLaunchService_m3 } from "../../../src/dashboard/surfaces/run-start/run-launch-model.js";
+import { createRunLaunchService as createRunLaunchService_m3, prefillRerun } from "../../../src/dashboard/surfaces/run-start/run-launch-model.js";
 import { DiagnosticBundleWireSchema as DiagnosticBundleWireSchema_m0 } from "../../../src/models/dashboard/diagnostic-bundle.js";
 import { RunDetailSectionResponseSchema as RunDetailSectionResponseSchema_m5 } from "../../../src/models/dashboard/run-detail.js";
 import { deriveDiagnosticContentDigest as deriveDiagnosticContentDigest_m1 } from "../../../src/models/trust/diagnostic-capture.js";
@@ -310,7 +310,7 @@ afterEach_m3(_afterEachFixture0);
     const before = h.queueRoots.length;
     const response = await launch.openRerun({ runId: source.envelope.runId, expectedVersion: source.version });
     assert_m3.ok(response.state === "available");
-    const draft = launch.prefill(response.snapshot, { selectedValueIndexes: [0], selectedStepKeys: response.snapshot.steps.map((s) => s.key),
+    const draft = prefillRerun(response.snapshot, { selectedValueIndexes: [0], selectedStepKeys: response.snapshot.steps.map((s) => s.key),
       dryRun: false, browserMode: "headless", captureBrowserScreenshots: false });
     assert_m3.deepEqual(draft.submissions, [{ eid: "10812345" }]);
     const plan = await launch.preview(draft);
@@ -322,7 +322,8 @@ afterEach_m3(_afterEachFixture0);
     assert_m3.equal(h.queueRoots.length, before + 1);
     await assert_m3.rejects(client.executeCommand({ ...command, requestedBy: "someone-else" }), /divergent|reused/);
     assert_m3.deepEqual(await launch.openRerun({ runId: source.envelope.runId, expectedVersion: source.version - 1 }), { state: "refused", code: "source-stale" });
-    assert_m3.throws(() => launch.prefill(response.snapshot, { selectedValueIndexes: [99], selectedStepKeys: ["reading"], dryRun: true, browserMode: "headless", captureBrowserScreenshots: false }), /VALUE_UNAVAILABLE/);
+    assert_m3.throws(() => prefillRerun(response.snapshot, {
+      selectedValueIndexes: [99], selectedStepKeys: ["reading"], dryRun: true, browserMode: "headless", captureBrowserScreenshots: false }), /VALUE_UNAVAILABLE/);
     assert_m3.equal(h.lifecycle.delete({ commandId: h.ids.uuid(), runId: source.envelope.runId, expectedVersion: source.version }).state, "deleted");
     assert_m3.deepEqual(await launch.openRerun({ runId: source.envelope.runId, expectedVersion: source.version }), { state: "refused", code: "target-deleted" });
   });

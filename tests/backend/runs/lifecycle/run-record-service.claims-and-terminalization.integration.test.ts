@@ -1,4 +1,7 @@
-import { isOwnerLost, requireLifecycleApplied } from "../../../../src/backend/runs/lifecycle/run-record-service.js";
+import { isOwnerLost, requireLifecycleApplied, RunRecordService } from "../../../../src/backend/runs/lifecycle/run-record-service.js";
+import { AuthorityDatabase } from "../../../../src/backend/storage/sqlite/authority-database.js";
+import { boundProfileCredentials } from "../../../support/helpers/admission-fixture.js";
+import { join } from "node:path";
 import { randomUUID } from "node:crypto";
 import { childPolicyModules } from "../../../support/fixtures/child-execution-workflows.js";
 import { plan1Stores } from "../../../support/fixtures/plan1-operation-workflows.js";
@@ -9,7 +12,7 @@ import { CANONICAL_WORKER_ID as WORKER_ID, createRunRecordServiceTestWorld } fro
 import assert from "node:assert/strict";
 import { afterEach, describe, it } from "vitest";
 import { CONFIG_SNAPSHOT, GATE_RESULT, HASH_A, LATER, NOW, UUID_5 } from "../../../support/fixtures/phase1c-contract-fixtures.js";
-import { WORKFLOW_ID } from "../../../support/fixtures/phase1f-run-fixtures.js";
+import { RUN_SESSION, RUN_SESSION_ID, WORKFLOW_ID } from "../../../support/fixtures/phase1f-run-fixtures.js";
 import { personLookupDescriptor } from "../../../support/helpers/registered-workflows.js";
 import { ERROR_CATALOG } from "../../../../src/models/failures/error-catalog.js";
 import { composeProfileActivity } from "../../../../src/backend/profiles/profile-runtime.js";
@@ -36,6 +39,31 @@ describe("canonical run-record service", () => {
     assert.equal(new Set(runs.map((run) => run.envelope.runId)).size, 5);
     assert.equal(database.getMeta().authorityGeneration, before + 5);
     assert.equal(published.length, 5);
+  });
+
+  it.each(["shared", "reopened"])("refuses creation without a resolver on the %s database", async handle => {
+    const f = await fixture();
+    using reopened = AuthorityDatabase.open(f.admission,
+      { path: join(f.root, "state.db"), migrationOwner: "admission-proof", busyTimeoutMs: 250 },
+      { clock: f.clock, credentials: boundProfileCredentials(f.admission) });
+    const database = handle === "shared" ? f.database : reopened;
+    const service = new RunRecordService({ database, clock: f.clock,
+      ids: { uuid: () => assert.fail("refusal must precede ID reservation") },
+      publishQueued: () => assert.fail("refusal must precede publication") });
+    const request = { ...f.request, dryRun: false };
+    assert.deepEqual(service.create(request), { state: "refused", refusal: { reason: "policy-refused", message: "Cannot verify how this workflow can start" } });
+    assert.deepEqual(database.authority.runs.listByWorkflow(request.workflow), []);
+    assert.equal(database.authority.lifecycleJournal.getCommand(request.commandId), undefined);
+  });
+
+  it.each([false, true])("preserves optional creation metadata when supplied: %s", async supplied => {
+    const { service, request, database } = await fixture();
+    database.authority.runSessions.insert(RUN_SESSION);
+    const metadata = supplied ? { sessionId: RUN_SESSION_ID, appVersion: "0.1.0" } : {};
+    const run = created(service, { ...request, ...metadata });
+    assert.equal(run.sessionId, supplied ? RUN_SESSION_ID : undefined);
+    assert.equal(run.appVersion, supplied ? "0.1.0" : undefined);
+    assert.deepEqual(database.authority.runs.get(run.envelope.runId), run);
   });
 
   it("#3 refuses a missing parent and retry source without reserving ordinals", async () => {
@@ -150,6 +178,22 @@ describe("canonical run-record service", () => {
     assert.equal(database.authority.dependencies.readiness(blocked.envelope.runId, "cancel").state, "ready");
   });
 
+  it("admits ordinary Person Lookup and refuses an unsupported preview before reservation", async () => {
+    const { database, clock, request } = await fixture();
+    const service = new RunRecordService({ database, clock, ids: { uuid: randomUUID }, publishQueued: () => {},
+      resolveDescriptor: id => id === personLookupDescriptor.id ? personLookupDescriptor : undefined });
+    const lookup = { ...request, descriptorVersion: personLookupDescriptor.version, contractFingerprint: personLookupDescriptor.contractFingerprint };
+    const denied = service.create({ ...lookup, dryRun: true });
+    assert.ok(denied.state === "refused" && denied.refusal.reason === "policy-refused");
+    assert.match(denied.refusal.message ?? "", /has no transaction node/u);
+    assert.equal(database.authority.lifecycleJournal.getCommand(lookup.commandId), undefined);
+    assert.deepEqual(database.authority.runs.listByWorkflow(lookup.workflow), []);
+    const run = created(service, lookup);
+    assert.equal(run.envelope.dryRun, false);
+    assert.equal(run.envelope.attempt, 1);
+    assert.equal(run.runNumber, 1);
+  });
+
   it("#25 preserves spent attempt and run number after deleting the highest row", async () => {
     const { service, request, database, runtimeConfig } = await fixture();
     const source = created(service, {
@@ -190,6 +234,7 @@ describe("canonical run-record service", () => {
     }, personLookupDescriptor);
     assert.equal(next.state, "applied");
     if (next.state !== "applied") throw new Error("retry after highest tombstone refused");
+    assert.equal(next.run.envelope.dryRun, false);
     assert.equal(next.run.envelope.attempt, 3);
     assert.equal(next.run.runNumber, 3);
     assert.equal(service.read(highest.envelope.runId).state, "deleted");

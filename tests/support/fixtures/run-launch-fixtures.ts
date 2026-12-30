@@ -1,3 +1,4 @@
+import { launchModes } from "../../../src/backend/runs/start/launch-modes.js";
 import { healthyDashboardPreflightReport } from "./preflight-seams.js";
 import { CommandRequestSchema } from "../../../src/rules/commands/commands.js";
 import { InputRunSurfaceSchema } from "../../../src/models/workflow/ingress.js";
@@ -111,7 +112,7 @@ export async function launchHarness(enqueue: EnqueuePolicy = "reject-active", in
   function currentWorkflow(): RunStartWorkflow {
     const descriptor = h.descriptor;
     if (descriptor.surfaces.inputRun === undefined) throw new Error("launch fixture requires typed input");
-    return { workflowId: descriptor.id, label: descriptor.label, categoryId: descriptor.category,
+    return { launchModes: launchModes(descriptor), workflowId: descriptor.id, label: descriptor.label, categoryId: descriptor.category,
     role: { kind: "standalone" }, icon: descriptor.icon, enqueue: descriptor.enqueue, version: descriptor.version, requiredWorkbookFields: [...descriptor.requiredWorkbookFields],
     inputRun: { state: "present", surface: descriptor.surfaces.inputRun },
     steps: projectStartSteps(descriptor).map((step) => ({ ...step, control: startStepWireControl(step.control) })) };

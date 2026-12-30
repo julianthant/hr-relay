@@ -2,8 +2,10 @@
 import assert from "node:assert/strict";
 import { act } from "react";
 import { afterEach, describe, it } from "vitest";
-import { START_DOOR_ABSENCE } from "../../../../src/dashboard/surfaces/run-start/run-start-model.js";
-import type { RunStartWorkflow } from "../../../../src/dashboard/surfaces/run-start/run-start.js";
+import { DESCRIPTORS } from "../../../../src/backend/app/registries/workflow-registry.js";
+import { projectWorkbookCompatibility } from "../../../../src/models/dashboard/workbook-library.js";
+import { launchWorkflows } from "../../../../src/dashboard/surfaces/run-start/run-launch-model.js";
+import { buildWorkflowCatalog, servedLaunchWorkflows } from "../../../../src/dashboard/surfaces/workflows/workflow-catalog-model.js";
 import { parseWorkflows } from "../../../../src/dashboard/surfaces/shell/shell-model.js";
 import { FIXTURE_START_PICKER_BOOTSTRAP } from "../../../support/helpers/dashboard/mock-world/fixture-day.js";
 import { createRunStartDialogHarness } from "../../../support/helpers/dashboard/run-start-dialog-harness.js";
@@ -11,36 +13,37 @@ import { createRunStartDialogHarness } from "../../../support/helpers/dashboard/
 const h = createRunStartDialogHarness();
 afterEach(h.cleanup);
 
-const SERVED = parseWorkflows(FIXTURE_START_PICKER_BOOTSTRAP.workflows).map((entry): RunStartWorkflow => {
-  const start = entry.start;
-  return { workflowId: String(entry.id), label: entry.label, categoryId: entry.categoryId, role: entry.role, icon: entry.icon,
-    enqueue: start.enqueue, version: start.version, steps: start.steps,
-    inputRun: start.inputRun === undefined ? { state: "absent", reason: START_DOOR_ABSENCE["no-typed-input"] } : { state: "present", surface: start.inputRun },
-    requiredWorkbookFields: start.requiredWorkbookFields, workbookReference: start.workbookReference };
-});
-const STARTABLE = SERVED.filter(flow => flow.inputRun.state === "present" && flow.inputRun.surface.assistantOnly !== true);
+const REGISTERED = launchWorkflows(parseWorkflows(FIXTURE_START_PICKER_BOOTSTRAP.workflows));
+const SERVED = servedLaunchWorkflows(buildWorkflowCatalog(REGISTERED));
+const STARTABLE = SERVED.filter(flow => flow.inputRun.state === "present");
+const emptyLibrary = {
+  workbookCatalog: async () => [], workbookTypes: async () => [],
+  workbookCompatibility: async () => projectWorkbookCompatibility(DESCRIPTORS, []),
+};
 
 describe("Run dialog footer and priority wording", () => {
   it("names every operator-startable workflow in the footer", async () => {
+    assert.deepEqual(REGISTERED.filter(flow => flow.inputRun.state === "present" && !SERVED.includes(flow)).map(flow => flow.workflowId).sort(),
+      ["crm-doc-download", "kronos-pay-rule", "process-eid", "salary-cost-transfer", "ucpath-check"]);
     assert.deepEqual(STARTABLE.map(flow => flow.label).sort(), [
-      "CRM Document Download", "Oath Signature", "OnBase Document Lookup", "Onboarding", "Person Lookup",
+      "Compensation Update", "Oath Signature", "OnBase Document Lookup", "Onboarding", "Person Lookup",
       "Search Smart HR Transactions", "Separations", "Work-Study",
     ]);
     for (const workflow of STARTABLE) {
-      const dialog = await h.openDialog(h.stubClient({}), { workflows: SERVED, panelWorkflowId: workflow.workflowId });
-      assert.match(dialog.text(), new RegExp(`${workflow.label} · \\d+ of \\d+ steps`), workflow.workflowId);
+      await h.openDialog(h.stubClient(emptyLibrary), { workflows: SERVED, panelWorkflowId: workflow.workflowId });
+      assert.match(document.querySelector("footer")?.textContent ?? "", new RegExp(`${workflow.label} · \\d+ of \\d+ steps`), workflow.workflowId);
       await h.cleanup();
     }
   });
   it("names the picked workflow after switching in the picker", async () => {
-    assert.ok(SERVED.some(flow => flow.workflowId === "ucpath-check"));
-    const dialog = await h.openDialog(h.stubClient({}), { workflows: SERVED, panelWorkflowId: STARTABLE[0].workflowId });
-    assert.doesNotMatch(dialog.text(), /Check in UCPath/u);
+    assert.ok(REGISTERED.some(flow => flow.workflowId === "ucpath-check"));
+    const dialog = await h.openDialog(h.stubClient(emptyLibrary), { workflows: SERVED, panelWorkflowId: STARTABLE[0].workflowId });
+    assert.doesNotMatch(dialog.text(), /Check in UCPath|Process EID|Salary Cost Transfer|Kronos Pay Rules|CRM Document Download/u);
     for (const workflow of [...STARTABLE, ...STARTABLE].reverse()) {
-      const button = [...document.body.querySelectorAll<HTMLButtonElement>('nav[aria-label="Workflow"] button')].find(node => node.textContent?.includes(workflow.label));
+      const button = [...document.body.querySelectorAll<HTMLButtonElement>('nav[aria-label="Workflow"] button')].find(node => h.buttonName(node) === workflow.label);
       assert.ok(button, workflow.label);
       await act(async () => button.click());
-      assert.match(dialog.text(), new RegExp(`${workflow.label} · \\d+ of \\d+ steps`), workflow.workflowId);
+      assert.match(document.querySelector("footer")?.textContent ?? "", new RegExp(`${workflow.label} · \\d+ of \\d+ steps`), workflow.workflowId);
     }
   });
   it("words priority as Priority, never Interactive or Bulk", async () => {
@@ -50,6 +53,22 @@ describe("Run dialog footer and priority wording", () => {
     assert.equal(dialog.stage(), "Start");
     assert.match(dialog.text(), /Priority/u);
     assert.doesNotMatch(dialog.text(), /Interactive|Bulk/u);
+  });
+  it("opens a long notice outside its single alert", async () => {
+    const message = "Cannot start because the selected worksheet has changed since you chose it, choose the worksheet again to continue";
+    const refusal = { entry: 1, code: "capability-unavailable" as const, message };
+    const dialog = await h.openDialog(h.stubClient({ submitStartPlan: async () => ({ ...h.planResponse("5a000000-0000-4000-8000-000000000001"), planned: [], refused: [refusal] }) }));
+    await dialog.type(h.TYPED);
+    await dialog.press("Next");
+    await dialog.press("Start run");
+    const trigger = document.querySelector("footer [role=alert] button");
+    assert.ok(trigger instanceof HTMLButtonElement);
+    assert.equal(trigger.textContent, message);
+    await act(async () => trigger.click());
+    assert.equal(trigger.getAttribute("aria-expanded"), "true");
+    assert.equal(trigger.hasAttribute("aria-describedby"), false);
+    assert.equal(document.querySelectorAll('[role="alert"]').length, 1);
+    assert.equal(document.querySelector('[aria-label="Full notice"] [aria-hidden="true"]')?.textContent, message);
   });
   it.each([
     ["input-invalid", "Invalid input", "Cannot use "],
@@ -76,6 +95,8 @@ describe("Run dialog footer and priority wording", () => {
     await dialog.press("Start run");
     const rows = [...document.querySelectorAll('[role="alert"][data-notice]')];
     assert.equal(rows.length, 1);
+    assert.ok(rows[0]?.closest("footer"));
+    assert.doesNotMatch(document.querySelector("footer")?.textContent ?? "", / of \d+ steps/u);
     assert.match(rows[0]?.textContent ?? "", /already has a run in progressGo to queue$/u);
     assert.equal(dialog.disabled("Start run"), true);
     await dialog.press("Go to queue");

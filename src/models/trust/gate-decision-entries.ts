@@ -2,12 +2,17 @@ import { deepFreeze } from "../../rules/validation/immutability.js";
 import { WORKSHEET_ROW_CHOICE_GATE } from "../processing/workbooks/reference-choice.js";
 
 export const gateDecisionEntries = deepFreeze([
+  ...["work-study", "work-study-transaction"].map(workflowId => ({
+    workflowId, gateId: "review-work-study-date", decisionPath: "decision", resolution: { source: "operator" },
+    arms: [{ value: "continue", outcome: "approved", label: "Use verified hire date", summary: "The operator chose the hire date for a dry run." }],
+  })),
   ...["i9-check-start", "i9-check-start-roster-reference", "i9-check-start-retention"].map(workflowId => ({
     workflowId, rowSelection: "i9-retention", rowSelectionFromVersion: 2, gateId: WORKSHEET_ROW_CHOICE_GATE, decisionPath: "decision", boundEvidencePath: "referenceDigest",
     resolution: { source: "workbook-reference", boundNodeId: "read-reference", boundOutputPath: "referenceDigest" },
     arms: [{ value: "selected", outcome: "taken", summary: "an operator selected retained worksheet rows for the retention review", label: "Use the selected rows" }],
   })),
-  ...["ocr", "ocr-source-pages", "emergency-contact", "emergency-contact-read-document", "emergency-contact-members", "oath-upload", "oath-upload-inquiry"].map(workflowId => ({
+  ...["ocr", "ocr-source-pages", "standalone-ocr", "standalone-ocr-read-document", "emergency-contact", "emergency-contact-read-document", "emergency-contact-members", "oath-upload", "oath-upload-inquiry",
+    "onbase-import", "onbase-import-members"].map(workflowId => ({
     workflowId, rowSelection: "roster", gateId: WORKSHEET_ROW_CHOICE_GATE, decisionPath: "decision", boundEvidencePath: "referenceDigest",
     resolution: { source: "workbook-reference", boundInputPath: "roster.referenceDigest", inputCondition: { path: "rosterChoice", equals: "required" } },
     arms: [{ value: "selected", outcome: "taken", summary: "an operator selected retained worksheet rows for the employee roster", label: "Use the selected rows" }],

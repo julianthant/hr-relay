@@ -16,9 +16,12 @@ const LISTED_ORDER = [
   "i9-check-start",
   "onboarding",
   "work-study",
+  "comp-update",
+  "standalone-ocr",
   "emergency-contact",
   "oath-signature",
   "oath-upload",
+  "onbase-import",
 ] as const;
 
 const served = launchWorkflows(parseWorkflows(FIXTURE_START_PICKER_BOOTSTRAP.workflows));
@@ -33,7 +36,7 @@ describe("workflow order across every list", () => {
     expect(catalog.filter(entry => entry.categoryId === "Separations").map(entry => entry.id)).toEqual(["separations", "i9-check-start"]);
     expect(Object.keys(WORKFLOW_SOURCES).filter(id => LISTED_ORDER.some(listed => listed === id))).toEqual([
       "separations", "onboarding", "person-lookup", "ucpath-transaction-lookup",
-      "work-study", "emergency-contact", "oath-signature", "oath-upload", "onbase-lookup", "i9-check-start",
+      "work-study", "comp-update", "standalone-ocr", "emergency-contact", "oath-signature", "oath-upload", "onbase-import", "onbase-lookup", "i9-check-start",
     ]);
   });
 

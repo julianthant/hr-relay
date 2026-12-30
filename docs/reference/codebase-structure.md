@@ -171,13 +171,14 @@ src/
 │           preflight,processing,profiles,providers,run,runtime,sessions,storage,systems,task,trust,
 │           ui,validation,workflow,workflows,write-safety}/
 ├── rules/{activity,commands,crm-doc-download,i9-check,identity,intake,kronos,matching,normalization,
-│          notifications,onboarding,preflight,redaction,runs,separations,sessions,spreadsheets,
-│          storage,time,ucpath,validation,work-study,workflow,write-safety}/
+│          notifications,onboarding,preflight,process-eid,redaction,runs,separations,sessions,spreadsheets,
+│          comp-update,salary-cost-transfer,storage,time,ucpath,validation,work-study,workflow,write-safety}/
 ├── workflow-kit/validation/
 ├── workflows/{crm-doc-download,emergency-contact,emergency-contact-member,i9-check,
-│              i9-check-start,i9-lookup,ocr,ocr-page,onbase,onbase-lookup,onboarding,person-lookup,
-│              oath-signature,oath-upload,separations,ucpath-check,ucpath-transaction-lookup,
-│              work-study}/
+│              i9-check-start,i9-lookup,kronos-pay-rule,ocr,ocr-page,onbase,onbase-import,onbase-lookup,onboarding,person-lookup,
+│              oath-signature,oath-upload,process-eid,process-eid-row,process-eid-results,
+│              separations,standalone-ocr,ucpath-check,ucpath-transaction-lookup,
+│              comp-update,salary-cost-transfer,work-study}/
 └── cli.ts
 ```
 
@@ -230,10 +231,10 @@ Paths in this table are relative to `src/backend/`.
 | `app/` | Installed runtime bootstrap and assembly enter through `composition/runtime-composition.ts`. The secure bootstrap uses `bootstrap/startup-maintenance.ts` for bundle validation, listener probes, workspace preparation and pending backup completion. `bootstrap/seeded-dashboard.ts` owns the seeded backend and serves the admitted temporary seed read-only. `config/launch-workspace.ts` checks launch paths without initializing an installed runtime. |
 | `app/composition/` | Storage, dashboard, and worker dependency assembly. `dashboard-lifetime.ts` handles shutdown signals and drains the dashboard. `explain-diagnostics.ts` parses diagnostic requests and reads boot or timeline records. `worker-startup.ts` parses launches and acquires the worker slot. `worker-services.ts` binds execution resources, `worker-channel.ts` connects parent controls and activity, and `worker-closure.ts` verifies closure before releasing admission. `worker/profile-slot-acquisition.ts` captures the selected profile, issues its admission, opens its authority, binds the worker slot and resolves its profile-bound settings for `worker-compose.ts`. `worker-cancelled-save.ts` reads a cancelled run’s save on the home workflow’s worker. `profile-runtime.ts` supplies the active profile runtime's settings, credential inventory, and storage diagnostics. `profile-credential-inventory.ts` composes credential maintenance assessment, including stopped machine-control inventory. `credential-copy-scan.ts` scans copies and `profile-closure.ts` verifies browser custody. `storage/maintenance/profile-inventory.ts` coordinates stopped backup and upgrade checks. `profile-credential-membership.ts` inventories files and credential copies. `profile-browser-inventory.ts` checks retained browser roots and restore membership. `flat-browser-inventory.ts` checks flat browser roots and verifies authority backups against their manifests. Its required `ProfileBrowserClosure` port binds browser work to the actual runtime admission or the finite flat-store lease. `storage/maintenance/upgrade.ts` runs profile SQLite upgrade with resource and journal verification in `upgrade-inventory.ts`. Its private `upgrade-machine-control.ts` handles stopped machine-control upgrades. `startup-person-stores.ts` binds runtime dependencies for registered-person startup maintenance. Ordinary workspace access requires the current format. `shutdown-backup.ts` supplies stopped-machine custody, startup standing and browser closure to shutdown backup. `storage/maintenance/existing-data-backup.ts` owns the raw-byte flat native6 archive writer for startup migration and stopped CLI backup; registered-person SQLite backups remain in `upgrade.ts`. `storage/maintenance/existing-data-backup-files.ts` owns strict schema2 flat archive source/receipt membership, private copy and independent verification without opening authority databases. `storage/maintenance/cancel-queued-runs.ts` owns digest-bound offline cancellation of never-claimed flat native6 queues, using the finite `AuthorityDatabase.cancelQueuedRunsNative6` transaction and shared run transition/row-update primitives; `storage/maintenance/process-closure.ts` supplies the current startup and offline process/open-file/cwd absence checks. `storage/admission/bootstrap-admission.ts` runs the verified flat-store start-clean migration before profile composition; `storage/admission/installation/flat-start-clean.ts` owns its durable deletion intent. `storage/admission/installation/installation-adoption.ts` owns empty-registry publication. |
 | `app/composition/dashboard/` | `compose.ts` retains the public exports. `runtime-contracts.ts` owns runtime and input contracts. The private `package-version.ts` validates the version field read from `package.json`. `runtime-startup.ts` owns the public runtime wrapper and reverse startup unwind; `runtime-resources.ts` owns environment and authority preparation and gives the event loop a turn after each store open. `disposable-replay.ts` binds the clone-only startup queue hold. `worker-process.ts` builds the launch command and controls the pool. `worker-spawner.ts` spawns the child and settles browser profiles. Its private `worker-process-capacity.ts` checks launch readiness, hands persistent launch timeouts on runnable runs to the worker diagnostics writer, selects available members, counts an unread cancelled-save answer as demand and releases a sign-in hold. `supervisor-fault.ts` formats the supervisor fault message, including the launch preflight check that timed out. `profile-session-routes.ts` binds the application HTTP listener and installed environment and profile state reads. `local-request.ts` checks loopback Host and Origin for those reads and their seeded counterparts in `bootstrap/seeded-dashboard.ts`. `profile-context.ts` binds session proofs and profile state. `profile-activation.ts` opens the installation's one person on the first state read, selects the profile and mounts its admitted runtime. `profile-setup-routes.ts` guards transitions and confirmed erasure. `profile-onboarding-routes.ts` handles legacy setup recovery. `profile-account-routes.ts` mounts account management and Duo re-enrolment routes. `shutdown-custody.ts` owns runtime detach, application stop and backup custody classification. `timeline.ts` owns timeline admission and polling, and rebuilds the Queue projection from authority in pages across event-loop turns. `write-safety.ts` binds write resolution, canonical artifacts and trust readers, and passes the cancelled-save audit reader. `notification-wiring.ts` binds notification publication and route projections. Its projection dependencies pass the model lane's close check to the run-evidence read. `notification-model.ts` renders the worker’s inbox, destination and publication views, and resolves workflow descriptors without loading task stores. Cached inbox projections replay their recorded reads for each view. `notification-stream.ts` polls and publishes list updates. The model lane loads the day renderer in `queue.ts` on the first Queue open. Queue reads use published day bodies. The navigation replica serves the Assistant session chip. The private `queue-process-facts.ts` captures and validates the process facts for these reads. The private `operator-projection.ts` builds the Queue projection and its authority reads without the day lane, so `run-detail.ts` composes it without loading Queue composition. `run-detail.ts` composes the Run Detail model view and the navigation reads for sections, log search and attempts, and binds the cancelled-save audit reader. `read-lane-entry.ts` starts the dashboard lane with a closed list of read-module loaders and binds the cancelled-save audit reader. `copy-samples.ts` serves a copy profile's seeded sample Sessions cards and refuses every command on a sample run. `dashboard-reads.ts` composes the shared queue, activity, and notification readers. `shell-reads.ts` composes the shell bootstrap, calendar, search, and daily records readers. Calendar and Daily Records share the indexed month aggregate and day boundary seeks in `storage/sqlite/run-summaries.ts`. `storage/sqlite/daily-records-navigation.ts` reads Daily Records navigation from those helpers. The shell binds the workflow Records declarations to the local reader and the search lane. Daily Records uses keyset reads of the selected interval for evidence and people totals. `seeded-store.ts` opens the seed and its bound archive read-only. `storage/sqlite/read-lane-admission.ts` pairs the archive and timeline sidecar. The private `history-archive-admission.ts` validates the archive binding and reads its timeline behind `isolated-history-store.ts`. `seeded-run-read.ts` serves Run Detail reads in the seeded process and binds the cancelled-save audit reader. `seeded-reads.ts` and `seeded-section-reads.ts` mount the existing read routes, `seeded-reads.ts` passes the cancelled-save audit reader, and `seeded-preflight.ts` returns the typed read-only readiness result. `dashboard-wiring.ts` orders installed startup and binds the shell. `dashboard-supervisor.ts` starts worker control, `dashboard-commands.ts` binds commands and start plans, `dashboard-services.ts` assembles Assistant and workbook services, and `dashboard-http.ts` binds the API, listener and observers. `assistant-reads.ts` binds Assistant read tools. `runtime-settings.ts` prepares settings, lifecycle and preflight. `profile-settings-client.ts` manages settings worker requests and shutdown. Dashboard composition gives the event loop a turn between the heavy startup steps, so requests still get served while a profile signs in. Its private `startup-turn.ts` yields until due timers and pending requests have run. `explorer.ts` builds the Explorer catalog on its first read, giving the event loop a turn between batches of workflow nodes. |
-| `app/registries/` | `workflow-descriptors.ts` compiles every registered workflow from `src/workflows/registry.ts` with its built fingerprint and resolves public, readable and step proof descriptors, queue capabilities, Records declarations and the descriptor set hash without loading task stores, so the dashboard model lane stays light. `workflow-bindings.ts` composes modules from those compiled workflows. `workflow-registry.ts` exposes the registry and audits task bindings. `task-registry.ts` composes system, processing, and workflow task stores. `test-target-registry.ts` validates and freezes subjects using `test-target-schema.ts`. `test-target-resolution.ts` resolves workflow inputs or reports why a subject is blocked. |
+| `app/registries/` | `workflow-descriptors.ts` compiles every registered workflow from `workflow-registrations.ts` with its built fingerprint and resolves public, readable and step proof descriptors, queue capabilities, Records declarations and the descriptor set hash without loading task stores, so the dashboard model lane stays light. `workflow-bindings.ts` composes modules from those compiled workflows. `workflow-registry.ts` exposes the registry and audits task bindings. `task-registry.ts` composes system, processing, and workflow task stores. `test-target-registry.ts` validates and freezes subjects using `test-target-schema.ts`. `test-target-resolution.ts` resolves workflow inputs or reports why a subject is blocked. |
 | `logs/` | Spans, observed data, artifacts, and diagnostics. `debug-events.ts` owns repository-backed debug persistence and redaction. `emergency-faults.ts` constructs boot faults for the native local timeline spool. `duo-diagnostics.ts` writes closed Duo codes and timings under the admitted machine root’s `logs/`, rotating four files of at most 256 KiB each; request and profile identifiers never enter these files. |
 | `logs/diagnostics/` | Diagnostic capture and retention. |
-| `processing/` | Extraction, normalization, OCR, provider calls, roster processing, and spreadsheets. Task families register beside their implementations. `providers/nominatim-owner.ts` owns the parent serial geocode queue and worker IPC client; `providers/geocode-adapters.ts` owns provider request/response mapping. `ocr/tasks/read-approved-records.ts` exposes that read to workflow graphs. `providers/chatgpt-ocr-adapter.ts` owns the fixed OCR model and scoped page reader shared by the canonical provider adapter and the fixed Settings diagnostic. |
+| `processing/` | Extraction, normalization, OCR, provider calls, roster processing, and spreadsheets. Task families register beside their implementations. `providers/nominatim-owner.ts` owns the parent serial geocode queue and worker IPC client; `providers/geocode-adapters.ts` owns provider request/response mapping. `ocr/tasks/read-approved-records.ts` exposes that read to workflow graphs. `providers/chatgpt-ocr-policy.ts` defines the fixed OCR model. `providers/chatgpt-ocr-adapter.ts` owns the scoped page reader shared by the canonical provider adapter and the fixed Settings diagnostic. |
 | `profiles/` | Control-authenticated registry, credential inventory and session authority. `profile-runtime.ts` composes selected-profile storage and work activity. Private `profile-runtime-storage.ts` binds settings, credentials and account access to the selected profile. `session-sign-up.ts` publishes and activates the recorded workspace or creates one under the profile lock when the installation is empty. `session-authority.ts` checks the active session before updating account details. `profile-runtime-drain.ts` blocks deletion on unreadable save records, stops commands, runs and workers, and verifies the drain before account revocation. `profile-runtime-logout.ts` owns settlement, cold continuation, and shutdown custody. `logout-activity.ts` handles activity and storage closure. `selected-context-preparation.ts` opens the selected profile's authority without blocking the event loop and holds the in-flight opening until the context is composed. `profile-session.ts` binds the private `session-*` modules for admission, workspace opening, closure, recovery, Duo re-enrolment, authority snapshots and protected file reads. `profile-onboarding.ts` and `onboarding-attempts.ts` own issued draft attempts and verified method receipts for historical setup recovery and Duo re-enrolment, and `onboarding-duo.ts` defines the provider capability contract. Browser enrollment lives in `runtime/browser/onboarding-duo-provider.ts`. `profile-errors.ts` owns shared profile refusals. `storage/admission/installation/profile-control-preflight.ts` orders stopped recovery. `storage/admission/installation/profile-registry-evidence.ts` validates publication evidence and registry witnesses. Browser-safe schemas live in `models/profiles/`. |
 | `runs/lifecycle/startup-crash-recovery.ts` | Startup process-closure receipts, dead-worker run reconciliation, previous-day pristine queue cancellation before work admission, and closure of an interrupted cancelled-save answer. |
 | `runs/lifecycle/system-paused-runs.ts` | Applies Resume to eligible shutdown pauses after startup recovery. The run record service exposes the startup operation. |
@@ -251,6 +252,7 @@ Paths in this table are relative to `src/backend/`.
 | `runs/queries/run-logs.ts` | Admits run notes and spans. `run-log-snapshots.ts` retains pages and `run-log-rows.ts` projects operator fields and rows. |
 | `runs/queries/search.ts` | Coordinates cross-date search. `search-tokens.ts` signs and validates selections and `search-pages.ts` projects results and replays prior pages. |
 | `runs/queries/stored-notification.ts` | Supplies neutral notification summaries for retired workflows. |
+| `runs/start/launch-modes.ts` | Derives Start and Rerun choices from reachable commits and checks the requested mode before queueing. |
 | `runs/start/plan.ts` | Plans entries in submission order. `plan-input.ts` parses each entry and binds its workbook sources. |
 | `runs/start/recovery-plan.ts` | Admits recovery sources. `transaction-scope.ts` reconstructs dependency values and `transaction-continuation.ts` verifies completed transactions against settlement evidence. |
 | `runs/queries/run-logs-dry-run.ts` | Private to `run-logs.ts`: the dry-run stage summary in the backend Logs response. An already-present transaction is exercised, with UCPath- or OnBase-specific detail for those commit systems and generic detail otherwise. |
@@ -299,8 +301,9 @@ Paths in this table are relative to `src/backend/`.
 | `systems/kuali/` | Import `task-registry.ts` for Kuali tasks or `session-provider.ts` for its authenticated session. |
 | `systems/kuali/driver/` | Import `interpreter.ts` for the Kuali browser driver and `ui-registry.ts` for semantic UI entries. The registry composes RRSS identity, read, finalization, and Action List rows. The interpreter keeps the Save route and staging proof per driver. Private modules handle Action List lookup, document controls and reads, finalization, field staging, and Save payload and response validation.The deterministic driver in `fake.ts` reads separation forms through `fake-separation.ts`. |
 | `systems/new-kronos/` | Import `task-registry.ts` for New Kronos tasks or `session-provider.ts` for its authenticated session. |
+| `systems/new-kronos/driver/pay-rule-operation.ts` | The interpreter binds People operations here. `people-visit.ts` opens the selected record, `pay-rule-grid.ts` checks the dated rows and `pay-rule-ui-registry.ts` owns the controls. |
 | `systems/new-kronos/driver/` | Import `interpreter.ts` for the driver. It uses `employee-panel.ts` for search and selection, `timecard-visit.ts` for subject and range proof, and `driver-controls.ts` for locators and polling. `ui-registry.ts` combines the schemas in `registry-schema.ts` with the controls in `timecard-elements.ts`. The driver’s private `timecard-grid-reader.ts` pairs the panes by row UID, validates headers and cells, and reads the virtualized grid. |
-| `systems/ucpath/` | Import `task-registry.ts` for UCPath tasks or `session-provider.ts` for its authenticated session. The registry groups contact, hire, person match, and PayPath tasks in `personnel-tasks.ts`. |
+| `systems/ucpath/` | Import `task-registry.ts` for UCPath tasks or `session-provider.ts` for its authenticated session. The registry groups contact, hire and person match tasks in `personnel-tasks.ts`, which includes `work-study-tasks.ts` and `compensation-tasks.ts`. |
 | `systems/ucpath/driver/` | Import `interpreter.ts` for the UCPath browser driver and the operation-specific UI registry for semantic lookup. `ui-registry.ts` composes the Person Org, Smart HR template, Smart HR search and Smart HR receipt rows. `ui-registry-schema.ts` validates the registry and evidence bindings. `subject-reader.ts` reads displayed subjects for the driver. `person-org-operation.ts` owns search policy, identity checks, and assignment selection. It uses `person-org-names.ts` for name variants and `person-org-assignments.ts` to parse and rank employment rows. Its private `person-org-page.ts` adapter implements search, drill, and Return to Search through the existing page port. `person-org-detail.ts` reads dates and rows from employment instances using the detail recipe exported by `ui-registry.ts` from `ui-person-org-detail.ts`. |
 | `systems/browser-shared/` | Shared sign-in, authenticated application, and action-note behavior. `ucsd-sso-guard.ts` owns the browser-context guard installed at launch and used to bind credential submission to the proved SSO form and POST. `duo-landing-screens.ts` handles Duo's device trust screen, chooses Duo Push from the device-factor screen under manual Duo, records the masked Duo screen on a landing stall, and chooses the terminal refusal for Fast Duo or manual Duo. Use `ucsd-sso.ts` for sign-in. Its private `ucsd-sso-form.ts` handles form discovery and submission, and `ucsd-verification.ts` handles cancellation and application verification. |
 | `systems/ucpath/driver/smart-hr-operation.ts` | Coordinates wizard staging and commit. `smart-hr-wizard.ts` fills and verifies the wizard. `smart-hr-pending-grid.ts` binds pending rows and guards selection. The fake driver models staged writes in `smart-hr-world-writes.ts`. |
@@ -438,9 +441,19 @@ Paths in this table are relative to `src/backend/`.
 
 `src/models/systems/crm/documents.ts` owns CRM document shapes; the matching `search-document-records.ts`
 and `read-idocs.ts` files own their task contracts and Explorer source links.
-`src/workflows/crm-doc-download/` owns CRM document batches, retained worksheet row resolution and one ZIP per worksheet.
-Its `tasks/read-worksheet-archives.ts` verifies retained PDFs and creates the archive collection;
-`steps/package-worksheets/step.ts` binds that task and owns its proof. The workflow publishes
+`src/workflows/kronos-pay-rule/` pairs the election roster with New Kronos People.
+`src/rules/kronos/` owns eligibility and dated rule checks. The pay rule evidence rows live in
+`src/models/trust/evidence-classification/kronos-pay-rule.ts`. Separations reference fields live in
+`src/models/trust/evidence-classification/separations.ts`.
+
+`src/workflows/crm-doc-download/` owns CRM document batches, retained worksheet row resolution and one ZIP per worksheet with downloaded PDFs.
+`src/backend/runs/start/crm-rerun.ts` binds the source batch to the new run.
+`src/models/trust/evidence-classification/support/crm-document-leaves.ts` classifies CRM document evidence.
+`src/rules/crm-doc-download/readable-pdf.ts` checks pages during acquisition and packaging.
+`src/backend/storage/artifacts/crm-archive-stages.ts` removes interrupted stages by writer and file identity.
+The workflow task `tasks/read-worksheet-archives.ts` verifies retained PDFs and creates the archive collection.
+`steps/package-worksheets/step.ts` binds that task and owns its proof. For an empty batch, the step skips packaging and produces no collection.
+Otherwise, the workflow publishes
 `worksheet-archives.collection` through the existing blocking documents sink. Shared run-bound
 reference reads live in `backend/workbooks/` and the `workbooks.library` provider; tasks accept
 lookup keys while the native run owner supplies the exact retained library and named version.
@@ -453,6 +466,24 @@ protected Person Profile Save. The signer input contract and delegated-input bui
 `src/backend/systems/{crm,ucpath}/driver/oath-operation.ts`; the UCPath profile and selector recipes
 live in the adjacent oath files.
 
+`workflow-kit/validation/workflow-module-audit.ts` binds registered delegation targets and checks row selection.
+
+`src/workflows/comp-update/` checks one eligible job and recent work before PayPath preparation.
+`src/rules/comp-update/` evaluates employment history, timecards and exact receipts. The UCPath
+and New Kronos drivers own the corresponding `compensation-*.ts` browser reads.
+
+`src/rules/work-study/eligibility.ts` checks active employment, date evidence and New Kronos In punches.
+`src/rules/work-study/prewrite.ts` checks the original date before the single-date verdict can prove absence for the effective date.
+The UCPath and New Kronos tasks are `read-work-study-assignment.ts` and `read-work-study-clock-in.ts`.
+`src/backend/systems/ucpath/driver/work-study-history.ts` matches Hire rows by employment record.
+`src/backend/runs/queries/run-detail/work-study-date-review.ts` binds the dry-run decision to the assignment and both dates.
+
+`src/workflows/salary-cost-transfer/` checks Job Summary and payroll. The rules in
+`src/rules/salary-cost-transfer/` bind the exact member set to the phase schemas in
+`src/models/ui/ucpath-salary-cost-transfer.ts`. Explorer links the four
+[protected actions](write-safety.md#current-write-keys) to `save-sct-phase.ts` in
+`src/models/systems/ucpath/` and `src/backend/systems/ucpath/tasks/`.
+
 `src/workflows/work-study/` opens UCPath PayPath Actions for one Employee ID, plans the work-study
 transaction (effective date, reason JRL, pool F, matching comments) and files it through one stop-after-prepare
 Save transaction; the plan rule lives in `src/rules/work-study/plan.ts` and the duplicate and receipt verdict over
@@ -460,6 +491,10 @@ SS Smart HR transaction findings in `src/rules/work-study/transaction-verdict.ts
 owns the PayPath read, staging, Save driver surface and refusals; the four Save contracts live in
 `src/models/systems/ucpath/{stage,submit,match,verify}-paypath-work-study.ts`.
 `backend/systems/ucpath/driver/paypath-operation.ts` and `paypath-ui-registry.ts` own the PayPath browser family.
+
+`src/workflows/onbase-import/` starts PDF review and delegates each approved page to the OnBase child.
+`src/models/workflows/onbase-import/` binds the approved selection to the PDF and accounts for page outcomes.
+Both filing parents use the child result in `src/models/workflows/onbase/result.ts`.
 
 `src/workflows/onbase/` registers a child-only per-person Emergency Contact PDF import with source-page and import-document step proofs. Its system store and semantic driver live in `src/backend/systems/onbase/`; `src/backend/storage/sqlite/exclusive-session-leases.ts` owns the durable identity-session lease and its migration. The browser factory holds that lease through proven browser closure; uncertainty and process loss do not expire it.
 Its task implementations live in `tasks/read-source-page.ts`, `stage-import.ts`, `match-import.ts`, `upload-import.ts` and `verify-import.ts`, matching each contract's task ID for implementation fingerprints.
@@ -478,7 +513,8 @@ run settlement through `read_run`.
 `src/workflows/person-lookup/` and `src/workflows/separations/` each contain `workflow.ts`,
 `task-registry.ts`, `index.ts`, and `tasks/`. The workflow definition is browser-safe. The index declares
 registration, importing the definition, backend task store and retained proofs. `src/workflows/registry.ts`
-lists every registration by hand; no dashboard entry imports it.
+lists public and Assistant-only starts. `src/backend/app/registries/workflow-registrations.ts`
+adds child-only registrations. Dashboard entries import neither registry.
 `src/models/ocr/stored-extraction.ts` owns immutable extraction storage envelopes: validated source-bound page readings and explicitly unbound source evidence. The native artifact repository reads exact extraction IDs and retains every deliberate reading version.
 `src/models/ocr/review.ts` owns uploaded PDF records, canonical review revisions and selected approval snapshots. `src/models/ocr/operator-record.ts` builds operator-added fields and validates corrections.
 `src/backend/storage/sqlite/ocr-review.ts` owns their native repository and migration.
@@ -500,6 +536,12 @@ OCR Page and form-specific identity lookups to Person Lookup or I-9 Lookup. Only
 neither has a public start surface. Their retained proofs live at `ocr/steps/source-pages/step.ts`
 and `ocr-page/steps/read-page/step.ts` and enter `STEP_PROOF_MODULES` through their registrations.
 
+`src/workflows/standalone-ocr/` owns the public review-only PDF entry. Its input lives in
+`src/models/workflows/standalone-ocr/input.ts`. Under `src/backend/runs/`,
+`start/standalone-ocr-rerun.ts` checks the PDF and roster revision and
+`lifecycle/standalone-ocr-page-replay.ts` checks retained page evidence for Retry.
+`src/workflow-kit/validation/workflow-module-audit.ts` binds delegated workflows and validates row choices.
+
 `src/workflow-kit/approved-ocr-records.ts` implements `buildApprovedOcrRecords`.
 It awaits one OCR child, retrieves the authenticated snapshot
 and delegates to members in order. Target, selection
@@ -515,6 +557,10 @@ The local `ocr.approved-snapshot` and `ocr.review` capabilities are issued by
 
 `src/workflows/ucpath-transaction-lookup/workflow.ts` composes the Smart HR lookup.
 Its `steps/search/step.ts` module wires the step, result and retained proof, and `tasks/search-transactions.ts` binds the UCPath store read.
+`src/workflows/process-eid/` captures saved worksheets through `src/rules/process-eid/roster.ts`.
+`src/workflows/process-eid-row/` checks the transaction and both names.
+`src/workflows/process-eid-results/` publishes the ordered result table.
+Its `steps/publication/step.ts` binds `tasks/publish-results.ts` to publish the table as a new workbook.
 
 `src/workflows/onboarding/` composes snapshot-bound CRM planning, UCPath identity search, delegated I-9 lookup, complete transaction findings and an operator hire-path gate, protected profile/remote-record creation, hire filing and fresh receipt verification, and run-bound master result cells. Its five retained proofs cover CRM data, UCPath search, I-9 search, the write sequence and the roster reference check.
 Onboarding uses served data under the [dashboard workflow source policy](../../config/dashboard-workflow-sources.json).
@@ -530,7 +576,7 @@ the I-9 system store, then retains its typed result through `tasks/read-result.t
 store. Its one `lookup` timeline checkpoint groups both tasks. The registered harness at
 `steps/lookup/step.ts` reuses that exact group. Results contain `signerName`, `i9Status`, and record
 IDs when a summary was read.
-Its `index.ts` declares the store and the retained proof. `src/workflows/registry.ts` lists it in
+Its `index.ts` declares the store and the retained proof. `src/backend/app/registries/workflow-registrations.ts` lists it in
 `CHILD_ONLY_WORKFLOWS`, separately from `PUBLIC_WORKFLOWS`. A caller must
 declare its delegation edge to resolve a child.
 
@@ -641,6 +687,13 @@ Module behaviour tests mirror their source owners. For example, worker loop and 
 tests live under `tests/backend/runtime/workers/`, and backup, doctor, and restore
 tests live under `tests/backend/storage/sqlite/`.
 Shared fixtures, fresh-authority builders, and child-process entrypoints live under `tests/support/`.
+The dashboard and worker processes use `tests/support/helpers/onboarding-journey-preload.ts`
+to load `tests/support/fixtures/onboarding-remote.ts` for synthetic Onboarding journeys.
+For pay rule journeys, `tests/support/helpers/pay-rule-journey-preload.ts` loads
+`tests/support/fixtures/kronos-pay-rule-save.ts` in both processes.
+Under `tests/support/fixtures/`, `integration/executor-contracts.ts` replaces commit contracts and task stores
+for executor tests. `integration/pay-rule-executor.ts` binds the pay rule Save, and
+`salary-cost-transfer/retained.ts` seeds retained transfer and compensation runs.
 Under `tests/support/helpers/backend/`, the run and worker worlds launch their own child processes.
 `run-record-race.ts`, `storage-restore-child.ts` and `worker-composition-children.ts` handle their messages and shutdown.
 `executor-action-workflow.ts` builds the action binding workflow and its queued run.

@@ -15,7 +15,8 @@ afterEach(h.cleanup);
 it.each([{workflowId:h.WORKFLOW_ID,version:3},{workflowId:"separations",version:9}])("shows $workflowId declared v$version on no stage while the command still carries the independent plan revision", async ({workflowId,version}) => {
   const declared = parseWorkflows(FIXTURE_START_PICKER_BOOTSTRAP.workflows).find(workflow => workflow.id === workflowId);
   assert.ok(declared?.start.inputRun);
-  const workflow = { ...h.WORKFLOWS[0], workflowId, label: declared.label, categoryId: declared.categoryId, role: declared.role, version, steps: declared.start.steps, inputRun: { state: "present" as const, surface: declared.start.inputRun } };
+  const workflow = { ...h.WORKFLOWS[0], launchModes: declared.start.launchModes, workflowId,
+     label: declared.label, categoryId: declared.categoryId, role: declared.role, version, steps: declared.start.steps, inputRun: { state: "present" as const, surface: declared.start.inputRun } };
   const plan = StartPlanResponseSchema.parse({ ...h.planResponse("5a000000-0000-4000-8000-000000000001"), workflowId });
   assert.notEqual(plan.expectedVersion, workflow.version);
   let submitted: unknown;

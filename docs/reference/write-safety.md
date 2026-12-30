@@ -2,6 +2,22 @@
 
 Relay refuses uncertain writes and reports completion only from validated external proof and durable settlement. The permanent key and compare-and-swap fence allow one unattended commit attempt per intent generation. They do not guarantee exactly-once behavior in an external browser system.
 
+## Launch availability
+
+[Launch modes](../../src/backend/runs/start/launch-modes.ts) checks each transaction and its
+delegated workflows. A missing commit declaration blocks both modes unless a known preview
+restriction already covers that task. A preview requires dry-run support throughout the graph.
+
+- Salary Cost Transfer checks payroll rows and stops before saving a draft.
+- Compensation Update stops before PayPath submission. Relay cannot verify a saved transaction.
+- Without a reader for a filed inquiry and its attachment, Oath Upload stops before signer Save.
+- New Hire stops before saving a new I-9 profile or submitting a hire. Rehire can run live only
+  when every input selects Rehire and the skipped node and commit match the workflow declaration.
+
+The server checks the requested mode at planning, confirmation, run creation, retry and worker
+admission. A refused start creates no run. A launch decision grants no write authority.
+The existing approval, fence, receipt and uncertain-save rules still apply.
+
 ## Owners
 
 | Protection | Enforcing module |
@@ -111,28 +127,74 @@ Natural keys remain private authority data. Public projections use digest refere
 | --- | --- | --- | --- | --- |
 | `ucpath/create-hire` | `ucpath:hire\|<email-lowercase>\|<effectiveDate>\|<positionNumber>` | `ucpath/match-hire` | `ucpath/verify-hire` | `operator-only` |
 | `ucpath/create-termination` | `ucpath:termination\|<emplId>\|<effectiveDate>` | `ucpath/match-existing-termination` | `ucpath/verify-termination` | `operator-only` |
+| `ucpath/save-sct-draft` | `ucpath:sct\|<emplId>\|<positionNumber>\|<effectiveDate>\|draft` | `ucpath/match-sct-phase` | `ucpath/verify-sct-phase` | `unprovable` |
+| `ucpath/create-sct-redistribution` | `ucpath:sct\|<draftId>\|run` | `ucpath/match-sct-phase` | `ucpath/verify-sct-phase` | `unprovable` |
+| `ucpath/save-sct-validation` | `ucpath:sct\|<draftId>\|validate` | `ucpath/match-sct-phase` | `ucpath/verify-sct-phase` | `unprovable` |
+| `ucpath/submit-sct` | `ucpath:sct\|<draftId>\|submit` | `ucpath/match-sct-phase` | `ucpath/verify-sct-phase` | `unprovable` |
+| `ucpath/submit-compensation` | `ucpath:paypath-compensation\|<emplId>\|<emplRecord>` | `ucpath/match-compensation` | `ucpath/verify-compensation` | `unprovable` |
 | `ucpath/submit-paypath-work-study` | `ucpath:paypath-work-study\|<emplId>\|<effectiveDate>\|<positionNumber>` | `ucpath/match-paypath-work-study` | `ucpath/verify-paypath-work-study` | `operator-only` |
 | `ucpath/delete-pending-terminations` | `ucpath:pending-terminations-clear:v2\|<emplId>\|<set-digest>` | `ucpath/match-pending-terminations` | `ucpath/verify-pending-terminations-cleared` | `operator-only` |
 | `kuali/save-separation-finalization` | `kuali:<documentNumber>\|finalization\|<transactionNumber>` | `kuali/match-separation-finalization` | `kuali/verify-separation-finalization` | `stabilized`: 30,000 ms after fence, two reads at least 5,000 ms apart, same source state |
 | `ucpath/save-emergency-contact` | `ucpath:emergency-contact\|<employee-and-effect-sha256>` | `ucpath/match-emergency-contact-plan` | `ucpath/verify-emergency-contact-plan` | `operator-only` |
+| `new-kronos/save-pay-rule` | `new-kronos:pay-rule\|<emplId>\|<effectiveDate>` | `new-kronos/match-pay-rule` | `new-kronos/verify-pay-rule` | `unprovable` |
 | `servicenow/submit-inquiry` | `servicenow:oath-upload\|<PDF sha256>` | `servicenow/match-inquiry` | Ticket and matching attachment receipt | `unprovable` |
 | `ucpath/save-oath-signature` | `ucpath:oath-signature\|<emplId>` | `ucpath/match-oath-signature` | `ucpath/verify-oath-signature` | `unprovable` |
 | `onbase/upload-import` | `onbase:<ucpathId>\|emergency-contact\|<document.sha256>\|<sourcePage>` | `onbase/match-import` | `onbase/verify-import` | `operator-only` |
 | `i9/create-profile` | `i9:profile\|<first-name-lower>\|<last-name-lower>\|<dob>` | `i9/match-profile` | `i9/verify-profile` | `operator-only` |
 | `i9/create-remote-record` | `i9:remote\|<profile-id>\|<start-date>` | `i9/match-remote-record` | `i9/verify-remote-record` | `operator-only` |
 
-These declarations live in `src/models/systems/ucpath/{create-hire,create-termination,delete-pending-terminations,save-emergency-contact,save-oath-signature,submit-paypath-work-study}.ts`,
+These declarations live in `src/models/systems/ucpath/{create-hire,create-termination,delete-pending-terminations,save-emergency-contact,submit-compensation,save-oath-signature,save-sct-phase,submit-paypath-work-study}.ts`,
 `src/models/systems/kuali/save-separation-finalization.ts`,
 `src/models/systems/onbase/upload-import.ts`,
 `src/models/systems/servicenow/submit-inquiry.ts`, and
 `src/models/systems/i9/{create-profile,create-remote-record}.ts`.
 
-The PayPath work-study probe and verifier fold the SS Smart HR transaction findings for the EID in
-`src/rules/work-study/transaction-verdict.ts`. Before any Save the probe is absent only when no transaction of any
-kind shows the effective date; any row on that date is unknown and the run refuses with nothing staged, so an
-existing row is never taken as this person's filing. After Save and Submit the commit read-back and the verifier
-take as proof the one filed work-study row now on that date and nothing else; two such rows are ambiguous, and any
-other row on the date, a Denied, Error or Pushed Back row, or a capped or unreadable search is unknown and parks.
+Compensation Update reserves the employee and record once across effective dates. A reused receipt
+must match the original date, position, employee, record, displayed name, rates, action, reason and
+comments. A changed target requires reconciliation. An uncertain submission stays parked until
+independent matching evidence confirms the original transaction. Relay never retries it automatically.
+
+Live starts and the submit control are disabled. A NEW form cannot establish absence. Real previews
+stop at that check until a complete independent pending and filed search is available. Synthetic
+absence evidence lets the dry run check both PayPath tabs without creating an intent or submitting.
+
+Work-Study requires one active assignment for the reviewed position with no termination date or reason.
+PayPath must show the same employee ID, name, record and position before and after the date check.
+New Kronos must show an In punch for that employee this Pacific month, on or after the hire and effective
+dates and no later than today. An unreadable nonempty In cell blocks the check even if another punch qualifies.
+A refused date stops live runs. A dry run can preview the displayed hire date or the latest Hire for the
+same employment record in Workforce Job Summary. Each action row must identify its frozen row through
+`aria-labelledby`. Missing or shifted links block the preview. The operator reviews the requested date
+and the corrected hire date only after the transaction search clears both. The preview checks both dates
+again before staging and rechecks the employee, record and position. Diagnostic evidence omits the hire
+date and comments that contain it.
+A second rejection stops the preview. A corrected preview cannot be submitted.
+
+Salary Cost Transfer admits only dry runs at planning and Start. The UCPath driver refuses
+staging and commitment. It returns unknown for a draft lookup. The first Save would create
+a draft, so it requires a write intent just like redistribution, validation and submission.
+Each phase forbids repetition. An empty search cannot establish absence.
+
+In synthetic execution the draft binds the employee, position, employment record and every
+selected payroll member. Each redistribution group retains its own member IDs and period
+end dates. Validation binds the group choices and comments. Submission requires the same
+draft and pending approval. Each later proof contains its predecessor.
+
+Run Detail describes structured fields by kind and path. The command accepts no proof
+fields. Check again leaves an unclear save parked. The operator's Saved answer requires
+a fresh matching read and the existing saved-record checks for the draft ID and phase.
+Cancellation preserves the unresolved attempt. Reopening the store cannot authorize a retry.
+
+Before staging, `src/rules/work-study/prewrite.ts` requires a complete SS Smart HR search for the EID
+with no row on the effective date. For a corrected PayPath work-study preview, it checks both the
+original requested date and the corrected effective date before review and again before staging.
+Any row on a checked date makes the result unknown and stops the run.
+A corrected hire date is for dry-run preview only. The driver refuses a target with an original date
+before clicking Save and Submit. The post-save rule is in `src/rules/work-study/transaction-verdict.ts`.
+After Save and Submit, the commit read-back and verifier check only the effective date. Proof requires
+one filed work-study row and no other row on that date. Multiple work-study rows are ambiguous.
+Another transaction, a Denied, Error or Pushed Back row, or a capped or unreadable search is unknown
+and parks the write.
 The driver checks the reviewed position number when it opens the record to stage and immediately before clicking
 Save and Submit, after the final tab transition. An existing employee-and-date-only intent blocks a new Save for
 that employee and date. An audited "Saved" recheck reconstructs the fenced target from retained checkpoint
@@ -200,6 +262,18 @@ independent Tracker probe that proves the current target and matches the retaine
 requires evidence from the saved record. When Tracker cannot verify that mode, fresh reuse and
 creation refuse before any click. Both proof schemas reject reserved preview values. A duplicate
 profile dialog leaves the save uncertain and held for review.
+
+Kronos Pay Rules reserves one employee and effective date across elections. People must show the
+same employee, an assignment covering July 1 and complete dated history before staging. A blank
+last row counts as an insertion row only when it offers Add Row on a settled grid. The latest earlier
+rule must match the roster. Conflicting dates, duplicate rows and later assignments stop the change.
+The driver checks the employee, assignment, settled grid and Save button throughout the click.
+Both readbacks require the original rows and one new assignment. A fresh run can reuse a receipt only after observing the elected row in
+both the history read and the probe.
+
+An unclear Save stays parked. A missing row cannot authorize a repeat. A positive check alone
+cannot identify the original attempt. The operator's Saved answer requires a fresh matching read
+against the original history and records an operator confirmation.
 
 ### Explicit repetition
 
@@ -413,6 +487,7 @@ recovery probe therefore parks for:
 | `servicenow/submit-inquiry` | Stays parked because no complete list of filed tickets is proved. |
 | `ucpath/create-termination` | Exact transaction-number confirmation with matching subject and employment-record evidence. |
 | `ucpath/create-hire` | Complete stable hire findings, subject email and transaction ID. |
+| `ucpath/submit-compensation` | Stays parked without an exact linked PayPath receipt. |
 | `ucpath/submit-paypath-work-study` | Stays parked because the read does not identify the reviewed position. |
 | `ucpath/delete-pending-terminations` | Stays parked because absence of selected rows is set evidence. |
 | `ucpath/save-emergency-contact` | Complete persisted contact set, employee and matching contact effect. An indistinguishable prior effect keeps it parked. |

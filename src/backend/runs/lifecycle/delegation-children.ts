@@ -1,6 +1,7 @@
 import { RunContinuationRefusedError } from "../../storage/sqlite/run-continuation.js";
 import type { z } from "zod";
 import { type AnyWorkflowDescriptor, workflowPlanning, workflowProjections } from "../../../workflow-kit/workflow.js";
+import { ProcessEidResultsInput } from "../../../models/workflows/process-eid-results/input.js";
 import { parseCanonicalInputSnapshot } from "../../../models/workflow/canonical-input.js";
 import { parseRunWorkbookReference } from "../../../models/dashboard/workbooks.js";
 import { valueFreeProtectedInput } from "../../../models/write-safety/protected-input.js";
@@ -47,6 +48,14 @@ function createChildren(leaf: ChildContext) {
   return plan.children.map((planned, index) => createChild(leaf, planned, index, { inherited, resolvedInstance, checkReferences }));
 }
 
+function freshResultsChild({ parent, target, plan }: ChildContext) {
+  const { sourceBound, continuation, dryRun, workflow } = parent.envelope;
+  const source = sourceBound?.source;
+  return workflow === "process-eid" && !dryRun && continuation === undefined && source?.intent === "rerun"
+    && source.failureCorrection === undefined && source.gateCorrection === undefined
+    && plan.edgeId === "process-eid-results" && target.id === "process-eid-results" && target.input === ProcessEidResultsInput;
+}
+
 function createChild(leaf: ChildContext, planned: ChildContext["plan"]["children"][number], index: number,
   { inherited, resolvedInstance, checkReferences }: { inherited: ReturnType<typeof inheritedInstances>; resolvedInstance: ReturnType<typeof resolveInstances>;
     checkReferences: NonNullable<RunRecord["input"]["workbookReferences"]> }) {
@@ -68,7 +77,7 @@ function createChild(leaf: ChildContext, planned: ChildContext["plan"]["children
     configSnapshotId: parent.envelope.configSnapshotId, configFingerprint: parent.envelope.configFingerprint, resolvedInstance,
     ...(Object.keys(inherited).length === 0 ? {} : { requestedInstance: inherited }),
     priority: parent.envelope.priority, shape: "operation-member", dryRun: parent.envelope.dryRun,
-    ...(revision === undefined ? {} : { recovery: "restart-from-start" as const }),
+    ...(revision === undefined && !freshResultsChild(leaf) ? {} : { recovery: "restart-from-start" as const }),
     ...(parent.envelope.browserMode === undefined ? {} : { browserMode: parent.envelope.browserMode }),
     ...(parent.envelope.captureBrowserScreenshots === undefined ? {} : { captureBrowserScreenshots: parent.envelope.captureBrowserScreenshots }),
     ...(stepOmissions === undefined ? {} : { stepOmissions }),

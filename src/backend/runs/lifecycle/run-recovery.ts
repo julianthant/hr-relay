@@ -1,3 +1,4 @@
+import { launchRefusal } from "../start/launch-modes.js";
 import type { z } from "zod";
 import type { RunExistence } from "../../../models/config/authority.js";
 import { nextAttemptEnvelope } from "../../../models/run/envelope.js";
@@ -28,9 +29,10 @@ import {
 import { runSettingsAvailable, selectNewRunIdentity } from "../settings/run-settings.js";
 import { protectedSubjectDisplay, ProtectedSubjectDisplayRefusedError } from "../start/protected-input.js";
 import { assertRunRecoveryCommandScope, planDelegatedRetry, planRunRecovery } from "../start/recovery-plan.js";
-import { assertOcrChildRetryCurrent, assertOcrRecoverySnapshotCurrent } from "./ocr-review-authority.js";
+import { admitStandaloneOcrRetry, assertOcrChildRetryCurrent, assertOcrRecoverySnapshotCurrent } from "./ocr-review-authority.js";
 import { runRuntimeMatches } from "./run-claim-admission.js";
 import { journalRun, refused, requireLifecycleApplied } from "./run-lifecycle-outcome.js";
+import type { VerifyOcrRerunPdf } from "../start/standalone-ocr-rerun.js";
 import type {
   RelatedRunChange,
   RunMutationOutcome,
@@ -40,12 +42,11 @@ import type {
   RunRecoveryOutcome,
 } from "./run-record-service.js";
 type RecoveryDependencies = Pick<RunRecordServiceDependencies,
-  "clock" | "ids" | "admitQueuedRun" | "publishQueued" | "resolveDescriptor"> & {
+  "clock" | "ids" | "admitQueuedRun" | "inquiryReceipt" | "publishQueued" | "resolveDescriptor"> & {
   readonly database: Pick<AuthorityDatabase, "authority" | "withAuthorityTransaction"> & Readonly<{ runLifecycle: Pick<AuthorityDatabase["runLifecycle"], "evidenceSchemaHash"> }>;
 };
 type RecoveryPort = Pick<RunRecordOperationPort,
   "read" | "inspectJournal" | "recordJournal" | "replayRun" | "transitionRun" | "enqueue" | "pause">;
-
 export function requeue(dependencies: RecoveryDependencies, port: RecoveryPort, input: unknown): RunRecoveryOutcome {
   const request = CanonicalRequeueRequestSchema.parse(input);
   return dependencies.database.withAuthorityTransaction((repositories): RunRecoveryOutcome => {
@@ -162,9 +163,8 @@ function parkUnfinished(repositories: AuthorityRepositories, port: RecoveryPort,
 type SuccessorRequest = { input: unknown; descriptor: AnyWorkflowDescriptor; publication?: RunQueuedPublication };
 
 export function retry(
-  dependencies: RecoveryDependencies,
-  port: RecoveryPort,
-  { input, descriptor, publication }: SuccessorRequest,
+  dependencies: RecoveryDependencies, port: RecoveryPort,
+  { input, descriptor, publication }: SuccessorRequest, verifyPdf?: VerifyOcrRerunPdf,
 ): RunMutationOutcome | RunExistence {
   const request = CanonicalRetrySourceRequestSchema.parse(input);
   descriptorRuntimeNodes(descriptor);
@@ -183,13 +183,12 @@ export function retry(
     if (repositories.runs.admission().state !== "open") return refused({ reason: "policy-refused" });
     if (source.disposition !== "live" || run.lifecycle.state !== "terminal") return refused({ reason: "invalid-state" });
     assertOcrChildRetryCurrent(repositories, port, run);
-    return retryAttempt({ dependencies, port, repositories, run, descriptor }, request, journal.command, publication);
+    return retryAttempt({ dependencies, port, repositories, run, descriptor, verifyPdf }, request, journal.command, publication);
   });
 }
 
 type AttemptSource = { dependencies: RecoveryDependencies; port: RecoveryPort; repositories: AuthorityRepositories; run: RunRecord; descriptor: AnyWorkflowDescriptor };
-
-function retryAttempt(source: AttemptSource, request: z.infer<typeof CanonicalRetrySourceRequestSchema>,
+function retryAttempt(source: AttemptSource & { verifyPdf: VerifyOcrRerunPdf | undefined }, request: z.infer<typeof CanonicalRetrySourceRequestSchema>,
   command: z.infer<typeof RunLifecycleCommandRecordSchema>, publication?: RunQueuedPublication): RunMutationOutcome {
   const { dependencies, repositories, run, descriptor } = source;
   const delegation = run.envelope.parent === undefined ? undefined : prepareDelegationRetry(repositories,
@@ -201,6 +200,8 @@ function retryAttempt(source: AttemptSource, request: z.infer<typeof CanonicalRe
     return refused({ reason: "schema-mismatch", digest: run.envelope.contractFingerprint });
   }
   if (!runRuntimeMatches(dependencies.database.authority, request.runtimeConfig)) return refused({ reason: "runtime-stale" });
+  const ocrRefusal = admitStandaloneOcrRetry(repositories, run, dependencies.resolveDescriptor, source.verifyPdf);
+  if (ocrRefusal !== undefined) return refused(ocrRefusal);
   const continuation = delegation === undefined || delegation.scope !== undefined ? undefined : planDelegatedRetry(repositories, descriptor, run, {
     sourceCommandId: delegation.source.commandId,
     schemaReader: dependencies.database.runLifecycle.evidenceSchemaHash.bind(dependencies.database.runLifecycle),
@@ -209,7 +210,6 @@ function retryAttempt(source: AttemptSource, request: z.infer<typeof CanonicalRe
     kind: "retry", command, delegation, continuation, appVersion: request.appVersion, publication,
   });
 }
-
 export function recover(
   dependencies: RecoveryDependencies,
   port: RecoveryPort,
@@ -277,7 +277,6 @@ function recoverAttempt(source: AttemptSource, request: z.infer<typeof Canonical
     continuationOwner: request.continuationOwner, appVersion: request.appVersion, publication,
   });
 }
-
 type SuccessorAttempt = {
   command: z.infer<typeof RunLifecycleCommandRecordSchema>;
   delegation: ReturnType<typeof prepareDelegationRetry> | undefined;
@@ -291,11 +290,12 @@ type SuccessorAttempt = {
     continuationOwner: z.infer<typeof DelegationRetryRequestSchema>["continuationOwner"];
   }
 );
-
 function enqueueSuccessorAttempt(source: AttemptSource, attempt: SuccessorAttempt): RunMutationOutcome {
   const { dependencies, port, repositories, run, descriptor } = source;
   const { command, delegation, continuation, appVersion, publication } = attempt;
   const { workflow, itemId } = run.envelope;
+  const message = launchRefusal(descriptor, run.envelope.dryRun, { reader: dependencies.inquiryReceipt, delegated: run.envelope.parent !== undefined, inputs: [run.input.parsed.value] });
+  if (message !== undefined) return refused({ reason: "policy-refused", message });
   const item = { workflow, itemId };
   if (descriptor.enqueue === "reject-active" && repositories.runs.listByItem(item)
     .some(entry => entry.lifecycle.state !== "terminal")) return refused({ reason: "policy-refused" });

@@ -1,3 +1,4 @@
+import { launchModes } from "../../../../src/backend/runs/start/launch-modes.js";
 import { retainAuthoritySourceClosure } from "../../../../src/backend/storage/source-closure.js";
 import { WorkerSessionManager, withBoundRunConfigFingerprint } from "../../../../src/backend/runtime/workers/worker-sessions.js";
 import { duoCeremonyGatesOver } from "../../helpers/duo-ceremony-fixtures.js";
@@ -174,7 +175,8 @@ async function serveOperation(held: Owner, runtime: OperationRuntime) {
   const bootstrap = FrontendBootstrapWireSchema.parse({ ...FIXTURE_BOOTSTRAP, descriptorHash: hash, projectionGeneration: projection.generation(),
     serverClock: { now: clock.now().toISOString(), zone: "America/Los_Angeles" }, workflows: modules.map(({ descriptor, role }) => ({
       id: descriptor.id, code: descriptor.code, label: descriptor.label, icon: descriptor.icon, categoryId: descriptor.category, descriptorFingerprint: descriptor.contractFingerprint,
-      availability: { state: "available" }, role, start: { readiness: { scope: "workbook-sources", state: "ready" },
+      availability: { state: "available" }, role, start: { launchModes: launchModes(descriptor),
+        readiness: { scope: "workbook-sources", state: "ready" },
         enqueue: descriptor.enqueue, version: descriptor.version, steps: projectStartSteps(descriptor).map((step) => ({ key: step.key,
         label: step.label, includedByDefault: step.includedByDefault, control: startStepWireControl(step.control) })),
         inputRun: descriptor.surfaces.inputRun, requiredWorkbookFields: [...descriptor.requiredWorkbookFields] } })) });

@@ -1,3 +1,4 @@
+import { workflowProfileHold } from "../../../runs/start/preflight-scope.js";
 import { randomBytes } from "node:crypto";
 import { SETTINGS_SCHEMA_HASH } from "../../../../models/config/settings.js";
 import type { RunQueueProjection } from "../../../runs/projections/run-queue-projection.js";
@@ -8,8 +9,13 @@ import { createAuthorityCrossDateSearchService, storedSearchQueuedTitle } from "
 import type { AuthorityDatabase } from "../../../storage/sqlite/authority-database.js";
 import type { DashboardReadLanes } from "../../../storage/sqlite/dashboard-read-host.js";
 import type { ShellRouteDeps } from "../../../transports/http/routes/shell-types.js";
-import { DASHBOARD_CATALOG_MODULES, READABLE_WORKFLOW_MODULES } from "../../registries/workflow-registry.js";
+import { runtimeProfile } from "../../config/runtime-isolation.js";
+import { listsWorkflow, DASHBOARD_CATALOG_MODULES, READABLE_WORKFLOW_MODULES } from "../../registries/workflow-registry.js";
 import { WORKFLOW_RECORDS } from "../../registries/workflow-descriptors.js";
+
+export function listedWorkflow(descriptor: (typeof READABLE_WORKFLOW_MODULES)[number]["descriptor"], profile = runtimeProfile) {
+  return listsWorkflow(descriptor.id, profile, "dashboard") && workflowProfileHold(descriptor, true, profile) === undefined;
+}
 
 export const searchDescriptors = { resolve: (id: string) => READABLE_WORKFLOW_MODULES.find(module => module.descriptor.id === id)?.descriptor };
 export const registeredWorkflows = READABLE_WORKFLOW_MODULES.map(module => module.descriptor.id);
@@ -26,7 +32,8 @@ export function composeShellReads(input: ShellReadInput, cursorSigningKey: Uint8
   const search = createAuthorityCrossDateSearchService({ database, sourceIdentity, clock, cursorSigningKey, descriptors: searchDescriptors, registeredWorkflows,
     queuedTitle: runId => storedSearchQueuedTitle(database, runId) });
   const bootstrap: BootstrapQueryDeps = { appVersion: input.appVersion, actorLabel: input.actorLabel, clock,
-    modules: DASHBOARD_CATALOG_MODULES, descriptorSetHash: input.descriptorSetHash, settingsSchemaHash: SETTINGS_SCHEMA_HASH,
+    modules: DASHBOARD_CATALOG_MODULES.filter(({ descriptor }) => listedWorkflow(descriptor)),
+    descriptorSetHash: input.descriptorSetHash, settingsSchemaHash: SETTINGS_SCHEMA_HASH,
     preflightReport: input.preflightReport, projection: input.projection,
     authorityMeta: input.readLanes === undefined ? () => database.getMeta() : laneAuthorityMeta(input.readLanes),
     workbookCompatibility: input.readLanes === undefined ? input.workbookCompatibility : laneWorkbookCompatibility(input.readLanes) };

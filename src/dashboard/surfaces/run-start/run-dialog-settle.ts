@@ -39,8 +39,15 @@ function cleanPlan(plan: StartPlanResponse, request: StartPlanRequest): boolean 
   return left.length === right.length && left.every((key, index) => key === right[index]);
 }
 
+function checkRefused(state: RunDialogState): RunDialogStep {
+  return step({ ...state, checksRevision: state.nextRequest, problem: { checks: true } });
+}
+
 function planShown(state: RunDialogState, planned: Planned, effectsWhenClean: readonly RunDialogEffect[]): RunDialogStep {
   const base = { ...state, shown: planned };
+  const refused = planned.plan.refused;
+  const checks = refused.filter(entry => entry.code === "preflight-failed");
+  if (checks.length > 0) return checkRefused(checks.length === refused.length ? state : base);
   const rerun = planned.plan.rerun;
   if (rerun !== undefined && rerun.warnings.length > 0 && rerun.acknowledgment !== rerun.warningDigest && state.source.kind === "rerun" && state.source.load.state === "ready") {
     return step({ ...cleared(base, ["shown"]), source: withWarning(state.source, { workflowId: planned.plan.workflowId, rerun }, planned.for) });
@@ -66,7 +73,8 @@ export function warningsSettled(state: RunDialogState, warning: RerunWarningWire
 
 export function settledFailure(state: RunDialogState, event: Extract<RunDialogEvent, { type: "warnings-failed" | "plan-failed" }>, fingerprint: string): RunDialogStep {
   return settle(state, [event.request, fingerprint], event.type === "plan-failed" ? ["planning", "replanning"] : ["checking-warnings"],
-    (released, owner) => step({ ...released, problem: owner.kind === "replanning" ? ERROR_CATALOG.RUN_START_READINESS_UNAVAILABLE.text : event.message }));
+    (released, owner) => event.type === "plan-failed" && event.code === "PREFLIGHT_BLOCKED" ? checkRefused(released)
+      : step({ ...released, problem: owner.kind === "replanning" ? ERROR_CATALOG.RUN_START_READINESS_UNAVAILABLE.text : event.message }));
 }
 
 function appliedEffect({ sent }: RunDialogState, request: Submitting, reply: CommandResult | undefined): RunDialogEffect {
@@ -82,12 +90,14 @@ function settledSubmit(released: RunDialogState, event: SubmitSettled, request: 
   switch (view.view) {
     case "landed":
       return step(closeState(released), [{ kind: "feedback" }, appliedEffect(released, request, event.reply), { kind: "close-dialog" }]);
-    case "rejected": case "conflict": case "confirmation-required":
+    case "rejected": case "conflict": case "confirmation-required": {
+      const next = answered(released, request.command.commandId);
       if (event.reply?.state === "rejected" && event.reply.activeEntry !== undefined) {
-        return step({ ...answered(released, request.command.commandId), problem: { activeEntry: event.reply.activeEntry } }, [{ kind: "feedback" }]);
+        return step({ ...next, problem: { activeEntry: event.reply.activeEntry } }, [{ kind: "feedback" }]);
       }
-      return step({ ...answered(released, request.command.commandId), problem: view.feedback.code === "COMMAND_CONFLICT"
+      return step({ ...next, problem: view.feedback.code === "COMMAND_CONFLICT"
         ? "Refresh and review the newer change" : view.feedback.text }, [{ kind: "feedback" }]);
+    }
     case "unknown":
       return step(released);
     case "superseded": case "call-refused": case "not-sent":
@@ -101,7 +111,11 @@ export function submitSettled(state: RunDialogState, event: SubmitSettled, finge
   const owner = findOwner(state, event.request, ["submitting"]);
   if (owner === undefined || owner.kind !== "submitting") return { refused: "superseded" };
   const { view } = event;
-  if (owner.for === fingerprint && view.view === "rejected" && view.code === "RUN_START_PLAN_EXPIRED") {
+  const rejection = owner.for === fingerprint && view.view === "rejected" ? view.code : undefined;
+  if (rejection === "RUN_START_READINESS_BLOCKED") {
+    return checkRefused(answered(release(state, owner), owner.command.commandId));
+  }
+  if (rejection === "RUN_START_PLAN_EXPIRED") {
     const planRequest = owner.expiryRequest;
     const replanning: DetachedRequest = { kind: "replanning", request: event.request, for: owner.for, planRequest };
     return step(answered(replaceOwner(state, owner, replanning), owner.command.commandId), [{ kind: "request-plan", request: event.request, planRequest }]);

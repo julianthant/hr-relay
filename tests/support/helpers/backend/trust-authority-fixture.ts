@@ -1,3 +1,4 @@
+import { seedHistoricalRun } from "../../fixtures/historical-run.js";
 import type { BoundProfileStorageFixture } from "../admission-fixture.js";
 import { releaseSeededWriteOwners } from "../timeline-write-fixture.js";
 import { testWorkerPorts } from "../../fixtures/run-lifecycle-fixtures.js";
@@ -50,15 +51,12 @@ async function openTrustWorld(profileFixture: () => Promise<BoundProfileStorageF
 function trustCommands({ world, database, workerId, service, reader, runtimeConfig }: Awaited<ReturnType<typeof openTrustWorld>>) {
   const create = (seed: number) => {
     const template = RunRecordSchema.parse(personLookupQueuedRun({ runId: uuidOf(seed) }));
-    const outcome = service.create({ commandId: uuidOf(seed), code: personLookupDescriptor.code,
+    return seedHistoricalRun(database, world.clock, { commandId: uuidOf(seed), code: personLookupDescriptor.code,
       matchKey: `trust-item-${String(seed)}`, workflow: personLookupDescriptor.id,
       descriptorVersion: personLookupDescriptor.version, contractFingerprint: personLookupDescriptor.contractFingerprint,
       configFingerprint: CONFIG_SNAPSHOT.fingerprint, configSnapshotId: CONFIG_SNAPSHOT.configSnapshotId,
       resolvedInstance: template.envelope.resolvedInstance, priority: "bulk", shape: "single", dryRun: true,
       input: template.input, runtimeConfig });
-    assert.equal(outcome.state, "applied");
-    if (outcome.state !== "applied") throw new Error("fixture create failed");
-    return outcome.run;
   };
   const cancel = (run: RunRecord, seed: number) => {
     const outcome = service.transition({ commandId: uuidOf(seed), runId: run.envelope.runId, expectedVersion: run.version,

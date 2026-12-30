@@ -343,12 +343,17 @@ describe("publication preview boundary", () => {
       w.approveAndResume(runIdOf(1));
       assert.equal((await w.runNext()).state, "failed");
       const failed = w.database.authority.runs.get(runIdOf(1)); assert.ok(failed);
-      const lifecycle = new RunRecordService({ database: w.database, clock: w.clock, ids: sequentialIdFactory("f"), publishQueued: () => undefined });
-      const recovered = requireLifecycleApplied(lifecycle.create({ commandId: w.uuid(), code: w.descriptor.code, matchKey: "name:Sampleworker, Casefixture",
+      const dependencies = { database: w.database, clock: w.clock, ids: sequentialIdFactory("f"), publishQueued: () => undefined };
+      const request = { commandId: w.uuid(), code: w.descriptor.code, matchKey: "name:Sampleworker, Casefixture",
         workflow: w.descriptor.id, descriptorVersion: failed.envelope.descriptorVersion, contractFingerprint: failed.envelope.contractFingerprint,
         configFingerprint: failed.envelope.configFingerprint, configSnapshotId: failed.envelope.configSnapshotId, resolvedInstance: failed.envelope.resolvedInstance,
         priority: failed.envelope.priority, shape: failed.envelope.shape, dryRun: true, input: failed.input, retryOf: failed.envelope.runId,
-        continuation: captureRunContinuation(w.database.authority, failed), runtimeConfig: selectRunRuntime(w.database.authority) }));
+        continuation: captureRunContinuation(w.database.authority, failed), runtimeConfig: selectRunRuntime(w.database.authority) };
+      assert.deepEqual(new RunRecordService(dependencies).create(request), {
+        state: "refused", refusal: { reason: "policy-refused", message: "Cannot verify how this workflow can start" },
+      });
+      const lifecycle = new RunRecordService({ ...dependencies, resolveDescriptor: id => id === w.descriptor.id ? w.descriptor : undefined });
+      const recovered = requireLifecycleApplied(lifecycle.create(request));
       assertPreviewed(w, await w.runNext(), { dryRunIds: [runIdOf(1), recovered.envelope.runId], calledBefore: 0, fresh: ["read", "tail"] });
     });
 

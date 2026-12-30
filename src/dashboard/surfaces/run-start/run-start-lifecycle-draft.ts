@@ -132,7 +132,8 @@ function inputFacts(workflow: RunStartWorkflow | undefined, draft: LaunchDraft) 
   const inputRun = workflow?.inputRun ?? NO_WORKFLOW_SELECTED;
   const pdfSurface = draft.interruptedRerun || workflow?.uploadRun?.pdfInput === undefined ? undefined : workflow.uploadRun;
   const typedDeclaration = inputRun.state === "present" ? inputRun.surface.typedInput : undefined;
-  const supportsDryRun = (inputRun.state === "present" && inputRun.surface.supportsDryRun === true) || workflow?.uploadRun?.supportsDryRun === true;
+  const modes = workflow?.launchModes;
+  const supportsDryRun = modes?.state !== "unverified" && modes?.supportsDryRun === true;
   return { inputRun, pdfSurface, typedDeclaration, declaredInput: typedDeclaration !== undefined, supportsDryRun };
 }
 
@@ -158,9 +159,9 @@ export function useRunStartDraft({ open, catalog, panelWorkflowId, actorId, reru
   const [workflowId, setWorkflowId] = useViewState("launchServed", () => defaultWorkflowId(workflows, panelWorkflowId));
   const selection = useSelectedWorkflowRef(workflowId);
   const [currentStage, setCurrentStage] = useViewState("launchStage", "Input");
-  const draftState = useDraftState(() => launchDraft.freshLaunchDraft(workflowById(workflows, defaultWorkflowId(workflows, panelWorkflowId)), today));
+  const draftState = useDraftState(() => launchDraft.freshLaunchDraft(workflowById(workflows, workflowId), today));
   const { draft } = draftState;
-  const spreadsheets = useRunStartSpreadsheets(open, workflows, workflowId, draft);
+  const spreadsheets = useRunStartSpreadsheets(open, workflows, workflowId, { ...draft, rosterMode: pdfInput.picks.rosterMode });
   const workflow = spreadsheets.selectedWorkflow;
   const typedDraft = launchDraft.typedDraftOf(draft, workflowId, workflow, today);
   const [customizeSteps, setCustomizeSteps] = useViewState("launchCustomize", false);
@@ -175,7 +176,8 @@ export function useRunStartDraft({ open, catalog, panelWorkflowId, actorId, reru
   const launchStages = useStageReconcile(isRerun, customizeSteps, setCurrentStage);
   const form = {
     ...base, ...service, ...selection, ...useLaunchSteps(base, typedValues, chosenStepKeys ?? defaultStepKeys),
-    savedRows: useRunStartWorkbookRows(base, open, actorId), dryRun: input.supportsDryRun && draft.dryRunRequested, captureBrowserScreenshots: true,
+    savedRows: useRunStartWorkbookRows(base, open, actorId), dryRun: draft.dryRunRequested,
+    captureBrowserScreenshots: true,
     workflows, routed, pickerQuery, setPickerQuery, pdfInput, toast, setWorkflowId, currentStage, setCurrentStage, setCustomizeSteps,
     typedValues, defaultStepKeys, launchStages,
   };

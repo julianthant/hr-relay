@@ -54,7 +54,8 @@ const SECTION_SCHEMA_NAME = "RunDetailSectionResponseSchema";
 
 const SECTION_DESCRIPTOR_PRODUCER = "src/backend/runs/queries/run-detail/gate-park.ts";
 const WORKBOOK_DESCRIPTOR_PRODUCER = "src/backend/runs/workbooks.ts";
-const CHILD_RETRY_DESCRIPTOR_PRODUCER = "src/backend/runs/queries/run-detail.ts";
+const RUN_DETAIL_QUERY = "src/backend/runs/queries/run-detail.ts";
+const CHILD_RETRY_DESCRIPTOR_PRODUCER = "src/backend/runs/queries/run-detail-reads.ts";
 const API_ROUTES_FILE = "src/backend/transports/http/routes/api.ts";
 const CLIENT_ROOTS = ["src/dashboard/client"];
 
@@ -256,6 +257,10 @@ describe("wire connectivity — declared arms, served arms, and the manifest bet
       ...projectedCommandKeys(readFileSync(join(REPO_ROOT, WORKBOOK_DESCRIPTOR_PRODUCER), "utf8")),
     ]);
     assert.ok(projected.size > 3, "the descriptor-producer read under-ran; the scan or the row sweep is stale");
+    assert.deepEqual(projectedCommandKeys('const a = { key: "retry-child", action: childRetryAction(version) };', "command"), []);
+    assert.deepEqual(projectedCommandKeys('const a = [{ command: "retry" }, { command: "unhide" }];', "command"), ["retry", "unhide"]);
+    assert.deepEqual(projectedCommandKeys(readFileSync(join(REPO_ROOT, RUN_DETAIL_QUERY), "utf8"), "command"), [],
+      "the run detail query must not directly project commands");
     assert.deepEqual(projectedCommandKeys(readFileSync(join(REPO_ROOT, CHILD_RETRY_DESCRIPTOR_PRODUCER), "utf8"), "command"), ["retry"],
       "run detail may directly project only its scoped child retry");
     for (const key of RETAINED_UNPROJECTED_ACTIONS) {

@@ -1,12 +1,13 @@
-import { timelineCheckpointReference } from "../../../models/events/timeline.js";
+import { admitStandaloneOcrRetry } from "./standalone-ocr-page-replay.js";
+import type { VerifyOcrRerunPdf } from "../start/standalone-ocr-rerun.js";
 import { OcrReviewRevisionSchema, rebuildOcrReviewRecords, ocrReviewDigest, ocrSnapshotDigest, type OcrReviewRevision } from "../../../models/ocr/review.js";
 import { runClaim, type RunRecord } from "../../../models/run/record.js";
 import { deriveSchemaHash } from "../../../models/validation/schema-bound-value.js";
 import type { RunCheckpointRecord } from "../../../models/workflow/checkpoint.js";
 import type { OperatorGateResultRecord } from "../../../models/workflow/gates.js";
-import { ReadOcrResult } from "../../../models/workflows/ocr/read-result.js";
+import { timelineCheckpointReference } from "../../../models/events/timeline.js";
 import { ReadOcrReviewSeed } from "../../../models/workflows/ocr/read-review-seed.js";
-import { OcrApprovalReferenceSchema, OcrResultSchema } from "../../../models/workflows/ocr/result.js";
+import { OcrApprovalReferenceSchema, OcrResultCheckpointSchema, OcrResultSchema } from "../../../models/workflows/ocr/result.js";
 import { lifecycleCommandId } from "../../../rules/identity/identifiers.js";
 import { canonicalJsonStringify } from "../../../rules/validation/canonical-json.js";
 import { sha256Hex } from "../../../rules/validation/sha256.js";
@@ -97,7 +98,8 @@ function retryRefreshAvailable(repositories: AuthorityRepositories, parent: RunR
   return true;
 }
 
-export function ocrChildRetryAvailable(repositories: AuthorityRepositories, reader: Pick<RunRecordService, "read">, child: RunRecord,
+export function ocrChildRetryAvailable(repositories: AuthorityRepositories,
+  reader: Pick<RunRecordService, "read"> & { verifyOcrRerunPdf?: VerifyOcrRerunPdf | undefined }, child: RunRecord,
   resolveDescriptor: (workflowId: string) => AnyWorkflowDescriptor | undefined): boolean {
   if (child.envelope.parent === undefined || child.lifecycle.state !== "terminal" || child.lifecycle.outcome !== "failed") return false;
   const parent = repositories.runs.get(child.envelope.parent.runId);
@@ -107,6 +109,7 @@ export function ocrChildRetryAvailable(repositories: AuthorityRepositories, read
     .find(member => member.child.envelope.runId === child.envelope.runId);
   if (member === undefined) return false;
   assertOcrChildRetryCurrent(repositories, reader, child);
+  if (admitStandaloneOcrRetry(repositories, child, resolveDescriptor, reader.verifyOcrRerunPdf) !== undefined) return false;
   return member.dependency.state === "failed" && childTerminalSettlement(child, repositories)?.state === "failed"
     && resolveDescriptor(child.envelope.workflow)?.contractFingerprint === child.envelope.contractFingerprint;
 }
@@ -114,7 +117,7 @@ export function ocrChildRetryAvailable(repositories: AuthorityRepositories, read
 export function publishOcrReview(repositories: AuthorityRepositories, reader: Pick<RunRecordService, "read">,
   run: RunRecord, checkpoint: RunCheckpointRecord): void {
   const actorId = authenticateOcrOperator(repositories, reader, run);
-  const result = ReadOcrResult.output.parse(checkpoint.output.value);
+  const result = OcrResultCheckpointSchema.parse(checkpoint.output.value);
   const review = repositories.runCheckpoints.listByAttempt(run.envelope.workflow, run.envelope.itemId, "build-review", run.envelope.attempt)
     .find(row => row.runId === run.envelope.runId && row.contractFingerprint === run.envelope.contractFingerprint
       && row.output.schemaHash === deriveSchemaHash(ReadOcrReviewSeed.output, "output")
@@ -296,6 +299,7 @@ export function assertOcrRecoverySnapshotCurrent(repositories: AuthorityReposito
   } catch (cause) { throw new RunContinuationRefusedError("ocr-approved-snapshot-recovery-refused", { cause }); }
 }
 
+export { admitStandaloneOcrRetry };
 export { assertOcrReviewChildrenCurrent, readOcrReviewCheckpointSeed } from "./ocr-review-checkpoints.js";
 
 export { reviseOcrReview, assertOcrSelectionCurrent } from "./ocr-review-edits.js";

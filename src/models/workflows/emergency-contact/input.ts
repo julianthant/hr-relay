@@ -2,7 +2,8 @@ import { z } from "zod";
 import { OcrParentInputSchema, OCR_INPUT_EXAMPLE } from "../ocr/input.js";
 import { defineCanonicalInput } from "../../workflow/canonical-input.js";
 
-// The operator's pick for one run: every member's form is filed to OnBase after its Save, or none is. It has no default.
+export const CONTACT_FILING_HOSTS: readonly string[] = Object.freeze(["emergency-contact", "emergency-contact-members"]);
+
 export const OnbaseFilingPickSchema = z.enum(["file", "skip"]);
 export const EmergencyContactInputSchema = OcrParentInputSchema.omit({ sourceRunId: true, formType: true, approval: true }).extend({ onbaseFiling: OnbaseFilingPickSchema });
 const EmergencyContactCanonicalValueSchema = EmergencyContactInputSchema.extend({ rosterChoice: EmergencyContactInputSchema.shape.rosterChoice.removeDefault() });

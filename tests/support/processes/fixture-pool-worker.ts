@@ -1,3 +1,4 @@
+import { workStudyJourneyDrivers } from "../fixtures/work-study-drivers.js";
 import { randomUUID } from "node:crypto";
 import { existsSync, readFileSync, watch, writeFileSync } from "node:fs";
 import { join } from "node:path";
@@ -9,11 +10,15 @@ import { acquireSharedRuntimeAdmission } from "../../../src/backend/storage/admi
 import { WorkerRuntimeLifetimeLock } from "../../../src/backend/storage/admission/lifetime-lock.js";
 import { createCredentialStore } from "../../../src/backend/storage/configuration/credential-store.js";
 import { AuthorityDatabase } from "../../../src/backend/storage/sqlite/authority-database.js";
+import { sctDriver } from "../fixtures/salary-cost-transfer/driver.js";
 import { SearchPersonOrg } from "../../../src/models/systems/ucpath/search-person-org.js";
 import { TaskError } from "../../../src/workflow-kit/errors.js";
 import { PositiveIntSchema } from "../../../src/rules/identity/ids.js";
 import { systemClock } from "../../../src/rules/time/clock.js";
+import { payRuleJourneyDriver } from "../fixtures/kronos-pay-rule-journey.js";
 import { healthyRuntimePreflightRunners } from "../fixtures/preflight-seams.js";
+import { createOnbaseDriver } from "../../../src/backend/systems/onbase/driver/interpreter.js";
+import { fakeOnbasePage } from "../helpers/browser/fake-onbase-page.js";
 import { contactJourneyDriver } from "../helpers/backend/contact-journey.js";
 import { journeySessionFactory } from "../helpers/backend/journey-worker-controls.js";
 import { duoCeremonyGatesOver } from "../helpers/duo-ceremony-fixtures.js";
@@ -40,6 +45,20 @@ process.on("message", (raw: unknown) => {
 });
 process.on("exit", code => { mark(`exit-${String(code)}`); });
 
+function filingSession() {
+  const path = join(barrier, "saved-page.pdf");
+  const saved = existsSync(path) ? [{ id: "900001", eid: "10800001", bytes: readFileSync(path) }] : [];
+  const browser = fakeOnbasePage({ saved });
+  const driver = createOnbaseDriver(() => undefined, browser.page, systemClock);
+  return { ...driver, async commitImport(...args: Parameters<typeof driver.commitImport>) {
+    const proof = await driver.commitImport(...args);
+    const page = browser.saved.at(-1);
+    if (!page) throw new Error("Missing synthetic import");
+    writeFileSync(path, page.bytes, { flag: "wx" });
+    return proof;
+  } };
+}
+
 const controller = new AbortController();
 const lock = await WorkerRuntimeLifetimeLock.receive(PositiveIntSchema.parse(Number(portRaw)), () => { controller.abort(new Error("fixture-parent-disconnected")); });
 try {
@@ -50,6 +69,7 @@ try {
   try {
     const failing = () => existsSync(join(barrier, "fail-ucpath"));
     const ucpath = () => {
+      if (args[0] === "salary-cost-transfer" && barrier !== "-") return sctDriver({ wrongRecord: failing() }).driver;
       if (args[0] === "emergency-contact" && barrier !== "-") return contactJourneyDriver(barrier);
       const earlierWriteIntentId = failing() ? readFileSync(join(barrier, "fail-ucpath"), "utf8") : "";
       if (earlierWriteIntentId) throw new TaskError(SearchPersonOrg.id, "EARLIER_SAVE_UNRESOLVED", "An earlier save is unresolved.", { earlierWriteIntentId });
@@ -72,11 +92,18 @@ try {
         ? { state: "employee-not-found" as const, emplId: input.emplId, observedMarker: "No matching values were found." }
         : driver.readJobSummary(input) };
     };
-    const sessions = args[0] === "separations"
+    const compensation = args[0] === "comp-update" && barrier !== "-"
+      ? (await import("../fixtures/comp-update/journey.js")).compensationJourney(held, () => mark("submitted-compensation"))
+      : undefined;
+    const sessions = compensation?.sessions ?? (args[0] === "separations"
       ? sessionFactoryHarness({ kuali: () => createSeparationsSessionDrivers(systemClock).kualiDriver(), ucpath: separationsUcpath })
+      : args[0] === "work-study" ? sessionFactoryHarness(workStudyJourneyDrivers(failing()))
       : args[0] === "onboarding" ? onboardingJourneySessions(systemClock)
-      : sessionFactoryHarness({ ucpath, crm: () => healthyCrmDriver() });
-    const report = await composeWorkerRuntime({ lifetimeLock: lock, stopSignal: controller.signal, admission: machine, repoRoot: lock.workspace, isolation: rebuildRuntimeIsolation,
+      : args[0] === "onbase-import" ? sessionFactoryHarness({ onbase: filingSession, ucpath, crm: healthyCrmDriver })
+      : args[0] === "kronos-pay-rule" ? sessionFactoryHarness({ "new-kronos": () => payRuleJourneyDriver(barrier) })
+      : sessionFactoryHarness({ ucpath, crm: () => healthyCrmDriver() }));
+    const report = await composeWorkerRuntime({ ...(compensation && { executionRegistry: compensation.executionRegistry }),
+      lifetimeLock: lock, stopSignal: controller.signal, admission: machine, repoRoot: lock.workspace, isolation: rebuildRuntimeIsolation,
       env: {}, args, ids: { uuid: randomUUID }, preflightRunnerFactory: healthyRuntimePreflightRunners,
       createSessionFactory: () => journeySessionFactory(barrier, sessions.factory), duoCeremony: duoCeremonyGatesOver(database, systemClock) });
     if (report.closure === "unproved") process.exitCode = 1;

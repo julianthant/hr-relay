@@ -39,7 +39,7 @@ import { searchPartitionDay } from "../../../../models/dashboard/search-calendar
 import { WorkbookLibraryError } from "../../../workbooks/workbook-library-error.js";
 import { createOcrApprovedSnapshotAdapter } from "../../../processing/providers/ocr-approved-snapshot-adapter.js";
 import type { AnyWorkflowDescriptor } from "../../../../workflow-kit/workflow.js";
-import { WORKFLOW_REGISTRATIONS } from "../../../../workflows/registry.js";
+import { WORKFLOW_REGISTRATIONS } from "../../registries/workflow-registrations.js";
 
 export type WorkerOcrAdapter = NonNullable<NonNullable<WorkerRunResources["providers"]>["adapters"]["ocr.extract"]>;
 
@@ -126,7 +126,12 @@ export function createRunResourcesFactory(input: ResourcesInput) {
     "ocr.approved-snapshot":createOcrApprovedSnapshotAdapter({clock:input.clock,...(approvedOcr===undefined?{}:{reader:approvedOcr})}),
    })},...(input.runReader===undefined?{}:{publishCheckpoint:createOcrCheckpointPublication(input.runReader,run,resolveDescriptor)})});
    if(["ocr","ocr-page"].includes(run.envelope.workflow)&&resources.publishCheckpoint===undefined)throw new OcrPublicationRefusedError();
-   return input.preflight===undefined?resources:Object.freeze({...resources,sessionFactory:preflightSessionFactory(resources.sessionFactory,input.preflight,input.preflight.runScope(run.envelope))});
+   return input.preflight === undefined
+    ? resources
+    : Object.freeze({
+      ...resources,
+      sessionFactory: preflightSessionFactory(resources.sessionFactory, input.preflight, input.preflight.runScope(run.envelope, run.input.parsed.value))
+     });
   },
  });
 }

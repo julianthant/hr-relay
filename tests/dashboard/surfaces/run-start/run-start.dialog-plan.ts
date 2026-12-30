@@ -13,7 +13,8 @@ const descriptor = DESCRIPTORS.find(entry => entry.id === "person-lookup");
 assert.ok(descriptor?.surfaces.inputRun);
 const typed: RunStartWorkflow = { ...h.WORKFLOWS[0], workflowId: descriptor.id, label: descriptor.label, version: descriptor.version,
   steps: projectStartSteps(descriptor), rows: projectStartRows(descriptor).map(startRowWire),
-  inputRun: { state: "present", surface: { ...descriptor.surfaces.inputRun, supportsDryRun: true } } };
+  launchModes: { state: "live" as const, supportsDryRun: true },
+    inputRun: { state: "present", surface: { ...descriptor.surfaces.inputRun, supportsDryRun: true } } };
 const servedIn = (catalog: typeof RUN_DIALOG_PDF_CATALOG): RunStartWorkflow => {
   const found = catalog.find(entry => entry.id === RUN_DIALOG_WORKFLOW)?.served; assert.ok(found); return found;
 };

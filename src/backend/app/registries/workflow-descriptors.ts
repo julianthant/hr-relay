@@ -3,7 +3,8 @@ import { sha256Hex } from "../../../rules/validation/sha256.js";
 import { compileWorkflow, type AnyWorkflowDefinition, type PrecomputedWorkflowIdentity } from "../../../workflow-kit/workflow-definition.js";
 import type { WorkflowRecords, WorkflowRecordsDeclaration } from "../../../workflow-kit/records-declaration.js";
 import type { AnyWorkflowDescriptor } from "../../../workflow-kit/workflow.js";
-import { ASSISTANT_ONLY_WORKFLOWS, CHILD_ONLY_WORKFLOWS, createWorkflowDescriptorRegistry, PUBLIC_WORKFLOWS, WORKFLOW_REGISTRATIONS } from "../../../workflows/registry.js";
+import { ASSISTANT_ONLY_WORKFLOWS, createWorkflowDescriptorRegistry, PUBLIC_WORKFLOWS } from "../../../workflows/registry.js";
+import { CHILD_ONLY_WORKFLOWS, WORKFLOW_REGISTRATIONS } from "./workflow-registrations.js";
 
 declare const RELAY_WORKFLOW_FINGERPRINTS: Readonly<Record<string, string>> | undefined;
 const BUILT_FINGERPRINTS = typeof RELAY_WORKFLOW_FINGERPRINTS === "undefined" ? undefined : RELAY_WORKFLOW_FINGERPRINTS;
@@ -40,6 +41,7 @@ export function stepProofDescriptorOf(id: string): AnyWorkflowDescriptor | undef
 }
 
 export function workflowQueueCapabilities(workflowId: string): Readonly<{
+  standaloneReadingRecovery?: boolean;
   sessionItemScope?: boolean;
   groupedBatchLayout?: boolean;
   retryBatchMembers?: boolean;

@@ -1,7 +1,11 @@
+import { syntheticI9Store, syntheticOnboarding } from "../../../fixtures/onboarding-module.js";
+import { workStudyDrivers } from "../../../fixtures/work-study-drivers.js";
+import { crmPdf } from "../../../fixtures/crm-pdf.js";
 import { createDeterministicI9Driver } from "../../../../../src/backend/systems/i9/driver/fake.js";
 import { createDeterministicCrmOnboardingDriver } from "../../../../../src/backend/systems/crm/driver/fake.js";
 import { createDeterministicUcpathPersonOrgDriver } from "../../../../../src/backend/systems/ucpath/driver/fake.js";
 import { deterministicHireOperations } from "../../../../../src/backend/systems/ucpath/driver/hire-fake.js";
+import { CrmSessionLost } from "../../../../../src/models/systems/crm/documents.js";
 import { CrmReadHireData } from "../../../../../src/models/systems/crm/read-hire-data.js";
 import { UCPATH_HIRE_SUBJECT } from "../../../../../src/models/ui/ucpath-hire.js";
 import { OnboardingInput } from "../../../../../src/models/workflows/onboarding/input.js";
@@ -46,6 +50,7 @@ export const WORK_STUDY_SCRIPT: ScriptedWorkflow = {
     const current = (): PayPathWorld => paypathOf(world.run().subject);
 
     const paypath: UcpathPayPathDriver & Pick<PayPathWorld, "readTransactionFindings" | "read"> = {
+      checkWorkStudyDate: async () => ({ emplRecord: "0", observedAt: "2026-08-03T18:00:00.000Z" }),
       readPayPathPosition: async (input) => { await world.hold(); return current().readPayPathPosition(input); },
       stagePayPathWorkStudy: async (target) => { await world.hold(); return current().stagePayPathWorkStudy(target); },
       readPayPathSubject: () => current().readPayPathSubject(),
@@ -58,7 +63,8 @@ export const WORK_STUDY_SCRIPT: ScriptedWorkflow = {
       readTransactionFindings: (input) => current().readTransactionFindings(input),
       read: (id) => current().read(id),
     };
-    return { ucpath: () => ({ ...createDeterministicUcpathPersonOrgDriver(), ...paypath }) };
+    const drivers = () => workStudyDrivers(paypath, { emplId: world.run().subject });
+    return { ucpath: () => drivers().ucpath(), "new-kronos": () => drivers()["new-kronos"]() };
   },
 };
 
@@ -106,12 +112,16 @@ export const CRM_DOC_DOWNLOAD_SCRIPT: ScriptedWorkflow = {
     const crmFor = (eid: string) => createDeterministicCrmOnboardingDriver({
       record: { state: "absent", queriedEid: EidSchema.parse(eid), reason: "unused by this workflow" }, dates: ReadOnboardingDatesOutputSchema.parse({ emplId: EidSchema.parse(eid), state: "no-confident-record", employmentDate: null, oathDate: null, reason: "" }),
       documents: [{ identity: { recordId: "ONB-1", eid: EidSchema.parse(eid), workEmail: crmDocEmail(eid), personalEmail: null }, totalDocuments: 1,
-        documents: [{ index: 0, fileName: CRM_DOC_FILE_NAME, bytes: new TextEncoder().encode(`%PDF-1.7 synthetic ${eid}`) }] }] });
+        documents: [{ index: 0, fileName: CRM_DOC_FILE_NAME, bytes: crmPdf(`synthetic ${eid}`) }] }] });
     return { crm: () => {
       const crm = crmFor(world.run().subject);
       return { ...crm,
         findDocumentRecord: async (subject: Parameters<typeof crm.findDocumentRecord>[0]) => { await world.hold(); return crm.findDocumentRecord(subject); },
-        readIdocs: async (request: Parameters<typeof crm.readIdocs>[0]) => { await world.hold(); return crm.readIdocs(request); } };
+        readIdocs: async (request: Parameters<typeof crm.readIdocs>[0]) => {
+          try { await world.hold(); }
+          catch { throw new CrmSessionLost(); }
+          return crm.readIdocs(request);
+        } };
     } };
   },
 };
@@ -119,7 +129,8 @@ export const CRM_DOC_DOWNLOAD_SCRIPT: ScriptedWorkflow = {
 export const ONBOARDING_EMAIL = "hire@example.test";
 
 export const ONBOARDING_SCRIPT: ScriptedWorkflow = {
-  module: catalogModule("onboarding"),
+  module: syntheticOnboarding,
+  stores: () => [syntheticI9Store],
   children: [childModule("i9-lookup")],
   writeNode: "hire-create",
   submission: email => ({ email, mode: "new-hire", configuredJobEndDate: "06/30/2027" }),

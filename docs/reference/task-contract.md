@@ -46,7 +46,18 @@ The effect adds these fields and capabilities.
 | --- | --- | --- |
 | `read` | Required `freshness` and `provenance`. Optional `artifacts: "content-addressed"`. | Observes data. Generic read retry is optional. |
 | `prepare` | `checkpoint: "in-memory-only"`. | Stages ephemeral browser state within a transaction. No mutation token. |
-| `commit` | Required `writeSafety`. | Receives `MutationCapability` through the protected transaction path. |
+| `commit` | Required `writeSafety`, optional `launch`. | Receives `MutationCapability` through the protected transaction path. |
+
+The commit-only `launch` declaration uses `CommitLaunch` from
+`src/models/task/task-definition.ts`. Declare `{ state: "live" }` for a supported live commit,
+or `{ state: "preview-only", reason, stopPoint }` while live execution is unavailable.
+Both preview strings must be nonblank after trimming. The stop point describes the actual
+workflow behavior before the external effect, including whether preparation stages a form or
+only reads a selection. The declaration does not implement the stop.
+An omitted declaration is valid contract metadata but leaves the reaching workflow unverified.
+Declare the capability on the exact sealed task contract used by the installed store.
+`composeWorkflowModule` checks contract identity against its installed task bindings.
+[Write safety](write-safety.md#launch-availability) owns graph-wide admission and preview enforcement.
 
 For a one-time commit, set `writeSafety.idempotency.repeat` to `"forbidden"`.
 The natural key must cover every attempt at that operation. A repeat acknowledgment cannot
@@ -277,7 +288,11 @@ Its byte-serving and disposal contract belongs to [operator trust](operator-trus
 The executor wraps a non-`TaskError` escaping a read with `wrapUnhandledTaskError`.
 The wrapper produces `code: "unhandled"`, preserves the cause, and preserves an Error's message.
 A non-Error throw produces `task threw a non-Error value`.
-Runtime `ctx.fail` constructs `TaskError`; it does not recheck membership in `errorCodes`.
+Runtime `ctx.fail` constructs `TaskError` without rechecking membership in `errorCodes`.
+For a lookup whose error text may identify a person, pass the rejected value as `privateCause`.
+The runtime rethrows log-channel and run-control failures unchanged. For other failures it
+keeps the task, screenshot or sign-in code when available, the retry flag and registered sign-in
+details. It uses the lookup’s fixed message and discards the original message, stack and causes.
 
 Distinct negatives use distinct codes when their meaning matters downstream.
 A timeout is a failure, never a proved no-match result.
@@ -323,7 +338,7 @@ Navigation and state changes that prove one page form one operation. A separate 
 Optional facts declare absence. Evidence classification and provenance cover the entire output,
 including fields the first consumer ignores. Business judgments belong in pure folds.
 
-### 2.9 New Kronos reads
+### 2.9 New Kronos timecards and pay rules
 
 `new-kronos/search-employee` and `new-kronos/read-separation-timecard` use separate page visits.
 Employee Search waits for every result card to show a nonblank label with no unresolved template
@@ -338,7 +353,17 @@ A widget reaching its scroll limit does not prove a complete set.
 `driver/interpreter.ts` reads headers from the same data container as the body cells,
 compares their counts, and resolves columns by name. A global or pinned header row cannot supply
 the body column offsets. Unrecognized pay codes remain in `unclassifiedPayCodes`.
-The store has read tasks and no commit family.
+
+`new-kronos/read-pay-rule-history` checkpoints a digest of the complete dated grid and election.
+The transaction binds that digest to preparation, Save and both read contracts.
+`new-kronos/match-pay-rule` and `new-kronos/verify-pay-rule` open People from a fresh search.
+They check the employee in the editor and compare the full dated rule list with the election.
+For receipt reuse, the match task requires the elected row in both the current history and the
+fresh probe. Save verification and recovery compare the new row with the pre-Save history.
+`new-kronos/stage-pay-rule` fills one empty row and reads the code and effective date back.
+`new-kronos/save-pay-rule` checks the staged values and employee again, then uses the write
+sequencer's capability for one Save. Both the receipt and the independent verifier require the
+exact new row on a fresh visit. A dry run stops after preparation and identity verification.
 
 ### 2.10 Kuali task families
 
@@ -363,7 +388,8 @@ apply their own schemas to the shared extraction.
 
 `src/backend/systems/ucpath/driver/person-org-operation.ts` waits for a rendered outcome and then
 classifies the observed result state. A criteria banner alone cannot prove no matches.
-Ambiguity remains an explicit selection outcome.
+Ambiguity remains an explicit selection outcome. The Work-Study assignment read requests retained
+employment rows with record and position numbers for exact active assignment verification.
 
 ### 2.12 UCPath termination tasks
 
@@ -623,6 +649,5 @@ Failed-lease diagnostic screenshots remain separate from required workflow captu
 ## 10. Not built yet
 
 - SharePoint and Old Kronos need concrete bindings and task families for their planned workflows.
-- New Kronos pay-rule work needs its own explicit commit family, protected transaction, probe, and verifier.
 - OCR needs the operator's ChatGPT connection before `ocr.extract` can execute.
 - Workflow wiring needs defined task failure codes and corresponding dashboard text at each new failure seam.

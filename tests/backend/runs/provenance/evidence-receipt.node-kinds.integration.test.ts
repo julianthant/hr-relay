@@ -7,13 +7,14 @@ import {
   ensureRunEvidenceReceipt,
   type EvidenceReceiptStore,
 } from "../../../../src/backend/runs/provenance/evidence-receipt.js";
-import { RunRecordSchema, type RunRecord } from "../../../../src/models/run/record.js";
-import type { RunResultRecord } from "../../../../src/models/run/result.js";
+import { RunRecordSchema } from "../../../../src/models/run/record.js";
+import { ConfigSnapshotIdSchema } from "../../../../src/rules/identity/ids.js";
 import type { RunEvidenceReceipt } from "../../../../src/models/trust/evidence.js";
 import { canonicalJsonStringify } from "../../../../src/rules/validation/canonical-json.js";
 import { SeparationsKualiFinalizationCanonicalInput } from "../../../../src/workflows/separations/steps/kuali-finalization/step.js";
-import { HASH_B as CONFIG_FINGERPRINT } from "../../../support/fixtures/phase1c-contract-fixtures.js";
+import { UUID_2 } from "../../../support/fixtures/phase1c-contract-fixtures.js";
 import { kualiReceiptEvidence } from "../../../support/fixtures/kuali-receipt-fixture.js";
+import { historicalFailure, historicalSuccess } from "../../../support/fixtures/receipt-run-provenance.js";
 import { EXIT_RUN_ID, identityGateReceiptEvidence, seedPersonLookupExitRun } from "../../../support/fixtures/receipt-run-fixtures.js";
 import {
   closePersonLookupReceiptDatabase,
@@ -28,24 +29,16 @@ import {
 } from "../../../support/helpers/registered-workflows.js";
 
 function assertWholeReceipt(receipt: RunEvidenceReceipt, expectedSha256: string): void {
-  // Hash the canonical receipt so every field and the order of every lane are pinned.
   const digest = createHash("sha256").update(canonicalJsonStringify(receipt)).digest("hex");
   assert.equal(digest, expectedSha256, "canonical receipt bytes changed");
 }
 
-function withFixedConfig(run: RunRecord, result: RunResultRecord | undefined) {
-  assert.ok(result, "the settled fixture must have a result");
-  // The SQLite fixture hashes host paths into its config fingerprint.
-  return {
-    run: { ...run, envelope: { ...run.envelope, configFingerprint: CONFIG_FINGERPRINT } },
-    result: { ...result, configFingerprint: CONFIG_FINGERPRINT },
-  };
-}
+const KUALI_CONTRACT = "969ff4e923d5f80c82d6830971623b9ea35b8c34da1444b437eadf1c3069b725";
 
 it("pins the whole receipt for a verified write", () => {
   const { receipt } = deriveRunEvidenceReceipt({
     descriptor: separationsKualiFinalizationDescriptor,
-    ...kualiReceiptEvidence(),
+    ...kualiReceiptEvidence({ contractFingerprint: KUALI_CONTRACT }),
   });
 
   assert.equal(receipt.actions.find(action => action.kind === "commit")?.writeState, "verified");
@@ -54,9 +47,9 @@ it("pins the whole receipt for a verified write", () => {
 
 it("pins the whole receipt for an operator-approved gate", () => {
   const { run, result, checkpoints, gateResults } = identityGateReceiptEvidence();
-  const { receipt } = deriveRunEvidenceReceipt({
+  const { receipt } = deriveRunEvidenceReceipt(historicalSuccess({
     descriptor: separationsIdentityCheckDescriptor, run, result, checkpoints, gateResults,
-  });
+  }));
 
   assert.equal(receipt.decisions.find(decision => decision.kind === "gate")?.outcome, "approved");
   assertWholeReceipt(receipt, "ffd1247844952453281d5d10908cad0012ff272775b543193c0ea648debb4344");
@@ -66,11 +59,9 @@ it("pins the whole receipt for an operator-asserted node", async () => {
   const omissions = createStepOmissionTestWorld();
   try {
     const { run, result, checkpoints } = await omissions.omittedStepFixture();
-    const { receipt } = deriveRunEvidenceReceipt({
-      descriptor: personLookupDescriptor,
-      ...withFixedConfig(run, result),
-      checkpoints,
-    });
+    const { receipt } = deriveRunEvidenceReceipt(historicalSuccess({
+      descriptor: personLookupDescriptor, run, result, checkpoints,
+    }));
 
     const assertion = receipt.verification.find(row => row.obligation === `node.${omissions.ASSERTED_NODE}`);
     assert.equal(assertion?.verdict, "present");
@@ -84,11 +75,12 @@ it("pins the whole receipt for checkpoint reuse across claims", async () => {
   const database = await openPersonLookupReceiptDatabase([], [], "receipt-node-kinds-", "checkpoint-reuse-test");
   try {
     const seeded = seedPersonLookupExitRun(database);
-    const { receipt } = deriveRunEvidenceReceipt({
+    const { receipt } = deriveRunEvidenceReceipt(historicalSuccess({
       descriptor: personLookupDescriptor,
-      ...withFixedConfig(seeded.run, database.authority.runResults.get(EXIT_RUN_ID)),
+      run: seeded.run,
+      result: database.authority.runResults.get(EXIT_RUN_ID),
       checkpoints: seeded.checkpoints,
-    });
+    }));
 
     const reused = receipt.reuse.find(row => row.kind === "checkpoint");
     assert.equal(reused?.ageMs, 272_000);
@@ -105,12 +97,14 @@ it("pins the whole receipt for a terminal failure", async () => {
     assert.ok(run.lifecycle.state === "terminal" && run.lifecycle.outcome === "failed");
     const { failureId } = run.lifecycle;
     assert.ok(failureId);
-    const { receipt } = deriveRunEvidenceReceipt({
-      descriptor: personLookupDescriptor,
-      ...withFixedConfig(run, world.database.authority.runResults.get(run.envelope.runId)),
-      failure: world.database.authority.failures.get(failureId),
-      checkpoints: [],
+    const stored = world.database.authority.runResults.get(run.envelope.runId);
+    const original = world.database.authority.failures.get(failureId);
+    assert.ok(stored && original);
+    const mismatched = { ...stored, configSnapshotId: ConfigSnapshotIdSchema.parse(UUID_2) };
+    assert.throws(() => historicalFailure(run, mismatched, original, world.world.clock), {
+      message: "terminal-evidence-receipt-identity-mismatch",
     });
+    const { receipt } = deriveRunEvidenceReceipt(historicalFailure(run, stored, original, world.world.clock));
 
     assert.deepEqual(receipt.failure, { state: "present", value: failureId });
     assertWholeReceipt(receipt, "9758660a9d858870be0480b0c241b18395fe55d2bca58086055a9af6382f0d88");
@@ -120,7 +114,7 @@ it("pins the whole receipt for a terminal failure", async () => {
 });
 
 it("pins the whole receipt when a declared obligation finds a mismatch", () => {
-  const evidence = kualiReceiptEvidence();
+  const evidence = kualiReceiptEvidence({ contractFingerprint: KUALI_CONTRACT });
   const run = RunRecordSchema.parse(evidence.run);
   const canonical = SeparationsKualiFinalizationCanonicalInput.parse(run.input.parsed.value);
   const mismatched = { ...canonical, timekeeperName: "Different Fixture Timekeeper" };

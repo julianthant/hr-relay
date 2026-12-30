@@ -1,15 +1,23 @@
+import { STEP_PROOF_MODULES } from "../../../../src/backend/app/registries/step-proof-modules.js";
+import { salaryCostTransferWorkflow } from "../../../../src/workflows/salary-cost-transfer/workflow.js";
+import { processEidWorkflow } from "../../../../src/workflows/process-eid/workflow.js";
 import { crmDocDownloadModule, emergencyContactModule, i9CheckStartModule, onboardingModule, personLookupModule, registeredModule, separationsModule } from "../../../support/helpers/registered-workflows.js";
 import { describe,expect,it } from "vitest";
-import { CHILD_ONLY_WORKFLOW_MODULES, childWorkflowModuleOf, createWorkflowRegistry, DESCRIPTORS, SERVER_REGISTRY, WORKFLOW_MODULES, workflowModuleOf } from "../../../../src/backend/app/registries/workflow-registry.js";
+import { CHILD_ONLY_WORKFLOW_MODULES, childWorkflowModuleOf, createWorkflowRegistry, DESCRIPTORS, listedWorkflowModules,
+  SERVER_REGISTRY, WORKFLOW_MODULES, workflowModuleOf } from "../../../../src/backend/app/registries/workflow-registry.js";
 
 import { WorkflowIdSchema } from "../../../../src/rules/identity/ids.js";
 import { composeWorkflowModule } from "../../../../src/workflow-kit/workflow-definition.js";
 import { PersonLookupInput } from "../../../../src/workflows/person-lookup/workflow.js";
 import { ucpathTransactionLookupWorkflow } from "../../../../src/workflows/ucpath-transaction-lookup/workflow.js";
+import { compensationWorkflow } from "../../../../src/workflows/comp-update/workflow.js";
 import { workStudyWorkflow } from "../../../../src/workflows/work-study/workflow.js";
 import { oathUploadWorkflow } from "../../../../src/workflows/oath-upload/workflow.js";
 import { oathSignatureWorkflow } from "../../../../src/workflows/oath-signature/workflow.js";
+import { kronosPayRuleWorkflow } from "../../../../src/workflows/kronos-pay-rule/workflow.js";
+import { standaloneOcrWorkflow } from "../../../../src/workflows/standalone-ocr/workflow.js";
 import { ucpathCheckWorkflow } from "../../../../src/workflows/ucpath-check/workflow.js";
+import { onbaseImportWorkflow } from "../../../../src/workflows/onbase-import/workflow.js";
 import { onbaseLookupWorkflow } from "../../../../src/workflows/onbase-lookup/workflow.js";
 import { compileFixtureWorkflow } from "../../../support/fixtures/workflow-definition-fixtures.js";
 import { createSearchWorkflowDefinitionFixtures } from "../../../support/helpers/search-workflow-definition-fixtures.js";
@@ -40,13 +48,14 @@ describe("workflow descriptor registry", () => {
 
   it("preserves the public module identities and order", () => {
     expect(WORKFLOW_MODULES).toEqual([
-      personLookupModule, registeredModule(ucpathTransactionLookupWorkflow), separationsModule, onboardingModule,
-      registeredModule(workStudyWorkflow), i9CheckStartModule, crmDocDownloadModule, emergencyContactModule,
-      registeredModule(oathSignatureWorkflow), registeredModule(oathUploadWorkflow), registeredModule(onbaseLookupWorkflow), registeredModule(ucpathCheckWorkflow),
+      personLookupModule, registeredModule(ucpathTransactionLookupWorkflow), registeredModule(processEidWorkflow), separationsModule, onboardingModule,
+      registeredModule(workStudyWorkflow), registeredModule(salaryCostTransferWorkflow), i9CheckStartModule, crmDocDownloadModule, emergencyContactModule,
+      registeredModule(oathSignatureWorkflow), registeredModule(oathUploadWorkflow), registeredModule(onbaseImportWorkflow), registeredModule(onbaseLookupWorkflow),
+      registeredModule(compensationWorkflow), registeredModule(kronosPayRuleWorkflow), registeredModule(standaloneOcrWorkflow), registeredModule(ucpathCheckWorkflow),
     ]);
     expect(Object.keys(SERVER_REGISTRY)).toEqual([
-      "person-lookup", "ucpath-transaction-lookup", "separations", "onboarding",
-      "work-study", "i9-check-start", "crm-doc-download", "emergency-contact", "oath-signature", "oath-upload", "onbase-lookup", "ucpath-check",
+      "person-lookup", "ucpath-transaction-lookup", "process-eid", "separations", "onboarding",
+      "work-study", "salary-cost-transfer", "i9-check-start", "crm-doc-download", "emergency-contact", "oath-signature", "oath-upload", "onbase-import", "onbase-lookup", "comp-update", "kronos-pay-rule", "standalone-ocr", "ucpath-check",
     ]);
 
     for (const module of WORKFLOW_MODULES) {
@@ -138,4 +147,27 @@ describe("workflow descriptor registry", () => {
       expect(SERVER_REGISTRY[module.descriptor.id]).toBeUndefined();
     }
   });
+});
+
+it.each(["production", "staging", "development"] as const)("lists Work-Study only in development on %s", profile => {
+  const listed = listedWorkflowModules(WORKFLOW_MODULES, profile);
+  expect(listed.some(module => module.descriptor.id === "work-study")).toBe(profile === "development");
+  expect(listed.filter(module => module.descriptor.id !== "work-study")).toEqual(WORKFLOW_MODULES.filter(module => module.descriptor.id !== "work-study"));
+});
+
+it.each(["production", "staging", "development"] as const)("keeps the Work-Study family out of release Explorer lists on %s", async profile => {
+  const modules = [...STEP_PROOF_MODULES, syntheticModule("work-study-synthetic"), syntheticModule("work-studycase")];
+  const hidden = ["work-study-transaction", "work-study-ucpath-auth", "work-study-reference-check", "work-study-synthetic"];
+  expect(listedWorkflowModules(modules, profile).map(({ descriptor }) => descriptor.id)).toEqual(
+    modules.map(({ descriptor }) => descriptor.id).filter(id => profile === "development" || !hidden.includes(id)),
+  );
+  const { listsWorkflow } = await import("../../../../src/backend/app/registries/workflow-registry.js");
+  for (const surface of ["dashboard", "explorer"] as const) {
+    for (const id of ["work-study", ...hidden]) {
+      expect(listsWorkflow(id, profile, surface)).toBe(profile === "development");
+    }
+    expect(listsWorkflow("work-studycase", profile, surface)).toBe(true);
+    expect(listsWorkflow("onbase-import", profile, surface)).toBe(surface === "explorer" || profile === "development");
+    expect(listsWorkflow("onbase-import-synthetic", profile, surface)).toBe(true);
+  }
 });

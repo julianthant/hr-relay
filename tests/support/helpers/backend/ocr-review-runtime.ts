@@ -1,9 +1,10 @@
+import { OcrPageWorkflowInputSchema } from "../../../../src/models/workflows/ocr-page/input.js";
 import { createRunWorkbookService } from "../../../../src/backend/runs/workbooks.js";
 import { createWorkbookLibraryAdapter } from "../../../../src/backend/processing/providers/workbook-library-adapter.js";
 import { ocrModule } from "../registered-workflows.js";
 import type { SpanEmitter } from "../../../../src/backend/logs/span-emitter.js";
 import type { createRetainedApprovedRecordReader } from "../../fixtures/ocr/retained-approved-records.js";
-import { descriptorRuntimeNodes } from "../../../../src/workflow-kit/workflow.js";
+import { descriptorRuntimeNodes, type AnyWorkflowDescriptor } from "../../../../src/workflow-kit/workflow.js";
 import { runClaim } from "../../../../src/models/run/record.js";
 import { createNoteTimelineWriter } from "../../../../src/backend/storage/events/note-timeline-writer.js";
 import { createApprovedOcrRecordReader } from "../../../../src/backend/runs/lifecycle/approved-ocr-records.js";
@@ -14,11 +15,12 @@ import { taskStoreRegistry } from "../../../../src/backend/app/registries/task-r
 import { CHILD_ONLY_WORKFLOW_MODULES, SERVER_REGISTRY, workflowModuleOf, childWorkflowModuleOf } from "../../../../src/backend/app/registries/workflow-registry.js";
 import { createOcrCheckpointPublication } from "../../../../src/backend/runs/lifecycle/ocr-checkpoint-publication.js";
 import { createOcrSourceService } from "../../../../src/backend/runs/commands/ocr-source-service.js";
-import { createContentAddressedArtifactWriter } from "../../../../src/backend/storage/artifacts/content-addressed-artifact-writer.js";
+import { createContentAddressedArtifactWriter, inspectArtifactDeletionFile } from "../../../../src/backend/storage/artifacts/content-addressed-artifact-writer.js";
 import { createServerVerifiedArtifactReader } from "../../../../src/backend/storage/artifacts/server-verified-artifact-reader.js";
 import { ExtractPdfPages, type ExtractPdfPagesOutputSchema } from "../../../../src/models/processing/extraction/extract-pdf-pages.js";
 import { defineTask } from "../../../../src/workflow-kit/task.js";
 import { defineServiceStore, defineTaskStoreRegistry, defineWorkflowStore, type RegisteredTaskStore } from "../../../../src/workflow-kit/task-registry.js";
+import type { SubmittedExtraction } from "../../../../src/models/ocr/extraction.js";
 import { READ_AT } from "../../fixtures/ocr/source-pages.js";
 import { canonicalChildExecution } from "./canonical-child-execution.js";
 import type { BoundProfileStorageFixture } from "../admission-fixture.js";
@@ -34,7 +36,8 @@ import { createWriteSequencer } from "../../../../src/backend/runtime/writes/wri
 import type { RunRecord } from "../../../../src/models/run/record.js";
 import { testRunLifecycle } from "../../fixtures/run-lifecycle-fixtures.js";
 import type { SessionFactoryHarness } from "../phase1f-executor-harness.js";
-import type { WorkflowModule } from "../../../../src/workflow-kit/workflow-definition.js";
+import { compileWorkflow, composeWorkflowModule, type WorkflowModule } from "../../../../src/workflow-kit/workflow-definition.js";
+import { emergencyContactWorkflow } from "../../../../src/workflows/emergency-contact/workflow.js";
 import { ocrPageStore } from "../../../../src/workflows/ocr-page/task-registry.js";
 import { TaskError } from "../../../../src/workflow-kit/errors.js";
 import { readManualOcrReadingTask } from "../../../../src/workflows/ocr-page/tasks/read-manual-reading.js";
@@ -61,6 +64,11 @@ export type ReviewOptions = Readonly<{ actorId?: string; onbaseFiling?: "file" |
   startSteps?: OcrFixtureStartSteps;
   lookupNames?: readonly string[]; employeeIds?: readonly (string | null)[]; recordPages?: readonly number[]; pauseAtLookup?: boolean; holdPages?: boolean; formType?: OcrFormType; sessions?: SessionFactoryHarness;
   failManualPageOnce?: number; earlierWriteIntentId?: string; stopAfterPageFailure?: boolean; ocrProviderAvailable?: () => boolean;
+  subscriptionAnswers?: NonNullable<SubmittedExtraction["record"]>["answers"] | undefined;
+  failSubscriptionPageOnce?: number;
+  disconnectSubscriptionPageOnce?: number;
+  subscriptionModel?: string;
+  onSubscriptionRead?: () => void;
   signerLookup?: Readonly<{ firstNames: readonly string[]; failOnce?: string }>;
   reviewedPages?: readonly ReviewedPageFacts[]; operatorEvidence?: boolean;
   screenshotCapture?: NonNullable<Parameters<World["executorHarness"]>[0]>["screenshotCapture"];
@@ -135,13 +143,21 @@ function reviewStores(options: ReviewOptions, { pages }: ReturnType<typeof revie
   return stores;
 }
 
+function reviewCoordinator(options: ReviewOptions, ocr: AnyWorkflowDescriptor, member: WorkflowModule | undefined) {
+  if (options.coordinator !== true) return undefined;
+  const coordinator = workflowModuleOf("emergency-contact");
+  if (options.parent !== undefined || (ocr === ocrModule.descriptor
+    && member?.descriptor === childWorkflowModuleOf("emergency-contact", "emergency-contact-member").descriptor)) return coordinator;
+  return composeWorkflowModule(compileWorkflow({ ...emergencyContactWorkflow }), coordinator.stores);
+}
+
 async function openReview(world: World, options: ReviewOptions) {
   const actorId = options.actorId ?? "local-operator";
   if (options.reviewedPages !== undefined) assert.equal(options.reviewedPages.length, options.pageCount);
   const renderer = rendering();
   const ocrRoot = options.ocr ?? (options.retainedProducer === true ? retainedOcrModule : ocrModule);
-  const coordinator = options.coordinator === true ? workflowModuleOf("emergency-contact") : undefined;
   const member = options.member ?? (options.coordinator === true ? childWorkflowModuleOf("emergency-contact", "emergency-contact-member") : undefined);
+  const coordinator = reviewCoordinator(options, ocrRoot.descriptor, member);
   const root = options.parent ?? coordinator ?? ocrRoot;
   const drivers = reviewDrivers(options);
   const { sessions } = drivers;
@@ -198,23 +214,42 @@ function reviewSequencer({ options, database, stores, harness, clock }: OpenRevi
 }
 
 function reviewProvider({ clock, options }: OpenReview) {
-  let ocrCalls = 0;
+  let ocrCalls = 0, failed = false;
   const provider: ChatGptOcrAdapter = { capability: "ocr.extract", policy: { kind: "chatgpt-subscription-only", timeoutMs: 120_000 }, async invoke(request) {
     ocrCalls++;
+    options.onSubscriptionRead?.();
     assert.equal(options.ocrProviderAvailable?.(), true, "Unexpected OCR provider call while unavailable");
     const { formType, page, sourcePage } = OcrExtractionRequestSchema.parse(request.payload.value);
-    const value = { formType, sourcePage, sourceSha256: page.sha256, pageKind: "blank", record: null,
-      source: { kind: "provider", providerId: "chatgpt-subscription", modelId: "synthetic-test-model" }, readAt: clock.now().toISOString() };
+    if (!failed && options.failSubscriptionPageOnce === sourcePage) {
+      failed = true;
+      return ProviderAdapterOutcomeSchema.parse({
+        response: { state: "unavailable", reason: { code: "adapter-unavailable", message: "OCR provider not connected" } },
+        evidence: { summary: "Synthetic page reading failure", capturedAt: clock.now().toISOString() },
+      });
+    }
+    const answers = options.recordPages === undefined || options.recordPages.includes(sourcePage) ? options.subscriptionAnswers : undefined;
+    const value = { formType, sourcePage, sourceSha256: page.sha256, pageKind: answers === undefined ? "blank" : "emergency-contact",
+      record: answers === undefined ? null : { answers },
+      source: { kind: "provider", providerId: "chatgpt-subscription", modelId: options.subscriptionModel ?? "synthetic-test-model" }, readAt: clock.now().toISOString() };
     return ProviderAdapterOutcomeSchema.parse({ response: { state: "produced", value: { schemaHash: OCR_EXTRACTION_RESPONSE_HASH, value } },
       evidence: { summary: "Synthetic blank page", capturedAt: value.readAt } });
   } };
-  return { provider, ocrCalls: () => ocrCalls };
+  let disconnected = false;
+  function adapter(run: RunRecord) {
+    if (!disconnected && options.disconnectSubscriptionPageOnce !== undefined && run.envelope.workflow === "ocr-page"
+      && OcrPageWorkflowInputSchema.parse(run.input.parsed.value).page.sourcePage === options.disconnectSubscriptionPageOnce) {
+      disconnected = true;
+      return {};
+    }
+    return { "ocr.extract": provider };
+  }
+  return { adapter, ocrCalls: () => ocrCalls };
 }
 
 export async function prepareReview(world: World, options: ReviewOptions) {
   const opened = await openReview(world, options);
   const { root, ocrRoot, coordinator, member, harness, database, path, clock } = opened;
-  const { provider, ocrCalls } = reviewProvider(opened);
+  const { adapter, ocrCalls } = reviewProvider(opened);
   const storage = await reviewStorage(opened);
   const { workbooks, runWorkbooks, admission, artifacts, artifactReader } = storage;
   const resolve = (id: string) => id === root.descriptor.id ? root.descriptor : id === "ocr" ? ocrRoot.descriptor
@@ -223,16 +258,18 @@ export async function prepareReview(world: World, options: ReviewOptions) {
     : (CHILD_ONLY_WORKFLOW_MODULES.find(module => module.descriptor.id === id) ?? SERVER_REGISTRY[id])?.descriptor;
   const writeSequencer = reviewSequencer(opened);
   const notes = options.operatorEvidence === true ? createNoteTimelineWriter({ repository: database.authority.timelineEvents, clock }) : undefined;
+  const verifyOcrRerunPdf = (ref: Parameters<typeof inspectArtifactDeletionFile>[1]) => { inspectArtifactDeletionFile(admission, ref); };
   const canonical = canonicalChildExecution({ ...harness.deps, ...(options.inquiryReceipt === undefined ? {} : { inquiryReceipt: options.inquiryReceipt }), emitter: { emit: event => {
     harness.deps.emitter.emit(event);
     options.onSpan?.(event);
   } }, artifacts, ...(writeSequencer === undefined ? {} : { writeSequencer }) }, database, path, { resolve,
     checkpointPublication: options.retainedProducer === true ? retainedOcrCheckpointPublication : createOcrCheckpointPublication,
     options: { workbooks, ...(options.ocrProviderAvailable === undefined ? {} : { ocrProviderAvailable: options.ocrProviderAvailable }),
+      verifyOcrRerunPdf,
       resources: (reader, run) => { const claim = runClaim(run); assert.ok(claim); const descriptor = resolve(run.envelope.workflow); assert.ok(descriptor);
       const needsPlanEvidence = notes !== undefined && descriptorRuntimeNodes(descriptor).some(node => node.kind === "transaction");
       return { ...(!needsPlanEvidence ? {} : { taskNotes: notes }), providers: { configSnapshots: database.authority.configSnapshots,
-      idFactory: { next: () => randomUUID() }, adapters: { "ocr.extract": provider, ...(options.checks === undefined ? {} : { "workbooks.library": createWorkbookLibraryAdapter({ repository: database.authority.workbooks, runId: run.envelope.runId, clock,
+      idFactory: { next: () => randomUUID() }, adapters: { ...adapter(run), ...(options.checks === undefined ? {} : { "workbooks.library": createWorkbookLibraryAdapter({ repository: database.authority.workbooks, runId: run.envelope.runId, clock,
         references: { runId: run.envelope.runId, write: () => { throw new Error("the reference check must not write a reference"); }, readFields: command => runWorkbooks.readReferenceFields(run, command) } }) }),
         "ocr.approved-snapshot": createOcrApprovedSnapshotAdapter({clock,
         reader: options.approvedReader === undefined
@@ -241,7 +278,7 @@ export async function prepareReview(world: World, options: ReviewOptions) {
       }) } } }; } } });
   const sources = createOcrSourceService({ database, reader: canonical.lifecycle, clock, artifacts, artifactReader,
     assertCurrent: () => admission.assertProfileRuntime() });
-  return { ...opened, ...storage, resolve, canonical, sources, ocrCalls };
+  return { ...opened, ...storage, resolve, canonical, sources, ocrCalls, verifyOcrRerunPdf };
 }
 
 export type Review = Awaited<ReturnType<typeof prepareReview>>;

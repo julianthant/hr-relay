@@ -86,7 +86,9 @@ export function markTiming({ status, paused }: ReturnType<typeof markPresentatio
   return status === "running" && !paused ? ` for ${duration}` : `, open for ${duration}`;
 }
 
-function stepsPresentation({ pipeline }: QueueSurfaceWire) {
+function stepsPresentation(surface: QueueSurfaceWire, batch: QueueBatch | undefined, status: ProposedStatus, need: MemberNeed | undefined) {
+  if (batch !== undefined || status !== "running") return undefined;
+  const { pipeline } = need?.person ?? surface;
   if (pipeline.length === 0) return undefined;
   const done = pipeline.filter(step => step.state === "done").length;
   return {
@@ -182,11 +184,13 @@ export function rowPresentation(surface: QueueSurfaceWire, {
   facts?: readonly RowFact[];
 } = {}) {
   const status = batch === undefined ? rowStatus(bandStatus === undefined ? surface : { ...surface, status: bandStatus }, need) : dsStatusOf(batch.status);
-  const texts = batch === undefined ? statusLine(surface, status, { need, outcome: facts.some(fact => fact.value === outcome?.label) ? undefined : outcome }) : [];
+  const documents = !batch && surface.personResults;
+  const texts = documents ? stated([factsText(facts), surface.cardLine].filter(Boolean).join(" · "))
+    : batch === undefined ? statusLine(surface, status, { need, outcome: facts.some(fact => fact.value === outcome?.label) ? undefined : outcome }) : [];
   return {
     badge: markPresentation(surface, status, batch),
-    facts,
-    steps: batch === undefined && status === "running" ? stepsPresentation(need?.person ?? surface) : undefined,
+    facts: documents ? [] : facts,
+    steps: stepsPresentation(surface, batch, status, need),
     status,
     memberStatus: need === undefined ? undefined : status,
     tag: rowTag(surface, batch),

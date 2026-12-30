@@ -1,4 +1,5 @@
 // @vitest-environment jsdom
+import { launchModes } from "../../../../src/backend/runs/start/launch-modes.js";
 import assert from "node:assert/strict";
 import { act } from "react";
 import { afterEach, describe, it } from "vitest";
@@ -19,7 +20,7 @@ type Served = NonNullable<RunStartWorkflow["rows"]>;
 function served(id: string, rows?: (served: Served) => Served): RunStartWorkflow {
   const descriptor = DESCRIPTORS.find(entry => entry.id === id); assert.ok(descriptor?.surfaces.inputRun);
   const projected = projectStartRows(descriptor).map(startRowWire);
-  return { ...h.WORKFLOWS[0], workflowId: descriptor.id, label: descriptor.label, version: descriptor.version, steps: projectStartSteps(descriptor),
+  return { ...h.WORKFLOWS[0], launchModes: launchModes(descriptor), workflowId: descriptor.id, label: descriptor.label, version: descriptor.version, steps: projectStartSteps(descriptor),
     rows: rows === undefined ? projected : rows(projected), inputRun: { state: "present", surface: descriptor.surfaces.inputRun } };
 }
 const planOmitting = (steps: readonly string[]) => StartPlanWireSchema.parse({ ...h.planResponse("5a000000-0000-4000-8000-000000000001"), ...(steps.length === 0 ? {} : { omittedSteps: steps }) });
@@ -124,12 +125,12 @@ describe("the Steps stage draws the served rows", () => {
     }
     await dialog.fill("Reference spreadsheet result", "Not checked");
     await dialog.fill(choice, value);
-    assert.equal(dialog.disabled("Start run"), true);
+    assert.equal(dialog.disabled("Start dry run"), true);
     assert.equal(alerts().length, 1);
     assert.match(alerts()[0], /employee ID/u);
     await dialog.fill(idField, "10800001");
     assert.deepEqual(alerts(), []);
-    assert.equal(dialog.disabled("Start run"), false);
+    assert.equal(dialog.disabled("Start dry run"), false);
   });
 
   it("ties the failing field to its alert for assistive technology", async () => {

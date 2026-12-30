@@ -20,13 +20,15 @@ describe("shared run catalog", () => {
     expect(launchWorkflows([required!]).map(entry => entry.workflowId)).toEqual([String(required!.id)]);
   });
   it("keeps hidden children and removed workflows out of the picker and catalog", () => {
-    const visible = ["emergency-contact", "i9-check-start", "oath-signature", "oath-upload", "onbase-lookup", "onboarding", "person-lookup", "separations", "ucpath-transaction-lookup", "work-study"];
+    const visible = ["comp-update", "emergency-contact", "i9-check-start", "oath-signature", "oath-upload", "onbase-import", "onbase-lookup",
+      "onboarding", "person-lookup", "separations", "standalone-ocr", "ucpath-transaction-lookup", "work-study"];
     expect(ids().sort()).toEqual(visible);
     expect(catalog.map(flow => flow.id).sort()).toEqual(visible);
     expect(ids()).not.toContain("i9-lookup"); expect(ids()).not.toContain("sharepoint-download");
-    expect(ids("OCR")).toEqual([]); expect(ids("i-9")).toEqual(["i9-check-start"]);
+    expect(ids("OCR")).toEqual(["standalone-ocr"]);
+    expect(ids("i-9")).toEqual(["i9-check-start"]);
     expect(ids("I-9 Lookup")).toEqual([]); expect(ids("SharePoint")).toEqual([]);
-    expect(ids("Documents")).toEqual(["emergency-contact", "oath-signature", "oath-upload"]);
+    expect(ids("Documents")).toEqual(["standalone-ocr", "emergency-contact", "oath-signature", "oath-upload", "onbase-import"]);
     expect(ids("Lookup")).toEqual(["person-lookup", "ucpath-transaction-lookup", "onbase-lookup"]);
     expect(catalog.filter(flow => flow.launch.state === "unavailable").map(flow => flow.id).sort()).toEqual([]);
     expect(catalog.find(flow => flow.id === "ocr")).toBeUndefined(); expect(catalog.find(flow => flow.id === "onbase")).toBeUndefined();
@@ -42,7 +44,8 @@ describe("shared run catalog", () => {
   });
   it("matches categories, multiple words and served short codes", () => {
     expect(runPickerGroups(catalog, "  ONBOARDING  ").map(group => group.label)).toEqual(["Onboarding"]);
-    expect(ids("work study")).toEqual(["work-study"]);
+    expect(ids("work study")).toEqual(["work-study", "comp-update"]);
+    expect(ids("compensation update")).toEqual(["comp-update"]);
     expect(runPickerGroups(buildWorkflowCatalog([{ ...served[0], code: "zz" }], servedFixtureSources([served[0]])), "zz")[0].entries[0].entry.id).toBe(served[0].workflowId);
   });
   it("shares sidebar category order and retains subordinate proving harnesses", () => {

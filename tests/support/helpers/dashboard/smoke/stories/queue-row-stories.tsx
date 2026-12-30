@@ -1,3 +1,4 @@
+import { useState } from "react";
 import type { z } from "zod";
 import type { QueueBusinessOutcome, QueueStatusSchema, QueueSurfaceWireSchema } from "../../../../../../src/models/dashboard/projection.js";
 import { QueuePanel, type QueueFilterScope } from "../../../../../../src/dashboard/surfaces/queue/queue.js";
@@ -18,13 +19,17 @@ const select = () => undefined;
 
 function QueueStory({ surfaces, selectedRunId, openWells = NO_WELLS, filter }: {
   filter?: QueueFilterScope; surfaces: readonly QueueSurfaceWire[]; selectedRunId?: string; openWells?: ReadonlySet<string> }) {
+  const documents = surfaces === DOCUMENT_ROWS;
+  const label = documents ? "CRM Document Download" : QUEUE_STORY_WORKFLOW_LABEL;
+  const [wells, setWells] = useState(openWells);
   const outcomes = new Map(surfaces.flatMap(surface => surface.outcome === undefined ? [] : [[String(surface.runId), surface.outcome] as const]));
   return <StoryFrame><main className="flex min-h-0 flex-1 flex-col"><div className="dashboard-panel-columns">
     <div className="dashboard-queue-column">
-      <h1 className="sr-only">{QUEUE_STORY_WORKFLOW_LABEL} queue</h1>
-      <QueuePanel surfaces={surfaces} outcomes={outcomes} panel={{ panelLabel: QUEUE_STORY_WORKFLOW_LABEL, onStartRun: select }} listing={filter ? { filter } : {}}
-        state={{ openWells, nowIso: QUEUE_STORY_NOW, panelWorkflowId: "person-lookup", ...(selectedRunId === undefined ? {} : { selectedRunId }) }}
-        handlers={{ onSelect: select }} actionsOf={surface => surface.actions} workflowLabelOf={() => QUEUE_STORY_WORKFLOW_LABEL} />
+      <h1 className="sr-only">{label} queue</h1>
+      <QueuePanel surfaces={surfaces} outcomes={outcomes} panel={{ panelLabel: label, onStartRun: select }} listing={filter ? { filter } : {}}
+        state={{ openWells: wells, nowIso: QUEUE_STORY_NOW, panelWorkflowId: documents ? "crm-doc-download" : "person-lookup", ...(selectedRunId === undefined ? {} : { selectedRunId }) }}
+        handlers={{ onSelect: select, onToggleWell: key => setWells(wells.has(key) ? new Set([...wells].filter(value => value !== key)) : new Set(wells).add(key)) }}
+        actionsOf={surface => surface.actions} workflowLabelOf={() => label} />
     </div>
     <div className="dashboard-log-column" />
   </div></main></StoryFrame>;
@@ -48,7 +53,19 @@ const BUTTON_ROWS = [
   ...QUEUE_STORY_MEMBERS.map(member => ({ ...member, actions: queueStoryRow(member.status, member.rowRevision).actions })),
 ];
 
+const DOCUMENT_ROWS = [
+  queueStoryRow("failed", 81, { workflowId: "crm-doc-download", title: "3 people", cardLine: "2 search problems",
+    liveMessage: { state: "present", value: "CRM document records could not be verified" },
+    personResults: [{ label: "10000004", value: "Not found" }, { label: "10000000", value: "Several matches" }] }),
+  queueStoryRow("done", 82, { workflowId: "crm-doc-download", title: "4 people", cardLine: "Rerun 1 failed download",
+    facts: { state: "present", value: [{ label: "Saved", value: "2" }, { label: "PDF documents", value: "3" }] },
+    personResults: [{ label: "10000001", value: "2 files saved" }, { label: "10000002", value: "No documents" },
+      { label: "10000003", value: "Could not download" }, { label: "10000042", value: "1 file saved" }] }),
+  queueStoryRow("done", 83, { workflowId: "crm-doc-download", title: "1 person", cardLine: "No documents", personResults: [{ label: "10000077", value: "No documents" }] }),
+];
+
 const INTERACTIONS = {
+  documents: { title: "CRM search and download results", render: () => <QueueStory surfaces={DOCUMENT_ROWS} openWells={new Set(DOCUMENT_ROWS.map(queueItemKey))} /> },
   empty: { title: "Day without runs", render: () => <QueueStory surfaces={[]} /> },
   "empty-attention": { title: "No runs need attention", render: () => <QueueStory surfaces={[]} filter={{ kind: "needsYou" }} /> },
   "empty-status": { title: "No matching status", render: () => <QueueStory surfaces={[]} filter={{ kind: "status", word: "running" }} /> },

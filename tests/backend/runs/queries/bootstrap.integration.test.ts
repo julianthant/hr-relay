@@ -32,8 +32,8 @@ import { PROTECTED_SETTINGS_SCHEMA_HASH } from "../../../../src/models/config/pr
 import { StorageAuthoritySummarySchema } from "../../../../src/models/storage/storage-status.js";
 import { PreflightReportSchema } from "../../../../src/models/preflight/preflight.js";
 
-import { fixtureDescriptor } from "../../../support/fixtures/descriptor-fixtures.js";
-import { workflowDryRunSupport } from '../../../../src/workflow-kit/workflow.js';
+import { fixtureChildDescriptor, fixtureDescriptor } from "../../../support/fixtures/descriptor-fixtures.js";
+import { bindWorkflowDelegationTargets, workflowDryRunSupport } from '../../../../src/workflow-kit/workflow.js';
 
 {
 
@@ -95,6 +95,7 @@ describe("bootstrap start-surface block", () => {
   it("serves, for every registered workflow, exactly what its descriptor declares", async () => {
     const world = await makeWorld();
     try {
+      expect(world.database.authority.workbooks.catalog()).toEqual([]);
       const wire = FrontendBootstrapWireSchema.parse(await buildBootstrap(depsOf(world)));
       const served = new Map(
         WorkflowBootstrapPrimitiveSchema.array().parse(wire.workflows)
@@ -103,27 +104,50 @@ describe("bootstrap start-surface block", () => {
       expect([...served.keys()].sort())
         .toEqual(DESCRIPTORS.map((d) => String(d.id)).sort());
       const systemsByStep: Readonly<Record<string, Readonly<Record<string, readonly string[]>>>> = {
+        "comp-update": { eligibility: ["ucpath"], "work-history": ["new-kronos"], transaction: ["ucpath"] },
+        "process-eid": { roster: [] },
         "person-lookup": { searching: ["ucpath"], "cross-verify": ["crm"], "active-status": ["ucpath"], "reference-check": [], "crm-dates": ["crm"] },
         separations: { "kuali-extraction": ["kuali"], "identity-check": ["ucpath"], "kronos-timecard": ["new-kronos"], "identity-review": [], "reference-check": [], "pending-termination": ["ucpath"], "ucpath-transaction": ["ucpath"], "kuali-finalization": ["ucpath", "kuali"] },
         "crm-doc-download": { "search-records": ["crm"], reference: [], "read-idocs": ["crm"], "package-worksheets": [] },
         onboarding: { "crm-data": ["crm"], "ucpath-search": ["ucpath"], "i9-search": [], "hire-review": ["ucpath"], "reference-check": [],
           "i9-creation": ["i9"], "ucpath-hire": ["ucpath"], "master-results": [] },
         "emergency-contact": { "read-document": [], members: [] },
-        "emergency-contact-member": { "contact-plan": ["ucpath"], "reference-check": [], "contact-preview": ["ucpath"] },
+        "standalone-ocr": { "read-document": [] },
         "i9-check-start": { documents: [], "roster-reference": [], retention: [], publication: [] },
         "oath-upload": { "read-document": [], members: [], inquiry: ["servicenow"] },
         "oath-signature": { "crm-witness": ["crm"], employment: ["ucpath"], "reference-check": [], "signature-save": ["ucpath"] },
-        "work-study": { "ucpath-auth": ["ucpath"], "reference-check": [], transaction: ["ucpath"] },
+        "salary-cost-transfer": { transfer: ["ucpath"] },
+        "work-study": { "ucpath-auth": ["ucpath"], "reference-check": [], transaction: ["ucpath", "new-kronos"] },
         "ucpath-transaction-lookup": { search: ["ucpath"] },
+        "onbase-import": { "read-document": [], members: [] },
         "onbase-lookup": { "reference-check": [], lookup: ["onbase"] },
+        "kronos-pay-rule": { election: [], update: ["new-kronos"] },
         "ucpath-check": { "job-row": ["ucpath"], transaction: ["ucpath"], "emergency-contacts": ["ucpath"] },
       };
+      expect(served.has("emergency-contact-member")).toBe(false);
+      expect(Object.keys(systemsByStep).sort()).toEqual([...served.keys()].sort());
+      const previews = new Map([
+        ["comp-update", { reason: "Cannot verify a compensation submission", stopPoint: "Stops before PayPath submission" }],
+        ["salary-cost-transfer", { reason: "Cannot verify a saved transfer", stopPoint: "Checks payroll rows without saving a draft" }],
+        ["oath-upload", { reason: "Oath Upload requires a dry run", stopPoint: "Stops before signer Save and inquiry submission" }],
+      ]);
       for (const descriptor of DESCRIPTORS) {
+        const preview = previews.get(descriptor.id);
         expect(served.get(String(descriptor.id)), String(descriptor.id)).toEqual({
           ...(descriptor.summary === undefined ? {} : { summary: descriptor.summary }),
+          ...(preview !== undefined ? { liveHold: preview.reason } : {}),
           enqueue: descriptor.enqueue,
           version: descriptor.version,
 
+          launchModes: preview !== undefined ? {
+            state: "preview-only", supportsDryRun: true, ...preview,
+          } : descriptor.id === "kronos-pay-rule" ? {
+            state: "unverified", supportsDryRun: true, reason: "Cannot verify how this workflow can start",
+          } : descriptor.id === "onboarding" ? {
+            state: "preview-only", supportsDryRun: true, liveInputMode: "rehire",
+            reason: "Cannot verify remote I-9 creation",
+            stopPoint: "Stops before saving a new I-9 profile or submitting an existing person’s hire",
+          } : { state: "live", supportsDryRun: workflowDryRunSupport(descriptor).state === "supported" },
           readiness: descriptor.requiredWorkbookFields.length === 0
             ? { scope: "workbook-sources", state: "ready" }
             : { scope: "workbook-sources", state: "unavailable", reasonCode: "WORKBOOK_LIBRARY_EMPTY",
@@ -131,7 +155,8 @@ describe("bootstrap start-surface block", () => {
               fixAction: { kind: "import-workbook", workflowId: descriptor.id } },
           requiredWorkbookFields: [...descriptor.requiredWorkbookFields],
           ...(descriptor.workbookReference === undefined ? {} : { workbookReference: descriptor.workbookReference }),
-          ...(["person-lookup", "separations", "onboarding", "work-study", "i9-check-start", "emergency-contact", "emergency-contact-member", "oath-signature", "oath-upload", "onbase-lookup"]
+          ...(["person-lookup", "separations", "onboarding", "work-study", "i9-check-start", "emergency-contact", "emergency-contact-member",
+            "oath-signature", "oath-upload", "onbase-import", "onbase-lookup"]
             .includes(String(descriptor.id))
             ? { workbookCheck: { id: "reference-check", keyFieldId: String(descriptor.id) === "onboarding" ? "email" : "eid" } }
             : {}),
@@ -164,8 +189,24 @@ describe("bootstrap start-surface block", () => {
           ...(descriptor.surfaces.uploadRun === undefined ? {} : { uploadRun: { ...descriptor.surfaces.uploadRun, supportsDryRun: workflowDryRunSupport(descriptor).state === 'supported' } }),
         });
       }
+      const installed = await buildBootstrap({ ...depsOf(world), inquiryReceipt: { async readAttachment() { return null; } } });
+      const upload = installed.workflows.find(workflow => workflow.id === "oath-upload");
+      assert.ok(upload);
+      expect(upload.start.liveHold).toBeUndefined();
       const doors = [...served.values()].map((start) => start?.inputRun !== undefined);
       expect(doors).toContain(true);
+    } finally {
+      await world.dispose();
+    }
+  });
+
+  it("serves the saved roster mode for Standalone OCR PDF starts", async () => {
+    const world = await makeWorld();
+    try {
+      const wire = FrontendBootstrapWireSchema.parse(await buildBootstrap(depsOf(world)));
+      const standalone = WorkflowBootstrapPrimitiveSchema.array().parse(wire.workflows)
+        .find((entry) => entry.id === "standalone-ocr");
+      expect(standalone?.start).toHaveProperty("uploadRun.pdfInput.fixed.rosterMode", "saved");
     } finally {
       await world.dispose();
     }
@@ -241,6 +282,7 @@ it('serves implemented saved-row and CRM starts without stale implementation ref
         documentField: 'document', fileNameField: 'fileName', readingIdField: 'readingId', fixed: { roster: null, reading: { kind: 'subscription' } },
       });
       const uploadDryRun = (id: string) => wire.workflows.map(value => WorkflowBootstrapPrimitiveSchema.parse(value)).find(workflow => workflow.id === id)?.start?.uploadRun?.supportsDryRun;
+      expect(uploadDryRun('onbase-import')).toBe(true);
       expect([uploadDryRun('emergency-contact'), uploadDryRun('i9-check-start')]).toEqual([true, true]);
     }
     assertPdfStarts();
@@ -272,6 +314,7 @@ function depsOf(
   world: DashboardWorld,
   storage: Readonly<{ authorityReachable: boolean }>,
 ): BootstrapQueryDeps {
+  bindWorkflowDelegationTargets([fixtureDescriptor, fixtureChildDescriptor]);
   return {
     appVersion: "0.1.0",
     clock: manualClock(AT),

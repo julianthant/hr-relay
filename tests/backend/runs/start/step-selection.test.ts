@@ -359,6 +359,7 @@ describe("authored start selection admission", () => {
 describe("served start rows", () => {
   const SERVED_ROWS: Readonly<Record<string, readonly (readonly [string, string, string | null])[]>> = {
     "person-lookup": [["searching", "switch", null], ["cross-verify", "switch", null], ["active-status", "switch", null], ["crm-dates", "switch", null]],
+    "process-eid": [["roster", "locked", null]],
     separations: [["kuali-extraction", "switch", null], ["identity-check", "switch", null], ["kronos-timecard", "switch", null], ["identity-review", "switch", null],
       ["pending-termination", "switch", null], ["submit-termination", "switch", null], ["kuali-finalization", "switch", null]],
     onboarding: [["crm-data", "switch", null], ["ucpath-search", "switch", null], ["i9-search", "switch", null], ["hire-review", "switch", null],
@@ -376,7 +377,12 @@ describe("served start rows", () => {
       ["check-signers", "locked", "approval"], ["save-oath-dates", "locked", "form-action"], ["file-inquiry", "locked", "form-action"]],
     "ucpath-transaction-lookup": [["search", "locked", null]],
     "oath-signature": [["reference-check", "switch", null], ["crm-witness", "locked", null], ["employment", "locked", null], ["signature-save", "switch", null]],
+    "onbase-import": [["read-document", "locked", "approval"], ["members", "locked", null]],
     "onbase-lookup": [["reference-check", "locked", "approval"], ["lookup", "locked", null]],
+    "comp-update": [["eligibility", "locked", null], ["work-history", "locked", null], ["transaction", "locked", "form-action"]],
+    "kronos-pay-rule": [["election", "locked", null], ["update", "locked", "form-action"]],
+    "salary-cost-transfer": [["transfer", "locked", "form-action"]],
+    "standalone-ocr": [["read-document", "locked", null]],
     "ucpath-check": [["job-row", "locked", null], ["transaction", "locked", null], ["emergency-contacts", "locked", null]],
   };
 

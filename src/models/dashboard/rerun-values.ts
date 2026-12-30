@@ -7,7 +7,7 @@ import { RerunValueMappingSchema } from "../workflow/rerun-values.js";
 import { StepOmissionsSchema } from "../workflow/step-omission.js";
 import { OperationWritePhaseSchema } from "../task/contract-vocabulary.js";
 import { BrowserPresentationModeSchema, RunPrioritySchema } from "../run/envelope.js";
-import { WorkbookIdSchema } from "./workbooks.js";
+import { WorkbookIdSchema, WorkbookRevisionSchema } from "./workbooks.js";
 import { DurableWriteDispositionSchema } from "../write-safety/write-resolution.js";
 import { RunOutcomeSchema } from "../run/lifecycle-vocabulary.js";
 
@@ -49,10 +49,12 @@ export const RerunValuesSnapshotSchema = z.strictObject({
     outcome: RunOutcomeSchema.extract(["done", "failed", "interrupted", "cancelled"]),
     dryRun: z.boolean(), priority: RunPrioritySchema, browserMode: BrowserPresentationModeSchema.optional(),
   }),
-  spreadsheets: z.array(z.strictObject({ typeId: WorkbookIdSchema, libraryId: WorkbookIdSchema, sheetId: WorkbookIdSchema })).optional(),
+  spreadsheets: z.array(z.strictObject({ typeId: WorkbookIdSchema, libraryId: WorkbookIdSchema, sheetId: WorkbookIdSchema,
+    version: WorkbookRevisionSchema.optional() })).optional(),
   steps: z.array(StepCompletionSchema),
   retainedSteps: z.array(z.strictObject({ key: z.string().min(1), repeatable: z.boolean() })).optional(),
   children: z.array(z.strictObject({ workflow: WorkflowIdSchema, steps: z.array(StepCompletionSchema) })).optional(),
+  failedDownloads: z.number().int().positive().optional(),
   failedMembers: z.array(RunIdSchema).min(1).optional(),
   values: z.array(ValueCandidateSchema),
   typed: StepOmissionsSchema.optional(),

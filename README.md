@@ -28,13 +28,19 @@ clicking and typing the way I would, while the dashboard shows every step as it 
 | --- | --- | --- |
 | Person Lookup | Finds an employee and reports whether they are active | Running |
 | Search Smart HR Transactions | Lists one employee's Smart HR transactions in UCPath | In review |
+| Kronos Pay Rules | Checks a July 2026 overtime election and updates the matching employee's pay rule | In review |
+| Process EID | Looks up missing employee IDs from a saved onboarding roster and saves a separate workbook | Built |
 | Separations | Processes a separation request end to end across Kuali, Kronos and UCPath | Running |
+| OnBase Import | Files reviewed Emergency Contact PDF pages without updating UCPath contacts | Development only |
 | OnBase Document Lookup | Checks whether an employee has Emergency Contact documents in OnBase | In review |
 | Emergency Contact | Reads scanned forms, waits for my review, then updates each record | In review |
 | Onboarding | Pulls a new hire's record, finds them in UCPath and starts their I-9 | In review |
 | I-9 Check | Checks a scanned I-9 packet against UCPath | In review |
+| Compensation Update | Checks one employment record for a PayPath raise in development | Dry run only |
+| Salary Cost Transfer | Checks payroll by employee, effective date and position | Hidden, dry runs only |
 | Work-Study | Plans and files one employee's work-study pay transaction | In review |
 | Oath Signature | Verifies the employee and signed oath, then records the signature date in UCPath | In review |
+| Standalone OCR | Reads a PDF and keeps editable records and original pages without filing | In review |
 | Oath Upload | Reads a scanned oath PDF, waits for my review, then previews the Oath Signature change for each approved signer | Dry run only |
 | More to come | New workflows are on the way | Planned |
 

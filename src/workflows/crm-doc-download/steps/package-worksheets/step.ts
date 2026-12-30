@@ -1,5 +1,6 @@
 import { z } from "zod";
 import { CrmDocDownloadInput } from "../../../../models/workflows/crm-doc-download/input.js";
+import { CrmPublishedDocumentsSchema, CrmEmptyDocumentsSchema } from "../../../../models/workflows/crm-doc-download/documents.js";
 import { ReadCrmWorksheetArchives } from "../../../../models/workflows/crm-doc-download/read-worksheet-archives.js";
 import { CrmDocumentRowsSchema, CrmDocumentRowChoiceSchema } from "../../../../models/workflows/crm-doc-download/read-document-rows.js";
 import { OmittedStepResultArmSchema, type StepManualDeclaration } from "../../../../models/workflow/step-omission.js";
@@ -81,18 +82,25 @@ const group = Object.freeze({
   } as const,
 } as const);
 const entries = defineStepEntries(group);
-const resultSchema = z.union([ReadCrmWorksheetArchives.output, OmittedStepResultArmSchema.extend({ step: z.literal(group.key) })]);
+const resultSchema = z.union([CrmPublishedDocumentsSchema, CrmEmptyDocumentsSchema, OmittedStepResultArmSchema.extend({ step: z.literal(group.key) })]);
 
 export function buildPackageWorksheets(author: WorkflowAuthor<typeof CrmDocDownloadInput>, downloaded: ReturnType<typeof buildReadIdocs>, reference: Readonly<{
   rows: WorkflowEntry<"document-rows", z.output<typeof CrmDocumentRowsSchema>, false>;
   choice: WorkflowEntry<"document-row-choice", z.output<typeof CrmDocumentRowChoiceSchema>, true>;
 }>) {
-  const archives = author.task(entries.task("worksheet-archives", ReadCrmWorksheetArchives, { replay: "checkpoint" }),
+  const archives = author.task(entries.task("worksheet-archives", ReadCrmWorksheetArchives, { replay: "checkpoint",
+    when: { kind: "is-absent", of: { from: "node", nodeId: "document-pdfs", path: "empty" } } }),
     [downloaded.documents, reference.rows, reference.choice], ({ outputs }) => ({ people: bindCrmWorksheetPeople(
       outputs["document-pdfs"], outputs["document-rows"], outputs["document-row-choice"]),
     }));
   return { archives, steps: [[author.group(group, { manual: CRM_DOCUMENT_PACKAGE_MANUAL }), [archives]]] as const,
-    result: author.result(resultSchema, [archives], ({ outputs }) => outputs["worksheet-archives"] ?? { state: "omitted", step: group.key }) };
+    result: author.result(resultSchema, [archives, downloaded.documents], ({ outputs }) => {
+      const saved = outputs["worksheet-archives"], batch = outputs["document-pdfs"];
+      if (saved === undefined && !batch?.empty) return { state: "omitted", step: group.key };
+      const outcomes = batch.people.map(person => "problem" in person
+        ? { subject: person.subject, problem: person.problem } : { subject: person.subject, files: person.documents.length });
+      return saved === undefined ? { state: "empty", outcomes } : { ...saved, outcomes };
+    }) };
 }
 
 export const crmDocumentPackageWorksheetsDefinition = defineStep({

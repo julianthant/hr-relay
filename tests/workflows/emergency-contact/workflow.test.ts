@@ -4,6 +4,8 @@ import assert from "node:assert/strict";
 import { it } from "vitest";
 import { compileWorkflow } from "../../../src/workflow-kit/workflow-definition.js";
 import { emergencyContactWorkflow } from "../../../src/workflows/emergency-contact/workflow.js";
+import { emergencyContactMemberWorkflow } from "../../../src/workflows/emergency-contact-member/workflow.js";
+import { OnbaseWorkflowInputSchema } from "../../../src/models/workflows/onbase/input.js";
 import { EMERGENCY_CONTACT_MEMBER_EXAMPLE, EmergencyContactMemberInputSchema } from "../../../src/models/workflows/emergency-contact-member/input.js";
 import { ReadApprovedOcrSnapshot } from "../../../src/models/processing/ocr/read-approved-snapshot.js";
 import { OCR_INPUT_EXAMPLE, OcrInputSchema } from "../../../src/models/workflows/ocr/input.js";
@@ -93,9 +95,17 @@ it("files a person's page once: a later equal-effect record on the same first pa
 });
 
 it("carries the run's OnBase pick to every member and keeps it out of the OCR child's input", () => {
+  const nodes = descriptorRuntimeNodes(compileWorkflow(emergencyContactMemberWorkflow).descriptor);
+  const filing = nodes.find(node => node.id === "onbase-filing");
+  assert.ok(filing?.kind === "child-run");
+  const save = nodes.findIndex(node => node.id === "contact-preview");
+  assert.ok(save >= 0 && nodes.indexOf(filing) > save);
   for (const pick of ["file", "skip"] as const) {
     const picked = scope(false, undefined, pick);
-    assert.deepEqual(z.array(EmergencyContactMemberInputSchema).parse(members.bind(picked)).map(member => member.onbaseFiling), [pick, pick]);
+    const bound = z.array(EmergencyContactMemberInputSchema).parse(members.bind(picked));
+    assert.deepEqual(bound.map(member => member.onbaseFiling), [pick, pick]);
+    const pages = bound.map(input => z.array(OnbaseWorkflowInputSchema).parse(filing.bind({ input, outputs: {} })).map(child => child.sourcePage));
+    assert.deepEqual(pages, pick === "file" ? [[2], [3]] : [[], []]);
     const ocr = descriptorRuntimeNodes(descriptor).find(node => node.id === "read-document");
     assert.ok(ocr?.kind === "child-run");
     assert.equal("onbaseFiling" in OcrInputSchema.parse(ocr.bind({ input: picked.input, outputs: { "read-roster-choice": { choice: null } } })), false);
@@ -159,6 +169,7 @@ it("refuses a run input without an OnBase pick: the pick has no default", () => 
   const { sourceRunId: _sourceRunId, formType: _formType, approval: _approval, ...input } = OCR_INPUT_EXAMPLE;
   assert.equal(EmergencyContactInputSchema.safeParse(input).success, false);
   assert.equal(EmergencyContactInputSchema.safeParse({ ...input, onbaseFiling: "file" }).success, true);
+  assert.equal(EmergencyContactInputSchema.parse({ ...input, onbaseFiling: "skip" }).onbaseFiling, "skip");
   assert.equal(EmergencyContactInputSchema.safeParse({ ...input, onbaseFiling: "maybe" }).success, false);
 });
 

@@ -189,6 +189,23 @@ export function happySessionHarness(): SessionFactoryHarness {
 
 export const FIXTURE_SESSION_ACQUIRE_MS = 60_000;
 
+export class ExecutorSessionManager extends WorkerSessionManager {
+  #bound = false;
+
+  get hasRunBinding(): boolean { return this.#bound; }
+
+  override bindRunConfigFingerprint(...args: Parameters<WorkerSessionManager["bindRunConfigFingerprint"]>) {
+    const releaseTabs = super.bindRunConfigFingerprint(...args);
+    this.#bound = true;
+    return releaseTabs;
+  }
+
+  override releaseRunConfigFingerprint(): void {
+    super.releaseRunConfigFingerprint();
+    this.#bound = false;
+  }
+}
+
 export async function sessionManagerFor(
   harness: SessionFactoryHarness,
   clock: TestClock,
@@ -200,7 +217,7 @@ export async function sessionManagerFor(
   } = {},
 ): Promise<WorkerSessionManager> {
   const { taskStoreRegistry } = await import("../../../src/backend/app/registries/task-registry.js");
-  const manager = new WorkerSessionManager({
+  const manager = new ExecutorSessionManager({
     workerId: EXECUTOR_WORKER_ID,
     workflowId: EXECUTOR_WORKFLOW_ID,
     stores: taskStoreRegistry,

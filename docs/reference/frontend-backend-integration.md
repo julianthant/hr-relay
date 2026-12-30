@@ -51,6 +51,22 @@ inputs. A changed or new presentation requires operator approval, a UI-only impl
 mock data and references, then wiring. Workflow-varying counts, order, text, branches, and sources
 use existing components. Served Explorer timelines come from registered backend definitions.
 
+## Start and Rerun modes
+
+The bootstrap response includes `workflows[].start.launchModes` for each served workflow.
+`supportsDryRun` describes the graph. The state describes which choices Relay can admit.
+
+| State | Choices |
+| --- | --- |
+| `live` | Keep the ordinary default and offer a dry run when supported. |
+| `preview-only` | Show the reason and stop point. Only a matching `liveInputMode` on every entry permits a live start. |
+| `unverified` | Neither mode is available. |
+
+Reject missing or unknown launch modes at decode. Start and Rerun use the selected or retained
+inputs to evaluate `launchModes`. For unconditional holds, `start.liveHold` also carries the
+reason. Send the requested `dryRun` value unchanged. Sample access, workbook readiness and
+environment checks remain separate. See [Launch availability](write-safety.md#launch-availability).
+
 ## Assistant setup and preference transport
 
 `AssistantQueries` exposes the respond, turn queue, history, conversation, attachment and activity routes, plus the model catalog and
@@ -101,7 +117,7 @@ Bootstrap projects the admitted person registry name as the actor label. Appeara
 The declared values are `served`, `assistant-only` and `hidden`. `workflowSource` throws `WORKFLOW_SOURCE_UNDECLARED`
 for an absent ID. `PRODUCT_WORKFLOW_COMPOSITION` supplies the static product policy;
 `DashboardApp` receives `productWorkflowComposition` by default. The catalog uses the registered
-workflows marked `served` in the source policy. UCPath Check is `assistant-only` and can serve assistant-started runs without a public launch entry. Workflows marked `hidden` support their registered parent flows without public catalog or assistant entries. The I-9 Check person child has no source entry.
+workflows marked `served` in the source policy. UCPath Check is `assistant-only` and can serve assistant-started runs without a public launch entry. Workflows marked `hidden` can run standalone or through a parent workflow. They have no public catalog or Assistant entries. The I-9 Check person child has no source entry.
 Tests pass the sample composition from
 [`tests/support/helpers/dashboard/mock-world/`](../../tests/support/helpers/dashboard/mock-world/).
 The product uses the served producers.

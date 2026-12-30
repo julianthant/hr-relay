@@ -40,7 +40,7 @@ export function workflowContractFingerprint(input: Readonly<{
   contracts: readonly ContractShape[];
   executionOrder?: readonly string[];
   requiredWorkbookFields?: readonly string[];
-  workbookReference?: Readonly<{ id: string; keyFieldId: string; mode: "keys" | "all"; writableFields: readonly string[] }>;
+  workbookReference?: Readonly<{ id: string; keyFieldId: string; mode: "keys" | "all"; writableFields: readonly string[]; optionalFields?: readonly string[] }>;
   workbookCheck?: Readonly<{ id: string; keyFieldId: string }>;
   referenceFields?: Readonly<{ key: string; input?: Readonly<Record<string, string | readonly string[]>>;
     outputs: Readonly<Record<string, Readonly<Record<string, string | readonly string[]>>>> }>;
@@ -63,6 +63,7 @@ export function workflowContractFingerprint(input: Readonly<{
     workbookReference: input.workbookReference === undefined ? null : {
       id: input.workbookReference.id, keyFieldId: input.workbookReference.keyFieldId,
       mode: input.workbookReference.mode, writableFields: [...input.workbookReference.writableFields],
+      ...(input.workbookReference.optionalFields === undefined ? {} : { optionalFields: [...input.workbookReference.optionalFields] }),
     },
     ...(input.workbookCheck === undefined ? {} : { workbookCheck: { id: input.workbookCheck.id, keyFieldId: input.workbookCheck.keyFieldId } }),
     ...(input.referenceFields === undefined ? {} : { referenceFields: input.referenceFields }),

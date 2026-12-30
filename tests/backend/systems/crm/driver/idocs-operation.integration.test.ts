@@ -1,3 +1,4 @@
+import { crmPdf } from "../../../../support/fixtures/crm-pdf.js";
 import assert from "node:assert/strict";
 import { chromium } from "playwright";
 import { it, vi } from "vitest";
@@ -29,7 +30,7 @@ it.each([
         await route.abort();
       }
     });
-    const pdf = Buffer.from("%PDF-1.7 fixture document");
+    const pdf = crmPdf("fixture document");
     const dispose = vi.fn(async () => undefined);
     const unexpected = (): never => { throw new Error("Unexpected iDocs fixture response method"); };
     const download = vi.spyOn(page.context().request, "get").mockImplementation(async target => {
@@ -37,7 +38,7 @@ it.each([
       return {
         ok: () => true, url: () => documentUrl, body: async () => pdf, dispose,
         headers: () => ({ "content-type": "application/pdf" }), headersArray: unexpected,
-        status: unexpected, statusText: unexpected, text: unexpected, json: unexpected,
+        status: () => 200, statusText: unexpected, text: unexpected, json: unexpected,
         securityDetails: unexpected, serverAddr: unexpected, timing: unexpected, [Symbol.asyncDispose]: dispose,
       };
     });

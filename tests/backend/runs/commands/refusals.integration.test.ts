@@ -5,6 +5,8 @@ import { canonicalJsonStringify } from "../../../../src/rules/validation/canonic
 import { TargetNotFoundError } from "../../../../src/backend/runs/commands/refusals.js";
 import { createNotificationInbox } from "../../../../src/backend/runs/notifications/inbox.js";
 import { RunLifecycleSchema, RunRecordSchema } from "../../../../src/models/run/record.js";
+import { seedHistoricalRun } from "../../../support/fixtures/historical-run.js";
+import { personLookupQueuedRun } from "../../../support/helpers/phase1f-executor-harness.js";
 import { uuidOf } from "../../../support/helpers/backend/dashboard-harness.js";
 import { trustWorld } from "../../../support/helpers/backend/trust-authority-fixture.js";
 import { personLookupDescriptor } from "../../../support/helpers/registered-workflows.js";
@@ -29,7 +31,16 @@ describe("canonical trust linkage", () => {
 afterEach(_afterEachFixture0);
 
   it("keeps independent retry receipts and notification replay, then refuses deleted live doors", async () => {
-    const f = await fixture(); const source = f.fail(f.create(10), 11); const id = source.envelope.runId;
+    const f = await fixture();
+    const { envelope, input } = RunRecordSchema.parse(personLookupQueuedRun({ dryRun: false }));
+    const source = f.fail(seedHistoricalRun(f.database, f.world.clock, {
+      commandId: uuidOf(10), code: personLookupDescriptor.code, matchKey: "trust-item-10", workflow: envelope.workflow,
+      descriptorVersion: envelope.descriptorVersion, contractFingerprint: envelope.contractFingerprint,
+      configFingerprint: envelope.configFingerprint, configSnapshotId: envelope.configSnapshotId,
+      resolvedInstance: envelope.resolvedInstance, priority: envelope.priority, shape: envelope.shape,
+      dryRun: envelope.dryRun, input, runtimeConfig: f.runtimeConfig,
+    }), 11);
+    const id = source.envelope.runId;
     const sourceReceipt = canonicalJsonStringify(f.receipts.ensureReceipt(id));
     const notifications = inbox(f);
     const failedEvent = (runId: string) => {
@@ -68,7 +79,6 @@ afterEach(_afterEachFixture0);
 
 {
 
-/** C completion contract: projection fixtures still carry a valid terminal settlement. */
 function runRecordOf(input: Parameters<typeof runRecordBase_m1>[0]) {
   const lifecycle = RunLifecycleSchema.parse(input.lifecycle ?? {state:"queued"});
   if (lifecycle.state !== "terminal" || !["done","failed"].includes(lifecycle.outcome)) return runRecordBase_m1(input);
@@ -104,8 +114,6 @@ afterEach(_afterEachFixture0);
   it("degrades the log projection on an unfoldable event and rebuilds while Queue keeps serving", async () => {
     const w = await world({ collectRebuilds: true });
     queuedEventOf(w, { seed: 1 });
-    // A claim for a run with no run.queued cannot fold; apply must not throw
-    // into the emitting path.
     w.projection.apply({
       t: "run.claimed", ts: w.clock.now().toISOString(), workflow: "person-lookup", pid: 4242,
       runId: uuidOf(60), attempt: 1, traceId: traceOf(60), spanPath: traceOf(60),

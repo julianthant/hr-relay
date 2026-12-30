@@ -7,7 +7,7 @@ import type { WorkflowRef } from "../models/workflow/graph.js";
 import { EidSchema, WorkflowIdSchema, type BrowserSystemId } from "../rules/identity/ids.js";
 import { TaskError } from "./errors.js";
 import { ERROR_CATALOG } from "../models/failures/error-catalog.js";
-import { OcrInputSchema } from "../models/workflows/ocr/input.js";
+import { OCR_REVIEW_WORKFLOW_ID, OcrInputSchema } from "../models/workflows/ocr/input.js";
 import { OcrReviewedResultSchema, OcrWorkflowResultSchema } from "../models/workflows/ocr/result.js";
 import type { WorkflowAuthor } from "./workflow-definition.js";
 import { WORKSHEET_ROW_CHOICE_GATE, WorksheetRowChoiceSchema } from "../models/processing/workbooks/reference-choice.js";
@@ -27,7 +27,7 @@ export function buildApprovedOcrRecords<Input extends z.ZodType, MemberInput ext
 ) {
   const { choice, bound: rosterChoice } = buildRosterChoice<Input>({ gate, task });
   const ocr = delegate({ id: "read-document", label: "Read and approve PDF",
-    target: { id: WorkflowIdSchema.parse("ocr"), input: OcrInputSchema, result: OcrWorkflowResultSchema },
+    target: { id: WorkflowIdSchema.parse(OCR_REVIEW_WORKFLOW_ID), input: OcrInputSchema, result: OcrWorkflowResultSchema },
     edgeId: "document-ocr", cardinality: "one", await: "terminal", join: "one",
     policy: { onChildFailed: "fail-parent", cascadeCancel: "cascade", afterChildRetry: "manual-parent-resume", visibility: "hidden-unless-failed" },
   }, [rosterChoice], { bind: ({ input, outputs }) => ({ ...options.ocrInput(input, outputs["read-roster-choice"].choice ?? undefined), approval: "release" as const }),

@@ -1,3 +1,4 @@
+import { searchPartitionDay } from "../../../../src/models/dashboard/search-calendar.js";
 import assert from "node:assert/strict";
 import { referenceCheckLines, referenceGateId } from "./reference-check-lines.js";
 import { REFERENCE_CHECK_ID } from "../../../../src/models/processing/workbooks/reference-fields.js";
@@ -53,9 +54,9 @@ function reviewActions({ database, clock, execution, h, descriptor, resolve }: A
   const command = (run: RunRecord, request: Readonly<Record<string, unknown>>) => execution.kernel.execute(CommandRequestSchema.parse({ commandId: randomUUID(),
     requestedAt: clock.now().toISOString(), requestedBy: "local-operator", ...request }));
 
-  const continueAnyway = (run: RunRecord) => {
+  const continueAnyway = (run: RunRecord, gateId = referenceGateId(current(run))) => {
     const answer = GateArmAnswerRequestSchema.parse({ commandId: randomUUID(), requestedAt: clock.now().toISOString(), requestedBy: "local-operator", source: "dashboard",
-      family: "gate", type: "answer-gate-arm", target: { runId: run.envelope.runId, gateId: referenceGateId(current(run)), expectedVersion: current(run).version }, payload: { arm: "continue" } });
+      family: "gate", type: "answer-gate-arm", target: { runId: run.envelope.runId, gateId, expectedVersion: current(run).version }, payload: { arm: "continue" } });
     const resolution = resolveGateArmAnswer(gateDeps, answer, undefined);
     assert.ok(resolution.state === "accepted", JSON.stringify(resolution));
     return execution.kernel.execute(resolution.request);
@@ -89,11 +90,12 @@ function reviewActions({ database, clock, execution, h, descriptor, resolve }: A
 }
 
 async function prepareWrite(world: ReturnType<typeof createRunExecutorTestWorld>, descriptor: AnyWorkflowDescriptor,
-  sessions: SessionFactoryHarness, { resolve, artifacts }: {
+  sessions: SessionFactoryHarness, { resolve, artifacts, stores }: {
+    stores: RunExecutorDependencies["stores"] | undefined;
     resolve: (id: string) => AnyWorkflowDescriptor | undefined;
     artifacts?: RunExecutorDependencies["artifacts"];
   }) {
-  const h = await world.executorHarness({ descriptor, sessions });
+  const h = await world.executorHarness({ descriptor, sessions, ...(stores === undefined ? {} : { stores }) });
   const { database, path, clock, stateRoot } = h.authority, admission = boundProfileAdmission(path);
   const settings = readSettings(database.authority), resolved = resolveConfigWithProvenance(settings.settings, hostConfigFacts({}), clock,
     { stateRoot: admission.stateRoot, artifactRoot: admission.artifactRoot });
@@ -104,24 +106,29 @@ async function prepareWrite(world: ReturnType<typeof createRunExecutorTestWorld>
     configSnapshotId: snapshot.configSnapshotId, configFingerprint: snapshot.fingerprint, activatedAt: snapshot.capturedAt });
   const library = createWorkbookLibraryService({ repository: database.authority.workbooks, clock, sync: unexpectedWorkbookSync });
   const runWorkbooks = createRunWorkbookService({ database, clock });
-  const writeSequencer = createWriteSequencer({ lifecycle: testRunLifecycle(database, clock), stores: h.deps.stores, authority: database,
+  const writeSequencer = { ...createWriteSequencer({ lifecycle: testRunLifecycle(database, clock), stores: h.deps.stores, authority: database,
     sessions: h.manager, emitter: h.deps.emitter, clock, ids: { uuid: randomUUID }, scheduler: h.scheduler, taskDeadlineMs: 60_000,
-    operator: "local-operator", log: h.deps.log });
+    operator: "local-operator", log: h.deps.log }) };
   const deps: RunExecutorDependencies = { ...h.deps, taskNotes: createNoteTimelineWriter({ repository: database.authority.timelineEvents, clock }), writeSequencer,
     ...(artifacts === undefined ? {} : { artifacts }) };
   const execution = canonicalChildExecution(deps, database, path, { resolve, options: { workbooks: library, protectedSecrets: protectedSecretSource({ profileName: "Synthetic Timekeeper", profileInitials: "TQ" }),
     resources: (_reader, run) => ({ providers: { configSnapshots: database.authority.configSnapshots, idFactory: { next: randomUUID },
       adapters: { "workbooks.library": createWorkbookLibraryAdapter({ repository: database.authority.workbooks, runId: run.envelope.runId, clock,
+        publicationSource: () => {
+          const source = resolve(run.envelope.workflow);
+          assert.ok(source);
+          return { workflowId: source.id, workflowLabel: source.label, partitionDay: searchPartitionDay(new Date(run.envelope.enqueuedAt)) }; },
         references: { runId: run.envelope.runId, write: () => { throw new Error("the reference check must not write a reference"); },
+          read: command => runWorkbooks.read(run, command),
           readFields: command => runWorkbooks.readReferenceFields(run, command) } }) } } }) } });
-  return { database, clock, execution, h, descriptor, resolve, stateRoot, library };
+  return { database, clock, execution, h, descriptor, resolve, stateRoot, library, writeSequencer };
 }
 
-export function createReferenceCheckWriteWorld() {
+export function createReferenceCheckWriteWorld(stores?: RunExecutorDependencies["stores"]) {
   const world = createRunExecutorTestWorld();
   return { cleanup: world.cleanup, async fixture(descriptor: AnyWorkflowDescriptor, sessions: SessionFactoryHarness, resolve: (id: string) => AnyWorkflowDescriptor | undefined = id => id === descriptor.id ? descriptor : undefined,
     artifacts?: RunExecutorDependencies["artifacts"]) {
-    const prepared = await prepareWrite(world, descriptor, sessions, { resolve, artifacts });
+    const prepared = await prepareWrite(world, descriptor, sessions, { resolve, artifacts, stores });
     const { database, clock, stateRoot, library, execution } = prepared;
     const spreadsheet = (name: string, sheetName: string, fields: readonly string[], rows: readonly (readonly (string | number)[])[]): z.infer<typeof WorkbookActiveSelectionSchema> => {
       const saved = library.create({ name, themes: [], hasFormulas: false, sheets: [{ id: "sheet", name: sheetName, width: fields.length, hidden: [], headerRow: 1,
@@ -138,6 +145,6 @@ export function createReferenceCheckWriteWorld() {
       assert.ok(settled);
       return settled;
     };
-    return { database, clock, stateRoot, start, execute, spreadsheet, ...reviewActions(prepared) };
+    return { database, clock, stateRoot, library, kernel: execution.kernel, step: execution.step, freshExecutor: execution.freshExecutor, closeDatabase: prepared.h.authority.closeDatabase, path: prepared.h.authority.path, start, execute, spreadsheet, writeSequencer: prepared.writeSequencer, lifecycle: execution.lifecycle, ...reviewActions(prepared) };
   } };
 }

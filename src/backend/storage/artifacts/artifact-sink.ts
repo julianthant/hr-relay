@@ -32,11 +32,11 @@ export interface ArtifactSinkProjectionRequest {
   readonly assertPrepared: (artifact: ArtifactRef) => void;
   readonly assertCurrent: () => Promise<void>;
   readonly lockPath: string;
+  readonly recordStage?: (identity: { dev: number | bigint; ino: number | bigint }) => Promise<void>;
 }
 
 export interface ArtifactSink {
   readonly sinkId: string;
   writerLockPath(row: ArtifactOutboxStorageRecord): Promise<string>;
-  /** Publishes the row and returns its verified content hash. */
   project(request: ArtifactSinkProjectionRequest): Promise<Readonly<{ contentSha256: Fingerprint; artifact: ArtifactRef }>>;
 }

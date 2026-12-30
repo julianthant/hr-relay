@@ -69,6 +69,7 @@ describe("typed input refusals read as one plain sentence and keep their parsed 
     assert.doesNotMatch(dialog.text(), RAW);
     const box = dialog.typedInput();
     const notice = document.getElementById(box.getAttribute("aria-describedby") ?? "");
+    assert.ok(notice?.closest("footer"));
     assert.equal(notice?.textContent, "Enter a Kuali document number (three to eight digits, the number printed at the top of the separation request)");
     assert.equal(box.getAttribute("aria-invalid"), "true");
     assert.equal(dialog.disabled("Next"), true);

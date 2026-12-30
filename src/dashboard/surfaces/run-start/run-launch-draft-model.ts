@@ -75,11 +75,17 @@ export function launchRequestFingerprint(inputs: LaunchRequestInputs): string {
   return canonicalJsonStringify(JSON.parse(JSON.stringify(inputs)));
 }
 
+function previewDefault(workflow: RunStartWorkflow | undefined, mode: unknown) {
+  const modes = workflow?.launchModes;
+  return modes?.state === "preview-only" && (modes.liveInputMode === undefined || modes.liveInputMode !== mode);
+}
+
 export function freshLaunchDraft(workflow: RunStartWorkflow | undefined, today?: string): LaunchDraft {
+  const draft = typedDefaultsOf(workflow, today);
   return {
-    text: "", typed: { workflowId: workflow?.workflowId ?? "", draft: typedDefaultsOf(workflow, today) }, sourceInputUnchanged: false,
+    text: "", typed: { workflowId: workflow?.workflowId ?? "", draft }, sourceInputUnchanged: false,
     interruptedRerun: undefined, stepSelection: undefined, stepDrafts: {}, manualRows: [],
-    priority: undefined, dryRunRequested: false, browserMode: "headed",
+    priority: undefined, dryRunRequested: previewDefault(workflow, draft.mode), browserMode: "headed",
     referenceSelections: {}, referenceDrafts: {}, checkPicks: {}, launchFields: {},
     valueDrafts: {}, copiedOmissions: {},
   };
@@ -107,7 +113,9 @@ export function changeTypedValue(draft: LaunchDraft, workflow: RunStartWorkflow,
   const current = selectedStepKeys(draft, workflow);
   const keys = workflow.steps.filter(step => step.control.state !== "selectable"
     ? current.includes(step.key) : next[step.control.inputField] === true).map(step => step.key);
-  return withSteps({ ...draft, typed: { workflowId: workflow.workflowId, draft: next },
+  const dryRunRequested = field === declaration.modeField && workflow.launchModes.state === "preview-only"
+    ? previewDefault(workflow, value) : draft.dryRunRequested;
+  return withSteps({ ...draft, dryRunRequested, typed: { workflowId: workflow.workflowId, draft: next },
     sourceInputUnchanged: field === declaration.modeField ? false : draft.sourceInputUnchanged }, workflow.workflowId, keys);
 }
 

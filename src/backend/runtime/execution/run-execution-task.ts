@@ -1,14 +1,12 @@
-import { browserLoginFailure } from "../../systems/browser-shared/login-contract.js";
+import { recognizedTaskFailure, runtimeTaskFailer } from "./task-failure.js";
 import { shouldRetryTaskFailure } from "../policies/task-retry.js";
-import { RunContinuationRefusedError } from "../../storage/sqlite/run-continuation.js";
-import { WorkerLogChannelError } from "../../storage/events/log-mutations.js";
 import { flushSettlementDiagnostics } from "./settlement-diagnostics.js";
 import type { Attempt, AttemptSteps } from "./task-attempts.js";
 import { OcrApprovalReadResultSchema } from "../../../models/processing/ocr/approved-snapshot.js";
 import { retainedRunProtectedBindings } from "../../../models/write-safety/protected-input.js";
 import { z } from "zod";
 import type { ContentAddressedArtifactWriter } from "../../../workflow-kit/artifacts.js";
-import { TaskError, taskErrorCause, wrapUnhandledTaskError } from "../../../workflow-kit/errors.js";
+import { TaskError, wrapUnhandledTaskError } from "../../../workflow-kit/errors.js";
 import type { ProviderClient } from "../../../workflow-kit/providers.js";
 import type { AnyTask, TaskLogger } from "../../../workflow-kit/task.js";
 import { JsonValueSchema } from "../../../rules/validation/canonical-json.js";
@@ -136,10 +134,8 @@ function clientsFor(env: TaskEnvironment, details: Invocation, controller: Abort
   if (declaredProviders.length === 0) return undefined;
   const provider = capabilityWiring.providers;
   if (provider === undefined) {
-    throw new Error(
-      `${contract.id} requires provider capabilities but reached invocation without wiring; `
-      + "executeTaskNode must refuse before invoking",
-    );
+    throw new Error(`${contract.id} requires provider capabilities but reached invocation without wiring; `
+      + "executeTaskNode must refuse before invoking");
   }
   const clients: Record<string, ProviderClient<ProviderCapabilityId>> = {};
   for (const declared of declaredProviders) {
@@ -157,6 +153,9 @@ function clientsFor(env: TaskEnvironment, details: Invocation, controller: Abort
       runSignal: controller.signal,
       adapters: provider.wiring.adapters,
       observe: event => {
+        if ("ocrDispatch" in event) {
+          details.failureCauses.push({ code: "PROVIDER_UNAVAILABLE", ocrDispatch: event.ocrDispatch, summary: "No OCR adapter was connected before invocation." });
+        }
         taskLogger.debug("provider request", { ...(event.requestId === undefined ? {} : { requestId: event.requestId }),
           capability: event.capability, state: event.state, nodeId: String(node.id), taskId: contract.id });
         if (event.state !== "produced") deps.debugEvents?.emit({ category: "worker", phase: "failed", area: "provider",
@@ -241,11 +240,7 @@ function prepareInvocation(env: TaskEnvironment, details: Invocation, controller
   const ctxCommon = {
     signal: controller.signal,
     log: taskLogger,
-    fail: (code: string, message: string, options?: Readonly<{
-      subject?: string; transient?: boolean; cause?: unknown;
-    }>): never => {
-      throw new TaskError(contract.id, code, message, options);
-    },
+    fail: runtimeTaskFailer(contract.id),
     recordData: collector.recordData,
   } as const;
   const providerClients = clientsFor(env, details, controller, taskLogger);
@@ -359,15 +354,7 @@ async function handleFailure(env: TaskEnvironment, attempt: Attempt, error: unkn
   if (input.signal.aborted) {
     throw abortReason(`run ${runId} was aborted during ${contract.id}`);
   }
-  if (error instanceof WorkerLogChannelError) throw error;
-  if (error instanceof RunAbandonedError || error instanceof RunContinuationRefusedError) throw error;
-  const loginFailure = browserLoginFailure(error);
-  const nestedTaskError = taskErrorCause(error);
-  const taskError = error instanceof TaskError ? error : nestedTaskError?.code === "BROWSER_SCREENSHOT_CAPTURE_FAILED"
-    ? new TaskError(contract.id, nestedTaskError.code, "The browser screenshot could not be captured or saved.", { cause: error })
-    : loginFailure !== undefined
-    ? new TaskError(contract.id, loginFailure.code, loginFailure.message, { cause: error })
-    : wrapUnhandledTaskError(contract.id, error);
+  const taskError = recognizedTaskFailure(contract.id, error) ?? wrapUnhandledTaskError(contract.id, error);
   if (!shouldRetryTaskFailure(taskError.transient, taskAttempt, attempts)) {
     return await failNode(node, contract.id, taskError, failureCauses);
   }

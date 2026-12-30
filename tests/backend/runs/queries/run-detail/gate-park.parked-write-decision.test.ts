@@ -50,6 +50,25 @@ describe("parkedWriteDecision", () => {
     assert.deepEqual(active.options.map(({ id }) => id), ["check-again", "saved", "mark-as-failed"]);
   });
 
+  it("names the parked pay rule without serving an absence answer", () => {
+    const decision = parkedWriteDecision({ ...KUALI, taskId: "new-kronos/save-pay-rule" }, [RECHECK, HELD]);
+    assert.equal(decision.title, "Did the pay rule save in New Kronos?");
+    assert.equal(decision.context, "Check the pay rule in New Kronos People");
+    assert.deepEqual(decision.options.map(({ id }) => id), ["check-again", "saved"]);
+  });
+
+  it.each([
+    ["ucpath/save-sct-draft", "salary cost transfer draft", "Check the draft in Review Salary Cost Transfer"],
+    ["ucpath/create-sct-redistribution", "salary cost transfer redistribution", "Check the redistribution groups in UCPath"],
+    ["ucpath/save-sct-validation", "salary cost transfer validation", "Check the saved validation in UCPath"],
+    ["ucpath/submit-sct", "salary cost transfer", "Check the submission status in UCPath"],
+  ])("names %s without serving an absence answer", (taskId, record, context) => {
+    const decision = parkedWriteDecision({ ...KUALI, taskId }, [RECHECK, HELD]);
+    assert.equal(decision.title, `Did the ${record} save in UCPath?`);
+    assert.equal(decision.context, context);
+    assert.deepEqual(decision.options.map(({ id }) => id), ["check-again", "saved"]);
+  });
+
   it("asks a Kuali save without a number, and serves no Check again that would repeat Saved", () => {
     const decision = parkedWriteDecision(KUALI, [RECHECK, ABSENT]);
     assert.equal(decision.type, "write-unknown");
@@ -152,6 +171,13 @@ describe("parkedWriteDecision", () => {
     assert.deepEqual(decision.options.map(({ id }) => id), ["check-again", "saved"]);
     assert.equal(decision.options[1]?.hint, "Relay checks for a match and records confirmation.");
     assert.equal(parkedWriteRecordId(taskId, "ucpath:oath-signature|10000001"), undefined);
+  });
+
+  it("names the compensation transaction without offering an absence answer", () => {
+    const decision = parkedWriteDecision({ taskId: "ucpath/submit-compensation", parkedCode: "unknown", readBack: false, acceptsTransactionId: false }, [RECHECK, HELD]);
+    assert.equal(decision.title, "Did the compensation transaction save in UCPath?");
+    assert.equal(decision.context, "Submit did not confirm. Check the employee's PayPath transaction in UCPath.");
+    assert.deepEqual(decision.options.map(({ id }) => id), ["check-again", "saved"]);
   });
 
   it("omits an answer whose command is not served", () => {

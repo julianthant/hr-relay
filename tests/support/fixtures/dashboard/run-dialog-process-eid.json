@@ -1,0 +1,90 @@
+{
+  "id": "process-eid",
+  "code": "pe",
+  "label": "Process EID",
+  "icon": "Search",
+  "categoryId": "search",
+  "descriptorFingerprint": "7e0cc5de200cfeced789fe9d20802761fc092cd5bb0e56f45673ae976f033ccc",
+  "availability": {
+    "state": "available"
+  },
+  "role": {
+    "kind": "composition"
+  },
+  "start": {
+    "readiness": {
+      "scope": "workbook-sources",
+      "state": "unavailable",
+      "reason": "Import a Library spreadsheet before choosing a source.",
+      "reasonCode": "WORKBOOK_LIBRARY_EMPTY",
+      "fixAction": {
+        "kind": "import-workbook",
+        "workflowId": "process-eid"
+      }
+    },
+    "launchModes": {
+      "state": "live",
+      "supportsDryRun": true
+    },
+    "summary": "Read selected saved onboarding worksheets and look up missing employee IDs by exact UCPath transaction, without writing to either source.",
+    "enqueue": "reject-active",
+    "version": 1,
+    "inputRun": {
+      "placeholder": "Onboarding roster",
+      "parser": {
+        "split": {
+          "kind": "whole-text"
+        },
+        "rules": [
+          {
+            "when": {
+              "kind": "otherwise"
+            },
+            "emit": "source"
+          }
+        ]
+      },
+      "worksheetInput": "roster",
+      "supportsDryRun": false
+    },
+    "requiredWorkbookFields": [
+      "livedName",
+      "transactionNumber",
+      "eid"
+    ],
+    "workbookReference": {
+      "id": "process-eid-roster",
+      "keyFieldId": "transactionNumber",
+      "mode": "all",
+      "writableFields": [],
+      "optionalFields": [
+        "fullName"
+      ]
+    },
+    "steps": [
+      {
+        "key": "roster",
+        "label": "Read roster and resolve rows",
+        "includedByDefault": true,
+        "systems": [],
+        "control": {
+          "state": "required",
+          "reason": "This workflow requires every node in this step."
+        }
+      }
+    ],
+    "rows": [
+      {
+        "key": "roster",
+        "label": "Read roster and resolve rows",
+        "includedByDefault": true,
+        "kind": "locked",
+        "members": [
+          {
+            "step": "roster"
+          }
+        ]
+      }
+    ]
+  }
+}

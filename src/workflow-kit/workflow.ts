@@ -66,7 +66,6 @@ export interface SubjectProjectionSpec<S> {
   readonly fieldPath: string;
   readonly eidFieldPath?: string;
 }
-
 export interface WorkflowCapabilitiesSpec {
   readonly review: boolean;
   readonly editData:
@@ -76,6 +75,7 @@ export interface WorkflowCapabilitiesSpec {
     }>;
   readonly delegationDisplay?: "inline" | "linked" | "hidden-unless-failed";
   readonly singleAcquisitionPerSystemPerClaim?: true;
+  readonly dryRunOnly?: true;
   readonly requiresInquiryReceipt?: NonNullable<WorkflowCapabilities["requiresInquiryReceipt"]>;
 }
 

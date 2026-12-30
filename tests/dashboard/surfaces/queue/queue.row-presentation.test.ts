@@ -227,3 +227,17 @@ it('draws the focus ring of a card inside the edge that clips it', () => {
   assert.equal(open.classList.contains('ds-focus'), true);
   assert.equal(open.classList.contains('[--ds-focus-ring-offset:-2px]'), true);
 });
+
+it.each([
+  ['failed', '2 search problems', absent, '2 search problems'],
+  ['done', 'Rerun 1 failed download', { state: 'present', value: [{ label: 'Saved', value: '2' }, { label: 'PDF documents', value: '3' }] },
+    'Saved: 2 · PDF documents: 3 · Rerun 1 failed download'],
+] as const)('combines CRM counts and the %s summary in one line with its full tooltip', (status, cardLine, facts, text) => {
+  const surface = surfaceWith({ status, cardLine, facts, personResults: [{ label: '10000001', value: 'Not found' }] });
+  const view = rowPresentation(surface);
+  assert.deepEqual([view.line, view.full, view.facts], [text, text, []]);
+  const lines = draw(surface).querySelectorAll('[data-queue-line]');
+  assert.equal(lines.length, 1);
+  assert.ok(lines[0]?.classList.contains('truncate'));
+  assert.ok(lines[0]?.textContent?.endsWith(text));
+});

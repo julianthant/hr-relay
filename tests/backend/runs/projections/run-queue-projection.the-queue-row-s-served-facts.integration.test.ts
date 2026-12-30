@@ -79,6 +79,7 @@ describe("the queue row's served facts", () => {
     "document-row-choice": "Pick the rows",
     "hire-review": "Review the hire",
     "identity-approval": "Approve or reject the match",
+    "review-work-study-date": "Answer in Logs",
     "roster-choice": "Pick the roster row",
     "worksheet-row-choice": "Pick the rows",
   };

@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import { act, createElement } from "react";
 import { afterAll, beforeAll, vi } from "vitest";
+import type { ComposeWorkflows } from "../../../../src/dashboard/app/workspace-input.js";
 import { DashboardApp } from "../../../../src/dashboard/app/dashboard-app.js";
 import { createDashboardClient, type DashboardClient } from "../../../../src/dashboard/client/index.js";
 import { projectRunLogs, readRunLogs } from "../../../../src/dashboard/state/run-log-adapter.js";
@@ -101,14 +102,14 @@ function clientForWindow(origin: string) {
   } });
 }
 
-export function createRunJourneyWorld() {
+export function createRunJourneyWorld(workflowComposition?: ComposeWorkflows) {
   const cleanups: (() => Promise<void> | void)[] = [];
   const screen = createDashboardAppMount();
   runFilesInTurn();
   Element.prototype.scrollTo = () => undefined;
   Element.prototype.scrollIntoView = () => undefined;
 
-  async function open(fault?: "fail-run-insert", capturedAt?: string) {
+  async function open(fault?: "pay-rule-journey" | "hire-journey" | "fail-run-insert", capturedAt?: string) {
     vi.stubGlobal("IntersectionObserver", class {
       observe() {}
       disconnect() {}
@@ -125,7 +126,7 @@ export function createRunJourneyWorld() {
         const other = createDashboardAppMount();
         cleanups.push(other.dispose);
         const client = clientForWindow(origin);
-        await other.mountSurface(client, createElement(DashboardApp));
+        await other.mountSurface(client, createElement(DashboardApp, workflowComposition ? { workflowComposition } : {}));
         return client;
       },
       waitingOnAnswer: (runId: string, state: "parked-gate" | "parked-write" = "parked-gate") =>
@@ -140,7 +141,7 @@ export function createRunJourneyWorld() {
         window.history.replaceState(null, "", `/?day=${systemClock.todayLocal()}${runId === undefined ? "" : `&run=${runId}`}${section === undefined ? "" : "&section=review"}`);
         const client = clientForWindow(origin);
         shown = runId === undefined ? undefined : { client, runId };
-        await screen.mountSurface(client, createElement(DashboardApp));
+        await screen.mountSurface(client, createElement(DashboardApp, workflowComposition ? { workflowComposition } : {}));
         await loadLazyPages();
       } };
   }

@@ -1,3 +1,9 @@
+import { ReadWorkbookResult } from "../models/processing/workbooks/read-result.js";
+import { ReadTransactionEmployee } from "../models/systems/ucpath/read-transaction-employee.js";
+import { ReadProcessEidRoster } from "../models/workflows/process-eid/read-roster.js";
+import { ProcessEidResultsInput } from "../models/workflows/process-eid-results/input.js";
+import { VerifyProcessEidRow } from "../models/workflows/process-eid-row/verify-row.js";
+import { MatchProcessEidEmployee } from "../models/workflows/process-eid-row/match-employee.js";
 import { WORKSHEET_ROW_CHOICE_GATE, WorksheetRowChoiceSchema } from "../models/processing/workbooks/reference-choice.js";
 import type { RunRecord } from "../models/run/record.js";
 import { deriveSchemaHash } from "../models/validation/schema-bound-value.js";
@@ -238,29 +244,68 @@ function workflowDelegatedDescriptor(
   return found;
 }
 
+function rosterDelegations(nodes: readonly RuntimeFlowNode[]) {
+  const [roster, members, results] = nodes;
+  return nodes.length === 3 && roster.kind === "task" && roster.uses === ReadProcessEidRoster
+    && members.kind === "child-run" && members.id === "members" && members.join === "all-settled"
+    && members.await === "terminal" && members.policy.afterChildRetry === "resume-parent"
+    && results.kind === "child-run" && results.id === "read-results" && results.join === "one"
+    && results.await === "terminal" && results.dependsOn.includes(members.id);
+}
+
+function immutableResults(context: DescriptorState, target: AnyWorkflowDescriptor) {
+  const nodes = context.descriptorRuntimeNodes(target), publish = nodes[0];
+  return target.id === "process-eid-results" && target.input === ProcessEidResultsInput
+    && target.workbookReference === undefined && target.workbookCheck === undefined
+    && nodes.length === 1 && publish.kind === "task" && publish.uses === ReadWorkbookResult
+    && publish.dryRun === "stop-before-publish" && publish.replay === "checkpoint";
+}
+
+function readOnlyRows(context: DescriptorState, row: AnyWorkflowDescriptor) {
+  const tasks = context.descriptorRuntimeNodes(row);
+  const reads = [VerifyProcessEidRow, ReadTransactionEmployee, MatchProcessEidEmployee];
+  return row.id === "process-eid-row" && row.workbookReference === undefined && row.workbookCheck === undefined
+    && tasks.length === reads.length && tasks.every((node, index) => node.kind === "task"
+      && node.uses.effect === "read" && node.uses === reads[index]);
+}
+
+function readOnlyRoster(context: DescriptorState, descriptor: AnyWorkflowDescriptor, run: RunRecord) {
+  if (run.envelope.dryRun || run.envelope.parent !== undefined
+    || run.lifecycle.state !== "terminal" || run.lifecycle.outcome !== "done"
+    || descriptor.workbookReference?.writableFields.length !== 0 || !rosterDelegations(context.descriptorRuntimeNodes(descriptor))) return false;
+  const targets = context.projectionStateOf(descriptor).targets;
+  const row = targets?.get("members"), results = targets?.get("read-results");
+  return row !== undefined && results !== undefined && readOnlyRows(context, row) && immutableResults(context, results)
+    && [descriptor, row, results].every(target => (target.artifactProjections?.length ?? 0) === 0);
+}
+
+function refreshAllowed(context: DescriptorState, descriptor: AnyWorkflowDescriptor, run: RunRecord, accounting?: DelegationAccountingPlan) {
+  if (descriptor.id === "process-eid") return readOnlyRoster(context, descriptor, run);
+  const support = context.workflowDryRunSupport(descriptor);
+  return support.state === "unsupported" && support.reason === "no-transaction-node" || accounting !== undefined;
+}
+
 function authorizeWorkflowDelegationRefresh(
   context: DelegationContext, descriptor: AnyWorkflowDescriptor, run: RunRecord,
 ): object | undefined {
-  const { projectionStateOf, descriptorRuntimeNodes, workflowDryRunSupport, authorizations } = context;
+  const { projectionStateOf, descriptorRuntimeNodes, authorizations } = context;
   const state = projectionStateOf(descriptor);
   if (descriptor.id !== run.envelope.workflow || descriptor.version !== run.envelope.descriptorVersion
     || descriptor.contractFingerprint !== run.envelope.contractFingerprint) throw new Error("delegation-refresh-definition-mismatch");
   if (descriptorRuntimeNodes(descriptor).some(node => node.kind === "child-run") && state.targets === undefined) throw new Error("delegation-refresh-target-authority-unavailable");
-  const support = workflowDryRunSupport(descriptor);
   const accounting = delegationAccountingPlan(context, descriptor);
-  if ((support.state !== "unsupported" || support.reason !== "no-transaction-node") && accounting === undefined) return undefined;
+  if (!refreshAllowed(context, descriptor, run, accounting)) return undefined;
   const authorization = Object.freeze({});
   authorizations.set(authorization, { descriptor, run: canonicalJsonStringify(run), ...(accounting === undefined ? {} : { accounting }) });
   return authorization;
 }
 
 function assertWorkflowDelegationRefreshAuthorization(
-  { authorizations, workflowDryRunSupport }: DelegationContext, authorization: object | undefined, run: RunRecord,
+  context: DelegationContext, authorization: object | undefined, run: RunRecord,
 ): AnyWorkflowDescriptor {
-  const bound = authorization === undefined ? undefined : authorizations.get(authorization);
+  const bound = authorization === undefined ? undefined : context.authorizations.get(authorization);
   if (bound === undefined || bound.run !== canonicalJsonStringify(run)) throw new Error("delegation-refresh-factory-authorization-unavailable");
-  const support = workflowDryRunSupport(bound.descriptor);
-  if ((support.state !== "unsupported" || support.reason !== "no-transaction-node") && bound.accounting === undefined) throw new Error("delegation-refresh-transactions-unsupported");
+  if (!refreshAllowed(context, bound.descriptor, run, bound.accounting)) throw new Error("delegation-refresh-transactions-unsupported");
   return bound.descriptor;
 }
 

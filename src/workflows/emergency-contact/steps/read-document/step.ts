@@ -1,7 +1,7 @@
 import { ERROR_CATALOG } from "../../../../models/failures/error-catalog.js";
 import { ocrRecordSourcePages } from "../../../../models/ocr/review-record.js";
 import type { OcrApprovedSnapshot } from "../../../../models/ocr/review.js";
-import { EmergencyContactMemberInputSchema } from "../../../../models/workflows/emergency-contact-member/input.js";
+import { CONTACT_MEMBER_WORKFLOW_ID, EmergencyContactMemberInputSchema } from "../../../../models/workflows/emergency-contact-member/input.js";
 import { EmergencyContactInputSchema, emergencyContactOcrInput } from "../../../../models/workflows/emergency-contact/input.js";
 import { ReadEmergencyContactResult } from "../../../../models/workflows/emergency-contact/read-result.js";
 import { EmergencyContactMemberResultSchema } from "../../../../models/workflows/emergency-contact/result.js";
@@ -30,7 +30,7 @@ export function emergencyContactApprovalRefusal(records: readonly OcrApprovedSna
 export function buildEmergencyContactRecords(author: WorkflowAuthor<typeof EmergencyContactInputSchema>) {
   const graph = buildApprovedOcrRecords(author, { ocrInput: (input, choice) => ({
       ...emergencyContactOcrInput(input), roster: chooseOcrRoster(input, choice) }),
-      target: { id: WorkflowIdSchema.parse("emergency-contact-member"), input: EmergencyContactMemberInputSchema, result: EmergencyContactMemberResultSchema },
+      target: { id: WorkflowIdSchema.parse(CONTACT_MEMBER_WORKFLOW_ID), input: EmergencyContactMemberInputSchema, result: EmergencyContactMemberResultSchema },
       memberSystem: "ucpath", memberLabel: "Save approved emergency contacts in UCPath", filter: approvedRecordHasEid,
       validate: records => {
         const refusal = emergencyContactApprovalRefusal(records);

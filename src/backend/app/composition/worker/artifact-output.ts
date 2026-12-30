@@ -1,3 +1,4 @@
+import { reclaimCrmArchiveStages } from "../../../storage/artifacts/crm-archive-stages.js";
 import { join } from "node:path";
 import { ConfigSnapshotRecordSchema } from "../../../../models/config/snapshot.js";
 import type { Clock } from "../../../../rules/time/clock.js";
@@ -7,20 +8,15 @@ import type { RuntimeAdmission } from "../../../storage/admission/admission.js";
 import { createArtifactSinkProjector } from "../../../storage/artifacts/artifact-sink-projector.js";
 import type { ArtifactSink } from "../../../storage/artifacts/artifact-sink.js";
 import { createNamedFileOutputSink } from "../../../storage/artifacts/named-file-output-sink.js";
-import { fixedLayoutOutputPath,readFixedLayoutIntent } from "../../../storage/maintenance/fixed-layout.js";
+import { fixedLayoutOutputPath, readFixedLayoutIntent } from "../../../storage/maintenance/fixed-layout.js";
 import { hasUnprovedSourceClosure, retainUnprovedSourceOwners } from "../../../storage/source-closure.js";
 import type { AuthorityDatabase } from "../../../storage/sqlite/authority-database.js";
 import type { ArtifactOutboxStorageRecord } from "../../../storage/sqlite/storage-records.js";
 import { i9CheckTrackerTable } from "../../../../rules/i9-check/workbook.js";
 
-export function composeWorkerArtifactProjector(input: Readonly<{
-  admission: RuntimeAdmission; database: AuthorityDatabase; artifacts: ContentAddressedArtifactWriter; clock: Clock;
-}>) {
-  const admission = requireRuntimeAdmission(input.admission), { database } = input;
-  const assertCurrent = () => admission.assertProfileRuntime();
-  assertCurrent();
-  const outputPath = (row: ArtifactOutboxStorageRecord, key: "onboardingDocsDir" | "i9CheckTrackerPath") => {
-    assertCurrent();
+function createOutputPathResolver(admission: RuntimeAdmission, database: AuthorityDatabase) {
+  return (row: ArtifactOutboxStorageRecord, key: "onboardingDocsDir" | "i9CheckTrackerPath") => {
+    admission.assertProfileRuntime();
     const run = database.authority.runs.get(row.sourceRunId);
     if (run === undefined) throw new Error("named-file-output-run-unavailable");
     const snapshot = ConfigSnapshotRecordSchema.parse(database.authority.configSnapshots.get(run.envelope.configSnapshotId));
@@ -33,9 +29,21 @@ export function composeWorkerArtifactProjector(input: Readonly<{
     if (layout?.phase !== "complete" || layout.installationId !== binding.installationId
       || profile?.sourceRoot !== snapshot.config.paths.stateRoot || profile.authorityPath !== join(admission.stateRoot, "state.db")
       || snapshot.config.paths.artifactRoot !== join(profile.sourceRoot, "artifacts")) throw new Error("named-file-output-layout-binding-mismatch");
-    assertCurrent();
+    admission.assertProfileRuntime();
     return fixedLayoutOutputPath(snapshot.config.paths[key], profile.sourceRoot, admission.stateRoot);
   };
+}
+
+export function composeWorkerArtifactProjector(input: Readonly<{
+  admission: RuntimeAdmission; database: AuthorityDatabase; artifacts: ContentAddressedArtifactWriter; clock: Clock;
+}>) {
+  const admission = requireRuntimeAdmission(input.admission), { database } = input;
+  const assertCurrent = () => admission.assertProfileRuntime();
+  assertCurrent();
+  const outputPath = createOutputPathResolver(admission, database);
+  for (const row of database.authority.artifactOutbox.listPending()) {
+    if (row.projectionId === "crm-run-archives") reclaimCrmArchiveStages(outputPath(row, "onboardingDocsDir"), row);
+  }
   let xlsxSink: Promise<ArtifactSink> | undefined;
   const loadXlsxSink = () => xlsxSink ??= import("../../../storage/artifacts/xlsx-retention-sink.js").then(({ createXlsxRetentionSink }) =>
     createXlsxRetentionSink({ artifacts: input.artifacts, workbookPath: row => outputPath(row, "i9CheckTrackerPath"), view: i9CheckTrackerTable }));
@@ -54,7 +62,10 @@ export function composeWorkerArtifactProjector(input: Readonly<{
   return Object.freeze({ async projectOutbox(...args: Parameters<typeof projector.projectOutbox>) {
     try { return await projector.projectOutbox(...args); }
     catch (error) {
-      if (hasUnprovedSourceClosure(error)) { admission.retainSourceClosure(error); retainUnprovedSourceOwners(error, { admission }); }
+      if (hasUnprovedSourceClosure(error)) {
+        admission.retainSourceClosure(error);
+        retainUnprovedSourceOwners(error, { admission });
+      }
       throw error;
     }
   } });

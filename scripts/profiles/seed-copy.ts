@@ -4,12 +4,18 @@ import { NotificationRecordSchema, NotificationTriggerSchema } from "../../src/m
 import { RunRecordSchema, type RunRecord } from "../../src/models/run/record.js";
 import { RunSessionRecordSchema } from "../../src/models/run/session.js";
 import { deriveSchemaHash } from "../../src/models/validation/schema-bound-value.js";
+import { PROCESS_EID_EXAMPLE } from "../../src/models/workflows/process-eid/input.js";
 import { canonicalInputSamples } from "../../src/models/workflow/canonical-input.js";
+import { CompensationCanonicalInput } from "../../src/models/workflows/comp-update/input.js";
 import { I9_CHECK_START_EXAMPLE } from "../../src/models/workflows/i9-check/start.js";
+import { PayRuleCanonicalInput } from "../../src/models/workflows/kronos-pay-rule/input.js";
+import { OnbaseImportCanonicalInput } from "../../src/models/workflows/onbase-import/input.js";
 import { OathUploadCanonicalInput } from "../../src/models/workflows/oath-upload/input.js";
 import { OCR_INPUT_EXAMPLE } from "../../src/models/workflows/ocr/input.js";
 import { OathSignatureCanonicalInput } from "../../src/models/workflows/oath-signature/input.js";
 import { ONBOARDING_INPUT_EXAMPLE } from "../../src/models/workflows/onboarding/input.js";
+import { SCT_INPUT_EXAMPLE } from "../../src/models/workflows/salary-cost-transfer/input.js";
+import { StandaloneOcrCanonicalInput } from "../../src/models/workflows/standalone-ocr/input.js";
 import { WorkStudyCanonicalInput } from "../../src/models/workflows/work-study/input.js";
 import { onbaseLookupWorkflow } from "../../src/workflows/onbase-lookup/workflow.js";
 import { ucpathCheckWorkflow } from "../../src/workflows/ucpath-check/workflow.js";
@@ -146,18 +152,24 @@ function sampleSession({ session, state, workflow }: ReturnType<typeof planLiveR
 }
 
 const seedInputs = new Map<string, unknown>([
+  ["process-eid", PROCESS_EID_EXAMPLE],
   ["person-lookup", { name: "Example, Person" }],
   ["separations", { documentNumber: "4510", timekeeperName: "Synthetic Timekeeper", timekeeperInitials: "ST" }],
   ["onboarding", ONBOARDING_INPUT_EXAMPLE],
+  ["salary-cost-transfer", SCT_INPUT_EXAMPLE],
   ["work-study", canonicalInputSamples(WorkStudyCanonicalInput)[0]],
+  ["comp-update", canonicalInputSamples(CompensationCanonicalInput)[0]],
+  ["kronos-pay-rule", canonicalInputSamples(PayRuleCanonicalInput)[0]],
   ["i9-check-start", I9_CHECK_START_EXAMPLE],
   ["crm-doc-download", { people: "fixture@example.test" }],
+  ["onbase-import", canonicalInputSamples(OnbaseImportCanonicalInput)[0]],
   ["oath-upload", canonicalInputSamples(OathUploadCanonicalInput)[0]],
   ["emergency-contact", {
     document: OCR_INPUT_EXAMPLE.document, readingId: OCR_INPUT_EXAMPLE.readingId, reading: OCR_INPUT_EXAMPLE.reading,
     roster: null, onbaseFiling: "skip",
   }],
   ["oath-signature", canonicalInputSamples(OathSignatureCanonicalInput)[0]],
+  ["standalone-ocr", canonicalInputSamples(StandaloneOcrCanonicalInput)[0]],
   [ucpathCheckWorkflow.id, canonicalInputSamples(ucpathCheckWorkflow.canonicalInput)[0]],
   [ucpathTransactionLookupWorkflow.id, canonicalInputSamples(ucpathTransactionLookupWorkflow.canonicalInput)[0]],
   [onbaseLookupWorkflow.id, canonicalInputSamples(onbaseLookupWorkflow.canonicalInput)[0]],

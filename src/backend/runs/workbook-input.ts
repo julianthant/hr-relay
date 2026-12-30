@@ -1,4 +1,7 @@
 import type { z } from "zod";
+import { ProcessEidCanonicalInput, ProcessEidInput, ProcessEidCanonicalValue } from "../../models/workflows/process-eid/input.js";
+import { bindProcessEidRoster } from "../../rules/process-eid/roster.js";
+import { StandaloneOcrCanonicalInput, StandaloneOcrInput, standaloneOcrChild } from "../../models/workflows/standalone-ocr/input.js";
 import type { SchemaBoundCanonicalValue } from "../../models/validation/schema-bound-value.js";
 import { WorkbookLibraryError } from "../workbooks/workbook-library-error.js";
 import { OnboardingCanonicalInput, OnboardingCanonicalValueSchema, OnboardingInput } from "../../models/workflows/onboarding/input.js";
@@ -42,6 +45,28 @@ const rosterInputBinding = Object.freeze({
     return { ...input, roster, rosterChoice: conflicts.size === 0 ? "not-required" : "required" };
   },
 });
+const processEidInputBinding = Object.freeze({
+  sourceToIngress(source: unknown) {
+    const { roster: _roster, ...input } = ProcessEidCanonicalValue.parse(source);
+    return ProcessEidInput.parse(input);
+  },
+  assertSubmission(input: unknown) {
+    if (input !== null && typeof input === "object" && Object.hasOwn(input, "roster")) throw new Error("Process EID roster values are captured by Relay");
+  },
+  bind(input: unknown, references: readonly SchemaBoundCanonicalValue[] | undefined) {
+    const parsed = ProcessEidInput.parse(input);
+    if (references === undefined) throw new WorkbookLibraryError("WORKBOOK_INVALID");
+    return { ...parsed, roster: bindProcessEidRoster(references) };
+  },
+});
+const standaloneOcrInputBinding = Object.freeze({
+  ...rosterInputBinding,
+  bind(input: unknown, references: readonly SchemaBoundCanonicalValue[] | undefined, capturedAt: string) {
+    const parsed = StandaloneOcrInput.parse(input);
+    if (parsed.rosterMode === "none" && references === undefined) return parsed;
+    return rosterInputBinding.bind(parsed, references, capturedAt);
+  },
+});
 interface WorkbookInputBinding {
   sourceToIngress?(this: void, source: unknown): unknown;
   assertSubmission(input: unknown): void;
@@ -49,11 +74,15 @@ interface WorkbookInputBinding {
 }
 
 export function workbookInputBinding(canonicalInput: z.ZodType): WorkbookInputBinding | undefined {
+  if (canonicalInput === ProcessEidCanonicalInput) return processEidInputBinding;
   if (canonicalInput === OnboardingCanonicalInput) return onboardingInputBinding;
+  if (canonicalInput === StandaloneOcrCanonicalInput) return standaloneOcrInputBinding;
   return readsRosterSelection(canonicalInput) ? rosterInputBinding : undefined;
 }
 
 export function workbookStartChildInput(parent: object, child: object, input: unknown) {
-  if (parent !== EmergencyContactCanonicalInput || child !== OcrInputSchema) return undefined;
+  if (child !== OcrInputSchema) return undefined;
+  if (parent === StandaloneOcrCanonicalInput) return standaloneOcrChild(StandaloneOcrInput.parse(input));
+  if (parent !== EmergencyContactCanonicalInput) return undefined;
   return { ...emergencyContactOcrInput(EmergencyContactInputSchema.parse(input)), roster: null };
 }

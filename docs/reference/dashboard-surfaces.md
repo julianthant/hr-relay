@@ -78,14 +78,20 @@ Preview capability does not establish executable registration. An unknown workfl
 rather than picking a default.
 
 `app/workflow-sources.ts` parses `config/dashboard-workflow-sources.json`. Person Lookup,
-Search Smart HR Transactions, Separations, Onboarding, Work-Study, Emergency Contact, Oath Signature,
-Oath Upload, OnBase Document Lookup and I-9 Check are
-`served`. UCPath Check is `assistant-only`. OCR, I-9 Lookup, OnBase import and CRM Doc Download are
-`hidden`. Emergency Contact members start OnBase to file each
+Search Smart HR Transactions, Separations, Onboarding, Work-Study, Compensation Update, Emergency Contact, Oath Signature,
+Oath Upload, Standalone OCR, OnBase Import, OnBase Document Lookup and I-9 Check are
+`served`. UCPath Check is `assistant-only`. OCR, Process EID, I-9 Lookup, the single-page OnBase child, Salary Cost Transfer, Kronos Pay Rules and CRM Doc Download are
+`hidden`. Only development lists Work-Study, Compensation Update and OnBase Import in Run, Explorer
+and the Assistant.
+Emergency Contact members start OnBase to file each
 person's page. The I-9 Check person child has no source entry. Workflow
 selection determines Queue heading, visible rows, launcher target, and Logs context. Exact run
 selection may identify its own workflow. Counts come from the producer corresponding to the
 rows rather than a second browser status authority.
+
+Compensation Update accepts one employee ID. Dry run stays on.
+The workflow derives the date and rate. A new form alone cannot prove that no prior filing exists,
+so the current browser probe stops before preparation.
 
 The public catalog includes only registered workflows marked `served`. Explicit fixtures retain
 their mock definitions.
@@ -461,6 +467,12 @@ again. Even a one-click rerun now waits for an explicit launch. If setup is stil
 the failed check’s button to return to Account. Failed or unverified sign-in and key checks without
 confirmed missing setup keep Start blocked and offer Check again. They do not offer an Account fix.
 
+Start uses the server’s launch modes for the selected entries. New Hire starts in Dry run while Rehire
+keeps the live default. The Dry run row shows where a preview stops. Oath Upload previews dates
+without saving them or filing the inquiry. Rerun keeps the original mode, including for retained
+inputs and one-click starts. If that mode is unavailable, the row shows why and Start stays disabled
+until the operator selects an available mode. Unverified workflows cannot start.
+
 Sample readiness shows Not checked in Start and Rerun with no repair or Check again action. Both live and dry-run Start remain disabled.
 Rerun shows source outcomes and retains lineage while creating a
 new attempt. Input methods follow declared workflow capability: typed identifiers, saved workbook rows,
@@ -491,7 +503,11 @@ Rerun prefills safe source identity fields in Values, using the declared input p
 values and identities that no longer satisfy the current input stay uncopied. Interrupted Rerun
 uses the source run's retained input and workbook references. Ordinary Rerun preselects the source
 spreadsheet and worksheets when they are still available. The operator inspects them in Steps and
-confirms a new capture of their current content. Ordinary Onboarding Rerun keeps the source input
+confirms a new capture of their current content. If the source run saved a roster, ordinary Standalone OCR
+Rerun requires the saved version in the catalog and in every selected worksheet’s compatibility record.
+If the version is missing or has changed, the operator uses Start run. Interrupted continuation verifies
+the retained PDF and reuses the saved workbook references without those version checks.
+Ordinary Onboarding Rerun keeps the source input
 identity. Its
 [trusted input projection](workflow-model.md#56-recovery-and-rerun) removes server-owned roster data.
 
@@ -501,7 +517,7 @@ Parsed identifier entries trim and collapse whitespace, follow the declared sepa
 
 Options show Priority as Interactive or Bulk, Browser mode as Headed or Headless, Dry run where
 declared, a required-screenshots notice, and workflow-specific fields. New/reset dashboard
-launches start with Dry run off and Headed browser mode. Workflow captures cannot be turned off. The operator explicitly
+launches use Headed browser mode and leave Dry run off when live runs are available. Workflow captures cannot be turned off. The operator explicitly
 chooses other values. Interactive work has priority over Bulk background batches; this is not a
 promise of immediate execution or preemption. Options omit the policy/version footer. A workflow with no flags has no empty flag group.
 
@@ -1320,7 +1336,10 @@ The model receives a fixed sentence in place of the operator's request, the work
 and workbook names, Employee IDs, row positions, cell values and filter matches out of model
 requests and model text.
 
-`scripts/build/generate-assistant-knowledge.ts` writes and verifies `src/backend/assistant/plugins/workflows/facts.json` against registered definitions admitted by the workflow source policy. The assistant composition checks that file against the definitions at startup.
+`scripts/build/generate-assistant-knowledge.ts` writes and verifies `src/backend/assistant/plugins/workflows/facts.json` against registered definitions admitted by the workflow source policy.
+At startup, the dashboard computes the facts hash for workflows listed in the active profile.
+On first use, the Assistant validates the file against all registered `served` and `assistant-only`
+definitions, then caches facts for the workflows listed in that profile.
 
 Model choice is separate from command permission and the OCR model. Each turn uses the selected
 person's saved model and effort and refuses with `ASSISTANT_MODEL_CHANGED` if either changes mid-turn. Subject actions,

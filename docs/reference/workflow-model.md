@@ -149,7 +149,27 @@ bind the command audit, checkpoint digest and reference digest. Selections accum
 resuming the gate until every unresolved person has a row. Exact command replay retains its first
 selection. Logs serves each member's native anchor and resolution time. The completed gate value
 must equal the authenticated selections before execution, continuation or receipt derivation.
-Missing rows remain unavailable; the workflow never substitutes a current-head row.
+Missing rows remain unavailable. The workflow never substitutes a current-head row.
+
+An incomplete CRM search stops the batch before downloads. Queue lists the affected entries
+and their reasons. Two people assigned to one roster row stop the batch before downloads.
+Queue names both entries as submitted. Each download produces a file count, an empty result
+or a reason, even when every download fails. Losing the browser or session fails the run.
+The download checkpoint covers the whole batch. An interruption before that checkpoint
+requires reading the batch again.
+
+Each run publishes its worksheet ZIPs together in a separate run folder under the configured
+documents directory. A run with no saved PDFs publishes nothing. Rerun fills the standard
+batch input with failed downloads when a finished run has any. A failed-only Rerun clears
+manual search records and searches again. It compares each match with the source batch,
+including successful entries. A different identity, workbook, row, name or email key, or a key
+chosen for someone else, requires a fresh choice even when only one row remains.
+
+The driver checks the same attached viewer and displayed identity before accepting a response.
+Relay renders every PDF page before retaining the person's files and again before packaging.
+A failed publication removes owned temporary ZIPs. On restart the worker uses the dead writer's
+lock to identify remaining stages. Prepared publications still require reconciliation. Earlier
+archives stay intact.
 
 The `workbooks/read-result` task accepts `patch-reference` with a stable run-local write ID and
 explicit field/value entries. Runs derives its target from the captured reference and journals the
@@ -177,9 +197,10 @@ Trace identity uses the code; a presentation label is not a substitute.
 
 Definitions and task contracts are browser-safe. Backend task implementations are bound separately.
 Each workflow's `index.ts` declares its definition, workflow task store and step proofs.
-`src/workflows/registry.ts` lists the registrations by hand: `PUBLIC_WORKFLOWS` in Run picker order,
-`ASSISTANT_ONLY_WORKFLOWS` for Assistant starts, and `CHILD_ONLY_WORKFLOWS` for workflows admitted
-through declared delegation edges.
+`src/workflows/registry.ts` lists `PUBLIC_WORKFLOWS` in Run picker order and
+`ASSISTANT_ONLY_WORKFLOWS` for Assistant starts.
+`src/backend/app/registries/workflow-registrations.ts` combines these with
+`CHILD_ONLY_WORKFLOWS` for workflows admitted through declared delegation edges.
 `src/backend/app/registries/workflow-bindings.ts` composes each entry against the shared task-store
 inventory, so a missing or unbound store or contract fails at startup.
 
@@ -219,7 +240,7 @@ registered and retained modules against their role, owning composition, and decl
 It also checks that each private helper is reachable from its step and that only files in that
 step folder import it. See [Files and registration](../guides/workflow-authoring.md#3--files-and-registration)
 for the step helper rules.
-The hand-kept `CHILD_ONLY_WORKFLOWS` list in `src/workflows/registry.ts` includes OCR and OCR Page;
+The `CHILD_ONLY_WORKFLOWS` list includes OCR and OCR Page.
 `STEP_PROOF_MODULES` collects their retained harnesses from each registration's proofs. These source audits cover both inventories without exposing
 children or proofs as public starts.
 Scenario-path helpers derive potential addresses; they do not prove scenario files or execution.
@@ -413,6 +434,11 @@ A delegated child with no transaction inherits `dryRun: true` and executes its n
 graph, including its gates and nested delegation. It returns the normal typed observational result
 and receipt for its parent to consume. A child with an unsupported transaction still refuses; child
 and parent dry-run flags must match. This exception does not offer standalone read-only previews.
+
+OnBase Import awaits the OCR release, reads the current approved snapshot and delegates one
+OnBase child per selected Emergency Contact page. The parent retains the approval reference and
+ordered child outcomes, including failures. No contact transaction runs. A dry run stops after
+OnBase prepares each page. An unclear import stays parked for operator review.
 
 An awaited delegate may follow a transaction in node order without depending on it: a refused,
 UNKNOWN or parked write stops the run before the delegate, and in a dry run the delegate still runs
@@ -696,9 +722,10 @@ attempt. Verification checks bind checkpoints and screenshots to that persisted 
 rehearsal declaration cannot change recovery or authorize another submit.
 
 `src/backend/runs/start/rerun.ts` and `rerun-values.ts` own dashboard Rerun prefill and warning
-planning. Ordinary Rerun accepts compatible older source values without requiring the original
-descriptor version or fingerprint. It validates the current input and retained warning evidence.
-The form keeps current input defaults and offers a source value only when the current descriptor's
+planning. Standalone OCR requires the same descriptor version and contract fingerprint even for
+prefill. A mismatch refuses Rerun. Other workflows accept compatible older source values without
+requiring the original descriptor version or fingerprint. Rerun validates the current input and
+retained warning evidence. The form keeps current input defaults and offers a source value only when the current descriptor's
 value mapping, canonical input, and omission schemas accept it. For typed input, the full source value
 is restored only when the current input and canonical-input schemas accept it unchanged. If that parse
 fails for an unprotected source input, `readRerunValues` returns only mode, default, and identity fields
@@ -713,10 +740,10 @@ strict ingress while preserving `email`, explicit `mode`, `postalCodeOverride` a
 in force. Older partial or protected sources retain the rules above. Retained protected-input bindings are
 required storage metadata; missing bindings refuse the source rather than becoming an empty array.
 
-For an older descriptor version or fingerprint, `readRerunValues` reports every current step as
-unfinished, so `defaultRerunSteps` selects every current step. For a matching descriptor, it preserves
-the existing preselection based on source outcome and step completion, then applies current omission
-rules. Incompatible retained transaction-warning evidence still refuses Rerun.
+For workflows other than Standalone OCR, a descriptor version or fingerprint mismatch makes
+`readRerunValues` report every current step as unfinished, so `defaultRerunSteps` selects them all.
+For a matching descriptor, the form preselects steps based on source outcome and step completion,
+then applies current omission rules. Incompatible retained transaction-warning evidence still refuses Rerun.
 
 Rerun reads source checkpoints and gate results to build value offers and validate copied coordinates.
 Accepted continuation retains exact completed task, gate, transaction and child-result evidence.
@@ -877,6 +904,17 @@ These workflow captures are required even when `captureBrowserScreenshots` is fa
 
 Person Lookup declares no transaction or publication preview boundary. Its optional workbook
 reference check can open a review gate.
+
+## 9. Kronos Pay Rules
+
+`kronos-pay-rule` matches one employee ID to one row of the retained July 2026 election worksheet.
+The election step checks the union, UKG rule, election and update flag. An unchanged or unrecognized
+election finishes with the reason before any browser work. A change replaces one CT or OT segment.
+
+The update step checks the employee in People and checkpoints a digest of the original rules
+for Save and recovery. An exact entry for July 1, 2026
+finishes as already saved. A conflicting entry stops the run. A dry run stages the rule and date
+without saving. The [write contract](write-safety.md#current-write-keys) governs Save and recovery.
 
 ## Not built yet
 

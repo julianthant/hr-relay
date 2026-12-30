@@ -39,6 +39,7 @@ export interface QueueProjectionReadDeps {
     earlierSave?(failure: FailureRecord): { runId?: string; blocksRetry: boolean };
     batchMemberRetryAvailable?(run: RunRecord): boolean;
     aggregateMemberRetryAvailable?(run: RunRecord): boolean;
+    standaloneReadingRecovery?(run: RunRecord): { retry: boolean; message: string | undefined } | undefined;
     resumeAwaitsRetriedMembers?(runId: string): boolean;
     failedStarts?(day: string): NonNullable<DashboardDayWire["failedStarts"]>;
     queueParents(envelopes: readonly RunRecord["envelope"][]): ReadonlyMap<string, QueueParent | null>;
@@ -82,6 +83,7 @@ export interface QueueProjectionReadDeps {
     ): RunCheckpointRecord | undefined;
   };
   readonly queueCapabilities?: (workflowId: string) => Readonly<{
+    standaloneReadingRecovery?: boolean;
     sessionItemScope?: boolean;
     groupedBatchLayout?: boolean;
   }> | undefined;

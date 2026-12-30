@@ -30,7 +30,11 @@ function taskSourceOwner(binding: ExplorerTaskBindingWire) {
 
 const TASK_SOURCE_FILENAMES = new Map<string, { contract: string; implementation?: string }>([
   ["normalization/read-contact-advice", { contract: "normalize-contact" }],
+  ["ucpath/create-sct-redistribution", { contract: "save-sct-phase", implementation: "save-sct-phase" }],
+  ["ucpath/save-sct-draft", { contract: "save-sct-phase", implementation: "save-sct-phase" }],
+  ["ucpath/save-sct-validation", { contract: "save-sct-phase", implementation: "save-sct-phase" }],
   ["ucpath/search-person-org-assignments", { contract: "search-person-org", implementation: "search-person-org" }],
+  ["ucpath/submit-sct", { contract: "save-sct-phase", implementation: "save-sct-phase" }],
   ["workbooks/read-reference-fields", { contract: "reference-fields", implementation: "compare-reference-fields" }],
   ["workbooks/read-worksheet-row-choice", { contract: "read-reference", implementation: "read-reference" }],
 ]);

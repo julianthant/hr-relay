@@ -1,4 +1,7 @@
+import { ONBASE_FILING_WORKFLOW_ID } from "../../../models/workflows/onbase/input.js";
 import { authenticateDelegationGroup, newDelegationAuthenticationMemo } from "../../storage/sqlite/delegation-authority.js";
+import { approvedOnbasePage } from "../../../models/workflows/onbase-import/approved-page.js";
+import { ONBASE_IMPORT_HOSTS, OnbaseImportInputSchema } from "../../../models/workflows/onbase-import/input.js";
 import { savePreviewOf } from "./run-logs-dry-run.js";
 import { OcrApprovalReferenceSchema } from "../../../models/workflows/ocr/result.js";
 import { QueueRecordMembersSchema, UNAVAILABLE_WORKFLOW_LABEL, type QueueRecordMembers } from "../../../models/dashboard/projection.js";
@@ -78,11 +81,23 @@ function approvalSnapshot({ repositories, reader }: ApprovalContext, approval: u
   const snapshot = readOcrSnapshotsAuthority(repositories,review).find(snapshot => snapshot.snapshotId === reference.snapshotId);
   if (snapshot === undefined || snapshot.sourceRunId !== reference.sourceRunId || snapshot.revision !== reference.revision
     || ocrSnapshotDigest(snapshot) !== reference.digest) throw new OcrReviewRefusedError();
-  return snapshot;
+  return { snapshot, review: review.revision.seed.review };
+}
+
+function filingRecord(input: ReturnType<typeof OnbaseImportInputSchema.parse>, member: Member, ids: readonly string[] | undefined, source: ReturnType<typeof approvalSnapshot>) {
+  if (ids?.length !== 1 || member.child.envelope.workflow !== ONBASE_FILING_WORKFLOW_ID) throw new OcrReviewRefusedError();
+  const record = source.snapshot.records.find(entry => entry.recordId === ids[0]);
+  if (record === undefined || input.readingId !== source.review.accounting.readingId) throw new OcrReviewRefusedError();
+  const expected = approvedOnbasePage(input.document, record, source.review, source.snapshot.records);
+  if (expected === undefined || canonicalJsonStringify(expected) !== canonicalJsonStringify(member.child.input.parsed.value)) throw new OcrReviewRefusedError();
+  return record;
 }
 
 function approvalBindings({ repositories }: ApprovalContext, parent: RunRecord,
-  snapshot: ReturnType<typeof approvalSnapshot>, approval: unknown) {
+  source: ReturnType<typeof approvalSnapshot>, approval: unknown) {
+  const { snapshot } = source;
+  const direct = ONBASE_IMPORT_HOSTS.includes(parent.envelope.workflow)
+    ? OnbaseImportInputSchema.parse(parent.input.parsed.value) : undefined;
   const groups = repositories.dependencies.groups(parent.envelope.runId)
     .filter(({ group }) => group.invocation.nodeId === "members" && group.invocation.edgeId === "approved-records");
   if (groups.length > 1) throw new OcrReviewRefusedError();
@@ -90,6 +105,12 @@ function approvalBindings({ repositories }: ApprovalContext, parent: RunRecord,
   const bound = new Map<string, NonNullable<typeof group>["children"][number]>();
   if (group !== undefined) {
     const bind = (index: number, member: AuthenticatedGroup["children"][number]) => {
+      if (direct) {
+        const record = filingRecord(direct, member, group.invocation.children[index]?.sourceRecordIds, source);
+        if (bound.has(record.recordId)) throw new OcrReviewRefusedError();
+        bound.set(record.recordId, member);
+        return;
+      }
       const input = member.child.input.parsed.value;
       const memberRecord = retainedField(input, "record");
       const recordId = retainedField(memberRecord, "recordId");
@@ -105,6 +126,7 @@ function approvalBindings({ repositories }: ApprovalContext, parent: RunRecord,
     assertPublishedCheckpoint(repositories, parent, "approved-records", checkpoint);
     if (canonicalJsonStringify(retainedField(checkpoint.output.value, "snapshot")) !== canonicalJsonStringify(snapshot)) throw new OcrReviewRefusedError();
     for (const [index, member] of group.children.entries()) bind(index, member);
+    if (direct && bound.size !== snapshot.records.length) throw new OcrReviewRefusedError();
   }
   const selected = new Set(group === undefined ? snapshot.selectedRecordIds : bound.keys());
   const presentations = new Map([...bound].map(([recordId, member]) => [recordId, {
@@ -162,9 +184,14 @@ function approvedRow({ repositories, resolve }: ApprovalContext, row: RecordRow,
         id => resolve(id)?.label ?? UNAVAILABLE_WORKFLOW_LABEL, false), section: "logs" } };
   }
   const { child, descriptor, status, statusLabel } = memberPresentation(repositories, member, resolve);
-  return { ...row, filing: filing?.filing, childRunIds, status: status === "done" || isStoppedMember(status) ? status : "running",
-    statusLabel, ...memberPreview(repositories, status === "done" ? descriptor : undefined, member.terminal),
+  return { ...row, filing: filing?.filing, childRunIds, ...memberStatus(child, status, statusLabel),
+    ...memberPreview(repositories, status === "done" ? descriptor : undefined, member.terminal),
     target: { ...runLink(repositories, child, () => descriptor?.label ?? UNAVAILABLE_WORKFLOW_LABEL, false), section: "logs" } };
+}
+
+function memberStatus(child: RunRecord, status: ReturnType<typeof runStatus>, statusLabel: string) {
+  const held = child.envelope.workflow === ONBASE_FILING_WORKFLOW_ID && child.lifecycle.state === "parked-write";
+  return { status: status === "done" || isStoppedMember(status) || held ? status : "running", statusLabel: held ? "Needs review" : statusLabel };
 }
 
 function memberPreview(repositories: AuthorityRepositories, descriptor: ReturnType<WorkflowResolver>, terminal: Member["terminal"]) {

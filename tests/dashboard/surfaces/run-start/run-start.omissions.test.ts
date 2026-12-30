@@ -48,7 +48,8 @@ it("shows the Dry run switch without a helper sentence", async () => {
   assert.ok(base?.inputRun.state === "present");
   const typed = {
     ...base,
-    inputRun: { state: "present" as const, surface: { ...base.inputRun.surface, supportsDryRun: true } },
+    launchModes: { state: "live" as const, supportsDryRun: true },
+    inputRun: { state: "present" as const, surface: { ...base.inputRun.surface, supportsDryRun: false } },
   };
   const dialog = await openDialog(stubClient({}), {
     workflows: SEPARATIONS_WORKFLOWS.map(workflow => workflow.workflowId === typed.workflowId ? typed : workflow),
@@ -177,7 +178,8 @@ describe("Options while a run is starting", () => {
   const dryRunnable = () => {
     const base = SEPARATIONS_WORKFLOWS.find(workflow => workflow.workflowId === "separations");
     assert.ok(base?.inputRun.state === "present");
-    const typed = { ...base, inputRun: { state: "present" as const, surface: { ...base.inputRun.surface, supportsDryRun: true } } };
+    const typed = { ...base, launchModes: { state: "live" as const, supportsDryRun: true },
+    inputRun: { state: "present" as const, surface: { ...base.inputRun.surface, supportsDryRun: true } } };
     return { workflows: SEPARATIONS_WORKFLOWS.map(workflow => workflow.workflowId === typed.workflowId ? typed : workflow), panelWorkflowId: "separations" };
   };
   const optionSwitch = (name: string) => [...document.body.querySelectorAll<HTMLElement>('[role="switch"], [role="checkbox"]')]
@@ -281,8 +283,8 @@ describe("a plan that omits a different set cannot be started", () => {
     assert.equal(dialog.stage(), "Steps");
 
     assert.ok(dialog.text().includes("but the plan omits"));
-    assert.ok(dialog.text().includes("kronos-timecard"));
-    assert.ok(dialog.text().includes("kuali-finalization"));
+    assert.equal(document.querySelector('footer [role="alert"]')?.textContent, "You omitted Kronos timecard, but the plan omits Kuali finalization");
+    assert.doesNotMatch(dialog.text(), /kronos-timecard|kuali-finalization/u);
     assert.equal(dialog.disabled("Start live run"), true, "a plan for a different run was startable");
   });
 

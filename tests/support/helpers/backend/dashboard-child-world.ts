@@ -2,6 +2,7 @@ import { testProcessImport } from "../../compiled-process.js";
 import { ownWorkerChild } from "../owned-child.js";
 import { rmSync } from "node:fs";
 import { join } from "node:path";
+import { pathToFileURL } from "node:url";
 import { realWorkerProcessSpawner, type WorkerCliLaunchSpec, type WorkerProcessSpawner } from "../../../../src/backend/app/composition/dashboard/worker-process.js";
 import { createNominatimGeocodeAdapter } from "../../../../src/backend/processing/providers/geocode-adapters.js";
 import type { RuntimeLifetimeLock } from "../../../../src/backend/storage/admission/lifetime-lock.js";
@@ -16,9 +17,16 @@ export interface RealChildRecord {
   readonly child: Parameters<typeof ownWorkerChild>[0];
 }
 
-export function fixtureWorkerLaunch(lifetime: RuntimeLifetimeLock, barrier = "-"): WorkerCliLaunchSpec {
+export function journeyPreload(fault: string) {
+  if (fault === "hire-journey") return ["--import", pathToFileURL(join(import.meta.dirname, "..", "onboarding-journey-preload.ts")).href];
+  if (fault === "pay-rule-journey") return ["--import", pathToFileURL(join(import.meta.dirname, "..", "pay-rule-journey-preload.ts")).href];
+  return [];
+}
+
+export function fixtureWorkerLaunch(lifetime: RuntimeLifetimeLock, barrier = "-", fault = ""): WorkerCliLaunchSpec {
+  const preload = journeyPreload(fault);
   return { environment: credentialKeychainTestEnvironment(process.env), command: process.execPath, cwd: process.cwd(),
-    prefixArgs: Object.freeze(["--import", testProcessImport(), join(process.cwd(), "tests", "support", "processes", "fixture-pool-worker.ts"), String(lifetime.port), barrier]) };
+    prefixArgs: Object.freeze(["--import", testProcessImport(), ...preload, join(process.cwd(), "tests", "support", "processes", "fixture-pool-worker.ts"), String(lifetime.port), barrier]) };
 }
 
 function required<T>(value: T | undefined, what: string): T {

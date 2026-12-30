@@ -109,7 +109,7 @@ it.each([
 });
 
 it("retries every failed person once when Retry is clicked again before the answer", async () => {
-  const retry = { ...command("retry-member", "Retry", "retry"), command: "retry" };
+  const retry = { ...command("retry-member", "Retry", "retry"), command: "retry", placement: ["footer", "group"] };
   const [parent, ann, ben] = group(10, "August", "failed", [["Ann", "failed"], ["Ben", "failed"]]);
   assert.ok(parent && ann && ben);
   await draw([parent, run(11, "Ann", "failed", { parent: ann.parent, actions: [retry] }), run(12, "Ben", "failed", { parent: ben.parent, actions: [retry] })]);
@@ -122,4 +122,25 @@ it("retries every failed person once when Retry is clicked again before the answ
   assert.equal(button()?.disabled, true);
   await act(async () => sent.resolve());
   assert.equal(button()?.disabled, false);
+});
+
+it("keeps individual retries on failed rows without offering a concurrent group retry", async () => {
+  const retry = { ...command("retry-member", "Retry failed member", "retry"), command: "retry", placement: ["footer", "menu"] };
+  const [parent, ann, ben] = group(10, "August", "done", [["Ann", "failed"], ["Ben", "failed"]]);
+  assert.ok(parent && ann && ben);
+  await draw([parent, run(11, "Ann", "failed", { parent: ann.parent, actions: [retry] }),
+    run(12, "Ben", "failed", { parent: ben.parent, actions: [retry] })], [queueItemKey(parent)]);
+  assert.equal(host.querySelector('button[aria-label="Retry 2 failed"]'), null);
+  const buttons = host.querySelectorAll<HTMLButtonElement>('button[aria-label="Retry failed member"]');
+  assert.equal(buttons.length, 2);
+  await act(async () => buttons[1].click());
+  assert.deepEqual(calls, [`retry-member ${uuid(12)}`]);
+
+  const [solo, person] = group(20, "September", "done", [["Ann", "failed"]]);
+  assert.ok(solo && person);
+  await draw([solo, run(21, "Ann", "failed", { parent: person.parent, actions: [retry] })]);
+  const button = host.querySelector<HTMLButtonElement>('button[aria-label="Retry 1 failed"]');
+  assert.ok(button);
+  await act(async () => button.click());
+  assert.deepEqual(calls, [`retry-member ${uuid(21)}`]);
 });

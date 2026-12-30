@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { afterEach, describe, it } from "vitest";
 import { buildRunGate } from "../../../src/backend/runs/queries/run-detail/gate-park.js";
-import { createDeterministicUcpathPersonOrgDriver } from "../../../src/backend/systems/ucpath/driver/fake.js";
+import { workStudyDrivers } from "../../support/fixtures/work-study-drivers.js";
 import { deterministicPayPathOperations } from "../../../src/backend/systems/ucpath/driver/paypath-fake.js";
 import { GateDecisionWireSchema } from "../../../src/models/dashboard/run-detail.js";
 import { UcpathPayPathReadSchema } from "../../../src/models/ui/ucpath-paypath.js";
@@ -22,9 +22,15 @@ const read = UcpathPayPathReadSchema.parse({
   position: { effectiveDate: "07/01/2026", positionChangeReason: "", positionPool: "", positionNumber: "40012345" },
 });
 
-async function fixture(options: Parameters<typeof deterministicPayPathOperations>[0] = {}) {
+async function fixture(options: Parameters<typeof deterministicPayPathOperations>[0] = {}, employment: Parameters<typeof workStudyDrivers>[1] = {}) {
   const paypath = deterministicPayPathOperations({ read, ...options });
-  const sessions = sessionFactoryHarness({ ucpath: () => ({ ...createDeterministicUcpathPersonOrgDriver(), ...paypath }) });
+  const staged: Parameters<typeof paypath.stagePayPathWorkStudy>[0][] = [];
+  const stage = paypath.stagePayPathWorkStudy.bind(paypath);
+  paypath.stagePayPathWorkStudy = async target => {
+    staged.push(target);
+    return stage(target);
+  };
+  const sessions = sessionFactoryHarness(workStudyDrivers(paypath, employment));
   const f = await world.fixture(descriptor, sessions);
   const commits = () => paypath.events.filter(event => event.startsWith("commit:")).length;
   const stages = () => paypath.events.filter(event => event.startsWith("prepare:")).length;
@@ -38,7 +44,7 @@ async function fixture(options: Parameters<typeof deterministicPayPathOperations
     assert.ok(gate.state === "open" && gate.decision !== undefined);
     return gate.decision;
   };
-  return { ...f, paypath, commits, stages, holding, missing, renamed, saved, card };
+  return { ...f, paypath, commits, stages, staged, holding, missing, renamed, saved, card };
 }
 
 describe("Work-Study reference spreadsheet check", () => {
@@ -143,4 +149,67 @@ describe("Work-Study reference spreadsheet check", () => {
     assert.equal(f.commits(), 1);
     assert.equal(f.saved(successor.envelope.runId), "saved");
   });
+});
+
+const rejected = { dateAlert: "Effective date precedes the employee's most recent hire date: 08/03/2026" };
+const earlier = { ...INPUT, effectiveDate: "08/01/2026" };
+
+it("cancels the verified hire date without staging or creating an intent", async () => {
+  const f = await fixture(rejected, { hireDate: "08/03/2026" });
+  const parked = await f.execute(f.start(earlier, [], true));
+  assert.equal(parked.lifecycle.state, "parked-gate");
+  const { workflow, itemId, runId, attempt } = parked.envelope;
+  const assignment = f.database.authority.runCheckpoints.listByRunAttempt(workflow, itemId, runId, attempt)
+    .find(checkpoint => checkpoint.nodeId === "active-status");
+  assert.ok(assignment);
+  const proof = {
+    emplId: INPUT.emplId, emplRecord: "0", expectedName: read.displayedName, positionNumber: read.position.positionNumber,
+    requestedDate: earlier.effectiveDate, hireDate: INPUT.effectiveDate, correction: true, source: "paypath-alert",
+    observedAt: "2026-08-03T18:00:00.000Z",
+  };
+  assert.deepEqual(assignment.output.value, proof);
+  assert.deepEqual(assignment.provenance.map(fact => fact.path).sort(), Object.keys(proof).sort());
+  assert.equal(JSON.stringify(f.events(parked)).includes(rejected.dateAlert), false);
+  assert.equal(f.card(parked).context, "PayPath refused 08/01/2026 · Hire date 08/03/2026");
+  assert.equal(f.cancel(parked).state, "applied");
+  assert.deepEqual([f.stages(), f.commits()], [0, 0]);
+  assert.deepEqual(f.database.authority.writeIntents.listByRun(parked.envelope.runId), []);
+});
+
+it.each(["preview", "second rejection"] as const)("uses the reviewed date only in a dry run for %s", async mode => {
+  const f = await fixture({ ...rejected, ...(mode === "second rejection" ? { stageRefusal: "paypath-alert-shown" as const } : {}) }, { hireDate: "08/03/2026" });
+  const parked = await f.execute(f.start(earlier, [], true));
+  assert.ok(parked.lifecycle.state === "parked-gate" && parked.lifecycle.gateId === "review-work-study-date");
+  assert.deepEqual([f.stages(), f.commits()], [0, 0]);
+  assert.equal(f.continueAnyway(parked, parked.lifecycle.gateId).state, "applied");
+  const done = await f.execute(f.current(parked));
+  assert.deepEqual([f.stages(), f.commits()], [1, 0]);
+  assert.deepEqual(f.staged, [{
+    emplId: INPUT.emplId, emplRecord: "0", expectedName: read.displayedName, positionNumber: read.position.positionNumber,
+    effectiveDate: INPUT.effectiveDate, originalDate: earlier.effectiveDate, verifiedOn: INPUT.effectiveDate,
+    positionChangeReason: "JRL", positionPool: "F", comments: "Updated pool id to F per work study award 08/03/2026",
+  }]);
+  assert.deepEqual(f.database.authority.writeIntents.listByRun(done.envelope.runId), []);
+  assert.ok(done.lifecycle.state === "terminal" && done.lifecycle.outcome === (mode === "second rejection" ? "failed" : "done"));
+});
+
+it("refuses a live date change before staging", async () => {
+  const f = await fixture(rejected, { hireDate: "08/03/2026" });
+  const run = await f.execute(f.start(earlier, []));
+  assert.ok(run.lifecycle.state === "terminal" && run.lifecycle.outcome === "failed");
+  assert.deepEqual([f.stages(), f.commits()], [0, 0]);
+  assert.deepEqual(f.database.authority.writeIntents.listByRun(run.envelope.runId), []);
+});
+
+it.each(["inactive", "wrong PayPath record", "missing clock-in", "missing hire date", "uncertain original"] as const)("refuses %s before any write", async reason => {
+  const uncertain = reason === "uncertain original";
+  const f = await fixture(uncertain ? { ...rejected, findingsUnreadable: true } : { dateRecord: reason === "wrong PayPath record" ? "1" : "0" }, {
+    status: reason === "inactive" ? "Inactive" : "Active", hireDate: reason === "missing hire date" ? "" : "08/03/2026",
+    punchDates: reason === "missing clock-in" ? [] : ["08/03/2026"],
+  });
+  const run = await f.execute(f.start(uncertain ? earlier : INPUT, [], uncertain));
+  assert.ok(run.lifecycle.state === "terminal" && run.lifecycle.outcome === "failed");
+  assert.deepEqual([f.stages(), f.commits()], [0, 0]);
+  assert.deepEqual(f.database.authority.writeIntents.listByRun(run.envelope.runId), []);
+  if (reason === "missing clock-in") assert.match(f.database.authority.failures.listByRun(run.envelope.runId)[0]?.summary ?? "", /In punch/u);
 });

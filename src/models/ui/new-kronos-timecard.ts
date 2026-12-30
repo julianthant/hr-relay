@@ -1,4 +1,6 @@
+import { CompensationTimecardDriverSchema } from "./new-kronos-compensation.js";
 import { z } from "zod";
+import { PayRuleDriverSchema } from "./new-kronos-pay-rule.js";
 import {
   EidSchema,
   IsoInstantSchema,
@@ -147,6 +149,7 @@ export const NewKronosTimecardGridSchema = z.strictObject({
   daysCovered: z.number().int().positive(),
   populatedRows: z.number().int().nonnegative(),
   lastPunchDate: TimecardDateSchema.nullable(),
+  inPunchDates: z.array(TimecardDateSchema).optional(),
   punchDates: z.array(TimecardDateSchema),
   sickDates: z.array(TimecardDateSchema),
   holidayDates: z.array(TimecardDateSchema),
@@ -172,7 +175,9 @@ const ReadSeparationTimecardOperationSchema = z.custom<(
 ) => Promise<NewKronosTimecardRead>>((value) => typeof value === "function");
 
 export const NewKronosTimecardDriverSchema = z.strictObject({
+  ...CompensationTimecardDriverSchema.shape,
   system: z.literal("new-kronos"),
+  ...PayRuleDriverSchema.shape,
   searchEmployee: SearchEmployeeOperationSchema,
   readSeparationTimecard: ReadSeparationTimecardOperationSchema,
 });

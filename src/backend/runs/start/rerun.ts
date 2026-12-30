@@ -18,8 +18,9 @@ import type { AuthorityRepositories } from "../../storage/sqlite/authority-repos
 import { projectStartSteps } from "./step-selection.js";
 import { isInterruptedRerunSource, planInterruptedRerun } from "./recovery-plan.js";
 import { RunContinuationSchema } from "../../../models/run/continuation.js";
-import { RerunRefusedError } from "./rerun-source.js";
+import { requireRerunSource, RerunRefusedError } from "./rerun-source.js";
 import { isRetiredRunInput, boundNaturalKey, recordedGateSkipLookup, rerunDelegationOutput, matchesKey, validateRerunWriteProof, validateRerunTransactionEvidence, rerunEvidenceReader } from "./rerun-evidence.js";
+import { assertStandaloneOcrRerunPlan, isCompletedStandaloneOcr, type VerifyOcrRerunPdf } from "./standalone-ocr-rerun.js";
 
 export { RerunRefusedError } from "./rerun-source.js";
 
@@ -34,17 +35,29 @@ function field(value: unknown, path: string): JsonValue {
   return JsonValueSchema.parse(current);
 }
 
+type CompletedOcrOptions = { dryRun: boolean; verify: VerifyOcrRerunPdf | undefined };
+
 type WarningRequest = {
   repositories: AuthorityRepositories; descriptor: AnyWorkflowDescriptor; source: RerunSource;
   entry?: PlannedRun; acknowledgment?: string; stepOmissions?: StepOmissions; plannedLength?: number; schemaReader?: EvidenceSchemaReader;
+  ocr?: CompletedOcrOptions | undefined;
 };
 type WarningSource = WarningRequest & { run: RunRecord; older: boolean };
 
 export function buildRerunPlan(repositories: AuthorityRepositories, descriptor: AnyWorkflowDescriptor, source: RerunSource,
-  { planned, acknowledgment, stepOmissions, schemaReader }: { planned: readonly PlannedRun[],
-    acknowledgment?: string, stepOmissions?: StepOmissions, schemaReader?: EvidenceSchemaReader }): RerunPlan {
-  return buildWarnings({ repositories, descriptor, source, entry: planned[0], acknowledgment, stepOmissions,
+  { planned, acknowledgment, stepOmissions, schemaReader, ocr }: { planned: readonly PlannedRun[],
+    acknowledgment?: string, stepOmissions?: StepOmissions, schemaReader?: EvidenceSchemaReader,
+    ocr?: CompletedOcrOptions }): RerunPlan {
+  return buildWarnings({ repositories, descriptor, source, entry: planned[0], acknowledgment, stepOmissions, ocr,
     plannedLength: planned.length, schemaReader: rerunEvidenceReader(schemaReader) });
+}
+
+function validateCompletedOcr({ run, repositories, descriptor, entry, ocr, source, stepOmissions }: WarningSource) {
+  if (entry === undefined || !isCompletedStandaloneOcr(descriptor, run)) return;
+  if (ocr === undefined || source.failureCorrection !== undefined || source.gateCorrection !== undefined
+    || (source.copiedFrom?.length ?? 0) > 0 || stepOmissions !== undefined)
+    throw new RerunRefusedError("invalid-value", "Completed Standalone OCR requires one new review attempt.");
+  assertStandaloneOcrRerunPlan(repositories, run, descriptor, { entry, ...ocr });
 }
 
 export function previewRerunWarnings(repositories: AuthorityRepositories, descriptor: AnyWorkflowDescriptor,
@@ -54,9 +67,7 @@ export function previewRerunWarnings(repositories: AuthorityRepositories, descri
 
 function warningSource(request: WarningRequest): WarningSource {
   const { repositories, descriptor, source } = request;
-  if (repositories.deletedRuns.get(source.runId) !== undefined) throw new RerunRefusedError("target-deleted", "Rerun source was deleted");
-  const run = repositories.runs.get(source.runId);
-  if (run === undefined) throw new RerunRefusedError("target-not-found", "Rerun source does not exist");
+  const run = requireRerunSource(repositories, source);
   if (run.version !== source.expectedVersion) throw new RerunRefusedError("source-stale", "Rerun source revision changed; replan");
   if (run.envelope.workflow !== descriptor.id) throw new RerunRefusedError("schema-mismatch", "Rerun source workflow changed");
   const older = run.envelope.contractFingerprint !== descriptor.contractFingerprint || run.envelope.descriptorVersion !== descriptor.version;
@@ -318,6 +329,7 @@ function buildWarnings(request: WarningRequest): RerunPlan {
   const { source, descriptor, acknowledgment } = request;
   const context = warningSource(request);
   const continuation = selectedContinuation(context);
+  validateCompletedOcr(context);
   const evidence = warningEvidence(context);
   validateCoordinates(evidence);
   const { selected, protectedBindings, warnings } = collectWarnings(evidence, continuation);

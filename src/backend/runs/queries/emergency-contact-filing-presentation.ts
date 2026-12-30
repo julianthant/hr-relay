@@ -12,9 +12,7 @@ import { hasUnreadableEnding } from "../../storage/sqlite/write-answer-authority
 import { childTerminalSettlement } from "../../storage/sqlite/delegation-retry-lineage.js";
 import { finishedEmergencyContactFilingAncestors } from "../../storage/sqlite/emergency-contact-filing-retry.js";
 import { RunContinuationRefusedError } from "../../storage/sqlite/run-continuation.js";
-import { ocrChildRetryAvailable } from "../lifecycle/ocr-review-authority.js";
-import { earlierSaveBlocksRetry, memberEarlierSave } from "./run-detail/failure-retry.js";
-import { aggregateMemberRetryAvailable } from "./run-retry.js";
+import { childRetryAvailable, earlierSaveBlocksRetry, memberEarlierSave } from "./run-detail/failure-retry.js";
 import type { RunDetailQueryDeps } from "./run-detail-types.js";
 import { cancelledUnresolvedSave } from "./cancelled-save-fact.js";
 
@@ -127,10 +125,9 @@ function readFilingAttempts(repositories: Repositories, run: RunRecord): RunDeta
 export function childRunControls(canonical: RunDetailQueryDeps["canonical"], run: RunRecord) {
   if (canonical === undefined || run.envelope.parent === undefined) return { filingAttempts: undefined, retryAvailable: false };
   return canonical.database.withAuthorityReadSnapshot(() => {
-    const repositories = canonical.database.authority, resolve = (id: string) => canonical.descriptors.resolve(id);
+    const repositories = canonical.database.authority;
     const filingAttempts = readFilingAttempts(repositories, run);
-    const retryAvailable = ocrChildRetryAvailable(repositories, canonical.reader, run, resolve)
-      || aggregateMemberRetryAvailable(repositories, canonical.reader, run, resolve);
+    const retryAvailable = childRetryAvailable(canonical, run);
     return { filingAttempts, retryAvailable: retryAvailable && !earlierSaveBlocksRetry(memberEarlierSave(canonical, run)) };
   });
 }
