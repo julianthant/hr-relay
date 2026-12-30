@@ -1,4 +1,4 @@
-import type { Page, Response } from "@playwright/test";
+import type { Locator, Page, Response } from "@playwright/test";
 import { SavedWorkbookWireSchema, WorkbookImportResultSchema } from "../../src/models/dashboard/workbooks.js";
 import type { WorkbookSyncCommand } from "../../src/backend/workbooks/workbook-library-service.js";
 import { sheetsStoryServer } from "../support/fixtures/dashboard/spreadsheets-story-fixtures.js";
@@ -58,12 +58,12 @@ function matches(response: Response, method: string, path: string): boolean {
   return response.request().method() === method && new URL(response.url()).pathname === path;
 }
 
-async function importLinkedWorkbook(page: Page, link: string) {
+async function importLinkedWorkbook(page: Page, link: string, workbookName = name) {
   await page.getByRole("button", { name: "Import", exact: true }).first().click();
   await page.getByRole("menuitem", { name: /^SharePoint link/u }).click();
   const dialog = page.getByRole("dialog", { name: "Add a SharePoint link", exact: true });
   await dialog.getByRole("textbox", { name: "Workbook link", exact: true }).fill(link);
-  await dialog.getByRole("textbox", { name: "Name", exact: true }).fill(name);
+  await dialog.getByRole("textbox", { name: "Name", exact: true }).fill(workbookName);
   const [response] = await Promise.all([
     page.waitForResponse(reply => matches(reply, "POST", importPath)),
     dialog.getByRole("button", { name: "Add", exact: true }).click(),
@@ -96,6 +96,49 @@ function expectImportedSheet(sheets: SavedWorkbookWire["workbook"]["sheets"]) {
   ]);
   return sheet;
 }
+
+async function boxOf(locator: Locator) {
+  const box = await locator.boundingBox();
+  if (!box) throw new Error("Missing workbook layout");
+  return box;
+}
+
+async function expectPathInPaneCorner(page: Page) {
+  const pane = page.locator("#dashboard-settings-content");
+  const trail = pane.getByRole("navigation", { name: "Breadcrumb" });
+  const area = await boxOf(pane);
+  const path = await boxOf(trail);
+  const link = await boxOf(trail.getByRole("button", { name: "Spreadsheets", exact: true }));
+  const current = await boxOf(trail.locator('[aria-current="page"]'));
+  const heading = await boxOf(pane.locator(".ds-page-heading"));
+  const width = await pane.evaluate(node => node.clientWidth);
+  expect(Math.abs(link.x - area.x - 28)).toBeLessThanOrEqual(2);
+  expect(Math.abs(area.x + width - path.x - path.width - 28)).toBeLessThanOrEqual(2);
+  const center = link.y + link.height / 2;
+  expect(Math.abs(center - area.y - 28)).toBeLessThanOrEqual(4);
+  expect(Math.abs(current.y + current.height / 2 - center)).toBeLessThanOrEqual(1);
+  expect(current.x + current.width).toBeLessThanOrEqual(path.x + path.width + 1);
+  expect(link.y + link.height).toBeLessThan(heading.y);
+  return heading.x - link.x;
+}
+
+test("keeps the workbook path in the pane corner and shows a clipped name on hover", async ({ dashboard, page, linkRequests }) => {
+  const longName = Array.from({ length: 7 }, () => name).join(" ");
+  await page.setViewportSize({ width: 1440, height: 900 });
+  await dashboard.open();
+  await dashboard.openDataPage("Spreadsheets");
+  await importLinkedWorkbook(page, linkRequests.link, longName);
+  await page.getByRole("listitem", { name: longName, exact: true }).click();
+  await expect(dashboard.pageHeading(longName)).toBeVisible();
+  expect(await expectPathInPaneCorner(page)).toBeGreaterThan(100);
+  await page.setViewportSize({ width: 1024, height: 720 });
+  await expectPathInPaneCorner(page);
+  const current = page.getByRole("navigation", { name: "Breadcrumb" }).locator('[aria-current="page"]');
+  await expect(current).toHaveText(longName);
+  expect(await current.evaluate(node => node.scrollWidth > node.clientWidth)).toBe(true);
+  await current.hover();
+  await expect(page.getByRole("tooltip")).toHaveText(longName);
+});
 
 test("imports a linked workbook and retains its mapping and source positions after reopening", async ({ dashboard, page, linkRequests }) => {
   const { link } = linkRequests;
