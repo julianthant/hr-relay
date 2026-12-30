@@ -172,6 +172,31 @@ for (const { width, panelWidth, story, status, controls } of FLOATING_SEARCHES) 
   });
 }
 
+test("a refresh beside a cut run name in the 420px panel stays clear of the status and the buttons stay apart", async ({ mount, page }) => {
+  await page.emulateMedia({ reducedMotion: "reduce" });
+  await page.setViewportSize({ width: 1024, height: 720 });
+  await mount("run-panel/member/refreshing-long-name");
+  const name = "Alexandria Montgomery-Rivera de la Cruz Hernandez";
+  const controls = ["Back to Emergency Contact batch", `Pause ${name}`, `Stop ${name}`, "Search logs", "More actions"];
+  const panel = page.getByRole("region", { name: "Selected run logs" });
+  expect((await boxOf(panel)).width).toBe(420);
+  const header = panel.locator("header").first();
+  const spinner = header.getByRole("status", { name: "Refreshing", exact: true });
+  await expect(spinner).toBeVisible();
+  const { boxes } = await panelLayout(panel, "Running", controls);
+  await expectHeaderInside(panel, boxes);
+  const title = header.getByRole("heading", { level: 2 });
+  expect(await title.evaluate(node => node.scrollWidth > node.clientWidth), "the name is cut").toBe(true);
+  const status = await boxOf(header.locator(".log-status"));
+  expect(boxes.title.x + boxes.title.width, "the title ends before the status").toBeLessThanOrEqual(status.x);
+  expect((await boxOf(spinner)).x, "the spinner starts after the status").toBeGreaterThanOrEqual(status.x + status.width);
+  const buttons = controls.map(control => boxes[control]);
+  for (const [index, button] of buttons.entries()) {
+    expect(button.width, `${controls[index]} keeps its width`).toBe(24);
+    if (index > 0) expect(button.x, `${controls[index]} starts after the button before it`).toBeGreaterThanOrEqual(buttons[index - 1].x + 24);
+  }
+});
+
 for (const { width, buttonWidth } of [{ width: 1024, buttonWidth: 24 }, { width: 1280, buttonWidth: 28 }, { width: 1600, buttonWidth: 28 }]) {
   test(`the grouped run actions are ${buttonWidth}px wide at ${width}`, async ({ mount, page }) => {
     await page.setViewportSize({ width, height: 720 });

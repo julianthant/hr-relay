@@ -12,6 +12,7 @@ const RUN_ID = "00000000-0000-4000-8000-000000000041";
 const PARENT = queueParentFixture("00000000-0000-4000-8000-000000000001", { title: "Emergency Contact batch" });
 const UNCONFIRMED: UnconfirmedAnswer = { replay: noop };
 const MISSING = ["Decision details unavailable"];
+const LONG_NAME = "Alexandria Montgomery-Rivera de la Cruz Hernandez";
 
 type MemberNotices = ComponentProps<typeof RunNotices> & ComponentProps<typeof LogNotices> & Readonly<{ refreshFailed?: boolean }>;
 type MemberRun = Readonly<{ name?: string; status?: "running" | "done"; refreshing?: boolean }>;
@@ -26,10 +27,11 @@ const member = (title: string, { unconfirmed, refreshFailed, ...notices }: Membe
 export const MEMBER = {
   loaded: member("A running child run", {}),
   refreshing: member("A running child run while its logs refresh", {}, { refreshing: true }),
+  "refreshing-long-name": member("A running child run with a long name while its logs refresh", {}, { name: LONG_NAME, refreshing: true }),
   "refresh-failed": member("A running child run whose logs could not refresh", { refreshFailed: true }),
   "refresh-retrying": member("A running child run whose logs load again after a failed refresh", { refreshFailed: true }, { refreshing: true }),
   "refresh-failed-finished": member("A finished child run with a long name whose logs could not refresh", { refreshFailed: true },
-    { name: "Alexandria Montgomery-Rivera de la Cruz Hernandez", status: "done" }),
+    { name: LONG_NAME, status: "done" }),
   "evidence-missing": member("A running child run without its decision details", { evidence: MISSING }),
   unconfirmed: member("A running child run whose answer may not have arrived", { unconfirmed: UNCONFIRMED }),
   replaying: member("A running child run whose answer is being sent again", { unconfirmed: { replaying: true } }),
