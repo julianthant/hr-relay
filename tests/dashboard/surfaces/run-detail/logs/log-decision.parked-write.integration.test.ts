@@ -40,7 +40,7 @@ async function runWithLostSubmit(lost: LostSubmit) {
   await relay.waitingOnAnswer(runId, "parked-write");
   await relay.show(runId);
   await relay.waitFor(() => saveCard()?.querySelector("input:not([disabled])"), "the save question to accept an answer");
-  assert.deepEqual([stagesShown("parked"), stagesShown("active")], [[["Submit termination", "Parked"]], []], "the unanswered save is not the only current step");
+  assert.deepEqual([stagesShown("parked"), stagesShown("active")], [[["UCPath transaction", "Parked"]], []], "the unanswered save is not the only current step");
   assert.deepEqual(relay.ucpath.clicks(), FILED_ONCE);
   const { facts } = await relay.queueRow(runId);
   assert.deepEqual(facts, { state: "present", value: [{ label: "EID", value: COMPOSITION_EID }] }, "the dates typed for the Kronos step done by hand are not shown as proven");
