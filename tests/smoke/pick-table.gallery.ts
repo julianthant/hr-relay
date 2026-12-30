@@ -3,6 +3,10 @@ import { DESKTOP_VIEWPORTS } from "../support/helpers/dashboard/smoke/dashboard-
 import { expect, saveStateFrame, test } from "../support/helpers/dashboard/smoke/gallery-fixtures.js";
 
 const STORY = "run-panel/pick/long-values";
+const ROSTERS = "run-panel/pick/roster-conflict";
+const SHARED_NUMBER = "run-panel/pick/roster-shared-number";
+const LONG_NAME = "Onboarding_hires_academic_personnel_2026 · Hires · Row 12";
+const OTHER_NAME = "Roster B · Hires · Row 8";
 
 function readValues(group: Locator) {
   return group.evaluate(element => {
@@ -32,6 +36,24 @@ function readValues(group: Locator) {
   });
 }
 
+const choiceBoxes = (group: Locator) => group.getByRole("radio").evaluateAll((radios: HTMLElement[]) => radios.map(radio => {
+  const { left, right, top, bottom } = radio.getBoundingClientRect();
+  return { left, right, top, bottom, width: radio.offsetWidth, height: radio.offsetHeight };
+}));
+
+const textBox = (element: Locator) => element.evaluate(node => {
+  const text = document.createRange();
+  text.selectNodeContents(node);
+  const { left, right, top, bottom } = text.getBoundingClientRect();
+  return { left, right, top, bottom };
+});
+
+const boxOf = async (element: Locator) => {
+  const box = await element.boundingBox();
+  if (box === null) throw new Error("the gallery element has no box");
+  return { left: box.x, right: box.x + box.width, top: box.y, bottom: box.y + box.height };
+};
+
 for (const viewport of DESKTOP_VIEWPORTS) {
   test(`every value of ${STORY} can be read beside the name at ${viewport.width}`, async ({ mount, page }) => {
     await page.setViewportSize(viewport);
@@ -41,6 +63,83 @@ for (const viewport of DESKTOP_VIEWPORTS) {
     const { cut, split } = await readValues(group);
     expect(cut, "values that never fit beside the held columns").toEqual([]);
     expect(split, "words broken over two lines").toEqual([]);
-    await saveStateFrame(page, STORY, viewport.width);
+    await saveStateFrame(page, `${STORY}/geometry`, viewport.width);
+  });
+
+  test(`each saved row of ${ROSTERS} is a separate choice at least 24px high at ${viewport.width}`, async ({ mount, page }) => {
+    await page.setViewportSize(viewport);
+    await mount(ROSTERS);
+    const group = page.getByRole("radiogroup", { name: "Hires" });
+    await expect(group.getByRole("radio")).toHaveCount(3);
+    const boxes = await choiceBoxes(group);
+    for (const { width, height } of boxes) expect(Math.min(width, height), "the smaller side of a choice").toBeGreaterThanOrEqual(24);
+    const overlaps = boxes.flatMap((box, index) => boxes.slice(index + 1).filter(next =>
+      box.left < next.right - 0.5 && next.left < box.right - 0.5 && box.top < next.bottom - 0.5 && next.top < box.bottom - 0.5));
+    expect(overlaps, "choices that cover each other").toEqual([]);
+    await saveStateFrame(page, `${ROSTERS}/geometry`, viewport.width);
   });
 }
+
+test(`the choices of ${ROSTERS} keep their full names with Confirm in view in a narrow log`, async ({ mount, page }) => {
+  await page.setViewportSize({ width: 1024, height: 720 });
+  await mount(ROSTERS);
+  const group = page.getByRole("radiogroup", { name: "Hires" });
+  for (const name of [LONG_NAME, OTHER_NAME]) {
+    const choice = group.getByRole("radio", { name, exact: true });
+    await expect(choice).toBeInViewport({ ratio: 1 });
+    const source = await textBox(choice.getByText(name, { exact: true }));
+    const { left, right } = await boxOf(choice);
+    expect(source.left, "the source starts inside its choice").toBeGreaterThanOrEqual(left);
+    expect(source.right, "the source ends inside its choice").toBeLessThanOrEqual(right);
+    const toggle = group.getByRole("button", { name: `Details for ${name}`, exact: true });
+    await expect(toggle).toBeInViewport({ ratio: 1 });
+    expect((await boxOf(toggle)).bottom, "Details stands clear of the source").toBeLessThanOrEqual(source.top + 1);
+  }
+  await expect(page.getByRole("button", { name: "Confirm", exact: true })).toBeInViewport({ ratio: 1 });
+  expect(await group.evaluate(element => element.scrollWidth - element.clientWidth), "pixels the choices run past their card").toBe(0);
+});
+
+test(`a captured row of ${ROSTERS} opens between its own choice and the next one`, async ({ mount, page }) => {
+  await page.setViewportSize({ width: 1024, height: 720 });
+  await mount(ROSTERS);
+  const group = page.getByRole("radiogroup", { name: "Hires" });
+  const [first, second] = [LONG_NAME, OTHER_NAME].map(name => group.getByRole("radio", { name, exact: true }));
+  await second.click();
+  await expect(second).toBeChecked();
+  await group.getByRole("button", { name: `Details for ${LONG_NAME}`, exact: true }).click();
+  const details = group.getByRole("group", { name: LONG_NAME, exact: true });
+  await expect(details.getByRole("definition")).toHaveCount(5);
+  const box = await boxOf(details);
+  expect(box.top, "the details start under their choice").toBeGreaterThanOrEqual((await boxOf(first)).bottom - 1);
+  expect(box.bottom, "the details end above the next choice").toBeLessThanOrEqual((await boxOf(second)).top + 1);
+  expect(await details.evaluate(element => element.scrollWidth - element.clientWidth), "pixels the details run past their choice").toBe(0);
+  await expect(second).toBeChecked();
+  await expect(first).not.toBeChecked();
+  await saveStateFrame(page, `${ROSTERS}/details`, 1024);
+});
+
+test(`a long workbook name of ${SHARED_NUMBER} stays whole on its own choice in a narrow log`, async ({ mount, page }) => {
+  await page.setViewportSize({ width: 1024, height: 720 });
+  await mount(SHARED_NUMBER);
+  const group = page.getByRole("radiogroup", { name: "Hires" });
+  await expect(group.getByRole("radio")).toHaveCount(2);
+  for (const name of [LONG_NAME, "Roster B · Hires · Row 12"]) {
+    await expect(group.getByRole("radio", { name, exact: true }).getByText(name, { exact: true })).toBeInViewport({ ratio: 1 });
+  }
+  expect(await group.evaluate(element => element.scrollWidth - element.clientWidth), "pixels the choices run past their card").toBe(0);
+  await saveStateFrame(page, `${SHARED_NUMBER}/geometry`, 1024);
+});
+
+test(`the choices of ${ROSTERS} line up with their title and the row number field stands beside its label`, async ({ mount, page }) => {
+  await page.setViewportSize({ width: 1280, height: 720 });
+  await mount(ROSTERS);
+  const group = page.getByRole("radiogroup", { name: "Hires" });
+  const title = await textBox(page.getByRole("heading", { name: "Hires", exact: true }));
+  for (const radio of await group.getByRole("radio").all()) {
+    expect(Math.abs((await boxOf(radio.locator("svg"))).left - title.left), "the mark starts under the title").toBeLessThanOrEqual(1.5);
+  }
+  const label = await textBox(group.getByRole("radio", { name: "Enter row number", exact: true }).getByText("Enter row number", { exact: true }));
+  const field = await boxOf(group.getByRole("textbox", { name: "Enter row number", exact: true }));
+  expect(field.left - label.right, "space between the label and its field").toBeGreaterThanOrEqual(0);
+  expect(field.left - label.right, "space between the label and its field").toBeLessThanOrEqual(16);
+});
