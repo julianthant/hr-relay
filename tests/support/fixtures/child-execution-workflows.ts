@@ -233,3 +233,16 @@ const twoReviewRoot = compileWorkflow(defineWorkflow({ ...common, id: "fixture-t
   } }));
 export const twoReviewModules = { root: twoReviewRoot,
   modules: [composeWorkflowModule(plan1Leaf, plan1Stores.stores), composeWorkflowModule(twoReviewRoot, plan1Stores.stores)] };
+
+const manualThenWaitRoot = compileWorkflow(defineWorkflow({ ...common, id: "fixture-manual-then-wait", code: "fmw",
+  steps: ({ delegate, result }) => {
+    const first = delegate({ id: "first", target: leaf, edgeId: "first", cardinality: "one", await: "terminal", join: "one",
+      policy: { ...policy, onChildFailed: "block-parent", afterChildRetry: "manual-parent-resume" } }, [],
+    { bind: ({ input }) => input, deriveChildItemId: (_input, identity) => identity.canonicalItemId });
+    const second = delegate({ id: "second", target: leaf, edgeId: "second", cardinality: "one", await: "terminal", join: "one", policy }, [first],
+      { bind: ({ input }) => ({ ...input, emplId: EidSchema.parse("10800002") }), deriveChildItemId: (_input, identity) => identity.canonicalItemId });
+    return { steps: [[{ key: "first", label: "First" }, [first]], [{ key: "second", label: "Second" }, [second]]],
+      result: result(Plan1Input, [second], ({ input }) => input) };
+  } }));
+export const manualThenWaitModules = { root: manualThenWaitRoot,
+  modules: [composeWorkflowModule(plan1Leaf, plan1Stores.stores), composeWorkflowModule(manualThenWaitRoot, plan1Stores.stores)] };

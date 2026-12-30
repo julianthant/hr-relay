@@ -13,7 +13,7 @@ import { renderRun } from "../../../../src/backend/storage/sqlite/read-model/run
 import { createTransactionHistory } from "../../../../src/backend/storage/sqlite/transaction-history.js";
 import { ERROR_CATALOG } from "../../../../src/models/failures/error-catalog.js";
 import {
-  childExecutionModules, childExecutionRoot, childExecutionParallelModules, childExecutionParallelRoot, childSettledReviewModules, childWaitModules, twoReviewModules,
+  childExecutionModules, childExecutionRoot, childExecutionParallelModules, childExecutionParallelRoot, childSettledReviewModules, childWaitModules, manualThenWaitModules, twoReviewModules,
 } from "../../../support/fixtures/child-execution-workflows.js";
 import { plan1ControlledFailureStores, plan1Leaf, plan1TransientFailureStores } from "../../../support/fixtures/plan1-operation-workflows.js";
 import { createDelegationExecutionWorld } from "../../../support/helpers/backend/delegation-execution-world.js";
@@ -22,7 +22,7 @@ const world = createDelegationExecutionWorld({ root: plan1Leaf, modules: childEx
 afterEach(world.cleanup);
 type Fixture = Awaited<ReturnType<typeof world.fixture>>;
 
-function command(f: Fixture, type: "cancel" | "pause" | "retry", runId = f.run.envelope.runId) {
+function command(f: Fixture, type: "cancel" | "pause" | "resume" | "retry", runId = f.run.envelope.runId) {
   const run = f.database.authority.runs.get(runId);
   assert.ok(run);
   assert.equal(f.execution.kernel.execute({ commandId: randomUUID(), family: "run", type,
@@ -231,4 +231,27 @@ it("moves the wait to the only remaining retry even when the refresh retains the
   } }, id)), []);
   assert.equal((await step()).outcome.state, "done");
   assert.deepEqual(owners(), []);
+});
+
+it("marks only the next delegation after Resume acknowledges a successful manual retry", async () => {
+  const f = await world.fixture(plan1TransientFailureStores(() => {}), "fail", manualThenWaitModules);
+  const { runId } = f.run.envelope;
+  const step = () => f.execution.step(f.run, world.SIGNAL);
+  const { runs, dependencies } = f.database.authority;
+  assert.equal((await step()).outcome.state, "yielded-delegation");
+  assert.equal((await step()).outcome.state, "failed");
+  const first = runs.listChildren(runId)[0];
+  assert.ok(first);
+  assert.equal(first.envelope.parent?.edgeId, "first");
+  command(f, "retry", first.envelope.runId);
+  assert.equal((await step()).outcome.state, "done");
+  assert.equal(dependencies.readiness(runId, "join").state, "blocked");
+  command(f, "resume");
+  assert.equal(dependencies.readiness(runId, "join").state, "ready");
+  assert.equal((await step()).outcome.state, "yielded-delegation");
+  const second = runs.listChildren(runId).find(child => child.envelope.parent?.edgeId === "second");
+  assert.ok(second);
+  assert.deepEqual(dependencies.readiness(runId, "join"), { state: "waiting", childRunId: second.envelope.runId });
+  const detail = detailOf(f);
+  assert.deepEqual(detail.timeline.steps?.filter(row => row.childWait).map(row => [row.key, row.state]), [["second", "active"]]);
 });
