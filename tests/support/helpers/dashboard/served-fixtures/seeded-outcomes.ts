@@ -126,11 +126,13 @@ export function terminalizeFailed(world: SeedWorld, run: RunRecord, failureId: s
       failureId,
     },
   };
-  const settled = testRunService(world.database, world.clock).terminalize({
-    kind: "failure",
-    commandId: uuidOf(912),
-    terminal,
-  }, personLookupDescriptor);
+  const settled = world.omitFailureEvent === true
+    ? world.database.runLifecycle.terminalizeFailure(personLookupDescriptor, terminal)
+    : testRunService(world.database, world.clock).terminalize({
+      kind: "failure",
+      commandId: uuidOf(912),
+      terminal,
+    }, personLookupDescriptor);
   if (settled.state !== "applied") throw new Error(`seed failure settlement answered ${settled.state}`);
 }
 

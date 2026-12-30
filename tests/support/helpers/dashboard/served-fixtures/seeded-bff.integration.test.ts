@@ -22,11 +22,12 @@ afterEach(async () => {
   for (const root of roots.splice(0)) rmSync(root, { recursive: true, force: true });
 });
 
-async function boot(): Promise<SeededServer> {
+async function boot(options: { omitFailureEvent?: boolean } = {}): Promise<SeededServer> {
   const distDir = mkdtempSync(join(tmpdir(), "hrauto-mock-dist-"));
   roots.push(distDir);
   writeFileSync(join(distDir, "index.html"), "<!doctype html><title>mock</title>");
   const server = await startSeededServer({
+    ...options,
     distDir,
     bundle: { proof: "unverified", reason: "API/SSE route probe; the served dist is a one-file stub, never rendered" },
   });
@@ -144,6 +145,23 @@ describe("seeded mock BFF (adapter #2 — real machinery)", () => {
     validateRunLogSnapshot({ detail, logs: logs.payload, sections: [failure], unavailableEvidence: [] });
   });
 
+  it("serves a failure without native identity when the run's ending event is missing", async () => {
+    const server = await boot({ omitFailureEvent: true });
+    const url = `${server.baseUrl}/api/v1/runs/${server.runIds.failedRun}`;
+    const detail = RunDetailWireSchema.parse(await (await fetch(url)).json());
+    expect(detail.header.status).toBe("failed");
+
+    const failure = RunDetailSectionResponseSchema.parse(await (await fetch(`${url}/failure`)).json());
+    if (failure.section !== "failure" || failure.payload.state !== "available") throw new Error("expected an available failure section");
+    expect(failure.payload.value.failureId).toBe(server.runIds.failureId);
+    expect(failure.payload.value.native).toBeUndefined();
+
+    const logs = RunDetailSectionResponseSchema.parse(await (await fetch(`${url}/logs`)).json());
+    if (logs.section !== "logs") throw new Error("expected the logs section");
+    const snapshot = { detail, logs: logs.payload, unavailableEvidence: [] };
+    validateRunLogSnapshot({ ...snapshot, sections: [] });
+    expect(() => validateRunLogSnapshot({ ...snapshot, sections: [failure] })).toThrow("RUN_LOG_NATIVE_IDENTITY_MISMATCH");
+  });
 
   it("serves the parked run's section from a real fenced-and-parked write intent", async () => {
     const server = await boot();
