@@ -384,6 +384,9 @@ describe("approved Person Lookup scenarios", () => {
     const signal = new AbortController().signal;
     const child = await f.canonical.step(f.run, signal);
     assert.equal(child.run.envelope.workflow, "person-lookup");
+    assert.deepEqual(child.run.input.parsed.value, {
+      mode: "search", name: candidate.name, crmCheck: true, keepNonHdh: false, includeCrmDates: false,
+    });
     assert.ok(child.outcome.state === "failed");
     const authority = f.database.authority;
     const code = reopenFailure === "wrong" ? "PERSON_LOOKUP_CRM_RECORD_IDENTITY_DRIFT" : "PERSON_LOOKUP_CRM_CHECK_FAILED";
