@@ -3,7 +3,6 @@ import { randomUUID } from "node:crypto";
 import { copyFileSync } from "node:fs";
 import { get } from "node:http";
 import { join } from "node:path";
-import { inspect } from "node:util";
 import { it, vi } from "vitest";
 import { measureRunDetailReads } from "../../../../scripts/bench/run-detail-lane.js";
 import { composeDashboardRuntime } from "../../../../src/backend/app/composition/dashboard/compose.js";
@@ -22,6 +21,7 @@ import { createApprovedOcrRecordReader } from "../../../../src/backend/runs/life
 import { createOcrCheckpointPublication } from "../../../../src/backend/runs/lifecycle/ocr-checkpoint-publication.js";
 import { assertDelegationRefreshEligible } from "../../../../src/backend/storage/sqlite/delegation-refresh.js";
 import type { DashboardReadLanes } from "../../../../src/backend/storage/sqlite/dashboard-read-host.js";
+import { openDashboardLogReader } from "../../../../src/backend/storage/sqlite/profile-local-databases.js";
 import { RunContinuationRefusedError } from "../../../../src/backend/storage/sqlite/run-continuation.js";
 import { createWriteSequencer } from "../../../../src/backend/runtime/writes/write-sequencer.js";
 import { createContentAddressedArtifactWriter } from "../../../../src/backend/storage/artifacts/content-addressed-artifact-writer.js";
@@ -76,16 +76,7 @@ const composed = vi.hoisted((): {
   kernels: { deps: CommandKernelDependencies; kernel: ReturnType<typeof createCommandKernel> }[];
   preflights: RuntimePreflight[];
 } => ({ kernels: [], preflights: [] }));
-const transferFaults = vi.hoisted((): string[] => []);
-
-vi.mock("../../../../src/backend/transports/http/http-server.js", async importOriginal => {
-  const actual = await importOriginal<typeof import("../../../../src/backend/transports/http/http-server.js")>();
-  return { ...actual, startDashboardHttpServer: (deps: Parameters<typeof actual.startDashboardHttpServer>[0]) => actual.startDashboardHttpServer({
-    ...deps, onTransferError: error => { transferFaults.push(inspect(error, { depth: 8 })); deps.onTransferError?.(error); },
-  }) };
-});
 const overlappingReads = vi.hoisted(() => ({ tab: crypto.randomUUID(), dispatchFirst: undefined as (() => void) | undefined }));
-
 vi.mock("../../../../src/backend/app/composition/dashboard/write-safety.js", async importOriginal => {
   const actual = await importOriginal<typeof import("../../../../src/backend/app/composition/dashboard/write-safety.js")>();
   return { ...actual, composeWriteSafety: (input: Parameters<typeof actual.composeWriteSafety>[0]) => {
@@ -103,7 +94,6 @@ vi.mock("../../../../src/backend/app/composition/dashboard/write-safety.js", asy
     return actual.composeWriteSafety({ ...input, readLanes });
   } };
 });
-
 vi.mock("../../../../src/backend/runs/commands/command-kernel.js", async importOriginal => {
   const actual = await importOriginal<typeof import("../../../../src/backend/runs/commands/command-kernel.js")>();
   return { ...actual, createCommandKernel: (deps: CommandKernelDependencies) => {
@@ -112,7 +102,6 @@ vi.mock("../../../../src/backend/runs/commands/command-kernel.js", async importO
     return kernel;
   } };
 });
-
 vi.mock("../../../../src/backend/app/preflight/runtime-admission.js", async importOriginal => {
   const actual = await importOriginal<typeof import("../../../../src/backend/app/preflight/runtime-admission.js")>();
   return { ...actual, composeRuntimePreflight: (...args: Parameters<typeof actual.composeRuntimePreflight>) => {
@@ -121,28 +110,15 @@ vi.mock("../../../../src/backend/app/preflight/runtime-admission.js", async impo
     return preflight;
   } };
 });
-
 const PEOPLE = [
   { label: "Example, Avery", emplId: "10800000", contactName: "Original Contact 0", correctedContactName: "Released Contact 0" },
   { label: "Example, Blake", emplId: "10800001", contactName: "Original Contact 1", correctedContactName: "Released Contact 1" },
 ] as const;
-
 const PAGE_PNG = Buffer.from("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+jGvwAAAAASUVORK5CYII=", "base64");
-
-function resolveReadable(workflowId: string) {
-  return READABLE_WORKFLOW_MODULES.find(module => module.descriptor.id === workflowId)?.descriptor;
-}
-
+const resolveReadable = (workflowId: string) => READABLE_WORKFLOW_MODULES.find(module => module.descriptor.id === workflowId)?.descriptor;
 function retryCommand(run: RunRecord, clock: TestClock, type: "retry" | "cancel" | "resume" = "retry") {
-  return {
-    commandId: randomUUID(),
-    family: "run" as const,
-    type,
-    source: "run-detail" as const,
-    requestedBy: "local-operator",
-    requestedAt: clock.now().toISOString(),
-    target: { runId: run.envelope.runId, expectedVersion: run.version },
-  };
+  return { commandId: randomUUID(), family: "run" as const, type, source: "run-detail" as const, requestedBy: "local-operator",
+    requestedAt: clock.now().toISOString(), target: { runId: run.envelope.runId, expectedVersion: run.version } };
 }
 
 function createUcpathSession(rejectBoth: boolean) {
@@ -199,6 +175,8 @@ async function openComposedDashboard() {
   if (active.state !== "active") throw new Error("fixture-sign-in-refused");
   const context = runtime.storage.selectedContext(active.token);
   registerBoundProfile(context.admission, profile.machine);
+  const transferFaults: string[] = [];
+  const faultSink = (line: string) => { if (line.includes("DASHBOARD_TRANSFER_FAILED")) transferFaults.push("transfer-error"); };
   const blockedChecks = new Set<string>(), observedChecks: string[] = [];
   const preflightRunnerFactory: RuntimePreflightRunnerFactory = input =>
     healthyRuntimePreflightRunners(input).map(runner => ({
@@ -218,12 +196,11 @@ async function openComposedDashboard() {
       lifetimeLock: profile.lifetime, admission: profile.machine, profile: { runtime, token: active.token },
       repoRoot: profile.workspace, clock, isolation: rebuildRuntimeIsolation, env: {},
       backendPortOverride: 0, frontendPortOverride: 0, preflightRunnerFactory,
-      workerProcess: { spawn: () => { throw new Error("composition proof must not launch a worker"); }, faultSink: () => undefined },
+      workerProcess: { spawn: () => { throw new Error("composition proof must not launch a worker"); }, faultSink },
     });
     const createdKernels = composed.kernels.slice(beforeKernels), createdPreflights = composed.preflights.slice(beforePreflights);
     assert.deepEqual([createdKernels.length, createdPreflights.length], [1, 1]);
-    return {
-      profile, clock, runtime, context, dashboard, blockedChecks, observedChecks,
+    return { profile, clock, runtime, context, dashboard, blockedChecks, observedChecks, transferFaults,
       kernel: createdKernels[0].kernel, kernelDeps: createdKernels[0].deps, preflight: createdPreflights[0],
       async close() {
         try { if (dashboard === undefined) await runtime.logout.close(); else await dashboard.stop(); }
@@ -449,28 +426,51 @@ function freshGet(url: string, headers: Record<string, string>): Promise<{ statu
   });
 }
 
-async function assertRunReadsServe(env: Awaited<ReturnType<typeof openComposedDashboard>>, runIds: readonly string[]) {
+it("classifies member read causes without echoing diagnostic text", () => {
+  assert.equal(readCause(["DashboardReadModelError; synthetic", "ModelRefusalError"]), "model-refusal");
+  assert.equal(readCause(["DashboardReadModelError; TimeoutError", "DOMException"]), "timeout");
+  assert.equal(readCause(["DashboardReadModelError; AbortError", "DOMException"]), "abort");
+  assert.equal(readCause(["synthetic TimeoutError"]), "other");
+  assert.equal(readCause(["DashboardReadModelError; TimeoutError", "ModelRefusalError"]), "model-refusal");
+});
+function readCause(messages: readonly (string | undefined)[]) {
+  if (messages.includes("ModelRefusalError")) return "model-refusal";
+  if (messages.includes("DashboardReadModelError; TimeoutError")) return "timeout";
+  if (messages.includes("DashboardReadModelError; AbortError")) return "abort";
+  return "other";
+}
+function failedReadCause({ stateRoot, admission }: Awaited<ReturnType<typeof createBoundProfileFixture>>) {
+  const reader = openDashboardLogReader(stateRoot, admission.profileBinding, 1);
+  try {
+    const events = reader.page({ after: Math.max(0, reader.highWaterMark() - 500) }).flatMap(({ payload }) =>
+      payload.kind === "debug" && payload.event.category === "http" && payload.event.status === 503 ? [payload.event] : []);
+    const outcome = events.findLast(event => event.method === "GET" && event.reason === "operation-failed" && event.route?.startsWith("/api/v1/runs/"));
+    if (outcome?.code !== "DASHBOARD_READ_MODEL_UNAVAILABLE") return "other";
+    return readCause(events.filter(event => event.correlationId === outcome.correlationId && event.reason === "request-cause").map(event => event.message));
+  } finally { reader.close(); }
+}
+
+async function assertRunReadsServe(env: Awaited<ReturnType<typeof openComposedDashboard>>, runIds: readonly [string, string, string]) {
   const origin = `http://127.0.0.1:${String(env.dashboard.port)}`;
   const failures: string[] = [];
-  const read = async (path: string, check: (value: unknown) => void) => {
-    try {
-      const response = await freshGet(`${origin}${path}`, { origin });
-      const body = response.body;
-      if (response.status !== 200) throw new Error(`status ${String(response.status)}: ${body}`);
-      const parsed: unknown = JSON.parse(body);
-      check(parsed);
-    } catch (error: unknown) {
-      const cause = error instanceof Error && error.cause instanceof Error ? ` (${error.cause.message})` : "";
-      failures.push(`${path}: ${error instanceof Error ? error.message : String(error)}${cause}`);
-    }
-  };
-  for (const runId of runIds) {
-    await read(`/api/v1/runs/${runId}`, value => assert.equal(RunDetailWireSchema.parse(value).runId, runId));
-    await read(`/api/v1/runs/panels?ids=${runId}`, value => assert.equal(RunPanelBatchSchema.parse(value)[0]?.detail.runId, runId));
-    await read(`/api/v1/runs/${runId}/logs`, value => assert.equal(RunDetailSectionResponseSchema.parse(value).section, "logs"));
-    await read(`/api/v1/runs/${runId}/attempt-history`, value => { ItemAttemptHistoryResponseSchema.parse(value); });
+  for (const [index, role] of (["original", "retried", "root"] as const).entries()) {
+    const runId = runIds[index];
+    const read = async (route: "detail" | "panel" | "logs" | "attempt-history", path: string, check: (value: unknown) => void) => {
+      let cause = "transport";
+      try {
+        const response = await freshGet(`${origin}/api/v1/runs/${path}`, { origin });
+        cause = response.status === 503 ? "503 diagnostic-unavailable" : "invalid-response";
+        if (response.status === 503) failures.push(`${role} ${route} 503 ${failedReadCause(env.profile)}`);
+        else if (response.status !== 200) failures.push(`${role} ${route} http-error`);
+        else check(JSON.parse(response.body));
+      } catch { failures.push(`${role} ${route} ${cause}`); }
+    };
+    await read("detail", runId, value => assert.equal(RunDetailWireSchema.parse(value).runId, runId));
+    await read("panel", `panels?ids=${runId}`, value => assert.equal(RunPanelBatchSchema.parse(value)[0]?.detail.runId, runId));
+    await read("logs", `${runId}/logs`, value => assert.equal(RunDetailSectionResponseSchema.parse(value).section, "logs"));
+    await read("attempt-history", `${runId}/attempt-history`, value => { ItemAttemptHistoryResponseSchema.parse(value); });
   }
-  assert.deepEqual(failures, [], transferFaults.join("\n"));
+  assert.deepEqual(failures, [], [...failures, ...env.transferFaults].join("\n"));
 }
 
 async function assertFailedMemberLogs(env: Awaited<ReturnType<typeof openComposedDashboard>>, member: RunRecord) {
