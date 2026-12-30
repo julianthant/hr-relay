@@ -1,7 +1,7 @@
 // @vitest-environment jsdom
 import { it, vi } from "vitest";
 import assert_m0 from 'node:assert/strict';
-import { act as act_m0,createElement as createElement_m0 } from 'react';
+import { act as act_m0,createElement as createElement_m0,useState } from 'react';
 import { createRoot as createRoot_m0 } from 'react-dom/client';
 import { afterEach as afterEach_m0,beforeEach as beforeEach_m0,describe as describe_m0,it as it_m0 } from 'vitest';
 import { type ActivityBrowse as ActivityBrowse_m0 } from '../../../../src/dashboard/surfaces/activity/activity-drilldown-model.js';
@@ -15,7 +15,7 @@ import { createRoot as createRoot_m1 } from 'react-dom/client';
 import { it as it_m1 } from 'vitest';
 import { ActivityBreadcrumbs as ActivityBreadcrumbs_m1 } from '../../../../src/dashboard/surfaces/activity/activity-drilldown.js';
 import { ACTIVITY_SAMPLE_RANGE as ACTIVITY_SAMPLE_RANGE_m1,activitySample as activitySample_m1 } from '../../../support/fixtures/dashboard/activity-sample.js';
-import { ViewNavigationContext } from '../../../../src/dashboard/app/navigation/view-route-model.js';
+import { ViewNavigationContext, type ViewRoute } from '../../../../src/dashboard/app/navigation/view-route-model.js';
 import { type WorkflowSourcePolicy } from '../../../../src/dashboard/app/workflow-sources.js';
 import { type ActivityClient } from '../../../../src/dashboard/state/activity-wiring-adapter.js';
 import { ActivityReport } from '../../../../src/dashboard/surfaces/activity/activity.js';
@@ -267,4 +267,60 @@ it.each([
 
 it('opens an Analytics run without key facts on no data while its workflow is served', async () => {
   await assertAnalyticsRunData(WITHHELD_FACTS, { fixture: 'served' }, 'No data to show');
+});
+
+it('keeps keyboard focus on the run list breadcrumb when the opened run finishes loading and names its workflow', async () => {
+  vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true);
+  vi.stubGlobal('ResizeObserver', class { observe() {} unobserve() {} disconnect() {} });
+  const selected = populationOf([{ status: 'done' }]);
+  const [run] = selected.population;
+  assert_m0(run);
+  const client = analyticsRunClient(selected, SERVED_FACTS);
+  const detail = await client.runDetail(run.runId);
+  const held = Promise.withResolvers<typeof detail>();
+  vi.mocked(client.runDetail).mockClear().mockReturnValueOnce(held.promise);
+  const list = { metric: 'completed', workflow: run.workflowId, page: 0 } as const;
+  const workflowSources = { fixture: 'served' } as const;
+  const routes: ViewRoute['activityBrowse'][] = [];
+  function Report() {
+    const [view, setView] = useState<ViewRoute>({ activityBrowse: list });
+    return createElement_m0(ViewNavigationContext.Provider, { value: { view, start: false, setStart() {}, update: patch => {
+      routes.push(patch.activityBrowse);
+      setView(current => ({ ...current, ...patch }));
+    } } }, createElement_m0(ActivityReport, {
+      client, range: `${selected.report.from}..${selected.report.to}`, today: selected.report.to, onRange() {}, workflowSources,
+    }));
+  }
+  const host = document.body.appendChild(document.createElement('div'));
+  const root = createRoot_m0(host);
+  const parents = () => [...host.querySelectorAll<HTMLButtonElement>('nav[aria-label="Analytics breadcrumbs"] button')];
+  const page = () => host.querySelector('nav[aria-label="Analytics breadcrumbs"] [aria-current="page"]')?.textContent;
+  try {
+    await act_m0(async () => root.render(createElement_m0(Report)));
+    const row = host.querySelector<HTMLAnchorElement>('a[aria-label^="Open run for"]');
+    assert_m0(row);
+    await act_m0(async () => row.click());
+    assert_m0.equal(vi.mocked(client.runDetail).mock.calls.length, 1);
+    assert_m0(host.querySelector('[aria-label="Loading Analytics runs"][aria-busy="true"]'));
+    assert_m0.deepEqual(parents().map(parent => parent.textContent), ['Analytics', 'Done runs']);
+    assert_m0.equal(page(), 'Logs');
+    const [, runList] = parents();
+    runList.focus();
+    assert_m0.equal(document.activeElement === runList, true);
+    await act_m0(async () => held.resolve(detail));
+    assert_m0(host.querySelector('section[aria-label="Selected run logs"]'));
+    assert_m0.deepEqual(parents().map(parent => parent.textContent), ['Analytics', 'Unavailable workflow · done runs']);
+    assert_m0.equal(page(), run.title);
+    assert_m0.equal(document.activeElement === parents()[1], true, 'focus stays on the run list breadcrumb');
+    assert_m0.equal(parents()[1] === runList, true);
+    await act_m0(async () => runList.click());
+    assert_m0.deepEqual(routes, [{ ...list, run: run.runId }, { ...list, run: undefined }]);
+    assert_m0(host.querySelector('a[aria-label^="Open run for"]'));
+    assert_m0.equal(host.querySelector('section[aria-label="Selected run logs"]') === null, true);
+    assert_m0.equal(page(), 'Unavailable workflow · done runs');
+  } finally {
+    await act_m0(async () => root.unmount());
+    host.remove();
+    vi.unstubAllGlobals();
+  }
 });
