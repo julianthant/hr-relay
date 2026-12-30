@@ -135,6 +135,7 @@ export const RunDetailWireSchema = z.strictObject({
   if (owner && (detail.outcome.state === "terminal" || detail.header.status !== (owner.state === "blocked" ? "blocked" : "running"))) {
     context.addIssue({ code: "custom", path: ["timeline", "steps"], message: "the child wait must match the live run status" });
   }
+}).superRefine((detail, context) => {
   if (detail.cancellation !== undefined && (detail.header.status !== "cancelled"
     || detail.outcome.state !== "terminal" || detail.outcome.result !== "cancelled"
     || detail.outcome.completedAt !== detail.cancellation.at
