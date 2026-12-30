@@ -945,7 +945,7 @@ Composition and gallery references are in [the dashboard gallery guide](src/dash
 - Derive visible form-group membership and numbering together; a workflow that declares no flags shows no empty flags group.
 - Move labels and shared file-limit text with an upload control.
 - Use `TakeoverFrame` for a full-page replacement and keep nested Settings sections free of duplicate takeover chrome.
-- Preserve arrival focus and restore the launching control or main region when a takeover closes. When access is lost with a run confirmation or rename dialog open, close the dialog and return focus to the launching control or main region.
+- Preserve arrival focus and restore the launching control or main region when a takeover closes. When access is lost with a run confirmation or rename dialog open, close the dialog and move focus to the main region.
 - Represent a navigation state outside a switcher's choices explicitly instead of highlighting Dashboard under another page.
 - Derive count badges and explanatory text from the same inputs, including pool excess and rollups.
 - Keep operation, member, and linked-child distinctions; deletion admission follows actual parent authority, not visual row kind.

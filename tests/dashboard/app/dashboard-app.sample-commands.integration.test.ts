@@ -237,7 +237,7 @@ function runActionButton(label: string): HTMLButtonElement {
   return control;
 }
 
-async function openRunDialog(triggerLabel: string, focus = "button") {
+async function openRunDialog(triggerLabel: string, focus: "button" | "row" = "button") {
   const trigger = runActionButton(triggerLabel);
   assert.equal(trigger.disabled, false);
   const origin = focus === "row" ? trigger.closest("[data-demo-row-id]")?.querySelector<HTMLElement>("[data-queue-open]") : trigger;
@@ -252,12 +252,12 @@ async function openRunDialog(triggerLabel: string, focus = "button") {
   });
 }
 
-it.each([
-  { trigger: "Pause", submit: "Confirm pause", rename: false, focus: "button" },
-  { trigger: "Rename run", submit: "Save the name", rename: true, focus: "button" },
-  { trigger: "Pause", submit: "Confirm pause", rename: false, focus: "row" },
-  { trigger: "Rename run", submit: "Save the name", rename: true, focus: "row" },
-])("dismisses $trigger opened with $focus focus on access loss and requires a fresh action after recovery", async ({ trigger, submit, rename, focus }) => {
+async function checkAccessLoss({ trigger, submit, rename, focus }: {
+  trigger: string;
+  submit: string;
+  rename: boolean;
+  focus: "button" | "row";
+}) {
   const recovery = Promise.withResolvers<"installed">();
   let revoke: (() => void) | undefined;
   function Access({ children }: { children: ReactNode }) {
@@ -313,4 +313,18 @@ it.each([
   assert.deepEqual([...writes], []);
   await click(button(submit));
   await vi.waitFor(() => assert.equal(writes.filter(path => path.includes("command")).length, 1));
+}
+
+it.each([
+  { trigger: "Pause", submit: "Confirm pause", rename: false },
+  { trigger: "Rename run", submit: "Save the name", rename: true },
+])("dismisses the $trigger dialog on access loss and requires a fresh action after recovery", async ({ trigger, submit, rename }) => {
+  await checkAccessLoss({ trigger, submit, rename, focus: "button" });
+});
+
+it.each([
+  { trigger: "Pause", submit: "Confirm pause", rename: false },
+  { trigger: "Rename run", submit: "Save the name", rename: true },
+])("dismisses $trigger opened with row focus on access loss and requires a fresh action after recovery", async ({ trigger, submit, rename }) => {
+  await checkAccessLoss({ trigger, submit, rename, focus: "row" });
 });
