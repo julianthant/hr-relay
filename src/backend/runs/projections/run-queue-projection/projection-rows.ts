@@ -93,10 +93,10 @@ function session({ run, deps }: QueueRowInput, operation: boolean): QueueSurface
     presentation: { layout: sessionScoped && capabilities?.groupedBatchLayout === true && !operation && batch.groupInQueue ? "batch" : "items",
       groupInQueue: batch.groupInQueue, version: PositiveIntSchema.parse(batch.version), startedAt: batch.startedAt } };
 }
-function parentWire(read: QueueRowRead, run: RunRecord, resolve: QueueRowInput["deps"]["descriptors"]["resolve"]): QueueSurfaceWire["parent"] {
+function parentWire({ read, run, waitView }: QueueRowInput, resolve: QueueRowInput["deps"]["descriptors"]["resolve"]): QueueSurfaceWire["parent"] {
   const fact = read.parentFact(run);
   if (fact === null) return null;
-  const parent = read.readRun(fact.runId), link = read.runLink(parent);
+  const parent = read.readRun(fact.runId), link = read.runLink(parent, waitView);
   const root = run.envelope.parent?.edgeId === "onbase-filing" ? parent.envelope.parent?.runId : undefined;
   return { ...link, ...fact, title: privateRunTitle(parent, resolve, id => read.findRun(id)) ?? read.title(parent, read.receipt(parent, link.status)),
     ...(root === undefined ? {} : { filing: { rootWorkflowId: read.readRun(root).envelope.workflow } }) };
@@ -177,7 +177,8 @@ function prepareRow(input: QueueRowInput) {
 
 type PreparedRow = ReturnType<typeof prepareRow>;
 
-function rowIdentity({ run, read, deps, fold }: QueueRowInput, { descriptor, state }: PreparedRow) {
+function rowIdentity(input: QueueRowInput, { descriptor, state }: PreparedRow) {
+  const { run, read, deps, fold } = input;
   const queued = run.envelope;
   const { admission } = state;
   const resolve = (id: string) => deps.descriptors.resolve(id);
@@ -188,7 +189,7 @@ function rowIdentity({ run, read, deps, fold }: QueueRowInput, { descriptor, sta
     ...(descriptor === undefined ? { workflowId: UNAVAILABLE_WORKFLOW_ID, workflowUnavailable: true } : { workflowId: queued.workflow }),
     traceId: queued.traceId,
     attempt: queued.attempt,
-    parent: parentWire(read, run, resolve),
+    parent: parentWire(input, resolve),
     ...(logTitle === undefined ? {} : { logTitle }),
     ...(admission === undefined ? {} : { actorId: admission.actorId }),
     ...(deps.authority.startedByAssistant?.(queued.runId, fold === true ? "fold" : "served") !== true ? {} : { startedBy: { kind: "assistant" as const, readOnly: queued.dryRun || descriptorIsReadOnly(descriptor) } }),
@@ -201,7 +202,7 @@ function rowIdentity({ run, read, deps, fold }: QueueRowInput, { descriptor, sta
 }
 
 function rowExecution(input: QueueRowInput, { pauseControl, interrupt, operation, status }: PreparedRow) {
-  const { run, children, read } = input;
+  const { run, children, read, waitView } = input;
   return {
     dryRun: run.envelope.dryRun,
     ...(run.pause === undefined ? {} : { pause: run.pause }),
@@ -210,7 +211,7 @@ function rowExecution(input: QueueRowInput, { pauseControl, interrupt, operation
     priority: run.envelope.priority,
     runNumber: run.runNumber === undefined ? { state: "absent", reason: "workflow ordinal was not recorded at enqueue" } : { state: "present", value: run.runNumber },
     session: session(input, operation),
-    linkedRuns: children.filter(child => read.parentFact(child)?.visibility === "linked").map(child => read.runLink(child)),
+    linkedRuns: children.filter(child => read.parentFact(child)?.visibility === "linked").map(child => read.runLink(child, waitView)),
     startedAt: run.envelope.enqueuedAt,
     updatedAt: run.updatedAt,
     endedAt: endedAt(run, status),
