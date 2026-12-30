@@ -1,7 +1,7 @@
 import { Fragment, useId, useState, type ReactNode } from "react";
 import { ChevronRight } from "lucide-react";
 import type { CandidateTableWire } from "../../../../models/dashboard/run-decision.js";
-import { Button, Input } from "../../../ds/ui.js";
+import { Button, Input, Table, TableDiffers, TBody, TD, TH, THead, TR } from "../../../ds/ui.js";
 import { cn } from "../../../lib/class-names.js";
 import { PickRadio, PickTableView } from "../../shared/steps/pick-table-view.js";
 import { TYPED_ROW } from "./log-decision-model.js";
@@ -18,6 +18,24 @@ export function PickTable({ table, chosen, onChoose, text, onText, disabled = fa
       return { value: cell?.value ?? "", attention: cell?.tone === "attention" };
     }) }))}
     typed={table.typed && { id: TYPED_ROW, label: table.typed.label, placeholder: table.typed.placeholder, value: text }} />;
+}
+
+const SOURCE = "relative @min-[421px]:pl-6";
+
+export function RosterRows({ comparison }: { comparison: RosterComparison }) {
+  const { sources } = comparison;
+  return <div className={sources.length > 3 ? "max-w-[420px]" : undefined}><Table label="Roster rows compared" kind="compare" on="panel" density="tight">
+    <THead className="sr-only"><TR><TH>Field</TH>{sources.map(({ id, label }) => <TH key={id}>{label}</TH>)}</TR></THead>
+    <TBody>
+      <TR><TH scope="row">Row</TH>{sources.map(({ id, label }) => <TD key={id} className={cn(SOURCE, "*:col-span-2")}><span>{label}</span></TD>)}</TR>
+      {differingFields(comparison).map(field => <TR key={field.id}>
+        <TH scope="row">{field.label}</TH>
+        {sources.map(({ id, cellLabel }, index) => <TD key={id} data-label={cellLabel} tone={field.differs ? "attention" : undefined} className={SOURCE}>
+          {field.differs ? <TableDiffers>{field.values[index]}</TableDiffers> : field.values[index]}
+        </TD>)}
+      </TR>)}
+    </TBody>
+  </Table></div>;
 }
 
 const HEADLINE_FIELD = "fullName";
