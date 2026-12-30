@@ -909,6 +909,25 @@ value-free toast; a refusal, conflict or save that did not land is one row that 
 after toast expiry. Blur never retries a failed/uncertain attempt. Text fields keep native undo,
 while unsaved date/folder choices revert within their field.
 
+Reopening Settings during a credential save follows the same attempt. If Relay cannot read the
+outcome, it says “Could not confirm the save.” A confirmed save keeps the reopened controls locked
+until a fresh read matches that attempt. Retry reads credentials under the original authority and
+never sends the save again. Changing the selected day starts a fresh check. An earlier day’s
+reply cannot unlock the controls. If dashboard authority changes while a save is pending, its
+reply is missing or verification is incomplete, Settings keeps credentials locked and explains
+why on every visit. In a different profile or a new sign-in, Settings drops the submitted text
+and hides protected values while the save is unresolved. Text not yet submitted stays in its
+field. Profiles share the local operator ID. A new workspace can check the save only with the
+original client, profile, session epoch, actor and descriptor. An exact rejection releases the
+pending lock without another write. For an applied reply, Settings reads credentials
+independently after the command settles.
+A fresh read can confirm only a retained applied reply for the original command. The next
+protected revision, credential identities and submitted changes must all match. A lost reply
+leaves the save unconfirmed even if another command saved identical values. Reload shows
+current settings without settling that attempt. Retry appears only when a retained reply
+can be checked and makes one fresh read without sending the command again. While an Account
+save waits for a refresh, both credential pencils stay locked.
+
 Paths retains native pickers for ordinary document, download, and report folders. Runtime state
 and evidence roots are read-only; no location-changing action is offered. Performance and Routes retain their existing metadata/authority, and missing
 served values remain unavailable.
