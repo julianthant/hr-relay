@@ -16,6 +16,14 @@ const FOUND_DAYS = {
 };
 const all = `${RECORDS_ON_FILE} records · ${RECORDS_ON_FILE} people`;
 
+function expectLoading(host: HTMLElement) {
+  expect(names(host)).toEqual([]);
+  expect(text(host)).not.toMatch(/\d+ records? ·|\d+–\d+ of|Previous result/u);
+  expect(host.querySelector('[aria-label="Loading records"]')?.getAttribute("aria-busy")).toBe("true");
+  const pages = [...host.querySelectorAll('nav[aria-label="Record pages"] button')];
+  expect(pages.filter(button => button.getAttribute("aria-disabled") !== "true")).toHaveLength(0);
+}
+
 const pressButton = (host: HTMLElement, label: string) => act(async () => {
   [...host.querySelectorAll("button")].find(button => button.textContent?.trim() === label)?.click();
 });
@@ -23,6 +31,11 @@ const pressButton = (host: HTMLElement, label: string) => act(async () => {
 async function chooseFiling(host: HTMLElement) {
   await act(async () => host.querySelector<HTMLElement>('[aria-label="All workflows Workflow"]')?.click());
   await act(async () => document.querySelector<HTMLElement>('[role="menuitemradio"][aria-label="Made-up filing"]')?.click());
+}
+
+async function chooseFailed(host: HTMLElement) {
+  await act(async () => host.querySelector<HTMLElement>('[aria-label="All results Result"]')?.click());
+  await act(async () => document.querySelector<HTMLElement>('[role="menuitemradio"][aria-label="Failed"]')?.click());
 }
 
 async function chooseExport(host: HTMLElement, item: number) {
@@ -73,21 +86,76 @@ it("pages through the found records only", () =>
     expect(JSON.parse(exchanges.at(-1)?.body ?? "{}")).toMatchObject({ search: "person", offset: 100 });
   }));
 
-it("reads once after a pause, keeps the old rows until the answer and never shows an older answer", () =>
-  withSearchableRecords(async ({ host, exchanges, type, hold }) => {
+it("hides the earlier rows from the first typed letter, reads once after a pause and never shows an older answer", () =>
+  withSearchableRecords(async ({ host, exchanges, type, press, hold }) => {
     await vi.waitFor(() => expect(text(host)).toContain(all));
+    const field = host.querySelector('input[aria-label="Search records"]');
+    await press("m");
     const release = hold();
     const reads = exchanges.length;
     await type("m");
+    expectLoading(host);
     await type("maria");
     await vi.waitFor(() => expect(exchanges).toHaveLength(reads + 1));
-    expect(text(host)).toContain(all);
-    expect(text(host)).not.toContain("Previous result");
+    expectLoading(host);
     await type("person 7");
+    expectLoading(host);
     await vi.waitFor(() => expect(exchanges).toHaveLength(reads + 2));
     await release();
     await vi.waitFor(() => expect(text(host)).toContain("19 records · 19 people"));
+    expect(exchanges).toHaveLength(reads + 2);
     expect(names(host)).not.toContain("O'Example, José María");
+    expect(document.activeElement === field).toBe(true);
+  }));
+
+it("shows the rows again when the typed letter is taken out before the pause ends", () =>
+  withSearchableRecords(async ({ host, type }) => {
+    await vi.waitFor(() => expect(text(host)).toContain(all));
+    await type("m");
+    expectLoading(host);
+    await type("");
+    await vi.waitFor(() => expect(text(host)).toContain(all));
+    expect(names(host)).toHaveLength(100);
+  }));
+
+it("shows loading in place of the earlier rows for every page, refresh, filter and date change", () =>
+  withSearchableRecords(async ({ host, hold }) => {
+    await vi.waitFor(() => expect(text(host)).toContain(all));
+    const changes: readonly [() => Promise<void>, string][] = [
+      [() => pressButton(host, "Next"), `101–${RECORDS_ON_FILE} of ${RECORDS_ON_FILE}`],
+      [() => chooseRecordDates(host, "Today"), `1–100 of ${RECORDS_ON_FILE}`],
+      [() => chooseRecordDates(host, "Today"), `1–100 of ${RECORDS_ON_FILE}`],
+      [() => chooseFiling(host), "52 records"],
+      [() => chooseRecordDates(host, "Last 7 days"), "54 records"],
+      [() => chooseFailed(host), "No records match these filters"],
+    ];
+    for (const [change, answer] of changes) {
+      const release = hold();
+      await change();
+      expectLoading(host);
+      await release();
+      await vi.waitFor(() => expect(text(host)).toContain(answer));
+    }
+  }));
+
+it("drops a pending download and turns the export choices off from the first typed letter", () =>
+  withSearchableRecords(async ({ host, exchanges, type, hold, downloads }) => {
+    await vi.waitFor(() => expect(text(host)).toContain(all));
+    await chooseFiling(host);
+    await vi.waitFor(() => expect(names(host)).toHaveLength(52));
+    const release = hold();
+    await chooseExport(host, 0);
+    const exported = () => exchanges.filter(({ url }) => url.endsWith("/daily/export"));
+    expect(exported()).toHaveLength(1);
+    await type(TYPED);
+    await pressButton(host, "Export");
+    const choices = [...document.querySelectorAll<HTMLElement>('[role="menu"] [role="menuitem"]')];
+    expect(choices.map(choice => choice.getAttribute("aria-disabled"))).toEqual(["true", "true", "true", "true"]);
+    await act(async () => choices[2]?.click());
+    await release();
+    await vi.waitFor(() => expect(names(host)).toEqual([FOUND]));
+    expect(exported()).toHaveLength(1);
+    expect(downloads).toHaveLength(0);
   }));
 
 it("says No records found, clears with Escape and brings the search back from memory only", () =>

@@ -35,6 +35,27 @@ it.each([
     assert.equal(datesStatus(host), line);
   }));
 
+it("hides the rows from the first typed date part until the dates are read or match the loaded days again", () =>
+  withServerDay("2026-12-21", "2026-12-21", async ({ host, reads }) => {
+    const rows = () => host.querySelectorAll("tbody button[aria-expanded]").length;
+    const loading = () => host.querySelector('[aria-label="Loading records"]') !== null;
+    await chooseRecordDates(host, "Last 7 days");
+    await chooseRecordDates(host, "Custom date");
+    assert.deepEqual([rows(), loading()], [100, false]);
+    await typeRecordDate(host, 1, ["1", "8"], false);
+    assert.deepEqual([rows(), loading()], [0, true]);
+    assert.deepEqual(reads().slice(2), []);
+    await typeRecordDate(host, 1, []);
+    assert.deepEqual(reads().slice(2), ["2026-12-18..2026-12-21"]);
+    assert.deepEqual([rows(), loading()], [100, false]);
+    await typeRecordDate(host, 4, ["2", "2"]);
+    assert.equal(datesStatus(host), "End is after today");
+    assert.deepEqual([rows(), loading()], [0, false]);
+    await typeRecordDate(host, 4, ["2", "1"]);
+    assert.deepEqual([rows(), loading()], [100, false]);
+    assert.deepEqual(reads().slice(3), []);
+  }));
+
 it.each([
   { way: "after Enter", keys: ["1", "8", "Enter"] },
   { way: "before the date is finished", keys: ["1", "8"] },
