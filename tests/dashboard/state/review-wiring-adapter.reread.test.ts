@@ -6,6 +6,7 @@ import { afterEach, beforeEach, it, vi } from "vitest";
 import { createDashboardClient, DashboardClientError } from "../../../src/dashboard/client/index.js";
 import { DashboardClientProvider } from "../../../src/dashboard/state/client-context.js";
 import { RunReview } from "../../../src/dashboard/surfaces/run-detail/review/review.js";
+import { ReviewDialog } from "../../../src/dashboard/surfaces/run-detail/review/review-dialog.js";
 import { QueueSurfaceWireSchema } from "../../../src/models/dashboard/projection.js";
 import { ocrReviewPageFixture } from "../../support/fixtures/dashboard/ocr-review.js";
 import { SOURCE_RUN_ID } from "../../support/fixtures/ocr/source-pages.js";
@@ -76,6 +77,60 @@ it("keeps the shown review and an unconfirmed edit on Check result after a faile
   assert.ok(host.querySelector('button[aria-label="Retry"]') === null);
   assert.equal([...host.querySelectorAll("button")].some(candidate => candidate.textContent === "Retry"), false);
   assert.equal(nameInput(host)?.value, "Retained Edit");
+  assert.equal(h.commands.length, 1);
+});
+
+async function openReviewDialog(h: ReturnType<typeof editorWorld>) {
+  vi.useFakeTimers();
+  const host = document.body.appendChild(document.createElement("div"));
+  root = createRoot(host);
+  await act(async () => root?.render(createElement(ReviewDialog, {
+    open: true, onOpenChange: () => assert.fail("Review closed"), subject: "Emergency Contact", children: createElement(h.Harness),
+  })));
+  await saveEdits();
+  const dialog = document.querySelector<HTMLElement>('[role="dialog"]');
+  assert.ok(dialog);
+  return dialog;
+}
+
+async function leaveUnsavedEdit(h: ReturnType<typeof editorWorld>, dialog: HTMLElement, save: "conflicting" | "refused") {
+  if (save === "refused") h.rejectNextSave();
+  await act(async () => changeInput(dialog, "contact.name", "Unsaved Edit"));
+  await saveEdits();
+  if (save === "refused") return;
+  await act(async () => h.externalChange({ "contact.name": "Later Edit" }));
+  await act(async () => button(dialog, "Check result").click());
+  await saveEdits();
+}
+
+it.each([
+  { save: "conflicting", view: "the record list", landing: "Record review cards" },
+  { save: "conflicting", view: "full screen", landing: "Exit full screen" },
+  { save: "refused", view: "the record list", landing: "Record review cards" },
+  { save: "refused", view: "full screen", landing: "Exit full screen" },
+] as const)("keeps keyboard focus in $view when Discard changes drops a $save save, and sends nothing again", async ({ save, landing }) => {
+  const h = editorWorld(save === "conflicting");
+  const dialog = await openReviewDialog(h);
+  const kept = save === "conflicting" ? "Later Edit" : nameInput(dialog)?.value;
+  assert.ok(kept);
+  await leaveUnsavedEdit(h, dialog, save);
+  if (landing === "Exit full screen") await act(async () => dialog.querySelector<HTMLButtonElement>('button[aria-label="Full screen"]')?.click());
+  await saveEdits();
+  assert.equal(nameInput(dialog)?.value, "Unsaved Edit");
+  const discard = button(dialog, "Discard changes");
+  discard.focus();
+  assert.ok(document.activeElement === discard);
+  await act(async () => {
+    if (discard.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", bubbles: true, cancelable: true }))) discard.click();
+  });
+  assert.ok(!discard.isConnected);
+  const target = dialog.querySelector<HTMLElement>(`[aria-label="${landing}"]`);
+  assert.ok(target);
+  assert.ok(document.activeElement === target);
+  await saveEdits();
+  assert.ok(document.activeElement === target);
+  assert.equal(nameInput(dialog)?.value, kept);
+  assert.equal(nameInput(dialog)?.disabled, false);
   assert.equal(h.commands.length, 1);
 });
 
