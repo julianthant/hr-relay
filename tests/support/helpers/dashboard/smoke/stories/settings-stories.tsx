@@ -249,7 +249,7 @@ const loadingDuoKeys = '[aria-label="Loading Duo security keys"]';
 const finishDuoRemoval = async (page: Page): Promise<void> => {
   await click("Remove")(page);
   await page.getByRole("button", { name: "Set up", exact: true }).and(page.locator(":focus")).waitFor();
-  await page.getByRole("heading", { name: "Settings", exact: true }).click();
+  await page.getByRole("heading", { name: "Account", exact: true }).click();
 };
 const DUO_KEYS = {
   loading: scene("Duo security keys loading", { section: "account", host: { account: { duoKeys: "loading" } }, play: showSecurity, story: { ready: loadingDuoKeys, slowFetch: { region: loadingDuoKeys } } }),
