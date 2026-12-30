@@ -446,8 +446,8 @@ Every date and time goes through `lib/date-format.ts`: `formatTime` "1:55 PM",
   the fill row for the operator's own value; typing selects it and picking a row clears it. The table
   scrolls sideways in a narrow panel with the choice and name columns held in view;
   names and values wrap between words there, so each value fits beside the name. A cell
-  that needs attention takes the warning colour (`surfaces/run-detail/logs/pick-table.tsx`,
-  `surfaces/shared/steps/pick-table-view.tsx`).
+  that needs attention takes the warning colour. A choice with its name inside is at least 24px high
+  (`surfaces/run-detail/logs/pick-table.tsx`, `surfaces/shared/steps/pick-table-view.tsx`).
 - A step whose condition is false keeps one note, "Not needed for this run"
   (`state/run-log-notes.ts`).
 
@@ -610,6 +610,7 @@ Every manual choice or input is one `DecisionCard` (`surfaces/run-detail/logs/de
   - Only the hire review keeps its own title ("Review before writing") and one quiet line under it, because its unconfirmed matches are shown nowhere else. Its title stays the same whichever next step is chosen. Confirm stays disabled until a row is chosen.
 - The last row of every pick is a fill row for the operator's own value. There is no "None of these" row: typing a value selects the fill row and clears any picked row, and picking a row clears the typed value. Confirm stays disabled until a typed value is valid.
 - A match to approve shows a Request and UCPath table: no filled header, quiet column names, muted labels that start under the title, and the two values side by side in equal columns, at most 640px wide with full-width hairlines. A different value has a ≠ sign before it, is semibold in the warning colour and has a "differs" name for screen readers. A narrow log stacks the two values under their label.
+- Conflicting Onboarding roster rows are a list of choices in Logs, not a table. Each saved row is one full-width choice: the legal name, then every other value that differs with its label, then the full source name. A value that differs is in medium weight and has a "differs" name for screen readers, with no ≠ sign or warning colour. Details at the right of a choice opens the whole row under it, one row at a time, and keeps the pick. When every row has its own row number, the last choice is a row number field beside its label.
 - A difference from a reference spreadsheet uses the same table with the columns Run and Spreadsheet and one row for each differing value. An empty spreadsheet value reads "Blank". The quiet line under the title names the workbook, worksheet and row. Values from another worksheet row stand in their own table under their own line. The buttons are the served answer ("Continue anyway", primary) and Cancel run.
 - A value to correct is the card's input, prefilled with what Relay read or typed.
 - A failure uses the same anatomy. The question is the failure title in the danger colour (the card keeps the normal border; only the title is red), and the note is the catalog sentence plus the write outcome. The action is Retry step when nothing was written. There is no Add note action.
