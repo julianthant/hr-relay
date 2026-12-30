@@ -607,7 +607,8 @@ OCR lookup and roster matching are described in [Data intake](data-intake-and-ed
 Records menu item shows the native record count. Fields and selection save through revision-bound OCR
 commands; approval resolves the native gate with an immutable selected-record snapshot. Pending
 edits block approval. Stale, busy, retained-contract and approved authority cannot edit. An uncertain
-save retains its exact command and offers read-only Check result without sending it again. Local
+save retains its exact command and offers read-only Check result without sending it again. Check result
+moves focus to the record list, or to Exit full screen while a page fills the dialog. Local
 drafts and uncertainty survive panel remounts within the same person/client epoch. After Records closes,
 pending and remaining changes still save once the current day serves the matching row, and a confirmed
 save refreshes a stale row once unless the day changes first. Conflicting drafts

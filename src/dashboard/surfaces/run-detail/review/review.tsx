@@ -44,6 +44,7 @@ export function ReviewNotice({ feedback, check, reload, repairRecordId, state, r
         sentence={message}
         {...(recover && { action: { label, onClick: event => {
           const region = event.currentTarget.closest<HTMLElement>("[data-notice]")?.parentElement?.parentElement ?? null;
+          if (check) region?.querySelector<HTMLElement>('[aria-label="Exit full screen"], [aria-label="Record review cards"]')?.focus({ preventScroll: true });
           recover();
           if (repairRecordId !== undefined) refocusRecord(region, repairRecordId, event.currentTarget);
         } } })} />
