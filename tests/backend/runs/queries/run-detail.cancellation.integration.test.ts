@@ -13,7 +13,8 @@ import { renderRun } from "../../../../src/backend/storage/sqlite/read-model/run
 import { createTransactionHistory } from "../../../../src/backend/storage/sqlite/transaction-history.js";
 import { ERROR_CATALOG } from "../../../../src/models/failures/error-catalog.js";
 import {
-  childExecutionModules, childExecutionRoot, childExecutionParallelModules, childExecutionParallelRoot, childSettledReviewModules, childWaitModules, manualThenWaitModules, twoReviewModules,
+  childExecutionModules, childExecutionRoot, childExecutionParallelModules, childExecutionParallelRoot,
+  childSettledObservationModules, childSettledReviewModules, childWaitModules, manualThenWaitModules, twoReviewModules,
 } from "../../../support/fixtures/child-execution-workflows.js";
 import { plan1ControlledFailureStores, plan1Leaf, plan1TransientFailureStores } from "../../../support/fixtures/plan1-operation-workflows.js";
 import { createDelegationExecutionWorld } from "../../../support/helpers/backend/delegation-execution-world.js";
@@ -80,6 +81,50 @@ it("credits a direct cancellation of a child to the operator", async () => {
   assert.ok(child);
   command(f, "cancel", child.envelope.runId);
   assert.equal(detailOf(f, child.envelope.runId).cancellation?.requestedBy, "operator");
+});
+
+it("keeps the wait on the remaining sibling after an operator cancels one member", async () => {
+  const f = await world.fixture(undefined, "ok", childSettledObservationModules);
+  const { runId } = f.run.envelope;
+  assert.equal((await f.execution.step(f.run, world.SIGNAL)).outcome.state, "yielded-delegation");
+  const [first, second] = f.database.authority.runs.listChildren(runId);
+  assert.ok(first && second);
+  command(f, "cancel", first.envelope.runId);
+  assert.deepEqual(f.database.authority.dependencies.readiness(runId, "join"), { state: "waiting", childRunId: second.envelope.runId });
+  const detail = detailOf(f);
+  assert.equal(detail.header.status, "running");
+  assert.deepEqual(detail.timeline.steps?.map(step => [step.key, step.state, step.childWait]), [["members", "active", true]]);
+});
+
+it("marks only signers after a cancelled identity check satisfies the earlier join", async () => {
+  const f = await world.fixture(undefined, "ok", twoReviewModules);
+  const { runId } = f.run.envelope;
+  assert.equal((await f.execution.step(f.run, world.SIGNAL)).outcome.state, "yielded-delegation");
+  const first = f.database.authority.runs.listChildren(runId)[0];
+  assert.ok(first);
+  assert.equal(first.envelope.parent?.edgeId, "identities");
+  command(f, "cancel", first.envelope.runId);
+  assert.equal(f.database.authority.dependencies.readiness(runId, "join").state, "ready");
+  assert.equal((await f.execution.step(f.run, world.SIGNAL)).outcome.state, "yielded-delegation");
+  const detail = detailOf(f);
+  assert.equal(detail.header.status, "running");
+  assert.deepEqual(detail.timeline.steps?.filter(step => step.childWait).map(step => [step.key, step.state]), [["signers", "active"]]);
+});
+
+it("marks the blocked join when the cancelled child has no cancellation source", async () => {
+  const f = await world.fixture(undefined, "ok", childSettledReviewModules);
+  const { runId } = f.run.envelope;
+  assert.equal((await f.execution.step(f.run, world.SIGNAL)).outcome.state, "yielded-delegation");
+  const child = f.database.authority.runs.listChildren(runId)[0];
+  assert.ok(child);
+  assert.equal(f.execution.lifecycle.transition({ commandId: randomUUID(), runId: child.envelope.runId,
+    expectedVersion: child.version, lifecycle: { state: "terminal", outcome: "cancelled", endedAt: f.clock.now().toISOString() } }).state, "applied");
+  assert.deepEqual(f.database.authority.dependencies.readiness(runId, "join"), {
+    state: "blocked", childRunId: child.envelope.runId, reason: "child-cancellation-unavailable",
+  });
+  const detail = detailOf(f);
+  assert.equal(detail.header.status, "blocked");
+  assert.deepEqual(detail.timeline.steps?.filter(step => step.childWait).map(step => [step.key, step.state]), [["members", "blocked"]]);
 });
 
 it("serves no cancellation ending for a failed run", async () => {
