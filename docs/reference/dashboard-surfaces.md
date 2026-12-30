@@ -172,8 +172,8 @@ Logs marks later categories and later members of the failed category with no rec
 as Not reached. A parked write carries its separate confirmation state.
 While a run has not ended, the newest event of its current attempt marks the step it has reached.
 An earlier step that is still open then reads Partly recorded, or Not recorded when none of its
-substeps has a record. Each open substep reads Not recorded, or Partly recorded when an earlier
-execution in that attempt was measured. Recorded outcomes and open reviews keep their state.
+substeps has a record. Each open substep reads Not recorded, or Partly recorded when its start or an
+earlier execution in that attempt was recorded. Recorded outcomes and open reviews keep their state.
 A wait on child runs shows when the served step is In progress or Waiting and its substeps alone would
 give another state. That step is the current one, also after a retried child reopens it, and every other
 open step reads as passed. The served timeline does not name the waiting step, so a reopened wait that is

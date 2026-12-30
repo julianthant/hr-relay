@@ -6,7 +6,7 @@ import { requireNative, type TimelineCategory } from "./run-log-identity.js";
 type RunPosition = Pick<RunDetailWire, "header" | "outcome" | "timeline">;
 
 const isOpen = (step: LogTimelineSubstep): boolean => step.state === "pending" || step.state === "active";
-const hasRecord = (step: LogTimelineSubstep): boolean => !isOpen(step) || step.durationLabel !== undefined;
+const hasRecord = (step: LogTimelineSubstep): boolean => step.state !== "pending" || step.durationLabel !== undefined;
 const recordLabel = (recorded: boolean): string => recorded ? "Partly recorded" : "Not recorded";
 
 function waitsOnChildRuns({ state, members }: TimelineCategory): boolean {
