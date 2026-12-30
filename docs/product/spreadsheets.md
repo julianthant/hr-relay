@@ -20,9 +20,9 @@ My team tracks work in spreadsheets, so Relay keeps them in one library instead 
 ## Records
 
 Settings → Records shows what each workflow recorded on each Pacific day.
-Choose dates, a workflow and a result. The dates dropdown offers today, yesterday, the last 7 days,
-the last 30 days, this month, last month and Custom date. Custom date shows a Start and an End field
-on the line under the toolbar: type a date or pick one day from the field's calendar. Choose up to
+Choose dates and any workflows and results. The dates dropdown offers today, yesterday, the last 7 days,
+the last 30 days, this month, last month and Custom date. Custom date opens a Start and an End field
+in a popover at the dates menu: type a date or pick one day from the field's calendar. Choose up to
 31 days through today in Pacific time. Records reads when a date is finished: on leaving the field,
 on Enter or on picking a day. A day the month does not have empties the field and is not read. A
 date Relay cannot use leaves the last result in place and says why.
@@ -45,7 +45,7 @@ when the record started, with the date when several days are chosen. Select a ro
 run in Logs or to copy the run ID. The evidence of a Separations record names the employment record
 number and that of a Work-Study record the position number, with leading zeros; other workflows have no job. Back returns to the same Records filters, even if the Pacific date has changed. Opening
 Records from Settings or Search starts from today again. An
-unreadable-run alert gives the short run ID and the workflow label when available, and Open Logs opens
+unreadable-run alert names the workflow when its label is available, and Open Logs opens
 that run. If Records changes while you page or export, choose Refresh before trying again.
 
 Export offers Excel or CSV for the chosen dates or for the workbook. If no workflow is chosen, the
