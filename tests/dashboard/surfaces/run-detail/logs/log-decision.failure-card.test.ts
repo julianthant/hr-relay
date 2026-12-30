@@ -41,9 +41,9 @@ it("draws every served fact in the mock's order with Retry step and Cancel run",
     assert.ok(order.every((at, index) => at >= 0 && (index === 0 || at > order[index - 1])), `facts out of order: ${order.join(",")}`);
     assert.doesNotMatch(text, /Last completed|Read employee ID/u);
     const table = host.querySelector('form table[aria-label="Recorded field"]');
-    assert.deepEqual([...table?.querySelectorAll('thead th[scope="col"]') ?? []].map(cell => cell.textContent), ["Field", "Value", "Outcome"]);
+    assert.deepEqual([...table?.querySelectorAll('thead th[scope="col"]') ?? []].map(cell => cell.textContent), ["Field", "Value", "Result"]);
     assert.equal(table?.querySelector('tbody th[scope="row"]')?.textContent, "Employee ID");
-    assert.deepEqual([...table?.querySelectorAll<HTMLElement>("tbody td") ?? []].map(cell => [cell.dataset.label, cell.textContent]), [["Value", "field-value-1"], ["Outcome", "Read"]]);
+    assert.deepEqual([...table?.querySelectorAll<HTMLElement>("tbody td") ?? []].map(cell => [cell.dataset.label, cell.textContent]), [["Value", "field-value-1"], ["Result", "Read"]]);
     assert.doesNotMatch(table?.textContent ?? "", /differs|Run|Spreadsheet/u);
     assert.equal(host.querySelectorAll(".log-failed-field, .log-last-completed").length, 0);
     assert.deepEqual(buttons(host), ["Retry step", "Cancel run"]);
