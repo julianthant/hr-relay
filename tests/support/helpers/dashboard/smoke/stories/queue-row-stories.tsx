@@ -48,7 +48,21 @@ const BUTTON_ROWS = [
   ...QUEUE_STORY_MEMBERS.map(member => ({ ...member, actions: queueStoryRow(member.status, member.rowRevision).actions })),
 ];
 
+const SESSION = { state: "present", itemScope: "session", sessionId: "00000000-0000-4000-8000-000000000080",
+  presentation: { layout: "batch", groupInQueue: true, version: 1, startedAt: QUEUE_STORY_NOW } };
+const COMPLETED_MEMBER = queueStoryRow("done", 85, { session: SESSION, title: "Synthetic Sam" });
+const COMPLETED_BATCH = [
+  COMPLETED_MEMBER,
+  queueStoryRow("done", 86, { session: SESSION, title: "Synthetic Casey", actions: [] }),
+  queueStoryRow("done", 87, { session: SESSION, title: "Synthetic Quinn", warnings: { state: "present", count: 1, first: "Checklist not read" } }),
+  queueStoryRow("failed", 88, { session: SESSION, title: "Synthetic Ivy", cardLine: "Employee not found" }),
+  queueStoryRow("partial", 89, { session: SESSION, title: "Synthetic Max" }),
+  queueStoryRow("cancelled", 90, { session: SESSION, title: "Synthetic Alex", cancelledBy: "operator" }),
+];
+
 const INTERACTIONS = {
+  "completed-member": { title: "A completed person with Rerun and Delete run beside other results", render: () =>
+    <QueueStory surfaces={COMPLETED_BATCH} selectedRunId={COMPLETED_MEMBER.runId} openWells={new Set([`batch:${SESSION.sessionId}`])} /> },
   empty: { title: "Day without runs", render: () => <QueueStory surfaces={[]} /> },
   "empty-attention": { title: "No runs need attention", render: () => <QueueStory surfaces={[]} filter={{ kind: "needsYou" }} /> },
   "empty-status": { title: "No matching status", render: () => <QueueStory surfaces={[]} filter={{ kind: "status", word: "running" }} /> },

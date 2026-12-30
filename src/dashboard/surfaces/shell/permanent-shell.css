@@ -108,7 +108,7 @@
   .queue-member:has([aria-pressed="true"]) .queue-row-buttons { transition-property: pointer-events !important; transition-delay: 300ms !important; transition-behavior: allow-discrete !important; }
 }
 :is(.queue-row-lines, .queue-member):has(.queue-row-buttons button) .queue-row-end { visibility: var(--queue-end, visible); }
-[data-queue-member-word] > svg { visibility: var(--queue-mark, inherit); }
+[data-queue-member-word]:not([data-done]) > svg { visibility: var(--queue-mark, inherit); }
 .queue-options-menu.ds-menu-surface { width: 240px; }
 .queue-options-menu .ds-menu-item > svg:not(.ds-menu-check) { width: 14px; height: 14px; }
 .queue-options-value { display: inline-flex; margin-left: auto; align-items: center; gap: 6px; color: var(--ui-secondary); font-size: 13px; line-height: 18px; }
