@@ -799,10 +799,13 @@ The operator writes free text. When a served Queue run is selected, the assistan
 
 ## Settings
 
-Settings is a full-height takeover with its own navigation rail, search, guarded Back to dashboard,
-and body content. The rail remains available while served fields load/fail. Search targets the exact
-field/disclosure, supports keyboard traversal, and announces missing targets. Section scroll positions
-are retained within the mounted page. Unsaved and uncertain settings drafts participate in exit and unload guards.
+Settings is a full-height takeover with its own navigation rail, search, a guarded Back to app
+control and body content. Back to app closes Settings and has the accessible name
+`Back to app, Close settings`. It looks the same under the pointer and shows a focus ring for the
+keyboard. The rail remains available while served fields load/fail. Search
+targets the exact field/disclosure, supports keyboard traversal, and announces missing targets.
+Section scroll positions are retained within the mounted page. Unsaved and uncertain settings drafts
+participate in exit and unload guards.
 
 | Group | Pages |
 | --- | --- |

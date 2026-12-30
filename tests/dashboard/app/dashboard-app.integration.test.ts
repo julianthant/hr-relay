@@ -139,11 +139,11 @@ afterEach_m1(_afterEachFixture0);
       },
     }, served => servedWorkflowComposition(servedFixtureSources(served)), "sample");
     await click(button("Settings"));
-    await click(button("Close settings"));
+    await click(button("Back to app, Close settings"));
     await click(workflowButton("Separations"));
     assert_m1.equal(workflowButton("Separations").getAttribute("aria-current"), "page");
     await click(button("Settings"));
-    await click(button("Close settings"));
+    await click(button("Back to app, Close settings"));
     assert_m1.equal(workflowButton("Separations").getAttribute("aria-current"), "page");
     assert_m1.equal(button("Add workers").disabled, true);
     assert_m1.ok(document.querySelector('[aria-label="Sample dashboard is read-only."]'));
@@ -183,7 +183,7 @@ afterEach_m1(_afterEachFixture0);
     await click(button("Settings"));
     assert_m1.match(document.body.textContent ?? "", /Dashboard environment is unavailable/u);
     assert_m1.doesNotMatch(document.body.textContent ?? "", /Sign in to save appearance preferences/u);
-    await click(button("Close settings"));
+    await click(button("Back to app, Close settings"));
     await click(button("Sessions console"));
     assert_m1.match(document.body.textContent ?? "", /Dashboard environment is unavailable/u);
     assert_m1.equal(button("Remove worker").disabled, true);
@@ -330,7 +330,7 @@ afterEach_m1(_afterEachFixture0);
   it_m1("Close settings closes Settings opened from the Run dialog and keeps the dialog's route", async () => {
     await mount("?day=" + FIXTURE_DAY_WIRE_m1.day + "&start=1&settings=account&settingsFrom=run");
     assert_m1.ok(document.querySelector('nav[aria-label="Settings sections"]'));
-    await click(button("Close settings"));
+    await click(button("Back to app, Close settings"));
     const route = parseRoute_m1(location.search);
     assert_m1.equal(route.settings, undefined);
     assert_m1.equal(route.settingsFrom, undefined);
@@ -351,7 +351,7 @@ afterEach_m1(_afterEachFixture0);
     assert_m1.ok(document.querySelector('[aria-label="Settings"]'));
     assert_m1.equal(document.querySelector('[aria-label="Session actions"]') === null, true);
     const cursor = Number(Reflect.get(Object(window.history.state), "hrDashboardRouteCursor"));
-    await click(button("Close settings"));
+    await click(button("Back to app, Close settings"));
     assert_m1.equal(new URLSearchParams(location.search).has("settings"), false);
     assert_m1.equal(new URLSearchParams(location.search).has("archive"),false);
     assert_m1.equal(new URLSearchParams(location.search).has("explore"),false);
@@ -388,7 +388,7 @@ try {
   await click(account()!);
   await click(button("Discard changes"));
   assert_m1.equal(new URLSearchParams(location.search).get("settings"), "account");
-  await click(button("Close settings"));
+  await click(button("Back to app, Close settings"));
   assert_m1.equal(new URLSearchParams(location.search).has("settings"),false);
 
 } finally {
@@ -406,7 +406,7 @@ try {
   assert_m1.deepEqual([...document.querySelectorAll('nav[aria-label="Settings sections"] a')].map(link => link.getAttribute("href")),
     ["general", "account", "spreadsheets", "records", "explorer", "activity", "keyboard"].map(id => `?settings=${id}`));
   assert_m1.equal(document.querySelector('nav[aria-label="Settings sections"] a[href="?settings=subscription"]') === null, true);
-  await click(button("Close settings"));
+  await click(button("Back to app, Close settings"));
   assert_m1.equal(parseRoute_m1(location.search).archive, undefined);
   assert_m1.equal(parseRoute_m1(location.search).settings, undefined);
   assert_m1.ok(document.querySelector('[data-demo-row-id]'));

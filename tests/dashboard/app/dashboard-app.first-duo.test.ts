@@ -71,7 +71,7 @@ it.each(["cancel", "commit", "cancel-back"])("keeps the launch workspace mounted
     await click(outcome === "commit" ? "Use this key" : "Cancel setup");
     await vi.waitFor(() => assert.ok(button(outcome === "commit" ? "Rename Test key" : "Set up Duo")));
     assert.ok(app.host.querySelector(".dashboard-shell") === workspace);
-    await click("Close settings");
+    await click("Back to app, Close settings");
     await vi.waitFor(() => assert.ok(document.querySelector(".launch-dialog")));
     assert.equal(app.calls.length, 2);
     assert.equal(app.paths.includes("/api/v1/commands"), false);
@@ -336,7 +336,7 @@ it("ignores a late first Duo operation after leaving Account", async () => {
     await vi.waitFor(() => assert.equal(button("Set up Duo").disabled, false));
     await click("Set up Duo");
     assert.deepEqual(app.calls, [["begin", {}]]);
-    await click("Close settings");
+    await click("Back to app, Close settings");
     await act(async () => app.late.resolve(Response.json(ready)));
     assert.equal(app.host.querySelector(".hub-duo-setup") === null, true);
     assert.deepEqual(app.calls, [["begin", {}]]);
