@@ -350,6 +350,10 @@ own roots when the active browser root is exactly the one Development uses for t
 classification and before the workspace opens. An empty registry stops the launch before the CLI can start or resume workspace creation.
 The launcher acts only for the copy's sole registered person while they are selected and their sign-up is complete. Several people, a stale selection, a wiped person, an open sign-out or a
 held person get the workspace's own refusal. Every guarded start checks admission holds and saved paths before comparing browser roots.
+An upgraded copy can first clear saved paths outside its workspace through one audited settings command. The person's startup standing must be
+open, the active browser root must still be Development's, and the latest stored upgrade must reach the current schema and name a backup
+inside the copy. That backup must pass full verification and match the stored digest, generation, source fingerprint and plan. The
+launcher then repeats the ordinary checks. It never reads or remaps the outside location.
 Only a shutdown hold can remain. Saved folders and the tracker must use canonical paths inside the copy. Existing directories along each
 path must pass the same ancestry checks as the copy. The tracker can be absent or a regular file with one link. Missing folders are
 allowed. The default extension still comes from the installation. Starts without the flag skip this step. Every other outside browser root still fails with `PROFILE_BROWSER_ROOT_REFUSED`.

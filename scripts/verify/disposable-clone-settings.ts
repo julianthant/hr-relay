@@ -11,11 +11,16 @@ import { noSymlinkAncestry } from "../../src/backend/storage/configuration/crede
 import { createCredentialStore } from "../../src/backend/storage/configuration/credential-store.js";
 import { AuthorityDatabase } from "../../src/backend/storage/sqlite/authority-database.js";
 import type { AuthorityRepositories } from "../../src/backend/storage/sqlite/authority-repositories.js";
+import { verifyStoppedBackupManifestAtPath } from "../../src/backend/storage/sqlite/backup-service.js";
+import { CURRENT_AUTHORITY_SCHEMA_VERSION, deriveAuthorityUpgradePlanDigest } from "../../src/backend/storage/sqlite/migrations.js";
+import { hasUnprovedSourceClosure } from "../../src/backend/storage/source-closure.js";
+import type { AuthorityForwardUpgradeRecord } from "../../src/models/config/authority.js";
 import type { CredentialStore } from "../../src/models/config/credential-store.js";
 import type { HostConfigFacts } from "../../src/models/config/host-display.js";
 import { deriveSettingsPatchFingerprint, mergeSettingsPatch, SettingsPatchSchema, type SettingsFileRecord, type SettingsPatch } from "../../src/models/config/settings.js";
 import { systemIdFactory } from "../../src/rules/identity/identifiers.js";
 import { LOCAL_OPERATOR_ACTOR_ID } from "../../src/rules/identity/ids.js";
+import { authorityUpgradeJournalOf } from "../../src/rules/storage/upgrade-journal.js";
 import { systemClock } from "../../src/rules/time/clock.js";
 
 const SAVED_PATHS = ["reportsDir", "downloadsDir", "onboardingDocsDir", "i9CheckTrackerPath", "duoExtensionDir"] as const;
@@ -73,19 +78,25 @@ function withCloneAuthority<Result>({ person, workspace, host, owner }: CloneTar
   } finally { authority.close(); }
 }
 
-export function rebaseCloneSettings(target: CloneTarget): readonly string[] {
+function outsideSavedPaths(saved: SettingsFileRecord, workspace: string) {
+  return SAVED_PATHS.filter(key => {
+    const location = saved.settings.paths?.[key];
+    return location !== undefined && !within(workspace, location);
+  });
+}
+
+export function rebaseCloneSettings(target: CloneTarget, check?: typeof checkCopyPaths): readonly string[] {
   return withCloneAuthority(target, (opened, credentials) => {
     const { authority, workspace, owner } = opened;
     const saved = readBootSettings(authority.authority);
-    const outside = SAVED_PATHS.filter(key => {
-      const location = saved.settings.paths?.[key];
-      return location !== undefined && !within(workspace, location);
-    });
+    const outside = outsideSavedPaths(saved, workspace);
     const patch = outside.length > 0 ? SettingsPatchSchema.parse(Object.fromEntries(outside.map(key => [`paths.${key}`, { clear: true }]))) : undefined;
     const clone = { ...opened, saved, patch };
     authority.withAuthorityTransaction(repositories => {
       if (repositories.runtimeConfig.get() === undefined) throw new Error(`${owner}-active-settings-required`);
-      activateCloneSnapshot(clone, repositories, admitCloneSettings(clone, repositories));
+      const resolved = admitCloneSettings(clone, repositories);
+      check?.(resolved, owner);
+      activateCloneSnapshot(clone, repositories, resolved);
       clearSavedPaths(clone, credentials);
     });
     return outside;
@@ -111,8 +122,46 @@ function checkCopyPaths(resolved: ReturnType<typeof admitCloneSettings>, owner: 
   }
 }
 
-export function adoptCopiedBrowserRoot({ sourceWorkspace, ...target }: CloneTarget & Readonly<{ sourceWorkspace: string }>): boolean {
-  const copied = join(sourceWorkspace, relative(target.workspace, target.person.stateRoot), "browsers");
+type CopiedTarget = CloneTarget & Readonly<{ sourceWorkspace: string }>;
+
+function copiedBrowserRoot({ sourceWorkspace, workspace, person }: CopiedTarget): string {
+  return join(sourceWorkspace, relative(workspace, person.stateRoot), "browsers");
+}
+
+function copyUpgradeRecord(target: CopiedTarget): AuthorityForwardUpgradeRecord | undefined {
+  return withCloneAuthority(target, ({ authority, workspace }) => authority.withAuthorityReadSnapshot(() => {
+    const repositories = authority.authority;
+    if (outsideSavedPaths(readBootSettings(repositories), workspace).length === 0 || repositories.runtimeConfig.get() === undefined
+      || activeSettingsConfig(repositories).paths.browserProfileRoot !== copiedBrowserRoot(target)) return undefined;
+    const journal = authorityUpgradeJournalOf(authority.custody.readProfileResourceCustody().upgrades);
+    const record = journal.journal === "settled" ? journal.latestForward : undefined;
+    if (record?.toSchemaVersion !== CURRENT_AUTHORITY_SCHEMA_VERSION) return undefined;
+    return dirname(record.backup.manifestPath) === join(target.person.stateRoot, "backups", "authority") ? record : undefined;
+  }));
+}
+
+function verifyUpgradeBackup({ person, owner }: CloneTarget, record: AuthorityForwardUpgradeRecord): void {
+  const { backup, fromSchemaVersion, planDigest, upgradeId } = record;
+  try {
+    const { manifest } = verifyStoppedBackupManifestAtPath(person, backup.manifestPath);
+    if (manifest.sha256 !== backup.sha256 || manifest.authorityGeneration !== backup.authorityGeneration
+      || manifest.schemaVersion !== fromSchemaVersion || manifest.authorityContentFingerprint !== upgradeId
+      || planDigest !== deriveAuthorityUpgradePlanDigest(fromSchemaVersion, upgradeId)) throw new Error("copy-upgrade-backup-mismatch");
+  } catch (cause) {
+    if (hasUnprovedSourceClosure(cause)) throw cause;
+    throw new Error(`${owner}-upgrade-backup-unverified`, { cause });
+  }
+}
+
+export function rebaseUpgradedCopy(target: CopiedTarget): readonly string[] {
+  const record = copyUpgradeRecord(target);
+  if (record === undefined) return [];
+  verifyUpgradeBackup(target, record);
+  return rebaseCloneSettings(target, checkCopyPaths);
+}
+
+export function adoptCopiedBrowserRoot(target: CopiedTarget): boolean {
+  const copied = copiedBrowserRoot(target);
   return withCloneAuthority(target, opened => opened.authority.withAuthorityTransaction(repositories => {
     const clone = { ...opened, saved: readBootSettings(repositories), patch: undefined };
     const resolved = admitCloneSettings(clone, repositories);
