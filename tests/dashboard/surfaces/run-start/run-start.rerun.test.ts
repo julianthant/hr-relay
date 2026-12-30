@@ -45,6 +45,15 @@ async function openOneClick(served: Partial<DashboardClient>, extra: Readonly<{ 
   return { dialog, plans, commands, drawnAtCommand, applied, previews };
 }
 
+it("starts Rerun directly under its stage tabs and keeps the Options group named", async () => {
+  const { dialog } = await openOneClick({}, { rerunInOneClick: false });
+  const next = () => document.querySelector('[aria-label="Run configuration path"]')?.nextElementSibling;
+  assert.equal(next()?.getAttribute("data-slot"), "dialog-body");
+  await dialog.press("Next");
+  assert.equal(next()?.getAttribute("data-slot"), "dialog-body");
+  assert.ok(document.querySelector('[role="region"][aria-label="Options"]'));
+});
+
 it.each([true, false])("returns from missing Duo to explicit rerun review with one-click eligibility %s", async rerunInOneClick => {
   const pending = Promise.withResolvers<typeof h.READY>();
   const refreshed = Promise.withResolvers<typeof h.READY>();

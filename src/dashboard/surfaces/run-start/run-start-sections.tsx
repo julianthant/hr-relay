@@ -1,13 +1,11 @@
 import type { ComponentProps } from "react";
-import { TriangleAlert } from "lucide-react";
-import { FailureNotice, NoticeLine } from "../../ds/primitives/failure-notice.js";
+import { FailureNotice } from "../../ds/primitives/failure-notice.js";
 import { RunList, RunListRow } from "../../ds/primitives/run-list.js";
-import { Banner, Button, Tooltip, DialogBody, KeyValueList, Skeleton, Table, TBody, TD, TH, THead, TR } from "../../ds/ui.js";
+import { Banner, DialogBody, KeyValueList, Skeleton, Table, TBody, TD, TH, THead, TR } from "../../ds/ui.js";
 import { SYSTEM_NAME } from "../../../models/dashboard/status-vocabulary.js";
 import { LoadingRegion } from "../shared/loading/loading.js";
 import type { RunCheckRow } from "./run-checks-model.js";
 import { RunChecksStage } from "./run-checks.js";
-import type { RunStartNoticeText } from "./run-start-launch-view.js";
 import type { RunDialogView } from "./run-dialog-view.js";
 import * as launchDraft from "./run-launch-draft-model.js";
 import * as launchOptions from "./run-launch-draft-options.js";
@@ -125,10 +123,6 @@ function StartOptions({ view, actions }: { view: RunDialogView; actions: Section
     </>} />;
 }
 
-function omittedText(steps: readonly string[]): string {
-  return steps.length === 0 ? "no steps" : steps.join(", ");
-}
-
 function SkippedWorkbookRows({ view }: { view: RunDialogView }) {
   const { savedRows: { workbookRows }, preview } = view.input;
   if (workbookRows.state !== "ready") return null;
@@ -144,32 +138,6 @@ function SkippedWorkbookRows({ view }: { view: RunDialogView }) {
   </section>;
 }
 
-function PlanSection({ view }: { view: RunDialogView }) {
-  const { expiredPlan, omissionMismatch, sentOmittedSteps, planOmittedSteps } = view;
-  return <section id="run-start-plan" aria-label="Plan" className="flex flex-col gap-[var(--ds-space-cozy)]">
-    {expiredPlan && <p className="text-body text-ui-secondary">The plan expired and was rebuilt. Review it again.</p>}
-    {omissionMismatch && <FailureNotice form="row" sentence={`You omitted ${omittedText(sentOmittedSteps)}, but the plan omits ${omittedText(planOmittedSteps)}.`} />}
-  </section>;
-}
-
-export function RunStartNotice({ view, notice, onGoToQueue }: {
-  view: RunDialogView; notice: RunStartNoticeText | null; onGoToQueue: () => void;
-}) {
-  const { unanswered, error, planRefusal } = view;
-  const { name, sentence, prefix, queue } = planRefusal ?? {};
-  return <div className="flex min-h-[60px] shrink-0 flex-col gap-2 px-5 pt-3">
-    {unanswered && <Banner form="row" title="The run may have started, check the Queue first" />}
-    {error !== null && <FailureNotice form="row" sentence={error} />}
-    {name !== undefined ? <NoticeLine live="alert" form="row" icon={<TriangleAlert className="text-ui-muted" />}
-      title={<span className="flex gap-1 whitespace-nowrap">{prefix && `${sentence} `}<Tooltip content={name} variant="wrap" whenCut>
-        <span role="group" aria-label={name} tabIndex={0} className="ds-focus truncate">{name}</span>
-      </Tooltip>{!prefix && ` ${sentence}`}</span>}
-      action={queue && <Button size="sm" variant="link" onClick={onGoToQueue}>Go to queue</Button>} />
-      : planRefusal && <FailureNotice form="row" sentence={planRefusal.sentence} />}
-    {notice !== null && <FailureNotice form="row" {...notice} />}
-  </div>;
-}
-
 export function RunStartSections({ view, actions, reportRef }: { view: RunDialogView; actions: SectionActions; reportRef?: ComponentProps<typeof DialogBody>["ref"] }) {
   const { input, stepsView, currentStage, isRerun, steps, checks, onLastStage, warning, plan, showInput, showSteps, showChecks } = view;
   const { update, fixCheck, recheck } = actions;
@@ -179,7 +147,7 @@ export function RunStartSections({ view, actions, reportRef }: { view: RunDialog
   return (
     <DialogBody key={currentStage} ref={reportRef} className="launch-content @container">
       <SourceNotices view={view} actions={actions} />
-      <div className="launch-sections">
+      <section className="launch-sections" {...(onLastStage && plan !== null ? { id: "run-start-plan", "aria-label": "Plan" } : {})}>
         {showInput && <RunStartInput view={input} referencesOnly={isRerun} update={update} />}
         {onLastStage && <RepeatWarning view={view} stepLabel={stepLabel} />}
         {onLastStage && isRerun && warning === null && <FiledBySource view={view} stepLabel={stepLabel} />}
@@ -187,9 +155,8 @@ export function RunStartSections({ view, actions, reportRef }: { view: RunDialog
         {showSteps && workflow !== undefined && <RunStartSteps view={stepsView} workflow={workflow} isRerun={isRerun} sending={sending} stepLabel={stepLabel} update={update} />}
         {showChecks && <RunChecksStage checks={checks} onFix={fixCheck} onRecheck={recheck} />}
         {onLastStage && lastStageFacts.length > 0 && <KeyValueList items={lastStageFacts} />}
-        {onLastStage && plan !== null && <PlanSection view={view} />}
         {onLastStage && <SkippedWorkbookRows view={view} />}
-      </div>
+      </section>
     </DialogBody>
   );
 }
