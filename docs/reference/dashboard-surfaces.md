@@ -925,7 +925,10 @@ A fresh read can confirm only a retained applied reply for the original command.
 protected revision, credential identities and submitted changes must all match. A lost reply
 leaves the save unconfirmed even if another command saved identical values. Reload shows
 current settings without settling that attempt. Retry appears only when a retained reply
-can be checked and makes one fresh read without sending the command again. While an Account
+can be checked and makes one fresh read without sending the command again. It stays available
+while the original workspace cannot read the credential store, and each failed Retry is
+announced as a new row. The credential row stands above any other failed save, so an ordinary
+refusal, a conflict or an Account detail that was not saved keeps its own row. While an Account
 save waits for a refresh, both credential pencils stay locked.
 
 Paths retains native pickers for ordinary document, download, and report folders. Runtime state
