@@ -120,15 +120,23 @@ const childWaitGateLeaf = compileWorkflow(defineWorkflow({ ...common, id: "fixtu
     })) };
   } }));
 
-export function childWaitModules(mode: "gate" | "blocked" | "manual" | "manual-recovery") {
+export function childWaitModules(mode: "gate" | "blocked" | "manual" | "manual-recovery" | "review-recovery") {
   const middle = compileWorkflow(defineWorkflow({ ...common, id: `fixture-child-wait-${mode}-middle`, code: "fwm",
-    steps: ({ delegate, result }) => {
+    steps: ({ delegate, gate, result }) => {
       const child = delegate({ id: "child", target: mode === "gate"
         ? { id: childWaitGateLeaf.descriptor.id, input: Plan1Input, result: Plan1Output } : leaf,
         edgeId: "child", cardinality: "one", await: "terminal", join: "one",
-        policy: { ...policy, onChildFailed: mode === "manual-recovery" ? "fail-parent" : "block-parent", afterChildRetry: mode.startsWith("manual") ? "manual-parent-resume" : "resume-parent" } }, [],
+        policy: { ...policy, onChildFailed: mode.endsWith("recovery") ? "fail-parent" : "block-parent",
+          afterChildRetry: mode === "manual" || mode.endsWith("recovery") ? "manual-parent-resume" : "resume-parent" } }, [],
       { bind: ({ input }) => input, deriveChildItemId: (_input, identity) => identity.canonicalItemId });
-      return { steps: [[{ key: "child", label: "Child" }, [child]]], result: result(Plan1Input, [], ({ input }) => input) };
+      if (mode !== "review-recovery") {
+        return { steps: [[{ key: "child", label: "Child" }, [child]]], result: result(Plan1Input, [], ({ input }) => input) };
+      }
+      const review = gate({ id: "review", label: "Review", result: z.strictObject({ approved: z.boolean() }) }, [child]);
+      const next = delegate({ id: "next", target: leaf, edgeId: "next", cardinality: "one", await: "terminal", join: "one", policy }, [review],
+        { bind: ({ input }) => ({ ...input, emplId: EidSchema.parse("10800002") }), deriveChildItemId: (_input, identity) => identity.canonicalItemId });
+      return { steps: [[{ key: "child", label: "Child" }, [child]], [{ key: "review", label: "Review" }, [review]],
+        [{ key: "next", label: "Next" }, [next]]], result: result(Plan1Input, [next], ({ input }) => input) };
     } }));
   const root = compileWorkflow(defineWorkflow({ ...common, id: `fixture-child-wait-${mode}-root`, code: "fwr",
     steps: ({ delegate, result }) => {
