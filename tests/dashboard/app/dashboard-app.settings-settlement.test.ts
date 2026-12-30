@@ -236,7 +236,7 @@ describe("real mounted dashboard through the typed mock transport", () => {
       assert.equal(toasts().length, 0);
     }, { timeout: 8000, interval: 50 });
     const press = async (label: string) => {
-      const button = h.host.querySelector<HTMLButtonElement>(`button[aria-label="${label}"]`);
+      const button = h.host.querySelector<HTMLButtonElement>(`button[aria-label$="${label}"]`);
       assert.ok(button, label);
       await act(async () => button.click());
       await settle();
