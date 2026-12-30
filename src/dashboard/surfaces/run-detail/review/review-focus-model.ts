@@ -56,14 +56,14 @@ function ownsRecovery(body: HTMLElement | null, dialog: Element | null) {
 
 function recoverControl(body: HTMLElement | null, control: RefObject<FocusedControl | undefined>, discarded: boolean) {
   const held = control.current;
-  if (!held || held.target === document.activeElement) return;
-  const { id, target, dialog, lostWhileDisabled } = held;
+  if (!held) return;
+  const { id, target, dialog } = held;
+  if (target.matches(":disabled")) held.lostWhileDisabled = true;
+  if (target === document.activeElement) return;
   control.current = undefined;
-  if (!ownsRecovery(body, dialog)) return;
-  const disabled = target.matches(":disabled");
-  if (target.isConnected && !disabled && !lostWhileDisabled) return;
+  if (!ownsRecovery(body, dialog) || (target.isConnected && !held.lostWhileDisabled)) return;
   if (discarded || target.matches('[aria-label="Record selection"] [role="checkbox"]')) focusRecord(body, id, HEADING, true);
-  else if (target.isConnected && disabled) control.current = held;
+  else control.current = held;
 }
 
 function useRecordFocus(first: string | undefined) {

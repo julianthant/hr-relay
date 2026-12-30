@@ -616,7 +616,8 @@ remain visible until the operator discards them. Footer Discard and Ctrl+Z resto
 selected set. If Discard disables or removes the focused button and focus falls back to the
 dialog, focus returns to the last focused record heading so Ctrl+Z works once Discard finishes.
 If the operator tabs to **Record N needs review** while Discard refreshes the records and the
-refresh removes that button, focus returns to that record’s heading. Moving to a control that
+refresh removes that button, focus returns to that record’s heading. When Discard covers several
+records, focus returns once the last one finishes. Moving to a control that
 remains available, including Close, takes precedence after Discard or Undo. Deselecting every record alone leaves the editor open.
 
 The failed child’s Logs body offers Retry when the server allows it. When changed record evidence invalidates
