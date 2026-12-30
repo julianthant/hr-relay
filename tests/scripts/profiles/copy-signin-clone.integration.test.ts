@@ -19,14 +19,12 @@ import { createCredentialStore } from "../../../src/backend/storage/configuratio
 import { startupStandingForProfile } from "../../../src/backend/storage/maintenance/startup-person-stores.js";
 import { advanceStartupStanding, startupStandingsFor } from "../../../src/backend/storage/maintenance/startup-standing.js";
 import { upgradeProfileAtStartup } from "../../../src/backend/storage/maintenance/upgrade.js";
-import { AuthorityDatabase } from "../../../src/backend/storage/sqlite/authority-database.js";
-import type { AuthorityRepositories } from "../../../src/backend/storage/sqlite/authority-repositories.js";
 import { parseBackupManifestFile } from "../../../src/backend/storage/sqlite/backup-service.js";
 import type { ProfileRegistryDocument } from "../../../src/models/profiles/profile.js";
 import { IsoInstantSchema } from "../../../src/rules/identity/ids.js";
 import { systemClock } from "../../../src/rules/time/clock.js";
 import { createBoundProfileFixture, prepareUnenrolledPredecessor } from "../../support/helpers/admission-fixture.js";
-import { activeState, holdAdmission, queueCopiedRuns, saveSettings } from "../../support/helpers/backend/copied-profile-settings.js";
+import { activeState, assertSettingsWrites, holdAdmission, queueCopiedRuns, saveSettings } from "../../support/helpers/backend/copied-profile-settings.js";
 import { persistRegistry } from "../../support/helpers/backend/historical-profile.js";
 import { storageTree } from "../../support/helpers/integration/storage-recovery-fixture.js";
 
@@ -103,38 +101,8 @@ async function start(prepareCopySignin: ((machine: RuntimeAdmission) => void) | 
   });
 }
 
-function countAttempts(repositories: AuthorityRepositories, attempts: { inserts: number; activations: number }): AuthorityRepositories {
-  const { configSnapshots, runtimeConfig } = repositories;
-  return {
-    ...repositories,
-    configSnapshots: {
-      ...configSnapshots,
-      insert(input) {
-        attempts.inserts++;
-        return configSnapshots.insert(input);
-      },
-    },
-    runtimeConfig: {
-      ...runtimeConfig,
-      activate(input) {
-        attempts.activations++;
-        return runtimeConfig.activate(input);
-      },
-    },
-  };
-}
-
 function assertAdoptionAttempts(machine: RuntimeAdmission, expected: 0 | 1): void {
-  const attempts = { inserts: 0, activations: 0 };
-  const open = AuthorityDatabase.open.bind(AuthorityDatabase);
-  using _opening = vi.spyOn(AuthorityDatabase, "open").mockImplementation((...args) => {
-    const database = open(...args);
-    const transaction = database.withAuthorityTransaction.bind(database);
-    database.withAuthorityTransaction = work => transaction(repositories => work(countAttempts(repositories, attempts)));
-    return database;
-  });
-  try { adoptDisposableCopy(machine); }
-  finally { assert.deepEqual(attempts, { inserts: expected, activations: expected }); }
+  assertSettingsWrites(() => adoptDisposableCopy(machine), expected, 0);
 }
 
 async function refuseLaunch(profileId: string, message: string): Promise<ReturnType<typeof readActive>> {
@@ -483,6 +451,54 @@ it("clears outside saved paths once after the copy's own upgrade and leaves the 
     assert.deepEqual(storageTree(installed), source);
     assert.deepEqual(storageTree(outside), external);
   }, "shutdown", workspace => ({ ...outsideSettings(join(dirname(workspace), "copy-external"), keys), downloadsDir: join(workspace, "kept") }), restoreSchema65);
+});
+
+it("resets external downloads once after stopping between upgrade and adoption", async () => {
+  let original: ReturnType<typeof activeState> | undefined;
+  await withStoppedCopy(async ({ profileId, root, installed }) => {
+    const outside = join(root, "copy-external"), downloads = join(outside, "downloadsDir");
+    writeFileSync(join(downloads, "original"), "untouched");
+    const source = storageTree(installed), external = storageTree(outside);
+    let stopped: typeof original, adopted: typeof original, backup: ReturnType<typeof storageTree> | undefined;
+    for (const stage of ["upgrade", "adopt", "reopen"]) {
+      await withoutAccess(outside, () => start(machine => {
+        const before = readActive(machine, profileId);
+        const directory = dirname(upgradeBackup(machine, profileId).manifestPath);
+        if (stage === "upgrade") {
+          assert.equal(before.saved.paths?.downloadsDir, downloads);
+          assert.deepEqual(before.runs, original?.runs);
+          assert.deepEqual(before.history, original?.history);
+          assert.equal(before.upgrades.at(-1)?.phase, "settled");
+          stopped = before;
+          backup = storageTree(directory);
+          return;
+        }
+        assert.ok(stopped);
+        assert.deepEqual(before, stage === "adopt" ? stopped : adopted);
+        assert.deepEqual(storageTree(directory), backup);
+        if (stage === "adopt") assertSettingsWrites(() => adoptDisposableCopy(machine), 2, 1);
+        else assertAdoptionAttempts(machine, 0);
+        mount(machine);
+        const after = readActive(machine, profileId);
+        assert.equal(after.saved.paths?.downloadsDir, undefined);
+        assert.equal(after.paths.downloadsDir, join(machine.stateRoot, "profiles", profileId, "files", "downloads"));
+        assert.equal(after.revision, stopped.revision + 1);
+        assert.ok(after.history?.command && after.history.audit);
+        assert.notEqual(after.history.current.commandId, stopped.history?.current.commandId);
+        assert.deepEqual(after.runs, stopped.runs);
+        assert.deepEqual(after.upgrades, stopped.upgrades);
+        if (stage === "adopt") adopted = after;
+        else assert.deepEqual(after, adopted);
+        assert.deepEqual(storageTree(directory), backup);
+      }, () => undefined));
+      assert.deepEqual(storageTree(installed), source);
+      assert.deepEqual(storageTree(outside), external);
+    }
+    assert.ok(adopted);
+  }, "shutdown", workspace => outsideSettings(join(dirname(workspace), "copy-external"), ["downloadsDir"]), source => {
+    original = activeState(source.admission);
+    restoreSchema65(source);
+  });
 });
 
 type Gate = Readonly<{ when: string; refusal: string | undefined; close: (copied: Readonly<{ machine: RuntimeAdmission; profileId: string; root: string }>) => () => void }>;

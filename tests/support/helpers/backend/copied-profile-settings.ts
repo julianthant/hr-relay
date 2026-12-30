@@ -1,6 +1,8 @@
 import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
 import { join } from "node:path";
+import { vi } from "vitest";
+import type { AuthorityRepositories } from "../../../../src/backend/storage/sqlite/authority-repositories.js";
 import { resolveConfigWithProvenance } from "../../../../src/backend/app/config/resolve.js";
 import { executeSettingsCommand } from "../../../../src/backend/runs/commands/settings-command.js";
 import { createSettingsApplicationExecutor } from "../../../../src/backend/runs/commands/settings-service.js";
@@ -89,7 +91,48 @@ export function activeState(person: RuntimeAdmission) {
       };
       return { history, paths: activeSettingsConfig(authority.authority).paths, saved: saved.settings, revision: saved.revision,
         active: authority.authority.runtimeConfig.get(), admission: authority.authority.runs.admission(),
-        runs: authority.authority.runs.listNonTerminal() };
+        upgrades: authority.custody.readProfileResourceCustody().upgrades, runs: authority.authority.runs.listNonTerminal() };
     });
   } finally { authority.close(); }
+}
+
+function countAttempts(repositories: AuthorityRepositories, attempts: { inserts: number; activations: number; audits: number }): AuthorityRepositories {
+  const { configSnapshots, runtimeConfig, commandAudits } = repositories;
+  return {
+    ...repositories,
+    commandAudits: {
+      ...commandAudits,
+      insert(input) {
+        attempts.audits++;
+        return commandAudits.insert(input);
+      },
+    },
+    configSnapshots: {
+      ...configSnapshots,
+      insert(input) {
+        attempts.inserts++;
+        return configSnapshots.insert(input);
+      },
+    },
+    runtimeConfig: {
+      ...runtimeConfig,
+      activate(input) {
+        attempts.activations++;
+        return runtimeConfig.activate(input);
+      },
+    },
+  };
+}
+
+export function assertSettingsWrites(adopt: () => void, snapshots: number, audits: number): void {
+  const attempts = { inserts: 0, activations: 0, audits: 0 };
+  const open = AuthorityDatabase.open.bind(AuthorityDatabase);
+  using _opening = vi.spyOn(AuthorityDatabase, "open").mockImplementation((...args) => {
+    const database = open(...args);
+    const transaction = database.withAuthorityTransaction.bind(database);
+    database.withAuthorityTransaction = work => transaction(repositories => work(countAttempts(repositories, attempts)));
+    return database;
+  });
+  try { adopt(); }
+  finally { assert.deepEqual(attempts, { inserts: snapshots, activations: snapshots, audits }); }
 }
