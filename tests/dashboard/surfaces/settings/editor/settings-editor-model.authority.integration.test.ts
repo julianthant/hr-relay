@@ -462,6 +462,7 @@ it.each([
       assert.equal(executor.resolve(id, false, scope, proof), undefined);
       await act(async () => h.controller().reload());
       assert.equal(control().locked, true);
+      if (problem === "missing") assert.equal(control().verification?.retry, undefined);
       assert.equal(retained()?.outcome?.kind, "uncertain");
     }
   }

@@ -324,4 +324,74 @@ describe("real mounted dashboard through the typed mock transport", () => {
     assert.notEqual(commands[0]?.commandId, commands[1]?.commandId);
     assert.doesNotMatch(document.body.textContent ?? "", /unconfirmed|Retry exact attempt|outcome is uncertain/u);
   });
+
+  it.each(["credential", "ordinary"] as const)("shows a held credential save and a refused ordinary save together when the %s reply settles first", async first => {
+    const authority = await syntheticSettingsAuthority();
+    disposers.push(authority.close);
+    const sent: ReturnType<typeof CommandRequestSchema.parse>[] = [];
+    const replies = { credential: Promise.withResolvers<void>(), ordinary: Promise.withResolvers<void>() };
+    disposers.push(() => {
+      replies.credential.resolve();
+      replies.ordinary.resolve();
+    });
+    const h = await mount({ accountless: true, search: "settings=credentials", settingsRead: authority.read, command: async body => {
+      const command = CommandRequestSchema.parse(body);
+      sent.push(command);
+      if (command.type === "apply-protected-settings") {
+        await replies.credential.promise;
+        throw new Error("Synthetic lost response");
+      }
+      if (sent.length > 2) return Response.json(authority.execute(command));
+      await replies.ordinary.promise;
+      return Response.json({ state: "rejected", commandId: command.commandId, code: "not-editable", message: "Synthetic refusal" });
+    } });
+    const hold = "Could not confirm the save";
+    const refusal = "Settings not saved";
+    const rows = () => [...h.host.querySelectorAll(".settings-save-problem")];
+    const settledRows = (expected: readonly string[]) => vi.waitFor(async () => {
+      await settle();
+      assert.deepEqual(rows().map(row => row.textContent), expected);
+    }, { timeout: 5000 });
+    const open = async (section: string) => {
+      const link = h.host.querySelector<HTMLAnchorElement>(`nav[aria-label="Settings sections"] a[href="?settings=${section}"]`);
+      assert.ok(link);
+      await act(async () => link.click());
+      await settle();
+    };
+    const toggle = async () => {
+      const input = h.host.querySelector<HTMLInputElement>('[data-settings-path="preferences.preventSleepWhileRunning"] input');
+      assert.ok(input);
+      await act(async () => input.click());
+      await settle();
+    };
+    await editField(h.host, "UCSD username", "Synthetic credential");
+    assert.equal(sent.length, 1);
+    await open("general");
+    const leave = [...document.querySelectorAll("button")].find(node => node.textContent === "Discard changes");
+    assert.ok(leave);
+    await act(async () => leave.click());
+    await settle();
+    await toggle();
+    assert.deepEqual(sent.map(command => command.type), ["apply-protected-settings", "apply-settings"]);
+    assert.equal(rows().length, 0);
+    await act(async () => replies[first].resolve());
+    await settledRows([first === "credential" ? hold : refusal]);
+    const [earlier] = rows();
+    assert.ok(earlier);
+    await act(async () => replies[first === "credential" ? "ordinary" : "credential"].resolve());
+    await settledRows([hold, refusal]);
+    assert.equal(earlier.isConnected, true, "the row already shown is not announced again");
+    assert.equal(h.host.querySelector(".settings-save-problem button") === null, true, "a lost reply has no Retry");
+    const [held] = rows();
+    assert.ok(held);
+    await toggle();
+    await vi.waitFor(() => assert.equal(sent.length, 3), { timeout: 3000 });
+    await act(async () => { h.settingsRow(authority.read()); });
+    await settledRows([hold]);
+    assert.equal(held.isConnected, true, "a later ordinary save leaves the hold in place");
+    await open("account");
+    await settledRows([hold]);
+    assert.equal(h.host.querySelector<HTMLInputElement>('input[name="ucpathUserId"]')?.disabled, true);
+    assert.equal(sent.filter(command => command.type === "apply-protected-settings").length, 1);
+  });
 });

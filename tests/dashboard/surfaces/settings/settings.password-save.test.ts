@@ -4,9 +4,12 @@ import { act } from "react";
 import { it, vi } from "vitest";
 import { createDashboardClient } from "../../../../src/dashboard/client/index.js";
 import { ProtectedSettingsCommandRequestSchema } from "../../../../src/rules/commands/commands.js";
+import type { AccountPage } from "../../../../src/dashboard/surfaces/settings/account/account-settings.js";
 import { button, mountSettingsPage, overlayButton, settingsClient } from "./settings.editor-harness.js";
 
-async function passwordSave(mode: "lost" | "applied") {
+const unexpectedDetails: AccountPage["details"] = async () => { throw new Error("unexpected"); };
+
+async function passwordSave(mode: "lost" | "applied", details = unexpectedDetails) {
   const { authority, rows } = await settingsClient([]);
   assert.equal(authority.protectedApply({ ucpathPassword: { clear: true } }).state, "applied");
   const revision = authority.credentials.read().revision;
@@ -25,9 +28,7 @@ async function passwordSave(mode: "lost" | "applied") {
     const doc = authority.read();
     return Response.json(available ? doc : { ...doc, protectedSettings: { state: "unknown", rows: doc.protectedSettings.rows, reason: "credential-store-unavailable" } });
   } });
-  const page = await mountSettingsPage(client, "account", { accountPage: {
-    values: {}, details: async () => { throw new Error("unexpected"); },
-  } });
+  const page = await mountSettingsPage(client, "account", { accountPage: { values: {}, details } });
   assert.match(page.querySelector('[data-settings-path="protected.ucpathPassword"]')?.textContent ?? "", /Not set/u);
   const field = () => document.querySelector<HTMLInputElement>('input[name="ucpathPassword"]');
   await act(async () => button("Edit UCSD password").click());
@@ -79,5 +80,57 @@ it.each(["lost", "applied"] as const)("holds a %s password save through unknown 
   assert.equal(notice(), undefined);
   await act(async () => button("Edit UCSD password").click());
   assert.equal(field()?.value, "");
+  assert.equal(counts.writes, 1);
+});
+
+it("offers Retry for an applied password save while the credential store stays unavailable", async () => {
+  const { page, field, counts, restore } = await passwordSave("applied");
+  const row = () => page.querySelector(".settings-save-problem") ?? assert.fail("missing save row");
+  const password = () => page.querySelector('[data-settings-path="protected.ucpathPassword"]')?.textContent ?? "";
+  const retry = async () => {
+    await act(async () => button("Retry").click());
+    await act(async () => { await vi.advanceTimersByTimeAsync(1); });
+  };
+  for (const reads of [3, 4]) {
+    const shown = row();
+    await retry();
+    assert.equal(counts.reads, reads);
+    assert.equal(shown.isConnected, false, "each failed Retry is announced as a new row");
+    assert.equal(page.querySelectorAll(".settings-save-problem").length, 1);
+    assert.equal(row().textContent, "Could not confirm the save");
+    assert.equal(button("Edit UCSD username").disabled, true);
+    assert.equal(button("Edit UCSD password").disabled, true);
+    assert.match(password(), /Unavailable/u);
+    assert.doesNotMatch(document.body.innerHTML, /synthetic-pencil-secret/u);
+  }
+  restore();
+  await retry();
+  assert.equal(counts.reads, 5);
+  assert.equal(page.querySelector(".settings-save-problem") === null, true);
+  assert.match(password(), /••••••••/u);
+  await act(async () => button("Edit UCSD password").click());
+  assert.equal(field()?.value, "");
+  assert.equal(counts.writes, 1);
+});
+
+it("keeps a lost password save above a timekeeper change that could not be confirmed", async () => {
+  const { page, counts } = await passwordSave("lost", async () => ({ state: "refused", code: "PROFILE_DETAILS_CHANGE_UNKNOWN" }));
+  const rows = () => [...page.querySelectorAll(".settings-save-problem")];
+  const [held] = rows();
+  assert.ok(held);
+  assert.equal(rows().length, 1, "unavailable credentials add no second row to the hold");
+  await act(async () => button("Edit timekeeper name").click());
+  const input = document.querySelector<HTMLInputElement>('[role="dialog"] input');
+  assert.ok(input);
+  await act(async () => {
+    Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")?.set?.call(input, "Synthetic Person");
+    input.dispatchEvent(new Event("input", { bubbles: true }));
+  });
+  await act(async () => overlayButton("Save").click());
+  await act(async () => { await vi.advanceTimersByTimeAsync(3000); });
+  assert.deepEqual(rows().map(row => row.textContent), ["Could not confirm the save", "Could not confirm the save"]);
+  assert.equal(rows()[0] === held, true);
+  assert.equal(page.querySelector('[aria-label="Retry"]') === null, true);
+  assert.equal(button("Edit UCSD password").disabled, true);
   assert.equal(counts.writes, 1);
 });
