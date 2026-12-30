@@ -1,4 +1,4 @@
-import type { Locator } from "@playwright/test";
+import type { Locator, Page } from "@playwright/test";
 import { DESKTOP_VIEWPORTS } from "../support/helpers/dashboard/smoke/dashboard-page.js";
 import { expect, saveStateFrame, test } from "../support/helpers/dashboard/smoke/gallery-fixtures.js";
 
@@ -6,6 +6,9 @@ const STORY = "run-panel/pick/long-values";
 const ROSTERS = "run-panel/pick/roster-conflict";
 const SHARED_NUMBER = "run-panel/pick/roster-shared-number";
 const DIFFERENCES = "run-panel/pick/roster-several-differences";
+const DATA_ROSTERS = "run-panel/data/roster-conflict";
+const DATA_SHARED_NUMBER = "run-panel/data/roster-shared-number";
+const DATA_FOUR_ROWS = "run-panel/data/roster-four-rows";
 const LONG_NAME = "Onboarding_hires_academic_personnel_2026 · Hires · Row 12";
 const OTHER_NAME = "Roster B · Hires · Row 8";
 
@@ -37,6 +40,23 @@ function readValues(group: Locator) {
   });
 }
 
+const drawnLabels = (table: Locator) => table.locator("td[data-label]:has(.ds-table-differs)").evaluateAll((cells: HTMLElement[]) => cells.map(cell => {
+  const style = getComputedStyle(cell, "::before");
+  const probe = document.createElement("span");
+  probe.textContent = cell.dataset.label ?? "";
+  for (const property of ["box-sizing", "width", "padding-right", "font-family", "font-size", "font-weight", "letter-spacing", "white-space", "overflow-wrap", "word-break"]) {
+    probe.style.setProperty(property, style.getPropertyValue(property));
+  }
+  probe.style.position = "absolute";
+  cell.append(probe);
+  const text = document.createRange();
+  text.selectNodeContents(probe);
+  const lines = [...text.getClientRects()];
+  const end = cell.getBoundingClientRect().left + Math.max(...lines.map(line => line.right)) - probe.getBoundingClientRect().left;
+  probe.remove();
+  return { label: cell.dataset.label, lines: lines.length, gap: (cell.querySelector(".ds-table-differs")?.getBoundingClientRect().left ?? Number.NaN) - end };
+}));
+
 const choiceBoxes = (group: Locator) => group.getByRole("radio").evaluateAll((radios: HTMLElement[]) => radios.map(radio => {
   const { left, right, top, bottom } = radio.getBoundingClientRect();
   return { left, right, top, bottom, width: radio.offsetWidth, height: radio.offsetHeight };
@@ -57,6 +77,14 @@ const boxOf = async (element: Locator) => {
   if (box === null) throw new Error("the gallery element has no box");
   return { left: box.x, right: box.x + box.width, top: box.y, bottom: box.y + box.height };
 };
+
+async function comparedInData(page: Page, width?: number) {
+  await page.getByRole("button", { name: "View data", exact: true }).click();
+  const data = page.getByRole("region", { name: "Run data", exact: true });
+  await expect(data).toBeVisible();
+  if (width !== undefined) await data.evaluate((element, pixels) => { element.style.width = `${String(pixels)}px`; }, width);
+  return data.getByRole("table", { name: "Roster rows compared" });
+}
 
 for (const viewport of DESKTOP_VIEWPORTS) {
   test(`every value of ${STORY} can be read beside the name at ${viewport.width}`, async ({ mount, page }) => {
@@ -163,4 +191,44 @@ test(`the choices of ${ROSTERS} line up with their title and the row number fiel
   const field = await boxOf(group.getByRole("textbox", { name: "Enter row number", exact: true }));
   expect(field.left - label.right, "space between the label and its field").toBeGreaterThanOrEqual(0);
   expect(field.left - label.right, "space between the label and its field").toBeLessThanOrEqual(16);
+});
+
+test(`the narrow table of ${DATA_ROSTERS} labels each value with its row number on one line`, async ({ mount, page }) => {
+  await page.setViewportSize({ width: 1024, height: 720 });
+  await mount(DATA_ROSTERS);
+  const labels = await drawnLabels(await comparedInData(page, 400));
+  expect(labels.map(({ label, lines }) => [label, lines])).toEqual([["Row 12", 1], ["Row 8", 1]]);
+  for (const { gap } of labels) expect(gap, "space between the row number and the sign").toBeGreaterThanOrEqual(0);
+});
+
+test(`a long workbook name of ${DATA_SHARED_NUMBER} wraps before the differs sign in a narrow table`, async ({ mount, page }) => {
+  await page.setViewportSize({ width: 1024, height: 720 });
+  await mount(DATA_SHARED_NUMBER);
+  const labels = await drawnLabels(await comparedInData(page, 400));
+  expect(labels.map(({ label }) => label)).toEqual([LONG_NAME, "Roster B · Hires · Row 12"]);
+  for (const { lines, gap } of labels) {
+    expect(lines, "lines of the workbook name").toBeGreaterThan(1);
+    expect(gap, "space between the drawn workbook name and the sign").toBeGreaterThanOrEqual(0);
+  }
+  await saveStateFrame(page, `${DATA_SHARED_NUMBER}/geometry`, 1024);
+});
+
+test(`the saved rows of ${DATA_ROSTERS} line up with their heading in a wide table`, async ({ mount, page }) => {
+  await page.setViewportSize({ width: 1280, height: 720 });
+  await mount(DATA_ROSTERS);
+  const row = (await comparedInData(page)).locator("tbody tr").first();
+  const heading = await textBox(row.locator("th"));
+  for (const index of [0, 1]) {
+    const name = await textBox(row.locator("td").nth(index).locator("span").first());
+    expect(Math.abs(name.top - heading.top), "the name starts on the heading's line").toBeLessThanOrEqual(1);
+  }
+});
+
+test(`the four saved rows of ${DATA_FOUR_ROWS} stack inside their card instead of scrolling sideways`, async ({ mount, page }) => {
+  await page.setViewportSize({ width: 1280, height: 720 });
+  await mount(DATA_FOUR_ROWS);
+  const table = await comparedInData(page);
+  const names = await Promise.all([0, 1, 2, 3].map(async index => textBox(table.locator("tbody tr").first().locator("td").nth(index))));
+  for (const [index, { top }] of names.slice(1).entries()) expect(top, "each name starts below the last one").toBeGreaterThanOrEqual(names[index].bottom);
+  expect(await table.evaluate(element => element.scrollWidth - (element.parentElement?.clientWidth ?? 0)), "pixels the table runs past its card").toBeLessThanOrEqual(0);
 });
