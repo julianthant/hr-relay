@@ -34,7 +34,7 @@ const copy = vi.hoisted((): { workspace: string | undefined } => {
   process.env.RELAY_RUNTIME_PROFILE = "development";
   return { workspace: undefined };
 });
-const access = vi.hoisted(() => ({ directory: "", attempts: 0 }));
+const access = vi.hoisted(() => ({ directory: "", manifestPath: "", attempts: 0 }));
 vi.mock("node:fs", async importOriginal => {
   const fs = await importOriginal<typeof import("node:fs")>();
   const observed: Record<string, unknown> = {};
@@ -44,7 +44,8 @@ vi.mock("node:fs", async importOriginal => {
     observed[name] = new Proxy(operation, {
       apply(target, receiver, args: unknown[]): unknown {
         const directory = access.directory;
-        if (directory && args.some(arg => typeof arg === "string" && (arg === directory || arg.startsWith(directory + sep)))) {
+        if ((access.manifestPath && args.includes(access.manifestPath))
+          || (directory && args.some(arg => typeof arg === "string" && (arg === directory || arg.startsWith(directory + sep))))) {
           access.attempts++;
           throw new Error("external copy target accessed");
         }
@@ -510,6 +511,18 @@ const gates: readonly Gate[] = [
     const { manifestPath } = upgradeBackup(machine, profileId), aside = `${manifestPath}.aside`;
     renameSync(manifestPath, aside);
     return () => { renameSync(aside, manifestPath); };
+  } },
+  { when: "the upgrade backup directory links outside the copy", refusal: "copy-signin-upgrade-backup-unverified", close({ machine, profileId, root }) {
+    const { manifestPath } = upgradeBackup(machine, profileId);
+    const directory = dirname(manifestPath), target = join(root, "linked-backups");
+    renameSync(directory, target);
+    symlinkSync(target, directory, "junction");
+    access.manifestPath = manifestPath;
+    return () => {
+      access.manifestPath = "";
+      rmSync(directory);
+      renameSync(target, directory);
+    };
   } },
   { when: "the upgrade backup has changed", refusal: "copy-signin-upgrade-backup-unverified", close({ machine, profileId }) {
     const { backupPath } = upgradeBackup(machine, profileId), original = readFileSync(backupPath), changed = Buffer.from(original);
