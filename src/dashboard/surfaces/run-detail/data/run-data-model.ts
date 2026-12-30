@@ -93,7 +93,7 @@ function createRunDataMemory(client: DashboardClient | undefined) {
         queueMicrotask(dropUnshown);
       };
     },
-    attach(node: HTMLElement | null) {
+    attach: (node: HTMLElement | null) => {
       if (node === null) return undefined;
       away = false;
       node.scrollTop = top;
