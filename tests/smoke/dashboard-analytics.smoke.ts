@@ -52,7 +52,7 @@ for (const viewport of DESKTOP_VIEWPORTS) {
         if (route.request().postData()?.includes('"run"')) return route.fulfill({ status: 500, contentType: "application/json", body: "{}" });
         return route.continue();
       });
-      await list.getByRole("link", { name: /^Open logs for/ }).first().click();
+      await list.getByRole("link", { name: /^Open run for/ }).first().click();
       await expect(list.getByRole("alert")).toBeVisible();
       expect(await list.getByRole("alert").count()).toBe(1);
       await expect(list.getByRole("button", { name: "Retry" })).toBeVisible();

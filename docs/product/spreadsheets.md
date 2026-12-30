@@ -35,15 +35,15 @@ unavailable.
 Search finds records by any words of the person's name, in any order, without regard to accents or
 capitals. A whole employee ID finds the records Relay has proven for that ID. Search covers every record of the
 chosen dates, not only the page on screen; the counts, the pages and Export follow it. Select x or press Escape to
-clear it. Relay keeps the text in memory only, so it is there again when you come back from Logs and
+clear it. Relay keeps the text in memory only, so it is there again when you come back from a run and
 gone after a reload.
 
 Records of all workflows stand in one list, newest first, and every row names its person. Time is
 when the record started, with the date when several days are chosen. Select a row for its evidence, to open the
-run in Logs or to copy the run ID. The evidence of a Separations record names the employment record
+run or to copy the run ID. The evidence of a Separations record names the employment record
 number and that of a Work-Study record the position number, with leading zeros; other workflows have no job. Back returns to the same Records filters, even if the Pacific date has changed. Opening
 Records from Settings or Search starts from today again. An
-unreadable-run alert gives the short run ID and the workflow label when available, and Open Logs opens
+unreadable-run alert gives the short run ID and the workflow label when available, and Open run opens
 that run. If Records changes while you page or export, choose Refresh before trying again.
 
 Export offers Excel or CSV for the chosen dates or for the workbook. If no workflow is chosen, the

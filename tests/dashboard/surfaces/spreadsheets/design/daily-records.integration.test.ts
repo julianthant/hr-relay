@@ -75,7 +75,7 @@ it('orders the dates menu, the filters and Export, then the custom dates, before
     });
   }));
 
-it('shows selection totals, expands evidence, opens Logs and binds paging and exports to the current selection', async () => {
+it('shows selection totals, expands evidence, opens the run and binds paging and exports to the current selection', async () => {
   const host = document.body.appendChild(document.createElement('div'));
   const root = createRoot(host);
   const { client } = sheetsStoryServer();
@@ -135,7 +135,7 @@ it('shows selection totals, expands evidence, opens Logs and binds paging and ex
     assert.equal(dailyRecords.mock.lastCall?.[0].selectionDigest, undefined);
     await vi.waitFor(() => assert.match(host.textContent ?? '', /Could not load records/u));
     assert.doesNotMatch(host.textContent ?? '', /\d+ records?/u);
-    assert.ok(button('Open Logs') === undefined);
+    assert.ok(button('Open run') === undefined);
     await click(button('Retry'));
     assert.ok(document.activeElement === host.querySelector('[aria-label="Daily records"]'));
     await vi.waitFor(() => assert.ok(host.querySelector('tbody button[aria-expanded]')));
@@ -163,10 +163,10 @@ it('shows selection totals, expands evidence, opens Logs and binds paging and ex
     assert.match(host.textContent ?? '', /UCPath · Saved and verified/u);
     assert.match(host.textContent ?? '', /Emergency Contact · page 1/u);
     assert.match(host.querySelector('dl')?.textContent ?? '', /[AP]M(?! Pacific)/u);
-    await click(button('Open Logs'));
+    await click(button('Open run'));
     assert.deepEqual(onOpenRun.mock.calls[0], [RECORD_RUN, '2026-12-18']);
     await click(host.querySelectorAll('tbody button[aria-expanded="false"]')[0]);
-    await click([...host.querySelectorAll('button')].filter(element => element.textContent === 'Open Logs')[1]);
+    await click([...host.querySelectorAll('button')].filter(element => element.textContent === 'Open run')[1]);
     assert.deepEqual(onOpenRun.mock.calls[1], [RECORD_RUN, '2026-12-20']);
   }
 
@@ -208,9 +208,9 @@ it('shows selection totals, expands evidence, opens Logs and binds paging and ex
     await click(stale[2]);
     assert.equal(exportDailyRecords.mock.calls.length, 3);
     await click(button('Export'));
-    assert.equal(button('Open Logs')?.getAttribute('aria-disabled'), 'true');
+    assert.equal(button('Open run')?.getAttribute('aria-disabled'), 'true');
     assert.match(host.textContent ?? '', /Previous result/u);
-    await click(button('Open Logs'));
+    await click(button('Open run'));
     assert.equal(onOpenRun.mock.calls.length, 2);
     await click(host.querySelector('[aria-label="All results Result"]'));
     await click(document.querySelector('[role="menuitemradio"][aria-label="Failed"]'));
@@ -317,7 +317,7 @@ it.each(Object.entries(recordsCases) as [RecordsCase, RegExp][])("presents the %
     if (state.startsWith("unreadable")) {
       const reads = dailyRecords.mock.calls.length;
       assert.doesNotMatch(host.querySelector('[role="alert"]')?.textContent ?? '', new RegExp(RECORD_RUN, 'u'));
-      await act(async () => button('Open Logs')?.click());
+      await act(async () => button('Open run')?.click());
       assert.deepEqual(onOpenRun.mock.calls, [[RECORD_RUN]]);
       assert.ok(button('Retry') === undefined);
       assert.ok(button('Refresh') === undefined);

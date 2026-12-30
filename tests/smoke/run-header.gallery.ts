@@ -88,7 +88,7 @@ for (const viewport of [{ width: 1024, height: 700 }, { width: 512, height: 420 
 const WIDTHS = [1024, 1280, 1440] as const;
 const STATES = ["refreshing", "refresh-failed", "refresh-retrying", "evidence-missing", "unconfirmed", "replaying", "refresh-failed-unconfirmed", "all-notices"] as const;
 const NOTICES = [["refresh-failed-unconfirmed", "Could not load logs"], ["all-notices", "Decision details unavailable"], ["all-notices", "Answer not confirmed yet"]] as const;
-const CONTROLS = ["Back to Emergency Contact batch", "Pause Alex Morgan", "Stop Alex Morgan", "Search logs", "More actions"] as const;
+const CONTROLS = ["Back to Emergency Contact batch", "Pause Alex Morgan", "Stop Alex Morgan", "Search logs", "View data", "More actions"] as const;
 
 async function controlsAt(page: Page) {
   const boxes: Record<string, unknown> = {};
@@ -175,6 +175,20 @@ for (const width of WIDTHS) {
     await mount("run-panel/member/replaying");
     await expect(page.getByText("Pending", { exact: true })).toBeInViewport({ ratio: 1 });
     expect([await region.boundingBox(), await row.boundingBox()], "a replay is being sent").toEqual([shown, notice]);
+  });
+}
+
+for (const [story, view, locked] of [
+  ["member/refresh-failed", "Run logs", "View data"], ["logs/refresh-failed", "Run logs", "View data"],
+  ["logs/refresh-failed-empty", "Run logs", "View data"], ["data/refresh-failed", "Run data", "View logs"],
+] as const) {
+  test(`a failed refresh covers ${view} and locks the other view in ${story}`, async ({ mount, page }) => {
+    await mount(`run-panel/${story}`);
+    await expect(page.getByRole("alert").filter({ hasText: "Could not load logs" })).toBeInViewport({ ratio: 1 });
+    await expect(page.getByRole("button", { name: locked, exact: true })).toBeDisabled();
+    await expect(page.getByRole("region", { name: view, exact: true, includeHidden: true })).toBeHidden();
+    await expect(page.locator("[aria-label='Run data']")).toHaveCount(view === "Run data" ? 1 : 0);
+    await expect(page.locator("[aria-label='Run logs']")).toBeHidden();
   });
 }
 

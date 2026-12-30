@@ -273,7 +273,7 @@ OCR's record lines, which open that review. After OCR
 releases its approved result, the parent exposes its record lines in source order within the existing
 status tiers. The native approved snapshot and member binding determine Saving, Saved, Not approved and failure states; dry-run members
 show Previewing or Previewed, and read-only completions remain Verified. Interrupted lookups and filings show Interrupted
-and link to the stopped run’s Logs. Line clicks and the name button select the exact
+and link to the stopped run. Line clicks and the name button select the exact
 record; keyboard traversal follows the rendered order. Person Lookup members use their served outcome
 words. Open the failed child’s Logs to retry it. Retry uses the served action and
 revision, preserving pending and uncertain command recovery. The canonical OCR Review opens at
@@ -329,7 +329,13 @@ Notification subject display requires a unique declared category for each record
 
 Served Logs combines action notes, declared operator observations, fences and decisions in native ingestion order. Contiguous actions nest under their registered timeline group and system; helper completions do not create their own headings. Unknown field paths remain in Run data instead of becoming operator labels. Browser action labels come from exact frozen declarations; gestures labelled only by the UI registry stay in Run data and are not shown. Values appear only through declared fields and existing frozen classification; legacy unbound gesture values remain explicitly unavailable. Captures join exact bundle, artifact, node, attempt and physical session metadata while their labels stay operator text. Within each displayed step, identical declared field labels and values render once at their first observation time; different values stay separate. Run data retains all source observations, and repeated-field captures remain visible.
 
-Selecting a run opens Logs beside Queue. An explicit step link takes priority. Otherwise, Logs
+The run header ends with Search, then a View logs button while Data shows or a View data button while Logs shows, then More. Tab follows that order. More starts with the same action. Both are disabled while a failed refresh covers the run. A run opens on Data, which lists the Queue key facts and then the fields each step recorded, from the same redacted steps the feed renders. The screenshots a step captured sit under its fields in the same card and open the same viewer as Logs. Each recorded capture shows once, at the first step that holds it, and loads when its card comes near the visible area. Logs starts no screenshot read while it is hidden. Captures of an unchanged page stay separate, each with its own step, label and time. A step with neither fields nor screenshots has no card. Notes, clicks, computed values and the reason a screenshot is unavailable stay in Logs.
+
+Data separates key facts Relay cannot serve from key facts that are absent. When the row marks its workflow unavailable and serves no key facts, Data says "Key facts unavailable", or shows the Key facts card with "Unavailable" above the values the steps recorded. When a recorded screenshot cannot be read and Data has nothing else to list, it says "Screenshot unavailable", or "Key facts and screenshot unavailable" when Relay cannot serve the key facts either. Otherwise a run without key facts, recorded values or screenshots says "No data to show", or "No data to show yet" until it ends.
+
+Logs opens instead when a dry-run preview is all the run has, and for a linked step, a timeline step, a log search or an unresolved decision, including a parked write and a decision that arrives while Data shows. An operator's own pause does not count. The chosen view then stays through updates and answered decisions until another run is selected. While Data shows, the feed stays mounted and hidden, so drafts, scroll and streaming continue. While Logs shows, Data keeps its scroll position and loaded screenshots. It releases a screenshot when the run no longer lists it, and all of them when another run is selected or the panel closes. View logs, in the header or in More, returns to the same place in Logs. While a decision waits, it brings the newest waiting step into view and moves focus there. A failed refresh covers both views.
+
+Selecting a run opens its panel beside Queue. An explicit step link takes priority. Otherwise, Logs
 opens at the latest unanswered decision with available choices in the first fresh snapshot, or the
 latest unanswered failure with screenshots when no such decision exists. This initial scroll leaves focus alone. Scrolling, jumping, or searching the retained logs takes priority,
 and refreshes and list remounts do not repeat the initial scroll. No selection shows Select a run, or No run open when the queue is empty. A run missing from the
@@ -337,8 +343,8 @@ loaded day shows Run unavailable. The served branch mounts `LogSample`, which re
 sections through the dashboard client. Failed served reads retain their unavailable or refused state.
 
 `LogPanel` receives selected-run header data, ordered `LogStep[]`, timeline stages, status,
-and decision callbacks. The header shows the row’s status, navigation, search and More.
-More offers log exports and, when available, opens Rerun or Records. Opening either dialog leaves the run unchanged.
+and decision callbacks. The header shows the row’s status, navigation, search, the view button and More.
+More offers the other view, log exports and, when available, opens Rerun or Records. Opening either dialog leaves the run unchanged.
 The header also holds member Pause and Stop and Retry. An answer that is pending or refused says so beside the buttons
 of its own decision card, and the header holds a pending answer whose card is gone. An unconfirmed answer says "Answer
 not confirmed yet" with the repeat icon "Send the same answer again" in the row between the timeline strip and the log
@@ -375,7 +381,7 @@ and returns focus to the Search logs button. While the logs are covered, the but
 
 The screenshot workspace retains selected image, dimensions, availability, zoom, and navigation.
 Loading, unavailable bytes, and a verified image are different states. Controls stay clear of
-reading content; refresh does not reset the operator's selected page or viewport. Diagnostic
+reading content; refresh does not reset the operator's selected page or viewport. Closing the viewer returns focus to the screenshot that opened it. If that screenshot is gone, focus goes to the Run logs or Run data region it was in, or to the run panel when that region is gone. Diagnostic
 capture bytes are evidence, separate from uploaded OCR documents and the removed phone capture UI.
 
 Served wiring requires stable ordered step/action IDs, exact run/attempt joins, timestamps,
@@ -427,7 +433,7 @@ Mark as failed is the last choice while the run is open and is never recommended
 `fail-read-back`, and its confirmation says that Relay cannot save the record again and names the system
 in which to finish it. It is not served while a worker holds the run or an answer is queued.
 If the recorded ending is damaged, the Queue lists the run under Needs you with “Mark as failed record is damaged”.
-For an Emergency Contact filing, the contact row shows the same message and opens the filing in Logs.
+For an Emergency Contact filing, the contact row shows the same message and opens the filing.
 Neither the card nor the damaged filing offers Cancel. The filing also offers no Retry.
 Stop and a Cancel from an older card leave the run and its unresolved save in place.
 A failure after a write the run settled offers Mark as failed, which sends `annotate-failure`
@@ -952,12 +958,12 @@ Records is a read-only page of its own in Settings, under Spreadsheets. `app/das
 31 Pacific days through today. The workflow choice includes declared workflows in every month. The page
 keeps the server's order, newest first over all workflows, and names the person on every row. One line under the toolbar
 holds the custom Start and End fields at the left and the counts at the right, so neither moves
-the table. Refresh for changed records and Open Logs for an unreadable run take the place of the counts after an export; any other failed export is a toast and the counts stay. The columns have the same widths while loading and for any rows. The selection reports distinct identified people and
+the table. Refresh for changed records and Open run for an unreadable run take the place of the counts after an export; any other failed export is a toast and the counts stay. The columns have the same widths while loading and for any rows. The selection reports distinct identified people and
 five exclusive counts that add up to the record total. Rows explain restricted, unidentified and
 unverified identities, older evidence, and identified people whose labels are unavailable. Expand
-a row for its evidence, copy the run ID or open Logs at the served run partition.
+a row for its evidence, copy the run ID or open the run at the served run partition.
 
-The URL retains the page, workflow, month, dates and result for Back from Logs. Records
+The URL retains the page, workflow, month, dates and result for Back from the run. Records
 saves its initial dates in its own history entry, and opening Records from Settings or Search starts
 from today again. The server decides whether a date is in the future, and a refused date shows
 "Choose dates through today (Pacific)" without Retry. Today reads the later of the
@@ -971,7 +977,7 @@ old rows until the answer and starts empty when Records opens from Settings or S
 search starts at the first page. An export sends the search text in its request body, never in the address. A pending download disables paging.
 Changing Records filters invalidates paging and downloads. Settings search leaves them intact. A failed read or
 a stale digest hides the previous results and disables exports until the operator reads again. A failed
-export keeps them. An unreadable run failure shows the short run ID and the workflow when available, with Open Logs.
+export keeps them. An unreadable run failure shows the short run ID and the workflow when available, with Open run.
 Retry shows loading without previous rows or an empty message. Export waits for current workflow choices. Opening Records again reads it again.
 Day and range downloads include every matching page and are disabled when the selection is empty.
 Workbook exports include all retained dates for the selected workflow, result and search, even from an
