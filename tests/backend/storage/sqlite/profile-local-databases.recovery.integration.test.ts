@@ -138,3 +138,81 @@ it.each(["timeline_events", "debug_events"])("defers two conflicting %s sweeps, 
     }
   } finally { await f.dispose(); }
 });
+
+it("keeps only fresh note and debug identities after cleanup, recovery, pruning and reopen", async () => {
+  const f = await foundationFixture();
+  try {
+    const { db, clock, root, path, run } = f;
+    const control = f.createRun(id(203));
+    const now = clock.now().toISOString();
+    const repository = db.authority.timelineEvents;
+    const notes = createNoteTimelineWriter({ repository, clock });
+    const debug = createDebugEventWriter({ repository, clock, build: "test" });
+    const captured = captureLogs(db);
+    const emit = (owner: typeof run, label: string) => {
+      const { workflow, runId, traceId, attempt } = owner.envelope;
+      notes.emitNote({ workflow, address: { runId, traceId, attempt, spanPath: traceId }, level: "step", message: label });
+      debug.emit({ category: "worker", phase: "settled", correlationId: label, pinned: false }, { kind: "run", runId }, workflow);
+    };
+    const interrupt = (owner: typeof run) => {
+      assert.ok(owner.lifecycle.state === "running");
+      const result = db.authority.runs.transition({ runId: owner.envelope.runId, expectedVersion: owner.version, now,
+        claim: { workerId: owner.lifecycle.workerId, claimGeneration: owner.claimGeneration },
+        lifecycle: { state: "terminal", outcome: "interrupted", endedAt: now } });
+      assert.ok(result.state === "applied");
+      return result.run;
+    };
+    const check = (expected: "original" | "empty" | "fresh") => {
+      const rows = (records: ReturnType<typeof captured.timeline>) => {
+        if (expected === "empty") return [];
+        const stored = records.map((row, index) => ({ ...row, cursor: index + 1 }));
+        return expected === "original" ? stored : stored.slice(2);
+      };
+      const binding = f.profile.admission.profileBinding;
+      const timeline = openTimelineLogReader(root, binding, 250);
+      try { assert.deepEqual(timeline.page({}), rows(captured.timeline())); }
+      finally { timeline.close(); }
+      const dashboard = openDashboardLogReader(root, binding, 250);
+      try { assert.deepEqual(dashboard.page({}), rows(captured.debug())); }
+      finally { dashboard.close(); }
+    };
+    const logs = openLogDatabases(path, root);
+    try {
+      logs.reconcile();
+      const prune = () => logs.apply([{ kind: "prune", timelineBefore: "2099-01-01", debugBefore: "2099-01-01" }]);
+      emit(run, "original-note");
+      emit(control, "settled-control");
+      const interrupted = interrupt(run);
+      interrupt(control);
+      assert.deepEqual(logs.apply(captured.mutations).results, ["inserted", "inserted", "inserted", "inserted"]);
+      check("original");
+      assert.equal(prune().pruneDeferred, false);
+      check("empty");
+      const runId = run.envelope.runId;
+      const recovered = db.authority.runs.requeue({ runId, expectedVersion: interrupted.version, cause: "recovery", now });
+      assert.ok(recovered.state === "applied");
+      assert.equal(recovered.run.lifecycle.state, "queued");
+      assert.equal(db.authority.runs.get(control.envelope.runId)?.lifecycle.state, "terminal");
+      const priorCount = captured.mutations.length;
+      emit(recovered.run, "fresh-recovery");
+      assert.deepEqual(logs.apply(captured.mutations.slice(priorCount)).results, ["inserted", "inserted"]);
+      const note = captured.timeline()[2];
+      const diagnostic = captured.debug()[2];
+      assert.ok(note?.payload.kind === "note" && note.payload.note.message === "fresh-recovery");
+      assert.ok(diagnostic?.payload.kind === "debug" && diagnostic.payload.event.correlationId === "fresh-recovery");
+      assert.equal(diagnostic.payload.event.pinned, false);
+      assert.equal(new Set([...captured.timeline(), ...captured.debug()].map(row => row.eventId)).size, 6);
+      check("fresh");
+      assert.equal(prune().pruneDeferred, false);
+      check("fresh");
+    } finally {
+      captured.unbind();
+      logs.close();
+    }
+    const reopened = openLogDatabases(path, root);
+    try {
+      reopened.reconcile();
+      check("fresh");
+    } finally { reopened.close(); }
+  } finally { await f.dispose(); }
+});
