@@ -15,7 +15,7 @@ import type { LogDecisionHandler } from "./log-feed-entry.js";
 import { isCancelOption, type LogDecision } from "./log-decision-model.js";
 import { claimedLogView, type ClaimedLogView } from "./duo-wait-model.js";
 import { rerunAction, type LogSelection } from "./log-selection-model.js";
-import { pauseTimeline, runStatusTimeline, unclaimedTimeline } from "./log-timeline-model.js";
+import { hasCurrentStep, pauseTimeline, runStatusTimeline, unclaimedTimeline } from "./log-timeline-model.js";
 
 export type RunResource = ReturnType<typeof useRunWiring>;
 export type RunDetail = RunLogSnapshot["detail"];
@@ -52,9 +52,6 @@ function claimedView(projection: ClaimedLogView, row: Pick<Row, "updatedAt" | "s
   const view = claimedLogView(projection, { time: formatTimeWithSeconds(row.updatedAt), ...(duoWait === undefined ? {} : { duoSystem: SYSTEM_NAME[duoWait.system] }) });
   return { ...view, timeline: runStatusTimeline(view.timeline, row.status) };
 }
-
-const hasCurrentStep = ({ header, timeline }: RunDetail): boolean =>
-  header.claimed === true || timeline.steps?.some(step => step.childWait && step.state === "active") === true;
 
 function currentView(projection: RunLogProjection, row: Row, detail: RunDetail, duoWait: Parameters<typeof claimedView>[2]): ClaimedLogView {
   const { status, pauseControl } = row;
