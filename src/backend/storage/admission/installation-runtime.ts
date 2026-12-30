@@ -20,7 +20,7 @@ import { createFlatStartClean } from "./installation/flat-start-clean.js";
 import { initializeInstallationWorkspace, settleLoginControl } from "./installation/startup-control-recovery.js";
 import { openStoppedProfileControlUpgrade, type StoppedProfileControlUpgradeAdmission } from "./installation/stopped-control-upgrade.js";
 import { assertIssuedInstallationLease, assertLoginUpgradeCustody, assertRestoreHeld, hasLocalAdmission, issueInstallationLease, openLeaseCustody, withInstallationControl } from "./installation/lease-custody.js";
-import { CONTROL, equalLocator, fail, fixedLockRoot, readLocator, type RuntimePair } from "./installation-locator.js";
+import { assertStoppedMachineMaintenance, CONTROL, equalLocator, fail, fixedLockRoot, readLocator, type RuntimePair } from "./installation-locator.js";
 import { convertStoppedLogin, readMachineRegistry, prepareLeaseMethods, observeColdLogoutLifetime,
   preflightProfileFormats, prepareRegistryWrite, hasPublishedWorkspace, settlePublishedWorkspace } from "./installation-registry.js";
 import { bindWorkspaceRegistration } from "./workspace-registration-custody.js";
@@ -236,15 +236,7 @@ function assembleExclusiveLease({ control, workspace, options }: LeaseInput, cus
 export function inspectFlatOfflineRunMaintenance(workspacePath: string) {
   return inspectFlatCustody(workspacePath, readLocator);
 }
-export function assertStoppedMachineMaintenance(lease: InstallationLease, restore: OfflineMaintenanceOperation): void {
-  assertInstallationLease(lease);
-  if (lease.mode !== "exclusive") fail("profile-control-upgrade-runtime-active");
-  const workspace = lease.readInstallationContext().workspace;
-  assertRestoreHeld(workspace, restore);
-  if (!(lease.lifetime instanceof RuntimeLifetimeLock)) fail("offline-maintenance-exclusive-root-required");
-  lease.lifetime.assertOfflineMaintenance(restore, workspace);
-  if (!equalLocator(readLocator(join(workspace, CONTROL), workspace), lease.locator)) fail("profile-control-upgrade-locator-changed");
-}
+export { assertStoppedMachineMaintenance };
 export function acquireStoppedProfileControlUpgrade(workspacePath: string, restore: OfflineMaintenanceOperation, lifetime: RuntimeLifetimeLock, heldLease?: InstallationLease): StoppedProfileControlUpgradeAdmission {
   return openStoppedProfileControlUpgrade({ workspacePath, restore, lifetime, heldLease, readLocator,
     readMachineRegistry(control, locator, lease) {

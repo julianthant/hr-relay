@@ -7,7 +7,6 @@
       "backend/storage/sqlite/authority-database.ts": 1
     },
     "backend/storage/admission/admission/incomplete-profile.ts": {
-      "backend/storage/maintenance/browser-root-upgrade.ts": 1,
       "backend/storage/sqlite/authority-database.ts": 1
     },
     "backend/storage/admission/admission/predecessor-repair.ts": {
