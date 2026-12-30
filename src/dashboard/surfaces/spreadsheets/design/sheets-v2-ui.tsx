@@ -22,12 +22,11 @@ export const Picker = forwardRef<HTMLButtonElement, Omit<ComponentProps<typeof B
   return <Button ref={ref} variant="outline" className={`ds-menu-trigger min-w-0 justify-between ${className}`} iconAfter={<ChevronDown aria-hidden className={`${dsIcon.md} shrink-0 text-ui-muted`} />} {...props}><span className="min-w-0 truncate">{children}</span></Button>;
 });
 
-export interface SheetSearch { query: string; onQuery: (query: string) => void; onCopy?: () => void }
-export function SheetToolbar({ query, onQuery, onCopy, tracks, children }: SheetSearch & { tracks: string; children?: ReactNode }) {
+export interface SheetSearch { query: string; onQuery: (query: string) => void }
+export function SheetToolbar({ query, onQuery, tracks, children }: SheetSearch & { tracks: string; children?: ReactNode }) {
   return <div className="@container mb-3"><div className={`${TOOLBAR_ROW} ${tracks}`}>
-    <div className={`flex items-center gap-3 ${TOOLBAR_SEARCH}`}>
+    <div className={`flex items-center ${TOOLBAR_SEARCH}`}>
       <SearchInput aria-label="Search this sheet" placeholder="Search this sheet" {...searchProps(query, onQuery)} className="flex-1" />
-      {onCopy && <V2Button className="h-8 shrink-0" onClick={onCopy}>Copy</V2Button>}
     </div>
     {children}
   </div></div>;
