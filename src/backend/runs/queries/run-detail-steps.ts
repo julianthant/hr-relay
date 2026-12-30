@@ -174,11 +174,15 @@ function stepMembers(category: StepInput["timeline"][number], members: Member[])
 export function buildTimelineSteps(input: StepInput): TimelineStepWire[] {
   const { runTerminal, runCancelled, wait, typed, referenceReviews } = input;
   const memberOf = memberReader(input);
+  let needsCancellationFallback = runCancelled;
   const steps = input.timeline.flatMap((category) => {
     const members = category.nodes.map(memberOf).filter(member =>
       referenceComparisonForGate(member.nodeId) === undefined
       || referenceReviews.has(member.nodeId) || member.state === "skipped");
     if (members.length === 0) return [];
+    if (needsCancellationFallback && members.some(member => member.state === "cancelled")) {
+      needsCancellationFallback = false;
+    }
     const measured = members.filter((member) => member.durationMs !== undefined);
     const totalMs = measured.reduce((sum, member) => sum + (member.durationMs ?? 0), 0);
     const maxExecutions = Math.max(...members.map((member) => member.executions));
@@ -194,7 +198,7 @@ export function buildTimelineSteps(input: StepInput): TimelineStepWire[] {
       ...(category.key === undefined || members.every(member => member.notRunReason === "required-evidence-unavailable") ? {} : typed.get(category.key)),
     })];
   });
-  if (runCancelled && !steps.some(step => step.state === "cancelled")) {
+  if (needsCancellationFallback && !steps.some(step => step.state === "cancelled")) {
     const unfinished = steps.find(step => ["pending", "active", "blocked"].includes(step.state));
     if (unfinished !== undefined) unfinished.state = "cancelled";
   }
