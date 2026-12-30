@@ -1,14 +1,12 @@
 import type { ComponentProps } from "react";
-import { Pause, Square } from "lucide-react";
 import { logTimelineSample, separationLogs } from "../../../../fixtures/dashboard/log-preview/log-fixture.js";
-import { LogHeaderButton } from "../../../../../../src/dashboard/surfaces/run-detail/logs/log-action-button.js";
 import type { UnconfirmedAnswer } from "../../../../../../src/dashboard/surfaces/run-detail/logs/log-feed-model.js";
 import { LogNotices, LogsNotLoaded, RunNotices, RunToolbar } from "../../../../../../src/dashboard/surfaces/run-detail/logs/log-sample-parts.js";
 import { RunStateChips } from "../../../../../../src/dashboard/surfaces/run-detail/run-state-chips.js";
 import { queueStoryRow } from "../../../../fixtures/dashboard/queue-row-story-surfaces.js";
 import { queueParentFixture } from "../../queue-parent-fixture.js";
 import type { Story } from "../story-catalogue.js";
-import { noop, panel } from "./run-panel-host.js";
+import { childRunActions, noop, panel } from "./run-panel-host.js";
 
 const RUN_ID = "00000000-0000-4000-8000-000000000041";
 const PARENT = queueParentFixture("00000000-0000-4000-8000-000000000001", { title: "Emergency Contact batch" });
@@ -22,8 +20,7 @@ const member = (title: string, { unconfirmed, refreshFailed, ...notices }: Membe
   steps: separationLogs.slice(0, 6), timeline: logTimelineSample("reading"), name, status: <RunStateChips row={queueStoryRow(status, 41, { dryRun: true })} />,
   notices: <RunNotices {...notices} />, logNotices: <LogNotices unconfirmed={unconfirmed} />, cover: refreshFailed ? <LogsNotLoaded /> : undefined, refreshing,
   toolbar: <RunToolbar runId={RUN_ID} parentRun={PARENT} onOpenLinked={noop} />,
-  headerActions: status === "done" ? undefined : <><LogHeaderButton label={`Pause ${name}`} icon={<Pause aria-hidden className="size-4" />} onClick={noop} />
-    <LogHeaderButton label={`Stop ${name}`} icon={<Square aria-hidden className="size-4" />} onClick={noop} /></>,
+  headerActions: status === "done" ? undefined : childRunActions(name),
 });
 
 export const MEMBER = {
