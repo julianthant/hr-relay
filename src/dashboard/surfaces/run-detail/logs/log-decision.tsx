@@ -47,11 +47,11 @@ function compare([left, right]: readonly [string, string], rows: readonly Compar
 
 function recordedField({ label, value, outcome }: NonNullable<LogDecision["field"]>) {
   return <Table label="Recorded field" kind="compare" on="panel" density="tight">
-    <THead><TR><TH>Field</TH><TH>Value</TH><TH>Outcome</TH></TR></THead>
+    <THead><TR><TH>Field</TH><TH>Value</TH><TH>Result</TH></TR></THead>
     <TBody><TR>
       <TH scope="row">{label}</TH>
       <TD data-label="Value">{value}</TD>
-      <TD data-label="Outcome">{outcome}</TD>
+      <TD data-label="Result">{outcome}</TD>
     </TR></TBody>
   </Table>;
 }
