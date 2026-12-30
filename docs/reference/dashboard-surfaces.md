@@ -171,6 +171,7 @@ terminal dependency record for the displayed run accounts for it. After a record
 Logs marks later categories and later members of the failed category with no recorded activity
 as Not reached. A parked write carries its separate confirmation state.
 While a run has not ended, the newest event of its current attempt marks the step it has reached.
+Events under Historical steps do not count, because that group comes last whatever order its nodes ran in.
 An earlier step that is still open then reads Partly recorded, or Not recorded when none of its
 substeps has a record. Each open substep reads Not recorded, or Partly recorded when its start or an
 earlier execution in that attempt was recorded. Recorded outcomes and open reviews keep their state.

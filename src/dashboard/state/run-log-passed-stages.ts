@@ -5,6 +5,8 @@ import { requireNative, type TimelineCategory } from "./run-log-identity.js";
 
 type RunPosition = Pick<RunDetailWire, "header" | "outcome" | "timeline">;
 
+const HISTORICAL_STEPS_KEY = /^historical-steps(?:-\d+)?$/u;
+
 const isOpen = (step: LogTimelineSubstep): boolean => step.state === "pending" || step.state === "active";
 const hasRecord = (step: LogTimelineSubstep): boolean => step.state !== "pending" || step.durationLabel !== undefined;
 const recordLabel = (recorded: boolean): string => recorded ? "Partly recorded" : "Not recorded";
@@ -16,7 +18,8 @@ function waitsOnChildRuns({ state, members }: TimelineCategory): boolean {
 }
 
 function newestStageIndex(stages: readonly LogTimelineStage[], { header, timeline }: RunPosition): number {
-  const newest = timeline.events.filter(event => requireNative(event.native).attempt === header.attempt)
+  const historical = stages.slice(-1).find(stage => HISTORICAL_STEPS_KEY.test(stage.id))?.id;
+  const newest = timeline.events.filter(event => requireNative(event.native).attempt === header.attempt && event.categoryKey !== historical)
     .toSorted((left, right) => requireNative(left.native).order - requireNative(right.native).order).at(-1);
   return stages.findIndex(stage => stage.id === newest?.categoryKey);
 }
