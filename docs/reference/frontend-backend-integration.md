@@ -360,8 +360,8 @@ workflow that is no longer registered.
 The Start dialog reads it when the answer to Start run or Rerun is lost, and goes on through the
 current client after a backend restart. A recorded start closes the dialog as an answered one does, and
 a recorded refusal shows as an answered refusal does. The dialog stays locked, and can be closed, while
-the record is `pending` or cannot be read. For that time it shows one line, "Relay has not answered yet.
-Check the Queue before you start this again." A one-click Rerun shows its dialog in the same state. The
+the record is `pending` or cannot be read. For that time it shows one line, "The run may have
+started, check the Queue first". A one-click Rerun shows its dialog in the same state. The
 line goes when the lookup ends. The dialog unlocks with its input and without a message only when the
 last read after every wait is `unavailable`. Start with the same reviewed plan then sends the same
 command ID. Before a changed plan for one of the same items is sent, the dialog reads the earlier start
@@ -617,7 +617,7 @@ An explicit Start without a usable command binding keeps the dialog and its inpu
 `DASHBOARD_AUTHORITY_REPLACED` alert. It sends and retains no submission.
 The environment also gates Start and Rerun submission, readiness preparation, queue and Logs mutations, decision commands, notification changes and Assistant commands. A refused environment never dispatches these writes or records a new command attempt. Assistant History reads saved conversations without importing, creating or selecting on the server. The displayed selection is local while the dashboard is read-only.
 
-An access transition invalidates the Assistant History resource. After access returns, History waits for a fresh read. Run command and rename dialogs close when their command scope changes. Focus returns to the launching control if it can receive focus, or to the dashboard main region. After recovery the operator opens a new confirmation or rename dialog. An open inline queue rename also discards its draft on access loss, including blur during field removal, and requires a new edit after recovery.
+An access transition invalidates the Assistant History resource. After access returns, History waits for a fresh read. Run command and rename dialogs close when their command scope changes. Focus then moves to the dashboard main region. On an ordinary close, focus returns to the launching control if it can receive focus, or to the main region. After recovery the operator opens a new confirmation or rename dialog. An open inline queue rename also discards its draft on access loss, including blur during field removal, and requires a new edit after recovery.
 Network loss resumes using `lastEventId` and `lastProjectionGeneration`.
 Superseded stream completions cannot reconnect the new stream.
 An overtaken snapshot 503 still reaches the reconnect handler. Overtaken snapshots and browser aborts send no failed-read report.
