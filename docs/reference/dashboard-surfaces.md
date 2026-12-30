@@ -705,6 +705,10 @@ panel line stays in place while the panel is collapsed, closed or reopened. Each
 Pause, Resume, Stop and Restart announce on their card. A refusal there is one alert with the full reason in its tooltip, and a
 background session refresh announces nothing.
 
+The page's `main` region is hidden from assistive technology while the inbox, a dialog, a drawer or Search covers it, with Sessions
+open or closed. The overlay library spares live regions and everything around them, so `main` sets this itself. The Sessions
+regions stay mounted underneath and can announce again once the overlay closes.
+
 Add workers selects workflow and count with increment/decrement controls. The count is bounded
 from 1 to 20 in the dialog. The served command admits the requested pool membership and returns the exact worker-operation results.
 
