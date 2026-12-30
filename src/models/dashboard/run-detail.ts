@@ -131,6 +131,11 @@ export const RunDetailWireSchema = z.strictObject({
   })).min(1).optional(),
   availableSections: z.array(RunDetailSectionSchema),
 }).superRefine((detail, context) => {
+  const owner = detail.timeline.steps?.find(step => step.childWait);
+  if (owner && (detail.outcome.state === "terminal" || detail.header.status !== (owner.state === "blocked" ? "blocked" : "running"))) {
+    context.addIssue({ code: "custom", path: ["timeline", "steps"], message: "the child wait must match the live run status" });
+  }
+}).superRefine((detail, context) => {
   if (detail.cancellation !== undefined && (detail.header.status !== "cancelled"
     || detail.outcome.state !== "terminal" || detail.outcome.result !== "cancelled"
     || detail.outcome.completedAt !== detail.cancellation.at

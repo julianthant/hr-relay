@@ -5,18 +5,24 @@ import { afterEach, it } from "vitest";
 import { descriptorSetHash } from "../../../../src/backend/app/registries/workflow-registry.js";
 import { createOperatorProjection } from "../../../../src/backend/app/composition/dashboard/queue.js";
 import { createOperatorRunDetail } from "../../../../src/backend/app/composition/dashboard/run-detail.js";
-import { buildRunDetail } from "../../../../src/backend/runs/queries/run-detail.js";
+import { buildRunDetail, type RunDetailQueryDeps } from "../../../../src/backend/runs/queries/run-detail.js";
+import { runDetailView } from "../../../../src/backend/runs/projections/read-model/run-detail-view.js";
+import { runEvidence, startColdModel } from "../../../../src/backend/storage/sqlite/read-model/model-entities.js";
+import { observeView, readsChanged } from "../../../../src/backend/storage/sqlite/read-model/recorded-reads.js";
+import { renderRun } from "../../../../src/backend/storage/sqlite/read-model/run-views.js";
 import { createTransactionHistory } from "../../../../src/backend/storage/sqlite/transaction-history.js";
 import { ERROR_CATALOG } from "../../../../src/models/failures/error-catalog.js";
-import { childExecutionModules, childExecutionRoot } from "../../../support/fixtures/child-execution-workflows.js";
-import { plan1ControlledFailureStores, plan1Leaf } from "../../../support/fixtures/plan1-operation-workflows.js";
+import {
+  childExecutionModules, childExecutionRoot, childExecutionParallelModules, childExecutionParallelRoot, childSettledReviewModules, childWaitModules, manualThenWaitModules, twoReviewModules,
+} from "../../../support/fixtures/child-execution-workflows.js";
+import { plan1ControlledFailureStores, plan1Leaf, plan1TransientFailureStores } from "../../../support/fixtures/plan1-operation-workflows.js";
 import { createDelegationExecutionWorld } from "../../../support/helpers/backend/delegation-execution-world.js";
 
 const world = createDelegationExecutionWorld({ root: plan1Leaf, modules: childExecutionModules });
 afterEach(world.cleanup);
 type Fixture = Awaited<ReturnType<typeof world.fixture>>;
 
-function command(f: Fixture, type: "cancel" | "pause", runId = f.run.envelope.runId) {
+function command(f: Fixture, type: "cancel" | "pause" | "resume" | "retry", runId = f.run.envelope.runId) {
   const run = f.database.authority.runs.get(runId);
   assert.ok(run);
   assert.equal(f.execution.kernel.execute({ commandId: randomUUID(), family: "run", type,
@@ -24,7 +30,7 @@ function command(f: Fixture, type: "cancel" | "pause", runId = f.run.envelope.ru
     target: { runId, expectedVersion: run.version } }).state, "applied");
 }
 
-function detailOf(f: Fixture, runId = f.run.envelope.runId) {
+function detailOf(f: Fixture, runId = f.run.envelope.runId, project: typeof buildRunDetail = buildRunDetail) {
   const descriptors = { resolve: (id: string) => f.modules.find(module => module.descriptor.id === id)?.descriptor };
   using logs = bindFixtureLogFiles(f.database, f.profile, true);
   const timeline = { ...f.database.authority.timelineEvents, ...logs.reader };
@@ -34,7 +40,7 @@ function detailOf(f: Fixture, runId = f.run.envelope.runId) {
   projection.ingestFromTimeline();
   const deps = createOperatorRunDetail({ database: f.database, stateRoot: f.stateRoot, projection, timeline,
     runReader: f.execution.lifecycle, canonical: { database: f.database, reader: f.execution.lifecycle, descriptors } });
-  return buildRunDetail({ ...deps, descriptors }, runId);
+  return project({ ...deps, descriptors }, runId);
 }
 
 it("serves one run-level ending and cancels the first stage when stopped before any action", async () => {
@@ -117,4 +123,135 @@ it("keeps completed steps and ends a run cancelled after its first task", async 
   assert.deepEqual(cancelled.timeline.steps?.map(step => step.state), ["done", "cancelled"]);
   assert.deepEqual(cancelled.cancellation, { title: "Run cancelled", at: f.clock.now().toISOString(),
     requestedBy: "operator", outcome: "You cancelled this run." });
+});
+
+it("marks the parallel owner while its children have no settled spans", async () => {
+  const f = await world.fixture(undefined, "ok", { root: childExecutionParallelRoot, modules: childExecutionParallelModules });
+  assert.equal((await f.execution.step(f.run, world.SIGNAL)).outcome.state, "yielded-delegation");
+  const detail = detailOf(f);
+  assert.deepEqual(detail.timeline.steps?.map(step => [step.key, step.state, step.childWait]), [["lookups", "active", true]]);
+  assert.ok(detail.timeline.steps?.[0]?.members.every(member => member.state === "pending"));
+});
+
+it("marks a blocked delegation through the waiting parent", async () => {
+  const f = await world.fixture(undefined, "fail", childWaitModules("blocked"));
+  await f.execution.step(f.run, world.SIGNAL);
+  await f.execution.step(f.run, world.SIGNAL);
+  assert.equal((await f.execution.step(f.run, world.SIGNAL)).outcome.state, "failed");
+  const detail = detailOf(f);
+  assert.equal(detail.header.status, "blocked");
+  assert.deepEqual(detail.timeline.steps?.map(step => [step.key, step.state, step.childWait]), [["child", "blocked", true]]);
+});
+
+it("marks the earlier delegation again on retry and clears it before the ready parent resumes", async () => {
+  const f = await world.fixture(plan1TransientFailureStores(() => {}), "fail", childSettledReviewModules);
+  const { runId, attempt } = f.run.envelope;
+  const owners = () => {
+    const detail = detailOf(f);
+    assert.equal(detail.header.attempt, attempt);
+    assert.ok(detail.timeline.steps);
+    return detail.timeline.steps.filter(step => step.childWait).map(step => [step.key, step.state]);
+  };
+  assert.equal((await f.execution.step(f.run, world.SIGNAL)).outcome.state, "yielded-delegation");
+  assert.deepEqual(owners(), [["members", "active"]]);
+  assert.equal((await f.execution.step(f.run, world.SIGNAL)).outcome.state, "failed");
+  assert.equal((await f.execution.step(f.run, world.SIGNAL)).outcome.state, "parked-gate");
+  assert.deepEqual(owners(), []);
+  const child = f.database.authority.runs.listChildren(runId)[0];
+  assert.ok(child);
+  assert.equal(f.execution.kernel.execute({ commandId: randomUUID(), family: "run", type: "retry", source: "dashboard",
+    requestedBy: "local-operator", requestedAt: f.clock.now().toISOString(),
+    target: { runId: child.envelope.runId, expectedVersion: child.version } }).state, "applied");
+  assert.equal(detailOf(f).timeline.steps?.find(step => step.key === "review-data")?.state, "done");
+  assert.deepEqual(owners(), [["members", "active"]]);
+  assert.equal((await f.execution.step(f.run, world.SIGNAL)).outcome.state, "done");
+  assert.equal(f.database.authority.runs.get(runId)?.delegationRefresh?.phase, "settled");
+  assert.equal(detailOf(f).header.status, "running");
+  assert.deepEqual(owners(), []);
+});
+
+function observePanel(f: Fixture, deps: RunDetailQueryDeps, id: string) {
+  const { database } = f;
+  const runView = runDetailView({ deps, update() {}, forRun: () => deps }, buildRunDetail);
+  const source = { database, history: database, runView };
+  const model = startColdModel(database);
+  const parent = database.authority.runs.get(id);
+  assert.ok(parent);
+  model.runs.set(id, runEvidence(database.authority, parent));
+  const { reads, value } = observeView(source, () => renderRun(source, model, `run-panel:${id}`, id));
+  assert.ok(value && typeof value === "object" && "state" in value && value.state === "served");
+  for (const child of database.authority.runs.listChildren(id).filter(run => run.envelope.retryOf !== undefined)) {
+    assert.ok(readsChanged(reads, { rows: new Set([child.envelope.runId]), tables: new Set(), items: new Set(),
+      changed: new Map(), globals: model.globals }), "a child-only update must invalidate the open panel");
+  }
+}
+
+it("moves the wait to the only remaining retry even when the refresh retains the first category", async () => {
+  let fail = true;
+  const f = await world.fixture(plan1ControlledFailureStores(() => fail), "fail", twoReviewModules);
+  const { runId } = f.run.envelope;
+  const step = () => f.execution.step(f.run, world.SIGNAL);
+  for (const state of ["yielded-delegation", "failed", "yielded-delegation", "failed", "parked-gate"]) {
+    assert.equal((await step()).outcome.state, state);
+  }
+  fail = false;
+  const children = f.database.authority.runs.listChildren(runId);
+  for (const edge of ["identities", "signers"]) {
+    const child = children.find(run => run.envelope.parent?.edgeId === edge);
+    assert.ok(child);
+    command(f, "retry", child.envelope.runId);
+    f.clock.advanceWall(1_000);
+  }
+  const owners = (project?: typeof buildRunDetail) => detailOf(f, runId, project).timeline.steps?.filter(row => row.childWait).map(row => row.key);
+  assert.deepEqual(owners((deps, id) => {
+    observePanel(f, deps, id);
+    return buildRunDetail(deps, id);
+  }), []);
+  const first = await step();
+  assert.equal(first.run.envelope.parent?.edgeId, "identities");
+  assert.equal(first.outcome.state, "done");
+  assert.equal(f.database.authority.runs.get(runId)?.delegationRefresh?.nodeId, "identities");
+  assert.deepEqual(owners(), ["signers"]);
+  assert.deepEqual(owners((deps, id) => buildRunDetail({ ...deps, authority: { ...deps.authority,
+    delegationReadiness: () => ({ state: "waiting", childRunId: first.run.envelope.runId }) } }, id)), []);
+  assert.deepEqual(owners((deps, id) => {
+    const row = deps.projection.runFold(id);
+    assert.ok(row);
+    deps.projection.runFold = () => ({ ...row, attempt: row.attempt + 1 });
+    return buildRunDetail(deps, id);
+  }), []);
+  const descriptor = twoReviewModules.root.descriptor;
+  assert.deepEqual(owners((deps, id) => buildRunDetail({ ...deps, descriptors: {
+    resolve: () => ({ ...descriptor, version: descriptor.version + 1 }),
+  } }, id)), []);
+  assert.deepEqual(owners((deps, id) => buildRunDetail({ ...deps, descriptors: {
+    resolve: () => ({ ...descriptor, timeline: descriptor.timeline.map(category => ({
+      ...category, key: category.key === "review" ? "signers" : category.key === "signers" ? "other" : category.key,
+    })) }),
+  } }, id)), []);
+  assert.equal((await step()).outcome.state, "done");
+  assert.deepEqual(owners(), []);
+});
+
+it("marks only the next delegation after Resume acknowledges a successful manual retry", async () => {
+  const f = await world.fixture(plan1TransientFailureStores(() => {}), "fail", manualThenWaitModules);
+  const { runId } = f.run.envelope;
+  const step = () => f.execution.step(f.run, world.SIGNAL);
+  const { runs, dependencies } = f.database.authority;
+  assert.equal((await step()).outcome.state, "yielded-delegation");
+  assert.equal((await step()).outcome.state, "failed");
+  const first = runs.listChildren(runId)[0];
+  assert.ok(first);
+  assert.equal(first.envelope.parent?.edgeId, "first");
+  command(f, "retry", first.envelope.runId);
+  assert.equal((await step()).outcome.state, "done");
+  assert.equal(dependencies.readiness(runId, "join").state, "blocked");
+  command(f, "resume");
+  assert.equal(dependencies.readiness(runId, "join").state, "ready");
+  assert.equal((await step()).outcome.state, "yielded-delegation");
+  const second = runs.listChildren(runId).find(child => child.envelope.parent?.edgeId === "second");
+  assert.ok(second);
+  assert.deepEqual(dependencies.readiness(runId, "join"), { state: "waiting", childRunId: second.envelope.runId });
+  const detail = detailOf(f);
+  assert.deepEqual(detail.timeline.steps?.filter(row => row.childWait).map(row => [row.key, row.state]), [["second", "active"]]);
 });

@@ -94,8 +94,12 @@ export function buildRunDetail(
   runId: string,
   captures?: RunCaptureAvailabilityWire,
 ): ServedRunProjection<RunDetailWire> {
-  const facts = detailFacts(deps, runId);
-  const { row, authority, workflowAvailable } = facts;
+  const read = () => projectRunDetail(detailFacts(deps, runId), captures);
+  return deps.canonical === undefined ? read() : deps.canonical.database.withAuthorityReadSnapshot(read);
+}
+
+function projectRunDetail(facts: DetailFacts, captures?: RunCaptureAvailabilityWire): ServedRunProjection<RunDetailWire> {
+  const { deps, runId, row, authority, workflowAvailable } = facts;
   const omittedSteps = [...new Set(
     (authority.envelope.stepOmissions ?? []).map((entry) => String(entry.step)),
   )].sort();

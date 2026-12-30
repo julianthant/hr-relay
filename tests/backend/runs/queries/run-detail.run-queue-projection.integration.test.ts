@@ -479,6 +479,49 @@ describe("settled run presentation retains skip reasons and measured timing", ()
     assert.deepEqual(reads.mock.calls.map(([id]) => id).sort(), seeds.map(uuidOf).sort());
   });
 
+  async function cancelledLookupTimeline(cancelledNode: "cross-verify" | "crm-identity") {
+    const descriptor = personLookupModule.descriptor;
+    const descriptors = { resolve: () => descriptor };
+    const w = await world({ descriptors });
+    queuedEventOf(w, { seed: 1, descriptor });
+    claimEventOf(w, 1);
+    taskEventsOf(w, 1, "searching", "done");
+    if (cancelledNode === "crm-identity") taskEventsOf(w, 1, "cross-verify");
+    taskEventsOf(w, 1, cancelledNode, "cancelled");
+    const endedAt = w.clock.now().toISOString();
+    w.authority.put(runRecordOf({ seed: 1, descriptor, version: 3, claimGeneration: 1,
+      lifecycle: { state: "terminal", outcome: "cancelled", endedAt } }));
+
+    const { timeline } = buildRunDetail({ runReader: w.runReader, stateRoot: w.stateRoot, timeline: w.timeline,
+      projection: w.projection, authority: w.authority, descriptors }, uuidOf(1));
+    return timeline;
+  }
+
+  it("keeps an incomplete search pending when cross-verification records cancellation", async () => {
+    const timeline = await cancelledLookupTimeline("cross-verify");
+    const search = timeline.steps?.find(step => step.key === "searching");
+    assert.ok(search);
+    assert.equal(search.state, "pending");
+    assert.equal(search.members.find(member => member.nodeId === "searching")?.state, "done");
+    assert.equal(search.members.find(member => member.nodeId === "matching")?.state, "pending");
+    assert.deepEqual(timeline.steps?.filter(step => step.state === "cancelled").map(step => step.key), ["cross-verify"]);
+    assert.deepEqual(timeline.events.map(event => [event.native?.nodeId, event.state]),
+      [["searching", "done"], ["cross-verify", "cancelled"]]);
+  });
+
+  it("keeps Search pending when active cross-verification contains a cancelled identity check", async () => {
+    const timeline = await cancelledLookupTimeline("crm-identity");
+    assert.equal(timeline.steps?.find(step => step.key === "searching")?.state, "pending");
+    const cross = timeline.steps?.find(step => step.key === "cross-verify");
+    assert.ok(cross);
+    assert.equal(cross.state, "active");
+    assert.equal(cross.members.find(member => member.nodeId === "cross-verify")?.state, "active");
+    assert.equal(cross.members.find(member => member.nodeId === "crm-identity")?.state, "cancelled");
+    assert.deepEqual(timeline.steps?.filter(step => step.state === "cancelled"), []);
+    assert.deepEqual(timeline.events.map(event => [event.native?.nodeId, event.state]),
+      [["searching", "done"], ["cross-verify", "active"], ["crm-identity", "cancelled"]]);
+  });
+
   it("shows cancellation and leaves later work pending when a prior run has a checkpoint", async () => {
     const descriptor = personLookupModule.descriptor;
     const descriptors = { resolve: () => descriptor };
