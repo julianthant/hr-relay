@@ -251,6 +251,55 @@ describe("real mounted dashboard through the typed mock transport", () => {
     assert.equal(preferences.snapshot().value.animations, animations);
   });
 
+  it("shows a lost shortcut edit in its open editor alone and as one toast once that editor is closed", async () => {
+    const authority = await syntheticSettingsAuthority();
+    disposers.push(authority.close);
+    const preferences = createPersonPreferences("person");
+    let commands = 0;
+    const h = await mount({ preferences, search: "settings=keyboard", settingsRead: authority.read, command: body => {
+      commands += 1;
+      return Promise.resolve(Response.json(authority.execute(CommandRequestSchema.parse(body))));
+    } });
+    await act(async () => { h.settingsRow(authority.read()); });
+    await settle();
+    const editor = () => document.querySelector(".settings-edit-dialog");
+    const press = async (name: string) => {
+      const button = [...(editor() ?? document).querySelectorAll("button")].find(node => node.getAttribute("aria-label") === name || node.textContent === name);
+      assert.ok(button, name);
+      await act(async () => button.click());
+    };
+    const loseEdit = async (key: string, newer: string, closeEditor: boolean) => {
+      const sent = commands;
+      const animations = !preferences.snapshot().value.animations;
+      let saving: Promise<unknown> | undefined;
+      await act(async () => { saving = preferences.change({ "preferences.animations": { set: animations } }); });
+      await settle();
+      await press("Edit Search shortcut");
+      const field = editor()?.querySelector("input");
+      assert.ok(field, "missing shortcut field");
+      await act(async () => { field.dispatchEvent(new KeyboardEvent("keydown", { key, metaKey: true, bubbles: true, cancelable: true })); });
+      await press("Save");
+      if (closeEditor) await press("Cancel");
+      assert.equal(authority.apply({ "preferences.shortcuts.bindings.search": { set: [newer] } }).state, "applied");
+      await act(async () => {
+        h.settingsRow(authority.read());
+        await saving;
+      });
+      await settle();
+      assert.equal(commands, sent + 1, "the rejected shortcut is never sent");
+      assert.deepEqual(preferences.snapshot().value.shortcuts.bindings.search, [newer], "the newer shortcut stays");
+      assert.equal(preferences.snapshot().problem, undefined);
+    };
+    const warnings = () => liveToasts().filter(node => node.textContent === "Preference changed before your edit was saved").length;
+    await loseEdit("y", "Meta+u", false);
+    assert.equal(editor()?.querySelector('[role="alert"]')?.textContent, "Shortcut changed in another window");
+    assert.equal(warnings(), 0, "the open editor already gives the reason");
+    await press("Cancel");
+    await loseEdit("i", "Meta+o", true);
+    assert.equal(editor() === null, true);
+    assert.equal(warnings(), 1, "a closed editor cannot give the reason");
+  });
+
   for (const landed of [true, false]) it(`reads a lost credentials save back without resending it (${landed ? "landed" : "not landed"}) and the next save reaches Relay`, async () => {
     const commands: unknown[] = [];
     const authority = await syntheticSettingsAuthority(); disposers.push(authority.close);
