@@ -1,0 +1,86 @@
+import { useState, type RefObject } from "react";
+import type { ProtectedSettingsName } from "../../../../models/config/protected-settings.js";
+import type { RetainedCommandAttempt } from "../../../app/commands/command-executor.js";
+import type { SettingsSaveState } from "../editor/settings-attempt-model.js";
+import { protectedValue, type ProtectedDraft, type ProtectedInput } from "./settings-protected-save.js";
+
+type Errors = Partial<Record<ProtectedSettingsName, string | undefined>>;
+type ProtectedDraftOperation = NonNullable<ProtectedDraft[ProtectedSettingsName]>;
+
+export function useProtectedDrafts(input: ProtectedInput, busy: RefObject<boolean>, pending: RefObject<string | undefined>, setSave: (save: SettingsSaveState) => void) {
+  const [deferredField, defer] = useState<ProtectedSettingsName>();
+  const [draft, setDraft] = useState<ProtectedDraft>({});
+  const [errors, setErrors] = useState<Errors>({});
+  const [failedNames, setFailedNames] = useState<readonly ProtectedSettingsName[]>([]);
+  const available = input.document?.protectedSettings;
+  const blocked = () => busy.current || pending.current !== undefined;
+  const idle = () => setSave({ state: "idle" });
+  const mark = (name: ProtectedSettingsName, error?: string): void => {
+    setFailedNames(previous => previous.filter(candidate => candidate !== name));
+    setErrors(previous => ({ ...previous, [name]: error }));
+    idle();
+  };
+  const change = (name: ProtectedSettingsName, operation: ProtectedDraftOperation, error?: string): void => {
+    mark(name, error);
+    setDraft(previous => ({ ...previous, [name]: operation }));
+  };
+  const update = (name: ProtectedSettingsName, raw: string, explicit = false): void => {
+    if (deferredField || !input.editable || blocked() || available?.state !== "available" || !available.rows.some(row => row.name === name)) return;
+    let error: string | undefined;
+    try { protectedValue(name, raw); } catch { error = "Enter a valid value for this credential."; }
+    change(name, explicit ? { kind: "set", raw, explicit: true } : { kind: "set", raw }, error);
+  };
+  const clear = (name: ProtectedSettingsName): void => {
+    if (!deferredField && input.editable && !blocked() && available?.state === "available") change(name, { kind: "clear" });
+  };
+  const reset = (name: ProtectedSettingsName): void => {
+    if (blocked()) return;
+    clearDraft([name]);
+    if (Object.keys(draft).every(key => key === name)) idle();
+  };
+  const discard = (): void => {
+    if (busy.current) return;
+    clearDraft(Object.keys(draft));
+    if (pending.current === undefined) idle();
+  };
+  const clearDraft = (names: readonly string[]): void => {
+    if (deferredField && names.includes(deferredField)) defer(undefined);
+    setDraft(previous => omitFields(previous, names));
+    setErrors(previous => omitFields(previous, names));
+    setFailedNames(previous => previous.filter(name => !names.includes(name)));
+  };
+  const markFailed = (names: readonly ProtectedSettingsName[]): void => {
+    if (document.visibilityState === "hidden") return clearDraft(names);
+    setFailedNames(previous => [...new Set([...previous, ...names])]);
+  };
+  return [{ draft, errors, failedNames, dirtyCount: Object.keys(draft).length, update, clear, reset, discard }, clearDraft, markFailed, deferredField, defer, mark] as const;
+}
+
+function omitFields<T extends object>(record: T, names: readonly string[]): T {
+  const kept = { ...record };
+  for (const name of Object.keys(kept)) if (names.includes(name)) Reflect.deleteProperty(kept, name);
+  return kept;
+}
+
+export function selectedDraft(draft: ProtectedDraft, name?: ProtectedSettingsName): ProtectedDraft {
+  if (name !== undefined) {
+    const operation = draft[name];
+    return operation === undefined ? {} : { [name]: operation };
+  }
+  return Object.fromEntries(Object.entries(draft).filter(([, operation]) => operation.kind === "clear" || !operation.explicit));
+}
+
+export function validDraft(draft: ProtectedDraft, errors: Errors): boolean {
+  const names = Object.keys(draft);
+  return names.length > 0 && !Object.entries(errors).some(([name, error]) => error !== undefined && names.includes(name));
+}
+
+export function sentNames(sent: RetainedCommandAttempt["request"]): readonly string[] {
+  return sent.family === "settings" && sent.type === "apply-protected-settings" ? Object.keys(sent.payload.entries) : [];
+}
+
+export function useSentDraft(hidden: boolean, sent: RetainedCommandAttempt["request"] | undefined, draft: ProtectedDraft, clear: (names: readonly string[]) => void) {
+  if (!hidden || sent === undefined) return;
+  const names = sentNames(sent).filter(name => Object.hasOwn(draft, name));
+  if (names.length) clear(names);
+}
