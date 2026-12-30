@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { useState, type MouseEvent } from "react";
 
 export type DateRange = Readonly<{ from: string; to: string }>;
 export type FinishedDates = DateRange & Readonly<{ day: string }>;
@@ -24,6 +24,17 @@ export function customDatesProblem(dates: DateRange, today: string): string | un
   if (to > today) return "End is after today";
   if (from === "" || to === "") return "Choose both dates";
   return undefined;
+}
+
+export function focusTurnedMonth({ target, detail }: MouseEvent) {
+  const arrow = detail > 0 && target instanceof Element ? target.closest('[data-slot="calendar-nav-button"]') : null;
+  const grid = arrow?.closest(".ds-calendar")?.querySelector('[role="grid"]');
+  if (!grid) return;
+  const observer = new MutationObserver(() => {
+    observer.disconnect();
+    if (document.activeElement === arrow) grid.querySelector<HTMLElement>('[tabindex="0"]')?.focus();
+  });
+  observer.observe(grid, { attributeFilter: ["aria-label"] });
 }
 
 export function useDateRangeChoice({ range: { from, to }, today, shortcuts, problemOf, onRange, onShortcut = onRange }: DateRangeChoiceInput) {

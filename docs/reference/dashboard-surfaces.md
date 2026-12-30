@@ -1186,8 +1186,10 @@ selection appear only after its authoritative read settles.
 `ActivityReport` uses the served report-calendar date and feeds `ActivityView` from the complete
 AP1 population. A harness may replace the report hook with `useActivityReport` to show sample values.
 Invalid ranges, loading, empty periods and read/refusal failures remain distinct.
-The date controls show one validation message. Search runs keeps typed text in page memory across
-Logs and Back. Navigation drops the search from incoming links and never writes it into history.
+The date controls show one validation message. As in Records, a mouse press on a month arrow in the
+Start or End calendar moves the focus to the days of the new month; a keyboard press keeps it on the
+arrow. Search runs keeps typed text in page memory across Logs and Back. Navigation drops the search
+from incoming links and never writes it into history.
 
 The page provides period/range selection, status/workflow filtering, outcome/duration/volume/transaction/
 coverage/performance sections, and snapshot-bound browse. The server filters and sorts before

@@ -17,7 +17,7 @@ import { LoadingRegion, SkeletonText } from "../../shared/loading/loading.js";
 import { useDashboardCommandBinding } from "../../../state/client-context-model.js";
 import { READ_ONLY_REASONS } from "../../../state/dashboard-access-model.js";
 import { canExportRecords, failureText } from "./daily-records-read.js";
-import { focusTurnedMonth, useDailyRecords, useSidewaysScroll, useUnreadableRun, type DailyRecordsViewModel } from "./daily-records-model.js";
+import { useDailyRecords, useSidewaysScroll, useUnreadableRun, type DailyRecordsViewModel } from "./daily-records-model.js";
 import { emptyRecordsTitle, evidenceNames, exportGroups, identityExceptions, NOTHING_KEPT,
   recordEvidence, recordTitle, isStale, RESULT_STATUS, RESULTS, recordTime, useRecordDates, withDraftDates } from "./daily-records-presentation.js";
 import "../spreadsheet-library.css";
@@ -237,7 +237,7 @@ export function DailyRecords({ onOpenRun }: { onOpenRun?: OpenRun }) {
   return <div className="hub-sheets-library settings-compact-page min-w-0"><PageTop><PageHeading title="Records" /></PageTop><section ref={section} tabIndex={-1}
     aria-label="Daily records" className="settings-compact-page ds-table-list !gap-2 min-w-0 scroll-mt-4">
     <RecordsToolbar model={model} dates={dates} />
-    <div data-records-line className="flex h-8 items-center gap-3 [--ds-row-control-h:32px]" onClickCapture={focusTurnedMonth}>
+    <div data-records-line className="flex h-8 items-center gap-3 [--ds-row-control-h:32px]">
       <DateRangeFields dates={dates} inline />
       <DateRangeProblem dates={dates} problem={dates.problem} />
       <div className="ml-auto flex shrink-0 items-center"><RecordsStatus model={model} failureProps={failureProps} /></div>

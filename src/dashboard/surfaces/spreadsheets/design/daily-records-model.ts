@@ -1,4 +1,4 @@
-import { useCallback, useMemo, useRef, useState, useSyncExternalStore, type MouseEvent, type RefObject } from "react";
+import { useCallback, useMemo, useRef, useState, useSyncExternalStore, type RefObject } from "react";
 import { DailyRecordsQuerySchema, type DailyRecord, type DailyRecordsWire } from "../../../../models/dashboard/daily-records.js";
 import { UNAVAILABLE_WORKFLOW_LABEL } from "../../../../models/dashboard/queue-fields.js";
 import { useDashboardClient, useDashboardCommandBinding, useDashboardReadOnlyReason } from "../../../state/client-context-model.js";
@@ -78,17 +78,6 @@ export function useSidewaysScroll() {
     return () => observer.disconnect();
   }, []);
   return { scrolls, frame };
-}
-
-export function focusTurnedMonth({ target, detail }: MouseEvent) {
-  const arrow = detail > 0 && target instanceof Element ? target.closest('[data-slot="calendar-nav-button"]') : null;
-  const grid = arrow?.closest(".ds-calendar")?.querySelector('[role="grid"]');
-  if (!grid) return;
-  const observer = new MutationObserver(() => {
-    observer.disconnect();
-    if (document.activeElement === arrow) grid.querySelector<HTMLElement>('[tabindex="0"]')?.focus();
-  });
-  observer.observe(grid, { attributeFilter: ["aria-label"] });
 }
 
 export function useUnreadableRun({ runId, workflow: id }: Extract<NonNullable<Snapshot["failure"]>, { kind: "unreadable" }>, metadata: DailyRecordsWire | undefined) {
