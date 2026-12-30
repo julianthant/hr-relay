@@ -9,6 +9,7 @@ import { activeSettingsConfig, readBootSettings } from "../../src/backend/runtim
 import type { RuntimeAdmission } from "../../src/backend/storage/admission/admission.js";
 import { noSymlinkAncestry } from "../../src/backend/storage/configuration/credential-safe-file.js";
 import { createCredentialStore } from "../../src/backend/storage/configuration/credential-store.js";
+import { assertRetainedProfileBrowserRoot } from "../../src/backend/storage/maintenance/profile-custody.js";
 import { AuthorityDatabase } from "../../src/backend/storage/sqlite/authority-database.js";
 import type { AuthorityRepositories } from "../../src/backend/storage/sqlite/authority-repositories.js";
 import { verifyStoppedBackupManifestAtPath } from "../../src/backend/storage/sqlite/backup-service.js";
@@ -108,7 +109,7 @@ export function rebaseCloneSettings(target: CloneTarget, check?: typeof checkCop
   });
 }
 
-function checkCopyPaths(resolved: ReturnType<typeof admitCloneSettings>, owner: string): void {
+function checkCopyPaths(resolved: ReturnType<typeof admitCloneSettings>, owner: string, person?: RuntimeAdmission): void {
   try {
     for (const key of SAVED_PATHS) {
       if (key === "duoExtensionDir" && resolved.provenance["paths.duoExtensionDir"] === "default") continue;
@@ -122,6 +123,7 @@ function checkCopyPaths(resolved: ReturnType<typeof admitCloneSettings>, owner: 
       const file = lstatSync(path, { throwIfNoEntry: false });
       if (file && (!file.isFile() || file.nlink !== 1)) throw new Error("invalid-copy-tracker");
     }
+    if (person !== undefined) assertRetainedProfileBrowserRoot(person, resolved.config.paths.browserProfileRoot);
   } catch (cause) {
     throw new Error(`${owner}-external-settings-path-refused`, { cause });
   }
@@ -164,7 +166,7 @@ export function rebaseUpgradedCopy(target: CopiedTarget): readonly string[] {
   const record = copyUpgradeRecord(target);
   if (record === undefined) return [];
   verifyUpgradeBackup(target, record);
-  return rebaseCloneSettings(target, checkCopyPaths);
+  return rebaseCloneSettings(target, (resolved, owner) => checkCopyPaths(resolved, owner, target.person));
 }
 
 export function adoptCopiedBrowserRoot(target: CopiedTarget): boolean {
