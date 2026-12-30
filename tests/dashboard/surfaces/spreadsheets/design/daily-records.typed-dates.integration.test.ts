@@ -220,3 +220,34 @@ it("returns to the clock day at midnight and follows the server rollover during 
     assert.ok(host.querySelector('button[aria-label="Today Dates"]'));
     assert.equal(alertText(host), undefined);
   }));
+
+it.each([
+  { arrow: "Previous month", button: 0, before: [], day: "October 21", after: "October 22" },
+  { arrow: "Next month", button: 1, before: ["Previous month"], day: "November 21", after: "November 22" },
+])("moves the focus to the days when the mouse presses $arrow in a Records calendar", ({ arrow, button, before, day, after }) =>
+  withServerDay("2026-12-21", "2026-12-21", async ({ host, reads }) => {
+    await chooseRecordDates(host, "Custom date");
+    const trigger = host.querySelectorAll<HTMLElement>('[role="group"][aria-label="Custom dates"] button')[button];
+    assert.ok(trigger, "the calendar button is missing");
+    await pressMouse(trigger);
+    const previous = document.querySelector<HTMLElement>('button[aria-label="Previous month"]');
+    assert.ok(previous, "the calendar has no Previous month");
+    await act(async () => previous.focus());
+    await act(async () => previous.click());
+    await settleFocus();
+    assert.ok(document.querySelector('[role="grid"] [tabindex="0"][aria-label*="November 21, 2026"]'), "the calendar did not turn to November");
+    assert.ok(document.activeElement === previous, "a keyboard press moved the focus off the arrow");
+    for (const label of [...before, arrow]) {
+      const pressed = document.querySelector<HTMLElement>(`button[aria-label="${label}"]`);
+      assert.ok(pressed, `the calendar has no ${label}`);
+      await pressMouse(pressed);
+    }
+    assert.ok(document.activeElement?.matches(`[role="grid"] [tabindex="0"][aria-label*="${day}, 2026"]`), `the focus is not on ${day}`);
+    await typeFocusedDate(["ArrowRight"]);
+    assert.ok(document.activeElement?.matches(`[role="grid"] [aria-label*="${after}, 2026"]`), `the arrow key did not reach ${after}`);
+    await typeFocusedDate(["Escape"]);
+    await settleFocus();
+    assert.ok(document.querySelector('[role="grid"]') === null, "Escape left the calendar open");
+    assert.ok(document.activeElement === trigger, "Escape did not return to the calendar button");
+    assert.deepEqual(reads(), ["2026-12-21..2026-12-21"]);
+  }));

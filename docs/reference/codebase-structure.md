@@ -549,7 +549,7 @@ and `sheets-v2-focus-model.ts` owns focus and scroll when moving between the lib
 `daily-records-selection.ts` owns the URL-bound selection, the search text and transient paging coordinates, and
 `daily-records-read.ts` owns the read lifetime, export state and failure text.
 `daily-records-today.ts` owns which day Today selects and its one follow-up read.
-`daily-records-model.ts` owns the view model, the scroll after a page change and the sideways-scroll check.
+`daily-records-model.ts` owns the view model, the scroll after a page change, the focus after a calendar month change and the sideways-scroll check.
 `daily-records-presentation.ts` owns its date presets and custom-date rules, empty-page titles, row times, count labels and evidence fields. The client reads
 and downloads the selected population through `src/dashboard/client/queries/daily-records-queries.ts`.
 `sheets-v2-grid.tsx` renders the preview, handles grid interactions, lays out the toolbar row and owns the

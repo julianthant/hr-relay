@@ -962,7 +962,7 @@ Records is a read-only page of its own in Settings, under Spreadsheets. `app/das
 31 Pacific days through today. The workflow choice includes declared workflows in every month. The page
 keeps the server's order, newest first over all workflows, and names the person on every row. One line under the toolbar
 holds the custom Start and End fields at the left and the counts at the right, so neither moves
-the table. Refresh for changed records and Open run for an unreadable run take the place of the counts after an export; any other failed export is a toast and the counts stay. The columns have the same widths while loading and for any rows. The selection reports distinct identified people and
+the table. A mouse press on a month arrow in their calendars moves the focus to the days of the new month; a keyboard press keeps it on the arrow. Refresh for changed records and Open run for an unreadable run take the place of the counts after an export; any other failed export is a toast and the counts stay. The columns have the same widths while loading and for any rows. The selection reports distinct identified people and
 five exclusive counts that add up to the record total. Rows explain restricted, unidentified and
 unverified identities, older evidence, and identified people whose labels are unavailable. Expand
 a row for its evidence, copy the run ID or open the run at the served run partition.
