@@ -9,6 +9,7 @@ import { NotificationsPopover } from "../../../../src/dashboard/surfaces/notific
 import { useNotificationRailModel } from "../../../../src/dashboard/surfaces/notifications/notification-rail-model.js";
 import { withCommandNotices, type NotificationItem, type NotificationsState } from "../../../../src/dashboard/surfaces/notifications/notifications-view-model.js";
 import { NotificationWireSchema } from "../../../../src/models/dashboard/notification-wire.js";
+import { failureId, now as nowIso, row as wireRow } from "../../../support/helpers/dashboard/inbox-wiring-harness.js";
 
 Reflect.set(globalThis, "IS_REACT_ACT_ENVIRONMENT", true);
 Reflect.set(globalThis, "ResizeObserver", class { observe() {} unobserve() {} disconnect() {} });
@@ -315,4 +316,63 @@ it("offers clears only on rows that are current, and restores focus past disable
   await view.rerender({ state: "ready", items: [items[1]], pinned: [] }, local);
   assert.ok(document.activeElement === document.querySelector("header.notice-popover-head"), "only a disabled row is left");
   assert.equal(clearAll()?.disabled, true, "nothing listed can be cleared");
+});
+
+const sampleId = (n: number) => `00000000-0000-4000-8000-00000000090${n}`;
+const savePending = (n: number, subject: string, workflow = "Separations", count = 1) => wireRow("write-parked", {
+  notificationId: sampleId(n), title: "Write parked", count, link: { kind: "run", runId: sampleId(n) }, context: { state: "available", subject, workflow },
+});
+const texts = (selector: string) => [...document.querySelectorAll(selector)].map(node => node.textContent);
+
+it("shows the workflow once for a run known only by its workflow label, and other subjects in their workflow", async () => {
+  const wires = [savePending(1, "Separations"), savePending(2, "Morrow, Bea"), savePending(3, "10555001"), savePending(4, "Separations", "Onboarding")];
+  const { state } = inboxProjection(foldRows(wires), nowIso);
+  await draw(state);
+  assert.deepEqual(texts(".notice-row .notice-title"), Array<string>(4).fill("Save not confirmed"));
+  assert.deepEqual(texts(".notice-row .notice-detail"), ["Separations", "Bea Morrow in Separations", "ID 10555001 in Separations", "Separations in Onboarding"]);
+  assert.equal(texts("button.notice-main")[0]?.split("Separations").length, 2, "the button's name says the workflow once");
+  assert(state.state === "ready");
+  assert.equal(state.items[0].subject, "Separations", "an alert still names the workflow");
+});
+
+it.each([
+  { state: "a dry run", mode: "dry-run" as const, gone: false, count: 1, expected: "Separations · Dry run" },
+  { state: "a deleted run", mode: "live" as const, gone: true, count: 1, expected: "Separations · This run was deleted" },
+  { state: "a repeated save", mode: "live" as const, gone: false, count: 3, expected: "Separations, 3 times" },
+])("keeps the details of $state after a workflow shown once", async ({ mode, gone, count, expected }) => {
+  const modes = new Map([[sampleId(1), mode]]);
+  const groups = foldRows([savePending(1, "Separations", "Separations", count)], modes);
+  await draw(inboxProjection(groups, nowIso, { modes, gone: new Set(gone ? [sampleId(1)] : []) }).state);
+  assert.deepEqual(texts(".notice-row .notice-detail"), [expected]);
+});
+
+it("counts runs without a name beside named people and lists each by its workflow once", async () => {
+  const modes = new Map([1, 2, 3].map(n => [sampleId(n), "live" as const]));
+  const inbox = (...wires: ReturnType<typeof savePending>[]) => inboxProjection(foldRows(wires, modes), nowIso, { modes }).state;
+  const view = await draw(inbox(savePending(1, "Morrow, Bea"), savePending(2, "Separations"), savePending(3, "Separations")));
+  assert.deepEqual(texts(".notice-row .notice-detail"), ["Bea Morrow and 2 more in Separations"]);
+  await act(async () => document.querySelector<HTMLButtonElement>("button.notice-main")?.click());
+  assert.deepEqual(texts(".notice-person .notice-title"), ["Bea Morrow", "Separations", "Separations"]);
+  await view.rerender(inbox(savePending(1, "Morrow, Bea", "Onboarding"), savePending(2, "Separations"), savePending(3, "Onboarding", "Onboarding")));
+  assert.deepEqual(texts(".notice-row > .notice-line .notice-detail"), ["Bea Morrow and 2 more"]);
+  assert.deepEqual(texts(".notice-person .notice-title"), ["Bea Morrow", "Separations", "Onboarding"]);
+  assert.deepEqual(texts(".notice-person .notice-detail"), ["Onboarding"]);
+});
+
+it("counts one failure of three runs without a name as three runs and opens each", async () => {
+  const modes = new Map([1, 2, 3].map(n => [sampleId(n), "live" as const]));
+  const failed = (n: number, context: Record<string, string>) => wireRow("run-failed", {
+    notificationId: sampleId(n), title: "Run failed", summary: "UCPath could not be reached.",
+    context: { workflow: "Separations", ...context }, link: { kind: "failure", runId: sampleId(n), failureId },
+  });
+  const labelled = { state: "available", subject: "Separations" };
+  const groups = foldRows([failed(1, labelled), failed(2, labelled), failed(3, { state: "workflow-only" })], modes);
+  const view = await draw(inboxProjection(groups, nowIso, { modes }).state);
+  assert.deepEqual(texts(".notice-row .notice-detail"), ["3 runs in Separations"]);
+  await act(async () => document.querySelector<HTMLButtonElement>("button.notice-main")?.click());
+  assert.deepEqual(texts(".notice-person .notice-title"), ["Separations", "Separations", "Separations"]);
+  for (const run of document.querySelectorAll<HTMLButtonElement>(".notice-person button.notice-main")) {
+    await act(async () => run.click());
+  }
+  assert.deepEqual(view.calls, [1, 2, 3].map(n => `open:${sampleId(n)}`));
 });
