@@ -725,8 +725,9 @@ or refused, and a failed Remove are one short toast each; an Add confirmed only 
 
 The panel's status line and each card's operation line are polite live regions that are mounted before the first request. The
 panel line stays in place while the panel is collapsed, closed or reopened. Each has the status role only while it has a message.
-Pause, Resume, Stop and Restart announce on their card. A refusal there is one alert with the full reason in its tooltip, and a
-background session refresh announces nothing.
+Pause, Resume, Stop and Restart announce on their card. A refusal appears as one alert with the full reason in its tooltip.
+The card skips progress and confirmation messages for background refreshes. It still shows an alert if Relay refuses the
+refresh. If Relay cannot confirm the result, it shows a toast.
 
 The page's `main` region is hidden from assistive technology while the inbox, a dialog, a drawer or Search covers it, with Sessions
 open or closed. The overlay library spares live regions and everything around them, so `main` sets this itself. The Sessions
