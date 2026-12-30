@@ -80,8 +80,9 @@ function TimelineCell({ stage, current, align, panel, onJump }: {
 export function LogTimeline({ stages, covered, onJump }: { stages: readonly LogTimelineStage[]; covered?: boolean; onJump: (stepId: string) => void }) {
   const [panel, setPanel] = useState<HTMLElement | null>(null);
   if (stages.length === 0) return null;
-  const current = stages.find(stage => stage.state === "active")
-    ?? stages.find(stage => ["waiting", "parked", "cancelling", "interrupted", "failed"].includes(stage.state));
+  const current = stages.find(stage => stage.state === "parked")
+    ?? stages.find(stage => stage.state === "active")
+    ?? stages.find(stage => ["waiting", "cancelling", "interrupted", "failed"].includes(stage.state));
   return <nav ref={setPanel} aria-label="Run timeline" className={cn("shrink-0 border-b border-ui-stroke bg-ui-panel px-4 py-2", covered && "invisible col-start-1 row-start-3")}>
     <ol className="log-strip">
       {stages.map((stage, index) => <TimelineCell key={stage.id} stage={stage} current={stage === current}
