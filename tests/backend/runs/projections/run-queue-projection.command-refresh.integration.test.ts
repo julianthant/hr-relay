@@ -1,7 +1,8 @@
 import assert from "node:assert/strict";
 import { afterEach, it, vi } from "vitest";
+import { DAMAGED_ENDING } from "../../../../src/models/dashboard/projection.js";
 import { queueDaySnapshotRun } from "../../../../src/backend/app/composition/dashboard/operator-projection.js";
-import { OcrReviewRefusedError } from "../../../../src/backend/processing/ocr/review-authority.js";
+import { OcrReviewRefusedError, OcrReviewUnsupportedFormatError } from "../../../../src/backend/processing/ocr/review-authority.js";
 import { declareProjectionWorker, makeWorld, runRecordOf, uuidOf } from "../../../support/helpers/backend/dashboard-harness.js";
 import type { RunQueueProjectionChange } from "../../../../src/backend/runs/projections/run-queue-projection.js";
 
@@ -15,8 +16,9 @@ it.each(["reviewAvailable", "recordMembers"])("isolates a refused %s read to its
   try {
     authority.put(runRecordOf({ seed: 1, shape: "operation" }));
     authority.put(runRecordOf({ seed: 2, displayName: "Other record" }));
+    let refusal = new OcrReviewRefusedError();
     Object.assign(authority, { [read]: (source: string | ReturnType<typeof runRecordOf>) => {
-      if ((typeof source === "string" ? source : source.envelope.runId) === uuidOf(1)) throw new OcrReviewRefusedError();
+      if ((typeof source === "string" ? source : source.envelope.runId) === uuidOf(1)) throw refusal;
       return undefined;
     } });
     projection.rebuildFromAuthority();
@@ -24,6 +26,12 @@ it.each(["reviewAvailable", "recordMembers"])("isolates a refused %s read to its
     assert.equal(affected?.cardLine, "Could not load records");
     assert.deepEqual(affected.actions, []);
     assert.ok(!affected.availableSections.includes("review"));
+    assert.equal(affected.pauseControl?.state, "unavailable");
+    assert.ok(!("recordMembers" in affected));
+    refusal = new OcrReviewUnsupportedFormatError();
+    assert.deepEqual(projection.queueSurface(uuidOf(1)), affected);
+    Object.assign(authority, { unreadableEnding: (run: ReturnType<typeof runRecordOf>) => run.envelope.runId === uuidOf(1) });
+    assert.equal(projection.queueSurface(uuidOf(1))?.cardLine, DAMAGED_ENDING);
     assert.deepEqual(projection.queueSurface(uuidOf(2))?.displayName, { state: "present", value: "Other record" });
     assert.equal(projection.health().state, "live");
   } finally {
