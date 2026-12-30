@@ -395,8 +395,10 @@ describe("approved Person Lookup scenarios", () => {
     await f.canonical.execute(f.run, signal);
     const review = authority.ocrReviews.latest(f.run.envelope.runId);
     assert.ok(review);
-    assert.equal(review.records[0]?.assertedEid, null);
-    assert.equal(ocrIdentityHolds(review)[0]?.reason, "lookup-failed");
+    const lookups = authority.runs.listChildren(f.run.envelope.runId).filter(run => run.envelope.workflow === "person-lookup");
+    assert.deepEqual(lookups.map(run => run.envelope.runId), [child.run.envelope.runId]);
+    assert.deepEqual(review.records.map(record => record.assertedEid), [null]);
+    assert.deepEqual(ocrIdentityHolds(review).map(hold => hold.reason), ["lookup-failed"]);
     assert.deepEqual(searches, ["by-name"]);
     assert.equal(f.harness.emitter.events().some(event => event.t === "span.started" && event.spanPath.includes("/crm-dates#")), false);
   }
