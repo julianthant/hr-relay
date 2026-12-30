@@ -347,3 +347,39 @@ async function discardSecond(world: ReturnType<typeof editorWorld>, order: Disca
     ...(onClose ? [] : [["restore-ocr-record", second.dataset.reviewRecordId]]),
   ]);
 }
+
+it.each([
+  { view: "the record list", fullscreen: false, landing: "Record review cards" },
+  { view: "full screen", fullscreen: true, landing: "Exit full screen" },
+])("keeps keyboard focus in $view when Check result settles and leaves the notice", async ({ fullscreen, landing }) => {
+  stubEditorGlobals();
+  vi.useFakeTimers();
+  const world = editorWorld(true, true, undefined, true);
+  const host = document.body.appendChild(document.createElement("div"));
+  const root = createRoot(host);
+  try {
+    await act(async () => root.render(createElement(ReviewDialog, {
+      open: true, onOpenChange: () => assert.fail("Review closed"), subject: "Emergency Contact", children: createElement(world.Harness),
+    })));
+    await saveEdits();
+    const { dialog, first } = dialogCards();
+    await act(async () => changeInput(first, "contact.name", "Retained Edit"));
+    await saveEdits();
+    if (fullscreen) await act(async () => first.querySelector<HTMLButtonElement>('button[aria-label="Full screen"]')?.click());
+    await saveEdits();
+    const check = button(dialog, "Check result");
+    check.focus();
+    assertFocus(check);
+    await act(async () => check.click());
+    await saveEdits();
+    assert.ok(!check.isConnected);
+    const target = dialog.querySelector<HTMLElement>(`[aria-label="${landing}"]`);
+    assert.ok(target);
+    assertFocus(target);
+    assert.equal(world.commands.length, 1);
+  } finally {
+    await act(async () => root.unmount());
+    await vi.advanceTimersByTimeAsync(0);
+    host.remove();
+  }
+});
