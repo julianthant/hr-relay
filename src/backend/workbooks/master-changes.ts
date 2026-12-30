@@ -1,7 +1,7 @@
 import { z } from 'zod';
 import type { WorkbookReplayContext } from '../../models/dashboard/workbook-library.js';
 import { EditableWorkbookWireSchema, WorkbookOperationReceiptSchema, type EditableWorkbookWire, type WorkbookType, type WorkbookOperation, type WorkbookOperationReceipt } from '../../models/dashboard/workbooks.js';
-import { addOwnedColumn, address, bindKeyedSheet, columns, hasDuplicateHeader, same, syncByCapturedKeys, workbookKey } from './captured-key-sync.js';
+import { addOwnedColumn, address, bindKeyedSheet, columns, decodeOwnerAddress, hasDuplicateHeader, same, syncByCapturedKeys, workbookKey } from './captured-key-sync.js';
 export { workbookKey };
 export const WorkbookOwnershipSchema = z.record(z.string(), z.discriminatedUnion('owner', [
   z.strictObject({ owner: z.literal('relay'), value: WorkbookOperationReceiptSchema.shape.changes.element.shape.newValue }), z.strictObject({ owner: z.literal('operator') }),
@@ -122,9 +122,8 @@ function hidesProtectedRow(sheet: Sheet, next: Sheet, ownership: WorkbookOwnersh
   for (const row of next.rows.slice(next.headerRow ?? 1)) excluded.delete(row.id);
   if (!excluded.size) return false;
   if (witnesses.some(item => item.sheetId === sheet.id && excluded.has(item.rowId))) return true;
-  const ownerAddress = z.tuple([z.string(), z.string(), z.string()]);
   return Object.keys(ownership).some(key => {
-    const [sheetId, rowId] = ownerAddress.parse(JSON.parse(key));
+    const [sheetId, rowId] = decodeOwnerAddress(key);
     return sheetId === sheet.id && excluded.has(rowId);
   });
 }
