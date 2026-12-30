@@ -1,12 +1,12 @@
-import type { ComponentProps } from "react";
+import type { ComponentProps, ReactNode } from "react";
 import { logTimelineSample, separationLogs } from "../../../../fixtures/dashboard/log-preview/log-fixture.js";
 import type { UnconfirmedAnswer } from "../../../../../../src/dashboard/surfaces/run-detail/logs/log-feed-model.js";
-import { LogNotices, LogsNotLoaded, RunNotices, RunToolbar } from "../../../../../../src/dashboard/surfaces/run-detail/logs/log-sample-parts.js";
+import { LogNotices, LogsNotLoaded, RunActionControls, RunNotices, RunToolbar } from "../../../../../../src/dashboard/surfaces/run-detail/logs/log-sample-parts.js";
 import { RunStateChips } from "../../../../../../src/dashboard/surfaces/run-detail/run-state-chips.js";
 import { queueStoryRow } from "../../../../fixtures/dashboard/queue-row-story-surfaces.js";
 import { queueParentFixture } from "../../queue-parent-fixture.js";
 import type { Story } from "../story-catalogue.js";
-import { childRunActions, noop, panel } from "./run-panel-host.js";
+import { noop, panel } from "./run-panel-host.js";
 
 const RUN_ID = "00000000-0000-4000-8000-000000000041";
 const PARENT = queueParentFixture("00000000-0000-4000-8000-000000000001", { title: "Emergency Contact batch" });
@@ -16,6 +16,16 @@ const LONG_NAME = "Alexandria Montgomery-Rivera de la Cruz Hernandez";
 
 type MemberNotices = ComponentProps<typeof RunNotices> & ComponentProps<typeof LogNotices> & Readonly<{ refreshFailed?: boolean }>;
 type MemberRun = Readonly<{ name?: string; status?: "running" | "done"; refreshing?: boolean }>;
+
+export function childRunActions(name: string): ReactNode {
+  const running = queueStoryRow("running", 41);
+  const pause = { key: "pause", kind: "command", command: "pause", expectedVersion: running.rowRevision,
+    label: "Pause", intent: "neutral", icon: "pause", placement: ["footer"] };
+  const row = queueStoryRow("running", 41, { logTitle: name, parent: queueParentFixture("00000000-0000-4000-8000-000000000001"),
+    actions: [pause, ...running.actions] });
+  return <RunActionControls selection={{ row, workflowLabel: "Emergency Contact" }} onAction={noop}
+    retry={{ enabled: false, run: noop, onChild: undefined, onBatchMember: undefined }} />;
+}
 
 const member = (title: string, { unconfirmed, refreshFailed, ...notices }: MemberNotices, { name = "Alex Morgan", status = "running", refreshing = false }: MemberRun = {}): Story => panel(title, {
   steps: separationLogs.slice(0, 6), timeline: logTimelineSample("reading"), name, status: <RunStateChips row={queueStoryRow(status, 41, { dryRun: true })} />,
