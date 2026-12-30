@@ -146,6 +146,7 @@ for (const viewport of DESKTOP_VIEWPORTS) {
 
     test("everything clickable shows the hand and everything else the arrow", async ({ dashboard, page }) => {
       await dashboard.open();
+      await expect(page.locator("#hub-panel-assistant .hub-chat-title")).toBeEnabled();
       const wrong = await wrongPointers(page, "button, a[href], summary, select, [role=button], [role=tab]");
       expect(wrong).toEqual([]);
       await expect(page.locator("body")).toHaveCSS("cursor", "default");
