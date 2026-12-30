@@ -8,8 +8,10 @@ import { createOperatorRunDetail } from "../../../../src/backend/app/composition
 import { buildRunDetail } from "../../../../src/backend/runs/queries/run-detail.js";
 import { createTransactionHistory } from "../../../../src/backend/storage/sqlite/transaction-history.js";
 import { ERROR_CATALOG } from "../../../../src/models/failures/error-catalog.js";
-import { childExecutionModules, childExecutionRoot } from "../../../support/fixtures/child-execution-workflows.js";
-import { plan1ControlledFailureStores, plan1Leaf } from "../../../support/fixtures/plan1-operation-workflows.js";
+import {
+  childExecutionModules, childExecutionRoot, childExecutionParallelModules, childExecutionParallelRoot, childSettledReviewModules, childWaitModules,
+} from "../../../support/fixtures/child-execution-workflows.js";
+import { plan1ControlledFailureStores, plan1Leaf, plan1TransientFailureStores } from "../../../support/fixtures/plan1-operation-workflows.js";
 import { createDelegationExecutionWorld } from "../../../support/helpers/backend/delegation-execution-world.js";
 
 const world = createDelegationExecutionWorld({ root: plan1Leaf, modules: childExecutionModules });
@@ -117,4 +119,49 @@ it("keeps completed steps and ends a run cancelled after its first task", async 
   assert.deepEqual(cancelled.timeline.steps?.map(step => step.state), ["done", "cancelled"]);
   assert.deepEqual(cancelled.cancellation, { title: "Run cancelled", at: f.clock.now().toISOString(),
     requestedBy: "operator", outcome: "You cancelled this run." });
+});
+
+it("marks the parallel owner while its children have no settled spans", async () => {
+  const f = await world.fixture(undefined, "ok", { root: childExecutionParallelRoot, modules: childExecutionParallelModules });
+  assert.equal((await f.execution.step(f.run, world.SIGNAL)).outcome.state, "yielded-delegation");
+  const detail = detailOf(f);
+  assert.deepEqual(detail.timeline.steps?.map(step => [step.key, step.state, step.childWait]), [["lookups", "active", true]]);
+  assert.ok(detail.timeline.steps?.[0]?.members.every(member => member.state === "pending"));
+});
+
+it("marks a blocked delegation through the waiting parent", async () => {
+  const f = await world.fixture(undefined, "fail", childWaitModules("blocked"));
+  await f.execution.step(f.run, world.SIGNAL);
+  await f.execution.step(f.run, world.SIGNAL);
+  assert.equal((await f.execution.step(f.run, world.SIGNAL)).outcome.state, "failed");
+  const detail = detailOf(f);
+  assert.equal(detail.header.status, "blocked");
+  assert.deepEqual(detail.timeline.steps?.map(step => [step.key, step.state, step.childWait]), [["child", "blocked", true]]);
+});
+
+it("marks the earlier delegation again on retry and clears it before the ready parent resumes", async () => {
+  const f = await world.fixture(plan1TransientFailureStores(() => {}), "fail", childSettledReviewModules);
+  const { runId, attempt } = f.run.envelope;
+  const owners = () => {
+    const detail = detailOf(f);
+    assert.equal(detail.header.attempt, attempt);
+    assert.ok(detail.timeline.steps);
+    return detail.timeline.steps.filter(step => step.childWait).map(step => [step.key, step.state]);
+  };
+  assert.equal((await f.execution.step(f.run, world.SIGNAL)).outcome.state, "yielded-delegation");
+  assert.deepEqual(owners(), [["members", "active"]]);
+  assert.equal((await f.execution.step(f.run, world.SIGNAL)).outcome.state, "failed");
+  assert.equal((await f.execution.step(f.run, world.SIGNAL)).outcome.state, "parked-gate");
+  assert.deepEqual(owners(), []);
+  const child = f.database.authority.runs.listChildren(runId)[0];
+  assert.ok(child);
+  assert.equal(f.execution.kernel.execute({ commandId: randomUUID(), family: "run", type: "retry", source: "dashboard",
+    requestedBy: "local-operator", requestedAt: f.clock.now().toISOString(),
+    target: { runId: child.envelope.runId, expectedVersion: child.version } }).state, "applied");
+  assert.equal(detailOf(f).timeline.steps?.find(step => step.key === "review-data")?.state, "done");
+  assert.deepEqual(owners(), [["members", "active"]]);
+  assert.equal((await f.execution.step(f.run, world.SIGNAL)).outcome.state, "done");
+  assert.equal(f.database.authority.runs.get(runId)?.delegationRefresh?.phase, "settled");
+  assert.equal(detailOf(f).header.status, "running");
+  assert.deepEqual(owners(), []);
 });

@@ -183,13 +183,10 @@ describe("dashboard wire primitives", () => {
     assert.equal(RunDetailWireSchema.safeParse(
       stepped({ label: "Timecard", state: "replayed", replayedFrom: { attempt: 8 } }),
     ).success, true);
-    // Replayed with no source is a claim with no citation.
     assert.equal(RunDetailWireSchema.safeParse(stepped({ label: "Timecard", state: "replayed" })).success, false);
-    // A source on anything else says a step both ran and did not.
     assert.equal(RunDetailWireSchema.safeParse(
       stepped({ label: "Timecard", state: "done", replayedFrom: { attempt: 8 } }),
     ).success, false);
-    // `took 0s` is exactly the sentence this arm exists to delete.
     assert.equal(RunDetailWireSchema.safeParse(
       stepped({ label: "Timecard", state: "replayed", durationSec: 0, replayedFrom: { attempt: 8 } }),
     ).success, false);
@@ -290,4 +287,21 @@ it("serves Retry on a stopped OnBase filing only while it is the current attempt
     { ...stopped, filingAttempts: { ...stopped.filingAttempts, attempts: [attempts[1], attempts[1]] } },
     { ...stopped, filingAttempts: { ...stopped.filingAttempts, attempts: [] } },
   ]) assert.equal(RunDetailWireSchema.safeParse(changed).success, false);
+});
+
+it("accepts only one true child wait on a matching live timeline step", () => {
+  const step = { key: "members", label: "Members", state: "active", childWait: true, members: [{ label: "Child", state: "pending" }] };
+  const candidate = { ...DETAIL, timeline: { ...DETAIL.timeline, steps: [step] } };
+  const blocked = { ...candidate, header: { ...DETAIL.header, status: "blocked" },
+    timeline: { ...candidate.timeline, steps: [{ ...step, state: "blocked" }] } };
+  assert.ok(RunDetailWireSchema.safeParse(candidate).success);
+  assert.ok(RunDetailWireSchema.safeParse(blocked).success);
+  for (const steps of [
+    [step, { ...step, key: "another" }], [{ ...step, childWait: false }], [{ ...step, state: "done" }],
+    [{ ...step, state: "blocked" }], [{ ...step, childRunId: RUN_2 }],
+  ]) assert.equal(RunDetailWireSchema.safeParse({ ...candidate, timeline: { ...candidate.timeline, steps } }).success, false);
+  for (const status of ["blocked", "interrupted", "done", "cancelled", "failed", "queued", "awaiting-approval"]) {
+    assert.equal(RunDetailWireSchema.safeParse({ ...candidate, header: { ...DETAIL.header, status } }).success, false);
+  }
+  assert.equal(RunDetailWireSchema.safeParse({ ...candidate, outcome: { state: "terminal", result: "verified-done", completedAt: NOW } }).success, false);
 });
