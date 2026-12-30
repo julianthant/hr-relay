@@ -305,21 +305,28 @@ it("withdraws the missing-fields instruction while refreshing and after an unava
       accountPage: { values: {}, duoNotSetUp: true, onDuoSetup: async () => { throw new Error("unexpected setup"); },
         details: async () => { throw new Error("unexpected change"); } } },
   }));
-  const duo = () => host?.querySelector('[data-settings-path="security.duo"]');
+  const duo = () => {
+    const row = host?.querySelector('[data-settings-path="security.duo"]');
+    assert.ok(row);
+    return row;
+  };
   const missing = /UCSD username and password required/u;
   await render(true);
-  assert.match(duo()?.textContent ?? "", missing);
+  assert.match(duo().textContent, missing);
   await render(false);
   await render(true);
   assert.equal(reads, 2);
   assert.ok(host?.querySelector('[data-settings-stale]'));
-  assert.doesNotMatch(duo()?.textContent ?? "", missing);
-  assert.equal(duo()?.querySelector("button")?.disabled, true);
+  assert.doesNotMatch(duo().textContent, missing);
+  assert.equal(duo().querySelector("button")?.disabled, true);
   const fresh = await unknown.fetchImpl("http://relay.story.test/api/v1/settings/editable");
   await act(async () => refreshing.resolve(fresh));
-  assert.match(host?.textContent ?? "", /Credentials unavailable/u);
-  assert.doesNotMatch(duo()?.textContent ?? "", missing);
-  assert.equal(duo()?.querySelector("button")?.disabled, true);
+  assert.ok(host);
+  assert.match(host.textContent, /Credentials unavailable/u);
+  assert.equal(host.querySelector(".settings-tab-body > .settings-save-problem")?.textContent, "Credentials unavailable, reopen Settings");
+  assert.doesNotMatch(host.querySelector(".settings-university-access")?.textContent ?? "", /Credentials unavailable/u);
+  assert.doesNotMatch(duo().textContent, missing);
+  assert.equal(duo().querySelector("button")?.disabled, true);
 });
 
 it.each(["empty", "saved"] as const)("focuses the sample Duo link after reveal and follows keyboard visits with %s UCSD fields", async credentials => {

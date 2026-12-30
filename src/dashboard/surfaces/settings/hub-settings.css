@@ -64,9 +64,14 @@
 .settings-search-arrival[data-held="true"]::before { animation: none; opacity: 1; }
 .settings-save-problem { align-self:center;flex:none;height:34px;padding:4px 10px;background:var(--ui-canvas); }
 .settings-tab-body > .settings-save-problem { position:sticky;top:-28px;z-index:3;margin-bottom:calc(-34px - var(--ds-space-page)); }
+.settings-tab-body > .settings-save-problem:has(+ .settings-save-problem) { margin-bottom:calc(var(--ds-space-base) - var(--ds-space-page)); }
+.settings-tab-body > .settings-save-problem + .settings-save-problem { top:14px; }
 .settings-notices > .settings-save-problem { margin-bottom:-10px; }
+.settings-notices > .settings-save-problem:has(+ .settings-save-problem) { margin-bottom:0; }
 .settings-content:has(.settings-save-problem) { scroll-padding-top:42px; }
+.settings-content:has(.settings-save-problem + .settings-save-problem) { scroll-padding-top:84px; }
 .settings-notices { position: sticky; top: -32px; z-index: 2; display: flex; flex-direction: column; gap: var(--ds-space-base); margin-block: -16px -8px; padding-block: 16px 8px; background: var(--ui-canvas); }
 .settings-content:has(.settings-notices) { scroll-padding-top: 72px; }
+.settings-content:has(.settings-notices > .settings-save-problem + .settings-save-problem) { scroll-padding-top: 114px; }
 .settings-edit-dialog [data-slot="dialog-body"] { display:flex;flex-direction:column;gap:16px; }
 .settings-edit-dialog .ds-field-copy { gap:0; }
