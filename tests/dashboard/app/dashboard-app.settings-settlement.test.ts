@@ -295,6 +295,9 @@ describe("real mounted dashboard through the typed mock transport", () => {
     assert.equal(editor()?.querySelector('[role="alert"]')?.textContent, "Shortcut changed in another window");
     assert.equal(warnings(), 0, "the open editor already gives the reason");
     await press("Cancel");
+    await loseEdit("h", "Meta+h", false);
+    assert.equal(editor() === null, true, "a shortcut that is already stored closes its editor");
+    assert.equal(warnings(), 0, "a newer value equal to the edit is no conflict");
     await loseEdit("i", "Meta+o", true);
     assert.equal(editor() === null, true);
     assert.equal(warnings(), 1, "a closed editor cannot give the reason");
