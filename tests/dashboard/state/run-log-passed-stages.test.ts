@@ -10,7 +10,7 @@ import { AT, RUN, detail, longPage, nativeOf } from "../../support/fixtures/dash
 type ServedState = NonNullable<RunDetailWire["timeline"]["steps"]>[number]["state"];
 type ServedStep = readonly [key: string, state: ServedState, members: Readonly<Record<string, ServedState>>];
 type ServedEvent = readonly [nodeId: string, state: ServedState, attempt?: number];
-type ServedRun = Readonly<{ steps: readonly ServedStep[]; events: readonly ServedEvent[]; ended?: boolean; seconds?: Readonly<Record<string, number>> }>;
+type ServedRun = Readonly<{ steps: readonly ServedStep[]; events: readonly ServedEvent[]; childWait?: string; ended?: boolean; seconds?: Readonly<Record<string, number>> }>;
 
 const ATTEMPT = 2;
 const APPROVE: ServedStep = ["approve", "active", { compare: "skipped", approval: "pending", employee: "done" }];
@@ -19,8 +19,9 @@ const UCPATH: ServedStep = ["ucpath", "active", { open: "active", save: "pending
 const APPROVED: readonly ServedEvent[] = [["compare", "skipped"], ["employee", "done"]];
 const REACHED_UCPATH: readonly ServedEvent[] = [...APPROVED, ["pending", "done"], ["open", "active"]];
 
-function servedDetail({ steps, events, ended = false, seconds = {} }: ServedRun) {
+function servedDetail({ steps, events, childWait, ended = false, seconds = {} }: ServedRun) {
   const base = detail();
+  const live = steps.some(([key, state]) => key === childWait && state === "blocked") ? "blocked" : "running";
   const categoryOf = (nodeId: string) => steps.find(([, , members]) => Object.hasOwn(members, nodeId))?.[0];
   const served = events.map(([nodeId, state, attempt = ATTEMPT], index) => {
     const native = { ...nativeOf(RUN, index + 1, nodeId), attempt };
@@ -28,9 +29,10 @@ function servedDetail({ steps, events, ended = false, seconds = {} }: ServedRun)
       notRun: { state: "absent", reason: "not needed here" } };
   });
   return RunDetailWireSchema.parse({ ...base,
-    header: { ...base.header, status: ended ? "failed" : "running", attempt: ATTEMPT },
+    header: { ...base.header, status: ended ? "failed" : live, attempt: ATTEMPT },
     ...(ended ? { outcome: { state: "terminal", result: "failed", completedAt: AT } } : {}),
     timeline: { events: served.toReversed(), steps: steps.map(([key, state, members]) => ({ key, label: key, state,
+      ...(key === childWait ? { childWait: true } : {}),
       members: Object.entries(members).map(([nodeId, member]) => ({ nodeId, categoryKey: key, label: nodeId, state: member, durationSec: seconds[nodeId],
         ...(member === "replayed" ? { replayedFrom: { attempt: 1 } } : {}) })) })) } });
 }
@@ -67,7 +69,7 @@ describe("a running run's timeline after it moves past a step with missing outco
       steps: [APPROVE, TERMINATIONS, ["ucpath", "active", { open: "done", save: "pending" }]], events: [...APPROVED, ["pending", "done"], ["open", "done"]],
       expected: { approve: "Partly recorded", terminations: "Done", ucpath: "In progress" } },
     { name: "a step that waits on child runs stays in progress before the newest event",
-      steps: [APPROVE, ["lookup", "active", { child: "pending" }], TERMINATIONS], events: [...APPROVED, ["pending", "done"]],
+      childWait: "lookup", steps: [APPROVE, ["lookup", "active", { child: "pending" }], TERMINATIONS], events: [...APPROVED, ["pending", "done"]],
       expected: { approve: "Partly recorded", lookup: "In progress", terminations: "Done" } },
     { name: "a step that waits on child runs stays in progress after a finished step",
       steps: [APPROVE, TERMINATIONS, ["filing", "active", { file: "pending" }]], events: [...APPROVED, ["pending", "done"]],
@@ -76,18 +78,18 @@ describe("a running run's timeline after it moves past a step with missing outco
       steps: [APPROVE, ["lookup", "active", { child: "pending" }]], events: APPROVED,
       expected: { approve: "Partly recorded", lookup: "In progress" } },
     { name: "the step directly before a blocked wait on child runs is not in progress",
-      steps: [APPROVE, ["lookup", "blocked", { child: "pending" }]], events: APPROVED,
+      childWait: "lookup", steps: [APPROVE, ["lookup", "blocked", { child: "pending" }]], events: APPROVED,
       expected: { approve: "Partly recorded", lookup: "Waiting" } },
     { name: "a reopened wait stays in progress when its substeps are done and a later step finished",
-      steps: [APPROVE, ["retention", "active", { people: "done", rows: "done" }], ["publication", "done", { publish: "done" }]],
+      childWait: "retention", steps: [APPROVE, ["retention", "active", { people: "done", rows: "done" }], ["publication", "done", { publish: "done" }]],
       events: [...APPROVED, ["people", "done"], ["rows", "done"], ["publish", "done"]],
       expected: { approve: "Partly recorded", retention: "In progress", publication: "Done" } },
     { name: "a reopened wait is the only step in progress when the newest step has a missing outcome",
-      steps: [["retention", "active", { people: "done", rows: "done" }], ["publication", "active", { save: "done", publish: "pending" }]],
+      childWait: "retention", steps: [["retention", "active", { people: "done", rows: "done" }], ["publication", "active", { save: "done", publish: "pending" }]],
       events: [["people", "done"], ["rows", "done"], ["save", "done"]],
       expected: { retention: "In progress", publication: "Partly recorded" } },
     { name: "a blocked reopened wait with done and pending substeps leaves no other step in progress",
-      steps: [["retention", "blocked", { people: "done", rows: "pending" }], ["publication", "active", { save: "done", publish: "pending" }]],
+      childWait: "retention", steps: [["retention", "blocked", { people: "done", rows: "pending" }], ["publication", "active", { save: "done", publish: "pending" }]],
       events: [["people", "done"], ["save", "done"]],
       expected: { retention: "Waiting", publication: "Partly recorded" } },
     { name: "a repeated step is the current step again",
@@ -122,8 +124,47 @@ describe("a running run's timeline after it moves past a step with missing outco
     { name: "waiting, failed and cancelled steps keep their state",
       steps: [["check", "blocked", { read: "blocked" }], ["match", "failed", { compared: "failed" }], ["roster", "cancelled", { row: "cancelled" }], APPROVE, UCPATH], events: [...APPROVED, ["open", "active"]],
       expected: { check: "Waiting", match: "Failed", roster: "Cancelled", approve: "Partly recorded", ucpath: "In progress" } },
-  ] satisfies readonly (ServedRun & { name: string; expected: Record<string, string> })[])("$name", ({ steps, events, expected }) => {
-    assert.deepEqual(labelsOf(timelineOf({ steps, events })), expected);
+  ] satisfies readonly (ServedRun & { name: string; expected: Record<string, string> })[])("$name", ({ expected, ...run }) => {
+    assert.deepEqual(labelsOf(timelineOf(run)), expected);
+  });
+
+  it.each([
+    { name: "a running wait with finished and open substeps before a later partly recorded step", childWait: "lookup",
+      steps: [["lookup", "active", { search: "done", child: "pending" }], ["roster", "active", { choice: "done", requests: "pending" }]],
+      events: [["search", "done"], ["choice", "done"]],
+      expected: { lookup: "In progress", roster: "Partly recorded" } },
+    { name: "a blocked wait whose substep is also blocked", childWait: "lookup",
+      steps: [["lookup", "blocked", { search: "done", child: "blocked" }], ["roster", "active", { choice: "done", requests: "pending" }]],
+      events: [["search", "done"], ["child", "blocked"], ["choice", "done"]],
+      expected: { lookup: "Waiting", roster: "Partly recorded" } },
+    { name: "the later wait after Resume, not the earlier one that lost its end", childWait: "second",
+      steps: [["first", "active", { child: "active" }], ["second", "active", { prepare: "done", next: "pending" }]],
+      events: [["prepare", "done"], ["child", "active"]],
+      expected: { first: "Partly recorded", second: "In progress" } },
+    { name: "the later wait after Resume, not earlier checks without a record", childWait: "second",
+      steps: [["checks", "active", { compare: "pending" }], ["second", "active", { prepare: "done", next: "pending" }]],
+      events: [["prepare", "done"]],
+      expected: { checks: "Not recorded", second: "In progress" } },
+  ] satisfies readonly (ServedRun & { name: string; expected: Record<string, string> })[])("follows the served child wait: $name", ({ expected, ...run }) => {
+    assert.deepEqual(labelsOf(timelineOf(run)), expected);
+  });
+
+  it("keeps each recorded outcome in the step that waits on child runs", () => {
+    const [lookup] = timelineOf({ childWait: "lookup", events: [["search", "done"], ["compare", "skipped"], ["choice", "done"]],
+      steps: [["lookup", "active", { search: "done", compare: "skipped", child: "pending" }], ["roster", "active", { choice: "done", requests: "pending" }]] });
+    assert.equal(labelOf(lookup), "In progress");
+    assert.deepEqual(labelsOf(lookup.substeps), { search: "Done", compare: "Skipped", child: "Upcoming" });
+  });
+
+  it.each([
+    { name: "one open step before the newest event",
+      steps: [["lookup", "active", { child: "pending" }], UCPATH], events: [["open", "active"]],
+      expected: { lookup: "Not recorded", ucpath: "In progress" } },
+    { name: "two open steps that could both wait",
+      steps: [["identities", "active", { person: "pending" }], ["signers", "active", { signer: "pending" }], TERMINATIONS], events: [["pending", "done"]],
+      expected: { identities: "Not recorded", signers: "Not recorded", terminations: "Done" } },
+  ] satisfies readonly (ServedRun & { name: string; expected: Record<string, string> })[])("does not guess a child wait the server did not name: $name", ({ expected, ...run }) => {
+    assert.deepEqual(labelsOf(timelineOf(run)), expected);
   });
 
   it.each([
