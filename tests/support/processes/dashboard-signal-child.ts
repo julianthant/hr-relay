@@ -135,6 +135,15 @@ if (fault === "stream-close" || fault === "stream-close-unproved" || fault === "
     }
   });
 }
+function reportJourneyRejection(label: "journeyDetachedRejection" | "journeyTopLevelRejection", error: unknown): void {
+  const diagnostic = JSON.stringify({ [label]: dashboardStopCauses(error) });
+  try {
+    writeSync(2, `${diagnostic}\n`);
+  } catch {
+    return;
+  }
+}
+
 const lifetime = await RuntimeLifetimeLock.acquire(0);
 const clock = capturedAt === undefined ? systemClock : capturedInstantClock(capturedAt);
 try {
@@ -143,11 +152,10 @@ try {
   installProcessCrashHandlers({ stateRoot: admission.stateRoot, processKind: "dashboard" });
   if (fault === "journey") {
     process.prependOnceListener("unhandledRejection", (error: unknown) => {
-      try {
-        writeSync(2, `${JSON.stringify({ journeyRejection: dashboardStopCauses(error) })}\n`);
-      } catch {
-        return;
-      }
+      reportJourneyRejection("journeyDetachedRejection", error);
+    });
+    process.once("uncaughtExceptionMonitor", (error, origin) => {
+      if (origin === "unhandledRejection") reportJourneyRejection("journeyTopLevelRejection", error);
     });
   }
   process.stdout.write(`LIFETIME LOCK ${String(lifetime.port)}\n`);
