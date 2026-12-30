@@ -1102,6 +1102,7 @@ The line under a linked spreadsheet's name starts with its served Sync status, a
 change or a column save uses the rest of that line. A failed Sync stays there until the served status changes,
 and its tooltip has the remedy and the time. Only a Sync requested in this window reports a confirmed or refused
 result as a toast. A later one for the same spreadsheet replaces it; other spreadsheets keep theirs.
+The result that Retry reads for an unconfirmed Sync replaces it too; Retry of any other change does not.
 
 Add to library saves a local workbook with its prepared columns and draft tags in one request.
 The line under the name on the import page counts the rows without a usable employee ID, so the grid

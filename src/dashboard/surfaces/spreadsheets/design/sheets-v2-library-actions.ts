@@ -24,6 +24,8 @@ function reportChange({ added, failed, unclear }: SheetToasts & { unclear: (id: 
   return false;
 }
 
+const syncKey = (id: string) => `sheets-sync-${id}`;
+
 const changeFailure = (result: LibraryChangeResult, failure: string) =>
   'message' in result ? refusalSentence(result.message, { conflict: 'Changed elsewhere, try again', failure }) : failure;
 
@@ -64,10 +66,13 @@ export function useLibraryActions(adapter: Adapter, sheets: readonly Sheet[], { 
   const sync = async (id: string) => {
     const result = await send(id, { kind: 'sync' });
     return reportChange(toasts, result, {
-      id, key: `sheets-sync-${id}`, done: 'Spreadsheet synced', failure: workbookFailure('code' in result ? result.code : undefined),
+      id, key: syncKey(id), done: 'Spreadsheet synced', failure: workbookFailure('code' in result ? result.code : undefined),
     });
   };
-  const recheck = async (id: string) => reportChange(toasts, await adapter.settleLibrary(id), { id, done: 'Change confirmed', failure: 'The change was not saved, make it again' });
+  const recheck = async (id: string) => {
+    const key = adapter.pendingChange(id) === 'sync' ? syncKey(id) : undefined;
+    reportChange(toasts, await adapter.settleLibrary(id), { id, key, done: 'Change confirmed', failure: 'The change was not saved, make it again' });
+  };
   const submit = async (id: string, edit: Edit, { done, after }: { done?: string; after?: () => void } = {}) => {
     const result = await send(id, edit);
     if (result.state === 'refused') return edit.kind === 'link' ? workbookFailure(result.code, result.message) : result.message;
