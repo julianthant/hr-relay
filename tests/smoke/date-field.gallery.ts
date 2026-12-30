@@ -6,6 +6,7 @@ const CLEAR = { backgroundColor: "rgba(0, 0, 0, 0)", boxShadow: "none" };
 const SPOTS = ["icon", "slash", "space", "edge"] as const;
 
 const calendar = (page: Page) => page.locator('[data-slot="calendar-popover"]');
+const calendarButton = (field: Locator, name: string, label: string) => field.getByRole("button", { name: `${name} ${label}`, exact: true });
 const part = (field: Locator, type: string) => field.locator(`[role="spinbutton"][data-type="${type}"]`);
 
 async function press(page: Page, field: Locator, spot: typeof SPOTS[number]) {
@@ -39,7 +40,7 @@ async function openGeneral(page: Page) {
   await mount(page, "settings/section/general");
   const field = page.locator('[data-settings-path$=".jobEndDate"] .date-input-group');
   await expect(field).toBeVisible();
-  return { field, button: field.getByRole("button", { name: "Choose job end date", exact: true }) };
+  return { field, button: calendarButton(field, "Choose job end date", "Job end date") };
 }
 
 for (const spot of SPOTS) {
@@ -94,7 +95,7 @@ test("opens each Records date from its empty space and keeps the custom dates op
   await page.getByRole("button", { name: / Dates$/u }).click();
   await page.getByRole("menuitemradio", { name: "Custom date", exact: true }).click();
   const dates = page.getByRole("group", { name: "Custom dates", exact: true });
-  for (const [index, name] of ["Choose start date", "Choose end date"].entries()) {
+  for (const [index, { name, label }] of [{ name: "Choose start date", label: "Start" }, { name: "Choose end date", label: "End" }].entries()) {
     const field = dates.locator(".date-input-group").nth(index);
     await part(field, "day").click();
     await expect(part(field, "day")).toBeFocused();
@@ -104,6 +105,6 @@ test("opens each Records date from its empty space and keeps the custom dates op
     await page.keyboard.press("Escape");
     await expect(calendar(page)).toHaveCount(0);
     await expect(dates).toBeVisible();
-    await expect(field.getByRole("button", { name, exact: true })).toBeFocused();
+    await expect(calendarButton(field, name, label)).toBeFocused();
   }
 });
