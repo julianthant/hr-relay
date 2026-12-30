@@ -231,7 +231,7 @@ One level per role; the shared step components in `surfaces/shared/steps/` and
   popovers, tooltips and the floating Logs search, `dsElev.high` for dialogs and drawers (`ds/theme/tokens.ts`).
 - `dsSurface.recess` is `ui-fill`, for a well on a panel.
 - Border widths are `--ds-border-w` 1px for structure, `--ds-border-w-emphasis` 2px for selection
-  and the active tab, and `--ds-border-w-rail` 3px for the left marker on nav and attention rows.
+  and the active tab, and `--ds-border-w-rail` 3px for the left marker on attention rows.
 - A status label has a fill and no frame.
 
 ## Shapes
@@ -529,7 +529,13 @@ Built in `surfaces/shell/`.
 the last item is passive text. Wizard Back changes stages, while dismissal closes the layer.
 `DsBodyScope` supplies a shared content width and body rhythm. Tables hold dense records, grids
 hold aligned peer facts, and short chips carry facts that tolerate truncation.
-The workflow rail groups workflows under category headings, each with its own icon, and keeps a heading even over a single workflow of the same name. A row is plain text. Each row's start button is named `Start run: <workflow>`, matching its tooltip. When hidden in the browser, the sidebar takes no width. Its controls sit above Queue and Logs keeps its full height.
+The workflow rail groups workflows under category headings, each with its own icon, and keeps a heading even over a single workflow of the same name.
+Workflow labels are plain text. The current workflow has a rounded neutral fill and no left marker. Keyboard focus keeps its outline.
+A workflow with a start action reserves a 24 px square for the plus, with 8 px between it and the label.
+The label stays on one line and ends in an ellipsis when space runs out. Hovering the row or moving keyboard
+focus into it reveals the plus without shifting the label. For a truncated label, the full name appears 8 px to the right
+of the entire row, beyond the plus when present. The button name and tooltip both read `Start run: <workflow>`.
+When hidden in the browser, the sidebar takes no width. Its controls sit above Queue and Logs keeps its full height.
 The Baton mark appears in the loader, the setup title and an empty chat. In the setup title it is the 24 px accent symbol, then "Relay" at 16 px in the title face. The sidebar header is the word Relay alone at 20 px in the title face and the list text colour (`--ds-fg-list`), at the left edge and not clickable, beside the sidebar toggle, the notifications bell and search: 16 px icons with a 1.5 stroke in 28 px buttons, 8 px apart, on one hover fill. `favicon.svg` and the desktop icon sources come from `surfaces/shell/app-logo.ts`.
 
 ### Mac window

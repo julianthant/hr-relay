@@ -31,7 +31,7 @@
 .workflow-rail button { display: flex; width: 100%; height: 32px; align-items: center; gap: 8px; padding: 0 8px 0 30px; border: 0; border-radius: 10px; color: var(--ds-sidebar-fg); font-size: var(--ds-text-ui); font-weight: 400; text-align: left; cursor: pointer; }
 .workflow-rail button:hover { background: var(--ds-surface-3); }
 .workflow-rail button[aria-current="page"] { position: relative; background: var(--ds-surface-selected); }
-.workflow-rail button[aria-current="page"]::before { content: ""; position: absolute; left: 0; width: 3px; height: 14px; border-radius: 2px; background: var(--ds-accent); }
+.launch-picker .workflow-rail button[aria-current="page"]::before { content: ""; position: absolute; left: 0; width: 3px; height: 14px; border-radius: 2px; background: var(--ds-accent); }
 
 .dashboard-shell:not([data-settings-takeover="true"]):has(.workspace-rail[data-collapsed]) { --shell-rail-width: 0px; }
 .workspace-rail[data-collapsed] { width: var(--ds-w-queue-column); height: 56px; left: var(--ds-space-cozy); flex-direction: row; justify-content: space-between; align-items: center; background: transparent; border: 0; }
@@ -70,8 +70,11 @@
 .workspace-rail-icon-group { display: flex; align-items: center; gap: 4px; }
 .workspace-rail-icons button { width: 26px; height: 26px; min-width: 26px; border-radius: 8px; }
 .workspace-rail-icons button svg { width: 15px; height: 15px; }
-.workflow-rail-item { position: relative; }
-.workflow-rail .workflow-rail-start { position: absolute; top: 50%; right: 4px; display: inline-flex; width: 24px; height: 24px; align-items: center; justify-content: center; padding: 0; border: 0; border-radius: 6px; background: transparent; color: var(--ui-primary); opacity: 0; transform: translateY(-50%); cursor: pointer; }
+.workflow-rail-item { display: flex; align-items: center; padding-right: 4px; border-radius: 10px; }
+.workflow-rail-item > button:first-child { flex: 1; min-width: 0; }
+.workflow-rail-item:has(> :where(button:first-child):hover) { background: var(--ds-surface-3); }
+.workflow-rail-item:has(> [aria-current="page"]) { background: var(--ds-surface-selected); }
+.workflow-rail .workflow-rail-start { display: inline-flex; flex-shrink: 0; width: 24px; height: 24px; align-items: center; justify-content: center; padding: 0; border: 0; border-radius: 6px; background: transparent; color: var(--ui-primary); opacity: 0; cursor: pointer; }
 .workflow-rail-item:hover .workflow-rail-start, .workflow-rail .workflow-rail-item:has(:focus-visible) .workflow-rail-start { opacity: 1; }
 .workflow-rail .workflow-rail-start:hover { background: var(--ds-surface-3); }
 

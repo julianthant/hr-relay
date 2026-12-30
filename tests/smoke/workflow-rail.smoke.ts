@@ -1,3 +1,4 @@
+import type { Locator } from "@playwright/test";
 import { DESKTOP_VIEWPORTS, type DashboardPage } from "../support/helpers/dashboard/smoke/dashboard-page.js";
 import { expect, SEEDED_PREFERENCE_WRITE, test } from "../support/helpers/dashboard/smoke/smoke-fixtures.js";
 
@@ -10,13 +11,86 @@ const headerButtons = (found: Element[]) => found.map(button => {
   return { x, width, cursor: getComputedStyle(button).cursor };
 });
 
+function rowGeometry(label: Locator) {
+  return label.evaluate(span => {
+    const button = span.closest("button");
+    const plus = button?.nextElementSibling;
+    if (!button || !plus) throw new Error("Missing workflow action");
+    const text = span.getBoundingClientRect();
+    const target = plus.getBoundingClientRect();
+    return {
+      width: text.width,
+      clipped: span.scrollWidth > span.clientWidth,
+      gap: target.left - text.right,
+      overlap: button.getBoundingClientRect().right > target.left,
+      target: [target.width, target.height],
+    };
+  });
+}
+
+async function checkTooltipClearance(action: Locator) {
+  const tooltip = action.page().getByRole("tooltip", { name: "Search Smart HR Transactions", exact: true });
+  await expect(tooltip).toBeVisible();
+  await expect(tooltip).toBeInViewport({ ratio: 1 });
+  await expect(tooltip).toHaveCSS("opacity", "1");
+  await expect(action).toHaveCSS("opacity", "1");
+  const tip = await tooltip.boundingBox();
+  const plus = await action.boundingBox();
+  if (!tip || !plus) throw new Error("Missing workflow tooltip or Start run target");
+  const row = await action.locator("..").boundingBox();
+  if (!row) throw new Error("Missing workflow row");
+  expect(Math.round(tip.x - row.x - row.width), "The full name sits outside the row").toBe(8);
+  expect(tip.x).toBeGreaterThan(plus.x + plus.width);
+  expect(tip.y).toBeLessThan(plus.y + plus.height);
+  expect(tip.y + tip.height).toBeGreaterThan(plus.y);
+  const workflows = action.page().getByRole("navigation", { name: "Workflows" });
+  for (const name of ["Person Lookup", "OnBase Document Lookup"]) {
+    const neighbor = await workflows.getByRole("button", { name, exact: true }).boundingBox();
+    if (!neighbor) throw new Error(`Missing adjacent workflow ${name}`);
+    expect(tip.x, `The full name clears ${name}`).toBeGreaterThan(neighbor.x + neighbor.width);
+  }
+}
+
+async function checkHover(label: Locator, action: Locator) {
+  await expect(action).toHaveCSS("opacity", "0");
+  await expect(label).toHaveCSS("text-overflow", "ellipsis");
+  await expect(label).toHaveCSS("white-space", "nowrap");
+  const idle = await rowGeometry(label);
+  expect(idle.width).toBeGreaterThan(0);
+  expect(idle).toMatchObject({ clipped: true, gap: 8, overlap: false, target: [24, 24] });
+  for (const control of [label, action]) {
+    await control.hover();
+    if (control === label) await checkTooltipClearance(action);
+    await expect(action).toHaveCSS("opacity", "1");
+    expect(await rowGeometry(label)).toEqual(idle);
+  }
+  return idle;
+}
+
 async function checkSelection(dashboard: DashboardPage) {
   const { page } = dashboard;
   const current = dashboard.workflows.locator('button[aria-current="page"]');
   await expect(current).toHaveAccessibleName("Person Lookup");
-  await expect(current).toHaveCSS("content", '""', { pseudo: "before" });
-  await dashboard.workflows.getByRole("button", { name: "Search Smart HR Transactions", exact: true }).click();
+  await expect(current).toHaveCSS("content", "none", { pseudo: "before" });
+  const search = dashboard.workflows.getByRole("button", { name: "Search Smart HR Transactions", exact: true });
+  const action = dashboard.workflows.getByRole("button", { name: "Start run: Search Smart HR Transactions", exact: true });
+  const label = search.locator(".truncate");
+  const idle = await checkHover(label, action);
+  await search.click();
+  await expect(search).toHaveAttribute("aria-current", "page");
   const lookup = dashboard.workflows.getByRole("button", { name: "Person Lookup", exact: true });
+  await lookup.hover();
+  await page.keyboard.press("Tab");
+  await expect(action).toBeFocused();
+  await expect(action).toHaveCSS("outline-style", "solid");
+  await expect(action).toHaveCSS("opacity", "1");
+  expect(await rowGeometry(label)).toEqual(idle);
+  await page.keyboard.press("Shift+Tab");
+  await expect(search).toBeFocused();
+  await expect(search).toHaveCSS("outline-style", "solid");
+  await checkTooltipClearance(action);
+  expect(await rowGeometry(label)).toEqual(idle);
+  await expect(action).toHaveCSS("opacity", "1");
   await page.keyboard.press("Shift+Tab");
   const start = dashboard.workflows.getByRole("button", { name: "Start run: Person Lookup" });
   if (await start.count()) {
@@ -24,8 +98,9 @@ async function checkSelection(dashboard: DashboardPage) {
     await page.keyboard.press("Shift+Tab");
   }
   await expect(lookup).toHaveCSS("content", "none", { pseudo: "before" });
-  await expect(current).toHaveCSS("content", '""', { pseudo: "before" });
-  await expect(current).toHaveCSS("height", "14px", { pseudo: "before" });
+  await expect(current).toHaveCSS("content", "none", { pseudo: "before" });
+  await expect(current).toHaveCSS("border-radius", "10px");
+  await expect(current).not.toHaveCSS("background-color", "rgba(0, 0, 0, 0)");
   await expect(lookup).toBeFocused();
   await expect(current).toHaveAccessibleName("Search Smart HR Transactions");
   await expect(current).toHaveText("Search Smart HR Transactions");

@@ -72,6 +72,10 @@ identity, status, and command results remain service facts.
 
 ## Workflow rail and catalog
 
+The sidebar marks the selected workflow with `aria-current="page"` and a neutral fill. The workflow
+button keeps its full accessible name when the label is cut short. The adjacent Start run button
+has its own space even while hidden. See [Shell and rail](../../DESIGN.md#shell-and-rail).
+
 `workflow-catalog-model.ts` builds one catalog for rail, launcher, workers, and other consumers.
 It keeps stable ID, label, category, start capability, availability, and source selection separate.
 Preview capability does not establish executable registration. An unknown workflow source throws
