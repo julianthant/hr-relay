@@ -207,6 +207,17 @@ it.each([['Ctrl', { ctrlKey: true }], ['Command', { metaKey: true }]] as const)(
   });
 });
 
+it.each([
+  ['the browser refuses the write', { clipboard: { write: () => Promise.reject(new Error('denied')) }, ClipboardItem: class {} }],
+  ['the browser has no clipboard', { clipboard: undefined, ClipboardItem: class {} }],
+  ['the browser has no ClipboardItem', { clipboard: { write: async () => {} }, ClipboardItem: undefined }],
+])('says that the cells could not be copied and keeps them selected when %s', async (_reason, browser) => {
+  await withSelectedCells(browser, async ({ press }) => {
+    expect(await press({ key: 'c', ctrlKey: true })).toBe(true);
+    expect([...document.querySelectorAll('[data-slot="toast"]')].map(toast => [toast.getAttribute('role'), toast.textContent])).toEqual([['alert', 'Could not copy the cells']]);
+  });
+});
+
 it('says that a sheet has no rows yet, and that no rows match only after a search', async () => {
   vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true);
   const host = document.body.appendChild(document.createElement('div'));
