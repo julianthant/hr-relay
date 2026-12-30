@@ -501,7 +501,7 @@ and `hasQueuedOperation` must be `false`. This releases the draft for later mapp
 while leaving the earlier save unconfirmed. A lost or unreadable reply supplies no completion
 proof, so the same version and an empty queue cannot release the draft. Reload only reads. The
 preview separately checks cell continuity before retaining selection and Copy when it adopts a
-saved version. Back and the breadcrumb leave the draft and its original save intent in the current
+saved version. The Spreadsheets link leaves the draft and its original save intent in the current
 adapter. Reopening the workbook uses the retained draft and the same reconciliation evidence.
 [Dashboard surfaces](dashboard-surfaces.md#spreadsheets), including the cancelled save question.
 

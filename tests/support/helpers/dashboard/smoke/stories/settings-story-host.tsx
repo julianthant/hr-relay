@@ -37,7 +37,7 @@ function StoryCommandBinding({ children, rows }: { children: ReactNode; rows: Ro
       selection: { route: { start: false }, workflowId: "" } });
     return Object.freeze({ authority, executor, scope: Object.freeze({ actorId: ActorIdSchema.parse(ACTOR), client, authority: epoch, dayRequest: request }), feedback: noop });
   }, [client, executor, rows]);
-  useEffect(() => preferences.connect(client, binding, () => binding), [client, binding, preferences]);
+  useEffect(() => preferences.connect(client, binding, () => binding, noop), [client, binding, preferences]);
   return <DashboardCommandBindingProvider binding={binding}><PersonPreferencesContext.Provider value={preferences}>{children}</PersonPreferencesContext.Provider></DashboardCommandBindingProvider>;
 }
 export function ToastProviderBridge({ children }: { children: (save: Required<NonNullable<SettingsPageProps["save"]>>) => ReactNode }) {

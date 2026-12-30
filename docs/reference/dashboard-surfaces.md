@@ -108,7 +108,9 @@ destination. Missing destinations refuse with a message.
 
 Search shows run loading and paging only under All and Runs. Each filter shows failures for
 its own sources. All reports both run and spreadsheet failures when both reads fail. A failed
-read does not count as No matches. Enter on a filter selects it and returns focus to the search field.
+read does not count as No matches. While results are listed, a failure or refusal takes its own row above
+them. Without a message that row takes no space.
+Enter on a filter selects it and returns focus to the search field.
 A refused run also returns focus there. Escape clears a query first, then closes Search and restores
 focus to its opener. In the search field, Enter opens the selected result. A spreadsheet result opens that exact sheet after the Settings leave check.
 Keeping edits preserves the draft and Search selection. With no selection, the field has no active descendant.
@@ -822,7 +824,7 @@ Settings sidebar has no Advanced or Status group, and no Preflight, Storage or c
 
 ### General and ChatGPT account
 
-General composes ChatGPT account, appearance, ordinary General fields and annual dates. Appearance has a Light/Dark toggle and an Animations switch. A preference shows its new value at once, with a row that stays in view at the top of the page if saving fails. The Full access setting governs whether the assistant can directly start supported dry runs.
+General composes ChatGPT account, appearance, ordinary General fields and annual dates. Appearance has a Light/Dark toggle and an Animations switch. A preference shows its new value at once, with a row that stays in view at the top of the page if saving fails. An edit that lost to a different newer value is not sent. It shows one warning toast instead, or the notice in its shortcut editor while that is open and names the change; the newer value and any failure already shown stay. When the same value is stored while an edit waits for an earlier save, the edit settles without a send or a message, and its shortcut editor closes. The Full access setting governs whether the assistant can directly start supported dry runs.
 
 **Erase** in Account uses the active ready profile's session owner and the typed delete client. Its confirmation
 is keyed to the profile and session epoch, and the request carries both as expected authority. The server
@@ -849,8 +851,10 @@ with ChatGPT invokes `signIn` directly with plan use requested. There is no inte
 sign-in dialog. The model distinguishes loading, signed-out, expired, unavailable, and connected,
 with plan-use state separate from identity. An expired session reads `Session expired` with Reconnect,
 which signs the expired account out and then starts sign-in. Where the runtime refuses renewal (staging
-and development copies) it offers Disconnect instead, and the question says that this copy cannot renew
-the session. A copy also shows the Connection row. Choosing Subscription there toasts that it lasts until
+and development copies) the row shows Reconnect and Disconnect. Both ask first. The Reconnect question says
+that it disconnects the expired session and then opens sign-in. The Disconnect question says that this copy
+cannot renew the session. Both actions are off while the account is read again, and the Reconnect question
+closes. A copy also shows the Connection row. Choosing Subscription there toasts that it lasts until
 Relay restarts. Choosing API key replaces the ChatGPT row with an API key row. Without a key it has a private field and a check icon named Save API key,
 and the connection switches when the key is saved. The field empties on Save and Relay never shows the key again: a saved key shows
 eight dots, a pencil named Edit API key and a bin named Remove API key. Enter saves. Escape drops the typed key or leaves the edit, and with
@@ -976,9 +980,9 @@ selection digest before saving. OCR Records remains in run review.
 
 A saved worksheet without column bindings keeps its preview and picker. Set up columns is
 available with write access. Field pickers return after readback confirms the saved setup.
-When column edits did not save, Back asks before it discards them.
-If a mapping save or copy remains unconfirmed, Back and the Spreadsheets breadcrumb return to the
-library and restore focus to the workbook row. Other workbooks remain readable. Reopening the
+When column edits did not save, the Spreadsheets link asks before it discards them.
+If a mapping save or copy remains unconfirmed, the Spreadsheets link returns to the
+library and restores focus to the workbook row. Other workbooks remain readable. Reopening the
 pending workbook in the same dashboard session restores its draft and read-only mapping preview.
 With write access, Reload columns checks whether Relay can confirm the earlier save or
 safely reopen the saved version. After a lost reply, the original revision keeps the draft held
@@ -1026,9 +1030,12 @@ If a catalog refresh fails, the last loaded entries, search and list actions sta
 A retained entry cannot authorize a change until a current list is served. A rename completion
 closes only the dialog that submitted it, and preserves any newer typed value.
 
-Opening a row moves focus to Back. Repeated Enter keydowns on Back, list rows and the failed-open Retry are consumed.
+Opening a row moves focus to the Spreadsheets link, the only control in the breadcrumb. The
+breadcrumb sits at the top left of the Settings pane, outside the centered body, and names the open
+workbook or import draft. A long name truncates and shows in full on hover. Repeated Enter keydowns
+on the link, list rows and the failed-open Retry are consumed.
 A failed open announces the problem and offers Retry.
-Back and the breadcrumb restore the list's search, filters, ordering, scroll position and focused row.
+The Spreadsheets link restores the list's search, filters, ordering, scroll position and focused row.
 When the row is gone, focus goes to a nearby visible row or the search field. A late reply leaves
 focus where the operator moved it.
 
