@@ -42,7 +42,9 @@ it.each(["timeline", "debug"])("retains the original %s event of a completed OCR
   const failedId = failed.envelope.runId;
   assert.equal(children.some(child => child.envelope.retryOf === failedId), false);
 
-  using observer = AuthorityDatabase.open({ path, busyTimeoutMs: 250, migrationOwner: "retry-observer" }, { clock });
+  using observer = AuthorityDatabase.open(admission, {
+    path, busyTimeoutMs: 250, migrationOwner: "retry-observer", openMode: "storage-doctor-read-only-no-migrate",
+  }, { clock });
   const observed = observer.authority.runs;
   assert.deepEqual(observed.get(runId), parent);
   const captured = captureLogs(database);
