@@ -67,7 +67,7 @@ export function useRunLogData(selection: LogSelection, confirm: RunWiringConfirm
   const projection = useMemo(() => shownRun({ snapshot, projection: logs }, row), [snapshot, logs, row]);
   const setupProblem = setupProblemOf(row);
   const duoWait = setupProblem === undefined && row.operatorWait.state === "present" ? row.operatorWait : undefined;
-  const claimed = row.status === "running" || row.status === "awaiting-approval";
+  const claimed = row.pauseControl?.state !== "paused" && (row.status === "running" || row.status === "awaiting-approval");
   const shown = useMemo((): ClaimedLogView => snapshot === undefined || !claimed && duoWait === undefined
     ? projection
     : claimedView(projection, { updatedAt: row.updatedAt, status: row.status }, duoWait),
