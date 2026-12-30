@@ -85,6 +85,31 @@ function documentForm(transactionNumber = "", payrollTitle = "", emplId: string 
     </script>`;
 }
 
+const checklist = (task: string) => `<p>PLEASE REVIEW AND COMPLETE CHECKLIST - ${task}</p>`;
+const taskOne = checklist("Task 1");
+const taskTwo = checklist("Task 2");
+
+function twoTaskForm(instruction: string) {
+  return documentForm().replace(taskOne, `${instruction}<section aria-label="Task 1"><h2>Task 1</h2>`)
+    .replace("Transaction Number:*<input", 'Transaction Number:*<input id="current"')
+    .replace("<button>", `</section><section aria-label="Task 2"><h2>Task 2</h2>
+      <label>Task 2 review<input id="review" type="checkbox"></label>
+      <span>Prior Transaction Number: T009991122</span></section><button>`) + `
+    <script>
+      const dialog = document.querySelector('[role="dialog"][aria-label="Action"]');
+      const current = dialog.querySelector('[aria-label="Task 1"] #current');
+      const review = dialog.querySelector('[aria-label="Task 2"] #review');
+      const prior = dialog.querySelector("span");
+      const save = dialog.querySelector("button");
+      const count = key => sessionStorage.setItem(key, String(Number(sessionStorage.getItem(key)) + 1));
+      if ([current, review, prior, save].every(node => node.checkVisibility({ visibilityProperty: true, opacityProperty: true }))
+        && !current.disabled && !review.disabled && current.value === "" && !review.checked && prior.innerText.includes("T009991122")
+        && document.querySelectorAll("button").length === 1 && save.innerText === "Save" && !save.disabled) count("ready");
+      for (const event of ["input", "change"]) document.addEventListener(event, e => count(e.target === review ? "reviewEdits" : "edits"));
+      save.addEventListener("click", () => count("saves"));
+    </script>`;
+}
+
 function saveVariables(): {
   actionId: string;
   status: string;
@@ -329,22 +354,43 @@ describe("Kuali finalization safety", () => {
     );
   }, 25_000);
 
-  it.each(["", "Task 2", "Task 3", "Task 1 / Task 2", "Task 1 PLEASE REVIEW AND COMPLETE CHECKLIST - Task 2"])(
-    "refuses intake and filling after the active instruction changes to %j", async instruction => {
-      const { driver } = await setupActionList();
-      let body = documentForm();
-      await context.route(DOCUMENT_URL, route => route.fulfill({ contentType: "text/html", body }));
+  it.each([taskOne, taskTwo, "", taskOne + taskTwo, checklist(""), checklist("Task 3"),
+    checklist("Task 1 / Task 2"), checklist("Task 1 PLEASE REVIEW AND COMPLETE CHECKLIST - Task 2")])(
+    "stages only for Task 1 with both control groups visible and instruction %j", async instruction => {
+      const { driver, received } = await setupActionList();
+      let active = taskOne;
+      let visits = 0;
+      await context.route(DOCUMENT_URL, route => {
+        visits++;
+        return route.fulfill({ contentType: "text/html", body: twoTaskForm(active) });
+      });
       await page.goto(DOCUMENT_URL);
       assert.equal((await driver.readSavedSeparationFinalization(TARGET)).state, "absent");
       assert.equal((await driver.readSeparationDocument({ actionId: TARGET.actionId, documentNumber: DOCUMENT_NUMBER })).state, "read");
-      body = body.replace("Task 1", instruction) + '<p>Task 1 fields</p><p>Task 2 fields</p><p>Transaction Number: T009991122</p>';
+      active = instruction;
+      const allowed = active === taskOne;
       const read = await driver.readSeparationDocument({ actionId: TARGET.actionId, documentNumber: DOCUMENT_NUMBER });
-      assert.equal(read.state, "document-unavailable");
-      assert.equal((await driver.readSavedSeparationFinalization(TARGET)).state, "unknown");
-      await assert.rejects(driver.stageSeparationFinalization(TARGET), /checklist/iu);
-      assert.equal(await page.locator("body").getAttribute("data-edited"), null);
-      assert.deepEqual(await page.locator("input:checked, select option:checked:not(:first-child)").allTextContents(), []);
-      assert.equal(await page.getByRole("textbox", { name: "Payroll Title*" }).inputValue(), "");
+      assert.equal(read.state, allowed ? "read" : "document-unavailable");
+      assert.equal((await driver.readSavedSeparationFinalization(TARGET)).state, allowed ? "absent" : "unknown");
+      assert.equal(await page.evaluate(() => sessionStorage.getItem("edits")), null);
+      if (allowed) {
+        const staged = await driver.stageSeparationFinalization(TARGET);
+        assert.equal(staged.stagedFields.transactionNumber, TARGET.variables.transactionNumber);
+        assert.ok(await page.evaluate(() => Number(sessionStorage.getItem("edits")) > 0));
+      } else {
+        await assert.rejects(driver.stageSeparationFinalization(TARGET), /checklist/iu);
+        assert.equal(await page.evaluate(() => sessionStorage.getItem("edits")), null);
+        assert.equal(await page.locator("body").getAttribute("data-edited"), null);
+        assert.deepEqual(await page.locator("input:checked, select option:checked:not(:first-child)").allTextContents(), []);
+        assert.equal(await page.getByRole("textbox", { name: "Payroll Title*" }).inputValue(), "");
+      }
+      assert.equal(await page.locator("#current").inputValue(), allowed ? TARGET.variables.transactionNumber : "");
+      assert.equal(await page.locator("#review").isChecked(), false);
+      assert.equal(await page.evaluate(() => sessionStorage.getItem("reviewEdits")), null);
+      assert.equal(await page.evaluate(() => Number(sessionStorage.getItem("ready"))), visits);
+      assert.equal(await page.evaluate(() => sessionStorage.getItem("saves")), null);
+      assert.deepEqual(received.map(request => typeof request === "object" && request !== null
+        && "operationName" in request && request.operationName), ["OldActions"]);
     },
   );
 
