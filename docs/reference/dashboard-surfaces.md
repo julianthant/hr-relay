@@ -477,8 +477,12 @@ choice, with no fresh text-entry alternative. [Run reference planning](frontend-
 entry admission, partial refusals and independent run creation. A cancelled run’s save answer does not start a new run.
 
 Start and Rerun show one notice at a time in the dialog footer, in place of the step summary. An unanswered
-start comes first, then a command error, a step difference, a plan refusal, a reference or PDF problem, a
-typed input refusal, a rebuilt plan and Draft kept. A long notice is a button that shows its full text.
+start comes first, then a command error, a step difference, a plan refusal, a source problem, a typed input
+refusal, the failed check count, the reason the page is blocked, a rebuilt plan and Draft kept. A source
+problem is an earlier input or dry run that is gone, spreadsheets that cannot be checked, a refused PDF or
+unavailable access. It wraps and scrolls in place when it is long. A command error, a step difference, a typed
+input refusal and a plan refusal that names no entry are cut to one line and open their full text when
+pressed. A plan refusal that names an entry cuts only the name and shows it whole in a tooltip.
 
 The Start run text editor links its refusal in the footer to the field and marks it invalid until the entry is
 corrected or removed. Employee ID and Kuali document number guidance comes from the declared

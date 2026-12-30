@@ -36,35 +36,35 @@ function planDifference({ sentOmittedSteps, planOmittedSteps }: RunDialogView): 
 }
 
 function footerNotice({ view, notice, onGoToQueue, draftKept }: FooterProps) {
-  const { unanswered, error, planRefusal, input } = view;
+  const { unanswered, error, planRefusal, input, footer: { failedChecks, stageHint } } = view;
   if (unanswered) return <Banner form="row" title="The run may have started, check the Queue first" />;
   if (error !== null) return refusal({ sentence: error }, onGoToQueue);
   if (view.onLastStage && view.omissionMismatch) return refusal({ sentence: planDifference(view), queue: planRefusal?.queue === true }, onGoToQueue);
   if (planRefusal) return refusal(planRefusal, onGoToQueue);
   if (notice) return <FailureNotice form="row" {...notice} />;
   if (input.errorId && input.preview.problem !== null) return <div id={input.errorId}>{refusal({ sentence: input.preview.problem.replace(/\.$/u, "") }, onGoToQueue)}</div>;
+  if (failedChecks !== undefined) return <span className="flex items-center gap-1.5 text-ui-danger"><CircleAlert aria-hidden className={dsIcon.md} />{failedChecks}</span>;
+  if (stageHint !== null) return stageHint;
   if (view.onLastStage && view.expiredPlan) return <Banner form="row" title="The plan expired and was rebuilt. Review it again." />;
   return draftKept ? <span role="status">Draft kept</span> : null;
 }
 
 export function RunStartFooter(props: FooterProps) {
   const { view, submit } = props;
-  const { onLastStage, priority, primary, footer: { stageHint, failedChecks, loading }, typedOcr } = view;
+  const { onLastStage, priority, primary, footer: { loading }, typedOcr } = view;
   const { workflow, pdfSurface, pdfInput } = view.input;
   const { rows, selectedStepKeys, manualRows, snapshot } = view.stepsView;
   return (
     <DialogFooter
-      meta={footerNotice(props) ?? (failedChecks !== undefined
-        ? <span className="flex items-center gap-1.5 text-ui-danger"><CircleAlert aria-hidden className={dsIcon.md} />{failedChecks}</span>
-        : stageHint ?? <MetaLine
-          tone="faint"
-          items={[
-            workflow?.label,
-            workflow === undefined ? undefined : `${includedRowCount(rows, selectedStepKeys, manualRows, snapshot)} of ${rows.length} steps`,
-            typedOcr ? "Manual reading" : pdfSurface === undefined ? undefined : pdfRunOcrFooter(pdfSurface, pdfInput.draft, pdfInput.picks),
-            priority === "interactive" ? "Priority" : undefined,
-          ].filter((item): item is string => item !== undefined)}
-        />)}
+      meta={footerNotice(props) ?? <MetaLine
+        tone="faint"
+        items={[
+          workflow?.label,
+          workflow === undefined ? undefined : `${includedRowCount(rows, selectedStepKeys, manualRows, snapshot)} of ${rows.length} steps`,
+          typedOcr ? "Manual reading" : pdfSurface === undefined ? undefined : pdfRunOcrFooter(pdfSurface, pdfInput.draft, pdfInput.picks),
+          priority === "interactive" ? "Priority" : undefined,
+        ].filter((item): item is string => item !== undefined)}
+      />}
     >
       <Button
         variant="primary"
