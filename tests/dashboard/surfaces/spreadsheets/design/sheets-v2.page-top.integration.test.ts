@@ -196,6 +196,21 @@ it('opens a spreadsheet with formulas for reading only, with one row of controls
   assert.equal(save.mock.calls.length + copyMapping.mock.calls.length, 0);
 });
 
+it.each([
+  ['installed', 'This spreadsheet contains formulas or formatting Relay cannot edit. To change columns, import this worksheet as a CSV file.'],
+  ['sample', 'This spreadsheet contains formulas or formatting Relay cannot edit.'],
+] as const)('says in Columns why a spreadsheet with formulas is read-only on an %s dashboard', async (access, reason) => {
+  await renderLibrary(sheetsStoryServer({ seed: 'formulas' }).client, access);
+  await vi.waitFor(() => assert.ok(host.querySelector('li[aria-label="Onboarding list.xlsx"]')));
+  await click(host.querySelector<HTMLElement>('li[aria-label="Onboarding list.xlsx"]'));
+  await vi.waitFor(() => assert.ok(host.querySelector('section[aria-label="Preview"]')));
+  await click(host.querySelector<HTMLElement>('aside[aria-label="Columns"] h3 button'));
+  const columns = document.body.querySelector('[role="dialog"][aria-label="Columns"]');
+  assert.equal(columns?.querySelector('p')?.textContent, reason);
+  assert.match(columns?.textContent ?? '', /Employee ID/u);
+  assert.equal(columns?.querySelector('button, input, select') === null, true);
+});
+
 it('describes a worksheet whose columns do not all match to a screen reader', async () => {
   await openLibrary('sample');
   await click(host.querySelector<HTMLElement>('li[aria-label="Onboarding list.xlsx"]'));
