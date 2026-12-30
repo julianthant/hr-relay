@@ -272,14 +272,15 @@ it('opens an Analytics run without key facts on no data while its workflow is se
 it('keeps keyboard focus on the run list breadcrumb when the opened run finishes loading and names its workflow', async () => {
   vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true);
   vi.stubGlobal('ResizeObserver', class { observe() {} unobserve() {} disconnect() {} });
-  const selected = populationOf([{ status: 'done' }]);
-  const [run] = selected.population;
-  assert_m0(run);
+  const selected = populationOf([{ status: 'done' }, { status: 'failed' }]);
+  const [run, failed] = selected.population;
+  assert_m0(run && failed);
   const client = analyticsRunClient(selected, SERVED_FACTS);
   const detail = await client.runDetail(run.runId);
   const held = Promise.withResolvers<typeof detail>();
   vi.mocked(client.runDetail).mockClear().mockReturnValueOnce(held.promise);
   const list = { metric: 'completed', workflow: run.workflowId, page: 0 } as const;
+  const failedList = { ...list, metric: 'failed' } as const;
   const workflowSources = { fixture: 'served' } as const;
   const routes: ViewRoute['activityBrowse'][] = [];
   function Report() {
@@ -287,19 +288,23 @@ it('keeps keyboard focus on the run list breadcrumb when the opened run finishes
     return createElement_m0(ViewNavigationContext.Provider, { value: { view, start: false, setStart() {}, update: patch => {
       routes.push(patch.activityBrowse);
       setView(current => ({ ...current, ...patch }));
-    } } }, createElement_m0(ActivityReport, {
-      client, range: `${selected.report.from}..${selected.report.to}`, today: selected.report.to, onRange() {}, workflowSources,
-    }));
+    } } }, createElement_m0('button', { 'aria-label': 'Jump in history', onClick: () => setView({ activityBrowse: { ...failedList, run: failed.runId } }) }),
+      createElement_m0(ActivityReport, {
+        client, range: `${selected.report.from}..${selected.report.to}`, today: selected.report.to, onRange() {}, workflowSources,
+      }));
   }
   const host = document.body.appendChild(document.createElement('div'));
   const root = createRoot_m0(host);
   const parents = () => [...host.querySelectorAll<HTMLButtonElement>('nav[aria-label="Analytics breadcrumbs"] button')];
   const page = () => host.querySelector('nav[aria-label="Analytics breadcrumbs"] [aria-current="page"]')?.textContent;
-  try {
-    await act_m0(async () => root.render(createElement_m0(Report)));
+  const openRun = async () => {
     const row = host.querySelector<HTMLAnchorElement>('a[aria-label^="Open run for"]');
     assert_m0(row);
     await act_m0(async () => row.click());
+  };
+  try {
+    await act_m0(async () => root.render(createElement_m0(Report)));
+    await openRun();
     assert_m0.equal(vi.mocked(client.runDetail).mock.calls.length, 1);
     assert_m0(host.querySelector('[aria-label="Loading Analytics runs"][aria-busy="true"]'));
     assert_m0.deepEqual(parents().map(parent => parent.textContent), ['Analytics', 'Done runs']);
@@ -315,9 +320,17 @@ it('keeps keyboard focus on the run list breadcrumb when the opened run finishes
     assert_m0.equal(parents()[1] === runList, true);
     await act_m0(async () => runList.click());
     assert_m0.deepEqual(routes, [{ ...list, run: run.runId }, { ...list, run: undefined }]);
-    assert_m0(host.querySelector('a[aria-label^="Open run for"]'));
     assert_m0.equal(host.querySelector('section[aria-label="Selected run logs"]') === null, true);
     assert_m0.equal(page(), 'Unavailable workflow · done runs');
+    await openRun();
+    const [overview, doneList] = parents();
+    vi.mocked(client.readActivityPopulation).mockReturnValueOnce(new Promise(() => {}));
+    await act_m0(async () => host.querySelector<HTMLButtonElement>('button[aria-label="Jump in history"]')?.click());
+    assert_m0.deepEqual(parents().map(parent => parent.textContent), ['Analytics', 'Failed runs']);
+    assert_m0.equal(parents()[0] === overview, true);
+    assert_m0.equal(doneList.isConnected, false, 'another list gets its own breadcrumb');
+    await act_m0(async () => parents()[1].click());
+    assert_m0.deepEqual(routes.at(-1), { ...failedList, run: undefined });
   } finally {
     await act_m0(async () => root.unmount());
     host.remove();

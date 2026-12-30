@@ -28,7 +28,7 @@ export function ActivityBreadcrumbs({ report, selection, onSelection, browse }: 
   const title = activityDrilldownTitle(selection, result?.state === 'loaded' ? result.workflowLabel : undefined);
   const runLabel = result?.state === 'loaded' && result.run ? result.run.subject : result === null ? 'Logs' : 'Run unavailable';
   const breadcrumbs = [{ label: 'Analytics', onClick: () => onSelection(null) },
-    { label: title, onClick: () => onSelection({ ...selection, run: undefined }) },
+    { id: JSON.stringify([selection.metric, selection.workflow]), label: title, onClick: () => onSelection({ ...selection, run: undefined }) },
     ...(selection.run ? [{ label: runLabel }] : [])];
   return <PageBreadcrumbs label="Analytics breadcrumbs" className="settings-pane-path" items={breadcrumbs} />;
 }

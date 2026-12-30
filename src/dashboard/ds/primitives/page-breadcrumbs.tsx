@@ -2,7 +2,7 @@ import { Fragment } from 'react';
 import { Breadcrumb, BreadcrumbItem, BreadcrumbLink, BreadcrumbList, BreadcrumbPage, BreadcrumbSeparator } from './breadcrumb.js';
 import { Tooltip } from './primitives-core.js';
 
-type Crumb = Readonly<{ label: string; onClick?: () => void }>;
+type Crumb = Readonly<{ id?: string; label: string; onClick?: () => void }>;
 
 function CrumbName({ item: { label, onClick }, current }: { item: Crumb; current: boolean }) {
   return <Tooltip content={label} variant="breadcrumb" side="top" sideOffset={6} whenCut>
@@ -20,7 +20,7 @@ export function PageBreadcrumbs({ items, label = 'Breadcrumb', className }: {
   const last = items.length - 1;
   return <Breadcrumb aria-label={label} className={className}>
     <BreadcrumbList className="flex-nowrap">
-      {items.map((item, index) => <Fragment key={`${index}:${item.label}`}>
+      {items.map((item, index) => <Fragment key={item.id ?? `${index}:${item.label}`}>
         {index > 0 && <BreadcrumbSeparator className="shrink-0" />}
         <BreadcrumbItem className={index === last ? undefined : index === 0 ? 'shrink-0' : 'max-w-[60%] shrink-0'}>
           <CrumbName item={item} current={index === last} />
