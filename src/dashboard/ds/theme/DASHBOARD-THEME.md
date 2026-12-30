@@ -32,7 +32,8 @@ move one step up: `ui-panel` is `#212125`, `ui-fill` is `#2a2a2f`, `ui-selected`
 
 A tag or a status mark takes its hue as text and the matching `--ui-tint-*` as fill: 10% of the
 hue in the light theme and 14% in the dark theme, mixed into the panel. A control that rests on `ui-fill`
-hovers to `ui-selected`.
+hovers to `ui-selected`. A date field keeps `ui-fill` and its `ui-stroke-control` border under the pointer,
+and its calendar button takes no fill.
 
 Three older names remain. `ui-table` is `ui-panel` and exists only as a utility, such as `bg-ui-table`.
 `ui-field` and `ui-hover` are `ui-fill`. Do not use them in new code.
