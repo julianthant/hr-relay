@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 import assert from 'node:assert/strict';
-import { act, createElement } from 'react';
+import { act, createElement, type ComponentProps } from 'react';
 import { createRoot } from 'react-dom/client';
 import { expect, it, vi } from 'vitest';
 import { ToastProvider } from '../../../../../src/dashboard/ds/ui.js';
@@ -151,8 +151,9 @@ it('copies the selected filtered cells and clears their selection when the searc
 });
 
 type SelectedCells = { press: (init: KeyboardEventInit) => Promise<boolean> };
+type GridNotice = ComponentProps<typeof MappingGrid>['notice'];
 
-async function withSelectedCells(browser: { clipboard: unknown; ClipboardItem: unknown }, check: (cells: SelectedCells) => Promise<void>) {
+async function withSelectedCells(browser: { clipboard: unknown; ClipboardItem: unknown }, check: (cells: SelectedCells) => Promise<void>, notice?: GridNotice) {
   const original = Object.getOwnPropertyDescriptor(navigator, 'clipboard');
   Object.defineProperty(navigator, 'clipboard', { configurable: true, value: browser.clipboard });
   vi.stubGlobal('ClipboardItem', browser.ClipboardItem);
@@ -167,7 +168,7 @@ async function withSelectedCells(browser: { clipboard: unknown; ClipboardItem: u
     return shortcut.defaultPrevented;
   };
   try {
-    await act(async () => root.render(createElement(ToastProvider, null, createElement(MappingGrid, { fields: [], mapping: {}, onMap: vi.fn(), dataset }))));
+    await act(async () => root.render(createElement(ToastProvider, null, createElement(MappingGrid, { fields: [], mapping: {}, onMap: vi.fn(), dataset, notice }))));
     const [name, code] = host.querySelectorAll('tbody td:not(:first-child)');
     assert.ok(name && code);
     await act(async () => name.dispatchEvent(new MouseEvent('mousedown', { bubbles: true })));
@@ -205,6 +206,34 @@ it.each([['Ctrl', { ctrlKey: true }], ['Command', { metaKey: true }]] as const)(
     expect(prevented).toEqual([false, false]);
     expect(write).not.toHaveBeenCalled();
   });
+});
+
+it.each([['Ctrl', { ctrlKey: true }], ['Command', { metaKey: true }]] as const)('leaves %s+C in the open read-only Columns to the browser and still copies the selected cells from the grid', async (_name, modifier) => {
+  const write = vi.fn(async () => {});
+  const reason = 'This spreadsheet contains formulas or formatting Relay cannot edit. To change columns, import this worksheet as a CSV file.';
+  await withSelectedCells({ clipboard: { write }, ClipboardItem: class {} }, async ({ press }) => {
+    const preview = document.querySelector('section[aria-label="Preview"]');
+    const grid = preview?.querySelector<HTMLElement>('[aria-label="Worksheet cells"]');
+    const columns = preview?.querySelector<HTMLButtonElement>('aside[aria-label="Columns"] h3 button');
+    assert.ok(preview && grid && columns);
+    await act(async () => columns.click());
+    const popup = document.querySelector('[role="dialog"][aria-label="Columns"]');
+    const text = popup?.querySelector('p');
+    assert.ok(popup && text);
+    expect(preview.contains(popup)).toBe(false);
+    expect(popup.contains(document.activeElement)).toBe(true);
+    window.getSelection()?.selectAllChildren(text);
+    expect(window.getSelection()?.toString()).toBe(reason);
+
+    expect(await press({ key: 'c', ...modifier })).toBe(false);
+    expect(write).not.toHaveBeenCalled();
+    expect(document.querySelector('[data-slot="toast"]')).toBeNull();
+
+    await act(async () => grid.focus());
+    expect(await press({ key: 'c', ...modifier })).toBe(true);
+    expect(write).toHaveBeenCalledTimes(1);
+    expect(document.querySelector('[data-slot="toast"][role="status"]')?.textContent).toBe('Copied 2 cells');
+  }, { readOnly: true, reason });
 });
 
 it.each([
