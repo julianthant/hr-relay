@@ -1,5 +1,6 @@
 import type { Locator } from "@playwright/test";
 import { DESKTOP_VIEWPORTS, type DashboardPage } from "../support/helpers/dashboard/smoke/dashboard-page.js";
+import { focusRing } from "../support/helpers/dashboard/smoke/focus-ring.js";
 import { expect, SEEDED_PREFERENCE_WRITE, test } from "../support/helpers/dashboard/smoke/smoke-fixtures.js";
 
 const wrongPointers = (found: Element[]) => found
@@ -109,6 +110,7 @@ async function checkSelection(dashboard: DashboardPage) {
   await page.keyboard.press("Shift+Tab");
   await expect(search).toBeFocused();
   await expect(search).toHaveCSS("outline-style", "solid");
+  await expect.poll(async () => (await focusRing(search)).cut).toEqual([]);
   await checkTooltipClearance(action);
   expect(await rowGeometry(label)).toEqual(idle);
   await expect(action).toHaveCSS("opacity", "1");
