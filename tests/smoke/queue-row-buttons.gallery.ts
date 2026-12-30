@@ -5,6 +5,9 @@ import { expect, saveStateFrame, test } from "../support/helpers/dashboard/smoke
 const STORY = "queue/row/buttons";
 const COMPLETED = "queue/interaction/completed-member";
 const COMPLETED_NAME = "Synthetic Sam, Person Lookup, done";
+const CANCELLED = "queue/interaction/cancelled-member";
+const CANCELLED_NAME = "Synthetic Alex, Person Lookup, cancelled";
+const CANCELLED_IN_RUN_GROUP = "queue/interaction/cancelled-group-member";
 const RUNNING = "Alexandria Montgomery-Rivera, rehire eligibility";
 
 const shownButtons = (page: Page) => page.locator("[data-queue-row-actions]")
@@ -84,63 +87,69 @@ async function reachButtonsByKeyboard(page: Page, row: Locator, resting: Awaited
 }
 
 const ENDED_ACTIONS = ["Rerun", "Delete run"];
-const DONE_MEMBERS = [
-  { group: "batch", story: COMPLETED, name: COMPLETED_NAME },
-  { group: "run group", story: STORY, name: "Alvarez, Maria, Person Lookup, done" },
+const YIELDED_MARKS = [
+  { member: "completed batch", story: COMPLETED, name: COMPLETED_NAME, word: "Done", actions: ENDED_ACTIONS },
+  { member: "completed run group", story: STORY, name: "Alvarez, Maria, Person Lookup, done", word: "Done", actions: ENDED_ACTIONS },
+  { member: "cancelled batch", story: CANCELLED, name: CANCELLED_NAME, word: "Cancelled", actions: ENDED_ACTIONS },
+  { member: "cancelled, delete-only batch", story: COMPLETED, name: CANCELLED_NAME, word: "Cancelled", actions: ["Delete run"] },
 ];
 const KEPT_MARKS = [
-  { name: "Synthetic Casey, Person Lookup, done", word: "Done", actions: [] },
-  { name: "Synthetic Quinn, Person Lookup, done", word: "Done", actions: ENDED_ACTIONS },
-  { name: "Synthetic Ivy, Person Lookup, failed", word: "Failed", actions: ENDED_ACTIONS },
-  { name: "Synthetic Max, Person Lookup, done with warnings", word: "Done", actions: ENDED_ACTIONS },
-  { name: "Synthetic Alex, Person Lookup, cancelled", word: "Cancelled", actions: ["Delete run"] },
+  { story: COMPLETED, name: "Synthetic Casey, Person Lookup, done", word: "Done", actions: [] },
+  { story: COMPLETED, name: "Synthetic Quinn, Person Lookup, done", word: "Done", actions: ENDED_ACTIONS },
+  { story: COMPLETED, name: "Synthetic Ivy, Person Lookup, failed", word: "Failed", actions: ENDED_ACTIONS },
+  { story: COMPLETED, name: "Synthetic Max, Person Lookup, done with warnings", word: "Done", actions: ENDED_ACTIONS },
+  { story: CANCELLED, name: "Synthetic Robin, Person Lookup, cancelled", word: "Cancelled", actions: [] },
+  { story: CANCELLED_IN_RUN_GROUP, name: CANCELLED_NAME, word: "Cancelled", actions: ["Delete run"] },
 ];
 const nameButton = (scope: Page | Locator, name: string) => scope.getByRole("button", { name, exact: true });
 const memberNamed = (page: Page, name: string) => page.getByRole("row").filter({ has: nameButton(page, name) });
 
-async function expectDoneAtRest(page: Page, member: Locator) {
-  const word = member.locator("[data-queue-member-word]");
-  await expect(word).toHaveText("Done");
-  await expect(word).toBeVisible();
-  await expect(word.locator("svg")).toBeVisible();
+async function expectMarkAtRest(page: Page, member: Locator, word: string) {
+  const status = member.locator("[data-queue-member-word]");
+  await expect(status).toHaveText(word);
+  await expect(status).toBeVisible();
+  await expect(status.locator("svg")).toBeVisible();
   await expect.poll(() => shownButtons(page)).toEqual([]);
 }
 
-async function expectDoneActions(page: Page, member: Locator, name: string) {
-  await expect.poll(() => shownButtons(page)).toEqual(ENDED_ACTIONS);
+type YieldedMark = Pick<typeof YIELDED_MARKS[number], "name" | "actions">;
+
+async function expectOnlyActions(page: Page, member: Locator, { name, actions }: YieldedMark) {
+  await expect.poll(() => shownButtons(page)).toEqual(actions);
   await expect(member.locator("[data-queue-member-word]")).toBeHidden();
   await expect(member.locator("[data-queue-member-word] svg")).toHaveCSS("visibility", "hidden");
   await expect(nameButton(member, name), "a screen reader still hears the status").toBeVisible();
 }
 
 for (const viewport of DESKTOP_VIEWPORTS) {
-  for (const { group, story, name } of DONE_MEMBERS) {
-    test(`a completed ${group} member yields its Done mark to actions at ${viewport.width}`, async ({ mount, page }) => {
+  for (const { member: kind, story, name, word, actions } of YIELDED_MARKS) {
+    test(`a ${kind} member yields its ${word} mark to actions at ${viewport.width}`, async ({ mount, page }) => {
       await page.setViewportSize(viewport);
       await mount(story);
       const member = memberNamed(page, name);
-      await expectDoneAtRest(page, member);
+      await expectMarkAtRest(page, member, word);
       const resting = await boxes(page);
       await member.hover();
-      await expectDoneActions(page, member, name);
+      await expectOnlyActions(page, member, { name, actions });
       expect(await boxes(page)).toEqual(resting);
       await page.mouse.move(0, 0);
-      await expectDoneAtRest(page, member);
+      await expectMarkAtRest(page, member, word);
       await nameButton(member, name).focus();
       await page.keyboard.press("Tab");
-      const rerun = member.getByRole("button", { name: "Rerun" });
-      await expect(rerun).toBeFocused();
-      await expectDoneActions(page, member, name);
+      const first = member.getByRole("button", { name: actions[0] });
+      await expect(first).toBeFocused();
+      await expectOnlyActions(page, member, { name, actions });
       expect(await boxes(page)).toEqual(resting);
-      await rerun.blur();
-      await expectDoneAtRest(page, member);
+      await first.blur();
+      await expectMarkAtRest(page, member, word);
     });
   }
 
   test(`other results, a warning and a member without actions keep their mark at ${viewport.width}`, async ({ mount, page }) => {
     await page.setViewportSize(viewport);
-    await mount(COMPLETED);
-    for (const { name, word, actions } of KEPT_MARKS) {
+    for (const { story, name, word, actions } of KEPT_MARKS) {
+      await page.mouse.move(0, 0);
+      await mount(story);
       const status = memberNamed(page, name).locator("[data-queue-member-word]");
       await expect(status).toHaveText(word);
       await expect(status).toBeVisible();
@@ -198,7 +207,12 @@ test.describe("on a touch screen", () => {
 
   test("a selected completed member shows only its two actions", async ({ mount, page }) => {
     await mount(COMPLETED);
-    await expectDoneActions(page, memberNamed(page, COMPLETED_NAME), COMPLETED_NAME);
+    await expectOnlyActions(page, memberNamed(page, COMPLETED_NAME), { name: COMPLETED_NAME, actions: ENDED_ACTIONS });
+  });
+
+  test("a selected cancelled batch member shows only its two actions", async ({ mount, page }) => {
+    await mount(CANCELLED);
+    await expectOnlyActions(page, memberNamed(page, CANCELLED_NAME), { name: CANCELLED_NAME, actions: ENDED_ACTIONS });
   });
 
   test("the first tap reaches the row, and only the selected row shows its buttons", async ({ mount, page }) => {

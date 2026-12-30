@@ -59,10 +59,25 @@ const COMPLETED_BATCH = [
   queueStoryRow("partial", 89, { session: SESSION, title: "Synthetic Max" }),
   queueStoryRow("cancelled", 90, { session: SESSION, title: "Synthetic Alex", cancelledBy: "operator" }),
 ];
+const CANCELLED_MEMBER = queueStoryRow("cancelled", 83, {
+  session: SESSION, title: "Synthetic Alex", cancelledBy: "operator", actions: queueStoryRow("done", 83).actions,
+});
+const CANCELLED_BATCH = [
+  queueStoryRow("running", 81, { session: SESSION, title: "Synthetic Blake" }),
+  CANCELLED_MEMBER,
+  queueStoryRow("cancelled", 84, { session: SESSION, title: "Synthetic Robin", cancelledBy: "operator", actions: [] }),
+];
+const CANCELLED_GROUP_MEMBER = queueStoryRow("cancelled", 42, {
+  title: "Synthetic Alex", cancelledBy: "operator", panelKind: "member", parent: QUEUE_STORY_MEMBERS[1]?.parent,
+});
 
 const INTERACTIONS = {
   "completed-member": { title: "A completed person with Rerun and Delete run beside other results", render: () =>
     <QueueStory surfaces={COMPLETED_BATCH} selectedRunId={COMPLETED_MEMBER.runId} openWells={new Set([`batch:${SESSION.sessionId}`])} /> },
+  "cancelled-member": { title: "A cancelled person with Rerun and Delete run in an open batch", render: () =>
+    <QueueStory surfaces={CANCELLED_BATCH} selectedRunId={CANCELLED_MEMBER.runId} openWells={new Set([`batch:${SESSION.sessionId}`])} /> },
+  "cancelled-group-member": { title: "A cancelled person in an open run group", render: () =>
+    <QueueStory surfaces={[pair("done", 0), ...QUEUE_STORY_MEMBERS.slice(0, 1), CANCELLED_GROUP_MEMBER]} openWells={GROUP_WELL} /> },
   empty: { title: "Day without runs", render: () => <QueueStory surfaces={[]} /> },
   "empty-attention": { title: "No runs need attention", render: () => <QueueStory surfaces={[]} filter={{ kind: "needsYou" }} /> },
   "empty-status": { title: "No matching status", render: () => <QueueStory surfaces={[]} filter={{ kind: "status", word: "running" }} /> },
