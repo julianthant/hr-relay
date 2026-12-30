@@ -1,4 +1,4 @@
-import { assertCrmReopenFailure, assertFailedReopenQueue, assertSharedFormRecovery, personDetail } from "../../support/helpers/backend/person-lookup-reference-world.js";
+import { assertCrmReopenFailure, assertFailedReopenQueue, assertSelectedRecordCheckFailed, assertSharedFormRecovery, personDetail } from "../../support/helpers/backend/person-lookup-reference-world.js";
 import { createContentAddressedArtifactWriter } from "../../../src/backend/storage/artifacts/content-addressed-artifact-writer.js";
 import { createDiagnosticCaptureService } from "../../../src/backend/logs/diagnostics/diagnostic-capture.js";
 import { createRunBrowserScreenshotCapture } from "../../../src/backend/logs/diagnostics/run-diagnostic-capture.js";
@@ -392,6 +392,7 @@ describe("approved Person Lookup scenarios", () => {
     const code = reopenFailure === "wrong" ? "PERSON_LOOKUP_CRM_RECORD_IDENTITY_DRIFT" : "PERSON_LOOKUP_CRM_CHECK_FAILED";
     assert.equal(authority.failures.get(child.outcome.failureId)?.code, code);
     assert.equal(assertCrmReopenFailure(authority, child.run.envelope.runId, reopenFailure), child.outcome.failureId);
+    if (reopenFailure === "throw") assertSelectedRecordCheckFailed(authority, child.run.envelope);
     await f.canonical.execute(f.run, signal);
     const review = authority.ocrReviews.latest(f.run.envelope.runId);
     assert.ok(review);

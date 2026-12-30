@@ -33,7 +33,7 @@ import { PREFERENCES_SNAPSHOT } from "../../fixtures/phase1c-contract-fixtures.j
 import { type AuthorityHarness, sessionFactoryHarness } from "../phase1f-executor-harness.js";
 import { createDeterministicCrmOnboardingDriver } from "../../../../src/backend/systems/crm/driver/fake.js";
 import { ReadOnboardingDatesOutputSchema } from "../../../../src/models/systems/crm/read-onboarding-dates.js";
-import { CrmDiscoveredRecordSchema } from "../../../../src/models/systems/crm/search-onboarding-records.js";
+import { CrmDiscoveredRecordSchema, CrmDiscoveryOutputSchema } from "../../../../src/models/systems/crm/search-onboarding-records.js";
 import { personLookupModule } from "../registered-workflows.js";
 import { boundProfileAdmission } from "../synthetic-database-admission.js";
 import { canonicalChildExecution } from "./canonical-child-execution.js";
@@ -60,6 +60,13 @@ export function assertCrmReopenFailure(authority: AuthorityRepositories, runId: 
   assert.equal(terminal.failureDigest, deriveTerminalFailureDigest(failure));
   assert.equal(PersonLookupResultSchema.safeParse(stored.result.value).success, false);
   return failure.failureId;
+}
+
+export function assertSelectedRecordCheckFailed(authority: AuthorityRepositories, { workflow, itemId, runId }: RunRecord["envelope"]) {
+  const checkpoint = authority.runCheckpoints.listByItem(workflow, itemId).find(row => row.runId === runId && row.nodeId === "crm-selected-record");
+  const verification = CrmDiscoveryOutputSchema.parse(checkpoint?.output.value);
+  assert.ok(verification.state === "check-failed");
+  assert.equal(verification.code, "PERSON_LOOKUP_CRM_CHECK_FAILED");
 }
 
 function personSessions(reopen?: "throw" | "wrong") {
