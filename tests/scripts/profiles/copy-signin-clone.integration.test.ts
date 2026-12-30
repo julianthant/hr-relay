@@ -453,12 +453,12 @@ it("resets external downloads once after stopping between upgrade and adoption",
     let stopped: typeof original, adopted: typeof original, backup: ReturnType<typeof storageTree> | undefined;
     for (const stage of ["upgrade", "adopt", "reopen"]) {
       await withoutAccess(outside, () => start(machine => {
-        const before = readActive(machine, profileId);
-        const directory = dirname(upgradeBackup(machine, profileId).manifestPath);
+        const before = readActive(machine, profileId), directory = dirname(upgradeBackup(machine, profileId).manifestPath);
         if (stage === "upgrade") {
+          assert.ok(original);
           assert.equal(before.saved.paths?.downloadsDir, downloads);
-          assert.deepEqual(before.runs, original?.runs);
-          assert.deepEqual(before.history, original?.history);
+          assert.deepEqual(before.runs, original.runs);
+          assert.deepEqual(before.history, original.history);
           assert.equal(before.upgrades.at(-1)?.phase, "settled");
           stopped = before;
           backup = storageTree(directory);
@@ -470,12 +470,12 @@ it("resets external downloads once after stopping between upgrade and adoption",
         if (stage === "adopt") assertSettingsWrites(() => adoptDisposableCopy(machine), 2, 1);
         else assertAdoptionAttempts(machine, 0);
         mount(machine);
-        const after = withPerson(machine, profileId, person => activeState(person, stopped?.history));
+        const history = stopped.history, after = withPerson(machine, profileId, person => activeState(person, history));
         assert.equal(after.saved.paths?.downloadsDir, undefined);
         assert.equal(after.paths.downloadsDir, join(machine.stateRoot, "profiles", profileId, "files", "downloads"));
         assert.equal(after.revision, stopped.revision + 1);
         assert.ok(after.history?.command && after.history.audit);
-        assert.notEqual(after.history.current.commandId, stopped.history?.current.commandId);
+        assert.notEqual(after.history.current.commandId, history.current.commandId);
         assert.deepEqual(after.runs, stopped.runs);
         assert.deepEqual(after.upgrades, stopped.upgrades);
         if (stage === "adopt") adopted = after;
