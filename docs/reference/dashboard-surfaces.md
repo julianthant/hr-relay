@@ -357,6 +357,8 @@ or "Checked. Still unclear." when it could not tell. A screenshot that cannot be
 of an identity review that offers no answers because of it.
 A run that cannot start says why under its title.
 Decision cards hold the actions for their steps. Opening a decision never approves it.
+When an Onboarding run waits on conflicting roster rows, its card lists each saved row as one choice with the values that differ.
+Details opens the captured row and shows an Employee ID or transaction number only as Filled. A changed roster revision clears the pick.
 The server reads a failed log panel again every 5 seconds, so Logs has no Retry button. When one read fails after a good one,
 the loaded lines stay with decisions off. When the next read fails too, or when the server will not read again by itself,
 `LogPanel` covers the timeline strip and the log lines, which come from the same read, and shows only "Could not load logs"
@@ -376,6 +378,10 @@ append a result note and may continue a preview timeline; those transitions are 
 `LogTimelineStage` has stable ID, label, state, optional time/duration/step target, and substeps.
 States are `completed`, `active`, `waiting`, `failed`, `pending`, `skipped`, and `cancelled`.
 The timeline strip sits under the Logs header: one equal-width bar per planned step, the waiting bar hatched in the warning colour. A claimed run shows it with the first step's heading before any step logs; a Duo wait shows "Duo" and the wait time under the step's time. A paused run marks the step it stopped in, or the last finished step, "Paused".
+
+Search logs opens on click as a field that floats over the timeline inside the Logs panel. The rest of the panel stays usable. The field takes focus,
+Enter and Shift+Enter move between matches, and Tab reaches it after the More actions button. Escape, Close search or a second click on Search logs clears the text, closes the field
+and returns focus to the Search logs button. While the logs are covered, the button and the open field are disabled. Another run starts with search closed.
 
 The screenshot workspace retains selected image, dimensions, availability, zoom, and navigation.
 Loading, unavailable bytes, and a verified image are different states. Controls stay clear of
@@ -482,13 +488,21 @@ PDF documents or parent-only delegation.
 emitted by the surface's parser. For new runs the launcher picks the current source for the spreadsheet and lists saved rows
 from every selected worksheet in workbook order. A malformed saved row stays visible with its own
 problem, including when two worksheets share a row label, and the remaining valid rows still start.
-The final Start stage repeats the skipped count with each skipped row's label and reason after the plan notices.
+The final Start stage repeats the skipped count with each skipped row's label and reason at the end of the form.
 The Start request attaches each physical row to its owning worksheet. `typedInput.initialMode: null` leaves the mode unchosen
 until the operator selects one. Fresh Onboarding uses saved rows and one common **New hire** or **Rehire**
 choice, with no fresh text-entry alternative. [Run reference planning](frontend-backend-integration.md#run-reference-and-output-plans) owns
 entry admission, partial refusals and independent run creation. A cancelled run’s save answer does not start a new run.
 
-The Start run text editor links a refusal to the field and marks it invalid until the entry is
+Start and Rerun show one notice at a time in the dialog footer, in place of the step summary. An unanswered
+start comes first, then a command error, a step difference, a plan refusal, a source problem, a typed input
+refusal, the failed check count, the reason the page is blocked, a rebuilt plan and Draft kept. A source
+problem is an earlier input or dry run that is gone, spreadsheets that cannot be checked, a refused PDF or
+unavailable access. It wraps and scrolls in place when it is long. A command error, a step difference, a typed
+input refusal and a plan refusal that names no entry are cut to one line and open their full text when
+pressed. A plan refusal that names an entry cuts only the name and shows it whole in a tooltip.
+
+The Start run text editor links its refusal in the footer to the field and marks it invalid until the entry is
 corrected or removed. Employee ID and Kuali document number guidance comes from the declared
 entry pattern. In a mixed list, the preview marks each refused identifier row and keeps the other
 rows visible. A date refusal stays with the date field.

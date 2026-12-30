@@ -1,5 +1,5 @@
 import type { Page } from "@playwright/test";
-import { ArrowLeft, Pause, Square } from "lucide-react";
+import { ArrowLeft } from "lucide-react";
 import type { z } from "zod";
 import { WriteStateSchema } from "../../../../../../src/models/trust/failure.js";
 import { projectFailureDisplay } from "../../../../../../src/models/dashboard/failure-display.js";
@@ -8,7 +8,7 @@ import { QueueMemberTargetSchema, type QueueStatusSchema } from "../../../../../
 import { ERROR_CATALOG } from "../../../../../../src/models/failures/error-catalog.js";
 import { ErrorCodeSchema, IsoInstantSchema, StableRecordIdSchema } from "../../../../../../src/rules/identity/ids.js";
 import { useState } from "react";
-import { LogActionButton, LogHeaderButton } from "../../../../../../src/dashboard/surfaces/run-detail/logs/log-action-button.js";
+import { LogActionButton } from "../../../../../../src/dashboard/surfaces/run-detail/logs/log-action-button.js";
 import { RunStateChips, StartedByLine } from "../../../../../../src/dashboard/surfaces/run-detail/run-state-chips.js";
 import { LogFeedPadding, LogSkeleton } from "../../../../../../src/dashboard/surfaces/shared/loading/loading.js";
 import { FullDryRunPreview } from "../../../../../../src/dashboard/surfaces/run-detail/logs/full-dry-run-preview.js";
@@ -31,9 +31,9 @@ import {
   COMPARISONS, HIRE_REVIEW, LONG_PICK, ONE_PICK, REVIEW_CARDS, INTERRUPTED_STEPS, RUN_DECISIONS, captureImage, captureOf, captureStep, decisionSteps, exampleDecision, exampleScenario,
 } from "../../../../fixtures/dashboard/run-panel-story-fixtures.js";
 import { defineSurface, type Story } from "../story-catalogue.js";
-import { DECISION_READY, noop, panel, READY } from "./run-panel-host.js";
+import { DECISION_READY, noop, panel, READY, ROSTER_PICKS } from "./run-panel-host.js";
 import { FOUND } from "./run-found-stories.js";
-import { MEMBER } from "./run-member-stories.js";
+import { childRunActions, MEMBER } from "./run-member-stories.js";
 import { StoryFrame } from "./story-frame.js";
 type QueueStatus = z.infer<typeof QueueStatusSchema>;
 type WriteState = z.infer<typeof WriteStateSchema>;
@@ -72,7 +72,7 @@ const LOG_HEADER = {
   "search-none": headerRun("Search with no matches", search("badge"), "text=\"No matches\""),
   "search-child": { ...panel("Search on a running dry-run child run", { steps: readingSteps, timeline: reading, status: <RunStateChips row={queueStoryRow("running", 41, { dryRun: true })} />,
     toolbar: <LogActionButton variant="ghost" label="Back to Emergency Contact batch" aria-label="Back to Emergency Contact batch" className="max-w-48" icon={<ArrowLeft aria-hidden className="size-4 shrink-0" />} text={<span className="min-w-0 truncate">Emergency Contact batch</span>} />,
-    headerActions: <><LogHeaderButton label="Pause Alex Morgan" icon={<Pause aria-hidden className="size-4" />} onClick={noop} /><LogHeaderButton label="Stop Alex Morgan" icon={<Square aria-hidden className="size-4" />} onClick={noop} /></>,
+    headerActions: childRunActions("Alex Morgan"),
     linkedRuns: [{ relation: "Parent", name: "Emergency Contact batch", workflow: "Emergency Contact", status: "Running", target: QueueMemberTargetSchema.parse({ section: "logs", runId: "00000000-0000-4000-8000-000000000001", partitionDay: "2026-08-03", workflowId: "emergency-contact", label: "Emergency Contact", panelKind: "run", status: "running" }) }] }),
     play: search("employment"), ready: "text=/\\d+ of \\d+/" },
   "assistant-started": panel("The run header of a run the assistant started", { steps: readingSteps, timeline: reading,
@@ -82,7 +82,7 @@ const LOG_HEADER = {
     status: <RunStateChips row={queueStoryRow("running", 43, { dryRun: true, resolvedInstances: [{ system: "ucpath", instance: "test" }], startedBy: { kind: "assistant", readOnly: true } })} />,
     subtitle: <StartedByLine surface={{ startedBy: { kind: "assistant", readOnly: true } }} className="mt-0.5 block" />,
     toolbar: <LogActionButton variant="ghost" label="Back to Emergency Contact batch" aria-label="Back to Emergency Contact batch" className="max-w-48" icon={<ArrowLeft aria-hidden className="size-4 shrink-0" />} text={<span className="min-w-0 truncate">Emergency Contact batch</span>} />,
-    headerActions: <><LogHeaderButton label="Pause Alex Morgan" icon={<Pause aria-hidden className="size-4" />} onClick={noop} /><LogHeaderButton label="Stop Alex Morgan" icon={<Square aria-hidden className="size-4" />} onClick={noop} /></>,
+    headerActions: childRunActions("Alex Morgan"),
     rerun: { label: "Rerun", run: noop }, operator: "Alexandria Montgomery-Rivera of the Office of Academic Personnel Operations" }) },
   "menu-open": headerRun("The ⋯ menu open", async page => { await page.getByRole("button", { name: "More actions" }).press("Enter"); }, "[role='menu']"),
 } satisfies Record<string, Story>;
@@ -112,8 +112,8 @@ const DECISION: Record<RunDecisionType, Story> = {
   cancelling: decisionStory("A run being cancelled", RUN_DECISIONS.cancelling),
 };
 const PICK = {
-  "long-values": decisionStory("Several people with long names to pick from", LONG_PICK),
-  "one-candidate": decisionStory("One person to pick", ONE_PICK),
+  "long-values": decisionStory("Several people with long names to pick from", LONG_PICK), "one-candidate": decisionStory("One person to pick", ONE_PICK),
+  ...ROSTER_PICKS,
   "hire-review": decisionStory("Unconfirmed matches to pick from before a hire", HIRE_REVIEW),
 } satisfies Record<string, Story>;
 const COMPARE = {

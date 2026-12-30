@@ -4,6 +4,9 @@ import { LogPanel } from "../../../../../../src/dashboard/surfaces/run-detail/lo
 import type { LogStep } from "../../../../../../src/dashboard/surfaces/run-detail/logs/log-feed-model.js";
 import type { LogTimelineStage } from "../../../../../../src/dashboard/surfaces/run-detail/logs/log-timeline-model.js";
 import { OperatorLabelContext } from "../../../../../../src/dashboard/state/operator-label.js";
+import { RunStateChips } from "../../../../../../src/dashboard/surfaces/run-detail/run-state-chips.js";
+import { queueStoryRow } from "../../../../fixtures/dashboard/queue-row-story-surfaces.js";
+import { ROSTER_CONFLICT_RUN, ROSTER_SHARED_NUMBER_RUN } from "../../../../fixtures/dashboard/roster-conflict-run.js";
 import { withInlineCaptures } from "../../../../fixtures/dashboard/run-panel-story-fixtures.js";
 import type { Story } from "../story-catalogue.js";
 import { StoryFrame } from "./story-frame.js";
@@ -51,3 +54,13 @@ function PanelStory({
 
 export const panel = (title: string, props: PanelProps, ready = READY): Story => ({ title, ready, render: () => <PanelStory {...props} /> });
 const saveWaits = (steps: readonly LogStep[]) => steps.some(({ entries }) => entries.some(entry => entry.kind === "decision" && entry.decision.state === "parked"));
+
+function rosterPanel(title: string, run: typeof ROSTER_CONFLICT_RUN): Story {
+  const row = queueStoryRow("awaiting-approval", 45, { workflowId: "onboarding", title: run.name });
+  return panel(title, { ...run, status: <RunStateChips row={row} /> }, DECISION_READY);
+}
+
+export const ROSTER_PICKS = {
+  "roster-conflict": rosterPanel("An Onboarding run waiting on two roster rows that disagree", ROSTER_CONFLICT_RUN),
+  "roster-shared-number": rosterPanel("An Onboarding run waiting on two roster rows with the same row number", ROSTER_SHARED_NUMBER_RUN),
+} satisfies Record<string, Story>;

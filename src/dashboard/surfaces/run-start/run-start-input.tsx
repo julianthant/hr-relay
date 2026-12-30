@@ -26,6 +26,7 @@ export type RunStartInputView = {
   pdfInput: ReturnType<typeof usePdfRunInput>;
   draft: launchDraft.LaunchDraft;
   typedValues: TypedInputDraft;
+  errorId?: string | undefined;
   typedInputRef: RefObject<HTMLTextAreaElement | null>;
   preview: RunInputPreview;
   busy: boolean;
@@ -156,11 +157,12 @@ function InputSource({ scope }: { scope: InputScope }) {
     </Well>;
   }
   return <TypedInput
+    key={view.workflowId}
     surface={inputRun.surface}
-    workflowId={view.workflowId}
     text={view.draft.text}
     onText={next => update(current => launchOptions.changeText(current, next))}
     preview={view.preview}
+    footerErrorId={view.errorId}
     inputRef={view.typedInputRef}
     draft={view.typedValues}
     locked={sending}

@@ -142,6 +142,8 @@ Paths are relative to `tests/support/`. Modules under `fixtures/` supply parsed 
 | `fixtures/write-sequencer-fixtures.ts` | write sequencer fixtures |
 | `fixtures/write-sequencer-protected-document-fixtures.ts` | write sequencer fixtures keyed by a protected document number |
 | `fixtures/workbook-reference-choice.ts` | captured roster candidates, exact command target and retained native Logs states |
+| `fixtures/dashboard/roster-conflict-choice.ts` | two Onboarding roster rows that disagree about one hire, with the served decision the browser gallery shows |
+| `fixtures/dashboard/roster-conflict-run.ts` | the Onboarding run the browser gallery shows waiting on two roster rows that disagree, with its real stages, and the same run when both rows share a row number |
 | `helpers/exact-file-metadata.ts` | deferred Linux filesystem metadata overrides that inject exact high IDs into real file operations; restore before fixture cleanup |
 | `helpers/windows-private-path-fixture.ts` | deferred owned Windows private directory and DACL-only synthetic ACL mutation |
 | `helpers/admission-fixture.ts` | admission fixture |

@@ -49,6 +49,15 @@ it("shows the served spec: heading, run options, no explaining sentence, the ses
   assert.doesNotMatch(host.textContent ?? "", /Anything else/u);
 });
 
+it("names the Run options group for screen readers without a visible title", async () => {
+  const host = await mount();
+  const group = host.querySelector('section[aria-labelledby="run-options"]');
+  const title = group?.querySelector("h2#run-options");
+  assert.equal(title?.textContent, "Run options");
+  assert.equal(title?.className, "sr-only");
+  assert.equal(group?.querySelectorAll('[id^="option-"]').length, resolveExplorer(spec, {}, {}).options.length);
+});
+
 it("shows browser sessions as Step 1 only when the chosen run signs in", async () => {
   const signIn = [{ signIn: ["true"] }];
   const host = await mount(ExplorerReviewSpecSchema.parse({

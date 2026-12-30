@@ -1,12 +1,14 @@
 // @vitest-environment jsdom
 import assert from "node:assert/strict";
 import { act } from "react";
-import { afterEach, describe, it } from "vitest";
+import { afterEach, describe, it, vi } from "vitest";
+import { CommandResultSchema } from "../../../../src/rules/commands/commands.js";
 import { START_DOOR_ABSENCE } from "../../../../src/dashboard/surfaces/run-start/run-start-model.js";
 import type { RunStartWorkflow } from "../../../../src/dashboard/surfaces/run-start/run-start.js";
 import { parseWorkflows } from "../../../../src/dashboard/surfaces/shell/shell-model.js";
 import { FIXTURE_START_PICKER_BOOTSTRAP } from "../../../support/helpers/dashboard/mock-world/fixture-day.js";
 import { createRunStartDialogHarness } from "../../../support/helpers/dashboard/run-start-dialog-harness.js";
+import { RUN_DIALOG_REFERENCE_READS } from "../../../support/fixtures/dashboard/run-dialog-reference-fixtures.js";
 
 const h = createRunStartDialogHarness();
 afterEach(h.cleanup);
@@ -51,6 +53,27 @@ describe("Run dialog footer and priority wording", () => {
     assert.match(dialog.text(), /Priority/u);
     assert.doesNotMatch(dialog.text(), /Interactive|Bulk/u);
   });
+  it("starts the form directly under the stage tabs", async () => {
+    await h.openDialog(h.stubClient({}));
+    const next = document.querySelector('[aria-label="Run configuration path"]')?.nextElementSibling;
+    assert.equal(next?.getAttribute("data-slot"), "dialog-body");
+  });
+  it("opens a long notice outside its single alert", async () => {
+    const message = "Cannot start because the selected worksheet has changed since you chose it, choose the worksheet again to continue";
+    const refusal = { entry: 1, code: "capability-unavailable" as const, message };
+    const dialog = await h.openDialog(h.stubClient({ submitStartPlan: async () => ({ ...h.planResponse("5a000000-0000-4000-8000-000000000001"), planned: [], refused: [refusal] }) }));
+    await dialog.type(h.TYPED);
+    await dialog.press("Next");
+    await dialog.press("Start run");
+    const trigger = document.querySelector("footer [role=alert] button");
+    assert.ok(trigger instanceof HTMLButtonElement);
+    assert.equal(trigger.textContent, message);
+    await act(async () => trigger.click());
+    assert.equal(trigger.getAttribute("aria-expanded"), "true");
+    assert.equal(trigger.hasAttribute("aria-describedby"), false);
+    assert.equal(document.querySelectorAll('[role="alert"]').length, 1);
+    assert.equal(document.querySelector('[aria-label="Full notice"] [aria-hidden="true"]')?.textContent, message);
+  });
   it.each([
     ["input-invalid", "Invalid input", "Cannot use "],
     ["active-run-exists", "already in this plan", " is listed twice"],
@@ -76,9 +99,83 @@ describe("Run dialog footer and priority wording", () => {
     await dialog.press("Start run");
     const rows = [...document.querySelectorAll('[role="alert"][data-notice]')];
     assert.equal(rows.length, 1);
+    assert.ok(rows[0]?.closest("footer"));
+    assert.doesNotMatch(document.querySelector("footer")?.textContent ?? "", / of \d+ steps/u);
     assert.match(rows[0]?.textContent ?? "", /already has a run in progressGo to queue$/u);
     assert.equal(dialog.disabled("Start run"), true);
     await dialog.press("Go to queue");
     assert.equal(h.closed.at(-1), false);
+  });
+});
+
+describe("Run dialog footer when a failure and an informative message hold together", () => {
+  const PLAN_ID = "5a000000-0000-4000-8000-000000000001";
+  const EXPIRED = CommandResultSchema.parse({
+    state: "rejected", commandId: "3a000000-0000-4000-8000-000000000003", code: "RUN_START_PLAN_EXPIRED", message: "The plan expired.",
+  });
+  const FAILING = h.readiness([{ check: "browser.assets", status: "fail", summary: "Relay is missing files." }]);
+  const footer = () => document.querySelector("footer")?.textContent ?? "";
+
+  it("shows a failed check ahead of the rebuilt plan, then the rebuilt plan once the check passes", async () => {
+    let readiness = h.READY;
+    const dialog = await h.openDialog(h.stubClient({
+      readPreflight: async () => readiness,
+      submitStartPlan: async () => h.planResponse(PLAN_ID),
+      executeCommand: async () => EXPIRED,
+    }));
+    const returnWith = async (next: typeof readiness) => {
+      await dialog.rerender({ hidden: true });
+      readiness = next;
+      await dialog.rerender({});
+    };
+    await dialog.type(h.TYPED);
+    await dialog.press("Next");
+    await dialog.press("Customize steps");
+    await dialog.press("Next");
+    assert.equal(dialog.stage(), "Steps");
+    await dialog.press("Start run");
+    await vi.waitFor(async () => {
+      await h.settle();
+      assert.match(footer(), /The plan expired and was rebuilt\. Review it again\./u);
+    });
+    await returnWith(FAILING);
+    assert.equal(dialog.stage(), "Steps");
+    assert.equal(dialog.disabled("Start run"), true);
+    assert.match(footer(), /1 check failed/u);
+    assert.doesNotMatch(footer(), /The plan expired/u);
+    await returnWith(h.READY);
+    assert.equal(dialog.disabled("Start run"), false);
+    assert.match(footer(), /The plan expired and was rebuilt\. Review it again\./u);
+  });
+
+  it("shows a failed check ahead of Draft kept", async () => {
+    const dialog = await h.openDialog(h.stubClient({ readPreflight: async () => FAILING }));
+    await dialog.type(h.TYPED);
+    await dialog.press("Close");
+    await dialog.rerender({ open: false });
+    await dialog.rerender({ open: true });
+    assert.match(footer(), /Draft kept/u);
+    await dialog.press("Next");
+    await h.settle();
+    assert.equal(dialog.stage(), "Start");
+    assert.equal(dialog.disabled("Start run"), true);
+    assert.match(footer(), /1 check failed/u);
+    assert.doesNotMatch(footer(), /Draft kept/u);
+  });
+
+  it("shows what blocks Next in place of Draft kept", async () => {
+    const lookup = h.WORKFLOWS.find(flow => flow.workflowId === h.WORKFLOW_ID);
+    assert.ok(lookup);
+    const workflow: RunStartWorkflow = { ...lookup, requiredWorkbookFields: ["eid"],
+      workbookReference: { id: "roster-type", keyFieldId: "eid", mode: "keys", writableFields: [] } };
+    const dialog = await h.openDialog(h.stubClient(RUN_DIALOG_REFERENCE_READS), { workflows: [workflow], panelWorkflowId: workflow.workflowId });
+    await dialog.type(h.TYPED);
+    await dialog.press("Close");
+    await dialog.rerender({ open: false });
+    await dialog.rerender({ open: true });
+    assert.equal(dialog.typedInput().value, h.TYPED);
+    assert.equal(dialog.disabled("Next"), true);
+    assert.match(footer(), /Add a reference spreadsheet first\./u);
+    assert.doesNotMatch(dialog.text(), /Draft kept/u);
   });
 });
