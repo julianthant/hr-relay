@@ -1,13 +1,19 @@
 import type { RunDetailWire } from "../../models/dashboard/run-detail.js";
+import { foldCategoryState } from "../../rules/runs/run-status.js";
 import type { LogTimelineStage, LogTimelineSubstep } from "../surfaces/run-detail/logs/log-timeline-model.js";
-import { requireNative } from "./run-log-identity.js";
+import { requireNative, type TimelineCategory } from "./run-log-identity.js";
 
 type RunPosition = Pick<RunDetailWire, "header" | "outcome" | "timeline">;
 
 const isOpen = (step: LogTimelineSubstep): boolean => step.state === "pending" || step.state === "active";
 const hasRecord = (step: LogTimelineSubstep): boolean => !isOpen(step) || step.durationLabel !== undefined;
 const recordLabel = (recorded: boolean): string => recorded ? "Partly recorded" : "Not recorded";
-const waitsOnChildRuns = (stage: LogTimelineStage): boolean => stage.substeps.every(step => step.state === "pending");
+
+function waitsOnChildRuns({ state, members }: TimelineCategory): boolean {
+  if (state !== "active" && state !== "blocked") return false;
+  const states = members.map(member => member.state === "pending" && member.durationSec !== undefined ? "active" : member.state);
+  return foldCategoryState(states, false) !== state;
+}
 
 function newestStageIndex(stages: readonly LogTimelineStage[], { header, timeline }: RunPosition): number {
   const newest = timeline.events.filter(event => requireNative(event.native).attempt === header.attempt)
@@ -23,6 +29,7 @@ function passedStage(stage: LogTimelineStage): LogTimelineStage {
 
 export function passedStages(stages: readonly LogTimelineStage[], run: RunPosition): readonly LogTimelineStage[] {
   if (run.outcome.state === "terminal") return stages;
-  const newest = newestStageIndex(stages, run);
-  return stages.map((stage, index) => index < newest && stage.state === "active" && !waitsOnChildRuns(stage) ? passedStage(stage) : stage);
+  const waiting = new Set(run.timeline.steps?.filter(waitsOnChildRuns).map(step => step.key));
+  const newest = waiting.size > 0 ? stages.length : newestStageIndex(stages, run);
+  return stages.map((stage, index) => index < newest && stage.state === "active" && !waiting.has(stage.id) ? passedStage(stage) : stage);
 }

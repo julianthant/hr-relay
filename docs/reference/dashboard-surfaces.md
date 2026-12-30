@@ -173,8 +173,11 @@ as Not reached. A parked write carries its separate confirmation state.
 While a run has not ended, the newest event of its current attempt marks the step it has reached.
 An earlier step that is still open then reads Partly recorded, or Not recorded when none of its
 substeps has a record. Each open substep reads Not recorded, or Partly recorded when an earlier
-execution in that attempt was measured. Recorded outcomes, open reviews and steps that wait on child
-runs keep their state. Logs never infer Done or Skipped.
+execution in that attempt was measured. Recorded outcomes and open reviews keep their state.
+A wait on child runs shows when the served step is In progress or Waiting and its substeps alone would
+give another state. That step is the current one, also after a retried child reopens it, and every other
+open step reads as passed. The served timeline does not name the waiting step, so a reopened wait that is
+In progress with both finished and pending substeps reads as passed. Logs never infer Done or Skipped.
 
 The Queue displays selected workflow/day rows with title, status, outcome/warnings, timing,
 identity disclosure, and available actions. The row and its open button announce Needs Duo or
