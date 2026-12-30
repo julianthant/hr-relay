@@ -1,7 +1,6 @@
 import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
 import { copyFileSync } from "node:fs";
-import { get } from "node:http";
 import { join } from "node:path";
 import { it, vi } from "vitest";
 import { measureRunDetailReads } from "../../../../scripts/bench/run-detail-lane.js";
@@ -21,7 +20,6 @@ import { createApprovedOcrRecordReader } from "../../../../src/backend/runs/life
 import { createOcrCheckpointPublication } from "../../../../src/backend/runs/lifecycle/ocr-checkpoint-publication.js";
 import { assertDelegationRefreshEligible } from "../../../../src/backend/storage/sqlite/delegation-refresh.js";
 import type { DashboardReadLanes } from "../../../../src/backend/storage/sqlite/dashboard-read-host.js";
-import { openDashboardLogReader } from "../../../../src/backend/storage/sqlite/profile-local-databases.js";
 import { RunContinuationRefusedError } from "../../../../src/backend/storage/sqlite/run-continuation.js";
 import { createWriteSequencer } from "../../../../src/backend/runtime/writes/write-sequencer.js";
 import { createContentAddressedArtifactWriter } from "../../../../src/backend/storage/artifacts/content-addressed-artifact-writer.js";
@@ -38,10 +36,8 @@ import { createDashboardClient } from "../../../../src/dashboard/client/index.js
 import { projectRunLogs, runPanelSnapshot } from "../../../../src/dashboard/state/run-log-adapter.js";
 import { ocrForm } from "../../../../src/models/ocr/form-registry.js";
 import { OcrApprovedSnapshotSchema, ocrReviewDigest, ocrSnapshotDigest } from "../../../../src/models/ocr/review.js";
-import { ItemAttemptHistoryResponseSchema } from "../../../../src/models/dashboard/item-attempt-history.js";
 import { RowRevisionSchema } from "../../../../src/models/dashboard/primitives.js";
-import { RunDetailSectionResponseSchema, RunDetailWireSchema } from "../../../../src/models/dashboard/run-detail.js";
-import { RunPanelBatchSchema } from "../../../../src/models/dashboard/run-panel-batch.js";
+import { RunDetailWireSchema } from "../../../../src/models/dashboard/run-detail.js";
 import { searchPartitionDay } from "../../../../src/models/dashboard/search-calendar.js";
 import { requiredPreflightChecks } from "../../../../src/models/preflight/preflight.js";
 import { ExtractPdfPages, type ExtractPdfPagesOutputSchema } from "../../../../src/models/processing/extraction/extract-pdf-pages.js";
@@ -60,6 +56,9 @@ import { defineTask } from "../../../../src/workflow-kit/task.js";
 import { defineServiceStore, defineTaskStoreRegistry, type RegisteredTaskStore } from "../../../../src/workflow-kit/task-registry.js";
 import { authorizeWorkflowDelegationRefresh, descriptorRuntimeNodes } from "../../../../src/workflow-kit/workflow.js";
 import type { z } from "zod";
+import {
+  ambiguousReads, assertNoReadFaults, assertRunReadsServe, currentRead, freshGet, observeOutcome, readCause, requestCause, transferObserver,
+} from "../../../support/fixtures/backend/run-lifecycle-reads.js";
 import { READING_ID, submittedPage } from "../../../support/fixtures/ocr/source-pages.js";
 import { sequentialIdFactory } from "../../../support/fixtures/phase1f-run-fixtures.js";
 import { healthyRuntimePreflightRunners } from "../../../support/fixtures/preflight-seams.js";
@@ -76,6 +75,20 @@ const composed = vi.hoisted((): {
   kernels: { deps: CommandKernelDependencies; kernel: ReturnType<typeof createCommandKernel> }[];
   preflights: RuntimePreflight[];
 } => ({ kernels: [], preflights: [] }));
+const transferFaults = vi.hoisted((): string[] => []);
+vi.mock("../../../../src/backend/transports/http/http-server.js", async importOriginal => {
+  const actual = await importOriginal<typeof import("../../../../src/backend/transports/http/http-server.js")>();
+  return { ...actual, startDashboardHttpServer: (deps: Parameters<typeof actual.startDashboardHttpServer>[0]) =>
+    actual.startDashboardHttpServer({ ...deps, onTransferError: transferObserver(transferFaults, deps.onTransferError) }) };
+});
+vi.mock("../../../../src/backend/transports/http/routes/debug-responses.js", async importOriginal => {
+  const actual = await importOriginal<typeof import("../../../../src/backend/transports/http/routes/debug-responses.js")>();
+  return { ...actual, afterRequestOutcome: (...[request, emit]: Parameters<typeof actual.afterRequestOutcome>) =>
+    actual.afterRequestOutcome(request, id => {
+      observeOutcome(request, id);
+      return emit(id);
+    }) };
+});
 const overlappingReads = vi.hoisted(() => ({ tab: crypto.randomUUID(), dispatchFirst: undefined as (() => void) | undefined }));
 vi.mock("../../../../src/backend/app/composition/dashboard/write-safety.js", async importOriginal => {
   const actual = await importOriginal<typeof import("../../../../src/backend/app/composition/dashboard/write-safety.js")>();
@@ -175,8 +188,7 @@ async function openComposedDashboard() {
   if (active.state !== "active") throw new Error("fixture-sign-in-refused");
   const context = runtime.storage.selectedContext(active.token);
   registerBoundProfile(context.admission, profile.machine);
-  const transferFaults: string[] = [];
-  const faultSink = (line: string) => { if (line.includes("DASHBOARD_TRANSFER_FAILED")) transferFaults.push("transfer-error"); };
+  transferFaults.length = 0;
   const blockedChecks = new Set<string>(), observedChecks: string[] = [];
   const preflightRunnerFactory: RuntimePreflightRunnerFactory = input =>
     healthyRuntimePreflightRunners(input).map(runner => ({
@@ -196,7 +208,7 @@ async function openComposedDashboard() {
       lifetimeLock: profile.lifetime, admission: profile.machine, profile: { runtime, token: active.token },
       repoRoot: profile.workspace, clock, isolation: rebuildRuntimeIsolation, env: {},
       backendPortOverride: 0, frontendPortOverride: 0, preflightRunnerFactory,
-      workerProcess: { spawn: () => { throw new Error("composition proof must not launch a worker"); }, faultSink },
+      workerProcess: { spawn: () => { throw new Error("composition proof must not launch a worker"); } },
     });
     const createdKernels = composed.kernels.slice(beforeKernels), createdPreflights = composed.preflights.slice(beforePreflights);
     assert.deepEqual([createdKernels.length, createdPreflights.length], [1, 1]);
@@ -205,6 +217,7 @@ async function openComposedDashboard() {
       async close() {
         try { if (dashboard === undefined) await runtime.logout.close(); else await dashboard.stop(); }
         finally { registerBoundProfile(profile.admission, profile.machine); await profile.close(); }
+        assert.deepEqual(transferFaults, []);
       },
     };
   } catch (error) {
@@ -412,66 +425,34 @@ function assertMemberRetryHeldBehindFiling(env: Awaited<ReturnType<typeof openCo
   assert.notEqual(database.authority.runs.get(retriedFiling.envelope.runId)?.lifecycle.state, "terminal");
 }
 
-function freshGet(url: string, headers: Record<string, string>): Promise<{ status: number; body: string }> {
-  return new Promise((resolve, reject) => {
-    get(url, { agent: false, headers }, response => {
-      const chunks: Buffer[] = [];
-      response.on("data", (chunk: Buffer) => { chunks.push(chunk); });
-      response.on("end", () => {
-        if (response.statusCode === undefined) reject(new Error(`no status for ${url}`));
-        else resolve({ status: response.statusCode, body: Buffer.concat(chunks).toString("utf8") });
-      });
-      response.on("error", reject);
-    }).on("error", reject);
+it("retains a safe transfer fault even when forwarding fails", () => {
+  const faults: string[] = [];
+  const error = new AggregateError([new DOMException("synthetic", "AbortError")], "synthetic");
+  const observe = transferObserver(faults, original => {
+    assert.equal(original, error);
+    assert.deepEqual(faults, ["transfer aggregate abort"]);
+    throw new Error("forwarding failed");
   });
-}
+  assert.throws(() => observe(error), /forwarding failed/u);
+  transferObserver(faults)(new Error("synthetic TimeoutError"));
+  assert.deepEqual(faults, ["transfer aggregate abort", "transfer unknown"]);
+  assert.throws(() => assertNoReadFaults([], faults), assert.AssertionError);
+});
+
+it.each(ambiguousReads)("reports unknown member read attribution for $name", ({ events }) => {
+  assert.equal(requestCause(events, "detail", ["current"]), "unknown");
+});
 
 it("classifies member read causes without echoing diagnostic text", () => {
+  assert.equal(requestCause(currentRead, "detail", ["current"]), "timeout");
+  assert.equal(requestCause(currentRead, "detail", []), "unknown");
+  assert.equal(requestCause(currentRead, "detail", ["prior", "current"]), "unknown");
   assert.equal(readCause(["DashboardReadModelError; synthetic", "ModelRefusalError"]), "model-refusal");
   assert.equal(readCause(["DashboardReadModelError; TimeoutError", "DOMException"]), "timeout");
   assert.equal(readCause(["DashboardReadModelError; AbortError", "DOMException"]), "abort");
   assert.equal(readCause(["synthetic TimeoutError"]), "other");
   assert.equal(readCause(["DashboardReadModelError; TimeoutError", "ModelRefusalError"]), "model-refusal");
 });
-function readCause(messages: readonly (string | undefined)[]) {
-  if (messages.includes("ModelRefusalError")) return "model-refusal";
-  if (messages.includes("DashboardReadModelError; TimeoutError")) return "timeout";
-  if (messages.includes("DashboardReadModelError; AbortError")) return "abort";
-  return "other";
-}
-function failedReadCause({ stateRoot, admission }: Awaited<ReturnType<typeof createBoundProfileFixture>>) {
-  const reader = openDashboardLogReader(stateRoot, admission.profileBinding, 1);
-  try {
-    const events = reader.page({ after: Math.max(0, reader.highWaterMark() - 500) }).flatMap(({ payload }) =>
-      payload.kind === "debug" && payload.event.category === "http" && payload.event.status === 503 ? [payload.event] : []);
-    const outcome = events.findLast(event => event.method === "GET" && event.reason === "operation-failed" && event.route?.startsWith("/api/v1/runs/"));
-    if (outcome?.code !== "DASHBOARD_READ_MODEL_UNAVAILABLE") return "other";
-    return readCause(events.filter(event => event.correlationId === outcome.correlationId && event.reason === "request-cause").map(event => event.message));
-  } finally { reader.close(); }
-}
-
-async function assertRunReadsServe(env: Awaited<ReturnType<typeof openComposedDashboard>>, runIds: readonly [string, string, string]) {
-  const origin = `http://127.0.0.1:${String(env.dashboard.port)}`;
-  const failures: string[] = [];
-  for (const [index, role] of (["original", "retried", "root"] as const).entries()) {
-    const runId = runIds[index];
-    const read = async (route: "detail" | "panel" | "logs" | "attempt-history", path: string, check: (value: unknown) => void) => {
-      let cause = "transport";
-      try {
-        const response = await freshGet(`${origin}/api/v1/runs/${path}`, { origin });
-        cause = response.status === 503 ? "503 diagnostic-unavailable" : "invalid-response";
-        if (response.status === 503) failures.push(`${role} ${route} 503 ${failedReadCause(env.profile)}`);
-        else if (response.status !== 200) failures.push(`${role} ${route} http-error`);
-        else check(JSON.parse(response.body));
-      } catch { failures.push(`${role} ${route} ${cause}`); }
-    };
-    await read("detail", runId, value => assert.equal(RunDetailWireSchema.parse(value).runId, runId));
-    await read("panel", `panels?ids=${runId}`, value => assert.equal(RunPanelBatchSchema.parse(value)[0]?.detail.runId, runId));
-    await read("logs", `${runId}/logs`, value => assert.equal(RunDetailSectionResponseSchema.parse(value).section, "logs"));
-    await read("attempt-history", `${runId}/attempt-history`, value => { ItemAttemptHistoryResponseSchema.parse(value); });
-  }
-  assert.deepEqual(failures, [], [...failures, ...env.transferFaults].join("\n"));
-}
 
 async function assertFailedMemberLogs(env: Awaited<ReturnType<typeof openComposedDashboard>>, member: RunRecord) {
   const { runId, enqueuedAt, workflow: workflowId, attempt, traceId } = member.envelope;
@@ -492,8 +473,13 @@ async function assertDistinctAttemptReads(env: Awaited<ReturnType<typeof openCom
     return { runId, ...response };
   }));
   for (const read of reads) {
-    assert.equal(read.status, 200, read.body);
-    assert.equal(RunDetailWireSchema.parse(JSON.parse(read.body)).runId, read.runId);
+    assert.equal(read.status, 200);
+    let value: unknown;
+    try { value = JSON.parse(read.body); }
+    catch { assert.fail("overlapping detail 200 invalid-json"); }
+    const parsed = RunDetailWireSchema.safeParse(value);
+    assert.ok(parsed.success, "overlapping detail 200 invalid-response");
+    assert.ok(parsed.data.runId === read.runId, "overlapping detail 200 wrong-run");
   }
 }
 
