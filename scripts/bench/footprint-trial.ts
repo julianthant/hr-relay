@@ -22,6 +22,16 @@ export function dashboardDayUrl(origin: string, day: string): URL {
   return url;
 }
 
+export async function showRunLogs(page: Page): Promise<void> {
+  const panel = page.getByRole("region", { name: "Selected run logs", exact: true });
+  const logs = panel.getByRole("region", { name: "Run logs", exact: true });
+  const viewLogs = panel.getByRole("button", { name: "View logs", exact: true });
+  await logs.or(viewLogs).first().waitFor();
+  if (await logs.isHidden()) await viewLogs.click();
+  await logs.waitFor();
+  await panel.getByRole("button", { name: "Search logs", exact: true }).waitFor();
+}
+
 async function readDashboard(page: Page, origin: string, target: { runId: string; day: string }): Promise<void> {
   const { CrossDateSearchPageSchema } = await import("../../src/models/dashboard/search.js");
   const { EditableSettingsWireSchema } = await import("../../src/models/dashboard/settings-editor.js");
@@ -47,7 +57,7 @@ async function readDashboard(page: Page, origin: string, target: { runId: string
 
   url.searchParams.set("run", target.runId);
   await open(url, `${dayTopic},run:${target.runId}`);
-  await page.getByRole("region", { name: "Selected run logs" }).getByRole("button", { name: "Search logs", exact: true }).waitFor();
+  await showRunLogs(page);
   process.stderr.write("Logs read verified\n");
 
   await page.getByRole("button", { name: "Search", exact: true }).click();

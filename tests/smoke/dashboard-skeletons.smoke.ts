@@ -11,7 +11,7 @@ test.use({ scenario: "live-lifecycle" });
 const SHEETS = 'section[aria-label="Spreadsheets"]';
 const RUN_PANEL = '[aria-label="Selected run logs"]', QUEUE = '[aria-label="Queue"]';
 const RUN_LOADING = `${RUN_PANEL} div:has(> [aria-label="Loading logs"])`;
-const RUN_SETTLED = `${RUN_PANEL} [role="region"][aria-label="Run logs"]`;
+const RUN_SETTLED = `${RUN_PANEL} [role="region"][aria-label="Run data"]`;
 const QUEUE_LOADING = `${QUEUE} [aria-label="Loading queue"]`;
 const QUEUE_SETTLED = `${QUEUE} .queue-filter-content`;
 const SETTINGS_FORM = '#dashboard-settings-content .settings-compact-form';
@@ -54,7 +54,7 @@ function immediateReads() {
         Spreadsheets: page.getByText("No spreadsheets yet", { exact: true }),
         Explorer: page.locator("#explorer-step-1"),
         Analytics: page.getByRole("figure", { name: "Runs per day" }),
-        "Run logs": dashboard.runPanel.getByRole("region", { name: "Run logs" }),
+        "Run logs": dashboard.runPanel.getByRole("region", { name: /^Run (?:data|logs)$/u }),
       }[surface];
       await primeSettings(surface, page, control, content);
       const activate = () => surface === "Run logs" ? control.press("Enter") : control.click();
@@ -172,7 +172,7 @@ function runReads() {
     const runId = dashboard.runId("doneRun");
     const open = seededQueueCard(dashboard, runId).locator("button[data-queue-open]");
     const hold = await holdDashboardSkeletonRead(page, { run: runId });
-    await measure(page, open, { act: () => open.press("Enter"), settled: () => expect(dashboard.runPanel.getByRole("region", { name: "Run logs" })).toBeVisible(), scene: {
+    await measure(page, open, { act: () => open.press("Enter"), settled: () => expect(dashboard.runPanel.getByRole("region", { name: /^Run (?:data|logs)$/u })).toBeVisible(), scene: {
       pendingRegion: RUN_PANEL, bounds: { pending: RUN_LOADING, settled: RUN_SETTLED },
     }, hold });
   });

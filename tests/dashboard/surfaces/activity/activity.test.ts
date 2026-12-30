@@ -41,7 +41,7 @@ afterEach_m0(_afterEachFixture1);
       const open = [...host.querySelectorAll<HTMLButtonElement>('button')].find(link => link.textContent?.trim() === 'Open runs'); assert_m0(open);
       await act_m0(async () => open.click());
       assert_m0.equal(host.querySelectorAll('tbody tr').length, 2);
-      await click('a[aria-label^="Open logs for"]');
+      await click('a[aria-label^="Open run for"]');
       assert_m0(host.querySelector('section[aria-label="Selected run logs"]'));
       assert_m0.doesNotMatch(host.querySelector('section[aria-label="Selected run logs"] header')?.textContent ?? '', /Attempt #|Elapsed/);
       const breadcrumbs = () => host.querySelector('nav[aria-label="Analytics breadcrumbs"]');

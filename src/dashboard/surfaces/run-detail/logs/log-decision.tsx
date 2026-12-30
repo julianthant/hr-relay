@@ -44,6 +44,17 @@ function compare([left, right]: readonly [string, string], rows: readonly Compar
   </Table>;
 }
 
+function recordedField({ label, value, outcome }: NonNullable<LogDecision["field"]>) {
+  return <Table label="Recorded field" kind="compare" on="panel" density="tight">
+    <THead><TR><TH>Field</TH><TH>Value</TH><TH>Result</TH></TR></THead>
+    <TBody><TR>
+      <TH scope="row">{label}</TH>
+      <TD data-label="Value">{value}</TD>
+      <TD data-label="Result">{outcome}</TD>
+    </TR></TBody>
+  </Table>;
+}
+
 type SpreadsheetDifferences = NonNullable<RunDecisionWire["spreadsheetDifferences"]>;
 
 const spreadsheetDifferences = (groups: SpreadsheetDifferences) => groups.map(({ source, rows }, index) => <Fragment key={index}>
@@ -73,13 +84,20 @@ function decisionContext(decision: LogDecision, served?: RunDecisionWire) {
   return decision.attempt && decision.attempt > 1 ? [`Attempt ${decision.attempt}`, message].filter(Boolean).join(" · ") : message;
 }
 
+function recordedFacts({ state, lastCompleted, field }: LogDecision, fieldLabel?: string) {
+  if (state === "failed") return field && recordedField(field);
+  return <>
+    {lastCompleted && <p className="log-last-completed"><Check aria-hidden className="size-3" />Last completed · {lastCompleted}</p>}
+    {field && <div className="log-failed-field"><span>{fieldLabel ?? field.label}</span><strong>{field.value}</strong><span>{field.outcome}</span></div>}
+  </>;
+}
+
 function decisionBody(decision: LogDecision, fieldLabel?: string, selected?: string, onSelect?: (text: string) => void) {
-  const { field, comparison, served } = decision;
+  const { comparison, served } = decision;
   return <>
     {decision.attemptedAction && decision.attemptedAction.toLowerCase() !== decision.title.toLowerCase() &&
       <p className="log-attempted">While trying to <strong>{decision.attemptedAction}</strong></p>}
-    {decision.lastCompleted && <p className="log-last-completed"><Check aria-hidden className="size-3" />Last completed · {decision.lastCompleted}</p>}
-    {field && <div className="log-failed-field"><span>{fieldLabel ?? field.label}</span><strong>{field.value}</strong><span>{field.outcome}</span></div>}
+    {recordedFacts(decision, fieldLabel)}
     {decision.findings && <UcpathFoundTransactions presentation={decision.findings} selected={selected} onSelect={onSelect} />}
     {served?.spreadsheetDifferences && spreadsheetDifferences(served.spreadsheetDifferences)}
     {comparison && compare(["Request", "UCPath"], comparison.map(({ label, expected, observed }) => (

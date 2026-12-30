@@ -338,7 +338,7 @@ it.each([
     assert.equal(host.querySelector(selector) === search, true);
     assert.equal(document.activeElement === search, true);
     assert.equal(host.querySelector(loadingSelector) === null, true);
-    const row = host.querySelector<HTMLAnchorElement>('a[aria-label^="Open logs for"]');
+    const row = host.querySelector<HTMLAnchorElement>('a[aria-label^="Open run for"]');
     assert.equal(search.value, "Person");
     if (surface === "Runs") {
       assert.ok(row);
@@ -497,7 +497,7 @@ it.each([
     assert.equal(host.querySelector('[role="alert"]') === null, true);
     assert.equal([...host.querySelectorAll("button")].some(node => node.textContent === "Retry"), false);
     assert.equal(document.activeElement === (mode === "outside" ? outside : host.querySelector(focusTarget)), true);
-    if (surface === "Runs") assert.equal(host.querySelector('a[aria-label^="Open logs for"]')?.getAttribute("aria-disabled"), null);
+    if (surface === "Runs") assert.equal(host.querySelector('a[aria-label^="Open run for"]')?.getAttribute("aria-disabled"), null);
     assert.equal(vi.mocked(client.exportActivityPopulationCsv).mock.calls.length, 0);
   } finally {
     await dispose();

@@ -185,6 +185,20 @@ describe('compact run headers', () => {
     } finally { act(() => root.unmount()); host.remove(); }
   });
 
+  it.each([
+    ['its workflow is unavailable', 'done', { workflowUnavailable: true }, 'Key facts unavailable'],
+    ['its workflow is unavailable and it still runs', 'running', { workflowUnavailable: true }, 'Key facts unavailable'],
+    ['it recorded no facts', 'done', {}, 'No data to show'],
+    ['it still runs', 'running', {}, 'No data to show yet'],
+    ['it has a fact', 'done', { facts: { state: 'present', value: [{ label: 'EID', value: '10000001' }] } }, 'Key factsEID10000001'],
+    ['its workflow is unavailable but its facts are served', 'done', { workflowUnavailable: true, facts: { state: 'present', value: [{ label: 'EID', value: '10000001' }] } }, 'Key factsEID10000001'],
+  ] as const)('opens on Data from the served row when %s', (_, status, served, shown) => {
+    useRunWiring.mockReturnValue(loadedWithoutSteps({ header: { title: 'Lookup' }, availableSections: ['logs'] }));
+    const host = document.createElement('div');
+    host.innerHTML = renderToStaticMarkup(sample({ selection: { row: queueStoryRow(status, 1, served), workflowLabel: 'Person lookup' } }));
+    assert.equal(host.querySelector('[aria-label="Run data"]')?.textContent, shown);
+  });
+
   it('names the group a member opened from and goes back to it', () => {
     const run: MockRun = { id: 'member-fixture', workflowId: 'person-lookup', title: 'Jordan', subject: 'Jordan', draft: initialMockDraft('person-lookup'), approved: true, seeded: true };
     const parent = queueParentFixture('00000000-0000-4000-8000-000000000a01', { title: 'Spring onboarding' });
