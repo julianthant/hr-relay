@@ -34,6 +34,10 @@ it("releases the reservation on debug commit failure and preserves the timeline 
   await pruneParent("debug", "failure");
 });
 
+it("rejects a foreign locked profile and reports release failure after a durable timeline prune", async () => {
+  await pruneParent("timeline", "release");
+});
+
 function probeWriter(writer: DatabaseSync, expected: "available" | "busy", work?: () => void) {
   const rollback = new Error("release-probe");
   let acquired = false;
@@ -77,7 +81,7 @@ async function completedParent() {
   return { f, parent, failed, children, repository };
 }
 
-async function pruneParent(stream: typeof streams[number], scenario: "retry" | "terminal" | "busy" | "failure") {
+async function pruneParent(stream: typeof streams[number], scenario: "retry" | "terminal" | "busy" | "failure" | "release") {
   const { f, parent, failed, children, repository } = await completedParent();
   const { database, clock, path, admission, canonical } = f;
   const { stateRoot, profileBinding } = admission;
@@ -117,8 +121,8 @@ async function pruneParent(stream: typeof streams[number], scenario: "retry" | "
   };
   const snapshot = () => ({ timeline: read(openTimelineLogReader), debug: read(openDashboardLogReader) });
   const logs = openLogDatabases(path, stateRoot);
-  const expectedLogs = scenario === "terminal" ? { ...original, [stream]: [] }
-    : scenario === "failure" ? { ...original, timeline: [] } : original;
+  const timelinePruned = { ...original, timeline: [] };
+  const expectedLogs = { retry: original, busy: original, terminal: { ...original, [stream]: [] }, failure: timelinePruned, release: timelinePruned }[scenario];
   const check = (reader: typeof observed) => {
     assert.deepEqual(reader.get(runId), expectedParent);
     assert.deepEqual(reader.listChildren(runId), expectedChildren);
@@ -134,6 +138,7 @@ async function pruneParent(stream: typeof streams[number], scenario: "retry" | "
     const exec = Reflect.get(DatabaseSync.prototype, "exec");
     let state: DatabaseSync | undefined;
     let target: DatabaseSync | undefined;
+    let reserved: DatabaseSync | undefined;
     let validations = 0;
     let retries = 0;
     let commits = 0;
@@ -191,6 +196,10 @@ async function pruneParent(stream: typeof streams[number], scenario: "retry" | "
         assert.equal(row?.id, eventId);
       }
       const statement = prepare.call(this, sql);
+      if (scenario === "release" && sql.includes("installation_id,profile_id FROM database_states") && this.isTransaction) {
+        if (!reserved) vi.spyOn(statement, "get").mockReturnValueOnce({ installation_id: profileBinding.installationId, profile_id: randomUUID() });
+        reserved = this;
+      }
       if (scenario !== "retry" || sql !== "PRAGMA data_version") return statement;
       state ??= this;
       if (target && this === state && ++validations === 2) {
@@ -211,6 +220,7 @@ async function pruneParent(stream: typeof streams[number], scenario: "retry" | "
     const version = logs.stateVersion();
     const commitFailure = Object.assign(new Error("synthetic-commit-busy"), { errcode: 5 });
     using _finish = vi.spyOn(DatabaseSync.prototype, "exec").mockImplementation(function (this: DatabaseSync, sql) {
+      if (this === reserved && sql === "COMMIT") throw commitFailure;
       if (this !== target || (sql !== "COMMIT" && sql !== "ROLLBACK")) return exec.call(this, sql);
       assert.equal(this.isTransaction, true);
       if (scenario === "terminal" && sql === "COMMIT") {
@@ -235,6 +245,13 @@ async function pruneParent(stream: typeof streams[number], scenario: "retry" | "
         assert.throws(() => logs.apply([...captured.mutations, prune]), { errcode: 5 });
       });
       assert.deepEqual({ commits, rollbacks }, { commits: 0, rollbacks: 2 });
+    } else if (scenario === "release") {
+      const prune = () => logs.apply([{ kind: "prune", timelineBefore: before }]);
+      assert.throws(prune, /log-prune-authority-mismatch/u);
+      probeWriter(writer, "available");
+      assert.deepEqual(snapshot(), original);
+      assert.throws(prune, (error: unknown) => error === commitFailure);
+      assert.deepEqual({ commits, rollbacks }, { commits: 1, rollbacks: 1 });
     } else if (scenario === "failure") {
       assert.throws(() => logs.apply([{ kind: "prune", timelineBefore: before, debugBefore: before }]), (error: unknown) => error === commitFailure);
       assert.deepEqual({ commits, rollbacks }, { commits: 0, rollbacks: 1 });
