@@ -166,7 +166,7 @@ export function createPersonPreferences(mode: keyof typeof OPENING_STATE, previe
       };
     },
 
-    async change(patch, validate): Promise<boolean | "recovered"> {
+    async change(patch, validate, showsConflict): Promise<boolean | "recovered"> {
       if (!Object.keys(patch).every(path => path.startsWith("preferences."))) throw new Error("person-preferences-path-invalid");
       if (mode === "sample" && !Object.keys(patch).every(path => path === "preferences.selectedWorkflowId")) return false;
       if (mode !== "preview" && mode !== "sample") {
@@ -175,7 +175,7 @@ export function createPersonPreferences(mode: keyof typeof OPENING_STATE, previe
         return orderedSave(active.binding.executor, async () => {
           if (model.connection !== active || !model.document) return false;
           if (document !== model.document && settingsChanged(settingsLeaves(document), model.document, patch)) {
-            active.onConflict();
+            if (!showsConflict?.(model.state.value)) active.onConflict();
             return false;
           }
           validate?.(model.state.value);
