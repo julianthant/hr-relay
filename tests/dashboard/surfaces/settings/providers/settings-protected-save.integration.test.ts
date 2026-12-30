@@ -186,20 +186,24 @@ async function followDayChange(mode: "pending" | "lost") {
   assert.deepEqual(counts, { writes: 1, readsAfterWrite: mode === "pending" ? 2 : 3 });
 }
 
-async function unlandedCredentialSave(outcome: "rejected" | "conflicting") {
+async function unlandedCredentialSave(outcome: "rejected" | "conflicting", unlanded = 1) {
   const authority = await syntheticSettingsAuthority();
   cleanups.push(authority.close);
   assert.equal(authority.protectedApply({ ucpathUserId: { set: "synthetic-stored" } }).state, "applied");
-  const reply = Promise.withResolvers<void>();
-  const counts = { writes: 0 };
+  const replies = Array.from({ length: unlanded }, () => Promise.withResolvers<void>());
+  const counts = { writes: 0, reads: 0 };
   const client = createDashboardClient({ baseUrl: "http://fixture.test", fetchImpl: async (url, init) => {
-    if (url.endsWith("/settings/editable")) return Response.json(authority.read());
+    if (url.endsWith("/settings/editable")) {
+      counts.reads++;
+      return Response.json(authority.read());
+    }
     if (!url.endsWith("/commands") || typeof init?.body !== "string") throw new Error("unexpected request");
     const command = ProtectedSettingsCommandRequestSchema.parse(JSON.parse(init.body));
-    if (++counts.writes > 1) return Response.json(authority.execute(command));
+    const reply = replies[counts.writes++];
+    if (!reply) return Response.json(authority.execute(command));
     await reply.promise;
     if (outcome === "rejected") return Response.json({ state: "rejected", commandId: command.commandId, code: "not-editable", message: "Synthetic refusal" });
-    assert.equal(authority.protectedApply({ ucpathUserId: { set: "synthetic-newer" } }).state, "applied");
+    assert.equal(authority.protectedApply({ ucpathUserId: { set: counts.writes > 1 ? "synthetic-newest" : "synthetic-newer" } }).state, "applied");
     return Response.json(authority.execute(command));
   } });
   const page = credentialsPage(client);
@@ -210,7 +214,7 @@ async function unlandedCredentialSave(outcome: "rejected" | "conflicting") {
   assert.equal(counts.writes, 1);
   assert.equal(page.field().disabled, true);
   const finish = async () => {
-    await act(async () => reply.resolve());
+    await act(async () => replies[counts.writes - 1]?.resolve());
     await act(async () => { await vi.advanceTimersByTimeAsync(3000); });
   };
   return { ...page, counts, finish, stored: () => authority.credentials.read().entries.ucpathUserId?.value };
@@ -253,4 +257,59 @@ it.each(["rejected", "conflicting"] as const)("masks the submitted credential of
   masked();
   await finish();
   masked();
+});
+
+async function hiddenConflict({ counts, finish }: Awaited<ReturnType<typeof unlandedCredentialSave>>) {
+  const visibility = vi.spyOn(document, "visibilityState", "get").mockReturnValue("hidden");
+  cleanups.push(() => { visibility.mockRestore(); });
+  const { reads } = counts;
+  await finish();
+  assert.equal(counts.reads, reads);
+  return async () => {
+    visibility.mockReturnValue("visible");
+    await act(async () => { document.dispatchEvent(new Event("visibilitychange")); });
+    await act(async () => { await vi.advanceTimersByTimeAsync(3000); });
+    return counts.reads - reads;
+  };
+}
+
+it("shows the current username after a conflict in reopened Settings and reads it on return to a hidden window", async () => {
+  const save = await unlandedCredentialSave("conflicting", 2);
+  const { counts, field, finish, notice, render, stored, submit, type } = save;
+  const reopen = async () => {
+    await render(false);
+    await render(true);
+    await act(async () => { await vi.advanceTimersByTimeAsync(1); });
+    assert.equal(field().disabled, true);
+  };
+  const refreshed = (username: string, writes: number) => {
+    assert.equal(notice(), "Credentials weren't saved");
+    assert.equal(field().disabled, false);
+    assert.equal(field().value, username);
+    assert.equal(stored(), username);
+    assert.equal(counts.writes, writes);
+  };
+  await reopen();
+  assert.equal(field().value, "synthetic-stored");
+  await finish();
+  refreshed("synthetic-newer", 1);
+  await type("synthetic-typed");
+  await submit();
+  await reopen();
+  assert.equal(counts.writes, 2);
+  const show = await hiddenConflict(save);
+  assert.equal(await show(), 1);
+  refreshed("synthetic-newest", 2);
+});
+
+it("reads nothing for a conflict in a hidden window after Settings closes", async () => {
+  const save = await unlandedCredentialSave("conflicting");
+  await save.render(true, undefined, 1);
+  const show = await hiddenConflict(save);
+  await save.render(false);
+  assert.equal(await show(), 0);
+  assert.equal(save.counts.writes, 1);
+  await save.render(true, undefined, 1);
+  assert.equal(save.field().value, "synthetic-newer");
+  assert.equal(save.counts.writes, 1);
 });

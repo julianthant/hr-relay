@@ -348,13 +348,19 @@ it("closing Settings mid-read retires that visit's read: a reopen reads again an
 
 it.each([
   "failed", "unchanged", "missing", "mismatch", "identical", "skipped",
-  "lost", "lost-unavailable", "applied", "epoch", "refused", "away",
+  "lost", "lost-unavailable", "applied", "epoch", "refused", "away", "conflict",
 ] as const)("checks a late protected reply against fresh owner evidence when the read is %s", async problem => {
   const h = await setup();
   const owner = crypto.randomUUID(), reply = Promise.withResolvers<void>();
   const control = () => h.controller().protectedEditor;
   const client = { ...h.client, executeCommand: async (request: unknown) => {
     h.writes.push(request);
+    if (problem === "conflict") {
+      await reply.promise;
+      assert.equal(h.authority.protectedApply({ ucpathUserId: { set: "synthetic-competitor" } }).state, "applied");
+      h.setRead(async () => h.authority.read());
+      return h.authority.execute(request);
+    }
     if (problem === "refused" || problem === "away") {
       await reply.promise;
       const { commandId } = ProtectedSettingsCommandRequestSchema.parse(request);
@@ -396,15 +402,19 @@ it.each([
     const after = executor.retainedAttempts().find(item => item.request === original.request);
     assert.equal(after?.outcome?.commandId, id);
     assert.equal(control().concealed, problem === "epoch");
-    assert.equal(after?.outcome?.kind, problem === "epoch" ? "uncertain" : "refused");
+    assert.equal(after?.outcome?.kind, problem === "epoch" ? "uncertain" : problem === "conflict" ? "conflict" : "refused");
     assert.equal(control().locked, problem === "epoch");
     assert.equal(control().save.state, problem === "epoch" ? "unconfirmed" : "idle");
     assert.deepEqual(control().draft, {});
     assert.equal(control().verification?.retry, undefined);
     assert.equal(executor.resolve(id, true, h.binding().scope, saved), undefined);
     assert.equal(h.writes.length, 1);
+    const { editor } = h.controller();
+    assert.ok(editor.state === "loaded");
+    const { protectedSettings } = editor.document;
+    if (problem === "conflict") assert.equal(protectedSettings.state === "available" && protectedSettings.entries.ucpathUserId?.value, "synthetic-competitor");
   }
-  if (["refused", "away", "epoch"].includes(problem)) return checkReplacement();
+  if (["refused", "away", "epoch", "conflict"].includes(problem)) return checkReplacement();
   const before = h.controller().editor;
   assert.ok(before.state === "loaded");
   assert.deepEqual(before.document, h.newer);
