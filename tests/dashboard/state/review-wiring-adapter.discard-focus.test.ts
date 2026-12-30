@@ -3,14 +3,9 @@ import assert from "node:assert/strict";
 import { act, createElement } from "react";
 import { flushSync } from "react-dom";
 import { createRoot } from "react-dom/client";
-import { afterEach, it, vi } from "vitest";
+import { it, vi } from "vitest";
 import { ReviewDialog } from "../../../src/dashboard/surfaces/run-detail/review/review-dialog.js";
 import { button, changeInput, editorWorld, saveEdits, stubEditorGlobals } from "../../support/helpers/dashboard/ocr-review-editor-world.js";
-
-afterEach(() => {
-  vi.useRealTimers();
-  vi.unstubAllGlobals();
-});
 
 it("returns keyboard focus to the repaired heading when Discard changes leaves focus on Review records", () => discardInDialog(false));
 it("keeps keyboard focus on the second record after leaving the Review records dialog root", () => discardInDialog(true));
@@ -38,16 +33,28 @@ async function prepareRepair(world: ReturnType<typeof editorWorld>) {
   return { dialog, list, first, second, saved };
 }
 
-async function discardInDialog(moveFocus: boolean) {
+async function inReviewDialog(run: (world: ReturnType<typeof editorWorld>) => Promise<void>, unknownOnce = false) {
   stubEditorGlobals();
   vi.useFakeTimers();
-  const world = editorWorld(false, true, undefined, true);
+  const world = editorWorld(unknownOnce, true, undefined, true);
   const host = document.body.appendChild(document.createElement("div"));
   const root = createRoot(host);
   try {
     await act(async () => root.render(createElement(ReviewDialog, {
       open: true, onOpenChange: () => assert.fail("Review closed"), subject: "Emergency Contact", children: createElement(world.Harness),
     })));
+    await run(world);
+  } finally {
+    await act(async () => root.unmount());
+    await vi.advanceTimersByTimeAsync(0);
+    host.remove();
+    vi.useRealTimers();
+    vi.unstubAllGlobals();
+  }
+}
+
+async function discardInDialog(moveFocus: boolean) {
+  await inReviewDialog(async world => {
     const { dialog, list, first, second, saved } = await prepareRepair(world);
     const discard = button(dialog, "Discard changes");
     list.scrollTop = 137;
@@ -84,11 +91,7 @@ async function discardInDialog(moveFocus: boolean) {
     assert.ok(name?.state === "read" && name.raw === "Updated Fixture Contact");
     assert.equal(field.value, "Updated Fixture Contact");
     assert.equal(first.querySelector<HTMLButtonElement>('[role="checkbox"]')?.disabled, false);
-  } finally {
-    await act(async () => root.unmount());
-    await vi.advanceTimersByTimeAsync(0);
-    host.remove();
-  }
+  });
 }
 
 it("undoes footer Discard from the last record heading and keeps focus on Close when the operator moves there", () => footerDiscard("early"));
@@ -99,8 +102,6 @@ it("returns to the first heading when Include loses focus while disabled", () =>
 
 it("recovers Undo from the returning record 2 blocker unless focus moves on to Close", async () => {
   await footerDiscard("blocker");
-  vi.useRealTimers();
-  vi.unstubAllGlobals();
   await footerDiscard("blocker-close");
 });
 it("undoes only record 2 after Tab from disabled Employee ID reaches the returning blocker", () => footerDiscard("field-blocker"));
@@ -286,23 +287,11 @@ async function discardPastWarning(world: ReturnType<typeof editorWorld>, deferre
 }
 
 async function footerDiscard(order: DiscardOrder | "immediate" | "deferred") {
-  stubEditorGlobals();
-  vi.useFakeTimers();
-  const world = editorWorld(false, true, undefined, true);
-  const host = document.body.appendChild(document.createElement("div"));
-  const root = createRoot(host);
-  try {
-    await act(async () => root.render(createElement(ReviewDialog, {
-      open: true, onOpenChange: () => assert.fail("Review closed"), subject: "Emergency Contact", children: createElement(world.Harness),
-    })));
+  await inReviewDialog(async world => {
     await saveEdits();
     if (order === "immediate" || order === "deferred") return await discardPastWarning(world, order === "deferred");
     await discardSecond(world, order);
-  } finally {
-    await act(async () => root.unmount());
-    await vi.advanceTimersByTimeAsync(0);
-    host.remove();
-  }
+  });
 }
 
 async function discardSecond(world: ReturnType<typeof editorWorld>, order: DiscardOrder) {
@@ -352,15 +341,7 @@ it.each([
   { view: "the record list", fullscreen: false, landing: "Record review cards" },
   { view: "full screen", fullscreen: true, landing: "Exit full screen" },
 ])("keeps keyboard focus in $view when Check result settles and leaves the notice", async ({ fullscreen, landing }) => {
-  stubEditorGlobals();
-  vi.useFakeTimers();
-  const world = editorWorld(true, true, undefined, true);
-  const host = document.body.appendChild(document.createElement("div"));
-  const root = createRoot(host);
-  try {
-    await act(async () => root.render(createElement(ReviewDialog, {
-      open: true, onOpenChange: () => assert.fail("Review closed"), subject: "Emergency Contact", children: createElement(world.Harness),
-    })));
+  await inReviewDialog(async world => {
     await saveEdits();
     const { dialog, first } = dialogCards();
     await act(async () => changeInput(first, "contact.name", "Retained Edit"));
@@ -377,9 +358,5 @@ it.each([
     assert.ok(target);
     assertFocus(target);
     assert.equal(world.commands.length, 1);
-  } finally {
-    await act(async () => root.unmount());
-    await vi.advanceTimersByTimeAsync(0);
-    host.remove();
-  }
+  }, true);
 });
