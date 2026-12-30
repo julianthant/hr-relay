@@ -1,3 +1,4 @@
+import { runClaim } from "../../../models/run/record.js";
 import { currentJoinGroups } from "./run-retry.js";
 import type { DelegationReadiness } from "../../../rules/workflow/dependencies.js";
 import { UNAVAILABLE_WORKFLOW_ID } from "../../../models/dashboard/projection.js";
@@ -93,6 +94,7 @@ export function detailHeader(facts: DetailFacts, admission: ReturnType<RunDetail
       )
       ?? admission?.title ?? authority.envelope.runId),
     status,
+    ...(runClaim(authority) === undefined ? {} : { claimed: true as const }),
     attempt: authority.envelope.attempt,
   };
 }
