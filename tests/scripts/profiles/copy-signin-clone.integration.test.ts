@@ -1,8 +1,9 @@
 import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
-import { existsSync, linkSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
+import { existsSync, linkSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, renameSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join, sep } from "node:path";
+import { DatabaseSync } from "node:sqlite";
 import { afterEach, it, vi } from "vitest";
 import { adoptDisposableCopy } from "../../../scripts/profiles/copy-signin-clone.js";
 import { copyDisposableProfile, rebindControlWorkspace } from "../../../scripts/verify/prelogin-rehearsal.js";
@@ -10,19 +11,24 @@ import { runSecureEnvironmentBootstrap } from "../../../src/backend/app/bootstra
 import { composeSelectedProfileStorage } from "../../../src/backend/app/composition/profile-runtime.js";
 import * as launch from "../../../src/backend/app/config/launch-workspace.js";
 import { createProfileSession } from "../../../src/backend/profiles/profile-session.js";
+import { profileBrowserClosure } from "../../../src/backend/runtime/browser/profile-browser-closure.js";
 import { captureBuildId } from "../../../src/backend/runtime/build-id.js";
 import type { RuntimeAdmission } from "../../../src/backend/storage/admission/admission.js";
 import { RuntimeLifetimeLock } from "../../../src/backend/storage/admission/lifetime-lock.js";
 import { createCredentialStore } from "../../../src/backend/storage/configuration/credential-store.js";
 import { startupStandingForProfile } from "../../../src/backend/storage/maintenance/startup-person-stores.js";
+import { advanceStartupStanding, startupStandingsFor } from "../../../src/backend/storage/maintenance/startup-standing.js";
+import { upgradeProfileAtStartup } from "../../../src/backend/storage/maintenance/upgrade.js";
 import { AuthorityDatabase } from "../../../src/backend/storage/sqlite/authority-database.js";
 import type { AuthorityRepositories } from "../../../src/backend/storage/sqlite/authority-repositories.js";
+import { parseBackupManifestFile } from "../../../src/backend/storage/sqlite/backup-service.js";
 import type { ProfileRegistryDocument } from "../../../src/models/profiles/profile.js";
 import { IsoInstantSchema } from "../../../src/rules/identity/ids.js";
 import { systemClock } from "../../../src/rules/time/clock.js";
-import { createBoundProfileFixture } from "../../support/helpers/admission-fixture.js";
+import { createBoundProfileFixture, prepareUnenrolledPredecessor } from "../../support/helpers/admission-fixture.js";
 import { activeState, holdAdmission, queueCopiedRuns, saveSettings } from "../../support/helpers/backend/copied-profile-settings.js";
 import { persistRegistry } from "../../support/helpers/backend/historical-profile.js";
+import { storageTree } from "../../support/helpers/integration/storage-recovery-fixture.js";
 
 const copy = vi.hoisted((): { workspace: string | undefined } => {
   process.env.RELAY_RUNTIME_PROFILE = "development";
@@ -150,21 +156,31 @@ async function refuseLaunch(profileId: string, message: string): Promise<ReturnT
   return after;
 }
 
-async function refuseWithoutAccess(profileId: string, directory: string) {
+async function withoutAccess<Result>(directory: string, work: () => Promise<Result>): Promise<Result> {
   access.attempts = 0;
   access.directory = directory;
-  try {
-    return await refuseLaunch(profileId, "copy-signin-external-settings-path-refused");
-  } finally {
+  try { return await work(); }
+  finally {
     access.directory = "";
     assert.equal(access.attempts, 0);
   }
 }
 
-async function withStoppedCopy(work: (stopped: Readonly<{ profileId: string; root: string }>) => Promise<void>, hold: "shutdown" | "update" = "shutdown",
-  paths?: (workspace: string) => Record<string, string>): Promise<void> {
+function refuseWithoutAccess(profileId: string, directory: string) {
+  return withoutAccess(directory, () => refuseLaunch(profileId, "copy-signin-external-settings-path-refused"));
+}
+
+function hostAt(root: string) {
+  return process.platform === "win32" ? { platform: "win32", localAppData: root } as const : { platform: "darwin", homeDirectory: root } as const;
+}
+
+type Source = Awaited<ReturnType<typeof createBoundProfileFixture>>;
+
+async function withStoppedCopy(work: (stopped: Readonly<{ profileId: string; root: string; installed: string }>) => Promise<void>,
+  hold: "shutdown" | "update" = "shutdown", paths?: (workspace: string) => Record<string, string>,
+  prepare?: (source: Source) => void | Promise<void>): Promise<void> {
   const root = realpathSync(mkdtempSync(join(tmpdir(), "relay-signin-copy-")));
-  const host = process.platform === "win32" ? { platform: "win32", localAppData: root } as const : { platform: "darwin", homeDirectory: root } as const;
+  const host = hostAt(root);
   const installed = launch.installedApplicationDataWorkspace(host, "development"), workspace = join(root, "copy");
   for (const directory of [installed, workspace]) mkdirSync(directory, { recursive: true, mode: 0o700 });
   const source = await createBoundProfileFixture({ workspace: installed });
@@ -173,13 +189,14 @@ async function withStoppedCopy(work: (stopped: Readonly<{ profileId: string; roo
     saveSettings(source.admission, paths?.(workspace) ?? {});
     queueCopiedRuns(source.admission);
     holdAdmission(source.admission, hold);
+    await prepare?.(source);
     await source.closeController();
     copyDisposableProfile(installed, workspace, "tracker");
     rebindControlWorkspace(workspace, workspace);
     captureBuildId();
     vi.spyOn(launch, "currentApplicationDataHostFacts").mockReturnValue(host);
     copy.workspace = workspace;
-    await work({ profileId, root });
+    await work({ profileId, root, installed });
   } finally {
     copy.workspace = undefined;
     await source.close();
@@ -405,4 +422,150 @@ it("refuses a noncanonical saved path before first activation", async () => {
     const { saved } = await refuseLaunch(profileId, "copy-signin-external-settings-path-refused");
     assert.equal(saved.paths?.reportsDir, reports(join(root, "copy")));
   }, "shutdown", workspace => ({ reportsDir: reports(workspace) }));
+});
+
+function restoreSchema65(source: Source): void {
+  prepareUnenrolledPredecessor(source.machine, source.admission.profileBinding.profileId);
+  using database = new DatabaseSync(source.path);
+  database.exec(`BEGIN EXCLUSIVE;
+    DROP INDEX commands_target_write_attempt_idx;
+    UPDATE database_states SET schema_version=65;
+    PRAGMA user_version=65;
+    COMMIT`);
+}
+
+async function upgradeSource(source: Source): Promise<void> {
+  restoreSchema65(source);
+  const report = await upgradeProfileAtStartup(profileBrowserClosure, source.machine, source.admission.profileBinding.profileId,
+    { hostFacts: { primaryDisplay: null }, clock: systemClock });
+  assert.equal(report.state, "upgraded");
+}
+
+function upgradeBackup(machine: RuntimeAdmission, profileId: string) {
+  const directory = join(withPerson(machine, profileId, person => person.stateRoot), "backups", "authority");
+  const backups = readdirSync(directory).filter(name => name.endsWith(".manifest.json")).map(name => {
+    const manifestPath = join(directory, name), { schemaVersion, backupFileName } = parseBackupManifestFile(manifestPath);
+    return { manifestPath, schemaVersion, backupPath: join(directory, backupFileName) };
+  }).filter(backup => backup.schemaVersion === 65);
+  assert.equal(backups.length, 1);
+  return backups[0];
+}
+
+const outsideReports = (workspace: string) => outsideSettings(join(dirname(workspace), "copy-external"), ["reportsDir"]);
+
+it("clears outside saved paths once after the copy's own upgrade and leaves the source alone", async () => {
+  const keys = savedPaths.filter(key => key !== "downloadsDir");
+  await withStoppedCopy(async ({ profileId, root, installed }) => {
+    const outside = join(root, "copy-external"), workspace = join(root, "copy");
+    const source = storageTree(installed), external = storageTree(outside);
+    await withoutAccess(outside, async () => {
+      await start(machine => {
+        upgradeBackup(machine, profileId);
+        const before = readActive(machine, profileId);
+        assert.equal(before.saved.paths?.reportsDir, join(outside, "reportsDir"));
+        adoptDisposableCopy(machine);
+        const after = readActive(machine, profileId);
+        assert.deepEqual(after.saved.paths, { downloadsDir: join(workspace, "kept") });
+        for (const key of ["reportsDir", "downloadsDir", "onboardingDocsDir", "i9CheckTrackerPath", "browserProfileRoot"] as const) {
+          assert.ok(after.paths[key].startsWith(workspace + sep));
+        }
+        assert.ok(after.history?.command && after.history.audit);
+        assert.notEqual(after.history.current.commandId, before.history?.current.commandId);
+        assert.deepEqual(after.runs, before.runs);
+      }, mount);
+      await start(machine => {
+        const settled = readActive(machine, profileId);
+        assertAdoptionAttempts(machine, 0);
+        assert.deepEqual(readActive(machine, profileId), settled);
+      }, mount);
+    });
+    assert.deepEqual(storageTree(installed), source);
+    assert.deepEqual(storageTree(outside), external);
+  }, "shutdown", workspace => ({ ...outsideSettings(join(dirname(workspace), "copy-external"), keys), downloadsDir: join(workspace, "kept") }), restoreSchema65);
+});
+
+type Gate = Readonly<{ when: string; refusal: string | undefined; close: (copied: Readonly<{ machine: RuntimeAdmission; profileId: string; root: string }>) => () => void }>;
+
+function changeStanding(change: (standings: ReturnType<typeof startupStandingsFor>, profileId: string) => void): Gate["close"] {
+  return ({ machine, profileId }) => {
+    const standings = startupStandingsFor(machine.lifetime), standing = standings.get(profileId);
+    assert.ok(standing);
+    assert.equal(standing.standing, "open");
+    change(standings, profileId);
+    return () => { standings.set(profileId, standing); };
+  };
+}
+
+const gates: readonly Gate[] = [
+  { when: "the active browser folder is not the installed one", refusal: "copy-signin-external-settings-path-refused", close({ root }) {
+    vi.mocked(launch.currentApplicationDataHostFacts).mockReturnValueOnce(hostAt(join(root, "other")));
+    return () => undefined;
+  } },
+  { when: "startup has not checked the person", refusal: "copy-signin-external-settings-path-refused",
+    close: changeStanding((standings, profileId) => { standings.delete(profileId); }) },
+  { when: "startup holds the person", refusal: undefined, close: changeStanding((standings, profileId) => {
+    advanceStartupStanding(standings, profileId, { type: "step-failed", step: "crash-recovery", code: "PROFILE_STARTUP_CONVERSION_REFUSED", cause: new Error("synthetic") });
+  }) },
+  { when: "the upgrade backup manifest is missing", refusal: "copy-signin-upgrade-backup-unverified", close({ machine, profileId }) {
+    const { manifestPath } = upgradeBackup(machine, profileId), aside = `${manifestPath}.aside`;
+    renameSync(manifestPath, aside);
+    return () => { renameSync(aside, manifestPath); };
+  } },
+  { when: "the upgrade backup has changed", refusal: "copy-signin-upgrade-backup-unverified", close({ machine, profileId }) {
+    const { backupPath } = upgradeBackup(machine, profileId), original = readFileSync(backupPath), changed = Buffer.from(original);
+    changed[changed.length - 1] ^= 1;
+    writeFileSync(backupPath, changed);
+    return () => { writeFileSync(backupPath, original); };
+  } },
+  { when: "a saved folder inside the copy is linked", refusal: "copy-signin-external-settings-path-refused", close({ root }) {
+    const kept = join(root, "copy", "kept"), target = join(root, "linked");
+    mkdirSync(target, { mode: 0o700 });
+    symlinkSync(target, kept, "junction");
+    return () => { rmSync(kept); };
+  } },
+];
+
+it.each(gates)("changes nothing on an upgraded copy while $when", async ({ refusal, close }) => {
+  await withStoppedCopy(async ({ profileId, root }) => {
+    await withoutAccess(join(root, "copy-external"), () => start(machine => {
+      const before = readActive(machine, profileId), reopen = close({ machine, profileId, root });
+      try {
+        const attempt = () => { assertAdoptionAttempts(machine, 0); };
+        if (refusal === undefined) attempt();
+        else assert.throws(attempt, { name: "CopySigninError", message: refusal });
+      } finally { reopen(); }
+      assert.deepEqual(readActive(machine, profileId), before);
+      adoptDisposableCopy(machine);
+      assert.deepEqual(readActive(machine, profileId).saved.paths, { downloadsDir: join(root, "copy", "kept") });
+    }, () => undefined));
+  }, "shutdown", workspace => ({ ...outsideReports(workspace), downloadsDir: join(workspace, "kept") }), restoreSchema65);
+});
+
+it("refuses an outside path saved after an upgraded copy was cleared", async () => {
+  await withStoppedCopy(async ({ profileId, root }) => {
+    const later = join(root, "later-external"), paths = outsideSettings(later, ["reportsDir"]);
+    await start(adoptDisposableCopy, machine => {
+      mount(machine);
+      withPerson(machine, profileId, person => { saveSettings(person, paths); });
+    });
+    const { saved } = await refuseWithoutAccess(profileId, later);
+    assert.equal(saved.paths?.reportsDir, paths.reportsDir);
+  }, "shutdown", outsideReports, restoreSchema65);
+});
+
+it("refuses an outside path when the source ran the upgrade, without reading the source's backup", async () => {
+  await withStoppedCopy(async ({ profileId, root, installed }) => {
+    const backups = join(installed, ".tracker", "data", "profiles", profileId, "backups", "authority");
+    assert.equal(readdirSync(backups).filter(name => name.endsWith(".manifest.json")).length, 1);
+    const { saved } = await refuseWithoutAccess(profileId, backups);
+    assert.equal(saved.paths?.reportsDir, join(root, "copy-external", "reportsDir"));
+  }, "shutdown", outsideReports, upgradeSource);
+});
+
+it("keeps an update hold and outside path on an upgraded copy", async () => {
+  await withStoppedCopy(async ({ profileId, root }) => {
+    const { admission, saved } = await refuseLaunch(profileId, "copy-signin-admission-held");
+    assert.equal(admission.state === "draining" && admission.hold, "update");
+    assert.equal(saved.paths?.reportsDir, join(root, "copy-external", "reportsDir"));
+  }, "update", outsideReports, restoreSchema65);
 });
