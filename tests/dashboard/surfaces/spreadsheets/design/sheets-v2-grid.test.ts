@@ -208,6 +208,19 @@ it.each([['Ctrl', { ctrlKey: true }], ['Command', { metaKey: true }]] as const)(
   });
 });
 
+async function expectCopyOnlyFromGrid({ press, write, grid, modifier }: SelectedCells & {
+  write: () => Promise<void>; grid: HTMLElement; modifier: KeyboardEventInit;
+}) {
+  expect(await press({ key: 'c', ...modifier })).toBe(false);
+  expect(write).not.toHaveBeenCalled();
+  expect(document.querySelector('[data-slot="toast"]')).toBeNull();
+
+  await act(async () => grid.focus());
+  expect(await press({ key: 'c', ...modifier })).toBe(true);
+  expect(write).toHaveBeenCalledTimes(1);
+  expect(document.querySelector('[data-slot="toast"][role="status"]')?.textContent).toBe('Copied 2 cells');
+}
+
 it.each([['Ctrl', { ctrlKey: true }], ['Command', { metaKey: true }]] as const)('leaves %s+C in the open read-only Columns to the browser and still copies the selected cells from the grid', async (_name, modifier) => {
   const write = vi.fn(async () => {});
   const reason = 'This spreadsheet contains formulas or formatting Relay cannot edit. To change columns, import this worksheet as a CSV file.';
@@ -225,14 +238,7 @@ it.each([['Ctrl', { ctrlKey: true }], ['Command', { metaKey: true }]] as const)(
     window.getSelection()?.selectAllChildren(text);
     expect(window.getSelection()?.toString()).toBe(reason);
 
-    expect(await press({ key: 'c', ...modifier })).toBe(false);
-    expect(write).not.toHaveBeenCalled();
-    expect(document.querySelector('[data-slot="toast"]')).toBeNull();
-
-    await act(async () => grid.focus());
-    expect(await press({ key: 'c', ...modifier })).toBe(true);
-    expect(write).toHaveBeenCalledTimes(1);
-    expect(document.querySelector('[data-slot="toast"][role="status"]')?.textContent).toBe('Copied 2 cells');
+    await expectCopyOnlyFromGrid({ press, write, grid, modifier });
   }, { readOnly: true, reason });
 });
 
@@ -248,14 +254,7 @@ it.each([['Ctrl', { ctrlKey: true }], ['Command', { metaKey: true }]] as const)(
     window.getSelection()?.selectAllChildren(heading);
     expect(window.getSelection()?.toString()).toBe('Columns');
 
-    expect(await press({ key: 'c', ...modifier })).toBe(false);
-    expect(write).not.toHaveBeenCalled();
-    expect(document.querySelector('[data-slot="toast"]')).toBeNull();
-
-    await act(async () => grid.focus());
-    expect(await press({ key: 'c', ...modifier })).toBe(true);
-    expect(write).toHaveBeenCalledTimes(1);
-    expect(document.querySelector('[data-slot="toast"][role="status"]')?.textContent).toBe('Copied 2 cells');
+    await expectCopyOnlyFromGrid({ press, write, grid, modifier });
   });
 });
 
