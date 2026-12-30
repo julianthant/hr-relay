@@ -1017,7 +1017,7 @@ Origin-wide browser preferences are never read or adopted.
 
 ## Spreadsheets
 
-Spreadsheets lists the served library and workflow outputs. The list supports search, tag filters and pinning. An opened workbook shows one row with the search and the worksheet picker above the grid, and a Columns panel beside it. A read-only workbook, including one with formulas or formatting Relay cannot edit, has Columns in that row instead of the panel. For formulas or formatting, the region around the grid describes the reason to screen readers. Mapping edits use revision-bound saves, and eligible worksheets with matching headers can copy a mapping. The view retains the workbook header while serving the opening, loaded or failed grid.
+Spreadsheets lists the served library and workflow outputs. The list supports search, tag filters and pinning. An opened workbook shows one row with the search and the worksheet picker above the grid, and a Columns panel beside it. A read-only workbook, including one with formulas or formatting Relay cannot edit, has Columns in that row instead of the panel. For formulas or formatting, the Columns popover states the reason, and the region around the grid describes it to screen readers. With write access, the popover also points to importing the worksheet as a CSV file, which has neither. Mapping edits use revision-bound saves, and eligible worksheets with matching headers can copy a mapping. The view retains the workbook header while serving the opening, loaded or failed grid.
 Records is a read-only page of its own in Settings, under Spreadsheets. `app/dashboard-takeovers.tsx` loads it from
 `surfaces/spreadsheets/design/daily-records.tsx`. Choose a workflow and one day or range of up to
 31 Pacific days through today. The workflow choice includes declared workflows in every month. The page
@@ -1081,7 +1081,7 @@ Selection follows the worksheet preview that Reload accepts. Keeping a selection
 confirm the save, and clearing it does not prevent later edits to the accepted version.
 Pointer selection stays in place through failed reads, same-revision refreshes and confirmed
 mapping saves when the selected cells retain their positions in the filtered preview. A reload
-clears selection and Copy when it moves, removes or replaces a selected cell, or when Relay
+clears selection when it moves, removes or replaces a selected cell, or when Relay
 cannot establish continuity with the new revision. The worksheet viewport stays mounted.
 
 The preview preserves source header text. An unmapped column with a competing field match is
@@ -1127,6 +1127,12 @@ A library change that stays unconfirmed shows as a row at the top of the page un
 leaving Spreadsheets and returning.
 Retry in that row reads the result without sending the change again. The page also checks it before the
 next change to that spreadsheet.
+
+The line under a linked spreadsheet's name starts with its served Sync status, also while an unconfirmed
+change or a column save uses the rest of that line. A failed Sync stays there until the served status changes,
+and its tooltip has the remedy and the time. Only a Sync requested in this window reports a confirmed or refused
+result as a toast. A later one for the same spreadsheet replaces it; other spreadsheets keep theirs.
+The result that Retry reads for an unconfirmed Sync replaces it too; Retry of any other change does not.
 
 Add to library saves a local workbook with its prepared columns and draft tags in one request.
 The line under the name on the import page counts the rows without a usable employee ID, so the grid

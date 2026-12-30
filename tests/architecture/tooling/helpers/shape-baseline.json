@@ -237,7 +237,6 @@
     "src/dashboard/surfaces/shell/search/navbar-view.tsx": 1,
     "src/dashboard/surfaces/shell/search/search-palette.tsx": 1,
     "src/dashboard/surfaces/spreadsheets/design/sheets-v2-dataset-model.ts": 2,
-    "src/dashboard/surfaces/spreadsheets/design/sheets-v2-detail.tsx": 1,
     "src/dashboard/surfaces/spreadsheets/design/sheets-v2-library-model.ts": 1,
     "src/dashboard/surfaces/spreadsheets/design/sheets-v2-ui.tsx": 1
   },

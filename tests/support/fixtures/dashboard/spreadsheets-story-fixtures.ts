@@ -18,6 +18,7 @@ export type SheetsSeed = "mixed" | "few" | "none" | "no-match" | "formulas" | "m
 
 export interface SheetsStoryServerOptions {
   readonly seed?: SheetsSeed;
+  readonly workflows?: readonly WorkflowWorkbookRequirementInput[];
   readonly catalog?: SheetsCatalogRead;
   readonly open?: SheetsOpenRead;
   readonly action?: SheetsAction;
@@ -109,7 +110,7 @@ function sheetsState(options: SheetsStoryServerOptions) {
   let created = 0;
 
   const entries = (): WorkbookLibraryEntry[] => [...libraries.values()].map(library => library.entry);
-  const compatibility = () => projectWorkbookCompatibility(WORKFLOWS, entries().map(entry => ({ libraryId: entry.libraryId, version: entry.version,
+  const compatibility = () => projectWorkbookCompatibility(options.workflows ?? WORKFLOWS, entries().map(entry => ({ libraryId: entry.libraryId, version: entry.version,
     origin: entry.state.origin, removed: entry.state.removed,
     sheets: libraries.get(entry.libraryId)!.workbook.sheets.map(sheet => ({ id: sheet.id, name: sheet.name,
       mappings: (sheet.columnBindings ?? []).flatMap(binding => binding.fieldId === null || binding.basis === "unmapped" || binding.sourceColumn === null ? []
