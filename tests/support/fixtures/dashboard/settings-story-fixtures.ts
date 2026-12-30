@@ -17,7 +17,7 @@ const CREDENTIAL_IDS: Readonly<Record<ProtectedSettingsName, string>> = {
 };
 
 export type SettingsRead = "answer" | "never" | "fail" | "fail-once" | "hold-later";
-export type SettingsSave = "applied" | "restart" | "replayed" | "conflict" | "rejected" | "lost" | "lost-credential" | "never";
+export type SettingsSave = "applied" | "restart" | "replayed" | "conflict" | "rejected" | "lost" | "lost-credential" | "credential-read-failed" | "never";
 export type SettingsCredentials = "saved" | "username-only" | "empty" | "unavailable";
 
 export interface SettingsStoryServerOptions {
@@ -45,6 +45,7 @@ function settingsState(options: SettingsStoryServerOptions) {
     revision: 2, restart: options.runtime === "restart-required", credentialRevision: 2,
     stored: new Map<ProtectedSettingsName, string>(credentials === "saved" ? [["ucpathUserId", "jordan.lee"], ["ucpathPassword", "story-password"]]
       : credentials === "username-only" ? [["ucpathUserId", "jordan.lee"]] : []),
+    credentialIds: { ...CREDENTIAL_IDS }, verificationReads: 0, restored: false,
     reads: 0, answered: false, commands: new Array<unknown>(), rows: createRowStore(),
   };
 }
@@ -53,7 +54,7 @@ type SettingsState = ReturnType<typeof settingsState>;
 
 function documentOf(state: SettingsState): EditableSettingsWire {
   const { credentials, credentialRevision, stored, settings, saved, revision, restart } = state;
-  const entry = (name: ProtectedSettingsName) => ({ valueId: CREDENTIAL_IDS[name], updatedAt: UPDATED_AT });
+  const entry = (name: ProtectedSettingsName) => ({ valueId: state.credentialIds[name], updatedAt: UPDATED_AT });
   const protectedSettings = credentials === "unavailable" || state.save === "lost-credential" && state.commands.length > 0
     ? { state: "unknown" as const, rows: BASE.protectedSettings.rows, reason: "credential-store-unavailable" as const }
     : { state: "available" as const, rows: BASE.protectedSettings.rows, protectedSchemaHash: PROTECTED_SETTINGS_SCHEMA_HASH,
@@ -80,6 +81,10 @@ function record(state: SettingsState, patch: SettingsPatch) {
 function readSettings(state: SettingsState) {
   const { read } = state;
   state.reads += 1;
+  if (state.save === "credential-read-failed" && state.commands.length > 0) {
+    state.verificationReads++;
+    if (!state.restored) throw new TypeError("Failed to fetch");
+  }
   if (read === "never" || state.save === "lost" && state.commands.length > 0) return never();
   if (read === "fail" || (read === "fail-once" && state.reads === 1)) return json({ code: "SETTINGS_READ_UNAVAILABLE" }, 500);
   if (read === "hold-later" && state.answered) return new Promise<Response>(answer => { Reflect.set(globalThis, "releaseSettingsRead", () => { answer(json(documentOf(state))); }); });
@@ -92,7 +97,6 @@ function saveSettings(state: SettingsState, payload: string) {
   const body: unknown = JSON.parse(payload);
   commands.push(body);
   if (save === "never") return never();
-  if (save === "lost-credential") Reflect.set(globalThis, "restoreCredentials", () => { state.save = "applied"; });
   if (save === "lost" || save === "lost-credential") throw new TypeError("Failed to fetch");
   const ordinary = SettingsCommandRequestSchema.safeParse(body);
   const protectedRequest = ProtectedSettingsCommandRequestSchema.safeParse(body);
@@ -116,13 +120,21 @@ function saveSettings(state: SettingsState, payload: string) {
 function saveCredentials(state: SettingsState, entries: ReturnType<typeof ProtectedSettingsCommandRequestSchema.parse>["payload"]["entries"], commandId: string) {
   const { stored } = state;
   for (const [name, operation] of Object.entries(entries) as [ProtectedSettingsName, { set: unknown } | { clear: true }][]) {
-    if ("clear" in operation) stored.delete(name); else stored.set(name, String(operation.set));
+    if ("clear" in operation) stored.delete(name);
+    else {
+      stored.set(name, String(operation.set));
+      if (state.save === "credential-read-failed") state.credentialIds[name] = crypto.randomUUID();
+    }
+  }
+  if (state.save === "credential-read-failed") {
+    Reflect.set(globalThis, "restoreCredentials", () => { state.restored = true; });
+    Reflect.set(globalThis, "credentialSaveCounts", () => ({ writes: state.commands.length, reads: state.verificationReads }));
   }
   state.credentialRevision += 1;
   const { credentialRevision } = state;
   return json({ state: "applied", commandId, affectedTargets: [{ family: "protected-settings", revision: credentialRevision }], restartRequired: false,
     revision: credentialRevision, entries: Object.fromEntries((Object.keys(CREDENTIAL_IDS) as ProtectedSettingsName[]).map(name =>
-      [name, stored.has(name) ? { present: true, valueId: CREDENTIAL_IDS[name], updatedAt: UPDATED_AT } : { present: false }])) });
+      [name, stored.has(name) ? { present: true, valueId: state.credentialIds[name], updatedAt: UPDATED_AT } : { present: false }])) });
 }
 
 export function launchSettingsFixture({ runtimeStatus, protectedSettings }: EditableSettingsWire) {

@@ -83,13 +83,24 @@ for (const viewport of [{ width: 1024, height: 720 }, { width: 1440, height: 900
     expect(warning.y + warning.height).toBeLessThanOrEqual(before.y);
     expect(await heading.boundingBox()).toEqual(before);
     expect(await password.boundingBox()).toEqual(row);
+    const counts = () => page.evaluate((): unknown => {
+      const read: unknown = Reflect.get(window, "credentialSaveCounts");
+      if (typeof read !== "function") throw new Error("Missing credential save counts");
+      return Reflect.apply(read, window, []);
+    });
+    await expect.poll(counts).toEqual({ writes: 1, reads: 2 });
+    await expect(edit).toBeDisabled();
+    await expect(password.getByRole("button", { name: "Edit UCSD password" })).toBeDisabled();
     await page.evaluate(() => {
       const restore: unknown = Reflect.get(window, "restoreCredentials");
       if (typeof restore !== "function") throw new Error("Missing credential recovery");
       Reflect.apply(restore, window, []);
     });
-    await page.getByRole("button", { name: "Retry" }).click();
+    await page.getByRole("button", { name: "Retry" }).press("Enter");
     await expect(failure).toHaveCount(0);
+    await expect(edit).toBeEnabled();
+    await expect(password.getByRole("button", { name: "Edit UCSD password" })).toBeEnabled();
+    expect(await counts()).toEqual({ writes: 1, reads: 3 });
     await expect(instruction).toBeVisible();
     expect(await instruction.boundingBox()).toEqual(guidance);
     expect(await heading.boundingBox()).toEqual(before);
