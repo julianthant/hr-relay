@@ -226,20 +226,23 @@ describe.skipIf(process.platform !== "win32")("Windows launcher surface", () => 
     ].join("\n");
     const signals = new EventEmitter();
     const opened = Promise.withResolvers<void>();
-    const errors: string[] = [];
-    const output: string[] = [];
+    const events: { stream: "stdout" | "stderr"; line: string }[] = [];
     const running = startRelay({
       directory, signals, lockPort: 0, backendArguments: ["-e", backend],
       openWindow: async () => { opened.resolve(); },
-      write: line => { output.push(line); },
-      writeError: line => { errors.push(line); },
+      write: line => { events.push({ stream: "stdout", line }); },
+      writeError: line => { events.push({ stream: "stderr", line }); },
     });
     try {
       await Promise.race([opened.promise, running]);
       assert.deepEqual(await stopRelay(directory), { type: "relay-dashboard-stopped", state: "clean" });
       assert.equal(await running, 0);
+      const errors = events.filter(event => event.stream === "stderr").map(event => event.line);
+      const output = events.filter(event => event.stream === "stdout").map(event => event.line);
       assert.deepEqual(errors, [busy, pending]);
       assert.equal(output.at(-1), "Relay stopped.");
+      assert.deepEqual(events.filter(event => event.stream === "stderr" || event.line === "Relay stopped.").map(event => event.line),
+        [busy, pending, "Relay stopped."]);
       assert.ok(output.every(line => !line.includes("private") && !line.includes("Backup")));
     } finally {
       signals.emit("SIGTERM");
