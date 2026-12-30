@@ -69,6 +69,20 @@ describe("Logs timeline hover card", () => {
     assert.deepEqual(rows, ["Open CRM2s", "Find the record", "Copy fields"]);
   });
 
+  it("names a passed step's missing record in the strip, its accessible name and its card", async () => {
+    await mount([
+      { id: "a", stepId: "a", label: "Identity approval", state: "unrecorded", statusLabel: "Partly recorded", time: "09:10:00", substeps: [
+        { id: "a1", label: "Read employee", state: "completed" },
+        { id: "a2", label: "Approve match", state: "unrecorded", statusLabel: "Not recorded" }] },
+      { ...stages[0], id: "b", stepId: "b", label: "UCPath transaction" }]);
+    const [approve, ucpath] = Array.from(document.querySelectorAll("nav button"));
+    assert.equal(approve.getAttribute("aria-label"), "Approve · Identity approval · Partly recorded · 09:10:00");
+    assert.equal(approve.querySelector(".log-meta")?.textContent, "Partly recorded");
+    assert.deepEqual([approve, ucpath].map(button => button.getAttribute("aria-current")), [null, "step"]);
+    await focus(/Identity approval/u);
+    assert.deepEqual(Array.from(document.querySelectorAll(".log-step-card li"), row => row.textContent), ["Read employee", "Approve matchNot recorded"]);
+  });
+
   it("shows a pending step's name and state only", async () => {
     await mount();
     await focus(/Write record/u);
