@@ -170,15 +170,29 @@ A node without execution evidence remains pending unless a review, authenticated
 terminal dependency record for the displayed run accounts for it. After a recorded step failure,
 Logs marks later categories and later members of the failed category with no recorded activity
 as Not reached. A parked write carries its separate confirmation state.
-While a run has not ended, the newest event of its current attempt marks the step it has reached.
-Events under Historical steps do not count, because that group comes last whatever order its nodes ran in.
-An earlier step that is still open then reads Partly recorded, or Not recorded when none of its
-substeps has a record. Each open substep reads Not recorded, or Partly recorded when its start or an
-earlier execution in that attempt was recorded. Recorded outcomes and open reviews keep their state.
-A wait on child runs shows when the served step is In progress or Waiting and its substeps alone would
-give another state. That step is the current one, also after a retried child reopens it, and every other
-open step reads as passed. The served timeline does not name the waiting step, so a reopened wait that is
-In progress with both finished and pending substeps reads as passed. Logs never infer Done or Skipped.
+While a run has not ended, Logs show at most one step In progress. The first match below is the current step:
+
+1. The step that waits on child runs, when its substeps alone would give another state than the served one.
+2. The step with the newest event of the current attempt, when that event is still running or the step is Waiting.
+3. The last step served In progress, from the step with that event onward. Without an event in the attempt, all steps count.
+
+Historical steps come last whatever order their nodes ran in. Their events do not count, and that group is
+current only when no other step is served In progress. Every other step served In progress reads Partly recorded,
+whether it comes before or after the current step. Its open substeps read Not recorded, or Partly recorded when a
+start or an earlier execution in that attempt was recorded. A step without any record stays Upcoming. Recorded
+outcomes and open reviews keep their state, and Logs never infer Done, Skipped, Failed or Interrupted.
+
+The served timeline does not name the step that waits on child runs. `waitsOnChildRuns` in
+[`run-log-passed-stages.ts`](../../src/dashboard/state/run-log-passed-stages.ts) infers it, and a served wait
+field belongs there in its place.
+Until the next event, these cases can show the wrong step In progress:
+
+- A running wait with both finished and pending substeps, when another step matches rule 2 or a later step matches rule 3.
+- A step that is between two substeps, when a later step is Partly recorded.
+- A step whose newest substep lost its finish, when the run is already past it.
+- An attempt without an event, when a step before the last partly recorded one runs first.
+- Combined reference checks that mix replayed and pending checks, because they can look like a wait.
+- An unfinished Historical step, when the run is between two other steps.
 
 The Queue displays selected workflow/day rows with title, status, outcome/warnings, timing,
 identity disclosure, and available actions. The row and its open button announce Needs Duo or

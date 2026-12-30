@@ -17,11 +17,17 @@ function waitsOnChildRuns({ state, members }: TimelineCategory): boolean {
   return foldCategoryState(states, false) !== state;
 }
 
-function newestStageIndex(stages: readonly LogTimelineStage[], { header, timeline }: RunPosition): number {
+function currentStageId(stages: readonly LogTimelineStage[], { header, timeline }: RunPosition): string | undefined {
+  const waiting = timeline.steps?.find(waitsOnChildRuns);
+  if (waiting !== undefined) return waiting.key;
   const historical = stages.slice(-1).find(stage => HISTORICAL_STEPS_KEY.test(stage.id))?.id;
   const newest = timeline.events.filter(event => requireNative(event.native).attempt === header.attempt && event.categoryKey !== historical)
     .toSorted((left, right) => requireNative(left.native).order - requireNative(right.native).order).at(-1);
-  return stages.findIndex(stage => stage.id === newest?.categoryKey);
+  const reached = stages.findIndex(stage => stage.id === newest?.categoryKey);
+  if (reached >= 0 && (newest?.state === "active" || stages[reached].state === "waiting")) return stages[reached].id;
+  const active = stages.filter(stage => stage.state === "active");
+  if (active.length === 1 && active[0].id === historical) return historical;
+  return stages.findLast((stage, index) => index >= reached && stage.state === "active" && stage.id !== historical)?.id;
 }
 
 function passedStage(stage: LogTimelineStage): LogTimelineStage {
@@ -32,7 +38,6 @@ function passedStage(stage: LogTimelineStage): LogTimelineStage {
 
 export function passedStages(stages: readonly LogTimelineStage[], run: RunPosition): readonly LogTimelineStage[] {
   if (run.outcome.state === "terminal") return stages;
-  const waiting = new Set(run.timeline.steps?.filter(waitsOnChildRuns).map(step => step.key));
-  const newest = waiting.size > 0 ? stages.length : newestStageIndex(stages, run);
-  return stages.map((stage, index) => index < newest && stage.state === "active" && !waiting.has(stage.id) ? passedStage(stage) : stage);
+  const current = currentStageId(stages, run);
+  return stages.map(stage => stage.state === "active" && stage.id !== current ? passedStage(stage) : stage);
 }
