@@ -194,8 +194,8 @@ export function buildTimelineSteps(input: StepInput): TimelineStepWire[] {
       ...(category.key === undefined || members.every(member => member.notRunReason === "required-evidence-unavailable") ? {} : typed.get(category.key)),
     })];
   });
-  if (runCancelled) {
-    const unfinished = steps.find(step => ["pending", "active", "blocked", "cancelled"].includes(step.state));
+  if (runCancelled && !steps.some(step => step.state === "cancelled")) {
+    const unfinished = steps.find(step => ["pending", "active", "blocked"].includes(step.state));
     if (unfinished !== undefined) unfinished.state = "cancelled";
   }
   return steps;
