@@ -175,6 +175,7 @@ export function createPersonPreferences(mode: keyof typeof OPENING_STATE, previe
         return orderedSave(active.binding.executor, async () => {
           if (model.connection !== active || !model.document) return false;
           if (document !== model.document && settingsChanged(settingsLeaves(document), model.document, patch)) {
+            if (ordinaryReadbackConfirms(model.document, patch)) return "recovered";
             if (!showsConflict?.(model.state.value)) active.onConflict();
             return false;
           }

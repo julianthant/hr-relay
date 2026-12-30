@@ -389,7 +389,8 @@ when it changes what the operator should do.
 - A settings save that fails is a row at the top of the page it was made on, until a later save works or
   the page changes. It stays in view while the page scrolls, and each failed try is a new row, so a screen
   reader hears it again. An account detail uses the same row. With Settings closed it is a toast.
-  A preference edit that lost to a newer value leaves nothing to resolve, so it is one warning toast in either place.
+  A preference edit that lost to a newer value leaves nothing to resolve, so it is one warning toast in either place,
+  unless its open shortcut editor names the change itself. An edit is not lost, and shows nothing, when the newer value is the same.
 - Logs that cannot be read show only "Could not load logs" under its icon, in the middle of the panel below the header, whether or not an earlier read worked: no log line,
   card, screenshot or timeline strip from that read. The run's header stays. The next good read brings the same place and every typed or chosen value back.
   After a good read, one failed read shows nothing yet; the message comes when the next read fails too, about 5 seconds later.
