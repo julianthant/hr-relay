@@ -137,6 +137,7 @@ describe('compact run headers', () => {
     ['a queued run waiting for Duo', 'queued', { pipeline: upcoming(4), operatorWait: duo }, { steps: 4, lines: 4 }],
     ['a running run with no recorded step', 'running', { pipeline: upcoming(4) }, { steps: 4, lines: 4 }],
     ['a run cancelled before its first step', 'cancelled', { pipeline: upcoming(4) }, { steps: 4, lines: 4 }],
+    ['a run interrupted before its first step', 'interrupted', { pipeline: upcoming(4) }, { steps: 4, lines: 0 }],
     ['a completed run', 'done', { pipeline: [finished] }, { steps: 1, lines: 1 }],
   ] as const)('draws the loading timeline from the served steps of %s', (_name, status, overrides, expected) => {
     useRunWiring.mockReturnValue({ state: 'loading' });

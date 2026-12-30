@@ -54,7 +54,7 @@ export function pauseTimeline(timeline: readonly LogTimelineStage[], state: "run
 
 export function loadingTimeline({ pipeline, status, operatorWait }: Pick<QueueSurfaceWire, "pipeline" | "status" | "operatorWait">) {
   if (pipeline.length === 0) return undefined;
-  const namesUpcoming = status === "running" || operatorWait.state === "present" || isTerminalQueueStatus(status);
+  const namesUpcoming = status === "running" || operatorWait.state === "present" || (isTerminalQueueStatus(status) && status !== "interrupted");
   return {
     stepIds: pipeline.map(({ id }) => id),
     statusLine: pipeline.some(({ state, durationSec }) => state === "done" ? durationSec !== undefined : state !== "pending" || namesUpcoming),
