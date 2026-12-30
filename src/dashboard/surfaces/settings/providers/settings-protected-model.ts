@@ -42,30 +42,31 @@ function useProtectedVisit(scope: CommandExecutionScope | undefined, failed: rea
 function canVerifyReceipt(retained: NonNullable<ReturnType<typeof retainedProtectedAttempt>>, input: ProtectedInput) {
   const receipt = retained.state === "settled" && protectedReceipt(retained);
   const served = input.document?.protectedSettings;
-  return receipt && receipt.revision !== undefined && served?.state === "available" && served.readback.revision <= receipt.revision;
+  if (!receipt || receipt.revision === undefined || !served) return false;
+  return served.state === "unknown" || served.readback.revision <= receipt.revision;
 }
 
 function useAdoption(scope: CommandExecutionScope | undefined, retained: ReturnType<typeof retainedProtectedAttempt>,
   { save, input }: { save: SettingsSaveState; input: ProtectedInput },
-  adopt: (current: () => boolean, returning: AbortSignal | undefined, failed: (readFailed: boolean) => void) => Promise<void>) {
+  adopt: (current: () => boolean, returning: AbortSignal | undefined, failed: (readFailed: boolean) => void, again: boolean) => Promise<void>) {
   const ready = ownerRead(scope, retained, input);
   const request = retained?.request;
   type Check = { scope: typeof scope; request: typeof request; ready: typeof ready; readFailed?: boolean; read?: AbortController | undefined };
   const checking = useRef<Check>({ scope, request, ready });
   if (checking.current.scope !== scope || checking.current.request !== request || checking.current.ready !== ready) checking.current = { scope, request, ready };
   const active = checking.current;
-  const verify = () => {
+  const verify = (again: boolean) => {
     if (!request || !scope || active !== checking.current || active.read || (ready && active.readFailed === false)) return;
     const read = new AbortController();
     active.read = read;
     const failed = (readFailed: boolean) => { active.readFailed = readFailed; };
-    void adopt(() => active === checking.current && !read.signal.aborted, ready ? read.signal : undefined, failed).finally(() => {
+    void adopt(() => active === checking.current && !read.signal.aborted, ready ? read.signal : undefined, failed, again).finally(() => {
       if (active.read === read) active.read = undefined;
     });
   };
   const adopted = useEffectEvent(verify);
   useEffect(() => {
-    adopted();
+    adopted(false);
     return () => {
       active.read?.abort();
       active.read = undefined;
@@ -73,7 +74,7 @@ function useAdoption(scope: CommandExecutionScope | undefined, retained: ReturnT
   }, [active]);
   if (save.state !== "unconfirmed" || !retained) return;
   if (!ready && !sameAuthority(scope, retained.scope)) return { title: save.message, retry: undefined };
-  const retry = (!ready || active.readFailed) && canVerifyReceipt(retained, input) ? verify : undefined;
+  const retry = (!ready || active.readFailed) && canVerifyReceipt(retained, input) ? () => verify(true) : undefined;
   return { title: "Could not confirm the save", retry };
 }
 
@@ -139,10 +140,10 @@ export function useProtectedSettings(input: ProtectedInput, { pending: discardPe
   const submit = (name?: ProtectedSettingsName): void => { if (!deferredField) dispatch(name); };
   useProtectedAutosave(drafts, dispatch, available, { ready: !discardPending && input.readReady, explicitSave, deferredField, save });
   const visibleSave = pending.current !== undefined && attemptScope.current && !sameScope(scope, attemptScope.current) ? settingsScopeRecoveryState() : save;
-  const verification = useAdoption(scope, retained, { save: visibleSave, input }, async (current, returning, failed) => {
+  const verification = useAdoption(scope, retained, { save: visibleSave, input }, async (current, returning, failed, again) => {
     if (!binding || !retained || !live() || pending.current !== retained.request.commandId || (busy.current && attemptScope.current === scope)) return;
     await adoptRetained(binding, retained, settleUnknown, {
-      returning, current: () => current() && live() && pending.current === retained.request.commandId, read: input.readCurrent, accept: input.acceptReadback, release,
+      again, returning, current: () => current() && live() && pending.current === retained.request.commandId, read: input.readCurrent, accept: input.acceptReadback, release,
       unconfirmed: readFailed => {
         failed(readFailed);
         clearDraft(sentNames(retained.request));

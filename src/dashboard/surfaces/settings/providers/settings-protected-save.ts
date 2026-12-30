@@ -129,6 +129,7 @@ type Adoption = {
   current: () => boolean; read: ProtectedInput["readCurrent"]; accept: ProtectedInput["acceptReadback"];
   release: ReturnType<typeof createProtectedSaver>[2];
   unconfirmed: (readFailed: boolean) => void;
+  again: boolean;
   returning: AbortSignal | undefined;
 };
 
@@ -143,7 +144,11 @@ export async function adoptRetained(binding: DashboardCommandBinding, retained: 
   if (!after || !visit.current() || (!visit.returning && !current())) return;
   if (!attemptUnresolved(after) && after.outcome?.kind !== "confirmed") return visit.release(false, Object.keys(request.payload.entries));
   if (visit.returning) return verifyOwner(binding, after, visit);
-  if (attemptUnresolved(after)) return settleUnknown(request);
+  if (attemptUnresolved(after)) {
+    await settleUnknown(request);
+    if (visit.again && current()) visit.unconfirmed(false);
+    return;
+  }
   verifying.add(request);
   return verifyOwner(binding, after, visit);
 }
