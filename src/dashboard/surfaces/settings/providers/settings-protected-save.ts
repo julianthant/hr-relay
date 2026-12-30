@@ -64,14 +64,20 @@ function refreshConflict(input: ProtectedInput, outcome: CommandOutcome): void {
   if (outcome.kind === "conflict") void input.refresh().catch(() => undefined);
 }
 
+function whenVisible(run: () => void): void {
+  if (document.visibilityState === "hidden") document.addEventListener("visibilitychange", run, { once: true });
+  else run();
+}
+
 export function createProtectedSaver(binding: DashboardCommandBinding | undefined, input: ProtectedInput, [live, pending]: SaveRefs, [setSave, clearDraft, markFailed]: SaveSetters) {
   const release = (landed: boolean, names: readonly string[], unlanded?: Retained): void => {
     pending.current = undefined;
     const outcome = unlanded && binding?.executor.isCurrentAuthority(unlanded.scope) ? unlanded.outcome : undefined;
     const kept = outcome && markFailed(names.map(name => ProtectedSettingsNameSchema.parse(name))) ? outcome : undefined;
     setSave(kept ? commandSaveState(kept) : { state: "idle" });
-    if (kept) refreshConflict(input, kept);
-    else clearDraft(names);
+    if (!kept) clearDraft(names);
+    const settled = unlanded?.outcome;
+    if (settled) whenVisible(() => { if (live()) refreshConflict(input, settled); });
     if (!landed) input.onSaveProblem?.({ ...settingsSaveFailure(), title: "Credentials weren't saved" });
   };
   const settleUnknown = async (attempt: ProtectedReadbackAttempt): Promise<void> => {
