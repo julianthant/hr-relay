@@ -5,7 +5,7 @@ import { dirname, join, sep } from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import { afterEach, it, vi } from "vitest";
 import { adoptDisposableCopy } from "../../../scripts/profiles/copy-signin-clone.js";
-import { rebaseUpgradedCopy } from "../../../scripts/verify/disposable-clone-settings.js";
+import { adoptCopiedBrowserRoot, rebaseUpgradedCopy } from "../../../scripts/verify/disposable-clone-settings.js";
 import { copyDisposableProfile, rebindControlWorkspace } from "../../../scripts/verify/prelogin-rehearsal.js";
 import { runSecureEnvironmentBootstrap } from "../../../src/backend/app/bootstrap/secure-env-bootstrap.js";
 import { composeSelectedProfileStorage } from "../../../src/backend/app/composition/profile-runtime.js";
@@ -27,7 +27,8 @@ import type { ProfileRegistryDocument as Registry } from "../../../src/models/pr
 import { IsoInstantSchema } from "../../../src/rules/identity/ids.js";
 import { systemClock } from "../../../src/rules/time/clock.js";
 import { BOUND_FIXTURE_SIGN_IN, createBoundProfileFixture } from "../../support/helpers/admission-fixture.js";
-import { activeState, assertSettingsWrites, holdAdmission, ineligible, prepareSchema65, queueCopiedRuns, replaceUpgradeBackup, saveSettings, upgradeBackup, withPerson }
+import { activeState, assertSettingsWrites, holdAdmission, ineligible, syntheticManifest as manifest, outsideSettings, prepareSchema65, queueCopiedRuns,
+  replaceUpgradeBackup, type SavedPath, savedPaths, saveSettings, upgradeBackup, withPerson }
   from "../../support/helpers/backend/copied-profile-settings.js";
 import { persistRegistry, seedHistoricalProfile } from "../../support/helpers/backend/historical-profile.js";
 import { storageTree } from "../../support/helpers/integration/storage-recovery-fixture.js";
@@ -185,21 +186,6 @@ it.each(["update", "logout"] as const)("stops the reopen of an adjusted copy wit
     assert.equal(admission.state === "draining" && admission.hold, hold);
   });
 });
-const savedPaths = ["reportsDir", "downloadsDir", "onboardingDocsDir", "i9CheckTrackerPath", "duoExtensionDir"] as const;
-type SavedPath = typeof savedPaths[number];
-const manifest = JSON.stringify({ manifest_version: 3, name: "synthetic" });
-function outsideSettings(directory: string, keys: readonly SavedPath[]) {
-  mkdirSync(directory, { mode: 0o700 });
-  const paths: Partial<Record<SavedPath, string>> = {};
-  for (const key of keys) {
-    const target = join(directory, key === "i9CheckTrackerPath" ? "tracker.xlsx" : key);
-    paths[key] = target;
-    if (key === "i9CheckTrackerPath") writeFileSync(target, "original");
-    else mkdirSync(target, { mode: 0o700 });
-    if (key === "duoExtensionDir") writeFileSync(join(target, "workflow-manifest.json"), manifest, { mode: 0o600 });
-  }
-  return paths;
-}
 const overrides = [...savedPaths, "all"] as const;
 const refusals = overrides.flatMap(key => ["first start", "reopen"].map(stage => ({ key, stage })));
 it.each(refusals)("refuses external $key on $stage before activation or access to the target", async ({ key, stage }) => {
@@ -346,6 +332,16 @@ async function upgradeSource(source: Source): Promise<void> {
     { hostFacts: { primaryDisplay: null }, clock: systemClock });
   assert.equal(report.state, "upgraded");
 }
+const copyTarget = (person: RuntimeAdmission, root: string) => ({
+  person, workspace: join(root, "copy"), sourceWorkspace: launch.installedApplicationDataWorkspace(hostAt(root), "development"), host: hostConfigFacts({}), owner: "copy-signin",
+});
+function assertUnpreparedRefusal(machine: RuntimeAdmission, profileId: string, root: string): void {
+  withPerson(machine, profileId, person => {
+    const target = copyTarget(person, root);
+    const adopt = () => adoptCopiedBrowserRoot(target);
+    assertSettingsWrites(() => assert.throws(adopt, { message: "copy-signin-external-settings-path-refused" }), 0, 0);
+  });
+}
 const outsideReports = (workspace: string) => outsideSettings(join(dirname(workspace), "copy-external"), ["reportsDir"]);
 it("upgrades a cold copy with two registered owners and refuses selection at the opener", async () => {
   let original: ReturnType<typeof activeState>, registry: Registry, upgraded: ReturnType<typeof activeState>;
@@ -396,9 +392,14 @@ it("clears outside saved paths once after the copy's own upgrade and leaves the 
     const source = storageTree(installed), external = storageTree(outside);
     await withoutAccess(outside, async () => {
       await start(machine => {
-        upgradeBackup(machine, profileId);
-        const before = readActive(machine, profileId);
+        const { manifestPath } = upgradeBackup(machine, profileId), backup = storageTree(dirname(manifestPath));
+        const before = readActive(machine, profileId), record = before.upgrades.at(-1);
+        assert.equal(startupStandingForProfile(machine.lifetime, profileId)?.standing, "open");
+        assert.ok(record?.phase === "settled" && record.backup.manifestPath === manifestPath);
         assert.equal(before.saved.paths?.reportsDir, join(outside, "reportsDir"));
+        assertUnpreparedRefusal(machine, profileId, root);
+        assert.deepEqual(readActive(machine, profileId), before);
+        assert.deepEqual(storageTree(dirname(manifestPath)), backup);
         adoptDisposableCopy(machine);
         const after = readActive(machine, profileId);
         assert.deepEqual(after.saved.paths, { downloadsDir: join(workspace, "kept") });
@@ -513,8 +514,7 @@ const gates: readonly Gate[] = [
     } })),
   { when: "a valid backup differs from the recorded upgrade digest", refusal: "copy-signin-upgrade-backup-unverified", close({ machine, profileId, root }) {
     return withPerson(machine, profileId, person => {
-      const restore = replaceUpgradeBackup(person, execute), sourceWorkspace = launch.installedApplicationDataWorkspace(hostAt(root), "development");
-      const target = { person, workspace: join(root, "copy"), sourceWorkspace, host: hostConfigFacts({}), owner: "copy-signin" };
+      const restore = replaceUpgradeBackup(person, execute), target = copyTarget(person, root);
       assert.throws(() => assertSettingsWrites(() => rebaseUpgradedCopy(target), 0, 0), (error: unknown) =>
         error instanceof Error && error.message === "copy-signin-upgrade-backup-unverified" && error.cause instanceof Error && error.cause.message === "copy-upgrade-backup-mismatch");
       return restore;

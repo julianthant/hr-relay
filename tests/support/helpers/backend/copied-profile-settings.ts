@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { createHash, randomUUID } from "node:crypto";
-import { readdirSync, readFileSync, writeFileSync } from "node:fs";
+import { mkdirSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { vi } from "vitest";
 import type { AuthorityRepositories } from "../../../../src/backend/storage/sqlite/authority-repositories.js";
@@ -202,4 +202,20 @@ export function upgradeBackup(machine: RuntimeAdmission, profileId: string) {
   }).filter(backup => backup.schemaVersion === 65);
   assert.equal(backups.length, 1);
   return backups[0];
+}
+
+export const savedPaths = ["reportsDir", "downloadsDir", "onboardingDocsDir", "i9CheckTrackerPath", "duoExtensionDir"] as const;
+export type SavedPath = typeof savedPaths[number];
+export const syntheticManifest = JSON.stringify({ manifest_version: 3, name: "synthetic" });
+export function outsideSettings(directory: string, keys: readonly SavedPath[]) {
+  mkdirSync(directory, { mode: 0o700 });
+  const paths: Partial<Record<SavedPath, string>> = {};
+  for (const key of keys) {
+    const target = join(directory, key === "i9CheckTrackerPath" ? "tracker.xlsx" : key);
+    paths[key] = target;
+    if (key === "i9CheckTrackerPath") writeFileSync(target, "original");
+    else mkdirSync(target, { mode: 0o700 });
+    if (key === "duoExtensionDir") writeFileSync(join(target, "workflow-manifest.json"), syntheticManifest, { mode: 0o600 });
+  }
+  return paths;
 }
