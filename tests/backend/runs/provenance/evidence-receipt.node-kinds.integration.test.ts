@@ -10,6 +10,7 @@ import {
 import { RunRecordSchema, type RunRecord } from "../../../../src/models/run/record.js";
 import type { RunResultRecord } from "../../../../src/models/run/result.js";
 import type { RunEvidenceReceipt } from "../../../../src/models/trust/evidence.js";
+import { FingerprintSchema } from "../../../../src/rules/identity/ids.js";
 import { canonicalJsonStringify } from "../../../../src/rules/validation/canonical-json.js";
 import { SeparationsKualiFinalizationCanonicalInput } from "../../../../src/workflows/separations/steps/kuali-finalization/step.js";
 import { HASH_B as CONFIG_FINGERPRINT } from "../../../support/fixtures/phase1c-contract-fixtures.js";
@@ -30,6 +31,15 @@ import {
 function assertWholeReceipt(receipt: RunEvidenceReceipt, expectedSha256: string): void {
   const digest = createHash("sha256").update(canonicalJsonStringify(receipt)).digest("hex");
   assert.equal(digest, expectedSha256, "canonical receipt bytes changed");
+}
+
+function assertPersonLookupV4Bytes(receipt: RunEvidenceReceipt, expectedSha256: string): void {
+  assert.equal(receipt.descriptorFingerprint, "236e6662ffbed3a93213d352ded2a7d118ff5685b19d1044cd7e564a31e806ca");
+  const v4Receipt = Object.freeze({
+    ...receipt,
+    descriptorFingerprint: FingerprintSchema.parse("8826a4321925a8f0f36ce2df5ab29295a551bb1b97f9f5380cb1f72f6b592e80"),
+  });
+  assertWholeReceipt(v4Receipt, expectedSha256);
 }
 
 function withFixedConfig(run: RunRecord, result: RunResultRecord | undefined) {
@@ -72,7 +82,8 @@ it("pins the whole receipt for an operator-asserted node", async () => {
 
     const assertion = receipt.verification.find(row => row.obligation === `node.${omissions.ASSERTED_NODE}`);
     assert.equal(assertion?.verdict, "present");
-    assertWholeReceipt(receipt, "262728d3b834b0ae06a503bab38dd86e8c57104f11ea6a83cafb6259b313fbfa");
+    assertPersonLookupV4Bytes(receipt, "262728d3b834b0ae06a503bab38dd86e8c57104f11ea6a83cafb6259b313fbfa");
+    assertWholeReceipt(receipt, "c2a00b2c58999a5d941a92135f4f3fcfafe64790ef5c3a1b328de3503b383b54");
   } finally {
     await omissions.cleanup();
   }
@@ -90,7 +101,8 @@ it("pins the whole receipt for checkpoint reuse across claims", async () => {
 
     const reused = receipt.reuse.find(row => row.kind === "checkpoint");
     assert.equal(reused?.ageMs, 272_000);
-    assertWholeReceipt(receipt, "6da6c5ef0a4b8fedacaa805a7de5db80355cc67e3a39b713d80537214838002e");
+    assertPersonLookupV4Bytes(receipt, "6da6c5ef0a4b8fedacaa805a7de5db80355cc67e3a39b713d80537214838002e");
+    assertWholeReceipt(receipt, "25163765f0fb17884d56f96118f8f35b57943cdfe7753f8005031ae1408d43b7");
   } finally {
     await closePersonLookupReceiptDatabase(database);
   }
@@ -111,7 +123,8 @@ it("pins the whole receipt for a terminal failure", async () => {
     });
 
     assert.deepEqual(receipt.failure, { state: "present", value: failureId });
-    assertWholeReceipt(receipt, "9758660a9d858870be0480b0c241b18395fe55d2bca58086055a9af6382f0d88");
+    assertPersonLookupV4Bytes(receipt, "9758660a9d858870be0480b0c241b18395fe55d2bca58086055a9af6382f0d88");
+    assertWholeReceipt(receipt, "dfbfef831e59a2849c5f628b9e42844d72de1f03a09f836871ac3225086f7d62");
   } finally {
     await world.dispose();
   }
