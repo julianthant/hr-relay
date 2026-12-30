@@ -411,8 +411,10 @@ owns durable creation, operator provenance and source binding.
 
 Run detail may mark one step in `timeline.steps` with `childWait: true` for the header attempt.
 A marked active step on a running parent waits for children. A marked blocked step on a blocked
-parent waits for a child issue to clear. The marker requires a unique match by parallel step key or member
-node ID. It can return to an earlier step after a retry. Ready parents, cancellations, stale attempts, changed
+parent waits for a child issue to clear. One authority snapshot must link the waiting child
+through current delegation groups to a single timeline step. Parallel members may share that step.
+While retries span several steps, none gets the marker. Once only one step still waits, it gets the
+marker even if another step started the refresh. Ready parents, cancellations, stale attempts, changed
 workflow contracts and unconfirmed matches omit it. Step state alone cannot establish a child wait. Older snapshots
 may omit the marker. Strict clients that lack this field reject marked details and run panels,
 so the dashboard and backend must ship together.

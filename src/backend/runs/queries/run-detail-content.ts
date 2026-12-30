@@ -1,3 +1,4 @@
+import { delegationReadiness, type DelegationReadiness } from "../../../rules/workflow/dependencies.js";
 import { UNAVAILABLE_WORKFLOW_ID } from "../../../models/dashboard/projection.js";
 import { privateRunTitle } from "../projections/served-run-projection.js";
 import { readStoredRunTitle } from "./stored-run-read.js";
@@ -95,12 +96,63 @@ export function detailHeader(facts: DetailFacts, admission: ReturnType<RunDetail
   };
 }
 
-function hasChildWait({ authority, row, delegationWait, deps, descriptorView }: DetailFacts) {
-  if (delegationWait == null || authority.lifecycle.state !== "queued" || authority.cancelRequested
-    || descriptorView?.version !== authority.envelope.descriptorVersion || descriptorView.contractFingerprint !== authority.envelope.contractFingerprint
-    || row?.attempt !== authority.envelope.attempt) return false;
-  const readiness = deps.authority.delegationReadiness?.(authority.envelope.runId, "join");
-  return readiness?.state === (delegationWait.state === "blocked" ? "blocked" : "waiting");
+type Dependencies = NonNullable<RunDetailQueryDeps["canonical"]>["database"]["authority"]["dependencies"];
+type CurrentGroup = ReturnType<Dependencies["groups"]>[number];
+
+function groupWaits({ manifest, group }: CurrentGroup, deps: RunDetailQueryDeps, dependencies: Dependencies) {
+  const waits: DelegationReadiness[] = [delegationReadiness(manifest, group.children, "join")];
+  for (const { child } of group.children) {
+    const current = deps.authority.getRun(child.envelope.runId);
+    if (current?.envelope.runId !== child.envelope.runId || current.version !== child.version || current.envelope.attempt !== child.envelope.attempt) return;
+    if (child.lifecycle.state === "terminal" && child.lifecycle.outcome === "cancelled") return;
+    waits.push(dependencies.readiness(child.envelope.runId, "join"));
+  }
+  return waits.filter(wait => wait.state !== "ready");
+}
+
+function uniqueCategory(timeline: DetailFacts["timeline"], nodeId: string) {
+  const matches = timeline?.filter(category => category.key === nodeId || category.nodes.some(node => node.id === nodeId));
+  if (matches?.length !== 1) return;
+  const owner = matches[0];
+  if (owner?.nodes.filter(node => node.id === nodeId).length !== 1
+    || timeline?.filter(category => category.key === owner.key).length !== 1) return;
+  return owner;
+}
+
+function currentAttempt({ authority, descriptorView, row }: DetailFacts) {
+  return authority.lifecycle.state === "queued" && !authority.cancelRequested
+    && descriptorView?.version === authority.envelope.descriptorVersion && descriptorView.contractFingerprint === authority.envelope.contractFingerprint
+    && row?.attempt === authority.envelope.attempt;
+}
+
+function waitingCategory(facts: DetailFacts) {
+  const { authority, delegationWait, deps, runId } = facts;
+  if (delegationWait == null || !currentAttempt(facts)) return;
+  const repositories = deps.canonical?.database.authority;
+  if (repositories === undefined || repositories.runs.get(runId)?.version !== authority.version) return;
+  const readiness = deps.authority.delegationReadiness?.(runId, "join");
+  if (readiness === undefined || readiness.state === "ready") return;
+  if ((readiness.state === "blocked") !== (delegationWait.state === "blocked")) return;
+  const owner = currentOwner(repositories.dependencies, readiness, facts);
+  if (authority.delegationRefresh === undefined && uniqueCategory(facts.timeline, delegationWait.nodeId) !== owner) return;
+  return owner;
+}
+
+function currentOwner(dependencies: Dependencies, readiness: Exclude<DelegationReadiness, { state: "ready" }>,
+  { deps, timeline, runId }: DetailFacts) {
+  let owner: ReturnType<typeof uniqueCategory>;
+  let confirmed = false;
+  for (const entry of dependencies.groups(runId)) {
+    if (entry.manifest.join === "none") continue;
+    const waits = groupWaits(entry, deps, dependencies);
+    if (waits === undefined) return;
+    if (waits.length === 0) continue;
+    const category = uniqueCategory(timeline, entry.group.invocation.nodeId);
+    if (category === undefined || owner !== undefined && owner !== category) return;
+    owner = category;
+    if (waits.some(wait => wait.state === readiness.state && wait.childRunId === readiness.childRunId)) confirmed = true;
+  }
+  return confirmed ? owner : undefined;
 }
 
 export function detailTimeline(facts: DetailFacts, events: ReturnType<typeof projectDetailEvents>) {
@@ -118,7 +170,8 @@ export function detailTimeline(facts: DetailFacts, events: ReturnType<typeof pro
         replaySource: replayPresentation(authority, { readReplayEvent,
           readRunResult: runId => evidence.readRunResult?.(runId) }, readCheckpoints),
         wait: delegationWait,
-        childWait: hasChildWait(facts),
+        cancelling: authority.cancelRequested === true,
+        childWait: waitingCategory(facts),
         typed: canonical === undefined ? new Map() : projectTypedSteps(authority, canonical.descriptors.resolve(authority.envelope.workflow)),
         referenceReviews,
       }),
