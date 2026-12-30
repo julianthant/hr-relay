@@ -19,6 +19,7 @@ function recordedOutcome({ request, result }: RecordedStart, command: LaunchFina
 
 async function lookUp(command: LaunchFinalCommand, { binding, wanted, unanswered }: StartLookup, waits: readonly number[]): Promise<CommandOutcome | undefined> {
   const read = async (signal: AbortSignal) => {
+    if (!wanted()) return undefined;
     const current = binding();
     if (current === undefined || current.scope.actorId !== command.requestedBy) throw new Error("RUN_LAUNCH_AUTHORITY_UNAVAILABLE");
     return current.authority.epoch.client.startCommandResult(command.commandId, signal);
