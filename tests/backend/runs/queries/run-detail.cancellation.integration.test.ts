@@ -261,7 +261,8 @@ it("marks the parallel owner while its children have no settled spans", async ()
   assert.equal((await f.execution.step(f.run, world.SIGNAL)).outcome.state, "yielded-delegation");
   const detail = detailOf(f);
   assert.deepEqual(detail.timeline.steps?.map(step => [step.key, step.state, step.childWait]), [["lookups", "active", true]]);
-  assert.ok(detail.timeline.steps?.[0]?.members.every(member => member.state === "pending"));
+  assert.deepEqual(detail.timeline.steps?.[0]?.members.map(member => [member.nodeId, member.state]),
+    [["lookups", "done"], ["left", "pending"], ["right", "pending"]]);
 });
 
 it("marks a blocked delegation through the waiting parent", async () => {
