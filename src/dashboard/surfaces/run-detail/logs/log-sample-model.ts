@@ -4,6 +4,7 @@ import type { ActionDescriptorWire } from "../../../../models/dashboard/actions.
 import { batchMemberRetryAction } from "../../../app/commands/command-dispatch.js";
 import { formatTimeWithSeconds } from "../../../lib/date-format.js";
 import { useDashboardClient, useDashboardCommandBinding } from "../../../state/client-context-model.js";
+import { READ_ONLY_REASONS } from "../../../state/dashboard-access-model.js";
 import { useRunWiring, type RunWiringConfirm } from "../../../state/run-wiring-adapter.js";
 import type { RunLogProjection, RunLogSnapshot } from "../../../state/run-log-adapter.js";
 import type { DashboardActionHandler } from "../../shared/actions/actions.js";
@@ -11,7 +12,7 @@ import { SYSTEM_NAME } from "../../../../models/dashboard/status-vocabulary.js";
 import { linkedRunEntries } from "../linked-runs-model.js";
 import { withoutRepeatedFacts, type LogDecisionCommand, type LogStep, type UnconfirmedAnswer } from "./log-feed-model.js";
 import type { LogDecisionHandler } from "./log-feed-entry.js";
-import { isCancelOption } from "./log-decision-model.js";
+import { isCancelOption, type LogDecision } from "./log-decision-model.js";
 import { claimedLogView, type ClaimedLogView } from "./duo-wait-model.js";
 import { rerunAction, type LogSelection } from "./log-selection-model.js";
 import { pauseTimeline, runStatusTimeline } from "./log-timeline-model.js";
@@ -90,9 +91,12 @@ function failureRerun(failure: RunResource["failure"], selection: LogSelection, 
   return rerunAction(selection, onAction);
 }
 
-function disableCommands(steps: readonly LogStep[], navigationId: string | undefined): readonly LogStep[] {
-  return steps.map(step => ({ ...step, entries: step.entries.map(entry =>
-    entry.kind === "decision" && entry.id !== navigationId ? { ...entry, disabled: true } : entry) }));
+function disableCommands(steps: readonly LogStep[], navigationId: string | undefined, sample: boolean): readonly LogStep[] {
+  return steps.map(step => ({ ...step, entries: step.entries.map(entry => {
+    if (entry.kind !== "decision" || entry.id === navigationId) return entry;
+    const decision: LogDecision = sample && entry.decision.state === "parked" ? { ...entry.decision, preview: true } : entry.decision;
+    return { ...entry, decision, disabled: true };
+  }) }));
 }
 
 function disableRetry(steps: readonly LogStep[], id: string | undefined): readonly LogStep[] {
@@ -142,14 +146,15 @@ export function useRunCommands({ selection, resource, binding, onAction, steps }
 }) {
   const { row } = selection;
   const writable = binding?.scope.readOnlyReason === undefined;
+  const sample = binding?.scope.readOnlyReason === READ_ONLY_REASONS.sample;
   const target = useMemo(() => ({ runId: row.runId, expectedVersion: row.rowRevision }), [row.runId, row.rowRevision]);
   const retry = retryActionOf(row, resource);
   const batchRetry = batchMemberRetryAction(row);
   const failure = row.parent === null && batchRetry === undefined && resource.failure?.decision?.type === "failed-retryable" ? resource.failure : undefined;
   const rerun = useMemo(() => failureRerun(failure, selection, onAction), [failure, selection, onAction]);
   const blocked = rerun === undefined ? failure?.failureId : undefined;
-  const visibleSteps = useMemo(() => writable ? disableRetry(steps, blocked) : disableCommands(steps, rerun === undefined ? undefined : failure?.failureId),
-    [steps, blocked, writable, rerun, failure?.failureId]);
+  const visibleSteps = useMemo(() => writable ? disableRetry(steps, blocked) : disableCommands(steps, rerun === undefined ? undefined : failure?.failureId, sample),
+    [steps, blocked, writable, sample, rerun, failure?.failureId]);
   const { command, commandEntryId, replay } = resource;
   const unconfirmed = useMemo(() => unconfirmedAnswer(command, replay), [command, replay]);
   const shown = useMemo(() => placeCommand(visibleSteps, commandEntryId, command === undefined || command.state === "uncertain" || command.replaying ? undefined

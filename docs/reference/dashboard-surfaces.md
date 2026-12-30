@@ -437,6 +437,9 @@ Blank. Continue anyway answers the review. Cancel run uses the served queue acti
 An interrupted run is served as a line without options. Logs end with Run interrupted and its
 time. The run header and the Queue row offer Rerun from the served row actions.
 
+The read-only sample shows an unanswered parked question as a preview: its title, context, findings and
+earlier-run link, without an answer form or buttons.
+
 A served parked decision asks `Did the <record> save in <system>?` with the record, system and
 next step declared per write task in the decision catalog. Check again appears only when the held
 `check-parked-write` read is served. Saved sends `answer-parked-write`; the server validates the
