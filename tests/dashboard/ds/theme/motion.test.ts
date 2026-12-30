@@ -1,6 +1,6 @@
+// @vitest-environment jsdom
 import { createPersonPreferences } from "../../../../src/dashboard/state/person-preferences-model.js";
 import { PersonPreferencesContext } from "../../../../src/dashboard/lib/person-preferences.js";
-// @vitest-environment jsdom
 import assert from "node:assert/strict";
 import { act, createElement } from "react";
 import { createRoot } from "react-dom/client";
@@ -37,4 +37,80 @@ it("synchronizes person-scoped consumers and ignores origin-wide motion preferen
     assert.equal(values[2]?.problem, undefined);
     assert.equal(localStorage.getItem("relay.animations"), "off");
   } finally { vi.restoreAllMocks(); await act(async () => root.unmount()); host.remove(); localStorage.clear(); }
+});
+
+it("shares one capture pair across Appearance visits until the last motion consumer leaves", async () => {
+  const preferences = createPersonPreferences("preview");
+  function Consumer() {
+    useHubMotion(preferences);
+    return null;
+  }
+  const host = document.createElement("div");
+  const button = document.createElement("button");
+  const other = document.createElement("button");
+  document.body.append(host, button, other);
+  const root = createRoot(host);
+  const added = vi.spyOn(document, "addEventListener");
+  const removed = vi.spyOn(document, "removeEventListener");
+  const render = async (...keys: string[]) => {
+    await act(async () => root.render(keys.map(key => createElement(Consumer, { key }))));
+  };
+  const check = (starts: number, stops: number) => {
+    for (const event of ["pointerdown", "keydown"]) {
+      const registrations = added.mock.calls.filter(([name, , capture]) => name === event && capture === true);
+      assert.equal(registrations.length, starts);
+      assert.equal(removed.mock.calls.filter(([name, listener, capture]) =>
+        name === event && capture === true && registrations.some(([, original]) => listener === original)).length, stops);
+    }
+  };
+  const pointer = () => button.dispatchEvent(new Event("pointerdown", { bubbles: true }));
+  const keyboard = () => document.dispatchEvent(new KeyboardEvent("keydown", { key: "Tab", bubbles: true }));
+  const html = document.documentElement;
+  try {
+    await render("app");
+    check(1, 0);
+    for (const enabled of [false, true]) {
+      await render("app", "appearance");
+      await act(async () => { await preferences.change({ "preferences.animations": { set: enabled } }); });
+      check(1, 0);
+      assert.equal(html.dataset.motion, enabled ? "on" : "off");
+      button.focus();
+      pointer();
+      assert.equal(html.dataset.hubInput, "pointer");
+      assert.ok(document.activeElement !== button);
+      other.focus();
+      pointer();
+      assert.ok(document.activeElement === other);
+      await render("app");
+      check(1, 0);
+      keyboard();
+      assert.equal(html.dataset.hubInput, "keyboard");
+      assert.ok(document.activeElement === other);
+    }
+    await render("app", "appearance");
+    await render("appearance");
+    check(1, 0);
+    button.focus();
+    pointer();
+    assert.ok(document.activeElement !== button);
+    await render();
+    check(1, 1);
+    keyboard();
+    assert.equal(html.dataset.hubInput, "pointer");
+    button.focus();
+    pointer();
+    assert.ok(document.activeElement === button);
+    await render("standalone");
+    check(2, 1);
+    keyboard();
+    assert.equal(html.dataset.hubInput, "keyboard");
+    await render();
+    check(2, 2);
+  } finally {
+    await act(async () => root.unmount());
+    vi.restoreAllMocks();
+    host.remove();
+    button.remove();
+    other.remove();
+  }
 });
