@@ -121,6 +121,50 @@ it('keeps the failed status beside uncertain sync recovery and only reads the pe
   assert.deepEqual(notifications(), []);
 });
 
+it('replaces only the same sheet refusal when Retry confirms a Sync, and none when Retry confirms a Pin', async () => {
+  const options: { sync?: 'fail' } = { sync: 'fail' };
+  const { client, actions } = sheetsStoryServer(options);
+  const reply: { lost?: boolean; record?: Awaited<ReturnType<DashboardClient['workbookLibraryAction']>> } = {};
+  await mount({
+    ...client,
+    workbookLibraryAction: async (...args) => {
+      const record = await client.workbookLibraryAction(...args);
+      if (!reply.lost) return record;
+      reply.record = record;
+      throw new TypeError('Failed to fetch');
+    },
+    workbookLibraryActionStatus: async (...args) => reply.record && !reply.lost
+      ? { state: 'recorded', record: reply.record }
+      : client.workbookLibraryActionStatus(...args),
+  });
+  const remedy = 'Choose a supported workbook';
+  const retry = () => document.querySelector<HTMLButtonElement>('li[data-sheet="linked"] [data-notice] button[aria-label="Retry"]');
+  async function confirmLost(send: () => Promise<void>) {
+    reply.lost = true;
+    await send();
+    await vi.waitFor(() => assert.ok(retry()));
+    reply.lost = false;
+    await click(retry());
+    await vi.waitFor(() => assert.ok(!retry()));
+    reply.record = undefined;
+  }
+  await sync('Hiring tracker.xlsx');
+  await sync('Department roster.xlsx', 'Sync now');
+  assert.deepEqual(notifications(), [remedy, remedy]);
+  await confirmLost(() => click(document.querySelector<HTMLElement>('button[aria-label="Pin Hiring tracker.xlsx"]')));
+  await vi.waitFor(() => assert.deepEqual(notifications().sort(), ['Change confirmed', remedy, remedy]));
+  delete options.sync;
+  await confirmLost(() => sync('Hiring tracker.xlsx'));
+  await vi.waitFor(() => assert.deepEqual(notifications().sort(), ['Change confirmed', 'Change confirmed', remedy]));
+  const alert = () => document.querySelector('[data-slot="toast"][role="alert"]:not([data-ending-style])');
+  const kept = alert();
+  options.sync = 'fail';
+  await sync('Department roster.xlsx', 'Sync now');
+  await vi.waitFor(() => assert.ok(alert() && alert() !== kept));
+  assert.deepEqual(notifications().sort(), ['Change confirmed', 'Change confirmed', remedy]);
+  assert.deepEqual(actions.map(action => action.change.kind), ['sync', 'sync', 'pin', 'sync', 'sync']);
+});
+
 it('reports one refused sync after navigation and shows the stored failure to a new observer without another alert', async () => {
   const relay = await world.open();
   const { client } = relay;
