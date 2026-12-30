@@ -77,7 +77,7 @@ function MemberStatusCell({ view, word, surface, actions, onAction }: {
   return <td className={cn(dsText.meta, "relative w-px whitespace-nowrap py-[var(--ds-space-hair)] pl-[var(--ds-space-tight)] pr-[var(--ds-space-cozy)] text-right", view.tone)}>
     <span className="queue-row-end">
       {word !== undefined && <Tooltip content={view.warning} variant="wrap"><span data-queue-member-word=""
-        data-done={done || undefined} data-cancelled={view.status === "cancelled" || undefined}
+        data-done={done || undefined} data-cancelled={(view.warning === undefined && view.status === "cancelled") || undefined}
         className="inline-flex items-center justify-end gap-[var(--ds-space-tight)]">{view.preview
           ? <span aria-hidden className="size-1.5 rounded-full bg-current" /> : <Icon aria-hidden className={view.iconClass} />}{word}</span></Tooltip>}
       {surface?.workflowUnavailable === true && <span className="ml-2">{UNAVAILABLE_WORKFLOW_LABEL}</span>}
