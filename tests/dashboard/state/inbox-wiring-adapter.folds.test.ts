@@ -73,3 +73,19 @@ it("keeps the same failure of two people with one displayed name as two items", 
   const first = failed("00000000-0000-4000-8000-0000000000f1", "a"), other = failed("00000000-0000-4000-8000-0000000000f2", "b"), again = failed("00000000-0000-4000-8000-0000000000f3", "a");
   assert.deepEqual(inboxRows.foldRows([first, other, again]).map(group => group.map(entry => entry.notificationId.slice(-2))), [["f1", "f3"], ["f2"]]);
 });
+
+it("keeps failures of runs known only by their workflow label apart by run and failure text unless one person is proven", () => {
+  const unnamed = (n: number, run: string, summary: string, personKey?: string) => row("run-failed", {
+    notificationId: `00000000-0000-4000-8000-0000000000d${n}`, title: "Run failed", summary,
+    context: { state: "available", subject: "Separations", workflow: "Separations" },
+    link: { kind: "failure", runId: run, failureId }, ...(personKey === undefined ? {} : { personKey }),
+  });
+  const groups = (personKey?: string) => inboxRows.foldRows([
+    unnamed(1, LIVE, "UCPath could not be reached.", personKey),
+    unnamed(2, DRY, "UCPath could not be reached.", personKey),
+    unnamed(3, LIVE, "UCPath could not be reached.", personKey),
+    unnamed(4, LIVE, "Kuali could not be reached.", personKey),
+  ]).map(group => group.map(entry => entry.notificationId.slice(-2)));
+  assert.deepEqual(groups(), [["d1", "d3"], ["d2"], ["d4"]]);
+  assert.deepEqual(groups(`eid:${"a".repeat(64)}`), [["d1", "d2", "d3"], ["d4"]]);
+});

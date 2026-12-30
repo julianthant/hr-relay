@@ -4,6 +4,7 @@ import { act, createElement, type ComponentProps } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { TooltipProvider } from "@radix-ui/react-tooltip";
 import { afterEach, expect, it, vi } from "vitest";
+import { SearchPalette } from "../../../../../src/dashboard/surfaces/shell/search/search-palette.js";
 import { RailSearch } from "../../../../../src/dashboard/surfaces/shell/search/navbar-view.js";
 
 Reflect.set(globalThis, "IS_REACT_ACT_ENVIRONMENT", true);
@@ -108,6 +109,35 @@ it("asks for the next page of runs when the list is scrolled near its end", asyn
   assert.equal(more.mock.calls.length, 1);
 });
 
+it.each(["All", "Runs"])("ignores near-end scrolls delivered while hidden under %s", async filter => {
+  const more = vi.fn();
+  await openWithMore(more);
+  const list = document.querySelector<HTMLElement>(".search-palette-list")!;
+  Object.defineProperties(list, { scrollHeight: { value: 1000 }, clientHeight: { value: 200 } });
+  await act(async () => filterButton(filter).click());
+  assert.equal(filterButton(filter).getAttribute("aria-pressed"), "true");
+  const visibility = vi.spyOn(document, "visibilityState", "get");
+  const change = (state: DocumentVisibilityState) => act(async () => {
+    visibility.mockReturnValue(state);
+    document.dispatchEvent(new Event("visibilitychange"));
+  });
+  const scroll = () => act(async () => {
+    list.dispatchEvent(new Event("scroll"));
+  });
+  try {
+    list.scrollTop = 700;
+    await change("hidden");
+    await scroll();
+    assert.equal(more.mock.calls.length, 0);
+    await change("visible");
+    assert.equal(more.mock.calls.length, 0);
+    await scroll();
+    assert.equal(more.mock.calls.length, 1);
+  } finally {
+    visibility.mockRestore();
+  }
+});
+
 it("says how many runs matched and opens all of them", async () => {
   await openWithMore(vi.fn());
   const mark = document.querySelector('[data-run-mark="verifiedDone"]');
@@ -126,6 +156,51 @@ it("asks for the next page itself when the Runs list does not overflow", async (
   assert.equal(more.mock.calls.length, 0);
   await act(async () => { [...document.querySelectorAll<HTMLButtonElement>(".search-palette-chips button")].find(button => button.textContent === "Runs")!.click(); });
   assert.equal(more.mock.calls.length, 1);
+});
+
+it.each(["resume", "close", "replace query", "replace cursor", "overflow"])("defers automatic Runs paging after a delayed page settles hidden: %s", async scenario => {
+  const visibility = vi.spyOn(document, "visibilityState", "get").mockReturnValue("visible");
+  const page = Promise.withResolvers<void>();
+  const first = vi.fn(() => page.promise.then(() => render(next)));
+  const next = vi.fn();
+  const replacement = vi.fn();
+  const workflows: ComponentProps<typeof SearchPalette>["workflows"] = [];
+  root = createRoot(document.body.appendChild(document.createElement("div")));
+  const render = (more: () => void, open = true, query = ""): void => root?.render(createElement(SearchPalette, {
+    open, query, workflows, onOpenChange: vi.fn(), onQuery: vi.fn(), notice: "", onCloseAutoFocus: vi.fn(),
+    handlers: { onAction: vi.fn(), onWorkflow: vi.fn(), onRun: vi.fn() },
+    data: { today: "2026-08-03", counts: {}, results: more === first ? [run(1)] : [run(1), run(2)], totalMatches: 4, more },
+  }));
+  const change = (state: DocumentVisibilityState) => act(async () => {
+    visibility.mockReturnValue(state);
+    document.dispatchEvent(new Event("visibilitychange"));
+  });
+  try {
+    await act(async () => render(first));
+    await act(async () => filterButton("Runs").click());
+    assert.equal(first.mock.calls.length, 1);
+    await change("hidden");
+    await act(async () => {
+      page.resolve();
+      await page.promise;
+    });
+    assert.equal(next.mock.calls.length, 0);
+    await change("hidden");
+    if (scenario === "close") await act(async () => render(next, false));
+    if (scenario === "replace query") await act(async () => render(replacement, true, "subject"));
+    if (scenario === "replace cursor") await act(async () => render(replacement));
+    if (scenario === "overflow") Object.defineProperty(document.querySelector("[cmdk-list]")!, "scrollHeight", { value: 400 });
+    assert.equal(next.mock.calls.length, 0);
+    assert.equal(replacement.mock.calls.length, 0);
+    await change("visible");
+    await change("hidden");
+    await change("visible");
+    assert.equal(first.mock.calls.length, 1);
+    assert.equal(next.mock.calls.length, scenario === "resume" ? 1 : 0);
+    assert.equal(replacement.mock.calls.length, scenario === "replace query" || scenario === "replace cursor" ? 1 : 0);
+  } finally {
+    visibility.mockRestore();
+  }
 });
 
 it("is the shared search field and still a combobox driven by the arrow keys and Enter", async () => {

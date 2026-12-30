@@ -779,6 +779,7 @@ from `flow-graph-inputs.ts` and the invalid builder calls from `flow-graph-negat
 In `tests/support/helpers/dashboard/smoke/`,
 `state-rules.ts` registers the checks. `focus-rule.ts` walks the keyboard stops, `viewport-rule.ts`
 checks text clipping and `control-rules.ts` checks button colors and disabled controls.
+`focus-ring.ts` measures how far a focus outline reaches and which edges a clipping container cuts.
 The private `config/test-data.local.json` input is ignored. Runtime state and artifact roots are declared
 in `config/runtime-isolation.json`; test fixtures are separate from that operator state.
 
