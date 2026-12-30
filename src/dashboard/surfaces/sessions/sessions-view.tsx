@@ -113,7 +113,8 @@ export function SessionsView({ data, open, onOpenChange, onControl, workflows = 
   const pendingAdd = pendingAddOf(operations);
   const pendingAddLabel = pendingAdd && (workflows.find(item => item.id === pendingAdd.workflow)?.label ?? pendingAdd.workflow);
   const announcement = sessionsAnnouncement(all, operations, pendingAdd, pendingAddLabel);
-  if (!open) return <section id={SESSIONS_CONSOLE_ID} aria-label="Session Panel" className="sr-only"><p role="status">{announcement}</p></section>;
+  const progress = <p key="announcement" aria-live="polite" role={announcement ? "status" : undefined} className="sr-only">{announcement}</p>;
+  if (!open) return <section id={SESSIONS_CONSOLE_ID} aria-label="Session Panel" className="sr-only">{progress}</section>;
   return <section ref={consoleRef} id={SESSIONS_CONSOLE_ID} aria-label="Session Panel" tabIndex={-1} className={"session-console font-ui text-ui-primary outline-none"} style={{ maxHeight: height }}>
     <div role="separator" aria-orientation="horizontal" aria-label="Resize Sessions" aria-valuemin={MIN_HEIGHT} aria-valuemax={Math.max(height, limit)} aria-valuenow={height} tabIndex={0} className={cn("session-console-grip", dsFocus)} onPointerDown={drag} onKeyDown={key} />
     <header className="session-console-header">
@@ -122,7 +123,7 @@ export function SessionsView({ data, open, onOpenChange, onControl, workflows = 
       </BareButton>
       <IconButton variant="ghost" size="sm" label="Close Sessions" title="" onClick={() => closeSessions(onOpenChange)} icon={<X aria-hidden className="size-4" />} />
     </header>
-    <p role="status" className="sr-only">{announcement}</p>
+    {progress}
     {!collapsed && <div id={`${SESSIONS_CONSOLE_ID}-body`} role="region" aria-label="Sessions" className="session-body">
       <div className="session-body-cards">
       {data.state === "ready" ? <WorkerStrip data={data} pendingAdd={pendingAdd} pendingAddLabel={pendingAddLabel} operations={operations} idleCountdowns={idleCountdowns} onControl={onWorkerControl} />

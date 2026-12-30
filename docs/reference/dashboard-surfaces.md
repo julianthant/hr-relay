@@ -700,6 +700,11 @@ A pending Add is one "Starting" card first in the strip and a pending Remove rea
 until settlement; one hidden status line in the panel announces them, and neither is a toast. The result of an Add, confirmed
 or refused, and a failed Remove are one short toast each; an Add confirmed only by reading back shows as the new worker alone.
 
+The panel's status line and each card's operation line are polite live regions that are mounted before the first request. The
+panel line stays in place while the panel is collapsed, closed or reopened. Each has the status role only while it has a message.
+Pause, Resume, Stop and Restart announce on their card. A refusal there is one alert with the full reason in its tooltip, and a
+background session refresh announces nothing.
+
 Add workers selects workflow and count with increment/decrement controls. The count is bounded
 from 1 to 20 in the dialog. The served command admits the requested pool membership and returns the exact worker-operation results.
 
