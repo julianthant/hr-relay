@@ -143,6 +143,7 @@ function copyUpgradeRecord(target: CopiedTarget): AuthorityForwardUpgradeRecord 
 function verifyUpgradeBackup({ person, owner }: CloneTarget, record: AuthorityForwardUpgradeRecord): void {
   const { backup, fromSchemaVersion, planDigest, upgradeId } = record;
   try {
+    if (!noSymlinkAncestry(dirname(backup.manifestPath), new Map())) throw new Error("copy-upgrade-backup-directory-missing");
     const { manifest } = verifyStoppedBackupManifestAtPath(person, backup.manifestPath);
     if (manifest.sha256 !== backup.sha256 || manifest.authorityGeneration !== backup.authorityGeneration
       || manifest.schemaVersion !== fromSchemaVersion || manifest.authorityContentFingerprint !== upgradeId
