@@ -85,7 +85,7 @@ it.each([
     assert.deepEqual(parseRoute(window.location.search).view?.activityBrowse, browse);
     const retry = [...region.querySelectorAll("button")].find(button => button.textContent === "Retry");
     assert.ok(retry);
-    const outside = app.host.querySelector<HTMLButtonElement>('button[aria-label="Close settings"]');
+    const outside = app.host.querySelector<HTMLButtonElement>('button[aria-label="Back to app, Close settings"]');
     assert.ok(outside);
     await act(async () => {
       retry.focus();
