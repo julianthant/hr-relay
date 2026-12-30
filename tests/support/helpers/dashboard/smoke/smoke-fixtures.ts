@@ -49,6 +49,7 @@ async function saveFailureFrame(page: Page, testInfo: TestInfo): Promise<void> {
 
 interface TestFixtures {
   scenario: SmokeScenario;
+  omitFailureEvent: boolean;
   failures: PageFailures;
   dashboard: DashboardPage;
   seeded: SeededServer;
@@ -69,9 +70,10 @@ export const test = base.extend<TestFixtures>({
     await use(context);
   },
   scenario: ["live-lifecycle", { option: true }],
-  seeded: async ({ scenario, page }, use, testInfo) => {
+  omitFailureEvent: [false, { option: true }],
+  seeded: async ({ scenario, omitFailureEvent, page }, use, testInfo) => {
     const server = scenario === "live-lifecycle"
-      ? await startSeededServer({ distDir: MOCK_DIST_DIR, bundle: { proof: "working-tree" }, productApp: true })
+      ? await startSeededServer({ distDir: MOCK_DIST_DIR, bundle: { proof: "working-tree" }, productApp: true, omitFailureEvent })
       : await startScenarioServer(scenario);
     try {
       await use(server);
