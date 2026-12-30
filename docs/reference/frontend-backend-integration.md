@@ -414,8 +414,10 @@ A marked active step on a running parent waits for children. A marked blocked st
 parent waits for a child issue to clear. One authority snapshot must link the waiting child
 through current delegation groups to a single timeline step. Parallel members may share that step.
 While retries span several steps, none gets the marker. Once only one step still waits, it gets the
-marker even if another step started the refresh. Ready parents, cancellations, stale attempts, changed
-workflow contracts and unconfirmed matches omit it. Step state alone cannot establish a child wait. Older snapshots
+marker even if another step started the refresh. A cancelled child that satisfies its join leaves
+other waits visible. If its cancellation source is unavailable, the child blocks its own step.
+Ready, cancelling or cancelled parents omit the marker, as do stale attempts, changed workflow
+contracts and unconfirmed matches. Step state alone cannot establish a child wait. Older snapshots
 may omit the marker. Strict clients that lack this field reject marked details and run panels,
 so the dashboard and backend must ship together.
 

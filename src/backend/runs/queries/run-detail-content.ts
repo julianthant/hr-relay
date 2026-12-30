@@ -12,7 +12,7 @@ import { retainedRunProtectedBindings } from "../../../models/write-safety/prote
 import { resolveSubjectTitle } from "../projections/run-subject-title.js";
 import { nodeIdOfTaskSpanPath } from "../lifecycle/support.js";
 import type { RunDetailQueryDeps } from "./run-detail-types.js";
-import { readDelegationCancellation } from "../../storage/sqlite/delegation-authority.js";
+import { delegationCancellationAvailability, readDelegationCancellation } from "../../storage/sqlite/delegation-authority.js";
 import { buildTimelineSteps } from "./run-detail-steps.js";
 import { replayPresentation } from "../projections/run-state-presentation.js";
 import type { projectDetailEvents } from "./run-detail-events.js";
@@ -100,13 +100,16 @@ export function detailHeader(facts: DetailFacts, admission: ReturnType<RunDetail
 type Repositories = NonNullable<RunDetailQueryDeps["canonical"]>["database"]["authority"];
 type CurrentGroup = ReturnType<typeof currentJoinGroups>[number];
 
-function groupWaits({ readiness, group }: CurrentGroup, deps: RunDetailQueryDeps, dependencies: Repositories["dependencies"]) {
+function groupWaits({ readiness, group }: CurrentGroup, deps: RunDetailQueryDeps, repositories: Repositories) {
   const waits: DelegationReadiness[] = [readiness];
   for (const { child } of group.children) {
     const current = deps.authority.getRun(child.envelope.runId);
     if (current?.envelope.runId !== child.envelope.runId || current.version !== child.version || current.envelope.attempt !== child.envelope.attempt) return;
-    if (child.lifecycle.state === "terminal" && child.lifecycle.outcome === "cancelled") return;
-    waits.push(dependencies.readiness(child.envelope.runId, "join"));
+    if (child.lifecycle.state === "terminal" && child.lifecycle.outcome === "cancelled"
+      && delegationCancellationAvailability(repositories, child.envelope.runId).state === "unavailable") {
+      waits.push({ state: "blocked", childRunId: child.envelope.runId, reason: "child-cancellation-unavailable" });
+    }
+    waits.push(repositories.dependencies.readiness(child.envelope.runId, "join"));
   }
   return waits.filter(wait => wait.state !== "ready");
 }
@@ -144,7 +147,7 @@ function currentOwner(repositories: Repositories, readiness: Exclude<DelegationR
   let owner: ReturnType<typeof uniqueCategory>;
   let confirmed = false;
   for (const entry of currentJoinGroups(repositories, authority)) {
-    const waits = groupWaits(entry, deps, repositories.dependencies);
+    const waits = groupWaits(entry, deps, repositories);
     if (waits === undefined) return;
     if (waits.length === 0) continue;
     const category = uniqueCategory(timeline, entry.group.invocation.nodeId);
