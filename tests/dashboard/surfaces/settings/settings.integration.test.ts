@@ -227,7 +227,7 @@ import { DashboardClientProvider } from "../../../../src/dashboard/state/client-
 import { SettingsPage } from "../../../../src/dashboard/surfaces/settings/settings.js";
 
 describe("closing Settings", () => {
-  it("closes on the X button and on Escape unless a dialog or list has the key", async () => {
+  it("closes on Back to app and on Escape unless a dialog or list has the key", async () => {
     const host = document.createElement("div");
     document.body.append(host);
     const root = createRoot(host);
@@ -238,9 +238,11 @@ describe("closing Settings", () => {
         children: createElement(SettingsPage, { navigation: { section: "budgets", onClose: closed, onSection: () => undefined },
           profile: { actorId: "local-operator", profileName: "Synthetic Operator", descriptorFingerprint: "a".repeat(64) } }),
       })));
-      const exit = host.querySelector<HTMLButtonElement>('button[aria-label="Close settings"]');
+      const exit = host.querySelector<HTMLButtonElement>('button[aria-label="Back to app, Close settings"]');
       assert.ok(exit);
-      assert.ok(exit.querySelector("svg.lucide-x"));
+      assert.equal(exit.textContent, "Back to app");
+      assert.ok(exit.querySelector("svg.lucide-arrow-left"));
+      assert.equal(host.querySelector('nav[aria-label="Settings sections"] h2')?.textContent, "Settings");
       const dialog = document.body.appendChild(document.createElement("div"));
       dialog.setAttribute("role", "dialog");
       const inner = dialog.appendChild(document.createElement("button"));

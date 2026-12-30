@@ -95,7 +95,7 @@ function SettingsTakeover({ workspace, profile, appearance }: TakeoverProps) {
   const passThrough = <SettingsPassThrough onExitGuardChange={onSettingsExitGuardChange} />;
   const loading = <PageLoading section={section} />;
   return <PanelBoundary resetKey={route.settings ?? takeover} sentence="Could not open Settings" className="m-4" failed={passThrough}>
-    <Suspense fallback={<>{passThrough}<div className="ml-[var(--ds-sidebar-width)] flex-1 px-7 pt-8">{loading}</div></>}>
+    <Suspense fallback={<>{passThrough}<div className="ml-[var(--ds-settings-sidebar-width)] flex-1 px-7 pt-8">{loading}</div></>}>
       <SettingsPage
         navigation={{
           section: route.settings ?? section ?? "",

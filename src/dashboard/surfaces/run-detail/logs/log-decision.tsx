@@ -9,21 +9,25 @@ import { DecisionCard, DecisionChoice, RunLink } from "./decision-card.js";
 import { answeredOutcome, decisionAnswerValid, TYPED_ROW, useServedDraft, type LogDecision, type LogDecisionAnswer } from "./log-decision-model.js";
 import type { LogDecisionCommand } from "./log-feed-model.js";
 import { LogScreenshots } from "./log-screenshots.js";
-import { PickTable } from "./pick-table.js";
+import { PickTable, RosterComparisonTable } from "./pick-table.js";
 import { UcpathFoundTransactions } from "./ucpath-found-transactions.js";
 import "./log-presentation.css";
 import "../../shared/codex-text.css";
 
 export type DecisionAnswerHandler = (option: DecisionOptionWire, answer: LogDecisionAnswer) => void;
 
-function optionInput(option: DecisionOptionWire, answer: LogDecisionAnswer, setAnswer: (answer: LogDecisionAnswer) => void, disabled: boolean) {
+function optionInput(option: DecisionOptionWire, answer: LogDecisionAnswer, setAnswer: (answer: LogDecisionAnswer) => void,
+  { disabled, comparison }: { disabled: boolean; comparison?: LogDecision["rosterComparison"] }) {
   const input = option.input;
   if (input === undefined) return null;
   switch (input.kind) {
     case "text": return <Field label={input.label} className="w-64 max-w-full"><Input value={answer.text ?? ""} disabled={disabled} placeholder={input.placeholder} onChange={event => setAnswer({ text: event.target.value })} /></Field>;
     case "date": return <DateInput label={input.label} value={answer.date ?? ""} disabled={disabled} onChange={date => setAnswer({ date })} />;
-    case "candidate": return <PickTable table={input.table} disabled={disabled} chosen={answer.typed !== undefined ? TYPED_ROW : answer.candidate} text={answer.typed ?? ""}
-      onChoose={id => setAnswer(id === TYPED_ROW ? { typed: answer.typed ?? "" } : { candidate: id })} onText={typed => setAnswer({ typed })} />;
+    case "candidate": {
+      const pick = { table: input.table, disabled, chosen: answer.typed !== undefined ? TYPED_ROW : answer.candidate, text: answer.typed ?? "",
+        onChoose: (id: string) => setAnswer(id === TYPED_ROW ? { typed: answer.typed ?? "" } : { candidate: id }), onText: (typed: string) => setAnswer({ typed }) };
+      return comparison === undefined ? <PickTable {...pick} /> : <RosterComparisonTable {...pick} comparison={comparison} />;
+    }
   }
 }
 
@@ -164,7 +168,7 @@ function ServedDecision({ decision, served, draftKey, command, onAnswer, onCance
       {served.earlierRun && earlierRunLink(served.earlierRun)}
       {decisionBody(decision, undefined, number, pick)}
       {answerChoice(served.choiceLabel, disabled, draft, decision.findings)}
-      {option !== undefined && optionInput(option, answer, setAnswer, disabled)}
+      {option !== undefined && optionInput(option, answer, setAnswer, { disabled, comparison: decision.rosterComparison })}
     </DecisionCard>);
 }
 
@@ -188,7 +192,7 @@ function previewDecision(decision: LogDecision) {
 export function LogDecisionBlock({ decision, command, onAnswer, onCancel }: { decision: LogDecision; command?: LogDecisionCommand; onAnswer?: DecisionAnswerHandler; onCancel?: () => void }) {
   if (decision.answered) return answeredDecision(decision, decision.answered);
   if (decision.served) {
-    const draftKey = decision.findings && decision.writeKey ? decision.writeKey : JSON.stringify([decision.writeKey, decision.served]);
+    const draftKey = decision.findings && decision.writeKey ? decision.writeKey : JSON.stringify([decision.writeKey, decision.served, decision.rosterComparison?.revision]);
     return <ServedDecision key={draftKey + (decision.checkId ?? "")} draftKey={draftKey} decision={decision}
       served={decision.served} command={command} onAnswer={onAnswer} onCancel={onCancel} />;
   }

@@ -46,15 +46,17 @@ function restoreRunDialogFocus(event: Event, trigger: HTMLElement | null | undef
 }
 
 export function WorkspaceDialogs({ workspace, duoNotSetUp, duoKeys }: DialogsProps) {
-  const { application, confirmation } = workspace;
+  const { application, confirmation, commandScope: { scope, currentScope } } = workspace;
+  const restoreFocus = (event: Event, trigger: HTMLElement | null | undefined) =>
+    restoreRunDialogFocus(event, currentScope.current === scope ? trigger : null);
   const { command, rename, setCommand, setRename } = confirmation;
   return <>
     <LaunchDialog workspace={workspace} duoNotSetUp={duoNotSetUp} duoKeys={duoKeys} />
     <QuitDialog problem={application.quitProblem} effect={application.quitEffect} requested={application.quitRequested} canQuit={application.canQuit}
       onDismiss={application.dismissQuit} onQuit={application.quit} />
     <ConfirmCommandDialog pending={command} onCancel={() => setCommand(current => current === command ? null : current)}
-      onConfirm={confirmation.confirmCommand} restoreFocus={restoreRunDialogFocus} />
+      onConfirm={confirmation.confirmCommand} restoreFocus={restoreFocus} />
     <Suspense fallback={null}><RenameRunDialog pending={rename} onCancel={() => setRename(current => current === rename ? null : current)}
-      onConfirm={confirmation.confirmRename} restoreFocus={restoreRunDialogFocus} /></Suspense>
+      onConfirm={confirmation.confirmRename} restoreFocus={restoreFocus} /></Suspense>
   </>;
 }

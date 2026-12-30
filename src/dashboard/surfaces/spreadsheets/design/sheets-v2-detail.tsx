@@ -1,6 +1,7 @@
 import { Component, useEffect, useMemo, useState, type MouseEvent, type ReactNode } from 'react';
-import { ArrowLeft, ExternalLink } from 'lucide-react';
-import { PageHeading, Skeleton } from '../../../ds/ui.js';
+import { ExternalLink } from 'lucide-react';
+import { Breadcrumb, BreadcrumbItem, BreadcrumbLink, BreadcrumbList, BreadcrumbPage, BreadcrumbSeparator } from '../../../ds/primitives/breadcrumb.js';
+import { PageHeading, Skeleton, Tooltip } from '../../../ds/ui.js';
 import { dsIcon, dsRadius } from '../../../ds/theme/tokens.js';
 import { useToasts } from '../../../ds/primitives/toast-model.js';
 import { LoadingRegion, SkeletonText } from '../../shared/loading/loading.js';
@@ -13,7 +14,7 @@ import { cellText } from '../../../../rules/spreadsheets/cell-text.js';
 import { stamp, syncFailureWhy, type Field, type Sheet } from './sheets-v2-model.js';
 import { datasetOf, mappingOf, matchedCount, type Mapping } from './sheets-v2-dataset-model.js';
 import { TOOLBAR_ROW, TOOLBAR_SEARCH, TOOLBAR_TRACKS } from './sheets-v2-menu.js';
-import { PinButton, SheetChips, SheetMenu, V2Button, type MenuAction } from './sheets-v2-ui.js';
+import { PinButton, SheetChips, SheetMenu, type MenuAction } from './sheets-v2-ui.js';
 
 type SheetDetailProps = {
   sheet: Sheet; onBack: () => void; onMenu?: (action: MenuAction) => void; children: ReactNode;
@@ -32,10 +33,24 @@ function focusedMappingPicker(detail: HTMLElement): MappingFocus | null {
   return trigger ? { trigger, active } : null;
 }
 
-export const LibraryLink = ({ onClick, disabled }: { onClick: (event: MouseEvent<HTMLButtonElement>) => void; disabled?: boolean }) => <nav aria-label="Breadcrumb" className="mb-2">
-  <V2Button look="plain" size="sm" className="-ml-2" disabled={disabled} icon={<ArrowLeft aria-hidden className={dsIcon.sm} />} onClick={onClick}
-    onKeyDown={event => { if (event.key === 'Enter' && event.repeat) event.preventDefault(); }}>Spreadsheets</V2Button>
-</nav>;
+export function LibraryLink({ name, onClick, disabled }: {
+  name: string; onClick: (event: MouseEvent<HTMLButtonElement>) => void; disabled?: boolean;
+}) {
+  return <Breadcrumb className="mb-3 min-w-0">
+    <BreadcrumbList className="flex-nowrap">
+      <BreadcrumbItem className="shrink-0">
+        <BreadcrumbLink asChild>
+          <button type="button" className="bg-transparent p-0 disabled:pointer-events-none disabled:opacity-45" disabled={disabled} onClick={onClick}
+            onKeyDown={event => { if (event.key === 'Enter' && event.repeat) event.preventDefault(); }}>Spreadsheets</button>
+        </BreadcrumbLink>
+      </BreadcrumbItem>
+      <BreadcrumbSeparator className="shrink-0" />
+      <BreadcrumbItem>
+        <Tooltip content={name} whenCut variant="wrap"><BreadcrumbPage className="truncate">{name}</BreadcrumbPage></Tooltip>
+      </BreadcrumbItem>
+    </BreadcrumbList>
+  </Breadcrumb>;
+}
 
 export class SheetDetail extends Component<SheetDetailProps, object> {
   private detail: HTMLDivElement | null = null;
@@ -62,7 +77,7 @@ export class SheetDetail extends Component<SheetDetailProps, object> {
   override render() {
     const { sheet, onBack, onMenu, children, notice } = this.props;
     return <div ref={this.bindDetail} role="group" aria-label={sheet.name} data-sheet={sheet.id} className="min-w-0">
-      <LibraryLink onClick={onBack} />
+      <LibraryLink name={sheet.name} onClick={onBack} />
       <PageHeading className="mb-[var(--ds-space-page-heading-content)]" title={sheet.name} description={notice ?? <span className="flex min-h-6 min-w-0 items-center gap-1.5 whitespace-nowrap">
         {(sheet.workflow || sheet.tags.length > 0) && <><SheetChips sheet={sheet} /><span aria-hidden>·</span></>}
         {sheet.sharePoint && onMenu

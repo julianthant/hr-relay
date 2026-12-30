@@ -17,7 +17,7 @@ type CredentialStore = EditableSettingsWire["protectedSettings"]["state"];
 type PlanUsage = Extract<ChatGptAccountSnapshot, { state: "connected" }>["planUsage"];
 type SearchState = "no-shortcuts" | "results" | "none" | "reading" | "unavailable";
 type DialogName = "edit-timekeeper-name" | "edit-timekeeper-name-refused"
-  | "edit-credential" | "disconnect-chatgpt" | "delete-account" | "discard-changes" | "edit-shortcut" | "edit-shortcut-two-keys" | "edit-shortcut-refused";
+  | "edit-credential" | "disconnect-chatgpt" | "reconnect-chatgpt" | "delete-account" | "discard-changes" | "edit-shortcut" | "edit-shortcut-two-keys" | "edit-shortcut-refused";
 
 type AccountAction = "password-unknown" | "setup-unknown" | "first-setup-unknown" | "sign-in-unknown" | "first-duo-refused"
   | "timekeeper-name-not-saved" | "duo-not-opened" | "duo-key-removed" | "duo-key-not-removed";
@@ -77,7 +77,7 @@ const release = async (page: Page): Promise<void> => { await page.evaluate(() =>
 const REFRESH = {
   held: scene("General over its kept document during a held re-read, a field mid-edit", { server: { read: "hold-later" }, host: { rereadOnceLoaded: true }, play: editDuringReread, story: { ready: JOB_END } }),
   landed: scene("General after the re-read lands, the edit kept", { server: { read: "hold-later" }, host: { rereadOnceLoaded: true }, play: then(editDuringReread, release), story: { ready: JOB_END } }),
-  "kept-document": scene("General over its kept document while a slow re-read runs, the spinner beside the title", { server: { read: "hold-later" }, host: { rereadOnceLoaded: true }, story: { ready: '[data-settings-stale] [role="status"]' } }),
+  "kept-document": scene("General over its kept document while a slow re-read runs, the spinner beside Back to app", { server: { read: "hold-later" }, host: { rereadOnceLoaded: true }, story: { ready: '[data-settings-stale] [role="status"]' } }),
 } satisfies Record<"held" | "landed" | "kept-document", Story>;
 
 const SECTION = {
@@ -124,6 +124,8 @@ const SAVE_COMBO = {
 } satisfies Record<SaveCombo, Story>;
 
 const chatGpt = (title: string, snapshot: ChatGptAccountSnapshot, ready: string): Story => scene(title, { host: { chatGpt: snapshot }, story: { ready } });
+const REFUSED_RENEWAL: ChatGptAccountSnapshot = { state: "unavailable", code: "CHATGPT_RENEWAL_REFUSED",
+  message: "ChatGPT reconnect is not allowed on this copy.", account: { state: "expired" } };
 const CHATGPT = {
   loading: scene("ChatGPT account being read", { host: { chatGpt: { state: "loading" } }, story: { ready: '[aria-label="Loading ChatGPT account"]', slowFetch: { region: '[aria-label="Loading ChatGPT account"]' } } }),
   "signed-out": chatGpt("ChatGPT not connected", { state: "signed-out" }, 'role=button[name="Connect"]'),
@@ -133,8 +135,7 @@ const CHATGPT = {
     { state: "signing-in", attemptId: "attempt", expiresAt: "2026-09-13T12:10:00.000Z", authorizationUrl: "https://auth.openai.com/oauth/authorize?attempt" }, 'text="Finish in your browser"'),
   unavailable: chatGpt("ChatGPT sign-in unavailable", { state: "unavailable", message: "ChatGPT sign-in is unavailable.", account: { state: "expired" } }, 'text="ChatGPT unavailable"'),
   connected: chatGpt("ChatGPT connected", { state: "connected", name: "Jordan Lee", email: "jordan.lee@example.com", planUsage: "enabled" }, 'text="jordan.lee@example.com"'),
-  "renewal-refused": chatGpt("ChatGPT reconnect refused on this copy",
-    { state: "unavailable", code: "CHATGPT_RENEWAL_REFUSED", message: "ChatGPT reconnect is not allowed on this copy.", account: { state: "expired" } }, 'text="Session expired"'),
+  "renewal-refused": chatGpt("ChatGPT session this copy cannot renew", REFUSED_RENEWAL, 'role=button[name="Reconnect"]'),
 } satisfies Record<ChatGptAccountSnapshot["state"] | "renewal-refused", Story>;
 
 const connection = (title: string, assistantAccess: AssistantAccessView, ready: string, play?: Scene["play"]): Story => scene(title, {
@@ -190,7 +191,7 @@ const DELETE = {
   uncertain: deleting("Account deletion not confirmed", { state: "uncertain", message: "Relay could not confirm data erasure. Reload Relay to check the workspace." }, 'text="Relay could not confirm data erasure. Reload Relay to check the workspace."'),
 } satisfies Record<DeleteAccountPresentation["state"], Story>;
 
-const find = (query: string): ((page: Page) => Promise<void>) => then(type("Search settings", query), async page => { await page.getByRole("heading", { name: "Settings", exact: true }).click(); });
+const find = (query: string): ((page: Page) => Promise<void>) => then(type("Search settings", query), async page => { await page.getByLabel("Search settings", { exact: true }).blur(); });
 const SEARCH = {
   "no-shortcuts": scene("Keyboard without a matching command", { section: "keyboard",
     play: async page => { await page.getByLabel("Search shortcuts").fill("zzzz"); }, story: { ready: 'text="No shortcuts found"' } }),
@@ -211,8 +212,9 @@ const DIALOG = {
   "edit-timekeeper-name-refused": onAccount("A name change the server refused", then(click("Edit timekeeper name"), type("Timekeeper name", "Jordan Q Lee"), click("Save"), still), '[role="dialog"] [role="alert"], [role="dialog"] [data-slot="field-error"]', { host: { account: refusedDetails } }),
   "edit-credential": onAccount("Editing the UCSD username", click("Edit UCSD username"), '[role="dialog"]'),
   "disconnect-chatgpt": scene("Asked to disconnect ChatGPT", { host: { chatGpt: { state: "connected", name: "Jordan Lee", email: "jordan.lee@example.com", planUsage: "enabled" } }, play: click("Disconnect"), story: { ready: 'text="Disconnect ChatGPT?"' } }),
+  "reconnect-chatgpt": scene("Asked to reconnect ChatGPT", { host: { chatGpt: REFUSED_RENEWAL }, play: click("Reconnect"), story: { ready: 'text="Reconnect ChatGPT?"' } }),
   "delete-account": onAccount("Asked to delete the account", click("Erase"), 'role=dialog[name="Erase Relay data"]', { host: { deleteAccount: { state: "ready", onConfirm: () => undefined } } }),
-  "discard-changes": scene("Asked to discard unsaved changes", { server: { save: "never" }, play: then(chooseWindow, click("Close settings")), story: { ready: 'text="Discard changes?"' } }),
+  "discard-changes": scene("Asked to discard unsaved changes", { server: { save: "never" }, play: then(chooseWindow, click("Back to app, Close settings")), story: { ready: 'text="Discard changes?"' } }),
   "edit-shortcut": scene("Editing a keyboard shortcut", { section: "keyboard", play: click("Edit Search shortcut"), story: { ready: 'role=dialog[name="Edit Search shortcut"]' } }),
   "edit-shortcut-two-keys": scene("Editing a command with two keys, the second one removed", { section: "keyboard", play: then(click("Edit Next run shortcut"), click("Remove Next run shortcut 2")),
     story: { ready: 'role=dialog[name="Edit Next run shortcut"]' } }),
@@ -247,7 +249,7 @@ const loadingDuoKeys = '[aria-label="Loading Duo security keys"]';
 const finishDuoRemoval = async (page: Page): Promise<void> => {
   await click("Remove")(page);
   await page.getByRole("button", { name: "Set up", exact: true }).and(page.locator(":focus")).waitFor();
-  await page.getByRole("heading", { name: "Settings", exact: true }).click();
+  await page.getByRole("heading", { name: "Account", exact: true }).click();
 };
 const DUO_KEYS = {
   loading: scene("Duo security keys loading", { section: "account", host: { account: { duoKeys: "loading" } }, play: showSecurity, story: { ready: loadingDuoKeys, slowFetch: { region: loadingDuoKeys } } }),

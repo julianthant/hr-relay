@@ -108,7 +108,9 @@ destination. Missing destinations refuse with a message.
 
 Search shows run loading and paging only under All and Runs. Each filter shows failures for
 its own sources. All reports both run and spreadsheet failures when both reads fail. A failed
-read does not count as No matches. Enter on a filter selects it and returns focus to the search field.
+read does not count as No matches. While results are listed, a failure or refusal takes its own row above
+them. Without a message that row takes no space.
+Enter on a filter selects it and returns focus to the search field.
 A refused run also returns focus there. Escape clears a query first, then closes Search and restores
 focus to its opener. In the search field, Enter opens the selected result. A spreadsheet result opens that exact sheet after the Settings leave check.
 Keeping edits preserves the draft and Search selection. With no selection, the field has no active descendant.
@@ -345,6 +347,8 @@ or "Checked. Still unclear." when it could not tell. A screenshot that cannot be
 of an identity review that offers no answers because of it.
 A run that cannot start says why under its title.
 Decision cards hold the actions for their steps. Opening a decision never approves it.
+When an Onboarding run waits on conflicting roster rows, its card lists each saved row as one choice with the values that differ.
+Details opens the captured row and shows an Employee ID or transaction number only as Filled. A changed roster revision clears the pick.
 The server reads a failed log panel again every 5 seconds, so Logs has no Retry button. When one read fails after a good one,
 the loaded lines stay with decisions off. When the next read fails too, or when the server will not read again by itself,
 `LogPanel` covers the timeline strip and the log lines, which come from the same read, and shows only "Could not load logs"
@@ -364,6 +368,10 @@ append a result note and may continue a preview timeline; those transitions are 
 `LogTimelineStage` has stable ID, label, state, optional time/duration/step target, and substeps.
 States are `completed`, `active`, `waiting`, `failed`, `pending`, `skipped`, and `cancelled`.
 The timeline strip sits under the Logs header: one equal-width bar per planned step, the waiting bar hatched in the warning colour. A claimed run shows it with the first step's heading before any step logs; a Duo wait shows "Duo" and the wait time under the step's time. A paused run marks the step it stopped in, or the last finished step, "Paused".
+
+Search logs opens on click as a field that floats over the timeline inside the Logs panel. The rest of the panel stays usable. The field takes focus,
+Enter and Shift+Enter move between matches, and Tab reaches it after the More actions button. Escape, Close search or a second click on Search logs clears the text, closes the field
+and returns focus to the Search logs button. While the logs are covered, the button and the open field are disabled. Another run starts with search closed.
 
 The screenshot workspace retains selected image, dimensions, availability, zoom, and navigation.
 Loading, unavailable bytes, and a verified image are different states. Controls stay clear of
@@ -470,13 +478,21 @@ PDF documents or parent-only delegation.
 emitted by the surface's parser. For new runs the launcher picks the current source for the spreadsheet and lists saved rows
 from every selected worksheet in workbook order. A malformed saved row stays visible with its own
 problem, including when two worksheets share a row label, and the remaining valid rows still start.
-The final Start stage repeats the skipped count with each skipped row's label and reason after the plan notices.
+The final Start stage repeats the skipped count with each skipped row's label and reason at the end of the form.
 The Start request attaches each physical row to its owning worksheet. `typedInput.initialMode: null` leaves the mode unchosen
 until the operator selects one. Fresh Onboarding uses saved rows and one common **New hire** or **Rehire**
 choice, with no fresh text-entry alternative. [Run reference planning](frontend-backend-integration.md#run-reference-and-output-plans) owns
 entry admission, partial refusals and independent run creation. A cancelled run’s save answer does not start a new run.
 
-The Start run text editor links a refusal to the field and marks it invalid until the entry is
+Start and Rerun show one notice at a time in the dialog footer, in place of the step summary. An unanswered
+start comes first, then a command error, a step difference, a plan refusal, a source problem, a typed input
+refusal, the failed check count, the reason the page is blocked, a rebuilt plan and Draft kept. A source
+problem is an earlier input or dry run that is gone, spreadsheets that cannot be checked, a refused PDF or
+unavailable access. It wraps and scrolls in place when it is long. A command error, a step difference, a typed
+input refusal and a plan refusal that names no entry are cut to one line and open their full text when
+pressed. A plan refusal that names an entry cuts only the name and shows it whole in a tooltip.
+
+The Start run text editor links its refusal in the footer to the field and marks it invalid until the entry is
 corrected or removed. Employee ID and Kuali document number guidance comes from the declared
 entry pattern. In a mixed list, the preview marks each refused identifier row and keeps the other
 rows visible. A date refusal stays with the date field.
@@ -785,10 +801,13 @@ The operator writes free text. When a served Queue run is selected, the assistan
 
 ## Settings
 
-Settings is a full-height takeover with its own navigation rail, search, guarded Back to dashboard,
-and body content. The rail remains available while served fields load/fail. Search targets the exact
-field/disclosure, supports keyboard traversal, and announces missing targets. Section scroll positions
-are retained within the mounted page. Unsaved and uncertain settings drafts participate in exit and unload guards.
+Settings is a full-height takeover with its own navigation rail, search, a guarded Back to app
+control and body content. Back to app closes Settings and has the accessible name
+`Back to app, Close settings`. It looks the same under the pointer and shows a focus ring for the
+keyboard. The rail remains available while served fields load/fail. Search
+targets the exact field/disclosure, supports keyboard traversal, and announces missing targets.
+Section scroll positions are retained within the mounted page. Unsaved and uncertain settings drafts
+participate in exit and unload guards.
 
 | Group | Pages |
 | --- | --- |
@@ -805,7 +824,7 @@ Settings sidebar has no Advanced or Status group, and no Preflight, Storage or c
 
 ### General and ChatGPT account
 
-General composes ChatGPT account, appearance, ordinary General fields and annual dates. Appearance has a Light/Dark toggle and an Animations switch. A preference shows its new value at once, with a row that stays in view at the top of the page if saving fails. The Full access setting governs whether the assistant can directly start supported dry runs.
+General composes ChatGPT account, appearance, ordinary General fields and annual dates. Appearance has a Light/Dark toggle and an Animations switch. A preference shows its new value at once, with a row that stays in view at the top of the page if saving fails. An edit that lost to a different newer value is not sent. It shows one warning toast instead, or the notice in its shortcut editor while that is open and names the change; the newer value and any failure already shown stay. When the same value is stored while an edit waits for an earlier save, the edit settles without a send or a message, and its shortcut editor closes. The Full access setting governs whether the assistant can directly start supported dry runs.
 
 **Erase** in Account uses the active ready profile's session owner and the typed delete client. Its confirmation
 is keyed to the profile and session epoch, and the request carries both as expected authority. The server
@@ -832,8 +851,10 @@ with ChatGPT invokes `signIn` directly with plan use requested. There is no inte
 sign-in dialog. The model distinguishes loading, signed-out, expired, unavailable, and connected,
 with plan-use state separate from identity. An expired session reads `Session expired` with Reconnect,
 which signs the expired account out and then starts sign-in. Where the runtime refuses renewal (staging
-and development copies) it offers Disconnect instead, and the question says that this copy cannot renew
-the session. A copy also shows the Connection row. Choosing Subscription there toasts that it lasts until
+and development copies) the row shows Reconnect and Disconnect. Both ask first. The Reconnect question says
+that it disconnects the expired session and then opens sign-in. The Disconnect question says that this copy
+cannot renew the session. Both actions are off while the account is read again, and the Reconnect question
+closes. A copy also shows the Connection row. Choosing Subscription there toasts that it lasts until
 Relay restarts. Choosing API key replaces the ChatGPT row with an API key row. Without a key it has a private field and a check icon named Save API key,
 and the connection switches when the key is saved. The field empties on Save and Relay never shows the key again: a saved key shows
 eight dots, a pencil named Edit API key and a bin named Remove API key. Enter saves. Escape drops the typed key or leaves the edit, and with
@@ -959,9 +980,9 @@ selection digest before saving. OCR Records remains in run review.
 
 A saved worksheet without column bindings keeps its preview and picker. Set up columns is
 available with write access. Field pickers return after readback confirms the saved setup.
-When column edits did not save, Back asks before it discards them.
-If a mapping save or copy remains unconfirmed, Back and the Spreadsheets breadcrumb return to the
-library and restore focus to the workbook row. Other workbooks remain readable. Reopening the
+When column edits did not save, the Spreadsheets link asks before it discards them.
+If a mapping save or copy remains unconfirmed, the Spreadsheets link returns to the
+library and restores focus to the workbook row. Other workbooks remain readable. Reopening the
 pending workbook in the same dashboard session restores its draft and read-only mapping preview.
 With write access, Reload columns checks whether Relay can confirm the earlier save or
 safely reopen the saved version. After a lost reply, the original revision keeps the draft held
@@ -1009,9 +1030,12 @@ If a catalog refresh fails, the last loaded entries, search and list actions sta
 A retained entry cannot authorize a change until a current list is served. A rename completion
 closes only the dialog that submitted it, and preserves any newer typed value.
 
-Opening a row moves focus to Back. Repeated Enter keydowns on Back, list rows and the failed-open Retry are consumed.
+Opening a row moves focus to the Spreadsheets link, the only control in the breadcrumb. The
+breadcrumb sits at the top left of the Settings pane, outside the centered body, and names the open
+workbook or import draft. A long name truncates and shows in full on hover. Repeated Enter keydowns
+on the link, list rows and the failed-open Retry are consumed.
 A failed open announces the problem and offers Retry.
-Back and the breadcrumb restore the list's search, filters, ordering, scroll position and focused row.
+The Spreadsheets link restores the list's search, filters, ordering, scroll position and focused row.
 When the row is gone, focus goes to a nearby visible row or the search field. A late reply leaves
 focus where the operator moved it.
 

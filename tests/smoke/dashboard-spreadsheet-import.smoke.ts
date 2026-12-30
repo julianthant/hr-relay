@@ -21,7 +21,7 @@ test("imports both CSV sizes, opens their saved rows, and picks both as run refe
     await importRoster(page, dashboard, file, { name, rows, windowed });
   }, { timeout: 45_000 });
 
-  await page.getByRole("button", { name: /^(Back to dashboard|Close settings)$/u }).click();
+  await page.getByRole("button", { name: /^(Back to dashboard|Back to app, Close settings)$/u }).click();
   const checks = dashboard.dialog.getByRole("region", { name: "References" });
   for (const { name } of inputs) await test.step(`Pick ${name} as a reference`, async () => {
     await dashboard.openStartDialog();

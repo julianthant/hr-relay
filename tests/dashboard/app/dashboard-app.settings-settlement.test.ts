@@ -202,6 +202,107 @@ describe("real mounted dashboard through the typed mock transport", () => {
     assert.equal(liveToasts().length, 0);
   });
 
+  it("shows a queued preference edit that lost to a newer value as one toast that goes away", async () => {
+    const authority = await syntheticSettingsAuthority();
+    disposers.push(authority.close);
+    const preferences = createPersonPreferences("person");
+    let commands = 0;
+    const h = await mount({ preferences, settingsRead: authority.read, command: body => {
+      commands += 1;
+      return Promise.resolve(Response.json(authority.execute(CommandRequestSchema.parse(body))));
+    } });
+    await act(async () => { h.settingsRow(authority.read()); });
+    const animations = !preferences.snapshot().value.animations;
+    const search = "preferences.shortcuts.bindings.search";
+    let saving: Promise<unknown[]> | undefined;
+    await act(async () => {
+      saving = Promise.all([preferences.change({ "preferences.animations": { set: animations } }),
+        preferences.change({ [search]: { set: ["Meta+y"] } })]);
+    });
+    await settle();
+    assert.equal(commands, 1, "the second edit waits for the first save");
+    assert.equal(authority.apply({ [search]: { set: ["Meta+u"] } }).state, "applied");
+    await act(async () => {
+      h.settingsRow(authority.read());
+      await saving;
+    });
+    const sentence = "Preference changed before your edit was saved";
+    const toasts = () => liveToasts().filter(node => node.textContent === sentence);
+    const rows = () => [...document.querySelectorAll("[data-notice]")].map(row => row.textContent);
+    assert.deepEqual(toasts().map(node => [node.getAttribute("data-type"), node.getAttribute("role")]), [["warning", "status"]]);
+    assert.deepEqual(rows().filter(text => text === sentence || text?.includes("another window")), []);
+    await vi.waitFor(async () => {
+      await settle();
+      assert.equal(toasts().length, 0);
+    }, { timeout: 8000, interval: 50 });
+    const press = async (label: string) => {
+      const button = h.host.querySelector<HTMLButtonElement>(`button[aria-label$="${label}"]`);
+      assert.ok(button, label);
+      await act(async () => button.click());
+      await settle();
+    };
+    await press("Settings");
+    assert.equal(saveRows().length, 0);
+    await press("Close settings");
+    assert.equal(toasts().length, 0, "leaving Settings does not show it again");
+    assert.equal(preferences.snapshot().problem, undefined);
+    assert.equal(commands, 1, "the rejected edit is never sent");
+    assert.deepEqual(preferences.snapshot().value.shortcuts.bindings.search, ["Meta+u"], "the newer value stays");
+    assert.equal(preferences.snapshot().value.animations, animations);
+  });
+
+  it("shows a lost shortcut edit in its open editor alone and as one toast once that editor is closed", async () => {
+    const authority = await syntheticSettingsAuthority();
+    disposers.push(authority.close);
+    const preferences = createPersonPreferences("person");
+    let commands = 0;
+    const h = await mount({ preferences, search: "settings=keyboard", settingsRead: authority.read, command: body => {
+      commands += 1;
+      return Promise.resolve(Response.json(authority.execute(CommandRequestSchema.parse(body))));
+    } });
+    await act(async () => { h.settingsRow(authority.read()); });
+    await settle();
+    const editor = () => document.querySelector(".settings-edit-dialog");
+    const press = async (name: string) => {
+      const button = [...(editor() ?? document).querySelectorAll("button")].find(node => node.getAttribute("aria-label") === name || node.textContent === name);
+      assert.ok(button, name);
+      await act(async () => button.click());
+    };
+    const loseEdit = async (key: string, newer: string, closeEditor: boolean) => {
+      const sent = commands;
+      const animations = !preferences.snapshot().value.animations;
+      let saving: Promise<unknown> | undefined;
+      await act(async () => { saving = preferences.change({ "preferences.animations": { set: animations } }); });
+      await settle();
+      await press("Edit Search shortcut");
+      const field = editor()?.querySelector("input");
+      assert.ok(field, "missing shortcut field");
+      await act(async () => { field.dispatchEvent(new KeyboardEvent("keydown", { key, metaKey: true, bubbles: true, cancelable: true })); });
+      await press("Save");
+      if (closeEditor) await press("Cancel");
+      assert.equal(authority.apply({ "preferences.shortcuts.bindings.search": { set: [newer] } }).state, "applied");
+      await act(async () => {
+        h.settingsRow(authority.read());
+        await saving;
+      });
+      await settle();
+      assert.equal(commands, sent + 1, "the rejected shortcut is never sent");
+      assert.deepEqual(preferences.snapshot().value.shortcuts.bindings.search, [newer], "the newer shortcut stays");
+      assert.equal(preferences.snapshot().problem, undefined);
+    };
+    const warnings = () => liveToasts().filter(node => node.textContent === "Preference changed before your edit was saved").length;
+    await loseEdit("y", "Meta+u", false);
+    assert.equal(editor()?.querySelector('[role="alert"]')?.textContent, "Shortcut changed in another window");
+    assert.equal(warnings(), 0, "the open editor already gives the reason");
+    await press("Cancel");
+    await loseEdit("h", "Meta+h", false);
+    assert.equal(editor() === null, true, "a shortcut that is already stored closes its editor");
+    assert.equal(warnings(), 0, "a newer value equal to the edit is no conflict");
+    await loseEdit("i", "Meta+o", true);
+    assert.equal(editor() === null, true);
+    assert.equal(warnings(), 1, "a closed editor cannot give the reason");
+  });
+
   for (const landed of [true, false]) it(`reads a lost credentials save back without resending it (${landed ? "landed" : "not landed"}) and the next save reaches Relay`, async () => {
     const commands: unknown[] = [];
     const authority = await syntheticSettingsAuthority(); disposers.push(authority.close);
