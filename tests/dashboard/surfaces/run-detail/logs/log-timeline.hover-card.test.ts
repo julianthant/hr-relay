@@ -5,7 +5,7 @@ import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, describe, it, vi } from "vitest";
 import { TooltipProvider } from "../../../../../src/dashboard/ds/ui.js";
 import { LogTimeline } from "../../../../../src/dashboard/surfaces/run-detail/logs/log-timeline.js";
-import type { LogTimelineStage } from "../../../../../src/dashboard/surfaces/run-detail/logs/log-timeline-model.js";
+import type { LogTimelineStage, LogTimelineState } from "../../../../../src/dashboard/surfaces/run-detail/logs/log-timeline-model.js";
 
 const stages: readonly LogTimelineStage[] = [
   { id: "a", stepId: "a", label: "Read hire data", state: "active", time: "09:10:00", substeps: [
@@ -67,6 +67,28 @@ describe("Logs timeline hover card", () => {
     assert.ok(card !== null, "focus opens the card");
     const rows = Array.from(card.querySelectorAll("li")).map(li => li.textContent);
     assert.deepEqual(rows, ["Open CRM2s", "Find the record", "Copy fields"]);
+  });
+
+  it("names a passed step's missing record in the strip, its accessible name and its card", async () => {
+    await mount([
+      { id: "a", stepId: "a", label: "Identity approval", state: "unrecorded", statusLabel: "Partly recorded", time: "09:10:00", substeps: [
+        { id: "a1", label: "Read employee", state: "completed" },
+        { id: "a2", label: "Approve match", state: "unrecorded", statusLabel: "Not recorded" }] },
+      { ...stages[0], id: "b", stepId: "b", label: "UCPath transaction" }]);
+    const [approve, ucpath] = Array.from(document.querySelectorAll("nav button"));
+    assert.equal(approve.getAttribute("aria-label"), "Approve · Identity approval · Partly recorded · 09:10:00");
+    assert.equal(approve.querySelector(".log-meta")?.textContent, "Partly recorded");
+    assert.deepEqual([approve, ucpath].map(button => button.getAttribute("aria-current")), [null, "step"]);
+    await focus(/Identity approval/u);
+    assert.deepEqual(Array.from(document.querySelectorAll(".log-step-card li"), row => row.textContent), ["Read employee", "Approve matchNot recorded"]);
+  });
+
+  it("gives a passed step without a full record a bar no other state has", async () => {
+    const others: readonly LogTimelineState[] = ["completed", "active", "waiting", "parked", "interrupted", "cancelling", "failed", "pending", "skipped", "cancelled"];
+    await mount([...others, "unrecorded" as const].map(state => ({ id: state, label: state, state, substeps: [] })));
+    const bars = Array.from(document.querySelectorAll("nav .log-word + span"), bar => bar.className);
+    assert.equal(bars.length, others.length + 1);
+    assert.deepEqual(others.filter((_, index) => bars[index] === bars.at(-1)), []);
   });
 
   it("shows a pending step's name and state only", async () => {

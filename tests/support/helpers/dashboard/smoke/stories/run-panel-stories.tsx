@@ -34,6 +34,7 @@ import { defineSurface, type Story } from "../story-catalogue.js";
 import { DECISION_READY, noop, panel, READY, ROSTER_PICKS } from "./run-panel-host.js";
 import { FOUND } from "./run-found-stories.js";
 import { childRunActions, MEMBER } from "./run-member-stories.js";
+import { TIMELINE } from "./run-timeline-stories.js";
 import { StoryFrame } from "./story-frame.js";
 type QueueStatus = z.infer<typeof QueueStatusSchema>;
 type WriteState = z.infer<typeof WriteStateSchema>;
@@ -288,11 +289,6 @@ const REVIEW_NOTICE = {
     },
   },
 } satisfies Record<"second" | "conflict-stale" | "conflict" | "refreshing" | "unlisted" | "fullscreen" | "refresh-failed" | "check-result" | "loading" | "unavailable" | "record-unavailable", Story>;
-const stageNames = ["Kuali extraction", "Identity check", "Kronos timecard", "Identity approval", "Pending terminations", "UCPath transaction", "Kuali finalization"];
-const TIMELINE = {
-  "seven-steps": panel("Seven steps including two identity stages", { steps: [], timeline: stageNames.map(label => ({ id: label, label, state: "pending", substeps: [] })) }),
-  "hover-card": panel("A running step with substeps, and a step with none", { steps: readingSteps, timeline: reading.map((stage, index) => index === 4 ? { ...stage, substeps: [] } : stage) }),
-} satisfies Record<"hover-card" | "seven-steps", Story>;
 export const RUN_PANEL_STORIES = defineSurface("run-panel", {
   timeline: TIMELINE, header: HEADER, "log-header": LOG_HEADER, pause: PAUSE, logs: LOGS, decision: DECISION, pick: PICK, found: FOUND, compare: COMPARE, card: CARD,
   command: COMMAND, member: MEMBER, answered: ANSWERED,
