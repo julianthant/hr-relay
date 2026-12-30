@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
 import { afterEach,it } from "vitest";
+import { z } from "zod";
 import { RunRecordSchema, type RunRecord } from "../../../../src/models/run/record.js";
 import { DelegationManifestSchema } from "../../../../src/rules/workflow/dependencies.js";
 import { canonicalJsonStringify } from "../../../../src/rules/validation/canonical-json.js";
@@ -8,8 +9,10 @@ import { DelegationTerminalDependencySchema,delegationDependencyRecord } from ".
 import { deriveSchemaHash } from "../../../../src/models/validation/schema-bound-value.js";
 import { authorizeWorkflowDelegationRefresh,assertWorkflowDelegationRefreshAuthorization,descriptorRuntimeNodes } from "../../../../src/workflow-kit/workflow.js";
 import { currentDelegationManifests,readDelegationEvidence,readDelegationScopeEvidence } from "../../../../src/backend/storage/sqlite/delegation-authority.js";
-import { childWaitModules,childSettledReviewModules,childSettledObservationModules,childRevisedMembershipModules,childRevisedExpiringModules } from "../../../support/fixtures/child-execution-workflows.js";
-import { Plan1Input,Plan1Output,plan1ExpiringFailureStores,plan1ControlledFailureStores,plan1TransientFailureStores } from "../../../support/fixtures/plan1-operation-workflows.js";
+import { childSettledReviewModules,childSettledObservationModules,childRevisedMembershipModules,childRevisedExpiringModules } from "../../../support/fixtures/child-execution-workflows.js";
+import {
+  Plan1CanonicalInput, Plan1Input, Plan1Output, plan1ExpiringFailureStores, plan1ControlledFailureStores, plan1TransientFailureStores, plan1Leaf, plan1Stores,
+} from "../../../support/fixtures/plan1-operation-workflows.js";
 import { captureLogs } from "../../../support/helpers/storage/captured-logs.js";
 import { createDelegationExecutionWorld } from "../../../support/helpers/backend/delegation-execution-world.js";
 
@@ -19,6 +22,11 @@ import { createOperatorRunDetail } from "../../../../src/backend/app/composition
 import { gateNodeViewsOf } from "../../../../src/backend/app/composition/dashboard/run-detail-descriptors.js";
 import { buildRunDetail } from "../../../../src/backend/runs/queries/run-detail.js";
 import { searchPartitionDay } from "../../../../src/models/dashboard/search-calendar.js";
+
+import { EidSchema } from "../../../../src/rules/identity/ids.js";
+import { STANDARD_WORKFLOW_ACTIONS } from "../../../../src/models/workflow/presentation.js";
+import { defineWorkflowRole } from "../../../../src/workflow-kit/validation/module-role.js";
+import { compileWorkflow, composeWorkflowModule, defineWorkflow } from "../../../../src/workflow-kit/workflow-definition.js";
 
 const world = createDelegationExecutionWorld(childSettledReviewModules);
 const fixture = world.fixture;
@@ -146,8 +154,38 @@ it("clears the consumed refresh wait in Queue and Run Detail after the operator 
   assert.ok(detail.timeline.steps?.every(step => step.state !== "active" && step.childWait === undefined));
 });
 
+function continuationReviewFixture() {
+  const group = { version: 1, label: "Synthetic continuation review", icon: "Search" as const, category: "operations" as const,
+    input: Plan1Input, canonicalInput: Plan1CanonicalInput, inputSubject: "eid" as const, surface: { shape: "single" as const },
+    enqueue: "reject-active" as const, actions: STANDARD_WORKFLOW_ACTIONS, surfaces: {}, details: [],
+    identity: { matchKey: (input: z.output<typeof Plan1Input>) => input.emplId }, presentation: { title: () => "Synthetic continuation review" },
+    scenarios: ["fixture-plan1/happy"] as const, role: defineWorkflowRole({ kind: "standalone" }) };
+  const policy = { onChildFailed: "fail-parent", cascadeCancel: "cascade", afterChildRetry: "resume-parent", visibility: "inline" } as const;
+  const leaf = { id: plan1Leaf.descriptor.id, input: Plan1Input, result: Plan1Output };
+  const middle = compileWorkflow(defineWorkflow({ ...group, id: "fixture-continuation-review-middle", code: "frm",
+    steps: ({ delegate, gate, result }) => {
+      const child = delegate({ id: "child", target: leaf, edgeId: "child", cardinality: "one", await: "terminal", join: "one",
+        policy: { ...policy, afterChildRetry: "manual-parent-resume" } }, [],
+      { bind: ({ input }) => input, deriveChildItemId: (_input, identity) => identity.canonicalItemId });
+      const review = gate({ id: "review", label: "Review", result: z.strictObject({ approved: z.boolean() }) }, [child]);
+      const next = delegate({ id: "next", target: leaf, edgeId: "next", cardinality: "one", await: "terminal", join: "one", policy }, [review],
+        { bind: ({ input }) => ({ ...input, emplId: EidSchema.parse("10800002") }), deriveChildItemId: (_input, identity) => identity.canonicalItemId });
+      return { steps: [[{ key: "child", label: "Child" }, [child]], [{ key: "review", label: "Review" }, [review]],
+        [{ key: "next", label: "Next" }, [next]]], result: result(Plan1Input, [next], ({ input }) => input) };
+    } }));
+  const root = compileWorkflow(defineWorkflow({ ...group, id: "fixture-continuation-review-root", code: "frr",
+    steps: ({ delegate, result }) => {
+      const child = delegate({ id: "child", target: { id: middle.descriptor.id, input: Plan1Input, result: Plan1Input },
+        edgeId: "child", cardinality: "one", await: "terminal", join: "one", policy }, [],
+      { bind: ({ input }) => input, deriveChildItemId: (_input, identity) => identity.canonicalItemId });
+      return { steps: [[{ key: "child", label: "Child" }, [child]]], result: result(Plan1Input, [], ({ input }) => input) };
+    } }));
+  return { root, modules: [composeWorkflowModule(plan1Leaf, plan1Stores.stores), composeWorkflowModule(middle, plan1Stores.stores),
+    composeWorkflowModule(root, plan1Stores.stores)] };
+}
+
 it("clears a consumed continuation wait and shows the next authenticated release", async () => {
-  const f = await fixture(plan1TransientFailureStores(() => {}), "fail", childWaitModules("review-recovery"));
+  const f = await fixture(plan1TransientFailureStores(() => {}), "fail", continuationReviewFixture());
   assert.equal((await f.execution.execute(f.run, world.SIGNAL)).outcomes.at(-1)?.state, "failed");
   assert.equal((await f.execution.step(f.run, world.SIGNAL)).outcome.state, "failed");
   const original = f.database.authority.runs.listChildren(f.run.envelope.runId)[0];
