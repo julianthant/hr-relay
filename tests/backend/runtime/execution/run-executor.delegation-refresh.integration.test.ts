@@ -13,6 +13,12 @@ import { Plan1Input,Plan1Output,plan1ExpiringFailureStores,plan1ControlledFailur
 import { captureLogs } from "../../../support/helpers/storage/captured-logs.js";
 import { createDelegationExecutionWorld } from "../../../support/helpers/backend/delegation-execution-world.js";
 
+import { createOperatorProjection } from "../../../../src/backend/app/composition/dashboard/queue.js";
+import { createOperatorRunDetail } from "../../../../src/backend/app/composition/dashboard/run-detail.js";
+import { gateNodeViewsOf } from "../../../../src/backend/app/composition/dashboard/run-detail-descriptors.js";
+import { buildRunDetail } from "../../../../src/backend/runs/queries/run-detail.js";
+import { searchPartitionDay } from "../../../../src/models/dashboard/search-calendar.js";
+
 const world = createDelegationExecutionWorld(childSettledReviewModules);
 const fixture = world.fixture;
 afterEach(world.cleanup);
@@ -46,6 +52,85 @@ it("authenticates a retained all-settled scope before and after its failed membe
   assert.throws(() => readDelegationScopeEvidence(f.database.authority,parent,[{ kind: "delegation", nodeId: retained.nodeId, receipt: foreign }]), /delegation-cited-member-unavailable/);
   assert.equal((await f.execution.step(f.run, world.SIGNAL)).outcome.state,"parked-gate");
   assert.deepEqual(f.database.authority.runs.get(parent.envelope.runId)?.envelope,parent.envelope);
+});
+
+function readWaitDisplays(f: Awaited<ReturnType<typeof fixture>>, owner: RunRecord) {
+  const descriptors = { resolve: (id: string) => f.modules.find(module => module.descriptor.id === id)?.descriptor };
+  const projection = createOperatorProjection({ database: f.database, reader: f.execution.lifecycle, descriptors,
+    stateRoot: f.stateRoot, clock: f.clock, appVersion: "0.1.0", descriptorSetHash: f.run.envelope.contractFingerprint,
+    ledger: { foldActivityRange: () => { throw new Error("unrequested activity"); } } });
+  projection.rebuildFromTimeline();
+  const deps = createOperatorRunDetail({ database: f.database, runReader: f.execution.lifecycle, projection, stateRoot: f.stateRoot,
+    canonical: { database: f.database, reader: f.execution.lifecycle, descriptors } });
+  const runId = owner.envelope.runId;
+  const detail = buildRunDetail({ ...deps, descriptors: { resolve(id) {
+    const descriptor = descriptors.resolve(id);
+    return descriptor === undefined ? undefined : { ...descriptor, gateNodes: gateNodeViewsOf(descriptor) };
+  } } }, runId);
+  const day = projection.buildDashboardDayWire(searchPartitionDay(new Date(owner.envelope.enqueuedAt)));
+  const row = day.queueSurfaces.find(candidate => candidate.runId === runId);
+  assert.ok(row);
+  assert.equal(row.rowRevision, owner.version);
+  assert.equal(detail.rowRevision, owner.version);
+  assert.equal(detail.header.attempt, owner.envelope.attempt);
+  assert.deepEqual(row.actions, projection.queueSurface(runId)?.actions);
+  assert.deepEqual(f.database.authority.runs.get(runId), owner);
+  return { row, detail };
+}
+
+function approveReview(f: Awaited<ReturnType<typeof fixture>>, parked: RunRecord) {
+  assert.ok(parked.lifecycle.state === "parked-gate");
+  const descriptor = f.modules.find(module => module.descriptor.id === parked.envelope.workflow)?.descriptor;
+  assert.ok(descriptor);
+  const gate = descriptorRuntimeNodes(descriptor).find(node => node.id === "review");
+  assert.ok(gate?.kind === "gate");
+  const approval = f.execution.kernel.execute({ commandId: randomUUID(), family: "gate", type: "resolve-gate", source: "dashboard", requestedBy: "local-operator",
+    requestedAt: f.clock.now().toISOString(), target: { runId: parked.envelope.runId, expectedVersion: parked.version, gateId: parked.lifecycle.gateId },
+    payload: { result: { schemaHash: deriveSchemaHash(gate.result, "output"), value: { approved: true } } } });
+  assert.equal(approval.state, "applied", JSON.stringify(approval));
+}
+
+it("clears the consumed refresh wait in Queue and Run Detail after the operator answers", async () => {
+  const f = await fixture(plan1TransientFailureStores(() => {}), "fail", childSettledReviewModules);
+  await f.execution.execute(f.run, world.SIGNAL);
+  await f.execution.step(f.run, world.SIGNAL);
+  const { runId } = f.run.envelope;
+  const read = () => {
+    const owner = f.database.authority.runs.get(runId);
+    assert.ok(owner);
+    return owner;
+  };
+  const failed = f.database.authority.runs.listChildren(runId)[0];
+  assert.ok(failed?.lifecycle.state === "terminal" && failed.lifecycle.outcome === "failed");
+  assert.equal(f.execution.kernel.execute({ commandId: randomUUID(), family: "run", type: "retry", source: "dashboard",
+    requestedBy: "local-operator", requestedAt: f.clock.now().toISOString(), target: { runId: failed.envelope.runId, expectedVersion: failed.version } }).state, "applied");
+  const waiting = readWaitDisplays(f, read());
+  assert.equal(waiting.row.pipeline.find(step => step.id === "members")?.state, "active");
+  assert.equal(waiting.detail.header.status, "running");
+  assert.equal((await f.execution.step(f.run, world.SIGNAL)).outcome.state, "done");
+  const ready = read();
+  assert.equal(ready.delegationRefresh?.phase, "settled");
+  const preclaim = readWaitDisplays(f, ready);
+  assert.equal(preclaim.row.status, "running");
+  assert.equal(preclaim.detail.header.status, "running");
+  assert.equal(preclaim.detail.header.claimed, undefined);
+  assert.equal((await f.execution.step(f.run, world.SIGNAL)).outcome.state, "parked-gate");
+  const parked = read();
+  assert.ok(parked.claimGeneration > ready.claimGeneration);
+  assert.equal(readWaitDisplays(f, parked).detail.header.status, "awaiting-approval");
+  approveReview(f, parked);
+  const resumed = read();
+  const { row, detail } = readWaitDisplays(f, resumed);
+  assert.deepEqual(resumed.envelope, ready.envelope);
+  assert.deepEqual(resumed.delegationRefresh, ready.delegationRefresh);
+  assert.deepEqual(f.database.authority.dependencies.waitState(runId), { nodeId: "members", state: "running" });
+  assert.equal(row.status, "queued");
+  assert.equal(detail.header.status, "queued");
+  assert.equal(detail.header.claimed, undefined);
+  assert.equal(row.pipeline.find(step => step.id === "review")?.state, "done");
+  assert.ok(row.pipeline.every(step => step.state !== "active"));
+  assert.ok(detail.timeline.steps?.some(step => step.state === "done"));
+  assert.ok(detail.timeline.steps?.every(step => step.state !== "active" && step.childWait === undefined));
 });
 
 it("refreshes a completed read-only joined parent on the same row and retains its original terminal result", async () => {
