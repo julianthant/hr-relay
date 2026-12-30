@@ -98,6 +98,7 @@ export function rebaseCloneSettings(target: CloneTarget, check?: typeof checkCop
     const clone = { ...opened, saved, patch };
     authority.withAuthorityTransaction(repositories => {
       if (repositories.runtimeConfig.get() === undefined) throw new Error(`${owner}-active-settings-required`);
+      if (check !== undefined) repositories.runtimeConfig.requireSettingsCurrent();
       const resolved = admitCloneSettings(clone, repositories);
       check?.(resolved, owner);
       activateCloneSnapshot(clone, repositories, resolved);
