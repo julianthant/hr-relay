@@ -25,6 +25,19 @@ test("an unclear answer leaves the first Data row in place", async ({ page }) =>
   expect(after).toEqual(before);
 });
 
+test("an unclear answer and its replay leave the first Logs row in place", async ({ page }) => {
+  const first = page.getByRole("region", { name: "Run logs", exact: true }).locator("time").first();
+  await showRun(page, "member/loaded");
+  await expect(first).toBeVisible();
+  const before = await first.boundingBox();
+  for (const state of ["unconfirmed", "replaying"]) {
+    await showRun(page, `member/${state}`);
+    await expect(page.locator("[data-log-notices]")).toBeVisible();
+    await expect(first).toBeVisible();
+    expect(await first.boundingBox(), state).toEqual(before);
+  }
+});
+
 for (const route of ["header", "menu"] as const) for (const input of ["mouse", "keyboard"] as const) {
   test(`View logs in the ${route} brings a waiting decision into view with the ${input}`, async ({ page }) => {
     await showRun(page, "data/waiting");
