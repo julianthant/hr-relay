@@ -72,13 +72,19 @@ it("marks the first shortcut that matches and leaves out one that ends before th
 it.each([
   ["No records yet", null, {}],
   ["No records match these filters", "2026-10-01", { outcome: "failed" as const }],
-  ["No records match these filters", "2026-10-01", { outcomes: ["completed" as const, "failed" as const] }],
   ["No records today", "2026-10-01", {}],
   ["No records in this period", "2026-10-01", { from: "2026-12-20" }],
 ])("says %s on an empty page", (title, firstDay, selection) => {
   const today = "2026-12-21";
   const coverage = { firstDay, lastDay: firstDay };
   expect(emptyRecordsTitle({ coverage, selection: { from: today, to: today, ...selection } }, today)).toBe(title);
+});
+
+it("says several chosen results match no records on an empty page", () => {
+  const today = "2026-12-21";
+  const coverage = { firstDay: "2026-10-01", lastDay: "2026-10-01" };
+  const selection = { from: today, to: today, outcomes: ["completed" as const, "failed" as const] };
+  expect(emptyRecordsTitle({ coverage, selection }, today)).toBe("No records match these filters");
 });
 
 it("names a search without a result before the other filters", () => {
