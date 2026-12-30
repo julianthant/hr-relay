@@ -170,6 +170,29 @@ A node without execution evidence remains pending unless a review, authenticated
 terminal dependency record for the displayed run accounts for it. After a recorded step failure,
 Logs marks later categories and later members of the failed category with no recorded activity
 as Not reached. A parked write carries its separate confirmation state.
+While a run has not ended, Logs show at most one step In progress. The first match below is the current step:
+
+1. The step that waits on child runs, when its substeps alone would give another state than the served one.
+2. The step with the newest event of the current attempt, when that event is still running or the step is Waiting.
+3. The last step served In progress, from the step with that event onward. Without an event in the attempt, all steps count.
+
+Historical steps come last whatever order their nodes ran in. Their events do not count, and that group is
+current only when no other step is served In progress. Every other step served In progress reads Partly recorded,
+whether it comes before or after the current step. Its open substeps read Not recorded, or Partly recorded when a
+start or an earlier execution in that attempt was recorded. A step without any record stays Upcoming. Recorded
+outcomes and open reviews keep their state, and Logs never infer Done, Skipped, Failed or Interrupted.
+
+The served timeline does not name the step that waits on child runs. `waitsOnChildRuns` in
+[`run-log-passed-stages.ts`](../../src/dashboard/state/run-log-passed-stages.ts) infers it, and a served wait
+field belongs there in its place.
+Until the next event, these cases can show the wrong step In progress:
+
+- A running wait with both finished and pending substeps, when another step matches rule 2 or a later step matches rule 3.
+- A step that is between two substeps, when a later step is Partly recorded.
+- A step whose newest substep lost its finish, when the run is already past it.
+- An attempt without an event, when a step before the last partly recorded one runs first.
+- Combined reference checks that mix replayed and pending checks, because they can look like a wait.
+- An unfinished Historical step, when the run is between two other steps.
 
 The Queue displays selected workflow/day rows with title, status, outcome/warnings, timing,
 identity disclosure, and available actions. The row and its open button announce Needs Duo or
@@ -379,7 +402,7 @@ and jump targets retain full identities and text even when paint is clipped. Loc
 append a result note and may continue a preview timeline; those transitions are not external receipts.
 
 `LogTimelineStage` has stable ID, label, state, optional time/duration/step target, and substeps.
-States are `completed`, `active`, `waiting`, `failed`, `pending`, `skipped`, and `cancelled`.
+States are `completed`, `active`, `waiting`, `parked`, `interrupted`, `cancelling`, `failed`, `pending`, `unrecorded`, `skipped`, and `cancelled`.
 The timeline strip sits under the Logs header: one equal-width bar per planned step, the waiting bar hatched in the warning colour. A claimed run shows it with the first step's heading before any step logs; a Duo wait shows "Duo" and the wait time under the step's time. A paused run marks the step it stopped in, or the last finished step, "Paused".
 
 Search logs opens on click as a field that floats over the timeline inside the Logs panel. The rest of the panel stays usable. The field takes focus,
@@ -996,7 +1019,7 @@ Origin-wide browser preferences are never read or adopted.
 
 ## Spreadsheets
 
-Spreadsheets lists the served library and workflow outputs. The list supports search, tag filters and pinning. An opened workbook shows one row with the search and the worksheet picker above the grid, and a Columns panel beside it. A read-only workbook, including one with formulas or formatting Relay cannot edit, has Columns in that row instead of the panel. For formulas or formatting, the region around the grid describes the reason to screen readers. Mapping edits use revision-bound saves, and eligible worksheets with matching headers can copy a mapping. The view retains the workbook header while serving the opening, loaded or failed grid.
+Spreadsheets lists the served library and workflow outputs. The list supports search, tag filters and pinning. An opened workbook shows one row with the search and the worksheet picker above the grid, and a Columns panel beside it. A read-only workbook, including one with formulas or formatting Relay cannot edit, has Columns in that row instead of the panel. For formulas or formatting, the Columns popover states the reason, and the region around the grid describes it to screen readers. With write access, the popover also points to importing the worksheet as a CSV file, which has neither. Mapping edits use revision-bound saves, and eligible worksheets with matching headers can copy a mapping. The view retains the workbook header while serving the opening, loaded or failed grid.
 Records is a read-only page of its own in Settings, under Spreadsheets. `app/dashboard-takeovers.tsx` loads it from
 `surfaces/spreadsheets/design/daily-records.tsx`. Choose a workflow and one day or range of up to
 31 Pacific days through today. The workflow choice includes declared workflows in every month. The page
@@ -1060,7 +1083,7 @@ Selection follows the worksheet preview that Reload accepts. Keeping a selection
 confirm the save, and clearing it does not prevent later edits to the accepted version.
 Pointer selection stays in place through failed reads, same-revision refreshes and confirmed
 mapping saves when the selected cells retain their positions in the filtered preview. A reload
-clears selection and Copy when it moves, removes or replaces a selected cell, or when Relay
+clears selection when it moves, removes or replaces a selected cell, or when Relay
 cannot establish continuity with the new revision. The worksheet viewport stays mounted.
 
 The preview preserves source header text. An unmapped column with a competing field match is
@@ -1106,6 +1129,12 @@ A library change that stays unconfirmed shows as a row at the top of the page un
 leaving Spreadsheets and returning.
 Retry in that row reads the result without sending the change again. The page also checks it before the
 next change to that spreadsheet.
+
+The line under a linked spreadsheet's name starts with its served Sync status, also while an unconfirmed
+change or a column save uses the rest of that line. A failed Sync stays there until the served status changes,
+and its tooltip has the remedy and the time. Only a Sync requested in this window reports a confirmed or refused
+result as a toast. A later one for the same spreadsheet replaces it; other spreadsheets keep theirs.
+The result that Retry reads for an unconfirmed Sync replaces it too; Retry of any other change does not.
 
 Add to library saves a local workbook with its prepared columns and draft tags in one request.
 The line under the name on the import page counts the rows without a usable employee ID, so the grid
