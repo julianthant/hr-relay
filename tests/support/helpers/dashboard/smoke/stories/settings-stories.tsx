@@ -81,7 +81,7 @@ const REFRESH = {
 } satisfies Record<"held" | "landed" | "kept-document", Story>;
 
 const SECTION = {
-  general: scene("General page", { play: loaded }),
+  general: scene("General page", { server: { animations: false }, host: { personMotion: true }, play: loaded }),
   account: scene("Account page", { section: "account", story: { ready: 'h1:has-text("Account"), h2:has-text("Account")' } }),
   keyboard: scene("Keyboard page", { section: "keyboard", story: { ready: 'text="Reset all to defaults"' } }),
 } satisfies Record<Section, Story>;

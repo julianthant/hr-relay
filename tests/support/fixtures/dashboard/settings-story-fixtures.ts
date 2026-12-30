@@ -21,6 +21,7 @@ export type SettingsSave = "applied" | "restart" | "replayed" | "conflict" | "re
 export type SettingsCredentials = "saved" | "username-only" | "empty" | "unavailable";
 
 export interface SettingsStoryServerOptions {
+  readonly animations?: boolean;
   readonly read?: SettingsRead;
   readonly save?: SettingsSave;
   readonly runtime?: "current" | "restart-required";
@@ -148,6 +149,7 @@ export function launchSettingsFixture({ runtimeStatus, protectedSettings }: Edit
 
 export function settingsStoryServer(options: SettingsStoryServerOptions = {}): SettingsStoryServer {
   const state = settingsState(options);
+  if (options.animations !== undefined) record(state, { "preferences.animations": { set: options.animations } });
   const { read, rows, commands } = state;
   const fetchImpl = async (url: string, init?: RequestInit): Promise<Response> => {
     const { pathname, searchParams } = new URL(url);
