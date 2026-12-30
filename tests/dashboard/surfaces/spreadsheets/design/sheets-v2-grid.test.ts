@@ -236,6 +236,29 @@ it.each([['Ctrl', { ctrlKey: true }], ['Command', { metaKey: true }]] as const)(
   }, { readOnly: true, reason });
 });
 
+it.each([['Ctrl', { ctrlKey: true }], ['Command', { metaKey: true }]] as const)('leaves %s+C on text selected in the editable Columns to the browser and still copies the selected cells from the grid', async (_name, modifier) => {
+  const write = vi.fn(async () => {});
+  await withSelectedCells({ clipboard: { write }, ClipboardItem: class {} }, async ({ press }) => {
+    const preview = document.querySelector('section[aria-label="Preview"]');
+    const grid = preview?.querySelector<HTMLElement>('[aria-label="Worksheet cells"]');
+    const heading = preview?.querySelector<HTMLElement>('aside[aria-label="Columns"] h3');
+    assert.ok(grid && heading);
+    await act(async () => heading.focus());
+    expect(document.activeElement === heading).toBe(true);
+    window.getSelection()?.selectAllChildren(heading);
+    expect(window.getSelection()?.toString()).toBe('Columns');
+
+    expect(await press({ key: 'c', ...modifier })).toBe(false);
+    expect(write).not.toHaveBeenCalled();
+    expect(document.querySelector('[data-slot="toast"]')).toBeNull();
+
+    await act(async () => grid.focus());
+    expect(await press({ key: 'c', ...modifier })).toBe(true);
+    expect(write).toHaveBeenCalledTimes(1);
+    expect(document.querySelector('[data-slot="toast"][role="status"]')?.textContent).toBe('Copied 2 cells');
+  });
+});
+
 it.each([
   ['the browser refuses the write', { clipboard: { write: () => Promise.reject(new Error('denied')) }, ClipboardItem: class {} }],
   ['the browser has no clipboard', { clipboard: undefined, ClipboardItem: class {} }],
