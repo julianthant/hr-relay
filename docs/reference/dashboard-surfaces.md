@@ -584,8 +584,9 @@ of its checkbox. The disabled checkbox returns while you type and until the next
 keep their place and height.
 Keyboard focus on the record stays there when a repair starts or ends.
 If the review cannot refresh during a repair, Refresh failed appears beside the notice.
-Discard changes restores that record's last saved choice, moves focus to
-that record and lets other records' edits save. Saving normalizes spacing and recognized US state
+Discard changes restores that record's last saved choice and lets other records' edits save.
+Focus returns to the record heading unless the operator has already moved focus elsewhere.
+Saving normalizes spacing and recognized US state
 names. A blank Address 2 stays explicitly blank.
 Approval remains blocked until the selected records have consistent, complete address evidence.
 Review uses the workflow's contact selection rule. Selected records for one employee block approval
@@ -611,7 +612,11 @@ drafts and uncertainty survive panel remounts within the same person/client epoc
 pending and remaining changes still save once the current day serves the matching row, and a confirmed
 save refreshes a stale row once unless the day changes first. Conflicting drafts
 remain visible until the operator discards them. Footer Discard and Ctrl+Z restore the exact prior
-selected set; deselecting every record alone leaves the editor open.
+selected set. If Discard disables or removes the focused button and focus falls back to the
+dialog, focus returns to the last focused record heading so Ctrl+Z works once Discard finishes.
+If the operator tabs to **Record N needs review** while Discard refreshes the records and the
+refresh removes that button, focus returns to that record’s heading. Moving to a control that
+remains available, including Close, takes precedence after Discard or Undo. Deselecting every record alone leaves the editor open.
 
 The failed child’s Logs body offers Retry when the server allows it. When changed record evidence invalidates
 earlier corrections or review choices, the existing warning banner names the source page and revision.
