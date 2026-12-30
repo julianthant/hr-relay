@@ -86,10 +86,7 @@ export function memberWord(line: QueueMemberLine, groupWaits: boolean, label: st
   const record = recordOf(line);
   if (hasPreviewOrQueuedFiling(record)) return label;
   if (waitsForOperator(line)) return record?.filing === undefined ? "Needs you" : label;
-  const status = dsStatusOf(memberLineStatus(line));
-  const outcome = line.kind === "run" ? line.item.representative.outcome : undefined;
-  if (status === "verifiedDone" && (label === "Done outside Relay" || (outcome !== undefined && outcome.tone !== "success"))) return label;
-  return status === (groupWaits ? "queued" : "verifiedDone") ? undefined : label;
+  return groupWaits && dsStatusOf(memberLineStatus(line)) === "queued" ? undefined : label;
 }
 
 const PEOPLE_ORDER = ["parked", "waiting", "running", "queued", "failed", "interrupted"] as const;

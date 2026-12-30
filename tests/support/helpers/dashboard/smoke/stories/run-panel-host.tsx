@@ -7,7 +7,7 @@ import type { LogTimelineStage } from "../../../../../../src/dashboard/surfaces/
 import { OperatorLabelContext } from "../../../../../../src/dashboard/state/operator-label.js";
 import { RunStateChips } from "../../../../../../src/dashboard/surfaces/run-detail/run-state-chips.js";
 import { queueStoryRow } from "../../../../fixtures/dashboard/queue-row-story-surfaces.js";
-import { ROSTER_CONFLICT_RUN, ROSTER_SHARED_NUMBER_RUN } from "../../../../fixtures/dashboard/roster-conflict-run.js";
+import { ROSTER_CONFLICT_RUN, ROSTER_SEVERAL_DIFFERENCES_RUN, ROSTER_SHARED_NUMBER_RUN } from "../../../../fixtures/dashboard/roster-conflict-run.js";
 import { withInlineCaptures } from "../../../../fixtures/dashboard/run-panel-story-fixtures.js";
 import type { Story } from "../story-catalogue.js";
 import { StoryFrame } from "./story-frame.js";
@@ -74,4 +74,5 @@ function rosterPanel(title: string, run: typeof ROSTER_CONFLICT_RUN): Story {
 export const ROSTER_PICKS = {
   "roster-conflict": rosterPanel("An Onboarding run waiting on two roster rows that disagree", ROSTER_CONFLICT_RUN),
   "roster-shared-number": rosterPanel("An Onboarding run waiting on two roster rows with the same row number", ROSTER_SHARED_NUMBER_RUN),
+  "roster-several-differences": rosterPanel("An Onboarding run waiting on two roster rows that disagree in several values", ROSTER_SEVERAL_DIFFERENCES_RUN),
 } satisfies Record<string, Story>;

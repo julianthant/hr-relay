@@ -1,4 +1,4 @@
-import type { Page } from "@playwright/test";
+import type { Locator, Page } from "@playwright/test";
 import { DESKTOP_VIEWPORTS } from "../support/helpers/dashboard/smoke/dashboard-page.js";
 import { expect, test } from "../support/helpers/dashboard/smoke/gallery-fixtures.js";
 
@@ -9,6 +9,21 @@ async function showRun(page: Page, story: string) {
     if (typeof render !== "function") throw new Error("Missing gallery mount");
     Reflect.apply(render, window, [{ story: `run-panel/${id}` }]);
   }, story);
+}
+
+async function expectWholeRing(target: Locator, state: string) {
+  await expect(target, state).toBeFocused();
+  const { reach, room } = await target.evaluate(node => {
+    const scroller = node.closest('[aria-label="Run logs"]');
+    if (scroller === null) throw new Error("The focused row is outside Run logs");
+    const { outlineStyle, outlineWidth, outlineOffset } = getComputedStyle(node);
+    return {
+      reach: outlineStyle === "none" ? 0 : parseFloat(outlineWidth) + parseFloat(outlineOffset),
+      room: node.getBoundingClientRect().top - scroller.getBoundingClientRect().top,
+    };
+  });
+  expect(reach, state).toBe(3);
+  expect(room, state).toBeGreaterThan(reach - 0.5);
 }
 
 test("an unclear answer leaves the first Data row in place", async ({ page }) => {
@@ -23,6 +38,27 @@ test("an unclear answer leaves the first Data row in place", async ({ page }) =>
   const after = await rowIn("member/unconfirmed");
   await expect(page.locator("[data-log-notices]")).toBeVisible();
   expect(after).toEqual(before);
+});
+
+test("an unclear answer and its replay leave the first Logs row in place with its whole focus ring", async ({ page }) => {
+  const logs = page.getByRole("region", { name: "Run logs", exact: true });
+  const first = logs.locator("time").first();
+  await showRun(page, "member/loaded");
+  await expect(first).toBeVisible();
+  const before = await first.boundingBox();
+  for (const state of ["unconfirmed", "replaying"]) {
+    await showRun(page, `member/${state}`);
+    await expect(page.locator("[data-log-notices]")).toBeVisible();
+    await expect(first).toBeVisible();
+    expect(await first.boundingBox(), state).toEqual(before);
+    await page.getByRole("navigation", { name: "Run timeline" }).getByRole("button").first().press("Enter");
+    await expectWholeRing(logs.getByRole("heading", { level: 3, name: "Find the Kuali action" }), state);
+    expect(await first.boundingBox(), state).toEqual(before);
+  }
+  await showRun(page, "logs/answer-unclear");
+  await page.getByRole("button", { name: "View data", exact: true }).press("Enter");
+  await page.getByRole("button", { name: "View logs", exact: true }).press("Enter");
+  await expectWholeRing(logs.locator("form"), "waiting decision");
 });
 
 for (const route of ["header", "menu"] as const) for (const input of ["mouse", "keyboard"] as const) {

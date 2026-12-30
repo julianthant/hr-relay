@@ -5,6 +5,7 @@ import { expect, saveStateFrame, test } from "../support/helpers/dashboard/smoke
 const STORY = "run-panel/pick/long-values";
 const ROSTERS = "run-panel/pick/roster-conflict";
 const SHARED_NUMBER = "run-panel/pick/roster-shared-number";
+const DIFFERENCES = "run-panel/pick/roster-several-differences";
 const LONG_NAME = "Onboarding_hires_academic_personnel_2026 · Hires · Row 12";
 const OTHER_NAME = "Roster B · Hires · Row 8";
 
@@ -48,6 +49,9 @@ const textBox = (element: Locator) => element.evaluate(node => {
   return { left, right, top, bottom };
 });
 
+const leftEdges = (scopes: readonly Locator[], texts: readonly string[]) => Promise.all(scopes.flatMap(scope =>
+  texts.map(async text => (await textBox(scope.getByText(text, { exact: true }).first())).left)));
+
 const boxOf = async (element: Locator) => {
   const box = await element.boundingBox();
   if (box === null) throw new Error("the gallery element has no box");
@@ -78,6 +82,22 @@ for (const viewport of DESKTOP_VIEWPORTS) {
       box.left < next.right - 0.5 && next.left < box.right - 0.5 && box.top < next.bottom - 0.5 && next.top < box.bottom - 0.5));
     expect(overlaps, "choices that cover each other").toEqual([]);
     await saveStateFrame(page, `${ROSTERS}/geometry`, viewport.width);
+  });
+
+  test(`the differing values of ${DIFFERENCES} line up across its choices and details at ${viewport.width}`, async ({ mount, page }) => {
+    await page.setViewportSize(viewport);
+    await mount(DIFFERENCES);
+    const group = page.getByRole("radiogroup", { name: "Hires" });
+    const [first, second] = [LONG_NAME, OTHER_NAME].map(name => group.getByRole("radio", { name, exact: true }));
+    await group.getByRole("button", { name: `Details for ${LONG_NAME}`, exact: true }).click();
+    const details = group.getByRole("group", { name: LONG_NAME, exact: true });
+    const labels = await leftEdges([first, second, details], ["Lived name", "Employee ID"]);
+    const values = [...await leftEdges([first, details], ["Cas", "—"]), ...await leftEdges([second], ["Kas", "Filled"])];
+    expect(Math.max(...labels) - Math.min(...labels), "pixels between the label edges").toBeLessThanOrEqual(1);
+    expect(Math.max(...values) - Math.min(...values), "pixels between the value edges").toBeLessThanOrEqual(1);
+    expect(Math.min(...values) - Math.max(...labels), "the values stand in their own column").toBeGreaterThan(24);
+    expect(await group.evaluate(element => element.scrollWidth - element.clientWidth), "pixels the choices run past their card").toBe(0);
+    await saveStateFrame(page, `${DIFFERENCES}/geometry`, viewport.width);
   });
 }
 

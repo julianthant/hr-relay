@@ -18,6 +18,7 @@ const ROWS = [
   { ...ROSTER_B, label: `Roster B · ${SHEET} · Row 8`, legalName: "Kasey", livedName: "Cas" },
 ];
 const SHARED_NUMBER_ROWS = [ROWS[0], { ...ROWS[1], label: `Roster B · ${SHEET} · Row 12`, rowNumber: 12 }];
+const SEVERAL_DIFFERENCES_ROWS = [ROWS[0], { ...ROWS[1], livedName: "Kas", eid: "10800001" }];
 
 function onboardingStages() {
   const workflow = WorkflowExplorerWireSchema.parse(wireJson).workflows.find(({ id }) => String(id) === "onboarding");
@@ -54,3 +55,4 @@ function waitingRun(rows: typeof ROWS) {
 
 export const ROSTER_CONFLICT_RUN = { name: EMAIL, ...waitingRun(ROWS) };
 export const ROSTER_SHARED_NUMBER_RUN = { name: EMAIL, ...waitingRun(SHARED_NUMBER_ROWS) };
+export const ROSTER_SEVERAL_DIFFERENCES_RUN = { name: EMAIL, ...waitingRun(SEVERAL_DIFFERENCES_ROWS) };

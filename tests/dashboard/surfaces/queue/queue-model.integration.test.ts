@@ -240,6 +240,25 @@ describe_m1("nondelegated Lookup batch presentation", () => {
     assert_m1.equal(document.querySelector('[data-queue-band="finished"]')?.textContent, band);
   });
 
+  it_m1("states Done or the served result for each finished person of a done batch beside Cancelled", async () => {
+    const rows = [
+      lookupRow(1, { status: "done" }),
+      lookupRow(2, { status: "done", outcome: { label: "Not found", tone: "neutral" } }),
+      lookupRow(3, { status: "done", warnings: { state: "present", count: 1, first: "Review the result" } }),
+      lookupRow(4, { status: "cancelled" }),
+    ];
+    assert_m1.equal(queueBatches_m1(rows)[0]?.status, "done");
+    await render(rows);
+    const line = ({ runId }: QueueSurfaceWire_m1) => document.querySelector(`[data-queue-members] tr[data-demo-row-id="${runId}"]`);
+    const word = (row: QueueSurfaceWire_m1) => line(row)?.querySelector("td:last-child [data-queue-member-word]");
+    assert_m1.deepEqual(rows.map(row => word(row)?.textContent), ["Done", "Not found", "Done", "Cancelled"]);
+    assert_m1.deepEqual(rows.map(row => word(row)?.querySelectorAll("svg").length), [1, 1, 1, 1]);
+    assert_m1.deepEqual(rows.map(row => line(row)?.querySelector("td:last-child [data-hover-label='Review the result']") !== null), [false, false, true, false]);
+    for (const [index, status] of ["done", "not found", "done", "cancelled"].entries()) {
+      assert_m1.match(line(rows[index])?.querySelector("button")?.getAttribute("aria-label") ?? "", new RegExp(`, Person Lookup, ${status}$`, "u"));
+    }
+  });
+
   it_m1("uses session identity and aggregate timing as members change, preserving independent overlapping starts", () => {
     const alice = lookupRow(1, { status: "done", outcome: { label: "Active", tone: "success" }, endedAt: { state: "present", value: "2026-08-03T17:14:30.000Z" } });
     const ben = lookupRow(2, { status: "running" });
@@ -277,7 +296,7 @@ describe_m1("nondelegated Lookup batch presentation", () => {
     const group = document.querySelector(`[data-queue-batch-id="${batch.id}"]`); assert_m1.ok(group);
     assert_m1.equal(group.querySelector('[data-queue-member-count]')?.textContent?.trim(), "3 of 3 done");
     assert_m1.equal(group.querySelectorAll('tr[data-demo-row-id]').length, 3);
-    assert_m1.equal(group.querySelectorAll('[data-queue-member-word]').length, 2);
+    assert_m1.deepEqual([...group.querySelectorAll('[data-queue-member-word]')].map(word => word.textContent).toSorted(), ["Active", "Inactive", "Not found"]);
     const heading = group.querySelector('.queue-row-lines');
     assert_m1.ok(heading);
     for (const row of rows) assert_m1.ok(!group.textContent?.includes(row.traceId));

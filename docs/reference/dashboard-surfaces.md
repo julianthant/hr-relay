@@ -18,7 +18,7 @@ Paths under `app/`, `state/`, `surfaces/` and `kit/` are relative to `src/dashbo
 | Workspace and workflow rail | `surfaces/shell/workspace-rail.tsx`, `surfaces/shell/workflow-rail.tsx` | Shared workflow catalog and current run counts |
 | Search | `surfaces/shell/search/navbar-view.tsx` | Served cross-date search; the harness may supply sample results |
 | Action panel and date | `surfaces/queue/queue-focus.tsx`, app composition | Selected workflow/day, filters, and shared served clock |
-| Queue | `surfaces/queue/queue.tsx` | Served day projection and row action descriptors; `queue-focus.tsx` shows a cut title in full on keyboard focus |
+| Queue | `surfaces/queue/queue.tsx` | Served day projection and row action descriptors; `queue-focus.tsx` shows a cut title in full on keyboard focus. `surfaces/shell/permanent-shell.css` controls when [group member actions](../../DESIGN.md#queue) replace the status and which marks hide with it. |
 | Logs | `surfaces/run-detail/log-panel.tsx`, `surfaces/run-detail/logs/log-sample.tsx` | Served ordered logs and first-fresh-snapshot opening anchor. A log of more than 200 entries draws only those near the view and names each undrawn block for screen readers. It also draws the entries with the next, the previous and the last screenshot, so Tab and Shift+Tab reach every one. Search logs and Copy log reach all of them, and End and Home go to the last and the first; the harness injects sample logs through `DashboardHarness.LogPreview` from `tests/support/fixtures/dashboard/log-preview/` |
 | OCR Records | `surfaces/run-detail/review/review.tsx` | Authenticated review revisions, edit/gate authority and source-page manifest; explicit previews supply local records |
 | Run and Rerun | `surfaces/run-start/run-launch.tsx` | Catalog and planner/client for served launches |
@@ -353,8 +353,8 @@ or "Checked. Still unclear." when it could not tell. A screenshot that cannot be
 of an identity review that offers no answers because of it.
 A run that cannot start says why under its title.
 Decision cards hold the actions for their steps. Opening a decision never approves it.
-When an Onboarding run waits on conflicting roster rows, its card lists each saved row as one choice with the values that differ.
-Details opens the captured row and shows an Employee ID or transaction number only as Filled. A changed roster revision clears the pick.
+When an Onboarding run waits on conflicting roster rows, its card lists each saved row as one choice with the values that differ, lined up from choice to choice.
+Details opens the captured row and shows an Employee ID or transaction number only as Filled. A changed roster revision clears the pick, and a pick never carries to another run.
 The server reads a failed log panel again every 5 seconds, so Logs has no Retry button. When one read fails after a good one,
 the loaded lines stay with decisions off. When the next read fails too, or when the server will not read again by itself,
 `LogPanel` covers the timeline strip and the log lines, which come from the same read, and shows only "Could not load logs"
@@ -1408,7 +1408,9 @@ that startup is still pending the worker card reads Starting and no notice shows
 the Cancelled pill credits the operator only for their own cancel and otherwise shows Relay's reason
 (the profile logged out, a never-claimed run from a previous day was cancelled at startup, or a
 member's sign-in failed and no worker was left). Command-Q opens
-“Quit Relay?” with Keep working and confirmation, without a run list. If a Mark as failed record is damaged,
+“Quit Relay?” with Keep working and confirmation, without a run list. Only the latest save check in the
+current workspace can enable Quit. Press Command-Q again to retry a failed check. Reopening the dialog,
+dismissing it or leaving the workspace cancels any pending check. If a Mark as failed record is damaged,
 the dialog names the run, says that Relay cannot open the workspace again until the record is repaired, and
 offers Keep working and Quit anyway. Keep working has the focus, and Escape keeps Relay open. The app window
 asks the same when the operator closes it. Quit anyway stops Relay without a clean close. In the app window the
