@@ -178,6 +178,20 @@ for (const width of WIDTHS) {
   });
 }
 
+test("a crowded header pads the badges by 4px and the unavailable workflow text by nothing", async ({ mount, page }) => {
+  await page.setViewportSize({ width: 1024, height: 720 });
+  await mount("run-panel/member/workflow-unavailable");
+  const panel = page.getByRole("region", { name: "Selected run logs" });
+  expect((await panel.boundingBox())?.width).toBe(420);
+  const header = panel.locator("header").first();
+  await expect(header.getByRole("button", { name: "Search logs", exact: true }), "the header is crowded").toHaveCSS("width", "24px");
+  const padding = await header.locator(".log-status > span").evaluateAll(parts => parts.map(part => {
+    const { paddingLeft, paddingRight } = getComputedStyle(part);
+    return [part.textContent, paddingLeft, paddingRight];
+  }));
+  expect(padding).toEqual([["Unavailable workflow", "0px", "0px"], ["Dry run", "4px", "4px"], ["Done", "4px", "4px"]]);
+});
+
 for (const [story, view, locked] of [
   ["member/refresh-failed", "Run logs", "View data"], ["logs/refresh-failed", "Run logs", "View data"],
   ["logs/refresh-failed-empty", "Run logs", "View data"], ["data/refresh-failed", "Run data", "View logs"],
