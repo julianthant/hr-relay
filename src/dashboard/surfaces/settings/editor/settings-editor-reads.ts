@@ -59,3 +59,9 @@ export function useEditorObservation(client: Client, input: Readonly<{ actorId: 
   const setEditor = useCallback((editor: EditableSettingsState): void => setObserved([resource, staleRef.current, editor]), [resource]);
   return [resource, observation.state, held, stale, shownEditor, setEditor] as const;
 }
+
+export function visibleEditor(editor: EditableSettingsState, concealed: boolean): EditableSettingsState {
+  if (!concealed || editor.state !== "loaded") return editor;
+  const { rows } = editor.document.protectedSettings;
+  return { state: "loaded", document: { ...editor.document, protectedSettings: { state: "unknown", rows, reason: "credential-store-unavailable" } } };
+}
