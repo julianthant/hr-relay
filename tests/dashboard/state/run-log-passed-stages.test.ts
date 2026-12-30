@@ -31,7 +31,8 @@ function servedDetail({ steps, events, ended = false, seconds = {} }: ServedRun)
     header: { ...base.header, status: ended ? "failed" : "running", attempt: ATTEMPT },
     ...(ended ? { outcome: { state: "terminal", result: "failed", completedAt: AT } } : {}),
     timeline: { events: served.toReversed(), steps: steps.map(([key, state, members]) => ({ key, label: key, state,
-      members: Object.entries(members).map(([nodeId, member]) => ({ nodeId, categoryKey: key, label: nodeId, state: member, durationSec: seconds[nodeId] })) })) } });
+      members: Object.entries(members).map(([nodeId, member]) => ({ nodeId, categoryKey: key, label: nodeId, state: member, durationSec: seconds[nodeId],
+        ...(member === "replayed" ? { replayedFrom: { attempt: 1 } } : {}) })) })) } });
 }
 
 function timelineOf(run: ServedRun): readonly LogTimelineStage[] {
@@ -95,6 +96,29 @@ describe("a running run's timeline after it moves past a step with missing outco
     { name: "an event of an earlier attempt does not move the run",
       steps: [["check", "active", { read: "done", match: "pending" }], APPROVE, ["ucpath", "pending", { open: "pending" }]], events: [["read", "done"], ["employee", "done"], ["open", "done", 1]],
       expected: { check: "Partly recorded", approve: "In progress", ucpath: "Upcoming" } },
+    { name: "a step that runs again is the only step in progress before a partly recorded step",
+      steps: [["documents", "active", { upload: "done", read: "active" }], ["roster", "active", { choice: "done", requests: "pending" }]],
+      events: [["upload", "done"], ["read", "done"], ["choice", "done"], ["read", "active"]],
+      expected: { documents: "In progress", roster: "Partly recorded" } },
+    { name: "a partly recorded step is in progress again once the repeated step before it ends",
+      steps: [APPROVE, ["documents", "done", { read: "done" }], ["roster", "active", { choice: "done", requests: "pending" }]],
+      events: [...APPROVED, ["read", "done"], ["choice", "done"], ["read", "done"]],
+      expected: { approve: "Partly recorded", documents: "Done", roster: "In progress" } },
+    { name: "a step that runs again after its wait ended is the only step in progress",
+      steps: [["retention", "active", { people: "active", rows: "done" }], ["publication", "active", { save: "done", publish: "pending" }]],
+      events: [["people", "done"], ["rows", "done"], ["save", "done"], ["people", "active"]],
+      expected: { retention: "In progress", publication: "Partly recorded" } },
+    { name: "a wait with done and pending substeps is in progress after a step with a missing outcome",
+      steps: [APPROVE, ["lookup", "active", { search: "done", child: "pending" }]], events: [["search", "done"], ...APPROVED],
+      expected: { approve: "Partly recorded", lookup: "In progress" } },
+    { name: "an open review in the newest step leaves no later step in progress",
+      steps: [["documents", "blocked", { read: "done", review: "blocked" }], ["roster", "active", { choice: "done", requests: "pending" }]],
+      events: [["choice", "done"], ["read", "done"], ["review", "blocked"]],
+      expected: { documents: "Waiting", roster: "Partly recorded" } },
+    { name: "the last partly recorded step is in progress before the attempt records an event",
+      steps: [["check", "active", { read: "replayed", match: "pending" }], ["roster", "active", { choice: "replayed", requests: "pending" }], ["ucpath", "pending", { open: "pending" }]],
+      events: [["read", "done", 1], ["choice", "done", 1]],
+      expected: { check: "Partly recorded", roster: "In progress", ucpath: "Upcoming" } },
     { name: "waiting, failed and cancelled steps keep their state",
       steps: [["check", "blocked", { read: "blocked" }], ["match", "failed", { compared: "failed" }], ["roster", "cancelled", { row: "cancelled" }], APPROVE, UCPATH], events: [...APPROVED, ["open", "active"]],
       expected: { check: "Waiting", match: "Failed", roster: "Cancelled", approve: "Partly recorded", ucpath: "In progress" } },
@@ -111,6 +135,17 @@ describe("a running run's timeline after it moves past a step with missing outco
     const timeline = timelineOf({ steps: [APPROVE, [current, "active", { open: "done", save: "pending" }], [historical, "blocked", { retired: "blocked" }]],
       events: [...APPROVED, ["open", "done"], ["retired", "blocked"]] });
     assert.deepEqual(labelsOf(timeline), { approve: "Partly recorded", [current]: "In progress", [historical]: "Waiting" });
+  });
+
+  it("shows Historical steps in progress only when no other step is open", () => {
+    const historical = projectRunTimeline([{ key: "ucpath", label: "ucpath", nodes: [] }], [{ id: "retired", label: "Retired" }]).at(-1)?.key;
+    assert.ok(historical !== undefined && historical !== "ucpath");
+    const retired: ServedStep = [historical, "active", { retired: "active" }];
+    const events: readonly ServedEvent[] = [["open", "done"], ["retired", "active"]];
+    const beside = timelineOf({ steps: [["ucpath", "active", { open: "done", save: "pending" }], retired], events });
+    assert.deepEqual(labelsOf(beside), { ucpath: "In progress", [historical]: "Partly recorded" });
+    const alone = timelineOf({ steps: [["ucpath", "done", { open: "done" }], retired], events });
+    assert.deepEqual(labelsOf(alone), { ucpath: "Done", [historical]: "In progress" });
   });
 
   it("names a substep that started without a recorded finish Partly recorded", () => {
@@ -141,6 +176,13 @@ describe("a running run's timeline after it moves past a step with missing outco
   ])("shows $name on the next step before its first event", ({ name, claim }) => {
     const timeline = timelineOf({ steps: [APPROVE, TERMINATIONS, ["ucpath", "pending", { open: "pending" }]], events: [...APPROVED, ["pending", "done"]] });
     assert.deepEqual(labelsOf(claimedLogView({ steps: [], timeline }, claim).timeline), { approve: "Partly recorded", terminations: "Done", ucpath: name });
+  });
+
+  it("shows Duo on one step before the attempt records an event", () => {
+    const timeline = timelineOf({ steps: [["check", "active", { read: "replayed", match: "pending" }], ["ucpath", "active", { open: "replayed", save: "pending" }]], events: [] });
+    const shown = claimedLogView({ steps: [], timeline }, { time: "09:31:00", duoSystem: "UCPath" }).timeline;
+    assert.deepEqual(labelsOf(shown), { check: "Partly recorded", ucpath: "Duo" });
+    assert.deepEqual(shown.map(({ substeps }) => labelsOf(substeps)), [{ read: "Done", match: "Not recorded" }, { open: "Done", save: "Upcoming" }]);
   });
 
   it("applies only while the run has not ended", () => {
