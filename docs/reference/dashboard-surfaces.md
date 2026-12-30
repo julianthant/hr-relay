@@ -632,7 +632,7 @@ commands; approval resolves the native gate with an immutable selected-record sn
 edits block approval. Stale, busy, retained-contract and approved authority cannot edit. An uncertain
 save retains its exact command and offers read-only Check result without sending it again. Check result
 moves focus to the record list, or to Exit full screen while a page fills the dialog. Discard changes
-does the same after a conflicting or refused save. Local
+does the same after a conflicting or refused save, as does Retry after a shown review fails to refresh. Local
 drafts and uncertainty survive panel remounts within the same person/client epoch. After Records closes,
 pending and remaining changes still save once the current day serves the matching row, and a confirmed
 save refreshes a stale row once unless the day changes first. Conflicting drafts

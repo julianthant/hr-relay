@@ -134,6 +134,57 @@ it.each([
   assert.equal(h.commands.length, 1);
 });
 
+it.each([
+  { view: "the record list", landing: "Record review cards" },
+  { view: "full screen", landing: "Exit full screen" },
+] as const)("keeps keyboard focus in $view when Retry refreshes the shown review, fails again, then succeeds", async ({ landing }) => {
+  const h = editorWorld();
+  const dialog = await openReviewDialog(h);
+  if (landing === "Exit full screen") await act(async () => dialog.querySelector<HTMLButtonElement>('button[aria-label="Full screen"]')?.click());
+  await saveEdits();
+  const field = nameInput(dialog);
+  const saved = field?.value;
+  assert.ok(field && saved);
+  const reads = failingReads(h);
+  await act(async () => h.externalChange({ "contact.name": "Later Edit" }));
+  const target = dialog.querySelector<HTMLElement>(`[aria-label="${landing}"]`);
+  const close = dialog.querySelector<HTMLButtonElement>('button[aria-label="Close"]');
+  assert.ok(target && close);
+  const retryFromKeyboard = () => {
+    const retry = dialog.querySelector<HTMLButtonElement>('button[aria-label="Retry"]');
+    assert.ok(retry);
+    assert.match(dialog.textContent ?? "", /Could not refresh review/u);
+    assert.equal(field.disabled, true);
+    const before = reads.count;
+    retry.focus();
+    assert.ok(document.activeElement === retry);
+    act(() => {
+      if (retry.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", bubbles: true, cancelable: true }))) retry.click();
+    });
+    assert.ok(!retry.isConnected);
+    assert.ok(document.activeElement === target);
+    assert.equal(field.disabled, true);
+    assert.equal(reads.count, before + 1);
+  };
+  retryFromKeyboard();
+  await saveEdits();
+  assert.ok(document.activeElement === target);
+  assert.equal(field.value, saved);
+  retryFromKeyboard();
+  close.focus();
+  await saveEdits();
+  assert.ok(document.activeElement === close);
+  reads.failing = false;
+  retryFromKeyboard();
+  await saveEdits();
+  assert.ok(document.activeElement === target);
+  assert.ok(dialog.querySelector('[role="alert"]') === null);
+  assert.ok(nameInput(dialog) === field);
+  assert.equal(field.value, "Later Edit");
+  assert.equal(field.disabled, false);
+  assert.equal(h.commands.length, 0);
+});
+
 it("marks only the changed relationship while a save reply is lost", async () => {
   const h = editorWorld(true, false);
   const host = await mountEditorHost(h, target => (root = createRoot(target)));
