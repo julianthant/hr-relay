@@ -217,3 +217,19 @@ const childRetriedGateRoot = compileWorkflow(defineWorkflow({ ...common, id: "fi
   } }));
 export const childRetriedGateModules = { root: childRetriedGateRoot, leaf: childRetriedGateLeaf,
   modules: [composeWorkflowModule(childRetriedGateLeaf, plan1Stores.stores), composeWorkflowModule(childRetriedGateRoot, plan1Stores.stores)] };
+
+const twoReviewRoot = compileWorkflow(defineWorkflow({ ...common, id: "fixture-two-review-groups", code: "ftg",
+  steps: ({ delegate, gate, result }) => {
+    const groups = (["identities", "signers"] as const).map(id => delegate({
+      id, target: leaf, edgeId: id, cardinality: "many", await: "terminal", join: "all-settled",
+      policy: { ...policy, onChildFailed: "allow-partial" },
+    }, [], {
+      bind: ({ input }) => [{ ...input, emplId: EidSchema.parse(id === "identities" ? "10800001" : "10800002") }],
+      deriveChildItemId: (_input, identity) => identity.canonicalItemId,
+    }));
+    const review = gate({ id: "review", label: "Review", result: z.strictObject({ approved: z.boolean() }) }, groups);
+    return { steps: [...groups.map(group => [{ key: group.id, label: group.id }, [group]] as const),
+      [{ key: "review", label: "Review" }, [review]]], result: result(Plan1Input, [review], ({ input }) => input) };
+  } }));
+export const twoReviewModules = { root: twoReviewRoot,
+  modules: [composeWorkflowModule(plan1Leaf, plan1Stores.stores), composeWorkflowModule(twoReviewRoot, plan1Stores.stores)] };
