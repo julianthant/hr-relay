@@ -5,7 +5,10 @@ import { cn } from "../../../lib/class-names.js";
 import { LOG_TIMELINE_STYLES, type LogTimelineStage, type LogTimelineState } from "./log-timeline-model.js";
 import "./log-presentation.css";
 
-const GLYPHS: Readonly<Record<LogTimelineState, typeof Check>> = { completed: Check, active: LoaderCircle, waiting: Clock, parked: Clock, interrupted: Unplug, cancelling: LoaderCircle, failed: X, pending: Circle, skipped: Minus, cancelled: Minus };
+const GLYPHS: Readonly<Record<LogTimelineState, typeof Check>> = {
+  completed: Check, active: LoaderCircle, waiting: Clock, parked: Clock, interrupted: Unplug, cancelling: LoaderCircle,
+  failed: X, pending: Circle, unrecorded: Circle, skipped: Minus, cancelled: Minus,
+};
 const STRIP_LABELS = new Map([
   ["Identity check", "Check"],
   ["Identity approval", "Approve"],

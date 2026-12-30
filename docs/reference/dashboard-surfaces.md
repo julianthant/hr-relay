@@ -170,6 +170,11 @@ A node without execution evidence remains pending unless a review, authenticated
 terminal dependency record for the displayed run accounts for it. After a recorded step failure,
 Logs marks later categories and later members of the failed category with no recorded activity
 as Not reached. A parked write carries its separate confirmation state.
+While a run has not ended, the newest event of its current attempt marks the step it has reached.
+An earlier step that is still open then reads Partly recorded, or Not recorded when none of its
+substeps has a record. Each open substep reads Not recorded, or Partly recorded when an earlier
+execution in that attempt was measured. Recorded outcomes, open reviews and steps that wait on child
+runs keep their state. Logs never infer Done or Skipped.
 
 The Queue displays selected workflow/day rows with title, status, outcome/warnings, timing,
 identity disclosure, and available actions. The row and its open button announce Needs Duo or
@@ -379,7 +384,7 @@ and jump targets retain full identities and text even when paint is clipped. Loc
 append a result note and may continue a preview timeline; those transitions are not external receipts.
 
 `LogTimelineStage` has stable ID, label, state, optional time/duration/step target, and substeps.
-States are `completed`, `active`, `waiting`, `failed`, `pending`, `skipped`, and `cancelled`.
+States are `completed`, `active`, `waiting`, `parked`, `interrupted`, `cancelling`, `failed`, `pending`, `unrecorded`, `skipped`, and `cancelled`.
 The timeline strip sits under the Logs header: one equal-width bar per planned step, the waiting bar hatched in the warning colour. A claimed run shows it with the first step's heading before any step logs; a Duo wait shows "Duo" and the wait time under the step's time. A paused run marks the step it stopped in, or the last finished step, "Paused".
 
 Search logs opens on click as a field that floats over the timeline inside the Logs panel. The rest of the panel stays usable. The field takes focus,
