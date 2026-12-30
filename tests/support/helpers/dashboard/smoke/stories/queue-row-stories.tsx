@@ -62,12 +62,18 @@ const COMPLETED_BATCH = [
 const CANCELLED_MEMBER = queueStoryRow("cancelled", 83, {
   session: SESSION, title: "Synthetic Alex", cancelledBy: "operator", actions: queueStoryRow("done", 83).actions,
 });
+const UNCLEAR_SAVE = { session: SESSION, cancelledBy: "operator", needsSaveAnswer: true, cardLine: "Save unclear" };
 const CANCELLED_BATCH = [
   queueStoryRow("running", 81, { session: SESSION, title: "Synthetic Blake" }),
   CANCELLED_MEMBER,
   queueStoryRow("cancelled", 84, { session: SESSION, title: "Synthetic Robin", cancelledBy: "operator", actions: [] }),
   queueStoryRow("cancelled", 91, {
     session: SESSION, title: "Synthetic Drew", cancelledBy: "operator", actions: queueStoryRow("done", 91).actions,
+    warnings: { state: "present", count: 1, first: "Checklist not read" },
+  }),
+  queueStoryRow("cancelled", 92, { ...UNCLEAR_SAVE, title: "Synthetic Jules", actions: queueStoryRow("done", 92).actions.slice(0, 1) }),
+  queueStoryRow("cancelled", 93, {
+    ...UNCLEAR_SAVE, title: "Synthetic Noor", actions: queueStoryRow("done", 93).actions.slice(0, 1),
     warnings: { state: "present", count: 1, first: "Checklist not read" },
   }),
 ];

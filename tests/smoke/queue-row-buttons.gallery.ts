@@ -105,6 +105,10 @@ const KEPT_MARKS = [
   { story: CANCELLED, name: "Synthetic Robin, Person Lookup, cancelled", word: "Cancelled", actions: [] },
   { story: CANCELLED_IN_RUN_GROUP, name: CANCELLED_NAME, word: "Cancelled", actions: ["Delete run"] },
 ];
+const UNCLEAR_SAVES = [
+  { warning: "no warning", name: "Synthetic Jules, Person Lookup, cancelled" },
+  { warning: "a warning", name: "Synthetic Noor, Person Lookup, cancelled" },
+];
 const nameButton = (scope: Page | Locator, name: string) => scope.getByRole("button", { name, exact: true });
 const memberNamed = (page: Page, name: string) => page.getByRole("row").filter({ has: nameButton(page, name) });
 
@@ -184,6 +188,30 @@ for (const viewport of DESKTOP_VIEWPORTS) {
       await expect.poll(() => shownButtons(page)).toEqual(actions);
       await expect(member.locator("[data-queue-member-word]")).toBeHidden();
       await expect(page.locator(".ds-tooltip", { hasText: "Checklist not read" })).toBeVisible();
+      await expect(mark).toBeVisible();
+      expect(await boxes(page)).toEqual(resting);
+    });
+  }
+
+  for (const { warning, name } of UNCLEAR_SAVES) {
+    test(`a cancelled member with an unclear save and ${warning} keeps its mark beside Rerun at ${viewport.width}`, async ({ mount, page }) => {
+      await page.setViewportSize(viewport);
+      await mount(CANCELLED);
+      await expect(page.locator("[data-queue-line]")).toContainText("Save unclear");
+      const member = memberNamed(page, name);
+      const mark = member.locator("[data-queue-member-word] svg");
+      await expectMarkAtRest(page, member, "Cancelled");
+      const resting = await boxes(page);
+      await member.hover();
+      await expect.poll(() => shownButtons(page)).toEqual(["Rerun"]);
+      await expect(member.locator("[data-queue-member-word]")).toBeHidden();
+      await expect(mark).toBeVisible();
+      await page.mouse.move(0, 0);
+      await expectMarkAtRest(page, member, "Cancelled");
+      await nameButton(member, name).focus();
+      await page.keyboard.press("Tab");
+      await expect(member.getByRole("button", { name: "Rerun" })).toBeFocused();
+      await expect.poll(() => shownButtons(page)).toEqual(["Rerun"]);
       await expect(mark).toBeVisible();
       expect(await boxes(page)).toEqual(resting);
     });
