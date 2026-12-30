@@ -107,7 +107,7 @@ const DECISION: Record<RunDecisionType, Story> = {
   "workbook-row": decisionStory("Pick the row to write", RUN_DECISIONS["workbook-row"]),
   "sign-in": decisionStory("The worker browser signed out", RUN_DECISIONS["sign-in"]),
   paused: decisionStory("A paused run offers Resume", RUN_DECISIONS.paused),
-  stalled: panel("An interrupted run", { steps: INTERRUPTED_STEPS, timeline: runStatusTimeline(reading, "interrupted", undefined), status: <RunStateChips row={queueStoryRow("interrupted", 39)} />,
+  stalled: panel("An interrupted run", { steps: INTERRUPTED_STEPS, timeline: runStatusTimeline(reading, "interrupted"), status: <RunStateChips row={queueStoryRow("interrupted", 39)} />,
     rerun: { label: "Rerun", run: noop } }),
   refused: decisionStory("A command the server refused", RUN_DECISIONS.refused),
   cancelling: decisionStory("A run being cancelled", RUN_DECISIONS.cancelling),

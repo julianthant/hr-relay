@@ -23,14 +23,11 @@ export type LogTimelineStage = Readonly<{
   substeps: readonly LogTimelineSubstep[];
 }>;
 
-const PARKED_DECISIONS: readonly string[] = ["write-parked", "write-unknown"];
-
-export function runStatusTimeline(timeline: readonly LogTimelineStage[], status: string, decisionType: string | undefined): readonly LogTimelineStage[] {
+export function runStatusTimeline(timeline: readonly LogTimelineStage[], status: string): readonly LogTimelineStage[] {
   const current = (stage: LogTimelineStage) => stage.state === "waiting" || stage.state === "active" || stage.state === "failed";
-  if (status === "cancelling") return timeline.map((stage): LogTimelineStage => stage.state === "active" ? { ...stage, state: "cancelling" } : stage);
+  if (status === "cancelling") return timeline.map((stage): LogTimelineStage => stage.state === "active" || stage.state === "parked" ? { ...stage, state: "cancelling" } : stage);
   if (status === "awaiting-approval") return timeline.map((stage): LogTimelineStage => stage.state === "active" ? { ...stage, state: "pending" } : stage);
   if (status === "interrupted") return timeline.map((stage): LogTimelineStage => current(stage) ? { ...stage, state: "interrupted" } : stage);
-  if (status === "blocked" && decisionType !== undefined && PARKED_DECISIONS.includes(decisionType)) return timeline.map((stage): LogTimelineStage => current(stage) ? { ...stage, state: "parked" } : stage);
   return timeline;
 }
 

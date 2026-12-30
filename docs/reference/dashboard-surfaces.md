@@ -169,9 +169,17 @@ step with only recorded skips is skipped. Logs retain each durable skip and any 
 A node without execution evidence remains pending unless a review, authenticated replay, or retained
 terminal dependency record for the displayed run accounts for it. After a recorded step failure,
 Logs marks later categories and later members of the failed category with no recorded activity
-as Not reached. A parked write carries its separate confirmation state.
-While a run has not ended, Logs show at most one step In progress. The first match below is the current step.
-On a Running or Queued row, a match also needs a worker, a child wait or a running substep, as described below:
+as Not reached. A blocked run whose served `parked-write` section has no answer shows the step of that write
+as Parked, whatever its submission recorded. That step is the current step. Its open substep for the write
+reads Parked and that substep's last log line ends with Write parked. Finished substeps and earlier attempts keep
+their recorded outcomes. A cancelled, answered or resumed run shows no Parked step.
+A parent whose children have finished reads Running until a worker claims it. If a worker has already claimed it
+after a verified child retry or continuation, and an answer then queues it again, its Queue card, the links to it
+and Run detail read Queued. They do not show the earlier child step as current. This affects only the display.
+Actions and reports keep their own rules.
+While a run without a parked step has not ended, Logs show at most one step In progress. The first match below is
+the current step. On a Running or Queued row, a match also needs a worker, a child wait or a running substep, as
+described below:
 
 1. The step served with `childWait: true`. A blocked one reads Waiting, and then no step is In progress.
 2. The step with the newest event of the current attempt, when that event is still running or the step is Waiting.
@@ -443,6 +451,9 @@ Blank. Continue anyway answers the review. Cancel run uses the served queue acti
 An interrupted run is served as a line without options. Logs end with Run interrupted and its
 time. The run header and the Queue row offer Rerun from the served row actions.
 
+The read-only sample shows an unanswered parked question as a preview: its title, context, findings and
+earlier-run link, without an answer form or buttons.
+
 A served parked decision asks `Did the <record> save in <system>?` with the record, system and
 next step declared per write task in the decision catalog. Check again appears only when the held
 `check-parked-write` read is served. Saved sends `answer-parked-write`; the server validates the
@@ -617,8 +628,9 @@ of its checkbox. The disabled checkbox returns while you type and until the next
 keep their place and height.
 Keyboard focus on the record stays there when a repair starts or ends.
 If the review cannot refresh during a repair, Refresh failed appears beside the notice.
-Discard changes restores that record's last saved choice, moves focus to
-that record and lets other records' edits save. Saving normalizes spacing and recognized US state
+Discard changes restores that record's last saved choice and lets other records' edits save.
+Focus returns to the record heading unless the operator has already moved focus elsewhere.
+Saving normalizes spacing and recognized US state
 names. A blank Address 2 stays explicitly blank.
 Approval remains blocked until the selected records have consistent, complete address evidence.
 Review uses the workflow's contact selection rule. Selected records for one employee block approval
@@ -639,12 +651,19 @@ OCR lookup and roster matching are described in [Data intake](data-intake-and-ed
 Records menu item shows the native record count. Fields and selection save through revision-bound OCR
 commands; approval resolves the native gate with an immutable selected-record snapshot. Pending
 edits block approval. Stale, busy, retained-contract and approved authority cannot edit. An uncertain
-save retains its exact command and offers read-only Check result without sending it again. Local
+save retains its exact command and offers read-only Check result without sending it again. Check result
+moves focus to the record list, or to Exit full screen while a page fills the dialog. Discard changes
+does the same after a conflicting or refused save, as does Retry after a shown review fails to refresh. Local
 drafts and uncertainty survive panel remounts within the same person/client epoch. After Records closes,
 pending and remaining changes still save once the current day serves the matching row, and a confirmed
 save refreshes a stale row once unless the day changes first. Conflicting drafts
 remain visible until the operator discards them. Footer Discard and Ctrl+Z restore the exact prior
-selected set; deselecting every record alone leaves the editor open.
+selected set. If Discard disables or removes the focused button and focus falls back to the
+dialog, focus returns to the last focused record heading so Ctrl+Z works once Discard finishes.
+If the operator tabs to **Record N needs review** while Discard refreshes the records and the
+refresh removes that button, focus returns to that record’s heading. When Discard covers several
+records, focus returns once the last one finishes. Moving to a control that
+remains available, including Close, takes precedence after Discard or Undo. Deselecting every record alone leaves the editor open.
 
 The failed child’s Logs body offers Retry when the server allows it. When changed record evidence invalidates
 earlier corrections or review choices, the existing warning banner names the source page and revision.
@@ -732,6 +751,16 @@ commands; Relay reads an unsettled result back itself and no card shows a check 
 A pending Add is one "Starting" card first in the strip and a pending Remove reads "Removing" on its card's status word, both
 until settlement; one hidden status line in the panel announces them, and neither is a toast. The result of an Add, confirmed
 or refused, and a failed Remove are one short toast each; an Add confirmed only by reading back shows as the new worker alone.
+
+The panel's status line and each card's operation line are polite live regions that are mounted before the first request. The
+panel line stays in place while the panel is collapsed, closed or reopened. Each has the status role only while it has a message.
+Pause, Resume, Stop and Restart announce on their card. A refusal appears as one alert with the full reason in its tooltip.
+The card skips progress and confirmation messages for background refreshes. It still shows an alert if Relay refuses the
+refresh. If Relay cannot confirm the result, it shows a toast.
+
+The page's `main` region is hidden from assistive technology while the inbox, a dialog, a drawer or Search covers it, with Sessions
+open or closed. The overlay library spares live regions and everything around them, so `main` sets this itself. The Sessions
+regions stay mounted underneath and can announce again once the overlay closes.
 
 Add workers selects workflow and count with increment/decrement controls. The count is bounded
 from 1 to 20 in the dialog. The served command admits the requested pool membership and returns the exact worker-operation results.
@@ -1020,7 +1049,7 @@ Origin-wide browser preferences are never read or adopted.
 
 ## Spreadsheets
 
-Spreadsheets lists the served library and workflow outputs. The list supports search, tag filters and pinning. An opened workbook shows one row with the search and the worksheet picker above the grid, and a Columns panel beside it. A read-only workbook, including one with formulas or formatting Relay cannot edit, has Columns in that row instead of the panel. For formulas or formatting, the region around the grid describes the reason to screen readers. Mapping edits use revision-bound saves, and eligible worksheets with matching headers can copy a mapping. The view retains the workbook header while serving the opening, loaded or failed grid.
+Spreadsheets lists the served library and workflow outputs. The list supports search, tag filters and pinning. An opened workbook shows one row with the search and the worksheet picker above the grid, and a Columns panel beside it. A read-only workbook, including one with formulas or formatting Relay cannot edit, has Columns in that row instead of the panel. For formulas or formatting, the Columns popover states the reason, and the region around the grid describes it to screen readers. With write access, the popover also points to importing the worksheet as a CSV file, which has neither. Mapping edits use revision-bound saves, and eligible worksheets with matching headers can copy a mapping. The view retains the workbook header while serving the opening, loaded or failed grid.
 Records is a read-only page of its own in Settings, under Spreadsheets. `app/dashboard-takeovers.tsx` loads it from
 `surfaces/spreadsheets/design/daily-records.tsx`. Choose a workflow and one day or range of up to
 31 Pacific days through today. The workflow choice includes declared workflows in every month. The page
@@ -1084,7 +1113,7 @@ Selection follows the worksheet preview that Reload accepts. Keeping a selection
 confirm the save, and clearing it does not prevent later edits to the accepted version.
 Pointer selection stays in place through failed reads, same-revision refreshes and confirmed
 mapping saves when the selected cells retain their positions in the filtered preview. A reload
-clears selection and Copy when it moves, removes or replaces a selected cell, or when Relay
+clears selection when it moves, removes or replaces a selected cell, or when Relay
 cannot establish continuity with the new revision. The worksheet viewport stays mounted.
 
 The preview preserves source header text. An unmapped column with a competing field match is
@@ -1130,6 +1159,12 @@ A library change that stays unconfirmed shows as a row at the top of the page un
 leaving Spreadsheets and returning.
 Retry in that row reads the result without sending the change again. The page also checks it before the
 next change to that spreadsheet.
+
+The line under a linked spreadsheet's name starts with its served Sync status, also while an unconfirmed
+change or a column save uses the rest of that line. A failed Sync stays there until the served status changes,
+and its tooltip has the remedy and the time. Only a Sync requested in this window reports a confirmed or refused
+result as a toast. A later one for the same spreadsheet replaces it; other spreadsheets keep theirs.
+The result that Retry reads for an unconfirmed Sync replaces it too; Retry of any other change does not.
 
 Add to library saves a local workbook with its prepared columns and draft tags in one request.
 The line under the name on the import page counts the rows without a usable employee ID, so the grid
@@ -1260,6 +1295,9 @@ unavailable definitions have their own states. A same-authority reset keeps the 
 and its local choices while revalidating it. A failed refresh leaves an unavailable notice with
 Retry beside the retained definition. Cross-workflow links from that definition require a current
 read. An authority change clears the retained definition. The Explorer route is read-only.
+A reset cancels the read in progress. While the window is hidden, resets and version changes wait
+and share one read when it returns. Retry reads at once and replaces that wait. Every mounted
+Explorer with the same client and authority shares the read, which ends when the last one closes.
 A refused initial read announces the definition failure. Keyboard Retry moves focus to the named
 Workflow definition section while reading. The section accepts scripted focus and stays outside
 the Tab order. On repeat refusal, Retry takes focus if the same definition is still active and the

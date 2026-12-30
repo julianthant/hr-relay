@@ -1,4 +1,4 @@
-import { Fragment, useId } from "react";
+import { Fragment, useId, type FocusEventHandler } from "react";
 import { Badge, BareButton, Checkbox, Field, Input, Select, Textarea } from "../../../ds/ui.js";
 import { dsFocus, dsLayer, dsText } from "../../../ds/theme/tokens.js";
 import { cn } from "../../../lib/class-names.js";
@@ -133,7 +133,7 @@ function RecordSelection({ card, position, flags, onChange }: {
 
 export function ReviewRecordCard({ runId, subject, card, position, flags, onChange, onEdit, onFocus, onFullscreen }: {
   runId: string; subject: string; card: RecordReviewCard; position: number; flags: ReviewCardFlags;
-  onChange?: (record: ReviewRecordView) => void; onEdit: EditField; onFocus: () => void; onFullscreen: () => void;
+  onChange?: (record: ReviewRecordView) => void; onEdit: EditField; onFocus: FocusEventHandler<HTMLElement>; onFullscreen: () => void;
 }) {
   const { record, pages } = card;
   const { readOnly, settled } = flags;

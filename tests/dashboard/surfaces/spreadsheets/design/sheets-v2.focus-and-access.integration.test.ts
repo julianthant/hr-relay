@@ -173,7 +173,7 @@ it('keeps worksheet selection and reads across access changes without dispatchin
   });
   assert.equal(button('Copy') === undefined, true);
   const copy = new KeyboardEvent('keydown', { key: 'c', ctrlKey: true, bubbles: true, cancelable: true });
-  await act(async () => { preview.dispatchEvent(copy); });
+  await act(async () => { cell.dispatchEvent(copy); });
   assert.equal(copy.defaultPrevented, false);
   await click(button('Spreadsheets'));
   assert.equal(host.querySelector('input[type="file"], button[aria-label^="Pin "], button[aria-label^="Unpin "], button[aria-label^="Add a tag"], a[href]') === null, true);
@@ -465,7 +465,7 @@ it('keeps a sample library readable from the start without sending writes', asyn
   });
   assert.equal(button('Copy') === undefined, true);
   const copy = new KeyboardEvent('keydown', { key: 'c', ctrlKey: true, bubbles: true, cancelable: true });
-  await act(async () => { preview.dispatchEvent(copy); });
+  await act(async () => { cell.dispatchEvent(copy); });
   assert.equal(copy.defaultPrevented, false);
   await click(button('Spreadsheets'));
   assert.equal(document.activeElement === storyRow(), true);
