@@ -22,6 +22,7 @@ export function PickTable({ table, chosen, onChoose, text, onText, disabled = fa
 
 const HEADLINE_FIELD = "fullName";
 const OPTION = "min-w-0 rounded-md";
+const FIELD_COLUMNS = "grid grid-cols-[minmax(0,7.5rem)_minmax(0,1fr)] gap-x-4";
 
 const shownValue = (value: string): ReactNode => value || <><span aria-hidden>—</span><span className="sr-only">No value</span></>;
 
@@ -32,9 +33,9 @@ function headlineFirst(comparison: RosterComparison): readonly RosterField[] {
 
 function ComparedValue({ field: { id, label, values, differs }, index }: { field: RosterField; index: number }) {
   const value = values[index];
-  const headline = id === HEADLINE_FIELD;
-  return <span className={cn("first:pr-20", headline ? "text-control" : "text-body")}>
-    <span className={headline && value ? "sr-only" : "text-ui-muted"}>{label} </span>
+  const headline = id === HEADLINE_FIELD && value !== "";
+  return <span className={cn("col-span-2 first:pr-20", headline ? "text-control" : "grid grid-cols-subgrid items-baseline text-body")}>
+    <span className={headline ? "sr-only" : "text-ui-muted"}>{label} </span>
     <span className={differs ? "font-semibold" : "text-ui-secondary"}>{shownValue(value)}</span>
     {differs && <span className="sr-only"> (differs)</span>}
   </span>;
@@ -42,7 +43,7 @@ function ComparedValue({ field: { id, label, values, differs }, index }: { field
 
 function CapturedRow({ id, label, fields, index }: { id: string; label: string; fields: readonly RosterField[]; index: number }) {
   return <div id={id} role="group" aria-label={label} className="col-span-2 pt-1 pr-2 pb-3 pl-8">
-    <dl className="m-0 grid grid-cols-[minmax(0,7.5rem)_minmax(0,1fr)] gap-x-4 gap-y-1.5 text-body [overflow-wrap:anywhere]">
+    <dl className={cn(FIELD_COLUMNS, "m-0 gap-y-1.5 text-body [overflow-wrap:anywhere]")}>
       {fields.map(field => <Fragment key={field.id}>
         <dt className="text-ui-muted">{field.label}</dt>
         <dd className="m-0">{shownValue(field.values[index])}</dd>
@@ -62,7 +63,7 @@ function RosterOption({ comparison, index, selected, active, disabled, opened, o
   return <div className={cn(OPTION, "grid grid-cols-[minmax(0,1fr)_auto]", selected && "bg-ui-selected")}>
     <PickRadio label={label} describedBy={valuesId} selected={selected} active={active} disabled={disabled} onPick={onPick}
       className="col-span-2 col-start-1 row-start-1">
-      <span id={valuesId} className="flex flex-col gap-0.5">
+      <span id={valuesId} className={cn(FIELD_COLUMNS, "gap-y-0.5")}>
         {headlineFirst(comparison).map(field => <ComparedValue key={field.id} field={field} index={index} />)}
       </span>
       <span className="text-body text-pretty text-ui-secondary">{label}</span>
