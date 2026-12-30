@@ -1227,6 +1227,9 @@ unavailable definitions have their own states. A same-authority reset keeps the 
 and its local choices while revalidating it. A failed refresh leaves an unavailable notice with
 Retry beside the retained definition. Cross-workflow links from that definition require a current
 read. An authority change clears the retained definition. The Explorer route is read-only.
+A reset cancels the read in progress. While the window is hidden, resets and version changes wait
+and share one read when it returns. Retry reads at once and replaces that wait. Every mounted
+Explorer with the same client and authority shares the read, which ends when the last one closes.
 A refused initial read announces the definition failure. Keyboard Retry moves focus to the named
 Workflow definition section while reading. The section accepts scripted focus and stays outside
 the Tab order. On repeat refusal, Retry takes focus if the same definition is still active and the
