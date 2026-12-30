@@ -919,8 +919,10 @@ why on every visit. In a different profile or a new sign-in, Settings drops the 
 and hides protected values while the save is unresolved. Text not yet submitted stays in its
 field. Profiles share the local operator ID. A new workspace can check the save only with the
 original client, profile, session epoch, actor and descriptor. An exact rejection releases the
-pending lock without another write. For an applied reply, Settings reads credentials
-independently after the command settles.
+pending lock without another write. If the selected day changed under the original authority, a
+rejected or conflicting save keeps the typed text in its field, and Settings sends it only when
+the operator saves again. For an applied reply, Settings reads credentials independently after
+the command settles.
 A fresh read can confirm only a retained applied reply for the original command. The next
 protected revision, credential identities and submitted changes must all match. A lost reply
 leaves the save unconfirmed even if another command saved identical values. Reload shows

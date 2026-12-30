@@ -26,7 +26,7 @@ export type ProtectedInput = {
 type SaveSetters = readonly [
   setSave: (save: SettingsSaveState) => void,
   clearDraft: (names: readonly string[]) => void,
-  markFailed: (names: readonly ProtectedSettingsName[]) => void,
+  markFailed: (names: readonly ProtectedSettingsName[]) => boolean,
 ];
 type SaveRefs = readonly [live: () => boolean, pending: RefObject<string | undefined>];
 type Available = Extract<EditableSettingsWire["protectedSettings"], { state: "available" }>;
@@ -60,11 +60,18 @@ function recoverDocument(owner: DashboardCommandBinding, request: Retained["requ
   return { names, confirmed };
 }
 
+function refreshConflict(input: ProtectedInput, outcome: CommandOutcome): void {
+  if (outcome.kind === "conflict") void input.refresh().catch(() => undefined);
+}
+
 export function createProtectedSaver(binding: DashboardCommandBinding | undefined, input: ProtectedInput, [live, pending]: SaveRefs, [setSave, clearDraft, markFailed]: SaveSetters) {
-  const release = (landed: boolean, names: readonly string[]): void => {
+  const release = (landed: boolean, names: readonly string[], unlanded?: Retained): void => {
     pending.current = undefined;
-    setSave({ state: "idle" });
-    clearDraft(names);
+    const outcome = unlanded && binding?.executor.isCurrentAuthority(unlanded.scope) ? unlanded.outcome : undefined;
+    const kept = outcome && markFailed(names.map(name => ProtectedSettingsNameSchema.parse(name))) ? outcome : undefined;
+    setSave(kept ? commandSaveState(kept) : { state: "idle" });
+    if (kept) refreshConflict(input, kept);
+    else clearDraft(names);
     if (!landed) input.onSaveProblem?.({ ...settingsSaveFailure(), title: "Credentials weren't saved" });
   };
   const settleUnknown = async (attempt: ProtectedReadbackAttempt): Promise<void> => {
@@ -88,7 +95,7 @@ export function createProtectedSaver(binding: DashboardCommandBinding | undefine
     if (!live()) return;
     binding?.feedback(outcome);
     if (document !== undefined) input.acceptReadback(document);
-    if (outcome.kind === "conflict") void input.refresh().catch(() => undefined);
+    refreshConflict(input, outcome);
     const view = commandAttemptView(outcome);
     if (view.view === "unknown") return void settleUnknown(command);
     if (!(view.view === "call-refused" && view.reason === "locked")) pending.current = undefined;
@@ -142,7 +149,7 @@ export async function adoptRetained(binding: DashboardCommandBinding, retained: 
   if (retained.state === "pending") await executor.whenSettled(request.commandId);
   const after = executor.retainedAttempts().find(next => next.request === request);
   if (!after || !visit.current() || (!visit.returning && !current())) return;
-  if (!attemptUnresolved(after) && after.outcome?.kind !== "confirmed") return visit.release(false, Object.keys(request.payload.entries));
+  if (!attemptUnresolved(after) && after.outcome?.kind !== "confirmed") return visit.release(false, Object.keys(request.payload.entries), after);
   if (visit.returning) return verifyOwner(binding, after, visit);
   if (attemptUnresolved(after)) {
     await settleUnknown(request);

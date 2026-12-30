@@ -49,9 +49,11 @@ export function useProtectedDrafts(input: ProtectedInput, busy: RefObject<boolea
     setErrors(previous => omitFields(previous, names));
     setFailedNames(previous => previous.filter(name => !names.includes(name)));
   };
-  const markFailed = (names: readonly ProtectedSettingsName[]): void => {
-    if (document.visibilityState === "hidden") return clearDraft(names);
-    setFailedNames(previous => [...new Set([...previous, ...names])]);
+  const markFailed = (names: readonly ProtectedSettingsName[]): boolean => {
+    const hidden = document.visibilityState === "hidden";
+    if (hidden) clearDraft(names);
+    else setFailedNames(previous => [...new Set([...previous, ...names])]);
+    return !hidden && names.some(name => Object.hasOwn(draft, name));
   };
   return [{ draft, errors, failedNames, dirtyCount: Object.keys(draft).length, update, clear, reset, discard }, clearDraft, markFailed, deferredField, defer, mark] as const;
 }

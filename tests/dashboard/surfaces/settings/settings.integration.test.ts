@@ -350,6 +350,22 @@ describe("closing Settings", () => {
   });
 });
 
+function credentialsPage(client: DashboardClient) {
+  const render = mountReopenable(client, () => createElement(SettingsPage, {
+    navigation: { section: "credentials", onClose: () => undefined, onSection: () => undefined },
+    profile: { actorId: "local-operator", profileName: "Synthetic Operator", descriptorFingerprint: "d".repeat(64) },
+  }));
+  const field = () => host?.querySelector<HTMLInputElement>('input[name="ucpathUserId"]') ?? assert.fail("missing username");
+  const notice = () => host?.querySelector(".settings-save-problem")?.textContent;
+  const type = (value: string) => act(async () => {
+    const input = field();
+    Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")?.set?.call(input, value);
+    input.dispatchEvent(new Event("input", { bubbles: true }));
+  });
+  const submit = () => act(async () => field().form?.requestSubmit());
+  return { render, field, notice, type, submit };
+}
+
 async function reopenCredentialSave(verify: () => Promise<void>, mode: "confirmed" | "pending" | "lost" = "confirmed", staleReads = [3], previous?: string) {
   const authority = await syntheticSettingsAuthority();
   cleanups.push(authority.close);
@@ -372,19 +388,10 @@ async function reopenCredentialSave(verify: () => Promise<void>, mode: "confirme
     if (readsAfterWrite === (mode === "lost" ? 1 : 2)) await verify();
     return Response.json(staleReads.includes(readsAfterWrite) ? before : authority.read());
   } });
-  const render = mountReopenable(client, () => createElement(SettingsPage, {
-    navigation: { section: "credentials", onClose: () => undefined, onSection: () => undefined },
-    profile: { actorId: "local-operator", profileName: "Synthetic Operator", descriptorFingerprint: "d".repeat(64) },
-  }));
-  const field = () => host?.querySelector<HTMLInputElement>('input[name="ucpathUserId"]') ?? assert.fail("missing username");
-  const notice = () => host?.querySelector(".settings-save-problem")?.textContent;
+  const { render, field, notice, type, submit } = credentialsPage(client);
   await render(true);
-  const input = field();
-  await act(async () => {
-    Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")?.set?.call(input, "synthetic-reopened");
-    input.dispatchEvent(new Event("input", { bubbles: true }));
-  });
-  await act(async () => input.form?.requestSubmit());
+  await type("synthetic-reopened");
+  await submit();
   assert.equal(counts.writes, 1);
   await render(false);
   await render(true);
@@ -517,3 +524,72 @@ async function followDayChange(mode: "pending" | "lost") {
   assert.equal(authority.credentials.read().revision, revision + 1);
   assert.deepEqual(counts, { writes: 1, readsAfterWrite: mode === "pending" ? 2 : 3 });
 }
+
+async function unlandedCredentialSave(outcome: "rejected" | "conflicting") {
+  const authority = await syntheticSettingsAuthority();
+  cleanups.push(authority.close);
+  assert.equal(authority.protectedApply({ ucpathUserId: { set: "synthetic-stored" } }).state, "applied");
+  const reply = Promise.withResolvers<void>();
+  const counts = { writes: 0 };
+  const client = createDashboardClient({ baseUrl: "http://fixture.test", fetchImpl: async (url, init) => {
+    if (url.endsWith("/settings/editable")) return Response.json(authority.read());
+    if (!url.endsWith("/commands") || typeof init?.body !== "string") throw new Error("unexpected request");
+    const command = ProtectedSettingsCommandRequestSchema.parse(JSON.parse(init.body));
+    if (++counts.writes > 1) return Response.json(authority.execute(command));
+    await reply.promise;
+    if (outcome === "rejected") return Response.json({ state: "rejected", commandId: command.commandId, code: "not-editable", message: "Synthetic refusal" });
+    assert.equal(authority.protectedApply({ ucpathUserId: { set: "synthetic-newer" } }).state, "applied");
+    return Response.json(authority.execute(command));
+  } });
+  const page = credentialsPage(client);
+  vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+  await page.render(true);
+  await page.type("synthetic-typed");
+  await page.submit();
+  assert.equal(counts.writes, 1);
+  assert.equal(page.field().disabled, true);
+  const finish = async () => {
+    await act(async () => reply.resolve());
+    await act(async () => { await vi.advanceTimersByTimeAsync(3000); });
+  };
+  return { ...page, counts, finish, stored: () => authority.credentials.read().entries.ucpathUserId?.value };
+}
+
+it.each(["rejected", "conflicting"] as const)("keeps the typed credential of a %s save after a day change until the operator saves again", async outcome => {
+  const { counts, field, finish, notice, render, stored, submit } = await unlandedCredentialSave(outcome);
+  await render(true, undefined, 1);
+  assert.equal(field().disabled, true);
+  await finish();
+  const kept = () => {
+    assert.equal(notice(), "Credentials weren't saved");
+    assert.equal(field().disabled, false);
+    assert.equal(field().value, "synthetic-typed");
+    assert.equal(stored(), outcome === "rejected" ? "synthetic-stored" : "synthetic-newer");
+    assert.equal(counts.writes, 1);
+  };
+  kept();
+  await act(async () => {
+    field().focus();
+    field().blur();
+  });
+  await act(async () => { await vi.advanceTimersByTimeAsync(3000); });
+  kept();
+  await submit();
+  await act(async () => { await vi.advanceTimersByTimeAsync(1); });
+  assert.equal(counts.writes, 2);
+  assert.equal(stored(), "synthetic-typed");
+  assert.equal(notice(), undefined);
+});
+
+it.each(["rejected", "conflicting"] as const)("masks the submitted credential of a %s save once another authority is shown", async outcome => {
+  const { counts, field, finish, render } = await unlandedCredentialSave(outcome);
+  await render(true, "2026-08-28T18:01:00.000Z");
+  const masked = () => {
+    assert.equal(field().value, "");
+    assert.doesNotMatch(document.body.innerHTML, /synthetic-typed/u);
+    assert.equal(counts.writes, 1);
+  };
+  masked();
+  await finish();
+  masked();
+});
