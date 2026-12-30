@@ -86,10 +86,9 @@ and evidence remain explicit. The Activity chart uses opaque bars. Explorer uses
 its title. Logs uses `text-heading` for step and panel titles,
 `text-body` for rows and supporting copy, and `text-caption` for timestamps, timeline labels and
 metadata. Its restored compact timeline uses equal-width 10px bars above the logs. Sessions uses
-`text-heading` for its panel label, `text-control` for workflow titles, `text-body` for current actions,
-and `text-caption` for state, subject, node count, system status and elapsed time.
-The Session bar's Add workers action uses the outlined secondary button. An idle card without nodes
-shows “Ready for the next run” above one full-width `ui-stroke-control` bar labeled “No run in progress.”
+`text-control` for workflow titles and `text-caption` for state, subject, browser chips, elapsed time
+and operation messages. The two browser rows and the footer divider line up across cards.
+Messages share the footer with the timer and controls. Idle cards show Available and Remove.
 The Add workers dialog is 320px wide, with a 12px gap between fields and no fixed worker-count cap.
 
 For Logs, hover/focus reveals named substeps and measured durations; unfinished steps disclose state
