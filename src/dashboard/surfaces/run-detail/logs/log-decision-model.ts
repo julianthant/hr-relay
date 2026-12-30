@@ -29,6 +29,7 @@ export type LogDecision = Readonly<{
   unavailableCapture?: string;
   footer?: string;
   served?: RunDecisionWire;
+  preview?: true;
   rosterComparison?: RosterComparison;
   answered?: DecisionAnswerWire;
   answerNoun?: string;

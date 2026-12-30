@@ -31,11 +31,11 @@ const stages: readonly LogTimelineStage[] = [
 const stateOf = (timeline: readonly LogTimelineStage[]) => timeline.map(stage => stage.state);
 
 it.each([
-  ["awaiting-approval", undefined, ["completed", "pending", "pending"]],
-  ["cancelling", undefined, ["completed", "cancelling", "pending"]],
-  ["interrupted", undefined, ["completed", "interrupted", "pending"]],
-  ["blocked", "write-parked", ["completed", "parked", "pending"]],
-  ["running", undefined, ["completed", "active", "pending"]],
-] as const)("shows the %s run's current step as its real state", (status, decision, expected) => {
-  assert.deepEqual(stateOf(runStatusTimeline(stages, status, decision)), expected);
+  ["awaiting-approval", ["completed", "pending", "pending"]],
+  ["cancelling", ["completed", "cancelling", "pending"]],
+  ["interrupted", ["completed", "interrupted", "pending"]],
+  ["blocked", ["completed", "active", "pending"]],
+  ["running", ["completed", "active", "pending"]],
+] as const)("shows the %s run's current step as its real state", (status, expected) => {
+  assert.deepEqual(stateOf(runStatusTimeline(stages, status)), expected);
 });

@@ -170,8 +170,7 @@ function answerChoice(label: string | undefined, disabled: boolean, [choices, op
 }
 
 function ServedDecision({ decision, served, draftKey, command, onAnswer, onCancel }: {
-  draftKey: string;
-  decision: LogDecision; served: RunDecisionWire; command?: LogDecisionCommand; onAnswer?: DecisionAnswerHandler; onCancel?: () => void }) {
+  draftKey: string; decision: LogDecision; served: RunDecisionWire; command?: LogDecisionCommand; onAnswer?: DecisionAnswerHandler; onCancel?: () => void }) {
   const draft = useServedDraft(served, draftKey, decision);
   const [choices, option, answer, , setAnswer] = draft;
   const [openedRefused] = useState(command?.state === "refused");
@@ -200,16 +199,17 @@ function answeredDecision(decision: LogDecision, answered: NonNullable<LogDecisi
 }
 
 function previewDecision(decision: LogDecision) {
-  const context = [decision.message, decision.caution, decision.footer].filter(Boolean).join(" ") || undefined;
+  const context = decision.served ? decisionContext(decision, decision.served) : [decision.message, decision.caution, decision.footer].filter(Boolean).join(" ") || undefined;
   return frame(decision, undefined,
     <DecisionCard title={decision.title} context={context} failed={decision.state === "failed"} preview>
+      {decision.served?.earlierRun && earlierRunLink(decision.served.earlierRun)}
       {decision.state === "loading" ? <div className="flex flex-col gap-2.5" role="status" aria-label={decision.title}><SkeletonText className="w-4/5 text-body" /><SkeletonText className="w-3/5 text-body" /></div> : decisionBody(decision)}
     </DecisionCard>);
 }
 
 export function LogDecisionBlock({ decision, command, onAnswer, onCancel }: { decision: LogDecision; command?: LogDecisionCommand; onAnswer?: DecisionAnswerHandler; onCancel?: () => void }) {
   if (decision.answered) return answeredDecision(decision, decision.answered);
-  if (decision.served) {
+  if (decision.served && !decision.preview) {
     const draftKey = decision.findings && decision.writeKey ? decision.writeKey : JSON.stringify([decision.writeKey, decision.served, decision.rosterComparison?.revision]);
     return <ServedDecision key={draftKey + (decision.checkId ?? "")} draftKey={draftKey} decision={decision}
       served={decision.served} command={command} onAnswer={onAnswer} onCancel={onCancel} />;

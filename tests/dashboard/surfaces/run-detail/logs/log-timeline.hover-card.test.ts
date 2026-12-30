@@ -60,6 +60,35 @@ describe("Logs timeline hover card", () => {
     assert.equal(document.querySelector(".log-step-card-title")?.textContent, "Pending terminations");
   });
 
+  it("makes the parked step current after failed and waiting steps that keep their outcomes", async () => {
+    await mount([
+      { id: "a", stepId: "a", label: "Read hire data", state: "failed", substeps: [] },
+      { id: "b", stepId: "b", label: "Review record", state: "waiting", substeps: [] },
+      { id: "c", stepId: "c", label: "Write record", state: "parked", substeps: [] },
+    ]);
+    const buttons = Array.from(document.querySelectorAll("nav button"));
+    assert.deepEqual(buttons.map(button => button.getAttribute("aria-label")), ["Read hire data · Failed", "Review record · Waiting", "Write record · Parked"]);
+    assert.deepEqual(buttons.map(button => button.getAttribute("aria-current")), [null, null, "step"]);
+  });
+
+  it("reads Parked on the open substep of a parked step only", async () => {
+    const substeps: LogTimelineStage["substeps"] = [
+      { id: "open", label: "Open the form", state: "completed", durationLabel: "2s" },
+      { id: "check", label: "Check the entries", state: "unrecorded", statusLabel: "Partly recorded" },
+      { id: "save", label: "File Termination", state: "parked" },
+      { id: "receipt", label: "Read the receipt", state: "pending" },
+    ];
+    await mount([
+      { id: "a", stepId: "a", label: "Write record", state: "parked", substeps },
+      { id: "b", stepId: "b", label: "Stop record", state: "cancelling", substeps },
+    ]);
+    const rows = () => Array.from(document.querySelectorAll(".log-step-card li"), row => row.textContent);
+    await focus(/Write record/u);
+    assert.deepEqual(rows(), ["Open the form2s", "Check the entriesPartly recorded", "File TerminationParked", "Read the receipt"]);
+    await focus(/Stop record/u);
+    assert.deepEqual(rows(), ["Open the form2s", "Check the entriesPartly recorded", "File Termination", "Read the receipt"]);
+  });
+
   it("lists a focused step's substeps with their durations", async () => {
     await mount();
     await focus(/Read hire data/u);

@@ -30,14 +30,28 @@ function currentStageId(stages: readonly LogTimelineStage[], { header, timeline 
   return stages.findLast((stage, index) => index >= reached && stage.state === "active" && stage.id !== historical)?.id;
 }
 
-function passedStage(stage: LogTimelineStage): LogTimelineStage {
-  return { ...stage, state: "unrecorded", statusLabel: recordLabel(stage.substeps.some(hasRecord)),
-    substeps: stage.substeps.map((step): LogTimelineSubstep => isOpen(step)
-      ? { ...step, state: "unrecorded", statusLabel: recordLabel(hasRecord(step)) } : step) };
+function passedSubstep(step: LogTimelineSubstep): LogTimelineSubstep {
+  return isOpen(step) ? { ...step, state: "unrecorded", statusLabel: recordLabel(hasRecord(step)) } : step;
 }
 
-export function passedStages(stages: readonly LogTimelineStage[], run: RunPosition): readonly LogTimelineStage[] {
+function passedStage(stage: LogTimelineStage): LogTimelineStage {
+  return { ...stage, state: "unrecorded", statusLabel: recordLabel(stage.substeps.some(hasRecord)),
+    substeps: stage.substeps.map(passedSubstep) };
+}
+
+function parkedStage(stage: LogTimelineStage, nodeId: string): LogTimelineStage {
+  return { ...stage, state: "parked", substeps: stage.substeps.map((step): LogTimelineSubstep => {
+    if (step.state !== "active") return step;
+    return step.id === nodeId ? { ...step, state: "parked" } : passedSubstep(step);
+  }) };
+}
+
+export function passedStages(stages: readonly LogTimelineStage[], run: RunPosition, parkedNodeId?: string): readonly LogTimelineStage[] {
   if (run.outcome.state === "terminal") return stages;
+  const parked = stages.find(stage => stage.substeps.some(step => step.id === parkedNodeId));
+  if (parked !== undefined && parkedNodeId !== undefined) {
+    return stages.map(stage => stage === parked ? parkedStage(stage, parkedNodeId) : stage.state === "active" ? passedStage(stage) : stage);
+  }
   const current = currentStageId(stages, run);
   return stages.map(stage => stage.state === "active" && stage.id !== current ? passedStage(stage) : stage);
 }
