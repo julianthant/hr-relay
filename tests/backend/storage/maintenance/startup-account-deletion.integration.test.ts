@@ -415,14 +415,14 @@ it.each(["logout request", "sign-out"] as const)("finishes the deletion after a 
 
 const failingStart = `
   import { existsSync, readFileSync } from "node:fs";
-  import { dirname, join } from "node:path";
+  import { basename, dirname, join } from "node:path";
   import { DatabaseSync } from "node:sqlite";
   import { initializeRegisteredPersonStores } from "./src/backend/app/composition/startup-person-stores.ts";
   import { RuntimeLifetimeLock } from "./src/backend/storage/admission/lifetime-lock.ts";
-  const [root, logout, phase, statement] = process.argv.slice(1);
+  const [root, logout, phase, statement, fault] = process.argv.slice(1);
   const exec = DatabaseSync.prototype.exec;
   const writers = new WeakSet();
-  let hits = 0;
+  let hits = 0, commits = 0;
   DatabaseSync.prototype.exec = function (sql) {
     if (phase === "commit-intent" && sql === "BEGIN IMMEDIATE" && existsSync(logout)) {
       const { profileId } = JSON.parse(readFileSync(logout, "utf8"));
@@ -431,9 +431,20 @@ const failingStart = `
       if (this.location() === source) writers.add(this);
       return result;
     }
-    if (sql === statement && (phase === "prepared" || writers.has(this) && this.isTransaction)
-      && existsSync(logout) && JSON.parse(readFileSync(logout, "utf8")).settlement?.phase === phase) {
+    const candidate = sql === statement && (phase === "prepared" || writers.has(this) && this.isTransaction);
+    const intent = candidate && existsSync(logout) ? JSON.parse(readFileSync(logout, "utf8")) : undefined;
+    if (intent?.settlement?.phase === phase) {
       hits += 1;
+      if (fault === "after") {
+        const source = join(dirname(logout), "..", "..", "profiles", intent.profileId, "state.db");
+        if (sql !== "COMMIT" || intent.operationId + ".json" !== basename(logout) || this.location() !== source) {
+          throw new Error("unexpected logout intent");
+        }
+        exec.call(this, sql);
+        if (this.isTransaction !== false) throw new Error("logout transaction still active");
+        writers.delete(this);
+        commits += 1;
+      }
       throw Object.assign(new Error("synthetic full disk"), { code: "ENOSPC" });
     }
     if (sql === "COMMIT" || sql === "ROLLBACK") writers.delete(this);
@@ -443,10 +454,11 @@ const failingStart = `
   let result = "opened";
   try { await initializeRegisteredPersonStores(root, lifetime, { primaryDisplay: null }); }
   catch (error) { result = String(error.code); }
-  console.log(JSON.stringify({ result, hits }));
+  console.log(JSON.stringify({ result, hits, commits }));
   setInterval(() => {}, 1_000);
 `;
 
+type CommitFault = "before" | "after";
 type LogoutPhase = "prepared" | "commit-intent";
 
 function logoutRecord(f: Fixture) {
@@ -454,24 +466,25 @@ function logoutRecord(f: Fixture) {
   return join(f.machine.stateRoot, "machine", "operations", `${operationId}.json`);
 }
 
-async function startWithFailingLogout(f: Fixture, record: string, phase: LogoutPhase) {
+async function startWithFailingLogout(f: Fixture, record: string, phase: LogoutPhase, fault: CommitFault = "before") {
   await f.stop();
   let result: unknown;
   const { stop } = await startOwnedChild({ command: process.execPath, readyMs: scaledMs(20_000), stopMs: scaledMs(5_000),
-    args: ["--import", testProcessImport(), "--input-type=module", "-e", failingStart, f.root, record, phase, phase === "prepared" ? "BEGIN IMMEDIATE" : "COMMIT"],
+    args: ["--import", testProcessImport(), "--input-type=module", "-e", failingStart, f.root, record, phase, phase === "prepared" ? "BEGIN IMMEDIATE" : "COMMIT", fault],
     env: credentialKeychainTestEnvironment(process.env), async ready(child, signal) {
       result = (await once(createInterface({ input: child.stdout }), "line", { signal }))[0];
     } });
   await stop();
   assert.ok(typeof result === "string");
-  const report = z.strictObject({ result: z.string(), hits: z.number().int().nonnegative() }).parse(JSON.parse(result));
+  const report = z.strictObject({ result: z.string(), hits: z.number().int().nonnegative(), commits: z.number().int().nonnegative() }).parse(JSON.parse(result));
   if (phase === "commit-intent") assert.equal(report.hits, 1);
+  assert.equal(report.commits, fault === "after" ? 1 : 0);
   return report.result;
 }
 
-async function refuseAtLogout(f: Fixture, phase: LogoutPhase) {
+async function refuseAtLogout(f: Fixture, phase: LogoutPhase, fault: CommitFault = "before") {
   const record = logoutRecord(f);
-  assert.equal(await startWithFailingLogout(f, record, phase), "PROFILE_ACCOUNT_DELETION_REFUSED");
+  assert.equal(await startWithFailingLogout(f, record, phase, fault), "PROFILE_ACCOUNT_DELETION_REFUSED");
   assert.equal(LogoutOperationSchema.parse(JSON.parse(readFileSync(record, "utf8"))).settlement?.phase, phase);
   assert.ok(existsSync(f.journal));
   return record;
@@ -490,7 +503,11 @@ it("opens the workspace at the second start while the logout keeps failing", asy
   assert.deepEqual([opened.profileId, opened.deletionNotice?.reason], [active.profileId, "storage-full"]);
 });
 
-it("records no withdrawal when the logout may have been saved", async () => {
+it("records no withdrawal when the logout may have been saved", () => checkLogoutRefusal("before"));
+
+it("records no withdrawal when the logout commit acknowledgement is lost", () => checkLogoutRefusal("after"));
+
+async function checkLogoutRefusal(fault: CommitFault) {
   const f = await deletionFixture(), active = await stopDeletion(f, "intent");
   const intent = AccountDeletionIntentSchema.parse(JSON.parse(readFileSync(f.journal, "utf8")));
   assert.deepEqual([intent.profileId, intent.confirmedEpoch], [active.profileId, active.epoch]);
@@ -501,12 +518,12 @@ it("records no withdrawal when the logout may have been saved", async () => {
   const account = original.profiles.find(row => row.profileId === active.profileId);
   assert.ok(account);
   const { dev, ino } = fileStatus(path);
-  const record = await refuseAtLogout(f, "commit-intent");
+  const record = await refuseAtLogout(f, "commit-intent", fault);
   const first = LogoutOperationSchema.parse(JSON.parse(readFileSync(record, "utf8")));
   assert.deepEqual([first.operationId, first.profileId, first.sessionGeneration], [intent.operationId, active.profileId, active.epoch]);
   assert.ok(sameDirectory(first.source.database, { device: dev, inode: ino }));
   for (let start = 1; start <= 3; start += 1) {
-    if (start > 1) assert.equal(await startWithFailingLogout(f, record, "commit-intent"), "PROFILE_ACCOUNT_DELETION_REFUSED");
+    if (start > 1) assert.equal(await startWithFailingLogout(f, record, "commit-intent", fault), "PROFILE_ACCOUNT_DELETION_REFUSED");
     assert.deepEqual(AccountDeletionIntentSchema.parse(JSON.parse(readFileSync(f.journal, "utf8"))), intent);
     const registry = ProfileRegistryDocumentSchema.parse(JSON.parse(readFileSync(registryPath, "utf8")));
     assert.deepEqual([registry.installationId, registry.activeProfileId, registry.sessionGeneration], [intent.installationId, null, active.epoch + 1]);
@@ -528,7 +545,7 @@ it("records no withdrawal when the logout may have been saved", async () => {
   assert.equal(readAccountDeletionNotice(f.control), undefined);
   assert.deepEqual(f.machine.readProfileRegistry().profiles, []);
   assert.equal(existsSync(f.journal), false);
-});
+}
 
 it.each(["restored person", "removed logout"] as const)("finishes the withdrawal after a stop between the %s publication and its file", async publication => {
   const f = await deletionFixture(), active = await stopDeletion(f, "intent");
