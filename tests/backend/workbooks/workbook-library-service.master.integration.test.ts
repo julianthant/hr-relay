@@ -364,6 +364,28 @@ it('does not treat booleans, dates, blanks or null as canonical string keys', as
   expect(snapshot.rows).toEqual(['true', '2026-01-01T00:00:00.000Z', 'null'].map(key => ({ key, state: 'missing', matches: [] })));
 });
 
+it.each([
+  { kind: 'malformed JSON', address: 'invalid-json-ownership', cause: SyntaxError },
+  { kind: 'invalid tuple', address: '["people","alice",42]', cause: z.ZodError },
+])('rolls back header Save settlement for $kind in a stored ownership address', ({ address, cause }) => {
+  const f = fixture(undefined, true);
+  const ownership = JSON.stringify({ [address]: { owner: 'operator' } });
+  f.database.prepare('UPDATE workbook_library SET ownership_json=? WHERE id=?').run(ownership, f.id);
+  const master = f.database.prepare('SELECT * FROM workbook_library WHERE id=?');
+  const before = master.get(f.id);
+  const state = f.repository.libraryState(f.id);
+  const journal = f.repository.journal(f.id);
+  const { workbook, version } = f.service.read(f.id);
+  Object.assign(workbook.sheets[0], { headerRow: 3, sourceHeaderRow: 3 });
+  expect(() => f.service.save(f.id, version, workbook)).toThrow(expect.objectContaining({
+    name: 'WorkbookLibraryError', code: 'WORKBOOK_STORAGE_CORRUPT', cause: expect.any(cause),
+  }));
+  expect(master.get(f.id)).toEqual(before);
+  expect(f.repository.libraryState(f.id)).toEqual(state);
+  expect(f.repository.journal(f.id)).toEqual(journal);
+  expect(f.service.hasQueuedOperation(f.id)).toBe(true);
+});
+
 it('refuses Save when a repeated header hides a keyed edit but allows the same move on unprotected rows', () => {
   const f = fixture(undefined, true);
   expect(f.repository.operation(f.id, f.patch('owned', '001', 'protected')).state).toBe('applied');
@@ -375,6 +397,10 @@ it('refuses Save when a repeated header hides a keyed edit but allows the same m
   const edited = structuredClone(record.workbook);
   Object.assign(edited.sheets[0], header);
   expect(() => f.service.save(f.id, record.version, edited)).toThrow(expect.objectContaining({ code: 'WORKBOOK_INVALID' }));
+  expect(f.repository.journal(f.id).at(-1)).toMatchObject({
+    state: 'refused', reason: 'invalid', version: record.version, changes: [], source: { kind: 'operator' },
+  });
+  expect(f.service.hasQueuedOperation(f.id)).toBe(false);
   const current = f.service.read(f.id);
   expect(current).toEqual(record);
   expect(f.repository.libraryState(f.id).revision).toBe(revision);
