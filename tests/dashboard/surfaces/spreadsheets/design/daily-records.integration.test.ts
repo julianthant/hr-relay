@@ -208,9 +208,14 @@ it('shows selection totals, expands evidence, opens the run and binds paging and
     await click(stale[2]);
     assert.equal(exportDailyRecords.mock.calls.length, 3);
     await click(button('Export'));
-    assert.equal(button('Open run')?.getAttribute('aria-disabled'), 'true');
-    assert.match(host.textContent ?? '', /Previous result/u);
-    await click(button('Open run'));
+    assert.ok(button('Open run') === undefined);
+    assert.equal(host.querySelectorAll('tbody button').length, 0);
+    assert.doesNotMatch(host.textContent ?? '', /Previous result|\d+ records?/u);
+    assert.equal(host.querySelector('[aria-label="Loading records"]')?.getAttribute('aria-busy'), 'true');
+    assert.equal(next.getAttribute('aria-disabled'), 'true');
+    const reads = dailyRecords.mock.calls.length;
+    await click(next);
+    assert.equal(dailyRecords.mock.calls.length, reads);
     assert.equal(onOpenRun.mock.calls.length, 2);
     await click(host.querySelector('[aria-label="All results Result"]'));
     await click(document.querySelector('[role="menuitemradio"][aria-label="Failed"]'));
@@ -538,13 +543,14 @@ it("opens Start and End on the shown range and reads again when a day changes", 
     assert.equal(datesStatus(host), undefined);
   }));
 
-it("keeps the last result and names its dates when End is before Start", () =>
+it("shows no rows and says why when End is before Start", () =>
   withServerDay("2026-12-21", "2026-12-21", async ({ host, reads }) => {
     await chooseRecordDates(host, "Last 7 days");
     await chooseRecordDates(host, "Custom date");
     await chooseRecordFieldDay(host, "to", "December 10");
     assert.equal(reads().length, 2);
     assert.equal(datesStatus(host), "Select up to 31 consecutive days in order");
+    assert.equal(host.querySelectorAll("tbody tr").length, 0);
     await chooseRecordFieldDay(host, "to", "December 18");
     assert.deepEqual(reads().slice(2), ["2026-12-15..2026-12-18"]);
     assert.equal(datesStatus(host), undefined);
@@ -559,7 +565,7 @@ it("turns off the days after the server's day in a field's month", () =>
     assert.deepEqual([...document.querySelectorAll('[role="grid"] thead th')].map(cell => cell.textContent), ["Su", "Mo", "Tu", "We", "Th", "Fr", "Sa"]);
   }));
 
-it("keeps the last result under one line when a custom range is longer than 31 days", () =>
+it("shows no rows under one line when a custom range is longer than 31 days", () =>
   withServerDay("2026-12-21", "2026-12-21", async ({ host, reads }) => {
     await chooseRecordDates(host, "Custom date");
     await act(async () => host.querySelector<HTMLElement>('[role="group"][aria-label="Custom dates"] button')?.click());
@@ -567,6 +573,7 @@ it("keeps the last result under one line when a custom range is longer than 31 d
     await act(async () => document.querySelector<HTMLElement>('[role="button"][aria-label*="November 10, 2026"]')?.click());
     assert.equal(datesStatus(host), "Select up to 31 consecutive days in order");
     assert.deepEqual(reads(), ["2026-12-21..2026-12-21"]);
+    assert.equal(host.querySelectorAll("tbody tr").length, 0);
   }));
 
 it("accepts a Start before the first record and lets End change after Last 30 days", () =>

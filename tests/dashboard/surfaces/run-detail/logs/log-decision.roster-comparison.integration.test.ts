@@ -25,6 +25,10 @@ const offered = () => [...card()?.querySelectorAll('[role="radio"]') ?? []]
 const details = (label: string) => [...card()?.querySelectorAll('[role="group"]') ?? []].filter(node => node.getAttribute("aria-label") === label)
   .flatMap(node => [...node.querySelectorAll("dt")]).map(term => [term.textContent, term.nextElementSibling?.textContent]);
 const chosen = () => [...card()?.querySelectorAll('[role="radio"][aria-checked="true"]') ?? []].map(radio => radio.getAttribute("aria-label"));
+const runHeader = () => document.querySelector('section[aria-label="Selected run logs"] header');
+const runData = () => document.querySelector('[role="region"][aria-label="Run data"]');
+const comparedInData = () => [...runData()?.querySelectorAll('table[aria-label="Roster rows compared"] tbody tr') ?? []]
+  .map(line => [...line.querySelectorAll("th, td")].map(cell => cell.textContent));
 const confirmButton = () => buttonsIn(card() ?? document).find(button => button.textContent === "Confirm");
 type Relay = Awaited<ReturnType<typeof world.open>>;
 
@@ -34,7 +38,7 @@ async function openFromQueue(relay: Relay, runId: string, legalName: string) {
   await relay.waitFor(() => card()?.textContent?.includes(legalName) ? card()?.querySelector('[role="radio"]:enabled') : undefined, `the saved rows of ${legalName}`);
 }
 
-it("compares one hire's two roster rows in Logs, stores the exact row picked and leaves the next hire unanswered", async () => {
+it("compares one hire's two roster rows in Logs and Data, stores the exact row picked and leaves the next hire unanswered", async () => {
   const relay = await world.open();
   const roster = (name: string, rows: typeof ROSTER_A) => relay.importSpreadsheet({ name, sheet: "People", fields: ONBOARDING_ROSTER_FIELDS, rows });
   const [first, second] = [await roster("Roster A", ROSTER_A), await roster("Roster B", ROSTER_B)];
@@ -60,6 +64,17 @@ it("compares one hire's two roster rows in Logs, stores the exact row picked and
   await relay.press(card, new RegExp(`^Details for ${FIRST}$`, "u"));
   assert.deepEqual(details(FIRST).slice(0, 2), [["Email", JOURNEY_HIRE_EMAIL], ["Legal name", "Fixture Marie Hire"]]);
   assert.deepEqual(chosen(), [SECOND], "reading the other row keeps the pick");
+
+  await relay.press(runHeader, /^View data$/u);
+  assert.deepEqual(comparedInData(), [
+    ["Row", FIRST, SECOND],
+    ["Legal name", "Fixture Marie Hire (differs)", "Fixture Maria Hire (differs)"],
+  ]);
+  assert.equal(runData()?.querySelectorAll("button, input").length, 0, "answers and full rows stay in Logs");
+  await relay.press(runHeader, /^View logs$/u);
+  assert.equal(runData() === null, true);
+  assert.deepEqual(chosen(), [SECOND], "looking at Data keeps the pick");
+  assert.equal(details(FIRST).length > 0, true, "the opened row stays open");
 
   await openFromQueue(relay, nextRunId, "Nest Hire");
   assert.deepEqual(offered(), [

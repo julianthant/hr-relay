@@ -8,13 +8,15 @@ import { PageCard } from "../../shared/steps/page-card.js";
 import type { LogStep } from "../logs/log-feed-model.js";
 import { LogScreenshots } from "../logs/log-screenshots.js";
 import { submitPresentation } from "../logs/log-screenshots-model.js";
+import { RosterRows } from "../logs/pick-table.js";
 import { emptyDataTitle, runDataGroups, type RunDataGroup, type RunDataMemory, type RunSummary } from "./run-data-model.js";
 
-function stepCard({ id, title, system, fields, screenshots }: RunDataGroup) {
+function stepCard({ id, title, system, fields, roster, screenshots }: RunDataGroup) {
   const presentation = screenshots.every(shot => submitPresentation([shot])) ? "submit" : undefined;
   return <PageCard heading="h3" key={id} title={title} mode={system}>
     {fields.length > 0 && <FieldRows padded>{fields.map(({ id: field, ...row }) => <FieldRow key={field} {...row} />)}</FieldRows>}
-    {screenshots.length > 0 && <div className={cn("p-3", fields.length > 0 && "border-t border-ui-stroke")}>
+    {roster && <div className={cn("px-3 py-1", fields.length > 0 && "border-t border-ui-stroke")}><RosterRows comparison={roster} /></div>}
+    {screenshots.length > 0 && <div className={cn("p-3", (fields.length > 0 || roster) && "border-t border-ui-stroke")}>
       <LogScreenshots deferred screenshots={screenshots} presentation={presentation} />
     </div>}
   </PageCard>;

@@ -29,8 +29,8 @@ describe("the roster rows an Onboarding run compares", () => {
     const comparison = rosterComparison(choice);
     assert.ok(comparison);
     assert.deepEqual(comparison.sources, [
-      { id: `${ROSTER_A.digest}/people/person`, label: "Roster A · People · Row 12" },
-      { id: `${ROSTER_B.digest}/people/person`, label: "Roster B · People · Row 8" },
+      { id: `${ROSTER_A.digest}/people/person`, label: "Roster A · People · Row 12", cellLabel: "Row 12" },
+      { id: `${ROSTER_B.digest}/people/person`, label: "Roster B · People · Row 8", cellLabel: "Row 8" },
     ]);
     assert.deepEqual(comparison.fields.map(({ label, values, differs }) => [label, values, differs]), [
       ["Email", ["sample.hire@example.test", "sample.hire@example.test"], false],
@@ -39,6 +39,17 @@ describe("the roster rows an Onboarding run compares", () => {
       ["Employee ID", ["", ""], false],
       ["Transaction Number", ["", ""], false],
     ]);
+  });
+
+  it("labels the values by served row number, not by the workbook's name or the row's position", () => {
+    const named = { ...ROSTER_B, label: "Row 99 · People · Row 8" };
+    const comparison = rosterComparison(onboardingRosterChoice([named, ROSTER_A]).choice);
+    assert.deepEqual(comparison?.sources.map(({ label, cellLabel }) => [label, cellLabel]), [[named.label, "Row 8"], [ROSTER_A.label, "Row 12"]]);
+  });
+
+  it.each(WITHOUT_OWN_NUMBERS)("labels every value with its full source name when %s", (_case, rows) => {
+    const sources = rosterComparison(onboardingRosterChoice(rows).choice)?.sources;
+    assert.deepEqual(sources?.map(({ cellLabel }) => cellLabel), rows.map(({ label }) => label));
   });
 
   it("joins by identity when the candidates and the served rows arrive in different orders", () => {
@@ -59,6 +70,7 @@ describe("the roster rows an Onboarding run compares", () => {
     const comparison = rosterComparison(onboardingRosterChoice([{ ...ROSTER_A, ...same }, { ...ROSTER_B, ...same }, { ...ROSTER_B, rowId: "other" }]).choice);
     const names = ["Roster · People · Row 12 · Choice 1", "Roster · People · Row 12 · Choice 2", ROSTER_B.label];
     assert.deepEqual(comparison?.sources.map(({ label }) => label), names);
+    assert.deepEqual(comparison?.sources.map(({ cellLabel }) => cellLabel), names);
     assert.equal(new Set(comparison?.sources.map(({ id }) => id)).size, 3);
   });
 
