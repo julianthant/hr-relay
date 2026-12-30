@@ -24,7 +24,7 @@ for (const viewport of DESKTOP_VIEWPORTS) {
 }
 
 for (const key of REFUSED_RUNS) {
-  test.describe(() => {
+  test.describe(`${key} logs refusal`, () => {
     test.use({ omitFailureEvent: key === "failedRun" });
 
     test(`${key} opens its panel and shows the known logs refusal`, async ({ dashboard, failures }) => {
