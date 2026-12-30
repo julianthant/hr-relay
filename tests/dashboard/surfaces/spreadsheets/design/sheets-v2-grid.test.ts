@@ -17,7 +17,14 @@ it.each(['row order', 'row removal', 'column order', 'column removal', 'middle f
     dataset: { headers: labels, rows: cells.map(row => ({ cells: row.map(value => ({ value })) })) },
   }))));
   const selected = () => [...host.querySelectorAll('[data-selected="true"]')].map(cell => cell.textContent);
-  const copy = () => [...host.querySelectorAll('button')].find(button => button.textContent?.trim() === 'Copy');
+  vi.stubGlobal('ClipboardItem', class {});
+  const clipboard = Object.getOwnPropertyDescriptor(navigator, 'clipboard');
+  Object.defineProperty(navigator, 'clipboard', { configurable: true, value: { write: () => new Promise(() => {}) } });
+  const copy = () => {
+    const shortcut = new KeyboardEvent('keydown', { key: 'c', ctrlKey: true, bubbles: true, cancelable: true });
+    host.querySelector('tbody td')?.dispatchEvent(shortcut);
+    return shortcut.defaultPrevented ? shortcut : undefined;
+  };
   const cellAt = (row: number, column: number) => host.querySelector(`tbody tr:nth-child(${row}) td:nth-child(${column + 1})`);
   try {
     await render(headers, rows);
@@ -31,6 +38,7 @@ it.each(['row order', 'row removal', 'column order', 'column removal', 'middle f
     await act(async () => cellAt(3, 2)?.dispatchEvent(new MouseEvent('mousedown', { bubbles: true, shiftKey: true })));
     await render(headers, rows);
     expect(selected()).toEqual(['Match A', 'A', 'Match B', 'B', 'Match C', 'C']);
+    expect([...host.querySelectorAll('button')].map(button => button.textContent?.trim())).not.toContain('Copy');
     expect(copy()).toBeDefined();
 
     if (change === 'row order') await render(headers, [rows[3], rows[1], rows[2], rows[0]]);
@@ -52,6 +60,8 @@ it.each(['row order', 'row removal', 'column order', 'column removal', 'middle f
   } finally {
     await act(async () => root.unmount());
     host.remove();
+    if (clipboard) Object.defineProperty(navigator, 'clipboard', clipboard);
+    else Reflect.deleteProperty(navigator, 'clipboard');
     vi.unstubAllGlobals();
   }
 });
@@ -95,8 +105,7 @@ it('copies the selected filtered cells and clears their selection when the searc
       code.dispatchEvent(new MouseEvent('mousedown', { bubbles: true, shiftKey: true }));
       window.dispatchEvent(new MouseEvent('mouseup'));
     });
-    const copy = [...host.querySelectorAll('button')].find(button => button.textContent?.trim() === 'Copy');
-    assert.ok(copy);
+    expect([...host.querySelectorAll('button')].map(button => button.textContent?.trim())).not.toContain('Copy');
     await act(async () => {
       maple.dispatchEvent(new KeyboardEvent('keydown', { key: 'c', ctrlKey: true, bubbles: true, cancelable: true }));
     });
@@ -123,7 +132,7 @@ it('copies the selected filtered cells and clears their selection when the searc
     assert.ok(clear);
     await act(async () => clear.click());
     expect([...host.querySelectorAll('tbody tr')].map(row => row.textContent)).toEqual(['1OakO-1Other row', '2MapleM-2Unselected cell']);
-    expect.soft(copy.isConnected).toBe(false);
+    expect([...host.querySelectorAll('button')].map(button => button.textContent?.trim())).not.toContain('Copy');
     expect.soft(host.querySelector('[data-selected="true"]')).toBeNull();
 
     const firstCell = host.querySelector('tbody td:nth-child(2)');

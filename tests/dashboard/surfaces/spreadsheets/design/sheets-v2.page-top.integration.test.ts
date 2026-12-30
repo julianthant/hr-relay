@@ -188,7 +188,7 @@ it('opens a spreadsheet with formulas for reading only, with one row of controls
     cell.dispatchEvent(new MouseEvent('dblclick', { bubbles: true }));
     cell.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true }));
   });
-  assert.deepEqual(controls(), ['Search this sheet', 'Copy', 'Worksheet', 'Columns 1 of 1']);
+  assert.deepEqual(controls(), ['Search this sheet', 'Worksheet', 'Columns 1 of 1']);
   assert.equal(cells()?.querySelector('input, textarea, [contenteditable]') === null, true);
   await click(host.querySelector<HTMLElement>('aside[aria-label="Columns"] h3 button'));
   assert.ok(document.body.querySelector('[role="dialog"][aria-label="Columns"]'));
