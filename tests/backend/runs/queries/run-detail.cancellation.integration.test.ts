@@ -330,6 +330,28 @@ function observePanel(f: Fixture, deps: RunDetailQueryDeps, id: string) {
   }
 }
 
+function assertReopenedReview(f: Fixture, runId: Fixture["run"]["envelope"]["runId"], reviewEvents: ReturnType<typeof detailOf>["timeline"]["events"]) {
+  const resumed = detailOf(f);
+  assert.equal(resumed.header.claimed, undefined);
+  assert.equal(resumed.gate.state, "open");
+  assert.deepEqual(resumed.timeline.steps?.filter(row => row.childWait), []);
+  const review = resumed.timeline.steps?.find(row => row.key === "review");
+  assert.equal(review?.state, "blocked");
+  assert.deepEqual(review?.members.map(member => [member.nodeId, member.state]), [["review", "blocked"]]);
+  const openings = resumed.timeline.events.filter(event => event.native?.nodeId === "review");
+  assert.deepEqual(openings.map(event => event.state), ["blocked", "blocked"]);
+  assert.deepEqual(openings[0], reviewEvents[0]);
+  assert.notEqual(openings[1]?.native?.eventId, openings[0]?.native?.eventId);
+  const delayed = detailOf(f, runId, (deps, id) => {
+    const row = deps.projection.runFold(id);
+    assert.ok(row);
+    deps.projection.runFold = () => ({ ...row, openGates: row.openGates.filter(gate => gate.openedAt === reviewEvents[0]?.at) });
+    return buildRunDetail(deps, id);
+  });
+  assert.equal(delayed.gate.state, "open");
+  assert.equal(delayed.timeline.steps?.find(row => row.key === "review")?.state, "pending");
+}
+
 it("moves the wait to the only remaining retry even when the refresh retains the first category", async () => {
   let fail = true;
   let retryId: Fixture["run"]["envelope"]["runId"] | undefined;
@@ -410,25 +432,7 @@ it("moves the wait to the only remaining retry even when the refresh retains the
   assert.equal(f.database.authority.runs.get(runId)?.delegationRefresh?.phase, "settled");
   assert.deepEqual(owners(), []);
   assert.equal((await step()).outcome.state, "parked-gate");
-  const resumed = detailOf(f);
-  assert.equal(resumed.header.claimed, undefined);
-  assert.equal(resumed.gate.state, "open");
-  assert.deepEqual(resumed.timeline.steps?.filter(row => row.childWait), []);
-  const review = resumed.timeline.steps?.find(row => row.key === "review");
-  assert.equal(review?.state, "blocked");
-  assert.deepEqual(review?.members.map(member => [member.nodeId, member.state]), [["review", "blocked"]]);
-  const openings = resumed.timeline.events.filter(event => event.native?.nodeId === "review");
-  assert.deepEqual(openings.map(event => event.state), ["blocked", "blocked"]);
-  assert.deepEqual(openings[0], reviewEvents[0]);
-  assert.notEqual(openings[1]?.native?.eventId, openings[0]?.native?.eventId);
-  const delayed = detailOf(f, runId, (deps, id) => {
-    const row = deps.projection.runFold(id);
-    assert.ok(row);
-    deps.projection.runFold = () => ({ ...row, openGates: row.openGates.filter(gate => gate.openedAt === reviewEvents[0]?.at) });
-    return buildRunDetail(deps, id);
-  });
-  assert.equal(delayed.gate.state, "open");
-  assert.equal(delayed.timeline.steps?.find(row => row.key === "review")?.state, "pending");
+  assertReopenedReview(f, runId, reviewEvents);
 });
 
 it("marks only the next delegation after Resume acknowledges a successful manual retry", async () => {
