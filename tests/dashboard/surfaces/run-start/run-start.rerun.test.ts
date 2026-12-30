@@ -149,7 +149,7 @@ it("returns from mounted SSO Account to the same Rerun and waits for a fresh exp
       assert.equal(status.protectedSettings.entries.find(entry => entry.name === "ucpathPassword")?.present, true);
     });
     await settleLong();
-    await clickMounted("Close settings");
+    await clickMounted("Back to app, Close settings");
     assert.equal(readPreflight.mock.calls.length, 2);
     assert.equal(mountedButton("Start live run").disabled, true);
     await act(async () => refreshed.resolve(h.READY));
