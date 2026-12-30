@@ -10,7 +10,7 @@ import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { describe, it, vi } from "vitest";
 import { z } from "zod";
-import { openRelayWindow, stopRelay } from "../../../scripts/dev/relay.js";
+import { openRelayWindow, startRelay, stopRelay } from "../../../scripts/dev/relay.js";
 import { windowsSystemRoot } from "../../../src/models/config/secrets.js";
 import { observePid } from "../../../src/backend/storage/admission/process-identity.js";
 import { createPrivateDirectory } from "../../../src/backend/storage/private-path.js";
@@ -206,6 +206,43 @@ describe.skipIf(process.platform !== "win32")("Windows launcher surface", () => 
         assert.equal(existsSync(started), false);
       }
     } finally { rmSync(root, { recursive: true, force: true }); }
+  });
+
+  it("shows each exact backup warning once through the last stderr line and returns a clean stop receipt", async () => {
+    const root = mkdtempSync(join(tmpdir(), "relay-backup-notice-"));
+    const directory = join(root, "launcher");
+    const busy = "[dashboard] Backup not made. A file is busy.";
+    const pending = "[dashboard] Backup could not be confirmed. Relay will try again.";
+    const lines = ["private text", busy + " private", "private " + busy, busy.slice(12), busy, busy, pending];
+    const backend = [
+      'process.once("message", message => {',
+      '  if (message.type !== "relay-dashboard-stop") throw new Error("unexpected command");',
+      '  process.send({ type: "relay-dashboard-stopped", state: "clean" }, () => {',
+      '    process.disconnect();',
+      '    process.stderr.write(' + JSON.stringify(lines.join("\r\n")) + ');',
+      '  });',
+      '});',
+      'process.send({ type: "hrauto-dashboard-ready" });',
+    ].join("\n");
+    const opened = Promise.withResolvers<void>();
+    const errors: string[] = [];
+    const output: string[] = [];
+    const running = startRelay({
+      directory, lockPort: 0, backendArguments: ["-e", backend],
+      openWindow: async () => { opened.resolve(); },
+      write: line => { output.push(line); },
+      writeError: line => { errors.push(line); },
+    });
+    try {
+      await Promise.race([opened.promise, running]);
+      assert.deepEqual(await stopRelay(directory), { type: "relay-dashboard-stopped", state: "clean" });
+      assert.equal(await running, 0);
+      assert.deepEqual(errors, [busy, pending]);
+      assert.equal(output.at(-1), "Relay stopped.");
+      assert.ok(output.every(line => !line.includes("private") && !line.includes("Backup")));
+    } finally {
+      rmSync(root, { recursive: true, force: true });
+    }
   });
 
   it("lets exactly one of two simultaneous cold batch starts build and launch while the other reopens it", { timeout: 120_000 }, async () => {
