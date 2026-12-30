@@ -25,10 +25,11 @@ function StepCard({ stage, label }: { stage: LogTimelineStage; label: string }) 
     <p className="log-step-card-head"><span className="log-step-card-title">{stage.label}</span><span className="log-step-card-meta">{when === undefined ? label : `${label} · ${when}`}</span></p>
     {stage.substeps.length > 0 && <ol aria-label={`${stage.label} substeps`} className="log-step-card-rows">{stage.substeps.map(substep => {
       const Glyph = GLYPHS[substep.state];
+      const status = substep.statusLabel ?? (stage.state === "parked" && substep.state === "parked" ? LOG_TIMELINE_STYLES.parked.label : undefined);
       return <li key={substep.id}>
         <Glyph aria-hidden className={cn("size-3.5 shrink-0", LOG_TIMELINE_STYLES[substep.state].color)} />
         <span className={cn("min-w-0 flex-1 truncate", substep.state === "pending" ? "text-ui-muted" : "text-ui-primary")}>{substep.label}</span>
-        {substep.statusLabel !== undefined && <span className="shrink-0 text-ui-muted">{substep.statusLabel}</span>}
+        {status !== undefined && <span className="shrink-0 text-ui-muted">{status}</span>}
         {substep.durationLabel !== undefined && <span className="shrink-0 tabular-nums text-ui-muted">{substep.durationLabel}</span>}
       </li>;
     })}</ol>}
