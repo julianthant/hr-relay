@@ -1,5 +1,5 @@
 import { PersonLookupNotFoundError, PersonLookupMultipleMatchesError, PersonLookupMatchMultipleMatchesError, PersonLookupEmploymentStatusError, PersonLookupIdentityError } from "../../models/workflows/person-lookup/errors.js";
-import { PersonLookupCrmCheckError } from "../../models/systems/crm/search-onboarding-records.js";
+import { CrmRecordIdentityDriftError, PersonLookupCrmCheckError } from "../../models/systems/crm/search-onboarding-records.js";
 import type { z } from "zod";
 import type { EidSchema } from "../identity/ids.js";
 import type { SearchPersonOrgOutput, UcpathCandidate } from "../../models/systems/ucpath/search-person-org.js";
@@ -18,9 +18,13 @@ export function recoveryFailure(identity: ResolvedIdentity, verified: StatusRead
   if (identity.recoveryEid === null || record === null) return;
   if (verified?.state === "check-failed") return verified;
   const current = verified?.records[0];
-  if (verified?.records.length !== 1 || current?.recordId !== record.recordId || current.recordUrl !== record.recordUrl
-    || current.emplId !== identity.recoveryEid || current.emplId !== record.emplId || current.name !== record.name) {
+  if (verified?.records.length !== 1 || current === undefined) {
     const failure = new PersonLookupCrmCheckError(undefined);
+    return { code: failure.code, reason: failure.message };
+  }
+  if (current.recordId !== record.recordId || current.recordUrl !== record.recordUrl
+    || current.emplId !== identity.recoveryEid || current.emplId !== record.emplId || current.name !== record.name) {
+    const failure = new CrmRecordIdentityDriftError();
     return { code: failure.code, reason: failure.message };
   }
 }
@@ -138,7 +142,7 @@ export function typedPersonLookupOutcome(read: z.output<typeof ReadActiveStatus.
   state: "active" | "inactive"; hrStatus: string | null; startDate: string | null; endDate: string | null; terminationReason: string | null; ucpath: "Found" | "Not found";
 }>): ActiveStatusOutcome {
   const base = derivePersonLookupOutcome(read);
-  if (base.code === "PERSON_LOOKUP_CRM_CHECK_FAILED" && base.details.eid === null) return base;
+  if (base.details.eid === null && (base.code === "PERSON_LOOKUP_CRM_CHECK_FAILED" || base.code === "PERSON_LOOKUP_CRM_RECORD_IDENTITY_DRIFT")) return base;
   return { ...base, state: typed.state, reason: "", code: read.identity.crmErrorCode,
     details: { ...base.details, hrStatus: typed.hrStatus, startDate: typed.startDate, endDate: typed.endDate, terminationReason: typed.terminationReason,
       ucpath: typed.ucpath, foundInUcpath: typed.ucpath === "Found" } };

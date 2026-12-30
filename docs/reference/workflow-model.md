@@ -867,14 +867,17 @@ Name-only CRM discovery independently requires the exact full requested name on 
 and opened record, so CRM-only recovery cannot introduce a prefix employee. A supplied EID keeps
 its exact displayed-EID lookup and name fallback.
 
-A CRM-only recovery must reopen the selected record and confirm its record ID, URL, employee ID and name.
-If the CRM driver detects identity drift, it stops with `PERSON_LOOKUP_CRM_RECORD_IDENTITY_DRIFT`.
-A generic reopen failure or a returned record that fails verification stops both automatic and
-manually entered employment status with `PERSON_LOOKUP_CRM_CHECK_FAILED`. In either case Relay
-returns no person result, reads no dates and makes no second UCPath search.
+Before a CRM-only recovery, Relay verifies the evidence for the employee ID. A selected record
+must reopen with the same record ID, URL, employee ID and name. Dates may change. Identity drift
+detected by the driver or in the returned record stops the run with `PERSON_LOOKUP_CRM_RECORD_IDENTITY_DRIFT`.
+A failed, empty or ambiguous reopen stops it with `PERSON_LOOKUP_CRM_CHECK_FAILED`.
+Several forms must repeat exactly, have distinct record IDs and all carry the recovery employee ID.
+Missing, changed or competing repeat evidence stops the run with `PERSON_LOOKUP_CRM_RESULTS_CHANGED`.
+Only an explicit operator assertion of the same CRM employee ID can stand alone without observed forms.
+These checks also apply to manually entered employment status. On failure Relay returns no person
+result, reads no dates and makes no second UCPath search.
 If UCPath finds nobody and CRM discovery fails, employment status remains undetermined with
 `PERSON_LOOKUP_CRM_CHECK_FAILED`. OCR Review shows a failed lookup and leaves the employee ID blank.
-When several forms share one employee ID, Relay rereads the results before searching again.
 
 The result uses `active-status` in Search mode. In Match mode, it derives the outcome from the identity, match output, and any verified CRM record. CRM dates are `included` when `crm-dates` runs and `not-requested` otherwise. `requireFact` refuses a missing required fact.
 

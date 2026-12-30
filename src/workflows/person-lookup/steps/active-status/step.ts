@@ -10,6 +10,7 @@ import {
 } from "../../../../models/workflows/person-lookup/read-active-status.js";
 import { ResolvedIdentitySchema } from "../../../../models/workflows/person-lookup/read-resolved-identity.js";
 import { derivePersonLookupOutcome, recoveryFailure, typedPersonLookupOutcome } from "../../../../rules/matching/person-lookup.js";
+import { canonicalJsonStringify } from "../../../../rules/validation/canonical-json.js";
 import type { WorkflowAuthor, WorkflowDefinition } from "../../../../workflow-kit/workflow-definition.js";
 import { defineStep, defineStepEntries, inheritStepProof } from "../../../../workflow-kit/workflow-definition.js";
 import { defineWorkflowStep, requireFact } from "../../../../workflow-kit/workflow.js";
@@ -25,8 +26,33 @@ const ActiveStatusFactsSchema = z.strictObject({
   terminationReason: z.string().nullable(), ucpath: PersonLookupUcpathStateSchema,
 });
 
-function requireVerifiedRecovery(...args: Parameters<typeof recoveryFailure>) {
-  const failure = recoveryFailure(...args);
+function repeatedFormsMatch(
+  identity: z.output<typeof ResolvedIdentitySchema>, repeated: z.output<typeof CrmReadOnboardingResults.output> | undefined,
+) {
+  const records = repeated?.records;
+  return records !== undefined && records.length > 1
+    && new Set(records.map(record => record.recordId)).size === records.length
+    && records.every(record => record.emplId === identity.recoveryEid)
+    && canonicalJsonStringify(records) === canonicalJsonStringify(identity.unselectedCrmRecords);
+}
+
+function requireVerifiedRecovery(
+  identity: z.output<typeof ResolvedIdentitySchema>, verified: z.output<typeof CrmDiscoveryOutputSchema> | undefined,
+  repeated: z.output<typeof CrmReadOnboardingResults.output> | undefined, asserted: readonly string[] | undefined,
+) {
+  const { recoveryEid, crmRecord, unselectedCrmRecords } = identity;
+  if (recoveryEid === null) return;
+  if (unselectedCrmRecords !== null || repeated !== undefined) {
+    if (crmRecord !== null || verified !== undefined || !repeatedFormsMatch(identity, repeated)) {
+      throw new TaskError(CrmReadOnboardingResults.id, "PERSON_LOOKUP_CRM_RESULTS_CHANGED", "CRM results changed before capture.");
+    }
+    return;
+  }
+  if (crmRecord === null) {
+    if (verified === undefined && asserted?.includes("crm-identity") && identity.crmIdentity?.emplId === recoveryEid) return;
+    throw new TaskError(CrmVerifyOnboardingRecord.id, "PERSON_LOOKUP_CRM_CHECK_FAILED", "CRM check failed.");
+  }
+  const failure = recoveryFailure(identity, verified);
   if (failure !== undefined) throw new TaskError(CrmVerifyOnboardingRecord.id, failure.code, failure.reason);
 }
 
@@ -45,7 +71,7 @@ export const ACTIVE_STATUS_MANUAL: StepManualDeclaration = {
     [ACTIVE_STATUS_NODE]: ({ facts, scope }) => {
       const identity = ResolvedIdentitySchema.parse(scope.outputs["crm-identity"] ?? scope.outputs["search-identity"]);
       const verifiedCrm = CrmDiscoveryOutputSchema.optional().parse(scope.outputs["crm-selected-record"]);
-      requireVerifiedRecovery(identity, verifiedCrm);
+      requireVerifiedRecovery(identity, verifiedCrm, CrmReadOnboardingResults.output.optional().parse(scope.outputs["crm-results"]), scope.asserted);
       return typedPersonLookupOutcome({
         input: PersonLookupInput.parse(scope.input), identity,
         verifiedCrm,
@@ -198,13 +224,10 @@ export function buildActiveStatus(author: WorkflowAuthor<typeof PersonLookupInpu
   const { task, result } = author;
   const { matching, initial } = search;
   const { identity, selectedRecord, crmResults } = crossverify;
-  const recovery = task(recoveryNode, [identity, selectedRecord, crmResults], ({ outputs }) => {
+  const recovery = task(recoveryNode, [identity, selectedRecord, crmResults], ({ outputs, asserted }) => {
     const resolved = requireFact(outputs["crm-identity"], "crm-identity", "recoveryEid");
-    requireVerifiedRecovery(resolved, outputs["crm-selected-record"]);
+    requireVerifiedRecovery(resolved, outputs["crm-selected-record"], outputs["crm-results"], asserted);
     const emplId = requireFact(resolved.recoveryEid, "crm-identity", "recoveryEid");
-    if (resolved.unselectedCrmRecords !== null && !outputs["crm-results"]?.records.some(record => record.emplId === emplId)) {
-      throw new TaskError(CrmReadOnboardingResults.id, "PERSON_LOOKUP_CRM_RESULTS_CHANGED", "CRM results changed before capture.");
-    }
     return { kind: "by-eid" as const, emplId };
   });
   const activeStatus = task(activeStatusNode, [initial, identity, recovery, selectedRecord, crmResults], ({ input, outputs }) => ({
