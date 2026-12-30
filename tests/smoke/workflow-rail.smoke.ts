@@ -45,7 +45,7 @@ async function checkSettingsWithHiddenSidebar(dashboard: DashboardPage) {
   for (const part of [page.locator(".settings-takeover"), sections, page.locator(".settings-content")]) {
     await expect.poll(async () => (await part.boundingBox())?.y).toBe(main?.y);
   }
-  await page.getByRole("button", { name: "Close settings" }).click();
+  await page.getByRole("button", { name: "Back to app, Close settings" }).click();
   await expect(queue).toHaveCSS("margin-top", "44px");
 }
 
