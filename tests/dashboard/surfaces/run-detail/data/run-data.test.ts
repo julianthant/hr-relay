@@ -389,11 +389,12 @@ describe("Data kept while Logs shows", () => {
   it("closes an open screenshot when a decision opens Logs, and reads nothing on return", async () => {
     await show([LOOKUP]);
     await click(enlarge("09:10:01"));
-    await show([LOOKUP, WAITING]);
+    await show([LOOKUP, { ...WAITING, entries: [captureEntry("again", shot("person", "09:10:01")), ...WAITING.entries] }]);
     assert.equal(document.querySelector('[role="dialog"]') === null, true);
     const before = requested().length;
     await click(button("View data"));
     assert.equal(requested().length, before);
-    assert.equal(data().querySelectorAll("img").length, 1);
+    assert.deepEqual([...data().querySelectorAll("img")].map(node => node.getAttribute("src")), [opened[0], "/logs-preview/ucpath-form.svg"]);
+    assert.deepEqual(released, [opened[1]]);
   });
 });
