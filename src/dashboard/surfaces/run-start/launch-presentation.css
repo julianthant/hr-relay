@@ -35,7 +35,7 @@ div.launch-dialog[data-size="lg"][data-band] > footer { @apply items-start borde
 .launch-dialog > footer > span:first-child:has([data-notice]) { @apply h-10 -mt-1 overflow-visible; }
 .launch-dialog footer [data-notice] { @apply w-full px-2 py-0 leading-4; }
 .launch-dialog footer [data-notice] > div { @apply min-h-8 items-center; }
-.launch-dialog footer [data-notice] > div > div:nth-child(2) { @apply max-h-9 overflow-y-auto; }
+.launch-dialog footer [data-notice] > div > div:nth-child(2):not(:has(.ds-focus)) { @apply max-h-9 overflow-y-auto; }
 .launch-dialog footer [id]:has(> [data-notice]) { @apply w-full; }
 
 .launch-design .launch-stagebar {
