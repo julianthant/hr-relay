@@ -2,6 +2,8 @@ import { bindFixtureLogFiles } from "../../../support/helpers/storage/captured-l
 import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
 import { afterEach, it } from "vitest";
+import { requireLifecycleApplied } from "../../../../src/backend/runs/lifecycle/run-record-service.js";
+import { testAdmittedWorker } from "../../../support/fixtures/run-lifecycle-fixtures.js";
 import { descriptorSetHash } from "../../../../src/backend/app/registries/workflow-registry.js";
 import { createOperatorProjection } from "../../../../src/backend/app/composition/dashboard/queue.js";
 import { createOperatorRunDetail } from "../../../../src/backend/app/composition/dashboard/run-detail.js";
@@ -43,6 +45,39 @@ function detailOf(f: Fixture, runId = f.run.envelope.runId, project: typeof buil
     runReader: f.execution.lifecycle, canonical: { database: f.database, reader: f.execution.lifecycle, descriptors } });
   return project({ ...deps, descriptors }, runId);
 }
+
+it("reports the worker before the first event and keeps cancellation ahead of its claim", async () => {
+  const f = await world.fixture();
+  const { workflow, runId } = f.run.envelope;
+  const { workerId } = testAdmittedWorker(f.database, f.clock, { path: f.path, workflow, poolIndex: 1, browserSystems: [] });
+  const runtime = f.database.authority.runtimeConfig.get();
+  assert.ok(runtime);
+  const { lifecycle } = f.execution;
+  const claimed = requireLifecycleApplied(lifecycle.claimNext({ commandId: randomUUID(), workflow, workerId, runtimeConfig: {
+    generation: runtime.generation, settingsRevision: runtime.settingsRevision,
+    settingsFingerprint: runtime.settingsFingerprint, configFingerprint: runtime.configFingerprint,
+  } }));
+  const claim = { workerId, claimGeneration: claimed.claimGeneration };
+  const now = f.clock.now().toISOString();
+  let active = claimed;
+  for (const state of ["claimed", "validating", "running"] as const) {
+    if (state !== "claimed") {
+      active = requireLifecycleApplied(lifecycle.workerTransition({ commandId: randomUUID(), runId, claim,
+        expectedVersion: active.version, lifecycle: { state, workerId, claimedAt: now, heartbeatAt: now } }));
+    }
+    assert.equal(active.lifecycle.state, state);
+    const detail = detailOf(f);
+    assert.equal(detail.rowRevision, active.version);
+    assert.equal(detail.header.status, "running");
+    assert.equal(detail.header.claimed, true);
+    assert.deepEqual(detail.timeline.events, []);
+  }
+  command(f, "cancel");
+  const cancelling = detailOf(f);
+  assert.equal(cancelling.header.claimed, true);
+  assert.equal(cancelling.header.status, "cancelling");
+  assert.equal(cancelling.decision?.type, "cancelling");
+});
 
 it("serves one run-level ending and cancels the first stage when stopped before any action", async () => {
   const f = await world.fixture();
@@ -150,19 +185,25 @@ it.each([undefined, "RUN_STALE_QUEUE_CANCELLED", "RUN_LOGOUT_CANCELLED"] as cons
 });
 
 it("keeps completed steps and ends a run cancelled after its first task", async () => {
+  let claimedDuringTask: boolean | undefined;
   const stores = plan1ControlledFailureStores(() => {
+    claimedDuringTask = detailOf(f).header.claimed;
     command(f, "pause");
     return false;
   });
   const f = await world.fixture(stores);
   await f.execution.execute(f.run, world.SIGNAL);
   const paused = detailOf(f);
+  assert.equal(claimedDuringTask, true);
+  assert.equal(paused.header.claimed, undefined);
+  assert.ok(paused.pausedAt);
   assert.equal(paused.cancellation, undefined);
   assert.deepEqual(paused.timeline.steps?.map(step => step.state), ["done", "pending"]);
 
   f.clock.advanceWall(2_000);
   command(f, "cancel");
   const cancelled = detailOf(f);
+  assert.equal(cancelled.header.claimed, undefined);
   assert.deepEqual(cancelled.timeline.events, paused.timeline.events);
   assert.deepEqual(cancelled.timeline.steps?.[0], paused.timeline.steps?.[0]);
   assert.deepEqual(cancelled.timeline.steps?.map(step => step.state), ["done", "cancelled"]);
@@ -233,7 +274,13 @@ function observePanel(f: Fixture, deps: RunDetailQueryDeps, id: string) {
 
 it("moves the wait to the only remaining retry even when the refresh retains the first category", async () => {
   let fail = true;
-  const f = await world.fixture(plan1ControlledFailureStores(() => fail), "fail", twoReviewModules);
+  let retryId: Fixture["run"]["envelope"]["runId"] | undefined;
+  let retryClaimed: boolean | undefined;
+  const stores = plan1ControlledFailureStores(() => {
+    if (retryId !== undefined) retryClaimed = detailOf(f, retryId).header.claimed;
+    return fail;
+  });
+  const f = await world.fixture(stores, "fail", twoReviewModules);
   const { runId } = f.run.envelope;
   const step = () => f.execution.step(f.run, world.SIGNAL);
   for (const state of ["yielded-delegation", "failed", "yielded-delegation", "failed", "parked-gate"]) {
@@ -252,7 +299,9 @@ it("moves the wait to the only remaining retry even when the refresh retains the
     f.clock.advanceWall(1_000);
   }
   const owners = (project?: typeof buildRunDetail) => {
-    const { gate, timeline } = detailOf(f, runId, project);
+    const { gate, timeline, header } = detailOf(f, runId, project);
+    assert.equal(header.status, "running");
+    assert.equal(header.claimed, undefined);
     assert.equal(gate.state, "absent");
     const history = timeline.events.filter(event => event.native?.nodeId === "review");
     assert.deepEqual(history.map(event => event.native), reviewEvents.map(event => event.native));
@@ -266,7 +315,14 @@ it("moves the wait to the only remaining retry even when the refresh retains the
     observePanel(f, deps, id);
     return buildRunDetail(deps, id);
   }), []);
+  retryId = f.database.authority.runs.listChildren(runId).find(child =>
+    child.envelope.retryOf !== undefined && child.envelope.parent?.edgeId === "identities")?.envelope.runId;
+  assert.ok(retryId);
   const first = await step();
+  assert.equal(first.run.envelope.runId, retryId);
+  assert.equal(retryClaimed, true);
+  assert.equal(detailOf(f, retryId).header.claimed, undefined);
+  retryId = undefined;
   assert.equal(first.run.envelope.parent?.edgeId, "identities");
   assert.equal(first.outcome.state, "done");
   assert.equal(f.database.authority.runs.get(runId)?.delegationRefresh?.nodeId, "identities");
@@ -297,6 +353,7 @@ it("moves the wait to the only remaining retry even when the refresh retains the
   assert.deepEqual(owners(), []);
   assert.equal((await step()).outcome.state, "parked-gate");
   const resumed = detailOf(f);
+  assert.equal(resumed.header.claimed, undefined);
   assert.equal(resumed.gate.state, "open");
   assert.deepEqual(resumed.timeline.steps?.filter(row => row.childWait), []);
   const review = resumed.timeline.steps?.find(row => row.key === "review");
