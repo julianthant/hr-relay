@@ -107,6 +107,7 @@ export function authenticateDelegationRefresh(repositories: RefreshEvidenceRepos
       if (retry.replacementRunId !== child.runId || retry.replacementAttempt !== child.attempt
         || terminal?.result.resultDigest !== child.resultDigest) throw new Error("delegation-refresh-child-settlement-mismatch");
     }
+    return root.request.claimGeneration;
   }
 }
 

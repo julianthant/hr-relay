@@ -98,7 +98,7 @@ export function operatorAuthority(input: Readonly<{ database: AuthorityDatabase;
     changeKey, workerTablesKey,
     checkDaySources: (day, previous) => database.dashboard.checkQueueDaySources(day, previous),
     nextDuoLeaseExpiry: nowMs => database.custody.nextDuoLeaseExpiry(nowMs),
-    delegationWait: runId => database.authority.dependencies.waitState(runId),
+    delegationWait: (runId, view) => database.authority.dependencies.waitState(runId, view),
     getReceipt: (runId) => database.authority.evidenceReceipts.findByRun(runId),
     canonicalPerson: (runId) => database.custody.canonicalPerson(runId),
     startedByAssistant: (runId, read = "served") => assistantStarted(runId, read === "served"),

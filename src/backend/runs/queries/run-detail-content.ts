@@ -93,7 +93,7 @@ export function detailHeader(facts: DetailFacts, admission: ReturnType<RunDetail
         checkpoints,
       )
       ?? admission?.title ?? authority.envelope.runId),
-    status,
+    status: facts.delegationWait?.consumedHandoff === true ? "queued" : status,
     ...(runClaim(authority) === undefined ? {} : { claimed: true as const }),
     attempt: authority.envelope.attempt,
   };
@@ -181,7 +181,7 @@ export function detailTimeline(facts: DetailFacts, events: ReturnType<typeof pro
         runCancelled: authority.lifecycle.state === "terminal" && authority.lifecycle.outcome === "cancelled",
         replaySource: replayPresentation(authority, { readReplayEvent,
           readRunResult: runId => evidence.readRunResult?.(runId) }, readCheckpoints),
-        wait: delegationWait,
+        wait: delegationWait?.consumedHandoff === true ? null : delegationWait,
         cancelling: authority.cancelRequested === true,
         childWait: waitingCategory(facts),
         typed: canonical === undefined ? new Map() : projectTypedSteps(authority, canonical.descriptors.resolve(authority.envelope.workflow)),

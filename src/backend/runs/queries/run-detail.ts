@@ -44,7 +44,7 @@ export type DetailFacts = ReturnType<typeof detailFacts>;
 
 function detailFacts(deps: RunDetailQueryDeps, runId: string) {
   const { row, authority } = requireCanonicalRun(deps, runId);
-  const delegationWait = deps.authority.delegationWait?.(runId);
+  const delegationWait = deps.authority.delegationWait?.(runId, "timeline");
   const status = deriveRunStatus({ ...authority, delegationWait });
   const storedWorkflow = readStoredRunWorkflow(deps, authority);
   const workflowAvailable = storedWorkflow.state === "registered";

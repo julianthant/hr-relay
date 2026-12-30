@@ -57,7 +57,7 @@ export function createOperatorRunDetail(input: Pick<RunDetailQueryDeps,
     clock: systemClock,
     authority: {
       delegationReadiness: (runId, intent) => database.authority.dependencies.readiness(runId, intent),
-      delegationWait: runId => database.authority.dependencies.waitState(runId),
+      delegationWait: (runId, view) => database.authority.dependencies.waitState(runId, view),
       getRun: (runId) => database.authority.runs.get(runId),
       readRunResult: runId => database.authority.runResults.get(runId),
       readReplayEvent: (eventId, runId) => database.authority.timelineEvents.get(eventId, runId),

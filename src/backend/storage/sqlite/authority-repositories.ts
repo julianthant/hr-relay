@@ -47,7 +47,7 @@ import type { DuoCeremonyLeaseTakeoverSchema, DuoCeremonyLeaseRecord, DuoCeremon
 import type { WriteAttemptRecordSchema, WriteIntentRecordSchema, WriteIntentRecord } from "../../../rules/write-safety/write-safety.js";
 import type { DuoCeremonyLeaseToken } from "../../../workflow-kit/duo-ceremony-lease.js";
 import type { AnyWorkflowDescriptor } from "../../../workflow-kit/workflow.js";
-import type { DelegationAuthenticationMemo, authenticateDelegationGroup, readDelegationCancellation, readDelegationEvidence, readQueueParents, readDelegationWait, readDelegationWaitState } from "./delegation-authority.js";
+import type { DelegationAuthenticationMemo, authenticateDelegationGroup, readDelegationCancellation, readDelegationEvidence, readQueueParents, readDelegationWait } from "./delegation-authority.js";
 import type { createExclusiveSessionLeaseRepository } from "./exclusive-session-leases.js";
 import type { AssistantM1HistoryRepository } from "./assistant-history.js";
 import type { AssistantProposalRepository } from "./assistant-proposals.js";
@@ -162,7 +162,7 @@ type DependencyRepository = Readonly<{
   evidence(parentRunId: string, nodeId: string): ReturnType<typeof readDelegationEvidence>;
   continuedEvidence(parentRunId: string, nodeId: string, edgeId: string): ReturnType<AuthenticatedRunContinuation["delegation"]>;
   readiness(parentRunId: string, intent: "join" | "cancel"): DelegationReadiness;
-  waitState(parentRunId: string): ReturnType<typeof readDelegationWaitState>;
+  waitState(parentRunId: string, view?: "timeline"): (import("../../../models/run/summary.js").DelegationWaitState & { consumedHandoff?: true }) | null;
   wait(parentRunId: string, descriptor: AnyWorkflowDescriptor): ReturnType<typeof readDelegationWait>;
 }>;
 

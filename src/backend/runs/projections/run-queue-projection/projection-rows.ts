@@ -33,6 +33,7 @@ type QueueRowInput = Readonly<{
   read: QueueRowRead;
   deps: Pick<QueueProjectionReadDeps, "descriptors" | "queueCapabilities"> & Readonly<{ authority: RowAuthority }>;
   fold?: true;
+  waitView?: "timeline";
 }>;
 type RowStatus = QueueSurfaceWire["status"];
 const MEMBER_PREVIEW_LIMIT = 3;
@@ -149,11 +150,12 @@ function prepareRow(input: QueueRowInput) {
   const state = read.presentation(run);
   read.rememberRun(run);
   for (const child of children) read.rememberRun(child);
-  const delegationWait = deps.authority.delegationWait?.(queued.runId);
+  const delegationWait = deps.authority.delegationWait?.(queued.runId, input.waitView);
   const operatorWait = read.operatorWait(run);
   const sourceStatus = read.status(run, delegationWait, operatorWait);
   const damaged = run.lifecycle.state === "queued" && deps.authority.unreadableEnding?.(run) === true;
   const status = damaged ? "blocked" : sourceStatus;
+  const consumedHandoff = status === "running" && delegationWait?.consumedHandoff === true;
   const receipt = read.receipt(run, status);
   const descriptor = deps.descriptors.resolve(queued.workflow);
   const warningVerdict = receiptWarningVerdict(status, receipt, descriptor === undefined);
@@ -168,7 +170,7 @@ function prepareRow(input: QueueRowInput) {
   const pauseControl = damaged || review.recordsUnavailable ? { state: "unavailable" as const, expectedVersion: run.version } : pauseControlOf(run, descriptor, resumeAwaitsRetries);
   const claim = runClaim(run);
   const interrupt = claim === undefined ? undefined : stepInterruptOf(run, deps.authority.writeInFlight?.(queued.runId) === true);
-  return { state, delegationWait, operatorWait, sourceStatus, damaged, status, receipt, descriptor, warningVerdict, ...review, members,
+  return { state, delegationWait, consumedHandoff, operatorWait, sourceStatus, damaged, status, receipt, descriptor, warningVerdict, ...review, members,
     operation, memberChildIds, failedTerminalMembers, terminalMembers, displayName, pauseControl, resumeAwaitsRetries, claim, interrupt,
     ...failureFacts(input), unresolvedWrite: endedWithUnresolvedWrite(input), notStarting: notStarting(deps.authority, queued.workflow, status) };
 }
@@ -250,10 +252,11 @@ function cardLine({ lifecycle }: RunRecord, { failure, pauseControl, unresolvedW
   return (failure === undefined ? undefined : operatorFailureLabel(failure.code)) ?? "Open Logs for the cause";
 }
 
-function rowChecklist({ run, deps }: QueueRowInput, { state, delegationWait, warningVerdict }: PreparedRow) {
+function rowChecklist({ run, deps }: QueueRowInput, { state, delegationWait, consumedHandoff, warningVerdict }: PreparedRow) {
   const warnings = warningSummary(warningVerdict);
   try {
-    return { warnings, pipeline: projectQueuePipeline({ run, state, wait: delegationWait, descriptors: deps.descriptors, authority: deps.authority }) };
+    const wait = consumedHandoff ? null : delegationWait;
+    return { warnings, pipeline: projectQueuePipeline({ run, state, wait, descriptors: deps.descriptors, authority: deps.authority }) };
   } catch (error) {
     if (!(error instanceof RunReplayResultError)) throw error;
     return {
@@ -282,7 +285,7 @@ function rowPresentation(input: QueueRowInput, row: PreparedRow) {
     subtitle: rowSubtitle(run, row),
     outcome: filingException ? { label: "Done with a filing exception", tone: "warning" } : projectResultOutcome(run, receipt, descriptor?.outcomeProjection),
     facts: projectQueueFacts({ run, descriptor, stored: row.state.queueFacts, lookup: id => read.findRun(id) }),
-    status,
+    status: row.consumedHandoff ? "queued" : status,
     operatorWait,
     ...(row.notStarting === undefined ? {} : { notStarting: row.notStarting }),
     ...cancellationFields(input, row),

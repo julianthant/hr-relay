@@ -438,16 +438,16 @@ function readReleasedDelegation(repositories: AuthorityRepositories, parent: Run
 }
 
 export function readDelegationWaitState(repositories: AuthorityRepositories, parent: RunRecord) {
-  const runId = parent.envelope.runId;
   const wait = readReleasedDelegation(repositories, parent);
   const continued = wait === undefined && parent.lifecycle.state === "queued" && parent.envelope.continuation !== undefined
-    ? repositories.dependencies.groups(runId).filter(({ manifest, group }) => manifest.join !== "none"
-      && group.children.some(member => member.attempt === "retry" || member.child.lifecycle.state !== "terminal")) : [];
-  if (parent.delegationRefresh !== undefined) authenticateDelegationRefresh(repositories,parent);
-  const nodeId = wait?.nodeId ?? continued[0]?.group.invocation.nodeId ?? (parent.lifecycle.state === "queued" ? parent.delegationRefresh?.nodeId : undefined);
+    ? repositories.dependencies.groups(parent.envelope.runId).find(({ manifest, group }) => manifest.join !== "none"
+      && group.children.some(member => member.attempt === "retry" || member.child.lifecycle.state !== "terminal")) : undefined;
+  const refreshGeneration = authenticateDelegationRefresh(repositories, parent);
+  const nodeId = wait?.nodeId ?? continued?.group.invocation.nodeId ?? (parent.lifecycle.state === "queued" ? parent.delegationRefresh?.nodeId : undefined);
   if (nodeId === undefined) return null;
-  const readiness = readDelegationReadiness(repositories, runId, parent.cancelRequested === true ? "cancel" : "join");
-  return { nodeId, state: readiness.state === "blocked" ? "blocked" as const : "running" as const };
+  const readiness = readDelegationReadiness(repositories, parent.envelope.runId, parent.cancelRequested === true ? "cancel" : "join");
+  const handoffGeneration = wait !== undefined || readiness.state !== "ready" ? undefined : parent.delegationRefresh === undefined ? 0 : refreshGeneration;
+  return { nodeId, state: readiness.state === "blocked" ? "blocked" as const : "running" as const, handoffGeneration };
 }
 
 export function allowsMultiChildStepOmissions(descriptor: AnyWorkflowDescriptor, target: AnyWorkflowDescriptor,
