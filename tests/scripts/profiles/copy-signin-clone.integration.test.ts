@@ -20,15 +20,15 @@ import type { RuntimeAdmission } from "../../../src/backend/storage/admission/ad
 import { RuntimeLifetimeLock } from "../../../src/backend/storage/admission/lifetime-lock.js";
 import { createCredentialStore } from "../../../src/backend/storage/configuration/credential-store.js";
 import { startupStandingForProfile } from "../../../src/backend/storage/maintenance/startup-person-stores.js";
-import { advanceStartupStanding, startupStandingsFor } from "../../../src/backend/storage/maintenance/startup-standing.js";
+import { advanceStartupStanding } from "../../../src/backend/storage/maintenance/startup-standing.js";
 import { upgradeProfileAtStartup } from "../../../src/backend/storage/maintenance/upgrade.js";
 import { hostConfigFacts } from "../../../src/models/config/host-display.js";
 import type { ProfileRegistryDocument as Registry } from "../../../src/models/profiles/profile.js";
 import { IsoInstantSchema } from "../../../src/rules/identity/ids.js";
 import { systemClock } from "../../../src/rules/time/clock.js";
 import { BOUND_FIXTURE_SIGN_IN, createBoundProfileFixture } from "../../support/helpers/admission-fixture.js";
-import { activeState, assertSettingsWrites, holdAdmission, ineligible, syntheticManifest as manifest, outsideSettings, prepareSchema65, queueCopiedRuns,
-  replaceUpgradeBackup, type SavedPath, savedPaths, saveSettings, upgradeBackup, withPerson }
+import { activeState, assertSettingsWrites, changeStanding, type Gate, holdAdmission, ineligible, syntheticManifest as manifest, outsideSettings, prepareSchema65, queueCopiedRuns,
+  replaceUpgradeBackup, type SavedPath, savedPaths, saveSettings, staleBinding, upgradeBackup, withPerson }
   from "../../support/helpers/backend/copied-profile-settings.js";
 import { persistRegistry, seedHistoricalProfile } from "../../support/helpers/backend/historical-profile.js";
 import { storageTree } from "../../support/helpers/integration/storage-recovery-fixture.js";
@@ -467,16 +467,15 @@ it("resets external downloads once after stopping between upgrade and adoption",
     restoreSchema65(source);
   });
 });
-type Gate = Readonly<{ tracker?: boolean; when: string; refusal: string | undefined; close: (copied: Readonly<{ machine: RuntimeAdmission; profileId: string; root: string }>) => () => void }>;
-function changeStanding(change: (standings: ReturnType<typeof startupStandingsFor>, profileId: string) => void): Gate["close"] {
-  return ({ machine, profileId }) => {
-    const standings = startupStandingsFor(machine.lifetime), standing = standings.get(profileId);
-    assert.ok(standing);
-    assert.equal(standing.standing, "open");
-    change(standings, profileId);
-    return () => { standings.set(profileId, standing); };
-  };
-}
+it.each(["revision", "fingerprint"] as const)("preserves outside paths when the upgraded copy has a stale active %s", async field => {
+  await withStoppedCopy(({ profileId, root }) => withoutAccess(join(root, "copy-external"), () => start(machine => {
+    withPerson(machine, profileId, person => staleBinding(person, field));
+    const before = readActive(machine, profileId);
+    assert.equal(before.saved.paths?.reportsDir, join(root, "copy-external", "reportsDir"));
+    assert.throws(() => assertAdoptionAttempts(machine, 0), { name: "RuntimeSettingsRestartRequiredError" });
+    assert.deepEqual(readActive(machine, profileId), before);
+  }, () => undefined)), "shutdown", outsideReports, restoreSchema65);
+});
 const gates: readonly Gate[] = [
   { when: "the active browser folder is not the installed one", refusal: "copy-signin-external-settings-path-refused", close({ root }) {
     vi.mocked(launch.currentApplicationDataHostFacts).mockReturnValueOnce(hostAt(join(root, "other")));

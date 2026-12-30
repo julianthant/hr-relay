@@ -10,10 +10,11 @@ import { createSettingsApplicationExecutor } from "../../../../src/backend/runs/
 import { requireLifecycleApplied } from "../../../../src/backend/runs/lifecycle/run-record-service.js";
 import { activeSettingsConfig, readBootSettings } from "../../../../src/backend/runtime/settings/settings-runtime.js";
 import type { RuntimeAdmission } from "../../../../src/backend/storage/admission/admission.js";
+import { startupStandingsFor } from "../../../../src/backend/storage/maintenance/startup-standing.js";
 import { AuthorityDatabase } from "../../../../src/backend/storage/sqlite/authority-database.js";
 import { parseBackupManifestFile, verifyStoppedBackupManifestAtPath } from "../../../../src/backend/storage/sqlite/backup-service.js";
 import { hostConfigFacts } from "../../../../src/models/config/host-display.js";
-import { deriveSettingsPatchFingerprint, SettingsPatchSchema } from "../../../../src/models/config/settings.js";
+import { deriveSettingsPatchFingerprint, initialSettingsFileRecord, SettingsPatchSchema } from "../../../../src/models/config/settings.js";
 import type { ProfileRegistryDocument as Registry } from "../../../../src/models/profiles/profile.js";
 import { systemIdFactory } from "../../../../src/rules/identity/identifiers.js";
 import { LOCAL_OPERATOR_ACTOR_ID } from "../../../../src/rules/identity/ids.js";
@@ -62,6 +63,23 @@ export function saveSettings(person: RuntimeAdmission, paths: Readonly<Record<st
       payload: { settingsSchemaHash: saved.settingsSchemaHash, patchFingerprint: deriveSettingsPatchFingerprint(patch), patch },
     });
     assert.equal(applied.state, "applied");
+  } finally { authority.close(); }
+}
+
+export function staleBinding(person: RuntimeAdmission, field: "revision" | "fingerprint"): void {
+  const { authority } = openSettings(person);
+  try {
+    authority.withAuthorityTransaction(({ runtimeConfig }) => {
+      runtimeConfig.requireSettingsCurrent();
+      const active = runtimeConfig.get(), initial = initialSettingsFileRecord();
+      assert.ok(active);
+      const { configSnapshotId, configFingerprint, activatedAt, settingsRevision, settingsFingerprint } = active;
+      assert.notEqual(settingsRevision, initial.revision);
+      assert.notEqual(settingsFingerprint, initial.settingsFingerprint);
+      runtimeConfig.activate({ configSnapshotId, configFingerprint, activatedAt,
+        settingsRevision: field === "revision" ? initial.revision : settingsRevision,
+        settingsFingerprint: field === "fingerprint" ? initial.settingsFingerprint : settingsFingerprint });
+    });
   } finally { authority.close(); }
 }
 
@@ -218,4 +236,15 @@ export function outsideSettings(directory: string, keys: readonly SavedPath[]) {
     if (key === "duoExtensionDir") writeFileSync(join(target, "workflow-manifest.json"), syntheticManifest, { mode: 0o600 });
   }
   return paths;
+}
+
+export type Gate = Readonly<{ tracker?: boolean; when: string; refusal: string | undefined; close: (copied: Readonly<{ machine: RuntimeAdmission; profileId: string; root: string }>) => () => void }>;
+export function changeStanding(change: (standings: ReturnType<typeof startupStandingsFor>, profileId: string) => void): Gate["close"] {
+  return ({ machine, profileId }) => {
+    const standings = startupStandingsFor(machine.lifetime), standing = standings.get(profileId);
+    assert.ok(standing);
+    assert.equal(standing.standing, "open");
+    change(standings, profileId);
+    return () => { standings.set(profileId, standing); };
+  };
 }
