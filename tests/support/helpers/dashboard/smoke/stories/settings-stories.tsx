@@ -17,7 +17,7 @@ type CredentialStore = EditableSettingsWire["protectedSettings"]["state"];
 type PlanUsage = Extract<ChatGptAccountSnapshot, { state: "connected" }>["planUsage"];
 type SearchState = "no-shortcuts" | "results" | "none" | "reading" | "unavailable";
 type DialogName = "edit-timekeeper-name" | "edit-timekeeper-name-refused"
-  | "edit-credential" | "disconnect-chatgpt" | "delete-account" | "discard-changes" | "edit-shortcut" | "edit-shortcut-two-keys" | "edit-shortcut-refused";
+  | "edit-credential" | "disconnect-chatgpt" | "reconnect-chatgpt" | "delete-account" | "discard-changes" | "edit-shortcut" | "edit-shortcut-two-keys" | "edit-shortcut-refused";
 
 type AccountAction = "password-unknown" | "setup-unknown" | "first-setup-unknown" | "sign-in-unknown" | "first-duo-refused"
   | "timekeeper-name-not-saved" | "duo-not-opened" | "duo-key-removed" | "duo-key-not-removed";
@@ -124,6 +124,8 @@ const SAVE_COMBO = {
 } satisfies Record<SaveCombo, Story>;
 
 const chatGpt = (title: string, snapshot: ChatGptAccountSnapshot, ready: string): Story => scene(title, { host: { chatGpt: snapshot }, story: { ready } });
+const REFUSED_RENEWAL: ChatGptAccountSnapshot = { state: "unavailable", code: "CHATGPT_RENEWAL_REFUSED",
+  message: "ChatGPT reconnect is not allowed on this copy.", account: { state: "expired" } };
 const CHATGPT = {
   loading: scene("ChatGPT account being read", { host: { chatGpt: { state: "loading" } }, story: { ready: '[aria-label="Loading ChatGPT account"]', slowFetch: { region: '[aria-label="Loading ChatGPT account"]' } } }),
   "signed-out": chatGpt("ChatGPT not connected", { state: "signed-out" }, 'role=button[name="Connect"]'),
@@ -133,8 +135,7 @@ const CHATGPT = {
     { state: "signing-in", attemptId: "attempt", expiresAt: "2026-09-13T12:10:00.000Z", authorizationUrl: "https://auth.openai.com/oauth/authorize?attempt" }, 'text="Finish in your browser"'),
   unavailable: chatGpt("ChatGPT sign-in unavailable", { state: "unavailable", message: "ChatGPT sign-in is unavailable.", account: { state: "expired" } }, 'text="ChatGPT unavailable"'),
   connected: chatGpt("ChatGPT connected", { state: "connected", name: "Jordan Lee", email: "jordan.lee@example.com", planUsage: "enabled" }, 'text="jordan.lee@example.com"'),
-  "renewal-refused": chatGpt("ChatGPT reconnect refused on this copy",
-    { state: "unavailable", code: "CHATGPT_RENEWAL_REFUSED", message: "ChatGPT reconnect is not allowed on this copy.", account: { state: "expired" } }, 'text="Session expired"'),
+  "renewal-refused": chatGpt("ChatGPT session this copy cannot renew", REFUSED_RENEWAL, 'role=button[name="Reconnect"]'),
 } satisfies Record<ChatGptAccountSnapshot["state"] | "renewal-refused", Story>;
 
 const connection = (title: string, assistantAccess: AssistantAccessView, ready: string, play?: Scene["play"]): Story => scene(title, {
@@ -211,6 +212,7 @@ const DIALOG = {
   "edit-timekeeper-name-refused": onAccount("A name change the server refused", then(click("Edit timekeeper name"), type("Timekeeper name", "Jordan Q Lee"), click("Save"), still), '[role="dialog"] [role="alert"], [role="dialog"] [data-slot="field-error"]', { host: { account: refusedDetails } }),
   "edit-credential": onAccount("Editing the UCSD username", click("Edit UCSD username"), '[role="dialog"]'),
   "disconnect-chatgpt": scene("Asked to disconnect ChatGPT", { host: { chatGpt: { state: "connected", name: "Jordan Lee", email: "jordan.lee@example.com", planUsage: "enabled" } }, play: click("Disconnect"), story: { ready: 'text="Disconnect ChatGPT?"' } }),
+  "reconnect-chatgpt": scene("Asked to reconnect ChatGPT", { host: { chatGpt: REFUSED_RENEWAL }, play: click("Reconnect"), story: { ready: 'text="Reconnect ChatGPT?"' } }),
   "delete-account": onAccount("Asked to delete the account", click("Erase"), 'role=dialog[name="Erase Relay data"]', { host: { deleteAccount: { state: "ready", onConfirm: () => undefined } } }),
   "discard-changes": scene("Asked to discard unsaved changes", { server: { save: "never" }, play: then(chooseWindow, click("Close settings")), story: { ready: 'text="Discard changes?"' } }),
   "edit-shortcut": scene("Editing a keyboard shortcut", { section: "keyboard", play: click("Edit Search shortcut"), story: { ready: 'role=dialog[name="Edit Search shortcut"]' } }),
