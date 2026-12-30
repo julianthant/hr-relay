@@ -808,7 +808,7 @@ Settings sidebar has no Advanced or Status group, and no Preflight, Storage or c
 
 ### General and ChatGPT account
 
-General composes ChatGPT account, appearance, ordinary General fields and annual dates. Appearance has a Light/Dark toggle and an Animations switch. A preference shows its new value at once, with a row that stays in view at the top of the page if saving fails. The Full access setting governs whether the assistant can directly start supported dry runs.
+General composes ChatGPT account, appearance, ordinary General fields and annual dates. Appearance has a Light/Dark toggle and an Animations switch. A preference shows its new value at once, with a row that stays in view at the top of the page if saving fails. An edit that lost to a newer value shows one warning toast instead and is not sent; the newer value and any failure already shown stay. The Full access setting governs whether the assistant can directly start supported dry runs.
 
 **Erase** in Account uses the active ready profile's session owner and the typed delete client. Its confirmation
 is keyed to the profile and session epoch, and the request carries both as expected authority. The server
@@ -835,8 +835,10 @@ with ChatGPT invokes `signIn` directly with plan use requested. There is no inte
 sign-in dialog. The model distinguishes loading, signed-out, expired, unavailable, and connected,
 with plan-use state separate from identity. An expired session reads `Session expired` with Reconnect,
 which signs the expired account out and then starts sign-in. Where the runtime refuses renewal (staging
-and development copies) it offers Disconnect instead, and the question says that this copy cannot renew
-the session. A copy also shows the Connection row. Choosing Subscription there toasts that it lasts until
+and development copies) the row shows Reconnect and Disconnect. Both ask first. The Reconnect question says
+that it disconnects the expired session and then opens sign-in. The Disconnect question says that this copy
+cannot renew the session. Both actions are off while the account is read again, and the Reconnect question
+closes. A copy also shows the Connection row. Choosing Subscription there toasts that it lasts until
 Relay restarts. Choosing API key replaces the ChatGPT row with an API key row. Without a key it has a private field and a check icon named Save API key,
 and the connection switches when the key is saved. The field empties on Save and Relay never shows the key again: a saved key shows
 eight dots, a pencil named Edit API key and a bin named Remove API key. Enter saves. Escape drops the typed key or leaves the edit, and with
