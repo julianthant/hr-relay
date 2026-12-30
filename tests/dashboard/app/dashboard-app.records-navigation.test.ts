@@ -71,11 +71,11 @@ async function mountRecords(coordinates: object, client: ReturnType<typeof creat
   return root;
 }
 
-async function openFirstRecordLogs(host: ParentNode) {
+async function openFirstRecordRun(host: ParentNode) {
   const evidence = host.querySelector<HTMLButtonElement>('button[aria-label^="Show evidence"]');
   if (!evidence) throw new Error("Missing record evidence button");
   await act(async () => evidence.click());
-  await clickButton(host, "Open Logs");
+  await clickButton(host, "Open run");
 }
 
 it.each([
@@ -125,7 +125,7 @@ it("opens Spreadsheets from a remembered link to its former Records view", async
   }
 });
 
-it("returns from Logs to the same Records filters with a fresh first page", async () => {
+it("returns from an opened run to the same Records filters with a fresh first page", async () => {
   const transport = recordsTransport();
   const dailyRecords = vi.fn(async (query: DailyRecordsQuery) => dailyRecordsFixture(query));
   const host = document.body.appendChild(document.createElement("div"));
@@ -150,7 +150,7 @@ it("returns from Logs to the same Records filters with a fresh first page", asyn
     expect(dailyRecords).toHaveBeenCalledTimes(3);
     expect(params().get("view")).not.toContain(RECORD_DIGEST);
     expect(window.location.search).not.toContain("Synthetic");
-    await openFirstRecordLogs(host);
+    await openFirstRecordRun(host);
     expect(params().get("run")).toBe(RECORD_RUN);
     const returnToRecords = new Promise<void>(resolve => window.addEventListener("popstate", () => resolve(), { once: true }));
     await act(async () => {
@@ -169,7 +169,7 @@ it("returns from Logs to the same Records filters with a fresh first page", asyn
   }
 });
 
-it.each(["spreadsheets", "records"] as const)("keeps default Records dates after opening from %s and visiting Logs", async opened => {
+it.each(["spreadsheets", "records"] as const)("keeps default Records dates after opening from %s and opening a run", async opened => {
   const transport = recordsTransport();
   const dailyRecords = vi.fn(async (query: DailyRecordsQuery) => dailyRecordsFixture(query));
   const host = document.body.appendChild(document.createElement("div"));
@@ -196,7 +196,7 @@ it.each(["spreadsheets", "records"] as const)("keeps default Records dates after
       monotonic.mockReturnValue(15 * 60_000);
       document.dispatchEvent(new Event("visibilitychange"));
     });
-    await openFirstRecordLogs(host);
+    await openFirstRecordRun(host);
     expect(params().get("run")).toBe(RECORD_RUN);
     expect(window.history.length).toBe(recordsHistoryLength + 1);
     expect(view()?.dailyRecords).toEqual(defaultQuery);

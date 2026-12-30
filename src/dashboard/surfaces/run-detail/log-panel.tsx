@@ -1,4 +1,4 @@
-import { memo, useCallback, useLayoutEffect, useRef, useState, type ReactNode, type Ref } from "react";
+import { memo, useCallback, useLayoutEffect, useRef, useState, type ReactNode, type Ref, type RefCallback } from "react";
 import { Search } from "lucide-react";
 import { dsFocus } from "../../ds/theme/tokens.js";
 import { DelayedSpinner, IconButton, Tooltip } from "../../ds/ui.js";
@@ -16,13 +16,17 @@ import type { LinkedRunEntry } from "./linked-runs-model.js";
 import type { LinkedRunWire } from "../queue/queue-model.js";
 import type { LogTimelineStage } from "./logs/log-timeline-model.js";
 import { LogTimeline } from "./logs/log-timeline.js";
+import { RunData } from "./data/run-data.js";
+import { NO_SUMMARY, useRunDataMemory, type RunSummary } from "./data/run-data-model.js";
+import { useRunView, type RunView, type RunViewControls } from "./run-view-model.js";
+import { RunViewSwitch } from "./run-view-switch.js";
 
 type LogHeaderProps = Readonly<{
   title: string; status?: ReactNode; subtitle?: ReactNode; notices?: ReactNode;
-  refreshing: boolean; layoutKey: readonly unknown[]; search: ReactNode; children: ReactNode;
+  refreshing: boolean; layoutKey: readonly unknown[]; search: ReactNode; children: ReactNode; followSteps?: RefCallback<HTMLElement>;
 }>;
 
-function LogHeader({ title, status, subtitle, notices, refreshing, layoutKey, search, children }: LogHeaderProps) {
+function LogHeader({ title, status, subtitle, notices, refreshing, layoutKey, search, children, followSteps }: LogHeaderProps) {
   const row = useRef<HTMLDivElement | null>(null);
   const heading = useRef<HTMLHeadingElement>(null);
   const [width, setWidth] = useState(Infinity);
@@ -45,7 +49,7 @@ function LogHeader({ title, status, subtitle, notices, refreshing, layoutKey, se
     observer.observe(node);
     return () => observer.disconnect();
   }, []);
-  return <div className="relative min-w-0 shrink-0">
+  return <div ref={followSteps} className="relative min-w-0 shrink-0">
     <header className="@container border-b border-ui-stroke bg-ui-table px-4 py-[7px] min-h-11">
       <div ref={attachRow} className={cn("flex min-h-6 min-w-0 items-center gap-3", crowded && "log-header-crowded")}>
         <Tooltip content={title} whenCut variant="wrap">
@@ -88,6 +92,7 @@ export type LogPanelBody = Readonly<{
   afterStep?: (id: string) => ReactNode;
   timeNote?: (id: string) => ReactNode;
   trailingContent?: ReactNode;
+  summary?: RunSummary;
 }>;
 
 const NO_HEADER: LogPanelHeader = {};
@@ -96,40 +101,69 @@ const NO_BODY: LogPanelBody = {};
 type PanelHeadProps = Readonly<{
   title: string;
   header: LogPanelHeader;
+  onSearch?: () => void;
   tools?: LogTools;
+  views?: RunViewControls;
+  followSteps?: RefCallback<HTMLElement>;
 }>;
 
 const COPY_STATUS = { idle: "", copied: "Copied", failed: "Copy unavailable" } as const;
 
-function PanelHead({ title, header, tools }: PanelHeadProps) {
+function PanelHead({ title, header, onSearch, tools, views, followSteps }: PanelHeadProps) {
   const { status, subtitle, notices, refreshing = false, toolbar, linkedRuns, onOpenLinkedRun, rerun, records, exportsBlocked } = header;
   const [searching, setSearching] = useState(false);
   const searchIcon = useRef<HTMLButtonElement>(null);
+  const openSearch = () => {
+    onSearch?.();
+    setSearching(true);
+  };
   const closeSearch = () => {
     tools?.setQuery("");
     setSearching(false);
     searchIcon.current?.focus();
   };
-  return <LogHeader title={title} status={status} subtitle={subtitle} notices={notices} refreshing={refreshing}
+  return <LogHeader followSteps={followSteps} title={title} status={status} subtitle={subtitle} notices={notices} refreshing={refreshing}
     layoutKey={[title, status, subtitle, toolbar, linkedRuns, !!tools]} search={searching && tools && <LogSearch tools={tools} onClose={closeSearch} />}>
     {toolbar}{linkedRuns && <LinkedRunsButton entries={linkedRuns} onOpen={onOpenLinkedRun} />}
     {tools && <>
       <span role="status" className="text-caption text-ui-muted">{COPY_STATUS[tools.copyState]}</span>
       <IconButton ref={searchIcon} size="md" label="Search logs" aria-expanded={searching} disabled={tools.searchBlocked}
-        icon={<Search aria-hidden className="size-4" />} onClick={searching ? closeSearch : () => setSearching(true)} />
+        icon={<Search aria-hidden className="size-4" />} onClick={searching ? closeSearch : openSearch} />
+      {views && <RunViewSwitch {...views} />}
     </>}
-    <LogActionsMenu tools={tools && exportsBlocked ? { ...tools, canCopy: false } : tools} rerun={rerun} records={records} />
+    <LogActionsMenu tools={tools && exportsBlocked ? { ...tools, canCopy: false } : tools} views={views} rerun={rerun} records={records} />
   </LogHeader>;
 }
 
-function feedNavigation(head: PanelHeadProps, timeline: readonly LogTimelineStage[], { notices, cover }: Pick<LogPanelBody, "notices" | "cover">) {
+function toolsShowingLogs(tools: LogTools, showLogs: () => void): LogTools {
+  return { ...tools,
+    setQuery: query => {
+      if (query.trim()) showLogs();
+      tools.setQuery(query);
+    },
+    step: delta => {
+      showLogs();
+      tools.step(delta);
+    } };
+}
+
+function feedNavigation(head: PanelHeadProps, timeline: readonly LogTimelineStage[], { notices, cover }: Pick<LogPanelBody, "notices" | "cover">, run: ReturnType<typeof useRunView>) {
   const covered = cover !== undefined;
-  return (jump: (stepId: string) => void, tools: LogTools): ReactNode => <>
-    <PanelHead {...head} tools={covered ? { ...tools, canCopy: false, total: 0, searchBlocked: true } : tools} />
-    <LogTimeline stages={timeline} covered={covered} onJump={stepId => jump(stepId)} />
-    {notices}
-    {covered && <div data-log-cover className="col-start-1 row-start-3 row-end-5">{cover}</div>}
-  </>;
+  const { view, show, waitingStepId } = run;
+  const showLogs = () => show("logs");
+  return (jump: (stepId: string) => void, tools: LogTools): ReactNode => {
+    const open = (stepId: string) => {
+      showLogs();
+      jump(stepId);
+    };
+    const onView = (next: RunView) => next === "logs" && waitingStepId !== undefined ? open(waitingStepId) : show(next);
+    return <>
+      <PanelHead {...head} onSearch={showLogs} views={{ view, covered, onView }} tools={covered ? { ...tools, canCopy: false, total: 0, searchBlocked: true } : toolsShowingLogs(tools, showLogs)} />
+      <LogTimeline stages={timeline} covered={covered} onJump={open} />
+      {notices}
+      {covered && <div data-log-cover className="col-start-1 row-start-3 row-end-5">{cover}</div>}
+    </>;
+  };
 }
 
 export const LogPanel = memo(function LogPanel({ title, steps, timeline, onDecision, onCancelRun, header = NO_HEADER, body = NO_BODY, regionRef }: {
@@ -142,11 +176,16 @@ export const LogPanel = memo(function LogPanel({ title, steps, timeline, onDecis
   body?: LogPanelBody;
   regionRef?: Ref<HTMLElement>;
 }) {
-  const { notices, content, initialStepId, openingReady, cover, searchNotes, afterStep, timeNote, trailingContent } = body;
+  const { notices, content, initialStepId, openingReady, cover, searchNotes, afterStep, timeNote, trailingContent, summary = NO_SUMMARY } = body;
+  const run = useRunView(steps, initialStepId, trailingContent !== undefined && steps.length === 0 && summary.facts.length === 0);
+  const covered = cover !== undefined;
+  const { memory, followSteps } = useRunDataMemory(steps);
   const head: PanelHeadProps = { title, header };
   return <section ref={regionRef} id={DASHBOARD_LOGS_REGION_ID} tabIndex={-1} aria-label="Selected run logs" className={cn("flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden rounded-lg border border-ui-stroke bg-ui-panel font-ui text-ui-primary [--ds-control-bg:var(--ui-fill)] [--ds-control-fg:var(--ui-primary)] [--ds-control-bg-hover:var(--ui-hover)] [--ds-border-strong:var(--ui-stroke-control)] [--ds-focus-ring:var(--ui-info)]", regionRef && dsFocus)}>
     {content ? <><PanelHead {...head} />{notices}{content}</> : <LogFeed steps={steps} afterStep={afterStep} timeNote={timeNote}
-      area={{ trailingContent, covered: cover !== undefined }} initialStepId={initialStepId} openingReady={openingReady} onDecision={onDecision} onCancelRun={onCancelRun}
-      searchNotes={searchNotes} navigation={feedNavigation(head, timeline, { notices, cover })} />}
+      area={{ trailingContent, covered, arrival: run.arrival,
+        data: run.view === "data" ? <RunData covered={covered} steps={steps} summary={summary} memory={memory} /> : undefined }}
+      initialStepId={initialStepId} openingReady={openingReady} onDecision={onDecision} onCancelRun={onCancelRun}
+      searchNotes={searchNotes} navigation={feedNavigation({ ...head, followSteps }, timeline, { notices, cover }, run)} />}
   </section>;
 });

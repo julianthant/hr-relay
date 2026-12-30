@@ -8,7 +8,7 @@ import { DS_STATUS, statusExplanation } from '../../ds/primitives/status-model.j
 import { dsFocus, dsIcon, dsText } from '../../ds/theme/tokens.js';
 import { LogPanel } from '../run-detail/log-panel.js';
 import { activityDuration, type ActivitySummary } from './activity-view-model.js';
-import { activityDrilldown, activityDrilldownTitle, activityOrderValue, setActivityOrder, useActivityRunsRetry,
+import { activityDrilldown, activityDrilldownTitle, activityOrderValue, activityRunEnded, setActivityOrder, useActivityRunsRetry,
   ACTIVITY_RUN_ORDERS, ACTIVITY_RUN_PAGE_SIZE, type ActivityDrilldownData, type ActivityBrowse, type ActivityRefresh, type ActivityRunRecord, type ActivitySelectionHandler } from './activity-drilldown-model.js';
 
 function displayedStatus({ status, readback }: ActivityRunRecord) {
@@ -37,7 +37,7 @@ type LoadedDrilldown = Extract<ActivityDrilldownData, { state: 'loaded' }>;
 type RunsTableProps = Readonly<{ result: LoadedDrilldown; selection: ActivityBrowse; onSelection: ActivitySelectionHandler; title: string; locked: boolean }>;
 
 function RunName({ run, selection, onSelection, locked }: Readonly<{ run: ActivityRunRecord; selection: ActivityBrowse; onSelection: ActivitySelectionHandler; locked: boolean }>) {
-  return <ButtonLink href="#" variant="ghost" aria-label={`Open logs for ${run.subject}, ${run.displayId}`} aria-disabled={locked || undefined}
+  return <ButtonLink href="#" variant="ghost" aria-label={`Open run for ${run.subject}, ${run.displayId}`} aria-disabled={locked || undefined}
     className="!h-auto max-w-full !justify-start !p-0 text-left text-ui-primary hover:underline"
     onClick={event => {
       event.preventDefault();
@@ -96,6 +96,10 @@ function DrilldownBody({ result, onRetry, retryAction, logs, locked, ...list }: 
   result: ActivityDrilldownData; onRetry?: MouseEventHandler<HTMLButtonElement>; retryAction: Ref<HTMLButtonElement>; logs: Ref<HTMLElement>
 }>) {
   const header = useMemo(() => ({ exportsBlocked: locked }), [locked]);
+  const openRun = result.state === 'loaded' ? result.run : undefined;
+  const ended = openRun !== undefined && activityRunEnded(openRun);
+  const summary = openRun?.summary;
+  const body = useMemo(() => ({ summary: summary ?? { facts: [], ended } }), [summary, ended]);
   const action = onRetry ? { label: 'Retry', onClick: onRetry, ref: retryAction } : undefined;
   if (result.state === 'unavailable') return result.outsideResult
     ? <FailureNotice empty className="min-h-[calc(100vh-14rem)]" sentence="This list is gone" action={{ label: 'Back to Analytics', onClick: () => list.onSelection(null) }} />
@@ -113,6 +117,7 @@ function DrilldownBody({ result, onRetry, retryAction, logs, locked, ...list }: 
         timeline={run.timeline}
         regionRef={logs}
         header={header}
+        body={body}
       />
     </div>;
   }

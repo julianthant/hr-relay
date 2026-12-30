@@ -98,7 +98,7 @@ function Preview({ skipped = true, unavailable = false, solo = false }: { skippe
   </div></main></StoryFrame>;
 }
 
-function Running({ renamed }: { renamed: boolean }) {
+function running(title: string, renamed: boolean) {
   const workflowLabel = "Oath Signature 2";
   const base = queueStoryRow("running", 72);
   const row = queueStoryRow("running", 72, { workflowId: "oath-signature", title: "10000002", logTitle: workflowLabel,
@@ -106,8 +106,8 @@ function Running({ renamed }: { renamed: boolean }) {
     parent: queueParentFixture(queueStoryRow("running", 71).runId),
     actions: [{ key: "pause", kind: "command", command: "pause", expectedVersion: base.rowRevision,
       label: "Pause", intent: "neutral", icon: "pause", placement: ["footer"] }, ...base.actions] });
-  return <StoryFrame><LogPanel title={workflowLabel} header={{ toolbar: <MemberRunControls selection={{ row, workflowLabel }} onAction={noop} /> }}
-    timeline={[]} steps={[{ id: "profile", title: "Read Oath Signature dates", time: "09:32:39", entries: [] }]} /></StoryFrame>;
+  return panel(title, { name: workflowLabel, toolbar: <MemberRunControls selection={{ row, workflowLabel }} onAction={noop} />,
+    timeline: [], steps: [{ id: "profile", title: "Read Oath Signature dates", time: "09:32:39", entries: [] }] });
 }
 
 const title = "Did the HR inquiry save in ServiceNow?";
@@ -131,8 +131,8 @@ export const OATH_STORIES = defineSurface("run-panel", { oath: {
   preview: { title: "One previewed signer and one unsigned oath", ready: "[data-queue-member-word]", render: () => <Preview /> },
   unavailable: { title: "One unavailable signer beside a preview", render: () => <Preview unavailable /> },
   solo: { title: "Only signer unavailable", render: () => <Preview unavailable solo /> },
-  running: { title: "Running signer", render: () => <Running renamed={false} /> },
-  renamed: { title: "Renamed running signer", render: () => <Running renamed /> },
+  running: running("Running signer", false),
+  renamed: running("Renamed running signer", true),
   date: { title: "Proposed oath date", ready: "[data-queue-member-word]", render: () => <Preview skipped={false} /> },
   parked: panel("An inquiry without a confirmed result", { name: "Oath Upload", timeline: [],
     steps: [{ id: "inquiry", title: "File the HR inquiry", system: "ServiceNow", time: "09:32:39",

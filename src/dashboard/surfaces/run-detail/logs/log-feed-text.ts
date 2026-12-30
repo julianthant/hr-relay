@@ -13,7 +13,7 @@ export const onlyScreenshots = (decision: LogDecision): boolean => decision.titl
 export const alwaysDrawn = (entries: readonly LogEntry[]): boolean => entries.some(entry => entry.kind === "decision"
   ? !onlyScreenshots(entry.decision) : entry.kind === "note" && (entry.captureFailure !== undefined || entry.announce === true));
 
-const screenshotsOf = (entry: LogEntry) => entry.kind === "decision" ? entry.decision.screenshots : entry.kind === "note" ? undefined : entry.screenshots;
+export const screenshotsOf = (entry: LogEntry) => entry.kind === "decision" ? entry.decision.screenshots : entry.kind === "note" ? undefined : entry.screenshots;
 
 const opensScreenshot = (entry: LogEntry): boolean => Boolean(screenshotsOf(entry)?.length) && (entry.kind !== "decision" || onlyScreenshots(entry.decision));
 
