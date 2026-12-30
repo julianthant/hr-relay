@@ -82,6 +82,11 @@ const boxOf = async (element: Locator) => {
   return { left: box.x, right: box.x + box.width, top: box.y, bottom: box.y + box.height };
 };
 
+async function showData(page: Page) {
+  await page.getByRole("button", { name: "View data", exact: true }).click();
+  await expect(page.getByRole("region", { name: "Run data", exact: true })).toBeVisible();
+}
+
 async function narrowComparison(page: Page) {
   const data = page.getByRole("region", { name: "Run data" });
   await data.evaluate(element => { element.style.width = "400px"; });
@@ -181,6 +186,7 @@ test(`the choices of ${ROSTERS} line up with their title and the row number fiel
 test(`the narrow table of ${DATA_ROSTERS} labels each value with its row number on one line`, async ({ mount, page }) => {
   await page.setViewportSize({ width: 1024, height: 720 });
   await mount(DATA_ROSTERS);
+  await showData(page);
   const table = await narrowComparison(page);
   expect(await narrowLabels(table)).toEqual(["Row 12", "Row 8"]);
   const labels = await drawnLabels(table);
@@ -191,6 +197,7 @@ test(`the narrow table of ${DATA_ROSTERS} labels each value with its row number 
 test(`a long workbook name of ${DATA_SHARED_NUMBER} wraps before the differs sign in a narrow table`, async ({ mount, page }) => {
   await page.setViewportSize({ width: 1024, height: 720 });
   await mount(DATA_SHARED_NUMBER);
+  await showData(page);
   const table = await narrowComparison(page);
   expect(await narrowLabels(table)).toEqual([LONG_NAME, '"Roster B" · Hires · Row 12']);
   const gaps = await labelGaps(table);
@@ -208,6 +215,7 @@ test(`a long workbook name of ${DATA_SHARED_NUMBER} wraps before the differs sig
 test(`the saved rows of ${DATA_ROSTERS} line up with their heading in a wide table`, async ({ mount, page }) => {
   await page.setViewportSize({ width: 1280, height: 720 });
   await mount(DATA_ROSTERS);
+  await showData(page);
   const row = page.getByRole("table", { name: "Roster rows compared" }).locator("tbody tr").first();
   const heading = await textBox(row.locator("th"));
   for (const index of [0, 1]) {
