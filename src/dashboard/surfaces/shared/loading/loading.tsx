@@ -100,7 +100,13 @@ export function LogFeedPadding({ children }: { children: ReactNode }) {
 }
 
 export function LogTimelineSkeleton() {
-  return <div aria-hidden className="shrink-0 border-b border-ui-stroke px-4 py-3"><div className="grid grid-cols-4 gap-1">{Array.from({ length: 4 }, (_, index) => <div key={index}><Skeleton className="h-1.5" /><div className="mt-2"><SkeletonText className="w-2/3 text-caption" /></div></div>)}</div></div>;
+  return <div aria-hidden className="shrink-0 border-b border-ui-stroke px-4 py-2">
+    <div className="grid grid-cols-4 gap-1">{Array.from({ length: 4 }, (_, index) => <div key={index} className="flex flex-col gap-1 px-0.5 py-1">
+      <SkeletonText className="w-2/3 text-caption" />
+      <Skeleton className="h-2.5" />
+      <SkeletonText className="w-1/3 text-caption" />
+    </div>)}</div>
+  </div>;
 }
 
 export function LogSkeleton() {
