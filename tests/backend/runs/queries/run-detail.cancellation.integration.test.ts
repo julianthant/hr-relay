@@ -306,6 +306,14 @@ it("moves the wait to the only remaining retry even when the refresh retains the
   assert.deepEqual(openings.map(event => event.state), ["blocked", "blocked"]);
   assert.deepEqual(openings[0], reviewEvents[0]);
   assert.notEqual(openings[1]?.native?.eventId, openings[0]?.native?.eventId);
+  const delayed = detailOf(f, runId, (deps, id) => {
+    const row = deps.projection.runFold(id);
+    assert.ok(row);
+    deps.projection.runFold = () => ({ ...row, openGates: row.openGates.filter(gate => gate.openedAt === reviewEvents[0]?.at) });
+    return buildRunDetail(deps, id);
+  });
+  assert.equal(delayed.gate.state, "open");
+  assert.equal(delayed.timeline.steps?.find(row => row.key === "review")?.state, "pending");
 });
 
 it("marks only the next delegation after Resume acknowledges a successful manual retry", async () => {
