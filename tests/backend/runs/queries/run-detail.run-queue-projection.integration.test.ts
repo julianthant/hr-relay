@@ -439,6 +439,30 @@ describe("settled run presentation retains skip reasons and measured timing", ()
     assert.deepEqual(reads.mock.calls.map(([id]) => id).sort(), seeds.map(uuidOf).sort());
   });
 
+  it("keeps an incomplete search pending when cross-verification records cancellation", async () => {
+    const descriptor = personLookupModule.descriptor;
+    const descriptors = { resolve: () => descriptor };
+    const w = await world({ descriptors });
+    queuedEventOf(w, { seed: 1, descriptor });
+    claimEventOf(w, 1);
+    taskEventsOf(w, 1, "searching", "done");
+    taskEventsOf(w, 1, "cross-verify", "cancelled");
+    const endedAt = w.clock.now().toISOString();
+    w.authority.put(runRecordOf({ seed: 1, descriptor, version: 3, claimGeneration: 1,
+      lifecycle: { state: "terminal", outcome: "cancelled", endedAt } }));
+
+    const { timeline } = buildRunDetail({ runReader: w.runReader, stateRoot: w.stateRoot, timeline: w.timeline,
+      projection: w.projection, authority: w.authority, descriptors }, uuidOf(1));
+    const search = timeline.steps?.find(step => step.key === "searching");
+    assert.ok(search);
+    assert.equal(search.state, "pending");
+    assert.equal(search.members.find(member => member.nodeId === "searching")?.state, "done");
+    assert.equal(search.members.find(member => member.nodeId === "matching")?.state, "pending");
+    assert.deepEqual(timeline.steps?.filter(step => step.state === "cancelled").map(step => step.key), ["cross-verify"]);
+    assert.deepEqual(timeline.events.map(event => [event.native?.nodeId, event.state]),
+      [["searching", "done"], ["cross-verify", "cancelled"]]);
+  });
+
   it("shows cancellation and leaves later work pending when a prior run has a checkpoint", async () => {
     const descriptor = personLookupModule.descriptor;
     const descriptors = { resolve: () => descriptor };
