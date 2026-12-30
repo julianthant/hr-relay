@@ -50,6 +50,12 @@ export function useRecordDates(model: DailyRecordsViewModel) {
   return { ...dates, problem: dates.draft ? datesLine(dates.finished, model) : undefined };
 }
 
+export function withDraftDates(model: DailyRecordsViewModel, { draft, problem }: ReturnType<typeof useRecordDates>): DailyRecordsViewModel {
+  const { query: { from, to }, snapshot } = model;
+  if (!draft || (draft.from === from && draft.to === to) || snapshot.loading || snapshot.failure) return model;
+  return { ...model, snapshot: { ...snapshot, value: undefined, loading: problem === undefined } };
+}
+
 export const NOTHING_KEPT = "No records yet";
 
 export function emptyRecordsTitle({ coverage, selection }: Pick<DailyRecordsWire, "coverage" | "selection">, today: string, search?: string): string {

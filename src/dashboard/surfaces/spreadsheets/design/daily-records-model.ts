@@ -1,25 +1,24 @@
 import { useCallback, useMemo, useRef, useState, useSyncExternalStore, type MouseEvent, type RefObject } from "react";
 import { DailyRecordsQuerySchema, type DailyRecord, type DailyRecordsWire } from "../../../../models/dashboard/daily-records.js";
 import { UNAVAILABLE_WORKFLOW_LABEL } from "../../../../models/dashboard/queue-fields.js";
-import { sameDailyRecordsSelection } from "../../../client/index.js";
 import { useDashboardClient, useDashboardCommandBinding, useDashboardReadOnlyReason } from "../../../state/client-context-model.js";
 import { runDisplayId } from "../../shared/status/run-display-model.js";
 import { createRecordsRead, type Snapshot } from "./daily-records-read.js";
 import { useRecordsQuery } from "./daily-records-selection.js";
 import { useRecordsToday } from "./daily-records-today.js";
 
-function useServedRecords(storeOwner: object, search: string | undefined, value: DailyRecordsWire | undefined) {
-  const served = useRef<{ storeOwner: object; shownSearch: string | undefined; metadata: DailyRecordsWire }>(undefined);
+function useServedRecords(storeOwner: object, value: DailyRecordsWire | undefined) {
+  const served = useRef<{ storeOwner: object; metadata: DailyRecordsWire }>(undefined);
   if (served.current?.storeOwner !== storeOwner) served.current = undefined;
-  if (value) served.current = { storeOwner, shownSearch: search, metadata: value };
-  return { metadata: served.current?.metadata, shownSearch: served.current?.shownSearch };
+  if (value) served.current = { storeOwner, metadata: value };
+  return served.current?.metadata;
 }
 
 export function useDailyRecords(section: RefObject<HTMLElement | null>) {
   const client = useDashboardClient();
   const authority = useDashboardCommandBinding()?.authority.epoch;
   const readOnly = useDashboardReadOnlyReason();
-  const { query, today: clockDay, opened, change, page: setPage, saveDefault, searchField } = useRecordsQuery(client);
+  const { query, today: clockDay, opened, change, page: setPage, saveDefault, searchField, typing } = useRecordsQuery(client);
   const parsed = DailyRecordsQuerySchema.safeParse(query);
   const owner = useMemo(() => ({ client, authority, readOnly }), [client, authority, readOnly]);
   const valid = parsed.success;
@@ -28,11 +27,11 @@ export function useDailyRecords(section: RefObject<HTMLElement | null>) {
     [owner, query, valid]);
   const subscribe = useCallback((listener: () => void) => {
     saveDefault();
-    return store.subscribe(listener);
-  }, [saveDefault, store]);
-  const snapshot = useSyncExternalStore(subscribe, store.snapshot, store.snapshot);
-  const { metadata, shownSearch } = useServedRecords(owner, query.search, snapshot.value);
-  const searching = shownSearch !== query.search;
+    return typing ? () => undefined : store.subscribe(listener);
+  }, [saveDefault, store, typing]);
+  const read = useSyncExternalStore(subscribe, store.snapshot, store.snapshot);
+  const snapshot: Snapshot = valid && typing ? { loading: true } : read;
+  const metadata = useServedRecords(owner, read.value);
   const { today, settled, showToday, forget } = useRecordsToday({
     clockDay, served: metadata, opened, query, select: day => change({ month: day.slice(0, 7), from: day, to: day }),
   });
@@ -48,10 +47,6 @@ export function useDailyRecords(section: RefObject<HTMLElement | null>) {
       setPage(offset, snapshot.value.selectionDigest);
     }
   };
-  const retained = metadata && metadata.month === query.month && (searching || metadata.selectionDigest === query.selectionDigest)
-    && sameDailyRecordsSelection(metadata.selection, query);
-  const shown = valid && retained && snapshot.loading && !snapshot.retrying && !snapshot.value ? { ...snapshot, value: metadata } : snapshot;
-  const presentation: Snapshot = shown.loading && shown.value?.rows.length === 0 ? { loading: true } : shown;
   const retry = () => {
     if (query.selectionDigest !== undefined) change({});
     else store.read();
@@ -61,7 +56,7 @@ export function useDailyRecords(section: RefObject<HTMLElement | null>) {
     change(patch);
   };
   return {
-    query, searchField, shownSearch, searching, today, valid, snapshot: presentation, metadata, change: edit, page, retry,
+    query, searchField, today, valid, snapshot, turning: !typing && snapshot.loading && query.offset !== undefined, metadata, change: edit, page, retry,
     showToday: () => showToday(store.read), download: store.download, readOnly,
   };
 }

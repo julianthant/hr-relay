@@ -8,7 +8,7 @@ import type { SelectionDownload, DashboardClient } from "../../../client/index.j
 import { observeResource } from "../../../state/async-resource.js";
 
 type RecordsFailure = { kind: "future"; today: string } | { kind: "stale" } | { kind: "unreadable"; runId: string; workflow?: string } | { kind: "empty" } | { kind: "other" };
-export type Snapshot = { value?: DailyRecordsWire; loading: boolean; retrying?: boolean; failure?: RecordsFailure; exporting?: boolean; exportFailure?: RecordsFailure };
+export type Snapshot = { value?: DailyRecordsWire; loading: boolean; failure?: RecordsFailure; exporting?: boolean; exportFailure?: RecordsFailure };
 type RecordsOwner = { client: DashboardClient; readOnly: string | undefined };
 type ExportChoice = Pick<DailyRecordsExportRequest, "scope" | "format">;
 
@@ -82,7 +82,7 @@ export function createRecordsRead(owner: RecordsOwner, query: DailyRecordsQuery 
     exportController?.abort();
     const request = new AbortController();
     controller = request;
-    publish({ value: snapshot.value, loading: true, retrying: !!snapshot.failure });
+    publish({ loading: true });
     cancelRead = observeRecords(() => owner.client.dailyRecords(query, request.signal), next => {
       publish(next);
       settled(next);
@@ -110,6 +110,7 @@ export function createRecordsRead(owner: RecordsOwner, query: DailyRecordsQuery 
         controller?.abort();
         cancelRead?.();
         exportController?.abort();
+        snapshot = { loading: query !== undefined };
       };
     },
   };
