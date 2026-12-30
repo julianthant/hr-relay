@@ -37,6 +37,8 @@ export function useDailyRecords(section: RefObject<HTMLElement | null>) {
   });
   const turned = useRef<number>(undefined);
   onSettled.current = result => {
+    const pager = section.current?.querySelector('nav[aria-label="Record pages"]');
+    if (result.failure && pager?.contains(document.activeElement)) section.current?.focus({ preventScroll: true });
     if (turned.current !== undefined && turned.current === query.offset) section.current?.scrollIntoView({ block: "start", behavior: "instant" });
     turned.current = undefined;
     settled(result);
