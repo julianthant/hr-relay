@@ -146,6 +146,9 @@ Preflight and storage use typed clients. Fixtures provide data in the design har
 | Explorer | `WorkflowExplorer` reads the served review spec through `useExplorerWiring` | Stable workflow/node/operation/field IDs, source metadata and ordered timeline. Public display conditions compare string, boolean and null values exactly; withheld/missing values are not guessed. |
 | Spreadsheets | `SheetsV2` uses `spreadsheet-wiring-adapter.ts` and the workbook import worker | The served catalogue and worksheet reads bind the library, current content revision, and row and column identities. Local Add to library sends the prepared workbook, tags and a draft-scoped import ID to `POST /api/v1/workbooks/import`. The service saves the workbook and tags atomically. A retry with the same ID and payload returns the original receipt. Mapping saves, copy, download and Sync stay under the corresponding library authority. Records uses the strict daily records wire at `GET /api/v1/records/daily`. It sends the calendar month, date range, optional workflow and outcome, and the digest and offset for paging. Explicit downloads use `POST /api/v1/records/daily/export` with the currently served selection and scope. [Dashboard surfaces](dashboard-surfaces.md#spreadsheets) describes the mounted page. A cancelled unresolved save carries “Save unclear”. |
 
+In Spreadsheets, local Save refuses a header change that moves a row with an owned cell or a
+recorded key witness outside the worksheet’s data range.
+
 `QueueSurfaceWire.facts` carries up to three ordered label and value pairs or an absence reason.
 The [workflow declaration](workflow-model.md) selects the fields. `groupable: true` marks a value the
 Queue may group runs by. The day snapshot and row updates share the same projection, which reads the
