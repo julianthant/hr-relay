@@ -245,7 +245,8 @@ One level per role; the shared step components in `surfaces/shared/steps/` and
   a 16px inset and no fill, pill or magnifier; its bottom hairline is the field's edge and turns `ui-info` on focus.
   Quick actions start directly under that hairline, and a notice takes its own row between them only while it has text.
   Headings are 13px and rows 14px, both 36px high, with nine rows in view on a tall enough window. The highlighted row,
-  the chosen filter and the shortcut hint use translucent `ui-primary` fills. Quiet text sits between `ui-muted` and
+  the chosen filter and the shortcut hint use translucent `ui-primary` fills. The hint is `ui-secondary` text and turns
+  `ui-primary` on the highlighted row, where the two fills stack. Quiet text sits between `ui-muted` and
   `ui-secondary` so it stays readable on the glass.
 - The search field is a full pill, except in the search window; a body-page row group uses `--ds-row-radius`.
 

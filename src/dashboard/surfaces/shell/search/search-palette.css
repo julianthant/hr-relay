@@ -32,6 +32,7 @@
 .search-palette-row > svg { width: 16px; height: 16px; flex: none; }
 .search-palette-row > svg:not([data-run-mark]) { color: var(--pal-quiet); }
 .search-palette-row kbd { border-color: transparent; border-radius: 6px; background: var(--pal-fill); font-size: 12px; color: var(--ui-secondary); }
+.search-palette-row[data-selected="true"] kbd { color: var(--ui-primary); }
 .search-palette-row-label { min-width: 0; flex: 1; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .search-palette-row-tag { max-width: 50%; flex: none; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 12px; color: var(--pal-quiet); }
 .search-palette-row[data-selected="true"] .search-palette-row-tag { color: var(--ui-secondary); }
