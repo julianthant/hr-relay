@@ -43,7 +43,16 @@ it.each(["normal", "refused", "uncertain"] as const)("shows add progress in the 
   await act(async () => render());
   const panel = host.querySelector('section[aria-label="Session Panel"]'); assert(panel);
   const trigger = host.querySelector('button[aria-label="Add workers"]'); assert(trigger instanceof HTMLButtonElement);
-  const progress = panel.querySelector('p[role="status"]'); assert(progress);
+  const progress = panel.querySelector(':scope > p[aria-live="polite"]');
+  assert.ok(progress);
+  const checkProgress = (pending: boolean) => {
+    assert.ok(panel.isConnected && panel.querySelector(':scope > p[aria-live="polite"]') === progress);
+    const statuses = panel.querySelectorAll('[role="status"]');
+    assert.equal(statuses.length, pending ? 1 : 0);
+    assert.equal(progress.getAttribute("role"), pending ? "status" : null);
+    if (pending) assert.ok(statuses[0] === progress);
+  };
+  checkProgress(false);
   assert.equal(progress.textContent, "", "the status line is in the page before there is anything to announce");
   await act(async () => { trigger.focus(); trigger.click(); });
   const confirm = [...document.querySelectorAll('[role="dialog"] button')].find(button => /^Add \d+ workers?$/.test(button.textContent ?? ""));
@@ -55,12 +64,14 @@ it.each(["normal", "refused", "uncertain"] as const)("shows add progress in the 
   assert.equal(panel.querySelectorAll('ul[aria-label="Workers being added"] li[aria-busy]').length, 1, "the panel shows one pending card");
   assert.equal(panel.querySelector("[data-session-strip]")?.firstElementChild?.getAttribute("aria-label"), "Workers being added", "the pending card is first in the strip");
   assert.doesNotMatch(panel.textContent ?? "", /No workers yet/);
+  checkProgress(true);
   assert.match(progress.textContent ?? "", /^Starting a worker for .+\.$/u, "the pending add is announced");
   assert.equal(trigger.disabled, true);
   assert.equal(trigger.getAttribute("aria-busy"), "true");
   await act(async () => vi.advanceTimersByTimeAsync(600));
   assert.doesNotMatch(panel.textContent ?? "", /Adding workers|Workers added/);
   if (outcome === "uncertain") await act(async () => vi.advanceTimersByTimeAsync(1500));
+  checkProgress(false);
   assert.equal(progress.textContent, "", "a settled add leaves nothing to announce");
   assert.equal(trigger.hasAttribute("aria-busy"), false);
   assert.doesNotMatch(panel.textContent ?? "", /Check outcome|uncertain|Response unavailable/, "an unknown outcome is read back, never shown");
@@ -130,4 +141,53 @@ it.each(["normal", "refused"] as const)("reports each %s Add once to the current
   await act(async () => render(value => String(calls.push(value))));
   await act(async () => vi.advanceTimersByTimeAsync(600));
   assert.deepEqual(calls, [expected, expected], "the prior mount cannot report its late result");
+});
+
+it("keeps one announcement region while an Add is cancelled, pending, refused, collapsed and reopened", async () => {
+  vi.useFakeTimers();
+  window.history.replaceState(null, "", "/?sessionsPreview=empty&workerCommandPreview=refused");
+  const host = document.createElement("div");
+  document.body.append(host);
+  root = createRoot(host);
+  const show = (open: boolean) => act(async () => root?.render(createElement(TooltipProvider, null, createElement(ToastProvider, null,
+    createElement(SessionPanel, { catalog, harness: sessionsSampleHarness, open, onOpenChange() {} })))));
+  const press = async (find: () => Element | null | undefined) => {
+    const button = find();
+    assert.ok(button instanceof HTMLButtonElement);
+    await act(async () => button.click());
+    await act(async () => vi.advanceTimersByTimeAsync(50));
+  };
+  const trigger = () => host.querySelector('button[aria-label="Add workers"]');
+  const toggle = () => host.querySelector('button[aria-controls="sessions-console-body"]');
+  const choice = (name: RegExp) => () => [...document.querySelectorAll('[role="dialog"] button')].find(button => name.test(button.textContent ?? ""));
+  const region = () => host.querySelector('section[aria-label="Session Panel"] > p[aria-live="polite"]');
+  await show(true);
+  const original = region();
+  assert.ok(original);
+  const check = (message: RegExp) => {
+    assert.ok(region() === original, "the announcement region is never replaced");
+    assert.match(original.textContent ?? "", message);
+    const statuses = host.querySelectorAll('section[aria-label="Session Panel"] [role="status"]');
+    assert.equal(statuses.length, original.textContent === "" ? 0 : 1);
+  };
+  const reopen = async (message: RegExp) => {
+    await press(toggle);
+    check(message);
+    await show(false);
+    check(message);
+    await show(true);
+    check(message);
+    await press(toggle);
+    check(message);
+  };
+  await press(trigger);
+  await press(choice(/^Cancel$/u));
+  assert.equal(document.querySelector('[role="dialog"]') === null, true);
+  check(/^$/u);
+  await press(trigger);
+  await press(choice(/^Add \d+ workers?$/u));
+  await reopen(/^Starting a worker for .+\.$/u);
+  await act(async () => vi.advanceTimersByTimeAsync(600));
+  await reopen(/^$/u);
+  assert.deepEqual([...document.querySelectorAll('[data-slot="toast-title"]')].map(title => title.textContent), ["Worker control was refused"]);
 });
