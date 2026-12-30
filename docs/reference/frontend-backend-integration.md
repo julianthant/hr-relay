@@ -409,6 +409,14 @@ catalog for review without gaining public start authority. Served Add record use
 client and uncertainty checks; [data intake](data-intake-and-edit-data.md#44-durable-extracted-records)
 owns durable creation, operator provenance and source binding.
 
+Run detail may mark one step in `timeline.steps` with `childWait: true` for the header attempt.
+A marked active step on a running parent waits for children. A marked blocked step on a blocked
+parent waits for a child issue to clear. The marker requires a unique match by parallel step key or member
+node ID. It can return to an earlier step after a retry. Ready parents, cancellations, stale attempts, changed
+workflow contracts and unconfirmed matches omit it. Step state alone cannot establish a child wait. Older snapshots
+may omit the marker. Strict clients that lack this field reject marked details and run panels,
+so the dashboard and backend must ship together.
+
 Run detail may serve a `childRetry` action for the current failed OCR child while its unapproved
 parent can join it or qualifies for an authenticated read-only refresh from review or completion.
 Queue rows, linked-run chips and detail select the same panel kind from authenticated review availability.

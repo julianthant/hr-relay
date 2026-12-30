@@ -54,6 +54,7 @@ type StepInput = {
   runTerminal: boolean;
   runCancelled: boolean;
   replaySource: (nodeId: string) => { attempt: number; claimGeneration?: number } | undefined;
+  childWait: boolean;
   wait: DelegationWaitState | null | undefined;
   typed: ReadonlyMap<string, TypedStepView>;
   referenceReviews: ReadonlySet<string>;
@@ -173,6 +174,9 @@ function stepMembers(category: StepInput["timeline"][number], members: Member[])
 
 export function buildTimelineSteps(input: StepInput): TimelineStepWire[] {
   const { runTerminal, runCancelled, wait, typed, referenceReviews } = input;
+  const matches = wait == null ? [] : input.timeline.filter(category =>
+    category.key === wait.nodeId || category.nodes.some(node => node.id === wait.nodeId));
+  const owner = input.childWait && matches.length === 1 ? matches[0] : undefined;
   const memberOf = memberReader(input);
   let needsCancellationFallback = runCancelled;
   const steps = input.timeline.flatMap((category) => {
@@ -190,7 +194,8 @@ export function buildTimelineSteps(input: StepInput): TimelineStepWire[] {
       key: category.key,
       label: category.label,
       ...(category.system === undefined ? {} : { system: category.system }),
-      state: wait != null && (category.key === wait.nodeId || category.nodes.some(node => node.id === wait.nodeId))
+      ...(category === owner ? { childWait: true } : {}),
+      state: wait != null && matches.includes(category)
         ? wait.state === "blocked" ? "blocked" : "active" : foldCategoryState(members.map((member) => member.state), runTerminal),
       ...(measured.length > 0 ? { durationSec: Math.round(totalMs / 1000) } : {}),
       ...(maxExecutions >= 2 ? { executions: maxExecutions } : {}),

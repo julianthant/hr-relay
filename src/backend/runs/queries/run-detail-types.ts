@@ -109,6 +109,7 @@ export interface RunDetailQueryDeps {
   readonly stateRoot: string;
   readonly projection: RunQueueProjection;
   readonly authority: {
+    delegationReadiness?: AuthorityRepositories["dependencies"]["readiness"];
     delegationWait?(runId: string): import("../../../models/run/summary.js").DelegationWaitState | null;
     getRun(runId: string): RunRecord | undefined;
     readRunResult?(runId: string): import("../../../models/run/result.js").RunResultRecord | undefined;

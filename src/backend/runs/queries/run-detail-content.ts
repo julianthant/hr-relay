@@ -95,6 +95,14 @@ export function detailHeader(facts: DetailFacts, admission: ReturnType<RunDetail
   };
 }
 
+function hasChildWait({ authority, row, delegationWait, deps, descriptorView }: DetailFacts) {
+  if (delegationWait == null || authority.lifecycle.state !== "queued" || authority.cancelRequested
+    || descriptorView?.version !== authority.envelope.descriptorVersion || descriptorView.contractFingerprint !== authority.envelope.contractFingerprint
+    || row?.attempt !== authority.envelope.attempt) return false;
+  const readiness = deps.authority.delegationReadiness?.(authority.envelope.runId, "join");
+  return readiness?.state === (delegationWait.state === "blocked" ? "blocked" : "waiting");
+}
+
 export function detailTimeline(facts: DetailFacts, events: ReturnType<typeof projectDetailEvents>) {
   const { row, authority, readCheckpoints, delegationWait, deps: { canonical, authority: evidence } } = facts;
   const { timelineWire, referenceReviews } = events;
@@ -110,6 +118,7 @@ export function detailTimeline(facts: DetailFacts, events: ReturnType<typeof pro
         replaySource: replayPresentation(authority, { readReplayEvent,
           readRunResult: runId => evidence.readRunResult?.(runId) }, readCheckpoints),
         wait: delegationWait,
+        childWait: hasChildWait(facts),
         typed: canonical === undefined ? new Map() : projectTypedSteps(authority, canonical.descriptors.resolve(authority.envelope.workflow)),
         referenceReviews,
       }),
