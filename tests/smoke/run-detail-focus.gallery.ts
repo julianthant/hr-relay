@@ -134,4 +134,19 @@ for (const viewport of DESKTOP_VIEWPORTS) {
     await expect(last.locator("img")).toBeVisible();
     await expect(last).toBeInViewport({ ratio: 1 });
   });
+
+  test(`Relationship keeps keyboard choices inside the menu at ${viewport.width}`, async ({ page }) => {
+    await page.setViewportSize(viewport);
+    await showRun(page, "review/ready");
+    const field = page.getByRole("combobox", { name: "Relationship" });
+    await field.press("Enter");
+    const list = page.getByRole("listbox");
+    await expect(list).toBeInViewport({ ratio: 1 });
+    await page.keyboard.press("End");
+    const last = list.getByRole("option", { name: "Other", exact: true });
+    await expect(last).toBeFocused();
+    await expect(last).toBeInViewport({ ratio: 1 });
+    await page.keyboard.press("Escape");
+    await expect(field).toBeFocused();
+  });
 }
