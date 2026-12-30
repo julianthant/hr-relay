@@ -692,7 +692,8 @@ closes the popover. An open failure appears in the panel's status region, with f
 preserved for another attempt. Each refusal updates the same mounted status region, including repeated
 refusals with identical text. An enabled recovery notice without a destination announces a refusal.
 While a row is opening, activating it again does nothing. If Settings
-asks whether to discard a draft, replacing the confirmation cancels its previous attempt. Keep editing cancels the current attempt and restores the original focus. The panel stays open with the
+asks whether to discard a draft, replacing the confirmation cancels its previous attempt. Keep editing cancels the current attempt and restores the original focus.
+If a new confirmation opens while a cancelled one is still closing, focus stays in the new one until the operator chooses. The panel stays open with the
 same filter and the row is ready to retry. Closing the panel discards the failure and invalidates a pending open.
 Clearing a row, removing it from the inbox or changing its destination cancels a pending open.
 A refresh that retains the same notice and destination lets it continue. If a refresh removes
