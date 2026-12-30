@@ -4,10 +4,13 @@ import { useOptionalDashboardClient } from "../../../state/client-context-model.
 import type { LogField, LogScreenshot, LogStep } from "../logs/log-feed-model.js";
 import { screenshotsOf } from "../logs/log-feed-text.js";
 import { captureIdentity } from "../logs/log-screenshots-model.js";
+import type { RosterComparison } from "../logs/roster-comparison-model.js";
 import { keepPanelFocus } from "../run-view-model.js";
 
 type RunDataField = Readonly<Pick<LogField, "id" | "kind" | "label" | "value" | "mark" | "unread">>;
-export type RunDataGroup = Readonly<{ id: string; title: string; system?: string; fields: readonly RunDataField[]; screenshots: readonly LogScreenshot[] }>;
+export type RunDataGroup = Readonly<{
+  id: string; title: string; system?: string; fields: readonly RunDataField[]; roster?: RosterComparison; screenshots: readonly LogScreenshot[];
+}>;
 export type RunSummary = Readonly<{ facts: readonly Readonly<{ label: string; value: string }>[]; factsUnavailable?: boolean; ended: boolean }>;
 
 export const NO_SUMMARY: RunSummary = { facts: [], ended: false };
@@ -36,6 +39,9 @@ function recordedFields({ entries }: LogStep): readonly RunDataField[] {
   });
 }
 
+const waitingRoster = ({ entries }: LogStep): RosterComparison | undefined =>
+  entries.flatMap(entry => entry.kind === "decision" ? entry.decision.rosterComparison ?? [] : []).at(-1);
+
 function newScreenshots({ entries }: LogStep, shown: Set<string>): readonly LogScreenshot[] {
   return entries.flatMap(entry => screenshotsOf(entry) ?? []).filter(screenshot => {
     const identity = captureIdentity(screenshot), repeated = shown.has(identity);
@@ -47,9 +53,9 @@ function newScreenshots({ entries }: LogStep, shown: Set<string>): readonly LogS
 export function runDataGroups(steps: readonly LogStep[]): readonly RunDataGroup[] {
   const shown = new Set<string>();
   return steps.flatMap(step => {
-    const fields = recordedFields(step), screenshots = newScreenshots(step, shown);
-    return fields.length === 0 && screenshots.length === 0 ? []
-      : [{ id: step.id, title: step.title, ...(step.system !== undefined && { system: step.system }), fields, screenshots }];
+    const fields = recordedFields(step), roster = waitingRoster(step), screenshots = newScreenshots(step, shown);
+    return fields.length === 0 && roster === undefined && screenshots.length === 0 ? []
+      : [{ id: step.id, title: step.title, ...(step.system !== undefined && { system: step.system }), fields, ...(roster !== undefined && { roster }), screenshots }];
   });
 }
 

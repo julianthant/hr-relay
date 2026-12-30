@@ -19,7 +19,7 @@ import { READ_ONLY_REASONS } from "../../../state/dashboard-access-model.js";
 import { canExportRecords, failureText } from "./daily-records-read.js";
 import { useDailyRecords, useSidewaysScroll, useUnreadableRun, type DailyRecordsViewModel } from "./daily-records-model.js";
 import { emptyRecordsTitle, evidenceNames, exportGroups, identityExceptions, NOTHING_KEPT,
-  recordEvidence, recordTitle, isStale, RESULT_STATUS, RESULTS, recordTime, useRecordDates } from "./daily-records-presentation.js";
+  recordEvidence, recordTitle, isStale, RESULT_STATUS, RESULTS, recordTime, useRecordDates, withDraftDates } from "./daily-records-presentation.js";
 import "../spreadsheet-library.css";
 const FAILURE_HEIGHT = "min-h-[calc(100vh-14rem)]";
 type OpenRun = (runId: string, day?: string) => void;
@@ -124,13 +124,13 @@ function RecordRow({ row, name, workflow, time, evidence }: {
   </>;
 }
 
-function RecordsSummary({ value, previous }: { value: RecordsValue; previous: boolean }) {
+function RecordsSummary({ value }: { value: RecordsValue }) {
   const { totals } = value;
   const exceptions = identityExceptions(totals);
   const count = exceptions.reduce((sum, { records }) => sum + records, 0);
   return <div className="flex items-center gap-x-1.5 text-body text-ui-secondary">
     <span role="status">
-      {previous && "Previous result · "}{totals.records} {totals.records === 1 ? "record" : "records"} · {totals.distinctPeople} {totals.distinctPeople === 1 ? "person" : "people"}
+      {totals.records} {totals.records === 1 ? "record" : "records"} · {totals.distinctPeople} {totals.distinctPeople === 1 ? "person" : "people"}
     </span>
     {count > 0 && <><span aria-hidden>·</span><Popover><PopoverTrigger asChild>
       <Button variant="ghost" size="sm" className="-ml-1.5" icon={<AlertTriangle aria-hidden className={`${dsIcon.sm} text-ui-warning`} />}>{count} not fully identified</Button>
@@ -140,18 +140,19 @@ function RecordsSummary({ value, previous }: { value: RecordsValue; previous: bo
   </div>;
 }
 
-function RecordsPager({ model, value }: { model: DailyRecordsViewModel; value: RecordsValue }) {
-  const { offset, nextOffset, rows, totals } = value;
-  if (offset === 0 && nextOffset === null) return null;
-  const locked = isStale(model.snapshot) || model.snapshot.exporting;
+function RecordsPager({ model }: { model: DailyRecordsViewModel }) {
+  const { snapshot, snapshot: { value, exporting }, turning } = model;
+  const previous = value && value.offset > 0 ? Math.max(0, value.offset - DAILY_RECORDS_PAGE_SIZE) : null;
+  const next = value?.nextOffset ?? null;
+  if (!turning && previous === null && next === null) return null;
+  const locked = isStale(snapshot) || exporting;
   const turn = (target: number | null) => () => {
     if (!locked && target !== null) model.page(target);
   };
-  const previous = offset === 0 ? null : Math.max(0, offset - DAILY_RECORDS_PAGE_SIZE);
   return <nav aria-label="Record pages" className="flex items-center justify-end gap-2 text-body text-ui-secondary">
-    <span className="mr-1 tabular-nums">{offset + 1}–{offset + rows.length} of {totals.records}</span>
+    {value && <span className="mr-1 tabular-nums">{value.offset + 1}–{value.offset + value.rows.length} of {value.totals.records}</span>}
     <Button size="sm" className="aria-disabled:opacity-45" aria-disabled={locked || previous === null} onClick={turn(previous)}>Previous</Button>
-    <Button size="sm" className="aria-disabled:opacity-45" aria-disabled={locked || nextOffset === null} onClick={turn(nextOffset)}>Next</Button>
+    <Button size="sm" className="aria-disabled:opacity-45" aria-disabled={locked || next === null} onClick={turn(next)}>Next</Button>
   </nav>;
 }
 
@@ -173,16 +174,13 @@ function RecordsFrame({ selection, children }: { selection: RecordsSelection; ch
 function RecordsTable({ model, value, onOpenRun }: { model: DailyRecordsViewModel; value: RecordsValue; onOpenRun?: OpenRun }) {
   const { selection, workflows, rows } = value;
   if (rows.length === 0) return <div role="status"><EmptyState className="min-h-[60vh]"
-    icon={<ClipboardList aria-hidden className="size-6 text-ui-muted" />} title={emptyRecordsTitle(value, model.today, model.shownSearch)} /></div>;
+    icon={<ClipboardList aria-hidden className="size-6 text-ui-muted" />} title={emptyRecordsTitle(value, model.today, model.query.search)} /></div>;
   const names = evidenceNames(rows);
   const evidence = { stale: isStale(model.snapshot), onOpenRun };
-  return <>
-    <RecordsFrame key={value.offset} selection={selection}>
-      {rows.map(row => <RecordRow key={row.id} row={row} name={names.get(row.id)} time={recordTime(row, selection)} evidence={evidence}
-        workflow={selection.workflow ? undefined : workflows.find(workflow => workflow.workflowId === row.workflowId)?.label ?? UNAVAILABLE_WORKFLOW_LABEL} />)}
-    </RecordsFrame>
-    <RecordsPager model={model} value={value} />
-  </>;
+  return <RecordsFrame key={value.offset} selection={selection}>
+    {rows.map(row => <RecordRow key={row.id} row={row} name={names.get(row.id)} time={recordTime(row, selection)} evidence={evidence}
+      workflow={selection.workflow ? undefined : workflows.find(workflow => workflow.workflowId === row.workflowId)?.label ?? UNAVAILABLE_WORKFLOW_LABEL} />)}
+  </RecordsFrame>;
 }
 
 function RecordsSkeleton({ selection }: { selection: RecordsSelection }) {
@@ -215,20 +213,21 @@ function RecordsFailure({ failure, ...props }: FailureProps & { failure: Records
 }
 
 function RecordsStatus({ model, failureProps }: { model: DailyRecordsViewModel; failureProps: FailureProps }) {
-  const { snapshot, query, valid, searching } = model;
+  const { snapshot, query, valid } = model;
   const { value, exportFailure, failure, loading } = snapshot;
   if (!valid) return <FailureNotice sentence={query.from && query.to ? "Select up to 31 consecutive days in order" : "Choose both dates"} />;
   const exportProblem = exportFailure && <RecordsFailure failure={exportFailure} {...failureProps} exporting />;
   if (exportFailure?.kind === "stale" || exportFailure?.kind === "unreadable") return exportProblem;
   if (failure) return null;
-  if (value) return <>{value.rows.length > 0 && <RecordsSummary value={value} previous={isStale(snapshot) && !searching} />}{exportProblem}</>;
+  if (value) return <>{value.rows.length > 0 && <RecordsSummary value={value} />}{exportProblem}</>;
   return loading && <LoadingRegion label="Loading record count"><SkeletonText className="w-40 text-body" /></LoadingRegion>;
 }
 
 export function DailyRecords({ onOpenRun }: { onOpenRun?: OpenRun }) {
   const section = useRef<HTMLElement>(null);
-  const model = useDailyRecords(section);
-  const dates = useRecordDates(model);
+  const records = useDailyRecords(section);
+  const dates = useRecordDates(records);
+  const model = withDraftDates(records, dates);
   const { snapshot, metadata } = model;
   const retry = () => {
     section.current?.focus();
@@ -246,5 +245,6 @@ export function DailyRecords({ onOpenRun }: { onOpenRun?: OpenRun }) {
     {snapshot.failure && <RecordsFailure failure={snapshot.failure} {...failureProps} />}
     {snapshot.exporting && <p role="status" className="sr-only">Preparing download…</p>}
     {!snapshot.failure && (snapshot.value ? <RecordsTable model={model} value={snapshot.value} onOpenRun={onOpenRun} /> : snapshot.loading && <RecordsSkeleton selection={model.query} />)}
+    <RecordsPager model={model} />
   </section></div>;
 }

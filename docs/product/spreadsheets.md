@@ -24,13 +24,17 @@ Choose dates, a workflow and a result. The dates dropdown offers today, yesterda
 the last 30 days, this month, last month and Custom date. Custom date shows a Start and an End field
 on the line under the toolbar: type a date or pick one day from the field's calendar. Choose up to
 31 days through today in Pacific time. Records reads when a date is finished: on leaving the field,
-on Enter or on picking a day. A day the month does not have empties the field and is not read. A
-date Relay cannot use leaves the last result in place and says why.
+on Enter or on picking a day. A day the month does not have empties the field and is not read. Rows
+from the earlier dates are hidden as soon as a date is edited. A date Relay cannot use shows no rows and
+says why.
 
 The same line shows, at its right end, the number of records and the number of distinct identified
 people. When some records are not fully identified, select that count to see how many are
 unidentified, restricted, from older evidence or not verified. Each row says why a person's name is
 unavailable.
+
+Any change to the search, dates, workflow, result or page shows loading until its records arrive. Earlier
+records never stand in for them.
 
 Search finds records by any words of the person's name, in any order, without regard to accents or
 capitals. A whole employee ID finds the records Relay has proven for that ID. Search covers every record of the

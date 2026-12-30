@@ -121,7 +121,8 @@ Keeping edits preserves the draft and Search selection. With no selection, the f
 Enter or Space on Clear search clears the field and returns focus to it.
 
 The action panel provides sort, status filters, Start Run, and Dashboard date. The date picker
-shows `MM/DD/YYYY`, includes Today, and is capped at the served local Today. A future or invalid
+shows `MM/DD/YYYY`, includes Today, and is capped at the served local Today. In the Queue calendar,
+Today is chosen from its day in the grid. A future or invalid
 date produces Choose a valid date. Date changes clear the served run selection. Live elapsed
 values use `state/served-clock.ts`, calibrated from the bootstrap server instant with monotonic
 browser time. A completed duration uses its terminal bound rather than advancing with now.
@@ -333,7 +334,7 @@ Notification subject display requires a unique declared category for each record
 
 Served Logs combines action notes, declared operator observations, fences and decisions in native ingestion order. Contiguous actions nest under their registered timeline group and system; helper completions do not create their own headings. Unknown field paths remain in Run data instead of becoming operator labels. Browser action labels come from exact frozen declarations; gestures labelled only by the UI registry stay in Run data and are not shown. Values appear only through declared fields and existing frozen classification; legacy unbound gesture values remain explicitly unavailable. Captures join exact bundle, artifact, node, attempt and physical session metadata while their labels stay operator text. Within each displayed step, identical declared field labels and values render once at their first observation time; different values stay separate. Run data retains all source observations, and repeated-field captures remain visible.
 
-The run header ends with Search, then a View logs button while Data shows or a View data button while Logs shows, then More. Tab follows that order. More starts with the same action. Both are disabled while a failed refresh covers the run. A run opens on Data, which lists the Queue key facts and then the fields each step recorded, from the same redacted steps the feed renders. The screenshots a step captured sit under its fields in the same card and open the same viewer as Logs. Each recorded capture shows once, at the first step that holds it, and loads when its card comes near the visible area. Logs starts no screenshot read while it is hidden. Captures of an unchanged page stay separate, each with its own step, label and time. A step with neither fields nor screenshots has no card. Notes, clicks, computed values and the reason a screenshot is unavailable stay in Logs.
+The run header ends with Search, then a View logs button while Data shows or a View data button while Logs shows, then More. Tab follows that order. More starts with the same action. Both are disabled while a failed refresh covers the run. A run opens on Data, which lists the Queue key facts and then the fields each step recorded, from the same redacted steps the feed renders. The screenshots a step captured sit under its fields in the same card and open the same viewer as Logs. Each recorded capture shows once, at the first step that holds it, and loads when its card comes near the visible area. Logs starts no screenshot read while it is hidden. Captures of an unchanged page stay separate, each with its own step, label and time. While an Onboarding run waits on conflicting roster rows, that step's card also compares them: each saved row's name, its legal name and every other value that differs, masked as in Logs. The comparison has no controls and goes away once the choice is no longer offered. The choice itself and the full rows stay in Logs. A step with no fields, comparison or screenshots has no card. Notes, clicks, computed values and the reason a screenshot is unavailable stay in Logs.
 
 Data separates key facts Relay cannot serve from key facts that are absent. When the row marks its workflow unavailable and serves no key facts, Data says "Key facts unavailable", or shows the Key facts card with "Unavailable" above the values the steps recorded. When a recorded screenshot cannot be read and Data has nothing else to list, it says "Screenshot unavailable", or "Key facts and screenshot unavailable" when Relay cannot serve the key facts either. Otherwise a run without key facts, recorded values or screenshots says "No data to show", or "No data to show yet" until it ends.
 
@@ -365,6 +366,8 @@ the loaded lines stay with decisions off. When the next read fails too, or when 
 under its icon, in the middle of the panel below the header. The covered `LogFeed` stays mounted, so the next good read brings back the reading
 position and every typed or chosen value. A run whose last two reads failed shows the message at once when it is opened again,
 also from another day, until a read works. Search and log exports are off while it is covered. An unconfirmed answer keeps its row.
+Note searches stop while Logs is covered, while Data shows and while the window is hidden. When Logs shows again, a stopped search runs once for the current text.
+A completed search keeps its matches and position until the text or the notes change. A failed search runs again when the cover lifts or Logs opens again from Data.
 When no read has succeeded, the first failure shows the same words in the same place.
 
 `LogFeed` displays steps and chronological `fields`, `click`, `note`, and `decision` entries.
@@ -990,7 +993,7 @@ Records is a read-only page of its own in Settings, under Spreadsheets. `app/das
 31 Pacific days through today. The workflow choice includes declared workflows in every month. The page
 keeps the server's order, newest first over all workflows, and names the person on every row. One line under the toolbar
 holds the custom Start and End fields at the left and the counts at the right, so neither moves
-the table. Refresh for changed records and Open run for an unreadable run take the place of the counts after an export; any other failed export is a toast and the counts stay. The columns have the same widths while loading and for any rows. The selection reports distinct identified people and
+the table. A mouse press on a month arrow in their calendars moves the focus to the days of the new month; a keyboard press keeps it on the arrow. Refresh for changed records and Open run for an unreadable run take the place of the counts after an export; any other failed export is a toast and the counts stay. The columns have the same widths while loading and for any rows. The selection reports distinct identified people and
 five exclusive counts that add up to the record total. Rows explain restricted, unidentified and
 unverified identities, older evidence, and identified people whose labels are unavailable. Expand
 a row for its evidence, copy the run ID or open the run at the served run partition.
@@ -1004,13 +1007,19 @@ that the server is on another day, Records selects that day once and reads it, a
 server's day until the clock's day changes. A refused default day is corrected the same way. The refusal
 names only the server’s Pacific day.
 Typed and linked dates are never changed.
-Search text, paging and download authority stay in memory. Search pauses 250 ms before it reads, keeps the
-old rows until the answer and starts empty when Records opens from Settings or Search. A new or cleared
-search starts at the first page. An export sends the search text in its request body, never in the address. A pending download disables paging.
+Search text, paging and download authority stay in memory. Search pauses 250 ms before it reads and
+starts empty when Records opens from Settings or Search. A new or cleared search starts at the first page.
+From the first edit of the search or a date, and during every filter change, page change, refresh and Retry,
+the loading rows replace the earlier rows and counts until the current read answers. Paging, export and row
+actions wait with them, and an edited search or date drops a pending download. A page change keeps its locked
+buttons and their focus. If it fails, the buttons go away and focus still on them moves to the Records section
+without scrolling. Focus the operator has moved elsewhere stays there. Finished dates that cannot be
+read show no rows, only the line that says why.
+An export sends the search text in its request body, never in the address. A pending download disables paging.
 Changing Records filters invalidates paging and downloads. Settings search leaves them intact. A failed read or
 a stale digest hides the previous results and disables exports until the operator reads again. A failed
 export keeps them. An unreadable run failure shows the short run ID and the workflow when available, with Open run.
-Retry shows loading without previous rows or an empty message. Export waits for current workflow choices. Opening Records again reads it again.
+Export waits for current workflow choices. Opening Records again reads it again.
 Day and range downloads include every matching page and are disabled when the selection is empty.
 Workbook exports include all retained dates for the selected workflow, result and search, even from an
 empty day. Export is off when no records are retained at all. Exports require an installed dashboard and verify the attachment against the current
@@ -1147,6 +1156,12 @@ outlast the dashboard session.
 
 ## Analytics
 
+Runs and Logs show one breadcrumb line at the top left of the Settings pane, outside the centered
+body, as an open spreadsheet does. Analytics returns to the overview. In Logs, the middle button
+returns to the run list with its search, order and page. Long names truncate and both parents stay
+reachable. A cut name shows in full on hover, and on keyboard focus for a parent, without covering
+Logs.
+
 The displayed label is Analytics. Its source folder and route IDs are `activity`. Keyboard Retry keeps
 focus in the report results during recovery and returns to Retry on a repeated refusal of the same
 report read. The named results section accepts scripted focus and stays outside the Tab order.
@@ -1171,8 +1186,10 @@ selection appear only after its authoritative read settles.
 `ActivityReport` uses the served report-calendar date and feeds `ActivityView` from the complete
 AP1 population. A harness may replace the report hook with `useActivityReport` to show sample values.
 Invalid ranges, loading, empty periods and read/refusal failures remain distinct.
-The date controls show one validation message. Search runs keeps typed text in page memory across
-Logs and Back. Navigation drops the search from incoming links and never writes it into history.
+The date controls show one validation message. As in Records, a mouse press on a month arrow in the
+Start or End calendar moves the focus to the days of the new month; a keyboard press keeps it on the
+arrow. Search runs keeps typed text in page memory across Logs and Back. Navigation drops the search
+from incoming links and never writes it into history.
 
 The page provides period/range selection, status/workflow filtering, outcome/duration/volume/transaction/
 coverage/performance sections, and snapshot-bound browse. The server filters and sorts before
