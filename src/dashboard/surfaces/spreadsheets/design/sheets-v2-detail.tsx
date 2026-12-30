@@ -96,6 +96,10 @@ function copyControl(document: EditableWorkbook, worksheetId: string, onCopy: (w
 
 const uneditableReason = ({ hasFormulas, unsupportedMetadata }: EditableWorkbook) =>
   hasFormulas || unsupportedMetadata ? 'This spreadsheet contains formulas or formatting Relay cannot edit.' : undefined;
+const uneditableNotice = (document: EditableWorkbook, writable: boolean) => {
+  const reason = uneditableReason(document);
+  return { readOnly: true, reason, remedy: reason && writable ? 'To change columns, import this worksheet as a CSV file.' : undefined };
+};
 
 export function WorkbookGrid({ document, fields, onMap, onCopy, readOnly, repair, previewOnly, mappingUnavailable, draft }: {
   document: EditableWorkbook; fields: readonly Field[]; onMap: (worksheet: string, patch: Mapping) => void; onCopy: (worksheet: string) => void;
@@ -122,7 +126,7 @@ export function WorkbookGrid({ document, fields, onMap, onCopy, readOnly, repair
   const canMap = !readOnly && intent?.worksheetId === undefined;
   const needsRepair = canMap && repair?.missing.has(worksheet.id);
   const catalogReadFailed = mappingUnavailable?.catalogReadFailed;
-  const notice = previewOnly ? { readOnly: true, reason: uneditableReason(document) } : needsRepair && !catalogReadFailed
+  const notice = previewOnly ? uneditableNotice(document, !readOnly) : needsRepair && !catalogReadFailed
     ? { repair: () => repair?.onRepair(worksheet.id) }
     : mappingUnavailable && { reason: mappingUnavailable.reason, keepFields: true };
   return <MappingGrid draft={draft} notice={notice} headerReview={headerReview} key={worksheet.id}
