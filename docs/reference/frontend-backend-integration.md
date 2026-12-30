@@ -337,9 +337,10 @@ OnBase run with missing filing evidence also carries `unknown`.
 `POST /api/v1/records/daily/export` accepts same-origin loopback JSON under the active
 profile admission. The envelope contains exactly `selection`, `scope` and `format`.
 Pass the visible selection's `month`, `from`, `to`, required `workflow`, optional
-`outcome` or `outcomes`, optional `sort` and `selectionDigest` inside `selection`.
+`outcome` or `outcomes`, optional `sort`, optional `search` and `selectionDigest` inside `selection`.
 Every export requires exactly one singular workflow and rejects `workflowIds`; multiple selected
-results remain permitted. A change to the visible filters or sort requires a fresh digest.
+results remain permitted. The digest covers `search` when present, so send the same search that
+produced it. A change to the visible filters, search or sort requires a fresh digest.
 
 - `scope: "day"` requires equal dates and exports that Pacific day.
 - `scope: "range"` exports the inclusive Pacific date range.
