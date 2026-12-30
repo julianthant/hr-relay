@@ -7,8 +7,7 @@
       "backend/storage/admission/installation-runtime.ts": 1
     },
     "backend/storage/admission/installation/control-upgrade-browser-plan.ts": {
-      "backend/storage/admission/admission.ts": 1,
-      "backend/storage/browser-roots.ts": 1
+      "backend/storage/admission/admission.ts": 1
     }
   },
   "dashboard": {},
