@@ -71,6 +71,7 @@ for (const viewport of DESKTOP_VIEWPORTS) {
     await mount(ROSTERS);
     const group = page.getByRole("radiogroup", { name: "Hires" });
     await expect(group.getByRole("radio")).toHaveCount(3);
+    for (const name of ["Casey", "Kasey"]) await expect(group.getByText(name, { exact: true })).toHaveCSS("font-weight", "500");
     const boxes = await choiceBoxes(group);
     for (const { width, height } of boxes) expect(Math.min(width, height), "the smaller side of a choice").toBeGreaterThanOrEqual(24);
     const overlaps = boxes.flatMap((box, index) => boxes.slice(index + 1).filter(next =>
