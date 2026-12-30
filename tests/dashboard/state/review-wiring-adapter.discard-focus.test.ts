@@ -107,8 +107,15 @@ it("recovers Undo from the returning record 2 blocker unless focus moves on to C
 it("undoes only record 2 after Tab from disabled Employee ID reaches the returning blocker", () => footerDiscard("field-blocker"));
 
 it.each(["immediate", "deferred"] as const)("keeps heading 2 through the record 1 warning and restores both records after %s Discard", order => footerDiscard(order));
+it("returns to heading 1 after group Discard removes the returning record 1 warning unless focus moves on to Close", async () => {
+  await footerDiscard("warning");
+  await footerDiscard("warning-close");
+});
+it.each(["employee", "silent-employee"] as const)("returns to heading 1 when group Discard enables then removes the focused Employee ID (%s)", order => footerDiscard(order));
 
 type DiscardOrder = "early" | "held" | "close" | "field" | "include" | "blocker" | "blocker-close" | "field-blocker";
+const GROUP_ORDERS = ["immediate", "deferred", "warning", "warning-close", "employee", "silent-employee"] as const;
+type GroupOrder = typeof GROUP_ORDERS[number];
 
 async function toggleInclude(checkbox: HTMLButtonElement) {
   checkbox.focus();
@@ -241,7 +248,31 @@ async function enterDiscard(discard: HTMLButtonElement, blocker: HTMLButtonEleme
   });
 }
 
-async function discardPastWarning(world: ReturnType<typeof editorWorld>, deferred: boolean) {
+async function loseFocusDuringGroup(world: ReturnType<typeof editorWorld>, release: () => void, order: GroupOrder) {
+  const { dialog, close, first } = dialogCards();
+  const employee = first.querySelector<HTMLInputElement>('input[name="employee.employeeId"]');
+  assert.ok(employee);
+  const onField = order === "employee" || order === "silent-employee";
+  if (onField) tabTo(employee);
+  await act(async () => release());
+  const warning = button(dialog, "Record 1 needs review");
+  assert.equal(employee.disabled, true);
+  if (order === "silent-employee") window.addEventListener("focusout", event => event.stopImmediatePropagation(), { capture: true, once: true });
+  if (onField) employee.blur();
+  else tabTo(warning);
+  const releaseSecond = world.holdReplies();
+  await act(async () => world.resumeRefresh());
+  world.pauseRefresh();
+  await saveEdits();
+  assert.equal(world.commands.length, 3);
+  assert.ok(!warning.isConnected && employee.isConnected && button(dialog, "Discard").disabled);
+  assert.equal(employee.disabled, false);
+  assertFocus(dialog);
+  if (order === "warning-close") tabTo(close);
+  await act(async () => releaseSecond());
+}
+
+async function discardPastWarning(world: ReturnType<typeof editorWorld>, order: GroupOrder) {
   const { dialog, first, second, close } = dialogCards();
   const one = first.dataset.reviewRecordId;
   const two = second.dataset.reviewRecordId;
@@ -257,7 +288,7 @@ async function discardPastWarning(world: ReturnType<typeof editorWorld>, deferre
   tabTo(blocker);
   const discard = button(dialog, "Discard");
   tabTo(discard);
-  const release = deferred ? world.holdReplies() : undefined;
+  const release = order === "immediate" ? undefined : world.holdReplies();
   if (release) world.pauseRefresh();
   await enterDiscard(discard, blocker, true);
   await saveEdits();
@@ -265,32 +296,38 @@ async function discardPastWarning(world: ReturnType<typeof editorWorld>, deferre
   assert.ok(heading);
   assertFocus(heading);
   if (release) {
-    await act(async () => release());
+    if (order === "deferred") await act(async () => release());
+    else await loseFocusDuringGroup(world, release, order);
     await act(async () => world.resumeRefresh());
   }
   await saveEdits();
   await saveEdits();
   assert.ok(!discard.isConnected);
-  assertFocus(heading);
+  const onClose = order === "warning-close";
+  const landing = order === "immediate" || order === "deferred" ? heading : first.querySelector<HTMLElement>("[data-ocr-review-heading]");
+  assert.ok(landing);
+  assertFocus(onClose ? close : landing);
   const undo = await undoAtFocus();
-  assert.ok(undo.defaultPrevented);
+  assert.equal(undo.defaultPrevented, !onClose);
   close.focus();
   assertFocus(close);
   await saveEdits();
   await saveEdits();
   assertFocus(close);
-  assert.deepEqual(world.page().ocr?.revision.records.map(record => record.discarded), [false, false]);
+  assert.deepEqual(world.page().ocr?.revision.records.map(record => record.discarded), [onClose, onClose]);
   assert.deepEqual(recordCommands(world), [
     ["correct-ocr-record", two], ["discard-ocr-record", one], ["discard-ocr-record", two],
-    ["restore-ocr-record", one], ["restore-ocr-record", two],
+    ...(onClose ? [] : [["restore-ocr-record", one], ["restore-ocr-record", two]]),
   ]);
 }
 
-async function footerDiscard(order: DiscardOrder | "immediate" | "deferred") {
+const isGroup = (order: DiscardOrder | GroupOrder): order is GroupOrder => GROUP_ORDERS.some(candidate => candidate === order);
+
+async function footerDiscard(order: DiscardOrder | GroupOrder) {
   await inReviewDialog(async world => {
     await saveEdits();
-    if (order === "immediate" || order === "deferred") return await discardPastWarning(world, order === "deferred");
-    await discardSecond(world, order);
+    if (isGroup(order)) await discardPastWarning(world, order);
+    else await discardSecond(world, order);
   });
 }
 
