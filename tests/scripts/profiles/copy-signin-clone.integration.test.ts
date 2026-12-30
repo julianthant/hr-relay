@@ -27,9 +27,8 @@ import type { ProfileRegistryDocument as Registry } from "../../../src/models/pr
 import { IsoInstantSchema } from "../../../src/rules/identity/ids.js";
 import { systemClock } from "../../../src/rules/time/clock.js";
 import { BOUND_FIXTURE_SIGN_IN, createBoundProfileFixture } from "../../support/helpers/admission-fixture.js";
-import {
-  activeState, assertSettingsWrites, holdAdmission, ineligible, prepareSchema65, queueCopiedRuns, replaceUpgradeBackup, saveSettings, upgradeBackup, withPerson,
-} from "../../support/helpers/backend/copied-profile-settings.js";
+import { activeState, assertSettingsWrites, holdAdmission, ineligible, prepareSchema65, queueCopiedRuns, replaceUpgradeBackup, saveSettings, upgradeBackup, withPerson }
+  from "../../support/helpers/backend/copied-profile-settings.js";
 import { persistRegistry, seedHistoricalProfile } from "../../support/helpers/backend/historical-profile.js";
 import { storageTree } from "../../support/helpers/integration/storage-recovery-fixture.js";
 const copy = vi.hoisted((): { workspace: string | undefined } => {
@@ -72,26 +71,29 @@ afterEach(() => {
 function mount(machine: RuntimeAdmission): void {
   const { activeProfileId } = machine.readProfileRegistry();
   assert.ok(activeProfileId);
-  const admission = machine.profiles.admitProfile(activeProfileId);
-  try {
+  withPerson(machine, activeProfileId, admission => {
     const context = composeSelectedProfileStorage({ machineAdmission: machine, admission, clock: systemClock, hostFacts: { primaryDisplay: null },
       credentials: createCredentialStore({ admission, stateRoot: admission.stateRoot }) });
     context.sessionBackups.requestCancellation();
     context.database.close();
-  } finally { admission.release(); }
+  });
 }
 function readActive(machine: RuntimeAdmission, profileId: string) { return withPerson(machine, profileId, activeState); }
-async function start(prepareCopySignin: ((machine: RuntimeAdmission) => void) | undefined, work: (machine: RuntimeAdmission) => void): Promise<void> {
-  await runSecureEnvironmentBootstrap(["cli", "dashboard"], {
-    acquireLifetimeLock: () => RuntimeLifetimeLock.acquire(0),
-    installCrashHandlers: () => undefined, assertEnvironment: () => undefined,
+const start = (prepareCopySignin: ((machine: RuntimeAdmission) => void) | undefined, work: (machine: RuntimeAdmission) => void) =>
+  runSecureEnvironmentBootstrap(["cli", "dashboard"], {
+    acquireLifetimeLock: () => RuntimeLifetimeLock.acquire(0), installCrashHandlers: () => undefined, assertEnvironment: () => undefined,
     copySignin: { profile: "development",
       credentials() { throw new Error("UCPath credentials read while opening a copy"); },
       phone() { throw new Error("Duo approval while opening a copy"); } },
     ...(prepareCopySignin === undefined ? {} : { prepareCopySignin }),
-    runCli: async machine => { work(machine); },
+    runCli: async machine => {
+      work(machine);
+      const { activeProfileId } = machine.readProfileRegistry();
+      assert.ok(activeProfileId);
+      using db = new DatabaseSync(join(machine.stateRoot, "profiles", activeProfileId, "state.db"), { readOnly: true });
+      assert.deepEqual(db.prepare("SELECT id FROM write_intents").all(), []);
+    },
   });
-}
 const assertAdoptionAttempts = (machine: RuntimeAdmission, expected: 0 | 1) => assertSettingsWrites(() => adoptDisposableCopy(machine), expected, 0);
 async function refuseLaunch(profileId: string, message: string, prepare?: (machine: RuntimeAdmission) => () => void): Promise<ReturnType<typeof readActive>> {
   let before: ReturnType<typeof readActive> | undefined, after: ReturnType<typeof readActive> | undefined, reached = false;
@@ -124,9 +126,8 @@ async function withoutAccess<Result>(directory: string, work: () => Promise<Resu
   }
 }
 const refuseWithoutAccess = (profileId: string, directory: string) => withoutAccess(directory, () => refuseLaunch(profileId, "copy-signin-external-settings-path-refused"));
-function hostAt(root: string) {
-  return process.platform === "win32" ? { platform: "win32", localAppData: root } as const : { platform: "darwin", homeDirectory: root } as const;
-}
+const hostAt = (root: string) =>
+  process.platform === "win32" ? { platform: "win32", localAppData: root } as const : { platform: "darwin", homeDirectory: root } as const;
 type Source = Awaited<ReturnType<typeof createBoundProfileFixture>>;
 async function withStoppedCopy(work: (stopped: Readonly<{ profileId: string; root: string; installed: string }>) => Promise<void>,
   hold: "shutdown" | "update" = "shutdown", paths?: (workspace: string) => Record<string, string>,
@@ -240,13 +241,12 @@ function assertOpenerRefusal(machine: RuntimeAdmission, code: string): void {
     assert.equal(opened.state === "refused" && opened.code, code);
   } finally { session.close(); }
 }
-function withUnchangedCopy(work: (machine: RuntimeAdmission) => void) {
-  return withStoppedCopy(({ profileId }) => start(undefined, machine => {
+const withUnchangedCopy = (work: (machine: RuntimeAdmission) => void) =>
+  withStoppedCopy(({ profileId }) => start(undefined, machine => {
     const copied = readActive(machine, profileId);
     work(machine);
     assert.deepEqual(readActive(machine, profileId), copied);
   }));
-}
 it.each(ineligible)("leaves the copy for the opener to refuse when %s", (_case, change, code) =>
   withUnchangedCopy(machine => withRegistry(machine, change, () => {
     adoptDisposableCopy(machine);
