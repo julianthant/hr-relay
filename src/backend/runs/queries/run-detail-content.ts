@@ -158,6 +158,13 @@ function currentOwner(repositories: Repositories, readiness: Exclude<DelegationR
   return confirmed ? owner : undefined;
 }
 
+function stepFold(row: NonNullable<DetailFacts["row"]>, { lifecycle, delegationRefresh, envelope }: DetailFacts["authority"]) {
+  if (delegationRefresh === undefined || lifecycle.state === "terminal") return row;
+  const openGates = row.openGates.filter(gate => lifecycle.state === "parked-gate" && row.attempt === envelope.attempt
+    && gate.gate === lifecycle.gateId && gate.openedAt === lifecycle.parkedAt);
+  return { ...row, openGates };
+}
+
 export function detailTimeline(facts: DetailFacts, events: ReturnType<typeof projectDetailEvents>) {
   const { row, authority, readCheckpoints, delegationWait, deps: { canonical, authority: evidence } } = facts;
   const { timelineWire, referenceReviews } = events;
@@ -166,7 +173,7 @@ export function detailTimeline(facts: DetailFacts, events: ReturnType<typeof pro
     events: timelineWire,
     ...(facts.timeline === undefined || row === undefined ? {} : {
       steps: buildTimelineSteps({
-        timeline: facts.timeline, row,
+        timeline: facts.timeline, row: stepFold(row, authority),
         attempt: authority.envelope.attempt,
         runTerminal: authority.lifecycle.state === "terminal",
         runCancelled: authority.lifecycle.state === "terminal" && authority.lifecycle.outcome === "cancelled",
