@@ -1,4 +1,5 @@
 import type { Page } from "@playwright/test";
+import { buttonColors } from "../support/helpers/dashboard/smoke/control-rules.js";
 import { expect, test } from "../support/helpers/dashboard/smoke/gallery-fixtures.js";
 
 const FOCUSED_HAIRLINE = "rgb(157, 196, 255)";
@@ -60,6 +61,37 @@ async function removeGlassSupport(page: Page) {
     }
     return count;
   });
+}
+
+async function coverPage(page: Page, color: string) {
+  await page.locator(".search-palette-scrim").evaluate((scrim, background) => {
+    document.querySelector("#capture-behind-search")?.remove();
+    const capture = document.createElement("div");
+    capture.id = "capture-behind-search";
+    Object.assign(capture.style, { position: "fixed", inset: "0", zIndex: getComputedStyle(scrim).zIndex, background });
+    scrim.before(capture);
+  }, color);
+}
+
+async function startShortcutContrast(page: Page) {
+  const shortcut = page.getByRole("option", { name: "Start a run" }).locator("kbd");
+  const text = await shortcut.evaluate(node => getComputedStyle(node).color);
+  const frame = (await shortcut.screenshot({ animations: "disabled" })).toString("base64");
+  const colors = await page.evaluateHandle(buttonColors);
+  try {
+    return await colors.evaluate(async ({ rgba, contrast }, painted) => {
+      const image = new Image();
+      image.src = `data:image/png;base64,${painted.frame}`;
+      await image.decode();
+      const context = new OffscreenCanvas(image.width, image.height).getContext("2d");
+      if (context === null) throw new Error("the gallery page cannot read the shortcut frame");
+      context.drawImage(image, 0, 0);
+      const fill = context.getImageData(3, Math.floor(image.height / 2), 1, 1).data;
+      return contrast(rgba(painted.text), [...fill]);
+    }, { frame, text });
+  } finally {
+    await colors.dispose();
+  }
 }
 
 for (const width of [1024, 1440]) {
@@ -142,6 +174,30 @@ for (const theme of ["dark", "light"]) {
   });
 }
 
+for (const theme of ["dark", "light"]) {
+  test(`the Start a run shortcut stays readable over bright and dark captures in the ${theme} theme`, async ({ mount, page }) => {
+    await mount("shell/search/results");
+    await openSearch(page);
+    await page.evaluate(name => {
+      for (const element of [document.documentElement, document.body]) element.setAttribute("data-demo-theme", name);
+    }, theme);
+    const start = page.getByRole("option", { name: "Start a run" });
+    const session = await page.context().newCDPSession(page);
+    for (const transparency of ["no-preference", "reduce"]) {
+      await session.send("Emulation.setEmulatedMedia", { features: [{ name: "prefers-reduced-transparency", value: transparency }] });
+      for (const capture of ["white", "black"]) {
+        await coverPage(page, capture);
+        for (const [key, selected] of [["Home", "true"], ["ArrowDown", "false"]] as const) {
+          await page.keyboard.press(key);
+          await expect(start).toHaveAttribute("aria-selected", selected);
+          const state = `selected ${selected} over ${capture} with transparency ${transparency}`;
+          expect.soft(await startShortcutContrast(page), state).toBeGreaterThanOrEqual(4.5);
+        }
+      }
+    }
+  });
+}
+
 test("forced colors keep the search window solid with a marked field, row and filter", async ({ mount, page }) => {
   await page.emulateMedia({ forcedColors: "active" });
   await mount("shell/search/results");
@@ -171,6 +227,14 @@ test("forced colors keep the search window solid with a marked field, row and fi
   const text = await system("HighlightText");
   await expect(selected.locator(".search-palette-row-label")).toHaveCSS("color", text);
   await expect(selected.locator(".search-palette-row-tag")).toHaveCSS("color", text);
+  await all.click();
+  await page.keyboard.press("Home");
+  const shortcut = page.getByRole("option", { name: "Start a run" }).locator("kbd");
+  await expect(shortcut).toHaveCSS("color", text);
+  expect(await startShortcutContrast(page)).toBeGreaterThanOrEqual(4.5);
+  await page.keyboard.press("ArrowDown");
+  await expect(shortcut).toHaveCSS("color", await system("CanvasText"));
+  expect(await startShortcutContrast(page)).toBeGreaterThanOrEqual(4.5);
 });
 
 test("the header hairline shows field focus and Clear search keeps its own ring", async ({ mount, page }) => {
