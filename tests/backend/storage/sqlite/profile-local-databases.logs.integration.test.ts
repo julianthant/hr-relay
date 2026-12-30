@@ -307,6 +307,31 @@ it("hands log rows only to the log files, which assign their cursors and prune t
   } finally { await dispose(); }
 });
 
+it("keeps only the pinned unscoped debug event unchanged after a combined prune", async () => {
+  const { database, clock, path, stateRoot, dispose } = await openAuthorityHarness();
+  try {
+    const pending: LogMutation[] = [];
+    database.bindLogPublisher(mutation => { pending.push(mutation); });
+    const writer = createDebugEventWriter({ repository: database.authority.timelineEvents, clock, build: "test" });
+    for (const pinned of [true, false]) {
+      assert.equal(writer.emit({ category: "worker", phase: "failed", correlationId: randomUUID(), pinned }).state, "queued");
+    }
+    const logs = openLogDatabases(path, stateRoot);
+    try {
+      logs.apply(pending);
+      using debug = new DatabaseSync(join(stateRoot, "dashboard.db"), { readOnly: true });
+      const rows = () => debug.prepare("SELECT id,pinned,payload_json FROM debug_events ORDER BY cursor").all();
+      const beforePrune = rows();
+      assert.deepEqual(beforePrune.map(row => row.pinned), [1, 0]);
+      const meta = database.getMeta();
+      const prune = logs.apply([{ kind: "prune", timelineBefore: "2099-01-01", debugBefore: "2099-01-01" }]);
+      assert.equal(prune.pruneDeferred, false);
+      assert.deepEqual(rows(), [beforePrune[0]]);
+      assert.deepEqual(database.getMeta(), meta);
+    } finally { logs.close(); }
+  } finally { await dispose(); }
+});
+
 it("does not revive expired evidence when the writer starts again", async () => {
   const { database, clock, path, stateRoot, dispose } = await openAuthorityHarness();
   try {
@@ -412,6 +437,12 @@ it("purges a deleted run's log rows at restart when the writer never received it
       family: "run", type: "delete", target: { runId, expectedVersion: terminal.run.version } });
     database.authority.runs.delete({ runId, origin: "queue", commandId: UUID_7, cascadeRunIds: [runId], now });
     assert.deepEqual(pending.splice(0), [{ kind: "purge-runs", runIds: [runId] }]);
+    assert.deepEqual(rows(), [1, 1, 1]);
+    const beforeReconcile = openLogDatabases(path, stateRoot);
+    try {
+      const prune = beforeReconcile.apply([{ kind: "prune", timelineBefore: "2099-01-01", debugBefore: "2099-01-01" }]);
+      assert.equal(prune.pruneDeferred, false);
+    } finally { beforeReconcile.close(); }
     assert.deepEqual(rows(), [1, 1, 1]);
     const restarted = openLogDatabases(path, stateRoot);
     try { restarted.reconcile(); } finally { restarted.close(); }
