@@ -26,12 +26,21 @@ it.each(streams)("excludes a competing state writer through the %s prune commit 
   await pruneParent(stream, "terminal");
 });
 
-function probeWriter(writer: DatabaseSync, expected: "available" | "busy") {
+it("defers a busy prune but propagates contention for a mixed batch", async () => {
+  await pruneParent("timeline", "busy");
+});
+
+it("releases the reservation on debug commit failure and preserves the timeline commit", async () => {
+  await pruneParent("debug", "failure");
+});
+
+function probeWriter(writer: DatabaseSync, expected: "available" | "busy", work?: () => void) {
   const rollback = new Error("release-probe");
   let acquired = false;
   assert.throws(() => inTransaction(writer, "BEGIN IMMEDIATE", () => {
     acquired = true;
     assert.equal(writer.isTransaction, true);
+    work?.();
     throw rollback;
   }), expected === "available" ? (error: unknown) => error === rollback : { errcode: 5 });
   assert.equal(acquired, expected === "available");
@@ -68,7 +77,7 @@ async function completedParent() {
   return { f, parent, failed, children, repository };
 }
 
-async function pruneParent(stream: typeof streams[number], scenario: "retry" | "terminal") {
+async function pruneParent(stream: typeof streams[number], scenario: "retry" | "terminal" | "busy" | "failure") {
   const { f, parent, failed, children, repository } = await completedParent();
   const { database, clock, path, admission, canonical } = f;
   const { stateRoot, profileBinding } = admission;
@@ -108,7 +117,8 @@ async function pruneParent(stream: typeof streams[number], scenario: "retry" | "
   };
   const snapshot = () => ({ timeline: read(openTimelineLogReader), debug: read(openDashboardLogReader) });
   const logs = openLogDatabases(path, stateRoot);
-  const expectedLogs = scenario === "retry" ? original : { ...original, [stream]: [] };
+  const expectedLogs = scenario === "terminal" ? { ...original, [stream]: [] }
+    : scenario === "failure" ? { ...original, timeline: [] } : original;
   const check = (reader: typeof observed) => {
     assert.deepEqual(reader.get(runId), expectedParent);
     assert.deepEqual(reader.listChildren(runId), expectedChildren);
@@ -199,6 +209,7 @@ async function pruneParent(stream: typeof streams[number], scenario: "retry" | "
       return statement;
     });
     const version = logs.stateVersion();
+    const commitFailure = Object.assign(new Error("synthetic-commit-busy"), { errcode: 5 });
     using _finish = vi.spyOn(DatabaseSync.prototype, "exec").mockImplementation(function (this: DatabaseSync, sql) {
       if (this !== target || (sql !== "COMMIT" && sql !== "ROLLBACK")) return exec.call(this, sql);
       assert.equal(this.isTransaction, true);
@@ -206,18 +217,35 @@ async function pruneParent(stream: typeof streams[number], scenario: "retry" | "
         checkDeletion(this);
         probeWriter(writer, "busy");
       }
+      if (scenario === "failure" && sql === "COMMIT") {
+        probeWriter(writer, "busy");
+        throw commitFailure;
+      }
       exec.call(this, sql);
       assert.equal(this.isTransaction, false);
       if (sql === "COMMIT") commits++;
       else rollbacks++;
     });
     probeWriter(writer, "available");
-    const result = logs.apply([stream === "timeline" ? { kind: "prune", timelineBefore: before } : { kind: "prune", debugBefore: before }]);
+    if (scenario === "busy") {
+      const prune = { kind: "prune", timelineBefore: before } as const;
+      probeWriter(writer, "available", () => {
+        assert.equal(logs.apply([prune]).pruneDeferred, true);
+        assert.deepEqual(snapshot(), original);
+        assert.throws(() => logs.apply([...captured.mutations, prune]), { errcode: 5 });
+      });
+      assert.deepEqual({ commits, rollbacks }, { commits: 0, rollbacks: 2 });
+    } else if (scenario === "failure") {
+      assert.throws(() => logs.apply([{ kind: "prune", timelineBefore: before, debugBefore: before }]), (error: unknown) => error === commitFailure);
+      assert.deepEqual({ commits, rollbacks }, { commits: 0, rollbacks: 1 });
+    } else {
+      const result = logs.apply([stream === "timeline" ? { kind: "prune", timelineBefore: before } : { kind: "prune", debugBefore: before }]);
+      assert.deepEqual({ retries, commits, rollbacks }, scenario === "retry"
+        ? { retries: 1, commits: 0, rollbacks: 1 }
+        : { retries: 0, commits: 1, rollbacks: 0 });
+      assert.equal(result.pruneDeferred, scenario === "retry");
+    }
     probeWriter(writer, "available");
-    assert.deepEqual({ retries, commits, rollbacks }, scenario === "retry"
-      ? { retries: 1, commits: 0, rollbacks: 1 }
-      : { retries: 0, commits: 1, rollbacks: 0 });
-    assert.equal(result.pruneDeferred, scenario === "retry");
     check(observed);
   } finally { logs.close(); }
   const reopened = openLogDatabases(path, stateRoot);
