@@ -186,23 +186,23 @@ async function pruneParent(stream: typeof streams[number], scenario: "retry" | "
       expectedParent = queued;
       expectedChildren = current;
     };
-    using _prepare = vi.spyOn(DatabaseSync.prototype, "prepare").mockImplementation(function (this: DatabaseSync, sql) {
+    const observePrepare = (receiver: DatabaseSync, sql: string) => {
       if (sql.includes(`DELETE FROM ${table} WHERE`)) {
-        target = this;
+        target = receiver;
         const eligible = stream === "timeline"
           ? "retention_class='ordinary' AND cursor > (SELECT history_through FROM log_position WHERE id=1)"
           : "pinned=0";
-        const row = this.prepare(`SELECT id FROM ${table} WHERE id=? AND run_id=? AND retention_date<? AND ${eligible}`).get(eventId, runId, before);
+        const row = receiver.prepare(`SELECT id FROM ${table} WHERE id=? AND run_id=? AND retention_date<? AND ${eligible}`).get(eventId, runId, before);
         assert.equal(row?.id, eventId);
       }
-      const statement = prepare.call(this, sql);
-      if (scenario === "release" && sql.includes("installation_id,profile_id FROM database_states") && this.isTransaction) {
+      const statement = prepare.call(receiver, sql);
+      if (scenario === "release" && sql.includes("installation_id,profile_id FROM database_states") && receiver.isTransaction) {
         if (!reserved) vi.spyOn(statement, "get").mockReturnValueOnce({ installation_id: profileBinding.installationId, profile_id: randomUUID() });
-        reserved = this;
+        reserved = receiver;
       }
       if (scenario !== "retry" || sql !== "PRAGMA data_version") return statement;
-      state ??= this;
-      if (target && this === state && ++validations === 2) {
+      state ??= receiver;
+      if (target && receiver === state && ++validations === 2) {
         const db = target;
         const read = statement.get.bind(statement);
         const validation = vi.spyOn(statement, "get").mockImplementationOnce(() => {
@@ -216,6 +216,9 @@ async function pruneParent(stream: typeof streams[number], scenario: "retry" | "
         });
       }
       return statement;
+    };
+    using _prepare = vi.spyOn(DatabaseSync.prototype, "prepare").mockImplementation(function (this: DatabaseSync, sql) {
+      return observePrepare(this, sql);
     });
     const version = logs.stateVersion();
     const commitFailure = Object.assign(new Error("synthetic-commit-busy"), { errcode: 5 });
