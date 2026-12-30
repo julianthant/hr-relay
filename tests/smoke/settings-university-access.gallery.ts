@@ -59,6 +59,41 @@ for (const viewport of [{ width: 1024, height: 720 }, { width: 1440, height: 900
     expect(await layout()).toEqual(quiet);
   });
 
+  test(`A held password save and an unconfirmed name change stay apart at ${String(viewport.width)} px`, { tag: "@settings" }, async ({ page }) => {
+    await page.setViewportSize(viewport);
+    await show(page, "settings/action/password-and-name-unknown");
+    const heading = page.locator(".ds-page-heading").first();
+    const rows = page.locator(".settings-save-problem");
+    const save = page.getByRole("button", { name: "Save", exact: true });
+    await expect(heading).toBeVisible();
+    await page.evaluate(() => document.fonts.ready);
+    await page.getByRole("button", { name: "Edit UCSD password" }).click();
+    await page.locator('input[name="ucpathPassword"]').fill("synthetic-input");
+    await save.click();
+    await expect(rows).toHaveCount(1);
+    await expect(page.getByRole("dialog")).toHaveCount(0);
+    const single = await heading.boundingBox();
+    await page.getByRole("button", { name: "Edit timekeeper name" }).click();
+    await page.getByRole("dialog").getByRole("textbox").fill("Sample Person");
+    await save.click();
+    await expect(rows).toHaveText(["Could not confirm the save", "Could not confirm the save"]);
+    await expect(page.getByRole("dialog")).toHaveCount(0);
+    const apart = async () => {
+      const [hold, later] = [await rows.nth(0).boundingBox(), await rows.nth(1).boundingBox()];
+      if (!hold || !later) throw new Error("Missing a failed save row");
+      expect(later.y - hold.y - hold.height).toBeCloseTo(8, 0);
+      return later.y - hold.y;
+    };
+    const moved = await apart();
+    const stacked = await heading.boundingBox();
+    if (!single || !stacked) throw new Error("Missing Account heading");
+    expect(stacked.y - single.y).toBeCloseTo(moved, 0);
+    await page.locator(".settings-content").evaluate(node => { node.scrollTop = node.scrollHeight; });
+    await apart();
+    await expect(rows.nth(0)).toBeInViewport({ ratio: 1 });
+    await expect(rows.nth(1)).toBeInViewport({ ratio: 1 });
+  });
+
   test(`Run check yields to a password failure and returns after Retry at ${String(viewport.width)} px`, { tag: "@settings" }, async ({ page }) => {
     await page.setViewportSize(viewport);
     await show(page, "settings/notice/opened-for-check");

@@ -19,7 +19,7 @@ type SearchState = "no-shortcuts" | "results" | "none" | "reading" | "unavailabl
 type DialogName = "edit-timekeeper-name" | "edit-timekeeper-name-refused"
   | "edit-credential" | "disconnect-chatgpt" | "reconnect-chatgpt" | "delete-account" | "discard-changes" | "edit-shortcut" | "edit-shortcut-two-keys" | "edit-shortcut-refused";
 
-type AccountAction = "password-unknown" | "setup-unknown" | "first-setup-unknown" | "sign-in-unknown" | "first-duo-refused"
+type AccountAction = "password-unknown" | "password-and-name-unknown" | "setup-unknown" | "first-setup-unknown" | "sign-in-unknown" | "first-duo-refused"
   | "timekeeper-name-not-saved" | "duo-not-opened" | "duo-key-removed" | "duo-key-not-removed";
 type Notice = "sample" | "read-only-failed-read" | "environment-loading" | "restart-required" | "opened-for-check" | "setting-unavailable";
 
@@ -223,10 +223,14 @@ const DIALOG = {
     story: { ready: 'text="Shortcut already assigned"' } }),
 } satisfies Record<DialogName, Story>;
 
+const savePassword = then(click("Edit UCSD password"),
+  async page => { await page.getByRole("dialog").locator('input[name="ucpathPassword"]').fill("synthetic-input"); }, click("Save"));
 const ACTION = {
-  "password-unknown": onAccount("An unanswered password save with credentials unavailable", then(click("Edit UCSD password"),
-    async page => { await page.getByRole("dialog").locator('input[name="ucpathPassword"]').fill("synthetic-input"); }, click("Save")),
+  "password-unknown": onAccount("An unanswered password save with credentials unavailable", savePassword,
     'text="Could not confirm the save"', { server: { save: "lost-credential" } }),
+  "password-and-name-unknown": onAccount("An unanswered password save and an unanswered name change",
+    then(savePassword, click("Edit timekeeper name"), type("Timekeeper name", "Jordan Q Lee"), click("Save")), ".settings-save-problem + .settings-save-problem",
+    { server: { save: "lost-credential" }, host: { account: { details: { state: "refused", code: "PROFILE_DETAILS_CHANGE_UNKNOWN" } } } }),
   "timekeeper-name-not-saved": onAccount("A name change whose answer was lost", then(click("Edit timekeeper name"), type("Timekeeper name", "Jordan Q Lee"), click("Save")),
     'text="Could not confirm the save"', { host: { account: { details: { state: "refused", code: "PROFILE_DETAILS_CHANGE_UNKNOWN" } } } }),
   "setup-unknown": scene("No reply to Set up again", { section: "account", host: { account: { checkingStart: true } }, story: { ready: 'button[aria-label="Retry"]' } }),
