@@ -6,6 +6,7 @@
 
 :root {
   --ds-sidebar-width: 232px;
+  --ds-settings-sidebar-width: 280px;
   --ds-layer-assistant: 25;
   --ds-layer-rail: 28;
   --ds-layer-launcher: 29;
@@ -1321,6 +1322,7 @@ body { cursor: default; }
 .ds-layer-toast-viewport { z-index: var(--ds-layer-toast-viewport); }
 .ds-layer-toast-card { z-index: calc(var(--ds-layer-toast-card) - var(--toast-index)); }
 
+@media (max-width: 1199px) { :root { --ds-settings-sidebar-width: var(--ds-sidebar-width); } }
 @media (max-width: 1099px) { :root { --ds-w-queue-column: 336px; } }
 
 [role="dialog"] .ds-dialog-close:not(:hover) { background: transparent; }
