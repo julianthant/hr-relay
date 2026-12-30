@@ -20,7 +20,9 @@ import { composeQueueSummaries } from "../../../../src/backend/app/composition/d
 import { createOperatorProjection } from "../../../../src/backend/app/composition/dashboard/queue.js";
 import { createOperatorRunDetail } from "../../../../src/backend/app/composition/dashboard/run-detail.js";
 import { gateNodeViewsOf } from "../../../../src/backend/app/composition/dashboard/run-detail-descriptors.js";
+import type { RunQueueProjectionChange } from "../../../../src/backend/runs/projections/run-queue-projection.js";
 import { buildRunDetail } from "../../../../src/backend/runs/queries/run-detail.js";
+import type { DashboardDayWire } from "../../../../src/models/dashboard/projection.js";
 import { searchPartitionDay } from "../../../../src/models/dashboard/search-calendar.js";
 
 import { EidSchema } from "../../../../src/rules/identity/ids.js";
@@ -63,7 +65,7 @@ it("authenticates a retained all-settled scope before and after its failed membe
   assert.deepEqual(f.database.authority.runs.get(parent.envelope.runId)?.envelope,parent.envelope);
 });
 
-function readWaitDisplays(f: Awaited<ReturnType<typeof fixture>>, owner: RunRecord) {
+function waitDisplays(f: Awaited<ReturnType<typeof fixture>>) {
   const descriptors = { resolve: (id: string) => f.modules.find(module => module.descriptor.id === id)?.descriptor };
   const reader = { read: f.execution.lifecycle.read.bind(f.execution.lifecycle), list: f.execution.lifecycle.list.bind(f.execution.lifecycle),
     withRunTreeSnapshot: f.execution.lifecycle.withRunTreeSnapshot.bind(f.execution.lifecycle),
@@ -72,31 +74,63 @@ function readWaitDisplays(f: Awaited<ReturnType<typeof fixture>>, owner: RunReco
     stateRoot: f.stateRoot, clock: f.clock, appVersion: "0.1.0", descriptorSetHash: f.run.envelope.contractFingerprint,
     ledger: { foldActivityRange: () => { throw new Error("unrequested activity"); } } });
   projection.rebuildFromTimeline();
+  projection.rebuildFromAuthority();
   const deps = createOperatorRunDetail({ database: f.database, runReader: f.execution.lifecycle, projection, stateRoot: f.stateRoot,
     canonical: { database: f.database, reader: f.execution.lifecycle, descriptors } });
-  const runId = owner.envelope.runId;
   const detailDeps = { ...deps, descriptors: { resolve(id: string) {
     const descriptor = descriptors.resolve(id);
     return descriptor === undefined ? undefined : { ...descriptor, gateNodes: gateNodeViewsOf(descriptor) };
   } } };
-  return f.database.withAuthorityReadSnapshot(() => {
-    const day = projection.buildDashboardDayWire(searchPartitionDay(new Date(owner.envelope.enqueuedAt)));
-    const row = day.queueSurfaces.find(candidate => candidate.runId === runId);
+  const runDetail = (runId: string) => buildRunDetail(detailDeps, runId);
+  const read = (owner: RunRecord) => f.database.withAuthorityReadSnapshot(() => {
+    const { runId, enqueuedAt } = owner.envelope;
+    const wire = projection.buildDashboardDayWire(searchPartitionDay(new Date(enqueuedAt)));
+    const row = wire.queueSurfaces.find(candidate => candidate.runId === runId);
     assert.ok(row);
-    const detail = buildRunDetail(detailDeps, runId);
+    const detail = runDetail(runId);
     const canonicalDetail = buildRunDetail({ ...detailDeps, authority: { ...deps.authority,
       delegationWait: id => f.database.authority.dependencies.waitState(id),
     } }, runId);
     assert.equal(row.rowRevision, owner.version);
     assert.equal(row.attempt, owner.envelope.attempt);
-    assert.equal(day.attemptHistory?.find(attempt => attempt.runId === runId)?.startedAt, owner.envelope.enqueuedAt);
+    assert.equal(wire.attemptHistory?.find(attempt => attempt.runId === runId)?.startedAt, owner.envelope.enqueuedAt);
     assert.equal(detail.rowRevision, owner.version);
     assert.equal(detail.header.attempt, owner.envelope.attempt);
-    assert.deepEqual(row.actions, projection.queueSurface(runId)?.actions);
+    const canonicalRow = projection.queueSurface(runId);
+    assert.ok(canonicalRow);
+    assert.deepEqual(row.actions, canonicalRow.actions);
     assert.deepEqual([detail.decision, detail.childRetry, detail.gate], [canonicalDetail.decision, canonicalDetail.childRetry, canonicalDetail.gate]);
     assert.deepEqual(f.database.authority.runs.get(runId), owner);
-    return { row, detail };
+    return { wire, row, detail, canonicalRow };
   });
+  return { projection, read, runDetail };
+}
+
+function observePublication(projection: ReturnType<typeof waitDisplays>["projection"], wire: DashboardDayWire) {
+  projection.ingestAuthority();
+  projection.recordPublishedDay(wire.day, wire.queueSurfaces);
+  const changes: RunQueueProjectionChange[] = [];
+  const unsubscribe = projection.onChange(change => changes.push(change));
+  return () => {
+    try {
+      projection.ingestAuthority();
+      assert.equal(projection.health().state, "live");
+      return changes;
+    } finally {
+      unsubscribe();
+    }
+  };
+}
+
+function publishedRow(changes: readonly RunQueueProjectionChange[], wire: DashboardDayWire, runId: string) {
+  if (changes.some(change => change.kind === "snapshot")) {
+    return wire.queueSurfaces.find(row => row.runId === runId);
+  }
+  for (const change of changes) {
+    if (change.kind === "patch" && change.day === wire.day && change.patch.operation === "replace-queue-surface"
+      && change.patch.target.runId === runId) return change.patch.replacement;
+  }
+  assert.fail("Expected a Queue publication for the related row");
 }
 
 function approveReview(f: Awaited<ReturnType<typeof fixture>>, parked: RunRecord) {
@@ -125,29 +159,41 @@ it("clears the consumed refresh wait in Queue and Run Detail after the operator 
   assert.ok(failed?.lifecycle.state === "terminal" && failed.lifecycle.outcome === "failed");
   assert.equal(f.execution.kernel.execute({ commandId: randomUUID(), family: "run", type: "retry", source: "dashboard",
     requestedBy: "local-operator", requestedAt: f.clock.now().toISOString(), target: { runId: failed.envelope.runId, expectedVersion: failed.version } }).state, "applied");
-  const waiting = readWaitDisplays(f, read());
+  const views = waitDisplays(f);
+  const waiting = views.read(read());
   assert.equal(waiting.row.pipeline.find(step => step.id === "members")?.state, "active");
   assert.equal(waiting.detail.header.status, "running");
   assert.equal((await f.execution.step(f.run, world.SIGNAL)).outcome.state, "done");
   const ready = read();
   assert.equal(ready.delegationRefresh?.phase, "settled");
-  const preclaim = readWaitDisplays(f, ready);
+  const preclaim = views.read(ready);
   assert.equal(preclaim.row.status, "running");
   assert.equal(preclaim.detail.header.status, "running");
   assert.equal(preclaim.detail.header.claimed, undefined);
   assert.equal((await f.execution.step(f.run, world.SIGNAL)).outcome.state, "parked-gate");
   const parked = read();
   assert.ok(parked.claimGeneration > ready.claimGeneration);
-  assert.equal(readWaitDisplays(f, parked).detail.header.status, "awaiting-approval");
+  const beforeAnswer = views.read(parked);
+  assert.equal(beforeAnswer.detail.header.status, "awaiting-approval");
+  const readPublication = observePublication(views.projection, beforeAnswer.wire);
   approveReview(f, parked);
+  const changes = readPublication();
   const resumed = read();
-  const { row, detail } = readWaitDisplays(f, resumed);
+  const { wire, row, detail, canonicalRow } = views.read(resumed);
   assert.deepEqual(resumed.envelope, ready.envelope);
   assert.deepEqual(resumed.delegationRefresh, ready.delegationRefresh);
   assert.deepEqual(f.database.authority.dependencies.waitState(runId), { nodeId: "members", state: "running" });
   assert.equal(row.status, "queued");
   assert.equal(detail.header.status, "queued");
   assert.equal(detail.header.claimed, undefined);
+  assert.equal(canonicalRow.status, "running");
+  const link = publishedRow(changes, wire, failed.envelope.runId)?.parent;
+  assert.ok(link);
+  assert.equal(link.runId, runId);
+  assert.equal(link.partitionDay, wire.day);
+  assert.equal(link.status, row.status);
+  assert.equal(views.runDetail(link.runId).header.status, "queued");
+  assert.equal(views.projection.queueSurface(failed.envelope.runId)?.parent?.status, "running");
   assert.equal(row.pipeline.find(step => step.id === "review")?.state, "done");
   assert.ok(row.pipeline.every(step => step.state !== "active"));
   assert.equal(detail.timeline.steps?.find(step => step.key === "review")?.state, "done");
@@ -176,7 +222,7 @@ function continuationReviewFixture() {
   const root = compileWorkflow(defineWorkflow({ ...group, id: "fixture-continuation-review-root", code: "frr",
     steps: ({ delegate, result }) => {
       const child = delegate({ id: "child", target: { id: middle.descriptor.id, input: Plan1Input, result: Plan1Input },
-        edgeId: "child", cardinality: "one", await: "terminal", join: "one", policy }, [],
+        edgeId: "child", cardinality: "one", await: "terminal", join: "one", policy: { ...policy, visibility: "linked" } }, [],
       { bind: ({ input }) => input, deriveChildItemId: (_input, identity) => identity.canonicalItemId });
       return { steps: [[{ key: "child", label: "Child" }, [child]]], result: result(Plan1Input, [], ({ input }) => input) };
     } }));
@@ -205,36 +251,65 @@ it("clears a consumed continuation wait and shows the next authenticated release
   };
   assert.equal((await f.execution.step(f.run, world.SIGNAL)).outcome.state, "done");
   const paused = read();
-  const blocked = readWaitDisplays(f, paused);
+  const views = waitDisplays(f);
+  const blocked = views.read(paused);
   assert.equal(blocked.row.status, "blocked");
   assert.equal(blocked.row.pauseControl?.state, "paused");
   assert.equal(blocked.detail.header.status, "blocked");
   assert.equal(command("resume", paused).state, "applied");
   const ready = read();
   assert.equal(ready.claimGeneration, 0);
-  const preclaim = readWaitDisplays(f, ready);
+  const preclaim = views.read(ready);
   assert.equal(preclaim.row.status, "running");
   assert.equal(preclaim.detail.header.status, "running");
   const nextClaim = await f.execution.step(f.run, world.SIGNAL);
   assert.equal(nextClaim.run.envelope.runId, runId);
   assert.equal(nextClaim.outcome.state, "parked-gate");
   const parked = read();
-  assert.equal(readWaitDisplays(f, parked).detail.header.status, "awaiting-approval");
+  const beforeAnswer = views.read(parked);
+  assert.equal(beforeAnswer.detail.header.status, "awaiting-approval");
+  const readPublication = observePublication(views.projection, beforeAnswer.wire);
   approveReview(f, parked);
+  const changes = readPublication();
   const resumed = read();
-  const { row, detail } = readWaitDisplays(f, resumed);
+  const { wire, row, detail, canonicalRow } = views.read(resumed);
   assert.deepEqual(resumed.envelope, ready.envelope);
   assert.equal(resumed.delegationRefresh, undefined);
   assert.deepEqual(f.database.authority.dependencies.waitState(runId), { nodeId: "child", state: "running" });
   assert.equal(row.status, "queued");
   assert.equal(detail.header.status, "queued");
+  assert.equal(canonicalRow.status, "running");
+  const rootId = f.run.envelope.runId;
+  const link = publishedRow(changes, wire, rootId)?.linkedRuns.find(child => child.runId === runId);
+  assert.ok(link);
+  assert.equal(link.partitionDay, wire.day);
+  assert.equal(link.status, row.status);
+  assert.equal(views.runDetail(link.runId).header.status, "queued");
+  assert.equal(views.projection.queueSurface(rootId)?.linkedRuns.find(child => child.runId === runId)?.status, "running");
   assert.equal(row.pipeline.find(step => step.id === "review")?.state, "done");
   assert.ok(row.pipeline.every(step => step.state !== "active"));
   assert.equal(detail.timeline.steps?.find(step => step.key === "review")?.state, "done");
   const next = await f.execution.step(f.run, world.SIGNAL);
   assert.equal(next.run.envelope.runId, runId);
   assert.equal(next.outcome.state, "yielded-delegation");
-  const released = readWaitDisplays(f, read());
+  const waiting = read();
+  const joining = views.read(waiting);
+  assert.equal(joining.row.status, "running");
+  assert.equal(joining.row.pipeline.find(step => step.id === "next")?.state, "active");
+  assert.equal(joining.detail.header.status, "running");
+  assert.equal(joining.detail.timeline.steps?.find(step => step.key === "next")?.childWait, true);
+  const completed = await f.execution.step(f.run, world.SIGNAL);
+  assert.equal(completed.run.envelope.parent?.runId, runId);
+  assert.equal(completed.run.envelope.parent?.edgeId, "next");
+  assert.equal(completed.outcome.state, "done");
+  const readyAgain = read();
+  assert.equal(readyAgain.lifecycle.state, "queued");
+  assert.equal(readyAgain.claimGeneration, waiting.claimGeneration);
+  assert.deepEqual(f.database.authority.dependencies.waitState(runId), { nodeId: "next", state: "running" });
+  views.projection.ingestAuthority();
+  const released = views.read(readyAgain);
+  assert.equal(released.wire.queueSurfaces.find(candidate => candidate.runId === rootId)?.linkedRuns
+    .find(child => child.runId === runId)?.status, "running");
   assert.equal(released.row.status, "running");
   assert.equal(released.row.pipeline.find(step => step.id === "next")?.state, "active");
   assert.equal(released.detail.header.status, "running");
