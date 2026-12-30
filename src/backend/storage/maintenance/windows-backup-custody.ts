@@ -23,6 +23,17 @@ function reportCustodyStage(error: unknown, pending = false) {
   if (stage && (!pending || stage.startsWith("process-query "))) channel("relay.windows.backup-refusal").publish(stage);
 }
 
+export const backupRefusalMessages = Object.freeze({
+  pending: "Backup could not be confirmed. Relay will try again.",
+  published: "Backup made. Clean-up is not finished.",
+  busy: "Backup not made. A file is busy.",
+  unproved: "Backup not made. Windows could not confirm that the files were closed.",
+  journal: "Backup not made. A database journal is unfinished.",
+  changed: "Backup not made. A database file changed during the copy.",
+  stage: "Backup not made. An unfinished backup file could not be identified.",
+  unverified: "Backup not made. Relay could not verify the backup files.",
+});
+
 export function backupRefusalMessage(error: unknown) {
   const seen = new Set<unknown>();
   while (error instanceof Error && !seen.has(error)) {
@@ -30,23 +41,23 @@ export function backupRefusalMessage(error: unknown) {
     switch (error.message) {
       case "windows-backup-pending": {
         reportCustodyStage(error.cause, true);
-        return "Backup could not be confirmed. Relay will try again.";
+        return backupRefusalMessages.pending;
       }
-      case "windows-backup-published": return "Backup made. Clean-up is not finished.";
+      case "windows-backup-published": return backupRefusalMessages.published;
       case "windows-root-busy":
-      case "windows-root-command": return "Backup not made. A file is busy.";
+      case "windows-root-command": return backupRefusalMessages.busy;
       case "windows-root-unproved": {
         reportCustodyStage(error);
-        return "Backup not made. Windows could not confirm that the files were closed.";
+        return backupRefusalMessages.unproved;
       }
-      case "authority-readonly-source-journal-unsettled": return "Backup not made. A database journal is unfinished.";
+      case "authority-readonly-source-journal-unsettled": return backupRefusalMessages.journal;
       case "authority-readonly-source-changed":
-      case "windows-root-changed": return "Backup not made. A database file changed during the copy.";
-      case "windows-backup-stage-changed": return "Backup not made. An unfinished backup file could not be identified.";
+      case "windows-root-changed": return backupRefusalMessages.changed;
+      case "windows-backup-stage-changed": return backupRefusalMessages.stage;
     }
     error = error.cause;
   }
-  return "Backup not made. Relay could not verify the backup files.";
+  return backupRefusalMessages.unverified;
 }
 
 type Scope = {

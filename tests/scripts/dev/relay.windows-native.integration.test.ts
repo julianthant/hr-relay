@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { spawn } from "node:child_process";
-import { once } from "node:events";
+import { EventEmitter, once } from "node:events";
 import { copyFileSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { rm } from "node:fs/promises";
 import { createServer } from "node:http";
@@ -224,11 +224,12 @@ describe.skipIf(process.platform !== "win32")("Windows launcher surface", () => 
       '});',
       'process.send({ type: "hrauto-dashboard-ready" });',
     ].join("\n");
+    const signals = new EventEmitter();
     const opened = Promise.withResolvers<void>();
     const errors: string[] = [];
     const output: string[] = [];
     const running = startRelay({
-      directory, lockPort: 0, backendArguments: ["-e", backend],
+      directory, signals, lockPort: 0, backendArguments: ["-e", backend],
       openWindow: async () => { opened.resolve(); },
       write: line => { output.push(line); },
       writeError: line => { errors.push(line); },
@@ -241,6 +242,8 @@ describe.skipIf(process.platform !== "win32")("Windows launcher surface", () => 
       assert.equal(output.at(-1), "Relay stopped.");
       assert.ok(output.every(line => !line.includes("private") && !line.includes("Backup")));
     } finally {
+      signals.emit("SIGTERM");
+      await Promise.allSettled([running]);
       rmSync(root, { recursive: true, force: true });
     }
   });
