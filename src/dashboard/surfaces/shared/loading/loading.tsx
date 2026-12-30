@@ -99,13 +99,15 @@ export function LogFeedPadding({ children }: { children: ReactNode }) {
   return <div className="min-w-0 flex-1 overflow-hidden px-4 pb-6 pt-5">{children}</div>;
 }
 
-export function LogTimelineSkeleton() {
+const UNREAD_STEPS = ["first", "second", "third", "fourth"];
+
+export function LogTimelineSkeleton({ stepIds = UNREAD_STEPS, statusLine = true }: { stepIds?: readonly string[]; statusLine?: boolean }) {
   return <div aria-hidden className="shrink-0 border-b border-ui-stroke px-4 py-2">
-    <div className="grid grid-cols-4 gap-1">{Array.from({ length: 4 }, (_, index) => <div key={index} className="flex flex-col gap-1 px-0.5 py-1">
+    <ol className="log-strip">{stepIds.map(id => <li key={id} className="log-cell"><div className="group">
       <SkeletonText className="w-2/3 text-caption" />
       <Skeleton className="h-2.5" />
-      <SkeletonText className="w-1/3 text-caption" />
-    </div>)}</div>
+      {statusLine && <div className="log-meta text-caption"><div><SkeletonText className="w-1/3" /></div></div>}
+    </div></li>)}</ol>
   </div>;
 }
 

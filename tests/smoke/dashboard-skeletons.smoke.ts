@@ -63,7 +63,6 @@ function immediateReads() {
       await measure(page, control, { act: activate, settled: () => expect(content).toBeVisible() });
     });
   }
-
 }
 
 function reportReads() {
@@ -86,7 +85,6 @@ function reportReads() {
     const hold = await holdDashboardSkeletonRead(page, { pathname: "/api/v1/reports/activity/population" });
     await measure(page, open, { act: () => open.click(), settled: () => expect(page.locator(RUNS_SECTION)).toBeVisible(), hold });
   });
-
 }
 
 function rangeChange() {
@@ -168,14 +166,16 @@ function sheetReads() {
 }
 
 function runReads() {
-  test("a held run read stays inside the selected run panel", async ({ dashboard, page }) => {
-    const runId = dashboard.runId("doneRun");
-    const open = seededQueueCard(dashboard, runId).locator("button[data-queue-open]");
-    const hold = await holdDashboardSkeletonRead(page, { run: runId });
-    await measure(page, open, { act: () => open.press("Enter"), settled: () => expect(dashboard.runPanel.getByRole("region", { name: /^Run (?:data|logs)$/u })).toBeVisible(), scene: {
-      pendingRegion: RUN_PANEL, bounds: { pending: RUN_LOADING, settled: RUN_SETTLED },
-    }, hold });
-  });
+  for (const [name, key] of [["run", "doneRun"], ["queued run", "queuedRun"]] as const) {
+    test(`a held ${name} read stays inside the selected run panel`, async ({ dashboard, page }) => {
+      const runId = dashboard.runId(key);
+      const open = seededQueueCard(dashboard, runId).locator("button[data-queue-open]");
+      const hold = await holdDashboardSkeletonRead(page, { run: runId });
+      await measure(page, open, { act: () => open.press("Enter"), settled: () => expect(dashboard.runPanel.getByRole("region", { name: /^Run (?:data|logs)$/u })).toBeVisible(), scene: {
+        pendingRegion: RUN_PANEL, bounds: { pending: RUN_LOADING, settled: RUN_SETTLED },
+      }, hold });
+    });
+  }
 
   test("a held day snapshot confines the skeleton to the queue", async ({ dashboard, page, seeded }) => {
     const day = shiftDate(seeded.day, -1);

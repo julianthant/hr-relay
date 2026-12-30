@@ -1,5 +1,5 @@
 import { createContext } from "react";
-import type { StepInterruptWire } from "../../../../models/dashboard/projection.js";
+import { isTerminalQueueStatus, type QueueSurfaceWire, type StepInterruptWire } from "../../../../models/dashboard/projection.js";
 import { stepInterruptLabel } from "../../shared/status/status-model.js";
 
 export const LiveLogContext = createContext(false);
@@ -50,6 +50,15 @@ export function pauseTimeline(timeline: readonly LogTimelineStage[], state: "run
   return timeline.map((stage, position) => position !== index ? stage : { ...stage,
     state: state === "paused" && stage.state !== "completed" ? "waiting" : stage.state,
     ...(statusLabel === undefined ? {} : { statusLabel }) });
+}
+
+export function loadingTimeline({ pipeline, status, operatorWait }: Pick<QueueSurfaceWire, "pipeline" | "status" | "operatorWait">) {
+  if (pipeline.length === 0) return undefined;
+  const namesUpcoming = status === "running" || operatorWait.state === "present" || isTerminalQueueStatus(status);
+  return {
+    stepIds: pipeline.map(({ id }) => id),
+    statusLine: pipeline.some(({ state, durationSec }) => state === "done" ? durationSec !== undefined : state !== "pending" || namesUpcoming),
+  };
 }
 
 export const LOG_TIMELINE_STYLES: Readonly<Record<LogTimelineState, { label: string; color: string; bar: string }>> = {

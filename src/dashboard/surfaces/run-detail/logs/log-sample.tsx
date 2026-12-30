@@ -13,16 +13,18 @@ import { DryRunPreviewRegion } from "./full-dry-run-preview.js";
 import { dryRunPreviewShown, reviewSectionAvailable, useFailedRefresh, useRunCommands, useRunLinks, useRunLogData, type DryRunPreview, type RunCommands, type RunDetail, type RunResource } from "./log-sample-model.js";
 import { LogNotices, LogsNotLoaded, RunActionControls, RunNotices, RunStatus, RunToolbar } from "./log-sample-parts.js";
 import type { LogSelection } from "./log-selection-model.js";
+import { loadingTimeline } from "./log-timeline-model.js";
 
 type ServedNavigation = Readonly<{ reviewOpen?: boolean; reviewFocus?: DelegatedRecordRef; onReview?: () => void; onLogs?: () => void; onAction?: DashboardActionHandler; onOpenLinked?: (target: LinkedRunWire) => void }>;
 type LogData = ReturnType<typeof useRunLogData>;
 
-function placeholderFor({ failureMissing, snapshot, state, retryable, error }: {
+function placeholderFor({ row, failureMissing, snapshot, state, retryable, error }: {
+  row: LogSelection["row"];
   failureMissing: boolean; snapshot: RunResource["snapshot"]; state: RunResource["state"]; retryable: RunResource["retryable"]; error: RunResource["error"];
 }): ReactNode {
   if (failureMissing) return <LogsNotLoaded sentence="This run or step no longer exists." />;
   if (snapshot !== undefined) return undefined;
-  if (state === "loading") return <><LogTimelineSkeleton /><LogFeedPadding><LogSkeleton /></LogFeedPadding></>;
+  if (state === "loading") return <><LogTimelineSkeleton {...loadingTimeline(row)} /><LogFeedPadding><LogSkeleton /></LogFeedPadding></>;
   if (state === "failed") return <LogsNotLoaded sentence={retryable === false ? error : undefined} />;
   return undefined;
 }
@@ -90,7 +92,8 @@ export function LogSample({ selection, initialStepId, confirm, reviewOpen, revie
     resource: { snapshot, state, onChildRetry, onBatchMemberRetry } }),
   [selection, onAction, onOpenLinked, filingAttempts, snapshot, state, onChildRetry, onBatchMemberRetry,
     retry, batchRetry, retryEnabled, retryRun, looseCommand, setupProblem, evidence, linkedRuns, rerun, records]);
-  const content = useMemo(() => placeholderFor({ failureMissing, snapshot, state, retryable, error }), [failureMissing, snapshot, state, retryable, error]);
+  const content = useMemo(() => placeholderFor({ row: selection.row, failureMissing, snapshot, state, retryable, error }),
+    [selection.row, failureMissing, snapshot, state, retryable, error]);
   const body = useMemo(() => bodyOf({
     unconfirmed, refreshFailed, content, searchNotes, initialStepId: shownStepId, openingReady: state === "loaded",
     lastStepId, preview, row: selection.row,

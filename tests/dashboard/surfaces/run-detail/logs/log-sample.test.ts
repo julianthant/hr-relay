@@ -126,6 +126,26 @@ describe('compact run headers', () => {
     assert.equal(host.querySelector("h2")?.textContent, workflowLabel);
   });
 
+  const upcoming = (count: number) => Array.from({ length: count }, (_, index) => ({ id: `step-${index}`, label: `Step ${index}`, state: 'pending' }));
+  const finished = { id: 'finished', label: 'Finished', state: 'done', durationSec: 0 };
+  const duo = { state: 'present', kind: 'duo', system: 'ucpath', since: '2026-08-14T16:42:00.000Z' };
+  it.each([
+    ['a queued run that has not started', 'queued', { pipeline: upcoming(4) }, { steps: 4, lines: 0 }],
+    ['a queued run with eight steps', 'queued', { pipeline: upcoming(8) }, { steps: 8, lines: 0 }],
+    ['a queued run with a replayed step', 'queued', { pipeline: [{ id: 'replayed', label: 'Replayed', state: 'done' }, ...upcoming(3)] }, { steps: 4, lines: 0 }],
+    ['a queued run with a timed step', 'queued', { pipeline: [finished, ...upcoming(3)] }, { steps: 4, lines: 4 }],
+    ['a queued run waiting for Duo', 'queued', { pipeline: upcoming(4), operatorWait: duo }, { steps: 4, lines: 4 }],
+    ['a running run with no recorded step', 'running', { pipeline: upcoming(4) }, { steps: 4, lines: 4 }],
+    ['a run cancelled before its first step', 'cancelled', { pipeline: upcoming(4) }, { steps: 4, lines: 4 }],
+    ['a completed run', 'done', { pipeline: [finished] }, { steps: 1, lines: 1 }],
+  ] as const)('draws the loading timeline from the served steps of %s', (_name, status, overrides, expected) => {
+    useRunWiring.mockReturnValue({ state: 'loading' });
+    const host = document.createElement('div');
+    host.innerHTML = renderToStaticMarkup(sample({ selection: { row: queueStoryRow(status, 1, overrides), workflowLabel: 'Person lookup' } }));
+    const drawn = { steps: host.querySelectorAll('.log-strip > .log-cell').length, lines: host.querySelectorAll('.log-cell .log-meta').length };
+    assert.deepEqual(drawn, expected);
+  });
+
   it('shows a refusal that retrying cannot fix as one sentence with no Retry', () => {
     useRunWiring.mockReturnValue({ state: 'failed', retryable: false, error: "These logs don't match this run." });
     const run: MockRun = { id: 'header-fixture', workflowId: 'person-lookup', title: 'Jordan', subject: 'Jordan', draft: initialMockDraft('person-lookup'), approved: true, seeded: true };
