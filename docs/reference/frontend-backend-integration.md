@@ -418,8 +418,15 @@ marker even if another step started the refresh. A cancelled child that satisfie
 other waits visible. If its cancellation source is unavailable, the child blocks its own step.
 Ready, cancelling or cancelled parents omit the marker, as do stale attempts, changed workflow
 contracts and unconfirmed matches. Step state alone cannot establish a child wait. Older snapshots
-may omit the marker. Strict clients that lack this field reject marked details and run panels,
-so the dashboard and backend must ship together.
+may omit the marker.
+
+Run detail includes `header.claimed: true` while a worker holds the run in the same snapshot.
+This includes validation and the time before the first event. A claimed run is Running or
+Cancelling and has no `childWait` marker. A queued run can also show Running, so status alone
+cannot tell the dashboard that a worker has started the next step.
+
+Ship the dashboard and backend together. Strict clients reject run details and run panels that
+include either field if the client does not recognize it.
 
 Run detail may serve a `childRetry` action for the current failed OCR child while its unapproved
 parent can join it or qualifies for an authenticated read-only refresh from review or completion.
