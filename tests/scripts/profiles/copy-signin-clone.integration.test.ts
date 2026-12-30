@@ -516,12 +516,14 @@ const gates: readonly Gate[] = [
       renameSync(target, directory);
     };
   } },
-  { when: "the upgrade backup has changed", refusal: "copy-signin-upgrade-backup-unverified", close({ machine, profileId }) {
-    const { backupPath } = upgradeBackup(machine, profileId), original = readFileSync(backupPath), changed = Buffer.from(original);
-    changed[changed.length - 1] ^= 1;
-    writeFileSync(backupPath, changed);
-    return () => { writeFileSync(backupPath, original); };
-  } },
+  ...[false, true].map<Gate>(truncate => ({
+    when: truncate ? "the upgrade backup is empty" : "the upgrade backup has changed",
+    refusal: "copy-signin-upgrade-backup-unverified", close({ machine, profileId }) {
+      const { backupPath } = upgradeBackup(machine, profileId), original = readFileSync(backupPath), changed = truncate ? Buffer.alloc(0) : Buffer.from(original);
+      if (!truncate) changed[changed.length - 1] ^= 1;
+      writeFileSync(backupPath, changed);
+      return () => { writeFileSync(backupPath, original); };
+    } })),
   { when: "a valid backup differs from the recorded upgrade digest", refusal: "copy-signin-upgrade-backup-unverified", close({ machine, profileId, root }) {
     return withPerson(machine, profileId, person => {
       const restore = replaceUpgradeBackup(person, execute), sourceWorkspace = launch.installedApplicationDataWorkspace(hostAt(root), "development");
