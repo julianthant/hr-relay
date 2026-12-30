@@ -112,8 +112,8 @@ development checkout, run `npm run web` and open `/kit.html` at the Vite address
   is one colour on every screen.
 - No text is paler than `ui-muted`.
 - A main button that is off is flat grey (`--ds-button-off-bg`), not a faded blue.
-- Do not mix, fade or tint a colour in a surface. The `--ds-*` names in `ds/theme/tokens.css` and the classes
-  `dsSurface`, `dsFg` and `dsBorder` in `ds/theme/tokens.ts` resolve to the palette.
+- Do not mix, fade or tint a colour in a surface, except the glass of the search window (see [Shapes](#shapes)).
+  The `--ds-*` names in `ds/theme/tokens.css` and the classes `dsSurface`, `dsFg` and `dsBorder` in `ds/theme/tokens.ts` resolve to the palette.
 
 ## Themes
 
@@ -246,7 +246,17 @@ One level per role; the shared step components in `surfaces/shared/steps/` and
   at the left 8px and starts its text at 30px; a group label is 11px medium muted at the same inset;
   separators are the inset 1px hairline. A row is one line with no description. The Queue options menu
   is 240px wide and its Group by, Sort by and Status lists fit their rows (`surfaces/shell/permanent-shell.css`).
-- The search field is a full pill; a body-page row group uses `--ds-row-radius`.
+- The search window (`surfaces/shell/search/search-palette.css`) is the one glass surface: the `ds-menu-surface`
+  edge, 16px corner and shadow over a 20px backdrop blur. The dark theme uses `ui-canvas` at 72% and the light theme
+  `ui-raised` at 84%, over half the usual scrim, so the page stays softly visible. Without `backdrop-filter`, with
+  reduced transparency and in forced colors the same colour is solid. The header is a flush 50px row with 16px text,
+  a 16px inset and no fill, pill or magnifier; its bottom hairline is the field's edge and turns `ui-info` on focus.
+  Quick actions start directly under that hairline, and a notice takes its own row between them only while it has text.
+  Headings are 13px and rows 14px, both 36px high, with nine rows in view on a tall enough window. The highlighted row,
+  the chosen filter and the shortcut hint use translucent `ui-primary` fills. The hint is `ui-secondary` text and turns
+  `ui-primary` on the highlighted row, where the two fills stack. Quiet text sits between `ui-muted` and
+  `ui-secondary` so it stays readable on the glass.
+- The search field is a full pill, except in the search window; a body-page row group uses `--ds-row-radius`.
 
 ## Components
 
@@ -378,6 +388,8 @@ when it changes what the operator should do.
 - A settings save that fails is a row at the top of the page it was made on, until a later save works or
   the page changes. It stays in view while the page scrolls, and each failed try is a new row, so a screen
   reader hears it again. An account detail uses the same row. With Settings closed it is a toast.
+  A preference edit that lost to a newer value leaves nothing to resolve, so it is one warning toast in either place,
+  unless its open shortcut editor names the change itself. An edit is not lost, and shows nothing, when the newer value is the same.
 - Logs that cannot be read show only "Could not load logs" under its icon, in the middle of the panel below the header, whether or not an earlier read worked: no log line,
   card, screenshot or timeline strip from that read. The run's header stays. The next good read brings the same place and every typed or chosen value back.
   After a good read, one failed read shows nothing yet; the message comes when the next read fails too, about 5 seconds later.
@@ -415,7 +427,7 @@ shows its data with no placeholder frame.
 
 ### Fields and choices
 
-- Every search field is `SearchInput`: a 32px full-radius pill with a thin border, a 14px
+- Every search field is `SearchInput`: outside the search window, a 32px full-radius pill with a thin border, a 14px
   magnifier and 13px text. A caller sets only its width; the look lives in the `ds-search-field`
   rules in `ds/theme/tokens.css`. The Settings sidebar's search has 14px text and no fill at rest or
   under the pointer.
@@ -742,7 +754,7 @@ Built in `surfaces/spreadsheets/`, `surfaces/activity/` and `surfaces/notificati
 - Spreadsheets toolbar: the list has one row under the title, as wide as its rows: the search takes the free width, then the tag filter, then Import, all 32px high. A read-only list has no Import and the search takes its place. The title row holds only the title. An open spreadsheet has one row above the grid, 32px high and as wide as the grid and its panel: the search takes the free width, then the worksheet choice (left out for one worksheet) and, on a read-only sheet, Columns with its matched count, or "Not mapped" when it has none; its menu lists each missing field on its own line. Copy joins the search while cells are selected. Below 640px the search takes its own line, also while the sheet loads. The worksheet list is a `DropdownMenu` and the columns are a `Popover`: both open over the sheet, and nothing on the page moves when they open, filter or close. A worksheet row has the name, the matched count and the check on the chosen one. More than seven worksheets add a find field above the list, which takes the focus. A sheet with formulas or formatting Relay cannot edit opens read-only without a visible sentence; the region around the grid has the reason as its description for screen readers. An amber dot on the worksheet choice marks a worksheet with unmatched columns and has a text for screen readers.
 - Spreadsheets and the assistant: the floating Assistant button is the way in. The composer names the captured rows ("All 11 rows in", "3 selected rows in", "5 matching rows in", then the worksheet and workbook). Closing the assistant returns focus to that button.
 - Spreadsheets access: a sample shows no notice; an unavailable environment shows its one notice. Search, tag filters, worksheet selection and preview stay available. Import, edit controls and external links are absent. A list that could not load shows only the centered message with Retry: no search, tag filter or rows. The search text and filter are back with the list. Library changes require a fresh list.
-- Spreadsheets navigation: focus moves to the Spreadsheets link on open. It is the first control and the only way back in the page. Held Enter cannot activate it, activate Retry after a failed open or reopen a row. Failed opens announce the failure and focus Retry when focus is still with the workbook transition. It restores the focused row and list position. Tab reaches the worksheet. Arrow keys select cells and Shift with an arrow extends the selection. Escape clears it without scrolling. Tab or Shift+Tab leaves the worksheet in one step.
+- Spreadsheets navigation: the breadcrumb sits in the top left corner of the Settings pane, 28px from its left edge, and spans the pane. The title, toolbar and grid stay in the centered body. One line holds the Spreadsheets link, a small chevron and the name of the open workbook or import draft. Only the name truncates, and hover shows a cut name in full. Focus moves to the Spreadsheets link on open. It is the first control and the only way back in the page. Held Enter cannot activate it, activate Retry after a failed open or reopen a row. Failed opens announce the failure and focus Retry when focus is still with the workbook transition. It restores the focused row and list position. Tab reaches the worksheet. Arrow keys select cells and Shift with an arrow extends the selection. Escape clears it without scrolling. Tab or Shift+Tab leaves the worksheet in one step.
 - Spreadsheets import: Import is a menu (From this computer, SharePoint link), never a dialog first. A picked file opens a draft page (name, tags, preview) with Discard and Add to library; the draft is not in the library until added. Discard and the Spreadsheets link drop an unchanged draft at once and ask first when its name, tags or columns changed. Cancel returns the focus to the control that asked. SharePoint import completion and feedback belong to the dialog that submitted the link and end when that dialog is dismissed.
 - Spreadsheets tags and pins: Add tag on the draft page and + on every list row open one tag menu: search the library's tags, check to add, type to create. A list row shows a slanted pin, filled when pinned. An unpinned row shows its outline on hover and focus only, and always on touch. Download lives in ⋯.
 - Spreadsheets mapping: a Columns side panel sits beside the grid. It has the same maximum height as the grid and scrolls inside. The worksheet choice in the row above opens the worksheets there with "matched of total" and a search. A read-only sheet has no side panel: Columns in the row above the full-width grid opens the mapped fields and the names of the rest. Otherwise every field shows its column and sample values; picking one marks and scrolls its column. "Use for all N worksheets" copies this worksheet's mapping to worksheets with the same headers.

@@ -454,7 +454,7 @@ A newer content revision prevents the earlier save from applying at its original
 same revision, Relay releases the draft only when a definitive response ended the save request and
 one read snapshot verifies the revision and an empty workbook operation queue. A lost or unreadable
 reply can leave admission in flight, so an empty queue at the same revision cannot resolve it.
-While proof is unavailable, Relay keeps the draft held. Back and the breadcrumb return to the
+While proof is unavailable, Relay keeps the draft held. The Spreadsheets link returns to the
 library while the current dashboard session retains the draft and blocks conflicting workbook
 changes. Reload reads without settling or canceling queued operations.
 See the [Spreadsheets dashboard contract](dashboard-surfaces.md#spreadsheets).

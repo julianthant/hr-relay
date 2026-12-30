@@ -64,6 +64,11 @@ export function useChatGptAccount(port: ChatGptAccountPort, enabled = true): Cha
   return useSyncExternalStore(enabled ? port.subscribe : readOnlySubscription, port.getSnapshot, port.getSnapshot);
 }
 
+export function useAccountChecking(port: ChatGptAccountPort, enabled: boolean): boolean {
+  const read = () => port.getChecking?.() ?? false;
+  return useSyncExternalStore(enabled ? port.subscribe : readOnlySubscription, read, read);
+}
+
 export function useAssistantAccess(port: ChatGptAccountPort, enabled = true): AssistantAccessView | undefined {
   const read = port.getAssistantAccess ?? (() => undefined);
   return useSyncExternalStore(enabled ? port.subscribe : readOnlySubscription, read, read);
