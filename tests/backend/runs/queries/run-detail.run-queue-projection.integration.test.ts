@@ -355,6 +355,21 @@ describe("settled run presentation retains skip reasons and measured timing", ()
     ] });
   });
 
+  it("shows one step in progress in Logs once a later step has started", async () => {
+    const { w, descriptors, runId } = await seedChecklistPhase("running");
+    const detail = buildRunDetail({ runReader: w.runReader, stateRoot: w.stateRoot, timeline: w.timeline,
+      projection: w.projection, authority: w.authority, descriptors }, runId);
+    assert.deepEqual(detail.timeline.steps?.filter(step => step.state === "active").map(step => step.key), ["searching", "cross-verify"]);
+    const { timeline } = projectRunLogs({ detail, logs: { runId: detail.runId, rows: [], notes: [], nextCursor: { state: "absent", reason: "end-of-page" } },
+      sections: [], unavailableEvidence: [] }, { artifactUrl: () => "unused" });
+    assert.deepEqual(timeline.filter(stage => stage.state === "active").map(stage => stage.id), ["cross-verify"]);
+    const searching = timeline.find(stage => stage.id === "searching");
+    assert.ok(searching);
+    assert.equal(searching.statusLabel, "Partly recorded");
+    const shown = new Map(searching.substeps.map(step => [step.id, step.statusLabel ?? step.state]));
+    assert.deepEqual(["searching", "matching", "search-identity"].map(id => shown.get(id)), ["completed", "skipped", "Not recorded"]);
+  });
+
   it("keeps a skipped span whose reason was never recorded explicitly reasonless", async () => {
     const w = await world();
     queuedEventOf(w, { seed: 1 });
