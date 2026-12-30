@@ -41,7 +41,6 @@ function DateMenu({ day, today, onDay }: Readonly<{ day: string; today: string; 
     <QueueCalendarContent>
       <div onKeyDown={event => { if (event.key !== "Escape") event.stopPropagation(); }}>
         <Calendar autoFocus label="Dashboard date" value={calendarDay(day, today)} maxValue={parseDate(today)} onChange={date => onDay(date.toString())} />
-        <div className="queue-date-footer"><BareButton type="button" className={cn("queue-date-today", dsFocus)} onClick={() => onDay(today)}>Today</BareButton></div>
       </div>
     </QueueCalendarContent>
   </DropdownMenuSub>;

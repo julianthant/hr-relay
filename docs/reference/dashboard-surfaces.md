@@ -121,7 +121,8 @@ Keeping edits preserves the draft and Search selection. With no selection, the f
 Enter or Space on Clear search clears the field and returns focus to it.
 
 The action panel provides sort, status filters, Start Run, and Dashboard date. The date picker
-shows `MM/DD/YYYY`, includes Today, and is capped at the served local Today. A future or invalid
+shows `MM/DD/YYYY`, includes Today, and is capped at the served local Today. In the Queue calendar,
+Today is chosen from its day in the grid. A future or invalid
 date produces Choose a valid date. Date changes clear the served run selection. Live elapsed
 values use `state/served-clock.ts`, calibrated from the bootstrap server instant with monotonic
 browser time. A completed duration uses its terminal bound rather than advancing with now.

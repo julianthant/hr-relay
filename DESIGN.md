@@ -247,6 +247,7 @@ One level per role; the shared step components in `surfaces/shared/steps/` and
   at the left 8px and starts its text at 30px; a group label is 11px medium muted at the same inset;
   separators are the inset 1px hairline. A row is one line with no description. The Queue options menu
   is 240px wide and its Group by, Sort by and Status lists fit their rows (`surfaces/shell/permanent-shell.css`).
+  Its Date calendar ends at the days, with nothing below them.
 - The search window (`surfaces/shell/search/search-palette.css`) is the one glass surface: the `ds-menu-surface`
   edge, 16px corner and shadow over a 20px backdrop blur. The dark theme uses `ui-canvas` at 72% and the light theme
   `ui-raised` at 84%, over half the usual scrim, so the page stays softly visible. Without `backdrop-filter`, with
