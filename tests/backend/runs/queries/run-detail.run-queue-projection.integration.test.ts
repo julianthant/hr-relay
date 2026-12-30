@@ -196,11 +196,14 @@ describe("THE run/queue projection", () => {
     };
     const ts = (): string => w.clock.now().toISOString();
     w.writer.emit({ ...base, t: "span.started", kind: "task", attempt: 1, ts: ts(), name: "cross-verify" });
+    w.clock.advanceWall(2_000);
     w.writer.emit({ ...base, t: "span.ended", kind: "task", attempt: 1, ts: ts(), outcome: "cancelled" });
     const earlier = { ...base, spanPath: `${traceOf(1)}/crm-dates#1`, kind: "task" as const, attempt: 1, ts: ts() };
     w.writer.emit({ ...earlier, t: "span.started", name: "crm-dates" });
     w.writer.emit({ ...earlier, t: "span.ended", outcome: "done" });
+    w.clock.advanceWall(10_000);
     w.writer.emit({ ...base, t: "span.started", kind: "task", attempt: 2, ts: ts(), name: "cross-verify" });
+    w.clock.advanceWall(3_000);
     w.writer.emit({ ...base, t: "span.ended", kind: "task", attempt: 2, ts: ts(), outcome: "done" });
 
     const row = w.projection.buildDashboardDayWire(DAY).queueSurfaces
@@ -215,6 +218,9 @@ describe("THE run/queue projection", () => {
     assert.equal(crossVerify.length, 2);
     assert.equal(new Set(detail.timeline.events.map((event) => event.noteId)).size, detail.timeline.events.length);
     assert.deepEqual(crossVerify.map((event) => event.state), ["cancelled", "done"]);
+    assert.deepEqual(crossVerify.map(event => [event.native?.attempt, event.durationMs]), [
+      [1, { state: "present", ms: 2_000 }], [2, { state: "present", ms: 3_000 }],
+    ]);
     assert.equal(detail.timeline.steps?.find(entry => entry.key === "crm-dates")?.state, "pending");
     assert.ok(detail.timeline.events.some(event => event.native?.nodeId === "crm-dates" && event.state === "done"));
   });
@@ -396,13 +402,17 @@ describe("settled run presentation retains skip reasons and measured timing", ()
   });
 
   it("keeps a skipped span whose reason was never recorded explicitly reasonless", async () => {
-    const w = await world();
-    queuedEventOf(w, { seed: 1 });
+    const descriptor = personLookupModule.descriptor;
+    const descriptors = { resolve: () => descriptor };
+    const w = await world({ descriptors });
+    queuedEventOf(w, { seed: 1, descriptor });
     claimEventOf(w, 1);
     taskEventsOf(w, 1, "crm-dates", "skipped");
+    taskEventsOf(w, 1, "matching", { outcome: "skipped", notRunReason: "branch-not-selected" });
+    taskEventsOf(w, 1, "cross-verify", "cancelled");
 
     const detail = buildRunDetail(
-      { runReader: w.runReader, stateRoot: w.stateRoot, timeline: w.timeline, projection: w.projection, authority: w.authority, descriptors: { resolve: () => undefined } },
+      { runReader: w.runReader, stateRoot: w.stateRoot, timeline: w.timeline, projection: w.projection, authority: w.authority, descriptors },
       uuidOf(1),
     );
     const crmDates = detail.timeline.events.find((event) => event.label === "crm-dates");
@@ -413,6 +423,17 @@ describe("settled run presentation retains skip reasons and measured timing", ()
       crmDates.notRun.state === "absent" ? crmDates.notRun.reason : "",
       /recorded no reason/,
     );
+    const matching = detail.timeline.events.find(event => event.label === "matching");
+    assert.equal(matching?.state, "skipped");
+    assert.deepEqual(matching?.notRun, { state: "present", reason: "branch-not-selected" });
+    const cancelled = detail.timeline.events.find(event => event.label === "cross-verify");
+    assert.equal(cancelled?.state, "cancelled");
+    assert.equal(cancelled?.notRun.state, "absent");
+    const members = detail.timeline.steps?.flatMap(step => step.members);
+    const memberOf = (id: string) => members?.find(member => member.nodeId === id);
+    assert.deepEqual(["crm-dates", "matching", "cross-verify"].map(id => [memberOf(id)?.state, memberOf(id)?.notRunReason]), [
+      ["skipped", undefined], ["skipped", "branch-not-selected"], ["cancelled", undefined],
+    ]);
   });
 
   it("keeps the Queue readable when a retained replay result belongs to a different run", async () => {

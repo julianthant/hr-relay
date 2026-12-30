@@ -243,6 +243,16 @@ it("marks the earlier delegation again on retry and clears it before the ready p
   assert.equal((await f.execution.step(f.run, world.SIGNAL)).outcome.state, "failed");
   assert.equal((await f.execution.step(f.run, world.SIGNAL)).outcome.state, "parked-gate");
   assert.deepEqual(owners(), []);
+  const reviewEvidence = () => {
+    const { events, steps } = detailOf(f).timeline;
+    return {
+      event: events.find(event => event.native?.nodeId === "review-data"),
+      step: steps?.find(step => step.key === "review-data"),
+    };
+  };
+  const recorded = reviewEvidence();
+  assert.equal(recorded.event?.durationMs?.state, "present");
+  assert.equal(recorded.step?.state, "done");
   const child = f.database.authority.runs.listChildren(runId)[0];
   assert.ok(child);
   assert.equal(f.execution.kernel.execute({ commandId: randomUUID(), family: "run", type: "retry", source: "dashboard",
@@ -250,10 +260,12 @@ it("marks the earlier delegation again on retry and clears it before the ready p
     target: { runId: child.envelope.runId, expectedVersion: child.version } }).state, "applied");
   assert.equal(detailOf(f).timeline.steps?.find(step => step.key === "review-data")?.state, "done");
   assert.deepEqual(owners(), [["members", "active"]]);
+  assert.deepEqual(reviewEvidence(), recorded);
   assert.equal((await f.execution.step(f.run, world.SIGNAL)).outcome.state, "done");
   assert.equal(f.database.authority.runs.get(runId)?.delegationRefresh?.phase, "settled");
   assert.equal(detailOf(f).header.status, "running");
   assert.deepEqual(owners(), []);
+  assert.deepEqual(reviewEvidence(), recorded);
 });
 
 function observePanel(f: Fixture, deps: RunDetailQueryDeps, id: string) {
