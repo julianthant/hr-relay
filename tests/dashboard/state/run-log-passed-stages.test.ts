@@ -4,6 +4,7 @@ import { projectRunLogs } from "../../../src/dashboard/state/run-log-projection.
 import { claimedLogView } from "../../../src/dashboard/surfaces/run-detail/logs/duo-wait-model.js";
 import { LOG_TIMELINE_STYLES, pauseTimeline, runStatusTimeline, type LogTimelineStage, type LogTimelineSubstep } from "../../../src/dashboard/surfaces/run-detail/logs/log-timeline-model.js";
 import { RunDetailWireSchema, type RunDetailWire } from "../../../src/models/dashboard/run-detail.js";
+import { projectRunTimeline } from "../../../src/workflow-kit/workflow-definition.js";
 import { AT, RUN, detail, longPage, nativeOf } from "../../support/fixtures/dashboard/run-wiring-logs-fixtures.js";
 
 type ServedState = NonNullable<RunDetailWire["timeline"]["steps"]>[number]["state"];
@@ -99,6 +100,17 @@ describe("a running run's timeline after it moves past a step with missing outco
       expected: { check: "Waiting", match: "Failed", roster: "Cancelled", approve: "Partly recorded", ucpath: "In progress" } },
   ] satisfies readonly (ServedRun & { name: string; expected: Record<string, string> })[])("$name", ({ steps, events, expected }) => {
     assert.deepEqual(labelsOf(timelineOf({ steps, events })), expected);
+  });
+
+  it.each([
+    { name: "a retired node", current: "ucpath" },
+    { name: "a retired node beside a declared step with the same key", current: "historical-steps" },
+  ])("does not read the run's position from Historical steps ($name)", ({ current }) => {
+    const historical = projectRunTimeline([{ key: current, label: current, nodes: [] }], [{ id: "retired", label: "Retired" }]).at(-1)?.key;
+    assert.ok(historical !== undefined && historical !== current);
+    const timeline = timelineOf({ steps: [APPROVE, [current, "active", { open: "done", save: "pending" }], [historical, "blocked", { retired: "blocked" }]],
+      events: [...APPROVED, ["open", "done"], ["retired", "blocked"]] });
+    assert.deepEqual(labelsOf(timeline), { approve: "Partly recorded", [current]: "In progress", [historical]: "Waiting" });
   });
 
   it("names a substep that started without a recorded finish Partly recorded", () => {
