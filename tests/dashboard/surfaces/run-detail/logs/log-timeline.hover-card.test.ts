@@ -5,7 +5,7 @@ import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, describe, it, vi } from "vitest";
 import { TooltipProvider } from "../../../../../src/dashboard/ds/ui.js";
 import { LogTimeline } from "../../../../../src/dashboard/surfaces/run-detail/logs/log-timeline.js";
-import type { LogTimelineStage } from "../../../../../src/dashboard/surfaces/run-detail/logs/log-timeline-model.js";
+import type { LogTimelineStage, LogTimelineState } from "../../../../../src/dashboard/surfaces/run-detail/logs/log-timeline-model.js";
 
 const stages: readonly LogTimelineStage[] = [
   { id: "a", stepId: "a", label: "Read hire data", state: "active", time: "09:10:00", substeps: [
@@ -81,6 +81,14 @@ describe("Logs timeline hover card", () => {
     assert.deepEqual([approve, ucpath].map(button => button.getAttribute("aria-current")), [null, "step"]);
     await focus(/Identity approval/u);
     assert.deepEqual(Array.from(document.querySelectorAll(".log-step-card li"), row => row.textContent), ["Read employee", "Approve matchNot recorded"]);
+  });
+
+  it("gives a passed step without a full record a bar no other state has", async () => {
+    const others: readonly LogTimelineState[] = ["completed", "active", "waiting", "parked", "interrupted", "cancelling", "failed", "pending", "skipped", "cancelled"];
+    await mount([...others, "unrecorded" as const].map(state => ({ id: state, label: state, state, substeps: [] })));
+    const bars = Array.from(document.querySelectorAll("nav .log-word + span"), bar => bar.className);
+    assert.equal(bars.length, others.length + 1);
+    assert.deepEqual(others.filter((_, index) => bars[index] === bars.at(-1)), []);
   });
 
   it("shows a pending step's name and state only", async () => {
