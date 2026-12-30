@@ -12,6 +12,9 @@ const DATA_FOUR_ROWS = "run-panel/data/roster-four-rows";
 const LONG_NAME = "Onboarding_hires_academic_personnel_2026 · Hires · Row 12";
 const OTHER_NAME = "Roster B · Hires · Row 8";
 
+const wideTest = test.extend({ viewport: { width: 1280, height: 720 } });
+const narrowTest = test.extend({ viewport: { width: 1024, height: 720 } });
+
 function readValues(group: Locator) {
   return group.evaluate(element => {
     const view = element.getBoundingClientRect();
@@ -87,8 +90,9 @@ async function comparedInData(page: Page, width?: number) {
 }
 
 for (const viewport of DESKTOP_VIEWPORTS) {
-  test(`every value of ${STORY} can be read beside the name at ${viewport.width}`, async ({ mount, page }) => {
-    await page.setViewportSize(viewport);
+  const sizedTest = test.extend({ viewport });
+
+  sizedTest(`every value of ${STORY} can be read beside the name at ${viewport.width}`, async ({ mount, page }) => {
     await mount(STORY);
     const group = page.getByRole("radiogroup", { name: "Search results" });
     await expect(group.getByRole("radio")).toHaveCount(4);
@@ -98,8 +102,7 @@ for (const viewport of DESKTOP_VIEWPORTS) {
     await saveStateFrame(page, `${STORY}/geometry`, viewport.width);
   });
 
-  test(`each saved row of ${ROSTERS} is a separate choice at least 24px high at ${viewport.width}`, async ({ mount, page }) => {
-    await page.setViewportSize(viewport);
+  sizedTest(`each saved row of ${ROSTERS} is a separate choice at least 24px high at ${viewport.width}`, async ({ mount, page }) => {
     await mount(ROSTERS);
     const group = page.getByRole("radiogroup", { name: "Hires" });
     await expect(group.getByRole("radio")).toHaveCount(3);
@@ -112,8 +115,7 @@ for (const viewport of DESKTOP_VIEWPORTS) {
     await saveStateFrame(page, `${ROSTERS}/geometry`, viewport.width);
   });
 
-  test(`the differing values of ${DIFFERENCES} line up across its choices and details at ${viewport.width}`, async ({ mount, page }) => {
-    await page.setViewportSize(viewport);
+  sizedTest(`the differing values of ${DIFFERENCES} line up across its choices and details at ${viewport.width}`, async ({ mount, page }) => {
     await mount(DIFFERENCES);
     const group = page.getByRole("radiogroup", { name: "Hires" });
     const [first, second] = [LONG_NAME, OTHER_NAME].map(name => group.getByRole("radio", { name, exact: true }));
@@ -129,8 +131,7 @@ for (const viewport of DESKTOP_VIEWPORTS) {
   });
 }
 
-test(`the choices of ${ROSTERS} keep their full names with Confirm in view in a narrow log`, async ({ mount, page }) => {
-  await page.setViewportSize({ width: 1024, height: 720 });
+narrowTest(`the choices of ${ROSTERS} keep their full names with Confirm in view in a narrow log`, async ({ mount, page }) => {
   await mount(ROSTERS);
   const group = page.getByRole("radiogroup", { name: "Hires" });
   for (const name of [LONG_NAME, OTHER_NAME]) {
@@ -148,8 +149,7 @@ test(`the choices of ${ROSTERS} keep their full names with Confirm in view in a 
   expect(await group.evaluate(element => element.scrollWidth - element.clientWidth), "pixels the choices run past their card").toBe(0);
 });
 
-test(`a captured row of ${ROSTERS} opens between its own choice and the next one`, async ({ mount, page }) => {
-  await page.setViewportSize({ width: 1024, height: 720 });
+narrowTest(`a captured row of ${ROSTERS} opens between its own choice and the next one`, async ({ mount, page }) => {
   await mount(ROSTERS);
   const group = page.getByRole("radiogroup", { name: "Hires" });
   const [first, second] = [LONG_NAME, OTHER_NAME].map(name => group.getByRole("radio", { name, exact: true }));
@@ -167,8 +167,7 @@ test(`a captured row of ${ROSTERS} opens between its own choice and the next one
   await saveStateFrame(page, `${ROSTERS}/details`, 1024);
 });
 
-test(`a long workbook name of ${SHARED_NUMBER} stays whole on its own choice in a narrow log`, async ({ mount, page }) => {
-  await page.setViewportSize({ width: 1024, height: 720 });
+narrowTest(`a long workbook name of ${SHARED_NUMBER} stays whole on its own choice in a narrow log`, async ({ mount, page }) => {
   await mount(SHARED_NUMBER);
   const group = page.getByRole("radiogroup", { name: "Hires" });
   await expect(group.getByRole("radio")).toHaveCount(2);
@@ -179,8 +178,7 @@ test(`a long workbook name of ${SHARED_NUMBER} stays whole on its own choice in 
   await saveStateFrame(page, `${SHARED_NUMBER}/geometry`, 1024);
 });
 
-test(`the choices of ${ROSTERS} line up with their title and the row number field stands beside its label`, async ({ mount, page }) => {
-  await page.setViewportSize({ width: 1280, height: 720 });
+wideTest(`the choices of ${ROSTERS} line up with their title and the row number field stands beside its label`, async ({ mount, page }) => {
   await mount(ROSTERS);
   const group = page.getByRole("radiogroup", { name: "Hires" });
   const title = await textBox(page.getByRole("heading", { name: "Hires", exact: true }));
@@ -193,16 +191,14 @@ test(`the choices of ${ROSTERS} line up with their title and the row number fiel
   expect(field.left - label.right, "space between the label and its field").toBeLessThanOrEqual(16);
 });
 
-test(`the narrow table of ${DATA_ROSTERS} labels each value with its row number on one line`, async ({ mount, page }) => {
-  await page.setViewportSize({ width: 1024, height: 720 });
+narrowTest(`the narrow table of ${DATA_ROSTERS} labels each value with its row number on one line`, async ({ mount, page }) => {
   await mount(DATA_ROSTERS);
   const labels = await drawnLabels(await comparedInData(page, 400));
   expect(labels.map(({ label, lines }) => [label, lines])).toEqual([["Row 12", 1], ["Row 8", 1]]);
   for (const { gap } of labels) expect(gap, "space between the row number and the sign").toBeGreaterThanOrEqual(0);
 });
 
-test(`a long workbook name of ${DATA_SHARED_NUMBER} wraps before the differs sign in a narrow table`, async ({ mount, page }) => {
-  await page.setViewportSize({ width: 1024, height: 720 });
+narrowTest(`a long workbook name of ${DATA_SHARED_NUMBER} wraps before the differs sign in a narrow table`, async ({ mount, page }) => {
   await mount(DATA_SHARED_NUMBER);
   const labels = await drawnLabels(await comparedInData(page, 400));
   expect(labels.map(({ label }) => label)).toEqual([LONG_NAME, "Roster B · Hires · Row 12"]);
@@ -213,8 +209,7 @@ test(`a long workbook name of ${DATA_SHARED_NUMBER} wraps before the differs sig
   await saveStateFrame(page, `${DATA_SHARED_NUMBER}/geometry`, 1024);
 });
 
-test(`the saved rows of ${DATA_ROSTERS} line up with their heading in a wide table`, async ({ mount, page }) => {
-  await page.setViewportSize({ width: 1280, height: 720 });
+wideTest(`the saved rows of ${DATA_ROSTERS} line up with their heading in a wide table`, async ({ mount, page }) => {
   await mount(DATA_ROSTERS);
   const row = (await comparedInData(page)).locator("tbody tr").first();
   const heading = await textBox(row.locator("th"));
@@ -224,8 +219,7 @@ test(`the saved rows of ${DATA_ROSTERS} line up with their heading in a wide tab
   }
 });
 
-test(`the four saved rows of ${DATA_FOUR_ROWS} stack inside their card instead of scrolling sideways`, async ({ mount, page }) => {
-  await page.setViewportSize({ width: 1280, height: 720 });
+wideTest(`the four saved rows of ${DATA_FOUR_ROWS} stack inside their card instead of scrolling sideways`, async ({ mount, page }) => {
   await mount(DATA_FOUR_ROWS);
   const table = await comparedInData(page);
   const names = await Promise.all([0, 1, 2, 3].map(async index => textBox(table.locator("tbody tr").first().locator("td").nth(index))));
