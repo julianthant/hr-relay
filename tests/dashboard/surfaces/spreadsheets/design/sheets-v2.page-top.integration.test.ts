@@ -120,6 +120,19 @@ it.each(['Discard', 'Spreadsheets'])('asks before %s drops an edited import draf
   assert.ok(host.querySelector('li[aria-label="Onboarding list.xlsx"]'));
 });
 
+it('names the import draft beside the Spreadsheets link and follows its name', async () => {
+  await openLibrary();
+  await pickFile();
+  const trail = host.querySelector('nav[aria-label="Breadcrumb"]');
+  const current = () => trail?.querySelector('[aria-current="page"]')?.textContent;
+  assert.equal(trail?.querySelectorAll('button').length, 1);
+  assert.equal(current(), 'New hires');
+  await type(draftName(), 'December hires');
+  assert.equal(current(), 'December hires');
+  await type(draftName(), ' ');
+  assert.equal(current(), 'New spreadsheet');
+});
+
 it('discards an unchanged import draft without a question', async () => {
   await openLibrary();
   await pickFile();
