@@ -607,8 +607,9 @@ of its checkbox. The disabled checkbox returns while you type and until the next
 keep their place and height.
 Keyboard focus on the record stays there when a repair starts or ends.
 If the review cannot refresh during a repair, Refresh failed appears beside the notice.
-Discard changes restores that record's last saved choice, moves focus to
-that record and lets other records' edits save. Saving normalizes spacing and recognized US state
+Discard changes restores that record's last saved choice and lets other records' edits save.
+Focus returns to the record heading unless the operator has already moved focus elsewhere.
+Saving normalizes spacing and recognized US state
 names. A blank Address 2 stays explicitly blank.
 Approval remains blocked until the selected records have consistent, complete address evidence.
 Review uses the workflow's contact selection rule. Selected records for one employee block approval
@@ -629,12 +630,19 @@ OCR lookup and roster matching are described in [Data intake](data-intake-and-ed
 Records menu item shows the native record count. Fields and selection save through revision-bound OCR
 commands; approval resolves the native gate with an immutable selected-record snapshot. Pending
 edits block approval. Stale, busy, retained-contract and approved authority cannot edit. An uncertain
-save retains its exact command and offers read-only Check result without sending it again. Local
+save retains its exact command and offers read-only Check result without sending it again. Check result
+moves focus to the record list, or to Exit full screen while a page fills the dialog. Discard changes
+does the same after a conflicting or refused save, as does Retry after a shown review fails to refresh. Local
 drafts and uncertainty survive panel remounts within the same person/client epoch. After Records closes,
 pending and remaining changes still save once the current day serves the matching row, and a confirmed
 save refreshes a stale row once unless the day changes first. Conflicting drafts
 remain visible until the operator discards them. Footer Discard and Ctrl+Z restore the exact prior
-selected set; deselecting every record alone leaves the editor open.
+selected set. If Discard disables or removes the focused button and focus falls back to the
+dialog, focus returns to the last focused record heading so Ctrl+Z works once Discard finishes.
+If the operator tabs to **Record N needs review** while Discard refreshes the records and the
+refresh removes that button, focus returns to that record’s heading. When Discard covers several
+records, focus returns once the last one finishes. Moving to a control that
+remains available, including Close, takes precedence after Discard or Undo. Deselecting every record alone leaves the editor open.
 
 The failed child’s Logs body offers Retry when the server allows it. When changed record evidence invalidates
 earlier corrections or review choices, the existing warning banner names the source page and revision.
@@ -1266,6 +1274,9 @@ unavailable definitions have their own states. A same-authority reset keeps the 
 and its local choices while revalidating it. A failed refresh leaves an unavailable notice with
 Retry beside the retained definition. Cross-workflow links from that definition require a current
 read. An authority change clears the retained definition. The Explorer route is read-only.
+A reset cancels the read in progress. While the window is hidden, resets and version changes wait
+and share one read when it returns. Retry reads at once and replaces that wait. Every mounted
+Explorer with the same client and authority shares the read, which ends when the last one closes.
 A refused initial read announces the definition failure. Keyboard Retry moves focus to the named
 Workflow definition section while reading. The section accepts scripted focus and stays outside
 the Tab order. On repeat refusal, Retry takes focus if the same definition is still active and the
