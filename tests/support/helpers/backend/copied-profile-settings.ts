@@ -2,7 +2,6 @@ import assert from "node:assert/strict";
 import { createHash, randomUUID } from "node:crypto";
 import { readFileSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
-import { DatabaseSync } from "node:sqlite";
 import { vi } from "vitest";
 import type { AuthorityRepositories } from "../../../../src/backend/storage/sqlite/authority-repositories.js";
 import { resolveConfigWithProvenance } from "../../../../src/backend/app/config/resolve.js";
@@ -15,6 +14,7 @@ import { AuthorityDatabase } from "../../../../src/backend/storage/sqlite/author
 import { parseBackupManifestFile, verifyStoppedBackupManifestAtPath } from "../../../../src/backend/storage/sqlite/backup-service.js";
 import { hostConfigFacts } from "../../../../src/models/config/host-display.js";
 import { deriveSettingsPatchFingerprint, SettingsPatchSchema } from "../../../../src/models/config/settings.js";
+import type { ProfileRegistryDocument as Registry } from "../../../../src/models/profiles/profile.js";
 import { systemIdFactory } from "../../../../src/rules/identity/identifiers.js";
 import { LOCAL_OPERATOR_ACTOR_ID } from "../../../../src/rules/identity/ids.js";
 import { systemClock } from "../../../../src/rules/time/clock.js";
@@ -22,6 +22,14 @@ import { testRunService } from "../../fixtures/run-lifecycle-fixtures.js";
 import { prepareUnenrolledPredecessor, type BoundProfileStorageFixture } from "../admission-fixture.js";
 import { createProfileFixtureCredentials } from "../synthetic-database-admission.js";
 import { runRecordOf } from "./dashboard-run-seeds.js";
+
+const other = (registry: Registry) => ({ ...registry.profiles[0], profileId: randomUUID() });
+export const ineligible: readonly (readonly [string, (registry: Registry) => Partial<Registry>, string])[] = [
+  ["the selected person is one of two", registry => ({ profiles: [...registry.profiles, other(registry)] }), "PROFILE_MULTIPLE_PEOPLE"],
+  ["two people are ready and none is selected", registry => ({ profiles: [other(registry), ...registry.profiles], activeProfileId: null }), "PROFILE_MULTIPLE_PEOPLE"],
+  ["the selection names someone else", () => ({ activeProfileId: randomUUID() }), "PROFILE_TRANSITION_BLOCKED"],
+  ["the only person was wiped", registry => ({ profiles: registry.profiles.map(row => ({ ...row, credentialState: "wiped" })) }), "PROFILE_AUTHORITY_UNAVAILABLE"],
+];
 
 const host = hostConfigFacts({});
 
@@ -150,17 +158,18 @@ export function assertSettingsWrites(adopt: () => void, snapshots: number, audit
   finally { assert.deepEqual(attempts, { inserts: snapshots, activations: snapshots, audits }); }
 }
 
-export function restoreSchema65(source: BoundProfileStorageFixture): void {
+type Execute = (path: string, sql: string) => void;
+
+export function prepareSchema65(source: BoundProfileStorageFixture, execute: Execute): void {
   prepareUnenrolledPredecessor(source.machine, source.admission.profileBinding.profileId);
-  using database = new DatabaseSync(source.path);
-  database.exec(`BEGIN EXCLUSIVE;
+  execute(source.path, `BEGIN EXCLUSIVE;
     DROP INDEX commands_target_write_attempt_idx;
     UPDATE database_states SET schema_version=65;
     PRAGMA user_version=65;
     COMMIT`);
 }
 
-export function replaceUpgradeBackup(person: RuntimeAdmission) {
+export function replaceUpgradeBackup(person: RuntimeAdmission, execute: Execute) {
   const record = activeState(person).upgrades.at(-1);
   assert.ok(record?.phase === "settled");
   const { manifestPath } = record.backup;
@@ -168,10 +177,7 @@ export function replaceUpgradeBackup(person: RuntimeAdmission) {
   const manifest = parseBackupManifestFile(manifestPath), backupPath = join(dirname(manifestPath), manifest.backupFileName);
   const original = readFileSync(backupPath), metadata = readFileSync(manifestPath);
   assert.equal(manifest.sha256, record.backup.sha256);
-  {
-    using database = new DatabaseSync(backupPath);
-    database.exec(`PRAGMA user_version=${String(manifest.schemaVersion)}`);
-  }
+  execute(backupPath, `PRAGMA user_version=${String(manifest.schemaVersion)}`);
   const sha256 = createHash("sha256").update(readFileSync(backupPath)).digest("hex");
   writeFileSync(manifestPath, JSON.stringify({ ...manifest, sha256 }));
   const verified = verifyStoppedBackupManifestAtPath(person, manifestPath);

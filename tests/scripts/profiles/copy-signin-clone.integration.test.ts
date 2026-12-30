@@ -1,8 +1,8 @@
 import assert from "node:assert/strict";
-import { randomUUID } from "node:crypto";
 import { existsSync, linkSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, renameSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join, sep } from "node:path";
+import { DatabaseSync } from "node:sqlite";
 import { afterEach, it, vi } from "vitest";
 import { adoptDisposableCopy } from "../../../scripts/profiles/copy-signin-clone.js";
 import { rebaseUpgradedCopy } from "../../../scripts/verify/disposable-clone-settings.js";
@@ -21,11 +21,13 @@ import { advanceStartupStanding, startupStandingsFor } from "../../../src/backen
 import { upgradeProfileAtStartup } from "../../../src/backend/storage/maintenance/upgrade.js";
 import { parseBackupManifestFile } from "../../../src/backend/storage/sqlite/backup-service.js";
 import { hostConfigFacts } from "../../../src/models/config/host-display.js";
-import type { ProfileRegistryDocument } from "../../../src/models/profiles/profile.js";
+import type { ProfileRegistryDocument as Registry } from "../../../src/models/profiles/profile.js";
 import { IsoInstantSchema } from "../../../src/rules/identity/ids.js";
 import { systemClock } from "../../../src/rules/time/clock.js";
 import { createBoundProfileFixture } from "../../support/helpers/admission-fixture.js";
-import { activeState, assertSettingsWrites, holdAdmission, queueCopiedRuns, replaceUpgradeBackup, restoreSchema65, saveSettings } from "../../support/helpers/backend/copied-profile-settings.js";
+import {
+  activeState, assertSettingsWrites, holdAdmission, ineligible, prepareSchema65, queueCopiedRuns, replaceUpgradeBackup, saveSettings,
+} from "../../support/helpers/backend/copied-profile-settings.js";
 import { persistRegistry } from "../../support/helpers/backend/historical-profile.js";
 import { storageTree } from "../../support/helpers/integration/storage-recovery-fixture.js";
 
@@ -257,15 +259,6 @@ it.each(refusals)("refuses external $key on $stage before activation or access t
   }, "shutdown", stage === "first start" ? workspace => prepare(dirname(workspace)) : undefined);
 });
 
-type Registry = ProfileRegistryDocument;
-const other = (registry: Registry) => ({ ...registry.profiles[0], profileId: randomUUID() });
-const ineligible: readonly (readonly [string, (registry: Registry) => Partial<Registry>, string])[] = [
-  ["the selected person is one of two", registry => ({ profiles: [...registry.profiles, other(registry)] }), "PROFILE_MULTIPLE_PEOPLE"],
-  ["two people are ready and none is selected", registry => ({ profiles: [other(registry), ...registry.profiles], activeProfileId: null }), "PROFILE_MULTIPLE_PEOPLE"],
-  ["the selection names someone else", () => ({ activeProfileId: randomUUID() }), "PROFILE_TRANSITION_BLOCKED"],
-  ["the only person was wiped", registry => ({ profiles: registry.profiles.map(row => ({ ...row, credentialState: "wiped" })) }), "PROFILE_AUTHORITY_UNAVAILABLE"],
-];
-
 function withRegistry(machine: RuntimeAdmission, change: (registry: Registry) => Partial<Registry>, work: () => void): void {
   const registry = machine.readProfileRegistry(), changed = { ...registry, ...change(registry) };
   persistRegistry(machine, changed);
@@ -393,6 +386,13 @@ it("refuses a noncanonical saved path before first activation", async () => {
     assert.equal(saved.paths?.reportsDir, reports(join(root, "copy")));
   }, "shutdown", workspace => ({ reportsDir: reports(workspace) }));
 });
+
+function execute(path: string, sql: string): void {
+  using database = new DatabaseSync(path);
+  database.exec(sql);
+}
+
+const restoreSchema65 = (source: Source) => prepareSchema65(source, execute);
 
 async function upgradeSource(source: Source): Promise<void> {
   restoreSchema65(source);
@@ -539,7 +539,7 @@ const gates: readonly Gate[] = [
   } },
   { when: "a valid backup differs from the recorded upgrade digest", refusal: "copy-signin-upgrade-backup-unverified", close({ machine, profileId, root }) {
     return withPerson(machine, profileId, person => {
-      const restore = replaceUpgradeBackup(person), sourceWorkspace = launch.installedApplicationDataWorkspace(hostAt(root), "development");
+      const restore = replaceUpgradeBackup(person, execute), sourceWorkspace = launch.installedApplicationDataWorkspace(hostAt(root), "development");
       const target = { person, workspace: join(root, "copy"), sourceWorkspace, host: hostConfigFacts({}), owner: "copy-signin" };
       assert.throws(() => assertSettingsWrites(() => rebaseUpgradedCopy(target), 0, 0), (error: unknown) =>
         error instanceof Error && error.message === "copy-signin-upgrade-backup-unverified" && error.cause instanceof Error && error.cause.message === "copy-upgrade-backup-mismatch");
