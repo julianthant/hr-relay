@@ -360,8 +360,8 @@ workflow that is no longer registered.
 The Start dialog reads it when the answer to Start run or Rerun is lost, and goes on through the
 current client after a backend restart. A recorded start closes the dialog as an answered one does, and
 a recorded refusal shows as an answered refusal does. The dialog stays locked, and can be closed, while
-the record is `pending` or cannot be read. For that time it shows one line, "Relay has not answered yet.
-Check the Queue before you start this again." A one-click Rerun shows its dialog in the same state. The
+the record is `pending` or cannot be read. For that time it shows one line, "The run may have
+started, check the Queue first". A one-click Rerun shows its dialog in the same state. The
 line goes when the lookup ends. The dialog unlocks with its input and without a message only when the
 last read after every wait is `unavailable`. Start with the same reviewed plan then sends the same
 command ID. Before a changed plan for one of the same items is sent, the dialog reads the earlier start
