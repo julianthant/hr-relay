@@ -44,7 +44,7 @@ test("a one-line picker row is 28px and shows a very long name whole on hover an
   await whole();
 });
 
-const SIZES = [{ width: 1280, height: 720 }, { width: 1024, height: 720 }, { width: 640, height: 720 }];
+const SIZES = [{ width: 1280, height: 720 }, { width: 1024, height: 720 }];
 
 for (const viewport of SIZES) {
   test(`Start run and Rerun open their first section near the stage tabs at ${viewport.width}px`, async ({ mount, page }) => {

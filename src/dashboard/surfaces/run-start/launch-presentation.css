@@ -84,17 +84,3 @@ div.launch-dialog[data-size="lg"][data-band] > footer { @apply items-start borde
 .launch-dialog .launch-picker .workflow-rail button { @apply h-8 rounded-lg pl-[30px] font-normal; }
 
 .required-capture-row { display: flex; align-items: center; justify-content: space-between; gap: var(--ds-space-loose); padding: var(--ds-space-cozy) var(--ds-space-loose); }
-
-@media (max-width: 680px) {
-  .launch-dialog:not(.launch-rerun) { grid-template-columns: 9rem minmax(0, 1fr); }
-  .launch-dialog .launch-picker { @apply w-full; }
-  .launch-dialog .launch-picker .workflow-rail button { @apply pl-2; }
-  .launch-dialog .ds-run-row > div:has(.ds-segment, [data-run-choice]) > div:last-child > div { width: auto; }
-  .launch-dialog .ds-run-row > div:has([name^="Browser mode-"], [data-run-choice="Browser mode"]) > div:last-child > div { width: 8.5rem; }
-  .launch-dialog .ds-run-row > div:has(.ds-segment, [data-run-choice]) { @apply flex-wrap gap-1; }
-  .launch-dialog .ds-run-row [data-segment] > span { @apply px-2; }
-  .launch-dialog .launch-form-sections [role="region"] > div:has(> button, > div > button) { @apply flex-wrap gap-1; }
-  .launch-dialog .ds-run-row { overflow-wrap: anywhere; }
-  .launch-dialog footer [data-notice] { @apply text-[12px]; }
-  .launch-dialog .launch-content { @apply px-3; }
-}
