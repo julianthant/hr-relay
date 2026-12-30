@@ -1,12 +1,4 @@
 .hub-sheets-library { color:var(--ui-primary); font-family:var(--font-sans); font-size:13px; }
-.settings-content:has(.hub-sheets-library [data-slot="breadcrumb"]) { container-type: inline-size; }
-.settings-content > .settings-tab-body:has(.hub-sheets-library [data-slot="breadcrumb"]) { container-type: normal; }
-.settings-content .hub-sheets-library [data-slot="breadcrumb"] {
-  position: relative;
-  top: calc(var(--ds-space-loose) - var(--ds-space-page));
-  margin-inline: calc(50% - 50cqi);
-}
-[data-mac-window] .settings-content .hub-sheets-library [data-slot="breadcrumb"] { top: calc(var(--ds-space-loose) - 8px); }
 
 html[data-motion=off] .hub-sheets-library * { transition:none!important; animation:none!important; }
 @media (prefers-reduced-motion:reduce) { .hub-sheets-library * { transition:none!important; animation:none!important; } }

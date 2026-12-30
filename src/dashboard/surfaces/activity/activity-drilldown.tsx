@@ -30,7 +30,7 @@ export function ActivityBreadcrumbs({ report, selection, onSelection, browse }: 
   const breadcrumbs = [{ label: 'Analytics', onClick: () => onSelection(null) },
     { label: title, onClick: () => onSelection({ ...selection, run: undefined }) },
     ...(selection.run ? [{ label: runLabel }] : [])];
-  return <PageBreadcrumbs label="Analytics breadcrumbs" items={breadcrumbs} />;
+  return <PageBreadcrumbs label="Analytics breadcrumbs" className="settings-pane-path" items={breadcrumbs} />;
 }
 
 type LoadedDrilldown = Extract<ActivityDrilldownData, { state: 'loaded' }>;

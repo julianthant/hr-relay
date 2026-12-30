@@ -1147,6 +1147,12 @@ outlast the dashboard session.
 
 ## Analytics
 
+Runs and Logs show one breadcrumb line at the top left of the Settings pane, outside the centered
+body, as an open spreadsheet does. Analytics returns to the overview. In Logs, the middle button
+returns to the run list with its search, order and page. Long names truncate and both parents stay
+reachable. A cut name shows in full on hover, and on keyboard focus for a parent, without covering
+Logs.
+
 The displayed label is Analytics. Its source folder and route IDs are `activity`. Keyboard Retry keeps
 focus in the report results during recovery and returns to Retry on a repeated refusal of the same
 report read. The named results section accepts scripted focus and stays outside the Tab order.

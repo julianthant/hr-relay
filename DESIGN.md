@@ -344,7 +344,8 @@ Every mark has a light fill and no frame. The tier names the shape of the dot: `
 - It never takes the pointer or a click: both reach what is under it, and it goes when the pointer leaves its control. In a
   dialog the first Escape closes only an open label.
 - It sits below its control, above when there is no room. The sidebar and rows in a list to pick from use `side="right"`,
-  so the label does not cover the next row.
+  so the label does not cover the next row. A cut `PageBreadcrumbs` name (`variant="breadcrumb"`) prefers the space above
+  the path and can use the window width, 8px clear on each side. Below the path, up to two lines fit above Logs.
 - Three things get a label: an icon without words (`IconButton` does it from `label`), a text that is cut off (`whenCut`, only
   while it is), and a reason that shows nowhere else (`variant="wrap"`). Dismiss, Clear search, previous and next
   arrows and Close get none: pass `title=""`; the accessible name stays. Close in the Assistant header does get a label.
@@ -529,7 +530,10 @@ At compact action widths, Start a run uses its existing icon and accessible name
 Built in `surfaces/shell/`.
 
 `PageBreadcrumbs` precedes a child heading. Available parents call the existing route callback;
-the last item is passive text. Wizard Back changes stages, while dismissal closes the layer.
+the last item is passive text. The path stays on one line: the first parent never shortens, a middle
+parent takes at most 60% of the width, and the last name takes the rest. A cut name keeps its full
+accessible text and shows it on hover, and on keyboard focus for a parent.
+Wizard Back changes stages, while dismissal closes the layer.
 `DsBodyScope` supplies a shared content width and body rhythm. Tables hold dense records, grids
 hold aligned peer facts, and short chips carry facts that tolerate truncation.
 The workflow rail groups workflows under category headings, each with its own icon, and keeps a heading even over a single workflow of the same name.
@@ -774,6 +778,7 @@ Built in `surfaces/spreadsheets/`, `surfaces/activity/` and `surfaces/notificati
   The Spreadsheets link keeps an unconfirmed save or mapping copy pending while returning to the
   library. Reopening in the same dashboard session restores the held draft. Reload columns
   checks the earlier write. Later edits stay visible as unsaved when Reload confirms the earlier write.
+- Analytics navigation: Runs and Logs use the Spreadsheets breadcrumb position (`settings-pane-path`), 28px from the left edge of the Settings pane. The report stays in the centered body. Logs keeps both parents in the path: Analytics and the run list.
 - Analytics: Export sits beside the page title because it exports the whole report; the toolbar holds the Dates menu Records uses (Last 7, 30 and 90 days, and Custom date with Start and End) and the workflow filter. A failed export is a toast. Runs is the one chart, stacked bars in the Done, Failed and Needs attention status colours, under five figures that double as its legend. Each Workflows row carries a thin result bar in the same colours; Messages and Proposed actions are small neutral lines. Counts and times in one row come from the same runs.
 - Analytics refresh keeps the active refusal or the loaded Runs and Logs controls mounted while a same-authority reset reads. Actions that depend on the old result stay blocked until the read settles. If it fails, the report or run list goes away and the centered message with Retry takes its place until a good read.
 - The bell's outline opens at the upper right around one blue dot while something is unread, and shows no
