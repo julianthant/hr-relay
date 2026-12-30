@@ -4,6 +4,8 @@ import assert from "node:assert/strict";
 import { act, createElement } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, it, vi } from "vitest";
+import { ToastContext, type ToastContextValue } from "../../../../src/dashboard/ds/primitives/toast-model.js";
+import { useSessions } from "../../../../src/dashboard/surfaces/sessions/use-sessions.js";
 import { ToastProvider, TooltipProvider } from "../../../../src/dashboard/ds/ui.js";
 import { SessionPanel } from "../../../support/helpers/dashboard/sessions-host.js";
 import { servedFixtureSources } from "../../../support/helpers/dashboard/mock-world/workflow-composition.js";
@@ -91,4 +93,41 @@ it("drops add progress when the panel unmounts and ignores its late settlement",
   assert.equal(document.querySelector('[data-slot="toast-title"]') === null, true);
   await act(async () => vi.advanceTimersByTimeAsync(600));
   assert.equal(document.querySelector('[data-slot="toast-title"]') === null, true, "late confirmation cannot recreate a toast");
+});
+
+it.each(["normal", "refused"] as const)("reports each %s Add once to the current toast callback even when it changes", async outcome => {
+  vi.useFakeTimers();
+  window.history.replaceState(null, "", `/?sessionsPreview=empty${outcome === "normal" ? "" : `&workerCommandPreview=${outcome}`}`);
+  root = createRoot(document.createElement("div"));
+  const calls: Parameters<ToastContextValue["toast"]>[0][] = [];
+  let add: () => void;
+  function Harness() {
+    const { commands, addable } = useSessions({ catalog, harness: sessionsSampleHarness });
+    const workflow = addable[0];
+    assert(workflow);
+    add = () => commands.add(workflow.id, 1);
+    return null;
+  }
+  const render = (toast: ToastContextValue["toast"]) => root?.render(createElement(ToastContext.Provider,
+    { value: { toast, dismiss() {} } }, createElement(Harness)));
+  const previous = vi.fn(() => "previous");
+  await act(async () => render(previous));
+  await act(async () => add());
+  await act(async () => render(value => String(calls.push(value))));
+  assert.equal(calls.length, 0);
+  await act(async () => vi.advanceTimersByTimeAsync(600));
+  const expected = outcome === "normal" ? { tone: "success", title: "Workers added" }
+    : { tone: "danger", title: "Worker control was refused", duration: 6000 };
+  assert.equal(previous.mock.calls.length, 0);
+  assert.deepEqual(calls, [expected]);
+  await act(async () => render(value => String(calls.push(value))));
+  assert.deepEqual(calls, [expected]);
+  await act(async () => add());
+  await act(async () => vi.advanceTimersByTimeAsync(600));
+  assert.deepEqual(calls, [expected, expected]);
+  await act(async () => add());
+  await act(async () => root?.render(null));
+  await act(async () => render(value => String(calls.push(value))));
+  await act(async () => vi.advanceTimersByTimeAsync(600));
+  assert.deepEqual(calls, [expected, expected], "the prior mount cannot report its late result");
 });
