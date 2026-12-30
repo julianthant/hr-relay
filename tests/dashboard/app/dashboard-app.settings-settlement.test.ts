@@ -17,8 +17,6 @@ const settledRow = (words: RegExp) => vi.waitFor(async () => {
 }, { timeout: 3000 });
 const liveToasts = () => [...document.querySelectorAll('[data-slot="toast"]')].filter(node => !node.hasAttribute("data-ending-style"));
 
-async function settledToast(text: RegExp) { await vi.waitFor(async () => { await settle(); assert.ok(liveToasts().some(node => text.test(node.textContent ?? "")), `no toast ${text}`); }, { timeout: 8000, interval: 50 }); }
-
 async function editField(host: HTMLElement, field: string, value: string) {
   const find = () => [...host.querySelectorAll("label")].find(candidate => candidate.textContent?.trim() === field);
   for (let tries = 0; find() === undefined && tries < 20; tries++) await settle();
