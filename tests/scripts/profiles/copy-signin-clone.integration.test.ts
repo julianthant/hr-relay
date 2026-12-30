@@ -381,7 +381,8 @@ it("upgrades a cold copy with two registered owners and refuses selection at the
     assert.equal(original.runs.length, 2);
     restoreSchema65(source);
     profiles.advanceSession(null);
-    await seedHistoricalProfile(source.machine, { ...BOUND_FIXTURE_SIGN_IN, firstName: "Other", lastName: "Fixture", email: "second@ucsd.edu", createdAt: "2026-10-02T12:00:00.000Z" }, "ready");
+    await seedHistoricalProfile(source.machine, { ...BOUND_FIXTURE_SIGN_IN, firstName: "Other", lastName: "Fixture",
+      email: `second-${BOUND_FIXTURE_SIGN_IN.email}`, createdAt: "2026-10-02T12:00:00.000Z" }, "ready");
     profiles.advanceSession(first);
     registry = profiles.read();
     assert.equal(registry.profiles.length, 2);
