@@ -51,6 +51,27 @@ describe("Run dialog footer and priority wording", () => {
     assert.match(dialog.text(), /Priority/u);
     assert.doesNotMatch(dialog.text(), /Interactive|Bulk/u);
   });
+  it("starts the form directly under the stage tabs", async () => {
+    await h.openDialog(h.stubClient({}));
+    const next = document.querySelector('[aria-label="Run configuration path"]')?.nextElementSibling;
+    assert.equal(next?.getAttribute("data-slot"), "dialog-body");
+  });
+  it("opens a long notice outside its single alert", async () => {
+    const message = "Cannot start because the selected worksheet has changed since you chose it, choose the worksheet again to continue";
+    const refusal = { entry: 1, code: "capability-unavailable" as const, message };
+    const dialog = await h.openDialog(h.stubClient({ submitStartPlan: async () => ({ ...h.planResponse("5a000000-0000-4000-8000-000000000001"), planned: [], refused: [refusal] }) }));
+    await dialog.type(h.TYPED);
+    await dialog.press("Next");
+    await dialog.press("Start run");
+    const trigger = document.querySelector("footer [role=alert] button");
+    assert.ok(trigger instanceof HTMLButtonElement);
+    assert.equal(trigger.textContent, message);
+    await act(async () => trigger.click());
+    assert.equal(trigger.getAttribute("aria-expanded"), "true");
+    assert.equal(trigger.hasAttribute("aria-describedby"), false);
+    assert.equal(document.querySelectorAll('[role="alert"]').length, 1);
+    assert.equal(document.querySelector('[aria-label="Full notice"] [aria-hidden="true"]')?.textContent, message);
+  });
   it.each([
     ["input-invalid", "Invalid input", "Cannot use "],
     ["active-run-exists", "already in this plan", " is listed twice"],
@@ -76,6 +97,8 @@ describe("Run dialog footer and priority wording", () => {
     await dialog.press("Start run");
     const rows = [...document.querySelectorAll('[role="alert"][data-notice]')];
     assert.equal(rows.length, 1);
+    assert.ok(rows[0]?.closest("footer"));
+    assert.doesNotMatch(document.querySelector("footer")?.textContent ?? "", / of \d+ steps/u);
     assert.match(rows[0]?.textContent ?? "", /already has a run in progressGo to queue$/u);
     assert.equal(dialog.disabled("Start run"), true);
     await dialog.press("Go to queue");
