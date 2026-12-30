@@ -432,8 +432,8 @@ shows its data with no placeholder frame.
   rules in `ds/theme/tokens.css`. The Settings sidebar's search has 14px text and no fill at rest or
   under the pointer.
 - A text field shows focus as the caret plus its border in the one blue
-  (`--ds-field-focus-edge`); it has no second ring. The Assistant message field shows that edge round its box
-  only after a key press.
+  (`--ds-field-focus-edge`); it has no second ring. The Assistant message field shows the blue keyboard outline
+  round its box instead, only after a key press.
 - A `SegmentedChoice` has no track: the selected option is a soft pill (`--ds-segment-thumb`) and
   nothing slides.
 - Date-only values display as MM/DD/YYYY (`formatCalendarDate`); wire values stay ISO dates. A control that
