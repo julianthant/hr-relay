@@ -800,8 +800,8 @@ Built in `surfaces/spreadsheets/`, `surfaces/activity/` and `surfaces/notificati
 ### Focus
 
 Keyboard focus is `dsFocus`: a 2px `--ds-focus-ring` outline (the info blue) with a 1px offset, on
-`:focus-visible` only. A control that fills a clipped card, such as a Queue card, draws the ring 2px inside its
-edge. The calendar button inside a date field uses a −3px offset so the full ring fits inside
+`:focus-visible` only. A control that fills a clipped card or touches the edge of a scrolling
+list, such as a Queue card or a workflow name, draws the ring 2px inside its edge. The calendar button inside a date field uses a −3px offset so the full ring fits inside
 the button with 1px to spare. A press on a date field's month, day or year selects that part for typing; a press
 anywhere else in the field opens its calendar. A container that owns focus for a child uses `dsFocusWithin`. A pointer
 press on a button, link or select blurs it, so pointer focus draws nothing (`ds/theme/motion.ts`).
