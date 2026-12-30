@@ -19,14 +19,13 @@ import { createCredentialStore } from "../../../src/backend/storage/configuratio
 import { startupStandingForProfile } from "../../../src/backend/storage/maintenance/startup-person-stores.js";
 import { advanceStartupStanding, startupStandingsFor } from "../../../src/backend/storage/maintenance/startup-standing.js";
 import { upgradeProfileAtStartup } from "../../../src/backend/storage/maintenance/upgrade.js";
-import { parseBackupManifestFile } from "../../../src/backend/storage/sqlite/backup-service.js";
 import { hostConfigFacts } from "../../../src/models/config/host-display.js";
 import type { ProfileRegistryDocument as Registry } from "../../../src/models/profiles/profile.js";
 import { IsoInstantSchema } from "../../../src/rules/identity/ids.js";
 import { systemClock } from "../../../src/rules/time/clock.js";
 import { createBoundProfileFixture } from "../../support/helpers/admission-fixture.js";
 import {
-  activeState, assertSettingsWrites, holdAdmission, ineligible, prepareSchema65, queueCopiedRuns, replaceUpgradeBackup, saveSettings,
+  activeState, assertSettingsWrites, holdAdmission, ineligible, prepareSchema65, queueCopiedRuns, replaceUpgradeBackup, saveSettings, upgradeBackup, withPerson,
 } from "../../support/helpers/backend/copied-profile-settings.js";
 import { persistRegistry } from "../../support/helpers/backend/historical-profile.js";
 import { storageTree } from "../../support/helpers/integration/storage-recovery-fixture.js";
@@ -83,12 +82,6 @@ function mount(machine: RuntimeAdmission): void {
   } finally { admission.release(); }
 }
 
-function withPerson<Result>(machine: RuntimeAdmission, profileId: string, work: (person: RuntimeAdmission) => Result): Result {
-  const person = machine.profiles.admitProfile(profileId);
-  try { return work(person); }
-  finally { person.release(); }
-}
-
 function readActive(machine: RuntimeAdmission, profileId: string) { return withPerson(machine, profileId, activeState); }
 
 async function start(prepareCopySignin: ((machine: RuntimeAdmission) => void) | undefined, work: (machine: RuntimeAdmission) => void): Promise<void> {
@@ -108,13 +101,15 @@ function assertAdoptionAttempts(machine: RuntimeAdmission, expected: 0 | 1): voi
   assertSettingsWrites(() => adoptDisposableCopy(machine), expected, 0);
 }
 
-async function refuseLaunch(profileId: string, message: string): Promise<ReturnType<typeof readActive>> {
+async function refuseLaunch(profileId: string, message: string, prepare?: (machine: RuntimeAdmission) => () => void): Promise<ReturnType<typeof readActive>> {
   let before: ReturnType<typeof readActive> | undefined, after: ReturnType<typeof readActive> | undefined, reached = false;
   await assert.rejects(start(machine => {
     const operations = machine.machine.readProfileOperations(), standing = startupStandingForProfile(machine.lifetime, profileId);
     before = readActive(machine, profileId);
+    const restore = prepare?.(machine);
     try { assertAdoptionAttempts(machine, 0); }
     finally {
+      restore?.();
       after = readActive(machine, profileId);
       assert.deepEqual(machine.machine.readProfileOperations(), operations);
       assert.deepEqual(startupStandingForProfile(machine.lifetime, profileId), standing);
@@ -401,16 +396,6 @@ async function upgradeSource(source: Source): Promise<void> {
   assert.equal(report.state, "upgraded");
 }
 
-function upgradeBackup(machine: RuntimeAdmission, profileId: string) {
-  const directory = join(withPerson(machine, profileId, person => person.stateRoot), "backups", "authority");
-  const backups = readdirSync(directory).filter(name => name.endsWith(".manifest.json")).map(name => {
-    const manifestPath = join(directory, name), { schemaVersion, backupFileName } = parseBackupManifestFile(manifestPath);
-    return { manifestPath, schemaVersion, backupPath: join(directory, backupFileName) };
-  }).filter(backup => backup.schemaVersion === 65);
-  assert.equal(backups.length, 1);
-  return backups[0];
-}
-
 const outsideReports = (workspace: string) => outsideSettings(join(dirname(workspace), "copy-external"), ["reportsDir"]);
 
 it("clears outside saved paths once after the copy's own upgrade and leaves the source alone", async () => {
@@ -593,8 +578,21 @@ it("refuses an outside path when the source ran the upgrade, without reading the
 
 it("keeps an update hold and outside path on an upgraded copy", async () => {
   await withStoppedCopy(async ({ profileId, root }) => {
-    const { admission, saved } = await refuseLaunch(profileId, "copy-signin-admission-held");
-    assert.equal(admission.state === "draining" && admission.hold, "update");
-    assert.equal(saved.paths?.reportsDir, join(root, "copy-external", "reportsDir"));
+    const outside = join(root, "copy-external");
+    for (const missing of [false, true]) {
+      const prepare = (machine: RuntimeAdmission) => {
+        assert.equal(startupStandingForProfile(machine.lifetime, profileId)?.standing, "open");
+        const { manifestPath } = upgradeBackup(machine, profileId), aside = `${manifestPath}.aside`;
+        if (missing) renameSync(manifestPath, aside);
+        access.manifestPath = manifestPath;
+        return () => {
+          access.manifestPath = "";
+          if (missing) renameSync(aside, manifestPath);
+        };
+      };
+      const { admission, saved } = await withoutAccess(outside, () => refuseLaunch(profileId, "copy-signin-admission-held", prepare));
+      assert.equal(admission.state === "draining" && admission.hold, "update");
+      assert.equal(saved.paths?.reportsDir, join(outside, "reportsDir"));
+    }
   }, "update", outsideReports, restoreSchema65);
 });

@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { createHash, randomUUID } from "node:crypto";
-import { readFileSync, writeFileSync } from "node:fs";
+import { readdirSync, readFileSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { vi } from "vitest";
 import type { AuthorityRepositories } from "../../../../src/backend/storage/sqlite/authority-repositories.js";
@@ -186,4 +186,20 @@ export function replaceUpgradeBackup(person: RuntimeAdmission, execute: Execute)
     writeFileSync(backupPath, original);
     writeFileSync(manifestPath, metadata);
   };
+}
+
+export function withPerson<Result>(machine: RuntimeAdmission, profileId: string, work: (person: RuntimeAdmission) => Result): Result {
+  const person = machine.profiles.admitProfile(profileId);
+  try { return work(person); }
+  finally { person.release(); }
+}
+
+export function upgradeBackup(machine: RuntimeAdmission, profileId: string) {
+  const directory = join(withPerson(machine, profileId, person => person.stateRoot), "backups", "authority");
+  const backups = readdirSync(directory).filter(name => name.endsWith(".manifest.json")).map(name => {
+    const manifestPath = join(directory, name), { schemaVersion, backupFileName } = parseBackupManifestFile(manifestPath);
+    return { manifestPath, schemaVersion, backupPath: join(directory, backupFileName) };
+  }).filter(backup => backup.schemaVersion === 65);
+  assert.equal(backups.length, 1);
+  return backups[0];
 }
