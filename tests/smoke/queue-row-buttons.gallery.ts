@@ -93,9 +93,13 @@ const YIELDED_MARKS = [
   { member: "cancelled batch", story: CANCELLED, name: CANCELLED_NAME, word: "Cancelled", actions: ENDED_ACTIONS },
   { member: "cancelled, delete-only batch", story: COMPLETED, name: CANCELLED_NAME, word: "Cancelled", actions: ["Delete run"] },
 ];
-const KEPT_MARKS = [
-  { story: COMPLETED, name: "Synthetic Casey, Person Lookup, done", word: "Done", actions: [] },
+const WARNED_MARKS = [
   { story: COMPLETED, name: "Synthetic Quinn, Person Lookup, done", word: "Done", actions: ENDED_ACTIONS },
+  { story: CANCELLED, name: "Synthetic Drew, Person Lookup, cancelled", word: "Cancelled", actions: ENDED_ACTIONS },
+];
+const KEPT_MARKS = [
+  ...WARNED_MARKS,
+  { story: COMPLETED, name: "Synthetic Casey, Person Lookup, done", word: "Done", actions: [] },
   { story: COMPLETED, name: "Synthetic Ivy, Person Lookup, failed", word: "Failed", actions: ENDED_ACTIONS },
   { story: COMPLETED, name: "Synthetic Max, Person Lookup, done with warnings", word: "Done", actions: ENDED_ACTIONS },
   { story: CANCELLED, name: "Synthetic Robin, Person Lookup, cancelled", word: "Cancelled", actions: [] },
@@ -158,6 +162,32 @@ for (const viewport of DESKTOP_VIEWPORTS) {
       await expect(status.locator("svg")).toBeVisible();
     }
   });
+
+  for (const { story, name, word, actions } of WARNED_MARKS) {
+    test(`a ${word} member with a warning keeps its mark and label beside its actions at ${viewport.width}`, async ({ mount, page }) => {
+      await page.setViewportSize(viewport);
+      await mount(story);
+      const member = memberNamed(page, name);
+      const mark = member.locator("[data-queue-member-word] svg");
+      await expectMarkAtRest(page, member, word);
+      const resting = await boxes(page);
+      await nameButton(member, name).focus();
+      await page.keyboard.press("Tab");
+      const first = member.getByRole("button", { name: actions[0] });
+      await expect(first).toBeFocused();
+      await expect.poll(() => shownButtons(page)).toEqual(actions);
+      await expect(mark).toBeVisible();
+      await expect(nameButton(member, name), "a screen reader still hears the status").toBeVisible();
+      await first.blur();
+      await expectMarkAtRest(page, member, word);
+      await mark.hover();
+      await expect.poll(() => shownButtons(page)).toEqual(actions);
+      await expect(member.locator("[data-queue-member-word]")).toBeHidden();
+      await expect(page.locator(".ds-tooltip", { hasText: "Checklist not read" })).toBeVisible();
+      await expect(mark).toBeVisible();
+      expect(await boxes(page)).toEqual(resting);
+    });
+  }
 
   test(`row buttons take the place of the time and move nothing at ${viewport.width}`, async ({ mount, page }) => {
     await page.setViewportSize(viewport);

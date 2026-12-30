@@ -66,6 +66,10 @@ const CANCELLED_BATCH = [
   queueStoryRow("running", 81, { session: SESSION, title: "Synthetic Blake" }),
   CANCELLED_MEMBER,
   queueStoryRow("cancelled", 84, { session: SESSION, title: "Synthetic Robin", cancelledBy: "operator", actions: [] }),
+  queueStoryRow("cancelled", 91, {
+    session: SESSION, title: "Synthetic Drew", cancelledBy: "operator", actions: queueStoryRow("done", 91).actions,
+    warnings: { state: "present", count: 1, first: "Checklist not read" },
+  }),
 ];
 const CANCELLED_GROUP_MEMBER = queueStoryRow("cancelled", 42, {
   title: "Synthetic Alex", cancelledBy: "operator", panelKind: "member", parent: QUEUE_STORY_MEMBERS[1]?.parent,
