@@ -966,9 +966,9 @@ selection digest before saving. OCR Records remains in run review.
 
 A saved worksheet without column bindings keeps its preview and picker. Set up columns is
 available with write access. Field pickers return after readback confirms the saved setup.
-When column edits did not save, Back asks before it discards them.
-If a mapping save or copy remains unconfirmed, Back and the Spreadsheets breadcrumb return to the
-library and restore focus to the workbook row. Other workbooks remain readable. Reopening the
+When column edits did not save, the Spreadsheets link asks before it discards them.
+If a mapping save or copy remains unconfirmed, the Spreadsheets link returns to the
+library and restores focus to the workbook row. Other workbooks remain readable. Reopening the
 pending workbook in the same dashboard session restores its draft and read-only mapping preview.
 With write access, Reload columns checks whether Relay can confirm the earlier save or
 safely reopen the saved version. After a lost reply, the original revision keeps the draft held
@@ -1021,7 +1021,7 @@ breadcrumb sits at the top left of the Settings pane, outside the centered body,
 workbook or import draft. A long name truncates and shows in full on hover. Repeated Enter keydowns
 on the link, list rows and the failed-open Retry are consumed.
 A failed open announces the problem and offers Retry.
-Back and the breadcrumb restore the list's search, filters, ordering, scroll position and focused row.
+The Spreadsheets link restores the list's search, filters, ordering, scroll position and focused row.
 When the row is gone, focus goes to a nearby visible row or the search field. A late reply leaves
 focus where the operator moved it.
 
