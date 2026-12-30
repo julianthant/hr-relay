@@ -14,7 +14,7 @@ import { startupStandingsFor } from "../../../../src/backend/storage/maintenance
 import { AuthorityDatabase } from "../../../../src/backend/storage/sqlite/authority-database.js";
 import { parseBackupManifestFile, verifyStoppedBackupManifestAtPath } from "../../../../src/backend/storage/sqlite/backup-service.js";
 import { hostConfigFacts } from "../../../../src/models/config/host-display.js";
-import { deriveSettingsPatchFingerprint, initialSettingsFileRecord, SettingsPatchSchema } from "../../../../src/models/config/settings.js";
+import { derivePersistedSettingsFingerprint, deriveSettingsPatchFingerprint, initialSettingsFileRecord, mergeSettingsPatch, SettingsPatchSchema } from "../../../../src/models/config/settings.js";
 import type { ProfileRegistryDocument as Registry } from "../../../../src/models/profiles/profile.js";
 import { systemIdFactory } from "../../../../src/rules/identity/identifiers.js";
 import { LOCAL_OPERATOR_ACTOR_ID } from "../../../../src/rules/identity/ids.js";
@@ -66,7 +66,29 @@ export function saveSettings(person: RuntimeAdmission, paths: Readonly<Record<st
   } finally { authority.close(); }
 }
 
-export function staleBinding(person: RuntimeAdmission, field: "revision" | "fingerprint"): void {
+function savePendingRestart(person: RuntimeAdmission): void {
+  const { authority, credentials, resolve } = openSettings(person);
+  try {
+    const saved = readBootSettings(authority.authority);
+    const patch = SettingsPatchSchema.parse({ "timeouts.taskMs": { set: 90_000 } });
+    const settings = mergeSettingsPatch(saved.settings, patch);
+    const settingsFingerprint = derivePersistedSettingsFingerprint(settings);
+    const executor = createSettingsApplicationExecutor(resolve, credentials);
+    const applied = executeSettingsCommand({ authority, clock: systemClock, ids: systemIdFactory, settings: {
+      ...executor, applyOrdinary: () => ({ state: "applied", revision: saved.revision + 1, settings, settingsFingerprint, restartRequired: true }),
+    } }, {
+      commandId: randomUUID(), requestedAt: systemClock.now().toISOString(), requestedBy: LOCAL_OPERATOR_ACTOR_ID,
+      source: "settings-surface", family: "settings", type: "apply-settings", target: { expectedRevision: saved.revision },
+      payload: { settingsSchemaHash: saved.settingsSchemaHash, patchFingerprint: deriveSettingsPatchFingerprint(patch), patch },
+    });
+    assert.ok(applied.state === "applied" && applied.restartRequired);
+    assert.equal(authority.authority.runtimeConfig.get()?.settingsRevision, saved.revision);
+    assert.equal(readBootSettings(authority.authority).revision, saved.revision + 1);
+  } finally { authority.close(); }
+}
+
+export function staleBinding(person: RuntimeAdmission, field: "revision" | "fingerprint" | "pending restart"): void {
+  if (field === "pending restart") return savePendingRestart(person);
   const { authority } = openSettings(person);
   try {
     authority.withAuthorityTransaction(({ runtimeConfig }) => {
@@ -117,7 +139,7 @@ function currentHistory(repositories: AuthorityRepositories) {
   };
 }
 
-export function activeState(person: RuntimeAdmission, original?: ReturnType<typeof currentHistory>) {
+export function activeState(person: RuntimeAdmission, original?: ReturnType<typeof currentHistory>, scope: "probe" | "restart" = "probe") {
   const { authority } = openSettings(person);
   try {
     return authority.withAuthorityReadSnapshot(() => {
@@ -128,17 +150,25 @@ export function activeState(person: RuntimeAdmission, original?: ReturnType<type
         assert.deepEqual(authority.authority.commands.getSettingsHistory(commandId), original.command);
         assert.deepEqual(authority.authority.commandAudits.findSettingsHistory(commandId), original.audit);
       }
-      return { history, paths: activeSettingsConfig(authority.authority).paths, saved: saved.settings, revision: saved.revision,
+      return { changeLogSeq: scope === "probe" ? authority.changes.capturedChangeKey().changeLogSeq : undefined,
+        history, paths: activeSettingsConfig(authority.authority).paths, saved: saved.settings, revision: saved.revision,
         active: authority.authority.runtimeConfig.get(), admission: authority.authority.runs.admission(),
         upgrades: authority.custody.readProfileResourceCustody().upgrades, runs: authority.authority.runs.listNonTerminal() };
     });
   } finally { authority.close(); }
 }
 
-function countAttempts(repositories: AuthorityRepositories, attempts: { inserts: number; activations: number; audits: number }): AuthorityRepositories {
-  const { configSnapshots, runtimeConfig, commandAudits } = repositories;
+function countAttempts(repositories: AuthorityRepositories, attempts: { inserts: number; activations: number; commands: number; audits: number }): AuthorityRepositories {
+  const { configSnapshots, runtimeConfig, commands, commandAudits } = repositories;
   return {
     ...repositories,
+    commands: {
+      ...commands,
+      insert(input, parentCommandId) {
+        attempts.commands++;
+        return commands.insert(input, parentCommandId);
+      },
+    },
     commandAudits: {
       ...commandAudits,
       insert(input) {
@@ -164,7 +194,7 @@ function countAttempts(repositories: AuthorityRepositories, attempts: { inserts:
 }
 
 export function assertSettingsWrites(adopt: () => void, snapshots: number, audits: number): void {
-  const attempts = { inserts: 0, activations: 0, audits: 0 };
+  const attempts = { inserts: 0, activations: 0, commands: 0, audits: 0 };
   const open = AuthorityDatabase.open.bind(AuthorityDatabase);
   using _opening = vi.spyOn(AuthorityDatabase, "open").mockImplementation((...args) => {
     const database = open(...args);
@@ -173,7 +203,7 @@ export function assertSettingsWrites(adopt: () => void, snapshots: number, audit
     return database;
   });
   try { adopt(); }
-  finally { assert.deepEqual(attempts, { inserts: snapshots, activations: snapshots, audits }); }
+  finally { assert.deepEqual(attempts, { inserts: snapshots, activations: snapshots, commands: audits, audits }); }
 }
 
 type Execute = (path: string, sql: string) => void;

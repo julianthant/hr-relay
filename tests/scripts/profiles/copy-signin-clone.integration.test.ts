@@ -28,8 +28,7 @@ import { IsoInstantSchema } from "../../../src/rules/identity/ids.js";
 import { systemClock } from "../../../src/rules/time/clock.js";
 import { BOUND_FIXTURE_SIGN_IN, createBoundProfileFixture } from "../../support/helpers/admission-fixture.js";
 import { activeState, assertSettingsWrites, changeStanding, type Gate, holdAdmission, ineligible, syntheticManifest as manifest, outsideSettings, prepareSchema65, queueCopiedRuns,
-  replaceUpgradeBackup, type SavedPath, savedPaths, saveSettings, staleBinding, upgradeBackup, withPerson }
-  from "../../support/helpers/backend/copied-profile-settings.js";
+  replaceUpgradeBackup, type SavedPath, savedPaths, saveSettings, staleBinding, upgradeBackup, withPerson } from "../../support/helpers/backend/copied-profile-settings.js";
 import { persistRegistry, seedHistoricalProfile } from "../../support/helpers/backend/historical-profile.js";
 import { storageTree } from "../../support/helpers/integration/storage-recovery-fixture.js";
 const copy = vi.hoisted((): { workspace: string | undefined } => {
@@ -230,7 +229,7 @@ function assertOpenerRefusal(machine: RuntimeAdmission, code: string): void {
 const withUnchangedCopy = (work: (machine: RuntimeAdmission) => void) =>
   withStoppedCopy(({ profileId }) => start(undefined, machine => {
     const copied = readActive(machine, profileId);
-    work(machine);
+    assertSettingsWrites(() => work(machine), 0, 0);
     assert.deepEqual(readActive(machine, profileId), copied);
   }));
 it.each(ineligible)("leaves the copy for the opener to refuse when %s", (_case, change, code) =>
@@ -400,7 +399,7 @@ it("clears outside saved paths once after the copy's own upgrade and leaves the 
         assertUnpreparedRefusal(machine, profileId, root);
         assert.deepEqual(readActive(machine, profileId), before);
         assert.deepEqual(storageTree(dirname(manifestPath)), backup);
-        adoptDisposableCopy(machine);
+        assertSettingsWrites(() => adoptDisposableCopy(machine), 2, 1);
         const after = readActive(machine, profileId);
         assert.deepEqual(after.saved.paths, { downloadsDir: join(workspace, "kept") });
         for (const key of ["reportsDir", "downloadsDir", "onboardingDocsDir", "i9CheckTrackerPath", "browserProfileRoot"] as const) {
@@ -429,7 +428,7 @@ it("resets external downloads once after stopping between upgrade and adoption",
     let stopped: typeof original, adopted: typeof original, backup: ReturnType<typeof storageTree> | undefined;
     for (const stage of ["upgrade", "adopt", "reopen"]) {
       await withoutAccess(outside, () => start(machine => {
-        const before = readActive(machine, profileId), directory = dirname(upgradeBackup(machine, profileId).manifestPath);
+        const before = withPerson(machine, profileId, person => activeState(person, undefined, "restart")), directory = dirname(upgradeBackup(machine, profileId).manifestPath);
         if (stage === "upgrade") {
           assert.ok(original);
           assert.equal(before.saved.paths?.downloadsDir, downloads);
@@ -446,7 +445,7 @@ it("resets external downloads once after stopping between upgrade and adoption",
         if (stage === "adopt") assertSettingsWrites(() => adoptDisposableCopy(machine), 2, 1);
         else assertAdoptionAttempts(machine, 0);
         mount(machine);
-        const history = stopped.history, after = withPerson(machine, profileId, person => activeState(person, history));
+        const history = stopped.history, after = withPerson(machine, profileId, person => activeState(person, history, "restart"));
         assert.equal(after.saved.paths?.downloadsDir, undefined);
         assert.equal(after.paths.downloadsDir, join(machine.stateRoot, "profiles", profileId, "files", "downloads"));
         assert.equal(after.revision, stopped.revision + 1);
@@ -467,7 +466,7 @@ it("resets external downloads once after stopping between upgrade and adoption",
     restoreSchema65(source);
   });
 });
-it.each(["revision", "fingerprint"] as const)("preserves outside paths when the upgraded copy has a stale active %s", async field => {
+it.each(["revision", "fingerprint", "pending restart"] as const)("preserves outside paths on an upgraded copy with stale settings (%s)", async field => {
   await withStoppedCopy(({ profileId, root }) => withoutAccess(join(root, "copy-external"), () => start(machine => {
     withPerson(machine, profileId, person => staleBinding(person, field));
     const before = readActive(machine, profileId);
@@ -514,8 +513,10 @@ const gates: readonly Gate[] = [
   { when: "a valid backup differs from the recorded upgrade digest", refusal: "copy-signin-upgrade-backup-unverified", close({ machine, profileId, root }) {
     return withPerson(machine, profileId, person => {
       const restore = replaceUpgradeBackup(person, execute), target = copyTarget(person, root);
+      const before = activeState(person);
       assert.throws(() => assertSettingsWrites(() => rebaseUpgradedCopy(target), 0, 0), (error: unknown) =>
         error instanceof Error && error.message === "copy-signin-upgrade-backup-unverified" && error.cause instanceof Error && error.cause.message === "copy-upgrade-backup-mismatch");
+      assert.deepEqual(activeState(person), before);
       return restore;
     });
   } },
