@@ -1,5 +1,6 @@
 import type { Locator, Page } from "@playwright/test";
 import { DESKTOP_VIEWPORTS } from "../support/helpers/dashboard/smoke/dashboard-page.js";
+import { focusRing } from "../support/helpers/dashboard/smoke/focus-ring.js";
 import { expect, test } from "../support/helpers/dashboard/smoke/gallery-fixtures.js";
 
 async function showRun(page: Page, story: string) {
@@ -24,6 +25,13 @@ async function expectWholeRing(target: Locator, state: string) {
   });
   expect(reach, state).toBe(3);
   expect(room, state).toBeGreaterThan(reach - 0.5);
+}
+
+async function expectUncutRing(option: Locator) {
+  await expect(option).toBeFocused();
+  await expect(option).toHaveCSS("outline-style", "solid");
+  await expect(option).toHaveCSS("outline-width", "2px");
+  await expect.poll(async () => (await focusRing(option)).cut).toEqual([]);
 }
 
 test("an unclear answer leaves the first Data row in place", async ({ page }) => {
@@ -142,10 +150,15 @@ for (const viewport of DESKTOP_VIEWPORTS) {
     await field.press("Enter");
     const list = page.getByRole("listbox");
     await expect(list).toBeInViewport({ ratio: 1 });
+    const first = list.getByRole("option", { name: "Parent", exact: true });
+    await expectUncutRing(first);
     await page.keyboard.press("End");
     const last = list.getByRole("option", { name: "Other", exact: true });
     await expect(last).toBeFocused();
     await expect(last).toBeInViewport({ ratio: 1 });
+    await expectUncutRing(last);
+    await page.keyboard.press("Home");
+    await expectUncutRing(first);
     await page.keyboard.press("Escape");
     await expect(field).toBeFocused();
   });
