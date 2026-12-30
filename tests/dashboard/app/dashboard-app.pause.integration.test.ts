@@ -11,6 +11,10 @@ import { buttonsIn, createRunJourneyWorld } from "../../support/helpers/dashboar
 const world = createRunJourneyWorld();
 afterEach(world.cleanup, 60_000);
 
+function sessionsAnnouncements() {
+  return document.querySelector('main section[aria-label="Session Panel"] [aria-live="polite"]');
+}
+
 function quitButton() {
   return buttonsIn(document).find(button => button.textContent === "Quit");
 }
@@ -71,6 +75,11 @@ it("revokes Quit approval and cancels pending save reads across workspace replac
     await act(async () => quitButton()?.click());
     const retry = await requestQuit();
     assert.equal(current.signal?.aborted, true);
+    const announcements = sessionsAnnouncements();
+    const main = announcements?.closest("main");
+    assert.ok(announcements && main);
+    assert.equal(main.getAttribute("aria-hidden"), "true");
+    assert.ok(document.querySelector('[role="dialog"]')?.closest('[aria-hidden="true"], [inert]') === null);
     await relay.press(() => document.querySelector('[role="dialog"]'), /^Keep working$/);
     assert.equal(retry.signal?.aborted, true);
     await act(async () => {
@@ -78,6 +87,8 @@ it("revokes Quit approval and cancels pending save reads across workspace replac
       retry.release();
     });
     assert.equal(document.querySelector('[role="dialog"]') === null, true);
+    assert.equal(main.hasAttribute("aria-hidden"), false);
+    assert.ok(sessionsAnnouncements() === announcements);
     await approve();
     assert.equal(commands, 0);
     assert.deepEqual(relay.stored.runs(), []);
