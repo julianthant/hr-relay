@@ -190,6 +190,8 @@ describe("Person Lookup Cross-check identity typed by hand", () => {
     assert.ok(stored);
     const { activeStatus } = PersonLookupResultSchema.parse(stored.result.value);
     assert.deepEqual([activeStatus.state, activeStatus.details.eid, activeStatus.details.name, activeStatus.details.crm], ["crm-only", "10000002", CRM.name, "Found"]);
+    const { workflow, itemId, runId } = settled.run.envelope;
+    assert.equal(f.database.authority.runCheckpoints.latest(workflow, itemId, "crm-only-recovery")?.runId, runId);
   });
 
   it("skips the CRM check, as today, when switched off with nothing typed", async () => {

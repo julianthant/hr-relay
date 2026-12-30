@@ -1,4 +1,4 @@
-import { assertCrmReopenFailure, personDetail } from "../../support/helpers/backend/person-lookup-reference-world.js";
+import { assertCrmReopenFailure, assertFailedReopenQueue, assertSharedFormRecovery, personDetail } from "../../support/helpers/backend/person-lookup-reference-world.js";
 import { createContentAddressedArtifactWriter } from "../../../src/backend/storage/artifacts/content-addressed-artifact-writer.js";
 import { createDiagnosticCaptureService } from "../../../src/backend/logs/diagnostics/diagnostic-capture.js";
 import { createRunBrowserScreenshotCapture } from "../../../src/backend/logs/diagnostics/run-diagnostic-capture.js";
@@ -105,7 +105,7 @@ function lookupSessions(testCase: Case, onSearch?: (kind: string) => void, dateQ
       async searchPersonOrg(request: z.output<typeof import("../../../src/models/systems/ucpath/search-person-org.js").SearchPersonOrgInputSchema>) {
         return searchPersonOrgWithPagePort(() => undefined, {
           async search(query) {
-            onSearch?.(query.kind);
+            onSearch?.(query.kind === "by-eid" ? query.eid : query.kind);
             recordBrowserAction("opened", "ucpath.person-org.summary");
             recordBrowserAction("typed", "ucpath.person-org.criteria", query.kind === "by-eid" ? query.eid : `${query.lastName}, ${query.givenName}`);
             recordBrowserAction("clicked", "ucpath.person-org.search-button");
@@ -335,7 +335,7 @@ describe("approved Person Lookup scenarios", () => {
 
   });
   it.each([true, false])("stops a failed selected CRM reopen before recovery with dates requested %s", async includeCrmDates => {
-    const { harness, queued } = await makeCase({ id: "failed-reopen", state: "failed", candidates: [], recovered: true,
+    const { harness, queued, searches, dateQueries } = await makeCase({ id: "failed-reopen", state: "failed", candidates: [], recovered: true,
       reopenFailure: "throw", input: { name: candidate.name, includeCrmDates } });
     const { database, clock } = harness.authority;
     const claimed = world.enqueueAndClaim(database, queued, clock.now().toISOString());
@@ -347,6 +347,9 @@ describe("approved Person Lookup scenarios", () => {
     assert.equal(actions.filter(id => id === "ucpath.person-org.search-button").length, 1);
     assert.equal(actions.at(-1), "crm.onboarding.record");
     assert.equal(harness.emitter.events().some(event => event.t === "span.started" && event.spanPath.includes("/crm-dates#")), false);
+    assert.deepEqual(searches, ["by-name"]);
+    assert.deepEqual(dateQueries, []);
+    assertFailedReopenQueue(harness.authority, queued.envelope.runId);
   });
   it("keeps the delegated OCR review unresolved when CRM discovery fails after a UCPath miss", async () => {
     const searches: string[] = [];
@@ -397,16 +400,16 @@ describe("approved Person Lookup scenarios", () => {
   it("keeps the delegated OCR identity unresolved when CRM reopen throws", () => refuseDelegatedRecovery("throw"));
   it("holds the delegated OCR identity on returned CRM identity drift", () => refuseDelegatedRecovery("wrong"));
   it("recovers a shared employee ID only after rereading both forms", async () => {
-    let searches = 0;
-    const { harness, queued } = await makeCase({ id: "shared-eid", state: "active", candidates: [], recovered: true,
-      input: { name: candidate.name }, records: [record, { ...record, recordId: "ONB-2" }], onCrmSearch: () => { searches += 1; } });
+    const crmReads: number[] = [];
+    const records = [record, { ...record, recordId: "ONB-2", recordUrl: record.recordUrl.replace("ONB-1", "ONB-2"), firstDayOfService: "07/02/2026" }];
+    const { harness, queued, searches } = await makeCase({ id: "shared-eid", state: "active", candidates: [], recovered: true,
+      input: { name: candidate.name }, records, onCrmSearch: count => crmReads.push(count) });
     const { database, clock } = harness.authority;
     const claimed = world.enqueueAndClaim(database, queued, clock.now().toISOString());
     assert.equal((await executeClaimedRun(harness.deps, { ...claimed, signal: world.SIGNAL })).state, "done");
-    assert.equal(searches, 2);
-    const output = PersonLookupResultSchema.parse(database.authority.runResults.get(queued.envelope.runId)?.result.value);
-    assert.equal(output.activeStatus.ucpathSelection, "resolved");
-    assert.equal(output.activeStatus.details.eid, candidate.emplId);
+    assert.deepEqual(crmReads, [2, 2]);
+    assert.deepEqual(searches, ["by-name", candidate.emplId]);
+    assertSharedFormRecovery(database.authority, queued.envelope, records, candidate.emplId);
   });
   it("stops before identity recovery when the second shared-ID CRM form changes on reread", async () => {
     const second = { ...record, recordId: "ONB-2", recordUrl: record.recordUrl.replace("ONB-1", "ONB-2") };

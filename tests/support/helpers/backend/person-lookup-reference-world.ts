@@ -1,3 +1,8 @@
+import { createOperatorProjection } from "../../../../src/backend/app/composition/dashboard/operator.js";
+import { createReceiptService } from "../../../../src/backend/runs/trust/receipt-service.js";
+import { createTransactionHistory } from "../../../../src/backend/storage/sqlite/transaction-history.js";
+import type { RunRecord } from "../../../../src/models/run/record.js";
+import { testRunService } from "../../fixtures/run-lifecycle-fixtures.js";
 import { assignmentDetailsToCells } from "../../fixtures/ucpath-person-org.js";
 import type { PersonOrgDetail } from "../../../../src/backend/systems/ucpath/driver/person-org-detail.js";
 import type { AuthorityRepositories } from "../../../../src/backend/storage/sqlite/authority-repositories.js";
@@ -10,7 +15,7 @@ import { bindFixtureLogFiles } from "../storage/captured-logs.js";
 import { randomUUID } from "node:crypto";
 import type { z } from "zod";
 import { resolveConfigWithProvenance } from "../../../../src/backend/app/config/resolve.js";
-import { SERVER_REGISTRY } from "../../../../src/backend/app/registries/workflow-registry.js";
+import { descriptorSetHash, SERVER_REGISTRY } from "../../../../src/backend/app/registries/workflow-registry.js";
 import { createWorkbookLibraryAdapter } from "../../../../src/backend/processing/providers/workbook-library-adapter.js";
 import { createRunWorkbookService } from "../../../../src/backend/runs/workbooks.js";
 import { readSettings } from "../../../../src/backend/runtime/settings/settings-runtime.js";
@@ -25,7 +30,7 @@ import type { UcpathPersonOrgDriver } from "../../../../src/models/ui/ucpath-per
 import { SearchPersonOrgOutputSchema, UcpathCandidateSchema } from "../../../../src/models/systems/ucpath/search-person-org.js";
 import { i9Search } from "../../fixtures/i9-check.js";
 import { PREFERENCES_SNAPSHOT } from "../../fixtures/phase1c-contract-fixtures.js";
-import { sessionFactoryHarness } from "../phase1f-executor-harness.js";
+import { type AuthorityHarness, sessionFactoryHarness } from "../phase1f-executor-harness.js";
 import { createDeterministicCrmOnboardingDriver } from "../../../../src/backend/systems/crm/driver/fake.js";
 import { ReadOnboardingDatesOutputSchema } from "../../../../src/models/systems/crm/read-onboarding-dates.js";
 import { CrmDiscoveredRecordSchema } from "../../../../src/models/systems/crm/search-onboarding-records.js";
@@ -133,4 +138,40 @@ export function personDetail(person: z.output<typeof UcpathCandidateSchema>): Pe
         businessUnit: "SDCMP", positionNumber: "40000000", deptId: "000412", department: person.department,
         jobCode: "004921", jobCodeDescription: person.jobTitle, expectedJobEndDate: "", fte: "0.50", emplClass: "Student" })]],
     }] };
+}
+
+export function assertFailedReopenQueue({ database, clock, profile, stateRoot }: AuthorityHarness, runId: RunId) {
+  const { descriptor } = personLookupModule;
+  const reader = testRunService(database, clock);
+  createReceiptService({ database, runReader: reader, descriptors: [descriptor] }).ensureReceipt(runId);
+  using logs = bindFixtureLogFiles(database, profile, true);
+  const projection = createOperatorProjection({
+    database, reader, clock, stateRoot, appVersion: "0.1.0", timeline: { ...database.authority.timelineEvents, ...logs.reader },
+    descriptorSetHash: descriptorSetHash([descriptor.contractFingerprint]), ledger: createTransactionHistory(database.authority),
+    descriptors: { resolve: id => id === descriptor.id ? descriptor : undefined },
+  });
+  projection.ingestFromTimeline();
+  const row = projection.queueSurface(runId);
+  assert.ok(row);
+  assert.equal(row.status, "failed");
+  assert.deepEqual(row.liveMessage, { state: "present", value: "CRM check failed." });
+  assert.equal(row.outcome, undefined);
+  assert.equal(row.subtitle.state, "absent");
+}
+
+export function assertSharedFormRecovery(
+  authority: AuthorityRepositories, { workflow, itemId, runId }: RunRecord["envelope"], records: readonly (typeof CRM_RECORD)[], eid: string,
+) {
+  const terminal = authority.runResults.get(runId);
+  assert.ok(terminal);
+  const checkpoints = authority.runCheckpoints.listByItem(workflow, itemId).filter(row => row.runId === runId);
+  assert.deepEqual(checkpoints.find(row => row.nodeId === "crm-results")?.output.value, { records });
+  assert.ok(checkpoints.some(row => row.nodeId === "crm-only-recovery"));
+  assert.equal(terminal.dependencies.find(row => row.nodeId === "crm-selected-record")?.state, "not-run");
+  const { activeStatus } = PersonLookupResultSchema.parse(terminal.result.value);
+  assert.equal(activeStatus.state, "active");
+  assert.equal(activeStatus.ucpathSelection, "resolved");
+  assert.equal(activeStatus.details.crm, "Found");
+  assert.equal(activeStatus.details.eid, eid);
+  assert.equal(activeStatus.details.startDate, null);
 }
