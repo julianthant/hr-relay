@@ -54,7 +54,7 @@ function eventEntry(event: TimelineEvent, detail: RunDetailWire, time: string, l
 function parkedEvent({ detail, sections }: RunLogSnapshot): TimelineEvent | undefined {
   const parked = unansweredParkedWrite(detail, sections);
   if (parked === undefined) return undefined;
-  const newest = detail.timeline.events.filter(event => event.native?.nodeId === parked.nodeId && event.native.attempt === parked.attempt)
+  const newest = detail.timeline.events.filter(event => event.native?.nodeId === parked.nodeId && event.native?.attempt === parked.attempt)
     .toSorted((left, right) => requireNative(left.native).order - requireNative(right.native).order).at(-1);
   return newest?.state === "active" ? newest : undefined;
 }
