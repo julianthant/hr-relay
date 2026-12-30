@@ -94,7 +94,7 @@ export async function mountSettingsHarness(authority: Awaited<ReturnType<typeof 
   let editor: ReturnType<typeof useEditableSettings> | undefined;
   function Harness({ sectionId }: { sectionId: string }) {
     const binding = useDashboardCommandBinding();
-    useEffect(() => preferences === undefined || binding === undefined ? undefined : preferences.connect(client, binding, () => binding), [binding]);
+    useEffect(() => preferences === undefined || binding === undefined ? undefined : preferences.connect(client, binding, () => binding, () => {}), [binding]);
     editor = useEditableSettings({ actorId: "local-operator", descriptorFingerprint: "d".repeat(64), onSaved: notice => notices.push(notice), onSaveProblem: notice => problems.push(notice) });
     if (sectionId === "keyboard") return createElement(KeyboardSection, {});
     const page = ["credentials", "protected-store", "provider-env", "runtime-isolation"].includes(sectionId)

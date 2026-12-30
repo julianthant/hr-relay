@@ -805,7 +805,7 @@ Settings sidebar has no Advanced or Status group, and no Preflight, Storage or c
 
 ### General and ChatGPT account
 
-General composes ChatGPT account, appearance, ordinary General fields and annual dates. Appearance has a Light/Dark toggle and an Animations switch. A preference shows its new value at once, with a row that stays in view at the top of the page if saving fails. The Full access setting governs whether the assistant can directly start supported dry runs.
+General composes ChatGPT account, appearance, ordinary General fields and annual dates. Appearance has a Light/Dark toggle and an Animations switch. A preference shows its new value at once, with a row that stays in view at the top of the page if saving fails. An edit that lost to a newer value shows one warning toast instead and is not sent; the newer value and any failure already shown stay. The Full access setting governs whether the assistant can directly start supported dry runs.
 
 **Erase** in Account uses the active ready profile's session owner and the typed delete client. Its confirmation
 is keyed to the profile and session epoch, and the request carries both as expected authority. The server
