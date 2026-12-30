@@ -45,7 +45,7 @@ export function ReviewNotice({ feedback, check, reload, repairRecordId, state, r
         {...(recover && { action: { label, onClick: event => {
           const region = event.currentTarget.closest<HTMLElement>("[data-notice]")?.parentElement?.parentElement ?? null;
           recover();
-          if (repairRecordId !== undefined) refocusRecord(region, repairRecordId);
+          if (repairRecordId !== undefined) refocusRecord(region, repairRecordId, event.currentTarget);
         } } })} />
   </div></>;
 }
