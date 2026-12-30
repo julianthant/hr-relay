@@ -84,11 +84,12 @@ describe("served log decisions", () => {
     await act(async () => button("Mark as failed").click());
     assert.deepEqual(calls, [["mark-as-failed", {}]]);
   });
-  it("shows the failed action, last completed action and all browsers", async () => {
+  it("shows the failed action, the recorded field in a table and all browsers", async () => {
     await mount("failure-prepared");
     assert.match(document.body.textContent ?? "", /The date field could not be filled/u);
     assert.match(document.body.textContent ?? "", /While trying to enter last day worked/u);
-    assert.match(document.body.textContent ?? "", /Last completed · Employee and employment record confirmed/u);
+    assert.doesNotMatch(document.body.textContent ?? "", /Last completed/u);
+    assert.deepEqual([...document.querySelectorAll('table[aria-label="Recorded field"] tbody tr > *')].map(cell => cell.textContent), ["Last day worked", "09/25/2026", "Not entered"]);
     assert.equal(document.querySelectorAll("figure").length, 3);
     assert.equal(button("Correct date").disabled, true);
   });

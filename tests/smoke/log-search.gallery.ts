@@ -78,10 +78,10 @@ for (const [query, presses] of [["employ", 8], ["09/01", 1], ["UCPath", 6]] as c
 
 const CHILD_RUN = {
   story: "search-child", status: "Running",
-  controls: ["Back to Emergency Contact batch", "Linked runs (1)", "Pause Alex Morgan", "Stop Alex Morgan", "Search logs", "More actions"],
+  controls: ["Back to Emergency Contact batch", "Linked runs (1)", "Pause Alex Morgan", "Stop Alex Morgan", "Search logs", "View data", "More actions"],
 } as const;
 const FLOATING_SEARCHES = [
-  { width: 1024, panelWidth: 420, story: "default", status: "Done", controls: ["Search logs", "More actions"] },
+  { width: 1024, panelWidth: 420, story: "default", status: "Done", controls: ["Search logs", "View data", "More actions"] },
   { width: 1024, panelWidth: 420, ...CHILD_RUN },
   { width: 1280, panelWidth: 652, ...CHILD_RUN },
   { width: 1600, panelWidth: 972, ...CHILD_RUN },
@@ -177,7 +177,7 @@ test("a refresh beside a cut run name in the 420px panel stays clear of the stat
   await page.setViewportSize({ width: 1024, height: 720 });
   await mount("run-panel/member/refreshing-long-name");
   const name = "Alexandria Montgomery-Rivera de la Cruz Hernandez";
-  const controls = ["Back to Emergency Contact batch", `Pause ${name}`, `Stop ${name}`, "Search logs", "More actions"];
+  const controls = ["Back to Emergency Contact batch", `Pause ${name}`, `Stop ${name}`, "Search logs", "View data", "More actions"];
   const panel = page.getByRole("region", { name: "Selected run logs" });
   expect((await boxOf(panel)).width).toBe(420);
   const header = panel.locator("header").first();

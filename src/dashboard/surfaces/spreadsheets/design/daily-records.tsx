@@ -99,7 +99,7 @@ function RecordEvidence({ row, columns, onOpenRun, stale }: { row: DailyRecord; 
     <div className="-ml-2 mt-3 flex gap-1">
       {onOpenRun && <Button variant="ghost" size="sm" className="aria-disabled:opacity-45" aria-disabled={stale} iconAfter={<ArrowUpRight aria-hidden className={dsIcon.md} />} onClick={() => {
         if (!stale) onOpenRun(row.link.runId, row.link.partitionDay ?? searchPartitionDay(new Date(row.queuedAt)));
-      }}>Open Logs</Button>}
+      }}>Open run</Button>}
       <CopyRunId runId={row.runId} />
     </div>
   </TableDetails>;
@@ -203,7 +203,7 @@ type FailureProps = { metadata: DailyRecordsViewModel["metadata"]; exporting?: b
 function UnreadableRecordsFailure({ failure, metadata, exporting, onOpenRun }: FailureProps & { failure: Extract<RecordsProblem, { kind: "unreadable" }> }) {
   const { run, label } = useUnreadableRun(failure, metadata);
   return <FailureNotice empty={!exporting} className={exporting ? undefined : FAILURE_HEIGHT} sentence={`Could not read run ${run}${label ? ` in ${label}` : ""}`}
-    action={onOpenRun && { label: "Open Logs", onClick: () => onOpenRun(failure.runId) }} />;
+    action={onOpenRun && { label: "Open run", onClick: () => onOpenRun(failure.runId) }} />;
 }
 
 function RecordsFailure({ failure, ...props }: FailureProps & { failure: RecordsProblem }) {

@@ -51,11 +51,12 @@ it.each(["copy", "seeded"] as const)("opens every %s screen once per pass and en
 });
 
 it.each([
-  ["copy", '[aria-label="Selected run logs"] [aria-label="Run logs"] [aria-label]', "first labelled log entry"],
-  ["seeded", '[aria-label="Selected run logs"] [aria-label="Run logs"] time', "first log row"],
+  ["copy", '[aria-label="Selected run logs"]:not(:has([aria-label="Run data"])) [aria-label="Run logs"] [aria-label]', "first labelled log entry"],
+  ["seeded", '[aria-label="Selected run logs"]:not(:has([aria-label="Run data"])) [aria-label="Run logs"] time', "first log row"],
 ] as const)("ends the %s Run Detail read at its own endpoint", (data, selector, endpoint) => {
   const logs = checkpointSteps({ ...targets, data }).find(entry => entry.screen === "Run Detail with Logs");
   expect(logs?.step.ready).toBe(selector);
+  expect(logs?.step.choose).toBe('[aria-label="Selected run logs"] button[aria-label="View logs"]');
   expect(RUN_DETAIL_READY[data].endpoint).toBe(endpoint);
 });
 
@@ -65,6 +66,24 @@ it("times a route change in the page without the TypeScript loader's helpers", a
   const elapsed: unknown = await runInNewContext(`(${serializedOpen()})(step)`, { ...world, step: { open: { url: "/?day=2026-01-07" }, ready: "#ready", timeout: 1_000 } });
   expect(world.pushed).toEqual(["/?day=2026-01-07"]);
   expect(world.events).toEqual(["popstate"]);
+  expect(elapsed).toBe(64);
+});
+
+it("chooses the named view once it appears and ends when that view is ready", async () => {
+  const world = page(0);
+  let looks = 0, presses = 0;
+  const control = { click: () => { presses++; } };
+  const shown = world.document.querySelectorAll();
+  const document = {
+    querySelector: (selector: string) => {
+      looks++;
+      return selector === "#choose" && looks > 2 && presses === 0 ? control : null;
+    },
+    querySelectorAll: () => presses > 0 ? shown : [],
+  };
+  const elapsed: unknown = await runInNewContext(`(${serializedOpen()})(step)`, { ...world, document,
+    step: { open: { url: "/" }, choose: "#choose", ready: "#ready", timeout: 1_000 } });
+  expect(presses).toBe(1);
   expect(elapsed).toBe(64);
 });
 

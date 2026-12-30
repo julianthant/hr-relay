@@ -1,5 +1,5 @@
 import { DESKTOP_VIEWPORTS } from "../support/helpers/dashboard/smoke/dashboard-page.js";
-import { expect, test } from "../support/helpers/dashboard/smoke/smoke-fixtures.js";
+import { expect, showLogs, test } from "../support/helpers/dashboard/smoke/smoke-fixtures.js";
 
 test.use({ scenario: "live-lifecycle" });
 
@@ -16,7 +16,7 @@ for (const viewport of DESKTOP_VIEWPORTS) {
         await expect(page.getByText("Select a run", { exact: true })).toBeVisible();
         await dashboard.openRun(dashboard.runId(key));
         await expect(dashboard.runPanel.getByRole("heading", { level: 2 })).toBeVisible();
-        await expect(dashboard.runPanel.getByRole("region", { name: "Run logs" })).toBeVisible();
+        await showLogs(dashboard.runPanel);
         await dashboard.expectNoSidewaysScroll();
       });
     }
@@ -35,6 +35,8 @@ for (const key of REFUSED_RUNS) {
     const refusal = dashboard.runPanel.getByText("These logs don't match this run.", { exact: true });
     await expect(refusal, "known refusal; move this run to OPENABLE_RUNS once its logs load").toBeVisible();
     await expect(dashboard.runPanel.getByRole("region", { name: "Run logs" })).toBeHidden();
+    await expect(dashboard.runPanel.getByRole("region", { name: /^Run (?:data|logs)$/u, includeHidden: true })).toHaveCount(0);
+    await expect(dashboard.runPanel.getByRole("button", { name: /^(?:Search logs|View (?:data|logs))$/u })).toHaveCount(0);
   });
 }
 
@@ -42,10 +44,10 @@ test("an open run survives Reload and closes on Back", async ({ dashboard, page 
   await dashboard.open();
   const runId = dashboard.runId("doneRun");
   await dashboard.openRun(runId);
-  await expect(dashboard.runPanel.getByRole("region", { name: "Run logs" })).toBeVisible();
+  await showLogs(dashboard.runPanel);
   await page.reload();
   await dashboard.expectRunOpen(runId);
-  await expect(dashboard.runPanel.getByRole("region", { name: "Run logs" })).toBeVisible();
+  await showLogs(dashboard.runPanel);
   await page.goBack();
   await expect(page.getByText("Select a run", { exact: true })).toBeVisible();
 });
@@ -54,7 +56,7 @@ test("switching runs replaces the panel with the newly chosen run", async ({ das
   await dashboard.open();
   await dashboard.openRun(dashboard.runId("doneRun"));
   await expect(dashboard.runPanel.getByText("Done", { exact: true }).first()).toBeVisible();
-  await expect(dashboard.runPanel.getByRole("region", { name: "Run logs" })).toBeVisible();
+  await showLogs(dashboard.runPanel);
   await dashboard.openRun(dashboard.runId("cancelledRun"));
   await expect(dashboard.runPanel.getByText("Cancelled", { exact: true }).first()).toBeVisible();
   await expect(dashboard.runPanel.getByText("Done", { exact: true })).toHaveCount(0);
