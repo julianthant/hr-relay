@@ -723,6 +723,16 @@ A pending Add is one "Starting" card first in the strip and a pending Remove rea
 until settlement; one hidden status line in the panel announces them, and neither is a toast. The result of an Add, confirmed
 or refused, and a failed Remove are one short toast each; an Add confirmed only by reading back shows as the new worker alone.
 
+The panel's status line and each card's operation line are polite live regions that are mounted before the first request. The
+panel line stays in place while the panel is collapsed, closed or reopened. Each has the status role only while it has a message.
+Pause, Resume, Stop and Restart announce on their card. A refusal appears as one alert with the full reason in its tooltip.
+The card skips progress and confirmation messages for background refreshes. It still shows an alert if Relay refuses the
+refresh. If Relay cannot confirm the result, it shows a toast.
+
+The page's `main` region is hidden from assistive technology while the inbox, a dialog, a drawer or Search covers it, with Sessions
+open or closed. The overlay library spares live regions and everything around them, so `main` sets this itself. The Sessions
+regions stay mounted underneath and can announce again once the overlay closes.
+
 Add workers selects workflow and count with increment/decrement controls. The count is bounded
 from 1 to 20 in the dialog. The served command admits the requested pool membership and returns the exact worker-operation results.
 
