@@ -1,5 +1,6 @@
 import assert from "node:assert/strict";
 import { describe, it } from "vitest";
+import { passedStages } from "../../../src/dashboard/state/run-log-passed-stages.js";
 import { projectRunLogs } from "../../../src/dashboard/state/run-log-projection.js";
 import { claimedLogView } from "../../../src/dashboard/surfaces/run-detail/logs/duo-wait-model.js";
 import { LOG_TIMELINE_STYLES, pauseTimeline, runStatusTimeline, type LogTimelineStage, type LogTimelineSubstep } from "../../../src/dashboard/surfaces/run-detail/logs/log-timeline-model.js";
@@ -197,6 +198,7 @@ const parkedWrite = (decision: Readonly<Record<string, unknown>> = {}) => RunDet
   payload: { ...FIXTURE_PARKED_WRITE, runId: RUN, runAttempt: ATTEMPT, native: PARKED_NATIVE, decision: { ...FIXTURE_PARKED_WRITE.decision, ...decision } } });
 const answer = { optionId: "saved", label: "Saved", at: AT, actor: { kind: "person" } };
 const FINALIZE: ServedStep = ["finalize", "pending", { finish: "pending" }];
+const WITHOUT_SAVE: ServedRun = { status: "blocked", steps: [APPROVE, TERMINATIONS, ["ucpath", "active", { open: "active" }]], events: REACHED_UCPATH };
 
 function submitting(recorded: "active" | "done" | "failed", status: ServedRun["status"] = "blocked"): ServedRun {
   return { status, steps: [APPROVE, TERMINATIONS, ["ucpath", recorded, { open: "done", save: recorded }], FINALIZE],
@@ -247,8 +249,14 @@ describe("a blocked run's timeline while a write waits for its answer", () => {
   });
 
   it("does not mark another step when the parked step is not in the timeline", () => {
-    const run: ServedRun = { status: "blocked", steps: [APPROVE, TERMINATIONS, ["ucpath", "active", { open: "active" }]], events: REACHED_UCPATH };
-    assert.deepEqual(labelsOf(logsOf(run, [parkedWrite()]).timeline), { approve: "Partly recorded", terminations: "Done", ucpath: "In progress" });
+    const served = timelineOf({ ...WITHOUT_SAVE, ended: true });
+    assert.deepEqual(labelsOf(served), { approve: "In progress", terminations: "Done", ucpath: "In progress" });
+    const shown = passedStages(served, servedDetail(WITHOUT_SAVE), PARKED_NATIVE.nodeId);
+    assert.deepEqual(labelsOf(shown), { approve: "Partly recorded", terminations: "Done", ucpath: "In progress" });
+  });
+
+  it("refuses a parked write whose step is not in the timeline", () => {
+    assert.throws(() => logsOf(WITHOUT_SAVE, [parkedWrite()]), { code: "LOGS_IDENTITY_REFUSED", message: "RUN_LOG_NODE_CATEGORY_MISSING" });
   });
 
   it.each([
