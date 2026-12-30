@@ -473,13 +473,13 @@ it("resets external downloads once after stopping between upgrade and adoption",
           backup = storageTree(directory);
           return;
         }
-        assert.ok(stopped);
+        assert.ok(stopped?.history?.command && stopped.history.audit);
         assert.deepEqual(before, stage === "adopt" ? stopped : adopted);
         assert.deepEqual(storageTree(directory), backup);
         if (stage === "adopt") assertSettingsWrites(() => adoptDisposableCopy(machine), 2, 1);
         else assertAdoptionAttempts(machine, 0);
         mount(machine);
-        const after = readActive(machine, profileId);
+        const after = withPerson(machine, profileId, person => activeState(person, stopped?.history));
         assert.equal(after.saved.paths?.downloadsDir, undefined);
         assert.equal(after.paths.downloadsDir, join(machine.stateRoot, "profiles", profileId, "files", "downloads"));
         assert.equal(after.revision, stopped.revision + 1);

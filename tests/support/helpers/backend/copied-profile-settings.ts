@@ -78,17 +78,26 @@ export function holdAdmission(person: RuntimeAdmission, reason: "shutdown" | "up
   } finally { authority.close(); }
 }
 
-export function activeState(person: RuntimeAdmission) {
+function currentHistory(repositories: AuthorityRepositories) {
+  const current = repositories.settingsCurrent.get();
+  return current && {
+    current,
+    command: repositories.commands.getSettingsHistory(current.commandId),
+    audit: repositories.commandAudits.findSettingsHistory(current.commandId),
+  };
+}
+
+export function activeState(person: RuntimeAdmission, original?: ReturnType<typeof currentHistory>) {
   const { authority } = openSettings(person);
   try {
     return authority.withAuthorityReadSnapshot(() => {
       const saved = readBootSettings(authority.authority);
-      const current = authority.authority.settingsCurrent.get();
-      const history = current && {
-        current,
-        command: authority.authority.commands.getSettingsHistory(current.commandId),
-        audit: authority.authority.commandAudits.findSettingsHistory(current.commandId),
-      };
+      const history = currentHistory(authority.authority);
+      if (original) {
+        const { commandId } = original.current;
+        assert.deepEqual(authority.authority.commands.getSettingsHistory(commandId), original.command);
+        assert.deepEqual(authority.authority.commandAudits.findSettingsHistory(commandId), original.audit);
+      }
       return { history, paths: activeSettingsConfig(authority.authority).paths, saved: saved.settings, revision: saved.revision,
         active: authority.authority.runtimeConfig.get(), admission: authority.authority.runs.admission(),
         upgrades: authority.custody.readProfileResourceCustody().upgrades, runs: authority.authority.runs.listNonTerminal() };
