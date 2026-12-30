@@ -414,7 +414,7 @@ it.each(["logout request", "sign-out"] as const)("finishes the deletion after a 
   assert.deepEqual(f.machine.readProfileRegistry().profiles, []);
 });
 
-type LogoutFault = "before" | "after" | "ready";
+type LogoutFault = "intent" | "before" | "after" | "ready";
 type LogoutPhase = "prepared" | "commit-intent" | "done";
 
 function logoutRecord(f: Fixture) {
@@ -432,7 +432,12 @@ async function startWithFailingLogout(f: Fixture, record: string, phase: LogoutP
     } });
   await stop();
   assert.ok(typeof result === "string");
-  const report = z.strictObject({ result: z.string(), hits: z.number().int().nonnegative(), commits: z.number().int().nonnegative() }).parse(JSON.parse(result));
+  const count = z.number().int().nonnegative();
+  const report = z.strictObject({ result: z.string(), hits: count, commits: count, rollbacks: count }).parse(JSON.parse(result));
+  if (fault === "intent") {
+    assert.equal(report.hits, start === 1 ? 1 : 0);
+    assert.equal(report.rollbacks, start === 1 ? 1 : 0);
+  }
   if (phase !== "prepared") assert.equal(report.hits, 1);
   const committed = fault === "after" || (fault === "ready" && start === 1);
   assert.equal(report.commits, committed ? 1 : 0);
@@ -458,6 +463,29 @@ it("opens the workspace at the second start while the logout keeps failing", asy
   assertWithdrawn(f, active.profileId);
   const { active: opened } = await openWorkspace(await f.open());
   assert.deepEqual([opened.profileId, opened.deletionNotice?.reason], [active.profileId, "storage-full"]);
+});
+
+it("withdraws after native rollback when logout commit intent cannot be published", async () => {
+  const f = await deletionFixture(), active = await stopDeletion(f, "intent");
+  const intent = AccountDeletionIntentSchema.parse(JSON.parse(readFileSync(f.journal, "utf8")));
+  const record = await refuseAtLogout(f, "prepared", "intent");
+  const logout = LogoutOperationSchema.parse(JSON.parse(readFileSync(record, "utf8")));
+  assert.deepEqual([logout.operationId, logout.profileId, logout.sessionGeneration], [intent.operationId, active.profileId, active.epoch]);
+  const publication = join(f.control, "profile-publication.json");
+  assert.equal(existsSync(publication), false);
+  const notice = readAccountDeletionNotice(f.control);
+  assert.ok(notice);
+  assert.deepEqual([notice.operationId, notice.installationId, notice.profileId, notice.reason],
+    [intent.operationId, intent.installationId, active.profileId, "storage-full"]);
+  for (let start = 2; start <= 3; start += 1) {
+    assert.equal(await startWithFailingLogout(f, record, "prepared", { fault: "intent", start }), "opened");
+    assert.deepEqual([record, publication, f.journal].map(path => existsSync(path)), [false, false, false]);
+    assert.deepEqual(readAccountDeletionNotice(f.control), notice);
+  }
+  await f.restart();
+  assertWithdrawn(f, active.profileId);
+  const { active: opened } = await openWorkspace(await f.open());
+  assert.deepEqual([opened.profileId, opened.deletionNotice?.noticeId, opened.deletionNotice?.reason], [active.profileId, intent.operationId, "storage-full"]);
 });
 
 it("records no withdrawal when the logout may have been saved", () => checkLogoutRefusal("before"));

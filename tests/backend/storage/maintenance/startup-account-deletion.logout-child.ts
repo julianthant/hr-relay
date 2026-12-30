@@ -4,20 +4,33 @@ export const failingStart = `
   import { basename, dirname, join } from "node:path";
   import { DatabaseSync } from "node:sqlite";
   import { initializeRegisteredPersonStores } from "./src/backend/app/composition/startup-person-stores.ts";
+  import { acquireEntrypointAdmission } from "./src/backend/storage/admission/bootstrap-admission.ts";
+  import { readAccountDeletionNotice } from "./src/backend/storage/maintenance/interrupted-account-deletion.ts";
   import { RuntimeLifetimeLock } from "./src/backend/storage/admission/lifetime-lock.ts";
   const [root, logout, phase, statement, fault] = process.argv.slice(1);
   const exec = DatabaseSync.prototype.exec;
   const writers = new WeakSet();
-  let hits = 0, commits = 0;
+  const sourcePath = profileId => join(dirname(logout), "..", "..", "profiles", profileId, "state.db");
+  let hits = 0, commits = 0, rollbacks = 0, writer, faultedWriter;
   const full = () => Object.assign(new Error("synthetic full disk"), { code: "ENOSPC" });
-  if (fault === "ready") {
+  if (fault === "ready" || fault === "intent") {
     const publication = join(root, ".tracker", "control", "profile-publication.json");
     const rename = fs.renameSync;
     fs.renameSync = (stage, target) => {
       if (String(target) === publication && existsSync(logout)) {
         const operation = JSON.parse(readFileSync(logout, "utf8"));
         const pending = JSON.parse(readFileSync(stage, "utf8"));
-        if (operation.kind === "logout" && operation.operationId + ".json" === basename(logout) && operation.settlement?.phase === "done"
+        const next = pending.operation?.operation;
+        if (fault === "intent" && operation.kind === "logout" && operation.operationId + ".json" === basename(logout)
+          && operation.settlement?.phase === "prepared" && pending.kind === "profile" && pending.operation?.kind === "write"
+          && next?.kind === "logout" && next.operationId === operation.operationId && next.profileId === operation.profileId
+          && next.sessionGeneration === operation.sessionGeneration && next.settlement?.phase === "commit-intent") {
+          if (!writer?.isTransaction || writer.location() !== sourcePath(operation.profileId)) throw new Error("missing source transaction");
+          faultedWriter = writer;
+          hits += 1;
+          throw full();
+        }
+        if (fault === "ready" && operation.kind === "logout" && operation.operationId + ".json" === basename(logout) && operation.settlement?.phase === "done"
           && pending.kind === "profile" && !Object.hasOwn(pending, "operation")
           && pending.document.profiles.some(row => row.profileId === operation.profileId && row.lifecycle === "ready")) {
           hits += 1;
@@ -29,12 +42,26 @@ export const failingStart = `
     syncBuiltinESMExports();
   }
   DatabaseSync.prototype.exec = function (sql) {
-    if (phase !== "prepared" && sql === "BEGIN IMMEDIATE" && existsSync(logout)) {
-      const { profileId } = JSON.parse(readFileSync(logout, "utf8"));
-      const source = join(dirname(logout), "..", "..", "profiles", profileId, "state.db");
+    if ((phase !== "prepared" || fault === "intent") && sql === "BEGIN IMMEDIATE" && existsSync(logout)) {
+      const operation = JSON.parse(readFileSync(logout, "utf8"));
       const result = exec.call(this, sql);
-      if (this.location() === source) writers.add(this);
+      if (this.location() === sourcePath(operation.profileId)) {
+        if (fault !== "intent") writers.add(this);
+        else if (operation.settlement?.phase === "prepared") writer = this;
+      }
       return result;
+    }
+    if (fault === "intent") {
+      if (this === writer && (sql === "COMMIT" || sql === "ROLLBACK")) {
+        if (!this.isTransaction) throw new Error("missing logout transaction");
+        exec.call(this, sql);
+        if (this.isTransaction !== false) throw new Error("logout transaction still active");
+        if (sql === "COMMIT") commits += 1;
+        else if (this === faultedWriter) rollbacks += 1;
+        writer = undefined;
+        return;
+      }
+      return exec.call(this, sql);
     }
     const candidate = sql === statement && (phase === "prepared" || writers.has(this) && this.isTransaction);
     const intent = candidate && existsSync(logout) ? JSON.parse(readFileSync(logout, "utf8")) : undefined;
@@ -42,8 +69,7 @@ export const failingStart = `
     if (current === phase || fault === "ready" && current === "commit-intent") {
       if (fault !== "ready") hits += 1;
       if (fault === "after" || fault === "ready") {
-        const source = join(dirname(logout), "..", "..", "profiles", intent.profileId, "state.db");
-        if (sql !== "COMMIT" || intent.operationId + ".json" !== basename(logout) || this.location() !== source) {
+        if (sql !== "COMMIT" || intent.operationId + ".json" !== basename(logout) || this.location() !== sourcePath(intent.profileId)) {
           throw new Error("unexpected logout intent");
         }
         exec.call(this, sql);
@@ -61,6 +87,12 @@ export const failingStart = `
   let result = "opened";
   try { await initializeRegisteredPersonStores(root, lifetime, { primaryDisplay: null }); }
   catch (error) { result = String(error.code); }
-  console.log(JSON.stringify({ result, hits, commits }));
+  if (fault === "intent" && result === "opened") {
+    const notice = readAccountDeletionNotice(join(root, ".tracker", "control"));
+    const machine = acquireEntrypointAdmission(root, "exclusive", lifetime);
+    try { machine.profiles.admitProfile(notice.profileId).release(); }
+    finally { machine.release(); }
+  }
+  console.log(JSON.stringify({ result, hits, commits, rollbacks }));
   setInterval(() => {}, 1_000);
 `;
