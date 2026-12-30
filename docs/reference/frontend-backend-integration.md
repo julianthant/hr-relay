@@ -157,6 +157,13 @@ A failure without a short title reads "Open Logs for the cause", and a question 
 It is absent for Duo and for a paused run, because the card shows Needs Duo or Paused itself.
 `liveMessage` keeps the full sentence.
 
+`QueueSurfaceWire.childrenReady` is `true` on a Running row whose children satisfy their join while the
+parent is still queued for a worker. The day wire and Queue updates take it from the child join and the
+parent's claim. It is absent while a child is pending, blocked or unproven, while a worker holds the parent,
+when the parent is paused or cancelling, and after the handoff is consumed or the run ends. `pipeline` keeps the
+child step `active`. The Queue card uses the field only to leave out that step's name. Canonical row
+reads omit the field.
+
 `QueueSurfaceWire.outcome` is an optional `{ label, tone }` value with tone `success`, `warning`, or `neutral`. The backend projects it only for a `done` run with a verified `completion.terminal-result` receipt. The receipt must match the Queue row's run, trace, attempt, workflow, descriptor, and config identities. A declared workflow outcome must match a satisfied, unredacted fact at the declared field path. A missing receipt, unverified result, or absent or unvalidated fact leaves the outcome unset. A mismatched identity or undeclared raw value throws a projection error. Served Queue wiring maps canonical outcomes by run ID to UI2's existing badge. Rows without an outcome keep the lifecycle badge.
 
 ## Component intent and wiring acceptance
@@ -426,7 +433,7 @@ Cancelling and has no `childWait` marker. A queued run can also show Running, so
 cannot tell the dashboard that a worker has started the next step.
 
 Ship the dashboard and backend together. Strict clients reject run details and run panels that
-include either field if the client does not recognize it.
+include either field, and Queue rows that include `childrenReady`, if the client does not recognize it.
 
 Run detail may serve a `childRetry` action for the current failed OCR child while its unapproved
 parent can join it or qualifies for an authenticated read-only refresh from review or completion.

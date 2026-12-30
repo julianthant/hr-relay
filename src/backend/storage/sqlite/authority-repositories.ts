@@ -162,7 +162,7 @@ type DependencyRepository = Readonly<{
   evidence(parentRunId: string, nodeId: string): ReturnType<typeof readDelegationEvidence>;
   continuedEvidence(parentRunId: string, nodeId: string, edgeId: string): ReturnType<AuthenticatedRunContinuation["delegation"]>;
   readiness(parentRunId: string, intent: "join" | "cancel"): DelegationReadiness;
-  waitState(parentRunId: string, view?: "timeline"): (import("../../../models/run/summary.js").DelegationWaitState & { consumedHandoff?: true }) | null;
+  waitState(parentRunId: string, view?: "timeline"): (import("../../../models/run/summary.js").DelegationWaitState & { consumedHandoff?: true; childrenReady?: true }) | null;
   wait(parentRunId: string, descriptor: AnyWorkflowDescriptor): ReturnType<typeof readDelegationWait>;
 }>;
 

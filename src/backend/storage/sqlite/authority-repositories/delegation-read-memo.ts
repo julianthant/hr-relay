@@ -38,6 +38,11 @@ function readGroup(connection: MemoConnection, state: MemoState, manifest: Deleg
   return structuredClone(memoizedDelegationGroup(memo, manifest) ?? connection.delegation.authenticateDelegationGroup(manifest, new Set(), memo));
 }
 
+function handoffFact(parent: RunRecord, generation: number | undefined): Pick<NonNullable<WaitRead>, "consumedHandoff" | "childrenReady"> {
+  if (generation === undefined || parent.pause !== undefined || parent.cancelRequested === true) return {};
+  return parent.claimGeneration > generation ? { consumedHandoff: true } : { childrenReady: true };
+}
+
 function snapshotWait(connection: MemoConnection, state: MemoState, run: RunRecord | string): WaitRead {
   const runId = typeof run === "string" ? run : run.envelope.runId;
   const cached = state.snapshot?.waits.get(runId);
@@ -46,9 +51,7 @@ function snapshotWait(connection: MemoConnection, state: MemoState, run: RunReco
   if (parent === undefined) throw new Error("delegation-parent-unavailable");
   const proof = connection.delegation.readDelegationWaitState(parent);
   const wait: WaitRead = proof === null ? null : {
-    nodeId: proof.nodeId, state: proof.state,
-    ...(proof.handoffGeneration !== undefined && parent.claimGeneration > proof.handoffGeneration
-      && parent.pause === undefined && parent.cancelRequested !== true ? { consumedHandoff: true } : {}),
+    nodeId: proof.nodeId, state: proof.state, ...handoffFact(parent, proof.handoffGeneration),
   };
   state.snapshot?.waits.set(runId, wait);
   return wait;

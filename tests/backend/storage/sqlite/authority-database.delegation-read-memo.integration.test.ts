@@ -38,3 +38,34 @@ it("delegation invocation reads inside a transaction follow its writes and forge
   });
   assert.deepEqual(f.database.authority.lifecycleJournal.listDelegationInvocations(parentRunId), committed);
 });
+
+it("proves ready children only for an unpaused parent that no worker has claimed since", async () => {
+  const world = createDelegationExecutionWorld(childSettledObservationModules);
+  cleanups.push(world.cleanup);
+  const f = await world.fixture();
+  const { runId } = f.run.envelope;
+  const { dependencies, runs } = f.database.authority;
+  const command = (type: "pause" | "resume") => {
+    const run = runs.get(runId);
+    assert.ok(run);
+    assert.equal(f.execution.kernel.execute({ commandId: randomUUID(), family: "run", type, source: "dashboard", requestedBy: "local-operator",
+      requestedAt: f.clock.now().toISOString(), target: { runId, expectedVersion: run.version } }).state, "applied");
+  };
+  assert.equal((await f.execution.step(f.run, world.SIGNAL)).outcome.state, "yielded-delegation");
+  assert.equal((await f.execution.step(f.run, world.SIGNAL)).outcome.state, "done");
+  assert.equal(dependencies.readiness(runId, "join").state, "waiting");
+  assert.deepEqual(dependencies.waitState(runId, "timeline"), { nodeId: "members", state: "running" });
+
+  assert.equal((await f.execution.step(f.run, world.SIGNAL)).outcome.state, "done");
+  assert.equal(dependencies.readiness(runId, "join").state, "ready");
+  assert.deepEqual(dependencies.waitState(runId, "timeline"), { nodeId: "members", state: "running", childrenReady: true });
+  assert.deepEqual(dependencies.waitState(runId), { nodeId: "members", state: "running" });
+  command("pause");
+  assert.deepEqual(dependencies.waitState(runId, "timeline"), { nodeId: "members", state: "running" });
+  command("resume");
+  assert.deepEqual(dependencies.waitState(runId, "timeline"), { nodeId: "members", state: "running", childrenReady: true });
+
+  assert.equal((await f.execution.step(f.run, world.SIGNAL)).outcome.state, "done");
+  assert.equal(runs.get(runId)?.lifecycle.state, "terminal");
+  assert.equal(dependencies.waitState(runId, "timeline"), null);
+});

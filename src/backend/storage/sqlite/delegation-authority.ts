@@ -446,7 +446,7 @@ export function readDelegationWaitState(repositories: AuthorityRepositories, par
   const nodeId = wait?.nodeId ?? continued?.group.invocation.nodeId ?? refresh.nodeId;
   if (nodeId === undefined) return null;
   const readiness = readDelegationReadiness(repositories, parent.envelope.runId, parent.cancelRequested === true ? "cancel" : "join");
-  const handoffGeneration = wait !== undefined || readiness.state !== "ready" ? undefined : refresh.generation;
+  const handoffGeneration = readiness.state !== "ready" ? undefined : wait === undefined ? refresh.generation : parent.claimGeneration;
   return { nodeId, state: readiness.state === "blocked" ? "blocked" as const : "running" as const, handoffGeneration };
 }
 

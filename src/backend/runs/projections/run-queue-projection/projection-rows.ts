@@ -275,6 +275,10 @@ function cancellationFields({ run, deps }: QueueRowInput, row: PreparedRow) {
   return { cancelledBy: cancelledBy(run), ...(needsAnswer ? { needsSaveAnswer: true } : {}) };
 }
 
+function readyChildren({ status, delegationWait }: PreparedRow) {
+  return status === "running" && delegationWait?.childrenReady === true ? { childrenReady: true } : {};
+}
+
 function rowPresentation(input: QueueRowInput, row: PreparedRow) {
   const { run, read } = input;
   const { descriptor, receipt, displayName, status, operatorWait, reviewAvailable } = row;
@@ -294,6 +298,7 @@ function rowPresentation(input: QueueRowInput, row: PreparedRow) {
     liveMessage: rowMessage(input, row),
     ...(line === undefined ? {} : { cardLine: line }),
     ...rowChecklist(input, row),
+    ...readyChildren(row),
     panelKind: panelKindOf(run.envelope.shape, reviewAvailable),
     availableSections: ["logs",
       ...(reviewAvailable ? ["review"] : []),
