@@ -1,25 +1,21 @@
 import assert from "node:assert/strict";
-import { createHmac, randomUUID } from "node:crypto";
+import { randomUUID } from "node:crypto";
 import { existsSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import { it, vi } from "vitest";
 import {
-  commitStore, inspectStartupStore, inspectStoppedStore, prepareStoreUpgrade, requireStoreWitness, storeOwner,
+  commitStore, inspectStoppedStore, prepareStoreUpgrade, requireStoreWitness, storeOwner,
 } from "../../../../src/backend/storage/admission/stopped-store-witness.js";
 import * as privatePath from "../../../../src/backend/storage/private-path.js";
 import { readIntPragma, readMetaRow } from "../../../../src/backend/storage/sqlite/authority-connection.js";
-import { authorityContentFingerprint, inspectNativeAuthority, normalizedNativeSchema } from "../../../../src/backend/storage/sqlite/authority-inspection.js";
+import { inspectNativeAuthority, normalizedNativeSchema } from "../../../../src/backend/storage/sqlite/authority-inspection.js";
 import { applyAuthorityMigrationsAfter } from "../../../../src/backend/storage/sqlite/authority-upgrades.js";
 import { CURRENT_AUTHORITY_SCHEMA_VERSION } from "../../../../src/backend/storage/sqlite/migrations.js";
 import { readFenceTree } from "../../../../src/backend/storage/sqlite/restore-fence-digest.js";
-import { captureRestoreWriteFenceProof } from "../../../../src/backend/storage/sqlite/restore-write-fences.js";
-import { canonicalJsonStringify } from "../../../../src/rules/validation/canonical-json.js";
 import { restoreSchema56LogTables } from "../../../support/fixtures/storage/historical-recent-schema.js";
-import { evidenceBytes, registeredExports, registerProtectedExport, witnessFiles, witnessRefusal } from "../../../support/fixtures/storage/stopped-store-witness.js";
-import { createBoundProfileFixture, withOfflineMaintenanceSync } from "../../../support/helpers/admission-fixture.js";
-
-type ProfileFixture = Awaited<ReturnType<typeof createBoundProfileFixture>>;
+import { evidenceBytes, registeredExports, registerProtectedExport, signedPredecessor, witnessRefusal } from "../../../support/fixtures/storage/stopped-store-witness.js";
+import { type BoundProfileStorageFixture, createBoundProfileFixture } from "../../../support/helpers/admission-fixture.js";
 
 it("converts a bound schema 65 v1 witness once without migration and refuses replay", async () => {
   const fixture = await createBoundProfileFixture();
@@ -62,34 +58,10 @@ it("converts a bound schema 65 v1 witness once without migration and refuses rep
   } finally { await fixture.close(); }
 });
 
-function convertPredecessor(fixture: ProfileFixture, store: ReturnType<typeof storeOwner>, image: ReturnType<typeof requireStoreWitness>) {
+function convertPredecessor(fixture: BoundProfileStorageFixture, store: ReturnType<typeof storeOwner>, image: ReturnType<typeof requireStoreWitness>) {
   const { path } = fixture;
-  const files = witnessFiles(store), key = readFileSync(files.seal);
-  const capture = () => {
-    using database = new DatabaseSync(path, { readOnly: true });
-    using proof = captureRestoreWriteFenceProof(read => read(database));
-    const meta = readMetaRow(database);
-    const predecessor = { ...image, schemaVersion: meta.schema_version, generation: meta.authority_generation, version: 1, fences: proof.digest };
-    return { predecessor, expected: readFenceTree(database).digest };
-  };
-  const { predecessor, expected } = capture();
-  assert.equal(predecessor.generation, image.generation);
-  assert.notEqual(expected, image.fences);
-  const publish = (role: "pin" | "witness", value: unknown) => {
-    const mac = createHmac("sha256", key).update(`relay:stopped-store:${role}:v1\0`).update(canonicalJsonStringify(value)).digest("hex");
-    writeFileSync(files[role], canonicalJsonStringify({ value, mac }));
-  };
-  const fingerprint = () => {
-    using database = new DatabaseSync(path, { readOnly: true });
-    return authorityContentFingerprint(database);
-  };
-  const startup = () => withOfflineMaintenanceSync(fixture.machine, () => inspectStartupStore(fixture.machine, image.profileId, {
-    schemaVersion: predecessor.schemaVersion, authorityGeneration: predecessor.generation, authorityContentFingerprint: fingerprint(),
-  }));
-  const replay = (value: typeof predecessor) => {
-    publish("pin", { current: value });
-    publish("witness", value);
-  };
+  const signed = signedPredecessor(fixture, store, image);
+  const { files, expected, predecessor, publish, startup, replay } = signed;
   writeFileSync(files.enrolled, image.profileId);
   for (const changed of [{ fences: "a".repeat(64) }, { generation: image.generation + 1 }]) {
     replay({ ...predecessor, ...changed });
@@ -127,7 +99,7 @@ function convertPredecessor(fixture: ProfileFixture, store: ReturnType<typeof st
   startup();
   assert.deepEqual(evidenceBytes(settled), beforeReopen);
   assert.deepEqual(requireStoreWitness(store, path), current);
-  return { files, expected, predecessor, current, publish, fingerprint, startup, replay };
+  return { ...signed, current };
 }
 
 it.each(["current", "schema 56", "schema 56 with a changed artifact"])("authenticates the predecessor on %s before upgrading once and refusing replay", async schema => {

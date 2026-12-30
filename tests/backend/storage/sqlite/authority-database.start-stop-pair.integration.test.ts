@@ -1,6 +1,7 @@
 import { readFenceTree } from "../../../../src/backend/storage/sqlite/restore-fence-digest.js";
 import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
+import { writeFileSync } from "node:fs";
 import { DatabaseSync, StatementSync } from "node:sqlite";
 import { it, vi } from "vitest";
 import { composeProfileActivity } from "../../../../src/backend/profiles/profile-runtime.js";
@@ -9,8 +10,10 @@ import * as witness from "../../../../src/backend/storage/admission/stopped-stor
 import { inspectStoppedStore, requireStoreWitness, storeOwner } from "../../../../src/backend/storage/admission/stopped-store-witness.js";
 import { deriveBulkChildCommand } from "../../../../src/rules/commands/command-groups.js";
 import { BulkRunCommandRequestSchema, deriveBulkRunCommandFingerprint } from "../../../../src/rules/commands/commands.js";
+import { systemClock } from "../../../../src/rules/time/clock.js";
 import { canonicalJsonStringify } from "../../../../src/rules/validation/canonical-json.js";
 import { WRITE_INTENT_ATTEMPTING } from "../../../support/fixtures/phase1c-contract-fixtures.js";
+import { registerProtectedExport, signedPredecessor } from "../../../support/fixtures/storage/stopped-store-witness.js";
 import { createBoundProfileFixture } from "../../../support/helpers/admission-fixture.js";
 import { accountingRecords } from "../../../support/helpers/backend/authority-accounting-records.js";
 import { runRecordOf, uuidOf } from "../../../support/helpers/backend/dashboard-run-seeds.js";
@@ -194,6 +197,7 @@ it("keeps the save proof and the reserved ids right from the first save through 
       commands.insert(command());
     })), { runProofs: 1, writeSummaries: 1, activity: 0, bulkParents: 1, admissions: 0 });
     assertFullProof(store, path);
+    await assertSettlement({ database: restarted, store, path }, 500);
     restarted.close();
     inspectStoppedStore(store, "stop");
 
@@ -255,6 +259,62 @@ function settleCommands(database: Harness["database"], first: number, count: num
   });
 }
 
+async function assertSettlement(
+  { database, store, path }: { database: Harness["database"]; store: ReturnType<typeof storeOwner>; path: string },
+  first: number, cold = false,
+) {
+  const before = requireStoreWitness(store, path);
+  const reads: string[] = [];
+  const counts = await countReads(() => settleCommands(database, first, 2), (sql, key) => {
+    const table = /\bFROM\s+(commands|command_audits)\b/iu.exec(sql)?.[1];
+    if (!table || / WHERE id\s*=\s*\?$/u.test(sql) || sql.endsWith(" WHERE family = 'bulk-parent'")) return;
+    if (cold && sql === `SELECT * FROM ${table} ORDER BY "id" LIMIT 256`) {
+      reads.push(table);
+      return;
+    }
+    assert.equal(sql, `SELECT * FROM ${table} WHERE "id"=?`);
+    assert.equal(typeof key, "string");
+    reads.push(`${table}:${String(key)}`);
+  });
+  const scans = cold ? 1 : 0;
+  assert.deepEqual(counts, { runProofs: scans, writeSummaries: scans, activity: 0, bulkParents: 1, admissions: 0 });
+  const expected = [first, first + 1].flatMap(seed => [
+    `commands:${uuidOf(seed)}`, `command_audits:${uuidOf(seed + 1000)}`,
+  ]);
+  if (cold) expected.push("commands", "command_audits");
+  assert.deepEqual(reads.sort(), expected.sort());
+  assert.equal(requireStoreWitness(store, path).generation, before.generation + 1);
+  assert.notEqual(assertFullProof(store, path), before.fences);
+}
+
+it("settles fresh commands and audits twice on one writer after signed schema 65 v1 conversion", async () => {
+  const fixture = await createBoundProfileFixture();
+  try {
+    const { admission, path } = fixture;
+    const store = storeOwner(admission, admission.profileBinding.profileId);
+    const image = requireStoreWitness(store, path);
+    {
+      using raw = new DatabaseSync(path);
+      registerProtectedExport(raw, randomUUID());
+    }
+    const { predecessor, files, replay, startup, expected } = signedPredecessor(fixture, store, image);
+    assert.equal(predecessor.schemaVersion, 65);
+    writeFileSync(files.enrolled, image.profileId);
+    replay(predecessor);
+    assert.deepEqual(requireStoreWitness(store, path), predecessor);
+    startup();
+    const current = requireStoreWitness(store, path);
+    assert.equal(current.version, 2);
+    assert.equal(current.generation, predecessor.generation);
+    assert.equal(current.fences, expected);
+    assert.equal(current.schemaVersion, 65);
+    using database = AuthorityDatabase.open({ path, busyTimeoutMs: 250, migrationOwner: "unit-test" }, { clock: systemClock });
+    assert.deepEqual(requireStoreWitness(store, path), current);
+    await assertSettlement({ database, store, path }, 600, true);
+    await assertSettlement({ database, store, path }, 602);
+  } finally { await fixture.close(); }
+});
+
 it("reads each changed command and audit once without scanning short or long settled histories", async () => {
   const fixture = await openStore();
   const { database, path, profile } = fixture;
@@ -266,20 +326,8 @@ it("reads each changed command and audit once without scanning short or long set
       settleCommands(database, next, added);
       const first = next + added;
       next = first + 2;
-      const before = assertFullProof(store, path);
-      const reads: string[] = [];
-      const counts = await countReads(() => settleCommands(database, first, 2), (sql, key) => {
-        const table = /\bFROM\s+(commands|command_audits)\b/iu.exec(sql)?.[1];
-        if (!table || / WHERE id\s*=\s*\?$/u.test(sql) || sql.endsWith(" WHERE family = 'bulk-parent'")) return;
-        assert.equal(sql, `SELECT * FROM ${table} WHERE "id"=?`);
-        assert.equal(typeof key, "string");
-        reads.push(`${table}:${String(key)}`);
-      });
-      assert.equal(counts.bulkParents, 1);
-      assert.deepEqual(reads.sort(), [first, first + 1].flatMap(seed => [
-        `commands:${uuidOf(seed)}`, `command_audits:${uuidOf(seed + 1000)}`,
-      ]).sort());
-      assert.notEqual(assertFullProof(store, path), before);
+      assertFullProof(store, path);
+      await assertSettlement({ database, store, path }, first);
     }
   } finally {
     await fixture.dispose();
