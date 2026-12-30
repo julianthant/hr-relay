@@ -91,7 +91,7 @@ const openMenu = (name: string | RegExp) => async (page: Page): Promise<void> =>
 };
 const openWorksheets = async (page: Page): Promise<void> => page.getByRole("button", { name: "Worksheet", exact: true }).press("Enter");
 const OPEN = (play = then(loaded, openRow(SHEET))): Pick<Scene, "play"> => ({ play });
-type Detail = "keyboard" | "grid" | "sample" | "formulas" | "columns" | "opening" | "open-failed" | "mapping-menu"
+type Detail = "keyboard" | "grid" | "sample" | "formulas" | "formulas-columns" | "columns" | "opening" | "open-failed" | "mapping-menu"
   | "mapping-saved" | "mapping-failed" | "worksheets" | "worksheets-many" | "worksheets-narrow" | "copied" | "back";
 const pickColumn = async (page: Page): Promise<void> => {
   await page.getByRole("button", { name: /column, not mapped/ }).first().click();
@@ -106,6 +106,8 @@ const DETAIL = {
   grid: scene("A spreadsheet opened", { ...OPEN(), story: { ready: '[aria-label="Preview"]' } }),
   sample: scene("A spreadsheet opened in a read-only sample", { sample: true, ...OPEN(), story: { ready: '[aria-label="Preview"]' } }),
   formulas: scene("A spreadsheet with formulas, open for reading", { server: { seed: "formulas" }, ...OPEN(), story: { ready: '[aria-label="Preview"]' } }),
+  "formulas-columns": scene("The columns of a spreadsheet with formulas, with the reason it is read-only", { server: { seed: "formulas" },
+    ...OPEN(then(loaded, openRow(SHEET), click(/^Columns/))), story: { ready: '[role="dialog"][aria-label="Columns"] >> text=/import this worksheet as a CSV file/' } }),
   columns: scene("The columns of a read-only spreadsheet open over the sheet", { sample: true,
     ...OPEN(then(loaded, openRow(SHEET), click(/^Columns/))), story: { ready: '[role="dialog"][aria-label="Columns"] >> text="Employee ID"' } }),
   opening: scene("A spreadsheet being opened", { server: { open: "never" }, ...OPEN(), story: { ready: '[aria-label="Opening Onboarding list.xlsx"]', slowFetch: { region: '[aria-label="Opening Onboarding list.xlsx"]' } } }),

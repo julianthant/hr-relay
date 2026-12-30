@@ -10,6 +10,7 @@ import { plainStepLabel } from "./log-display.js";
 import { decisionEventIds, decisionSteps } from "./run-log-decisions.js";
 import { requireNative, RunLogIdentityError, validateRunLogSnapshot, type CategoryOf, type RunLogSnapshot, type TimelineCategory, type TimelineEvent } from "./run-log-identity.js";
 import { cancelledEnding, entryWithSystem, heldSteps, reasoned, runDecisionStep, systemName, timelineState } from "./run-log-notes.js";
+import { passedStages } from "./run-log-passed-stages.js";
 import { rowSteps, type PlacedStep } from "./run-log-rows.js";
 
 const EVENT_STATE_WORD = { done: "Done", active: "Running", failed: "Failed", blocked: "Waiting", cancelled: "Cancelled", skipped: "Skipped" } as const;
@@ -155,7 +156,7 @@ export function projectRunLogs(snapshot: RunLogSnapshot, client: Pick<DashboardC
   const { categories, categoryOf } = validateRunLogSnapshot(snapshot);
   const { detail, sections } = snapshot;
   const grouped = groupSteps([...rowSteps(snapshot, client), ...decisionSteps(detail, sections), ...eventSteps(snapshot)], categoryOf);
-  const stages = categories.map(category => timelineStage(category, grouped.find(({ nodeId }) => categoryOf(nodeId) === category)?.step));
+  const stages = passedStages(categories.map(category => timelineStage(category, grouped.find(({ nodeId }) => categoryOf(nodeId) === category)?.step)), detail);
   const lastReached = stages.findLastIndex(stage => stage.state !== "pending"
     || stage.substeps.some(step => step.state !== "pending"));
   const stoppedAtFailure = detail.header.status === "failed" && stages[lastReached]?.state === "failed";

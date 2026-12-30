@@ -127,12 +127,13 @@ nav:has(> .log-strip) + [data-log-notices] ~ div > [aria-label="Run logs"] :is(h
 }
 .log-cell > .group:focus-visible { outline: 2px solid var(--ui-info); outline-offset: 2px; }
 .log-word, .log-meta { height: 1lh; white-space: nowrap; }
-.log-word > span, .log-meta > span { display: block; width: max-content; }
+.log-word > span, .log-meta > span > span { display: block; width: max-content; }
+.log-word > span, .log-cell > :not([aria-current]) .log-meta > span > span { max-width: 100%; overflow: hidden; text-overflow: ellipsis; }
+.log-meta > span { display: block; }
 .log-word > span::before { content: ""; display: inline-block; width: 6px; height: 6px; margin-right: 6px; border-radius: 50%; background: currentColor; vertical-align: 1px; }
 .log-cell[data-stage="pending"] .log-word > span::before { background: none; border: 1px solid var(--ui-stroke-control); }
 .log-word + span { height: 10px; width: 100%; border-radius: var(--radius-sm); }
 .log-cell[data-stage="completed"] > :is(:hover, :focus-visible) .log-word + span { filter: brightness(0.9); }
-.log-cell [data-wide] { visibility: hidden; }
 @container step (width < 90px) {
   .log-cell > .group { padding-inline: 0; }
   .log-word > span::before { display: none; }
@@ -143,9 +144,10 @@ nav:has(> .log-strip) + [data-log-notices] ~ div > [aria-label="Run logs"] :is(h
   visibility: inherit;
   position: absolute;
   left: 0;
+  display: flex;
   pointer-events: none;
 }
-.log-cell [aria-current] .log-word:has([data-wide]) ~ .log-meta > span::before { content: attr(data-step) " · "; }
+.log-strip:has([aria-current] [data-wide]) [aria-current] .log-meta > span::before { content: attr(data-step) " · "; white-space: pre; }
 
 .log-step-card { box-sizing: border-box; padding: 8px 12px; font-size: 12px; line-height: 18px; }
 .log-step-card p { margin: 0; }
