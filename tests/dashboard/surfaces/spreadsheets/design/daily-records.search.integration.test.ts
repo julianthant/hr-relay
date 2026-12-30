@@ -293,32 +293,72 @@ it("shows page 1 when a search is cleared after page 2 and a record arrived mean
     expect(text(host)).not.toContain("Records changed");
   }));
 
-it("moves focus from a lost pager button to Records and leaves it where the operator moved it", () =>
+const FOCUS_OUTCOMES = [
+  { outcome: "moves focus from the lost pager button to Records", moved: false },
+  { outcome: "leaves focus where the operator moved it", moved: true },
+];
+
+type FailedPageChange = {
+  host: HTMLElement; moved: boolean; hold: () => () => Promise<void>; answered?: () => Promise<void>;
+  sentence: RegExp; action: string; recovered: string; recover?: () => void;
+};
+
+async function expectFocusAfterFailedPage({ host, moved, hold, answered, sentence, action, recovered, recover }: FailedPageChange) {
+  const section = host.querySelector<HTMLElement>('section[aria-label="Daily records"]');
+  const search = host.querySelector<HTMLElement>('input[aria-label="Search records"]');
+  if (!section || !search) throw new Error("the Records page has no section or search field");
+  const focus = vi.spyOn(section, "focus");
+  const release = hold();
+  const next = [...host.querySelectorAll("button")].find(button => button.textContent === "Next");
+  await act(async () => next?.focus());
+  await act(async () => next?.click());
+  expectLoading(host);
+  expect(document.activeElement === next).toBe(true);
+  if (moved) await act(async () => search.focus());
+  expect(document.activeElement === (moved ? search : next)).toBe(true);
+  expect(focus.mock.calls).toEqual([]);
+  await release();
+  await answered?.();
+  await vi.waitFor(() => expect(alertText(host)).toMatch(sentence));
+  expect(next?.isConnected).toBe(false);
+  expect(names(host)).toEqual([]);
+  expect(document.activeElement === (moved ? search : section)).toBe(true);
+  expect(focus.mock.calls).toEqual(moved ? [] : [[{ preventScroll: true }]]);
+  recover?.();
+  await pressButton(host, action);
+  await vi.waitFor(() => expect(text(host)).toContain(recovered));
+  expect(alertText(host)).toBeUndefined();
+  expect(document.activeElement === section).toBe(true);
+}
+
+it.each(FOCUS_OUTCOMES)("$outcome when a record arrives before a page change, and Refresh shows it on page 1", ({ moved }) =>
+  withSearchableRecords(async ({ host, exchanges, arrive, hold, downloads }) => {
+    await vi.waitFor(() => expect(text(host)).toContain(`1–100 of ${RECORDS_ON_FILE}`));
+    const reads = exchanges.length;
+    arrive();
+    await expectFocusAfterFailedPage({
+      host, moved, hold, sentence: /^Records changed/u, action: "Refresh", recovered: `1–100 of ${RECORDS_ON_FILE + 1}`,
+      answered: async () => {
+        await vi.waitFor(() => expect(exchanges.length).toBeGreaterThanOrEqual(reads + 2));
+        await vi.waitFor(() => expect(exchanges).toHaveLength(reads + 3));
+      },
+    });
+    expect(names(host)).toHaveLength(100);
+    expect(names(host)[0]).toBe("Example, Person 950");
+    const asked = exchanges.slice(reads).map(({ url }) => new URL(url).searchParams);
+    expect(asked.map(query => [query.get("offset"), query.has("selectionDigest")])).toEqual([
+      ["100", true], ["100", true], ["100", true], [null, false],
+    ]);
+    expect(exchanges.filter(({ method }) => method !== "GET")).toEqual([]);
+    expect(downloads).toHaveLength(0);
+  }));
+
+it.each(FOCUS_OUTCOMES)("$outcome when a page change cannot load, and Retry shows page 1", ({ moved }) =>
   withServerDay("2026-12-21", "2026-12-21", async ({ host, server, hold }) => {
     await vi.waitFor(() => expect(text(host)).toContain("1–100 of 101"));
-    const section = host.querySelector<HTMLElement>('section[aria-label="Daily records"]');
-    const search = host.querySelector<HTMLElement>('input[aria-label="Search records"]');
-    if (!section || !search) throw new Error("the Records page has no section or search field");
-    const focus = vi.spyOn(section, "focus");
-    for (const moved of [false, true]) {
-      focus.mockClear();
-      server("2026-12-21", true);
-      const release = hold();
-      const next = [...host.querySelectorAll("button")].find(button => button.textContent === "Next");
-      await act(async () => next?.focus());
-      await act(async () => next?.click());
-      expectLoading(host);
-      expect(document.activeElement === next).toBe(true);
-      if (moved) await act(async () => search.focus());
-      await release();
-      await vi.waitFor(() => expect(alertText(host)).toMatch(/^Could not load records/u));
-      expect(next?.isConnected).toBe(false);
-      expect(names(host)).toEqual([]);
-      expect(document.activeElement === (moved ? search : section)).toBe(true);
-      expect(focus.mock.calls).toEqual(moved ? [] : [[{ preventScroll: true }]]);
-      server("2026-12-21");
-      await pressButton(host, "Retry");
-      await vi.waitFor(() => expect(text(host)).toContain("1–100 of 101"));
-      expect(document.activeElement === section).toBe(true);
-    }
+    server("2026-12-21", true);
+    await expectFocusAfterFailedPage({
+      host, moved, hold, sentence: /^Could not load records/u, action: "Retry", recovered: "1–100 of 101",
+      recover: () => server("2026-12-21"),
+    });
   }));
