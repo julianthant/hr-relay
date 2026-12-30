@@ -29,26 +29,27 @@ function rowGeometry(label: Locator) {
   });
 }
 
-async function checkTooltipClearance(action: Locator) {
-  const tooltip = action.page().getByRole("tooltip", { name: "Search Smart HR Transactions", exact: true });
+async function checkTooltipClearance(action: Locator, name = "Search Smart HR Transactions") {
+  const tooltip = action.page().getByRole("tooltip", { name, exact: true });
   await expect(tooltip).toBeVisible();
   await expect(tooltip).toBeInViewport({ ratio: 1 });
   await expect(tooltip).toHaveCSS("opacity", "1");
+  await expect(action.page().getByRole("tooltip")).toHaveCount(1);
   await expect(action).toHaveCSS("opacity", "1");
   const tip = await tooltip.boundingBox();
   const plus = await action.boundingBox();
   if (!tip || !plus) throw new Error("Missing workflow tooltip or Start run target");
   const row = await action.locator("..").boundingBox();
   if (!row) throw new Error("Missing workflow row");
-  expect(Math.round(tip.x - row.x - row.width), "The full name sits outside the row").toBe(8);
+  expect(Math.round(tip.x - row.x - row.width), "The hover label sits outside the row").toBe(8);
   expect(tip.x).toBeGreaterThan(plus.x + plus.width);
   expect(tip.y).toBeLessThan(plus.y + plus.height);
   expect(tip.y + tip.height).toBeGreaterThan(plus.y);
   const workflows = action.page().getByRole("navigation", { name: "Workflows" });
-  for (const name of ["Person Lookup", "OnBase Document Lookup"]) {
-    const neighbor = await workflows.getByRole("button", { name, exact: true }).boundingBox();
-    if (!neighbor) throw new Error(`Missing adjacent workflow ${name}`);
-    expect(tip.x, `The full name clears ${name}`).toBeGreaterThan(neighbor.x + neighbor.width);
+  for (const workflow of ["Person Lookup", "OnBase Document Lookup"]) {
+    const neighbor = await workflows.getByRole("button", { name: workflow, exact: true }).boundingBox();
+    if (!neighbor) throw new Error(`Missing adjacent workflow ${workflow}`);
+    expect(tip.x, `${name} clears ${workflow}`).toBeGreaterThan(neighbor.x + neighbor.width);
   }
 }
 
@@ -61,7 +62,7 @@ async function checkHover(label: Locator, action: Locator) {
   expect(idle).toMatchObject({ clipped: true, gap: 8, overlap: false, target: [24, 24] });
   for (const control of [label, action]) {
     await control.hover();
-    if (control === label) await checkTooltipClearance(action);
+    await checkTooltipClearance(action, control === label ? undefined : "Start run: Search Smart HR Transactions");
     await expect(action).toHaveCSS("opacity", "1");
     expect(await rowGeometry(label)).toEqual(idle);
   }
