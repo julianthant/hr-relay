@@ -119,6 +119,7 @@ it("keeps a lost password save above a timekeeper change that could not be confi
   const [held] = rows();
   assert.ok(held);
   assert.equal(rows().length, 1, "unavailable credentials add no second row to the hold");
+  assert.equal(held.textContent, "Could not confirm the save");
   await act(async () => button("Edit timekeeper name").click());
   const input = document.querySelector<HTMLInputElement>('[role="dialog"] input');
   assert.ok(input);
@@ -128,7 +129,7 @@ it("keeps a lost password save above a timekeeper change that could not be confi
   });
   await act(async () => overlayButton("Save").click());
   await act(async () => { await vi.advanceTimersByTimeAsync(3000); });
-  assert.deepEqual(rows().map(row => row.textContent), ["Could not confirm the save", "Could not confirm the save"]);
+  assert.deepEqual(rows().map(row => row.textContent), ["Could not confirm the credential save", "Could not confirm the settings save"]);
   assert.equal(rows()[0] === held, true);
   assert.equal(page.querySelector('[aria-label="Retry"]') === null, true);
   assert.equal(button("Edit UCSD password").disabled, true);

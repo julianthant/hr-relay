@@ -123,7 +123,10 @@ function settingsProblem(editor: ReturnType<typeof useEditableSettings>, problem
 
 function settingsFailures(editor: ReturnType<typeof useEditableSettings>, problem: ReturnType<typeof useSettingsSaveProblem>, account: boolean): readonly SaveFailure[] {
   const hold = credentialHold(editor);
-  return hold ? [hold, settingsProblem(editor, problem, false)] : [settingsProblem(editor, problem, account)];
+  if (!hold) return [settingsProblem(editor, problem, account)];
+  const other = settingsProblem(editor, problem, false);
+  if (hold.title !== other.title) return [hold, other];
+  return [{ ...hold, title: "Could not confirm the credential save" }, { ...other, title: "Could not confirm the settings save" }];
 }
 
 export function SettingsPage(page: SettingsPageProps) {

@@ -70,13 +70,13 @@ for (const viewport of [{ width: 1024, height: 720 }, { width: 1440, height: 900
     await page.getByRole("button", { name: "Edit UCSD password" }).click();
     await page.locator('input[name="ucpathPassword"]').fill("synthetic-input");
     await save.click();
-    await expect(rows).toHaveCount(1);
+    await expect(rows).toHaveText(["Could not confirm the save"]);
     await expect(page.getByRole("dialog")).toHaveCount(0);
     const single = await heading.boundingBox();
     await page.getByRole("button", { name: "Edit timekeeper name" }).click();
     await page.getByRole("dialog").getByRole("textbox").fill("Sample Person");
     await save.click();
-    await expect(rows).toHaveText(["Could not confirm the save", "Could not confirm the save"]);
+    await expect(rows).toHaveText(["Could not confirm the credential save", "Could not confirm the settings save"]);
     await expect(page.getByRole("dialog")).toHaveCount(0);
     const apart = async () => {
       const [hold, later] = [await rows.nth(0).boundingBox(), await rows.nth(1).boundingBox()];

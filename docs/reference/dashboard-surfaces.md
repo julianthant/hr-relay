@@ -930,8 +930,10 @@ current settings without settling that attempt. Retry appears only when a retain
 can be checked and makes one fresh read without sending the command again. It stays available
 while the original workspace cannot read the credential store, and each failed Retry is
 announced as a new row. The credential row stands above any other failed save, so an ordinary
-refusal, a conflict or an Account detail that was not saved keeps its own row. While an Account
-save waits for a refresh, both credential pencils stay locked.
+refusal, a conflict or an Account detail that was not saved keeps its own row. When neither save
+could be confirmed, the rows say “Could not confirm the credential save” and “Could not confirm
+the settings save.” While an Account save waits for a refresh, both credential pencils stay
+locked.
 
 Paths retains native pickers for ordinary document, download, and report folders. Runtime state
 and evidence roots are read-only; no location-changing action is offered. Performance and Routes retain their existing metadata/authority, and missing

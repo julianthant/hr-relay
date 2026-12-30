@@ -388,7 +388,8 @@ when it changes what the operator should do.
 - A settings save that fails is a row at the top of the page it was made on, until a later save works or
   the page changes. It stays in view while the page scrolls, and each failed try is a new row, so a screen
   reader hears it again. An unresolved credential save shows its row again on every visit until it is
-  confirmed. That row stands first, and any other failed save has its own row 8px under it. An account detail uses the same row. With Settings closed it is a toast.
+  confirmed. That row stands first, and any other failed save has its own row 8px under it. Only when both rows would read the same
+  does each name its save, credential or settings. An account detail uses the same row. With Settings closed it is a toast.
   A preference edit that lost to a newer value leaves nothing to resolve, so it is one warning toast in either place,
   unless its open shortcut editor names the change itself. An edit is not lost, and shows nothing, when the newer value is the same.
 - Logs that cannot be read show only "Could not load logs" under its icon, in the middle of the panel below the header, whether or not an earlier read worked: no log line,
