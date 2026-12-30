@@ -1,12 +1,15 @@
-import { useEffect, useState } from "react";
+import { useEffect, useState, type ReactNode } from "react";
 import {
   DropdownMenu, DropdownMenuContent, DropdownMenuSub, DropdownMenuSubContent, DropdownMenuSubTrigger, DropdownMenuTrigger,
 } from "../../../../../../src/dashboard/ds/primitives/dropdown-menu.js";
-import { Button, Calendar, ChoicePicker, Dialog, DialogBody, DialogContent, DialogTrigger, IconButton, Notice, Select } from "../../../../../../src/dashboard/ds/ui.js";
+import {
+  Button, Calendar, ChoicePicker, Dialog, DialogBody, DialogContent, DialogTrigger, IconButton, Notice, Popover, PopoverContent, PopoverTrigger, Select,
+} from "../../../../../../src/dashboard/ds/ui.js";
 import { useToasts } from "../../../../../../src/dashboard/ds/primitives/toast-model.js";
 import { LinkedRunsButton } from "../../../../../../src/dashboard/surfaces/run-detail/linked-runs.js";
 import { SessionsView } from "../../../../../../src/dashboard/surfaces/sessions/sessions-view.js";
 import { QueueMemberTargetSchema } from "../../../../../../src/models/dashboard/projection.js";
+import { StoryFrame } from "./story-frame.js";
 
 export function ToastOverSessions() {
   const { toast } = useToasts();
@@ -107,3 +110,36 @@ export function LongOptions() {
     </form>
   </div>;
 }
+
+function PopoverOverPage({ children, held = false }: { children: ReactNode; held?: boolean }) {
+  return <StoryFrame>
+    <Popover defaultOpen>
+      <PopoverTrigger asChild><Button>Opener</Button></PopoverTrigger>
+      <PopoverContent title="Planted popover" hideTitle hideClose onEscapeKeyDown={event => { if (held) event.preventDefault(); }}>{children}</PopoverContent>
+    </Popover>
+    <Button>Behind</Button>
+    <button type="button" tabIndex={-1}>Skipped behind</button>
+  </StoryFrame>;
+}
+
+export const POPOVER_PROBES = {
+  "popover-over-page": {
+    story: {
+      title: "An open popover with faults of its own, over a page button Tab skips",
+      render: () => <PopoverOverPage>
+        <button type="button"><svg aria-hidden width="12" height="12" /></button>
+        <button type="button" tabIndex={-1}>Skipped inside</button>
+        <label><input type="checkbox" style={{ opacity: 0 }} /><span>Ringless</span></label>
+        <Button>Last inside</Button>
+      </PopoverOverPage>,
+    },
+    finds: { "named-and-focusable": [
+      /has no name/u, /"Skipped inside" cannot be reached with the keyboard/u, /"Ringless" shows no focus ring/u,
+      /"Skipped behind" cannot be reached with the keyboard/u, /^(?![\s\S]*(?:"Opener"|"Behind"|"Last inside"|Escape))/u,
+    ] },
+  },
+  "popover-holds-escape": {
+    story: { title: "An open popover that ignores Escape", render: () => <PopoverOverPage held><Button>Inside</Button></PopoverOverPage> },
+    finds: { "named-and-focusable": [/Escape did not return focus/u, /"Behind" was not checked in a popup or on the page/u, /^(?![\s\S]*"Inside")/u] },
+  },
+};

@@ -20,6 +20,19 @@ export function markPopup() {
   return { grid, nested: trigger.matches('[role^="menuitem"]'), id: panel.id };
 }
 
+export function markPopover(selector: string) {
+  const stops = [...document.querySelectorAll<HTMLElement>(selector)].filter(item => item.tabIndex >= 0 && item.checkVisibility({ visibilityProperty: true })
+    && !item.matches(':disabled, [aria-disabled="true"], [data-radix-focus-guard]') && !item.closest('[aria-hidden="true"], [inert]'));
+  if (!stops.some(item => !item.closest("[data-radix-popper-content-wrapper], [aria-live]"))) return undefined;
+  const panel = [...document.querySelectorAll('[data-radix-popper-content-wrapper] > [role="dialog"][data-state="open"]')]
+    .findLast(item => stops.some(stop => item.contains(stop)));
+  if (!panel) return undefined;
+  panel.setAttribute("data-state-rule-popup", "");
+  const trigger = panel.id ? document.querySelector(`[aria-controls="${CSS.escape(panel.id)}"][aria-expanded="true"]`) : null;
+  trigger?.setAttribute("data-state-rule-trigger", "");
+  return { linked: trigger !== null };
+}
+
 export function markShell() {
   const shell = document.querySelector<HTMLElement>("[data-state-rule-popup]")!;
   const trigger = document.querySelector("[data-state-rule-trigger]")!;
@@ -57,7 +70,7 @@ export function markShell() {
   if (fillsShell()) shell.setAttribute("data-state-rule-shell", "");
 }
 
-type Popup = NonNullable<ReturnType<typeof markPopup>>;
+export type Popup = NonNullable<ReturnType<typeof markPopup>>;
 
 interface GridPosition {
   index: string | null;
@@ -208,12 +221,19 @@ async function walkList(walk: KeyboardWalk, start: Stop) {
   await sweep(walk, "ArrowUp");
 }
 
-async function closePopup(page: Page, key: string) {
+async function closePopup(page: Page, key: string, landing = "[data-state-rule-trigger]") {
   await page.keyboard.press(key);
-  return page.waitForFunction(() => {
+  return page.waitForFunction(target => {
     const panel = document.querySelector("[data-state-rule-popup]");
-    return !panel?.checkVisibility() && document.activeElement?.hasAttribute("data-state-rule-trigger");
-  }, undefined, { timeout: 1_000 }).then(() => true, () => false);
+    return !panel?.checkVisibility() && document.activeElement?.matches(target);
+  }, landing, { timeout: 1_000 }).then(() => true, () => false);
+}
+
+export async function leavePopup(page: Page, found: string[], landing?: string) {
+  const returned = await closePopup(page, "Escape", landing);
+  if (returned) return { returned, closed: true };
+  found.push("Escape did not return focus to the popup trigger");
+  return { returned, closed: await page.evaluate(() => !document.querySelector("[data-state-rule-popup]")?.checkVisibility()) };
 }
 
 async function checkSubmenu(walk: KeyboardWalk, popup: Popup, found: string[]) {
@@ -258,10 +278,7 @@ export async function walkPopup(input: Walk, popup: Popup, found: string[]) {
   }
   if (start.lost || (await walk.read()).lost) found.push("the popup lost focus");
   if (walk.count === 1 && !popup.nested) record(walk, await walk.read(true));
-  const returned = await closePopup(walk.page, "Escape");
-  if (!returned) {
-    found.push("Escape did not return focus to the popup trigger");
-    return walk.page.evaluate(() => !document.querySelector("[data-state-rule-popup]")?.checkVisibility());
-  }
+  const { returned, closed } = await leavePopup(walk.page, found);
+  if (!returned) return closed;
   return !popup.nested || checkSubmenu(walk, popup, found);
 }
