@@ -1,12 +1,12 @@
 import { AsyncLocalStorage } from "node:async_hooks";
-import { existsSync, readFileSync } from "node:fs";
+import { existsSync, readFileSync, writeSync } from "node:fs";
 import { Server } from "node:http";
 import { join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import { mock } from "node:test";
 import { Worker } from "node:worker_threads";
 import { DashboardStreamHub } from "../../../src/backend/transports/http/subscriptions/dashboard-stream.js";
-import { installProcessCrashHandlers } from "../../../src/backend/app/bootstrap/process-crash.js";
+import { dashboardStopCauses, installProcessCrashHandlers } from "../../../src/backend/app/bootstrap/process-crash.js";
 import { composeDashboardApplication } from "../../../src/backend/app/composition/dashboard/compose.js";
 import { startRebuildRuntime } from "../../../src/backend/app/composition/runtime-composition.js";
 import { initializeRegisteredPersonStores } from "../../../src/backend/app/composition/startup-person-stores.js";
@@ -141,6 +141,15 @@ try {
   await initializeRegisteredPersonStores(workspace, lifetime, { primaryDisplay: null }, clock);
   const admission = await acquireDashboardEntrypointAdmission(profileBrowserClosure, workspace, "shared", lifetime);
   installProcessCrashHandlers({ stateRoot: admission.stateRoot, processKind: "dashboard" });
+  if (fault === "journey") {
+    process.prependOnceListener("unhandledRejection", (error: unknown) => {
+      try {
+        writeSync(2, `${JSON.stringify({ journeyRejection: dashboardStopCauses(error) })}\n`);
+      } catch {
+        return;
+      }
+    });
+  }
   process.stdout.write(`LIFETIME LOCK ${String(lifetime.port)}\n`);
   const observeStop: NonNullable<NonNullable<Parameters<typeof composeDashboardApplication>[0]["workerProcess"]>["spawn"]> = (request, spawn) => {
     const port = spawn(request);
