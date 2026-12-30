@@ -27,7 +27,7 @@ import type { ProfileRegistryDocument as Registry } from "../../../src/models/pr
 import { IsoInstantSchema } from "../../../src/rules/identity/ids.js";
 import { systemClock } from "../../../src/rules/time/clock.js";
 import { BOUND_FIXTURE_SIGN_IN, createBoundProfileFixture } from "../../support/helpers/admission-fixture.js";
-import { activeState, assertSettingsWrites, changeStanding, type Gate, holdAdmission, ineligible, syntheticManifest as manifest, outsideSettings, prepareSchema65, queueCopiedRuns,
+import { activeState, assertSettingsWrites, browserRootGates, changeStanding, type Gate, holdAdmission, ineligible, syntheticManifest as manifest, outsideSettings, prepareSchema65, queueCopiedRuns,
   replaceUpgradeBackup, type SavedPath, savedPaths, saveSettings, staleBinding, upgradeBackup, withPerson } from "../../support/helpers/backend/copied-profile-settings.js";
 import { persistRegistry, seedHistoricalProfile } from "../../support/helpers/backend/historical-profile.js";
 import { storageTree } from "../../support/helpers/integration/storage-recovery-fixture.js";
@@ -475,7 +475,7 @@ it.each(["revision", "fingerprint", "pending restart"] as const)("preserves outs
     assert.deepEqual(readActive(machine, profileId), before);
   }, () => undefined)), "shutdown", outsideReports, restoreSchema65);
 });
-const gates: readonly Gate[] = [
+const gates: readonly Gate[] = [...browserRootGates,
   { when: "the active browser folder is not the installed one", refusal: "copy-signin-external-settings-path-refused", close({ root }) {
     vi.mocked(launch.currentApplicationDataHostFacts).mockReturnValueOnce(hostAt(join(root, "other")));
     return () => undefined;

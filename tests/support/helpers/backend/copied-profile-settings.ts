@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { createHash, randomUUID } from "node:crypto";
-import { mkdirSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
+import { mkdirSync, readdirSync, readFileSync, renameSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { vi } from "vitest";
 import type { AuthorityRepositories } from "../../../../src/backend/storage/sqlite/authority-repositories.js";
@@ -278,3 +278,20 @@ export function changeStanding(change: (standings: ReturnType<typeof startupStan
     return () => { standings.set(profileId, standing); };
   };
 }
+
+export const browserRootGates = ["file", "symlink"].map<Gate>(kind => ({
+  when: `the destination browser folder is replaced by a ${kind}`,
+  refusal: "copy-signin-external-settings-path-refused",
+  close({ machine, profileId, root }) {
+    const path = withPerson(machine, profileId, person => join(person.stateRoot, "browsers"));
+    const original = join(root, "original-browsers");
+    mkdirSync(path, { recursive: true, mode: 0o700 });
+    renameSync(path, original);
+    if (kind === "file") writeFileSync(path, "replacement");
+    else symlinkSync(original, path, "junction");
+    return () => {
+      rmSync(path);
+      renameSync(original, path);
+    };
+  },
+}));
