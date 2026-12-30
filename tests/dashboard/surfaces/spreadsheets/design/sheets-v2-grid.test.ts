@@ -150,6 +150,63 @@ it('copies the selected filtered cells and clears their selection when the searc
   }
 });
 
+type SelectedCells = { press: (init: KeyboardEventInit) => Promise<boolean> };
+
+async function withSelectedCells(browser: { clipboard: unknown; ClipboardItem: unknown }, check: (cells: SelectedCells) => Promise<void>) {
+  const original = Object.getOwnPropertyDescriptor(navigator, 'clipboard');
+  Object.defineProperty(navigator, 'clipboard', { configurable: true, value: browser.clipboard });
+  vi.stubGlobal('ClipboardItem', browser.ClipboardItem);
+  vi.stubGlobal('ResizeObserver', class { observe() {} unobserve() {} disconnect() {} });
+  vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true);
+  const host = document.body.appendChild(document.createElement('div'));
+  const root = createRoot(host);
+  const dataset = { headers: ['Name', 'Code'], rows: [{ cells: [{ value: 'Maple' }, { value: 'M-2' }] }] };
+  const press = async (init: KeyboardEventInit) => {
+    const shortcut = new KeyboardEvent('keydown', { ...init, bubbles: true, cancelable: true });
+    await act(async () => document.activeElement?.dispatchEvent(shortcut));
+    return shortcut.defaultPrevented;
+  };
+  try {
+    await act(async () => root.render(createElement(ToastProvider, null, createElement(MappingGrid, { fields: [], mapping: {}, onMap: vi.fn(), dataset }))));
+    const [name, code] = host.querySelectorAll('tbody td:not(:first-child)');
+    assert.ok(name && code);
+    await act(async () => name.dispatchEvent(new MouseEvent('mousedown', { bubbles: true })));
+    await act(async () => code.dispatchEvent(new MouseEvent('mousedown', { bubbles: true, shiftKey: true })));
+    await act(async () => window.dispatchEvent(new MouseEvent('mouseup')));
+    await check({ press });
+    expect([...host.querySelectorAll('[data-selected="true"]')].map(cell => cell.textContent)).toEqual(['Maple', 'M-2']);
+    expect(host.querySelector('section[aria-label="Preview"] > [aria-live="polite"]')?.textContent).toBe('A1 to B1 selected');
+    expect(document.activeElement?.getAttribute('aria-label')).toBe('Worksheet cells');
+  } finally {
+    await act(async () => root.unmount());
+    host.remove();
+    if (original) Object.defineProperty(navigator, 'clipboard', original);
+    else Reflect.deleteProperty(navigator, 'clipboard');
+    vi.unstubAllGlobals();
+  }
+}
+
+it.each([['Ctrl', { ctrlKey: true }], ['Command', { metaKey: true }]] as const)('copies the selected cells with %s+C while Caps Lock is on', async (_name, modifier) => {
+  const write = vi.fn(async () => {});
+  await withSelectedCells({ clipboard: { write }, ClipboardItem: class {} }, async ({ press }) => {
+    expect(await press({ key: 'C', ...modifier })).toBe(true);
+    expect(write).toHaveBeenCalledTimes(1);
+    expect(document.querySelector('[data-slot="toast"][role="status"]')?.textContent).toBe('Copied 2 cells');
+  });
+});
+
+it.each([['Ctrl', { ctrlKey: true }], ['Command', { metaKey: true }]] as const)('leaves %s+Shift+C to the browser with Caps Lock on or off', async (_name, modifier) => {
+  const write = vi.fn(async () => {});
+  await withSelectedCells({ clipboard: { write }, ClipboardItem: class {} }, async ({ press }) => {
+    const prevented = [
+      await press({ key: 'C', shiftKey: true, ...modifier }),
+      await press({ key: 'c', shiftKey: true, ...modifier }),
+    ];
+    expect(prevented).toEqual([false, false]);
+    expect(write).not.toHaveBeenCalled();
+  });
+});
+
 it('says that a sheet has no rows yet, and that no rows match only after a search', async () => {
   vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true);
   const host = document.body.appendChild(document.createElement('div'));
