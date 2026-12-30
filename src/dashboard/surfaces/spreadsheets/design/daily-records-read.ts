@@ -59,17 +59,20 @@ export function canExportRecords(snapshot: Snapshot, scope: ExportChoice["scope"
   return value.totals.records > 0 && (scope === "range" || value.selection.from === value.selection.to);
 }
 
-function observeRecords(load: () => Promise<DailyRecordsWire>,
-  settle: (next: Snapshot) => void) {
-  return observeResource(load, value => settle({ loading: false, value }),
+function observeRecords(load: (signal: AbortSignal) => Promise<DailyRecordsWire>, settle: (next: Snapshot) => void) {
+  const request = new AbortController();
+  const cancel = observeResource(() => load(request.signal), value => settle({ loading: false, value }),
     error => settle({ loading: false, failure: recordsFailure(error) }));
+  return () => {
+    request.abort();
+    cancel();
+  };
 }
 
 export function createRecordsRead(owner: RecordsOwner, query: DailyRecordsQuery | undefined, settled: (result: Snapshot) => void) {
   let snapshot: Snapshot = { loading: query !== undefined };
   let notify: (() => void) | undefined;
   let cancelRead: (() => void) | undefined;
-  let controller: AbortController | undefined;
   let exportController: AbortController | undefined;
   const publish = (next: Snapshot) => {
     snapshot = next;
@@ -77,13 +80,10 @@ export function createRecordsRead(owner: RecordsOwner, query: DailyRecordsQuery 
   };
   const read = () => {
     if (!query || !notify) return;
-    controller?.abort();
     cancelRead?.();
     exportController?.abort();
-    const request = new AbortController();
-    controller = request;
     publish({ loading: true });
-    cancelRead = observeRecords(() => owner.client.dailyRecords(query, request.signal), next => {
+    cancelRead = observeRecords(signal => owner.client.dailyRecords(query, signal), next => {
       publish(next);
       settled(next);
     });
@@ -100,14 +100,17 @@ export function createRecordsRead(owner: RecordsOwner, query: DailyRecordsQuery 
     void downloadRecords(owner, { value, search: query?.search }, choice, request.signal)
       .then(() => settle(), (error: unknown) => settle(recordsFailure(error)));
   };
+  const cancelDownload = () => {
+    exportController?.abort();
+    if (snapshot.exporting) publish({ ...snapshot, exporting: false });
+  };
   return {
-    snapshot: () => snapshot, read, download,
+    snapshot: () => snapshot, read, download, cancelDownload,
     subscribe(this: void, listener: () => void) {
       notify = listener;
       read();
       return () => {
         notify = undefined;
-        controller?.abort();
         cancelRead?.();
         exportController?.abort();
         snapshot = { loading: query !== undefined };

@@ -1008,7 +1008,7 @@ Search text, paging and download authority stay in memory. Search pauses 250 ms 
 starts empty when Records opens from Settings or Search. A new or cleared search starts at the first page.
 From the first edit of the search or a date, and during every filter change, page change, refresh and Retry,
 the loading rows replace the earlier rows and counts until the current read answers. Paging, export and row
-actions wait with them, and an edited search drops a pending download. A page change keeps its locked
+actions wait with them, and an edited search or date drops a pending download. A page change keeps its locked
 buttons and their focus. Finished dates that cannot be read show no rows, only the line that says why.
 An export sends the search text in its request body, never in the address. A pending download disables paging.
 Changing Records filters invalidates paging and downloads. Settings search leaves them intact. A failed read or

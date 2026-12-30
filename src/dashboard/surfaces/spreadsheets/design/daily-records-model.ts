@@ -57,7 +57,7 @@ export function useDailyRecords(section: RefObject<HTMLElement | null>) {
   };
   return {
     query, searchField, today, valid, snapshot, turning: !typing && snapshot.loading && query.offset !== undefined, metadata, change: edit, page, retry,
-    showToday: () => showToday(store.read), download: store.download, readOnly,
+    showToday: () => showToday(store.read), download: store.download, cancelDownload: store.cancelDownload, readOnly,
   };
 }
 
