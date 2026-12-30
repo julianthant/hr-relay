@@ -14,7 +14,7 @@ import type { LogDecisionHandler } from "./log-feed-entry.js";
 import { isCancelOption } from "./log-decision-model.js";
 import { claimedLogView, type ClaimedLogView } from "./duo-wait-model.js";
 import { rerunAction, type LogSelection } from "./log-selection-model.js";
-import { pauseTimeline, runStatusTimeline } from "./log-timeline-model.js";
+import { pauseTimeline, runStatusTimeline, unclaimedTimeline } from "./log-timeline-model.js";
 
 export type RunResource = ReturnType<typeof useRunWiring>;
 export type RunDetail = RunLogSnapshot["detail"];
@@ -52,6 +52,18 @@ function claimedView(projection: ClaimedLogView, row: Pick<Row, "updatedAt" | "s
   return { ...view, timeline: runStatusTimeline(view.timeline, row.status, undefined) };
 }
 
+const hasCurrentStep = ({ header, timeline }: RunDetail): boolean =>
+  header.claimed === true || timeline.steps?.some(step => step.childWait && step.state === "active") === true;
+
+function currentView(projection: RunLogProjection, row: Row, detail: RunDetail, duoWait: Parameters<typeof claimedView>[2]): ClaimedLogView {
+  const { status, pauseControl } = row;
+  if (duoWait === undefined && (status === "running" || status === "queued") && !hasCurrentStep(detail)) {
+    return { ...projection, timeline: unclaimedTimeline(projection.timeline) };
+  }
+  const claimed = pauseControl?.state !== "paused" && (status === "running" || status === "awaiting-approval");
+  return claimed || duoWait !== undefined ? claimedView(projection, row, duoWait) : projection;
+}
+
 function setupProblemOf(row: Row): string | undefined {
   const startup = row.notStarting;
   return startup !== undefined && WorkerSetupRefusalCodeSchema.safeParse(startup.code).success ? startup.summary : undefined;
@@ -67,11 +79,8 @@ export function useRunLogData(selection: LogSelection, confirm: RunWiringConfirm
   const projection = useMemo(() => shownRun({ snapshot, projection: logs }, row), [snapshot, logs, row]);
   const setupProblem = setupProblemOf(row);
   const duoWait = setupProblem === undefined && row.operatorWait.state === "present" ? row.operatorWait : undefined;
-  const claimed = row.pauseControl?.state !== "paused" && (row.status === "running" || row.status === "awaiting-approval");
-  const shown = useMemo((): ClaimedLogView => snapshot === undefined || !claimed && duoWait === undefined
-    ? projection
-    : claimedView(projection, { updatedAt: row.updatedAt, status: row.status }, duoWait),
-    [snapshot, claimed, duoWait, projection, row.updatedAt, row.status]);
+  const shown = useMemo((): ClaimedLogView => snapshot === undefined ? projection : currentView(projection, row, snapshot.detail, duoWait),
+    [snapshot, duoWait, projection, row]);
   const failureMissing = resource.missing === true
     || resource.state === "loaded" && initialStepId !== undefined && !projection.steps.some(step => step.id === initialStepId);
   return { binding, resource, searchNotes, projection, shown, setupProblem, duoWait, failureMissing };

@@ -170,7 +170,8 @@ A node without execution evidence remains pending unless a review, authenticated
 terminal dependency record for the displayed run accounts for it. After a recorded step failure,
 Logs marks later categories and later members of the failed category with no recorded activity
 as Not reached. A parked write carries its separate confirmation state.
-While a run has not ended, Logs show at most one step In progress. The first match below is the current step:
+While a run has not ended, Logs show at most one step In progress. The first match below is the current step.
+On a Running or Queued row, a match also needs a worker, a child wait or a running substep, as described below:
 
 1. The step served with `childWait: true`. A blocked one reads Waiting, and then no step is In progress.
 2. The step with the newest event of the current attempt, when that event is still running or the step is Waiting.
@@ -180,17 +181,24 @@ Historical steps come last whatever order their nodes ran in. Their events do no
 current only when no other step is served In progress. Every other step served In progress reads Partly recorded,
 or Not recorded when none of its substeps has a record, whether it comes before or after the current step. Its open
 substeps read Not recorded, or Partly recorded when a start or an earlier execution in that attempt was recorded.
-A step served Upcoming stays Upcoming. Recorded
+A step served Upcoming stays Upcoming, except in the claimed run described below. Recorded
 outcomes and open reviews keep their state, and Logs never infer Done, Skipped, Failed or Interrupted.
 
 Logs take a child wait only from the [served marker](frontend-backend-integration.md#command-outcomes-and-recovery), never from a step's state.
 The marker belongs to the header attempt and is read again from every snapshot, so a snapshot without it
-clears the wait. Without a marker, only rules 2 and 3 apply. If neither matches, no step is In progress.
-The server omits the marker while a run is cancelling, while retries span several steps and when it
-cannot confirm the wait. Older snapshots can omit it too.
-Until the next event or marker, these cases can show the wrong step In progress, or none:
+clears the wait. Without a marker, only rules 2 and 3 apply.
 
-- An unmarked wait. A step before the newest event reads Partly recorded or Not recorded, and a later open step can read In progress.
+`header.claimed: true` means that a worker holds the run in that snapshot. If no rule matches, the first
+Upcoming step of a claimed Running run is In progress. A Running status alone does not show a claim: a parent
+keeps it while retries span several steps, and while it is ready but no worker has claimed it again.
+Without a claim or a marker, a Running or Queued run's next step stays Upcoming, and a step served In progress
+reads Upcoming unless one of its substeps is running. Waits, reviews and cancellations keep their state.
+
+The server omits `childWait` while a run is cancelling, while retries span several steps and when it
+cannot confirm the wait. Older snapshots can omit it too.
+Until the next event, claim or marker, these cases can show the wrong step In progress, or none:
+
+- An unmarked wait. A step before the newest event reads Partly recorded or Not recorded, and no step reads In progress unless a substep is running.
 - A step that is between two substeps, when a later step is Partly recorded.
 - A step whose newest substep lost its finish, when the run is already past it.
 - An attempt without an event, when a step before the last partly recorded one runs first.
@@ -405,7 +413,7 @@ append a result note and may continue a preview timeline; those transitions are 
 
 `LogTimelineStage` has stable ID, label, state, optional time/duration/step target, and substeps.
 States are `completed`, `active`, `waiting`, `parked`, `interrupted`, `cancelling`, `failed`, `pending`, `unrecorded`, `skipped`, and `cancelled`.
-The timeline strip sits under the Logs header: one equal-width bar per planned step, the waiting bar hatched in the warning colour. A claimed run shows it with the first step's heading before any step logs; a Duo wait shows "Duo" and the wait time under the step's time. A paused run marks the step it stopped in, or the last finished step, "Paused". While it is paused, no step reads In progress, also when a parent run stays Running because of its children. A requested pause keeps the current step.
+The timeline strip sits under the Logs header: one equal-width bar per planned step, the waiting bar hatched in the warning colour. A run served with `header.claimed` shows it with the first step's heading before any step logs; a Duo wait shows "Duo" and the wait time under the step's time. A paused run marks the step it stopped in, or the last finished step, "Paused". While it is paused, no step reads In progress, also when a parent run stays Running because of its children. A requested pause keeps the current step.
 
 Search logs opens on click as a field that floats over the timeline inside the Logs panel. The rest of the panel stays usable. The field takes focus,
 Enter and Shift+Enter move between matches, and Tab reaches it after the More actions button. Escape, Close search or a second click on Search logs clears the text, closes the field
