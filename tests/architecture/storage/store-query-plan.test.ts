@@ -19,17 +19,14 @@ const validations = await vi.hoisted(async () => {
   return installRowValidations(z);
 });
 afterAll(() => validations.restore());
-
 function auditBatchReads(database: Parameters<typeof batch>[1], pages: readonly string[][], repeat = false, extra?: () => void) {
   batch(validations, database, pages, extra ? { repeat, extra } : { repeat });
 }
 const auditStartupReads = startup.bind(undefined, validations);
 const probe = (statements: readonly string[]) => new Map(statements.map(sql => [sql, new Set(["probe"])]));
-
 describe("store query plans", () => {
   let audit: PlanAudit;
   beforeAll(async () => { audit = await auditStoreQueryPlans(); }, 120_000);
-
   it("plans the store's literal statements and the statements traced from the dashboard and a worker", () => {
     expect(audit.planned.length).toBeGreaterThan(150);
     const traced = new Set(audit.planned.flatMap(statement => statement.sources.filter(source => source.startsWith("traced: "))));
@@ -55,6 +52,7 @@ describe("store query plans", () => {
       !audit.planned.some(statement => statement.plan.some(line => new RegExp(` USING (?:COVERING )?INDEX ${name}\\b`, "u").test(line))));
     expect(unused).toEqual([]);
   });
+
   it("uses the status index for one bound unresolved contact lookup", async () => {
     const fixture = await trustWorld();
     try {
@@ -85,7 +83,6 @@ describe("the plan audit", () => {
     CREATE TABLE run_batches(id TEXT PRIMARY KEY);
     CREATE TRIGGER run_batches_guard BEFORE INSERT ON run_batches WHEN EXISTS(SELECT 1 FROM runs WHERE batch_id=NEW.id)
     BEGIN SELECT RAISE(ABORT,'guard'); END`);
-
   it("fails on an unbounded scan of a listed table", () => {
     expect(auditPlans(database, probe(["SELECT * FROM runs WHERE batch_id=?"])).scans.map(scan => scan.plan)).toEqual(["SCAN runs"]);
   });
@@ -158,10 +155,8 @@ describe("the plan audit", () => {
     }
   });
 });
-
 const plan = (database: DatabaseSync, sql: string) => database.prepare(`EXPLAIN QUERY PLAN ${sql}`).all()
   .map(row => z.object({ detail: z.string() }).parse(row).detail).join("\n");
-
 const PINNED_PLANS: readonly (readonly [RegExp, RegExp, string?])[] = [
   [/^SELECT runs\.id FROM json_each\(\?\) ids CROSS JOIN main\.runs WHERE runs\.id=ids\.value AND runs\.state='terminal'/u,
     /SEARCH (?:main\.)?runs USING INDEX sqlite_autoindex_runs_1 \(id=\?\)/u],
@@ -196,7 +191,6 @@ const PINNED_PLANS: readonly (readonly [RegExp, RegExp, string?])[] = [
     /SEARCH deleted_runs USING INDEX sqlite_autoindex_deleted_runs_2 \(workflow=\? AND item_id=\?\)/u],
   [/^SELECT 1 FROM commands WHERE family IN \('settings','settings-initialization'\) LIMIT 1$/u, /SEARCH commands USING (?:COVERING )?INDEX commands_\w+ \(family=\?\)/u],
 ];
-
 async function shippedStatements(): Promise<readonly string[]> {
   const statements = new Set([...literalStatements().statements.keys(), ...(await tracedStatements()).keys()]);
   const fixture = await seedStorageReadFixture(3);
@@ -213,7 +207,6 @@ async function shippedStatements(): Promise<readonly string[]> {
   } finally { await fixture.close(); }
   return [...statements];
 }
-
 describe("list index plans", () => {
   it("plans each shipped list and lookup it serves through its index, with no temporary sort unless its pin names the bound", async () => {
     const shipped = await shippedStatements();
@@ -232,7 +225,6 @@ describe("list index plans", () => {
     } finally { database.close(); }
   }, 120_000);
 });
-
 function checkExtraPageReads(fixture: Awaited<ReturnType<typeof trustWorld>>, pages: string[][]) {
   using tagged = new DatabaseSync(fixture.profile.path, { readOnly: true });
   const store = tagged.createTagStore();
@@ -261,7 +253,6 @@ function checkExtraPageReads(fixture: Awaited<ReturnType<typeof trustWorld>>, pa
     }
   }
 }
-
 it("rejects per-page failure and receipt prepares and accepts connection reuse across pages and reopen", async () => {
   const fixture = await trustWorld();
   try {
@@ -312,7 +303,6 @@ it("rejects per-page failure and receipt prepares and accepts connection reuse a
     finally { reopened.close(); }
   } finally { await fixture.dispose(); }
 });
-
 describe("SQLite authorizer reads on synthetic tables", () => {
   const expected: Record<string, Record<string, number>> = {
     "fts-config": { run_search_fts_config: 2 },
