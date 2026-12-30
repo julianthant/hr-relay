@@ -34,6 +34,7 @@ interface TooltipProps {
   variant?: "card" | "wrap";
   shortcut?: ReactNode;
   side?: "bottom" | "right";
+  sideOffset?: number;
   align?: "start" | "center" | "end";
   collisionBoundary?: Element | null;
   open?: boolean;
@@ -45,7 +46,7 @@ export function Tooltip(props: TooltipProps) {
   return props.content === undefined || props.content === "" ? <>{props.children}</> : <HoverLabel {...props} />;
 }
 
-function HoverLabel({ content, side = "bottom", align, collisionBoundary, open, whenCut = false, shortcut, variant, children }: TooltipProps) {
+function HoverLabel({ content, side = "bottom", sideOffset = 8, align, collisionBoundary, open, whenCut = false, shortcut, variant, children }: TooltipProps) {
   const trigger = useRef<HTMLButtonElement>(null);
   const [shown, setShown] = useState(false);
   const forced = open !== undefined;
@@ -65,7 +66,7 @@ function HoverLabel({ content, side = "bottom", align, collisionBoundary, open, 
             ref={closeOnAnyKey}
             side={side}
             {...(align === undefined ? {} : { align })}
-            sideOffset={8}
+            sideOffset={sideOffset}
             collisionBoundary={collisionBoundary}
             collisionPadding={8}
             hideWhenDetached={open === true}

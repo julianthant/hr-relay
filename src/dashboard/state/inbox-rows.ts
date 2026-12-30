@@ -86,7 +86,9 @@ function foldKey(row: ListedRow, modes: RunModes): string | undefined {
   if (row.kind !== "notification" || row.link === undefined) return undefined;
   if (row.link.kind === "storage") return `${row.trigger}\u0000${row.title}\u0000storage`;
   if (row.trigger === "failed" && row.context.state === "available" && row.context.workflow !== UNAVAILABLE_WORKFLOW_LABEL) {
-    return ["failed", row.title, row.context.workflow, row.context.subject, row.personKey ?? "", runMode(row, modes) ?? "", notificationDetail(row) ?? ""].join("\u0000");
+    const { subject, workflow } = row.context;
+    const person = row.personKey ?? (subject === workflow ? row.link.runId : "");
+    return ["failed", row.title, workflow, subject, person, runMode(row, modes) ?? "", notificationDetail(row) ?? ""].join("\u0000");
   }
   return `${row.trigger}\u0000${row.title}\u0000${row.link.runId}`;
 }
