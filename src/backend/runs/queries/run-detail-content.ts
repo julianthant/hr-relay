@@ -1,4 +1,5 @@
-import { delegationReadiness, type DelegationReadiness } from "../../../rules/workflow/dependencies.js";
+import { currentJoinGroups } from "./run-retry.js";
+import type { DelegationReadiness } from "../../../rules/workflow/dependencies.js";
 import { UNAVAILABLE_WORKFLOW_ID } from "../../../models/dashboard/projection.js";
 import { privateRunTitle } from "../projections/served-run-projection.js";
 import { readStoredRunTitle } from "./stored-run-read.js";
@@ -96,11 +97,11 @@ export function detailHeader(facts: DetailFacts, admission: ReturnType<RunDetail
   };
 }
 
-type Dependencies = NonNullable<RunDetailQueryDeps["canonical"]>["database"]["authority"]["dependencies"];
-type CurrentGroup = ReturnType<Dependencies["groups"]>[number];
+type Repositories = NonNullable<RunDetailQueryDeps["canonical"]>["database"]["authority"];
+type CurrentGroup = ReturnType<typeof currentJoinGroups>[number];
 
-function groupWaits({ manifest, group }: CurrentGroup, deps: RunDetailQueryDeps, dependencies: Dependencies) {
-  const waits: DelegationReadiness[] = [delegationReadiness(manifest, group.children, "join")];
+function groupWaits({ readiness, group }: CurrentGroup, deps: RunDetailQueryDeps, dependencies: Repositories["dependencies"]) {
+  const waits: DelegationReadiness[] = [readiness];
   for (const { child } of group.children) {
     const current = deps.authority.getRun(child.envelope.runId);
     if (current?.envelope.runId !== child.envelope.runId || current.version !== child.version || current.envelope.attempt !== child.envelope.attempt) return;
@@ -133,18 +134,17 @@ function waitingCategory(facts: DetailFacts) {
   const readiness = deps.authority.delegationReadiness?.(runId, "join");
   if (readiness === undefined || readiness.state === "ready") return;
   if ((readiness.state === "blocked") !== (delegationWait.state === "blocked")) return;
-  const owner = currentOwner(repositories.dependencies, readiness, facts);
+  const owner = currentOwner(repositories, readiness, facts);
   if (authority.delegationRefresh === undefined && uniqueCategory(facts.timeline, delegationWait.nodeId) !== owner) return;
   return owner;
 }
 
-function currentOwner(dependencies: Dependencies, readiness: Exclude<DelegationReadiness, { state: "ready" }>,
-  { deps, timeline, runId }: DetailFacts) {
+function currentOwner(repositories: Repositories, readiness: Exclude<DelegationReadiness, { state: "ready" }>,
+  { deps, timeline, authority }: DetailFacts) {
   let owner: ReturnType<typeof uniqueCategory>;
   let confirmed = false;
-  for (const entry of dependencies.groups(runId)) {
-    if (entry.manifest.join === "none") continue;
-    const waits = groupWaits(entry, deps, dependencies);
+  for (const entry of currentJoinGroups(repositories, authority)) {
+    const waits = groupWaits(entry, deps, repositories.dependencies);
     if (waits === undefined) return;
     if (waits.length === 0) continue;
     const category = uniqueCategory(timeline, entry.group.invocation.nodeId);
