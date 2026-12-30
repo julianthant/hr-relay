@@ -345,6 +345,8 @@ or "Checked. Still unclear." when it could not tell. A screenshot that cannot be
 of an identity review that offers no answers because of it.
 A run that cannot start says why under its title.
 Decision cards hold the actions for their steps. Opening a decision never approves it.
+When an Onboarding run waits on conflicting roster rows, its card lists each saved row as one choice with the values that differ.
+Details opens the captured row and shows an Employee ID or transaction number only as Filled. A changed roster revision clears the pick.
 The server reads a failed log panel again every 5 seconds, so Logs has no Retry button. When one read fails after a good one,
 the loaded lines stay with decisions off. When the next read fails too, or when the server will not read again by itself,
 `LogPanel` covers the timeline strip and the log lines, which come from the same read, and shows only "Could not load logs"
