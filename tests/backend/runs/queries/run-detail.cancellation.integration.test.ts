@@ -239,6 +239,10 @@ it("moves the wait to the only remaining retry even when the refresh retains the
   for (const state of ["yielded-delegation", "failed", "yielded-delegation", "failed", "parked-gate"]) {
     assert.equal((await step()).outcome.state, state);
   }
+  const parked = detailOf(f);
+  assert.equal(parked.gate.state, "open");
+  const reviewEvents = parked.timeline.events.filter(event => event.native?.nodeId === "review");
+  assert.deepEqual(reviewEvents.map(event => event.state), ["blocked"]);
   fail = false;
   const children = f.database.authority.runs.listChildren(runId);
   for (const edge of ["identities", "signers"]) {
@@ -247,7 +251,17 @@ it("moves the wait to the only remaining retry even when the refresh retains the
     command(f, "retry", child.envelope.runId);
     f.clock.advanceWall(1_000);
   }
-  const owners = (project?: typeof buildRunDetail) => detailOf(f, runId, project).timeline.steps?.filter(row => row.childWait).map(row => row.key);
+  const owners = (project?: typeof buildRunDetail) => {
+    const { gate, timeline } = detailOf(f, runId, project);
+    assert.equal(gate.state, "absent");
+    const history = timeline.events.filter(event => event.native?.nodeId === "review");
+    assert.deepEqual(history.map(event => event.native), reviewEvents.map(event => event.native));
+    assert.deepEqual(history.map(event => event.state), ["blocked"]);
+    const review = timeline.steps?.find(row => row.members.some(member => member.nodeId === "review"));
+    assert.equal(review?.state, "pending");
+    assert.deepEqual(review?.members.map(member => [member.nodeId, member.state]), [["review", "pending"]]);
+    return timeline.steps?.filter(row => row.childWait).map(row => row.key);
+  };
   assert.deepEqual(owners((deps, id) => {
     observePanel(f, deps, id);
     return buildRunDetail(deps, id);
@@ -265,6 +279,10 @@ it("moves the wait to the only remaining retry even when the refresh retains the
     deps.projection.runFold = () => ({ ...row, attempt: row.attempt + 1 });
     return buildRunDetail(deps, id);
   }), []);
+  assert.deepEqual(owners((deps, id) => {
+    const { delegationReadiness: _readiness, ...authority } = deps.authority;
+    return buildRunDetail({ ...deps, authority }, id);
+  }), []);
   const descriptor = twoReviewModules.root.descriptor;
   assert.deepEqual(owners((deps, id) => buildRunDetail({ ...deps, descriptors: {
     resolve: () => ({ ...descriptor, version: descriptor.version + 1 }),
@@ -275,7 +293,19 @@ it("moves the wait to the only remaining retry even when the refresh retains the
     })) }),
   } }, id)), []);
   assert.equal((await step()).outcome.state, "done");
+  assert.equal(f.database.authority.runs.get(runId)?.delegationRefresh?.phase, "settled");
   assert.deepEqual(owners(), []);
+  assert.equal((await step()).outcome.state, "parked-gate");
+  const resumed = detailOf(f);
+  assert.equal(resumed.gate.state, "open");
+  assert.deepEqual(resumed.timeline.steps?.filter(row => row.childWait), []);
+  const review = resumed.timeline.steps?.find(row => row.key === "review");
+  assert.equal(review?.state, "blocked");
+  assert.deepEqual(review?.members.map(member => [member.nodeId, member.state]), [["review", "blocked"]]);
+  const openings = resumed.timeline.events.filter(event => event.native?.nodeId === "review");
+  assert.deepEqual(openings.map(event => event.state), ["blocked", "blocked"]);
+  assert.deepEqual(openings[0], reviewEvents[0]);
+  assert.notEqual(openings[1]?.native?.eventId, openings[0]?.native?.eventId);
 });
 
 it("marks only the next delegation after Resume acknowledges a successful manual retry", async () => {
