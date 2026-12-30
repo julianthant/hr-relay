@@ -1,3 +1,4 @@
+import assert from "node:assert/strict";
 import { createBoundProfileFixture } from "../../../../support/helpers/admission-fixture.js";
 import { existsSync, readFileSync, renameSync, statSync, unlinkSync, writeFileSync } from "node:fs";
 import { createHmac, randomUUID } from "node:crypto";
@@ -150,7 +151,6 @@ it.each([
     await f.close();
   }
 });
-
 function interruptHealthWorker(fault: string) {
   const preload = `
     import fs from "node:fs";
@@ -187,7 +187,6 @@ function interruptHealthWorker(fault: string) {
   const argv = backendEntry.workerExecArgv();
   return vi.spyOn(backendEntry, "workerExecArgv").mockReturnValue([...argv, "--import", `data:text/javascript,${encodeURIComponent(preload)}`]);
 }
-
 it.each(["proved", "unproved"])("reports one health failure with a free lock and %s child closure", async proof => {
   const f = await fixture();
   const admission = syntheticStateRoot(f.root);
@@ -232,7 +231,6 @@ it.each(["proved", "unproved"])("reports one health failure with a free lock and
     } finally { await f.close(); }
   }
 });
-
 it.each(["free", "prepared", "repeated"])("allows one health restart per successful write after a proved admission exit with %s", checkHealthExit);
 it.each(["owned", "replacement", "same-bytes", "foreign", "pending", "pending-free", "missing", "unenrolled", "closure", "reply"])(
   "preserves health refusal after a helper exit with %s", checkHealthExit);
@@ -246,7 +244,6 @@ function replacementProof(lock: string) {
     expect(readFileSync(lock, "base64")).toBe(bytes);
   };
 }
-
 async function checkHealthExit(fault: string) {
   const f = await fixture();
   const admission = syntheticStateRoot(f.root);
@@ -334,7 +331,10 @@ async function checkHealthExit(fault: string) {
       expect(existsSync(lock)).toBe(false);
       expect(health.get("disk-space")).toMatchObject({ active: true, occurrence: 1 });
       const at = f.clock.now().toISOString();
-      expect(health.get("wal-growth")).toMatchObject({ observedAt: at, samples: expect.arrayContaining([{ at, bytes: 0 }]) });
+      const wal = health.get("wal-growth");
+      assert.ok(wal);
+      expect(wal.observedAt).toBe(at);
+      expect(wal.samples).toContainEqual({ at, bytes: 0 });
       expect(f.inbox.list("local-operator")).toMatchObject([{ count: 1 }]);
     }
     controller.abort();
