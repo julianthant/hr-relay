@@ -173,7 +173,9 @@ as Not reached. A blocked run whose served `parked-write` section has no answer 
 as Parked, whatever its submission recorded. That step is the current step. Its open substep for the write
 reads Parked and that substep's last log line ends with Write parked. Finished substeps and earlier attempts keep
 their recorded outcomes. A cancelled, answered or resumed run shows no Parked step.
-A parent whose children have finished reads Running until a worker claims it. If a worker has already claimed it
+A parent whose children have finished reads Running until a worker claims it. Until then its Queue card does not
+name the finished child step as current. With no live message the card line reads Running, and the step count,
+member count and actions stay the same. If a worker has already claimed it
 after a verified child retry or continuation, and an answer then queues it again, its Queue card, the links to it
 and Run detail read Queued. They do not show the earlier child step as current. This affects only the display.
 Actions and reports keep their own rules.
