@@ -164,6 +164,28 @@ it('keeps the column names of a read-only spreadsheet behind the count', async (
 
 const cells = () => host.querySelector('[role="region"][aria-label="Worksheet cells"]');
 
+async function copyWithKeyboard() {
+  const write = vi.fn(async (_items: { formats: Record<string, Blob> }[]) => {});
+  const clipboard = Object.getOwnPropertyDescriptor(navigator, 'clipboard');
+  try {
+    vi.stubGlobal('ClipboardItem', class {
+      constructor(readonly formats: Record<string, Blob>) {}
+    });
+    Object.defineProperty(navigator, 'clipboard', { configurable: true, value: { write } });
+    const shortcut = new KeyboardEvent('keydown', { key: 'c', ctrlKey: true, bubbles: true, cancelable: true });
+    await act(async () => document.activeElement?.dispatchEvent(shortcut));
+    assert.equal(shortcut.defaultPrevented, true);
+  } finally {
+    if (clipboard) Object.defineProperty(navigator, 'clipboard', clipboard);
+    else Reflect.deleteProperty(navigator, 'clipboard');
+  }
+  assert.equal(write.mock.calls.length, 1);
+  const [items] = write.mock.calls[0];
+  assert.equal(items.length, 1);
+  const { formats } = items[0];
+  return { text: await formats['text/plain'].text(), html: await formats['text/html'].text() };
+}
+
 it('opens a spreadsheet with formulas for reading only, with one row of controls and the reason for screen readers only', async () => {
   const { client } = sheetsStoryServer({ seed: 'formulas' });
   const served = { ...client };
@@ -190,6 +212,8 @@ it('opens a spreadsheet with formulas for reading only, with one row of controls
   });
   assert.deepEqual(controls(), ['Search this sheet', 'Worksheet', 'Columns 1 of 1']);
   assert.equal(cells()?.querySelector('input, textarea, [contenteditable]') === null, true);
+  assert.ok(document.activeElement === cells());
+  assert.deepEqual(await copyWithKeyboard(), { text: '10000002', html: '<table><tr><td style="">10000002</td></tr></table>' });
   await click(host.querySelector<HTMLElement>('aside[aria-label="Columns"] h3 button'));
   assert.ok(document.body.querySelector('[role="dialog"][aria-label="Columns"]'));
   assert.equal(document.body.querySelector('button[data-mapping-field]') === null, true);
