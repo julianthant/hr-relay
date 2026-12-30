@@ -85,8 +85,11 @@ For a guarded upgrade, keep that copy and use the same code for both starts. Fol
 `--skip-queued-restore` on the first start and again on reopen. The copied settings still
 name Development's browser folder, so the first start points them at the copy's own folder
 after the upgrade, its backup and startup checks finish and before the workspace opens.
-Development and the saved settings stay unchanged. On reopen the launcher repeats the hold and
-path checks without recording another browser folder change. The dashboard still activates its
+Development stays unchanged. If that start or an earlier one upgraded this copy, the launcher checks the
+stored upgrade against its backup in the copy. It then clears saved paths outside the copy through a
+recorded settings command, so those paths return to their defaults. It never opens the outside
+locations. Other saved settings stay as they were. On reopen the launcher repeats the hold and
+path checks without recording another settings or browser folder change. The dashboard still activates its
 configuration on each mount. Stop the copy by closing its window or pressing Ctrl+C. Pausing
 all work to quit, or signing out, can leave a state that the next guarded start refuses. Wait for the copy's
 shutdown backup and lock release between starts. On Windows, run
@@ -134,7 +137,8 @@ Each refusal leaves the copied settings, holds and runs as they were:
 
 | Refusal | Meaning |
 | --- | --- |
-| `copy-signin-external-settings-path-refused` | A saved path leaves the copy, has a linked or invalid parent, or names a linked or invalid file or folder. The launcher never clears it. |
+| `copy-signin-external-settings-path-refused` | A saved path leaves the copy, has a linked or invalid parent, or names a linked or invalid file or folder. The launcher clears a path outside the copy only once, after this copy's own [upgrade](#prove-a-stopped-profile-upgrade) and before it moves the browser folder. |
+| `copy-signin-upgrade-backup-unverified` | A saved path leaves the copy, and the backup recorded by the copy's upgrade is missing, changed or does not match that upgrade. Keep the copy for diagnosis and make a fresh one. |
 | `copy-signin-admission-held` | The copy holds new runs for a reason other than shutdown. The hold stays in place. |
 | `copy-signin-owner-unselected` | The copy has no registered person, setup is unfinished or nobody is selected. The launcher stops before it can create a workspace. Make a fresh copy while Development has that person open. |
 
