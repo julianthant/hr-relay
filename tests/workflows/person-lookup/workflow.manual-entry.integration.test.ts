@@ -100,6 +100,7 @@ describe("Person Lookup Read employment status typed by hand", () => {
     const { run } = await f.run({ name: REFERENCE_PERSON.name, includeCrmDates: true }, [], except("active-status"), [{ step: "active-status", facts: STATUS }]);
     const { authority } = f.database;
     assert.ok(run.lifecycle.state === "terminal" && run.lifecycle.outcome === "failed");
+    assert.ok(run.lifecycle.failureId);
     const code = failure === "wrong" ? "PERSON_LOOKUP_CRM_RECORD_IDENTITY_DRIFT" : "PERSON_LOOKUP_CRM_CHECK_FAILED";
     assert.equal(authority.failures.get(run.lifecycle.failureId)?.code, code);
     assert.equal(assertCrmReopenFailure(authority, run.envelope.runId, failure), run.lifecycle.failureId);
