@@ -692,7 +692,7 @@ Each state keeps its own badge in the queue row and the run header, its own word
 | Paused | Queued with the label Paused | "Paused", muted |
 | Cancelling | Cancelling (`cancelling`), muted timeline bar | "Cancelling", muted |
 
-The waiting segment is a solid warning hatch (warning stripes on the table colour), never black stripes. Step labels use the secondary text colour and the bar carries the state colour. Segments are one row of equal width; each label stays on one line and ends in "…" when cut, with the full name on hover and keyboard focus, and the row never wraps. A step under one second reads "<1s". Skipped is a dashed outline and Upcoming a solid outline. An open step that is not the current one has the solid outline too, with "Partly recorded" under its name. Its open substeps read "Partly recorded" or "Not recorded" in the hover card.
+The waiting segment is a solid warning hatch (warning stripes on the table colour), never black stripes. Step labels use the secondary text colour and the bar carries the state colour. Segments are one row of equal width; each label stays on one line and ends in "…" when cut, with the full name on hover and keyboard focus, and the row never wraps. When the current step's name or status does not fit its segment, the line below the bars holds only that status with its step, such as "UCPath · In progress", from the left edge. A step under one second reads "<1s". Skipped is a dashed outline and Upcoming a solid outline. An open step that is not the current one has the solid outline with its left half filled in the muted colour, and "Partly recorded" under its name unless the current step takes the whole line. Its open substeps read "Partly recorded" or "Not recorded" in the hover card.
 
 ### Explorer
 

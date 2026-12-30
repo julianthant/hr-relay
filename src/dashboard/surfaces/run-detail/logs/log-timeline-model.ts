@@ -53,7 +53,7 @@ export const LOG_TIMELINE_STYLES: Readonly<Record<LogTimelineState, { label: str
   cancelling: { label: "Cancelling", color: "text-ui-muted", bar: "bg-ui-stroke-control" },
   failed: { label: "Failed", color: "text-ui-danger", bar: "bg-ui-danger" },
   pending: { label: "Upcoming", color: "text-ui-muted", bar: "border border-ui-stroke-control bg-ui-table" },
-  unrecorded: { label: "Not recorded", color: "text-ui-muted", bar: "border border-ui-stroke-control bg-ui-table" },
+  unrecorded: { label: "Not recorded", color: "text-ui-muted", bar: "border border-ui-stroke-control bg-ui-table bg-[linear-gradient(90deg,var(--ui-muted)_50%,transparent_50%)] bg-no-repeat" },
   skipped: { label: "Skipped", color: "text-ui-muted", bar: "border border-dashed border-ui-stroke-control bg-ui-table" },
   cancelled: { label: "Cancelled", color: "text-ui-muted", bar: "border border-ui-stroke-control bg-ui-table" },
 };
