@@ -2,13 +2,12 @@ import { Button, Checkbox, Dialog, DialogBody, DialogContent, DialogFooter, Icon
 import type { StateRuleName } from "../state-rule-limits.js";
 import { defineSurface, type Story } from "../story-catalogue.js";
 import { StoryFrame } from "./story-frame.js";
-import { LongOptions, PopupClickProbe, ToastOverSessions, ToastBelowTop, RaiseToasts, LateFailure, LinkedRunsUnderALabel } from "./rule-probe-feedback.js";
+import { LongOptions, POPOVER_PROBES, PopupClickProbe, ToastOverSessions, ToastBelowTop, RaiseToasts, LateFailure, LinkedRunsUnderALabel } from "./rule-probe-feedback.js";
 
 export interface RuleProbe {
   readonly story: Story;
   readonly atBothDesktopWidths?: true;
   readonly finds: Readonly<Partial<Record<StateRuleName, readonly RegExp[]>>>;
-
   readonly clean?: readonly StateRuleName[];
 }
 
@@ -16,6 +15,7 @@ const TEN_WORDS = "One two three four five six seven eight nine ten";
 const TWENTY_FIVE_WORDS = `${TEN_WORDS} eleven twelve thirteen fourteen fifteen sixteen seventeen eighteen nineteen twenty twenty-one twenty-two twenty-three twenty-four twenty-five`;
 
 export const RULE_PROBES = {
+  ...POPOVER_PROBES,
   "open-dialog": {
     story: {
       title: "A real dialog, in its portal, breaking six rules",

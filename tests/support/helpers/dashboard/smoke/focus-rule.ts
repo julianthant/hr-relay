@@ -1,26 +1,13 @@
 import { checkInlineList, closeInlineDialog, inlineFindings } from "./inline-list-focus.js";
-import { markPopup, markShell, popupStop, walkPopup } from "./popup-focus.js";
+import { leavePopup, markPopover, markPopup, markShell, popupStop, walkPopup, type Popup } from "./popup-focus.js";
 import type { StateRuleContext } from "./state-rules.js";
-import { expect, type Page } from "@playwright/test";
+import { walkTabs, type FocusProbeControl, type FocusStop, type ReadFocus } from "./tab-walk.js";
+import { expect, type JSHandle, type Page } from "@playwright/test";
 
 const CONTROL_SELECTOR = 'a[href], button, input:not([type="hidden"]), select, textarea, [role="button"], [role="link"], [role="checkbox"], '
   + '[role="radio"], [role="switch"], [role="tab"], [role="menuitem"], [role="combobox"], [tabindex]';
 
-interface FocusProbeControl {
-  readonly index: string;
-  readonly label: string;
-  readonly composite: boolean;
-  readonly radios: string | null;
-}
-interface FocusStop {
-  readonly index: string | null;
-  readonly nowhere: boolean;
-  readonly guard: boolean;
-  readonly ring: boolean;
-  readonly element: string;
-  readonly tabStops: number;
-}
-const FOCUS_GUARD_LIMIT_MS = 1_000;
+const PAGE_CONTROL = `:is(${CONTROL_SELECTOR}):not([tabindex="-1"], [data-radix-focus-guard], [aria-hidden="true"] *, [inert] *)`;
 
 function focusTools() {
   const stoodInFor = (element: Element): readonly Element[] => {
@@ -131,93 +118,6 @@ function readFocus({ look }: ReturnType<typeof focusTools>, indexToFocus?: strin
     tabStops: active instanceof HTMLInputElement ? segmented[active.type] ?? 1 : 1 };
 }
 
-type ReadFocus = (index?: string) => Promise<FocusStop>;
-
-async function pressArrow(page: Page, read: ReadFocus, key: string, before: string | null) {
-  await page.keyboard.press(key);
-  let moved = await read();
-  for (let waited = 0; waited < 10 && moved.index === before; waited += 1) {
-    await page.waitForTimeout(20);
-    moved = await read();
-  }
-  return moved;
-}
-
-async function walkWidget(page: Page, read: ReadFocus, members: readonly FocusProbeControl[], rings: Map<string, boolean>) {
-  let remaining = members.length * 2;
-  for (const key of ["ArrowRight", "ArrowDown", "ArrowLeft"]) {
-    const seen = new Set(key === "ArrowLeft" ? [] : rings.keys());
-    for (let moves = 0; moves < members.length && remaining > 0; moves += 1) {
-      const before = (await read()).index;
-      if (key === "ArrowLeft" && !members.some(member => Number(member.index) < Number(before) && !rings.has(member.index))) break;
-      remaining -= 1;
-      const moved = await pressArrow(page, read, key, before);
-      if (moved.index === null || moved.index === before || seen.has(moved.index)) break;
-      seen.add(moved.index);
-      if (!rings.has(moved.index)) rings.set(moved.index, moved.ring);
-    }
-  }
-}
-
-function segmentSteps() {
-  let last: string | null = null;
-  let taken = 0;
-  return ({ index, tabStops }: FocusStop) => {
-    taken = index !== null && index === last ? taken + 1 : 1;
-    last = index;
-    return taken > 1 && taken <= tabStops;
-  };
-}
-
-function focusLeftGuard(page: Page): Promise<boolean> {
-  return page.waitForFunction(() => document.activeElement?.hasAttribute("data-radix-focus-guard") !== true, undefined, { timeout: FOCUS_GUARD_LIMIT_MS })
-    .then(() => true, () => false);
-}
-
-async function walkTabs({ page, recordTabStop }: StateRuleContext, controls: readonly FocusProbeControl[], read: ReadFocus) {
-  const rings = new Map<string, boolean>();
-  const tabStops = new Set<string>();
-  const byIndex = new Map(controls.map(control => [control.index, control]));
-  const members = controls.filter(control => control.composite);
-  let wrapped = false;
-  let guardsStay = false;
-  let lastTabIndex: number | undefined;
-  const insideField = segmentSteps();
-  const droppedFocus = (tabIndex: number) => wrapped && tabStops.size === 0 && lastTabIndex !== undefined && tabIndex > lastTabIndex;
-  const record = (stop: FocusStop) => {
-    const control = stop.index === null ? undefined : byIndex.get(stop.index);
-    recordTabStop?.(control === undefined ? stop.element : `${stop.element} ${control.label.replace(/\s+/gu, " ")}`);
-    return control;
-  };
-  for (let presses = 0; presses < controls.length * 2 + 20 && rings.size < controls.length; presses += 1) {
-    await page.keyboard.press("Tab");
-    const stop = await read();
-    const control = record(stop);
-    if (stop.guard && !guardsStay) guardsStay = !await focusLeftGuard(page);
-    if (insideField(stop)) {
-      presses -= 1;
-      continue;
-    }
-    if (stop.nowhere) {
-      if (wrapped) break;
-      wrapped = true;
-      tabStops.clear();
-      continue;
-    }
-    if (stop.index === null) continue;
-    const tabIndex = Number(stop.index);
-    if (droppedFocus(tabIndex)) break;
-    if (tabStops.has(stop.index)) break;
-    tabStops.add(stop.index);
-    lastTabIndex = tabIndex;
-    if (rings.has(stop.index)) continue;
-    rings.set(stop.index, stop.ring);
-    if (control?.composite !== true) continue;
-    await walkWidget(page, read, members, rings);
-  }
-  return rings;
-}
-
 function missedControls({ pending }: ReturnType<typeof focusTools>) {
   return [...pending.values()].map(({ label }) => `${label} was not checked in a popup or on the page`);
 }
@@ -250,6 +150,48 @@ function checkRings(controls: readonly FocusProbeControl[], rings: Map<string, b
   }
 }
 
+type FocusTools = JSHandle<ReturnType<typeof focusTools>>;
+
+async function listControls(page: Page, tools: FocusTools) {
+  await page.evaluate(() => {
+    if (document.activeElement instanceof HTMLElement) document.activeElement.blur();
+    document.querySelector<HTMLElement>("[data-state-rule-popup]")?.focus({ preventScroll: true });
+  });
+  return tools.evaluate(tagControls, CONTROL_SELECTOR);
+}
+
+async function walkControls(context: StateRuleContext, tools: FocusTools, controls: readonly FocusProbeControl[], found: string[]) {
+  await checkNames(context.page, controls, found);
+  const read: ReadFocus = index => tools.evaluate(readFocus, index);
+  const rings = await walkTabs(context, controls, read);
+  const reachedGroups = new Set(controls.filter(control => control.radios !== null && rings.has(control.index)).map(control => control.radios));
+  for (const { index, radios } of controls) {
+    if (radios === null || rings.has(index) || !reachedGroups.has(radios)) continue;
+    const stop = await read(index);
+    if (stop.index === index) rings.set(index, stop.ring);
+  }
+  checkRings(controls, rings, found);
+}
+
+async function checkPopover(context: StateRuleContext, tools: FocusTools, found: string[]) {
+  const popover = await context.page.evaluate(markPopover, CONTROL_SELECTOR);
+  if (!popover) return undefined;
+  await walkControls(context, tools, await listControls(context.page, tools), found);
+  const landing = popover.linked ? undefined : PAGE_CONTROL;
+  return (await leavePopup(context.page, found, landing)).closed;
+}
+
+async function checkPopup(page: Page, tools: FocusTools, popup: Popup, found: string[]) {
+  await page.evaluate(markShell);
+  const controls = await tools.evaluate(tagControls, CONTROL_SELECTOR);
+  await checkNames(page, controls, found);
+  const rings = new Map<string, boolean>();
+  const read = (sample = false) => tools.evaluate(popupStop, sample);
+  const closed = await walkPopup({ page, read, rings, count: controls.length }, popup, found);
+  checkRings(controls, rings, found);
+  return closed;
+}
+
 export async function namedAndFocusable(context: StateRuleContext): Promise<readonly string[]> {
   const { page } = context;
   const found: string[] = [];
@@ -259,32 +201,16 @@ export async function namedAndFocusable(context: StateRuleContext): Promise<read
     for (;;) {
       if (typeof inline === "string") return found.concat(inline);
       const popup = await page.evaluate(markPopup);
-      if (popup === null) break;
-      await page.evaluate(markShell);
-      const controls = await tools.evaluate(tagControls, CONTROL_SELECTOR);
-      await checkNames(page, controls, found);
-      const rings = new Map<string, boolean>();
-      const read = (sample = false) => tools.evaluate(popupStop, sample);
-      const closed = await walkPopup({ page, read, rings, count: controls.length }, popup, found);
-      checkRings(controls, rings, found);
+      const closed = popup ? await checkPopup(page, tools, popup, found) : await checkPopover(context, tools, found);
+      if (closed === undefined) break;
       await tools.evaluate(clearControls);
       if (!closed) return found.concat(await tools.evaluate(missedControls));
       inline = await tools.evaluate(checkInlineList);
     }
     if (inline) found.push(...await inlineFindings(page, () => tools.evaluate(checkInlineList), inline));
-    await page.evaluate(() => { if (document.activeElement instanceof HTMLElement) document.activeElement.blur(); });
-    const controls = await tools.evaluate(tagControls, CONTROL_SELECTOR);
+    const controls = await listControls(page, tools);
     found.push(...await tools.evaluate(missedControls));
-    await checkNames(page, controls, found);
-    const read: ReadFocus = index => tools.evaluate(readFocus, index);
-    const rings = await walkTabs(context, controls, read);
-    const reachedGroups = new Set(controls.filter(control => control.radios !== null && rings.has(control.index)).map(control => control.radios));
-    for (const { index, radios } of controls) {
-      if (radios === null || rings.has(index) || !reachedGroups.has(radios)) continue;
-      const stop = await read(index);
-      if (stop.index === index) rings.set(index, stop.ring);
-    }
-    checkRings(controls, rings, found);
+    await walkControls(context, tools, controls, found);
     if (inline) await closeInlineDialog(page, found);
   } finally {
     try { await tools.evaluate(clearControls); }
