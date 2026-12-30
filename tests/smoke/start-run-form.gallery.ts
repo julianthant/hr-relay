@@ -1,4 +1,4 @@
-import type { Page } from "@playwright/test";
+import type { Locator, Page } from "@playwright/test";
 import { expect, test } from "../support/helpers/dashboard/smoke/gallery-fixtures.js";
 import { storyOf } from "../support/helpers/dashboard/smoke/story-catalogue.js";
 import { LONG_NAME } from "../support/helpers/dashboard/smoke/stories/run-dialog-stories.js";
@@ -44,6 +44,38 @@ test("a one-line picker row is 28px and shows a very long name whole on hover an
   await whole();
 });
 
+const NOTICE_CONTROLS = [
+  { story: "capability-unavailable", role: "button" },
+  { story: "input-invalid", role: "group" },
+  { story: "active-run-exists", role: "group" },
+] as const;
+
+const focusRing = (control: Locator) => control.evaluate(element => {
+  const style = getComputedStyle(element);
+  const reach = style.outlineStyle === "none" ? 0 : parseFloat(style.outlineWidth) + parseFloat(style.outlineOffset);
+  const box = element.getBoundingClientRect();
+  const cut: string[] = [];
+  for (let frame = element.parentElement; frame !== null; frame = frame.parentElement) {
+    const { overflowX, overflowY } = getComputedStyle(frame);
+    const edge = frame.getBoundingClientRect();
+    const left = edge.left + frame.clientLeft;
+    const top = edge.top + frame.clientTop;
+    if (overflowX !== "visible" && box.left - reach < left - 0.5) cut.push("left");
+    if (overflowX !== "visible" && box.right + reach > left + frame.clientWidth + 0.5) cut.push("right");
+    if (overflowY !== "visible" && box.top - reach < top - 0.5) cut.push("top");
+    if (overflowY !== "visible" && box.bottom + reach > top + frame.clientHeight + 0.5) cut.push("bottom");
+    if (frame.getAttribute("role") === "dialog") break;
+  }
+  return { reach, cut };
+});
+
+async function expectInside(part: Locator, frame: Locator): Promise<void> {
+  const [inner, outer] = await Promise.all([part.boundingBox(), frame.boundingBox()]);
+  if (inner === null || outer === null) throw new Error("the notice has no place on the page");
+  expect(inner.y).toBeGreaterThanOrEqual(outer.y);
+  expect(inner.y + inner.height).toBeLessThanOrEqual(outer.y + outer.height);
+}
+
 const SIZES = [{ width: 1280, height: 720 }, { width: 1024, height: 720 }];
 
 for (const viewport of SIZES) {
@@ -80,5 +112,42 @@ for (const viewport of SIZES) {
     expect(start.x + start.width).toBeLessThanOrEqual(viewport.width);
     await footer.getByRole("button", { name: "Go to queue" }).focus();
     await expect(footer.getByRole("button", { name: "Go to queue" })).toBeFocused();
+  });
+
+  for (const { story, role } of NOTICE_CONTROLS) {
+    test(`the ${story} notice shows its whole keyboard ring at ${viewport.width}px`, async ({ mount, page }) => {
+      const id = `run-dialog/refusal/${story}`;
+      await page.setViewportSize(viewport);
+      await mount(id);
+      await storyOf(CATALOGUE, id).play?.(page);
+      const footer = page.getByRole("dialog").locator("footer");
+      const notice = footer.getByRole("alert");
+      const control = notice.getByRole(role);
+      await control.evaluate((element, text) => { element.textContent = text; }, LONG_NAME.repeat(2));
+      await control.focus();
+      await page.keyboard.press("Tab");
+      await page.keyboard.press("Shift+Tab");
+      await expect(control).toBeFocused();
+      await expect.poll(() => focusRing(control)).toEqual({ reach: 3, cut: [] });
+      await expectInside(control, notice);
+      await expectInside(notice, footer);
+    });
+  }
+
+  test(`a long source problem scrolls inside the footer at ${viewport.width}px`, async ({ mount, page }) => {
+    const id = "run-dialog/pdf/wrong-type";
+    await page.setViewportSize(viewport);
+    await mount(id);
+    await storyOf(CATALOGUE, id).play?.(page);
+    const footer = page.getByRole("dialog").locator("footer");
+    const notice = footer.getByRole("alert");
+    const text = notice.locator(":scope > div > div:nth-child(2)");
+    await text.locator("span").first().evaluate((element, long) => { element.textContent = long; }, LONG_NAME.repeat(8));
+    const scrolled = await text.evaluate(element => {
+      element.scrollTop = element.scrollHeight;
+      return { moved: element.scrollTop > 0, atEnd: element.scrollTop + element.clientHeight >= element.scrollHeight - 1 };
+    });
+    expect(scrolled).toEqual({ moved: true, atEnd: true });
+    await expectInside(notice, footer);
   });
 }
