@@ -92,7 +92,7 @@ async function runOnbase(mode: "dry-run" | "already-filed" | "committed" | "lost
   if (mode === "lost-acknowledgement") assert.equal(intents[0]?.status, "parked");
   if (mode === "committed") assert.ok(stored);
   return { run, runId, intents, stored, sourceOpens, actions: page.actions, database, clock, stateRoot, resolve, reader: execution.lifecycle,
-    profile: harness.authority.profile, execution, bytes };
+    profile: harness.authority.profile, execution, bytes, filings: page.saved };
 }
 
 function omittedReceipt(descriptor: AnyWorkflowDescriptor, fixture: Awaited<ReturnType<typeof runOnbase>>) {
@@ -111,7 +111,24 @@ function omittedReceipt(descriptor: AnyWorkflowDescriptor, fixture: Awaited<Retu
 }
 
 it("onbase/dry-run — runs the registered child through the real executor and stops after preparation", () => runOnbase("dry-run"));
-it("onbase/committed — runs one import through the real executor and sequencer with a durable result", () => runOnbase("committed"));
+it("onbase/committed — runs one import through the real executor and sequencer with a durable result", async () => {
+  const { bytes, filings, stored } = await runOnbase("committed");
+  const source = await PDFDocument.load(bytes, { updateMetadata: false });
+  const singlePage = async (index: number) => {
+    const pdf = await PDFDocument.create({ updateMetadata: false });
+    const [page] = await pdf.copyPages(source, [index]);
+    assert.ok(page);
+    pdf.addPage(page);
+    return pdf.save({ useObjectStreams: false });
+  };
+  const first = await singlePage(0);
+  const second = await singlePage(1);
+  const digest = (pdf: Uint8Array) => createHash("sha256").update(pdf).digest("hex");
+  const pageSha256 = digest(second);
+  assert.equal(new Set([digest(first), pageSha256, digest(bytes)]).size, 3);
+  assert.deepEqual(filings.map(filing => Buffer.from(filing.bytes)), [Buffer.from(second)]);
+  assert.deepEqual(stored?.result.value, { disposition: "committed", savedDocument: { ...ONBASE_EXAMPLE_PROOF, pageSha256 } });
+});
 it("onbase/unknown — parks a lost Import acknowledgement without another click", () => runOnbase("lost-acknowledgement"));
 
 type ParkedImport = Extract<WriteIntentRecord, { status: "parked" }>;
