@@ -35,7 +35,7 @@ function ComparedValue({ field: { id, label, values, differs }, index }: { field
   const headline = id === HEADLINE_FIELD;
   return <span className={cn("first:pr-20", headline ? "text-control" : "text-body")}>
     <span className={headline && value ? "sr-only" : "text-ui-muted"}>{label} </span>
-    <span className={differs ? "font-medium" : "text-ui-secondary"}>{shownValue(value)}</span>
+    <span className={differs ? "font-semibold" : "text-ui-secondary"}>{shownValue(value)}</span>
     {differs && <span className="sr-only"> (differs)</span>}
   </span>;
 }
