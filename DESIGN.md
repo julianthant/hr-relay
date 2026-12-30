@@ -112,8 +112,8 @@ development checkout, run `npm run web` and open `/kit.html` at the Vite address
   is one colour on every screen.
 - No text is paler than `ui-muted`.
 - A main button that is off is flat grey (`--ds-button-off-bg`), not a faded blue.
-- Do not mix, fade or tint a colour in a surface. The `--ds-*` names in `ds/theme/tokens.css` and the classes
-  `dsSurface`, `dsFg` and `dsBorder` in `ds/theme/tokens.ts` resolve to the palette.
+- Do not mix, fade or tint a colour in a surface, except the glass of the search window (see [Shapes](#shapes)).
+  The `--ds-*` names in `ds/theme/tokens.css` and the classes `dsSurface`, `dsFg` and `dsBorder` in `ds/theme/tokens.ts` resolve to the palette.
 
 ## Themes
 
@@ -247,7 +247,17 @@ One level per role; the shared step components in `surfaces/shared/steps/` and
   at the left 8px and starts its text at 30px; a group label is 11px medium muted at the same inset;
   separators are the inset 1px hairline. A row is one line with no description. The Queue options menu
   is 240px wide and its Group by, Sort by and Status lists fit their rows (`surfaces/shell/permanent-shell.css`).
-- The search field is a full pill; a body-page row group uses `--ds-row-radius`.
+- The search window (`surfaces/shell/search/search-palette.css`) is the one glass surface: the `ds-menu-surface`
+  edge, 16px corner and shadow over a 20px backdrop blur. The dark theme uses `ui-canvas` at 72% and the light theme
+  `ui-raised` at 84%, over half the usual scrim, so the page stays softly visible. Without `backdrop-filter`, with
+  reduced transparency and in forced colors the same colour is solid. The header is a flush 50px row with 16px text,
+  a 16px inset and no fill, pill or magnifier; its bottom hairline is the field's edge and turns `ui-info` on focus.
+  Quick actions start directly under that hairline, and a notice takes its own row between them only while it has text.
+  Headings are 13px and rows 14px, both 36px high, with nine rows in view on a tall enough window. The highlighted row,
+  the chosen filter and the shortcut hint use translucent `ui-primary` fills. The hint is `ui-secondary` text and turns
+  `ui-primary` on the highlighted row, where the two fills stack. Quiet text sits between `ui-muted` and
+  `ui-secondary` so it stays readable on the glass.
+- The search field is a full pill, except in the search window; a body-page row group uses `--ds-row-radius`.
 
 ## Components
 
@@ -417,7 +427,7 @@ shows its data with no placeholder frame.
 
 ### Fields and choices
 
-- Every search field is `SearchInput`: a 32px full-radius pill with a thin border, a 14px
+- Every search field is `SearchInput`: outside the search window, a 32px full-radius pill with a thin border, a 14px
   magnifier and 13px text. A caller sets only its width; the look lives in the `ds-search-field`
   rules in `ds/theme/tokens.css`. The Settings sidebar's search has 14px text and no fill at rest or
   under the pointer.
