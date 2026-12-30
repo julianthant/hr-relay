@@ -404,7 +404,8 @@ body { cursor: default; }
 .ds-tooltip { display: inline-flex; align-items: center; gap: 8px; box-sizing: border-box; min-height: 28px; max-width: min(280px, calc(100vw - 16px)); padding: 4px 5px 4px 12px; border-radius: 8px; font-size: 14px; line-height: 20px; color: var(--ui-primary);
   background: var(--ui-raised); box-shadow: 0 0 0 1px var(--ui-stroke), var(--ds-elev-2); }
 .ds-tooltip, [data-radix-popper-content-wrapper]:has(> .ds-tooltip) { pointer-events: none !important; }
-.ds-tooltip.ds-tooltip--wrap { overflow-wrap: anywhere; }
+.ds-tooltip:is(.ds-tooltip--wrap, .ds-tooltip--breadcrumb) { overflow-wrap: anywhere; }
+.ds-tooltip.ds-tooltip--breadcrumb { max-width: calc(100vw - 16px); padding-block: 2px; line-height: 16px; }
 .ds-tooltip:not(:has(.ds-tooltip-key)) { padding-right: 12px; }
 .ds-tooltip.ds-tooltip--card { display: block; height: auto; width: 256px; max-width: calc(100vw - 16px); padding: 0; border-radius: 12px; white-space: normal; }
 .ds-tooltip[data-state="delayed-open"] { animation: ds-tooltip-in var(--ds-dur-2) ease-out; }

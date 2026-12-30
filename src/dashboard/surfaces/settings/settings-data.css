@@ -1,5 +1,14 @@
 .settings-data-section { min-width: 0; }
 
+.settings-content:has(.settings-pane-path) { container-type: inline-size; }
+.settings-content > .settings-tab-body:has(.settings-pane-path) { container-type: normal; }
+.settings-content .settings-pane-path {
+  position: relative;
+  top: calc(var(--ds-space-loose) - var(--ds-space-page));
+  margin-inline: calc(50% - 50cqi);
+}
+[data-mac-window] .settings-content .settings-pane-path { top: calc(var(--ds-space-loose) - 8px); }
+
 .settings-heading-actions { align-items: center; }
 .settings-heading-actions > .ds-page-heading-actions { margin-left: auto; }
 .settings-takeover .ds-page-heading { display: flex; align-items: center; }

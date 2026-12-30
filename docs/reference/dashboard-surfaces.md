@@ -365,6 +365,8 @@ the loaded lines stay with decisions off. When the next read fails too, or when 
 under its icon, in the middle of the panel below the header. The covered `LogFeed` stays mounted, so the next good read brings back the reading
 position and every typed or chosen value. A run whose last two reads failed shows the message at once when it is opened again,
 also from another day, until a read works. Search and log exports are off while it is covered. An unconfirmed answer keeps its row.
+Note searches stop while Logs is covered, while Data shows and while the window is hidden. When Logs shows again, a stopped search runs once for the current text.
+A completed search keeps its matches and position until the text or the notes change. A failed search runs again when the cover lifts or Logs opens again from Data.
 When no read has succeeded, the first failure shows the same words in the same place.
 
 `LogFeed` displays steps and chronological `fields`, `click`, `note`, and `decision` entries.
@@ -1150,6 +1152,12 @@ A full dashboard reload ends custody of the in-memory draft. Queued workbook ope
 outlast the dashboard session.
 
 ## Analytics
+
+Runs and Logs show one breadcrumb line at the top left of the Settings pane, outside the centered
+body, as an open spreadsheet does. Analytics returns to the overview. In Logs, the middle button
+returns to the run list with its search, order and page. Long names truncate and both parents stay
+reachable. A cut name shows in full on hover, and on keyboard focus for a parent, without covering
+Logs.
 
 The displayed label is Analytics. Its source folder and route IDs are `activity`. Keyboard Retry keeps
 focus in the report results during recovery and returns to Retry on a repeated refusal of the same
