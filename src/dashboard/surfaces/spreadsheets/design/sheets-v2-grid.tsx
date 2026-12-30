@@ -144,8 +144,8 @@ export function MappingGrid({ fields, dataset, mapping: workflowMapping, columnF
     catch { toast({ tone: 'danger', title: "Could not copy the cells" }); }
   };
   return <section aria-label="Preview" onKeyDown={event => {
-    if (!(event.target instanceof Node && event.currentTarget.contains(event.target))) return;
-    if (!onMap || event.target instanceof HTMLInputElement || !(event.metaKey || event.ctrlKey) || event.shiftKey || event.key.toLowerCase() !== 'c' || !box) return;
+    if (!(event.target instanceof Node && wrap.current?.contains(event.target))) return;
+    if (!onMap || !(event.metaKey || event.ctrlKey) || event.shiftKey || event.key.toLowerCase() !== 'c' || !box) return;
     event.preventDefault();
     void copyCells();
   }}>
