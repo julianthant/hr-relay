@@ -64,9 +64,30 @@ describe("a running run's timeline after it moves past a step with missing outco
     { name: "the current step stays in progress between two substeps",
       steps: [APPROVE, TERMINATIONS, ["ucpath", "active", { open: "done", save: "pending" }]], events: [...APPROVED, ["pending", "done"], ["open", "done"]],
       expected: { approve: "Partly recorded", terminations: "Done", ucpath: "In progress" } },
-    { name: "a step that waits on child runs stays in progress on either side of the newest event",
-      steps: [APPROVE, ["lookup", "active", { child: "pending" }], TERMINATIONS, ["filing", "active", { file: "pending" }]], events: [...APPROVED, ["pending", "done"]],
-      expected: { approve: "Partly recorded", lookup: "In progress", terminations: "Done", filing: "In progress" } },
+    { name: "a step that waits on child runs stays in progress before the newest event",
+      steps: [APPROVE, ["lookup", "active", { child: "pending" }], TERMINATIONS], events: [...APPROVED, ["pending", "done"]],
+      expected: { approve: "Partly recorded", lookup: "In progress", terminations: "Done" } },
+    { name: "a step that waits on child runs stays in progress after a finished step",
+      steps: [APPROVE, TERMINATIONS, ["filing", "active", { file: "pending" }]], events: [...APPROVED, ["pending", "done"]],
+      expected: { approve: "Partly recorded", terminations: "Done", filing: "In progress" } },
+    { name: "the step directly before a wait on child runs is not in progress",
+      steps: [APPROVE, ["lookup", "active", { child: "pending" }]], events: APPROVED,
+      expected: { approve: "Partly recorded", lookup: "In progress" } },
+    { name: "the step directly before a blocked wait on child runs is not in progress",
+      steps: [APPROVE, ["lookup", "blocked", { child: "pending" }]], events: APPROVED,
+      expected: { approve: "Partly recorded", lookup: "Waiting" } },
+    { name: "a reopened wait stays in progress when its substeps are done and a later step finished",
+      steps: [APPROVE, ["retention", "active", { people: "done", rows: "done" }], ["publication", "done", { publish: "done" }]],
+      events: [...APPROVED, ["people", "done"], ["rows", "done"], ["publish", "done"]],
+      expected: { approve: "Partly recorded", retention: "In progress", publication: "Done" } },
+    { name: "a reopened wait is the only step in progress when the newest step has a missing outcome",
+      steps: [["retention", "active", { people: "done", rows: "done" }], ["publication", "active", { save: "done", publish: "pending" }]],
+      events: [["people", "done"], ["rows", "done"], ["save", "done"]],
+      expected: { retention: "In progress", publication: "Partly recorded" } },
+    { name: "a blocked reopened wait with done and pending substeps leaves no other step in progress",
+      steps: [["retention", "blocked", { people: "done", rows: "pending" }], ["publication", "active", { save: "done", publish: "pending" }]],
+      events: [["people", "done"], ["save", "done"]],
+      expected: { retention: "Waiting", publication: "Partly recorded" } },
     { name: "a repeated step is the current step again",
       steps: [["check", "active", { read: "done", match: "pending" }], APPROVE, TERMINATIONS], events: [["read", "done"], ["pending", "done"], ["employee", "done"]],
       expected: { check: "Partly recorded", approve: "In progress", terminations: "Done" } },
@@ -78,6 +99,12 @@ describe("a running run's timeline after it moves past a step with missing outco
       expected: { check: "Waiting", match: "Failed", roster: "Cancelled", approve: "Partly recorded", ucpath: "In progress" } },
   ] satisfies readonly (ServedRun & { name: string; expected: Record<string, string> })[])("$name", ({ steps, events, expected }) => {
     assert.deepEqual(labelsOf(timelineOf({ steps, events })), expected);
+  });
+
+  it("does not take measured reference checks for a wait on child runs", () => {
+    const [check, ucpath] = timelineOf({ steps: [["check", "active", { read: "pending", compare: "pending" }], UCPATH], events: [["compare", "done"], ["open", "active"]], seconds: { compare: 0 } });
+    assert.deepEqual([check, ucpath].map(labelOf), ["Partly recorded", "In progress"]);
+    assert.deepEqual(labelsOf(check.substeps), { read: "Not recorded", compare: "Partly recorded" });
   });
 
   it.each([
