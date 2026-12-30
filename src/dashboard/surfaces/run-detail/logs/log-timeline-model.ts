@@ -34,6 +34,11 @@ export function runStatusTimeline(timeline: readonly LogTimelineStage[], status:
   return timeline;
 }
 
+export function unclaimedTimeline(timeline: readonly LogTimelineStage[]): readonly LogTimelineStage[] {
+  return timeline.map((stage): LogTimelineStage => stage.state === "active" && !stage.substeps.some(step => step.state === "active")
+    ? { ...stage, state: "pending" } : stage);
+}
+
 export function pauseTimeline(timeline: readonly LogTimelineStage[], state: "running" | "pause-pending" | "paused" | "unavailable" | undefined, interrupt?: StepInterruptWire): readonly LogTimelineStage[] {
   if (state !== "paused" && state !== "pause-pending") return timeline;
   const active = timeline.findIndex(stage => stage.state === "active");
