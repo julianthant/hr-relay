@@ -6,7 +6,8 @@ import { buildRunDetail } from "../../../../src/backend/runs/queries/run-detail.
 import { createTimelineEmitter } from "../../../../src/backend/storage/events/timeline-emitter.js";
 import { claimEventOf, DAY, taskEventsOf, traceOf, uuidOf } from "../../../support/helpers/backend/dashboard-harness.js";
 
-import { onboardingModule, personLookupModule } from "../../../support/helpers/registered-workflows.js";
+import { onboardingModule, personLookupModule, separationsDescriptor } from "../../../support/helpers/registered-workflows.js";
+import { passedApprovalTimeline } from "../../../support/fixtures/dashboard/log-preview/log-fixture.js";
 import { runsPlugin } from "../../../../src/backend/assistant/plugins/runs/index.js";
 import { AssistantToolRefusal } from "../../../../src/backend/assistant/plugins/plugin.js";
 import { createAssistantReferenceTable } from "../../../../src/backend/assistant/references.js";
@@ -368,6 +369,30 @@ describe("settled run presentation retains skip reasons and measured timing", ()
     assert.equal(searching.statusLabel, "Partly recorded");
     const shown = new Map(searching.substeps.map(step => [step.id, step.statusLabel ?? step.state]));
     assert.deepEqual(["searching", "matching", "search-identity"].map(id => shown.get(id)), ["completed", "skipped", "Not recorded"]);
+  });
+
+  it("shows only UCPath in progress after Separations passes an approval without a record", async () => {
+    const descriptors = { resolve: () => separationsDescriptor };
+    const w = await world({ descriptors });
+    const run = { seed: 1, workflow: separationsDescriptor.id, descriptor: separationsDescriptor };
+    queuedEventOf(w, run);
+    claimEventOf(w, 1);
+    w.authority.put(runRecordOf({ ...run, version: 2, claimGeneration: 1, lifecycle: { state: "running", ...CLAIM } }));
+    const recorded = projectRunTimeline(separationsDescriptor).flatMap(step => step.nodes.map(node => node.id))
+      .filter(id => id !== "identity-approval" && referenceComparisonForGate(id) === undefined);
+    for (const id of recorded.slice(0, recorded.indexOf("file-termination"))) taskEventsOf(w, 1, id, "done");
+    taskEventsOf(w, 1, "file-termination");
+    const detail = buildRunDetail({ runReader: w.runReader, stateRoot: w.stateRoot, timeline: w.timeline,
+      projection: w.projection, authority: w.authority, descriptors }, uuidOf(1));
+    assert.deepEqual(detail.timeline.steps?.map(step => step.state), ["done", "done", "done", "active", "done", "active", "pending"]);
+    const { timeline } = projectRunLogs({ detail, logs: { runId: detail.runId, rows: [], notes: [], nextCursor: { state: "absent", reason: "end-of-page" } },
+      sections: [], unavailableEvidence: [] }, { artifactUrl: () => "unused" });
+    assert.deepEqual(timeline.filter(stage => stage.state === "active").map(stage => stage.label), ["UCPath transaction"]);
+    const shown = (stages: typeof timeline) => stages.map(({ id, label, state, statusLabel, system, stepId, substeps }) => ({
+      id, label, state, statusLabel, system, linked: stepId !== undefined,
+      substeps: substeps.map(step => ({ id: step.id, label: step.label, state: step.state, statusLabel: step.statusLabel })),
+    }));
+    assert.deepEqual(shown(timeline), shown(passedApprovalTimeline));
   });
 
   it("keeps a skipped span whose reason was never recorded explicitly reasonless", async () => {
