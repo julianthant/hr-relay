@@ -1,6 +1,9 @@
 import assert from "node:assert/strict";
-import { randomUUID } from "node:crypto";
-import { join } from "node:path";
+import { createHash, randomUUID } from "node:crypto";
+import { readdirSync, readFileSync, writeFileSync } from "node:fs";
+import { dirname, join } from "node:path";
+import { vi } from "vitest";
+import type { AuthorityRepositories } from "../../../../src/backend/storage/sqlite/authority-repositories.js";
 import { resolveConfigWithProvenance } from "../../../../src/backend/app/config/resolve.js";
 import { executeSettingsCommand } from "../../../../src/backend/runs/commands/settings-command.js";
 import { createSettingsApplicationExecutor } from "../../../../src/backend/runs/commands/settings-service.js";
@@ -8,14 +11,25 @@ import { requireLifecycleApplied } from "../../../../src/backend/runs/lifecycle/
 import { activeSettingsConfig, readBootSettings } from "../../../../src/backend/runtime/settings/settings-runtime.js";
 import type { RuntimeAdmission } from "../../../../src/backend/storage/admission/admission.js";
 import { AuthorityDatabase } from "../../../../src/backend/storage/sqlite/authority-database.js";
+import { parseBackupManifestFile, verifyStoppedBackupManifestAtPath } from "../../../../src/backend/storage/sqlite/backup-service.js";
 import { hostConfigFacts } from "../../../../src/models/config/host-display.js";
 import { deriveSettingsPatchFingerprint, SettingsPatchSchema } from "../../../../src/models/config/settings.js";
+import type { ProfileRegistryDocument as Registry } from "../../../../src/models/profiles/profile.js";
 import { systemIdFactory } from "../../../../src/rules/identity/identifiers.js";
 import { LOCAL_OPERATOR_ACTOR_ID } from "../../../../src/rules/identity/ids.js";
 import { systemClock } from "../../../../src/rules/time/clock.js";
 import { testRunService } from "../../fixtures/run-lifecycle-fixtures.js";
+import { prepareUnenrolledPredecessor, type BoundProfileStorageFixture } from "../admission-fixture.js";
 import { createProfileFixtureCredentials } from "../synthetic-database-admission.js";
 import { runRecordOf } from "./dashboard-run-seeds.js";
+
+const other = (registry: Registry) => ({ ...registry.profiles[0], profileId: randomUUID() });
+export const ineligible: readonly (readonly [string, (registry: Registry) => Partial<Registry>, string])[] = [
+  ["the selected person is one of two", registry => ({ profiles: [...registry.profiles, other(registry)] }), "PROFILE_MULTIPLE_PEOPLE"],
+  ["two people are ready and none is selected", registry => ({ profiles: [other(registry), ...registry.profiles], activeProfileId: null }), "PROFILE_MULTIPLE_PEOPLE"],
+  ["the selection names someone else", () => ({ activeProfileId: randomUUID() }), "PROFILE_TRANSITION_BLOCKED"],
+  ["the only person was wiped", registry => ({ profiles: registry.profiles.map(row => ({ ...row, credentialState: "wiped" })) }), "PROFILE_AUTHORITY_UNAVAILABLE"],
+];
 
 const host = hostConfigFacts({});
 
@@ -76,20 +90,116 @@ export function holdAdmission(person: RuntimeAdmission, reason: "shutdown" | "up
   } finally { authority.close(); }
 }
 
-export function activeState(person: RuntimeAdmission) {
+function currentHistory(repositories: AuthorityRepositories) {
+  const current = repositories.settingsCurrent.get();
+  return current && {
+    current,
+    command: repositories.commands.getSettingsHistory(current.commandId),
+    audit: repositories.commandAudits.findSettingsHistory(current.commandId),
+  };
+}
+
+export function activeState(person: RuntimeAdmission, original?: ReturnType<typeof currentHistory>) {
   const { authority } = openSettings(person);
   try {
     return authority.withAuthorityReadSnapshot(() => {
       const saved = readBootSettings(authority.authority);
-      const current = authority.authority.settingsCurrent.get();
-      const history = current && {
-        current,
-        command: authority.authority.commands.getSettingsHistory(current.commandId),
-        audit: authority.authority.commandAudits.findSettingsHistory(current.commandId),
-      };
+      const history = currentHistory(authority.authority);
+      if (original) {
+        const { commandId } = original.current;
+        assert.deepEqual(authority.authority.commands.getSettingsHistory(commandId), original.command);
+        assert.deepEqual(authority.authority.commandAudits.findSettingsHistory(commandId), original.audit);
+      }
       return { history, paths: activeSettingsConfig(authority.authority).paths, saved: saved.settings, revision: saved.revision,
         active: authority.authority.runtimeConfig.get(), admission: authority.authority.runs.admission(),
-        runs: authority.authority.runs.listNonTerminal() };
+        upgrades: authority.custody.readProfileResourceCustody().upgrades, runs: authority.authority.runs.listNonTerminal() };
     });
   } finally { authority.close(); }
+}
+
+function countAttempts(repositories: AuthorityRepositories, attempts: { inserts: number; activations: number; audits: number }): AuthorityRepositories {
+  const { configSnapshots, runtimeConfig, commandAudits } = repositories;
+  return {
+    ...repositories,
+    commandAudits: {
+      ...commandAudits,
+      insert(input) {
+        attempts.audits++;
+        return commandAudits.insert(input);
+      },
+    },
+    configSnapshots: {
+      ...configSnapshots,
+      insert(input) {
+        attempts.inserts++;
+        return configSnapshots.insert(input);
+      },
+    },
+    runtimeConfig: {
+      ...runtimeConfig,
+      activate(input) {
+        attempts.activations++;
+        return runtimeConfig.activate(input);
+      },
+    },
+  };
+}
+
+export function assertSettingsWrites(adopt: () => void, snapshots: number, audits: number): void {
+  const attempts = { inserts: 0, activations: 0, audits: 0 };
+  const open = AuthorityDatabase.open.bind(AuthorityDatabase);
+  using _opening = vi.spyOn(AuthorityDatabase, "open").mockImplementation((...args) => {
+    const database = open(...args);
+    const transaction = database.withAuthorityTransaction.bind(database);
+    database.withAuthorityTransaction = work => transaction(repositories => work(countAttempts(repositories, attempts)));
+    return database;
+  });
+  try { adopt(); }
+  finally { assert.deepEqual(attempts, { inserts: snapshots, activations: snapshots, audits }); }
+}
+
+type Execute = (path: string, sql: string) => void;
+
+export function prepareSchema65(source: BoundProfileStorageFixture, execute: Execute): void {
+  prepareUnenrolledPredecessor(source.machine, source.admission.profileBinding.profileId);
+  execute(source.path, `BEGIN EXCLUSIVE;
+    DROP INDEX commands_target_write_attempt_idx;
+    UPDATE database_states SET schema_version=65;
+    PRAGMA user_version=65;
+    COMMIT`);
+}
+
+export function replaceUpgradeBackup(person: RuntimeAdmission, execute: Execute) {
+  const record = activeState(person).upgrades.at(-1);
+  assert.ok(record?.phase === "settled");
+  const { manifestPath } = record.backup;
+  assert.equal(dirname(manifestPath), join(person.stateRoot, "backups", "authority"));
+  const manifest = parseBackupManifestFile(manifestPath), backupPath = join(dirname(manifestPath), manifest.backupFileName);
+  const original = readFileSync(backupPath), metadata = readFileSync(manifestPath);
+  assert.equal(manifest.sha256, record.backup.sha256);
+  execute(backupPath, `PRAGMA user_version=${String(manifest.schemaVersion)}`);
+  const sha256 = createHash("sha256").update(readFileSync(backupPath)).digest("hex");
+  writeFileSync(manifestPath, JSON.stringify({ ...manifest, sha256 }));
+  const verified = verifyStoppedBackupManifestAtPath(person, manifestPath);
+  assert.notEqual(verified.manifest.sha256, record.backup.sha256);
+  return () => {
+    writeFileSync(backupPath, original);
+    writeFileSync(manifestPath, metadata);
+  };
+}
+
+export function withPerson<Result>(machine: RuntimeAdmission, profileId: string, work: (person: RuntimeAdmission) => Result): Result {
+  const person = machine.profiles.admitProfile(profileId);
+  try { return work(person); }
+  finally { person.release(); }
+}
+
+export function upgradeBackup(machine: RuntimeAdmission, profileId: string) {
+  const directory = join(withPerson(machine, profileId, person => person.stateRoot), "backups", "authority");
+  const backups = readdirSync(directory).filter(name => name.endsWith(".manifest.json")).map(name => {
+    const manifestPath = join(directory, name), { schemaVersion, backupFileName } = parseBackupManifestFile(manifestPath);
+    return { manifestPath, schemaVersion, backupPath: join(directory, backupFileName) };
+  }).filter(backup => backup.schemaVersion === 65);
+  assert.equal(backups.length, 1);
+  return backups[0];
 }
