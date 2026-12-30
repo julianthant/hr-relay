@@ -71,6 +71,24 @@ describe("Logs timeline hover card", () => {
     assert.deepEqual(buttons.map(button => button.getAttribute("aria-current")), [null, null, "step"]);
   });
 
+  it("reads Parked on the open substep of a parked step only", async () => {
+    const substeps: LogTimelineStage["substeps"] = [
+      { id: "open", label: "Open the form", state: "completed", durationLabel: "2s" },
+      { id: "check", label: "Check the entries", state: "unrecorded", statusLabel: "Partly recorded" },
+      { id: "save", label: "File Termination", state: "parked" },
+      { id: "receipt", label: "Read the receipt", state: "pending" },
+    ];
+    await mount([
+      { id: "a", stepId: "a", label: "Write record", state: "parked", substeps },
+      { id: "b", stepId: "b", label: "Stop record", state: "cancelling", substeps },
+    ]);
+    const rows = () => Array.from(document.querySelectorAll(".log-step-card li"), row => row.textContent);
+    await focus(/Write record/u);
+    assert.deepEqual(rows(), ["Open the form2s", "Check the entriesPartly recorded", "File TerminationParked", "Read the receipt"]);
+    await focus(/Stop record/u);
+    assert.deepEqual(rows(), ["Open the form2s", "Check the entriesPartly recorded", "File Termination", "Read the receipt"]);
+  });
+
   it("lists a focused step's substeps with their durations", async () => {
     await mount();
     await focus(/Read hire data/u);
