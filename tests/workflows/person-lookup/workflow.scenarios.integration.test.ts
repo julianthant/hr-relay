@@ -1,4 +1,4 @@
-import { assertCrmReopenFailure } from "../../support/helpers/backend/person-lookup-reference-world.js";
+import { assertCrmReopenFailure, personDetail } from "../../support/helpers/backend/person-lookup-reference-world.js";
 import { createContentAddressedArtifactWriter } from "../../../src/backend/storage/artifacts/content-addressed-artifact-writer.js";
 import { createDiagnosticCaptureService } from "../../../src/backend/logs/diagnostics/diagnostic-capture.js";
 import { createRunBrowserScreenshotCapture } from "../../../src/backend/logs/diagnostics/run-diagnostic-capture.js";
@@ -20,8 +20,6 @@ import { RunRecordService } from "../../../src/backend/runs/lifecycle/run-record
 import { testRunService } from "../../support/fixtures/run-lifecycle-fixtures.js";
 import { ReadOnboardingDatesOutputSchema } from "../../../src/models/systems/crm/read-onboarding-dates.js";
 import { searchPersonOrgWithPagePort } from "../../../src/backend/systems/ucpath/driver/person-org-operation.js";
-import { assignmentDetailsToCells } from "../../support/fixtures/ucpath-person-org.js";
-import type { PersonOrgDetail } from "../../../src/backend/systems/ucpath/driver/person-org-detail.js";
 import { searchPersonMatchWithPort } from "../../../src/backend/systems/ucpath/driver/person-match-operation.js";
 import { PersonLookupResultSchema } from "../../../src/models/workflows/person-lookup/result.js";
 import { terminalEvidenceResult } from "../../../src/models/run/result.js";
@@ -94,16 +92,6 @@ const cases: readonly Case[] = [
   { id: "F1", state: "failed", code: "PERSON_LOOKUP_UCPATH_SEARCH_FAILED", ucpathFailure: true },
   { id: "F2", state: "active", code: "PERSON_LOOKUP_CRM_CHECK_FAILED", crm: "Check failed", crmFailure: true },
 ];
-function personDetail(person: z.output<typeof UcpathCandidateSchema>): PersonOrgDetail {
-  return { observedEid: person.emplId, displayedName: person.name, employmentInstances: "already-complete",
-    instances: [{
-      dates: { startDate: person.startDate, terminationDate: person.terminationDate, terminationReason: person.terminationReason },
-      cells: [[...assignmentDetailsToCells({ emplRecord: "0", effectiveDate: person.effectiveDate, hrStatus: person.hrStatus,
-        businessUnit: "SDCMP", positionNumber: "40000000", deptId: "000412", department: person.department,
-        jobCode: "004921", jobCodeDescription: person.jobTitle, expectedJobEndDate: "", fte: "0.50", emplClass: "Student" })]],
-    }] };
-}
-
 function lookupSessions(testCase: Case, onSearch?: (kind: string) => void, dateQueries?: string[]) {
   const records = testCase.records ?? [record];
   let currentRecords = records;
@@ -386,7 +374,7 @@ describe("approved Person Lookup scenarios", () => {
     assert.equal(ocrIdentityHolds(review)[0]?.reason, "lookup-failed");
     assert.deepEqual(searches, ["by-name"]);
   });
-  it.each(["throw", "wrong"] as const)("keeps the delegated OCR identity unresolved after a %s CRM reopen", async reopenFailure => {
+  async function refuseDelegatedRecovery(reopenFailure: "throw" | "wrong") {
     const searches: string[] = [];
     const sessions = lookupSessions({ id: "delegated", state: "failed", candidates: [], recovered: true, reopenFailure }, kind => { searches.push(kind); });
     const f = await ocr.fixture({ record: true, release: true, lookupNames: [candidate.name], pauseAtLookup: true, sessions });
@@ -395,8 +383,9 @@ describe("approved Person Lookup scenarios", () => {
     assert.equal(child.run.envelope.workflow, "person-lookup");
     assert.ok(child.outcome.state === "failed");
     const authority = f.database.authority;
-    assert.equal(authority.failures.get(child.outcome.failureId)?.code, "PERSON_LOOKUP_CRM_CHECK_FAILED");
-    assert.equal(assertCrmReopenFailure(authority, child.run.envelope.runId), child.outcome.failureId);
+    const code = reopenFailure === "wrong" ? "PERSON_LOOKUP_CRM_RECORD_IDENTITY_DRIFT" : "PERSON_LOOKUP_CRM_CHECK_FAILED";
+    assert.equal(authority.failures.get(child.outcome.failureId)?.code, code);
+    assert.equal(assertCrmReopenFailure(authority, child.run.envelope.runId, reopenFailure), child.outcome.failureId);
     await f.canonical.execute(f.run, signal);
     const review = authority.ocrReviews.latest(f.run.envelope.runId);
     assert.ok(review);
@@ -404,7 +393,9 @@ describe("approved Person Lookup scenarios", () => {
     assert.equal(ocrIdentityHolds(review)[0]?.reason, "lookup-failed");
     assert.deepEqual(searches, ["by-name"]);
     assert.equal(f.harness.emitter.events().some(event => event.t === "span.started" && event.spanPath.includes("/crm-dates#")), false);
-  });
+  }
+  it("keeps the delegated OCR identity unresolved when CRM reopen throws", () => refuseDelegatedRecovery("throw"));
+  it("holds the delegated OCR identity on returned CRM identity drift", () => refuseDelegatedRecovery("wrong"));
   it("recovers a shared employee ID only after rereading both forms", async () => {
     let searches = 0;
     const { harness, queued } = await makeCase({ id: "shared-eid", state: "active", candidates: [], recovered: true,

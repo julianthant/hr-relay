@@ -95,15 +95,18 @@ describe("Person Lookup Read CRM dates typed by hand", () => {
 describe("Person Lookup Read employment status typed by hand", () => {
   const STATUS = { state: "inactive", hrStatus: "Terminated", startDate: "06/15/2026", endDate: "04/25/2031", terminationReason: "Appointment ended", ucpath: "Found" };
 
-  it.each(["throw", "wrong"] as const)("refuses a selected CRM reopen with typed status when the response is %s", async failure => {
+  async function refuseTypedStatus(failure: "throw" | "wrong") {
     const f = await world.fixture(failure);
     const { run } = await f.run({ name: REFERENCE_PERSON.name, includeCrmDates: true }, [], except("active-status"), [{ step: "active-status", facts: STATUS }]);
     const { authority } = f.database;
     assert.ok(run.lifecycle.state === "terminal" && run.lifecycle.outcome === "failed");
-    assert.equal(assertCrmReopenFailure(authority, run.envelope.runId), run.lifecycle.failureId);
+    assert.equal(assertCrmReopenFailure(authority, run.envelope.runId, failure), run.lifecycle.failureId);
     assert.deepEqual(f.searches, ["by-name"]);
     assert.deepEqual(authority.runCheckpoints.listByAttempt(run.envelope.workflow, run.envelope.itemId, "crm-dates", run.envelope.attempt), []);
-  });
+  }
+
+  it("refuses typed status when the selected CRM reopen throws", () => refuseTypedStatus("throw"));
+  it("reports identity drift when typed status follows a different CRM record", () => refuseTypedStatus("wrong"));
 
   it("uses the typed status and details in the result and in the CRM dates read, and records each as typed by hand", async () => {
     const f = await world.fixture();

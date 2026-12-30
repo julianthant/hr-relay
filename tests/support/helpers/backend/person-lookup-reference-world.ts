@@ -1,3 +1,5 @@
+import { assignmentDetailsToCells } from "../../fixtures/ucpath-person-org.js";
+import type { PersonOrgDetail } from "../../../../src/backend/systems/ucpath/driver/person-org-detail.js";
 import type { AuthorityRepositories } from "../../../../src/backend/storage/sqlite/authority-repositories.js";
 import { deriveTerminalFailureDigest, terminalEvidenceResult } from "../../../../src/models/run/result.js";
 import { PersonLookupResultSchema } from "../../../../src/models/workflows/person-lookup/result.js";
@@ -39,9 +41,9 @@ export const REFERENCE_PERSON = UcpathCandidateSchema.parse({ emplId: "10000001"
 const CRM_RECORD = CrmDiscoveredRecordSchema.parse({ recordId: "ONB-1", recordUrl: "https://act-crm.my.site.com/hr/ONB_ViewOnboarding?id=ONB-1", emplId: REFERENCE_PERSON.emplId,
   name: REFERENCE_PERSON.name, department: REFERENCE_PERSON.department, firstDayOfService: "07/01/2026", dateSigned: "06/25/2026" });
 
-export function assertCrmReopenFailure(authority: AuthorityRepositories, runId: RunId) {
+export function assertCrmReopenFailure(authority: AuthorityRepositories, runId: RunId, reopen: "throw" | "wrong" = "throw") {
   const failures = authority.failures.listByRun(runId);
-  assert.deepEqual(failures.map(entry => entry.code), ["PERSON_LOOKUP_CRM_CHECK_FAILED"]);
+  assert.deepEqual(failures.map(entry => entry.code), [reopen === "wrong" ? "PERSON_LOOKUP_CRM_RECORD_IDENTITY_DRIFT" : "PERSON_LOOKUP_CRM_CHECK_FAILED"]);
   const [failure] = failures;
   assert.ok(failure);
   const stored = authority.runResults.get(runId);
@@ -121,4 +123,14 @@ export function createPersonLookupReferenceWorld() {
     };
     return { harness, database, descriptor, spreadsheet, run, canonical, crmQueries, searches };
   } };
+}
+
+export function personDetail(person: z.output<typeof UcpathCandidateSchema>): PersonOrgDetail {
+  return { observedEid: person.emplId, displayedName: person.name, employmentInstances: "already-complete",
+    instances: [{
+      dates: { startDate: person.startDate, terminationDate: person.terminationDate, terminationReason: person.terminationReason },
+      cells: [[...assignmentDetailsToCells({ emplRecord: "0", effectiveDate: person.effectiveDate, hrStatus: person.hrStatus,
+        businessUnit: "SDCMP", positionNumber: "40000000", deptId: "000412", department: person.department,
+        jobCode: "004921", jobCodeDescription: person.jobTitle, expectedJobEndDate: "", fte: "0.50", emplClass: "Student" })]],
+    }] };
 }
