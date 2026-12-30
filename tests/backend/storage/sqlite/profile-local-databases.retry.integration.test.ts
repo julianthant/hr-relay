@@ -232,6 +232,7 @@ async function pruneParent(stream: typeof streams[number], scenario: "retry" | "
         throw commitFailure;
       }
       exec.call(this, sql);
+      if (scenario === "terminal" && sql === "COMMIT") probeWriter(writer, "busy");
       assert.equal(this.isTransaction, false);
       if (sql === "COMMIT") commits++;
       else rollbacks++;
