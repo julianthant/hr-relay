@@ -67,6 +67,26 @@ async function checkHover(label: Locator, action: Locator) {
   return idle;
 }
 
+async function checkRowTargets(dashboard: DashboardPage, label: Locator, action: Locator) {
+  const row = action.locator("..");
+  const box = await row.boundingBox();
+  const plus = await action.boundingBox();
+  if (!box || !plus) throw new Error("Missing workflow row or Start run target");
+  const middle = { x: plus.x - box.x + plus.width / 2, y: plus.y - box.y + plus.height / 2 };
+  const lookup = dashboard.workflows.getByRole("button", { name: "Person Lookup", exact: true });
+  for (const position of [{ x: middle.x, y: 2 }, { x: middle.x, y: box.height - 2 }, { x: box.width - 2, y: middle.y }]) {
+    await row.click({ position });
+    await expect(label).toHaveAttribute("aria-current", "page");
+    await expect(dashboard.dialog).toHaveCount(0);
+    await lookup.click();
+    await expect(lookup).toHaveAttribute("aria-current", "page");
+  }
+  await action.click({ position: { x: 1, y: plus.height / 2 } });
+  await expect(dashboard.dialog).toBeVisible();
+  await dashboard.page.keyboard.press("Escape");
+  await expect(dashboard.dialog).toHaveCount(0);
+}
+
 async function checkSelection(dashboard: DashboardPage) {
   const { page } = dashboard;
   const current = dashboard.workflows.locator('button[aria-current="page"]');
@@ -76,6 +96,7 @@ async function checkSelection(dashboard: DashboardPage) {
   const action = dashboard.workflows.getByRole("button", { name: "Start run: Search Smart HR Transactions", exact: true });
   const label = search.locator(".truncate");
   const idle = await checkHover(label, action);
+  await checkRowTargets(dashboard, search, action);
   await search.click();
   await expect(search).toHaveAttribute("aria-current", "page");
   const lookup = dashboard.workflows.getByRole("button", { name: "Person Lookup", exact: true });
