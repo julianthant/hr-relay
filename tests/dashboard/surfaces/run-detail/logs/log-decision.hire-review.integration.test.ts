@@ -43,6 +43,7 @@ describe("a hire the operator reviews before anything is filed", () => {
     await relay.press(() => document.querySelector(`[data-demo-row-id="${runId}"]`), /^Rerun$/u);
 
     const row = await relay.queueRow(runId);
+    assert.equal((await relay.client.readProfileSession()).state, "active");
     const response = await relay.client.rerunValues({ runId, expectedVersion: row.rowRevision });
     assert.ok(response.state === "available", response.state === "refused" ? response.code : "Expected saved Rerun values");
     assert.equal(response.snapshot.retainedSteps, undefined);
