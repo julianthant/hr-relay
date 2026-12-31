@@ -39,8 +39,10 @@ describe("a hire the operator reviews before anything is filed", () => {
     assert.deepEqual(savedRuns[0], { runId, state: "terminal", outcome: "cancelled" });
     assert.equal(savedRuns[1]?.state, "terminal");
     assert.equal(savedRuns[1]?.outcome, "done");
+    const rowSelector = `[data-demo-row-id="${runId}"]`;
+    await relay.waitFor(() => document.querySelector(`${rowSelector} button[aria-label="Rerun"]:enabled`), "Rerun on the cancelled hire before reopening");
     await relay.show(runId);
-    await relay.press(() => document.querySelector(`[data-demo-row-id="${runId}"]`), /^Rerun$/u);
+    await relay.press(() => document.querySelector(rowSelector), /^Rerun$/u);
 
     const row = await relay.queueRow(runId);
     assert.equal((await relay.client.readProfileSession()).state, "active");
