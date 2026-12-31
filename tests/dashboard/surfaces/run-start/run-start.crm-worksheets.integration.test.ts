@@ -1,7 +1,14 @@
 // @vitest-environment jsdom
 import assert from "node:assert/strict";
 import { rmSync } from "node:fs";
-import { act } from "react";
+import { act, createElement } from "react";
+import { seedDemoContent } from "../../../../scripts/seeds/everyday.js";
+import { DashboardAccessContext } from "../../../../src/dashboard/state/client-context-model.js";
+import { launchWorkflows } from "../../../../src/dashboard/surfaces/run-start/run-launch-model.js";
+import { previewRunInput } from "../../../../src/dashboard/surfaces/run-start/run-start-input-preview.js";
+import { parseWorkflows } from "../../../../src/dashboard/surfaces/shell/shell-model.js";
+import { PROCESS_EID_ROSTER_FIELDS, PROCESS_EID_ROSTER_TYPE } from "../../../../src/models/workflows/process-eid/roster.js";
+import { createRunJourneyWorld } from "../../../support/helpers/dashboard/run-journey-world.js";
 import { afterAll, afterEach, it } from "vitest";
 import { DESCRIPTORS } from "../../../../src/backend/app/registries/workflow-registry.js";
 import { createStartPlanService } from "../../../../src/backend/runs/commands/start-plan-service.js";
@@ -158,3 +165,101 @@ it.each([false, true])("captures each chosen worksheet when starting CRM Documen
   assert.deepEqual(references.map(reference => reference.snapshot.worksheets.map(worksheet => worksheet.sheetId)), [["Nov 2"], ["Nov 16"]]);
   assert.deepEqual(references.map(reference => reference.snapshot.rows[0]?.matches.length), [1, 1]);
 });
+
+const journey = createRunJourneyWorld();
+afterEach(journey.cleanup, 60_000);
+
+it("selects the mapped sample roster without typing, keeps its version on return and blocks Next after removal", async () => {
+  const relay = await journey.open();
+  const { client } = relay;
+  assert.equal((await client.readProfileSession()).state, "active");
+  const f = await world.createHarness();
+  f.database.bindAssistantEpoch(() => 1);
+  seedDemoContent(f.database, { now: f.clock.now(), profileId: f.database.getMeta().profileId });
+  const repository = f.database.authority.workbooks;
+  const library = createWorkbookLibraryService({ repository, clock: f.clock, sync: unexpectedWorkbookSync });
+  const descriptor = DESCRIPTORS.find(flow => flow.id === "process-eid");
+  assert.ok(descriptor);
+  const name = "Sample Onboarding Tracker.xlsx";
+  const other = "Sample Work Study Roster.xlsx";
+  for (const entry of repository.catalog().filter(book => [name, other].includes(book.name))) {
+    const saved = repository.read(entry.libraryId);
+    assert.ok(saved);
+    const { libraryId: _id, ...workbook } = saved.workbook;
+    await client.workbookCreate(workbook);
+  }
+  const seed = repository.catalog().find(book => book.name === name);
+  assert.ok(seed);
+  const compatible = library.compatibility([crm, descriptor]);
+  for (const id of [crm.id, descriptor.id]) {
+    const sources = compatible.workflows.find(item => item.workflowId === id)?.sources;
+    assert.deepEqual(sources?.map(source => [source.libraryId, source.sheetId, source.version]), [[seed.libraryId, "roster", seed.version]]);
+  }
+  const tracker = (await client.workbookCatalog()).find(book => book.name === name);
+  assert.ok(tracker);
+  const workflows = launchWorkflows(parseWorkflows((await client.bootstrap()).workflows));
+  const flow = workflows.find(item => item.workflowId === descriptor.id);
+  assert.ok(flow?.inputRun.state === "present");
+  assert.deepEqual(previewRunInput(flow.inputRun.surface, "").submissions, [{ source: "roster" }]);
+  assert.deepEqual(flow.workbookReference?.optionalFields, ["fullName"]);
+  const dialog = await h.openDialog(client, { workflows: [flow], panelWorkflowId: flow.workflowId }, undefined,
+    child => createElement(DashboardAccessContext.Provider, { value: "sample" }, child));
+  const body = () => document.body;
+  await relay.press(body, /^Add spreadsheet$/u);
+  assert.equal(document.querySelectorAll("textarea").length, 0);
+  assert.match(dialog.text(), /Lived name.*Transaction.*Employee ID.*Optional: Legal name/iu);
+  assert.equal(dialog.disabled("Next"), true);
+  await relay.type(body, "Find a spreadsheet", other);
+  const disabled = [...document.querySelectorAll<HTMLElement>('[role="menuitem"]')].find(item => item.textContent?.includes(other));
+  assert.equal(disabled?.getAttribute("aria-disabled"), "true");
+  await act(async () => { disabled?.click(); });
+  assert.equal(dialog.disabled("Next"), true);
+  await act(async () => { document.body.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true })); });
+  await h.chooseReference(name);
+  await dialog.press("Next");
+  assert.equal(dialog.stage(), "Start");
+  assert.ok(dialog.text().includes(name));
+  assert.match(dialog.text(), /Worksheets.*Roster/u);
+  assert.equal(dialog.disabled("Start run"), true);
+  await dialog.press("1 Input");
+  assert.equal(dialog.disabled(`${name} worksheets, Roster`), false);
+  await dialog.press(`Remove ${name}`);
+  assert.equal(dialog.disabled("Next"), true);
+  assert.equal((await client.workbookOpen(tracker.libraryId)).version, tracker.version);
+  assert.deepEqual(relay.stored.runs(), []);
+}, 180_000);
+
+it("locks the saved Process EID worksheet on Queue Rerun even when a newer worksheet is available", async () => {
+  const relay = await journey.open();
+  const { client, stored } = relay;
+  assert.equal((await client.readProfileSession()).state, "active");
+  const roster = await relay.importSpreadsheet({ name: "Hiring tracker", sheet: "Roster", fields: PROCESS_EID_ROSTER_FIELDS,
+    rows: [["Jordan Sampleworker", "T009000001", "10000001"]] });
+  const saved = await client.workbookOpen(roster.libraryId);
+  const [sheet] = saved.workbook.sheets;
+  const book = await client.workbookSave(roster.libraryId, saved.version, {
+    ...saved.workbook, sheets: [sheet, { ...sheet, id: "later", name: "New intake" }],
+  });
+  const runId = await relay.start("process-eid", { source: "roster" }, { workbookReferences: [{ ...roster, expectedVersion: book.version }] });
+  await relay.ends(runId, "done");
+  const runs = stored.runs();
+  await relay.show(runId);
+  await relay.press(() => document.querySelector(`[data-demo-row-id="${runId}"]`), /^Rerun$/u);
+  const row = await relay.queueRow(runId);
+  const response = await client.rerunValues({ runId, expectedVersion: row.rowRevision });
+  assert.ok(response.state === "available");
+  assert.equal(response.snapshot.source.workflow, "process-eid");
+  assert.equal(response.snapshot.retainedSteps, undefined);
+  assert.deepEqual(response.snapshot.spreadsheets, [{ typeId: PROCESS_EID_ROSTER_TYPE, libraryId: roster.libraryId, sheetId: roster.sheetId }]);
+  const dialog = () => document.querySelector('[role="dialog"]');
+  await relay.press(dialog, /^Hiring tracker worksheets, Roster$/u);
+  const choices = () => [...document.querySelectorAll<HTMLElement>('[aria-label="Hiring tracker worksheets"] [role="menuitemcheckbox"]')];
+  assert.deepEqual(choices().map(item => [item.textContent, item.getAttribute("aria-checked"), item.getAttribute("aria-disabled")]),
+    [["New intake", "false", "true"], ["Roster", "true", "true"]]);
+  assert.equal(dialog()?.querySelectorAll("textarea").length, 0);
+  await act(async () => { document.body.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true })); });
+  await relay.press(dialog, /^Next$/u);
+  assert.match(dialog()?.textContent ?? "", /Hiring tracker.*Worksheets.*Roster/u);
+  assert.deepEqual(stored.runs(), runs);
+  assert.equal(stored.writeIntents(), 0);
+}, 180_000);
