@@ -43,7 +43,7 @@ Assistant.
 ## Process EID
 
 Choose onboarding worksheets saved in Spreadsheets, with Lived Name, Transaction Number and
-Employee ID mapped. Legal Name is optional. Start Process EID with `roster`. Relay captures every
+Employee ID mapped. Legal Name is optional. Relay supplies `roster` automatically and captures every
 data row in the selected worksheet order and retains its workbook version and stable row ID.
 
 Rows with an existing numeric employee ID or an invalid transaction number are skipped. Repeated
