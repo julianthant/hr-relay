@@ -657,6 +657,10 @@ launcher. The `host-programs` channel permits only those non-secret keys and the
 in `secrets.ts`. The launcher validates provided roots before locating Edge; neither key is copied
 into worker bootstrap inheritance.
 
+The environment registry limits reads of `INTEGRATION_RUN` and `RUNNER_TEMP` in TypeScript
+outside tests to `scripts/test/affected-tests.ts`. Both keys are test-only inputs to
+[CI scheduling](guards-and-tests.md#2-vitest-selection-and-commands).
+
 `config/test-data.json` owns public subject declarations and safe fixtures.
 Ignored `config/test-data.local.json` owns private canary values and private document paths.
 `src/models/config/test-data.ts`, `src/backend/app/registries/test-data.ts`, and

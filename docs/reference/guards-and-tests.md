@@ -209,8 +209,11 @@ sources, even over budget. Other affected files fill the remaining time in order
 nearest first. A file that does not fit leaves room for a smaller one. The run summary lists files
 past the cap and native or serial exclusions. The Staging to Production pull request runs the full suite.
 
-Coder jobs budget 300 seconds each. After selection, if the plan includes a test under
-`tests/dashboard/`, the planner checks the newer Development report when available.
+Coder jobs budget 300 seconds each. If Development finds a newer successful report, it sets
+`INTEGRATION_RUN` to the run ID and merges the times into
+`$RUNNER_TEMP/integration-times/ci-durations.json`. After selection, the planner reads that
+file only when the run ID is present and at least two files were selected, including one under
+`tests/dashboard/`. With no newer report, it keeps the original split.
 If a job exceeds 300 estimated seconds, it assigns the selected files longest first to the
 lighter of two jobs. It keeps the new assignment only if it lowers the largest estimate.
 Files past the cap and native or serial exclusions stay put.
