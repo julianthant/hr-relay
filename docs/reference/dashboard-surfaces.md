@@ -449,6 +449,9 @@ A reference spreadsheet review names the differing field or the number of mismat
 shows every mismatch from `spreadsheetDifferences`. Each group names its workbook, worksheet and
 row, then compares the run and spreadsheet values field by field. An empty spreadsheet value reads
 Blank. Continue anyway answers the review. Cancel run uses the served queue action.
+After Relay confirms Cancel, the open Queue waits for a newer version of that run. If the same
+day still shows the old version after five seconds, Relay reloads the day once. It never resends
+Cancel or offers Rerun on the strength of the click alone.
 
 An interrupted run is served as a line without options. Logs end with Run interrupted and its
 time. The run header and the Queue row offer Rerun from the served row actions.
