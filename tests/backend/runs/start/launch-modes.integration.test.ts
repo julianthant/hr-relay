@@ -1,3 +1,4 @@
+import { requireLifecycleApplied } from "../../../../src/backend/runs/lifecycle/run-record-service.js";
 import { onbaseWorkflow } from "../../../../src/workflows/onbase/workflow.js";
 import { WorkflowIdSchema } from "../../../../src/rules/identity/ids.js";
 import { PUBLIC_WORKFLOW_DESCRIPTORS, publicWorkflowDescriptor, readableWorkflowDescriptor } from "../../../../src/backend/app/registries/workflow-descriptors.js";
@@ -23,7 +24,7 @@ import { compileWorkflow, defineWorkflow } from "../../../../src/workflow-kit/wo
 import { bindWorkflowDelegationTargets } from "../../../../src/workflow-kit/workflow.js";
 import { UUID_4 } from "../../../support/fixtures/phase1c-contract-fixtures.js";
 
-const hold = { state: "preview-only", reason: "The saved draft cannot be verified.", stopPoint: "Stops before Save." } as const;
+const hold = { state: "preview-only" as const, reason: "The saved draft cannot be verified.", stopPoint: "Stops before Save." };
 
 function candidate(launch?: typeof hold, dryRun: "unsupported" | "stop-after-prepare" = "stop-after-prepare", id = WriteFixtureCommit.id) {
   const { title, effect, input, output, errorCodes, subject, scenarios, writeSafety, example } = WriteFixtureCommit;
@@ -242,5 +243,35 @@ it.each([false, true])("checks the composed Oath receipt reader before worker pr
     assert.equal(preflight.workerScope({ ...target, dryRun: true }, {}).descriptorFingerprint, upload.contractFingerprint);
     assert.equal(h.browserOpens(), 0);
     assert.deepEqual(h.world.events, []);
+  } finally { await h.dispose(); }
+});
+
+it("returns the launch reason when Retry would create a forbidden live successor", async () => {
+  const h = await sourceBoundHarness();
+  try {
+    const source = h.start(h.proposal());
+    const run = requireLifecycleApplied(h.lifecycle.transition({ commandId: h.ids.uuid(),
+      runId: source.envelope.runId, expectedVersion: source.version,
+      lifecycle: { state: "terminal", outcome: "cancelled", endedAt: h.clock.now().toISOString() } }));
+    h.registerDescriptor(candidate(hold));
+    assert.equal(h.descriptor.contractFingerprint, run.envelope.contractFingerprint);
+    const caller = candidate({ ...hold, reason: "Caller-only refusal text" });
+    assert.equal(caller.contractFingerprint, run.envelope.contractFingerprint);
+    const commandId = h.ids.uuid();
+    const minted = h.lifecycleIds.minted();
+    assert.deepEqual(h.lifecycle.retry({ commandId, runId: run.envelope.runId, expectedVersion: run.version,
+      runtimeConfig: selectRunRuntime(h.database.authority) }, caller), { state: "refused", refusal: { reason: "policy-refused" } });
+    assert.equal(h.database.authority.lifecycleJournal.getCommand(commandId), undefined);
+    const result = h.kernel.execute({ commandId: h.ids.uuid(), requestedAt: h.clock.now().toISOString(),
+      requestedBy: "local-operator", source: "dashboard", family: "run", type: "retry",
+      target: { runId: run.envelope.runId, expectedVersion: run.version } });
+    assert.ok(result.state === "rejected");
+    assert.equal(result.code, "policy-refused");
+    assert.equal(result.message, hold.reason);
+    assert.deepEqual(h.lifecycleIds.minted(), minted);
+    assert.equal(h.browserOpens(), 0);
+    assert.deepEqual(h.world.events, []);
+    assert.equal(h.queueRoots.length, 1);
+    assert.deepEqual(h.database.authority.runs.listByWorkflow(h.descriptor.id), [run]);
   } finally { await h.dispose(); }
 });
