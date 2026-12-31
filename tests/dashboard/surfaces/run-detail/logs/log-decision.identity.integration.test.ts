@@ -16,26 +16,40 @@ const answeredCard = (answer: "done" | "rejected") => () => document.querySelect
 const confirmDialog = () => document.querySelector<HTMLElement>('[role="alertdialog"], [role="dialog"]');
 const timeline = () => document.querySelector<HTMLElement>('nav[aria-label="Run timeline"]');
 
+const queueRowStatus = (runId: string) => {
+  const label = document.querySelector(`[data-demo-row-id="${runId}"]`)?.getAttribute("aria-label");
+  return label?.slice(label.lastIndexOf(" — ") + 3).split(" · ")[0];
+};
+
 function withholdOpenDayStream() {
   const send = globalThis.fetch;
-  let staleScreen: (() => boolean) | undefined;
+  let held: { readonly day: string; readonly preCancel: () => boolean } | undefined;
+  let openDay: string | undefined;
   let cancels = 0;
   const reloads: boolean[] = [];
   vi.stubGlobal("fetch", async (url: RequestInfo | URL, init?: RequestInit) => {
     const route = new URL(url instanceof Request ? url.url : url);
     if (route.pathname === "/api/v1/commands" && typeof init?.body === "string" && init.body.includes('"type":"cancel"')) cancels += 1;
+    const day = /dashboard-day:([^,]+)/u.exec(route.searchParams.get("topics") ?? "")?.[1];
+    if (route.pathname !== "/events/v1" || day === undefined) return send(url, init);
+    const hold = held;
+    const fresh = hold !== undefined && hold.day === day && !new Headers(init?.headers).has("last-event-id");
+    if (fresh) reloads.push(hold.preCancel());
+    else if (hold === undefined) openDay = day;
     const response = await send(url, init);
-    if (route.pathname !== "/events/v1" || route.searchParams.get("topics")?.includes("dashboard-day:") !== true || response.body === null) return response;
-    if (staleScreen !== undefined) {
-      reloads.push(staleScreen());
-      return response;
-    }
-    const held = response.body.pipeThrough(new TransformStream<Uint8Array, Uint8Array>({
-      transform(chunk, controller) { if (staleScreen === undefined) controller.enqueue(chunk); },
-    }));
-    return new Response(held, response);
+    if (fresh || response.body === null) return response;
+    return new Response(response.body.pipeThrough(new TransformStream<Uint8Array, Uint8Array>({
+      transform(chunk, controller) { if (held === undefined) controller.enqueue(chunk); },
+    })), response);
   });
-  return { hold: (stale: () => boolean) => { staleScreen = stale; }, cancels: () => cancels, reloads: () => [...reloads] };
+  return {
+    hold: (preCancel: () => boolean) => {
+      assert.ok(openDay !== undefined, "a day stream is open before Cancel");
+      held = { day: openDay, preCancel };
+    },
+    cancels: () => cancels,
+    reloads: () => [...reloads],
+  };
 }
 
 async function runWaitingOnPerson() {
@@ -118,11 +132,13 @@ describe("a separation whose Employee ID the operator typed", () => {
     const dayStream = withholdOpenDayStream();
     const relay = await runWaitingOnPerson();
     const cancelledRow = `[data-demo-row-id="${relay.runId}"][aria-label*=" — cancelled"]`;
-    dayStream.hold(() => document.querySelector(cancelledRow) === null);
+    const before = await relay.waitFor(() => queueRowStatus(relay.runId), "this run in the open Queue");
+    assert.ok(!before.startsWith("cancel"), "the run is not cancelled before Cancel run");
+    dayStream.hold(() => queueRowStatus(relay.runId) === before);
     await relay.press(answerCard, /^Cancel run$/u);
     await relay.ends(relay.runId, "cancelled");
     await relay.waitFor(() => document.querySelector(`${cancelledRow} button[aria-label="Rerun"]:enabled`), "Rerun on the cancelled row in the open Queue");
-    assert.deepEqual(dayStream.reloads(), [true], "one reload of the day while the screen still showed the run before Cancel");
+    assert.deepEqual(dayStream.reloads(), [true], "one fresh day stream, opened while this run still showed its pre-Cancel status");
     assert.equal(dayStream.cancels(), 1, "Relay sends Cancel once");
     assert.deepEqual(relay.stored.gateAnswers(relay.runId), []);
     assert.equal(relay.stored.writeIntents(), 0);
