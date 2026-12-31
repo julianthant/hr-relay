@@ -38,7 +38,7 @@ describe("a hire the operator reviews before anything is filed", () => {
 
     const row = await relay.queueRow(runId);
     const response = await relay.client.rerunValues({ runId, expectedVersion: row.rowRevision });
-    assert.ok(response.state === "available", response.state === "refused" ? response.code : undefined);
+    assert.ok(response.state === "available", response.state === "refused" ? response.code : "Expected saved Rerun values");
     assert.equal(response.snapshot.retainedSteps, undefined);
     assert.deepEqual(response.snapshot.spreadsheets, [{ typeId: ONBOARDING_ROSTER_TYPE_ID, libraryId: roster.libraryId, sheetId: roster.sheetId }]);
     await relay.press(confirmDialog, /^Onboarding roster worksheets, People$/u);
