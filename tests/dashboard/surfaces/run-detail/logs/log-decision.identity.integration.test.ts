@@ -86,6 +86,8 @@ describe("a separation whose Employee ID the operator typed", () => {
     await relay.press(answerCard, /^Cancel run$/u);
     assert.ok(confirmDialog() === null, "the card asks for no second confirmation");
     await relay.ends(relay.runId, "cancelled");
+    const cancelledRow = `[data-demo-row-id="${relay.runId}"][aria-label*=" — cancelled"]`;
+    await relay.waitFor(() => document.querySelector(cancelledRow), "the open Queue to show Cancelled for this run");
     assert.deepEqual(relay.stored.gateAnswers(relay.runId), []);
     assert.equal(relay.stored.writeIntents(), 0);
   }, 180_000);
