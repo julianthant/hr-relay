@@ -158,7 +158,7 @@ skip discovery when its repository artifact search confirms an empty `ci-timings
 uses the same committed seed fallback as Staging and Production when a discovery API request
 fails. Failed downloads fail CI. All shards use the same immutable `ci-balancing` input.
 Coder selection uses portable and release timings. Newer timings from successful Development
-runs can [balance selected dashboard tests](../reference/guards-and-tests.md#ci-scheduling)
+runs can [balance selected dashboard tests](../reference/guards-and-tests.md#2-vitest-selection-and-commands)
 and guide landing selection. The Development gate publishes updated times only when
 affected integration shards ran and all proofs passed.
 After proofs pass, each final proof job merges the selected duration reports into inherited
