@@ -79,11 +79,11 @@ function refusedName(refused: StartPlanWire["refused"], entry: PlanRefusal, sour
 
 export const DRY_RUN_GONE = "Dry run is unavailable, use Start run for a live run";
 const DRY_RUN_UNSUPPORTED = "Dry run is unavailable for this workflow";
-const LIVE_RERUN_HELD = "This rerun stays live. For a dry run, use Start run and turn on Dry run";
+const LIVE_RERUN_HELD = "To switch to a dry run, use Start run and turn on Dry run.";
 
 type LiveHold = NonNullable<WorkflowStartWire["liveHold"]>;
 const PREVIEW_STOP: Readonly<Record<LiveHold, string>> = {
-  "Oath Upload requires a dry run": "Stops before signer Save and inquiry submission",
+  "Oath Upload requires a dry run": "Relay stops before saving the signature date or submitting the inquiry.",
 };
 
 export function heldLive(workflow: Readonly<{ liveHold?: LiveHold }> | undefined, dryRun: boolean): boolean {

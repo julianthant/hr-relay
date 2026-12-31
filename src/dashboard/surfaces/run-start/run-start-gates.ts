@@ -127,7 +127,7 @@ export function runStartGates(facts: GateFacts) {
     ...rerunGates,
     checksBlocked: checks.readOnlyReason === undefined ? !facts.installed || runChecksBlocked(checks.state) : next === null,
     path: launchStages.map(stage => stage.label),
-    omissionMismatch, plannedCount: plan?.planned.length ?? 0, ...(supportsDryRun ? { dryRun } : {}),
+    omissionMismatch, plannedCount: plan?.planned.length ?? 0, ...(supportsDryRun && !held ? { dryRun } : {}),
   };
   return { gates, blockedReason, ...pdfFields, multiSubject: previewSubjectCount(facts.preview) > 1, stepsFailure, stepsBlockedReason,
     ...omitted, rerunInputGone, dryRunGone };
