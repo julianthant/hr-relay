@@ -20,6 +20,7 @@ import { FIXTURE_CHATGPT_OCR_SIGNED_OUT } from "../../../../fixtures/dashboard/f
 import { compileWorkflow } from "../../../../../../src/workflow-kit/workflow-definition.js";
 import { onboardingWorkflow } from "../../../../../../src/workflows/onboarding/workflow.js";
 import { defineSurface, type Story } from "../story-catalogue.js";
+import { HELD_LAUNCH } from "./run-dialog-held-stories.js";
 import { at, dialog, inSample, press, stage, visitSettings, type StageOptions } from "./run-dialog-story-host.js";
 const reading = (...checks: ServedCheck[]) => () => runDialogClient({ readPreflight: async () => runDialogReadiness(checks) });
 const PASS: ServedCheck = { check: PreflightCheckIdSchema.parse("config.valid"), status: "pass" };
@@ -270,5 +271,5 @@ const SEPARATIONS_STEPS = {
 export const RUN_DIALOG_STORIES = defineSurface("run-dialog", {
   "separations-steps": SEPARATIONS_STEPS,
   stage: STAGE, checks: CHECKS, "check-combination": CHECK_COMBINATION, "rerun-load": RERUN_LOAD,
-  activity: ACTIVITY, refusal: REFUSAL, answer: ANSWER, options: OPTIONS, pdf: PDF, reference: REFERENCE, "saved-rows": SAVED_ROWS,
+  activity: ACTIVITY, refusal: REFUSAL, answer: ANSWER, options: OPTIONS, pdf: PDF, reference: REFERENCE, "saved-rows": SAVED_ROWS, "held-launch": HELD_LAUNCH,
 });
