@@ -11,8 +11,8 @@ import { FIXTURE_START_PICKER_BOOTSTRAP } from "../../../support/helpers/dashboa
 const LISTED_ORDER = [
   "person-lookup",
   "ucpath-transaction-lookup",
-  "process-eid",
   "onbase-lookup",
+  "process-eid",
   "separations",
   "i9-check-start",
   "onboarding",
