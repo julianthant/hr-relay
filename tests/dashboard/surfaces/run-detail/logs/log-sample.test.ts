@@ -26,7 +26,9 @@ vi.mock('../../../../../src/dashboard/surfaces/run-detail/review/review.js', () 
 const sample = (props: ComponentProps<typeof LogSample>) => createElement(TooltipProvider, null, createElement(LogSample, props));
 
 const NO_STEPS = { steps: [], timeline: [] };
-const loadedWithoutSteps = (detail: object, logs: object = {}) => ({ state: 'loaded', snapshot: { detail, logs, unavailableEvidence: [] }, projection: NO_STEPS });
+const loadedWithoutSteps = (detail: object, logs: object = {}) => ({
+  state: 'loaded', snapshot: { detail: { timeline: { events: [] }, ...detail }, logs, unavailableEvidence: [] }, projection: NO_STEPS,
+});
 
 type PreviewState = 'available' | 'unavailable';
 

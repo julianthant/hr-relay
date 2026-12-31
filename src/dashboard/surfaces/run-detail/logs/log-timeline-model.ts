@@ -1,4 +1,5 @@
 import type { StepInterruptWire } from "../../../../models/dashboard/projection.js";
+import type { RunDetailWire } from "../../../../models/dashboard/run-detail.js";
 import { stepInterruptLabel } from "../../shared/status/status-model.js";
 
 export type LogTimelineState = "completed" | "active" | "waiting" | "parked" | "interrupted" | "cancelling" | "failed" | "pending" | "unrecorded" | "skipped" | "cancelled";
@@ -29,6 +30,14 @@ export function runStatusTimeline(timeline: readonly LogTimelineStage[], status:
   if (status === "awaiting-approval") return timeline.map((stage): LogTimelineStage => stage.state === "active" ? { ...stage, state: "pending" } : stage);
   if (status === "interrupted") return timeline.map((stage): LogTimelineStage => current(stage) ? { ...stage, state: "interrupted" } : stage);
   return timeline;
+}
+
+export const hasCurrentStep = ({ header, timeline }: Pick<RunDetailWire, "header" | "timeline">): boolean =>
+  header.claimed === true || timeline.steps?.some(step => step.childWait && step.state === "active") === true;
+
+export function unclaimedTimeline(timeline: readonly LogTimelineStage[]): readonly LogTimelineStage[] {
+  return timeline.map((stage): LogTimelineStage => stage.state === "active" && !stage.substeps.some(step => step.state === "active")
+    ? { ...stage, state: "pending" } : stage);
 }
 
 export function pauseTimeline(timeline: readonly LogTimelineStage[], state: "running" | "pause-pending" | "paused" | "unavailable" | undefined, interrupt?: StepInterruptWire): readonly LogTimelineStage[] {

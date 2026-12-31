@@ -196,11 +196,14 @@ describe("THE run/queue projection", () => {
     };
     const ts = (): string => w.clock.now().toISOString();
     w.writer.emit({ ...base, t: "span.started", kind: "task", attempt: 1, ts: ts(), name: "cross-verify" });
+    w.clock.advanceWall(2_000);
     w.writer.emit({ ...base, t: "span.ended", kind: "task", attempt: 1, ts: ts(), outcome: "cancelled" });
     const earlier = { ...base, spanPath: `${traceOf(1)}/crm-dates#1`, kind: "task" as const, attempt: 1, ts: ts() };
     w.writer.emit({ ...earlier, t: "span.started", name: "crm-dates" });
     w.writer.emit({ ...earlier, t: "span.ended", outcome: "done" });
+    w.clock.advanceWall(10_000);
     w.writer.emit({ ...base, t: "span.started", kind: "task", attempt: 2, ts: ts(), name: "cross-verify" });
+    w.clock.advanceWall(3_000);
     w.writer.emit({ ...base, t: "span.ended", kind: "task", attempt: 2, ts: ts(), outcome: "done" });
 
     const row = w.projection.buildDashboardDayWire(DAY).queueSurfaces
@@ -215,6 +218,9 @@ describe("THE run/queue projection", () => {
     assert.equal(crossVerify.length, 2);
     assert.equal(new Set(detail.timeline.events.map((event) => event.noteId)).size, detail.timeline.events.length);
     assert.deepEqual(crossVerify.map((event) => event.state), ["cancelled", "done"]);
+    assert.deepEqual(crossVerify.map(event => [event.native?.attempt, event.durationMs]), [
+      [1, { state: "present", ms: 2_000 }], [2, { state: "present", ms: 3_000 }],
+    ]);
     assert.equal(detail.timeline.steps?.find(entry => entry.key === "crm-dates")?.state, "pending");
     assert.ok(detail.timeline.events.some(event => event.native?.nodeId === "crm-dates" && event.state === "done"));
   });
@@ -396,13 +402,17 @@ describe("settled run presentation retains skip reasons and measured timing", ()
   });
 
   it("keeps a skipped span whose reason was never recorded explicitly reasonless", async () => {
-    const w = await world();
-    queuedEventOf(w, { seed: 1 });
+    const descriptor = personLookupModule.descriptor;
+    const descriptors = { resolve: () => descriptor };
+    const w = await world({ descriptors });
+    queuedEventOf(w, { seed: 1, descriptor });
     claimEventOf(w, 1);
     taskEventsOf(w, 1, "crm-dates", "skipped");
+    taskEventsOf(w, 1, "matching", { outcome: "skipped", notRunReason: "branch-not-selected" });
+    taskEventsOf(w, 1, "cross-verify", "cancelled");
 
     const detail = buildRunDetail(
-      { runReader: w.runReader, stateRoot: w.stateRoot, timeline: w.timeline, projection: w.projection, authority: w.authority, descriptors: { resolve: () => undefined } },
+      { runReader: w.runReader, stateRoot: w.stateRoot, timeline: w.timeline, projection: w.projection, authority: w.authority, descriptors },
       uuidOf(1),
     );
     const crmDates = detail.timeline.events.find((event) => event.label === "crm-dates");
@@ -413,6 +423,17 @@ describe("settled run presentation retains skip reasons and measured timing", ()
       crmDates.notRun.state === "absent" ? crmDates.notRun.reason : "",
       /recorded no reason/,
     );
+    const matching = detail.timeline.events.find(event => event.label === "matching");
+    assert.equal(matching?.state, "skipped");
+    assert.deepEqual(matching?.notRun, { state: "present", reason: "branch-not-selected" });
+    const cancelled = detail.timeline.events.find(event => event.label === "cross-verify");
+    assert.equal(cancelled?.state, "cancelled");
+    assert.equal(cancelled?.notRun.state, "absent");
+    const members = detail.timeline.steps?.flatMap(step => step.members);
+    const memberOf = (id: string) => members?.find(member => member.nodeId === id);
+    assert.deepEqual(["crm-dates", "matching", "cross-verify"].map(id => [memberOf(id)?.state, memberOf(id)?.notRunReason]), [
+      ["skipped", undefined], ["skipped", "branch-not-selected"], ["cancelled", undefined],
+    ]);
   });
 
   it("keeps the Queue readable when a retained replay result belongs to a different run", async () => {
@@ -477,6 +498,49 @@ describe("settled run presentation retains skip reasons and measured timing", ()
     assert.equal(rows.filter(row => seeds.some(seed => row.runId === uuidOf(seed))).length, seeds.length);
     assert.equal(reads.mock.calls.length, seeds.length);
     assert.deepEqual(reads.mock.calls.map(([id]) => id).sort(), seeds.map(uuidOf).sort());
+  });
+
+  async function cancelledLookupTimeline(cancelledNode: "cross-verify" | "crm-identity") {
+    const descriptor = personLookupModule.descriptor;
+    const descriptors = { resolve: () => descriptor };
+    const w = await world({ descriptors });
+    queuedEventOf(w, { seed: 1, descriptor });
+    claimEventOf(w, 1);
+    taskEventsOf(w, 1, "searching", "done");
+    if (cancelledNode === "crm-identity") taskEventsOf(w, 1, "cross-verify");
+    taskEventsOf(w, 1, cancelledNode, "cancelled");
+    const endedAt = w.clock.now().toISOString();
+    w.authority.put(runRecordOf({ seed: 1, descriptor, version: 3, claimGeneration: 1,
+      lifecycle: { state: "terminal", outcome: "cancelled", endedAt } }));
+
+    const { timeline } = buildRunDetail({ runReader: w.runReader, stateRoot: w.stateRoot, timeline: w.timeline,
+      projection: w.projection, authority: w.authority, descriptors }, uuidOf(1));
+    return timeline;
+  }
+
+  it("keeps an incomplete search pending when cross-verification records cancellation", async () => {
+    const timeline = await cancelledLookupTimeline("cross-verify");
+    const search = timeline.steps?.find(step => step.key === "searching");
+    assert.ok(search);
+    assert.equal(search.state, "pending");
+    assert.equal(search.members.find(member => member.nodeId === "searching")?.state, "done");
+    assert.equal(search.members.find(member => member.nodeId === "matching")?.state, "pending");
+    assert.deepEqual(timeline.steps?.filter(step => step.state === "cancelled").map(step => step.key), ["cross-verify"]);
+    assert.deepEqual(timeline.events.map(event => [event.native?.nodeId, event.state]),
+      [["searching", "done"], ["cross-verify", "cancelled"]]);
+  });
+
+  it("keeps Search pending when active cross-verification contains a cancelled identity check", async () => {
+    const timeline = await cancelledLookupTimeline("crm-identity");
+    assert.equal(timeline.steps?.find(step => step.key === "searching")?.state, "pending");
+    const cross = timeline.steps?.find(step => step.key === "cross-verify");
+    assert.ok(cross);
+    assert.equal(cross.state, "active");
+    assert.equal(cross.members.find(member => member.nodeId === "cross-verify")?.state, "active");
+    assert.equal(cross.members.find(member => member.nodeId === "crm-identity")?.state, "cancelled");
+    assert.deepEqual(timeline.steps?.filter(step => step.state === "cancelled"), []);
+    assert.deepEqual(timeline.events.map(event => [event.native?.nodeId, event.state]),
+      [["searching", "done"], ["cross-verify", "active"], ["crm-identity", "cancelled"]]);
   });
 
   it("shows cancellation and leaves later work pending when a prior run has a checkpoint", async () => {

@@ -41,7 +41,7 @@ function appendSummaryRows(read: QueueRowRead, page: SummaryPage, input: DayBuil
     if (summary.localDay !== input.day) throw new ProjectionDegradedError("queue-summary-day-mismatch");
     const run = read.readRun(summary.runId);
     const children = summary.children.map(child => read.readRun(child.runId));
-    const { surface, sourceStatus } = projectQueueRow({ run, children, read, deps: input.deps });
+    const { surface, sourceStatus } = projectQueueRow({ run, children, read, deps: input.deps, waitView: "timeline" });
     const duoWait = summary.status === "running" && surface.status === "awaiting-approval" && surface.operatorWait.state === "present";
     if (sourceStatus !== summary.status && !duoWait) throw new ProjectionDegradedError("run-summary-status-stale");
     surfaces.push(surface);
@@ -152,7 +152,7 @@ function projectedDayRows(input: DayBuildInput, monthPrefix: string, summaries?:
       monthCounts.set(rowDay, (monthCounts.get(rowDay) ?? 0) + 1);
     }
     if (rowDay !== day) continue;
-    surfaces.push(projectQueueRow({ run, children: children.get(run.envelope.runId) ?? [], read, deps }).surface);
+    surfaces.push(projectQueueRow({ run, children: children.get(run.envelope.runId) ?? [], read, deps, waitView: "timeline" }).surface);
   }
   return { read, fixtureRuns, surfaces, monthCounts };
 }
@@ -179,7 +179,7 @@ function appendRelatedMembers(deps: QueueProjectionReadDeps, read: QueueRowRead,
       for (const runId of missing) {
         const run = read.readRun(runId);
         related.set(runId, run);
-        surfaces.push(projectQueueRow({ run, children: children.get(runId) ?? [], read, deps }).surface);
+        surfaces.push(projectQueueRow({ run, children: children.get(runId) ?? [], read, deps, waitView: "timeline" }).surface);
       }
     });
   }

@@ -89,6 +89,19 @@ it('counts the current step of a working run and names it until a message says m
   assert.equal(rowPresentation(surfaceWith({ status: 'running', pauseControl: paused, pipeline })).line, `Paused · ${live.value}`);
 });
 
+it('reads Running on a card whose children are ready, without naming the step they finished', () => {
+  const pipeline = [{ id: 'search', label: 'Search', state: 'done' }, { id: 'members', label: 'Members', state: 'active' }, { id: 'review', label: 'Review', state: 'pending' }];
+  const drawn = (row: Record<string, unknown>) => {
+    const host = draw(surfaceWith({ status: 'running', liveMessage: absent, pipeline, ...row }));
+    return ['[data-queue-line]', '[data-queue-step-count]', '[data-queue-mark]'].map(part => host.querySelector(part)?.textContent);
+  };
+  assert.deepEqual(drawn({}), ['Person Lookup · Members', '2 of 3', 'Running']);
+  assert.deepEqual(drawn({ childrenReady: true }), ['Person Lookup · Running', '2 of 3', 'Running']);
+  assert.deepEqual(drawn({ childrenReady: true, liveMessage: live }), [`Person Lookup · ${live.value}`, '2 of 3', 'Running']);
+  assert.deepEqual(rowPresentation(surfaceWith({ status: 'running', pipeline, childrenReady: true })).steps, { count: '2 of 3', share: 0.5, current: undefined });
+  assert.equal(QueueSurfaceWireSchema.safeParse({ ...surfaceWith({ status: 'running', pipeline }), childrenReady: false }).success, false);
+});
+
 const headerSurface = surfaceWith({ status: 'done', dryRun: true, resolvedInstances: [{ system: 'ucpath', instance: 'test' }],
   warnings: { state: 'present', count: 2, first: 'Check the record' } });
 

@@ -128,13 +128,17 @@ class QueueRowRead {
     return available;
   }
 
-  runLink(run: RunRecord): LinkedRunView {
-    const known = this.#links.get(run.envelope.runId);
+  runLink(run: RunRecord, waitView?: "timeline"): LinkedRunView {
+    const key = `${waitView ?? "canonical"}:${run.envelope.runId}`;
+    const known = this.#links.get(key);
     if (known !== undefined) return known;
+    const wait = this.#deps.authority.delegationWait?.(run.envelope.runId, waitView);
+    const status = this.status(run, wait);
     const link: LinkedRunView = { runId: run.envelope.runId, partitionDay: LocalDateSchema.parse(searchPartitionDay(new Date(run.envelope.enqueuedAt))),
       workflowId: servedWorkflowId(this.#deps.descriptors, run.envelope.workflow), label: this.#deps.descriptors.resolve(run.envelope.workflow)?.label ?? UNAVAILABLE_WORKFLOW_LABEL,
-      panelKind: panelKindOf(run.envelope.shape, this.reviewAvailable(run.envelope.runId) === true), status: this.status(run) };
-    this.#links.set(run.envelope.runId, link);
+      panelKind: panelKindOf(run.envelope.shape, this.reviewAvailable(run.envelope.runId) === true),
+      status: waitView === "timeline" && status === "running" && wait?.consumedHandoff === true ? "queued" : status };
+    this.#links.set(key, link);
     return link;
   }
 

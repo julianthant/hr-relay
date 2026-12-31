@@ -30,6 +30,6 @@ it("serves the same revised Queue row through day, detail, and stream reads", as
   const detail = buildRunDetail({ runReader: w.runReader, stateRoot: w.stateRoot, timeline: w.timeline,
     projection: w.projection, authority: w.authority, descriptors }, runId);
   assert.deepEqual(detail.header, { runId, workflowId: dayRow.workflowId, traceId: dayRow.traceId, actorId: dayRow.actorId,
-    title: dayRow.title, status: dayRow.status, attempt: dayRow.attempt });
+    title: dayRow.title, status: dayRow.status, claimed: true, attempt: dayRow.attempt });
   assert.equal(detail.rowRevision, dayRow.rowRevision);
 });
