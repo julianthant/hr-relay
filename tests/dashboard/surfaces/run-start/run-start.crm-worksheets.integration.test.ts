@@ -6,7 +6,8 @@ import { setSpreadsheetColumnField } from "../../../../src/dashboard/surfaces/sp
 import { DashboardApp } from "../../../../src/dashboard/app/dashboard-app.js";
 import { useWorkbookSession } from "../../../../src/dashboard/state/spreadsheet-wiring-adapter.js";
 import { createDashboardAppMount } from "../../../support/helpers/dashboard/dashboard-app-mount.js";
-import { DashboardAccessContext } from "../../../../src/dashboard/state/client-context-model.js";
+import { PRODUCT_WORKFLOW_COMPOSITION } from "../../../../src/dashboard/app/workflow-sources.js";
+import { DashboardAccessContext, useDashboardClient } from "../../../../src/dashboard/state/client-context-model.js";
 import { launchWorkflows } from "../../../../src/dashboard/surfaces/run-start/run-launch-model.js";
 import { previewRunInput } from "../../../../src/dashboard/surfaces/run-start/run-start-input-preview.js";
 import { parseWorkflows } from "../../../../src/dashboard/surfaces/shell/shell-model.js";
@@ -251,7 +252,10 @@ it("locks the saved Process EID worksheet on Queue Rerun even when a newer works
   assert.deepEqual(choices().map(item => [item.textContent, item.getAttribute("aria-checked"), item.getAttribute("aria-disabled")]),
     [["New intake", "false", "true"], ["Roster", "true", "true"]]);
   assert.equal(dialog()?.querySelectorAll("textarea").length, 0);
-  await act(async () => { document.body.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true })); });
+  const search = document.querySelector('input[aria-label="Find a worksheet"]');
+  assert.ok(search);
+  await act(async () => { search.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true, cancelable: true })); });
+  await relay.waitFor(() => choices().length === 0 ? true : undefined, "the worksheet menu to close");
   await relay.press(dialog, /^Next$/u);
   assert.match(dialog()?.textContent ?? "", /Hiring tracker.*Worksheets.*Roster/u);
   assert.deepEqual(stored.runs(), runs);
@@ -266,15 +270,16 @@ it("blocks Next when a saved Process EID roster loses its transaction mapping", 
     rows: [["Jordan Sampleworker", "T009000001", "10000001"]] });
   const screen = createDashboardAppMount();
   const editor = createRef<ReturnType<typeof useWorkbookSession>>();
-  function Workspace() {
-    const session = useWorkbookSession(client);
+  function WorkbookEditor() {
+    const session = useWorkbookSession(useDashboardClient());
     useImperativeHandle(editor, () => session, [session]);
-    return createElement(DashboardApp);
+    return null;
   }
   const dialog = () => document.querySelector('[role="dialog"]');
   const button = (label: string) => [...dialog()?.querySelectorAll("button") ?? []].find(item => h.buttonName(item) === label);
   try {
-    await screen.mountSurface(client, createElement(Workspace));
+    const workflowComposition = () => ({ ...PRODUCT_WORKFLOW_COMPOSITION, harness: { Host: WorkbookEditor } });
+    await screen.mountSurface(client, createElement(DashboardApp, { workflowComposition }));
     await relay.press(() => document.querySelector('[aria-label="Queue header"]'), /^Start run$/u);
     await relay.press(dialog, /^Process EID$/u);
     await relay.waitFor(() => button("Add spreadsheet")?.disabled === false ? true : undefined, "the workbook catalog");
