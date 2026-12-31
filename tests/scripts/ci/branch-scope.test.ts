@@ -11,7 +11,7 @@ const scope = (head: string, extra: Partial<Parameters<typeof scopeProblems>[0]>
   scopeProblems({ head, labels: [], changed: [], tests: [], ...extra });
 
 describe("branch prefix scope", () => {
-  it.each(["landing/batch-42", "landing/one/two"])("rejects batch scope for %s", head => {
+  it.each(["landing/batch-42", "landing/42"])("rejects batch scope for %s", head => {
     expect(scope(head)).toEqual([expect.stringContaining(head)]);
   });
 
