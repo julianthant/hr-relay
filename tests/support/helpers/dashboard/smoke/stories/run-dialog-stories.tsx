@@ -10,7 +10,7 @@ import type { StartRefusalCode } from "../../../../../../src/models/run/start-re
 import type { RunChecksState } from "../../../../../../src/dashboard/surfaces/run-start/run-checks-model.js";
 import {
   RUN_DIALOG_APPLIED, RUN_DIALOG_CHECK_CATALOG, RUN_DIALOG_DRY_RUN_CATALOG, RUN_DIALOG_PDF_CATALOG, RUN_DIALOG_PDF_REFERENCE_CATALOG, RUN_DIALOG_REFERENCE_CATALOG,
-  RUN_DIALOG_SAVED_ROWS_CATALOG, RUN_DIALOG_CRM, RUN_DIALOG_SEVERAL_SHEETS_CATALOG, runDialogUpload, RUN_DIALOG_CATALOG, RUN_DIALOG_CONFLICT, RUN_DIALOG_RERUN_CATALOG,
+  RUN_DIALOG_SAVED_ROWS_CATALOG, RUN_DIALOG_CRM, RUN_DIALOG_SEVERAL_SHEETS_CATALOG, runDialogUpload, RUN_DIALOG_CONFLICT, RUN_DIALOG_RERUN_CATALOG,
   RUN_DIALOG_RERUN_SOURCE, RUN_DIALOG_TYPED, never, runDialogClient, runDialogPlan, runDialogReadiness, runDialogRerunSnapshot, runDialogRerunWarning,
   runDialogWriteRerunSnapshot, runDialogWriteRerunWarning, RUN_DIALOG_WRITE_RERUN_CATALOG, RUN_DIALOG_WORK_STUDY, type ServedCheck,
   RUN_DIALOG_ONBOARDING_CATALOG, RUN_DIALOG_SEPARATIONS, RUN_DIALOG_SEPARATIONS_CATALOG, RUN_DIALOG_SEPARATIONS_TYPED, runDialogSeparationsRerunSnapshot,
@@ -20,32 +20,7 @@ import { FIXTURE_CHATGPT_OCR_SIGNED_OUT } from "../../../../fixtures/dashboard/f
 import { compileWorkflow } from "../../../../../../src/workflow-kit/workflow-definition.js";
 import { onboardingWorkflow } from "../../../../../../src/workflows/onboarding/workflow.js";
 import { defineSurface, type Story } from "../story-catalogue.js";
-import { DialogScene, inSample, visitSettings } from "./run-dialog-story-host.js";
-const dialog = (page: Page) => page.getByRole("dialog");
-const press = (page: Page, name: string) => dialog(page).getByRole("button", { name, exact: true }).click();
-const current = (page: Page) => dialog(page).locator('[aria-current="step"]');
-const at = (page: Page, stage: string) => current(page).filter({ hasText: stage }).waitFor();
-const START_PATH = ["Input", "Start"] as const;
-const RERUN_PATH = ["Steps", "Start"] as const;
-async function reach(page: Page, stage: RunStartStage, rerun: boolean, typed = RUN_DIALOG_TYPED): Promise<void> {
-  const path: readonly string[] = rerun ? RERUN_PATH : START_PATH;
-  if (!rerun && stage !== "Input") await dialog(page).locator("textarea").first().fill(typed);
-  await at(page, path[0] ?? "");
-  for (const next of path.slice(1)) {
-    if (stage === path[0]) return;
-    if (path.indexOf(next) > path.indexOf(stage)) return;
-    await press(page, "Next");
-    await at(page, next);
-    if (next === stage) return;
-  }
-}
-interface SceneOptions { readonly catalog?: typeof RUN_DIALOG_CATALOG; readonly workflowId?: string; readonly typed?: string; readonly rerun?: boolean; readonly then?: (page: Page) => Promise<void> }
-const scene = (title: string, client: () => DashboardClient, stage: RunStartStage, extra: Partial<Story> & SceneOptions = {}): Story => {
-  const { rerun = false, then, catalog, workflowId, typed, ...story } = extra;
-  return { title, render: () => <DialogScene client={client()} rerun={rerun} {...(catalog === undefined ? {} : { catalog })} {...(workflowId === undefined ? {} : { workflowId })} />, ready: '[role="dialog"]',
-    play: async page => { await reach(page, stage, rerun, typed); await then?.(page);
-      await page.mouse.move(0, 0); }, ...story };
-};
+import { at, dialog, inSample, press, stage, visitSettings, type StageOptions } from "./run-dialog-story-host.js";
 const reading = (...checks: ServedCheck[]) => () => runDialogClient({ readPreflight: async () => runDialogReadiness(checks) });
 const PASS: ServedCheck = { check: PreflightCheckIdSchema.parse("config.valid"), status: "pass" };
 const ALL_PASS = ["secrets.ucpath-sso", "browser.assets", "config.valid", "filesystem.health", "fiscal.current"]
@@ -61,7 +36,6 @@ const rerunClient = (served: Partial<DashboardClient> = {}, outcome: "failed" | 
 const writeRerunClient = (served: Partial<DashboardClient> = {}) => () => runDialogClient({ rerunValues: async () => runDialogWriteRerunSnapshot(), previewRerunWarnings: async () => runDialogRerunWarning(false), ...served });
 const planning = (served: Partial<DashboardClient> = {}) => () => runDialogClient({ submitStartPlan: async () => runDialogPlan(), executeCommand: async () => RUN_DIALOG_APPLIED, ...served });
 const start = (page: Page) => press(page, "Start run");
-const stage = scene;
 const WORK_STUDY_RERUN = { catalog: RUN_DIALOG_WRITE_RERUN_CATALOG, workflowId: RUN_DIALOG_WORK_STUDY } as const;
 const customizeSteps = (page: Page) => dialog(page).getByRole("switch", { name: "Customize steps" }).click();
 const STAGE = {
@@ -192,7 +166,7 @@ const PDF = {
 } satisfies Record<PdfInputState, Story>;
 type ReferenceState = "none-added" | "pdfs-none-added" | "loading" | "catalog-failed" | "compatibility-failed" | "unchecked" | "check-loading" | "check-failed" | "chosen" | "spreadsheet-menu" | "long-name-menu" | "worksheet-menu" | "one-of-several" | "three-worksheets" | "several-menu" | "two-start" | "two-rerun" | "start";
 const unreadable = () => { throw new Error("The spreadsheets could not be read."); };
-const reference = (title: string, served: Partial<DashboardClient>, catalog = RUN_DIALOG_REFERENCE_CATALOG, extra: Partial<Story> & SceneOptions = {}): Story =>
+const reference = (title: string, served: Partial<DashboardClient>, catalog = RUN_DIALOG_REFERENCE_CATALOG, extra: StageOptions = {}): Story =>
   stage(title, () => runDialogClient({ workbookTypes: async () => [], ...served }), "Input", { catalog, ...extra });
 const READING = { ready: '[role="status"][aria-label="Loading reference data"]' };
 const chooseRoster = async (page: Page) => {
