@@ -17,7 +17,7 @@ export const registeredWorkflows = READABLE_WORKFLOW_MODULES.map(module => modul
 export const dailyRecordsLabels = Object.freeze(Object.fromEntries(READABLE_WORKFLOW_MODULES.map(({ descriptor }) => [descriptor.id, descriptor.label])));
 
 export type ShellReadInput = Pick<BootstrapQueryDeps,
-  "appVersion" | "actorLabel" | "clock" | "descriptorSetHash" | "preflightReport" | "workbookCompatibility">
+  "appVersion" | "actorLabel" | "clock" | "descriptorSetHash" | "preflightReport" | "workbookCompatibility" | "inquiryReceipt">
   & { readLanes?: DashboardReadLanes; projection: Pick<RunQueueProjection, "runFold" | "generation">; database: AuthorityDatabase; sourceIdentity: string };
 
 export function composeShellReads(input: ShellReadInput, cursorSigningKey: Uint8Array = randomBytes(32),
@@ -28,6 +28,7 @@ export function composeShellReads(input: ShellReadInput, cursorSigningKey: Uint8
   const bootstrap: BootstrapQueryDeps = { appVersion: input.appVersion, actorLabel: input.actorLabel, clock,
     modules: DASHBOARD_CATALOG_MODULES, descriptorSetHash: input.descriptorSetHash, settingsSchemaHash: SETTINGS_SCHEMA_HASH,
     preflightReport: input.preflightReport, projection: input.projection,
+    ...(input.inquiryReceipt === undefined ? {} : { inquiryReceipt: input.inquiryReceipt }),
     authorityMeta: input.readLanes === undefined ? () => database.getMeta() : laneAuthorityMeta(input.readLanes),
     workbookCompatibility: input.readLanes === undefined ? input.workbookCompatibility : laneWorkbookCompatibility(input.readLanes) };
   const dailyRecords = lane?.dailyRecords ?? createDailyRecordsReader({ database, clock, sourceIdentity,

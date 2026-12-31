@@ -1,3 +1,4 @@
+import { inquiryHold } from "../start/preflight-scope.js";
 import type { AnyWorkflowDescriptor } from "../../../workflow-kit/workflow.js";
 import { descriptorRuntimeNodes, workflowDryRunSupport } from "../../../workflow-kit/workflow.js";
 import type { Clock } from "../../../rules/time/clock.js";
@@ -28,6 +29,7 @@ export interface BootstrapQueryDeps {
   readonly actorLabel: () => string;
   readonly clock: Clock;
 
+  readonly inquiryReceipt?: Parameters<typeof inquiryHold>[2];
   readonly modules: readonly BootstrapModuleView[];
   readonly descriptorSetHash: Fingerprint;
   readonly settingsSchemaHash: Fingerprint;
@@ -106,34 +108,38 @@ export function projectWorkflowStartReadiness(workflow: WorkbookReferenceWorkflo
 }
 
 function bootstrapWorkflows(deps: BootstrapQueryDeps, workbookCompatibility: WorkbookCompatibility) {
-  return deps.modules.map(({ descriptor, role }) => ({
-    id: descriptor.id,
-    code: descriptor.code,
-    label: descriptor.label,
-    icon: descriptor.icon,
-    categoryId: descriptor.category,
-    descriptorFingerprint: descriptor.contractFingerprint,
-    availability: { state: "available" },
-    role,
+  return deps.modules.map(({ descriptor, role }) => {
+    const liveHold = inquiryHold(descriptor, false, deps.inquiryReceipt);
+    return {
+      id: descriptor.id,
+      code: descriptor.code,
+      label: descriptor.label,
+      icon: descriptor.icon,
+      categoryId: descriptor.category,
+      descriptorFingerprint: descriptor.contractFingerprint,
+      availability: { state: "available" },
+      role,
 
-    start: {
-      readiness: projectWorkflowStartReadiness(descriptor, workbookCompatibility),
-      ...(descriptor.summary === undefined ? {} : { summary: descriptor.summary }),
-      enqueue: descriptor.enqueue,
+      start: {
+        ...(liveHold === undefined ? {} : { liveHold }),
+        readiness: projectWorkflowStartReadiness(descriptor, workbookCompatibility),
+        ...(descriptor.summary === undefined ? {} : { summary: descriptor.summary }),
+        enqueue: descriptor.enqueue,
 
-      version: descriptor.version,
-      steps: projectWorkflowStartSteps(descriptor),
-      rows: projectStartRows(descriptor).map(startRowWire),
-      ...(descriptor.surfaces.inputRun === undefined
-        ? {}
-        : { inputRun: descriptor.surfaces.inputRun }),
-      ...(descriptor.surfaces.uploadRun === undefined ? {} : { uploadRun: { ...descriptor.surfaces.uploadRun, supportsDryRun: workflowDryRunSupport(descriptor).state === "supported" } }),
+        version: descriptor.version,
+        steps: projectWorkflowStartSteps(descriptor),
+        rows: projectStartRows(descriptor).map(startRowWire),
+        ...(descriptor.surfaces.inputRun === undefined
+          ? {}
+          : { inputRun: descriptor.surfaces.inputRun }),
+        ...(descriptor.surfaces.uploadRun === undefined ? {} : { uploadRun: { ...descriptor.surfaces.uploadRun, supportsDryRun: workflowDryRunSupport(descriptor).state === "supported" } }),
 
-      requiredWorkbookFields: [...descriptor.requiredWorkbookFields],
-      ...(descriptor.workbookReference === undefined ? {} : { workbookReference: descriptor.workbookReference }),
-      ...(descriptor.workbookCheck === undefined ? {} : { workbookCheck: descriptor.workbookCheck }),
-    },
-  }));
+        requiredWorkbookFields: [...descriptor.requiredWorkbookFields],
+        ...(descriptor.workbookReference === undefined ? {} : { workbookReference: descriptor.workbookReference }),
+        ...(descriptor.workbookCheck === undefined ? {} : { workbookCheck: descriptor.workbookCheck }),
+      },
+    };
+  });
 }
 
 export async function buildBootstrap(deps: BootstrapQueryDeps): Promise<FrontendBootstrapWire> {
