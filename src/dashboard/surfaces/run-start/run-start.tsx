@@ -28,6 +28,7 @@ export interface RunStartWorkflow {
   readonly version: number;
   readonly steps: readonly StartStep[];
   readonly rows?: NonNullable<WorkflowStartWire["rows"]>;
+  readonly liveHold?: NonNullable<WorkflowStartWire["liveHold"]>;
   readonly inputRun:
     | { readonly state: "present"; readonly surface: InputRunSurface }
     | { readonly state: "absent"; readonly reason: string };
@@ -62,7 +63,7 @@ function retrySourceOf({ view, sending, send }: Lifecycle): (() => void) | null 
 }
 
 function dialogDescription({ isRerun, workflow }: Lifecycle, rerun: RunStartDialogProps["rerun"]): string {
-  if (isRerun) return [workflow?.label, rerun?.source.label].filter(Boolean).join(" · ");
+  if (isRerun) return [workflow?.label, rerun?.displayName].filter(Boolean).join(" · ");
   return workflow ? workflow.label : "Choose a workflow to begin";
 }
 

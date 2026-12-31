@@ -117,8 +117,15 @@ export const never = <T>(): Promise<T> => new Promise<T>(() => undefined);
 export const RUN_DIALOG_RERUN_SOURCE = { ...RerunValuesRequestSchema.parse({ runId: RUN_ID, expectedVersion: 3 }), label: "Ada Lovelace" };
 const STEPS = ["searching", "cross-verify", "active-status"] as const;
 
-export const RUN_DIALOG_RERUN_CATALOG = catalogOf(flow => ({ ...flow, steps: flow.steps.map(step => step.control.state === "required"
-  ? { ...step, control: { state: "omittable" as const, form: { fields: [] }, forces: [] } } : step) }));
+const omittableSteps = (flow: RunStartWorkflow): RunStartWorkflow => ({ ...flow, steps: flow.steps.map(step => step.control.state === "required"
+  ? { ...step, control: { state: "omittable" as const, form: { fields: [] }, forces: [] } } : step) });
+export const RUN_DIALOG_RERUN_CATALOG = catalogOf(omittableSteps);
+
+const heldLaunch = (flow: RunStartWorkflow, supportsDryRun: boolean): RunStartWorkflow => ({
+  ...typedInput(omittableSteps(flow), supportsDryRun), label: "Oath Upload", icon: "FileText", code: "ou", liveHold: "Oath Upload requires a dry run",
+});
+export const RUN_DIALOG_HELD_CATALOG = catalogOf(flow => heldLaunch(flow, true));
+export const RUN_DIALOG_HELD_WITHOUT_DRY_RUN_CATALOG = catalogOf(flow => heldLaunch(flow, false));
 
 export function runDialogRerunSnapshot(outcome: "failed" | "done" = "failed"): RerunValuesResponse {
   return RerunValuesResponseSchema.parse({ state: "available", snapshot: {

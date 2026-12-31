@@ -532,6 +532,16 @@ Sample readiness shows Not checked in Start and Rerun with no repair or Check ag
 Where the sample blocks Start or Next, the footer says “Sample dashboard is read-only.” It never shows the server's reason. Input, a Rerun's Steps,
 loading access and confirmed installed access with real readiness do not show it. An unavailable environment, a Retry, a failed check, an unfinished choice or, on the final stage,
 an expired plan keeps its own message.
+
+When the bootstrap marks a workflow with `liveHold`, Input shows its reason and where a dry run stops. At Start both sit on the Dry run row, and
+Steps repeats them when it is the final stage. Dry run stays off until the operator turns it on, and until then Start and the way to Steps are blocked,
+so no plan is requested. While a live request is held, the disabled button reads Start run and never Start live run, also in one click and with an
+earlier plan. The hold also stops a pending plan, the rebuild of an expired plan and a waiting send, including one that waits for the lookup of an
+earlier start. A live Rerun is blocked at Steps and in one click, and says to use Start run and turn on Dry run. A dry-run Rerun runs as before. When
+the workflow has no dry run, the dialog says so and nothing can start. A workflow without `liveHold` shows no notice, which grants no permission to
+run live. The sample, PDF and spreadsheet messages keep their own places.
+
+The Rerun subtitle shows the workflow and the name on the matching Queue row, and the link carries neither that name nor any other row title.
 Rerun shows source outcomes and retains lineage while creating a
 new attempt. Input methods follow declared workflow capability: typed identifiers, saved workbook rows,
 PDF documents or parent-only delegation.

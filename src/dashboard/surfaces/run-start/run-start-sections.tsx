@@ -11,6 +11,7 @@ import * as launchDraft from "./run-launch-draft-model.js";
 import * as launchOptions from "./run-launch-draft-options.js";
 import { RunChoice, RunOptionsLayout, RunSwitchRow } from "./run-launch-layout.js";
 import { RunStartInput } from "./run-start-input.js";
+import { liveHoldDetail } from "./run-start-model.js";
 import { workbookRowLookupText, workbookRowsRunCount } from "./run-workbook-rows-model.js";
 import { typedDateControls, typedInputMode, usDateText } from "./run-start-typed-draft.js";
 import { pdfRunSelectValue, pdfRunSwitchValue } from "./run-start-pdfs.js";
@@ -69,6 +70,14 @@ function SourceNotices({ view, actions }: { view: RunDialogView; actions: Sectio
   </>;
 }
 
+function LiveHoldNotice({ view }: { view: RunDialogView }) {
+  const { currentStage, isRerun, supportsDryRun, stepsView: { snapshot }, input: { workflow } } = view;
+  const hold = workflow?.liveHold;
+  const besideDryRun = currentStage === "Start" && !isRerun && supportsDryRun;
+  if (hold === undefined || besideDryRun || (isRerun && snapshot === null)) return null;
+  return <Banner form="row" title={hold}>{liveHoldDetail(hold, view)}</Banner>;
+}
+
 function RepeatWarning({ view, stepLabel }: { view: RunDialogView; stepLabel: (key: string) => string }) {
   const { warning, stepsView: { snapshot } } = view;
   if (warning === null) return null;
@@ -105,7 +114,9 @@ function LaunchFieldRow({ field, view }: { field: RunDialogView["launchFields"][
 }
 
 function StartOptions({ view, actions }: { view: RunDialogView; actions: SectionActions }) {
-  const { isRerun, customizeSteps, defaultStepKeys, priority, browserMode, supportsDryRun, dryRun, launchFields, input: { workflow, workflowId, sending } } = view;
+  const { isRerun, customizeSteps, defaultStepKeys, priority, browserMode, supportsDryRun, dryRun, launchFields, input: { workflow, workflowId, pdfSurface, sending } } = view;
+  const hold = workflow?.liveHold;
+  const dryRunNote = pdfSurface ? "No submission or saving" : "No submission";
   const { update, setCustomizeSteps } = actions;
   const changeCustomizeSteps = (next: boolean) => {
     setCustomizeSteps(next);
@@ -116,8 +127,8 @@ function StartOptions({ view, actions }: { view: RunDialogView; actions: Section
     browserMode={browserMode} onBrowserModeChange={next => update(current => launchOptions.changeBrowserMode(current, next))}
     flags={<>
       {!isRerun && <RunSwitchRow label="Customize steps" locked={sending} checked={customizeSteps} onChange={changeCustomizeSteps} />}
-      {!isRerun && supportsDryRun && <RunSwitchRow label="Dry run" note={view.input.pdfSurface ? "No submission or saving" : "No submission"}
-        locked={sending} checked={dryRun}
+      {!isRerun && supportsDryRun && <RunSwitchRow label="Dry run" note={hold === undefined ? dryRunNote : liveHoldDetail(hold, view)}
+        description={hold} locked={sending} checked={dryRun}
         onChange={next => update(current => launchOptions.changeDryRun(current, next))} />}
       {launchFields.map(field => <LaunchFieldRow key={field.field} field={field} view={view} />)}
     </>} />;
@@ -147,6 +158,7 @@ export function RunStartSections({ view, actions, reportRef }: { view: RunDialog
   return (
     <DialogBody key={currentStage} ref={reportRef} className="launch-content @container">
       <SourceNotices view={view} actions={actions} />
+      <LiveHoldNotice view={view} />
       <section className="launch-sections" {...(onLastStage && plan !== null ? { id: "run-start-plan", "aria-label": "Plan" } : {})}>
         {showInput && <RunStartInput view={input} referencesOnly={isRerun} update={update} />}
         {onLastStage && <RepeatWarning view={view} stepLabel={stepLabel} />}
