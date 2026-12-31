@@ -1,7 +1,8 @@
 // @vitest-environment jsdom
 import assert from "node:assert/strict";
 import { act } from "react";
-import { afterEach, describe, it, vi } from "vitest";
+import { afterEach, describe, it } from "vitest";
+import { withholdOpenDayStream } from "../../../../support/helpers/dashboard/held-day-stream.js";
 import { buttonsIn, createRunJourneyWorld } from "../../../../support/helpers/dashboard/run-journey-world.js";
 import { separationsDescriptor } from "../../../../support/helpers/registered-workflows.js";
 import { COMPOSITION_DOCUMENT, COMPOSITION_EID } from "../../../../support/helpers/separations-composition-data.js";
@@ -20,37 +21,6 @@ const queueRowStatus = (runId: string) => {
   const label = document.querySelector(`[data-demo-row-id="${runId}"]`)?.getAttribute("aria-label");
   return label?.slice(label.lastIndexOf(" — ") + 3).split(" · ")[0];
 };
-
-function withholdOpenDayStream() {
-  const send = globalThis.fetch;
-  let held: { readonly day: string; readonly preCancel: () => boolean } | undefined;
-  let openDay: string | undefined;
-  let cancels = 0;
-  const reloads: boolean[] = [];
-  vi.stubGlobal("fetch", async (url: RequestInfo | URL, init?: RequestInit) => {
-    const route = new URL(url instanceof Request ? url.url : url);
-    if (route.pathname === "/api/v1/commands" && typeof init?.body === "string" && init.body.includes('"type":"cancel"')) cancels += 1;
-    const day = /dashboard-day:([^,]+)/u.exec(route.searchParams.get("topics") ?? "")?.[1];
-    if (route.pathname !== "/events/v1" || day === undefined) return send(url, init);
-    const hold = held;
-    const fresh = hold !== undefined && hold.day === day && !new Headers(init?.headers).has("last-event-id");
-    if (fresh) reloads.push(hold.preCancel());
-    else if (hold === undefined) openDay = day;
-    const response = await send(url, init);
-    if (fresh || response.body === null) return response;
-    return new Response(response.body.pipeThrough(new TransformStream<Uint8Array, Uint8Array>({
-      transform(chunk, controller) { if (held === undefined) controller.enqueue(chunk); },
-    })), response);
-  });
-  return {
-    hold: (preCancel: () => boolean) => {
-      assert.ok(openDay !== undefined, "a day stream is open before Cancel");
-      held = { day: openDay, preCancel };
-    },
-    cancels: () => cancels,
-    reloads: () => [...reloads],
-  };
-}
 
 async function runWaitingOnPerson() {
   const relay = await world.open();
