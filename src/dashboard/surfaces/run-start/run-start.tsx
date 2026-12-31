@@ -1,5 +1,6 @@
 import { useContext, useId, useRef, type Ref } from "react";
 import { Check, TriangleAlert } from "lucide-react";
+import type { WorkflowWorkbookRequirementInput } from "../../../models/dashboard/workbook-library.js";
 import type { WorkflowStartWire } from "../../../models/dashboard/bootstrap.js";
 import type { InputRunSurface, UploadRunSurface } from "../../../models/workflow/ingress.js";
 import type { EnqueuePolicy, IconName } from "../../../models/workflow/presentation.js";
@@ -33,7 +34,7 @@ export interface RunStartWorkflow {
     | { readonly state: "present"; readonly surface: InputRunSurface }
     | { readonly state: "absent"; readonly reason: string };
   readonly requiredWorkbookFields: readonly string[];
-  readonly workbookReference?: Readonly<{ id: string; keyFieldId: string; mode: "keys" | "all"; writableFields: readonly string[]; optionalFields?: readonly string[] }>;
+  readonly workbookReference?: WorkflowWorkbookRequirementInput["workbookReference"];
   readonly workbookCheck?: Readonly<{ id: string; keyFieldId: string }>;
 }
 

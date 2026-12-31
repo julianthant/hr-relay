@@ -227,7 +227,7 @@ it("selects the mapped sample roster without typing, keeps its version on return
   assert.equal(dialog.disabled("Next"), true);
   assert.equal((await client.workbookOpen(tracker.libraryId)).version, tracker.version);
   assert.deepEqual(relay.stored.runs(), []);
-}, 180_000);
+});
 
 it("locks the saved Process EID worksheet on Queue Rerun even when a newer worksheet is available", async () => {
   const relay = await journey.open();
