@@ -87,7 +87,7 @@ function WorksheetMenu({ owner, worksheets, picked, mode, disabled, max, readOnl
       </DropdownMenuGroup>
       {found.length === 0 && <p className="m-0 p-2 text-body text-ui-muted">No worksheets match.</p>}
       {found.some(worksheet => worksheet.sheetId === keptId) && <p id={keepNoteId} className="ds-menu-label m-0">
-        Keep one worksheet. Use Remove beside this menu to take out the spreadsheet.
+        Keep at least one worksheet selected or remove the spreadsheet.
       </p>}
       <p className="ds-menu-label m-0">{max !== undefined && picked.length >= max ? `${max} worksheets is the most for one run` : worksheets.length === 1 ? "1 worksheet" : `${worksheets.length} worksheets`}</p>
     </DropdownMenuContent>

@@ -34,10 +34,13 @@ const crmFlow: RunStartWorkflow = { ...h.WORKFLOWS[0], workflowId: crm.id, label
   steps: projectStartSteps(crm), rows: projectStartRows(crm).map(startRowWire), inputRun: { state: "present", surface: crm.surfaces.inputRun } };
 const EMAIL = "hire@example.test";
 const SECOND_EMAIL = "second@example.test";
-const KEEP_ONE = "Keep one worksheet. Use Remove beside this menu to take out the spreadsheet.";
+const KEEP_ONE = "Keep at least one worksheet selected or remove the spreadsheet.";
 const worksheetItems = () => [...document.body.querySelectorAll<HTMLElement>('[role="menuitemcheckbox"]')];
-const worksheetStates = () => worksheetItems().map(item => [item.textContent, item.getAttribute("aria-checked"),
-  item.getAttribute("aria-disabled") === "true" ? document.getElementById(item.getAttribute("aria-describedby") ?? "")?.textContent : null]);
+const worksheetStates = () => worksheetItems().map(item => {
+  const description = item.getAttribute("aria-describedby");
+  assert.equal(item.getAttribute("aria-disabled") === "true", description !== null);
+  return [item.textContent, item.getAttribute("aria-checked"), description === null ? null : document.getElementById(description)?.textContent];
+});
 function worksheetItem(name: string) {
   const item = worksheetItems().find(node => node.textContent === name);
   assert.ok(item, `no worksheet ${name}`);
