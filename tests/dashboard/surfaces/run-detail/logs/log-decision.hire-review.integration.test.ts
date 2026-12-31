@@ -34,6 +34,12 @@ describe("a hire the operator reviews before anything is filed", () => {
     const { runId, roster, stored } = relay;
     await relay.press(reviewCard, /^Cancel run$/u);
     await relay.ends(runId, "cancelled");
+    const savedRuns = stored.runs();
+    assert.equal(savedRuns.length, 2);
+    assert.deepEqual(savedRuns[0], { runId, state: "terminal", outcome: "cancelled" });
+    assert.equal(savedRuns[1]?.state, "terminal");
+    assert.equal(savedRuns[1]?.outcome, "done");
+    await relay.show(runId);
     await relay.press(() => document.querySelector(`[data-demo-row-id="${runId}"]`), /^Rerun$/u);
 
     const row = await relay.queueRow(runId);
@@ -46,7 +52,7 @@ describe("a hire the operator reviews before anything is filed", () => {
     assert.equal(worksheet.textContent, "People");
     assert.equal(worksheet.getAttribute("aria-checked"), "true");
     assert.equal(worksheet.getAttribute("aria-disabled"), "true");
-    assert.deepEqual(stored.runs(), [{ runId, state: "terminal", outcome: "cancelled" }]);
+    assert.deepEqual(stored.runs(), savedRuns);
     assert.equal(stored.writeIntents(), 0);
     assert.deepEqual(await relay.rosterRows(), [HIRE_ROW]);
   }, 180_000);
