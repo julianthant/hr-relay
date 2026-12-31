@@ -99,9 +99,9 @@ The [write safety reference](docs/reference/write-safety.md) has the full contra
 
 I decide what gets built and sign off on changes to real records. My coordinator starts one
 Orca worker per worktree and one independent reviewer, on a different model where possible.
-The worker pushes the branch. The coordinator opens the pull request and merges only when
-the required checks pass and the reviewer approves that exact commit. Each new commit needs
-fresh checks and review.
+The worker pushes the branch and reports the commit. The coordinator opens a draft pull request
+and enables auto-merge only after the reviewer approves that commit. Required checks must pass
+before merge. Each new commit needs fresh checks and review.
 
 - **Every suite before a release.** The pull request into `main` runs every suite, the native macOS
   proofs, the coverage floors, CodeQL and `npm audit`.

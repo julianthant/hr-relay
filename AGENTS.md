@@ -96,7 +96,7 @@ Use the [architecture baseline instructions](tests/architecture/AGENTS.md#baseli
 - Write a unit test only for a dense input table or a safety rule that is hard to trigger from the screen. When an integration test proves what a unit case proves, delete the unit case in the same PR. Delete a unit case only after the integration test asserts the same behaviour.
 - Diagnose timeouts and regressions with profiles, timings or call counts from the authorized runner before changing the measured hot path.
 - Fix the cost of timed-out tests. Preserve deadlines, time scales and total budgets across test splits unless the operator grants a named exception.
-- Push the task branch and report the full SHA to the coordinator. Read CI once with `gh pr checks <number>` and failed logs with `gh run view <run-id> --log-failed`. Do not poll.
+- The worker pushes the task branch and reports its full SHA to the coordinator.
 - Resolve change-caused failures before committing and report unrun tests. Never rerun or widen a red test proven to fail on the branch base. Post the proof, wait for its fix ticket to merge, then merge `origin/development` once.
 - Mirror each source path once under `tests/`, dropping `src/` and retaining `scripts/`, `fast-duo/` and root paths.
   Put `<module>.test.ts` beside `<module>.integration.test.ts`. Keep architecture, mocks, perf and types in their own trees and shared fixtures and helpers in `tests/support/`. Follow the [test-layout guard](tests/architecture/test-layout.test.ts). Give each `src/` file over 400 lines a mirrored test or a coverage exception recorded by that guard.
@@ -124,8 +124,8 @@ Use the [architecture baseline instructions](tests/architecture/AGENTS.md#baseli
 
 - Use only the branch prefixes above. Keep the main checkout clean for verified release tags. Work in task worktrees. Keep a ticket on one machine and transfer it only by pushing its branch. Commit before handoff.
 - Push your own `task/**` branches without asking. Verify their history contains only the published base and authorized topic commits.
-- The [coordinator](docs/engineering/agent-loop.md) starts one Orca worker per worktree and one independent reviewer, on a different model where possible. The reviewer answers `REVIEW VERDICT: PUSH <sha>` or `REVIEW VERDICT: FIX <sha>`. Check and review each new commit, including merges from development.
-- The coordinator opens the PR and enables auto-merge only when required checks are green and the reviewer returns PUSH for the current head. Remove the branch and worktree after merge.
+- The [coordinator](docs/engineering/agent-loop.md) starts one Orca worker per worktree and one independent reviewer, on a different model where possible. For UI changes, start the reviewer after CI passes and have them judge the rendered interface. The reviewer answers `REVIEW VERDICT: PUSH <sha>` or `REVIEW VERDICT: FIX <sha>`. Check and review each new commit, including merges from development.
+- The coordinator opens a draft PR, reads CI once with `gh pr checks <number>` and reads failed logs with `gh run view <run-id> --log-failed`. Do not poll. The coordinator marks the PR ready and enables auto-merge only after a PUSH for the current head. Require green checks on that same head before merging. Remove the branch and worktree after merge.
 - Update affected `docs/reference/` pages, folder `AGENTS.md`, `README.md` and `DESIGN.md` in the same PR.
   Treat those paths as implicitly owned. Use Read by task for references and flag stale documentation as FIX.
 - Separate backend and UI lanes for one area; merge the backend first.
