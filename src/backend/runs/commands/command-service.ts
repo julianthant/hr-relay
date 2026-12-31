@@ -54,7 +54,7 @@ export interface DashboardCommandService {
 export { deriveBulkChildCommandId } from "../../../rules/commands/command-groups.js";
 
 const SPANLESS_RUN_TYPES = new Set([
-  "pause", "resume", "rename", "bump", "cancel", "delete",
+  "pause", "resume", "rename", "bump", "delete",
   "recheck-write", "resolve-write-absent", "fail-read-back",
 ]);
 
@@ -159,7 +159,7 @@ function executeOne(context: CommandContext, input: unknown, parentCommandId?: s
 
 function needsAuthorityRefresh(request: CommandRequest) {
   return request.family === "start" || request.family === "gate"
-    || (request.family === "run" && (request.type === "retry" || request.type === "resolve-workbook-reference-row"));
+    || (request.family === "run" && (request.type === "retry" || request.type === "cancel" || request.type === "resolve-workbook-reference-row"));
 }
 
 function publish({ deps, inWorkflowLane }: CommandContext, input: unknown, result: CommandResult): void {
