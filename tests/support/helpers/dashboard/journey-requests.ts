@@ -7,7 +7,7 @@ import { StartPlanWireSchema, type StartPlanRequest } from "../../../../src/mode
 import { CommandResultSchema } from "../../../../src/rules/commands/commands.js";
 import { systemClock } from "../../../../src/rules/time/clock.js";
 
-type StartOptions = Partial<Pick<StartPlanRequest, "dryRun" | "selectedStepKeys" | "stepOmissions" | "workbookReferences">>;
+type StartOptions = Partial<Pick<StartPlanRequest, "priority" | "dryRun" | "selectedStepKeys" | "stepOmissions" | "workbookReferences">>;
 type Submission = Readonly<Record<string, unknown>>;
 type Spreadsheet = Readonly<{ name: string; sheet: string; fields: readonly string[]; rows: readonly (readonly (string | null)[])[] }>;
 
