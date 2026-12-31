@@ -3,7 +3,7 @@ import type { DashboardCommandBinding } from "../../app/dashboard-app-model.js";
 import { useViewNavigation, useViewState } from "../../app/navigation/view-route-model.js";
 import { useToasts } from "../../ds/primitives/toast-model.js";
 import type { DashboardClient } from "../../client/index.js";
-import { DashboardAccessContext, useDashboardCommandBinding, useDashboardClient } from "../../state/client-context-model.js";
+import { DashboardAccessContext, useDashboardCommandBinding, useDashboardClient, useDashboardReadOnlyReason } from "../../state/client-context-model.js";
 import type { TypedInputDraft, TypedInputSurface } from "../../../models/workflow/ingress.js";
 import { servedLaunchWorkflows, type WorkflowCatalogEntry } from "../workflows/workflow-catalog-model.js";
 import * as launchDraft from "./run-launch-draft-model.js";
@@ -151,7 +151,7 @@ export function useRunStartDraft({ open, catalog, panelWorkflowId, actorId, reru
   const client = useDashboardClient();
   const commandBinding = useDashboardCommandBinding();
   const today = commandBinding?.authority.today;
-  const pdfInput = usePdfRunInput(client, commandBinding);
+  const pdfInput = usePdfRunInput(client, commandBinding, useDashboardReadOnlyReason() ?? commandBinding?.scope.readOnlyReason);
   const service = useLaunchService(client, actorId, commandBinding);
   const { toast } = useToasts();
   const isRerun = rerunSource !== undefined;

@@ -149,7 +149,8 @@ function InputSource({ scope }: { scope: InputScope }) {
   const { pdfSurface, pdfInput, inputRun, workflow, busy, sending, spreadsheets, savedRows: { rowCapability, workbookRows } } = view;
   if (pdfSurface !== undefined) {
     return <WorkflowPdfInput files={pdfInput.draft?.files.map(file => ({ name: file.source.fileName, size: file.source.artifact.bytes })) ?? []}
-      busy={busy || sending || pdfInput.loading} onChoose={files => { void pdfInput.choose(pdfSurface, files); }} onRemove={pdfInput.remove} onClear={pdfInput.clear} />;
+      busy={busy || sending || pdfInput.loading} readOnlyReason={pdfInput.readOnlyReason}
+      onChoose={files => { void pdfInput.choose(pdfSurface, files); }} onRemove={pdfInput.remove} onClear={pdfInput.clear} />;
   }
   if (inputRun.state !== "present") {
     return <Well>
