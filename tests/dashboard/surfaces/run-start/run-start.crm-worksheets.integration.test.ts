@@ -2,7 +2,6 @@
 import assert from "node:assert/strict";
 import { rmSync } from "node:fs";
 import { act, createElement } from "react";
-import { seedDemoContent } from "../../../../scripts/seeds/everyday.js";
 import { DashboardAccessContext } from "../../../../src/dashboard/state/client-context-model.js";
 import { launchWorkflows } from "../../../../src/dashboard/surfaces/run-start/run-launch-model.js";
 import { previewRunInput } from "../../../../src/dashboard/surfaces/run-start/run-start-input-preview.js";
@@ -173,32 +172,21 @@ it("selects the mapped sample roster without typing, keeps its version on return
   const relay = await journey.open();
   const { client } = relay;
   assert.equal((await client.readProfileSession()).state, "active");
-  const f = await world.createHarness();
-  f.database.bindAssistantEpoch(() => 1);
-  seedDemoContent(f.database, { now: f.clock.now(), profileId: f.database.getMeta().profileId });
-  const repository = f.database.authority.workbooks;
-  const library = createWorkbookLibraryService({ repository, clock: f.clock, sync: unexpectedWorkbookSync });
-  const descriptor = DESCRIPTORS.find(flow => flow.id === "process-eid");
-  assert.ok(descriptor);
   const name = "Sample Onboarding Tracker.xlsx";
   const other = "Sample Work Study Roster.xlsx";
-  for (const entry of repository.catalog().filter(book => [name, other].includes(book.name))) {
-    const saved = repository.read(entry.libraryId);
-    assert.ok(saved);
-    const { libraryId: _id, ...workbook } = saved.workbook;
-    await client.workbookCreate(workbook);
-  }
-  const seed = repository.catalog().find(book => book.name === name);
-  assert.ok(seed);
-  const compatible = library.compatibility([crm, descriptor]);
-  for (const id of [crm.id, descriptor.id]) {
+  const tracker = await relay.importSpreadsheet({ name, sheet: "Roster", fields: [...PROCESS_EID_ROSTER_FIELDS, "fullName", ...CRM_DOCUMENT_ROSTER_FIELDS],
+    rows: [["Sammy Synthetic", "T009000001", "", "Sam Synthetic", "sam.synthetic@example.test", "Sam", "Synthetic", "", "Sammy", "Synthetic", ""]] });
+  await relay.importSpreadsheet({ name: other, sheet: "Awards", fields: ["eid"], rows: [["10000001"]] });
+  const entry = (await client.workbookCatalog()).find(book => book.name === name);
+  assert.equal(entry?.libraryId, tracker.libraryId);
+  assert.equal(entry?.version, tracker.expectedVersion);
+  const compatible = await client.workbookCompatibility();
+  for (const id of [crm.id, "process-eid"]) {
     const sources = compatible.workflows.find(item => item.workflowId === id)?.sources;
-    assert.deepEqual(sources?.map(source => [source.libraryId, source.sheetId, source.version]), [[seed.libraryId, "roster", seed.version]]);
+    assert.deepEqual(sources, [{ libraryId: tracker.libraryId, sheetId: tracker.sheetId, version: tracker.expectedVersion, sheetName: "Roster" }]);
   }
-  const tracker = (await client.workbookCatalog()).find(book => book.name === name);
-  assert.ok(tracker);
   const workflows = launchWorkflows(parseWorkflows((await client.bootstrap()).workflows));
-  const flow = workflows.find(item => item.workflowId === descriptor.id);
+  const flow = workflows.find(item => item.workflowId === "process-eid");
   assert.ok(flow?.inputRun.state === "present");
   assert.deepEqual(previewRunInput(flow.inputRun.surface, "").submissions, [{ source: "roster" }]);
   assert.deepEqual(flow.workbookReference?.optionalFields, ["fullName"]);
@@ -220,13 +208,14 @@ it("selects the mapped sample roster without typing, keeps its version on return
   assert.equal(dialog.stage(), "Start");
   assert.ok(dialog.text().includes(name));
   assert.match(dialog.text(), /Worksheets.*Roster/u);
-  assert.equal(dialog.disabled("Start run"), true);
+  assert.equal(dialog.disabled("Start run"), true, "the injected sample access disables Start");
   await dialog.press("1 Input");
   assert.equal(dialog.disabled(`${name} worksheets, Roster`), false);
   await dialog.press(`Remove ${name}`);
   assert.equal(dialog.disabled("Next"), true);
-  assert.equal((await client.workbookOpen(tracker.libraryId)).version, tracker.version);
+  assert.equal((await client.workbookOpen(tracker.libraryId)).version, tracker.expectedVersion);
   assert.deepEqual(relay.stored.runs(), []);
+  assert.equal(relay.stored.writeIntents(), 0);
 });
 
 it("locks the saved Process EID worksheet on Queue Rerun even when a newer worksheet is available", async () => {
@@ -235,13 +224,14 @@ it("locks the saved Process EID worksheet on Queue Rerun even when a newer works
   assert.equal((await client.readProfileSession()).state, "active");
   const roster = await relay.importSpreadsheet({ name: "Hiring tracker", sheet: "Roster", fields: PROCESS_EID_ROSTER_FIELDS,
     rows: [["Jordan Sampleworker", "T009000001", "10000001"]] });
+  const runId = await relay.start("process-eid", { source: "roster" }, { workbookReferences: [roster] });
+  await relay.ends(runId, "done");
   const saved = await client.workbookOpen(roster.libraryId);
   const [sheet] = saved.workbook.sheets;
   const book = await client.workbookSave(roster.libraryId, saved.version, {
     ...saved.workbook, sheets: [sheet, { ...sheet, id: "later", name: "New intake" }],
   });
-  const runId = await relay.start("process-eid", { source: "roster" }, { workbookReferences: [{ ...roster, expectedVersion: book.version }] });
-  await relay.ends(runId, "done");
+  assert.equal(book.version, roster.expectedVersion + 1);
   const runs = stored.runs();
   await relay.show(runId);
   await relay.press(() => document.querySelector(`[data-demo-row-id="${runId}"]`), /^Rerun$/u);
