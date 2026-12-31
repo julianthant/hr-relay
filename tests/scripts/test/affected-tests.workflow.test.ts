@@ -7,7 +7,6 @@ import { runInNewContext } from "node:vm";
 import { expect, it, vi } from "vitest";
 import { createAffectedTestsPlanner } from "../../../scripts/test/affected-tests.js";
 import stoppedRun from "../../support/fixtures/ci/landing-integration.json" with { type: "json" };
-import { captureNode } from "../../support/helpers/owned-child.js";
 import { fixture } from "../../support/helpers/scripts/affected-plan-world.js";
 import { job, workflowSources } from "../../support/helpers/scripts/workflow-steps.js";
 
@@ -167,15 +166,16 @@ it.each(["development", "staging", "production"] as const)("keeps seed-only time
   expect(changes).toContain('node --import tsx scripts/test/ci-files.ts merge-times "$RUNNER_TEMP/full-times/ci-durations.json" scripts/test/ci-durations.json');
 });
 
-it("retains full-check files while newer Development times take precedence", async () => {
+it("retains full-check files while newer Development times take precedence", () => {
   const changes = job(workflowSources.development, "changes");
-  const script = changes.match(/name: Merge integration times\n[\s\S]*?node -e '([^']+)'/u)?.[1];
-  assert.ok(script);
+  expect(changes).toContain('recent="$RUNNER_TEMP/integration-times/ci-durations.json"');
+  expect(changes).toContain('node --import tsx scripts/test/ci-files.ts merge-times "$recent" "$recent"');
   const { root, write } = fixture({ "tests/full.test.ts": 30, "tests/both.test.ts": 5 });
+  for (const file of ["full", "both", "new"]) write(`tests/${file}.test.ts`, "");
   const full = join(root, "scripts/test/ci-durations.json");
   const recent = join(root, "integration-times/ci-durations.json");
   write("integration-times/ci-durations.json", JSON.stringify({ "tests/new.test.ts": 10, "tests/both.test.ts": 20 }));
-  await captureNode(["-e", script, full, recent], { env: {}, timeoutMs: 10_000 });
+  mergeTimes(root, recent, recent);
   expect(JSON.parse(readFileSync(recent, "utf8"))).toEqual({ "tests/full.test.ts": 30, "tests/both.test.ts": 20, "tests/new.test.ts": 10 });
   expect(JSON.parse(readFileSync(full, "utf8"))).toEqual({ "tests/full.test.ts": 30, "tests/both.test.ts": 5 });
 });

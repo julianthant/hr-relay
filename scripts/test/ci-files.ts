@@ -202,6 +202,17 @@ export function durationsFromReports(reports: readonly unknown[]): Record<string
   return Object.fromEntries([...slowest].sort(([a], [b]) => a.localeCompare(b)));
 }
 
+function readDurations(path: string) {
+  return ciDurationsSchema.parse(JSON.parse(readFileSync(path, "utf8")));
+}
+
+function mergeDurations(times: CiDurations, output: string) {
+  const merged = { ...readDurations(DURATIONS_PATH), ...times };
+  writeFileSync(output, JSON.stringify(Object.fromEntries(Object.entries(merged)
+    .filter(([file]) => statSync(file, { throwIfNoEntry: false })?.isFile())
+    .sort(([a], [b]) => a.localeCompare(b))), null, 2) + "\n");
+}
+
 if (isDirectExecution(import.meta.url)) {
   const [command, ...args] = process.argv.slice(2);
   if (command === "compact-report") {
@@ -210,21 +221,21 @@ if (isDirectExecution(import.meta.url)) {
     const temp = `${file}.tmp`;
     writeFileSync(temp, JSON.stringify(timings) + "\n");
     renameSync(temp, file);
+  } else if (command === "merge-times") {
+    const [input, output] = z.tuple([z.string().min(1), z.string().min(1)]).parse(args);
+    mergeDurations(readDurations(input), output);
   } else if (command === "durations") {
     const dir = args[0] ?? ".";
     const reports = readdirSync(dir, { recursive: true, encoding: "utf8" }).filter(file => file.endsWith(".json"))
       .map(file => JSON.parse(readFileSync(join(dir, file), "utf8")) as unknown);
-    const merged = { ...ciDurationsSchema.parse(JSON.parse(readFileSync(DURATIONS_PATH, "utf8"))), ...durationsFromReports(reports) };
-    writeFileSync(DURATIONS_PATH, JSON.stringify(Object.fromEntries(Object.entries(merged)
-      .filter(([file]) => statSync(file, { throwIfNoEntry: false })?.isFile())
-      .sort(([a], [b]) => a.localeCompare(b))), null, 2) + "\n");
+    mergeDurations(durationsFromReports(reports), DURATIONS_PATH);
   } else if (command === "select") {
     const [project, runner, listing, slice, ...checked] = z.tuple([ciProjectSchema, ciRunnerSchema, z.string().min(1), z.string()])
       .rest(z.string().startsWith("tests/architecture/").endsWith(".test.ts")).parse(args);
     if (!/^\d+\/\d+$/u.test(slice)) throw new Error(`Invalid CI slice: ${slice}`);
     const [job, jobs] = slice.split("/").map(Number);
     const listed = readVitestListing(listing, process.cwd());
-    const durations = ciDurationsSchema.parse(JSON.parse(readFileSync(DURATIONS_PATH, "utf8")));
+    const durations = readDurations(DURATIONS_PATH);
     const missing = checked.find(file => !listed.includes(file));
     if (missing) throw new Error(`Checked guard missing from architecture listing: ${missing}`);
     const remaining = listed.filter(file => !checked.includes(file));

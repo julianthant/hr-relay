@@ -136,7 +136,10 @@ jobs:
           github-token: ${{ github.token }}
           run-id: ${{ steps.timings.outputs.run }}
           name: ci-timings
-          path: scripts/test/
+          path: ${{ runner.temp }}/full-times/
+      - name: Merge full-check times
+        if: steps.timings.outputs.run != ''
+        run: node --import tsx scripts/test/ci-files.ts merge-times "$RUNNER_TEMP/full-times/ci-durations.json" scripts/test/ci-durations.json
       - name: Find newer successful Development integration timings
         id: integration-times
         uses: actions/github-script@v9
@@ -175,14 +178,8 @@ jobs:
       - name: Merge integration times
         if: steps.integration-times.outputs.run != ''
         run: |
-          node -e '
-            const { readFileSync, writeFileSync } = require("node:fs");
-            const { z } = require("zod");
-            const schema = z.record(z.string().startsWith("tests/"), z.number().nonnegative());
-            const read = path => schema.parse(JSON.parse(readFileSync(path, "utf8")));
-            const [full, recent] = process.argv.slice(1);
-            writeFileSync(recent, JSON.stringify({ ...read(full), ...read(recent) }) + "\n");
-          ' scripts/test/ci-durations.json "$RUNNER_TEMP/integration-times/ci-durations.json"
+          recent="$RUNNER_TEMP/integration-times/ci-durations.json"
+          node --import tsx scripts/test/ci-files.ts merge-times "$recent" "$recent"
       - name: Select affected integration tests
         id: affected
         env:
