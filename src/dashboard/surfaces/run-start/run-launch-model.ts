@@ -90,6 +90,7 @@ export function launchWorkflows(workflows: readonly WorkflowBootstrapPrimitive[]
     enqueue: entry.start.enqueue, version: entry.start.version, steps: entry.start.steps,
     ...(entry.start.rows === undefined ? {} : { rows: entry.start.rows }),
     ...(entry.start.uploadRun === undefined ? {} : { uploadRun: entry.start.uploadRun }),
+    ...(entry.start.liveHold === undefined ? {} : { liveHold: entry.start.liveHold }),
     requiredWorkbookFields: entry.start.requiredWorkbookFields,
     workbookReference: entry.start.workbookReference,
     workbookCheck: entry.start.workbookCheck,

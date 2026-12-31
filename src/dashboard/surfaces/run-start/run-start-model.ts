@@ -1,4 +1,5 @@
 import { createErrorCatalogFailure, formatErrorCatalogFailure } from "../../../models/failures/error-catalog.js";
+import type { WorkflowStartWire } from "../../../models/dashboard/bootstrap.js";
 import type { StartPlanWire } from "../../../models/dashboard/start-plan.js";
 import type { RunInputPreview } from "./run-start-input-preview.js";
 import type { StepOmissionDraft } from "./run-start-omission-model.js";
@@ -77,6 +78,22 @@ function refusedName(refused: StartPlanWire["refused"], entry: PlanRefusal, sour
 }
 
 export const DRY_RUN_GONE = "Dry run is unavailable, use Start run for a live run";
+const DRY_RUN_UNSUPPORTED = "Dry run is unavailable for this workflow";
+const LIVE_RERUN_HELD = "This rerun stays live. For a dry run, use Start run and turn on Dry run";
+
+type LiveHold = NonNullable<WorkflowStartWire["liveHold"]>;
+const PREVIEW_STOP: Readonly<Record<LiveHold, string>> = {
+  "Oath Upload requires a dry run": "Stops before signer Save and inquiry submission",
+};
+
+export function heldLive(workflow: Readonly<{ liveHold?: LiveHold }> | undefined, dryRun: boolean): boolean {
+  return workflow?.liveHold !== undefined && !dryRun;
+}
+
+export function liveHoldDetail(hold: LiveHold, { isRerun, supportsDryRun, dryRun }: Readonly<Record<"isRerun" | "supportsDryRun" | "dryRun", boolean>>): string {
+  if (!supportsDryRun) return DRY_RUN_UNSUPPORTED;
+  return isRerun && !dryRun ? LIVE_RERUN_HELD : PREVIEW_STOP[hold];
+}
 
 function refusedSentence(entry: PlanRefusal, name: string, rerun: boolean) {
   if (entry.code === "active-run-exists") {
@@ -85,7 +102,7 @@ function refusedSentence(entry: PlanRefusal, name: string, rerun: boolean) {
   }
   if (rerun && entry.code === "input-invalid") return { sentence: formatErrorCatalogFailure(createErrorCatalogFailure("RERUN_SOURCE_INPUT_PROTECTED", {})).text };
   if (entry.code === "input-invalid") return name === "this item" ? { sentence: "Cannot use this item" } : { sentence: "Cannot use", name, prefix: true };
-  if (entry.code === "dry-run-unsupported") return { sentence: rerun ? DRY_RUN_GONE : "Dry run is unavailable for this workflow" };
+  if (entry.code === "dry-run-unsupported") return { sentence: rerun ? DRY_RUN_GONE : DRY_RUN_UNSUPPORTED };
   return { sentence: entry.message.replace(/\.$/u, "") };
 }
 
@@ -108,4 +125,9 @@ export function planRefusalNotice(refused: StartPlanWire["refused"], sources?: R
 
 export function workflowById<T extends Readonly<{ workflowId: string }>>(workflows: readonly T[], workflowId: string | undefined): T | undefined {
   return workflows.find(entry => entry.workflowId === workflowId);
+}
+
+export function refuseHeldLive<T extends Readonly<{ workflowId: string; liveHold?: LiveHold }>>(workflows: readonly T[], start: Readonly<{ workflowId: string; dryRun: boolean }>): void {
+  const workflow = workflowById(workflows, start.workflowId);
+  if (heldLive(workflow, start.dryRun)) throw new Error(workflow?.liveHold);
 }

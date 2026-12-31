@@ -146,6 +146,8 @@ function useStageReconcile(isRerun: boolean, customizeSteps: boolean, setCurrent
 
 export function useRunStartDraft({ open, catalog, panelWorkflowId, actorId, rerunSource }: RunStartLifecycleOptions) {
   const workflows = useMemo(() => servedLaunchWorkflows(catalog), [catalog]);
+  const workflowsRef = useRef(workflows);
+  workflowsRef.current = workflows;
   const routed = useViewNavigation() !== undefined;
   const [pickerQuery, setPickerQuery] = useState("");
   const client = useDashboardClient();
@@ -176,7 +178,7 @@ export function useRunStartDraft({ open, catalog, panelWorkflowId, actorId, reru
   const form = {
     ...base, ...service, ...selection, ...useLaunchSteps(base, typedValues, chosenStepKeys ?? defaultStepKeys),
     savedRows: useRunStartWorkbookRows(base, open, actorId), dryRun: input.supportsDryRun && draft.dryRunRequested, captureBrowserScreenshots: true,
-    workflows, routed, pickerQuery, setPickerQuery, pdfInput, toast, setWorkflowId, currentStage, setCurrentStage, setCustomizeSteps,
+    workflows, workflowsRef, routed, pickerQuery, setPickerQuery, pdfInput, toast, setWorkflowId, currentStage, setCurrentStage, setCustomizeSteps,
     typedValues, defaultStepKeys, launchStages,
   };
   return { ...form, requestFingerprint: runStartRequestFingerprint(form, rerunSource) };

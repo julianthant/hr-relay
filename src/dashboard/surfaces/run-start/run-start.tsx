@@ -28,6 +28,7 @@ export interface RunStartWorkflow {
   readonly version: number;
   readonly steps: readonly StartStep[];
   readonly rows?: NonNullable<WorkflowStartWire["rows"]>;
+  readonly liveHold?: NonNullable<WorkflowStartWire["liveHold"]>;
   readonly inputRun:
     | { readonly state: "present"; readonly surface: InputRunSurface }
     | { readonly state: "absent"; readonly reason: string };

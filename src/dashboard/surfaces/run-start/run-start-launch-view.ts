@@ -21,9 +21,9 @@ function pdfNotice({ currentStage, pdfSurface, pdfInput, sending }: Lifecycle): 
 }
 
 function launchNotice(lifecycle: Lifecycle, { rerunInputGone, dryRunGone }: Gates, spreadsheetsError: boolean): RunStartNoticeText | null {
-  const { sending, spreadsheets: { library } } = lifecycle;
+  const { sending, workflow, spreadsheets: { library } } = lifecycle;
   if (rerunInputGone) return { sentence: RERUN_INPUT_GONE };
-  if (dryRunGone) return { sentence: DRY_RUN_GONE };
+  if (dryRunGone && workflow?.liveHold === undefined) return { sentence: DRY_RUN_GONE };
   if (spreadsheetsError) return { sentence: "Spreadsheets cannot be checked", ...(sending ? {} : { action: { label: "Retry", onClick: () => void library.adapter.refreshCatalog() } }) };
   return pdfNotice(lifecycle);
 }

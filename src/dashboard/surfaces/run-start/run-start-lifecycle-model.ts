@@ -9,7 +9,7 @@ import * as launchDraft from "./run-launch-draft-model.js";
 import * as launchRestore from "./run-launch-draft-restore.js";
 import { lookUpStart, startedEarlier, type StartLookup } from "./run-launch-lookup.js";
 import { useRunStartDraft, type RunStartLifecycleOptions } from "./run-start-lifecycle-draft.js";
-import { workflowById } from "./run-start-model.js";
+import { refuseHeldLive, workflowById } from "./run-start-model.js";
 import { openRunStartDialog, useOpenRefs, type OpenContext } from "./run-start-open-model.js";
 import { restorePdfRun } from "./run-start-pdfs.js";
 
@@ -36,7 +36,7 @@ function restoreRerunSource(restored: Parameters<RunDialogEffects["restoreSource
 }
 
 function runDialogEffects(form: Draft, options: RunStartLifecycleOptions, refs: Refs, warningFacts: WarningFacts): Omit<RunDialogEffects, "autoStart"> {
-  const { launchService, toast, commandBindingRef } = form;
+  const { launchService, toast, commandBindingRef, workflowsRef } = form;
   const { onOpenChange } = options;
   return {
     loadSource: async source => {
@@ -49,7 +49,10 @@ function runDialogEffects(form: Draft, options: RunStartLifecycleOptions, refs: 
       return response.snapshot;
     },
     restoreSource: restored => restoreRerunSource(restored, form, options, refs),
-    requestPlan: planRequest => launchService.preview(planRequest),
+    requestPlan: async planRequest => {
+      refuseHeldLive(workflowsRef.current, planRequest);
+      return launchService.preview(planRequest);
+    },
     checkWarnings: () => {
       const { snapshot, workflowId, selectedStepKeys } = warningFacts();
       if (snapshot === null) return Promise.reject(new Error("RERUN_SOURCE_UNAVAILABLE"));
@@ -60,6 +63,7 @@ function runDialogEffects(form: Draft, options: RunStartLifecycleOptions, refs: 
       const lookup: StartLookup = { binding: () => commandBindingRef.current, wanted, unanswered };
       const started = earlier === undefined ? undefined : await startedEarlier(earlier, lookup);
       if (started !== undefined) return started;
+      refuseHeldLive(workflowsRef.current, plan);
       const binding = commandBindingRef.current;
       if (!wanted() || binding === undefined || binding.scope.readOnlyReason !== undefined) throw new Error("RUN_LAUNCH_AUTHORITY_UNAVAILABLE");
       const sent = await launchService.submit(command, binding, plan);
