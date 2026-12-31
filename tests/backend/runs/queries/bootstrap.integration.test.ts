@@ -121,6 +121,7 @@ describe("bootstrap start-surface block", () => {
       for (const descriptor of DESCRIPTORS) {
         expect(served.get(String(descriptor.id)), String(descriptor.id)).toEqual({
           ...(descriptor.summary === undefined ? {} : { summary: descriptor.summary }),
+          ...(descriptor.id === "oath-upload" ? { liveHold: "Oath Upload requires a dry run" } : {}),
           enqueue: descriptor.enqueue,
           version: descriptor.version,
 
@@ -314,8 +315,10 @@ async function assertReadLane(app: DashboardApp) {
   try {
     const response = await app.request("/api/v1/bootstrap");
     assert.equal(response.status, 200, await response.clone().text());
-    assert.deepEqual(FrontendBootstrapWireSchema.parse(await response.json()).storage, { authority: "healthy" });
+    const wire = FrontendBootstrapWireSchema.parse(await response.json());
+    assert.deepEqual(wire.storage, { authority: "healthy" });
     assert.equal(getMeta.mock.calls.length, 0);
+    return wire;
   } finally { getMeta.mockRestore(); }
 }
 
@@ -464,7 +467,28 @@ describe("bootstrap storage summary", () => {
         try {
           const app: DashboardApp = new Hono();
           registerShellRoutes(app, shell);
-          await assertReadLane(app);
+          const wire = await assertReadLane(app);
+          const upload = wire.workflows.find(workflow => workflow.id === "oath-upload");
+          const signer = wire.workflows.find(workflow => workflow.id === "oath-signature");
+          assert.ok(upload);
+          assert.ok(signer);
+          expect(upload.start.liveHold).toBe("Oath Upload requires a dry run");
+          expect(upload.start.uploadRun?.supportsDryRun).toBe(true);
+          expect(upload.start.readiness.state).toBe("unavailable");
+          expect(wire.workflows.filter(workflow => "liveHold" in workflow.start).map(workflow => workflow.id))
+            .toEqual(["oath-upload"]);
+          expect(WorkflowBootstrapPrimitiveSchema.safeParse({
+            ...upload, start: { ...upload.start, liveHold: "Custom restriction" },
+          }).success).toBe(false);
+
+          const readAttachment = vi.fn(async () => null);
+          const injected = await buildBootstrap({ ...shell.bootstrap, inquiryReceipt: { readAttachment } });
+          const withReader = injected.workflows.find(workflow => workflow.id === upload.id);
+          assert.ok(withReader);
+          expect("liveHold" in withReader.start).toBe(false);
+          expect(withReader.start.readiness).toEqual(upload.start.readiness);
+          expect(withReader.start.uploadRun).toEqual(upload.start.uploadRun);
+          expect(readAttachment).not.toHaveBeenCalled();
         } finally { shell.hub.close(); await lanes.close(); }
       } finally { await world.dispose(); }
     } finally { await profiles.close(); }
