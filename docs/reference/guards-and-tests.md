@@ -209,7 +209,16 @@ sources, even over budget. Other affected files fill the remaining time in order
 nearest first. A file that does not fit leaves room for a smaller one. The run summary lists files
 past the cap and native or serial exclusions. The Staging to Production pull request runs the full suite.
 
-Coder jobs budget 300 seconds each. Landing jobs budget 1,800 seconds of file time each
+Coder jobs budget 300 seconds each. If Development finds a newer successful report, it sets
+`INTEGRATION_RUN` to the run ID and merges the times into
+`$RUNNER_TEMP/integration-times/ci-durations.json`. After selection, the planner reads that
+file only when the run ID is present and at least two files were selected, including one under
+`tests/dashboard/`. With no newer report, it keeps the original split.
+If a job exceeds 300 estimated seconds, it assigns the selected files longest first to the
+lighter of two jobs. It keeps the new assignment only if it lowers the largest estimate.
+Files past the cap and native or serial exclusions stay put.
+
+Landing jobs budget 1,800 seconds of file time each
 (`landingJobSeconds`). Three workers took about 17.5 minutes to run 45 minutes of file time
 in [a wide dashboard run](https://github.com/julianthant/hr-relay/actions/runs/51488766069).
 At that rate, 30 minutes of file time takes about 12 minutes, leaving room for setup and

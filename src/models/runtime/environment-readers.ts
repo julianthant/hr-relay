@@ -18,6 +18,8 @@ export const EXACT_ENVIRONMENT_READER_OWNERS = deepFreeze(ExactEnvironmentReader
   { key: PARENT_BUILD_ID_ENV, paths: [PROCESS_MECHANICS_ENVIRONMENT_OWNER] },
   { key: "FLEET_RESULT_FILE", paths: ["scripts/test/pc.ts"] },
   { key: "FLEET_RERUN_FILES", paths: ["scripts/test/pc.ts"] },
+  { key: "INTEGRATION_RUN", paths: ["scripts/test/affected-tests.ts"] },
+  { key: "RUNNER_TEMP", paths: ["scripts/test/affected-tests.ts"] },
   { key: "RELAY_TEST_NATIVE", paths: ["vitest.config.ts"] },
 ]));
 
