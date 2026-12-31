@@ -106,6 +106,12 @@ Tests pass the sample composition from
 [`tests/support/helpers/dashboard/mock-world/`](../../tests/support/helpers/dashboard/mock-world/).
 The product uses the served producers.
 
+Installed and sample bootstrap share the workflow catalog. When the direct live-start restriction
+applies, `workflows[].start.liveHold` carries the single literal `Oath Upload requires a dry run`.
+The catalog omits the field elsewhere, including direct Oath Signature starts. Clients read workbook
+readiness from `start.readiness` and preview support from `start.uploadRun.supportsDryRun` independently.
+An absent hold grants no launch permission.
+
 `WorkflowComposition.sources` controls workflow presentation. The test harness injects sample
 Logs, inbox and search through `harness`, and sample Sessions through `sessionsHarness`.
 Only a workflow's own wiring task changes its source policy after its accepted behavior is
