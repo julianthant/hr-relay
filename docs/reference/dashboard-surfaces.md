@@ -449,6 +449,9 @@ A reference spreadsheet review names the differing field or the number of mismat
 shows every mismatch from `spreadsheetDifferences`. Each group names its workbook, worksheet and
 row, then compares the run and spreadsheet values field by field. An empty spreadsheet value reads
 Blank. Continue anyway answers the review. Cancel run uses the served queue action.
+After Relay confirms Cancel, the open Queue waits for a newer version of that run. If the same
+day still shows the old version after five seconds, Relay reloads the day once. It never resends
+Cancel or offers Rerun on the strength of the click alone.
 
 An interrupted run is served as a line without options. Logs end with Run interrupted and its
 time. The run header and the Queue row offer Rerun from the served row actions.
@@ -580,6 +583,8 @@ ArrowUp from the first result returns to search. Unavailable results remain in a
 so their explanations can be read. Worksheet menus also return to search from their first result.
 A single Escape from populated spreadsheet or worksheet search closes the menu and restores focus
 to its trigger while leaving the Run or Rerun dialog open. Enter selects the focused spreadsheet.
+In a Start run menu with checkboxes, the last selected worksheet stays checked and disabled. That menu
+explains how to clear the selection: choose another worksheet first or remove the spreadsheet from the run.
 
 Rerun prefills safe source identity fields in Values, using the declared input parser. Protected
 values and identities that no longer satisfy the current input stay uncopied. Interrupted Rerun
@@ -1141,8 +1146,9 @@ cannot establish continuity with the new revision. The worksheet viewport stays 
 The preview preserves source header text. An unmapped column with a competing field match is
 marked in the grid and in each field picker that offers the column. Ordinary unmapped columns show
 their headers without a warning. A blank header row shows an invalid-header message above the grid.
-These diagnostics also appear in read-only previews, where the Columns panel shows available field
-labels and mappings as text.
+Read-only previews keep these diagnostics. Columns shows field labels and mappings as text and explains
+why editing is unavailable. A workbook restriction takes precedence over the dashboard access message.
+The count covers current workflow fields. Saved mappings outside that count appear under Other mapped fields.
 
 The sample dashboard and an environment that is loading or unavailable allow library search, tag filtering,
 workbook reads and worksheet selection. Import, library changes, mapping edits and opening SharePoint links require
