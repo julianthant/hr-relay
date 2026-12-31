@@ -529,6 +529,9 @@ the failed check’s button to return to Account. Failed or unverified sign-in a
 confirmed missing setup keep Start blocked and offer Check again. They do not offer an Account fix.
 
 Sample readiness shows Not checked in Start and Rerun with no repair or Check again action. Both live and dry-run Start remain disabled.
+Where the sample blocks Start or Next, the footer says “Sample dashboard is read-only.” It never shows the server's reason. Input, a Rerun's Steps,
+loading access and confirmed installed access with real readiness do not show it. An unavailable environment, a Retry, a failed check, an unfinished choice or, on the final stage,
+an expired plan keeps its own message.
 Rerun shows source outcomes and retains lineage while creating a
 new attempt. Input methods follow declared workflow capability: typed identifiers, saved workbook rows,
 PDF documents or parent-only delegation.
