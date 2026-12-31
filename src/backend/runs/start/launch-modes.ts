@@ -1,3 +1,4 @@
+import type { LaunchModes } from "../../../models/dashboard/bootstrap.js";
 import type { InquiryReceiptReader } from "../../systems/servicenow/driver-declaration.js";
 import { RerunRefusedError } from "./rerun-source.js";
 import { workflowDefinitionOf, type AnyWorkflowDefinition } from "../../../workflow-kit/workflow-definition.js";
@@ -12,11 +13,6 @@ function retainModeSkip(
   if (skip !== undefined && (!root || skip.nodeId !== node.id || skip.commit !== node.commit.uses)) return undefined;
   return skip;
 }
-
-type LaunchModes =
-  | { state: "live"; supportsDryRun: boolean }
-  | { state: "preview-only"; supportsDryRun: true; reason: string; stopPoint: string; liveInputMode?: string }
-  | { state: "unverified"; supportsDryRun: boolean; reason: string };
 
 function graphModes(descriptor: AnyWorkflowDescriptor): LaunchModes {
   const supportsDryRun = workflowDryRunSupport(descriptor).state === "supported";

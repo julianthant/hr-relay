@@ -144,6 +144,7 @@ WORKFLOW_ID: typeof FixtureIdentityTypes.WORKFLOW_ID;
         steps: lookupSteps(),
         inputRun: lookupInput(),
 
+        launchModes: { state: "live", supportsDryRun: false },
         readiness: { scope: "workbook-sources", state: "ready" }, requiredWorkbookFields: [...personLookupModule.descriptor.requiredWorkbookFields],
       },
     }],
