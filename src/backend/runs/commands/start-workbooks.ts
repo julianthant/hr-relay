@@ -14,11 +14,16 @@ type StartRequest = Extract<CommandRequest, { family: "start" }>;
 type Capture = ReturnType<typeof createWorkbookReferenceCapture>;
 type Bound = NonNullable<StartPlanRecord["planned"][number]["workbookReferences"]>[number];
 
-function refreshSource(descriptor: AnyWorkflowDescriptor, bound: Bound, captureReference: Capture) {
-  const requirement = descriptor.workbookReference, check = descriptor.workbookCheck;
+function currentSource(bound: Bound) {
   const reference = parseCurrentRunWorkbookReference(bound);
   const worksheet = reference?.snapshot.worksheets[0];
   if (reference === undefined || worksheet === undefined) throw new WorkbookLibraryError("WORKBOOK_VERSION_CONFLICT");
+  return { reference, worksheet };
+}
+
+function refreshSource(descriptor: AnyWorkflowDescriptor, bound: Bound, captureReference: Capture) {
+  const requirement = descriptor.workbookReference, check = descriptor.workbookCheck;
+  const { reference, worksheet } = currentSource(bound);
   const snapshot = reference.snapshot;
   if (check !== undefined && reference.request.typeId === check.id) {
     if ("mode" in reference.request) throw new WorkbookLibraryError("WORKBOOK_INVALID");

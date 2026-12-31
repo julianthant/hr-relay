@@ -35,14 +35,14 @@ async function detailBinding(page: Page, transactionNumber: string, assertCurren
   assertCurrent();
   const routing = page.getByText(new RegExp(`^Transaction:\\s*${transactionNumber}\\s*,\\s*ID:`, "i"));
   const result = await routing.evaluateAll((strips, { selectors, noResultsPattern }) => {
-    const read = (nodes: readonly Element[]) => {
+    const { read } = { read(nodes: readonly Element[]) {
       const node = nodes[0];
       if (nodes.length !== 1 || !(node instanceof HTMLElement) || !node.getBoundingClientRect().height
         || !node.getBoundingClientRect().width || getComputedStyle(node).visibility !== "visible") {
         throw new Error("Process EID requires exactly one visible source value");
       }
       return node.innerText.replace(/\s+/gu, " ").trim();
-    };
+    } };
     if (document.querySelector(selectors.resultRows) || new RegExp(noResultsPattern, "iu").test(document.body.textContent ?? "")
       || [...document.querySelectorAll(selectors.processing)].some(node =>
         node.getBoundingClientRect().height > 0 && getComputedStyle(node).visibility === "visible")) {
@@ -72,8 +72,10 @@ function searchSignal({ selectors, noResultsPattern, sawProcessing, transactionN
   sawProcessing: boolean;
   transactionNumber: string;
 }) {
-  const visible = (selector: string) => [...document.querySelectorAll(selector)].filter(node =>
-    node.getBoundingClientRect().height > 0 && getComputedStyle(node).visibility === "visible");
+  const { visible } = { visible(selector: string) {
+    return [...document.querySelectorAll(selector)].filter(node =>
+      node.getBoundingClientRect().height > 0 && getComputedStyle(node).visibility === "visible");
+  } };
   const noResults = new RegExp(noResultsPattern, "iu").test(document.body.innerText);
   const form = visible(selectors.search);
   if (visible(selectors.processing).length) return !sawProcessing && !noResults && form.length === 0 && "processing";
@@ -116,8 +118,9 @@ async function waitForSearch(assertCurrent: () => void, page: Page, transactionN
 async function requireSettledEmpty(page: Page, transactionNumber: string, assertCurrent: () => void) {
   assertCurrent();
   const empty = await page.getByText(NO_RESULTS_MARKER).evaluateAll((banners, { selectors, transactionNumber }) => {
-    const visible = (node: Element) => node.getBoundingClientRect().height > 0 && node.getBoundingClientRect().width > 0
-      && getComputedStyle(node).visibility === "visible";
+    const { visible } = { visible(node: Element) {
+      return node.getBoundingClientRect().height > 0 && node.getBoundingClientRect().width > 0 && getComputedStyle(node).visibility === "visible";
+    } };
     const form = document.querySelectorAll(selectors.search);
     const button = document.querySelectorAll(selectors.searchButton);
     return banners.length === 1 && visible(banners[0]) && form.length === 1 && form[0] instanceof HTMLInputElement
@@ -147,8 +150,9 @@ async function requireUnchangedGrid(page: Page, binding: string[], assertCurrent
   if (cell.kind !== "indexed-css") throw new Error("Process EID requires indexed transaction cells");
   assertCurrent();
   const unchanged = await resolveUcpathFindingElement(page, UCPATH_SS_SMART_HR_RESULT_COUNTER).evaluateAll((counters, args) => {
-    const visible = (node: Element) => node.getBoundingClientRect().height > 0 && node.getBoundingClientRect().width > 0
-      && getComputedStyle(node).visibility === "visible";
+    const { visible } = { visible(node: Element) {
+      return node.getBoundingClientRect().height > 0 && node.getBoundingClientRect().width > 0 && getComputedStyle(node).visibility === "visible";
+    } };
     const rows = [...document.querySelectorAll(args.selectors.resultRows)];
     const expectedCounter = `1-${args.binding.length} of ${args.binding.length}`;
     if (counters.length !== 1 || !(counters[0] instanceof HTMLElement) || !visible(counters[0])

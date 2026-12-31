@@ -9,7 +9,6 @@ import { stagePendingTerminationSweepTask } from "./tasks/stage-pending-terminat
 import { stageTerminationTask } from "./tasks/stage-termination.js";
 import { matchPendingTerminationsTask } from "./tasks/match-pending-terminations.js";
 import { matchExistingTerminationTask } from "./tasks/match-existing-termination.js";
-import { readJobSummaryTask } from "./tasks/read-job-summary.js";
 import { searchPersonOrgAssignmentsTask, searchPersonOrgTask } from "./tasks/search-person-org.js";
 import { verifyPendingTerminationsClearedTask } from "./tasks/verify-pending-terminations-cleared.js";
 import { verifyTerminationTask } from "./tasks/verify-termination.js";
@@ -29,7 +28,6 @@ export const ucpathStore = defineBrowserStore(
     ...oathTasks,
     searchPersonOrg: searchPersonOrgTask,
     searchPersonOrgAssignments: searchPersonOrgAssignmentsTask,
-    readJobSummary: readJobSummaryTask,
     probeTermination: matchExistingTerminationTask,
     prepareTermination: stageTerminationTask,
     createTermination: createTerminationTask,

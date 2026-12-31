@@ -20,3 +20,4 @@ export const registration = deepFreeze({
     defineStepProof(emergencyContactWorkflow, emergencyContactMembersDefinition),
   ],
 } as const);
+export { registration as emergencyContactMember } from "../emergency-contact-member/index.js";

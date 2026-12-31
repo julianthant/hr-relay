@@ -148,7 +148,7 @@ describe("workflow descriptor registry", () => {
 
   it("keeps separations steps inside its one timeline", () => {
     const separations = workflowModuleOf("separations").descriptor;
-    expect(separations.timeline.map(({ key, label }) => [key, label])).toEqual([
+    expect(separations?.timeline.map(({ key, label }) => [key, label])).toEqual([
       ["reference-check", "Reference spreadsheets"],
       ["kuali-extraction", "Kuali extraction"],
       ["identity-check", "Identity check"],
