@@ -109,7 +109,7 @@ const DETAIL = {
   "formulas-columns": scene("The columns of a spreadsheet with formulas, with the reason it is read-only", { server: { seed: "formulas" },
     ...OPEN(then(loaded, openRow(SHEET), click(/^Columns/))), story: { ready: '[role="dialog"][aria-label="Columns"] >> text=/import this worksheet as a CSV file/' } }),
   columns: scene("The columns of a read-only spreadsheet open over the sheet", { sample: true,
-    ...OPEN(then(loaded, openRow(SHEET), click(/^Columns/))), story: { ready: '[role="dialog"][aria-label="Columns"] >> text="Employee ID"' } }),
+    ...OPEN(then(loaded, openRow(SHEET), click(/^Columns/))), story: { ready: '[role="dialog"][aria-label="Columns"]:has-text("Sample dashboard is read-only."):has-text("Employee ID") >> text="Other mapped fields"' } }),
   opening: scene("A spreadsheet being opened", { server: { open: "never" }, ...OPEN(), story: { ready: '[aria-label="Opening Onboarding list.xlsx"]', slowFetch: { region: '[aria-label="Opening Onboarding list.xlsx"]' } } }),
   "open-failed": scene("A spreadsheet that could not be opened", { server: { open: "fail" }, ...OPEN(), story: { ready: `text="Could not open this spreadsheet"` } }),
   "mapping-menu": scene("A field's column list open beside the grid", { ...OPEN(then(loaded, openRow("Imported contacts.xlsx"), click(/column, not mapped/))), story: { ready: 'role=menu' } }),
