@@ -564,6 +564,8 @@ ArrowUp from the first result returns to search. Unavailable results remain in a
 so their explanations can be read. Worksheet menus also return to search from their first result.
 A single Escape from populated spreadsheet or worksheet search closes the menu and restores focus
 to its trigger while leaving the Run or Rerun dialog open. Enter selects the focused spreadsheet.
+When a worksheet menu that takes several has one checked, that worksheet is disabled. A note in the
+menu says to keep one worksheet and to use Remove to take out the spreadsheet.
 
 Rerun prefills safe source identity fields in Values, using the declared input parser. Protected
 values and identities that no longer satisfy the current input stay uncopied. Interrupted Rerun

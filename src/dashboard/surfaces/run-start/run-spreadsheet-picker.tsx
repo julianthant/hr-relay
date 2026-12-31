@@ -1,4 +1,4 @@
-import { useRef, useState, type ReactNode } from "react";
+import { useId, useRef, useState, type ReactNode } from "react";
 import { ChevronDown, Plus, Table2, X } from "lucide-react";
 import { Button, DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuItemCopy, DropdownMenuTrigger, IconButton, SearchInput, Tooltip } from "../../ds/ui.js";
 import { dsIcon } from "../../ds/theme/tokens.js";
@@ -43,6 +43,10 @@ export function SpreadsheetPicker({ label, options, busy, onPick }: {
   </DropdownMenu>;
 }
 
+function onlyPicked(picked: readonly string[], mode: "one" | "many", readOnly: boolean): string | undefined {
+  return mode === "many" && !readOnly && picked.length === 1 ? picked[0] : undefined;
+}
+
 function WorksheetMenu({ owner, worksheets, picked, mode, disabled, max, readOnly, onChange }: {
   owner: string; worksheets: readonly SheetWorksheet[]; picked: readonly string[]; mode: "one" | "many"; disabled: boolean; max?: number | undefined; readOnly: boolean; onChange: (sheetIds: readonly string[]) => void;
 }) {
@@ -50,6 +54,8 @@ function WorksheetMenu({ owner, worksheets, picked, mode, disabled, max, readOnl
   const [open, setOpen] = useState(false);
   const search = useRef<HTMLInputElement>(null);
   const needle = query.trim().toLowerCase();
+  const keepNoteId = useId();
+  const keptId = onlyPicked(picked, mode, readOnly);
   const found = worksheets.filter(worksheet => worksheet.sheetName.toLowerCase().includes(needle)).toReversed();
   const names = worksheets.filter(worksheet => picked.includes(worksheet.sheetId)).map(worksheet => worksheet.sheetName);
   const text = names.length === 0 ? "Choose worksheet" : names.length === 1 ? names[0] : `${names.length} worksheets`;
@@ -71,7 +77,8 @@ function WorksheetMenu({ owner, worksheets, picked, mode, disabled, max, readOnl
           </DropdownMenuRadioGroup>
           : found.map(worksheet => <DropdownMenuCheckboxItem key={worksheet.sheetId} checked={picked.includes(worksheet.sheetId)}
             {...(readOnly ? { "aria-disabled": true } : {})}
-            disabled={!readOnly && max !== undefined && picked.length >= max && !picked.includes(worksheet.sheetId)}
+            aria-describedby={worksheet.sheetId === keptId ? keepNoteId : undefined}
+            disabled={worksheet.sheetId === keptId || !readOnly && max !== undefined && picked.length >= max && !picked.includes(worksheet.sheetId)}
             onCheckedChange={on => {
               if (readOnly) return;
               const next = on === true ? [...picked, worksheet.sheetId] : picked.filter(id => id !== worksheet.sheetId);
@@ -79,6 +86,9 @@ function WorksheetMenu({ owner, worksheets, picked, mode, disabled, max, readOnl
             }}>{worksheet.sheetName}</DropdownMenuCheckboxItem>)}
       </DropdownMenuGroup>
       {found.length === 0 && <p className="m-0 p-2 text-body text-ui-muted">No worksheets match.</p>}
+      {found.some(worksheet => worksheet.sheetId === keptId) && <p id={keepNoteId} className="ds-menu-label m-0">
+        Keep one worksheet. Use Remove beside this menu to take out the spreadsheet.
+      </p>}
       <p className="ds-menu-label m-0">{max !== undefined && picked.length >= max ? `${max} worksheets is the most for one run` : worksheets.length === 1 ? "1 worksheet" : `${worksheets.length} worksheets`}</p>
     </DropdownMenuContent>
   </DropdownMenu>;
