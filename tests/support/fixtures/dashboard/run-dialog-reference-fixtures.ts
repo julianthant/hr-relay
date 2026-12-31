@@ -4,8 +4,15 @@ import { type WorkflowWorkbookRequirementInput, WorkbookLibraryEntrySchema, proj
 import { CRM_DOCUMENT_ROSTER_FIELDS } from "../../../../src/models/workflows/crm-doc-download/documents.js";
 import { RUN_DIALOG_CRM, RUN_DIALOG_TYPED, RUN_DIALOG_WORKFLOW } from "./run-dialog-story-fixtures.js";
 
-export interface ReferenceShape { readonly workflowId: string; readonly label: string; readonly keyFieldId: string; readonly fields: readonly string[]; readonly row: readonly (string | null)[]; readonly writableFields?: readonly string[];
-  readonly reference?: WorkflowWorkbookRequirementInput["workbookReference"] }
+export interface ReferenceShape {
+  readonly workflowId: string;
+  readonly label: string;
+  readonly keyFieldId: string;
+  readonly fields: readonly string[];
+  readonly row: readonly (string | null)[];
+  readonly writableFields?: readonly string[];
+  readonly reference?: WorkflowWorkbookRequirementInput["workbookReference"];
+}
 const PERSON_LOOKUP: ReferenceShape = { workflowId: RUN_DIALOG_WORKFLOW, label: "Person Lookup", keyFieldId: "eid", fields: ["eid"], row: [RUN_DIALOG_TYPED] };
 export function runDialogReferenceReads(names: readonly string[] = ["First"], typeId = "roster-type", shape: ReferenceShape = PERSON_LOOKUP, libraryName = "Roster"): Partial<DashboardClient> {
   const entry = WorkbookLibraryEntrySchema.parse({ libraryId: "roster", name: libraryName, version: 1, updatedAt: "2026-11-01T00:00:00Z", rowCount: 2,
