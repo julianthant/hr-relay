@@ -6,6 +6,7 @@ import {
 import { dsFocus, dsIcon, dsRadius, dsText } from '../../../ds/theme/tokens.js';
 import { DropdownMenuCheckboxItem, DropdownMenuRadioGroup, DropdownMenuRadioItem } from '../../../ds/primitives/dropdown-menu-selection.js';
 import { handleSearchMenuKey } from '../../../ds/primitives/overlay-model.js';
+import { useDashboardReadOnlyReason } from '../../../state/client-context-model.js';
 import { type Field, type Sheet, addTag, searchProps, stamp, syncFailureWhy, tagsOf, MAX_TAG_LENGTH } from './sheets-v2-model.js';
 import { holdMenuWidth, leaveWorksheetList, MENU, TOOLBAR_ROW, TOOLBAR_SEARCH, worksheetListFinalFocus } from './sheets-v2-menu.js';
 import { matchedCount, type Mapping } from './sheets-v2-dataset-model.js';
@@ -180,18 +181,27 @@ export function WorksheetPicker({ items, current, onSelect, total }: WorksheetCo
   </DropdownMenu>;
 }
 
+const MappedFields = ({ fields, mapping }: { fields: readonly Field[]; mapping: Mapping }) => <>{fields.map(item => <div key={item.key} className="ds-menu-item">
+  <span className="shrink-0">{item.label}</span><Grey className="ml-auto min-w-0 truncate">{mapping[item.key]}</Grey></div>)}</>;
+
 export function ReadOnlyColumns({ fields, existing, mapping, picker, notice }: {
   fields: readonly Field[]; existing: readonly Field[]; mapping: Mapping; picker: ReactNode; notice?: MappingNotice;
 }) {
+  const readOnlyReason = useDashboardReadOnlyReason();
+  const reason = notice?.reason ?? readOnlyReason;
   const matched = matchedCount(fields, mapping);
+  const additional = existing.filter(item => mapping[item.key]);
   return <aside aria-label="Columns" className="contents">
     {picker}
     <Popover>
       <h3 className="m-0"><PopoverTrigger asChild><Picker>Columns <span className="tabular-nums text-ui-muted">{matched > 0 || fields.length === 0 ? `${matched} of ${fields.length}` : 'Not mapped'}</span></Picker></PopoverTrigger></h3>
       <PopoverContent title="Columns" hideTitle hideClose align="end" sideOffset={4} width="lg" className={MENU}>
-        {notice?.reason && <p className="m-0 px-2 py-1.5">{[notice.reason, notice.remedy].filter(Boolean).join(' ')}</p>}
-        {[...fields, ...existing].filter(item => mapping[item.key]).map(item => <div key={item.key} className="ds-menu-item">
-          <span className="shrink-0">{item.label}</span><Grey className="ml-auto min-w-0 truncate">{mapping[item.key]}</Grey></div>)}
+        {reason && <p className="m-0 px-2 py-1.5">{[reason, notice?.remedy].filter(Boolean).join(' ')}</p>}
+        <MappedFields fields={fields.filter(item => mapping[item.key])} mapping={mapping} />
+        {additional.length > 0 && <>
+          <h4 className="ds-menu-label m-0">Other mapped fields</h4>
+          <MappedFields fields={additional} mapping={mapping} />
+        </>}
         <UnmappedFields labels={fields.filter(item => !mapping[item.key]).map(item => item.label)} />
       </PopoverContent>
     </Popover>
