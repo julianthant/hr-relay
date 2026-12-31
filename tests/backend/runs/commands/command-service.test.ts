@@ -237,7 +237,10 @@ it("admits Starts of one workflow one at a time without waiting for the first St
     return CommandResultSchema.parse({ state: "applied", commandId: request.commandId, affectedTargets: [{ family: "start", ...request.target }] });
   }, assistantAvailability: unexpected, assistantManifest: unexpected, executeWorkerPool: unexpected, executeAssistantModelPreference: unexpected },
   projection: { ingestAuthority: () => undefined, refreshRun: unexpected },
-  startWorkerCapacity: { workflowOf: () => "person-lookup", ensure: async request => { events.push(`capacity ${request.commandId.slice(-1)}`); await firstCapacity.promise; },
+  startWorkerCapacity: { workflowOf: () => "person-lookup", ensure: async request => {
+      events.push(`capacity ${request.commandId.slice(-1)}`);
+      await firstCapacity.promise;
+    },
     queuedWorkflows: unexpected, ensureContinuation: unexpected, detach: work => { detached.push(work); }, startupPending: () => false } });
   const replies = await Promise.all([service.submit(start("1")), service.submit(start("2"))]);
   assert.deepEqual(replies.map(reply => reply.state), ["applied", "applied"]);

@@ -8,7 +8,10 @@ import { createRunJourneyWorld } from "../../support/helpers/dashboard/run-journ
 import { EXECUTOR_EID } from "../../support/helpers/executor-sessions.js";
 
 const world = createRunJourneyWorld();
-afterEach(async () => { vi.restoreAllMocks(); await world.cleanup(); }, 60_000);
+afterEach(async () => {
+  vi.restoreAllMocks();
+  await world.cleanup();
+}, 60_000);
 
 it.each([
   { type: "pause", button: /^Pause$/u },
