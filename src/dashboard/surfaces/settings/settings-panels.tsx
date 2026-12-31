@@ -216,16 +216,15 @@ export function SettingsBody({ page, editor, resolution, isDataSection, saveProb
   </>;
 }
 
-type DiscardDialogProps = { open: boolean; totalDirty: number; focusTarget: ReturnType<typeof useExitGuard>["exitFocusTarget"]; onKeep: () => void; onDiscard: () => void };
+type DiscardDialogProps = { open: boolean; totalDirty: number; takeExitFocus: ReturnType<typeof useExitGuard>["takeExitFocus"]; onKeep: () => void; onDiscard: () => void };
 
-export function DiscardDialog({ open, totalDirty, focusTarget, onKeep, onDiscard }: DiscardDialogProps) {
+export function DiscardDialog({ open, totalDirty, takeExitFocus, onKeep, onDiscard }: DiscardDialogProps) {
   return <Dialog open={open} onOpenChange={(next) => { if (!next) onKeep(); }}>
     <DialogContent
       size="sm"
       className="ds-body-overlay"
       onCloseAutoFocus={(event) => {
-        const origin = focusTarget.current;
-        focusTarget.current = null;
+        const origin = takeExitFocus();
         const target = origin?.element.isConnected && !origin.element.matches(":disabled,[hidden], [hidden] *") ? origin.element : origin?.fallback;
         if (!target?.isConnected) return;
         event.preventDefault();
