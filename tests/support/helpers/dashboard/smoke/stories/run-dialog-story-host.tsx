@@ -28,7 +28,7 @@ export function DialogScene({ client, rerun, catalog = RUN_DIALOG_CATALOG, workf
   const settingsOpen = useSettingsOpen();
   return <StoryFrame><DashboardClientProvider client={client}><SceneBinding>
     <RunStartDialog open hidden={settingsOpen} onOpenChange={noop} catalog={catalog} panelWorkflowId={workflowId} actorId={RUN_DIALOG_ACTOR}
-      settingsFix={{ open: noop, duoNotSetUp: true }} {...(rerun === true ? { rerun: { source: RUN_DIALOG_RERUN_SOURCE } } : {})} />
+      settingsFix={{ open: noop, duoNotSetUp: true }} {...(rerun === true ? { rerun: { source: RUN_DIALOG_RERUN_SOURCE, displayName: RUN_DIALOG_RERUN_SOURCE.label } } : {})} />
   </SceneBinding></DashboardClientProvider></StoryFrame>;
 }
 

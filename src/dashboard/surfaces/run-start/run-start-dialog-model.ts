@@ -17,7 +17,12 @@ const offersOcrReadings = ({ form }: Pick<StepRow, "form">): boolean => form?.fi
 export type Lifecycle = ReturnType<typeof useRunStartLifecycle>;
 export type Checks = ReturnType<typeof useRunChecks>;
 type SubmitRef = RefObject<(() => void) | null>;
-type RunStartRerun = Readonly<{ source: RerunLaunchSource; inputText?: string | undefined; oneClick?: boolean | undefined }>;
+type RunStartRerun = Readonly<{
+  source: RerunLaunchSource;
+  displayName?: string | undefined;
+  inputText?: string | undefined;
+  oneClick?: boolean | undefined;
+}>;
 
 const ENTER_SKIPS = 'a, button, select, input[type="radio"], input[type="checkbox"], [role="checkbox"], [role="switch"], [role="combobox"], [role="listbox"], [role="menu"], [role="option"], [data-run-check], [data-check-result]';
 
