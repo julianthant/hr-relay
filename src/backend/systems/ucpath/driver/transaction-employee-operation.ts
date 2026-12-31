@@ -35,7 +35,7 @@ async function detailBinding(page: Page, transactionNumber: string, assertCurren
   assertCurrent();
   const routing = page.getByText(new RegExp(`^Transaction:\\s*${transactionNumber}\\s*,\\s*ID:`, "i"));
   const result = await routing.evaluateAll((strips, { selectors, noResultsPattern }) => {
-    const { read } = { read(nodes: readonly Element[]) {
+    const detail = { read(nodes: readonly Element[]) {
       const node = nodes[0];
       if (nodes.length !== 1 || !(node instanceof HTMLElement) || !node.getBoundingClientRect().height
         || !node.getBoundingClientRect().width || getComputedStyle(node).visibility !== "visible") {
@@ -48,9 +48,9 @@ async function detailBinding(page: Page, transactionNumber: string, assertCurren
         node.getBoundingClientRect().height > 0 && getComputedStyle(node).visibility === "visible")) {
       throw new Error("Process EID has conflicting detail states");
     }
-    return { receipt: read([...document.querySelectorAll(selectors.receipt)]),
-      ucpathName: read([...document.querySelectorAll(selectors.hireNames)]),
-      approvalStatus: read([...document.querySelectorAll(selectors.approval)]), routing: read(strips) };
+    return { receipt: detail.read([...document.querySelectorAll(selectors.receipt)]),
+      ucpathName: detail.read([...document.querySelectorAll(selectors.hireNames)]),
+      approvalStatus: detail.read([...document.querySelectorAll(selectors.approval)]), routing: detail.read(strips) };
   }, { selectors: recipes, noResultsPattern: NO_RESULTS_MARKER.source });
   assertCurrent();
   return result;
@@ -72,16 +72,16 @@ function searchSignal({ selectors, noResultsPattern, sawProcessing, transactionN
   sawProcessing: boolean;
   transactionNumber: string;
 }) {
-  const { visible } = { visible(selector: string) {
+  const dom = { visible(selector: string) {
     return [...document.querySelectorAll(selector)].filter(node =>
       node.getBoundingClientRect().height > 0 && getComputedStyle(node).visibility === "visible");
   } };
   const noResults = new RegExp(noResultsPattern, "iu").test(document.body.innerText);
-  const form = visible(selectors.search);
-  if (visible(selectors.processing).length) return !sawProcessing && !noResults && form.length === 0 && "processing";
-  if (visible(selectors.receipt).length || visible(selectors.resultRows).length) return "result";
+  const form = dom.visible(selectors.search);
+  if (dom.visible(selectors.processing).length) return !sawProcessing && !noResults && form.length === 0 && "processing";
+  if (dom.visible(selectors.receipt).length || dom.visible(selectors.resultRows).length) return "result";
   return sawProcessing && noResults && form.length === 1 && form[0] instanceof HTMLInputElement
-    && form[0].value === transactionNumber && visible(selectors.searchButton).length === 1 && "empty";
+    && form[0].value === transactionNumber && dom.visible(selectors.searchButton).length === 1 && "empty";
 }
 
 async function waitForSearchSignal(page: Page, transactionNumber: string, sawProcessing: boolean, timeout: number) {
@@ -118,15 +118,15 @@ async function waitForSearch(assertCurrent: () => void, page: Page, transactionN
 async function requireSettledEmpty(page: Page, transactionNumber: string, assertCurrent: () => void) {
   assertCurrent();
   const empty = await page.getByText(NO_RESULTS_MARKER).evaluateAll((banners, { selectors, transactionNumber }) => {
-    const { visible } = { visible(node: Element) {
+    const dom = { visible(node: Element) {
       return node.getBoundingClientRect().height > 0 && node.getBoundingClientRect().width > 0 && getComputedStyle(node).visibility === "visible";
     } };
     const form = document.querySelectorAll(selectors.search);
     const button = document.querySelectorAll(selectors.searchButton);
-    return banners.length === 1 && visible(banners[0]) && form.length === 1 && form[0] instanceof HTMLInputElement
-      && visible(form[0]) && form[0].value === transactionNumber && button.length === 1 && visible(button[0])
+    return banners.length === 1 && dom.visible(banners[0]) && form.length === 1 && form[0] instanceof HTMLInputElement
+      && dom.visible(form[0]) && form[0].value === transactionNumber && button.length === 1 && dom.visible(button[0])
       && !document.querySelector(`${selectors.receipt}, ${selectors.resultRows}`)
-      && ![...document.querySelectorAll(selectors.processing)].some(visible);
+      && ![...document.querySelectorAll(selectors.processing)].some(node => dom.visible(node));
   }, { selectors: recipes, transactionNumber });
   assertCurrent();
   if (!empty) throw new Error("Process EID search has conflicting result states");
@@ -150,19 +150,19 @@ async function requireUnchangedGrid(page: Page, binding: string[], assertCurrent
   if (cell.kind !== "indexed-css") throw new Error("Process EID requires indexed transaction cells");
   assertCurrent();
   const unchanged = await resolveUcpathFindingElement(page, UCPATH_SS_SMART_HR_RESULT_COUNTER).evaluateAll((counters, args) => {
-    const { visible } = { visible(node: Element) {
+    const dom = { visible(node: Element) {
       return node.getBoundingClientRect().height > 0 && node.getBoundingClientRect().width > 0 && getComputedStyle(node).visibility === "visible";
     } };
     const rows = [...document.querySelectorAll(args.selectors.resultRows)];
     const expectedCounter = `1-${args.binding.length} of ${args.binding.length}`;
-    if (counters.length !== 1 || !(counters[0] instanceof HTMLElement) || !visible(counters[0])
+    if (counters.length !== 1 || !(counters[0] instanceof HTMLElement) || !dom.visible(counters[0])
       || counters[0].innerText.trim() !== expectedCounter || rows.length !== args.binding.length
       || document.querySelector(args.selectors.receipt) || new RegExp(args.noResultsPattern, "iu").test(document.body.textContent ?? "")
-      || [...document.querySelectorAll(args.selectors.processing)].some(visible)) return false;
+      || [...document.querySelectorAll(args.selectors.processing)].some(node => dom.visible(node))) return false;
     return rows.every((row, index) => {
       const cells = document.querySelectorAll(`${args.cell.selectorPrefix}${String(index)}${args.cell.selectorSuffix}`);
       const cell = cells[0];
-      return cells.length === 1 && cell instanceof HTMLElement && row.contains(cell) && visible(row) && visible(cell)
+      return cells.length === 1 && cell instanceof HTMLElement && row.contains(cell) && dom.visible(row) && dom.visible(cell)
         && cell.innerText.replace(/\s+/gu, " ").trim().toUpperCase() === args.binding[index];
     });
   }, { selectors: recipes, binding, cell, noResultsPattern: NO_RESULTS_MARKER.source });
