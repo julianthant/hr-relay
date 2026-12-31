@@ -149,7 +149,8 @@ it("drops the sample explanation when another workflow is picked and restores it
 it.each([
   { proof: "access", access: "sample", startNotices: [] },
   { proof: "readiness", access: "installed", startNotices: SAMPLE_NOTICE },
-] as const)("explains the customized step where sample $proof blocks progress", async ({ access, startNotices }) => {
+] as const)("explains the customized step where sample $proof blocks progress", async ({ proof, access: opened, startNotices }) => {
+  let access: DashboardAccess = opened;
   const commands = unsentCommands();
   const dialog = await h.openDialog(h.stubClient({ ...commands.served,
     readPreflight: async () => ({ state: "unavailable", code: "PREFLIGHT_SAMPLE_READ_ONLY", reason: SAMPLE_REASON }),
@@ -161,13 +162,21 @@ it.each([
   await settleAll();
   assert.deepEqual(sampleRows(), ["Not checked"]);
   assert.deepEqual(dialogNotices(), startNotices);
-  assert.equal(dialog.disabled("Next"), access === "installed");
-  if (access === "sample") {
-    await dialog.press("Next");
-    assert.equal(dialog.stage(), "Steps");
-    assert.deepEqual(dialogNotices(), SAMPLE_NOTICE);
-    assert.equal(dialog.disabled("Start live run"), true);
+  assert.equal(dialog.disabled("Next"), proof === "readiness");
+  if (proof === "readiness") {
+    access = "loading";
+    await dialog.rerender({});
+    assert.deepEqual(sampleRows(), ["Not checked"]);
+    assert.deepEqual(dialogNotices(), []);
   }
+  await dialog.press("Next");
+  assert.equal(dialog.stage(), "Steps");
+  assert.deepEqual(dialogNotices(), proof === "readiness" ? [] : SAMPLE_NOTICE);
+  assert.equal(dialog.disabled("Start live run"), true);
+  access = opened;
+  await dialog.rerender({});
+  assert.deepEqual(dialogNotices(), SAMPLE_NOTICE);
+  assert.equal(dialog.disabled("Start live run"), true);
   assert.equal(await dialog.enter({ on: document.body }), false);
   commands.assertNone();
 });
