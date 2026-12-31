@@ -149,19 +149,26 @@ function checkControl({ run, deps: { authority } }: QueueRowInput) {
   return authority.queuedCheckControl?.(run) ?? "held";
 }
 
-function prepareRow(input: QueueRowInput) {
-  const { run, children, read, deps } = input;
-  const queued = run.envelope;
-  const state = read.presentation(run);
-  read.rememberRun(run);
-  for (const child of children) read.rememberRun(child);
-  const delegationWait = deps.authority.delegationWait?.(queued.runId, input.waitView);
+function rowStatus(input: QueueRowInput) {
+  const { run, read, deps } = input;
+  const delegationWait = deps.authority.delegationWait?.(run.envelope.runId, input.waitView);
   const operatorWait = read.operatorWait(run);
   const sourceStatus = read.status(run, delegationWait, operatorWait);
   const damaged = run.lifecycle.state === "queued" && deps.authority.unreadableEnding?.(run) === true;
   const status = damaged ? "blocked" : sourceStatus;
   const consumedHandoff = status === "running" && delegationWait?.consumedHandoff === true;
   const displayStatus = consumedHandoff ? "queued" : status;
+  return { delegationWait, consumedHandoff, operatorWait, sourceStatus, damaged, status, displayStatus };
+}
+
+function prepareRow(input: QueueRowInput) {
+  const { run, children, read, deps } = input;
+  const queued = run.envelope;
+  const state = read.presentation(run);
+  read.rememberRun(run);
+  for (const child of children) read.rememberRun(child);
+  const facts = rowStatus(input);
+  const { damaged, status } = facts;
   const receipt = read.receipt(run, status);
   const descriptor = deps.descriptors.resolve(queued.workflow);
   const warningVerdict = receiptWarningVerdict(status, receipt, descriptor === undefined);
@@ -179,7 +186,7 @@ function prepareRow(input: QueueRowInput) {
     ? { state: "unavailable" as const, expectedVersion: run.version } : pauseControlOf(run, descriptor, resumeAwaitsRetries);
   const claim = runClaim(run);
   const interrupt = claim === undefined ? undefined : stepInterruptOf(run, deps.authority.writeInFlight?.(queued.runId) === true);
-  return { state, delegationWait, consumedHandoff, operatorWait, sourceStatus, damaged, queuedCheck, status, displayStatus, receipt, descriptor, warningVerdict, ...review, members,
+  return { state, ...facts, queuedCheck, receipt, descriptor, warningVerdict, ...review, members,
     operation, memberChildIds, failedTerminalMembers, terminalMembers, displayName, pauseControl, resumeAwaitsRetries, claim, interrupt,
     ...failureFacts(input), unresolvedWrite: endedWithUnresolvedWrite(input), notStarting: notStarting(deps.authority, queued.workflow, status) };
 }

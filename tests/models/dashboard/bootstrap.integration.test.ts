@@ -23,8 +23,8 @@ describe("bootstrap start-surface block", () => {
     expect(WorkflowStartWireSchema.safeParse({ ...start, steps: [{ ...step, control }] }).success).toBe(true);
     expect(WorkflowStartWireSchema.safeParse({ ...start, launchModes: undefined, steps: [{ ...step, control }] }).success).toBe(false);
     expect(WorkflowStartWireSchema.safeParse({ ...start, steps: [step] }).success).toBe(false);
+    expect(WorkflowStartWireSchema.safeParse({ ...start, spreadsheetIntake: false, steps: [{ ...step, control }] }).success).toBe(false);
     expect(WorkflowStartWireSchema.safeParse({
-      launchModes: { state: "live", supportsDryRun: false },
       enqueue: "reject-active", version: 1, readiness: { scope: "workbook-sources", state: "ready" }, spreadsheetIntake: false, requiredWorkbookFields: [], steps: [step],
     }).success).toBe(false);
   });

@@ -53,7 +53,7 @@ export const WorkflowStartReadinessSchema = z.discriminatedUnion("state", [
 ]);
 export type WorkflowStartReadiness = z.infer<typeof WorkflowStartReadinessSchema>;
 
-export const LaunchModesSchema = z.discriminatedUnion("state", [
+const LaunchModesSchema = z.discriminatedUnion("state", [
   z.strictObject({ state: z.literal("live"), supportsDryRun: z.boolean() }),
   z.strictObject({ state: z.literal("preview-only"), supportsDryRun: z.literal(true),
     reason: z.string().min(1), stopPoint: z.string().min(1), liveInputMode: z.string().min(1).optional() }),
