@@ -16,6 +16,7 @@ import { RerunValuesSnapshotSchema } from "../../../../src/models/dashboard/reru
 import { RUN_DIALOG_PDF_CATALOG, RUN_DIALOG_RERUN_SOURCE, runDialogUpload } from "../../../support/fixtures/dashboard/run-dialog-story-fixtures.js";
 import { FIXTURE_LAUNCH_SETTINGS } from "../../../support/fixtures/dashboard/fixture-settings.js";
 import { FIXTURE_BOOTSTRAP } from "../../../support/fixtures/dashboard/fixture-bootstrap.js";
+import { CommandResultSchema } from "../../../../src/rules/commands/commands.js";
 import { WorkflowBootstrapPrimitiveSchema } from "../../../../src/models/dashboard/bootstrap.js";
 import { typed, servedIn, settleAll, settleLong, snapshot, planFor } from "./run-start.dialog-plan.js";
 
@@ -37,6 +38,9 @@ it("refuses a Rerun of a sample run with a toast and closes, never planning", as
 const SAMPLE_REASON = "Synthetic sample reason.";
 const sampleRows = () => [...document.querySelectorAll('[aria-label="Check results"] .ds-run-row')].map(row => row.textContent);
 const SAMPLE_NOTICE = ["Sample dashboard is read-only."];
+const EXPIRED_PLAN = CommandResultSchema.parse({
+  state: "rejected", commandId: "3a000000-0000-4000-8000-000000000003", code: "RUN_START_PLAN_EXPIRED", message: "The plan expired.",
+});
 const dialogNotices = () => [...document.querySelectorAll('.launch-dialog [role="alert"]')].map(notice => notice.textContent);
 
 it.each([false, true])("keeps both launch modes blocked in a sample, rerun = %s", async rerun => {
@@ -197,6 +201,36 @@ it("keeps a failed check ahead of the sample explanation", async () => {
   await dialog.rerender({});
   assert.deepEqual(dialogNotices(), SAMPLE_NOTICE);
   commands.assertNone();
+});
+
+it("keeps the rebuilt plan message on the final stage and explains sample readiness on the stage before it", async () => {
+  let report: Awaited<ReturnType<DashboardClient["readPreflight"]>> = h.READY;
+  const planned = vi.fn(async () => h.planResponse("5a000000-0000-4000-8000-000000000001"));
+  const executed = vi.fn(async () => EXPIRED_PLAN);
+  const dialog = await h.openDialog(h.stubClient({ readPreflight: async () => report, submitStartPlan: planned, executeCommand: executed }));
+  const footer = () => document.querySelector(".launch-dialog footer")?.textContent ?? "";
+  await dialog.type(h.TYPED);
+  await dialog.press("Next");
+  await dialog.press("Customize steps");
+  await dialog.press("Next");
+  await dialog.press("Start run");
+  await vi.waitFor(async () => {
+    await h.settle();
+    assert.match(footer(), /The plan expired and was rebuilt\. Review it again\./u);
+  });
+  const sent = [planned.mock.calls.length, executed.mock.calls.length];
+  await dialog.rerender({ hidden: true });
+  report = { state: "unavailable", code: "PREFLIGHT_SAMPLE_READ_ONLY", reason: SAMPLE_REASON };
+  await dialog.rerender({});
+  assert.equal(dialog.stage(), "Steps");
+  assert.equal(dialog.disabled("Start run"), true);
+  assert.match(footer(), /The plan expired and was rebuilt\. Review it again\./u);
+  await dialog.press("2 Start");
+  assert.equal(dialog.stage(), "Start");
+  assert.equal(dialog.disabled("Next"), true);
+  assert.deepEqual(dialogNotices(), SAMPLE_NOTICE);
+  assert.equal(dialog.text().includes(SAMPLE_REASON), false);
+  assert.deepEqual([planned.mock.calls.length, executed.mock.calls.length], sent);
 });
 
 it.each([false, true])("blocks launch with installed readiness until environment recovery, rerun = %s", async rerun => {
