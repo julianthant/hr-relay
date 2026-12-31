@@ -167,8 +167,8 @@ it("gives each workflow in the list one title with its full name", async () => {
   await h.openDialog(h.stubClient({ ...served }), { workflows: [lookup], panelWorkflowId: lookup.workflowId });
   await h.settle();
   const entry = document.body.querySelector<HTMLElement>(`nav[aria-label="Workflow"] button[aria-label="${lookup.label}"]`); assert.ok(entry);
-  assert.equal(entry.getAttribute("title"), lookup.label);
-  assert.ok(entry.querySelector("[title]") === null);
+  assert.equal(entry.closest("li")?.getAttribute("data-hover-label"), lookup.label);
+  assert.ok(entry.querySelector("[title], [data-hover-label]") === null);
 });
 
 it("offers only the worksheet that maps the required reference fields", async () => {
@@ -193,7 +193,7 @@ it("draws the Add spreadsheet menu as the mock does: Pinned first, the mock's em
 it("shows the mock's guidance when nothing is pinned", async () => {
   await h.openDialog(h.stubClient({ ...reads([tracker], [source("tracker", { Sheet1: ["eid"] })]) }), { workflows: [lookup], panelWorkflowId: lookup.workflowId });
   await h.settle(); await click("Add spreadsheet");
-  assert.match(text(), /Pin spreadsheets in Spreadsheets to list them here\. Search finds the rest\./u);
+  assert.match(text(), /Pinned spreadsheets show here\./u);
 });
 
 it("sends no reference when nothing is picked", async () => {
@@ -216,7 +216,7 @@ it("opens Onboarding with its required reference unpicked, the check rows beside
     { workflows: [onboardingFlow], panelWorkflowId: onboarding.id });
   await h.settle();
   assert.equal(text().includes("Selected rows need attention"), false);
-  assert.equal(text().includes("Fix the refused entry first."), false);
+  assert.equal(text().includes("No row can start"), false);
   assert.equal(text().includes("Also check"), false);
   assert.equal(dialog.disabled("Next"), true, "the required reference keeps Continue off until picked");
 });

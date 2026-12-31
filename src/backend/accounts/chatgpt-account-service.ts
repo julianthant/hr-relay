@@ -1,10 +1,11 @@
 import { createAccountContext, type AccountContext } from "./chatgpt-context.js";
 import type { RuntimeAdmission } from "../storage/admission/admission.js";
 import type { Clock } from "../../rules/time/clock.js";
-import { type ChatGptCredentialRepositoryOptions, type ChatGptCredentialRecord, ChatGptCredentialError } from "../storage/configuration/chatgpt-credential-repository.js";
+import { type ChatGptCredentialRepositoryOptions, type ChatGptCredentialRecord, ChatGptCredentialError, forgotten } from "../storage/configuration/chatgpt-credential-repository.js";
 import { type Server, createServer, type IncomingMessage, type ServerResponse } from "node:http";
 import type { ChatGptSignInRequest, ChatGptAccountState } from "../../models/dashboard/chatgpt-account.js";
-import { type ChatGptAuthorization, fault, forgotten, ChatGptResourceClosureUnprovedError, nextChatGptLifecycle, type ChatGptAttempt, type ChatGptAttemptEvent, nextChatGptAttemptStep, type ChatGptAccountCode, RESOURCE, ChatGptAccountError, AUTH, PLAN_SCOPES, type ChatGptOcrRequest } from "./chatgpt-lifecycle.js";
+import { type ChatGptAuthorization, fault, ChatGptResourceClosureUnprovedError, nextChatGptLifecycle, type ChatGptAttempt,
+  type ChatGptAttemptEvent, nextChatGptAttemptStep, type ChatGptAccountCode, RESOURCE, ChatGptAccountError, AUTH, PLAN_SCOPES, type ChatGptOcrRequest } from "./chatgpt-lifecycle.js";
 import { randomUUID, randomBytes, createHash } from "node:crypto";
 import { active, CallbackSchema, token } from "./chatgpt-transport.js";
 import { privateEqual } from "../../rules/validation/private-equal.js";

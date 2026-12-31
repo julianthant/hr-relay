@@ -110,10 +110,11 @@ describe("native immutable parked absence settlement",()=>{
       repositories.commandAudits.insert(f.audit);
       f.requestRead();
     });
-    const {claim}=f.claimRead(LATEST);
-    const request={writeIntentId:f.parked.writeIntentId,generation:1,expectedIntentVersion:3,claim,
+    const {claim,run}=f.claimRead(LATEST);
+    const request={writeIntentId:f.parked.writeIntentId,generation:1,expectedIntentVersion:3,observedRunVersion:run.version,claim,
       settlement:{...f.settlement,confirmedAt:LATEST,evidence:{...f.settlement.evidence,observedAt:LATEST}},
       resolution:{...f.resolution,resolvedAt:LATEST}};
+    expect(()=>f.db.writes.settleResolvedParkedAbsence({...request,observedRunVersion:run.version-1})).toThrow(/run-cas-mismatch/u);
     expect(()=>f.db.writes.settleResolvedParkedAbsence({...request,claim:undefined})).toThrow(/claim/u);
     expect(()=>f.db.writes.settleResolvedParkedAbsence({...request,settlement:f.historicalSettlement})).toThrow(/evidence/u);
     expect(()=>f.db.writes.settleResolvedParkedAbsence({...request,claim:{...claim,claimGeneration:claim.claimGeneration - 1}}))

@@ -53,6 +53,7 @@ const RunIdentityWireSchema = z.strictObject({
   actorId: ActorIdSchema.optional(),
   title: z.string().min(1),
   status: QueueStatusSchema,
+  claimed: z.literal(true).optional(),
   attempt: z.number().int().positive(),
 });
 
@@ -124,9 +125,21 @@ export const RunDetailWireSchema = z.strictObject({
   captures: RunCaptureAvailabilityWireSchema.optional(),
   omittedSteps: z.array(TimelineCategoryKeySchema).min(1).optional(),
   decision: RunDecisionWireSchema.optional(),
-  settledSaveDecision: RunDecisionWireSchema.refine(decision =>
-    (decision.type === "write-parked" || decision.type === "write-unknown") && decision.answer?.evidence !== undefined).optional(),
+  settledSaveDecisions: z.array(z.strictObject({
+    id: z.uuid(), order: z.number().int().positive(),
+    decision: RunDecisionWireSchema.refine(decision =>
+      (decision.type === "write-parked" || decision.type === "write-unknown") && decision.answer !== undefined),
+  })).min(1).optional(),
   availableSections: z.array(RunDetailSectionSchema),
+}).superRefine((detail, context) => {
+  const owner = detail.timeline.steps?.find(step => step.childWait);
+  if (detail.header.claimed && (owner || detail.outcome.state === "terminal"
+    || (detail.header.status !== "running" && detail.header.status !== "cancelling"))) {
+    context.addIssue({ code: "custom", path: ["header", "claimed"], message: "only a running or cancelling worker can hold a claim without a child wait" });
+  }
+  if (owner && (detail.outcome.state === "terminal" || detail.header.status !== (owner.state === "blocked" ? "blocked" : "running"))) {
+    context.addIssue({ code: "custom", path: ["timeline", "steps"], message: "the child wait must match the live run status" });
+  }
 }).superRefine((detail, context) => {
   if (detail.cancellation !== undefined && (detail.header.status !== "cancelled"
     || detail.outcome.state !== "terminal" || detail.outcome.result !== "cancelled"

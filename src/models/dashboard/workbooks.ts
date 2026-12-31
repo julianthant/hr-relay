@@ -15,13 +15,16 @@ export {
   encodeWorkbookCellValue, encodeEditableWorkbook, decodeEditableWorkbook, encodeSavedWorkbook,
   decodeSavedWorkbook, WorkbookSummarySchema, type WorkbookSummary, WorkbookListWireSchema,
   WorkbookCreateRequestSchema, WorkbookImportRequestSchema, WorkbookImportResultSchema, WorkbookSaveRequestSchema,
-  WorkbookCopyMappingRequestSchema, IntakeCommandResultWireSchema, type IntakeCommandResultWire,
+  WorkbookCopyMappingRequestSchema,
 } from "./editable-workbook.js";
 
 export {
   CustomRosterFieldIdSchema, WorkbookReceiptStateSchema, WorkbookIdSchema, WorkbookRevisionSchema,
   WorkbookMappedBasisSchema,
 } from "./workbook-vocabulary.js";
+export const WorkbookSaveStateSchema = z.strictObject({
+  libraryId: WorkbookIdSchema, version: WorkbookRevisionSchema, createdAt: IsoInstantSchema, hasQueuedOperation: z.boolean(),
+});
 const WorkbookReferenceTypeSchema = z.strictObject({
   id: WorkbookIdSchema, name: NameSchema, keyFieldId: FieldSchema.nullable(),
   fields: z.array(FieldSchema), defaultWorkbookId: WorkbookIdSchema.nullable(),

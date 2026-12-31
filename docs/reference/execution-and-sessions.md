@@ -2,8 +2,8 @@
 
 This reference owns worker claims, pools, browser ownership, authentication, Duo leases, and teardown.
 Related contracts own [run transitions](workflow-model.md), [task declarations](task-contract.md),
-[write recovery](write-safety.md), [configuration](clock-config-secrets.md), and
-[dashboard presentation](dashboard-surfaces.md).
+[write recovery](write-safety.md) including a cancelled run’s later answer, [configuration](clock-config-secrets.md), and
+[dashboard presentation](dashboard-surfaces.md) including a cancelled save question in Logs.
 
 ## 0. Execution model
 
@@ -49,7 +49,7 @@ Only authored needs create boundaries. `browser-session:close` and `browser-sess
 boundaries; `browser-session:reset` leaves the browser span open.
 
 `BROWSER_SYSTEM_BINDINGS` in `src/backend/runtime/browser/system-bindings.ts` binds `ucpath`,
-`crm`, `i9`, `onbase`, `kuali`, and `new-kronos` to drivers, login recipes, and authenticated-application verifiers.
+`crm`, `i9`, `onbase`, `kuali`, `new-kronos`, and `servicenow` to drivers, login recipes, and authenticated-application verifiers.
 The factory refuses an absent binding before browser launch. OnBase additionally acquires the
 durable identity-session lease for its configured application directory and normalized account.
 The identity is stored as a hash. A held lease has no expiry or worker-death takeover; waiters are
@@ -77,8 +77,8 @@ and the aggregate failure names the systems that could not close.
 
 ## 3. Worker loop and lease lifecycle
 
-`composeWorkerRuntime` in `src/backend/app/composition/worker-compose.ts` admits the worker slot,
-binds its process custody, then runs `runWorkerLoop`. The dashboard launches
+`composeWorkerRuntime` in `src/backend/app/composition/worker-compose.ts` admits the worker slot, binds its process custody,
+serves a cancelled run’s save read, then runs `runWorkerLoop`. The dashboard launches
 `worker <workflow-id> --pool-index <positive-int>` over parent IPC. A standalone
 command without launch IPC refuses before claiming a run. `--drain` exits
 at the first idle claim result. Launches also carry `--worker-id`, `--ordinal`,
@@ -165,22 +165,32 @@ source custody.
 ### 3.0 Startup claim recovery
 
 The controller holds the exclusive runtime lifetime listener before selecting a profile. Workers
-hold duplicated handles until exit. `src/backend/runs/lifecycle/startup-crash-recovery.ts` owns
-startup reconciliation and the separate path for one exited worker.
+hold duplicated handles until exit. `src/backend/runs/lifecycle/startup-crash-recovery.ts` owns startup reconciliation and closes an interrupted cancelled-save answer.
+The separate path for one exited worker uses the same recovery.
 
 The `recover-crash` lifecycle operation checks run version, worker and claim generation under
 controller custody. A crashed run with an unresolved submission retains its intent and attempt
-and surfaces as parked with `RUN_CRASH_WRITE_UNRESOLVED`. Other interrupted runs record a
-structured crash failure, or settle an admitted cancellation when write state permits it.
+and surfaces as parked with `RUN_CRASH_WRITE_UNRESOLVED`. A run interrupted while
+Relay worked on an answer to a waiting save, before a new save started, surfaces as parked with
+`RUN_CRASH_BEFORE_SAVE`. Startup refuses a run that holds more than one save neither committed nor
+observed present. Other interrupted runs record a structured crash failure, or settle an admitted
+cancellation when write state permits it.
+
+Startup returns a stopped queued save to waiting for an answer when its intent, attempt and
+command journals prove that the run queued an answer and has not claimed it. A run cancelled directly while waiting for an answer stays
+cancelled. Its parked save remains answerable in Logs. An unproved queued answer or a stopped
+recheck without matching evidence raises `RUN_STOPPED_WRITE_RECOVERY_UNPROVED`
+with a link to the affected run.
 
 Startup also releases held session leases and cancels pristine, unpaused, never-claimed queued
 runs from earlier local calendar days. This cancellation records `RUN_STALE_QUEUE_CANCELLED`.
 Recovery mutations and their notification writes use the same authority transaction. Failure
 refuses recovery through `STARTUP_CRASH_RECOVERY_REFUSED` or the underlying source closure error.
 
-After recovery, the selected profile resumes eligible runs paused by shutdown or sign-out through
-the normal Resume lifecycle operation. Operator pauses and runs awaiting an operator-authorized
-delegation Resume stay paused. Parked writes and unfinished submission attempts retain their
+After recovery, the selected profile resumes eligible runs paused by shutdown through
+the normal Resume lifecycle operation. Operator pauses, sign-out pauses and runs awaiting an operator-authorized
+delegation Resume stay paused. A run with a parked write resumes here only to complete its recorded
+[Mark as failed](write-safety.md#41-parked-write-resolution). A cancelled run keeps its parked save answerable in Logs. Parked writes and unfinished submission attempts retain their
 intents and evidence. A resumed dry run keeps its dry-run setting.
 An already resumed run stays queued if Relay starts again before a worker claims it.
 
@@ -396,8 +406,8 @@ nonfinite delays and runs overdue deadlines asynchronously.
 
 `src/backend/runtime/execution/run-executor.ts` validates the injected `taskDeadlineMs` before
 execution. `src/backend/runtime/execution/run-execution-task.ts` races task invocations against the
-monotonic scheduler. `src/backend/runtime/writes/write-sequencer.ts`
-owns the corresponding transaction invocation deadline. Both propagate cancellation and preserve
+monotonic scheduler. `src/backend/runtime/writes/write-sequencer.ts` owns the corresponding transaction invocation deadline
+and exports the cancelled-save proof services. Both propagate cancellation and preserve
 failure evidence. The transaction resource remains owned after the fence until its callback
 settles, even when the task deadline has expired.
 
@@ -405,9 +415,9 @@ settles, even when the task deadline has expired.
 
 ### 6.1 Page and subject isolation
 
-`src/backend/runtime/writes/write-sequencer.ts` freshly observes the staged subject before a write
-fence and requires an exact normalized match. Mismatch or unknown prevents commit. This
-transaction check is separate from authentication and browser reuse.
+`src/backend/runtime/writes/write-sequencer.ts` freshly observes the staged subject before a write fence
+and requires an exact normalized match. Mismatch or unknown prevents commit. This
+transaction check is separate from authentication and browser reuse. The cancelled-save read uses the recovery owner’s driver.
 
 ### 6.2 Observed closure
 
@@ -479,24 +489,59 @@ outcomes with required `closure: "proved" | "unproved"`; other closure errors st
 Unproved closure ends the worker span as failed. The worker CLI
 prints the closure classification and exits nonzero.
 
-`src/backend/app/composition/worker-compose.ts` stops maintenance and resource owners.
-`src/backend/app/composition/worker-closure.ts` closes the database before releasing runtime custody.
+`src/backend/app/composition/worker-compose.ts` stops maintenance and resource owners after a cancelled-save read.
+`src/backend/app/composition/worker-closure.ts` stops new evidence writes and waits for pending
+files and diagnostic stages before closing the database and releasing runtime custody.
 Database closure failure retains custody. Aggregated cleanup preserves the runtime error.
 
 `src/backend/app/composition/dashboard/shutdown-custody.ts` owns shutdown ordering. The dashboard
 composition drains the supervisor with `pool.stopAll("shutdown")` and requires a stopped pool. The supervisor uses the ordinary graceful stop and
 escalation policy, then observes owned child exits. Failure to observe exit is a shutdown failure.
+After workers and commands stop, the dashboard closes evidence writes for the profile and waits
+for them before checking file custody. These waits share the existing shutdown limits.
+A second hard link still blocks the custody check. When the profile file walk refuses an unsafe
+entry, the shutdown log and the unhandled rejection record name the check and file kind, such as `unsafe-link-count-evidence`.
+Both omit the entry name, path, owner and observed values.
 Run recovery follows an observed child exit once the worker's shared-browser tabs are proved
 closed, even if log reconciliation fails. A tab closure failure holds the worker's runs and leases.
 Either failure still refuses custody. On uncertain dashboard shutdown, Relay reports the named refusal
-and exits nonzero. Each surviving worker keeps its inherited listener until it exits.
+and exits nonzero. Each reported cause includes an allowlisted reason or the first checked source
+location when available. Slow authority transactions in the development boot output include the duration
+and the invocation result in the existing `phase` field. A failed invocation can include an error after
+the database committed. Each surviving worker keeps its inherited listener until it exits.
+The dashboard and each worker keep running when the reader of their standard output or error closes.
+Two errors are ignored: the closed-pipe error (`EPIPE`), and `EIO` on an output that is a terminal. Any
+other output error ends the process as an uncaught exception. Debug events still reach the debug log.
+Closing the terminal window sends `SIGHUP`, which stops Relay as Ctrl+C does.
+A second signal does not restart the deadline. The backend uses the worker stop, exit settlement
+and backup wait intervals to set its limit. The installed dashboard starts its backup in a separate
+process. That backup runs outside the stop deadline and keeps its pending record until it finishes.
+The launcher allows one more worker exit observation interval for the backend to exit. A stop queued
+during startup gets its full limit when the launcher delivers it to the ready backend.
+At the limit each process ends only its own remaining children and reports failure. In an installed
+workspace the backend records a stop as soon as it begins. Both the backend and the launchers
+skip the notice during a layout migration or while `state.db` sits directly in the state root.
+The backend clears its own notice when the stop finishes, even if it refused a clean close. The command-line
+launchers also record the notice before forcing a live backend to exit. The next start reports
+“The last stop did not finish.” The Mac app can miss this notice if synchronous work prevents the
+backend from reading the stop request before the app ends it. An unclear save stays with normal
+startup recovery. Closing a terminal also runs cleanup for copy sign-in and the seeded dashboard,
+which keeps no stop notice.
+On macOS and Linux, neither signal ends a browser that Relay opened for a workflow or a command.
+Relay closes each browser during its own stop.
+If the desktop quit deadline expires, Electron pauses the backend group before the parents
+can reap their browsers. It checks the detached group leader, parent, start time and command twice.
+The launch argument binds the parent's process identity to the exact browser profile directory.
+Electron ends each proved browser group, reports `BROWSER_CLOSURE_UNPROVED` with the process ID
+for uncertain ownership, including a marked browser whose parent died, then ends the backend. It leaves save recovery to the next startup.
+Windows is not covered: a workflow's browser gets no process group of its own there, and Relay registers no `SIGHUP` handler.
 Each quiet check and closure check reads the profile's resource custody twice and refuses a
 change between the two. The store hands back the same reading while its database is unchanged:
 no commit from this or another connection, no open write transaction and no run deletion
 pending cleanup. Any of those makes the next check read the custody again.
 Closing the supervisor cancels its timers and returns any remaining live-child evidence for the
 structured fault sink. The dashboard closes its database before releasing its process lock and
-runtime admission. After clean resource closure, the held lifetime owns verified person backups and last-three shutdown retention before it can release the listener. Failed closure or backup verification prevents a successful shutdown.
+runtime admission. After clean resource closure, the held lifetime owns verified person backups and last-three shutdown retention before it can release the listener. Failed closure or backup verification prevents a successful shutdown. A stop first notes the people due a backup, so the next start makes up a backup it skipped.
 
 HTTP closure awaits admitted route tasks and response-body cancellation. A known client or shutdown
 cancellation with fulfilled cleanup does not retain uncertain custody. Failed cancellation or local
@@ -507,14 +552,22 @@ Confirmed application quit and whole-runtime shutdown first hold new-work admiss
 pause on every nonterminal run except parked UNKNOWN writes. Active callbacks, including an in-flight
 submit, settle before claim release and worker drainage. Queued, gate and delegation holds retain
 their exact state. Shutdown closure proves stopped resources and unchanged browser and credential
-membership while retaining paused runs and their exact parked write intents. A failed profile
+membership while retaining paused runs and their exact parked write intents. A run ended by Mark as failed
+keeps its parked intent, and the proof accepts it only with the recorded command. A paused run whose
+[Mark as failed ending](write-safety.md#41-parked-write-resolution) is recorded but not complete is accepted with the same proof its next claim requires. A cancelled run can keep an unanswered save. An ended run can also keep a
+save proved absent, and the proof accepts it only with the [stored evidence](write-safety.md#4-crash-recovery-and-unknown-refusal). A cancelled Not saved answer stores that absence. A failed profile
 activation closes the same way. Credential-copy closure requires settled writes and terminal runs;
 logout closure requires settled writes and accepts paused runs. Settings saves cannot advance
 the runtime generation while update or shutdown admission is held. Startup recovery classifies an
 interrupted read as failed with structured failure evidence; an unfinished submit remains parked
 UNKNOWN and is never automatically retried.
 
-Logout holds new-run admission and drains workers, command activity and account resources before
+Only account deletion starts a logout. It first refuses with its busy counts when an unresolved write
+belongs to a run that no worker holds, because stopping work cannot settle it. That refusal holds no
+admission, pauses no run and stops no worker, and the deletion can be tried again. A write whose run a
+worker still holds may settle while the worker stops.
+
+Logout then holds new-run admission and drains workers, command activity and account resources before
 publishing the logout operation or revoking the profile epoch. The drain cancels a claimed run that
 stands alone (no parent, no live children) with Relay's logout reason. It pauses every other live
 run, including claimed members of an operation or delegation, so never-claimed work and run graphs
@@ -530,8 +583,8 @@ updates while run, worker, browser, write, Duo, control or artifact owners remai
 installation primitive holds admission before awaiting an injected host and retains the hold on
 failure. There is no production idle/quit installer dispatch or native installer integration.
 
-`src/backend/storage/admission/process-identity.ts` owns OS process-birth checks: a platform start
-token per pid, so a reused pid with a different start token is a different process. No current
+`src/backend/storage/admission/process-identity.ts` checks process identity for desktop shutdown and runtime admission. A platform start
+token distinguishes processes that use the same ID. No current
 process writes records to the fixed lock root; any file there is an old build's and refuses startup
 and stopped maintenance with `RUNTIME_OLD_BUILD_ARTIFACTS`.
 
@@ -740,10 +793,12 @@ records admission before those process effects. The worker card reflects observe
 
 During a run the worker polls the run row every `WORK_CONTROL_POLL_MS` (250 ms). A requested pause
 or a requested cancellation aborts the run's work signal; Stop is the reset's own run Cancel, so it
-arrives as a requested cancellation. Stop is admitted while the claimed run's write is `attempting`
-(a parked write still refuses it). The
+arrives as a requested cancellation. Stop is admitted while the claimed run's write is `attempting`.
+A parked write refuses it, unless the worker holds the run and is acting on
+[**Not saved** for exactly that save](write-safety.md#attempt-attribution). Direct Cancel of a waiting save is a separate choice. The
 executor settles the abort from the run row: a requested pause is acknowledged and the run requeues
-paused, a requested cancellation terminalizes, and any other abort abandons. The cancelled step has no
+paused, a requested cancellation terminalizes, and any other abort abandons. A run stopped while it acts
+on **Not saved** does not end: its save waits for another answer. The cancelled step has no
 checkpoint, so Resume replays completed checkpoints and runs it again under a new claim generation. A
 transaction step is restartable until its fence. After the fence its write finishes, and the run
 pauses or stops at the next boundary. A failure after the fence never becomes a pause: a settlement
@@ -795,7 +850,7 @@ do not authorize effects. One row remains excluded through native closure, the a
 settlement. Only the scoped remover can delete that profile, and it expires when the effect returns.
 Unknown files, ownership changes, unsafe paths and unproved closure hold the operation.
 
-`runtime/browser/native-browser.ts` owns Playwright launch and page/context closure. Probes run
+`runtime/browser/native-browser.ts` owns Chromium launch arguments, Playwright launch and page/context closure. Probes run
 asynchronously under the registry owner. Read-only stopped inventory without a preparing receipt
 must prove an empty browser census; a nonempty census requires recorded native preparation.
 Unsupported credential envelopes refuse before preparation publishes its receipt. The stopped control converter records
@@ -844,8 +899,9 @@ excludes run binding during controls and retains failed or uncertain health.
 
 ### 11.3 Capacity for a submitted start
 
-Run and Rerun have no worker choice. `src/backend/runs/commands/run-worker-capacity.ts` plans
-applies the roster needed for runnable work and reuses a free worker before starting a new one.
+Run and Rerun have no worker choice. `src/backend/runs/commands/run-worker-capacity.ts`
+plans the roster needed for runnable work and for an unread cancelled-save answer, and
+reuses a free worker before starting a new one.
 `concurrency.defaultWorkers` caps the live worker processes. Preview plans and plans with no
 items request no capacity.
 

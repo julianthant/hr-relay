@@ -6,11 +6,15 @@ import { RunSessionRecordSchema } from "../../src/models/run/session.js";
 import { deriveSchemaHash } from "../../src/models/validation/schema-bound-value.js";
 import { canonicalInputSamples } from "../../src/models/workflow/canonical-input.js";
 import { I9_CHECK_START_EXAMPLE } from "../../src/models/workflows/i9-check/start.js";
+import { OathUploadCanonicalInput } from "../../src/models/workflows/oath-upload/input.js";
 import { OCR_INPUT_EXAMPLE } from "../../src/models/workflows/ocr/input.js";
+import { OathSignatureCanonicalInput } from "../../src/models/workflows/oath-signature/input.js";
 import { ONBOARDING_INPUT_EXAMPLE } from "../../src/models/workflows/onboarding/input.js";
 import { PROCESS_EID_EXAMPLE } from "../../src/models/workflows/process-eid/input.js";
 import { WorkStudyCanonicalInput } from "../../src/models/workflows/work-study/input.js";
+import { onbaseLookupWorkflow } from "../../src/workflows/onbase-lookup/workflow.js";
 import { ucpathCheckWorkflow } from "../../src/workflows/ucpath-check/workflow.js";
+import { ucpathTransactionLookupWorkflow } from "../../src/workflows/ucpath-transaction-lookup/workflow.js";
 import { deriveStableUuid } from "../../src/rules/identity/identifiers.js";
 import { BrowserSystemIdSchema, LOCAL_OPERATOR_ACTOR_ID } from "../../src/rules/identity/ids.js";
 import { sha256Hex } from "../../src/rules/validation/sha256.js";
@@ -150,11 +154,15 @@ const seedInputs = new Map<string, unknown>([
   ["work-study", canonicalInputSamples(WorkStudyCanonicalInput)[0]],
   ["i9-check-start", I9_CHECK_START_EXAMPLE],
   ["crm-doc-download", { people: "fixture@example.test" }],
+  ["oath-upload", canonicalInputSamples(OathUploadCanonicalInput)[0]],
   ["emergency-contact", {
     document: OCR_INPUT_EXAMPLE.document, readingId: OCR_INPUT_EXAMPLE.readingId, reading: OCR_INPUT_EXAMPLE.reading,
     roster: null, onbaseFiling: "skip",
   }],
+  ["oath-signature", canonicalInputSamples(OathSignatureCanonicalInput)[0]],
   [ucpathCheckWorkflow.id, canonicalInputSamples(ucpathCheckWorkflow.canonicalInput)[0]],
+  [ucpathTransactionLookupWorkflow.id, canonicalInputSamples(ucpathTransactionLookupWorkflow.canonicalInput)[0]],
+  [onbaseLookupWorkflow.id, canonicalInputSamples(onbaseLookupWorkflow.canonicalInput)[0]],
 ]);
 
 function seedInput(workflow: AnyWorkflowDescriptor, raw = seedInputs.get(workflow.id)): RunRecord["input"] {
@@ -184,6 +192,7 @@ function seedNotifications(runs: readonly ReturnType<typeof seedRun>[], profileI
     repeating: [{ kind: "run", runId: example("failed") }],
     storage: [{ kind: "storage", diagnosticFingerprint: seedDigest }],
     "verified-done": [{ kind: "run", runId: example("succeeded") }],
+    "operator-confirmed": [{ kind: "run", runId: example("succeeded") }],
     "backfill-gap": [],
     command: [{ kind: "command-result", commandId: deriveStableUuid(seedNamespace, `command/${profileId}`) }],
   } as const;
@@ -193,7 +202,7 @@ function seedNotifications(runs: readonly ReturnType<typeof seedRun>[], profileI
     const count = trigger === "repeating" ? 3 : 1;
     return NotificationRecordSchema.parse({
       notificationId: deriveStableUuid(seedNamespace, key), actorId: LOCAL_OPERATOR_ACTOR_ID, dedupeFingerprint: sha256Hex(key),
-      trigger, channel: trigger === "verified-done" ? "inbox" : "ping", status: "unread", snooze: { state: "not-snoozed" },
+      trigger, channel: trigger === "verified-done" || trigger === "operator-confirmed" ? "inbox" : "ping", status: "unread", snooze: { state: "not-snoozed" },
       title: `Synthetic ${notificationTitle(trigger)}`, summary: `Synthetic example for ${notificationTitle(trigger).toLowerCase()}.`, links: links[trigger],
       count, lastSeenAt: at, version: count, createdAt: at, updatedAt: at,
     });

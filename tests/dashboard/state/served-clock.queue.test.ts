@@ -6,7 +6,7 @@ import { it, vi } from "vitest";
 import { createServedClock, ServedClockContext, useServedView } from "../../../src/dashboard/state/served-clock.js";
 import { useQueueWiring } from "../../../src/dashboard/state/queue-wiring-adapter.js";
 import { QueuePanel } from "../../../src/dashboard/surfaces/queue/queue.js";
-import { FIXTURE_DAY, FIXTURE_DAY_WIRE, FIXTURE_NOW } from "../../support/fixtures/dashboard/fixture-day.js";
+import { FIXTURE_DAY_WIRE, FIXTURE_NOW } from "../../support/fixtures/dashboard/fixture-day.js";
 
 const controlRenders = vi.hoisted(() => ({ footer: 0, header: 0 }));
 vi.mock("../../../src/dashboard/surfaces/shared/actions/actions.js", async importOriginal => {
@@ -33,7 +33,7 @@ it("ten ticks re-render no queue row while the running rows' elapsed text advanc
   const input: Parameters<typeof useQueueWiring>[0] = { allRows: rows, rows, activeWorkflowId: running.workflowId, filter: ["all"], selectedRunId: undefined,
     openWells: new Set<string>(), now: clock.now, selectRun: () => undefined, openRelatedRun: () => undefined, onWells: () => undefined,
     setBatchGrouping: async () => undefined, runQueueAction: () => undefined };
-  const panel = { panelLabel: "Workflow", day: FIXTURE_DAY };
+  const panel = { panelLabel: "Workflow" };
   let parentRenders = 0;
   function Queue() {
     useServedView(FIXTURE_NOW, now => now);
@@ -44,7 +44,7 @@ it("ten ticks re-render no queue row while the running rows' elapsed text advanc
   }
   const host = document.createElement("div");
   const root = createRoot(host);
-  const footers = (): string => [...host.querySelectorAll("[data-queue-row-footer]")].map(footer => footer.textContent).join("\n");
+  const durations = (): string => [...host.querySelectorAll("[data-queue-mark]")].map(mark => mark.getAttribute("data-hover-label")).join("\n");
   const gateNames = (): string => [...host.querySelectorAll("[data-queue-open]")].map(open => open.getAttribute("aria-label")).filter(name => name !== null && /\d+s/.test(name)).join("\n");
   try {
     await act(async () => root.render(createElement(ServedClockContext.Provider, { value: clock }, createElement(Queue))));
@@ -53,11 +53,12 @@ it("ten ticks re-render no queue row while the running rows' elapsed text advanc
     assert.ok(drawn > 0);
     const named = [gateNames()];
     assert.notEqual(named[0], "", "the fixture day needs a row whose name carries a gate age");
-    const seen = [footers()];
+    const seen = [durations()];
     for (let tick = 0; tick < 10; tick += 1) {
       monotonic += 1000;
       await act(async () => { vi.advanceTimersByTime(1000); });
-      seen.push(footers()); named.push(gateNames());
+      seen.push(durations());
+      named.push(gateNames());
     }
     assert.equal(parentRenders - parentDrawn, 10);
     assert.equal(rowRenders, drawn, "a tick re-rendered a queue row whose data did not change");

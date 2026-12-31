@@ -431,7 +431,7 @@ describe("Resume on a batch root clears its delegated children's restart pauses"
     registerCommandsRoutes(app, {
       clock, commands, commandJournal: database.authority.commands, resolveWriteCommand: request => request,
       protectedCommandAcceptedAt: forbidden, bulkCommandAcceptances: { withTransaction: forbidden },
-      intake: { prepare: async () => undefined }, resolveIdentityGateAnswer: forbidden, resolveGateArmAnswer: forbidden,
+      resolveIdentityGateAnswer: forbidden, resolveGateArmAnswer: forbidden,
     });
     const commandId = randomUUID();
     const response = await app.request("http://localhost/api/v1/commands", { method: "POST",

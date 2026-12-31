@@ -59,12 +59,23 @@ export function decisionEnvelope({ authority, scope }: DashboardCommandBinding, 
   return DashboardCommandRequestSchema.parse({ ...request, commandId: crypto.randomUUID(), requestedAt: authority.now(), requestedBy: scope.actorId, source: "run-detail" });
 }
 
+function transactionEvidence(write: RunDecisionFacts["parked"], number: string) {
+  const detail = write?.ucpathFindings;
+  const found = detail?.state === "found" ? detail : undefined;
+  const index = found?.findings.rows.findIndex(row => row.transactionId === number) ?? -1;
+  return JSON.stringify([write?.lastCheck?.commandId, index < 0 ? undefined : found?.authoritative, found?.findings.rows[index], found?.matches[index]]);
+}
+
 export function confirmAnswer(context: DecisionAnswerContext, action: PendingCommand["action"], envelope: DashboardCommandRequest, expectedVersion?: number): void {
   const { session: { row, live }, workflowLabel, confirm } = context;
   confirm?.({ action, target: { runId: row.runId, expectedVersion: expectedVersion ?? row.rowRevision }, subject: row.title, traceId: String(row.traceId),
     workflowLabel, source: "run-detail", commandId: envelope.commandId, requestedAt: envelope.requestedAt,
     triggerElement: document.activeElement instanceof HTMLElement ? document.activeElement : null },
-  () => dispatchIfDecisionCurrent(live, envelope));
+  () => {
+    const number = envelope.type === "answer-parked-write" ? envelope.payload.transactionId : undefined;
+    if (number && transactionEvidence(context.facts.parked, number) !== transactionEvidence(live.current?.facts.parked, number)) return;
+    dispatchIfDecisionCurrent(live, envelope);
+  });
 }
 
 export function prepareCorrection({ session, binding, preparing }: DecisionAnswerContext, request: unknown, source: string, onPrepared: (envelope: DashboardCommandRequest) => void): void {

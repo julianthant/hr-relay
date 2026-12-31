@@ -1,9 +1,9 @@
 import type { z } from "zod";
 import type { TransactionEmployeeInput, TransactionEmployeeResult } from "../systems/ucpath/read-transaction-employee.js";
 import type { UcpathHireDriver } from "./ucpath-hire.js";
+import type { UcpathOathDriver } from "./ucpath-oath-signature.js";
 import type { UcpathPayPathDriver, UcpathPayPathObservations } from "./ucpath-paypath.js";
 import type { UcpathExactTransactionInput, UcpathExactTransactionRead } from "../systems/ucpath/read-exact-transaction.js";
-
 import type { SystemDriver } from "./driver.js";
 import type { UcpathContactObservations, UcpathEmergencyContactDriver } from "./ucpath-emergency-contact.js";
 import type {
@@ -25,7 +25,7 @@ type UcpathNavigationDriver = SystemDriver<
   UcpathPersonOrgScreens | UcpathSmartHrScreens,
   UcpathPersonOrgStates | UcpathSmartHrStates,
   UcpathPersonOrgFields,
-  UcpathPersonOrgObservations & UcpathSmartHrObservations & UcpathContactObservations & UcpathPayPathObservations & { "ucpath.hire.displayed-name": string }
+  UcpathPersonOrgObservations & UcpathSmartHrObservations & UcpathContactObservations & UcpathPayPathObservations & { "ucpath.hire.displayed-name": string; "ucpath.oath.displayed-eid": string }
 >;
 
 export type UcpathStoreDriver =
@@ -36,4 +36,5 @@ export type UcpathStoreDriver =
   & { readTransactionEmployee(input: z.input<typeof TransactionEmployeeInput>): Promise<z.output<typeof TransactionEmployeeResult>> }
   & UcpathEmergencyContactDriver
   & UcpathHireDriver
+  & UcpathOathDriver
   & UcpathPayPathDriver;

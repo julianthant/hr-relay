@@ -110,6 +110,11 @@ function approveReview(dependencies: CommandKernelDependencies, repositories: Au
   if (!parsed.success) reject(request, "invalid-state", ERROR_CATALOG.OCR_REVIEW_REFUSED.text);
   const snapshot = parsed.data;
   assertOcrSelectionCurrent(review.revision.seed, snapshot.records);
+  const parent = review.run.envelope.parent;
+  const host = parent === undefined ? undefined : repositories.runs.get(parent.runId);
+  const refusal = host === undefined ? undefined
+    : resolveDescriptorOrReject(dependencies, request, host.envelope.workflow).approvedOcrRecordsRefusal?.(snapshot.records);
+  if (refusal !== undefined) reject(request, "invalid-state", ERROR_CATALOG[refusal].text);
   if (canonicalJsonStringify(parsedValue.data) !== canonicalJsonStringify({ snapshotId: snapshot.snapshotId,
     sourceRunId: snapshot.sourceRunId, revision: snapshot.revision, digest: ocrSnapshotDigest(snapshot) })) reject(request, "schema-mismatch", ERROR_CATALOG.OCR_REVIEW_REFUSED.text);
   repositories.ocrReviews.approve(snapshot);

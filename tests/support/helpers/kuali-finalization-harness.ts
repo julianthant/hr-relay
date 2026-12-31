@@ -44,6 +44,7 @@ export interface FinalizationHarness {
 
 const retainedFinalizationOwners = new Set<object>();
 
+type ScreenshotCapture = NonNullable<ConstructorParameters<typeof WorkerSessionManager>[0]["browserScreenshotCapture"]>;
 type FinalizationOptions = NonNullable<Parameters<typeof finalizationHarness>[0]>;
 
 function finalizationWorlds(options: FinalizationOptions) {
@@ -84,7 +85,8 @@ function finalizationWorlds(options: FinalizationOptions) {
   return { world, filingWorld };
 }
 
-function finalizationSessions(database: AuthorityDatabase, clock: TestClock, { world, filingWorld }: ReturnType<typeof finalizationWorlds>) {
+function finalizationSessions(database: AuthorityDatabase, clock: TestClock, { world, filingWorld }: ReturnType<typeof finalizationWorlds>,
+  screenshotCapture: ScreenshotCapture = { capture: async context => { assert.equal(context.screenshot.state, "available"); } }) {
   const sessions = sessionFactoryHarness({
     kuali: () => createDeterministicKualiDriver(world, clock),
     ucpath: () => {
@@ -110,7 +112,7 @@ function finalizationSessions(database: AuthorityDatabase, clock: TestClock, { w
     workflowId: WorkflowIdSchema.parse(FINALIZATION_WORKFLOW_ID),
     stores: taskStoreRegistry,
     factory: sessions.factory,
-    browserScreenshotCapture: { capture: async context => { assert.equal(context.screenshot.state, "available"); } },
+    browserScreenshotCapture: screenshotCapture,
     clock,
     scheduler: new ManualScheduler(clock),
     acquireDeadlineMs: FIXTURE_SESSION_ACQUIRE_MS,
@@ -181,6 +183,7 @@ export async function finalizationHarness(
     stagingDrops?: readonly KualiFinalizationFieldName[];
     commitDoesNotPersist?: boolean;
     departmentOptions?: readonly string[];
+    screenshotCapture?: ScreenshotCapture;
   }> = {},
 ): Promise<FinalizationHarness> {
   const held: FinalizationOwner = {};
@@ -199,7 +202,7 @@ export async function finalizationHarness(
     held.database = database;
     testWorkerPorts(database, clock, { path: profile.path, descriptor: separationsKualiFinalizationDescriptor, poolIndex: 1 });
     const worlds = finalizationWorlds(options);
-    const manager = finalizationSessions(database, clock, worlds);
+    const manager = finalizationSessions(database, clock, worlds, options.screenshotCapture);
     held.manager = manager;
     return ownedHarness(held, {
       profile, database, clock, sessions: manager, ...worlds, ...finalizationSequencer(database, clock, manager),

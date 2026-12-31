@@ -1,8 +1,8 @@
 import { descriptorRuntimeNodes, workflowDelegatedDescriptor, type AnyWorkflowDescriptor } from "../../../workflow-kit/workflow.js";
 import { workbookStartChildInput } from "../workbooks.js";
 import { JsonValueSchema, type JsonValue } from "../../../rules/validation/canonical-json.js";
-import { delegatedStepOmissions, planStepOmissions, stepOmissionFactsSchema, StepOmissionsSchema, type StartRowKind, type StartRowLockReason, type StartRowMember, type StartRowOff, type StartRowTarget, type StepOmissionForm,
-  type StepOmissionInput, type StepOmissions, type StepOmissionSpec } from "../../../models/workflow/step-omission.js";
+import { delegatedStepOmissions, planStepOmissions, stepOmissionFactsSchema, typedStepFactsSchema, StepOmissionsSchema, type StartRowKind, type StartRowLockReason, type StartRowMember,
+  type StartRowOff, type StartRowTarget, type StepOmissionForm, type StepOmissionInput, type StepOmissions, type StepOmissionSpec } from "../../../models/workflow/step-omission.js";
 import { manualKind, delegatedStopStep, stepOmissionGraphView, projectStartSteps } from "./step-projection.js";
 
 export interface StartStepProjection {
@@ -172,7 +172,7 @@ function resolveChildren(descriptor: AnyWorkflowDescriptor, selected: ReadonlySe
 function checkedEntry(descriptor: AnyWorkflowDescriptor, spec: StepOmissionSpec, facts: Record<string, unknown>,
   { submission, input }: { submission?: JsonValue; input?: StepOmissionInput } = {}) {
   const step = spec.step;
-  const parsed = stepOmissionFactsSchema(spec.form, input).safeParse(facts);
+  const parsed = typedStepFactsSchema(spec.form, input).safeParse(facts);
 
   const issues = parsed.success
     ? (spec.refine?.(parsed.data, submission) ?? []).map(({ field }) => field)

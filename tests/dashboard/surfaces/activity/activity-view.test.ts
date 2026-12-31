@@ -4,10 +4,10 @@ import assert from 'node:assert/strict';
 import { act, createElement } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
 import { afterEach, it, vi } from 'vitest';
+import { ViewNavigationContext, type ViewRoute } from "../../../../src/dashboard/app/navigation/view-route-model.js";
 import { ActivityReport } from '../../../../src/dashboard/surfaces/activity/activity.js';
 import { ActivityView } from '../../../../src/dashboard/surfaces/activity/activity-view.js';
 import { activityRangeValue, type ActivityDateRange } from '../../../../src/dashboard/surfaces/activity/activity-model.js';
-import { ERROR_CATALOG } from '../../../../src/models/failures/error-catalog.js';
 import { ACTIVITY_SAMPLE_RANGE, ACTIVITY_SAMPLE_TODAY, activitySample, useActivitySampleReport } from '../../../support/fixtures/dashboard/activity-sample.js';
 import { analyticsPeriodLabel } from '../../../../src/dashboard/surfaces/activity/analytics-model.js';
 import type { ActivityViewState } from '../../../../src/dashboard/surfaces/activity/activity-view-model.js';
@@ -26,30 +26,36 @@ it('exports CSV exactly once while pending and retains refusal feedback', async 
   let reject!: () => void;
   const onExport = vi.fn(() => new Promise<void>((_, fail) => { reject = () => fail(new Error('refused')); }));
   await render(data, onExport); await act(async () => button().click());
-  assert(button().disabled); assert.equal(button().getAttribute('aria-busy'), 'true');
+  assert.equal(button().getAttribute('aria-disabled'), 'true');
+  assert.equal(button().getAttribute('aria-busy'), 'true');
   await act(async () => button().click()); assert.deepEqual(onExport.mock.calls, [['csv']]);
-  await act(async () => reject()); assert.match(document.body.textContent, /CSV export unavailable/); assert(!button().disabled);
+  await act(async () => reject());
+  assert.match(document.body.textContent, /Could not export report/);
+  assert.equal(button().hasAttribute('aria-disabled'), false);
 });
 it('ignores a late refusal from a replaced report and disables missing authority', async () => {
   let reject!: () => void;
   await render(data, () => new Promise<void>((_, fail) => { reject = () => fail(new Error('late')); }));
   await act(async () => button().click());
   await render(activitySample(ACTIVITY_SAMPLE_RANGE, 'empty'));
-  await act(async () => reject()); assert.doesNotMatch(document.body.textContent, /CSV export unavailable/);
-  for (const report of [{ state: 'loading' }, { state: 'unavailable', reason: 'Unavailable' }, data] as const) { await render(report); assert(button().disabled); }
+  await act(async () => reject());
+  assert.doesNotMatch(document.body.textContent, /Could not export report/);
+  for (const report of [{ state: 'loading' }, { state: 'unavailable', reason: 'Unavailable' }, data] as const) {
+    await render(report);
+    assert.equal(button().getAttribute('aria-disabled'), 'true');
+  }
 });
 it('supports the existing synchronous export callback', async () => {
-  const onExport = vi.fn(); await render(data, onExport); await act(async () => button().click()); assert.deepEqual(onExport.mock.calls, [['csv']]); assert(!button().disabled);
+  const onExport = vi.fn(); await render(data, onExport); await act(async () => button().click()); assert.deepEqual(onExport.mock.calls, [['csv']]);
+  assert.equal(button().hasAttribute('aria-disabled'), false);
 });
-
 it('the mock report refuses export visibly without starting a download', async () => {
   await render();
   await act(async () => root?.render(createElement(ActivityReport, { useReport: useActivitySampleReport, today: ACTIVITY_SAMPLE_TODAY, range: activityRangeValue(ACTIVITY_SAMPLE_RANGE), onRange() {} })));
   await act(async () => button().click());
-  assert.ok(document.body.textContent.includes(ERROR_CATALOG.DASHBOARD_READ_FAILED.text));
+  assert.match(document.body.textContent, /Could not export report/);
   assert.equal(document.querySelectorAll('a[download]').length, 0);
 });
-
 it('resets the workflow filter to All when the selected workflow leaves the period', async () => {
   const loaded = (report: typeof data) => report;
   if (data.state !== 'loaded') throw new Error('sample not loaded');
@@ -65,9 +71,7 @@ it('resets the workflow filter to All when the selected workflow leaves the peri
   assert([...document.querySelectorAll('button')].some(item => item.textContent === 'All workflows'));
   assert.doesNotMatch(document.body.textContent, /No finished runs in this period/);
 });
-
 const figure = (label: string) => Number([...document.querySelectorAll('section[aria-label="Runs"] dl dt')].find(item => item.textContent?.endsWith(label))?.nextElementSibling?.querySelector('span')?.textContent);
-
 it('counts the chart\'s runs in the header and does not announce open runs', async () => {
   if (data.state !== 'loaded') throw new Error('sample not loaded');
   const [first] = data.report.analytics.workflows; assert(first);
@@ -75,7 +79,6 @@ it('counts the chart\'s runs in the header and does not announce open runs', asy
   assert.equal(figure('Runs'), 1);
   assert.doesNotMatch(document.querySelector('section[aria-label="Runs"] dl')?.textContent ?? '', /open now/);
 });
-
 const days = (count: number) => Array.from({ length: count }, (_, index) => `2026-09-${String(20 + index)}`);
 const withAssistant = (messages: readonly number[], proposed: readonly number[]): ActivityViewState => {
   if (data.state !== 'loaded') throw new Error('sample not loaded');
@@ -83,7 +86,6 @@ const withAssistant = (messages: readonly number[], proposed: readonly number[])
     messages: days(7).map((date, index) => ({ date, count: messages[index] ?? 0 })), actions: days(7).map((date, index) => ({ date, proposed: proposed[index] ?? 0 })) } } } };
 };
 const headings = () => [...document.querySelectorAll('h2, h3')].map(item => item.textContent);
-
 it('draws Messages and Proposed actions under Assistant, with the served counts', async () => {
   await render(withAssistant([1, 2, 3, 0, 0, 4, 5], [0, 1, 0, 0, 2, 0, 0]));
   assert.deepEqual(headings().filter(text => text !== 'Analytics'), ['Workflows', 'Assistant']);
@@ -94,14 +96,12 @@ it('draws Messages and Proposed actions under Assistant, with the served counts'
   assert.match(actions.textContent ?? '', /Proposed actions\s*3/);
   assert.deepEqual([...actions.querySelectorAll('table tbody tr')].map(row => row.lastElementChild?.textContent), ['0', '1', '0', '0', '2', '0', '0']);
 });
-
 it('shows no tools section and no not-recorded line, since neither is recorded', async () => {
   await render(withAssistant([1], [1]));
   assert.equal(headings().includes('Tools used'), false);
   assert.equal(document.querySelector('figure[aria-label="Tool calls per day"]') === null, true);
   assert.doesNotMatch(document.body.textContent, /not recorded yet/);
 });
-
 it('shows Assistant empty when the range has no assistant use', async () => {
   await render(withAssistant([], []));
   assert.match(document.body.textContent, /No assistant use in this period/);
@@ -114,6 +114,7 @@ it('draws the Runs chart and the Workflows table', async () => {
   await render(withAssistant([1], [1]));
   assert(figure('Runs') > 0);
   assert(document.querySelector('figure[aria-label="Runs per day"]'));
+  assert(document.querySelector('[role="grid"][aria-label="Runs per day"] [role="row"] [role="gridcell"][tabindex="0"]'));
   assert(document.querySelector('table[aria-label="Workflows"]'));
 });
 
@@ -124,7 +125,7 @@ it('offers one Retry beneath a plain sentence when the report cannot be shown', 
   await act(async () => view.render(createElement(ActivityView, { data: { state: 'unavailable', reason: 'x' }, period: samplePeriod(ACTIVITY_SAMPLE_RANGE), onRetry })));
   const retries = [...document.querySelectorAll('button')].filter(item => item.textContent === 'Retry');
   assert.equal(retries.length, 1);
-  assert.match(document.body.textContent, /Couldn't load Analytics\./);
+  assert.match(document.body.textContent, /Could not load Analytics/);
   assert.doesNotMatch(document.body.textContent, /Copy details/);
   await act(async () => retries[0]?.click()); assert.equal(onRetry.mock.calls.length, 1);
 });
@@ -133,14 +134,14 @@ it('says one plain sentence for an empty period and keeps the period control', a
   await render(activitySample(ACTIVITY_SAMPLE_RANGE, 'empty'));
   assert.match(document.body.textContent, /No runs in this period/);
   assert.doesNotMatch(document.body.textContent, /0 runs in this period|Open a row to see what went wrong/);
-  assert([...document.querySelectorAll('fieldset legend')].some(item => item.textContent === 'Report period'));
-  assert(button().disabled);
+  assert(document.querySelector('button[aria-label="Last 7 days Dates"]'));
+  assert.equal(button().getAttribute('aria-disabled'), 'true');
   assert.match(document.querySelector('[class*="min-h-[60vh]"]')?.textContent ?? '', /No runs in this period/);
 });
 
-it('says typical run time in the Analytics description and shows Needs attention in amber', async () => {
+it('heads Analytics with its title alone and shows Needs attention in amber', async () => {
   await render();
-  assert.match(document.body.textContent, /Run results and typical run time over a period\./);
+  assert.equal(document.querySelector('.ds-page-heading-copy')?.textContent, 'Analytics');
   assert.doesNotMatch(document.body.textContent, /time saved/);
   const attention = [...document.querySelectorAll('section[aria-label="Runs"] dl dt')].find(item => item.textContent?.endsWith('Needs attention'));
   assert(attention);
@@ -150,12 +151,13 @@ it('says typical run time in the Analytics description and shows Needs attention
   assert.equal(attention.querySelector('[role="img"]')?.getAttribute('aria-label'), dsStatusAccessibleName('parked'));
 });
 
-it('a bad range keeps the period control and never echoes the raw value', async () => {
+it.each(['not-a-range', '2026-09-20..2026-09-21..not-a-range'])('a bad range %s keeps the period control and never echoes the raw value', async range => {
   await render();
-  await act(async () => root?.render(createElement(ActivityReport, { useReport: useActivitySampleReport, today: ACTIVITY_SAMPLE_TODAY, range: 'not-a-range', onRange() {} })));
+  await act(async () => root?.render(createElement(ActivityReport, { useReport: useActivitySampleReport, today: ACTIVITY_SAMPLE_TODAY, range, onRange() {} })));
   assert.doesNotMatch(document.body.textContent, /not-a-range/);
-  assert.match(document.body.textContent, /That date range is not valid/);
-  assert(['7d', '30d', '90d'].every(value => document.querySelector(`fieldset input[type="radio"][value="${value}"]`)));
+  assert.equal(document.querySelector('[role="status"]')?.textContent, 'Choose both dates');
+  assert.doesNotMatch(document.body.textContent, /Choose a valid date range/u);
+  assert(document.querySelector('button[aria-label="Custom date Dates"]'));
 });
 
 it('lists only workflows with a finished run in the period', async () => {
@@ -176,12 +178,11 @@ it('while the report loads, shows a busy region and no guessed sections', async 
 });
 
 const openRuns = () => [...document.querySelectorAll('button')].filter(link => link.textContent?.includes('Open runs'));
-
 it('while another range loads, keeps the last report under its own period with Export and Open runs locked', async () => {
   if (!root) { const host = document.createElement('div'); document.body.append(host); root = createRoot(host); }
   const next = { from: '2026-01-01', to: '2026-01-07' };
   const opened: unknown[] = [];
-  const props = { data, onExport() {}, browsing: { selection: null, onSelection(browse: unknown) { opened.push(browse); } } };
+  const props = { data, onExport: vi.fn(), browsing: { selection: null, onSelection(browse: unknown) { opened.push(browse); } } };
   await act(async () => root?.render(createElement(ActivityView, { ...props, period: samplePeriod(ACTIVITY_SAMPLE_RANGE) })));
   const expand = document.querySelector<HTMLButtonElement>('table[aria-label="Workflows"] button[aria-expanded="false"]'); assert(expand);
   await act(async () => expand.click());
@@ -190,18 +191,22 @@ it('while another range loads, keeps the last report under its own period with E
   await act(async () => link.click());
   assert.equal(opened.length, 1);
   assert.equal(document.querySelector('[data-analytics-reading] > *') === null, true);
-  assert.equal(button().disabled, false);
+  assert.equal(button().hasAttribute('aria-disabled'), false);
   await act(async () => root?.render(createElement(ActivityView, { ...props, period: samplePeriod(next), blocked: true, reading: true })));
   assert(document.querySelector('table[aria-label="Workflows"] button[aria-expanded="true"]'));
   assert.deepEqual(openRuns().map(run => run === link), [true]);
   assert.equal(link.disabled, true);
   await act(async () => link.click());
   assert.equal(opened.length, 1);
-  assert.equal(button().disabled, true);
+  assert.equal(button().getAttribute('aria-disabled'), 'true');
+  await act(async () => button().click());
+  assert.equal(props.onExport.mock.calls.length, 0);
   const spinner = document.querySelector('[data-analytics-reading] > *'); assert(spinner);
-  const slot = spinner.parentElement; const nextButton = document.querySelector('[aria-label="Next period"]'); assert(slot && nextButton);
-  assert(nextButton.compareDocumentPosition(slot) & Node.DOCUMENT_POSITION_FOLLOWING);
-  assert.equal(nextButton.parentElement?.contains(slot), false);
+  const slot = spinner.parentElement;
+  const dates = document.querySelector('button[aria-label$=" Dates"]');
+  assert(slot && dates);
+  assert(dates.compareDocumentPosition(slot) & Node.DOCUMENT_POSITION_FOLLOWING);
+  assert.equal(dates.parentElement?.contains(slot), false);
   assert.doesNotMatch(document.body.textContent, /Updating/);
   assert(spinner.classList.contains('invisible'));
   await act(async () => { await new Promise(resolve => setTimeout(resolve, 350)); });
@@ -221,7 +226,7 @@ it('a held empty report names its own period until the chosen period arrives', a
   const next = { from: '2026-09-01', to: '2026-09-07' };
   const empty = activitySample(ACTIVITY_SAMPLE_RANGE, 'empty');
   await act(async () => root?.render(createElement(ActivityView, { data: empty, period: samplePeriod(ACTIVITY_SAMPLE_RANGE) })));
-  assert.match(document.body.textContent, /No runs in this periodPick another period/);
+  assert.equal(document.querySelector('[class*="min-h-[60vh]"]')?.textContent, 'No runs in this period');
   await act(async () => root?.render(createElement(ActivityView, { data: empty, period: samplePeriod(next), blocked: true })));
   assert.match(document.body.textContent, new RegExp(`No runs in this period.*${analyticsPeriodLabel(ACTIVITY_SAMPLE_RANGE)}`));
   await act(async () => root?.render(createElement(ActivityView, { data: activitySample(next, 'empty'), period: samplePeriod(next) })));
@@ -244,4 +249,62 @@ it('agrees on one run total across the Runs figure, the status figures and the t
 it('opens runs with a real button', async () => {
   await render(data);
   assert.equal(document.querySelector('a[href="#"]') === null, true);
+});
+
+it("keeps the Runs heading available on keyboard retry and leaves subsequent focus alone", async () => {
+  const host = document.body.appendChild(document.createElement("div"));
+  const outside = document.body.appendChild(document.createElement("button"));
+  root = createRoot(host);
+  const onRetry = vi.fn();
+  const renderRuns = (browse?: { state: "unavailable"; reason: string }) => act(async () => {
+    root?.render(createElement(ActivityView, { data, period: samplePeriod(ACTIVITY_SAMPLE_RANGE), onRetry,
+      browsing: { selection: { metric: "completed", page: 0 }, onSelection() {}, browse } }));
+  });
+  await renderRuns({ state: "unavailable", reason: "Synthetic read failure" });
+  const heading = host.querySelector('[aria-label="Analytics runs"] h2');
+  assert.ok(heading);
+  const retry = [...host.querySelectorAll("button")].find(button => button.textContent === "Retry");
+  assert.ok(retry);
+  await act(async () => {
+    retry.focus();
+    retry.click();
+  });
+  assert.equal(onRetry.mock.calls.length, 1);
+  assert.equal(document.activeElement === heading, true);
+  outside.focus();
+  await renderRuns();
+  assert.equal(document.activeElement === outside, true);
+  assert.equal(host.querySelector('[aria-label="Analytics runs"] h2') === heading, true);
+  assert.ok(host.querySelector('[aria-label="Search runs"]'));
+});
+
+it("keeps typed search out of navigation and restores it on Back from Logs", async () => {
+  await render();
+  const update = vi.fn<(patch: Partial<ViewRoute>) => void>();
+  const list = { metric: "completed", page: 0 } as const;
+  const show = (activityBrowse: ViewRoute["activityBrowse"]) => act(async () => {
+    const value = { view: { activityBrowse }, start: false, setStart() {}, update };
+    root?.render(createElement(ViewNavigationContext.Provider, { value }, createElement(ActivityReport, {
+      useReport: useActivitySampleReport, today: ACTIVITY_SAMPLE_TODAY, range: activityRangeValue(ACTIVITY_SAMPLE_RANGE), onRange() {},
+    })));
+  });
+  await show(list);
+  const search = () => document.querySelector<HTMLInputElement>('input[aria-label="Search runs"]');
+  const input = search();
+  assert.ok(input);
+  await act(async () => {
+    Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")?.set?.call(input, "Jordan");
+    input.dispatchEvent(new Event("input", { bubbles: true }));
+  });
+  assert.equal(search()?.value, "Jordan");
+  const link = document.querySelector<HTMLAnchorElement>('a[aria-label^="Open run for Jordan"]');
+  assert.ok(link);
+  await act(async () => link.click());
+  const logs = update.mock.lastCall?.[0].activityBrowse;
+  assert.ok(logs?.run);
+  assert.doesNotMatch(JSON.stringify(update.mock.calls), /Jordan|query/u);
+  await show(logs);
+  assert.ok(search() === null);
+  await show(list);
+  assert.equal(search()?.value, "Jordan");
 });

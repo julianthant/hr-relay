@@ -26,6 +26,7 @@ interface QueueAuthorityFoldDeps {
 interface QueueAuthorityFoldPorts {
   changed(runIds: readonly string[], evidenceRunIds: readonly string[]): void;
   rebaseline(runs?: readonly RunRecord[]): void;
+  clearDays(): void;
   reset(): void;
   clearForeground(): void;
   restamp(previous: ProjectionCursor, next: ProjectionCursor): void;
@@ -97,7 +98,10 @@ export class QueueAuthorityFold {
           return;
         }
         this.#position = change.position;
-        if (change.runIds.length > 0 && this.#deps.replica !== true) this.#ports.changed(change.runIds, change.evidenceRunIds);
+        if (change.failedStart) this.#ports.clearDays();
+        if (this.#deps.replica === true) return;
+        if (change.runIds.length > 0) this.#ports.changed(change.runIds, change.evidenceRunIds);
+        if (change.failedStart) this.#ports.emit({ kind: "snapshot", cursor: this.takeCursor(), position: this.#position });
       });
       this.#markFold(before);
     } catch (error) {

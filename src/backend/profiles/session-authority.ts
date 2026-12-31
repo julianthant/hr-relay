@@ -1,18 +1,16 @@
 import { type ErrorCatalogCode, operatorFailureSentence } from "../../models/failures/error-catalog.js";
 import type { ProfileRefusal, ProfileCancelling } from "./profile-session.js";
 import { type ProfileBusyCounts, type ProfileAccount, profileAccount } from "../../models/profiles/public-profile.js";
-import { IsoInstantSchema } from "../../rules/identity/ids.js";
-import type { RelayLogin } from "./login-change.js";
 import { hasUnprovedSourceClosure } from "../storage/source-closure.js";
 import { ProfileSessionRefusedError } from "./profile-errors.js";
 import type { SessionContext } from "./session-context.js";
-import type { ProfileOperation, ProfileRegistryRow, LogoutOperation } from "../../models/profiles/profile.js";
+import { profileDetailsPatch, type ProfileDetailsChange, type ProfileOperation, type ProfileRegistryRow, type LogoutOperation } from "../../models/profiles/profile.js";
 import { createCredentialStore, assertCredentialStoreOwner } from "../storage/configuration/credential-store.js";
 import type { RuntimeAdmission } from "../storage/admission/admission.js";
 import { existsSync } from "node:fs";
 import { join } from "node:path";
 import { AuthorityDatabase } from "../storage/sqlite/authority-database.js";
-import { ProfileRegistryAuthorityError } from "./registry.js";
+import { ProfileRegistryAuthorityError, withProfileLock } from "./registry.js";
 
 export function refusal(code: ErrorCatalogCode, operationId?: string): ProfileRefusal {
   return { state: "refused", code, message: operatorFailureSentence(code), ...(operationId === undefined ? {} : { operationId }) };
@@ -28,7 +26,6 @@ export function cancelling(operationId?: string, busyCounts?: ProfileBusyCounts)
   };
 }
 
-export type SignIn = { at: ReturnType<typeof IsoInstantSchema.parse>; login?: RelayLogin };
 
 export function retainOnboardingBrowserFailure(error: unknown): never {
   if (!hasUnprovedSourceClosure(error) && !(error instanceof ProfileSessionRefusedError && error.code === "BROWSER_CLOSURE_UNPROVED")) throw error;
@@ -60,7 +57,7 @@ export function storeFor(ctx: SessionContext, profileId: string, capability = ad
 }
 
 export function accountOf(ctx: SessionContext, row: ProfileRegistryRow): ProfileAccount {
-  return profileAccount(row, ctx.verifiers.identify, storeFor(ctx, row.profileId).read().entries.ucpathUserId?.value);
+  return profileAccount(row, storeFor(ctx, row.profileId).read().entries.ucpathUserId?.value);
 }
 
 export function releaseOrdinary(ctx: SessionContext, profileId: string): void {
@@ -107,7 +104,8 @@ export function requireSession(ctx: SessionContext, token: string): { profileId:
   }
   const row = current.profiles.find(entry => entry.profileId === session.profileId);
   if (current.activeProfileId !== session.profileId || current.sessionGeneration !== session.epoch
-    || row?.lifecycle !== "ready" || row.relayEmail === undefined || row.credentialState !== "saved" || row.registration.onboardingCompletion === undefined
+    || row?.lifecycle !== "ready" || row.credentialState !== "saved"
+    || (row.registration.onboardingCompletion === undefined && !row.registration.workspace)
     || ctx.commitHolds.has(session.profileId)
     || ctx.admission.machine.readProfileOperations().some(operation => operation.kind === "logout" ? operation.phase !== "complete"
       : operation.profileId === session.profileId && (operation.kind === "sign-up" || operation.commit !== undefined))) {
@@ -119,13 +117,6 @@ export function requireSession(ctx: SessionContext, token: string): { profileId:
   return session;
 }
 
-export function checkLoginPassword(ctx: SessionContext, profileId: string, password: string, at: string): boolean {
-  const nowMs = Date.parse(at);
-  if (ctx.verifiers.locked(profileId, nowMs)) return false;
-  if (ctx.verifiers.passwordMatches(profileId, password)) return true;
-  ctx.verifiers.recordFailure(profileId, nowMs);
-  return false;
-}
 
 export function openLogout(ctx: SessionContext, profileId: string): LogoutOperation | undefined {
   return readOperations(ctx).find((operation): operation is LogoutOperation => operation.kind === "logout" && operation.profileId === profileId && operation.phase !== "complete");
@@ -141,4 +132,21 @@ export function quiescence(ctx: SessionContext, profileId: string): "idle" | "bu
   } catch {
     return "uncertain";
   }
+}
+
+export function changeDetails(ctx: SessionContext, token: string, change: ProfileDetailsChange): { readonly state: "changed"; readonly account: ProfileAccount } | ProfileRefusal {
+  ctx.admission.assertWritable();
+  ctx.admission.lifetime.assertRuntimeAvailable();
+  const checked = profileDetailsPatch(change);
+  if ("refused" in checked) return refusal(checked.refused);
+  return withProfileLock(ctx.machineRoot, () => {
+    const session = requireSession(ctx, token);
+    if ("state" in session) return session;
+    const row = ctx.registry.read().profiles.find(entry => entry.profileId === session.profileId);
+    if (row === undefined) return refusal("PROFILE_AUTHORITY_UNAVAILABLE");
+    if (row.registration.workspace && (change.name !== undefined || change.initials !== undefined)) return refusal("PROFILE_DISPLAY_NAME_REFUSED");
+    const account = accountOf(ctx, { ...row, ...checked.patch });
+    ctx.registry.update(session.profileId, checked.patch);
+    return { state: "changed", account };
+  });
 }

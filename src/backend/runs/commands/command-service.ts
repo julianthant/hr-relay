@@ -35,6 +35,8 @@ export interface DashboardCommandServiceDeps {
   readonly commandNotices?: Pick<NotificationInbox, "record">;
 }
 
+type StartRequest = Extract<CommandRequest, { family: "start" }>;
+
 export interface DashboardCommandService {
   execute(input: unknown): CommandResult;
 
@@ -45,10 +47,11 @@ export interface DashboardCommandService {
   completeConsumed(request: CommandRequest, result: CommandResult): Promise<CommandResult>;
 
   publish(input: unknown, result: CommandResult): void;
+
+  readonly heldStart: (commandId: string) => StartRequest | undefined;
 }
 
 export { deriveBulkChildCommandId } from "../../../rules/commands/command-groups.js";
-
 
 const SPANLESS_RUN_TYPES = new Set([
   "pause", "resume", "rename", "bump", "cancel", "delete",
@@ -63,7 +66,7 @@ const CAPACITY_AFTER_COMMIT = {
   "recover-run": "none",
   "resolve-gate": "publish",
   "resolve-workbook-reference-row": "publish",
-  "enqueue-intake-manifest": "publish",
+  "enqueue-intake-manifest": "none",
   "recheck-write": "publish",
   "resolve-write-absent": "publish",
   "fail-read-back": "publish",
@@ -107,6 +110,7 @@ const CAPACITY_AFTER_COMMIT = {
   "notification-snooze-all": "none",
   "notification-unsnooze-all": "none",
   "notification-clear": "none",
+  "notification-read-listed": "none",
 } as const satisfies Record<CommandRequest["type"], "submit" | "publish" | "worker" | "none">;
 
 function publishProjection(update: () => void, reportFailure: DashboardCommandServiceDeps["reportProjectionFailure"]): void {
@@ -145,7 +149,7 @@ async function completeCapacity(capacity: RunWorkerCapacity, request: CapacityRe
   return workerStartup === undefined ? result : CommandResultSchema.parse({ ...result, workerStartup });
 }
 
-type CommandContext = { deps: DashboardCommandServiceDeps; inWorkflowLane: Serialize };
+type CommandContext = { deps: DashboardCommandServiceDeps; inWorkflowLane: Serialize; heldStarts: Set<StartRequest> };
 
 function executeOne(context: CommandContext, input: unknown, parentCommandId?: string): CommandResult {
   const result = context.deps.kernel.execute(input, parentCommandId);
@@ -155,7 +159,6 @@ function executeOne(context: CommandContext, input: unknown, parentCommandId?: s
 
 function needsAuthorityRefresh(request: CommandRequest) {
   return request.family === "start" || request.family === "gate"
-    || (request.family === "intake" && request.type === "enqueue-intake-manifest")
     || (request.family === "run" && (request.type === "retry" || request.type === "resolve-workbook-reference-row"));
 }
 
@@ -218,16 +221,31 @@ function submitRequest(context: CommandContext, request: CommandRequest): Comman
   const capacity = deps.startWorkerCapacity;
   const key = needsWorkerCapacity(request) ? capacity?.workflowOf(request) : undefined;
   if (request.family === "start") {
-    return submitStart(context, request, capacity, key);
+    return holdStart(context, request, () => submitStart(context, request, capacity, key));
   }
   if (capacity === undefined || key === undefined || !needsWorkerCapacity(request)) return executeOne(context, request);
   return inWorkflowLane(key, async () => completeCapacity(capacity, request, executeOne(context, request)));
 }
 
-async function submitStart(context: CommandContext, request: Extract<CommandRequest, { family: "start" }>,
+async function holdStart<Result>({ heldStarts }: CommandContext, request: StartRequest, work: () => Promise<Result>): Promise<Result> {
+  heldStarts.add(request);
+  try {
+    return await work();
+  } finally {
+    heldStarts.delete(request);
+  }
+}
+
+async function executeStart(context: CommandContext, request: StartRequest): Promise<CommandResult> {
+  const result = await context.deps.kernel.executeStart(request);
+  publish(context, request, result);
+  return result;
+}
+
+async function submitStart(context: CommandContext, request: StartRequest,
   capacity: RunWorkerCapacity | undefined, key: string | undefined) {
-  const { deps, inWorkflowLane } = context;
-  const start = async () => { const result = await deps.kernel.executeStart(request); publish(context, request, result); return result; };
+  const { inWorkflowLane } = context;
+  const start = () => executeStart(context, request);
   const result = key === undefined ? await start() : await inWorkflowLane(`start:${key}`, start);
   if (capacity === undefined || key === undefined || (result.state !== "applied" && result.state !== "already-applied")) return result;
   capacity.detach(inWorkflowLane(key, () => capacity.ensure(request, result)));
@@ -259,7 +277,6 @@ function executeChildren(context: CommandContext, request: BulkRunCommandRequest
   }
   return { results, queued, workflowOfRun };
 }
-
 
 type BulkChildren = ReturnType<typeof executeChildren>;
 
@@ -344,12 +361,13 @@ async function executeBulk(context: CommandContext, input: unknown): Promise<Bul
 }
 
 export function createDashboardCommandService(deps: DashboardCommandServiceDeps): DashboardCommandService {
-  const context = { deps, inWorkflowLane: createSerialization() };
+  const context: CommandContext = { deps, inWorkflowLane: createSerialization(), heldStarts: new Set() };
   return Object.freeze<DashboardCommandService>({
     execute: (input: unknown, parentCommandId?: string) => executeOne(context, input, parentCommandId),
     submit: input => submit(context, input),
     completeConsumed: (request, result) => completeConsumed(context, request, result),
     publish: (input, result) => publish(context, input, result),
     executeBulk: input => executeBulk(context, input),
+    heldStart: commandId => [...context.heldStarts].find(request => request.commandId === commandId),
   });
 }

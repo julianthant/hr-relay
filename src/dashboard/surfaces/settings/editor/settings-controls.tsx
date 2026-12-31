@@ -33,7 +33,7 @@ function ObjectSettingControl({ leaf, fields, raw, error, disabled, update }: Co
 function scalarHint(leaf: EditableSettingsLeafWire): string | undefined {
   if (leaf.input === "number") return leaf.unit;
   if (leaf.input === "date") return "M/D/YYYY";
-  return leaf.input === "models" ? "One model per line; order is fallback priority." : undefined;
+  return leaf.input === "models" ? "One per line, first is tried first." : undefined;
 }
 
 function scalarInputType(leaf: EditableSettingsLeafWire): "number" | "url" | "text" {
@@ -57,7 +57,7 @@ function ScalarSettingControl({ leaf, raw, error, disabled, update }: ControlPro
   }
   const requiredJobEndDate = leaf.path.startsWith("annualDates.") && leaf.path.endsWith(".jobEndDate");
   return <Field orientation="horizontal" label={settingTitle(leaf)} description={settingNote(leaf)} error={error} disabled={disabled} required={requiredJobEndDate} hint={scalarHint(leaf)} className="settings-row-field">
-    {leaf.input === "models" ? <Textarea name={leaf.path} autoComplete="off" value={raw} rows={3} placeholder="One model per line, in order" onChange={event => update(event.target.value)} />
+    {leaf.input === "models" ? <Textarea name={leaf.path} autoComplete="off" value={raw} rows={3} onChange={event => update(event.target.value)} />
       : <Input name={leaf.path} autoComplete="off" type={scalarInputType(leaf)}
         required={requiredJobEndDate}
         value={raw} min={leaf.minimum} step={leaf.input === "number" ? 1 : undefined} onChange={event => update(event.target.value)} />}

@@ -1,13 +1,12 @@
 import { WORKFLOW_MODULES, workflowQueueCapabilities } from "../../src/backend/app/registries/workflow-registry.js";
-import { assistantProposalParts, dryRunStopStep } from "../../src/backend/assistant/typed-proposals.js";
+import { assistantProposalParts, proposalStep, startEffect } from "../../src/backend/assistant/typed-proposals.js";
 import type { AuthorityDatabase } from "../../src/backend/storage/sqlite/authority-database.js";
 import { COPY_HISTORY_SEED_BUILD, type CopyHistorySeed } from "../../src/backend/storage/sqlite/isolated-history-store.js";
-import { AssistantProposalSnapshotSchema, assistantProposalDigest, type AssistantM1Settlement, type AssistantProposalSnapshot } from "../../src/models/dashboard/assistant.js";
+import { AssistantProposalOperationSchema, AssistantProposalSnapshotSchema, assistantProposalDigest, type AssistantM1Settlement, type AssistantProposalSnapshot } from "../../src/models/dashboard/assistant.js";
 import { searchPartitionDay } from "../../src/models/dashboard/search-calendar.js";
 import { WorkbookLibraryOriginSchema } from "../../src/models/dashboard/workbook-library.js";
-import { spreadsheetField } from "../../src/models/fields/workbook-fields.js";
-import { CRM_DOCUMENT_ROSTER_FIELDS } from "../../src/models/workflows/crm-doc-download/documents.js";
 import { SavedWorkbookSchema } from "../../src/models/dashboard/workbooks.js";
+import { spreadsheetField } from "../../src/models/fields/workbook-fields.js";
 import { ONBOARDING_INPUT_EXAMPLE } from "../../src/models/workflows/onboarding/input.js";
 import { deriveStableUuid } from "../../src/rules/identity/identifiers.js";
 import { canonicalJsonStringify } from "../../src/rules/validation/canonical-json.js";
@@ -51,33 +50,34 @@ function lookupOrigin({ now, profileId }: Seed) {
 }
 
 function onboardingSheet(column: string, states: readonly string[]) {
-  const fields = ["livedName", "transactionNumber", "eid", "fullName", ...CRM_DOCUMENT_ROSTER_FIELDS, "roster.notes"];
-  const headers = fields.map(id => spreadsheetField(id).label);
-  headers[headers.length - 1] = column;
+  const fields = ["livedName", "transactionNumber", "eid", "fullName", "email", "firstName", "lastName", "middleName",
+    "roster.livedFirstName", "roster.livedLastName", "roster.livedMiddleName", "roster.notes"];
+  const headers = fields.map(field => field === "roster.notes" ? column : spreadsheetField(field).label);
   const rows = demoPeople.map(([name, eid, email], index) => {
     const [last, first] = name.split(" ");
     const lived = index === 0 ? "Sammy" : first;
     return [`${lived} ${last}`, `T${String(9000001 + index).padStart(9, "0")}`, index === 0 ? "" : eid,
       `${first} ${last}`, email, first, last, "", lived, last, "", bookState(states, index)];
   });
-  return { values: [headers, ...rows], columnBindings: fields.map((fieldId, index) => ({
+  const columnBindings = fields.map((fieldId, index) => ({
     id: `column-${index}`, sourceColumn: index, sourceHeader: headers[index], fieldId, basis: "manual" as const,
-  })) };
+  }));
+  return { values: [headers, ...rows], columnBindings };
 }
 
 function seedWorkbooks(repository: Authority["workbooks"], seed: Seed): string {
   const at = seed.now.toISOString(), current = new Map<string, string>();
   for (const [name, column, states, tags, pinned, hours] of books) {
-    const mapped = name === onboardingBook[0] ? onboardingSheet(column, states) : undefined;
-    const values = mapped?.values ?? [["Name", "EID", "Email", column], ...demoPeople.map((person, index) => [...person, bookState(states, index)])];
+    const tracker = name === onboardingBook[0] ? onboardingSheet(column, states) : undefined;
+    const values = tracker?.values ?? [["Name", "EID", "Email", column], ...demoPeople.map((person, index) => [...person, bookState(states, index)])];
+    const mapping = tracker === undefined ? {} : { columnBindings: tracker.columnBindings };
     const origin = name === lookupBook[0] ? lookupOrigin(seed) : { kind: "local" as const };
-    const libraryId = demoId(name, sha256Hex(canonicalJsonStringify({ values, tags, pinned, origin, ...(mapped && { columnBindings: mapped.columnBindings }) })));
+    const libraryId = demoId(name, sha256Hex(canonicalJsonStringify({ values, tags, pinned, origin, ...mapping })));
     current.set(name, libraryId);
     if (repository.read(libraryId) === undefined) {
       const savedAt = new Date(seed.now.getTime() - hours * 3_600_000).toISOString();
       const workbook = { name, libraryId, themes: [], hasFormulas: false,
-        sheets: [{ id: "roster", name: "Roster", hidden: [], width: values[0]?.length, headerRow: 1,
-          ...(mapped && { columnBindings: mapped.columnBindings }),
+        sheets: [{ id: "roster", name: "Roster", hidden: [], width: values[0]?.length, headerRow: 1, ...mapping,
           rows: values.map((cells, index) => ({ id: `row-${index + 1}`, cells: cells.map(value => ({ value })) })) }] };
       repository.create(SavedWorkbookSchema.parse({ libraryId, version: 1, createdAt: savedAt, savedAt, workbook }), origin);
     }
@@ -128,23 +128,26 @@ function seedChat({ assistantHistory: history, assistantProposals: proposals }: 
     { kind: "bullets", items: pending.map(([name, eid]) => [{ kind: "value", value: name }, plain(" · EID "), { kind: "value", value: eid }]) }] }));
   const descriptor = WORKFLOW_MODULES.find(module => module.descriptor.id === "separations")?.descriptor;
   if (descriptor === undefined) throw new Error("docs-demo-workflow-missing");
-  const [person] = demoPeople[4], documentNumber = "4510", step = dryRunStopStep(descriptor);
+  const [person] = demoPeople[4], documentNumber = "4510";
   let issued: AssistantProposalSnapshot | undefined;
   turn("start", `Start a Separations dry run for ${person}, document ${documentNumber}.`, ({ revision: rendered, messageId }) => {
-    const base = { id: id("proposal"), profileId, conversationId, revision: rendered, renderedMessageId: id("start-reply"), sourceMessageId: messageId,
-      label: `Start ${descriptor.label}`, dryRun: true, createdAt: at,
+    const draft = { label: `Start ${descriptor.label}`, dryRun: true, effect: startEffect(descriptor, true),
       options: { browserMode: "headless" as const, captureBrowserScreenshots: false, priority: "interactive" as const },
       rows: [{ id: id("proposal-row"), ordinal: 1, title: person, display: { kind: "document" as const, documentNumber },
-        operation: { kind: "workflow-start" as const, workflowId: descriptor.id, submission: { documentNumber }, reviewed: sha256Hex("relay-docs-demo-proposal") } }] };
+        operation: AssistantProposalOperationSchema.parse({ kind: "workflow-start", workflowId: descriptor.id, submission: { documentNumber },
+          reviewed: sha256Hex("relay-docs-demo-proposal") }) }] };
+    const base = { id: id("proposal"), profileId, conversationId, revision: rendered, renderedMessageId: id("start-reply"), sourceMessageId: messageId,
+      createdAt: at, ...proposalStep(draft), options: draft.options, rows: draft.rows };
     issued = AssistantProposalSnapshotSchema.parse({ ...base, renderedDigest: assistantProposalDigest(base) });
-    return { kind: "proposal", actionId: issued.id, parts: assistantProposalParts({ label: issued.label, dryRun: issued.dryRun, options: issued.options,
-      rows: issued.rows, effect: step === undefined ? "Stops before the commit." : `Stops before the commit: ${step}.` }) };
+    return { kind: "proposal", actionId: issued.id, parts: assistantProposalParts(draft) };
   });
   if (issued !== undefined) proposals.issue(issued);
 }
 
-export function seedDemoContent(authority: Authority, seed: Seed): void {
-  seedChat(authority, seed, seedWorkbooks(authority.workbooks, seed));
+export function seedDemoContent(database: Pick<AuthorityDatabase, "authority" | "withAuthorityTransaction">, seed: Seed): void {
+  const { authority } = database;
+  const roster = database.withAuthorityTransaction(() => seedWorkbooks(authority.workbooks, seed));
+  seedChat(authority, seed, roster);
 }
 
 export function everydayHistory(now: Date, profileId: string): CopyHistorySeed {

@@ -23,11 +23,7 @@ import { EidSchema,NodeIdSchema,TraceIdSchema } from "../../../../src/rules/iden
 import { canonicalJsonStringify } from "../../../../src/rules/validation/canonical-json.js";
 import { flow } from "../../../../src/workflow-kit/flow.js";
 import { defineWorkflowDescriptor } from "../../../../src/workflow-kit/workflow.js";
-import {
-NO_INTAKE_PROJECTIONS,
-UNSTORED_CONFIG_IDENTITY,
-UNWIRED_INTAKE_PARSER,
-} from "../../../support/fixtures/intake-kernel-seams.js";
+import { UNSTORED_CONFIG_IDENTITY } from "../../../support/fixtures/intake-kernel-seams.js";
 import { HASH_A,NOW } from "../../../support/fixtures/phase1c-contract-fixtures.js";
 import { QUEUED_RUN,RUN_ID,sequentialIdFactory } from "../../../support/fixtures/phase1f-run-fixtures.js";
 import {
@@ -49,7 +45,6 @@ afterEach(async () => {
 
 const SIGNAL = new AbortController().signal;
 const WORKFLOW_ID = "retry-attempt-fixture";
-
 
 const RetryInput = z.strictObject({ emplId: EidSchema });
 const RetryCanonicalInput = defineCanonicalInput(
@@ -109,13 +104,11 @@ const retryDescriptor = defineWorkflowDescriptor({
   flow: retryFlow,
 });
 
-
 function unreachable(arm: string): () => never {
   return () => {
     throw new Error(`fixture: command arm ${arm} is not reachable from a retry`);
   };
 }
-
 
 async function harness(): Promise<Readonly<{
   database: AuthorityDatabase;
@@ -156,8 +149,7 @@ async function harness(): Promise<Readonly<{
     lifecycle: new RunRecordService({ database: authority.database, clock: authority.clock, ids: sequentialIdFactory("e"), publishQueued: () => {} }),
     appVersion: "0.1.0",
     configIdentity: UNSTORED_CONFIG_IDENTITY,
-    intakeParser: UNWIRED_INTAKE_PARSER,
-    intakeProjections: NO_INTAKE_PROJECTIONS,
+
     authority: {
       withAuthorityTransaction: (work) => authority.database.withAuthorityTransaction(work),
     },
@@ -266,7 +258,6 @@ describe("a retry re-executes an always-rerun node without colliding", () => {
     assert.equal(first.envelope.attempt, 1);
     assert.equal(retried.envelope.attempt, 2, "a retry takes the ITEM's next attempt");
     assert.equal(retried.envelope.itemId, first.envelope.itemId, "and it is the SAME logical item");
-
 
     const itemId = first.envelope.itemId;
     const beforeRetry = h.database.authority.runCheckpoints.get({ workflowId: WORKFLOW_ID, itemId, nodeId: "live-probe", attempt: 1, claimGeneration: 1 });
@@ -380,7 +371,6 @@ describe("a retry re-executes an always-rerun node without colliding", () => {
     const { first, retried } = await failThenRetry(h);
     const itemId = first.envelope.itemId;
 
-
     assert.throws(
       () => h.database.authority.runs.enqueue({
         ...queuedRun(),
@@ -398,7 +388,6 @@ describe("a retry re-executes an always-rerun node without colliding", () => {
       3,
       "the item has spent attempts 1 and 2",
     );
-
 
     const fourth = { ...queuedRun(), envelope: { ...queuedRun().envelope,
       runId: "bbbbbbbb-0009-4000-8000-000900000000", traceId: TraceIdSchema.parse("ra-090001-2222"),

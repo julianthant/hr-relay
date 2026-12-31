@@ -72,6 +72,7 @@ function launchDashboard(h: LaunchHarness, catalog: FrontendBootstrapWire | unde
     authority: {
       queueParents: envelopes => database.authority.dependencies.parents(envelopes),
       listCheckpoints: (workflowId, itemId) => database.authority.runCheckpoints.listByItem(workflowId, itemId),
+      readReplayEvent: (eventId, runId) => database.authority.timelineEvents.get(eventId, runId),
       listGateResults: runId => database.authority.gateResults.listByRun(runId),
       runStateFacts: database.authority.runStateFacts,
       listWorkerPools: () => database.authority.workerPools.list(), listRunBatches: () => database.authority.runSessions.list(),
@@ -97,7 +98,7 @@ function launchDashboard(h: LaunchHarness, catalog: FrontendBootstrapWire | unde
     workflows: catalog?.workflows ?? [{ id: h.descriptor.id, code: h.descriptor.code, label: h.descriptor.label, icon: h.descriptor.icon, categoryId: h.descriptor.category,
       descriptorFingerprint: h.descriptor.contractFingerprint, availability: { state: "available" }, role: h.workflow.role,
       start: { readiness: { scope: "workbook-sources", state: "ready" }, enqueue: h.workflow.enqueue, version: h.workflow.version, steps: h.workflow.steps,
-        inputRun: h.descriptor.surfaces.inputRun, spreadsheetIntake: false, requiredWorkbookFields: [...h.descriptor.requiredWorkbookFields] } }],
+        inputRun: h.descriptor.surfaces.inputRun, requiredWorkbookFields: [...h.descriptor.requiredWorkbookFields] } }],
   });
   const fixtures = createFixtureBff({ profile: { bootstrap, descriptorHash, day: snapshot() } });
   return { stateRoot, day, descriptorHash, projection, snapshot, fixtures };

@@ -5,7 +5,7 @@ import { isRetiredSettingsPath, SettingsPatchSchema, SettingsRuntimeStatusSchema
 import { HostConfigFactsSchema } from "../config/host-display.js";
 import {
   PROTECTED_SETTINGS_SCHEMA_HASH, ProtectedSettingsNameSchema, ProtectedSettingsReadbackSchema,
-  ProtectedStoreEntriesSchema,
+  ProtectedSettingsPresenceEntriesSchema, ProtectedStoreEntriesSchema,
 } from "../config/protected-settings.js";
 import { FingerprintSchema, PositiveIntSchema } from "../../rules/identity/ids.js";
 import {
@@ -132,3 +132,12 @@ export const EditableSettingsWireSchema = z.strictObject({
     || document.settingsFingerprint !== persisted.settingsFingerprint || document.activeConfigFingerprint !== active.configFingerprint) issue("settings runtime identity mismatch");
 });
 export type EditableSettingsWire = z.infer<typeof EditableSettingsWireSchema>;
+
+export const LaunchSettingsWireSchema = z.strictObject({
+  runtimeStatus: SettingsRuntimeStatusSchema,
+  protectedSettings: z.discriminatedUnion("state", [
+    z.strictObject({ state: z.literal("available"), entries: ProtectedSettingsPresenceEntriesSchema }),
+    z.strictObject({ state: z.literal("unknown") }),
+  ]),
+});
+export type LaunchSettingsWire = z.infer<typeof LaunchSettingsWireSchema>;

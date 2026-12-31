@@ -1,5 +1,6 @@
 import "../../../../../../src/dashboard/surfaces/shell/assistant-panel.css";
 import { AssistantReplyParts } from "../../../../../../src/dashboard/surfaces/assistant/assistant-reply-parts.js";
+import type { ReplyProposal } from "../../../../../../src/dashboard/surfaces/assistant/assistant-reply-parts-model.js";
 import { AssistantReplyPartsSchema, AssistantSessionViewSchema, type AssistantInline, type AssistantPlanStepState } from "../../../../../../src/models/dashboard/assistant.js";
 import { QueuePanel } from "../../../../../../src/dashboard/surfaces/queue/queue.js";
 import { QUEUE_STORY_DAY, QUEUE_STORY_NOW, QUEUE_STORY_WORKFLOW_LABEL, queueStoryRow } from "../../../../fixtures/dashboard/queue-row-story-surfaces.js";
@@ -17,17 +18,16 @@ const link = (label: string): AssistantInline => ({ kind: "link", label, target:
 const FAILED: AssistantInline = { kind: "failure", code: "ASSISTANT_PROPOSAL_REFUSED", text: "Failed" };
 
 const WHO = ["Sample, Avery", "Vega, Morgan", "Rivera, Alex"] as const;
-const session = (label: string, meta: string) => ({ kind: "session", runId: ID, label, meta });
-const view = (state: "running" | "failed" | "done", label: string, meta: string) => ({ runId: ID, rowRevision: 1, label, meta, state,
-  stop: state === "running" ? { runId: ID, descriptor: { kind: "command", key: "cancel", command: "cancel", label: "Cancel", expectedVersion: 1, intent: "destructive", placement: ["footer"] } } : null });
+const session = (label: string) => ({ kind: "session", runId: ID, label, meta: "Separations" });
+const view = (label: string) => ({ runId: ID, label, workflow: "Separations", target: { kind: "run", runId: ID, day: QUEUE_STORY_DAY, section: "logs" } });
 
-function scene(title: string, authored: readonly unknown[], chip?: unknown, operator?: string): Story {
+function scene(title: string, authored: readonly unknown[], chip?: unknown, { operator, proposal }: { operator?: string; proposal?: ReplyProposal } = {}): Story {
   const parts = AssistantReplyPartsSchema.parse(authored), sessions = chip === undefined ? undefined : new Map([[ID, AssistantSessionViewSchema.parse(chip)]]);
   return { title, ready: "#hub-panel-assistant", render: () => <StoryFrame>
     <div className="ml-auto flex min-h-0 w-[30rem] flex-1 flex-col">
       <section id="hub-panel-assistant" className="hub-assistant-panel" aria-label="Relay assistant"><div className="hub-panel-content"><div className="hub-thread-wrap"><div className="hub-transcript">
         {operator === undefined ? null : <div className="hub-message operator">{operator}</div>}
-        <AssistantReplyParts parts={parts} sessions={sessions} onOpen={noop} onStop={noop} />
+        <AssistantReplyParts parts={parts} proposal={proposal} sessions={sessions} onOpen={noop} />
       </div></div></div></section>
     </div>
   </StoryFrame> };
@@ -37,19 +37,18 @@ const PLAN = {
   "a-bullets": scene("numbered bullets, one yes line", [
     say(bold("Separations dry run for 3 people, saves nothing. "), plain("Four steps:")),
     list([plain("1. Look up "), value("3"), plain(" people in UCPath")], [plain("2. Check the end date against the roster")], [plain("3. Fill the separation form")], [plain("4. Stop before the commit")]),
-    say(plain("Reply yes to run all four, or tell me which to drop or change."))]),
+    say(plain("Reply yes to run all four, or tell me which to drop or change."))], undefined, { proposal: { from: 0, state: "open" } }),
 };
 
 const CHAIN = {
-  "a-meta": scene("step 2 of 4 in the chip's meta", [say(plain("Running the plan.")), session("Separations dry run", "Step 2 of 4 · Check the end date")],
-    view("running", "Separations dry run", "Step 2 of 4 · Check the end date")),
+  "a-meta": scene("the run the plan started", [say(plain("Running the plan.")), session(WHO[0])], view(WHO[0])),
 };
 
 const STOPPED = {
-  "a-chip-and-line": scene("failed chip, then one line on what is left", [
-    session("Separations dry run", "Stopped at step 3 of 4"),
+  "a-chip-and-line": scene("the started run, then one line on what is left", [
+    session(WHO[1]),
     say(FAILED, plain(": filling the separation form for "), link(WHO[1]), plain(". Steps 1 and 2 finished and saved nothing. Step 4 did not run. Want me to try step 3 again?"))],
-    view("failed", "Separations dry run", "Stopped at step 3 of 4")),
+    view(WHO[1])),
 };
 
 const ordered = (first: AssistantPlanStepState, second: AssistantPlanStepState, third: AssistantPlanStepState) => ({ kind: "plan", steps: [
@@ -57,15 +56,14 @@ const ordered = (first: AssistantPlanStepState, second: AssistantPlanStepState, 
   { runs: [plain("Dry run Separations")], state: second },
   { runs: [plain("Look up people")], state: third },
 ] });
-const dryRunMeta = "Step 2 of 3 · Dry run Separations";
 const ORDERED = {
   plan: scene("read completed and one dry run awaiting yes", [ordered("done", "waiting-for-yes", "pending"),
-    say(plain("Reply yes to approve these steps."))]),
-  progress: scene("the second step is running", [ordered("done", "running", "pending"), session("Dry run Separations", dryRunMeta)],
-    view("running", "Dry run Separations", dryRunMeta), "yes"),
+    say(plain("Reply yes to approve these steps."))], undefined, { proposal: { from: 0, state: "open" } }),
+  progress: scene("the second step is running", [ordered("done", "running", "pending"), session(WHO[0])], view(WHO[0]), { operator: "yes" }),
   stopped: scene("the second step stopped and the third was skipped", [ordered("done", "failed", "skipped"),
-    say(plain("Step 2 Dry run Separations: Stopped."))]),
-  retry: scene("retry finishes the remaining lookup", [ordered("done", "done", "done"), say(plain("1 found."))], undefined, "retry"),
+    say(plain("Run failed."))]),
+  failed: scene("the run of the second step has failed and the plan has not closed yet", [ordered("done", "running", "pending"), session(WHO[0])], view(WHO[0])),
+  retry: scene("retry finishes the remaining lookup", [ordered("done", "done", "done"), say(plain("1 found."))], undefined, { operator: "retry" }),
 };
 
 const DEPENDENT = {
@@ -79,7 +77,7 @@ const DUPLICATE = {
   "a-skipped-beside-rows": scene("the skipped row stays in the list", [
     say(bold("Person Lookup for 3 people, saves nothing.")), list([link(WHO[0]), plain(" · EID "), value("10101010")], [link(WHO[1]), plain(" · EID "), value("20202020")], [link(WHO[2]), plain(" · Skipped: already filed 11/24")]),
     say(plain("Reply yes to run the first 2. The third is skipped.")),
-  ]),
+  ], undefined, { proposal: { from: 0, state: "open" } }),
 };
 
 const PREFLIGHT = {
@@ -91,7 +89,7 @@ const PREFLIGHT = {
 function activity(title: string, surfaces: ReturnType<typeof queueStoryRow>[]): Story {
   return { title, render: () => <StoryFrame><main className="flex min-h-0 flex-1 flex-col"><div className="dashboard-panel-columns">
     <div className="dashboard-queue-column"><h1 className="sr-only">{QUEUE_STORY_WORKFLOW_LABEL} queue</h1>
-      <QueuePanel surfaces={surfaces} outcomes={new Map()} panel={{ day: QUEUE_STORY_DAY, isToday: true, panelLabel: QUEUE_STORY_WORKFLOW_LABEL }}
+      <QueuePanel surfaces={surfaces} outcomes={new Map()} panel={{ panelLabel: QUEUE_STORY_WORKFLOW_LABEL }}
         state={{ openWells: new Set(), nowIso: QUEUE_STORY_NOW, panelWorkflowId: "person-lookup" }} handlers={{ onSelect: noop }}
         actionsOf={surface => surface.actions} workflowLabelOf={() => QUEUE_STORY_WORKFLOW_LABEL} /></div>
     <div className="dashboard-log-column" />

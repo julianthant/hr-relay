@@ -16,7 +16,7 @@ export const UCPATH_HIRE_STAGED = PageStateIdSchema.parse("ucpath.hire.staged");
 export const UcpathHireIdentitySchema = z.strictObject({ employee: HireEmployeeSchema, expectedName: z.string().min(1) });
 export type UcpathHireIdentity = z.infer<typeof UcpathHireIdentitySchema>;
 export const UcpathHireQuerySchema = UcpathHireIdentitySchema.extend({
-  mode: UcpathHireModeSchema, emplId: EidSchema.nullable(),
+  mode: UcpathHireModeSchema, emplId: EidSchema.nullable(), reviewedTransactionIds: z.array(UcpathTransactionReceiptSchema).min(1).optional(),
 }).refine(value => isHireNameForm(value.employee, value.expectedName))
   .refine(value => value.mode === "rehire" ? value.emplId !== null : value.emplId === null);
 export const UcpathHireTargetSchema = UcpathHireQuerySchema.safeExtend({

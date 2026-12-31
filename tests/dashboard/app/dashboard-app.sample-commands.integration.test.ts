@@ -2,6 +2,7 @@
 import assert from "node:assert/strict";
 import { act, createElement, useState, type ReactNode } from "react";
 import { afterEach, it, vi } from "vitest";
+import { z } from "zod";
 import { DashboardApp } from "../../../src/dashboard/app/dashboard-app.js";
 import { DashboardAccessContext } from "../../../src/dashboard/state/client-context-model.js";
 import { DASHBOARD_MAIN_REGION_ID } from "../../../src/dashboard/surfaces/settings/settings-model.js";
@@ -35,6 +36,7 @@ async function mount(
   environment: () => Promise<DashboardEnvironment>,
   history?: ReturnType<typeof assistantHistoryServer>,
   accessWrapper?: (dashboard: ReactNode) => ReactNode,
+  day = FIXTURE_DAY_WIRE,
 ) {
   const { app } = createFixtureBff();
   if (history === undefined) {
@@ -61,7 +63,7 @@ async function mount(
     },
     assistantModelPreference: async () => ({ ...await fixture.assistantModelPreference!(), profileId: history.profileId }),
   }), environment, subscribeDay(input: Parameters<typeof fixture.subscribeDay>[0]) {
-    input.onDay(DashboardDayWireSchema.parse({ ...FIXTURE_DAY_WIRE, queueSurfaces: FIXTURE_DAY_WIRE.queueSurfaces.map(row => row.runId !== FIXTURE_IDS.runningRun ? row : {
+    input.onDay(DashboardDayWireSchema.parse({ ...day, queueSurfaces: day.queueSurfaces.map(row => row.runId !== FIXTURE_IDS.runningRun ? row : {
       ...row,
       ...(accessWrapper === undefined ? {} : { runNumber: { state: "absent", reason: "Unnumbered synthetic run" } }),
       actions: [...row.actions.filter(action => action.key !== "pause" && (accessWrapper === undefined || action.key !== "rename")), { kind: "command", key: "pause", command: "pause", label: "Pause", expectedVersion: row.rowRevision,
@@ -111,11 +113,11 @@ it("keeps queue and notification navigation local in a sample with all writes bl
   assert.ok(pause);
   assert.ok(pause.disabled);
   await click(pause);
-  assert.match(document.body.textContent ?? "", /Sample dashboard is read-only/u);
+  assert.doesNotMatch(document.querySelector('[aria-label="Queue header"]')?.textContent ?? "", /Read-only/u);
   const bell = document.querySelector<HTMLButtonElement>('button[aria-label="Notifications, 1 unread"]');
   assert.ok(bell);
   await click(bell);
-  for (const label of ["Mark all read", "Mark as read", "Clear notification", "Clear all"]) {
+  for (const label of ["Mark all read", "Erase", "Clear all"]) {
     const control = button(label);
     assert.ok(control.disabled, label);
     await click(control);
@@ -137,22 +139,44 @@ it("leaves queue controls blocked until an installed environment recovers", asyn
     assert.ok(node);
     return node;
   };
+  const count = (node: Element | null) => node?.textContent?.match(/Dashboard environment is unavailable\./gu)?.length ?? 0;
+  const sentences = () => count(document.body) - count(document.querySelector("#hub-shell-assistant[hidden]"));
   assert.ok(pause().disabled);
+  assert.equal(sentences(), 0, "loading is not a failure");
   assert.equal(writes.length, 0);
   await act(async () => pending.reject(new DashboardClientError({ kind: "network", message: "Synthetic environment failure" })));
   assert.ok(pause().disabled);
-  const alert = [...document.querySelectorAll('[role="alert"]')].find(node => node.textContent?.includes("Couldn't read which environment is open."));
+  assert.equal(sentences(), 1);
+  const alert = [...document.querySelectorAll('[role="alert"]')].find(node => node.textContent?.includes("Dashboard environment is unavailable."));
   assert.ok(alert);
   const retry = alert.querySelector<HTMLButtonElement>("button");
   assert.ok(retry);
   await click(retry);
   await vi.waitFor(() => assert.equal(pause().disabled, false));
+  assert.equal(sentences(), 0);
   await click(pause());
   await vi.waitFor(() => assert.ok(writes.some(path => path.includes("command"))));
 });
 
+it("keeps the Assistant locked without a notice while the environment is still loading", async () => {
+  const writes = await mount(() => Promise.withResolvers<DashboardEnvironment>().promise);
+  const launcher = document.querySelector<HTMLButtonElement>("[data-assistant-launcher]");
+  assert.ok(launcher);
+  await click(launcher);
+  const panel = await vi.waitFor(() => {
+    const node = document.querySelector("#hub-panel-assistant");
+    assert.ok(node);
+    assert.ok(node.querySelector("textarea"));
+    return node;
+  });
+  assert.ok(panel.querySelector("textarea")?.disabled);
+  assert.ok(button("New chat").disabled);
+  assert.doesNotMatch(panel.textContent ?? "", /still loading|unavailable|read-only|Open Settings/iu);
+  assert.deepEqual(writes, []);
+});
+
 it("keeps existing Assistant history navigable without creating, selecting or editing durable history", async () => {
-  let now = Date.parse("2026-08-03T17:00:00Z");
+  let now = Date.now();
   const history = assistantHistoryServer(undefined, () => new Date(now).toISOString());
   try {
     const first = "11111111-1111-4111-8111-111111111111";
@@ -172,8 +196,9 @@ it("keeps existing Assistant history navigable without creating, selecting or ed
     assert.ok(button("New chat").disabled);
     const composer = document.querySelector<HTMLTextAreaElement>("#hub-panel-assistant textarea");
     assert.ok(composer?.disabled);
-    assert.match(document.querySelector("#hub-panel-assistant")?.textContent ?? "", /Sample dashboard is read-only/u);
-    await vi.waitFor(() => assert.ok(button("View connection settings")));
+    const reason = [...document.querySelectorAll("#hub-panel-assistant .sr-only")].map(node => node.textContent);
+    assert.ok(reason.includes("Sample dashboard is read-only."));
+    assert.doesNotMatch(document.querySelector("#hub-panel-assistant")?.textContent ?? "", /Open Settings/u);
     await click(button("History"));
     const row = [...document.querySelectorAll<HTMLButtonElement>(".hub-chat-open")].find(node => node.textContent?.includes("Synthetic first chat"));
     assert.ok(row);
@@ -214,10 +239,13 @@ function runActionButton(label: string): HTMLButtonElement {
   return control;
 }
 
-async function openRunDialog(triggerLabel: string) {
+async function openRunDialog(triggerLabel: string, focus: "button" | "row" = "button") {
   const trigger = runActionButton(triggerLabel);
   assert.equal(trigger.disabled, false);
-  trigger.focus();
+  const origin = focus === "row" ? trigger.closest("[data-demo-row-id]")?.querySelector<HTMLElement>("[data-queue-open]") : trigger;
+  assert.ok(origin);
+  await act(async () => origin.focus());
+  assert.ok(document.activeElement === origin);
   await click(trigger);
   return vi.waitFor(() => {
     const dialog = document.querySelector<HTMLElement>('[role="dialog"]');
@@ -257,7 +285,7 @@ it.each([
     const help = button("What a name does");
     assert.ok(dialog.contains(help));
     await click(help);
-    assert.match(dialog.textContent ?? "", /It appears on the queue row and in the Run Panel/u);
+    assert.match(dialog.textContent ?? "", /Only changes the name shown in Relay\./u);
     await fillName(field, "Abandoned rename");
   }
   const staleSubmit = button(submit);
@@ -284,4 +312,95 @@ it.each([
   assert.deepEqual([...writes], []);
   await click(button(submit));
   await vi.waitFor(() => assert.equal(writes.filter(path => path.includes("command")).length, 1));
+});
+
+it.each([
+  { trigger: "Pause", submit: "Confirm pause", rename: false },
+  { trigger: "Rename run", submit: "Save the name", rename: true },
+])("dismisses $trigger opened with row focus on access loss and requires a fresh action after recovery", async ({ trigger, submit, rename }) => {
+  const recovery = Promise.withResolvers<"installed">();
+  let revoke: (() => void) | undefined;
+  function Access({ children }: { children: ReactNode }) {
+    const [value, setValue] = useState<"installed" | "unavailable">("installed");
+    revoke = () => {
+      setValue("unavailable");
+      void recovery.promise.then(setValue);
+    };
+    return createElement(DashboardAccessContext.Provider, { value }, children);
+  }
+  const writes = await mount(async () => INSTALLED, undefined, dashboard => createElement(Access, { children: dashboard }));
+  const dialog = await openRunDialog(trigger, "row");
+  const original = rename ? renameField(dialog).value : undefined;
+  if (rename) await fillName(renameField(dialog), "Abandoned rename");
+  const staleSubmit = button(submit);
+  assert.equal(staleSubmit.disabled, false);
+  assert.ok(revoke);
+  await act(async () => revoke?.());
+  assert.ok(runActionButton(trigger).disabled);
+  assert.equal(document.querySelector('[role="dialog"]') === null, true);
+  await click(staleSubmit);
+  assert.deepEqual([...writes], []);
+  await vi.waitFor(() => assert.equal(document.activeElement === document.getElementById(DASHBOARD_MAIN_REGION_ID), true));
+
+  await act(async () => {
+    recovery.resolve("installed");
+    await recovery.promise;
+  });
+  assert.equal(document.querySelector('[role="dialog"]') === null, true);
+  await click(staleSubmit);
+  assert.deepEqual([...writes], []);
+  const fresh = await openRunDialog(trigger);
+  if (rename) {
+    assert.equal(renameField(fresh).value, original);
+    await fillName(renameField(fresh), "Fresh rename");
+  }
+  assert.deepEqual([...writes], []);
+  await click(button(submit));
+  await vi.waitFor(() => assert.equal(writes.filter(path => path.includes("command")).length, 1));
+});
+
+const rerunSource = FIXTURE_DAY_WIRE.queueSurfaces.find(row => row.runId === FIXTURE_IDS.failedRun);
+assert.ok(rerunSource);
+const RERUN_LINK = { runId: rerunSource.runId, expectedVersion: rerunSource.rowRevision, traceId: rerunSource.traceId };
+
+function rerunSubtitle(): string | null | undefined {
+  const described = document.querySelector('[role="dialog"]')?.getAttribute("aria-describedby");
+  return described ? document.getElementById(described)?.textContent : undefined;
+}
+
+function linkedView(): Record<string, unknown> {
+  return z.record(z.string(), z.unknown()).parse(JSON.parse(new URLSearchParams(window.location.search).get("view") ?? "null"));
+}
+
+const startRequests = (writes: readonly string[]) => writes.filter(path => /commands|start-plans/u.test(path));
+
+it.each(["failed", "interrupted", "done"] as const)("never shows a queued event under Rerun of a %s source or puts it in the link", async status => {
+  const day = DashboardDayWireSchema.parse({ ...FIXTURE_DAY_WIRE, queueSurfaces: FIXTURE_DAY_WIRE.queueSurfaces.map(row =>
+    row.runId === rerunSource.runId ? { ...row, status, title: "Run queued" } : row) });
+  const writes = await mount(async () => ({ ...INSTALLED, scenario: "everyday" }), undefined, undefined, day);
+  const row = document.querySelector(`[data-demo-row-id="${rerunSource.runId}"]`);
+  assert.match(row?.textContent ?? "", /Run queued/u);
+  const trigger = row?.querySelector<HTMLButtonElement>('button[aria-label="Rerun"]');
+  assert.ok(trigger);
+  await click(trigger);
+  await vi.waitFor(() => assert.equal(rerunSubtitle(), "Person Lookup"));
+  assert.deepEqual(linkedView().launchRerun, RERUN_LINK);
+  assert.deepEqual(startRequests(writes), []);
+});
+
+it.each([
+  { link: "the served run", source: {}, subtitle: "Person Lookup · EID 10555001" },
+  { link: "a run that has changed", source: { expectedVersion: rerunSource.rowRevision + 1 }, subtitle: "Person Lookup" },
+  { link: "another trace", source: { traceId: "another-trace" }, subtitle: "Person Lookup" },
+  { link: "a run outside the Queue", source: { runId: "00000000-0000-4000-8000-00000000abcd" }, subtitle: "Person Lookup" },
+])("names a Rerun link to $link from the Queue and ignores its old label", async ({ source, subtitle }) => {
+  const writes = await mount(async () => ({ ...INSTALLED, scenario: "everyday" }));
+  const view = JSON.stringify({ launchRerun: { ...RERUN_LINK, ...source, label: "Example, Robin · Run queued" } });
+  await act(async () => {
+    window.history.pushState({ hrDashboardRouteCursor: 1 }, "", `?${new URLSearchParams({ day: FIXTURE_DAY_WIRE.day, start: "1", view }).toString()}`);
+    window.dispatchEvent(new PopStateEvent("popstate"));
+  });
+  await vi.waitFor(() => assert.equal(rerunSubtitle(), subtitle));
+  assert.doesNotMatch(document.querySelector('[role="dialog"]')?.textContent ?? "", /Example, Robin|Run queued/u);
+  assert.deepEqual(startRequests(writes), []);
 });

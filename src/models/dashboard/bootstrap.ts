@@ -55,12 +55,12 @@ export type WorkflowStartReadiness = z.infer<typeof WorkflowStartReadinessSchema
 
 export const WorkflowStartWireSchema = z.strictObject({
   readiness: WorkflowStartReadinessSchema,
+  liveHold: z.literal("Oath Upload requires a dry run").optional(),
   summary: z.string().min(1).optional(),
   enqueue: EnqueuePolicySchema,
   version: PositiveIntSchema,
   inputRun: InputRunSurfaceSchema.optional(),
   uploadRun: UploadRunSurfaceSchema.optional(),
-  spreadsheetIntake: z.boolean(),
   requiredWorkbookFields: z.array(z.string().min(1)).refine(ids => new Set(ids).size === ids.length),
   workbookReference: WorkbookFieldRequirementSchema.optional(),
   workbookCheck: WorkbookCheckRequirementSchema.optional(),

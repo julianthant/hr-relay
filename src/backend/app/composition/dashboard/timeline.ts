@@ -1,6 +1,5 @@
 import { randomUUID } from "node:crypto";
 import { DEBUG_EVENT_RETENTION_DAYS, EVENT_STREAM_RETENTION_DAYS } from "../../../../models/events/retention.js";
-import { ArtifactRefSchema } from "../../../../models/artifacts/artifacts.js";
 import { localDatePart } from "../../../../rules/time/clock.js";
 import type { createOperatorProjection } from "./queue.js";
 import type { Clock } from "../../../../rules/time/clock.js";
@@ -14,7 +13,6 @@ import { type StartupCleanup } from "./runtime-contracts.js";
 import { createDiagnosticRetentionSweep, type DiagnosticRetentionSweepDependencies } from "../../../logs/diagnostics/diagnostic-retention.js";
 import type { DebugEventEmitter } from "../../../logs/debug-events.js";
 import type { RuntimeAdmission } from "../../../storage/admission/admission.js";
-import { inspectArtifactDeletionFile } from "../../../storage/artifacts/content-addressed-artifact-writer.js";
 import { startStartupObservation } from "./startup-observation.js";
 import { initializeDashboardReadModel } from "./read-model.js";
 import { yieldToTimersAndRequests } from "./startup-turn.js";
@@ -24,53 +22,60 @@ const RETENTION_SWEEP_MS = 24 * 60 * 60 * 1000;
 
 export const GATE_PARK_WATCH_MS = 1_000;
 
-type TimelineInput = { database: AuthorityDatabase; clock: Clock; loggingRepository: Parameters<typeof createNoteTimelineWriter>[0]["repository"];
+type TimelineInput = { firstResponse?: Promise<void>; database: AuthorityDatabase; clock: Clock; loggingRepository: Parameters<typeof createNoteTimelineWriter>[0]["repository"];
   projection: ReturnType<typeof createOperatorProjection>; startupCleanups: StartupCleanup[]; admission: RuntimeAdmission;
-  readLanes?: DashboardReadLanes; logs?: Pick<LogWriter, "ready" | "committedRevision" | "onTimelineCommitted">;
+  readLanes?: DashboardReadLanes;
+  logs?: Pick<LogWriter, "ready" | "committedRevision" | "onTimelineCommitted"> & Partial<Pick<LogWriter, "onPruneDeferred">>;
   lifecycle: DiagnosticRetentionSweepDependencies["lifecycle"]; debugEvents: DebugEventEmitter };
 
-function scheduleRetention({ database, clock, startupCleanups, admission, lifecycle, debugEvents }: TimelineInput) {
+function scheduleRetention({ database, clock, startupCleanups, lifecycle, debugEvents, firstResponse, logs }: TimelineInput) {
   const cutoff = (days: number) => localDatePart(new Date(clock.nowMs() - days * 24 * 60 * 60 * 1000));
   const pruneLogs = () => { database.authority.timelineEvents.pruneLogs({
     timelineBefore: cutoff(EVENT_STREAM_RETENTION_DAYS), debugBefore: cutoff(DEBUG_EVENT_RETENTION_DAYS) }); };
-  pruneLogs();
-
   const reportRetentionFailure = (area: string) => debugEvents.emit({
     category: "boot", phase: "failed", correlationId: randomUUID(), area, reason: "purge-failed",
   });
+  const unsubscribe = logs?.onPruneDeferred?.(() => { reportRetentionFailure("log-retention"); });
+  if (unsubscribe !== undefined) startupCleanups.push(unsubscribe);
+  pruneLogs();
   const retention = createDiagnosticRetentionSweep({ authority: database.authority, clock, lifecycle });
-  const sweepDiagnostics = () => {
+  let pending = true;
+  let stopped = false;
+  let running = false;
+  const sweepDiagnostics = async () => {
+    if (stopped || running) return;
+    pending = false;
+    running = true;
     try {
-      const { purged } = database.custody.sweepOrdinaryDiagnostics(clock.now().toISOString());
-      const eligible = purged.filter(bundleId => {
-        const bundle = database.authority.diagnosticBundles.get(bundleId);
-        if (bundle === undefined) throw new Error(`diagnostic-retention-bundle-missing: ${bundleId}`);
-        for (const attachment of bundle.attachments) {
-          try {
-            inspectArtifactDeletionFile(admission, ArtifactRefSchema.parse({ id: attachment.artifactId,
-              sha256: attachment.digest, bytes: attachment.byteLength, mediaType: attachment.mediaType }));
-          } catch (error) {
-            if (error instanceof Error && "code" in error && error.code === "ENOENT") continue;
-            throw error;
-          }
-          return false;
-        }
-        return true;
-      });
-      retention.sweep(eligible);
+      const instant = clock.now().toISOString();
+      const purgeRow = (id: string) => { retention.sweep([id], instant); };
+      let turn = database.custody.sweepOrdinaryDiagnostics(instant, { purgeRow });
+      for (;;) {
+        if (turn.failed.length) reportRetentionFailure("diagnostic-retention");
+        if (!turn.next) return;
+        await yieldToTimersAndRequests();
+        if (stopped) return;
+        turn = database.custody.sweepOrdinaryDiagnostics(instant, { after: turn.next, purgeRow });
+      }
     } catch {
       reportRetentionFailure("diagnostic-retention");
+    } finally {
+      running = false;
     }
   };
-  sweepDiagnostics();
+  const cancel = () => { stopped = true; };
+  const initial = () => {
+    if (pending) void sweepDiagnostics();
+  };
+  if (firstResponse) void firstResponse.then(initial);
+  else initial();
   const diagnosticRetentionTimer = setInterval(() => {
     try { pruneLogs(); } catch { reportRetentionFailure("log-retention"); }
-    sweepDiagnostics();
+    void sweepDiagnostics();
   }, RETENTION_SWEEP_MS);
   diagnosticRetentionTimer.unref();
-  startupCleanups.push(() => clearInterval(diagnosticRetentionTimer));
-
-  return diagnosticRetentionTimer;
+  startupCleanups.push(cancel, () => clearInterval(diagnosticRetentionTimer));
+  return { diagnosticRetentionTimer, cancel };
 }
 
 function timelineState({ database, clock, logs }: TimelineInput) {
@@ -185,16 +190,15 @@ function ingestPending({ logs, projection }: TimelineInput, state: TimelineState
 export async function composeDashboardTimeline(input: TimelineInput) {
   const { database, clock, loggingRepository, projection, startupCleanups, admission, readLanes } = input;
   const noteWriter = createNoteTimelineWriter({ repository: loggingRepository, clock });
-  const diagnosticRetentionTimer = scheduleRetention(input);
+  const { diagnosticRetentionTimer, cancel } = scheduleRetention(input);
   const state = timelineState(input);
   const fold = startStartupObservation("timeline-fold");
   if (readLanes?.model === undefined) await projection.rebuildFromAuthority(yieldToTimersAndRequests);
   else await initializeDashboardReadModel(readLanes.model, projection);
   const initialHealth = projection.health();
   fold?.(initialHealth.state === "degraded" ? "failed" : "completed");
-  if (initialHealth.state === "degraded") {
+  if (initialHealth.state === "degraded")
     throw new Error(`dashboard refused to start over a degraded projection: ${initialHealth.lastError ?? "unknown"}`);
-  }
   projection.rebuildFromTimeline();
   const lanes = readLanes ?? createDashboardReadHost({ admission, database, clock, lanes: ["navigation"] });
   const { startRead, stopping } = backgroundRead(input, state, lanes, check);
@@ -221,6 +225,7 @@ export async function composeDashboardTimeline(input: TimelineInput) {
   };
   const stopTimeline = async () => {
     state.stopped = true;
+    cancel();
     unsubscribe?.();
     clearImmediate(state.scheduledCheck);
     state.scheduledCheck = undefined;

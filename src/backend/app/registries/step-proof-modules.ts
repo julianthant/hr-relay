@@ -1,4 +1,5 @@
 import type { AnyWorkflowDefinition, WorkflowModule } from "../../../workflow-kit/workflow-definition.js";
+import { assertRowSelection } from "../../../workflow-kit/validation/row-selection.js";
 import type { AnyWorkflowDescriptor } from "../../../workflow-kit/workflow.js";
 import { WORKFLOW_REGISTRATIONS } from "../../../workflows/registry.js";
 import { CHILD_ONLY_WORKFLOW_MODULES, composeRegisteredWorkflow, WORKFLOW_MODULES } from "./workflow-registry.js";
@@ -7,6 +8,7 @@ export const STEP_PROOF_MODULES: readonly WorkflowModule[] = Object.freeze(WORKF
   .flatMap(({ proofs }): readonly { readonly definition: AnyWorkflowDefinition; readonly order: number }[] => proofs)
   .toSorted((left, right) => left.order - right.order)
   .map(({ definition }) => composeRegisteredWorkflow(definition)));
+for (const { descriptor } of STEP_PROOF_MODULES) assertRowSelection(descriptor);
 const registeredIds = [...WORKFLOW_MODULES, ...CHILD_ONLY_WORKFLOW_MODULES, ...STEP_PROOF_MODULES].map(({ descriptor }) => String(descriptor.id));
 if (new Set(registeredIds).size !== registeredIds.length) {
   throw new Error("step proof ids repeat or equal a registered workflow id");

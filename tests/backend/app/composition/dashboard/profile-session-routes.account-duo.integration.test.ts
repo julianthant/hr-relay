@@ -5,25 +5,31 @@ import { it } from "vitest";
 import { composeDashboardApplication } from "../../../../../src/backend/app/composition/dashboard/compose.js";
 import { rebuildRuntimeIsolation } from "../../../../../src/backend/app/config/runtime-isolation.js";
 import { WireErrorSchema } from "../../../../../src/models/dashboard/primitives.js";
-import { ProfileDuoKeyChangeResponseSchema, ProfileDuoKeysReadSchema } from "../../../../../src/models/profiles/public-profile.js";
+import { ProfileDuoKeyChangeResponseSchema, ProfileDuoKeysReadSchema, PublicProfileStateSchema } from "../../../../../src/models/profiles/public-profile.js";
 import { healthyRuntimePreflightRunners } from "../../../../support/fixtures/preflight-seams.js";
-import { syntheticOnboardingDuo } from "../../../../support/helpers/admission-fixture.js";
-import { publicProfileShellFixture, readyPublicSignUp } from "../../../../support/helpers/backend/public-profile-shell.js";
+import { BOUND_FIXTURE_SIGN_IN, syntheticOnboardingDuo } from "../../../../support/helpers/admission-fixture.js";
+import { publicProfileShellFixture, seedHistoricalPerson } from "../../../../support/helpers/backend/public-profile-shell.js";
 
-type PublicPost = Awaited<ReturnType<typeof readyPublicSignUp>>["post"];
+type PublicPost = (path: string, body: unknown, credential: string) => Promise<Response>;
 
 async function withDashboard(check: (dashboard: { base: string; credential: string; post: PublicPost }) => Promise<void>) {
   const fixture = await publicProfileShellFixture();
   let runtime: Awaited<ReturnType<typeof composeDashboardApplication>> | undefined;
   try {
+    await seedHistoricalPerson(fixture.machine, BOUND_FIXTURE_SIGN_IN);
     runtime = await composeDashboardApplication({ lifetimeLock: fixture.lifetime, admission: fixture.machine, isolation: rebuildRuntimeIsolation,
       repoRoot: fixture.root, backendPortOverride: 0, onboardingDuo: syntheticOnboardingDuo(), env: {}, preflightRunnerFactory: healthyRuntimePreflightRunners });
     const base = `http://127.0.0.1:${runtime.port}`;
-    const { post, finish } = await readyPublicSignUp(base);
-    const enrolled = await finish();
-    assert.equal(enrolled.status, 200);
-    const credential = enrolled.headers.get("x-relay-session");
+    const opened = await fetch(`${base}/api/v1/profile/state`);
+    assert.equal(opened.status, 200);
+    const state = PublicProfileStateSchema.parse(await opened.json());
+    assert.ok(state.state === "active" && state.duoState === "ready");
+    const credential = opened.headers.get("x-relay-session");
     assert.ok(credential);
+    const post: PublicPost = (path, body, session) => fetch(`${base}${path}`, {
+      method: "POST", headers: { origin: base, "content-type": "application/json", "x-relay-session": session },
+      body: JSON.stringify(body),
+    });
     await check({ base, credential, post });
   } finally {
     await runtime?.stop();
@@ -34,7 +40,7 @@ async function withDashboard(check: (dashboard: { base: string; credential: stri
 
 it("admits Account and Duo mutations before parsing their request bodies", async () => {
   await withDashboard(async ({ base, credential }) => {
-    for (const path of ["/api/v1/profile/account/password", "/api/v1/profile/duo/reenrol/begin"]) {
+    for (const path of ["/api/v1/profile/account/details", "/api/v1/profile/duo/reenrol/begin"]) {
       const missingOrigin = await fetch(`${base}${path}`, { method: "POST",
         headers: { "content-type": "application/json", "x-relay-session": credential }, body: "{" });
       assert.equal(missingOrigin.status, 403, path);

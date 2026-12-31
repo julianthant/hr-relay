@@ -33,7 +33,7 @@ import { FailureTerminalizationRequestSchema, SuccessTerminalizationRequestSchem
 import { authorityIntegrityError } from "./authority-errors.js";
 import type { AuthorityRepositories } from "./authority-repositories.js";
 
-type WriteEvidence = Pick<AuthorityRepositories, "writeAttempts" | "commands" | "commandAudits">;
+type WriteEvidence = { readonly [Name in keyof Pick<AuthorityRepositories, "writeAttempts" | "commands" | "commandAudits">]: Pick<AuthorityRepositories[Name], "get"> };
 type ParkedWrite = Extract<WriteIntentRecord, { status: "parked" }>;
 type ConfirmedWrite = Extract<WriteIntentRecord, { status: "committed" }>;
 export function authenticateStoredParkedWriteRecheck(repositories: WriteEvidence, intent: ConfirmedWrite,

@@ -16,7 +16,7 @@ import type { WorkerCliLaunchSpec, WorkerProcessSpawner, WorkerSpawnRequest } fr
 import { RuntimeLifetimeLock } from "../../../storage/admission/lifetime-lock.js";
 import { type NoteTimelineWriter } from "../../../storage/events/note-timeline-writer.js";
 import type { ShutdownBackup } from "../../../storage/maintenance/shutdown-backup-launch.js";
-import type { ProfileRuntimeActivity, ProfileRuntimeLogout, ProfileRuntimeStorage } from "../../../profiles/profile-runtime.js";
+import type { AccountDeletionCommit, ProfileRuntimeActivity, ProfileRuntimeLogout, ProfileRuntimeStorage } from "../../../profiles/profile-runtime.js";
 import { startDashboardHttpServer,type DashboardHttpListener,type DashboardHttpServer } from "../../../transports/http/http-server.js";
 import { copySigninFixtureWorkspace, runtimeProfile } from "../../config/runtime-isolation.js";
 import { docsDemo, hasDocsDemoMarker } from "../../config/demo-profile.js";
@@ -29,23 +29,22 @@ export function docsDemoRegistryBinding(machine: RuntimeAdmission) {
   const registry = machine.readProfileRegistry();
   const [person] = registry.profiles;
   if (registry.profiles.length !== 1 || person === undefined || person.profileId !== registry.activeProfileId || person.firstName !== docsDemo.firstName
-    || person.lastName !== docsDemo.lastName || person.relayEmail !== docsDemo.email) throw new Error("docs-demo-profile-invalid");
+    || person.lastName !== docsDemo.lastName) throw new Error("docs-demo-profile-invalid");
   return { installationId: registry.installationId, profileId: person.profileId, epoch: registry.sessionGeneration };
 }
 
-export function docsDemoRefuses(request: Request, profileRoute = false): boolean {
-  if (request.method === "GET" || request.method === "HEAD") return false;
-  return !profileRoute || request.method !== "POST" || new URL(request.url).pathname !== "/api/v1/profile/resume";
+export function docsDemoRefuses(request: Request): boolean {
+  return request.method !== "GET" && request.method !== "HEAD";
 }
 
-export type DashboardStopFailure = Readonly<{ step: "transport-close" | "stream-close" | "loop-monitor-stop" | "worker-stop" | "read-lane-force-terminated"; cause: unknown }>;
+export type DashboardStopFailure = Readonly<{ step: "backup-note" | "transport-close" | "stream-close" | "loop-monitor-stop" | "worker-stop" | "read-lane-force-terminated"; cause: unknown }>;
 
 export interface DashboardRuntime {
   readonly shutdownRequested?: Promise<void>;
   readonly port: number;
   readonly noteWriter: NoteTimelineWriter;
   readonly notificationStatus: ReturnType<typeof createTrustNotifications>["observer"]["status"];
-  drainForLogout(): Promise<void>;
+  drainForLogout(commit?: AccountDeletionCommit): Promise<void>;
   detach(onStopFailure?: (failure: DashboardStopFailure) => void): Promise<void>;
   stop(): Promise<void>;
 }

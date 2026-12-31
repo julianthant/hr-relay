@@ -141,6 +141,10 @@
       "sha256": "d03f8e503870565735cefa6ebcd76b42fa3861e11e61d70603e40221628e7ed5"
     },
     {
+      "path": "src/dashboard/ds/theme/relay-title.woff2",
+      "sha256": "cd3e2dc3bbafa66868881812749c5fe4ab06a0fad5c0d57660e84feb29dce2c2"
+    },
+    {
       "path": "tests/support/fixtures/documents/synthetic-sample.pdf",
       "sha256": "e1b051ce61d6164f44a8cf16b65c3fb14e3786446e785c9b9d299a680e9c5e23"
     },
@@ -179,6 +183,7 @@
     "src/models/systems/ucpath/read-pending-termination-set.ts",
     "src/models/systems/ucpath/read-transaction-findings.ts",
     "src/models/systems/ucpath/search-person-org.ts",
+    "src/models/systems/ucpath/search-transactions.ts",
     "src/models/systems/ucpath/stage-paypath-work-study.ts",
     "src/models/systems/ucpath/stage-pending-termination-sweep.ts",
     "src/models/systems/ucpath/stage-termination.ts",
@@ -192,6 +197,7 @@
     "src/models/workflows/separations/match-separation-subject.ts",
     "src/models/workflows/separations/verify-identity-approval.ts",
     "src/models/workflows/separations/verify-termination-receipt.ts",
+    "src/models/workflows/ucpath-transaction-lookup/input.ts",
     "src/models/workflows/work-study/input.ts",
     "src/models/workflows/work-study/read-transaction-plan.ts",
     "src/workflows/person-lookup/workflow.ts",
@@ -524,7 +530,6 @@
         "tests/dashboard/surfaces/shell/onboarding-model.duo.test.ts",
         "tests/dashboard/surfaces/shell/onboarding-model.restart.test.ts",
         "tests/dashboard/surfaces/shell/onboarding-model.test.ts",
-        "tests/dashboard/surfaces/shell/onboarding.signup-served.integration.test.ts",
         "tests/dashboard/surfaces/shell/onboarding.test.ts",
         "tests/scripts/profiles/seed-copy.integration.test.ts",
         "tests/support/fixtures/storage/historical-incomplete-profile-fixture.ts",
@@ -842,13 +847,6 @@
       "sha256": "c879083532fe05d2db546440fe19e8c56503e3179536c7aa905abbc3987df4c0",
       "paths": [
         "tests/backend/app/composition/dashboard/profile-session-routes.login-change.integration.test.ts"
-      ]
-    },
-    {
-      "rule": "account-email",
-      "sha256": "cbb7718f6d5b016767af1fbd50931910a12bad46b4ea1a2c232d91622a4b665b",
-      "paths": [
-        "tests/dashboard/surfaces/shell/onboarding.signup-served.integration.test.ts"
       ]
     },
     {

@@ -1,7 +1,9 @@
+import type { ActivityPage } from "./activity-run-pages.js";
 import { submitWitnessWrite } from "../witness-write-client.js";
 import type { NotificationHealthSchema } from "../notification-publications.js";
 import { calendarChangeIntervalClear } from "./change-position.js";
-import { activityRunWorkflows, bindApplicationActivity, readActivityEvidence, readActivityRuns, readFailurePatternPage, type ActivityEvidenceSelection, type ActivityPage, type ActivityReadConnection } from "./activity-reads.js";
+import { activityRunWorkflows, bindApplicationActivity, readActivityRuns, readActivityEvidence, readFailurePatternPage,
+  type ActivityEvidenceSelection, type ActivityReadConnection } from "./activity-reads.js";
 import { checkQueueDaySources, listItemAttemptHistorySources, listQueueItemAttempts, readQueueDayCounts, withDashboardQueueRead,
   type QueueDayObservation, type QueueDayReadConnection } from "./queue-day-reads.js";
 import { inspectSchema, queryRunCalendar, queryRunSummaries, readRunSummaries, rebuildRunSearchIndex, registerRunSearchDeclarations, runSummaryReadPosition, summaryWorkflows, type RunSummaryReadConnection } from "./run-summary-reads.js";
@@ -12,6 +14,7 @@ import type { z } from "zod";
 import { type RunRecord } from "../../../../models/run/record.js";
 import { runIndex } from "../isolated-history-store.js";
 import { createRunSearchIndex, readFailurePatternPage as readNativeFailurePatternPage } from "../run-search-index.js";
+import { readDailyRecordsNavigation } from "../daily-records-navigation.js";
 import { createRunSummaries } from "../run-summaries.js";
 import { readAppSettings } from "../settings-storage.js";
 import { retainedDelegationManifests } from "../delegation-authority.js";
@@ -109,6 +112,7 @@ export function bindDashboard(session: SessionReader<"admission" | "assertOpen" 
     summaryWorkflows: () => summaryWorkflows(session().runSummaryConnection),
     queryRunSummaries: (query: Parameters<ReturnType<typeof createRunSummaries>["query"]>[1]) => queryRunSummaries(session().runSummaryConnection, query),
     readFailurePatternPage: (through: string, after?: Parameters<typeof readNativeFailurePatternPage>[3]) => readFailurePatternPage(session().activityReadConnection, through, after),
+    readDailyRecordsNavigation: (query: Parameters<typeof readDailyRecordsNavigation>[1]) => readDailyRecordsNavigation(session().activityReadConnection, query),
     activityRunWorkflows: () => activityRunWorkflows(session().activityReadConnection),
     readActivityRuns: (from: string, to: string, page?: ActivityPage) => readActivityRuns(session().activityReadConnection, from, to, page),
     readActivityEvidence: (input: ActivityEvidenceSelection, paged = false) => readActivityEvidence(session().activityReadConnection, input, paged),

@@ -19,10 +19,10 @@ const DebugRowSchema = z.strictObject({
   worker_id: z.string().nullable(), occurred_at: z.string(), recorded_at: z.string(), retention_date: z.string(),
   pinned: z.union([z.literal(0), z.literal(1)]), payload_json: z.string(),
 });
+const EvidencePageSchema = TimelinePageRequestSchema.extend({ replayOnly: z.literal(true).optional() });
 const EventIdSchema = z.uuid();
 const HighWaterMarkSchema = z.strictObject({ cursor: z.number().int().nonnegative() });
 
-/** Safe diagnostics contain schema-owned field names, never observed keys or values. */
 export class TimelineRecordError extends Error {}
 
 const SPAN_FIELDS = new Set(SpanEventWireSchema.options.flatMap((schema) => Object.keys(schema.shape)));
@@ -49,10 +49,8 @@ function recordFromJson(json: string): TimelineEventRecord {
   if (!parsedRecord.success) throw invalidTimelineRecord(value);
   return parsedRecord.data;
 }
-
-// Validate mirrored columns on reads; external writes can bypass SQLite checks.
 export const timelineEventFromRow = (raw: unknown): TimelineEventRecord => storedTimelineEvent(raw, false);
-/** A predecessor store (before migration 39) still holds its debug rows in the timeline, pinned ones as protected. */
+
 export const predecessorTimelineEventFromRow = (raw: unknown): TimelineEventRecord => storedTimelineEvent(raw, true);
 
 function storedTimelineEvent(raw: unknown, predecessorDebug: boolean): TimelineEventRecord {
@@ -93,7 +91,6 @@ export function debugEventFromRow(raw: unknown): TimelineEventRecord {
   return record;
 }
 
-/** Kinds that decide run or step state stay in `state.db` as run evidence; every other kind is a log row only. */
 const RUN_EVIDENCE_PAYLOAD_KINDS = [
   "operation-confirmed", "recovery-activity-started", "recovery-activity-ended", "checkpoint-recorded", "checkpoint-replayed",
   "write-parked", "workbook-write-recorded", "workbook-reference-row-selected", "failure-resolution",
@@ -101,7 +98,7 @@ const RUN_EVIDENCE_PAYLOAD_KINDS = [
 const RUN_EVIDENCE_SPAN_KINDS = ["run.queued", "gate.opened", "gate.resolved", "transaction.fenced", "data.observed"] as const;
 const RUN_EVIDENCE_KINDS = [...RUN_EVIDENCE_PAYLOAD_KINDS, ...RUN_EVIDENCE_SPAN_KINDS] as const;
 const RunEvidenceKindSchema = z.enum(RUN_EVIDENCE_KINDS);
-/** Run evidence's table: `run_evidence` from the log cutover on, the old `timeline_events` in a stopped predecessor store. */
+
 export function runEvidenceTable(database: DatabaseSync): "run_evidence" | "timeline_events" {
   return database.prepare("SELECT 1 FROM main.sqlite_schema WHERE type='table' AND name='run_evidence'").get() === undefined
     ? "timeline_events" : "run_evidence";
@@ -114,14 +111,12 @@ export const RUN_EVIDENCE_SQL = `(kind IN (${RUN_EVIDENCE_KINDS.map(kind => `'${
 export function isRunEvidence(record: Pick<TimelineAppend, "payload">): boolean {
   const { payload } = record;
   if (payload.kind === "span") {
-    // Older requeues could allocate a new attempt that the durable root alone does not prove.
     if (payload.event.t === "run.requeued") return payload.event.nextAttempt > payload.event.attempt;
     return RunEvidenceKindSchema.safeParse(payload.event.t).success || (payload.event.t === "span.ended" && payload.event.kind === "run");
   }
   return RunEvidenceKindSchema.safeParse(payload.kind).success;
 }
 
-/** Proves every predecessor log row in `state` is present, by event id and content, in its log file. */
 export function assertPredecessorLogParity(state: DatabaseSync, logs: Readonly<{ timeline: DatabaseSync; dashboard: DatabaseSync }>): void {
   const checks = [
     { table: "timeline_events", source: "SELECT * FROM main.timeline_events WHERE kind<>'operation-confirmed' ORDER BY cursor",
@@ -140,7 +135,6 @@ export function assertPredecessorLogParity(state: DatabaseSync, logs: Readonly<{
   }
 }
 
-/** Migration 39 moves debug entries out of the timeline into their own table; the change log does not capture it. */
 export const DEBUG_EVENTS_MIGRATION = deepFreeze({ version: 39, statements: [
   `CREATE TABLE debug_events (
     cursor INTEGER PRIMARY KEY AUTOINCREMENT, id TEXT NOT NULL UNIQUE,
@@ -154,16 +148,13 @@ export const DEBUG_EVENTS_MIGRATION = deepFreeze({ version: 39, statements: [
   `INSERT INTO debug_events(cursor,id,workflow,run_id,worker_id,occurred_at,recorded_at,retention_date,pinned,payload_json)
     SELECT cursor,id,workflow,run_id,worker_id,occurred_at,recorded_at,retention_date,retention_class='protected',payload_json
     FROM timeline_events WHERE kind='debug' ORDER BY cursor`,
-  // Debug cursors continue past every cursor the timeline issued, so a diagnostics cursor from before the upgrade still resumes.
   `UPDATE sqlite_sequence SET seq=(SELECT MAX(seq) FROM sqlite_sequence WHERE name IN ('timeline_events','debug_events')) WHERE name='debug_events'`,
   `INSERT INTO sqlite_sequence(name,seq) SELECT 'debug_events',seq FROM sqlite_sequence
     WHERE name='timeline_events' AND NOT EXISTS(SELECT 1 FROM sqlite_sequence WHERE name='debug_events')`,
-  // The moved rows leave no change entries: no reader re-validates a row that is no longer in the timeline.
   "DELETE FROM authority_changes WHERE table_name='timeline_events' AND json_extract(row_key,'$[0]') IN (SELECT cursor FROM debug_events)",
   "DROP TRIGGER timeline_events_change_delete",
   "DROP TRIGGER timeline_events_confirmed_retained",
   "DELETE FROM timeline_events WHERE kind='debug'",
-  // Same text as the original trigger, so an upgraded store's schema matches a fresh one.
   `CREATE TRIGGER timeline_events_confirmed_retained BEFORE DELETE ON timeline_events
 WHEN OLD.retention_class IN ('confirmed-operation','protected') AND NOT EXISTS(SELECT 1 FROM deleted_runs WHERE run_id=OLD.run_id)
 BEGIN SELECT RAISE(ABORT,'protected-timeline-owner-deletion-required'); END`,
@@ -194,7 +185,6 @@ export function timelineEventColumns(record: TimelineEventRecord) {
   return { ...timelineBaseColumns(record), cursor: record.cursor, payload_json: canonicalJsonStringify(record) };
 }
 
-/** Offline repair of a store below the log cutover, whose run evidence still lives among its timeline rows. */
 export function appendPredecessorTimelineEvent(database: DatabaseSync, input: z.input<typeof TimelineAppendSchema>): void {
   const record = TimelineAppendSchema.parse(input);
   if (!isRunEvidence(record)) throw new Error("predecessor-timeline-append-not-evidence");
@@ -208,14 +198,14 @@ export function appendPredecessorTimelineEvent(database: DatabaseSync, input: z.
 export type LogPruning = Readonly<{ timelineBefore?: string; debugBefore?: string }>;
 
 interface TimelineRepositoryPorts {
-  /** The archived history's cursor span below this store's own evidence cursors. */
+
   cursorOffset?(): number;
   database: DatabaseSync;
-  /** Hands a log row to the log writer once the enclosing state transaction commits; a rolled-back transaction logs nothing. */
+
   publishLog?: (record: TimelineAppend, required?: boolean) => void;
   publishPrune?: (pruning: LogPruning) => void;
   assertDebugAppend?: () => void;
-  /** Must use the owning connection's authority transaction and generation accounting. */
+
   mutate<T>(work: () => Readonly<{ result: T; changes: number }>): T;
   read<T>(work: () => T): T;
   assertOwner(record: TimelineEventRecord | TimelineAppend, appending: boolean): void;
@@ -223,11 +213,7 @@ interface TimelineRepositoryPorts {
 
 const sequenceCursor = "COALESCE((SELECT seq FROM sqlite_sequence WHERE name='run_evidence'),0)";
 
-/**
- * Run evidence lives in `state.db`; every other record is handed to the log writer, which alone writes `timeline.db`
- * and `dashboard.db`. Evidence is also handed on, so Logs shows it beside the notes and spans.
- */
-export function createTimelineRepository(ports: TimelineRepositoryPorts): TimelineRepository {
+export function createTimelineRepository(ports: TimelineRepositoryPorts): TimelineRepository & { page(input: z.input<typeof EvidencePageSchema>): readonly TimelineEventRecord[] } {
   const { database } = ports;
   const statements = new Map<string, StatementSync>();
   const prepare = (sql: string): StatementSync => {
@@ -266,7 +252,6 @@ export function createTimelineRepository(ports: TimelineRepositoryPorts): Timeli
           return { result: { state: "existing" as const, record: existing }, changes: 0 };
         }
         ports.assertOwner(record, true);
-        // SQLite assigns both the cursor and its authenticated JSON mirror from its AUTOINCREMENT sequence.
         const raw = prepare(`
           INSERT INTO run_evidence(id,workflow,run_id,worker_id,kind,occurred_at,recorded_at,retention_date,
             retention_class,operation_id,operation_generation,confirmed_at,system,payload_json)
@@ -277,9 +262,9 @@ export function createTimelineRepository(ports: TimelineRepositoryPorts): Timeli
         return { result: { state: "inserted" as const, record: stored }, changes: 1 };
       });
     },
-    page(input: z.input<typeof TimelinePageRequestSchema>) {
-      const request = TimelinePageRequestSchema.parse(input);
-      const predicates = ["cursor > ?"];
+    page(input: z.input<typeof EvidencePageSchema>) {
+      const request = EvidencePageSchema.parse(input);
+      const predicates = ["cursor > ?", ...(request.replayOnly ? ["kind = 'checkpoint-replayed'"] : [])];
       const bindings: (string | number)[] = [request.after];
       if (request.through !== undefined) { predicates.push("cursor <= ?"); bindings.push(request.through); }
       if (request.runId !== undefined) { predicates.push("run_id = ?"); bindings.push(request.runId); }

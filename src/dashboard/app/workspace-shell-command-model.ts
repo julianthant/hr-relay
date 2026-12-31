@@ -1,7 +1,6 @@
 import { useCallback, useRef, useState, type RefObject } from "react";
 import type { DashboardCommandRequest } from "../../rules/commands/commands.js";
 import { safeParseCommand } from "../../rules/commands/parse-command.js";
-import { createErrorCatalogFailure, formatErrorCatalogFailure } from "../../models/failures/error-catalog.js";
 import { formatTime } from "../lib/date-format.js";
 import { commandResultFeedEntry, type CommandResultFeedEntry } from "../surfaces/shared/actions/actions-model.js";
 import type { ActionTarget } from "../surfaces/shared/actions/actions.js";
@@ -23,10 +22,10 @@ type ShellCommandInput = Readonly<{ commandScope: WorkspaceScope; dayView: Works
 type DispatchAnswers = Readonly<{ renameAnswer?: string; source?: "queue" | "run-detail"; commandId?: string; requestedAt?: string }>;
 export type WorkspaceCommands = ReturnType<typeof useWorkspaceCommands>;
 
-export const STILL_UNCONFIRMED = Object.freeze({ tone: "warning", key: "command-unconfirmed", title: "Still unconfirmed", description: "The earlier request has no result yet." } as const);
+export const STILL_UNCONFIRMED = Object.freeze({ tone: "warning", key: "command-unconfirmed", title: "The earlier request has no result yet" } as const);
 
 export function commandRefusedToast(code: "COMMAND_REFUSED" | "COMMAND_DISPATCH_FAILED") {
-  return { tone: "danger" as const, title: "Command refused", description: formatErrorCatalogFailure(createErrorCatalogFailure(code, {})).text };
+  return { tone: "danger" as const, title: code === "COMMAND_REFUSED" ? "Relay refused this action" : "Could not send this action" };
 }
 
 export function unresolvedRunCommand(attempts: readonly RetainedCommandAttempt[], actorId: string, runId: string, type: string): RetainedCommandAttempt | undefined {

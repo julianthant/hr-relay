@@ -307,20 +307,37 @@ afterEach(cleanup);
     } as const;
   }
 
-  it("refuses the cancel by name and cancels nothing while the intent is parked", async () => {
+  it("cancels a parked run and keeps the exact save across a backend restart", async () => {
     const { harness, intent, parked } = await parkedWrite();
-
+    assert.ok(intent.status === "parked");
+    const attempt = harness.database.authority.writeAttempts.get(intent.currentAttemptId);
     const result = harness.kernel.execute(cancelCommand(WRITE_FIXTURE_RUN_ID, parked.version));
-    assert.ok(result.state === "rejected");
-    assert.equal(result.code, "invalid-state");
-    assert.ok(result.message.includes(intent.writeIntentId), "the refusal names the intent to answer");
-    assert.match(result.message, /parked/);
-    assert.match(result.message, /ref write-safety §4\.1/);
-
+    assert.equal(result.state, "applied");
     const after = harness.database.authority.runs.get(WRITE_FIXTURE_RUN_ID);
-    assert.ok(after && after.lifecycle.state === "parked-write");
-    assert.equal(after.version, parked.version);
-    assert.equal(harness.database.authority.writeIntents.get(intent.writeIntentId)?.status, "parked");
+    assert.ok(after?.lifecycle.state === "terminal" && after.lifecycle.outcome === "cancelled");
+    assert.equal(after.version, parked.version + 1);
+    const { database, resume } = harness.restart();
+    assert.deepEqual(database.authority.runs.get(WRITE_FIXTURE_RUN_ID), after);
+    assert.deepEqual(database.authority.writeIntents.get(intent.writeIntentId), intent);
+    assert.deepEqual(database.authority.writeAttempts.get(intent.currentAttemptId), attempt);
+    assert.deepEqual((await resume()).outcomes, []);
+    assert.deepEqual(database.authority.runs.get(WRITE_FIXTURE_RUN_ID), after);
+  });
+
+  it("keeps Mark as failed final even for direct answers with the exact parked attempt", async () => {
+    const { harness, intent, parked } = await parkedWrite();
+    const target = { runId: WRITE_FIXTURE_RUN_ID, expectedVersion: parked.version, writeIntentId: intent.writeIntentId, intentGeneration: intent.generation };
+    assert.equal(harness.kernel.execute(resolutionCommand("fail-read-back", target, {})).state, "applied");
+    await harness.resume();
+    const run = harness.database.authority.runs.get(WRITE_FIXTURE_RUN_ID);
+    assert.ok(run?.lifecycle.state === "terminal" && run.lifecycle.outcome === "failed");
+    const held = parkedIntent(harness.database);
+    for (const type of ["resolve-write-absent", "recheck-write"] as const) {
+      const command = resolutionCommand(type, { ...target, expectedVersion: run.version }, {});
+      assert.equal(harness.kernel.execute(command).state, "rejected");
+    }
+    assert.deepEqual(parkedIntent(harness.database), held);
+    assert.deepEqual(harness.database.authority.runs.get(WRITE_FIXTURE_RUN_ID), run);
   });
 
   it("requests cancellation during a claimed write and preserves its fence when the click is unconfirmed", async () => {

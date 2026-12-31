@@ -84,6 +84,33 @@ function defineWorksheetKeyboardTests() {
   }
 }
 
+function defineShortcutDialogTests() {
+  test("a command with two keys changes and removes them with the keyboard alone", async ({ mount, page }) => {
+    await mount("settings/section/keyboard");
+    const pencil = page.getByRole("button", { name: "Edit Next run shortcut", exact: true });
+    const first = page.getByRole("textbox", { name: "Next run shortcut 1", exact: true });
+    const second = page.getByRole("textbox", { name: "Next run shortcut 2", exact: true });
+    await pencil.focus();
+    await page.keyboard.press("Enter");
+    await expect(first).toBeFocused();
+    await page.keyboard.press("x");
+    await expect(first).toHaveValue("x");
+    await page.keyboard.press("Tab");
+    await page.keyboard.press("Tab");
+    await expect(second).toBeFocused();
+    await page.keyboard.press("Tab");
+    await page.keyboard.press("Enter");
+    await expect(second).toBeFocused();
+    await expect(second).toHaveValue("");
+    await page.keyboard.press("Escape");
+    await expect(page.getByRole("dialog")).toHaveCount(0);
+    await expect(pencil).toBeFocused();
+    await page.keyboard.press("Enter");
+    await expect(first).toHaveValue("j");
+    await expect(second).toHaveValue("↓");
+  });
+}
+
 for (const viewport of DESKTOP_VIEWPORTS) {
   test.describe(`${viewport.width}x${viewport.height}`, () => {
     test.use({ viewport });
@@ -124,5 +151,6 @@ for (const viewport of DESKTOP_VIEWPORTS) {
 
     defineSpreadsheetKeyboardTests();
     defineWorksheetKeyboardTests();
+    defineShortcutDialogTests();
   });
 }

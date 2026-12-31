@@ -4,6 +4,7 @@ import { z } from "zod";
 import { isDirectExecution } from "./scope-files.js";
 
 export const NATIVE_FILES: readonly string[] = [
+  "tests/electron/forced-stop.integration.test.ts",
   "tests/electron/main.integration.test.ts",
   "tests/workflows/emergency-contact/workflow.member-retry.crash.integration.test.ts",
   "tests/backend/app/composition/dashboard/profile-session-routes.duo-reenrol.macos-native.integration.test.ts",
@@ -19,6 +20,7 @@ export const NATIVE_FILES: readonly string[] = [
   "tests/backend/storage/windows-private-path.windows-native.integration.test.ts",
   "tests/backend/storage/sqlite/profile-local-databases.windows-native.integration.test.ts",
   "tests/backend/storage/maintenance/account-deletion.integration.test.ts",
+  "tests/backend/storage/maintenance/account-deletion.login-free.integration.test.ts",
   "tests/backend/app/composition/storage-compose.clean-shutdown.integration.test.ts",
   "tests/backend/app/composition/storage-compose.startup-repair.integration.test.ts",
   "tests/backend/app/composition/worker/artifact-output.integration.test.ts",
@@ -84,7 +86,7 @@ export const SERIAL_STORAGE_FILES: readonly string[] = [
   "tests/scripts/profiles/seed-copy.integration.test.ts",
 ];
 
-export const LINUX_NATIVE_FILES: readonly string[] = [
+const linuxNativeBackendFiles: readonly string[] = [
   "tests/backend/app/composition/storage-compose.predecessor-logout.integration.test.ts",
   "tests/backend/storage/maintenance/protected-settings-upgrade.integration.test.ts",
   "tests/backend/app/composition/storage-compose.clean-shutdown.integration.test.ts",
@@ -113,6 +115,8 @@ export const LINUX_NATIVE_FILES: readonly string[] = [
   "tests/backend/storage/sqlite/readonly-authority-snapshot.integration.test.ts",
   "tests/backend/storage/maintenance/fixed-layout.test.ts",
 ];
+
+export const LINUX_NATIVE_FILES: readonly string[] = [...linuxNativeBackendFiles, "tests/electron/forced-stop.integration.test.ts"];
 
 const ciProjectSchema = z.enum(["unit", "integration", "architecture"]);
 const ciRunnerSchema = z.enum(["ubuntu", "native", "serial", "storage", "windows"]);

@@ -4,7 +4,7 @@ import { describe,expect,it,vi } from "vitest";
 import { createComposedDashboardReadHost } from "../../../../src/backend/app/composition/dashboard/runtime-resources.js";
 import { createProfileFixtureSet } from "../../../support/helpers/admission-fixture.js";
 import { z } from "zod";
-import { DESCRIPTORS, descriptorSetHash as descriptorSetHash_m0,INTAKE_PROJECTIONS } from "../../../../src/backend/app/registries/workflow-registry.js";
+import { DESCRIPTORS, descriptorSetHash as descriptorSetHash_m0 } from "../../../../src/backend/app/registries/workflow-registry.js";
 import { projectWorkbookCompatibilityFromRepository } from "../../../../src/backend/workbooks/workbook-library-service.js";
 import { buildBootstrap,type BootstrapQueryDeps } from "../../../../src/backend/runs/queries/bootstrap.js";
 import { randomUUID } from "node:crypto";
@@ -79,10 +79,6 @@ function depsOf(world: DashboardWorld): BootstrapQueryDeps {
     modules: DESCRIPTORS.map((descriptor) => ({
       descriptor,
       role: defineWorkflowRole({ kind: "standalone" }),
-
-      ...(INTAKE_PROJECTIONS[String(descriptor.id)] === undefined
-        ? {}
-        : { intake: INTAKE_PROJECTIONS[String(descriptor.id)] }),
     })),
     descriptorSetHash: descriptorSetHash_m0(DESCRIPTORS.map((d) => d.contractFingerprint)),
     settingsSchemaHash: descriptorSetHash_m0(["settings-schema"]),
@@ -116,12 +112,17 @@ describe("bootstrap start-surface block", () => {
         "emergency-contact": { "read-document": [], members: [] },
         "emergency-contact-member": { "contact-plan": ["ucpath"], "reference-check": [], "contact-preview": ["ucpath"] },
         "i9-check-start": { documents: [], "roster-reference": [], retention: [], publication: [] },
+        "oath-upload": { "read-document": [], members: [], inquiry: ["servicenow"] },
+        "oath-signature": { "crm-witness": ["crm"], employment: ["ucpath"], "reference-check": [], "signature-save": ["ucpath"] },
         "work-study": { "ucpath-auth": ["ucpath"], "reference-check": [], transaction: ["ucpath"] },
+        "ucpath-transaction-lookup": { search: ["ucpath"] },
+        "onbase-lookup": { "reference-check": [], lookup: ["onbase"] },
         "ucpath-check": { "job-row": ["ucpath"], transaction: ["ucpath"], "emergency-contacts": ["ucpath"] },
       };
       for (const descriptor of DESCRIPTORS) {
         expect(served.get(String(descriptor.id)), String(descriptor.id)).toEqual({
           ...(descriptor.summary === undefined ? {} : { summary: descriptor.summary }),
+          ...(descriptor.id === "oath-upload" ? { liveHold: "Oath Upload requires a dry run" } : {}),
           enqueue: descriptor.enqueue,
           version: descriptor.version,
 
@@ -130,9 +131,12 @@ describe("bootstrap start-surface block", () => {
             : { scope: "workbook-sources", state: "unavailable", reasonCode: "WORKBOOK_LIBRARY_EMPTY",
               reason: "Import a Library spreadsheet before choosing a source.",
               fixAction: { kind: "import-workbook", workflowId: descriptor.id } },
-          spreadsheetIntake: INTAKE_PROJECTIONS[String(descriptor.id)] !== undefined, requiredWorkbookFields: [...descriptor.requiredWorkbookFields],
+          requiredWorkbookFields: [...descriptor.requiredWorkbookFields],
           ...(descriptor.workbookReference === undefined ? {} : { workbookReference: descriptor.workbookReference }),
-          ...(["person-lookup", "separations", "onboarding", "work-study", "i9-check-start", "emergency-contact", "emergency-contact-member"].includes(String(descriptor.id)) ? { workbookCheck: { id: "reference-check", keyFieldId: String(descriptor.id) === "onboarding" ? "email" : "eid" } } : {}),
+          ...(["person-lookup", "separations", "onboarding", "work-study", "i9-check-start", "emergency-contact", "emergency-contact-member", "oath-signature", "oath-upload", "onbase-lookup"]
+            .includes(String(descriptor.id))
+            ? { workbookCheck: { id: "reference-check", keyFieldId: String(descriptor.id) === "onboarding" ? "email" : "eid" } }
+            : {}),
           steps: projectStartSteps(descriptor).map((step) => ({
             key: step.key,
             label: step.label,
@@ -307,14 +311,22 @@ function depsOf(
   };
 }
 
-async function assertReadLane(app: DashboardApp) {
+async function assertReadLane(input: Parameters<typeof composeShell>[0]) {
+  const app: DashboardApp = new Hono();
+  const shell = composeShell(input);
   const getMeta = vi.spyOn(AuthorityDatabase.prototype, "getMeta").mockImplementation(() => { throw new Error("main-connection read"); });
   try {
+    registerShellRoutes(app, shell);
     const response = await app.request("/api/v1/bootstrap");
     assert.equal(response.status, 200, await response.clone().text());
-    assert.deepEqual(FrontendBootstrapWireSchema.parse(await response.json()).storage, { authority: "healthy" });
+    const wire = FrontendBootstrapWireSchema.parse(await response.json());
+    assert.deepEqual(wire.storage, { authority: "healthy" });
     assert.equal(getMeta.mock.calls.length, 0);
-  } finally { getMeta.mockRestore(); }
+    return wire;
+  } finally {
+    getMeta.mockRestore();
+    shell.hub.close();
+  }
 }
 
 describe("bootstrap storage summary", () => {
@@ -451,19 +463,43 @@ describe("bootstrap storage summary", () => {
       const world = await makeWorld({ profileFixture: async () => profile });
       try {
         const lanes = createComposedDashboardReadHost({ admission: profile.admission, database: world.database, clock: world.clock });
-        const artifacts = createContentAddressedArtifactWriter({ admission: profile.admission });
-        await artifacts.ready;
-        const deps = depsOf(world, { authorityReachable: true });
-        const shell = composeShell({ database: world.database, readLanes: lanes, clock: world.clock, ids: { uuid: randomUUID }, artifacts,
-          descriptors: { resolve: () => undefined }, appVersion: deps.appVersion, actorLabel: deps.actorLabel, descriptorSetHash: deps.descriptorSetHash,
-          preflightReport: deps.preflightReport, workbookCompatibility: () => { throw new Error("bootstrap read workbook compatibility on the main thread"); }, projection: world.projection,
-          activity: { read: () => { throw new Error("unused activity"); }, readSelected: () => { throw new Error("unused activity"); } },
-          backfillGaps: { detected: () => { throw new Error("unused gap"); } } });
         try {
-          const app: DashboardApp = new Hono();
-          registerShellRoutes(app, shell);
-          await assertReadLane(app);
-        } finally { shell.hub.close(); await lanes.close(); }
+          const artifacts = createContentAddressedArtifactWriter({ admission: profile.admission });
+          await artifacts.ready;
+          const deps = depsOf(world, { authorityReachable: true });
+          const input: Parameters<typeof composeShell>[0] = {
+            database: world.database, readLanes: lanes, clock: world.clock, ids: { uuid: randomUUID }, artifacts,
+            descriptors: { resolve: () => undefined }, appVersion: deps.appVersion, actorLabel: deps.actorLabel, descriptorSetHash: deps.descriptorSetHash,
+            preflightReport: deps.preflightReport, workbookCompatibility: () => { throw new Error("bootstrap read workbook compatibility on the main thread"); },
+            projection: world.projection,
+            activity: { read: () => { throw new Error("unused activity"); }, readSelected: () => { throw new Error("unused activity"); } },
+            backfillGaps: { detected: () => { throw new Error("unused gap"); } },
+          };
+          const wire = await assertReadLane(input);
+          const upload = wire.workflows.find(workflow => workflow.id === "oath-upload");
+          const signer = wire.workflows.find(workflow => workflow.id === "oath-signature");
+          assert.ok(upload);
+          assert.ok(signer);
+          expect(upload.start.liveHold).toBe("Oath Upload requires a dry run");
+          expect(upload.start.uploadRun?.supportsDryRun).toBe(true);
+          expect(upload.start.readiness.state).toBe("unavailable");
+          expect(wire.workflows.filter(workflow => "liveHold" in workflow.start).map(workflow => workflow.id))
+            .toEqual(["oath-upload"]);
+          expect(WorkflowBootstrapPrimitiveSchema.safeParse({
+            ...upload, start: { ...upload.start, liveHold: "Custom restriction" },
+          }).success).toBe(false);
+
+          const readAttachment = vi.fn(async () => null);
+          const supplied = await assertReadLane({ ...input, inquiryReceipt: { readAttachment } });
+          const withReader = supplied.workflows.find(workflow => workflow.id === upload.id);
+          assert.ok(withReader);
+          expect("liveHold" in withReader.start).toBe(false);
+          expect(withReader.start.readiness).toEqual(upload.start.readiness);
+          expect(withReader.start.uploadRun).toEqual(upload.start.uploadRun);
+          expect(readAttachment).not.toHaveBeenCalled();
+        } finally {
+          await lanes.close();
+        }
       } finally { await world.dispose(); }
     } finally { await profiles.close(); }
   });

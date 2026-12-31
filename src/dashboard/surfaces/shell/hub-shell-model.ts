@@ -1,4 +1,5 @@
-import { useCallback, useEffect, useMemo, useRef, useState, type PointerEvent as ReactPointerEvent, type KeyboardEvent as ReactKeyboardEvent } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore, type PointerEvent as ReactPointerEvent, type KeyboardEvent as ReactKeyboardEvent } from "react";
+import type { AssistantFailureCode } from "../../../models/dashboard/assistant.js";
 
 export interface HubChat { readonly id: string; readonly title: string; readonly minutes: number; readonly group: "Today" | "Yesterday" | "Earlier" }
 export interface HubChatsPort {
@@ -9,6 +10,8 @@ export interface HubChatsPort {
   create(): Promise<HubChat>;
   selectedId?(): string | undefined;
   select?(id: string): Promise<void>;
+  subscribe?(this: void, listener: () => void): () => void;
+  version?(this: void): unknown;
 }
 export function createLocalHubChatsPort(): HubChatsPort {
   let sequence = 0;
@@ -24,36 +27,52 @@ export function createLocalHubChatsPort(): HubChatsPort {
     async create() { const chat: HubChat = { id: `new-${++sequence}`, title: "New chat", minutes: 0, group: "Today" }; chats = [chat, ...chats]; return chat; },
   };
 }
-/** What the chat list shows: the saved chats, nothing saved yet, or nothing the search matches. */
 export type ChatListView = "listed" | "empty" | "no-match";
 export function chatListView(chats: readonly HubChat[], query: string): ChatListView {
   if (chats.length === 0) return "empty";
   const needle = query.toLowerCase();
   return chats.some(chat => chat.title.toLowerCase().includes(needle)) ? "listed" : "no-match";
 }
-export function chatAge(minutes: number): string {
-  if (minutes < 1) return "Just now";
-  if (minutes < 60) return `${minutes} ${minutes === 1 ? "minute" : "minutes"} ago`;
-  if (minutes < 1440) return `${Math.floor(minutes / 60)} hr ago`;
-  const days = Math.floor(minutes / 1440);
-  return `${days} ${days === 1 ? "day" : "days"} ago`;
+const noSubscribe = () => () => {};
+const noVersion = () => undefined;
+type Attempt = { saved: true } | { saved: false; cause: unknown };
+async function attempt(work: () => Promise<void>): Promise<Attempt> {
+  try {
+    await work();
+    return { saved: true };
+  } catch (cause) { return { saved: false, cause }; }
+}
+function changedElsewhere(result: Attempt): boolean {
+  const stale: AssistantFailureCode = 'ASSISTANT_CONVERSATION_STALE';
+  return !result.saved && result.cause instanceof Error && result.cause.cause === stale;
+}
+function refusalText(result: Attempt, fallback: string): string {
+  if (result.saved) return '';
+  return result.cause instanceof Error ? result.cause.message : fallback;
 }
 export function useHubChats(supplied?: HubChatsPort) {
   const port = useMemo(() => supplied ?? createLocalHubChatsPort(), [supplied]);
-  const [chats, setChats] = useState(port.read);
-  const [currentId, setCurrentId] = useState<string | undefined>(() => port.selectedId?.() ?? chats[0]?.id);
+  useSyncExternalStore(port.subscribe ?? noSubscribe, port.version ?? noVersion);
+  const [, setSettled] = useState(0);
+  const chats = port.read();
+  const [openId, setCurrentId] = useState<string | undefined>(() => port.selectedId?.() ?? chats[0]?.id);
+  const currentId = chats.some(chat => chat.id === openId) ? openId : port.selectedId?.() ?? chats[0]?.id;
   const [error, setError] = useState('');
-  /** True once the port acknowledged the change; a failure stays visible in `error`. */
   const settle = async (work: () => Promise<void>, fallback: string) => {
-    let saved = false;
-    try { await work(); setError(''); saved = true; } catch (cause) { setError(cause instanceof Error ? cause.message : fallback); }
-    setChats(port.read());
-    return saved;
+    const result = await attempt(work);
+    setError(refusalText(result, fallback));
+    setSettled(count => count + 1);
+    return result.saved;
   };
   return { chats, currentId, error, source: port.source,
     select: (id: string) => settle(async () => { await port.select?.(id); setCurrentId(id); }, 'Chat could not be opened.'),
     rename: (id: string, title: string) => settle(() => port.rename(id, title), 'Chat could not be renamed.'),
-    remove: (id: string) => settle(async () => { await port.remove(id); const next = port.read(); if (currentId === id) setCurrentId(next[0]?.id); }, 'Chat could not be deleted.'),
+    nameAutomatically: async (id: string, title: string) => {
+      const result = await attempt(() => port.rename(id, title));
+      if (!result.saved && !changedElsewhere(result)) setError(refusalText(result, 'Chat could not be renamed.'));
+      setSettled(count => count + 1);
+    },
+    remove: (id: string) => settle(() => port.remove(id), 'Chat could not be deleted.'),
     create: () => settle(async () => { const chat = await port.create(); setCurrentId(chat.id); }, 'Chat could not be created.'),
   };
 }
@@ -108,7 +127,6 @@ export function useHubPanelPosition(inset: number, altKeyOnly = false) {
   };
 }
 
-/** Publishes the top edge of the Logs card as `--logs-top`: the floating assistant never rises above it. */
 export function useLogsTop(active: boolean) {
   useEffect(() => {
     if (!active) return;

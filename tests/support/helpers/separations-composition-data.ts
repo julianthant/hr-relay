@@ -1,5 +1,6 @@
 import { ucpathPendingSweepIdempotencyKey } from "../../../src/models/systems/ucpath/delete-pending-terminations.js";
 import { kualiFinalizationIdempotencyKey } from "../../../src/models/systems/kuali/save-separation-finalization.js";
+import { SeparationsVerifyIdentityApproval } from "../../../src/models/workflows/separations/verify-identity-approval.js";
 import { EidSchema, FingerprintSchema, IsoInstantSchema } from "../../../src/rules/identity/ids.js";
 import { buildFinalizationComments } from "../../../src/rules/separations/separation-dates.js";
 import { kualiFinalizationFields, type KualiFinalizationFields, type KualiFinalizationVariables } from "../../../src/models/ui/kuali-separation-finalization.js";
@@ -131,7 +132,7 @@ export const COMPOSITION_SCOPE_OUTPUTS = Object.freeze({
       nameTier: "same" as const,
       approvalShape: "one-click" as const,
     },
-    jobs: { disposition: "single-active-job" as const, rows: [], activeRows: [] },
+    jobs: SeparationsVerifyIdentityApproval.example.jobs,
   },
   "termination-type": {
     terminationType: "No Reason Given",

@@ -5,6 +5,7 @@ import {
 } from "../../../models/dashboard/actions.js";
 import {
   TERMINAL_QUEUE_STATUSES,
+  type QueueRecordMembers,
   type QueueSurfaceWire,
 } from "../../../models/dashboard/projection.js";
 import type {
@@ -12,9 +13,13 @@ import type {
   WorkflowActionId,
   WorkflowActionPolicy,
 } from "../../../models/workflow/presentation.js";
+import type { WriteIntentRecord } from "../../../rules/write-safety/write-safety.js";
 
 type QueueStatus = QueueSurfaceWire["status"];
 
+export function hasUnresolvedWrite(intents: readonly Pick<WriteIntentRecord, "status">[]): boolean {
+  return intents.some(intent => intent.status === "attempting" || intent.status === "parked");
+}
 
 export interface QueueRowActionFacts {
   readonly pauseControl?: QueueSurfaceWire["pauseControl"];
@@ -24,7 +29,11 @@ export interface QueueRowActionFacts {
   readonly rowRevision: number;
   readonly dryRun: boolean;
   readonly isChild: boolean;
+  readonly damaged?: boolean;
+  readonly recordMembers?: QueueRecordMembers | undefined;
   readonly parkedWrite: boolean;
+  readonly unresolvedWrite?: boolean;
+  readonly writeInFlight?: boolean;
   readonly memberCount: number;
 
   readonly isMember: boolean;
@@ -39,13 +48,14 @@ type ServedCommand = "cancel" | "bump" | "rename" | "delete";
 
 
 const KERNEL_ADMITS: Readonly<Record<ServedCommand, (facts: QueueRowActionFacts) => boolean>> = {
-  cancel: (facts) => !TERMINAL_QUEUE_STATUSES.has(facts.status) && !facts.parkedWrite,
+  cancel: (facts) => !facts.damaged && !TERMINAL_QUEUE_STATUSES.has(facts.status)
+    && !facts.recordMembers?.members.some(member => member.kind === "record" && member.filing?.state === "damaged"),
 
   bump: (facts) => facts.status === "queued",
 
   rename: (facts) => !facts.isMember,
 
-  delete: (facts) => TERMINAL_QUEUE_STATUSES.has(facts.status) && !facts.isChild,
+  delete: (facts) => TERMINAL_QUEUE_STATUSES.has(facts.status) && !facts.isChild && facts.unresolvedWrite !== true,
 };
 
 function conditionHolds(rule: ActionConditionRule, facts: QueueRowActionFacts): boolean {
@@ -79,6 +89,7 @@ function placementOf(command: ServedCommand): ActionDescriptorWire["placement"] 
 
 function cancelBody(facts: QueueRowActionFacts): string {
   const scope = facts.memberCount > 0 ? `Cancels the group and its ${String(facts.memberCount)} delegated members. ` : "";
+  if (facts.parkedWrite) return `${scope}This run will end. You can still answer the save question in Logs.`;
   return `${scope}Final: a cancelled run is never resumed.`;
 }
 
@@ -132,6 +143,7 @@ const SERVED_ORDER: readonly ServedCommand[] = ["bump", "cancel", "rename", "del
 
 
 function retryActions(policy: WorkflowActionPolicy, facts: QueueRowActionFacts) {
+  if (facts.unresolvedWrite === true) return [];
   const memberRetry = facts.aggregateMemberRetryAvailable === true && facts.status === "failed" && facts.isChild && !facts.parkedWrite
     && policyEnables(policy, "retry", facts)
     ? [ActionDescriptorWireSchema.parse({ key: "retry-member", label: "Retry failed member", kind: "command", command: "retry",
@@ -144,7 +156,7 @@ function retryActions(policy: WorkflowActionPolicy, facts: QueueRowActionFacts) 
 }
 
 function rerunActions(policy: WorkflowActionPolicy, facts: QueueRowActionFacts) {
-  return !facts.isChild && !facts.parkedWrite
+  return !facts.isChild && !facts.parkedWrite && !facts.writeInFlight
     && (facts.interrupted || ["done", "failed", "partial"].includes(facts.status) || facts.status === "cancelled" && facts.cancelled === true)
     && (policyEnables(policy, "retry", facts) || policyEnables(policy, "restart", facts))
     ? [ActionDescriptorWireSchema.parse({ key: "rerun", label: "Rerun", kind: "navigation",

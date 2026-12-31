@@ -2,7 +2,7 @@
 import assert from "node:assert/strict";
 import { createHash } from "node:crypto";
 import { act, createElement, useRef, type ReactElement } from "react";
-import { afterEach, describe, it } from "vitest";
+import { afterEach, describe, it, vi } from "vitest";
 import { useRoute, type PopstateRouteHandler } from "../../../../src/dashboard/app/navigation/route-history-model.js";
 import { ViewNavigationProvider } from "../../../../src/dashboard/app/navigation/view-navigation.js";
 import type { DashboardClient } from "../../../../src/dashboard/client/index.js";
@@ -13,6 +13,7 @@ import { projectWorkbookCompatibility } from "../../../../src/models/dashboard/w
 import { OcrSourceUploadSchema } from "../../../../src/models/ocr/review.js";
 import { CommandResultSchema, type CommandResult } from "../../../../src/rules/commands/commands.js";
 import { RUN_DIALOG_REFERENCE_READS } from "../../../support/fixtures/dashboard/run-dialog-reference-fixtures.js";
+import { FIXTURE_CHATGPT_OCR_AVAILABLE } from "../../../support/fixtures/dashboard/fixture-chatgpt-account.js";
 import { RUN_DIALOG_DRY_RUN_CATALOG, RUN_DIALOG_PDF_CATALOG, RUN_DIALOG_REFERENCE_CATALOG, RUN_DIALOG_RERUN_SOURCE, runDialogRerunSnapshot } from "../../../support/fixtures/dashboard/run-dialog-story-fixtures.js";
 import { h, typed, servedIn, snapshot, settleAll, settleLong, planFor } from "./run-start.dialog-plan.js";
 
@@ -74,6 +75,54 @@ async function toLast(dialog: Opened, kind: Case) {
   await settleAll();
 }
 const startLabel = (kind: Case) => kind === "spreadsheet" ? "Start run" : "Start live run";
+
+it.each(["pdf", "spreadsheet"] as const)("retains the %s selection and options across Account review", async kind => {
+  const pending = Promise.withResolvers<typeof h.READY>();
+  const refreshed = Promise.withResolvers<typeof FIXTURE_CHATGPT_OCR_AVAILABLE>();
+  let provider = Promise.resolve(FIXTURE_CHATGPT_OCR_AVAILABLE);
+  const plans: StartPlanRequest[] = [];
+  let readiness = pending.promise;
+  const dialog = await openFilled(kind, {
+    readPreflight: () => readiness,
+    checkChatGptAccount: (_signal, options) => {
+      assert.equal(options?.fresh, true);
+      return provider;
+    },
+    submitStartPlan: async request => {
+      plans.push(StartPlanRequestSchema.parse(request));
+      return planFor(request);
+    },
+    executeCommand: async () => h.APPLIED,
+  });
+  const fixes: unknown[] = [];
+  const props = { settingsFix: { duoNotSetUp: true, open: (section: string, target?: string) => fixes.push([section, target]) } };
+  await dialog.rerender(props);
+  await toStart(dialog, kind);
+  await dialog.chooseBrowserMode("headless");
+  await act(async () => pending.resolve(h.readiness([{ check: "browser.duo-key", status: "fail" }])));
+  assert.deepEqual(fixes, [["account", "security.duo"]]);
+  await dialog.rerender({ ...props, hidden: true });
+  readiness = Promise.resolve(h.READY);
+  provider = refreshed.promise;
+  await dialog.rerender({ settingsFix: { ...props.settingsFix, duoNotSetUp: false } });
+  assert.equal(dialog.stage(), "Start");
+  if (kind === "pdf") {
+    assert.equal(dialog.disabled(startLabel(kind)), true);
+    assert.equal(await dialog.enter({ on: document.body }), false);
+    await act(async () => refreshed.resolve(FIXTURE_CHATGPT_OCR_AVAILABLE));
+    await settleAll();
+    assert.equal(dialog.disabled(startLabel(kind)), false);
+  }
+  assert.equal(plans.length, 0);
+  await dialog.press(startLabel(kind));
+  await settleAll();
+  assert.equal(plans.length, 1);
+  assert.equal(plans[0].browserMode, "headless");
+  if (kind === "pdf") {
+    assert.match(JSON.stringify(plans[0].submissions), /"fileName":"one\.pdf"/u);
+    assert.match(JSON.stringify(plans[0].submissions), /"form":"w4"/u);
+  } else assert.equal(plans[0].workbookReferences?.[0].sheetId, "first");
+});
 
 const PRIMARY = /^(Next|Start (live |dry )?run( again)?)$/u;
 const FOCUSABLE = 'a[href], button, input:not([type="hidden"]):not([hidden]), textarea, select, [tabindex]';
@@ -139,12 +188,18 @@ function openControls(): string[] {
 const chosen = (label: string) => document.querySelector(`[data-run-choice="${label}"]`)?.textContent;
 
 describe("a start whose command is held", () => {
-  it.each(CASES)("locks every control that could move the request, on Start and on the first page, in the %s dialog, then settles", async kind => {
+  it.each(CASES)("locks every control that could move the request, in the %s dialog, opens them after a lost answer and sends the same command again", async kind => {
     const sent: unknown[] = [];
+    const commands: unknown[] = [];
     const replies: PromiseWithResolvers<CommandResult>[] = [];
     const dialog = await openFilled(kind, {
       submitStartPlan: async request => { sent.push(request); return planFor(request); },
-      executeCommand: () => { const reply = Promise.withResolvers<CommandResult>(); replies.push(reply); return reply.promise; },
+      executeCommand: command => {
+        const reply = Promise.withResolvers<CommandResult>();
+        commands.push(command);
+        replies.push(reply);
+        return reply.promise;
+      },
     });
     assert.ok(openControls().length > 0, "the first page is open before the start");
     if (kind === "failed spreadsheets") assert.ok(openControls().some(name => /Retry/u.test(name)), "the failed read offers Retry before the start");
@@ -162,14 +217,18 @@ describe("a start whose command is held", () => {
     if (kind === "pdf") assert.equal(chosen("Form"), "W-4");
 
     await act(async () => { replies[0].reject(new Error("connection lost")); });
-    await settleLong();
+    await vi.waitFor(() => assert.ok(openControls().length > 0), { timeout: 10_000 });
+    assert.doesNotMatch(dialog.text(), /not confirmed|readback|Replay/iu);
     await dialog.press(`1 ${firstStage(kind)}`);
     assert.equal(dialog.stage(), firstStage(kind));
-    await dialog.press("Replay exact submission");
+    assert.ok(openControls().length > 0, "the first page is open again");
+    await dialog.press("Next");
+    await toLast(dialog, kind);
+    await dialog.press(startLabel(kind));
     await settleAll();
-    assert.equal(replies.length, 2, `the replay is out: ${dialog.text()}`);
-    assert.deepEqual(openControls(), [], firstStage(kind));
-    if (kind === "typed") assert.ok(document.querySelector("[data-run-choice]"), "the Lookup mode shows its chosen value");
+    assert.equal(replies.length, 2, `the command is out again: ${dialog.text()}`);
+    assert.deepEqual(commands[1], commands[0]);
+    assert.deepEqual(openControls(), [], lastStage(kind));
 
     assert.equal(sent.length, 1);
     await act(async () => { replies[1].resolve(h.APPLIED); await Promise.resolve(); });

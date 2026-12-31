@@ -159,7 +159,3 @@ export function inputRunParserLabel(spec: InputParserSpec): string {
   const sentence = [...shapes, fallback].join("; ");
   return `${sentence.charAt(0).toUpperCase()}${sentence.slice(1)}.`;
 }
-
-export function splitPeopleBatch(text: string) {
-  return text.split(/[,;\n]/u).map(entry => entry.trim()).filter(Boolean);
-}

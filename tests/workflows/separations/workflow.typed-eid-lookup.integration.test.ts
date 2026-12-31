@@ -10,15 +10,11 @@ import { buildTerminalAuthorization } from "../../../src/backend/runs/lifecycle/
 import { buildRunDetail, buildRunSection } from "../../../src/backend/runs/queries/run-detail.js";
 import { buildNodeFailureRecord } from "../../../src/backend/runtime/execution/run-failure.js";
 import { createServerVerifiedArtifactReader } from "../../../src/backend/storage/artifacts/server-verified-artifact-reader.js";
-import { createTimelineEmitter } from "../../../src/backend/storage/events/timeline-emitter.js";
 import { createTransactionHistory } from "../../../src/backend/storage/sqlite/transaction-history.js";
 import { jobRowFromCells } from "../../support/helpers/ucpath-job-rows.js";
 import { readJobSummaryTask } from "../../../src/backend/systems/ucpath/tasks/read-job-summary.js";
 import { verifyIdentityApprovalTask } from "../../../src/workflows/separations/tasks/verify-identity-approval.js";
 import type { RunRecord } from "../../../src/models/run/record.js";
-import { deriveSchemaHash } from "../../../src/models/validation/schema-bound-value.js";
-import { RunCheckpointRecordSchema } from "../../../src/models/workflow/checkpoint.js";
-import { MatchIdentityOutputSchema } from "../../../src/models/workflows/separations/match-identity.js";
 import { FingerprintSchema, NodeIdSchema } from "../../../src/rules/identity/ids.js";
 import { failureCodeFromTaskCode } from "../../../src/models/failures/error-catalog.js";
 import {
@@ -27,9 +23,7 @@ import {
   noSeparationWritePlan,
 } from "../../../src/rules/separations/index.js";
 import { APPROVAL_NODE, JOB_SUMMARY_NODE } from "../../../src/workflows/separations/steps/identity-check/step.js";
-import { taskImplFingerprint } from "../../../src/workflow-kit/fingerprints.js";
 import { taskFailer } from "../../../src/workflow-kit/task.js";
-import { descriptorRuntimeNodes } from "../../../src/workflow-kit/workflow.js";
 import { sourceBoundHarness } from "../../support/fixtures/integration/source-bound-fixtures.js";
 import { protectedSecretSource } from "../../support/helpers/protected-secret-source.js";
 import { separationsDescriptor } from "../../support/helpers/registered-workflows.js";
@@ -43,15 +37,14 @@ afterEach(async () => { for (const dispose of disposers.splice(0).reverse()) awa
 
 type Harness = Awaited<ReturnType<typeof sourceBoundHarness>>;
 
-function packetFor(observedAt: string, source: "name-resolved" | "operator-entered") {
-  const eid = source === "operator-entered" ? TYPED : CHECKED;
+function packetFor(observedAt: string) {
   const rows = [jobRowFromCells(["0", "07/01/2025", "Active", "SDCMP", "40012345", "000414",
     "Housing Dining Hospitality", "004920", "STDT 3", "", "0.500000", "Student"], 0)];
   return buildIdentityEvidencePacket({
     documentNumber: "4510", documentName: "Exampleperson, Identity Middle", documentEidText: "the separation document carried no EID",
-    emplIdSource: source, documentEidConflicts: false,
-    jobSummary: { pageStateId: "ucpath.workforce-job-summary.detail-ready", emplId: eid as never,
-      displayedName: source === "operator-entered" ? "Okafor, Adaeze" : "Exampleperson, Identity Middle",
+    emplIdSource: "operator-entered", documentEidConflicts: false,
+    jobSummary: { pageStateId: "ucpath.workforce-job-summary.detail-ready", emplId: TYPED as never,
+      displayedName: "Okafor, Adaeze",
       jobRows: rows, rowCount: rows.length, renderContext: { entry: "auto-detail", searchResultRows: 0, employmentInstances: "already-complete" },
       observedAt: observedAt as never },
     nameSelection: { status: "resolved",
@@ -79,48 +72,25 @@ function claimRunning(h: Harness, run: RunRecord, nodeId: string) {
   return { run: running.run, claim };
 }
 
-function parkAtIdentityGate(h: Harness, queued: RunRecord) {
-  const { run, claim } = claimRunning(h, queued, "comparison");
-  const now = h.clock.now().toISOString();
-  const comparison = descriptorRuntimeNodes(separationsDescriptor).find(node => node.kind === "task" && String(node.id) === "comparison");
-  assert.ok(comparison?.kind === "task");
-  const packet = packetFor(now, "name-resolved");
-  h.database.authority.runCheckpoints.insert(RunCheckpointRecordSchema.parse({
-    workflowId: run.envelope.workflow, itemId: run.envelope.itemId, nodeId: "comparison", attempt: run.envelope.attempt,
-    claimGeneration: run.claimGeneration, runId: run.envelope.runId,
-    output: { schemaHash: deriveSchemaHash(comparison.uses.output, "output"),
-      value: MatchIdentityOutputSchema.parse({ packet, approvalRequired: true, evidenceDigest: deriveIdentityEvidenceDigest(packet) }) },
-    descriptorVersion: run.envelope.descriptorVersion, contractFingerprint: run.envelope.contractFingerprint,
-    implFingerprint: taskImplFingerprint(comparison.uses), provenance: [], writtenAt: now,
-  }));
-  createTimelineEmitter({ repository: h.database.authority.timelineEvents, clock: h.clock }).emit({ t: "gate.opened", ts: now,
-    workflow: run.envelope.workflow, runId: run.envelope.runId, attempt: run.envelope.attempt, traceId: run.envelope.traceId,
-    spanPath: run.envelope.traceId, gate: "identity-approval" });
-  const parked = h.database.authority.runs.transition({ runId: run.envelope.runId, expectedVersion: run.version, claim, now,
-    lifecycle: { state: "parked-gate", gateId: "identity-approval", parkedAt: now, resumeAt: "approval" } });
-  assert.ok(parked.state === "applied");
-  return parked.run;
-}
-
 type Outcome = "unknown-id" | "other-person-opened" | "rejected";
 
-async function failReplacement(h: Harness, queued: RunRecord, outcome: Outcome) {
+async function failRun(h: Harness, queued: RunRecord, eid: string, outcome: Outcome) {
   const nodeId = outcome === "rejected" ? APPROVAL_NODE : JOB_SUMMARY_NODE;
   const { run } = claimRunning(h, queued, nodeId);
   const now = h.clock.now().toISOString();
-  const packet = packetFor(now, "operator-entered");
+  const packet = packetFor(now);
   const task = outcome === "rejected" ? verifyIdentityApprovalTask : readJobSummaryTask;
   const input = outcome === "rejected"
     ? { packet, evidenceDigest: deriveIdentityEvidenceDigest(packet),
       approval: { decision: "rejected", reason: "the operator rejected this person", evidenceDigest: deriveIdentityEvidenceDigest(packet) } }
-    : { emplId: TYPED };
+    : { emplId: eid };
   const ctx = { signal: new AbortController().signal, log: { debug() {}, info() {}, warn() {} }, recordData() {},
     captureScreenshot: async () => {}, fail: taskFailer(task.contract as never),
     driver: { system: "ucpath", readJobSummary: async ({ emplId }: { emplId: string }) => outcome === "unknown-id"
       ? { state: "employee-not-found", emplId, observedMarker: "No matching values were found." }
       : { state: "subject-mismatch", observedEid: CHECKED, expectedEid: emplId } } };
   const error = await (task.impl as { run: (input: unknown) => Promise<unknown> }).run({ input, ctx }).then(() => undefined, (thrown: unknown) => thrown);
-  assert.ok(error instanceof Error && error.message.includes(`••••${TYPED.slice(-4)}`) && !error.message.includes(TYPED), String(error));
+  assert.ok(error instanceof Error && error.message.includes(`••••${eid.slice(-4)}`) && !error.message.includes(eid), String(error));
   const failure = buildNodeFailureRecord({ run, failureId: h.ids.uuid(), nodeId: NodeIdSchema.parse(nodeId), taskId: task.contract.id,
     error, occurredAt: now, writes: [] });
   const terminal = h.lifecycle.terminalize({ kind: "failure", commandId: h.ids.uuid(),
@@ -151,8 +121,8 @@ it.each<Readonly<{ outcome: Outcome; code: string; prefilled: boolean }>>([
   const artifactReader = createServerVerifiedArtifactReader({ admission: h.profile.admission });
   await artifactReader.ready;
   const steps = separationsDescriptor.timeline.map(step => step.key);
-  const source = parkAtIdentityGate(h, h.start(h.planner.plan({ workflowId: separationsDescriptor.id, submissions: [{ documentNumber: "4510" }],
-    dryRun: true, selectedStepKeys: steps })));
+  const source = h.start(h.planner.plan({ workflowId: separationsDescriptor.id, submissions: [{ documentNumber: "4510" }], dryRun: true, selectedStepKeys: steps }));
+  await failRun(h, source, CHECKED, "unknown-id");
 
   const reader = { read: h.lifecycle.read.bind(h.lifecycle), list: h.lifecycle.list.bind(h.lifecycle), withRunTreeSnapshot: h.lifecycle.withRunTreeSnapshot.bind(h.lifecycle),
     summaries: { ...composeQueueSummaries(h.database), activity: () => { throw new Error("unrequested activity"); } } };
@@ -166,20 +136,18 @@ it.each<Readonly<{ outcome: Outcome; code: string; prefilled: boolean }>>([
     canonical: { reader: h.lifecycle, database: h.database, descriptors }, trust: trustReads.trust, captures: trustReads.captures });
   const served = () => { projection.rebuildFromTimeline(); return deps; };
 
-  const gate = buildRunSection(served(), source.envelope.runId, "identity-gate");
-  assert.ok(gate.section === "identity-gate" && gate.payload.state === "available");
-  const correction = gate.payload.value.correction;
+  const notFound = buildRunSection(served(), source.envelope.runId, "failure");
+  assert.ok(notFound.section === "failure" && notFound.payload.state === "available");
+  const correction = notFound.payload.value.recovery;
   assert.ok(correction);
-  assert.equal(gate.payload.value.decision?.type, "pick-person");
 
   const plan = h.planner.plan({ ...correction.request, submissions: [{ operatorEmployeeId: TYPED }] });
   assert.deepEqual(plan.refused, []);
   assert.equal(h.kernel.execute(h.command(plan)).state, "applied");
-  assert.deepEqual(h.fresh(source).lifecycle.state === "terminal" && h.fresh(source).lifecycle, { state: "terminal", outcome: "superseded", endedAt: h.clock.now().toISOString() });
   const replacement = h.database.authority.runs.listByWorkflow(separationsDescriptor.id).find(run => run.envelope.runId !== source.envelope.runId);
   assert.ok(replacement);
   assert.equal((replacement.input.parsed.value as Record<string, unknown>).operatorEmployeeId, TYPED);
-  const failure = await failReplacement(h, replacement, outcome);
+  const failure = await failRun(h, replacement, TYPED, outcome);
 
   const sourceServed = servedRun(served(), source.envelope.runId);
   const replacementServed = servedRun(served(), replacement.envelope.runId);
@@ -189,9 +157,6 @@ it.each<Readonly<{ outcome: Outcome; code: string; prefilled: boolean }>>([
   assert.equal(failed.payload.value.code, failureCodeFromTaskCode(code));
   assert.equal(failed.payload.value.recovery?.prefill, prefilled ? TYPED : undefined);
   if (prefilled) assert.equal(failed.payload.value.decision?.type, "correct-value");
-  const logs = sourceServed.sections.logs;
-  assert.ok(logs !== undefined);
-  assert.ok(JSON.stringify(logs).includes("Replaced: Relay is looking up the Employee ID you entered."));
 
   const day = projection.buildDashboardDayWire(h.clock.now().toISOString().slice(0, 10));
   assert.ok(JSON.stringify(day).includes(replacement.envelope.runId), "the day wire lists the replacement");

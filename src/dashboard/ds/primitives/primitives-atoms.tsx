@@ -12,7 +12,7 @@ export function Kbd({ children, className }: { children: ReactNode; className?: 
         "h-[var(--ds-h-xs)] min-w-[var(--ds-h-xs)] px-[var(--ds-space-tight)]",
         dsRadius.xs,
         dsText.micro,
-        "border-[color:var(--ds-border)] bg-[var(--ds-surface-2)] font-mono text-[color:var(--ds-fg-muted)]",
+        "border-[color:var(--ds-border)] bg-[var(--ds-surface-2)] text-[color:var(--ds-fg-muted)]",
         className,
       )}
     >

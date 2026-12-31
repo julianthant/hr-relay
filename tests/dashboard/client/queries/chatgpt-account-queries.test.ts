@@ -35,6 +35,20 @@ it("uses the one typed client for strict account lifecycle requests without pers
   assert.deepEqual(calls.map(call => call.init?.method ?? "GET"), ["GET", "POST", "GET", "POST"]);
   for (const call of calls.filter(call => call.init?.method === "POST")) assert.equal(new Headers(call.init?.headers).get("origin"), "http://127.0.0.1:3938");
 });
+it("sends an API key change once and accepts only the connection it asked for", async () => {
+  const bodies: unknown[] = [];
+  let view = { mode: "api-key", apiKeyAvailable: true };
+  const client = createDashboardClient({ baseUrl: "http://127.0.0.1", fetchImpl: async (url, init) => {
+    assert.equal(url, "http://127.0.0.1/api/v1/settings/chatgpt-account/assistant-key");
+    bodies.push(init?.body);
+    return Response.json(view);
+  } });
+  assert.deepEqual(await client.changeAssistantKey?.({ action: "save", key: "synthetic-client-key" }), view);
+  await assert.rejects(async () => client.changeAssistantKey?.({ action: "remove" }), { kind: "schema" });
+  view = { mode: "subscription", apiKeyAvailable: false };
+  assert.deepEqual(await client.changeAssistantKey?.({ action: "remove" }), view);
+  assert.deepEqual(bodies, ['{"action":"save","key":"synthetic-client-key"}', '{"action":"remove"}', '{"action":"remove"}']);
+});
 it("rejects token-bearing, wrong-attempt and foreign authorization responses without retry", async () => {
   for (const body of [
     { state: "completed", attemptId: "00000000-0000-4000-8000-000000000002", account: { state: "signed-out" } },

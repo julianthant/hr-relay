@@ -5,6 +5,7 @@ import { createRoot,type Root } from "react-dom/client";
 import { afterEach,describe,it } from "vitest";
 import type { DashboardClient } from "../../../src/dashboard/client/index.js";
 import { DashboardClientProvider } from "../../../src/dashboard/state/client-context.js";
+import { Field } from "../../../src/dashboard/ds/ui.js";
 import { middleTruncatePath } from "../../../src/dashboard/ds/primitives/path-truncation.js";
 import { SettingsPathPicker } from "../../../src/dashboard/surfaces/settings/general/settings-path-picker.js";
 import { type NativePathPickerResponse } from "../../../src/models/dashboard/native-path-picker.js";
@@ -31,7 +32,9 @@ describe("native Paths picker control", () => {
     const surface = await mount(request => { requests.push(request); return Promise.resolve(response); }, path => selected.push(path));
     const value = surface.querySelector(".ds-path-value");
     assert.equal(value?.textContent, "/tmp/private/duo.json");
-    assert.equal(middleTruncatePath("/home/example/Documents/sample/example-files"), "/home/example…/example-files");
+    assert.equal(middleTruncatePath("/home/example/Documents/sample/example-files"), "/home/example/Documents/sample/example-files");
+    assert.equal(middleTruncatePath("/home/example/Documents/sample/example-files/onboarding/2026/december/checklists"),
+      "/home/example…xample-files/onboarding/2026/december/checklists");
     assert.equal(value?.getAttribute("aria-label"), null);
     assert.equal(value?.getAttribute("title"), null);
     const button = surface.querySelector('button[aria-label="Change Duo credential file"]');
@@ -58,6 +61,27 @@ describe("native Paths picker control", () => {
     await act(async () => release?.({ state: "unavailable", field: "paths.i9CheckTrackerPath", reason: "busy" }));
     assert.match(surface.querySelector('[role="alert"]')?.textContent ?? "", /A folder picker is already open/u);
     assert.deepEqual(selected, []);
+  });
+
+  it("sends one request for two presses in an unlocked settings field", async () => {
+    let calls = 0;
+    const pickSettingsPath: DashboardClient["pickSettingsPath"] = () => {
+      calls += 1;
+      return new Promise(() => {});
+    };
+    const client = { pickSettingsPath } as DashboardClient;
+    const picker = createElement(SettingsPathPicker, { field: "paths.downloadsDir", label: "Downloads", value: "/tmp/private/downloads", disabled: false, onSelected: () => {} });
+    host = document.createElement("div");
+    document.body.append(host);
+    root = createRoot(host);
+    await act(async () => root?.render(createElement(DashboardClientProvider, { client,
+      children: createElement(Field, { label: "Downloads", disabled: false, children: picker }) })));
+    const button = host.querySelector<HTMLButtonElement>('button[aria-label="Change Downloads"]');
+    assert.ok(button);
+    await act(async () => button.click());
+    assert.equal(button.disabled, true);
+    await act(async () => button.click());
+    assert.equal(calls, 1);
   });
 
   it("does not apply a selection after the row unmounts", async () => {

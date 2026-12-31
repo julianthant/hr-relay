@@ -38,6 +38,7 @@ export function workflowContractFingerprint(input: Readonly<{
   result: z.ZodType;
   graph: readonly Readonly<{ id: string; kind: string; dependsOn: readonly string[] }>[];
   contracts: readonly ContractShape[];
+  executionOrder?: readonly string[];
   requiredWorkbookFields?: readonly string[];
   workbookReference?: Readonly<{ id: string; keyFieldId: string; mode: "keys" | "all"; writableFields: readonly string[]; optionalFields?: readonly string[] }>;
   workbookCheck?: Readonly<{ id: string; keyFieldId: string }>;
@@ -56,6 +57,7 @@ export function workflowContractFingerprint(input: Readonly<{
     canonicalInput: deriveSchemaHash(input.canonicalInput, "output"),
     result: deriveSchemaHash(input.result, "output"),
     graph: input.graph.map(node => ({ id: node.id, kind: node.kind, dependsOn: [...node.dependsOn] })),
+    ...(input.executionOrder === undefined ? {} : { executionOrder: input.executionOrder }),
     tasks,
     requiredWorkbookFields: [...(input.requiredWorkbookFields ?? [])],
     workbookReference: input.workbookReference === undefined ? null : {

@@ -110,6 +110,18 @@ it("signout revokes, clears tokens and forgets client and host so the return sig
 it("local signout is confirmed separately from unconfirmed revocation", async () => {
   const f = await chatGptFixture(); try { await f.connected(); f.setRevocation(503); assert.deepEqual(await f.service.signOut(), { state: "signed-out", remoteRevocation: "unconfirmed" }); assert.deepEqual(f.service.readAccount(), { state: "signed-out" }); } finally { await f.cleanup(); }
 });
+it("local signout reports unconfirmed revocation when discovery fails", async () => {
+  const f = await chatGptFixture();
+  try {
+    await f.connected();
+    const before = f.calls.length;
+    f.setDiscovery({ id_token_signing_alg_values_supported: [] });
+    assert.deepEqual(await f.service.signOut(), { state: "signed-out", remoteRevocation: "unconfirmed" });
+    assert.deepEqual(f.calls.slice(before).map(call => new URL(call.url).pathname), ["/.well-known/openid-configuration"]);
+    assert.deepEqual(f.service.readAccount(), { state: "signed-out" });
+    assert.equal(f.repository.read()?.session, null);
+  } finally { await f.cleanup(); }
+});
 it("returning sign-in rejects changed callback client and signed subject", async () => {
   const f = await chatGptFixture(); try {
     await f.connected(); const wrong = await f.service.signIn({ usePlan: true }); await f.callback(wrong, { client_id: "oaiapp_other" }); await assert.rejects(wrong.completion, { code: "CHATGPT_AUTH_INVALID" });
@@ -521,6 +533,23 @@ it("sign-out cancels a pending sign-in and is a durable no-op on a fresh record"
     const before = f.repository.read();
     assert.deepEqual(await f.service.signOut(), { state: "signed-out", remoteRevocation: "not-needed" }); await cancelled;
     assert.deepEqual(f.repository.read(), before);
+  } finally { await f.cleanup(); }
+});
+
+it("sign-out tells its boundary whether it clears a stored sign-in", async () => {
+  const f = await chatGptFixture(), commits: [string, boolean][] = [];
+  const signOut = () => f.service.signOut(async () => (revocation, signedIn) => { commits.push([revocation, signedIn]); });
+  try {
+    await signOut();
+    await f.connected();
+    await f.repository.withLock(async transaction => {
+      const current = transaction.read();
+      assert.ok(current);
+      transaction.replace({ ...current, revision: current.revision + 1, session: null }, current.revision);
+    });
+    await signOut();
+    assert.deepEqual(commits, [["not-needed", false], ["not-needed", true]]);
+    assert.equal(f.repository.read()?.registration, null);
   } finally { await f.cleanup(); }
 });
 

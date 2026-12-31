@@ -148,7 +148,7 @@ it("replies with the proposal parts and leaves the chat's proposal open, returni
     assert.ok(kinds.includes("bullets"));
     const json = JSON.stringify(reply.parts);
     assert.ok(json.includes('"kind":"bold"'));
-    assert.ok(json.includes("Reply yes to start all 2 read-only runs, or tell me which to skip or change."));
+    assert.ok(json.includes("Reply yes to start all 2, or tell me which to skip or change."));
     assert.equal(open.snapshot.rows.length, 2);
     assert.equal(w.typed().submitted.length, 0);
   } finally {
@@ -261,6 +261,22 @@ it("sends a changed answer to the model and supersedes the proposal so a later y
     assert.equal(w.counts().posts, posts + 1); assert.equal(w.typed().owner.open(chat), undefined);
     w.script.push(message("Nothing pending"));
     answered(await w.send(yesIn(w, chat))); assert.equal(w.counts().posts, posts + 2); assert.equal(w.typed().submitted.length, 0);
+  } finally { await w.close(); }
+});
+
+it.each(["ok", "yes please", "sure, run them"])("runs a proposal for a typed yes and never for the approving reply %s", async reply => {
+  const w = await world();
+  try {
+    const refused = propose(w);
+    await refused.sent;
+    assert.equal(w.typed().submitted.length, 0);
+    w.script.push(message("The operator approved, so I started both runs."));
+    answered(await w.send(yesIn(w, refused.chat, reply)));
+    assert.equal(w.typed().submitted.length, 0);
+    const approved = propose(w);
+    await approved.sent;
+    answered(await w.send(yesIn(w, approved.chat)));
+    assert.equal(w.typed().submitted.length, 2);
   } finally { await w.close(); }
 });
 

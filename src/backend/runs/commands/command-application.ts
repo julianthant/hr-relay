@@ -3,6 +3,7 @@ import { preflightRunnerTimeout } from "../../../models/preflight/preflight.js";
 import { IsoInstantSchema } from "../../../rules/identity/ids.js";
 import { PreflightAdmissionRefusal, PreflightEvidenceExpiredError } from "../../../rules/preflight/preflight-admission.js";
 import { OcrReviewRefusedError } from "../../processing/ocr/review-authority.js";
+import { AuthorityWriterBusyError } from "../../storage/sqlite/authority-errors.js";
 import type { AuthorityRepositories } from "../../storage/sqlite/authority-repositories.js";
 import { executeFailureResolution } from "../lifecycle/failure-resolution.js";
 import type { CommandKernelDependencies } from "./command-kernel.js";
@@ -19,6 +20,7 @@ export interface CommandApplication {
   readonly versionChanges: readonly VersionChange[];
   readonly affectedDependencyIds: readonly string[];
   readonly writeResolution?: WriteIntentRecord;
+  readonly cancelledSave?: import("../../../rules/commands/commands.js").CommandAuditRecord["cancelledSave"];
   readonly afterAudit?: () => void;
   readonly rollback?: () => void;
   readonly commit?: () => void;
@@ -108,6 +110,22 @@ export function applyAdministrative(dependencies: CommandKernelDependencies, rep
       return applied(request, [target], [{ target, before: batch.version, after: updated.version }]);
     }
   }
+}
+
+export function unexpectedStartFailure(request: CommandRequest, error: unknown) {
+  if (request.family !== "start") return undefined;
+  const seen = new Set<Error>();
+  while (error instanceof Error && !seen.has(error)) {
+    if (error instanceof AuthorityWriterBusyError) return undefined;
+    if ("errcode" in error && typeof error.errcode === "number" && [5, 6].includes(error.errcode & 0xff)) return undefined;
+    seen.add(error);
+    error = error.cause;
+  }
+  return failedStart(request.commandId);
+}
+
+export function failedStart(commandId: string) {
+  return CommandResultSchema.parse({ state: "rejected", commandId, code: "RUN_START_FAILED", message: ERROR_CATALOG.RUN_START_FAILED.text });
 }
 
 export function bulkChildFailure(request: CommandRequest) {

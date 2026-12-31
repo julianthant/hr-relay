@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import { afterEach, describe, it } from "vitest";
 import { ZodError } from "zod";
+import { RuntimeLifetimeLock } from "../../../../src/backend/storage/admission/lifetime-lock.js";
 import { fenceWriteFixture } from "../../../support/helpers/write-fence-fixture.js";
 import { createWriteSequencerTestWorld } from "../../../support/helpers/backend/write-sequencer-world.js";
 import { deriveWriteAuthorityReason } from "../../../../src/rules/write-safety/write-safety.js";
@@ -45,6 +46,7 @@ describe("a parked write leaves only through the operator's bound resolution", (
       generation: parked.generation, bindingProofDigest: parked.bindingProofDigest, idempotencyKeyDigest: parked.idempotencyKeyDigest,
       runId: parked.runId, runAttempt: parked.runAttempt, expectedRunVersion: 1, decision, resolvedAt: WRITE_FIXTURE_NOW,
     });
+    const lock = await RuntimeLifetimeLock.acquire(0);
     const target = { writeIntentId: parked.writeIntentId, generation: parked.generation, expectedVersion: parked.version };
 
     assert.throws(() => h.database.withAuthorityTransaction((repositories) =>
@@ -52,12 +54,16 @@ describe("a parked write leaves only through the operator's bound resolution", (
     assert.throws(() => h.database.withAuthorityTransaction((repositories) =>
       repositories.writeIntents.parkAttempt({ ...target, code: "ambiguous", message: "re-park", now: WRITE_FIXTURE_NOW,
         authorityReason: deriveWriteAuthorityReason("recovery-probe-unknown", "probe", "re-park") })));
+    assert.throws(() => h.database.withAuthorityTransaction((repositories) =>
+      repositories.writeIntents.withdrawAbsence({ ...target, code: "unknown", message: "withdraw", now: WRITE_FIXTURE_NOW,
+        authorityReason: deriveWriteAuthorityReason("recovery-probe-unknown", "authority-row", "withdraw") }, lock)), /withdraw-absence is refused/u);
     assert.throws(() => h.database.writes.settleResolvedParkedAbsence({ writeIntentId: parked.writeIntentId, generation: parked.generation,
       expectedIntentVersion: parked.version, settlement, resolution: binding("present") }),
     (error: unknown) => error instanceof ZodError && error.issues.some((issue) => issue.path.join(".") === "resolution.decision"));
     assert.throws(() => h.database.writes.settleResolvedParkedAbsence({ writeIntentId: parked.writeIntentId, generation: parked.generation,
       expectedIntentVersion: parked.version, settlement, resolution: binding("absent") }));
 
+    await lock.close();
     assert.equal(snapshot(), before, "no refused route rewrote the parked intent or its attempt");
   });
 });

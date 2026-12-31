@@ -1,10 +1,9 @@
 import { primeSettings, tryDisabledLink } from "./interaction-probes.js";
 import type { Page } from "@playwright/test";
 import { analyticsPeriodLabel, shiftDate } from "../../src/dashboard/surfaces/activity/analytics-model.js";
-import { encodeEditableWorkbook, WorkbookImportResultSchema } from "../../src/models/dashboard/workbooks.js";
-import { importWorkbook } from "../../src/rules/spreadsheets/workbook-io.js";
 import { DESKTOP_VIEWPORTS, type DashboardPage } from "../support/helpers/dashboard/smoke/dashboard-page.js";
 import { holdDashboardSkeletonRead, openWithColdSettingsHold } from "../support/helpers/dashboard/smoke/hold-dashboard-skeleton-read.js";
+import { seedWorkbook } from "../support/helpers/dashboard/smoke/seed-workbook.js";
 import { measure, OPEN_RUNS, REPORT_TOOLBAR, RUNS_SECTION } from "./skeleton-measurements.js";
 import { expect, test } from "../support/helpers/dashboard/smoke/smoke-fixtures.js";
 test.use({ scenario: "live-lifecycle" });
@@ -12,7 +11,7 @@ test.use({ scenario: "live-lifecycle" });
 const SHEETS = 'section[aria-label="Spreadsheets"]';
 const RUN_PANEL = '[aria-label="Selected run logs"]', QUEUE = '[aria-label="Queue"]';
 const RUN_LOADING = `${RUN_PANEL} div:has(> [aria-label="Loading logs"])`;
-const RUN_SETTLED = `${RUN_PANEL} [role="region"][aria-label="Run logs"]`;
+const RUN_SETTLED = `${RUN_PANEL} [role="region"][aria-label="Run data"]`;
 const QUEUE_LOADING = `${QUEUE} [aria-label="Loading queue"]`;
 const QUEUE_SETTLED = `${QUEUE} .queue-filter-content`;
 const SETTINGS_FORM = '#dashboard-settings-content .settings-compact-form';
@@ -30,15 +29,6 @@ function navigate(page: Page, params: Record<string, string>) {
     history.replaceState(state, "", url);
     window.dispatchEvent(new PopStateEvent("popstate", { state }));
   }, params);
-}
-
-async function seedRoster(page: Page, baseUrl: string) {
-  const workbook = await importWorkbook(FILE_NAME, new TextEncoder().encode(CSV).buffer);
-  const response = await page.request.post(`${baseUrl}/api/v1/workbooks/import`, {
-    headers: { origin: baseUrl }, data: { workbook: encodeEditableWorkbook({ ...workbook, name: SHEET_NAME }) },
-  });
-  expect(response.status(), "seeded workbook import").toBe(201);
-  return WorkbookImportResultSchema.parse(await response.json()).workbook.libraryId;
 }
 
 async function dataPageLink(page: Page, label: string) {
@@ -64,7 +54,7 @@ function immediateReads() {
         Spreadsheets: page.getByText("No spreadsheets yet", { exact: true }),
         Explorer: page.locator("#explorer-step-1"),
         Analytics: page.getByRole("figure", { name: "Runs per day" }),
-        "Run logs": dashboard.runPanel.getByRole("region", { name: "Run logs" }),
+        "Run logs": dashboard.runPanel.getByRole("region", { name: /^Run (?:data|logs)$/u }),
       }[surface];
       await primeSettings(surface, page, control, content);
       const activate = () => surface === "Run logs" ? control.press("Enter") : control.click();
@@ -111,7 +101,8 @@ function rangeChange() {
     const drillIn = page.getByRole("region", { name: "Analytics runs" });
     await expect(openRuns).toBeVisible();
     await expect(openRuns).toBeEnabled();
-    const selectRange = page.getByRole("group", { name: "Report period" }).getByText("90d", { exact: true });
+    await page.getByRole("button", { name: / Dates$/u }).click();
+    const selectRange = page.getByRole("menuitemradio", { name: "Last 90 days", exact: true });
     const hold = await holdDashboardSkeletonRead(page, { pathname: "/api/v1/reports/activity/population", query: { from, to } });
     await measure(page, selectRange, { act: async () => {
       await selectRange.click();
@@ -135,14 +126,16 @@ function rangeChange() {
 }
 
 function sheetReads() {
-  test("a held catalog read uses no guessed-height skeleton", async ({ page }) => {
+  test("a held catalog read keeps its placeholders in the waiting region", async ({ page }) => {
     const open = await dataPageLink(page, "Spreadsheets");
     const hold = await holdDashboardSkeletonRead(page, { pathname: "/api/v1/workbooks/catalog" });
-    await measure(page, open, { act: () => open.click(), settled: () => expect(page.getByText("No spreadsheets yet", { exact: true })).toBeVisible(), hold });
+    await measure(page, open, { act: () => open.click(), settled: () => expect(page.getByText("No spreadsheets yet", { exact: true })).toBeVisible(),
+      scene: { pendingRegion: '[aria-label="Loading spreadsheets"]' }, hold });
   });
 
   test("a held large sheet read reserves the grid and keeps the sheet heading mounted", async ({ dashboard, page, seeded }) => {
-    const libraryId = await seedRoster(page, seeded.baseUrl);
+    await page.route("**/api/v1/environment", route => route.fulfill({ json: { kind: "installed", profile: "development" } }));
+    const libraryId = await seedWorkbook(page, seeded.baseUrl, { name: SHEET_NAME, csv: CSV });
     await dashboard.openDataPage("Spreadsheets");
     const open = page.getByRole("listitem", { name: SHEET_NAME });
     const pin = page.getByRole("button", { name: `Pin ${SHEET_NAME}`, exact: true });
@@ -161,6 +154,7 @@ function sheetReads() {
   });
 
   test("a held file read reserves the draft page's grid", async ({ dashboard, page }) => {
+    await page.route("**/api/v1/environment", route => route.fulfill({ json: { kind: "installed", profile: "development" } }));
     await dashboard.openDataPage("Spreadsheets");
     await expect(page.getByText("No spreadsheets yet", { exact: true })).toBeVisible();
     const input = page.locator('input[type="file"][aria-label="Spreadsheet file"]').first();
@@ -178,7 +172,7 @@ function runReads() {
     const runId = dashboard.runId("doneRun");
     const open = seededQueueCard(dashboard, runId).locator("button[data-queue-open]");
     const hold = await holdDashboardSkeletonRead(page, { run: runId });
-    await measure(page, open, { act: () => open.press("Enter"), settled: () => expect(dashboard.runPanel.getByRole("region", { name: "Run logs" })).toBeVisible(), scene: {
+    await measure(page, open, { act: () => open.press("Enter"), settled: () => expect(dashboard.runPanel.getByRole("region", { name: /^Run (?:data|logs)$/u })).toBeVisible(), scene: {
       pendingRegion: RUN_PANEL, bounds: { pending: RUN_LOADING, settled: RUN_SETTLED },
     }, hold });
   });

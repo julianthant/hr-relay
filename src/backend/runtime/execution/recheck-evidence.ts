@@ -18,7 +18,9 @@ import { matchesGateSettlement, RunContinuationRefusedError } from "../../storag
 import { matchesFencedKey } from "../writes/write-resolution-binding.js";
 import type { RunExecutionContext } from "./run-execution-contract.js";
 
-export function authenticatePriorWrite(context: RunExecutionContext, node: Extract<RuntimeFlowNode, { kind: "transaction" }>,
+export function authenticatePriorWrite(context: Pick<RunExecutionContext, "runId" | "envelope"> & {
+  deps: Pick<RunExecutionContext["deps"], "authority">;
+}, node: Extract<RuntimeFlowNode, { kind: "transaction" }>,
   record: RunCheckpointRecord, { scope, attemptId }: { scope: RuntimeScope; attemptId?: string }) {
   const { deps, runId, envelope } = context;
   const commit = node.commit.uses;
@@ -88,7 +90,7 @@ export function authenticateRecheckGate(
 }
 
 type ConfirmedWrite = { nodeId: string; writeIntentId: string; attemptId: string; generation: number; fencedAt: number; parkCursor?: number };
-type Boundary = { confirmed?: readonly ConfirmedWrite[]; fencedAt: number; stop: (id: string, payload: TimelineEventRecord["payload"]) => boolean };
+type Boundary = { confirmed?: readonly ConfirmedWrite[]; refresh?: true; fencedAt: number; stop: (id: string, payload: TimelineEventRecord["payload"]) => boolean };
 
 function approvalBoundary(context: RunExecutionContext, repositories: AuthorityRepositories, gate: GateResultRecord,
   startNode: RuntimeFlowNode): Boundary | undefined {
@@ -115,16 +117,22 @@ function approvalBoundary(context: RunExecutionContext, repositories: AuthorityR
     && event.event.t === "gate.resolved" && event.event.gate === gate.gateId && event.event.attempt === envelope.attempt };
 }
 
+function repeatsBehindSettledWork({ nodes, envelope }: RunExecutionContext, startNode: RuntimeFlowNode) {
+  return envelope.continuation === undefined && nodes.slice(0, nodes.indexOf(startNode))
+    .some(node => node.kind === "transaction" || node.kind === "child-run" || node.kind === "branch");
+}
+
 function checkBoundary(context: RunExecutionContext, repositories: AuthorityRepositories, startNode: RuntimeFlowNode,
   gate?: GateResultRecord): Boundary | undefined {
   const { initial, envelope, descriptor, runId } = context;
   const request = startNode.kind === "transaction" ? requestedParkedWriteRecheck(repositories, initial, startNode) : undefined;
   if (request === undefined && gate !== undefined) return approvalBoundary(context, repositories, gate, startNode);
-  if (request?.command.type !== "recheck-write") return;
+  const refresh = request?.command.type === "resolve-write-absent" && repeatsBehindSettledWork(context, startNode);
+  if (request === undefined || request.command.type !== "recheck-write" && !refresh) return;
   const { intent } = request;
   if (intent.bindingProof.afterPrepareSpanPath !== `${envelope.traceId}/${startNode.id}/prepare`
     || intent.workflowId !== descriptor.id || intent.itemId !== envelope.itemId) throw new RunContinuationRefusedError("recheck-node-owner-mismatch");
-  return { fencedAt: Date.parse(intent.fencedAt), stop: (_, payload) => payload.kind === "write-parked"
+  return { ...(refresh ? { refresh } : {}), fencedAt: Date.parse(intent.fencedAt), stop: (_, payload) => payload.kind === "write-parked"
     && payload.writeIntentId === intent.writeIntentId && payload.generation === intent.generation && payload.nodeId === startNode.id
     && payload.traceId === envelope.traceId && payload.runId === runId && payload.attempt === envelope.attempt && payload.workflow === descriptor.id };
 }
@@ -162,18 +170,18 @@ export function recheckInputs(context: RunExecutionContext, startIndex: number |
     const checkpoints = new Map<string, RunCheckpointRecord>();
     const { fencedAt } = boundary;
     const { observePark, recorded, verifyRead } = approvalHistory(context, boundary);
-    const matches = (payload: { runId: string; workflow: string; attempt: number }, writtenAt: string, occurredAt: string) =>
+    const matches = (payload: { runId: string; workflow: string; attempt: number }, writtenAt: string, times: Pick<TimelineEventRecord, "occurredAt" | "recordedAt">) =>
       payload.runId === runId && payload.workflow === descriptor.id && payload.attempt === envelope.attempt
-        && !(Date.parse(occurredAt) > fencedAt || Date.parse(writtenAt) > fencedAt);
+        && ![writtenAt, times.occurredAt, times.recordedAt].some(at => Date.parse(at) > fencedAt);
     const collect = (page: ReturnType<typeof repositories.timelineEvents.page>) => {
       for (const event of page) {
-        const { eventId, source, payload, occurredAt } = event;
+        const { eventId, source, payload } = event;
         if (source.kind !== "native") continue;
         if (boundary.stop(eventId, payload)) return true;
         observePark(event);
         if (payload.kind !== "checkpoint-recorded" && payload.kind !== "checkpoint-replayed") continue;
         const reference = payload.checkpoint;
-        if (!matches(payload, reference.writtenAt, occurredAt)
+        if (!matches(payload, reference.writtenAt, event)
           || payload.claimGeneration >= claim.claimGeneration
           || !ancestors.has(reference.nodeId)) continue;
         const expected = payload.kind === "checkpoint-recorded" ? deriveStableUuid("timeline-checkpoint-recorded", checkpointLookupKey(reference))
@@ -190,7 +198,8 @@ export function recheckInputs(context: RunExecutionContext, startIndex: number |
     };
     for (let after = 0; ;) {
       const page = repositories.timelineEvents.page({ runId, after, limit: 1000 });
-      if (collect(page)) return { checkpoints, fencedAt, verifyRead, confirmedNodes: boundary.confirmed?.map(row => row.nodeId), active: boundary.confirmed === undefined };
+      if (collect(page)) return { checkpoints, fencedAt, verifyRead, confirmedNodes: boundary.confirmed?.map(row => row.nodeId), active: boundary.confirmed === undefined,
+        refresh: boundary.refresh === true };
       const last = page.at(-1);
       if (last === undefined || page.length < 1000) throw new RunContinuationRefusedError("recheck-park-unavailable");
       after = last.cursor;

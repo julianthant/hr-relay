@@ -90,6 +90,8 @@ const identityGate = (change: Fields = {}, detail: Fields = {}, events?: readonl
   sections: { "identity-gate": { state: "available", value: { ...FIXTURE_IDENTITY_GATE, runId: RUN, order: 50, ...change } } } });
 const GATE_EVENTS = [event(50, native(50, { nodeId: "identity-approval" }), { categoryKey: "identity-approval", state: "blocked" })];
 
+const UNREADABLE = { state: "error", code: "DIAGNOSTIC_BUNDLE_BYTES_MISSING", message: "Bytes missing", retryable: false };
+
 const parkedWrite = (change: Fields = {}) => panel({ sections: { "parked-write": { ...FIXTURE_PARKED_WRITE, runId: RUN, runAttempt: 2, native: native(50), ...change } } });
 
 const failureNative = (change: Fields = {}) => native(50, { nodeId: "job-summary", ...change });
@@ -270,9 +272,19 @@ describe("readRunLogs", () => {
   });
 
   it("names the evidence it could not join instead of refusing the log", async () => {
-    const failed = panel({ detail: { captures: { state: "error", code: "DIAGNOSTIC_BUNDLE_BYTES_MISSING", message: "Bytes missing", retryable: false } } });
-    assert.deepEqual((await read(clientOf(failed))).unavailableEvidence, ["Captures unavailable"]);
-    assert.deepEqual((await read(clientOf(identityGate({}, { gate: openGate(undefined) })))).unavailableEvidence, ["Identity decision join not supplied"]);
+    assert.deepEqual((await read(clientOf(panel({ detail: { captures: UNREADABLE } })))).unavailableEvidence, []);
+    assert.deepEqual((await read(clientOf(identityGate({}, { gate: openGate(undefined) })))).unavailableEvidence, ["Decision details unavailable"]);
+  });
+
+  it.each([
+    ["were read", { state: "absent", reason: "No captures" }, true, undefined],
+    ["could not be read", UNREADABLE, false, "Screenshot unavailable."],
+    ["were not served", undefined, false, "Screenshot unavailable."],
+  ])("never leaves a review without answers or the reason when its screenshots %s", async (_name, captures, offered, reason) => {
+    const snapshot = await read(clientOf(identityGate({}, { captures }, GATE_EVENTS)));
+    const entries = projectRunLogs(snapshot, { artifactUrl: id => id }).steps.flatMap(({ entries }) => entries);
+    const cards = entries.flatMap(entry => entry.kind === "decision" ? [entry.decision] : []);
+    assert.deepEqual(cards.map(({ served, unavailableCapture }) => [served !== undefined, unavailableCapture]), [[offered, reason]]);
   });
 
   for (const [name, detail] of [
@@ -336,7 +348,7 @@ describe("keptRunLogsState", () => {
 
     const [oldest, kept] = runs;
     assert.equal(keptRunLogsState(client, authority, rowOf(oldest)), undefined);
-    assert.deepEqual(keptRunLogsState(client, authority, rowOf(kept)), { state: "loading", snapshot: snapshotOf(kept) });
+    assert.deepEqual(keptRunLogsState(client, authority, rowOf(kept)), { snapshot: snapshotOf(kept), projection: projectRunLogs(snapshotOf(kept), client) });
     for (const change of [{ traceId: TraceIdSchema.parse(OTHER_TRACE) }, { attempt: 1 }, { workflowId: WorkflowIdSchema.parse("onboarding") }]) {
       assert.equal(keptRunLogsState(client, authority, { ...rowOf(kept), ...change }), undefined);
     }

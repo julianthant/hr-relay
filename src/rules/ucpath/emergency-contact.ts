@@ -30,17 +30,19 @@ export function contactSetFingerprint(set: UcpathContactSet): z.infer<typeof Fin
 }
 
 const RELATIONSHIP_LABELS: Readonly<Record<string, z.infer<typeof UcpathContactRelationshipSchema>>> = {
-  mother: "Parent", father: "Parent", mom: "Parent", dad: "Parent",
-  brother: "Sibling", sister: "Sibling", grandmother: "Grand Parent", grandfather: "Grand Parent",
-  grandparent: "Grand Parent", relative: "Other Relative", aunt: "Other Relative", uncle: "Other Relative",
-  cousin: "Other Relative", partner: "Domestic Partner Adult", husband: "Spouse", wife: "Spouse",
-  son: "Child", daughter: "Child",
+  mother: "Parent", father: "Parent", mom: "Parent", dad: "Parent", mum: "Parent", ma: "Parent", papa: "Parent", pa: "Parent",
+  brother: "Sibling", sister: "Sibling", bro: "Sibling", sis: "Sibling",
+  grandmother: "Grand Parent", grandfather: "Grand Parent", grandma: "Grand Parent", grandpa: "Grand Parent", grandparent: "Grand Parent",
+  grandson: "Grandchild", granddaughter: "Grandchild", son: "Child", daughter: "Child",
+  relative: "Other Relative", aunt: "Other Relative", uncle: "Other Relative", cousin: "Other Relative",
+  partner: "Domestic Partner Adult", "domestic partner": "Domestic Partner Adult", husband: "Spouse", wife: "Spouse",
+  doctor: "Medical Provider",
 };
 
 export function contactEffect(input: UcpathEmergencyContactInput): UcpathContactEffect {
   const contact = UcpathEmergencyContactInputSchema.shape.contact.parse(input.contact);
   if (contact.address.kind === "unspecified") refuse("address-choice-unresolved");
-  const key = contact.relationship.trim().toLowerCase();
+  const key = contact.relationship.trim().replace(/\s+/gu, " ").toLowerCase();
   const label = UcpathContactRelationshipSchema.options.find(value => value.toLowerCase() === key)
     ?? (Object.hasOwn(RELATIONSHIP_LABELS, key) ? RELATIONSHIP_LABELS[key] : undefined);
   if (label === undefined) refuse("relationship-unmapped");
@@ -48,12 +50,6 @@ export function contactEffect(input: UcpathEmergencyContactInput): UcpathContact
     name: contact.name, relationship: label, primary: contact.primary,
     phone: contact.cellPhone ?? contact.homePhone ?? contact.workPhone, address: contact.address,
   });
-}
-
-export function defaultEmergencyContactCountry(effect: UcpathContactEffect): UcpathContactEffect {
-  const { address } = effect;
-  if (address.kind !== "explicit" || address.fields.country !== null) return effect;
-  return { ...effect, address: { kind: "explicit", fields: { ...address.fields, country: "United States" } } };
 }
 
 export function decideContactAddition(set: UcpathContactSet, effect: UcpathContactEffect): UcpathContactDecision {
@@ -100,11 +96,12 @@ export function planEmergencyContact(set: UcpathContactSet, effect: UcpathContac
 }
 
 export function contactPlanMatches(plan: UcpathContactPlan, observed: UcpathContactSet, effect: UcpathContactEffect): boolean {
-  if (plan.before.observation !== "persisted" || observed.observation !== "persisted"
+  if (effect.address.kind === "unspecified" || effect.address.fields.country === null
+    || plan.before.observation !== "persisted" || observed.observation !== "persisted"
     || contactSetFingerprint(plan.before) !== plan.setFingerprint || contactSetFingerprint(observed) !== plan.setFingerprint) return false;
   const { before: _originalEvidence, ...approved } = plan;
-  const plannedEffect = sameEffect(effect, plan.effect) ? effect : defaultEmergencyContactCountry(effect);
-  const { before: _freshEvidence, ...fresh } = planEmergencyContact(observed, plannedEffect);
+  if (canonicalJsonStringify(effect) !== canonicalJsonStringify(plan.effect)) return false;
+  const { before: _freshEvidence, ...fresh } = planEmergencyContact(observed, effect);
   return canonicalJsonStringify(approved) === canonicalJsonStringify(fresh);
 }
 
@@ -164,20 +161,29 @@ export function compareSavedContactAddition(
   return "present";
 }
 
+export class InvalidApprovedContactFieldError extends Error {}
+
 export function approvedEmergencyContact(record: z.output<typeof OcrReviewRecordSchema>) {
   function value(path: string, required = false): string | null {
     const answers = record.fields.answers.filter(answer => answer.path === path);
     const answer = answers[0];
     if (answers.length !== 1 || answer === undefined || answer.state === "unreadable"
       || answer.state === "read" && typeof answer.value !== "string"
-      || answer.state === "absent" && (required || answer.reason !== "blank")) throw new Error("invalid-approved-contact-field");
+      || answer.state === "absent" && (required || answer.reason !== "blank")) throw new InvalidApprovedContactFieldError("invalid-approved-contact-field");
     return answer.state === "read" ? String(answer.value) : null;
+  }
+  const address = record.contactAddress;
+  if (address === undefined || address.fields.country === null) refuse("address-choice-unresolved");
+  for (const key of ["address1", "city", "state", "postalCode"] as const) {
+    const original = value(`contact.${key}`);
+    if (original !== null && original !== address.fields[key]) refuse("address-choice-unresolved");
+    const employee = record.fields.answers.find(answer => answer.path === `employee.${key}`);
+    if (address.kind === "same-as-employee" && employee?.state === "read" && employee.value !== address.fields[key]) refuse("address-choice-unresolved");
   }
   return UcpathEmergencyContactInputSchema.parse({ emplId: record.assertedEid, expectedName: value("employee.name", true), contact: {
     name: value("contact.name", true), relationship: value("contact.relationship", true), primary: true,
     cellPhone: value("contact.cellPhone"), homePhone: value("contact.homePhone"), workPhone: value("contact.workPhone"),
-    address: { kind: "explicit", fields: { address1: value("contact.address1"), address2: null,
-      city: value("contact.city"), state: value("contact.state"), postalCode: value("contact.postalCode"), country: null } },
+    address,
   } });
 }
 

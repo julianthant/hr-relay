@@ -111,7 +111,7 @@ const SSN = /(?<ssn>(?<!\d)\d{3}[- ]?\d{2}[- ]?\d{4}(?!\d))/u.source;
 const MASK = new RegExp([
   /(?<email>[A-Za-z0-9._%+-]+@[A-Za-z0-9-]+(?:\.[A-Za-z0-9-]+)+)/u.source,
   UUID,
-  /(?<transaction>\bT\d{6,}\b)/u.source,
+  /(?<transaction>\b[TP]\d{6,}\b)/u.source,
   SSN,
   /(?<phone>(?<![\d+])(?:\+?1[ .-]?)?(?:\(\d{3}\) ?|\d{3}[ .-])\d{3}[ .-]\d{4}(?!\d))/u.source,
   /(?<digits>(?<!\d)\d+(?!\d))/u.source,

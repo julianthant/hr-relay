@@ -1,9 +1,12 @@
 import { AsyncLocalStorage } from "node:async_hooks";
+import { existsSync, readFileSync, writeSync } from "node:fs";
 import { Server } from "node:http";
+import { join } from "node:path";
+import { DatabaseSync } from "node:sqlite";
 import { mock } from "node:test";
 import { Worker } from "node:worker_threads";
 import { DashboardStreamHub } from "../../../src/backend/transports/http/subscriptions/dashboard-stream.js";
-import { installProcessCrashHandlers } from "../../../src/backend/app/bootstrap/process-crash.js";
+import { dashboardStopCauses, installProcessCrashHandlers } from "../../../src/backend/app/bootstrap/process-crash.js";
 import { composeDashboardApplication } from "../../../src/backend/app/composition/dashboard/compose.js";
 import { startRebuildRuntime } from "../../../src/backend/app/composition/runtime-composition.js";
 import { initializeRegisteredPersonStores } from "../../../src/backend/app/composition/startup-person-stores.js";
@@ -20,6 +23,17 @@ import { scriptedWorkerSpawner } from "../helpers/backend/fake-worker-port.js";
 
 const [workspace, barrier, fault, capturedAt] = process.argv.slice(2);
 if (workspace === undefined || barrier === undefined) throw new Error("dashboard-signal-child requires <workspace> <barrier>");
+if (fault === "fail-run-insert") {
+  const prepare = Object.getOwnPropertyDescriptors(DatabaseSync.prototype).prepare.value;
+  if (prepare === undefined) throw new Error("Missing SQLite prepare");
+  DatabaseSync.prototype.prepare = function (this: DatabaseSync, ...args) {
+    if (args[0].startsWith("INSERT INTO runs (")) {
+      DatabaseSync.prototype.prepare = prepare;
+      this.exec("CREATE TEMP TRIGGER fail_start BEFORE INSERT ON main.runs BEGIN SELECT RAISE(ABORT, 'synthetic-start-failure'); END");
+    }
+    return prepare.apply(this, args);
+  };
+}
 const queueDayGet = new AsyncLocalStorage<true>();
 let replayWorkerActivity: (() => void) | undefined;
 if (fault === "queue-day-get-overtaken") {
@@ -38,6 +52,20 @@ if (fault === "queue-day-get-overtaken") {
     if (replayWorkerActivity === undefined) throw new Error("queue-day fixture has no worker activity to replay");
     queueDayGet.exit(replayWorkerActivity);
   });
+}
+if (fault === "journey") {
+  const damage = join(barrier, "damage-ending");
+  const prepare = Object.getOwnPropertyDescriptors(DatabaseSync.prototype).prepare.value;
+  if (prepare === undefined) throw new Error("Missing SQLite prepare");
+  DatabaseSync.prototype.prepare = function (this: DatabaseSync, ...args) {
+    if (args[0].startsWith("UPDATE database_states SET authority_generation=") && existsSync(damage)) {
+      const result = prepare.call(this, `UPDATE write_intents SET payload_json=json_remove(payload_json,'$.recheck')
+        WHERE id=? AND status='parked' AND json_extract(payload_json,'$.recheck.commandId') IN
+          (SELECT command_id FROM command_audits WHERE json_extract(payload_json,'$.request.type')='fail-read-back')`).run(readFileSync(damage, "utf8"));
+      if (result.changes === 1) DatabaseSync.prototype.prepare = prepare;
+    }
+    return prepare.apply(this, args);
+  };
 }
 const QUIET_ACTIVE_MS = 5, QUIET_SAMPLES = 5, MAX_QUIET_SAMPLES = 300;
 function announceWhenQuiet(worker: Worker): void {
@@ -107,12 +135,29 @@ if (fault === "stream-close" || fault === "stream-close-unproved" || fault === "
     }
   });
 }
+function reportJourneyRejection(label: "journeyDetachedRejection" | "journeyTopLevelRejection", error: unknown): void {
+  const diagnostic = JSON.stringify({ [label]: dashboardStopCauses(error) });
+  try {
+    writeSync(2, `${diagnostic}\n`);
+  } catch {
+    return;
+  }
+}
+
 const lifetime = await RuntimeLifetimeLock.acquire(0);
 const clock = capturedAt === undefined ? systemClock : capturedInstantClock(capturedAt);
 try {
   await initializeRegisteredPersonStores(workspace, lifetime, { primaryDisplay: null }, clock);
   const admission = await acquireDashboardEntrypointAdmission(profileBrowserClosure, workspace, "shared", lifetime);
   installProcessCrashHandlers({ stateRoot: admission.stateRoot, processKind: "dashboard" });
+  if (fault === "journey") {
+    process.prependOnceListener("unhandledRejection", (error: unknown) => {
+      reportJourneyRejection("journeyDetachedRejection", error);
+    });
+    process.once("uncaughtExceptionMonitor", (error, origin) => {
+      if (origin === "unhandledRejection") reportJourneyRejection("journeyTopLevelRejection", error);
+    });
+  }
   process.stdout.write(`LIFETIME LOCK ${String(lifetime.port)}\n`);
   const observeStop: NonNullable<NonNullable<Parameters<typeof composeDashboardApplication>[0]["workerProcess"]>["spawn"]> = (request, spawn) => {
     const port = spawn(request);

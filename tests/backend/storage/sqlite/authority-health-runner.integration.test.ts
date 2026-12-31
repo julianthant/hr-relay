@@ -19,10 +19,10 @@ import { runRecordOf } from "../../../support/helpers/backend/dashboard-harness.
 import { unexpectedWorkbookSync } from "../../../support/helpers/backend/workbook-sync.js";
 import { systemClock } from "../../../../src/rules/time/clock.js";
 import { ProtectedSettingsNameSchema } from "../../../../src/models/config/protected-settings.js";
-import { IDLE_DOCTOR_WORKER_MS, inspectDoctorOffThread } from "../../../../src/backend/storage/sqlite/storage-doctor-worker.js";
+import { IDLE_DOCTOR_WORKER_MS, inspectDoctorOffThread } from "../../../../src/backend/storage/sqlite/storage-doctor-client.js";
 import { AuthoritySourceClosureUnprovedError, hasUnprovedSourceClosure } from "../../../../src/backend/storage/source-closure.js";
 import { PreflightObservationChangedError } from "../../../../src/rules/preflight/preflight-admission.js";
-import type { ReadinessSnapshotRequest } from "../../../../src/backend/storage/sqlite/storage-doctor-worker.js";
+import type { ReadinessSnapshotRequest } from "../../../../src/backend/storage/sqlite/storage-doctor-client.js";
 import { COMMAND_FIXTURES } from "../../../support/fixtures/phase1c-command-fixtures.js";
 import { CONFIG_SNAPSHOT, LATER, UUID_1, UUID_2, UUID_3 } from "../../../support/fixtures/phase1c-contract-fixtures.js";
 import { QUEUED_RUN, START_PLAN } from "../../../support/fixtures/phase1f-run-fixtures.js";
@@ -58,8 +58,8 @@ vi.mock("../../../../src/backend/storage/sqlite/authority-stopped-reads.js", asy
     });
   } };
 });
-vi.mock("../../../../src/backend/storage/sqlite/storage-doctor-worker.js", async importOriginal => {
-  const actual = await importOriginal<typeof import("../../../../src/backend/storage/sqlite/storage-doctor-worker.js")>();
+vi.mock("../../../../src/backend/storage/sqlite/storage-doctor-client.js", async importOriginal => {
+  const actual = await importOriginal<typeof import("../../../../src/backend/storage/sqlite/storage-doctor-client.js")>();
   return { ...actual, inspectDoctorOffThread: (...args: Parameters<typeof actual.inspectDoctorOffThread>) => {
     hooks.requests.push(args[0]);
     return hooks.offThread === undefined ? actual.inspectDoctorOffThread(...args) : hooks.offThread(() => actual.inspectDoctorOffThread(...args));

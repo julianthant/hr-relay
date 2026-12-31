@@ -48,7 +48,7 @@ function finishReceipt(context: ReceiptContext) {
   const { lifecycle, inputFacts, observations, outputs, verification, warnings, composition, receiptId, envelope,
     generatedAt, failure, protect, decisions, actions, reuse, retained, run, descriptor, binding } = context;
   const { confidence, result: receiptResult } = receiptVerdict(lifecycle.outcome, {
-    input: inputFacts, observations, output: outputs, verification, warnings,
+    input: inputFacts, observations, output: outputs, verification, warnings, actions,
   });
   const receiptData = {
     composition,

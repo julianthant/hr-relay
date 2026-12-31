@@ -1,6 +1,6 @@
 import { deliverSettlementDiagnostic, flushSettlementDiagnostics } from "./settlement-diagnostics.js";
 import { WorkerLogChannelError } from "../../storage/events/log-mutations.js";
-import { readContinuationGate } from "../../storage/sqlite/run-continuation.js";
+import { readContinuationGate, RunContinuationRefusedError } from "../../storage/sqlite/run-continuation.js";
 import { wrapUnhandledTaskError } from "../../../workflow-kit/errors.js";
 import { workflowDryRunSupport, workflowPreviewDependencyIds, workflowTerminalResultExecution } from "../../../workflow-kit/workflow.js";
 import { JsonValueSchema } from "../../../rules/validation/canonical-json.js";
@@ -142,10 +142,10 @@ async function executeTask(walk: Walk, node: Extract<RuntimeFlowNode, { kind: "t
   if (outcome !== undefined) return outcome;
 }
 
-async function executeBranch(walk: Walk, node: Extract<RuntimeFlowNode, { kind: "branch" }>) {
+async function executeBranch(walk: Walk, node: Extract<RuntimeFlowNode, { kind: "branch" }>, entry: Entry) {
   const { transitionTo, runningLifecycle } = walk.context;
   const { outputs, scopeFor } = walk.state;
-  const { failNode, branchExcluded } = walk;
+  const { failNode, branchExcluded, settleStep } = walk;
   await transitionTo(runningLifecycle(node.id));
   const scope = scopeFor(node.dependsOn);
   const selected = node.choose(scope);
@@ -155,17 +155,21 @@ async function executeBranch(walk: Walk, node: Extract<RuntimeFlowNode, { kind: 
       + `(${Object.keys(node.cases).join(", ")})`,
     ));
   }
+  if (entry.mode === "execute" && entry.selected !== undefined && entry.selected !== selected) {
+    throw new RunContinuationRefusedError("run-gate-resume-branch-changed");
+  }
   for (const [caseKey, targets] of Object.entries(node.cases)) {
     if (caseKey === selected) continue;
     for (const target of targets) branchExcluded.add(String(target));
   }
   outputs[String(node.id)] = JsonValueSchema.parse({ selected });
+  settleStep(node, { outcome: "done" });
 }
 
 async function executeParallel(walk: Walk, node: Extract<RuntimeFlowNode, { kind: "parallel" }>) {
   const { transitionTo, runningLifecycle } = walk.context;
   const { outputs } = walk.state;
-  const { failNode } = walk;
+  const { failNode, settleStep } = walk;
   await transitionTo(runningLifecycle(node.id));
   if (node.join !== "all") {
     return await failNode(node, undefined, new Error(
@@ -176,6 +180,7 @@ async function executeParallel(walk: Walk, node: Extract<RuntimeFlowNode, { kind
   const branches: Record<string, readonly string[]> = {};
   for (const branch of node.branches) branches[branch.id] = branch.nodes;
   outputs[String(node.id)] = JsonValueSchema.parse({ join: node.join, branches });
+  settleStep(node, { outcome: "done" });
 }
 
 function gateBindingError(nodeId: NodeId, error: unknown): Error {
@@ -244,7 +249,7 @@ async function executeGate(walk: Walk, node: Extract<RuntimeFlowNode, { kind: "g
 function executeNode(walk: Walk, node: RuntimeFlowNode, entry: Entry, index: number) {
   switch (node.kind) {
     case "task": return executeTask(walk, node);
-    case "branch": return executeBranch(walk, node);
+    case "branch": return executeBranch(walk, node, entry);
     case "parallel": return executeParallel(walk, node);
     case "gate": return executeGate(walk, node, index);
     case "transaction": return executeTransaction(walk, node);

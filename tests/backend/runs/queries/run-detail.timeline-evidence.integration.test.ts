@@ -10,7 +10,10 @@ import { RunRecordSchema } from "../../../../src/models/run/record.js";
 import { timelineEventDuration } from "../../../../src/models/dashboard/run-detail.js";
 import { DAY } from "../../../support/helpers/backend/dashboard-harness.js";
 import { personLookupDescriptor } from "../../../support/helpers/registered-workflows.js";
-import { descriptorWith, descriptorNamed, CATEGORIES, detailOf, spanBase, ranFor, seedRun, checkpointOf, terminal, SEED, NODE, deps, executeOnce } from "./timeline-evidence-fixture.js";
+import {
+  descriptorWith, descriptorNamed, CATEGORIES, detailOf, spanBase, ranFor, seedRun,
+  checkpointOf, replayCheckpointOf, terminal, SEED, NODE, deps, executeOnce,
+} from "./timeline-evidence-fixture.js";
 
 const profileFixtures = createProfileFixtureSet();
 afterAll(() => profileFixtures.close());
@@ -19,12 +22,18 @@ const {world, cleanup } = createRunDetailTestWorld(() => profileFixtures.create(
 
 describe("the descriptor's declared timeline", () => {
 afterEach(cleanup);
-  it("derives ONE category per node when a descriptor declares nothing", () => {
-
-    assert.deepEqual(descriptorWith().timeline, [
+  it("derives ONE category per node when a descriptor declares nothing", async () => {
+    const descriptor = descriptorWith();
+    assert.deepEqual(descriptor.timeline, [
       { key: "first", label: "Read one", nodes: [{ id: "first", label: "Read one" }] },
       { key: "second", label: "Read two", nodes: [{ id: "second", label: "Read two" }] },
     ]);
+    const w = await world();
+    seedRun(w);
+    ranFor(w, "first", 1_000);
+    ranFor(w, "first", 2_000, { attempt: 2 });
+    const { steps } = detailOf(w, descriptor.timeline).timeline;
+    assert.deepEqual(steps?.map(step => [step.key, step.executions]), [["first", 2], ["second", undefined]]);
   });
 
   it("derives the default key for a node id that leads with a digit", () => {
@@ -134,6 +143,7 @@ afterEach(cleanup);
     assert.deepEqual(steps?.[0].members.map(member => [member.nodeId, member.categoryKey]), [
       ["document", "extraction"], ["plan", "extraction"],
     ]);
+    assert.equal(steps?.[0].executions, undefined);
     for (const event of detailOf(w, CATEGORIES).timeline.events) {
       const native = event.native; assert.ok(native);
       const stored = w.timeline.page({ runId: native.runId }).find(row => row.eventId === native.eventId); assert.ok(stored);
@@ -146,6 +156,10 @@ afterEach(cleanup);
     const history = detailOf(w, CATEGORIES).timeline;
     assert.equal(history.steps?.length, 3);
     assert.equal(new Set(history.events.map(event => event.native?.eventId)).size, 5);
+    ranFor(w, "document", 1_000, { attempt: 2 });
+    assert.deepEqual(detailOf(w, CATEGORIES).timeline.steps?.map(step => [step.key, step.executions]), [
+      ["extraction", 2], ["identity", undefined], ["timecard", 2],
+    ]);
   });
 
   it("sums the measured member durations into the category's own number", async () => {
@@ -238,13 +252,13 @@ describe("a replayed node is not a node that never ran", () => {
 afterEach(cleanup);
   it.each([
     { second: "replayed", expected: "done" },
-    { second: "skipped", expected: "skipped" },
+    { second: "skipped", expected: "done" },
   ])("folds replayed reference checks with a $second check as $expected", async ({ second, expected }) => {
     const w = await world();
-    seedRun(w);
+    seedRun(w, 1, true);
     const first = "reference-fields-start", later = "reference-fields-document";
-    checkpointOf(w, { nodeId: first, runSeed: 2 });
-    if (second === "replayed") checkpointOf(w, { nodeId: later, runSeed: 2 });
+    replayCheckpointOf(w, first);
+    if (second === "replayed") replayCheckpointOf(w, later);
     else taskEventsOf(w, 1, later, "skipped");
     terminal(w, "done");
 
@@ -256,11 +270,11 @@ afterEach(cleanup);
       label: "Check reference spreadsheets", state: expected, ...(second === "skipped" ? { durationSec: 0 } : {}) }]);
   });
 
-  it("renders a no-span node with an earlier run's checkpoint as REPLAYED", async () => {
+  it("renders a no-span node with an authenticated replay as REPLAYED", async () => {
     const w = await world();
-    seedRun(w);
+    seedRun(w, 1, true);
     ranFor(w, "comparison", 3_000);
-    checkpointOf(w, { nodeId: "timecard", runSeed: 2, attempt: 8, claimGeneration: 2 });
+    replayCheckpointOf(w, "timecard");
     terminal(w, "done");
 
     const kronos = detailOf(w, CATEGORIES).timeline.steps?.find((step) => step.label === "Kronos timecard");
@@ -270,7 +284,7 @@ afterEach(cleanup);
     assert.deepEqual(kronos?.members, [{
       nodeId: "timecard", categoryKey: "timecard", label: "Timecard",
       state: "replayed",
-      replayedFrom: { attempt: 8, claimGeneration: 2 },
+      replayedFrom: { attempt: 1, claimGeneration: 2 },
     }]);
   });
 
@@ -325,9 +339,9 @@ afterEach(cleanup);
 
   it("folds a category whose members MIXED replay and execution as done", async () => {
     const w = await world();
-    seedRun(w);
+    seedRun(w, 1, true);
     ranFor(w, "plan", 2_000);
-    checkpointOf(w, { nodeId: "document", runSeed: 2 });
+    replayCheckpointOf(w, "document");
     terminal(w, "done");
 
     const extraction = detailOf(w, CATEGORIES).timeline.steps?.[0];
@@ -534,6 +548,9 @@ afterEach(cleanup);
     for (const event of events) {
       assert.notEqual(event.durationMs, undefined, `${event.label} carries no duration leaf`);
     }
+    assert.deepEqual(timelineEventDuration(events[1]), {
+      state: "absent", reason: "this step has not ended; its span carries no end instant yet",
+    });
   });
 
   it("refuses to put a gate's WAIT in the step column", async () => {

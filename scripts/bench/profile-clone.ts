@@ -273,7 +273,7 @@ async function inspectBenchProfile(machine: RuntimeAdmission, workspace: string,
   const { openReadOnlyDatabase } = await import("../../src/backend/storage/sqlite/readonly-authority-snapshot.js");
   const { rebaseCloneSettings } = await import("../verify/disposable-clone-settings.js");
   const { activeProfileId, installationId } = machine.readProfileRegistry();
-  if (activeProfileId === null) throw new Error("bench-clone-copy-sign-in-required");
+  if (activeProfileId === null) throw new Error("bench-clone-copy-workspace-required");
   const person = machine.profiles.admitProfile(activeProfileId);
   try {
     const database = openReadOnlyDatabase(join(person.stateRoot, "state.db"), 250);

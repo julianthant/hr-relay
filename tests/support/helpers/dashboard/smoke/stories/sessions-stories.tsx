@@ -1,9 +1,11 @@
+import { ERROR_CATALOG } from "../../../../../../src/models/failures/error-catalog.js";
+import { commandResultTitle } from "../../../../../../src/dashboard/surfaces/shared/actions/actions-model.js";
+import { ENTRY } from "./command-notice-stories.js";
 import { useEffect, useState } from "react";
 import { useToasts } from "../../../../../../src/dashboard/ds/primitives/toast-model.js";
 import { AddWorkers } from "../../../../../../src/dashboard/surfaces/sessions/add-workers.js";
 import { ConsoleToggle } from "../../../../../../src/dashboard/surfaces/sessions/session-rail-controls.js";
 import { SessionsView } from "../../../../../../src/dashboard/surfaces/sessions/sessions-view.js";
-import { ERROR_CATALOG } from "../../../../../../src/models/failures/error-catalog.js";
 import type { SessionBrowserState, SessionWorker, SessionWorkerState, SessionsViewState } from "../../../../../../src/dashboard/surfaces/sessions/sessions-view-model.js";
 import type { SessionPreviewOperation } from "../../../../../../src/dashboard/surfaces/sessions/session-preview-contract.js";
 import {
@@ -22,17 +24,16 @@ const bar = (title: string, data: SessionsViewState, { open = true, operations, 
     {...(operations === undefined ? {} : { operations })} /></StoryFrame>, ...extra });
 
 const TOAST_TITLES = ["Workers added", "Worker removed", "Idle sessions refreshed"] as const;
-const TOAST_LINES = {
-  title: [],
-  described: ["Two workers are starting.", "Morrow, Bea · back to idle.", "Every idle session was checked."],
-  wrapped: ["Two workers are starting on this machine and will show as idle once they are ready to take runs.", "Morrow, Bea · the worker finished its last run and was removed from this machine's sessions.", "Every idle session was checked against the server and the ones that stopped answering were refreshed."],
-} as const satisfies Record<string, readonly string[]>;
-type ToastLines = keyof typeof TOAST_LINES;
-function RaiseToast({ count, lines = "title" }: { count: number; lines?: ToastLines }) {
+const TOAST_NAMES = ["Hiring_tracker_2027-28_for_the_College_of_Letters.xlsx", "Onboarding.xlsx", "Separations_tracker_with_every_campus_unit.xlsx"] as const;
+function RaiseToast({ count, named = false }: { count: number; named?: boolean }) {
   const { toast } = useToasts();
   const [mounted, setMounted] = useState(false);
   useEffect(() => setMounted(true), []);
-  useEffect(() => { if (mounted) TOAST_TITLES.slice(0, count).forEach((title, index) => { const description: string | undefined = TOAST_LINES[lines][index]; toast({ tone: "success", title, ...(description === undefined ? {} : { description }) }); }); }, [mounted, count, lines, toast]);
+  useEffect(() => {
+    if (!mounted) return;
+    if (named) TOAST_NAMES.slice(0, count).forEach(name => { toast({ tone: "danger", sticky: true, title: `${name} is not a supported workbook`, name }); });
+    else TOAST_TITLES.slice(0, count).forEach(title => { toast({ tone: "success", title }); });
+  }, [mounted, count, named, toast]);
   return null;
 }
 
@@ -44,15 +45,19 @@ function RaiseErrorStack() {
     if (!mounted) return;
     toast({ tone: "success", title: "Workers added" });
     toast({ tone: "success", title: "Worker removed" });
-    toast({ tone: "danger", title: "Cancel run: rejected", description: "Morrow, Bea · The run already finished." });
+    toast({ tone: "danger", title: "Could not copy link" });
   }, [mounted, toast]);
   return null;
 }
-const errorStack = (theme: "dark" | "light"): Story => ({ title: `An error toast in front of two results, ${theme}`, ready: '[data-slot="toast-description"]', play: page => page.waitForTimeout(600),
-  render: () => <StoryFrame theme={theme}><RaiseErrorStack /><SessionsView data={ready(SESSION_WORKER_BY_STATE.running, SESSION_WORKER_BY_STATE.idle)} open={false} onOpenChange={noop} onControl={noop} workflows={SESSION_STORY_WORKFLOWS} /></StoryFrame> });
-const withToast = (title: string, data: SessionsViewState, { open = true, count = 1, play, lines = "title" }: { open?: boolean; count?: number; play?: Story["play"]; lines?: ToastLines } = {}): Story => {
+const errorStack = (theme: "dark" | "light"): Story => ({ title: `A failed copy above two results and a changed run, ${theme}`,
+  ready: 'text="Run changed, check it again"', settled: 'text="Could not copy link"', play: page => page.waitForTimeout(600),
+  render: () => <StoryFrame theme={theme}><RaiseErrorStack /><SessionsView data={ready(SESSION_WORKER_BY_STATE.running, SESSION_WORKER_BY_STATE.idle)} open
+    operations={{ [SESSION_WORKER_BY_STATE.running.id]: { ...SESSION_OPERATION_BY_STATE.refused, message: commandResultTitle(ENTRY) } }}
+    onOpenChange={noop} onControl={noop} workflows={SESSION_STORY_WORKFLOWS} /></StoryFrame> });
+const withToast = (title: string, data: SessionsViewState, { open = true, count = 1, play, named = false }: { open?: boolean; count?: number; play?: Story["play"]; named?: boolean } = {}): Story => {
   const base = bar(title, data, { open });
-  return { ...base, ready: '[data-ds-toast-state]', ...(play === undefined ? {} : { play }), render: () => <StoryFrame><RaiseToast count={count} lines={lines} /><SessionsView data={data} open={open} onOpenChange={noop} onControl={noop} workflows={SESSION_STORY_WORKFLOWS} /></StoryFrame> };
+  return { ...base, ready: '[data-ds-toast-state]', ...(play === undefined ? {} : { play }), render: () => <StoryFrame>
+    <RaiseToast count={count} named={named} /><SessionsView data={data} open={open} onOpenChange={noop} onControl={noop} workflows={SESSION_STORY_WORKFLOWS} /></StoryFrame> };
 };
 const ready = (...workers: readonly SessionWorker[]): SessionsViewState => ({ state: "ready", workers });
 
@@ -89,7 +94,27 @@ const ADDING: Readonly<Record<string, SessionPreviewOperation>> = { add: { reque
 const DUO_SETUP_REFUSED: SessionWorker = { ...SESSION_WORKER_BY_STATE.idle, state: "failed", action: "Worker setup stopped.",
   elapsed: "0s", browsers: [], browsersNote: ERROR_CATALOG.DUO_READY_CREDENTIAL_REQUIRED.text };
 
+const addDialog = () => <StoryFrame><AddWorkers data={ready(SESSION_WORKER_BY_STATE.running)} workflows={SESSION_STORY_WORKFLOWS} onAdd={noop} onAdded={noop} /></StoryFrame>;
+
 const COMBINATION = {
+  "add-disabled": { title: "The reason Add workers is unavailable", ready: '[role="tooltip"]',
+    render: () => <StoryFrame><div className="flex p-4">
+      <AddWorkers data={{ state: "loading" }} workflows={SESSION_STORY_WORKFLOWS} onAdd={noop} onAdded={noop} />
+    </div></StoryFrame>,
+    play: page => page.getByRole("group", { name: "Sessions are loading" }).hover() },
+  "add-menu": { title: "Choosing a workflow", ready: '[role="listbox"]', render: addDialog,
+    play: async page => {
+      await page.getByRole("button", { name: "Add workers", exact: true }).click();
+      await page.getByRole("combobox", { name: "Workflow" }).click();
+    } },
+  "add-invalid": { title: "An empty worker count disables Add", ready: '[role="dialog"]', render: addDialog,
+    play: async page => {
+      await page.getByRole("button", { name: "Add workers", exact: true }).click();
+      await page.getByRole("spinbutton", { name: "Workers" }).fill("");
+    } },
+  "long-name": bar("Long workflow and person names", ready({ ...SESSION_WORKER_BY_STATE.running,
+    workflow: "North Campus Operations and Maintenance Appointment Review", subject: "Alexandria Montgomery-Rivera and the North Campus scheduling team" })),
+
   closed: bar("The bar collapsed, counts only", ready(SESSION_WORKER_BY_STATE.running, SESSION_WORKER_BY_STATE.idle), { open: false }),
   "running-and-idle": bar("A running worker beside an idle one", ready(SESSION_WORKER_BY_STATE.running, SESSION_WORKER_BY_STATE.idle)),
   empty: bar("No workers yet", ready(), {}, { ready: 'text="No workers yet"' }),
@@ -97,17 +122,19 @@ const COMBINATION = {
   mixed: bar("Cards for busy and idle workers", ready(SESSION_WORKER_BY_STATE.running, SESSION_WORKER_BY_STATE.starting, ...QUIET_IDLE)),
   "all-states": bar("One worker in every state", ready(...Object.values(SESSION_WORKER_BY_STATE))),
   "one-row-light": bar("Five workers in one row, the next card peeking, light", ready(SESSION_WORKER_BY_STATE.running, SESSION_WORKER_BY_STATE.starting, ...QUIET_IDLE), { theme: "light" }),
-  "duo-setup-refused": bar("A worker stopped during Duo setup", ready(DUO_SETUP_REFUSED), { theme: "light" }, { ready: 'text="Duo isn\'t set up. Set it up in Settings."' }),
+  "duo-setup-refused": bar("A worker stopped during Duo setup", ready(DUO_SETUP_REFUSED), { theme: "light" }, { ready: `text="${ERROR_CATALOG.DUO_READY_CREDENTIAL_REQUIRED.text}"` }),
   stale: bar("Counts held from the last day while the next loads, controls locked", { state: "ready", workers: [SESSION_WORKER_BY_STATE.running, SESSION_WORKER_BY_STATE.failed], stale: true }, {}, { ready: '[data-sessions-stale] [role="status"]' }),
+  "read-only": bar("A read-only dashboard: controls off", { state: "ready",
+    workers: [SESSION_WORKER_BY_STATE.running, SESSION_WORKER_BY_STATE.failed], readOnlyReason: "Sample dashboard is read-only." }),
   wide: bar("A worker with five systems, a wide card with nicknames", ready(WIDE_WORKER)),
   "adding-empty": bar("A worker being added to an empty panel, shown as a Starting card", ready(), { operations: ADDING }, { ready: "li[aria-busy]" }),
   adding: bar("A worker being added, its Starting card before an idle card", ready(QUIET_IDLE[0]), { operations: ADDING }, { ready: "li[aria-busy]" }),
   removing: bar("An idle card being removed, the status reads Removing", ready(QUIET_IDLE[0]), { operations: { [(QUIET_IDLE[0]).id]: { request: { id: "remove-1", target: (QUIET_IDLE[0]).id, action: "remove" }, state: "pending", message: "Remove requested…" } } }, { ready: 'text="Removing"' }),
   "add-workers": { title: "The Add workers dialog, opened from the sidebar footer", ready: '[role="dialog"]',
-    render: () => <StoryFrame><AddWorkers data={ready(SESSION_WORKER_BY_STATE.running)} workflows={SESSION_STORY_WORKFLOWS} onAdd={noop} onAdded={noop} /></StoryFrame>,
+    render: addDialog,
     play: async page => { await page.getByRole("button", { name: "Add workers", exact: true }).click(); } },
   "add-workers-set": { title: "The Add workers dialog with a second workflow and three workers set", ready: '[role="dialog"]',
-    render: () => <StoryFrame><AddWorkers data={ready(SESSION_WORKER_BY_STATE.running)} workflows={SESSION_STORY_WORKFLOWS} onAdd={noop} onAdded={noop} /></StoryFrame>,
+    render: addDialog,
     play: async page => {
       await page.getByRole("button", { name: "Add workers", exact: true }).click();
       await page.getByRole("combobox", { name: "Workflow" }).click();
@@ -131,8 +158,8 @@ const TOAST = {
   "one-row": withToast("A result toast over one idle card", ready(QUIET_IDLE[0])),
   several: withToast("A result toast over several cards", ready(SESSION_WORKER_BY_STATE.running, SESSION_WORKER_BY_STATE.starting, ...QUIET_IDLE)),
   stack: withToast("Three toasts stacked at rest over the open panel", ready(SESSION_WORKER_BY_STATE.running, ...QUIET_IDLE), { open: true, count: 3, play: page => page.waitForTimeout(600) }),
-  "stack-described": withToast("Three toasts with a title and one line, stacked over the open panel", ready(SESSION_WORKER_BY_STATE.failed, SESSION_WORKER_BY_STATE.running, ...QUIET_IDLE), { open: true, count: 3, play: page => page.waitForTimeout(600), lines: "described" }),
-  "stack-wrapped": withToast("Three toasts whose line wraps, stacked over the open panel", ready(SESSION_WORKER_BY_STATE.failed, SESSION_WORKER_BY_STATE.running, ...QUIET_IDLE), { open: true, count: 3, play: page => page.waitForTimeout(600), lines: "wrapped" }),
+  "stack-named": withToast("Three toasts with a long, a short and a long file name, stacked over the open panel",
+    ready(SESSION_WORKER_BY_STATE.failed, SESSION_WORKER_BY_STATE.running, ...QUIET_IDLE), { open: true, count: 3, play: page => page.waitForTimeout(600), named: true }),
   "stack-hover": withToast("Three toasts expanded on hover, clear of the panel", ready(SESSION_WORKER_BY_STATE.running, ...QUIET_IDLE), { open: true, count: 3, play: async page => { await page.locator('[data-slot="toast"]').first().hover(); await page.waitForTimeout(600); } }),
   "error-stack": errorStack("dark"),
   "error-stack-light": errorStack("light"),

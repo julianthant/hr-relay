@@ -2,6 +2,7 @@ import type { RunDetailWire, RunWorkbookWritesWire } from "../../../../models/da
 import { ERROR_CATALOG } from "../../../../models/failures/error-catalog.js";
 import type { LogDecision } from "./log-decision-model.js";
 import type { LogStep } from "./log-feed-model.js";
+import { rosterComparison } from "./roster-comparison-model.js";
 import { formatTimeWithSeconds } from "../../../lib/date-format.js";
 import type { CommandRequest, DashboardCommandRequest } from "../../../../rules/commands/commands.js";
 import { canonicalJsonStringify } from "../../../../rules/validation/canonical-json.js";
@@ -22,7 +23,7 @@ export function workbookWriteLogStep(operation: WorkbookWrite): LogStep {
     : resolution.state === "resolved" ? "This captured workbook change was resolved."
     : receipt.state === "applied" ? "The captured workbook change was applied."
     : receipt.state === "refused" ? ERROR_CATALOG.WORKBOOK_INVALID.text
-    : "Choose a matching row. Operator-owned cells remain protected.";
+    : "Choose the matching row. Your own cells are not changed.";
   return { id: native.eventId, time: formatTimeWithSeconds(receipt.at), title: "Workbook change", entries: [{ kind: "decision",
     id: native.eventId, time: formatTimeWithSeconds(receipt.at), decision: { title: resolution.state === "available" ? resolution.decision?.title ?? "Workbook change" : "Workbook change",
       state: resolution.state === "resolved" || receipt.state === "applied" ? "recorded" : receipt.state === "refused" ? "failed" : "review",
@@ -70,10 +71,12 @@ function referenceValues(candidate: Extract<WorkbookReferenceChoice['resolution'
   return candidate.values.map(cell => `${SPREADSHEET_FIELDS.find(field => field.id === cell.fieldId)?.label ?? cell.fieldId}: ${cell.value === null ? '(empty)' : typeof cell.value === 'object' ? cell.value.value : String(cell.value)}`).join(' · ');
 }
 export function workbookReferenceLogDecision(choice: WorkbookReferenceChoice): LogDecision {
+  const comparison = rosterComparison(choice);
   return { title: choice.resolution.state === 'available' ? choice.resolution.decision?.title ?? 'Look up in roster' : 'Look up in roster', state: choice.resolution.state === 'resolved' ? 'recorded' : choice.resolution.state === 'unavailable' ? 'failed' : 'review',
     message: choice.resolution.state === 'resolved' ? `${choice.resolution.selected.label} · ${referenceValues(choice.resolution.selected)}`
       : choice.resolution.state === 'unavailable' ? ERROR_CATALOG[choice.resolution.code].text
       : 'No unique roster row was found. Choose the matching row to continue.',
     ...(choice.resolution.state === 'available' && choice.resolution.decision !== undefined ? { served: choice.resolution.decision } : {}),
+    ...(comparison === undefined ? {} : { rosterComparison: comparison }),
     ...(choice.resolution.state === 'resolved' && choice.resolution.answer !== undefined ? { answered: choice.resolution.answer } : {}) };
 }

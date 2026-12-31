@@ -13,6 +13,7 @@ import { MOCK_WORKFLOW_COMPOSITION } from "../../support/helpers/dashboard/mock-
 import {
   APP_BOOTSTRAP_WITH_INPUT,
   appClient,
+  appClientWithHistory,
   createDashboardAppMount,
 } from "../../support/helpers/dashboard/dashboard-app-mount.js";
 
@@ -28,9 +29,9 @@ async function mountTakeover(label: string, children: ReactNode[]): Promise<void
   await mount(createElement(TakeoverFrame, { label, children }));
 }
 
-async function mountDashboard(search: string): Promise<void> {
+async function mountDashboard(search: string, client = appClient()): Promise<void> {
   window.history.replaceState(null, "", `/${search}`);
-  await mountSurface(appClient(), createElement(DashboardApp, { workflowComposition: MOCK_WORKFLOW_COMPOSITION,
+  await mountSurface(client, createElement(DashboardApp, { workflowComposition: MOCK_WORKFLOW_COMPOSITION,
     previewPreferences: createPersonPreferences("preview", NEUTRAL_PERSON_PREFERENCES) }));
   await act(async () => {
     await Promise.resolve();
@@ -200,7 +201,7 @@ describe("the two remaining takeovers use the shared focus boundary (UF-FU-1)", 
     assert.doesNotMatch(frame.textContent ?? "", /UI catalog|No such settings section/u);
     assert.match(frame.textContent ?? "", /General/u);
     assert.equal([...frame.querySelectorAll("a")].some(link => link.textContent?.trim() === "UI catalog"), false);
-    assert.equal(takeFirstTab(frame).getAttribute("aria-label"), "Close settings");
+    assert.equal(takeFirstTab(frame).getAttribute("aria-label"), "Back to app, Close settings");
     assert.equal(
       document.querySelector('[aria-label="Close the UI catalog"]') === null, true,
       "a section may not carry a second exit from the page that contains it",
@@ -211,20 +212,49 @@ describe("the two remaining takeovers use the shared focus boundary (UF-FU-1)", 
 describe("closing a route-backed takeover restores its toolbar door", () => {
   afterEach(dispose);
 
-  it("returns intake focus to Start a run after the route unmounts", async () => {
-    await mountDashboard("?intake=e1f2a3b4-0000-4000-8000-000000000001");
-    await press(buttonNamed("Close"));
+  it("opens Queue directly for a retired intake address", async () => {
+    await mountDashboard("?intake=e1f2a3b4-0000-4000-8000-000000000001", appClientWithHistory());
+    assert.ok(document.querySelector('[aria-label="Spreadsheet intake"]') === null);
 
     const door = document.getElementById(RUN_START_DOOR_ID);
     assert.ok(door instanceof HTMLButtonElement, "the toolbar Start run door is missing");
     assert.equal(door.getAttribute("aria-label"), "Start run");
-    assert.equal(document.activeElement === door, true);
+    assert.ok(document.querySelector(".dashboard-queue-column"));
+    const alert = document.querySelector('[role="alert"]');
+    assert.ok(alert === null, alert?.textContent ?? "Unexpected alert");
     assert.equal(
       [...document.querySelectorAll("button")].find(
         (button) => button.textContent?.trim() === "Import spreadsheet",
       ) === undefined, true,
       "the toolbar's Import spreadsheet door is retired — the Run Modal carries the handoff",
     );
+  });
+
+  it("leaves the focus in the Quit dialog when the start dialog under it closes", async () => {
+    await mountDashboard("");
+    await press(buttonNamed("Start run"));
+    await settleHistory();
+    assert.ok(document.querySelector(".launch-dialog"), "the start dialog is open");
+    await act(async () => {
+      window.dispatchEvent(new KeyboardEvent("keydown", { key: "q", metaKey: true, cancelable: true }));
+    });
+    const quitDialog = buttonNamed("Keep working").closest('[role="dialog"]');
+    const focused = document.activeElement;
+    assert.equal(quitDialog?.contains(focused), true, "the Quit dialog has the focus");
+    const errors: string[] = [];
+    const captureError = (event: ErrorEvent) => {
+      errors.push(event.message);
+      event.preventDefault();
+    };
+    window.addEventListener("error", captureError);
+    try {
+      await moveHistory("back");
+    } finally {
+      window.removeEventListener("error", captureError);
+    }
+    assert.ok(document.querySelector(".launch-dialog") === null, "the start dialog closed");
+    assert.deepEqual(errors, []);
+    assert.equal(document.activeElement === focused, true, "the focus did not move");
   });
 });
 
@@ -262,7 +292,7 @@ describe("Settings exits share the page-owned draft guard", () => {
     assert.match(window.location.search, /settings=general/u);
     assert.equal(document.activeElement?.isSameNode(keyboard), true);
     assert.equal(document.querySelectorAll('section[aria-label="Settings"]').length, 1);
-    const dashboard = buttonNamed("Close settings");
+    const dashboard = buttonNamed("Back to app, Close settings");
     await press(dashboard);
     await press(buttonNamed("Keep editing"));
     assert.equal(document.activeElement === dashboard, true, "cancelling the shell exit restores focus to its persistent navigation control");
@@ -277,7 +307,7 @@ describe("Settings exits share the page-owned draft guard", () => {
     const restored = document.querySelector<HTMLInputElement>(JOB_END_DATE);
     assert.ok(restored instanceof HTMLInputElement);
     assert.equal(restored.value, value);
-    await press(buttonNamed("Close settings"));
+    await press(buttonNamed("Back to app, Close settings"));
     await press(buttonNamed("Discard changes"));
     assert.equal(document.querySelector('section[aria-label="Settings"]') === null, true);
     assert.equal(window.location.search.includes("catalog"), false);
@@ -288,7 +318,7 @@ describe("Settings exits share the page-owned draft guard", () => {
     await mountDashboard("?settings=display");
     await dirtyBrowserSettings();
 
-    await press(buttonNamed("Close settings"));
+    await press(buttonNamed("Back to app, Close settings"));
     assert.ok(frameOf("Settings"), "a dirty rail navigation must leave Settings mounted for confirmation");
     assert.match(document.body.textContent ?? "", /Discard changes\?/u);
     const discard = buttonNamed("Discard changes");
@@ -297,9 +327,20 @@ describe("Settings exits share the page-owned draft guard", () => {
     assert.ok(document.getElementById("dashboard-main-region"));
   });
 
+  it("keeps the focus in the open discard dialog and returns it to the Settings button after the page closes", async () => {
+    await mountDashboard("?settings=display");
+    await dirtyBrowserSettings();
+    await press(buttonNamed("Back to app, Close settings"));
+    const dialog = document.querySelector('[role="dialog"]');
+    assert.equal(dialog?.contains(document.activeElement), true);
+    await press(buttonNamed("Discard changes"));
+    assert.equal(document.querySelector('section[aria-label="Settings"]') === null, true);
+    assert.equal(document.activeElement?.id, "settings-gear");
+  });
+
   it("allows persistent rail navigation immediately when the Settings draft is clean", async () => {
     await mountDashboard("?settings=display");
-    await press(buttonNamed("Close settings"));
+    await press(buttonNamed("Back to app, Close settings"));
     assert.equal(document.querySelector('section[aria-label="Settings"]') === null, true);
     assert.equal(document.body.textContent?.includes("Discard changes?"), false);
     assert.ok(document.getElementById("dashboard-main-region"));

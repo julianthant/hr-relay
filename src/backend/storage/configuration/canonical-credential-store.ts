@@ -1,3 +1,4 @@
+import { firstDuoProof, firstDuoSelectionMatches, type DuoReenrolOperation } from "../../../models/profiles/profile.js";
 import { randomUUID } from "node:crypto";
 import { join } from "node:path";
 import { systemClock, type Clock } from "../../../rules/time/clock.js";
@@ -6,7 +7,6 @@ import type { RuntimeAdmission } from "../admission/admission.js";
 import { fsyncPath } from "../private-path.js";
 import { hasUnprovedSourceClosure, retainUnprovedSourceOwners } from "../source-closure.js";
 import { sameDirectory, createPrivateLock, noSymlinkAncestry, readPrivateFile, removeExactPath, statDirectory, type DirectoryIdentity } from "./credential-safe-file.js";
-import { maxBytes } from "./canonical-credential-format.js";
 import { encode } from "./canonical-credential-crypto.js";
 import { credentialAccess } from "./canonical-credential-access.js";
 import { credentialWrites, type CredentialWrites } from "./canonical-credential-writes.js";
@@ -17,7 +17,6 @@ import { type CanonicalCredentialKind, type CanonicalCredentialRecord, Canonical
 
 export { type CanonicalCredentialRecord, CanonicalCredentialError, CredentialMaintenanceHold } from "./canonical-credential-errors.js";
 export { CanonicalCredentialPublicationSourceSchema, CanonicalCredentialHeadSchema } from "./canonical-credential-format.js";
-export const MAX_CANONICAL_CREDENTIAL_BYTES = maxBytes;
 export { CanonicalCredentialOperationSchema, canonicalCredentialHeadReading } from "./canonical-credential-paths.js";
 export * from "./canonical-credential-startup.js";
 export * from "./canonical-credential-snapshots.js";
@@ -29,13 +28,54 @@ export function createCanonicalCredentials(admission: RuntimeAdmission,
   return canonicalCredentialOwner(admission, options, () => admission.checks.assertCredentialRead(), options.clock ?? systemClock);
 }
 
+export function settleRetiredFirstDuo(machine: RuntimeAdmission, operation: DuoReenrolOperation, publish: boolean) {
+  const intent = operation.commit, proof = firstDuoProof(operation.draft);
+  if (!intent?.first || intent.retireIds.length !== 0 || intent.stagedIds.length !== 1
+    || intent.first.proofDigest !== proof.proofDigest || intent.stagedIds[0] !== proof.credentialId) throw new CanonicalCredentialError("CREDENTIAL_CONFLICT");
+  const assertRetired = () => {
+    machine.assertWritable();
+    machine.checks.assertExclusive();
+    machine.lifetime.assertRuntimeAvailable();
+    const registry = machine.readProfileRegistry();
+    const operations = machine.machine.readProfileOperations().filter(row => row.kind === "duo-reenrol" && row.profileId === operation.profileId);
+    if (registry.activeProfileId !== null || !firstDuoSelectionMatches(registry, operation, true)
+      || operations.length !== 1 || canonicalJsonStringify(operations[0]) !== canonicalJsonStringify(operation)
+      || !registry.profiles.some(row => row.profileId === operation.profileId && row.registration.workspace
+        && row.lifecycle === "ready" && row.credentialState === "saved")) throw new CanonicalCredentialError("CREDENTIAL_CONFLICT");
+  };
+  assertRetired();
+  const admission = machine.profiles.admitProfile(operation.profileId);
+  try {
+    const owner = canonicalCredentialOwner(admission, { beforeReplace: assertRetired }, assertRetired);
+    if (publish) owner.commitDuoReenrol(intent);
+    return owner.inspectDuoReenrolCommit(intent);
+  } finally { admission.release(); }
+}
+
+export async function withRetiredCredentials<T>(machine: RuntimeAdmission, profileId: string,
+  work: (owner: ReturnType<typeof canonicalCredentialOwner>) => Promise<T>): Promise<T> {
+  const assertRetired = () => {
+    machine.assertWritable();
+    machine.checks.assertExclusive();
+    machine.lifetime.assertRuntimeAvailable();
+    const registry = machine.readProfileRegistry();
+    if (registry.activeProfileId !== null && registry.activeProfileId !== profileId
+      || machine.machine.readProfileOperations().some(row => row.kind === "logout" && row.phase !== "complete")
+      || !registry.profiles.some(row => row.profileId === profileId && row.lifecycle === "ready" && row.credentialState === "saved")) throw new CanonicalCredentialError("CREDENTIAL_CONFLICT");
+  };
+  assertRetired();
+  const admission = machine.profiles.admitProfile(profileId);
+  try { return await work(canonicalCredentialOwner(admission, { beforeReplace: assertRetired }, assertRetired)); }
+  finally { admission.release(); }
+}
+
 export function createStoppedProtectedSettingsStore(admission: RuntimeAdmission) {
   admission.upgrade.assertStoppedProtectedSettingsUpgrade();
   const owner = canonicalCredentialOwner(admission, { beforeReplace: () => admission.upgrade.assertStoppedProtectedSettingsWrite() }, () => admission.upgrade.assertStoppedProtectedSettingsUpgrade());
   return Object.freeze({
     read: () => owner.readRecord("protected"),
     convert: async (source: CanonicalCredentialRecord, at: string) => {
-      const { convertProtectedSettings } = await import("./protected-settings-upgrade.js");
+      const { convertProtectedSettings } = await import("./stopped-protected-document.js");
       if (typeof source.value !== "object" || source.value === null || Reflect.get(source.value, "schemaVersion") !== 4) throw new CanonicalCredentialError("CREDENTIAL_CONFLICT");
       const current = owner.readRecord("protected");
       if (current === undefined || canonicalJsonStringify(current) !== canonicalJsonStringify(source)) throw new CanonicalCredentialError("CREDENTIAL_CONFLICT");

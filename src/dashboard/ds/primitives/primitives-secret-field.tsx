@@ -1,4 +1,4 @@
-import { forwardRef, useEffect, useState, type InputHTMLAttributes } from "react";
+import { forwardRef, useState, type InputHTMLAttributes } from "react";
 import { Eye, EyeOff, Trash2 } from "lucide-react";
 import { cn } from "../../lib/class-names.js";
 import { dsIcon } from "../theme/tokens.js";
@@ -26,11 +26,7 @@ function joinedDescription(first: string | undefined, second: string | undefined
 function useSecretReveal(identity: string, controlled: boolean, currentValue: string) {
   const [revealedFor, setRevealedFor] = useState<Revealed>(null);
   const visible = revealedFor?.identity === identity && (!controlled || revealedFor.value === currentValue);
-  useEffect(() => {
-    setRevealedFor((current) => current && (
-      current.identity !== identity || (controlled && current.value !== currentValue)
-    ) ? null : current);
-  }, [identity, controlled, currentValue]);
+  if (revealedFor !== null && !visible) setRevealedFor(null);
   return {
     visible,
     track: (value: string) => { if (visible) setRevealedFor({ identity, value }); },

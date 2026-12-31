@@ -1,3 +1,4 @@
+import { createQueueFactRecorder } from "./queue-facts.js";
 import { deliverSettlementDiagnostic, flushSettlementDiagnostics } from "./settlement-diagnostics.js";
 import { RunClaimTokenSchema } from "../../../models/run/worker.js";
 import { WorkerControlRefusal } from "../../../models/run/worker-control.js";
@@ -151,7 +152,10 @@ function diagnostics(base: ReturnType<typeof claimControl>) {
 export function executionBase(deps: RunExecutorDependencies, input: ClaimedRunInput) {
   const base = claimControl(admit(deps, input));
   const { runId, claim } = base;
-  const recordSteps: RunExecutionContext["recordSteps"] = (...facts) => {
+  const { withQueueFacts, bindQueueRecords, finishWithRecord } = createQueueFactRecorder({ descriptor: base.descriptor, initial: base.initial,
+    nodes: base.nodes, afterCommit: publish => deps.authority.afterAuthorityCommit(publish) });
+  const recordSteps: RunExecutionContext["recordSteps"] = (...steps) => {
+    const facts = steps.map(withQueueFacts);
     const repository = deps.authority.authority.runStateFacts;
     try {
       if (facts.length < 2) {
@@ -164,7 +168,7 @@ export function executionBase(deps: RunExecutorDependencies, input: ClaimedRunIn
       });
     } catch (error) { throw ownerLostRefusal(error); }
   };
-  return { ...base, recordSteps, ...taskSteps(base, recordSteps), ...diagnostics(base) };
+  return { ...base, bindQueueRecords, finishWithRecord, recordSteps, ...taskSteps(base, recordSteps), ...diagnostics(base) };
 }
 
 class RunOriginalClaimLostError extends RunAbandonedError {

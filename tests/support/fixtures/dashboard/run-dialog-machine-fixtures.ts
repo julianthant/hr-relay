@@ -56,7 +56,7 @@ export const startEvent = (patch: Partial<LaunchGates> = {}, authority: "ok" | "
   prepare: p => { prepared.push(p.startPlanId); return command(p.startPlanId, "c2000000-0000-4000-8000-000000000002"); },
 });
 export const submitting = (extra: Partial<{ expiryRequest: typeof REQUEST; plannedCount: number; for: string; request: number }> = {}) =>
-  ({ kind: "submitting", request: 7, for: FP, command: command(PLAN_A), ...extra }) as const;
+  ({ kind: "submitting", request: 7, for: FP, command: command(PLAN_A), expiryRequest: REQUEST, plannedCount: 1, ...extra }) as const;
 
 export function moved(state: RunDialogState, event: RunDialogEvent, fingerprint = FP): Extract<RunDialogStep, { next: unknown }> {
   const result = runDialogTransition(state, event, fingerprint);

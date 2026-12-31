@@ -18,6 +18,18 @@ test("three toasts expanded by keyboard focus stay clear of the Sessions panel",
   expect(await STATE_RULES["toast-placement"].check(context)).toEqual([]);
 });
 
+test("a shortened name leaves no gap before the words after it", async ({ mount, page }) => {
+  await mount("sessions/toast/stack-named");
+  const names = page.locator('[data-slot="toast"] span', { hasText: /…$/u });
+  await expect(names.first()).toBeAttached();
+  const gaps = await names.evaluateAll(nodes => nodes.map(node => {
+    const text = document.createRange();
+    text.selectNodeContents(node);
+    return (node.nextElementSibling?.getBoundingClientRect().left ?? Infinity) - text.getBoundingClientRect().right;
+  }));
+  for (const gap of gaps) expect(Math.abs(gap)).toBeLessThan(1);
+});
+
 test("toasts enter and leave upward and stay above their resting place with motion on", async ({ mount, page }) => {
   await mount("probe/motion/toast");
   await expect(page.locator("html")).toHaveAttribute("data-motion", "on");

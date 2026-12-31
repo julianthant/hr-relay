@@ -18,7 +18,6 @@ import type * as BundleTypes from "../served-fixtures/bundle.js";
 import type * as FixtureActivityRoutesTypes from "../served-fixtures/fixture-activity-routes.js";
 import type * as FixtureDetailRoutesTypes from "../served-fixtures/fixture-detail-routes.js";
 import type * as FixtureExplorerRoutesTypes from "../served-fixtures/fixture-explorer-routes.js";
-import type * as FixtureIntakeRoutesTypes from "../served-fixtures/fixture-intake-routes.js";
 import type * as FixtureQueueRoutesTypes from "../served-fixtures/fixture-queue-routes.js";
 import type * as FixtureSettingsRoutesTypes from "../served-fixtures/fixture-settings-routes.js";
 import type * as FixtureShellRoutesTypes from "../served-fixtures/fixture-shell-routes.js";
@@ -52,7 +51,6 @@ type Setup = {
   registerFixtureActivityRoutes: typeof FixtureActivityRoutesTypes.registerFixtureActivityRoutes;
   registerFixtureDetailRoutes: typeof FixtureDetailRoutesTypes.registerFixtureDetailRoutes;
   registerFixtureExplorerRoutes: typeof FixtureExplorerRoutesTypes.registerFixtureExplorerRoutes;
-  registerFixtureIntakeRoutes: typeof FixtureIntakeRoutesTypes.registerFixtureIntakeRoutes;
   registerFixtureQueueRoutes: typeof FixtureQueueRoutesTypes.registerFixtureQueueRoutes;
   registerFixtureSettingsRoutes: typeof FixtureSettingsRoutesTypes.registerFixtureSettingsRoutes;
   registerFixtureShellRoutes: typeof FixtureShellRoutesTypes.registerFixtureShellRoutes;
@@ -104,7 +102,7 @@ const CommandBodyProbeSchema = z.looseObject({
 function createApp(setup: Setup, input: FixtureBffOptions): { app: Hono } {
   const { restrictedJpegDiagnosticFixture, FIXTURE_COMMAND_RESULTS, FIXTURE_DIAGNOSTIC_BUNDLE, FIXTURE_DIAGNOSTIC_BUNDLE_MANIFEST } = setup;
   const { FIXTURE_DIAGNOSTIC_SCREENSHOT_BYTES, DEFAULT_DASHBOARD_PROFILE, FIXTURE_IDS, FIXTURE_RUN_CAPTURE_DAY } = setup;
-  const { registerFixtureActivityRoutes, registerFixtureDetailRoutes, registerFixtureExplorerRoutes, registerFixtureIntakeRoutes } = setup;
+  const { registerFixtureActivityRoutes, registerFixtureDetailRoutes, registerFixtureExplorerRoutes } = setup;
   const { registerFixtureQueueRoutes, registerFixtureSettingsRoutes, registerFixtureShellRoutes, registerFixtureStartRoutes } = setup;
   const { registerFixtureStorageRoutes } = setup;
   const app = new Hono();
@@ -137,8 +135,6 @@ function createApp(setup: Setup, input: FixtureBffOptions): { app: Hono } {
   registerFixtureExplorerRoutes({ app });
 
   registerFixtureActivityRoutes({ app });
-
-  registerFixtureIntakeRoutes({ app });
 
   app.post("/api/v1/commands", async (c) => {
     const body = CommandBodyProbeSchema.parse(await c.req.json());

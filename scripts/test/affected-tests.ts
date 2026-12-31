@@ -1,12 +1,14 @@
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { z } from "zod";
-import { NATIVE_FILES, SERIAL_FILES, SERIAL_STORAGE_FILES } from "./ci-files.js";
+import { balance, NATIVE_FILES, SERIAL_FILES, SERIAL_STORAGE_FILES } from "./ci-files.js";
 import { ImportGraph } from "./import-graph.js";
 import { isDirectExecution } from "./scope-files.js";
 
 const shardSeconds = 300;
-const shardLimit = 1;
+const shardLimit = 2;
+const landingLimit = 6;
+const landingJobSeconds = 1800;
 const durationsSchema = z.record(z.string().startsWith("tests/"), z.number().nonnegative());
 const globalInputs = [
   "vitest.config.ts",
@@ -99,22 +101,12 @@ function distancesFrom(changed: readonly string[], importers: Importers): Map<st
   return distances;
 }
 
-function pack(files: readonly string[], durations: Readonly<Record<string, number>>, limit: number, distances: ReadonlyMap<string, number>) {
-  const measured = Object.values(durations).filter(seconds => seconds > 0).sort((a, b) => a - b);
-  const middle = (measured.length - 1) / 2;
-  const fallback = ((measured[Math.floor(middle)] ?? 1) + (measured[Math.ceil(middle)] ?? 1)) / 2;
-  const coder: string[] = [];
-  let remaining = shardSeconds;
+function packInOrder(files: readonly string[], weight: (file: string) => number): string[][] {
   const shards: string[][] = [];
   let shard: string[] | undefined;
   let load = 0;
   for (const file of files) {
-    const seconds = Math.max(0.1, durations[file] ?? fallback);
-    if (limit === 1 && (distances.get(file) === 0 || seconds <= remaining)) {
-      coder.push(file);
-      remaining -= seconds;
-      continue;
-    }
+    const seconds = weight(file);
     if (shard === undefined || load + seconds > shardSeconds || seconds > shardSeconds) {
       shard = [];
       shards.push(shard);
@@ -124,10 +116,65 @@ function pack(files: readonly string[], durations: Readonly<Record<string, numbe
     load += seconds;
     if (seconds > shardSeconds) shard = undefined;
   }
-  if (limit === 1) {
-    const selected = coder.length ? [coder] : [];
-    return { shards: selected, shardCount: selected.length + shards.length, pastCap: shards.flat() };
+  return shards;
+}
+
+function packByDistance(files: readonly string[], weight: (file: string) => number, limit: number, distances: ReadonlyMap<string, number>) {
+  const budget = limit === landingLimit ? landingJobSeconds : shardSeconds;
+  const bins = Array.from({ length: limit }, () => ({ files: [] as string[], load: 0 }));
+  const pastCap: string[] = [];
+  for (const file of files) {
+    const seconds = weight(file);
+    let bin = bins.find(candidate => candidate.load + seconds <= budget);
+    if (!bin && distances.get(file) === 0) {
+      bin = bins.reduce((lightest, candidate) => candidate.load < lightest.load ? candidate : lightest);
+    }
+    if (bin) {
+      bin.files.push(file);
+      bin.load += seconds;
+    } else {
+      pastCap.push(file);
+    }
   }
+  const shards = bins.filter(bin => bin.files.length > 0).map(bin => bin.files);
+  return { shards, shardCount: shards.length + packInOrder(pastCap, weight).length, pastCap };
+}
+
+function spreadLanding(files: readonly string[], jobs: number, weight: (file: string) => number, durations: Readonly<Record<string, number>>) {
+  const shards = balance(files, jobs, weight);
+  const unknown = (file: string) => durations[file] === undefined;
+  const maximum = Math.ceil(files.filter(unknown).length / jobs);
+  const bins = shards.map(shard => ({ shard, unmeasured: shard.filter(unknown) }));
+  for (const bin of bins) {
+    for (const file of bin.unmeasured.splice(maximum)) {
+      const target = bins.reduce((least, next) => next.unmeasured.length < least.unmeasured.length ? next : least);
+      bin.shard.splice(bin.shard.indexOf(file), 1);
+      target.shard.push(file);
+      target.unmeasured.push(file);
+    }
+  }
+  return shards;
+}
+
+function pack(files: readonly string[], durations: Readonly<Record<string, number>>, limit: number, distances: ReadonlyMap<string, number>) {
+  const landing = limit === landingLimit;
+  const samples = landing
+    ? Object.entries(durations).filter(([file]) => file.endsWith(".integration.test.ts")).map(([, seconds]) => seconds)
+    : Object.values(durations);
+  const measured = samples.filter(seconds => seconds > 0).sort((a, b) => a - b);
+  const middle = (measured.length - 1) / 2;
+  const fallback = landing && measured.length > 0
+    ? measured.reduce((sum, seconds) => sum + seconds, 0) / measured.length
+    : ((measured[Math.floor(middle)] ?? 1) + (measured[Math.ceil(middle)] ?? 1)) / 2;
+  const weight = (file: string) => Math.max(0.1, durations[file] ?? fallback);
+  if (limit <= shardLimit) return packByDistance(files, weight, limit, distances);
+  if (landing) {
+    const { shards, pastCap } = packByDistance(files, weight, limit, distances);
+    const selected = shards.flat();
+    const shardCount = Math.min(limit, packInOrder(selected, weight).length);
+    return { shards: shardCount ? spreadLanding(selected, shardCount, weight, durations) : [], shardCount, pastCap };
+  }
+  const shards = packInOrder(files, weight);
   return { shards: shards.slice(0, limit), shardCount: shards.length, pastCap: shards.slice(limit).flat() };
 }
 
@@ -141,6 +188,9 @@ function includeRelated(changed: string[], files: FileTree, distances: Map<strin
   }
   if (changed.includes("src/backend/storage/sqlite/emergency-contact-filing-retry.ts")) {
     distances.set("tests/workflows/emergency-contact/workflow.stop-during-filing.integration.test.ts", 0);
+  }
+  if (changed.includes("src/backend/runtime/writes/write-input-rebuild.ts")) {
+    distances.set("tests/backend/runtime/execution/run-executor.completed-recheck.integration.test.ts", 0);
   }
   if (changed.some(file => file.startsWith("src/workflows/"))) {
     for (const file of files.keys()) if (workflowExplorerTest.test(file) || file === workflowFactsTest) distances.set(file, 0);
@@ -192,10 +242,10 @@ export function createAffectedTestsPlanner(root: string, excludedTests: Readonly
 
 if (isDirectExecution(import.meta.url)) {
   const [base, head, cap, ...extra] = process.argv.slice(2);
-  if (!base || !head || (cap !== "1" && cap !== "6") || extra.length > 0) {
-    throw new Error("Usage: affected-tests <base-ref> <head-ref> <1|6>");
+  if (!base || !head || (cap !== "2" && cap !== "6") || extra.length > 0) {
+    throw new Error("Usage: affected-tests <base-ref> <head-ref> <2|6>");
   }
   const plan = createAffectedTestsPlanner(process.cwd())(base, head, Number(cap));
-  const allPastCap = plan.shards.length === 0 && plan.pastCap.length > 0;
-  process.stdout.write(JSON.stringify({ ...plan, landing: cap === "6", ...(allPastCap ? { allPastCap } : {}) }) + "\n");
+  const underfilled = cap === "2" && plan.shards.length < Math.min(plan.shardCount, shardLimit);
+  process.stdout.write(JSON.stringify({ ...plan, landing: cap === "6", ...(underfilled ? { underfilled } : {}) }) + "\n");
 }

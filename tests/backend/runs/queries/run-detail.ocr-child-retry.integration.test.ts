@@ -13,6 +13,7 @@ import { createDashboardClient } from "../../../../src/dashboard/client/index.js
 import { composeCommandRequest, verifyShellCommandEffect } from "../../../../src/dashboard/app/commands/command-dispatch.js";
 import { CommandRequestSchema } from "../../../../src/rules/commands/commands.js";
 import { createOcrReviewWorld } from "../../../support/helpers/backend/ocr-review-world.js";
+import { earlierSave } from "../../../support/helpers/write-fence-fixture.js";
 import { createDashboardModelFixtures } from "../../../support/helpers/dashboard-model-fixtures.js";
 
 const world = createOcrReviewWorld();
@@ -62,6 +63,20 @@ it("serves a parked parent's failed-page retry and verifies its native parent/re
   const resumed = await f.canonical.execute(f.run, new AbortController().signal);
   assert.equal(resumed.run?.lifecycle.state, "parked-gate");
   assert.equal(f.database.authority.ocrReviews.latest(f.run.envelope.runId)?.revision, 2);
+});
+
+it("withdraws header Retry from a failed OCR page when the earlier save ends unresolved", async () => {
+  const f = await world.fixture({ pageCount: 2, release: true, failManualPageOnce: 2, earlierWriteIntentId: earlierSave.writeIntentId,
+    onHarness: ({ authority }) => earlierSave.park(authority.database) });
+  const failed = f.database.authority.runs.listChildren(f.run.envelope.runId)
+    .find(child => child.lifecycle.state === "terminal" && child.lifecycle.outcome === "failed");
+  assert.ok(failed);
+  const runId = failed.envelope.runId;
+  assert.equal(f.database.authority.failures.listByRun(runId)[0]?.earlierWriteIntentId, earlierSave.writeIntentId);
+  const { deps } = detailPorts(f);
+  assert.equal(buildRunDetail(deps, runId).childRetry?.command, "retry");
+  earlierSave.end(f.database);
+  assert.equal(buildRunDetail(deps, runId).childRetry, undefined);
 });
 
 it("preserves unchanged record choices and serves invalidated corrections for only the retried record", async () => {

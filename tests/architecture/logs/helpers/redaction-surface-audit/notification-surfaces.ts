@@ -51,8 +51,6 @@ export const notificationCatalog: {
   },
 };
 
-/** A publication's `listed` row is the notification wire its `publication.notification` is, and its `target` is what
- * `GET /notifications/{id}/target` serves: a recovery or command result carries the command request and result it names. */
 export function publicationLeafOrigins(routeOrigins: readonly SurfaceLeafOrigin[]): readonly SurfaceLeafOrigin[] {
   const carried = new Set(decidableLeaves(DashboardStreamEnvelopeSchema).map(({ path }) => path));
   const listed = routeOrigins.flatMap(entry => entry.surface === "wire/stream-envelope" && entry.path.startsWith("publication.notification.")
@@ -66,6 +64,7 @@ export function publicationLeafOrigins(routeOrigins: readonly SurfaceLeafOrigin[
     ["request.payload.correctedValue", "captured-hr-value"],
     ["request.payload.entries.ucpathPassword.set", "protected-value"],
     ["request.payload.entries.ucpathUserId.set", "protected-value"],
+    ...["address1", "address2", "city", "state", "postalCode", "country"].map(field => [`request.payload.contactAddress.fields.${field}`, "captured-hr-value"] as const),
     ["request.payload.fields.answers[].raw", "captured-hr-value"],
     ["request.payload.fields.answers[].reason", "captured-hr-value"],
     ["request.payload.fields.answers[].value", "captured-hr-value"],

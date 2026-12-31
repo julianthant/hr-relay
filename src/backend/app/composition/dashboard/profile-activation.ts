@@ -1,6 +1,6 @@
 import { Hono } from "hono";
 import { randomUUID } from "node:crypto";
-import { PROFILE_ONBOARDING_STATE, PROFILE_WAIT_CODES, ProfileLoginRequestSchema, ProfileOnboardingStateSchema, ProfileSignUpRequestSchema, PublicProfileStateSchema, type PublicProfileState } from "../../../../models/profiles/public-profile.js";
+import { PROFILE_WAIT_CODES, PublicProfileStateSchema, type PublicProfileState } from "../../../../models/profiles/public-profile.js";
 import { ProfileRuntimeStartFailedError, ProfileSessionRefusedError } from "../../../profiles/profile-errors.js";
 import { type ActiveProfileSession } from "../../../profiles/profile-session.js";
 import { ProfileBrowserRootRefusalError } from "../../../storage/admission/admission-identity.js";
@@ -11,7 +11,7 @@ import { wireError } from "../../../transports/http/routes/failure-status.js";
 import { RuntimeCustodyUncertainError } from "../../../storage/maintenance/startup-person-stores.js";
 import { docsDemoRefuses, type DashboardComposeInput } from "./runtime-contracts.js";
 import { composeDashboardRuntime } from "./runtime-startup.js";
-import type { OpeningRefusal, ProfileContext, ResumeBinding } from "./profile-context.js";
+import type { OpeningRefusal, ProfileContext } from "./profile-context.js";
 const selectedPath = (request: Request): boolean => {
   const path = new URL(request.url).pathname;
   return (path.startsWith("/api/") && !path.startsWith("/api/v1/profile/") && path !== "/api/v1/environment") || path.startsWith("/events") || path.startsWith("/artifacts");
@@ -74,17 +74,15 @@ export function activeMount(ctx: ProfileContext) {
 }
 
 export function startupOpening(ctx: ProfileContext, mountActive: ReturnType<typeof activeMount>) {
-  const { sessions, machine, profileRuntime, clock, publicFailure } = ctx;
+  const { sessions, profileRuntime, clock, publicFailure } = ctx;
   const open = async (): Promise<OpeningRefusal | undefined> => {
     sessions.transitioning = true;
     try {
-      const { installationId, activeProfileId, sessionGeneration } = machine.readProfileRegistry();
-      const result = profileRuntime.storage.session.openInstallationPerson({ at: clock.now().toISOString() });
+      const result = profileRuntime.storage.session.openInstallationPerson({ createWorkspace: true, at: clock.now().toISOString() });
       if (result.state !== "active") {
         const { code, busyCounts } = result;
         return { status: PROFILE_WAIT_CODES.has(code) ? 409 : 200, body: PublicProfileStateSchema.parse({ state: "refused", code, busyCounts }) };
       }
-      sessions.openedFrom = activeProfileId === null ? undefined : { installationId, profileId: activeProfileId, epoch: sessionGeneration };
       await mountActive(result);
       return undefined;
     } catch (error) {
@@ -93,91 +91,8 @@ export function startupOpening(ctx: ProfileContext, mountActive: ReturnType<type
     } finally { sessions.transitioning = false; }
   };
   return async (): Promise<OpeningRefusal | "opened" | "signed-out"> => {
-    await Promise.allSettled([sessions.resumeInFlight?.result]);
     if (sessions.opening === undefined && !sessions.transitioning) sessions.opening = open();
     const refused = await sessions.opening;
     return refused ?? (sessions.selection === undefined ? "signed-out" : "opened");
   };
-}
-
-type Mode = "signup" | "signin" | "resume";
-function signedIn(ctx: ProfileContext, request: Request, mode: Mode, login: unknown): PublicProfileState {
-  const { sessions, profileRuntime, clock, carries, activeState } = ctx;
-  const mounted = sessions.selection;
-  if (mounted === undefined) throw new ProfileSessionRefusedError("PROFILE_SESSION_STALE");
-  if (mode === "signin") {
-    const fields = ProfileLoginRequestSchema.parse(login);
-    const result = profileRuntime.storage.session.signIn({ ...fields, at: clock.now().toISOString() }, mounted.token, carries(request, mounted.sessionId));
-    if (result.state !== "active") return { state: "refused", code: result.state === "refused" ? result.code : "PROFILE_TRANSITION_BLOCKED", busyCounts: result.busyCounts };
-    if (profileRuntime.logout.logoutHeld(mounted.profileId)) return { state: "refused", code: "PROFILE_TRANSITION_BLOCKED", busyCounts: profileRuntime.logout.busyCounts(mounted.profileId) };
-  } else if (mode !== "resume") throw new ProfileSessionRefusedError("PROFILE_TRANSITION_BLOCKED");
-  const { token, profileId, epoch } = mounted;
-  profileRuntime.storage.assertCurrent(token);
-  return PublicProfileStateSchema.parse(activeState(profileId, epoch));
-}
-
-async function beginSession(ctx: ProfileContext, request: Request, mode: Mode, auth: { login: unknown; expected: ResumeBinding | undefined }) {
-  const { profileRuntime, clock } = ctx;
-  const { login, expected } = auth;
-  if (mode === "signup") return profileRuntime.storage.session.signUp({ ...ProfileSignUpRequestSchema.parse(await request.json()), createdAt: clock.now().toISOString() });
-  if (mode === "resume") {
-    if (expected === undefined) throw new ProfileSessionRefusedError("PROFILE_SIGN_IN_REFUSED");
-    return profileRuntime.storage.session.resumeSignedInProfile({ at: clock.now().toISOString(), expected });
-  }
-  const fields = { ...ProfileLoginRequestSchema.parse(login), at: clock.now().toISOString() };
-  const signed = profileRuntime.storage.session.signIn(fields);
-  if (signed.state !== "cancelling") return signed;
-  const continuation = profileRuntime.storage.session.authorizeLogoutContinuation(fields);
-  if (continuation.state !== "authorized") return continuation;
-  return continuation.resume();
-}
-
-function activation(ctx: ProfileContext, mountActive: ReturnType<typeof activeMount>) {
-  const { sessions, carries, profileRuntime } = ctx;
-  const activate = async (request: Request, mode: "signup" | "signin" | "resume", expected?: ResumeBinding, login?: unknown): Promise<PublicProfileState> => {
-    await sessions.opening;
-    if (sessions.transitioning || sessions.pending !== undefined) {
-      const incumbent = sessions.selection ?? sessions.pending;
-      const busyCounts = mode === "signin" && incumbent !== undefined && carries(request, incumbent.sessionId) ? profileRuntime.logout.busyCounts(incumbent.profileId) : undefined;
-      throw new ProfileSessionRefusedError("PROFILE_TRANSITION_BLOCKED", { busyCounts });
-    }
-    if (sessions.selection !== undefined) return signedIn(ctx, request, mode, login);
-    sessions.transitioning = true;
-    try {
-      const result = await beginSession(ctx, request, mode, { login, expected });
-      if (result.state === "signed-out") return result;
-      if (result.state === "cancelling" && result.operationId !== undefined) return { state: "cancelling" as const, operationId: result.operationId, busyCounts: result.busyCounts };
-      if (result.state === PROFILE_ONBOARDING_STATE) {
-        sessions.onboardingSelection = { sessionId: randomUUID(), token: result.token, operationId: result.operationId, profileId: result.profileId };
-        const { token: _token, ...state } = result;
-        return ProfileOnboardingStateSchema.parse(state);
-      }
-      if (result.state !== "active") return { state: "refused" as const, code: result.code, busyCounts: result.busyCounts };
-      return await mountActive(result);
-    } finally { sessions.transitioning = false; }
-  };
-  return activate;
-}
-
-export function profileAdmission(ctx: ProfileContext, mountActive: ReturnType<typeof activeMount>) {
-  const { sessions, verifiedResumeBinding } = ctx;
-  const activate = activation(ctx, mountActive);
-  const resume = async (request: Request): Promise<PublicProfileState> => {
-    const flight = sessions.resumeInFlight;
-    const bound = verifiedResumeBinding(request);
-    if (bound === undefined) {
-      return { state: "refused", code: "PROFILE_SIGN_IN_REFUSED" };
-    }
-    if (flight !== undefined) return flight.result;
-    const result = activate(request, "resume", bound);
-    sessions.resumeInFlight = { predecessor: bound, result };
-    try { return await result; } finally { sessions.resumeInFlight = undefined; }
-  };
-  const admitProfile = async (mode: "signup" | "signin" | "resume", request: Request, login?: unknown) => {
-    const activated = await (mode === "resume" ? resume(request) : activate(request, mode, undefined, login));
-    const result = PublicProfileStateSchema.parse(activated);
-    if (result.state === "active" && (sessions.selection?.profileId !== result.profileId || sessions.selection.epoch !== result.epoch)) throw new ProfileSessionRefusedError("PROFILE_SESSION_STALE");
-    return { result, session: result.state === "active" ? sessions.selection : undefined };
-  };
-  return admitProfile;
 }

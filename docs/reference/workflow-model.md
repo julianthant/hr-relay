@@ -19,8 +19,8 @@ The descriptor is a compiler product, not a second authored workflow.
 The authored definition carries identity and presentation fields, ingress and canonical-input
 schemas, a role, optional intake, and a `steps(author)` callback.
 The callback returns ordered `[WorkflowTimelineGroup, readonly AnyWorkflowEntry[]]` tuples and a
-terminal `result` declaration. Tuple order determines presentation. Typed entry references determine
-execution dependencies.
+terminal `result` declaration. Tuple order determines execution and presentation. Typed entry references identify upstream
+values and preserve their data dependencies.
 
 Start surfaces declare typed input or an upload input. A PDF upload declaration names the document
 collection, as-of date and reviewer fields in the canonical input. Bootstrap carries this metadata
@@ -29,7 +29,7 @@ the served operator/date facts and those IDs remain fixed while the plan is revi
 
 A typed input control is a boolean switch or a `kind: "date"` control. A date control is one
 MM/DD/YYYY value for the whole start. The start plan refuses every entry with the control's declared
-`refusal` when a required date is missing or invalid. When entries carry different valid dates, it
+`refusal` when a required date is missing or invalid. A year below 1000 is no date. When entries carry different valid dates, it
 refuses every entry with `<label> must be one date for every entry in this start.` instead.
 Otherwise each run's canonical input holds the ISO date, and its raw input keeps the typed text.
 `submitsMode: false` keeps a single-mode surface's mode out of submissions. Work Study uses it for
@@ -50,7 +50,8 @@ projects prepare and commit child steps under one graph node.
 from the workflow and match key. Changing a match key changes item identity; it is not a display
 edit. Descriptor `version` is a positive integer. `compileWorkflow` uses `workflowContractFingerprint`
 (`src/workflow-kit/fingerprints.ts`) to hash the kit version, workflow identity and version,
-declared schemas, graph, task contracts, and workbook declarations. Authors
+declared schemas, graph, task contracts, workbook declarations, and the execution sequence when
+it differs from dependency order. Authors
 do not supply it to `defineWorkflow`. Each run envelope also carries the app `buildId` that approved
 it (a delegated child carries its parent's); a transaction refuses to derive its key, fence or click
 under a different build, and a parked-write resolution treats equal contracts as identical code only
@@ -225,8 +226,8 @@ Scenario-path helpers derive potential addresses; they do not prove scenario fil
 
 The workflow-ID boundary (`no-workflow-id-branches`) audits public, child-only and proof ids in
 generic code. Its `ALLOWED_SITES` list admits each known file (or the dashboard mocks folder) for
-named ids with a reason: dry-run targets, the OCR record service, Separations identity folds and the
-preview mocks. A new id in any other generic file, a stale entry or a missing reason fails. Explorer derives contract and
+named ids with a reason: dry-run targets, the OCR record service, Separations identity
+folds and the preview mocks. A new id in any other generic file, a stale entry or a missing reason fails. Explorer derives contract and
 implementation directories from the bound store's kind and namespace.
 These references admit no new workflow dispatch or public start.
 
@@ -248,10 +249,21 @@ dry-run support, and graph coverage points.
 `details` declares the ordered operator fields. A source names a node output (`nodeId`,
 `fieldPath`), a terminal result (`kind: "result"`, `fieldPath`), or the canonical input's safe
 presentation (`kind: "input-title"`). Optional equality conditions name a validated canonical-input
-or terminal-result path. Queue text details require exact receipt identity and their source's
-verified evidence entry; null, blank and inapplicable values are omitted. Badge details remain
-separate from text facts. Input-title details use the factory's canonical-input presentation and
-never read retained search tuples.
+or terminal-result path. Explorer keeps all declared node fields in declaration order.
+
+A detail with `queue` is also a Queue fact. `order` is a unique position from 1 through 3. `from`
+lists the task fields that prove the value, and a node source on the detail counts first. `provenWhen` names a
+field of the same task that must hold a given value. `only` names a field of the single entry when `fieldPath` is a
+list; a list with no entry or several entries leaves the fact out. `words`
+maps stored values to operator text. `groupable` marks a value that many people share. The compiler
+checks positions and paths, and refuses badges, names, conditions and grouping by employee ID or date.
+
+The executor adds the current set of proven facts to the next `step-finished` record of
+`run_state_facts` when the set changes. It makes no extra write. A step result the operator typed is skipped, with
+every derived result that rests on it, and the next listed source decides. A listed field the operator typed
+or left blank leaves its fact out, so no earlier value takes its place. A protected test subject, a field the evidence rules drop, a malformed employee ID and a value over 200 characters
+are left out and never affect the step. Queue reads the latest set of the current attempt from the run state it
+already loads, without a receipt or checkpoint. A run stored before schema 64 shows no facts.
 
 `titleProjection` optionally names a verified terminal-result person name. Until a verified name
 exists, its canonical input presentation supplies the name or employee ID typed. Names and detail fields declared with `display: "person-name"` use the
@@ -313,10 +325,14 @@ identity created by `defineStepEntries` belongs to the exact step object, not me
 unresolved or repeated references, wrong step ownership, and dependency cycles. A parallel leaf
 cannot also appear in a tuple. Result references pass the same exact-object resolution.
 
-`compileWorkflow` topologically orders entries and compiles them through `flow`. It derives the
-explicit timeline only when groups differ from the one-entry default or carry omissions. It
-derives the contract fingerprint from the compiled declaration and memoizes one compiled value per
-definition object.
+`compileWorkflow` emits the listed steps and substeps through `flow`. It refuses dependencies
+on later entries, including within a step. Generated start checks precede the first operation.
+Checks sourced by operation results follow that operation, including all leaves of a parallel
+entry. The resulting node sequence drives execution, continuation planning, and the shared Queue
+and Logs checklist. The declared Start groups still own picks and omission rules. The compiler
+derives the contract fingerprint from the declaration and binds the effective execution sequence
+when it differs from the dependency-ordered sequence. Unchanged execution sequences retain their
+existing contract identity. The compiler memoizes one compiled value per definition.
 
 `CompiledWorkflow` contains `definition`, `descriptor`, `contracts`, and `storeNamespaces`.
 `composeWorkflowModule` drops unused stores, resolves required stores, places browser stores first,
@@ -335,7 +351,7 @@ and returns `descriptor`, `stores`, `role`, `intake`, and `definition`.
 
 The compiler refuses `parallel` with `join: "all-settled"`. Parallel leaves are tasks or delegates
 and cannot be shared across branches. A delegate cohort admits every fan-out before yielding;
-its leaves cannot depend on sibling results. The compiler orders all external prerequisites before
+its leaves cannot depend on sibling results. The declaration lists all external prerequisites before
 the cohort. Task-only parallel entries retain their independent checkpoint replay.
 
 #### 1.6.4 Result dependencies
@@ -420,7 +436,8 @@ producer descriptor and a paused batch continues after Resume.
 Stop on an open batch cancels the waiting member and its queued or running filing. Stop on a
 post-finish replacement acts on that filing alone. A live claim can settle an already fenced Import
 once. An unsure result parks the filing for the Saved / Not saved decision, and an unresolved parked
-write or a fence without a live claim prevents Stop. The Import is clicked at most once.
+write or a fence without a live claim prevents Stop. **Not saved** under a stopped batch imports
+nothing again and cancels the filing. The Import is clicked at most once.
 
 ### 2.1 Preview terminal result
 
@@ -475,6 +492,10 @@ Conditional outputs include `undefined`; `requireFact` refuses a missing require
 
 `executeClaimedRun` reparses task inputs and outputs, collects provenance, persists checkpoints,
 and derives terminal results. It requires a fresh claim and rereads authority for lifecycle changes.
+The executor awaits each operation in graph order. A skip advances the walk, a failure stops it,
+and an unresolved gate or awaited child join stops the walk until continuation is admitted.
+The walk records a branch exclusion when it reaches the skipped node, preserving the distinction
+between a branch that did not apply and a node the run never reached.
 Ownership loss returns `abandoned`; it cannot terminalize another claim's work.
 `createTaskProvenanceCollector` in `src/backend/runs/provenance/task-provenance.ts` requires
 recorded points for every output leaf and checks values against parsed output. Derived outputs
@@ -629,6 +650,7 @@ Missing context is refused, not replaced with an empty object or contract exampl
 called `reachableCommits`, `auditCheckpointFreshness`, and
 `assertCheckpointFreshness`. The walk follows static dependency edges and branch or parallel
 targets. It checks each replayed fact that can reach a transaction scheduled in this run.
+During a `recheck-write`, the walk stops at the transaction being checked and at earlier settled ones.
 A derived fact ages from `originalObservedAt`, not the time its transformation ran.
 
 A stale fact names its checkpoint, task, field, age, limit, consuming transaction, and graph path.
@@ -651,8 +673,9 @@ that exact run, including a parent; it does not implicitly cascade to children. 
 and pauses the complete current nonterminal membership, including children. UNKNOWN parks remain
 write-recovery authority and are never made resumable by these commands.
 
-Dashboard Rerun accepts done, failed, interrupted and cancelled sources without uncertain writes;
-discarded and superseded sources never rerun. It creates a new source-bound run under the current
+Dashboard Rerun accepts done, failed, interrupted and cancelled sources. An active submission blocks Rerun.
+A parked save on a failed, interrupted or cancelled source allows a fresh Start plan.
+Discarded and superseded sources never rerun. An ordinary Rerun creates a new source-bound run under the current
 descriptor, without inherited checkpoints or an implicit continuation. Start names the source's own
 committed receipts, and a selected step that would file again needs the repeat acknowledgment.
 Compatible older source values remain available for operator selection.
@@ -707,11 +730,11 @@ an eligible completion with no new probe, prepare, submit, intent, transaction c
 confirmation publication. A correction that changes a completed task or transaction's mapped input
 refuses reuse. A settlement the run made itself is not compared unless the transaction reaches a
 child run, directly or through a conditional dependency: the run's input is fixed, so a later read is
-an observation, and the sequencer's key and proof checks decide the replay. UNKNOWN, attempting and parked writes refuse Rerun; saved results
-never authorize another submit.
+an observation, and the sequencer's key and proof checks decide the replay. The [write check](write-safety.md) blocks external changes
+while a linked save remains unresolved. Saved results never authorize another submit.
 
 Completed tasks whose dependencies include a transaction wait for its authenticated semantic output
-before replay comparison, correction and hydration. Their current branch and condition still apply.
+before replay comparison, correction and hydration. Their current branch and condition still apply. A deferred replay whose condition evaluates false records a condition-false skip through the ordinary step settlement path.
 An authenticated closed not-run dependency remains absent for optional consumer bindings; it is
 not missing context. Original conditional skips are re-evaluated from the source's declared
 condition and authenticated dependency scope. An absent required gate result still refuses.
@@ -734,8 +757,8 @@ members never substitute for an unprovable original scope.
 Dashboard Rerun consumes a source-bound Start plan. An interrupted source carries authenticated
 continuation for completed work the operator leaves unselected. The planner requires the source
 contract and runtime fingerprint, preserves its input, dry-run mode and omissions, and refuses
-attempting or parked writes. Selecting a completed write requires repeat consent. Normal Rerun
-starts fresh. Native Retry retains its existing lifecycle rules.
+continuation over attempting or parked writes. An interrupted source with a parked save starts fresh.
+Selecting a completed write requires repeat consent. Normal Rerun starts fresh. Native Retry retains its existing lifecycle rules.
 
 Historical `run/recover-run` commands and `recover` lifecycle journals still authenticate retained
 attempts. A continued run may use a new configuration snapshot with the same fingerprint. Parent recovery replaces only failed
@@ -785,6 +808,8 @@ cannot replace the stored result.
 `validateOmissions` in `workflow-entry-graph.ts` permits producers only for task entries. It
 refuses an outside entry that depends on an omitted member the form cannot rebuild.
 `src/models/workflow/step-omission.ts` exports `planStepOmissions` from `omission-plan.ts`.
+A new start checks typed values with `typedStepFactsSchema`, which refuses a date with a year below
+1000. A stored run reads its values with `stepOmissionFactsSchema`, which accepts every calendar day.
 
 An omitted step executes no entry, including gates and transactions. Mandatory verification
 belongs outside an omittable step. Rebuilt task outputs are complete schema-valid operator

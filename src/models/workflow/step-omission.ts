@@ -12,7 +12,7 @@ export type StepOmissionField = z.infer<typeof StepOmissionFieldSchema>;
 
 export {
   StepOmissionFieldSchema, StepOmissionFormSchema, type StepOmissionForm,
-  parseUsDateFact, stepOmissionFieldFactSchema,
+  parseTypedDate, stepOmissionFieldFactSchema,
 } from "./omission-facts.js";
 export {
   StepLockReasonSchema, type StepLockReason, StartRowLockReasonSchema, type StartRowLockReason,
@@ -22,7 +22,7 @@ export {
   type StepOmissions, delegatedStepOmissions, OmittedStepResultArmSchema,
 } from "./omission-entries.js";
 export {
-  stepOmissionFactsSchema, planStepOmissions, stepOmissionPlaceholderFacts, stepOmissionCascade,
+  stepOmissionFactsSchema, typedStepFactsSchema, planStepOmissions, stepOmissionPlaceholderFacts, stepOmissionCascade,
 } from "./omission-plan.js";
 
 export const { "us-date": UsDateFactSchema, "iso-date": IsoDateFactSchema, eid: EidFactSchema } = scalarFacts;

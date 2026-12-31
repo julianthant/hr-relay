@@ -102,6 +102,15 @@ describe("diagnostic evidence projection", () => {
     assert.equal(JSON.stringify(projected).includes(RAW), false);
   });
 
+  it("reads a failure stored without an earlier save and keeps the ID of a named one inside authority", () => {
+    assert.equal(failure().earlierWriteIntentId, undefined);
+    const earlierWriteIntentId = "10000000-0000-4000-8000-000000000009";
+    const authority = FailureRecordSchema.parse({ ...failure(), code: "EARLIER_SAVE_UNRESOLVED", earlierWriteIntentId });
+    assert.equal(authority.earlierWriteIntentId, earlierWriteIntentId);
+    assert.equal(JSON.stringify(projectFailureForOperator(authority, true)).includes(earlierWriteIntentId), false);
+    assert.throws(() => FailureRecordSchema.parse({ ...failure(), earlierWriteIntentId: RAW }));
+  });
+
   it("serves unstamped failure text without rewriting authority", () => {
     const authority = failure();
     const before = JSON.stringify(authority);

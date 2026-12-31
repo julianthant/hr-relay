@@ -128,7 +128,7 @@ it.each(["inline", "without a served review section"] as const)("refuses the hos
     ? { parent: { ...hosted.parent, visibility: "inline" } }
     : { availableSections: ["logs"] }) });
   const host = await mountParentRecords(parent, candidate);
-  await vi.waitFor(() => assert.match(host.textContent ?? "", /Review unavailable/u));
+  await vi.waitFor(() => assert.match(host.textContent ?? "", /This run has no review to show\./u));
   assert.equal(host.querySelectorAll("[data-review-record-id]").length, 0);
 });
 
@@ -140,7 +140,7 @@ it("does not offer Add record on an emergency-contact review", async () => {
 });
 
 it("coalesces existing-record edits, confirms revision readback before approval and freezes approved inputs", async () => {
-  const h = editorWorld(), host = await mountEditor(h);
+  const h = editorWorld(false, true, undefined, true), host = await mountEditor(h);
   assert.equal([...host.querySelectorAll("button")].some(button => button.textContent === "Add record"), false);
   await act(async () => {
     changeInput(host, "contact.name", "Draft"); changeInput(host, "contact.name", "Edited Contact");
@@ -214,7 +214,7 @@ it("recovers a superseded uncertain save through historical proof and explicit d
   await act(async () => h.externalChange({ "contact.name": "Later Native Edit" }));
   assert.equal(h.page().ocr?.revision.revision, 3);
   await act(async () => button(host, "Check result").click()); await saveEdits();
-  assert.ok(button(host, "Discard local changes"));
+  assert.ok(button(host, "Discard changes"));
   assert.equal([...host.querySelectorAll("button")].some(button => button.textContent === "Check result"), false);
   assert.equal(host.querySelector<HTMLInputElement>('input[name="contact.name"]')?.value, "Retained Original Edit");
   assert.equal(host.querySelector<HTMLInputElement>('input[name="contact.name"]')?.disabled, true);
@@ -222,10 +222,11 @@ it("recovers a superseded uncertain save through historical proof and explicit d
   assert.equal(h.commands.length, 1);
   await act(async () => root?.unmount()); root = undefined; host.remove(); host = await mountEditor(h);
   await saveEdits();
-  assert.ok(button(host, "Discard local changes"));
+  assert.ok(button(host, "Discard changes"));
   assert.equal(host.querySelector<HTMLInputElement>('input[name="contact.name"]')?.value, "Retained Original Edit");
   assert.deepEqual(h.executor.retainedAttempts()[0].request, original);
-  await act(async () => button(host, "Discard local changes").click()); await saveEdits();
+  await act(async () => button(host, "Discard changes").click());
+  await saveEdits();
   assert.equal(host.querySelector<HTMLInputElement>('input[name="contact.name"]')?.value, "Later Native Edit");
   assert.equal(host.querySelector<HTMLInputElement>('input[name="contact.name"]')?.disabled, false);
   assert.equal(h.commands.length, 1);
@@ -246,7 +247,7 @@ it.each(["missing", "mismatched-result"] as const)("keeps a superseded save unce
   h.recordedLookup(mode);
   await act(async () => button(host, "Check result").click()); await saveEdits();
   assert.ok(button(host, "Check result"));
-  assert.equal([...host.querySelectorAll("button")].some(button => button.textContent === "Discard local changes"), false);
+  assert.equal([...host.querySelectorAll("button")].some(button => button.textContent === "Discard changes"), false);
   assert.equal(host.querySelector<HTMLInputElement>('input[name="contact.name"]')?.value, "Unproven Edit");
   assert.equal(host.querySelector<HTMLInputElement>('input[name="contact.name"]')?.disabled, true);
   assert.equal(h.commands.length, 1);
@@ -257,7 +258,7 @@ it.each(["missing", "mismatched-result"] as const)("keeps a superseded save unce
 });
 
 it("keeps zero selections editable and restores only the records selected at footer Discard", async () => {
-  const h = editorWorld(), host = await mountEditor(h);
+  const h = editorWorld(false, true, undefined, true), host = await mountEditor(h);
   await act(async () => changeInput(host, "employee.employeeId", "10800000")); await saveEdits();
   const selections = () => [...host.querySelectorAll<HTMLButtonElement>('[role="checkbox"]')];
   await act(async () => selections()[1].click()); await saveEdits();

@@ -78,6 +78,30 @@ describe("runtime environment inventory", () => {
 
   });
 
+  it("classifies the release Git environment check as release tooling admission", () => {
+    assert.deepEqual(RUNTIME_ENVIRONMENT_REGISTRY.computedReaders.filter(reader => reader.classification === "release-tooling")
+      .map(({ path, owner, enclosingSymbol, accessKind, occurrenceCount, expressionFingerprint, targets }) => ({ path, owner, enclosingSymbol, accessKind,
+        occurrenceCount, expressionFingerprint,
+        boundary: targets.kind === "bulk-pass-through" ? targets.boundary : targets.kind })), [{
+      path: "scripts/dev/relay-start.ts", owner: "scripts/dev/relay-start.ts", enclosingSymbol: "assertGitEnvironment", accessKind: "bulk",
+      occurrenceCount: 1, expressionFingerprint: "e4db44daa6ead5a1e592c02fa32cfe50b23a07fb388949c32664a0ea298f82ea",
+      boundary: "secure-local-environment-admission",
+    }]);
+  });
+
+  it.each([
+    ["a test-only classification", "scripts/dev/relay-start.ts", { classification: "test-only" }],
+    ["another enclosing symbol", "scripts/dev/relay-start.ts", { enclosingSymbol: "gitInCheckout" }],
+    ["another source", "scripts/dev/relay-start.ts", { path: "scripts/release/production.ts", owner: "scripts/release/production.ts" }],
+    ["the former reader path", "scripts/dev/relay-start.ts", { path: "scripts/release/tooling-tree.ts", owner: "scripts/release/tooling-tree.ts" }],
+    ["another boundary", "scripts/dev/relay-start.ts", { targets: { kind: "bulk-pass-through", boundary: "test-command-child", reason: "sample" } }],
+    ["a test runner claim", "scripts/test/pc.ts", { classification: "release-tooling" }],
+  ] as const)("refuses release environment admission with %s", (_label, path, mutation) => {
+    const changed = { ...RUNTIME_ENVIRONMENT_REGISTRY, computedReaders: RUNTIME_ENVIRONMENT_REGISTRY.computedReaders.map(reader =>
+      reader.path === path ? { ...reader, ...mutation } : reader) };
+    assert.deepEqual(auditRuntimeEnvironmentInventory(changed), ["runtime environment registry failed strict parsing"]);
+  });
+
   it("reports inventory faults in registry, ownership, migration and reader order", () => {
     const owner = "src/models/config/secrets.ts";
     const removed = ["SystemRoot", "RELAY_PARENT_BUILD_ID", "HRAUTO_NAVIGATION_RETRIES"];

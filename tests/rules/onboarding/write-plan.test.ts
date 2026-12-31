@@ -1,6 +1,7 @@
 import { EidSchema } from "../../../src/rules/identity/ids.js";
 import assert from "node:assert/strict";
 import { describe, it } from "vitest";
+import { catalogedError } from "../../../src/models/failures/cataloged-error.js";
 import { readOnboardingWritePlan } from "../../../src/rules/onboarding/write-plan.js";
 import { matchHireSubject } from "../../../src/rules/onboarding/match-hire-subject.js";
 import { OnboardingReadHirePlan } from "../../../src/models/workflows/onboarding/read-hire-plan.js";
@@ -21,7 +22,6 @@ const existing = OnboardingReadWritePlan.input.parse({ ...base, match: confirmed
   subject: matchHireSubject({ mode: "new-hire", firstName: "Fixture", lastName: "Hire", ssnSearched: false, match: confirmed }),
   lookup: { state: "not-required", subjectState: "existing-person" }, approval: { decision: "existing-person", emplId: person.emplId, confirmedBy: "person-org" } });
 
-// 10800002 carries the hire's own name (dropped for another reason); the others are under another name.
 const hits = ["10800003", "10800001", "10800002"].map(emplId => ({ emplId: EidSchema.parse(emplId), name: emplId === "10800002" ? "Hire, Fixture" : "Other, Person" }));
 const allDropped = SearchPersonMatchOutputSchema.parse({ hits, confirmed: [], dropped: hits.map(hit => ({ ...hit, reason: "Last name does not match" })) });
 const checked = { state: "checked" as const, childRunId: "aaaaaaaa-0001-4000-8000-000100000001", result: { i9Status: "not-found" as const, signerName: "" as const } };
@@ -118,5 +118,12 @@ describe("reviewed onboarding write plan", () => {
       i9Status: "unsigned" as const, signerName: "" as const, profileId: "900001", i9Id: "900002" } };
     assert.equal(readOnboardingWritePlan({ ...filed, lookup }).hire.mode, "new-hire");
     assert.throws(() => readOnboardingWritePlan({ ...filed, lookup: { ...lookup, result: { ...lookup.result, profileId: "900003" } } }));
+  });
+  it("names another transaction of the person that the review did not show", () => {
+    const { kind: _kind, source: _source, ...row } = UCPATH_HIRE_PROOF_EXAMPLE;
+    const other = { ...base, findings: { ...findings, rows: [{ ...row, effectiveDate: "10/02/2026" }] } };
+    assert.throws(() => readOnboardingWritePlan(other), error => catalogedError(error)?.code === "TRANSACTION_NOT_REVIEWED");
+    const reviewed = { ...other, approval: { decision: "new-hire" as const, ruledOut: [], transactionIds: [row.transactionId] } };
+    assert.deepEqual(readOnboardingWritePlan(reviewed).hire.reviewedTransactionIds, [row.transactionId]);
   });
 });

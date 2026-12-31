@@ -74,6 +74,9 @@ describe("native Logs chronology and exact joins", () => {
       runId: RUN, native: { ...native(6), spanPath: undefined } } });
     assert.deepEqual(projectRunLogs({ ...base, sections: [parked] }, client).steps.map(step => step.id),
       [id(101), id(103), id(105), FIXTURE_PARKED_WRITE.writeIntentId, id(107)]);
+    const logs = NotePageSchema.parse({ ...base.logs, rows: [], notes: [] });
+    const continuation = projectRunLogs({ ...base, logs, sections: [parked] }, client).steps;
+    assert.deepEqual(continuation.map(step => [step.id, step.header]), [[id(101), undefined], [FIXTURE_PARKED_WRITE.writeIntentId, false]]);
     const missing = RunDetailSectionResponseSchema.parse({ section: "parked-write", payload: { ...FIXTURE_PARKED_WRITE, runId: RUN, native: undefined } });
     assert.throws(() => projectRunLogs({ ...base, sections: [missing] }, client), /NATIVE_IDENTITY/);
   });

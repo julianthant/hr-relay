@@ -2,33 +2,37 @@ import { randomUUID } from "node:crypto";
 import { isAbsolute, resolve } from "node:path";
 import { z } from "zod";
 import type { CredentialEntryWriter, CredentialStore, CredentialStoreApplyOutcome } from "../../../models/config/credential-store.js";
-import { PROTECTED_SETTINGS_SCHEMA_HASH, ProtectedSettingsApplyInputSchema, ProtectedSettingsNameSchema, markProtectedSettingsPatch,
+import type { CredentialDocument } from "../../../models/config/credential-document.js";
+import { CredentialStoreCommitUncertainError } from "../../../models/config/credential-commit-error.js";
+import { PROTECTED_SETTINGS_SCHEMA_HASH, ProtectedSettingsApplyInputSchema, ProtectedSettingsNameSchema,
   type ProtectedSettingsApplyInput, type ProtectedSettingsName, type ProtectedStoreRecord } from "../../../models/config/protected-settings.js";
 import { SettingsApplyRefusalSchema, type SettingsApplyRejectionCode } from "../../../models/config/settings.js";
-import { encodePrivate } from "../../../rules/validation/private-equal.js";
 import { deepFreeze } from "../../../rules/validation/immutability.js";
 import type { RuntimeAdmission } from "../admission/admission.js";
 import { requireRuntimeAdmission } from "../admission/admission-identity.js";
 import { hasUnprovedSourceClosure, retainUnprovedSourceOwners } from "../source-closure.js";
 import { CanonicalCredentialError, CredentialMaintenanceHold, createCanonicalCredentials, type CanonicalCredentialRecord } from "./canonical-credential-store.js";
-import { type CredentialDocument, privateEqual, lastApplied, CredentialDocumentSchema, validateDocumentHistory } from "./credential-document.js";
+import { authenticateDocument, buildNext, exactLastReplay, type CredentialStoreIds } from "./current-credential-document.js";
+import { assertCredentialStoreOwner, registerCredentialStoreOwner } from "./credential-store-identity.js";
 
-export { CredentialHistoryEntrySchema, CredentialDocumentSchema, type CredentialDocument, credentialHistoryValueIds, initialDocument } from "./credential-document.js";
+export { CredentialHistoryEntrySchema, CredentialDocumentSchema, type CredentialDocument, initialDocument } from "../../../models/config/credential-document.js";
+export { authenticateDocument, assertCredentialStoreOwner, type CredentialStoreIds };
 
-const MAX_CREDENTIAL_DOCUMENT_BYTES = 16 * 1024 * 1024;
+class CredentialRecordInvalidError extends Error {
+  constructor(cause: unknown) {
+    super(cause instanceof Error ? cause.message : "credential store protected.json is malformed", { cause });
+    this.name = "CredentialRecordInvalidError";
+  }
+}
 
-export function authenticateDocument(input: unknown): CredentialDocument {
-  const parsed = CredentialDocumentSchema.safeParse(input);
-  if (!parsed.success) throw new Error("credential store protected.json is malformed");
-  validateDocumentHistory(parsed.data);
-  if (encodePrivate(parsed.data).byteLength > MAX_CREDENTIAL_DOCUMENT_BYTES) throw new Error("document-too-large: credential store protected.json exceeds its private bound");
-  return deepFreeze(parsed.data);
+export function credentialPresenceUnreadable(error: unknown): boolean {
+  if (hasUnprovedSourceClosure(error)) return false;
+  return error instanceof CanonicalCredentialError || error instanceof CredentialMaintenanceHold || error instanceof CredentialRecordInvalidError;
 }
 
 const ProtectedSettingsApplyPreflightSchema = ProtectedSettingsApplyInputSchema
   .omit({ entries: true })
   .extend({ entries: z.unknown() });
-export interface CredentialStoreIds { readonly randomUUID: () => string; }
 export interface CredentialStoreHooks {
   readonly beforeRename?: () => void;
   readonly afterRename?: () => void;
@@ -39,13 +43,6 @@ export interface CredentialStoreOptions {
   readonly ids?: CredentialStoreIds;
   readonly hooks?: CredentialStoreHooks;
 }
-export class CredentialStoreCommitUncertainError extends Error {
-  constructor(message: string, options?: ErrorOptions) {
-    super(`credential-commit-uncertain: ${message}`, options);
-    this.name = "CredentialStoreCommitUncertainError";
-  }
-}
-
 function frozenRefusal(
   code: SettingsApplyRejectionCode,
   message: string,
@@ -80,12 +77,6 @@ function admit(input: unknown): ProtectedSettingsApplyInput | CredentialStoreApp
   return parsed.data;
 }
 
-const storeOwners = new WeakMap<CredentialStore, RuntimeAdmission>();
-export function assertCredentialStoreOwner(store: CredentialStore, admissionInput: RuntimeAdmission): void {
-  const admission = requireRuntimeAdmission(admissionInput);
-  if (storeOwners.get(store) !== admission) throw new Error("credential-store-owner-mismatch");
-}
-
 export function observeCredentialPresence(store: CredentialStore, admission: RuntimeAdmission): readonly { readonly name: z.infer<typeof ProtectedSettingsNameSchema>; readonly present: boolean }[] {
   assertCredentialStoreOwner(store, admission);
   const record = store.read();
@@ -99,16 +90,6 @@ function divergent(): CredentialStoreApplyOutcome {
   );
 }
 
-function exactLastReplay(
-  document: CredentialDocument,
-  request: ProtectedSettingsApplyInput,
-): "exact" | "divergent" | "none" {
-  const latest = document.history.at(-1);
-  if (latest === undefined) return "none";
-  if (latest.receipt.commandId !== request.commandId) return "none";
-  return document.latestRequest?.kind === "apply" && privateEqual(document.latestRequest.request, request) ? "exact" : "divergent";
-}
-
 function historyReusesIdentity(
   document: CredentialDocument,
   request: ProtectedSettingsApplyInput,
@@ -116,54 +97,6 @@ function historyReusesIdentity(
   return document.retiredLegacy.commandIds.includes(request.commandId) || document.retiredLegacy.writeIds.includes(request.writeId) || document.history.some(({ receipt }) => (
     receipt.commandId === request.commandId || receipt.writeId === request.writeId
   ));
-}
-
-function buildNext(ids: CredentialStoreIds, document: CredentialDocument, request: ProtectedSettingsApplyInput): CredentialDocument {
-  if (!Number.isSafeInteger(document.record.revision + 1)) throw new Error("credential-revision-overflow");
-  const entries = new Map<string, unknown>(Object.entries(document.record.entries));
-  const setValueIds: Record<string, string> = {};
-  const allocated = new Set([
-    ...Object.values(document.record.entries).map(({ valueId }) => valueId),
-    ...document.history.flatMap(({ setValueIds: ids }) => Object.values(ids)),
-    ...document.retiredLegacy.valueIds,
-  ]);
-  for (const name of ProtectedSettingsNameSchema.options) {
-    const operation = request.entries[name];
-    if (operation === undefined) continue;
-    if ("clear" in operation) {
-      entries.delete(name);
-      continue;
-    }
-    const valueId = z.uuid().parse(ids.randomUUID());
-    if (allocated.has(valueId)) throw new Error("credential value identity generation collided");
-    allocated.add(valueId);
-    setValueIds[name] = valueId;
-    entries.set(name, { valueId, value: operation.set, updatedAt: request.updatedAt });
-  }
-  return authenticateDocument({
-    schemaVersion: 5,
-    historyBaseRevision: document.historyBaseRevision, retiredLegacy: document.retiredLegacy,
-    latestRequest: { kind: "apply", request },
-    record: {
-      schemaVersion: 2,
-      revision: document.record.revision + 1,
-      protectedSchemaHash: PROTECTED_SETTINGS_SCHEMA_HASH,
-      entries: Object.fromEntries(entries),
-      lastApplied: lastApplied(request),
-    },
-    history: [...document.history, {
-      receipt: {
-        commandId: request.commandId,
-        commandFingerprint: request.commandFingerprint,
-        expectedRevision: request.expectedRevision,
-        protectedSchemaHash: request.protectedSchemaHash,
-        writeId: request.writeId,
-        updatedAt: request.updatedAt,
-      },
-      marked: markProtectedSettingsPatch(request.entries),
-      setValueIds,
-    }],
-  });
 }
 
 function evaluateReplay(
@@ -183,6 +116,16 @@ function evaluateReplay(
   return undefined;
 }
 
+export function parseProtectedRecord(frame: CanonicalCredentialRecord | undefined): CredentialDocument {
+  if (frame === undefined) throw new CanonicalCredentialError("CREDENTIAL_UNAVAILABLE");
+  if (typeof frame.value === "object" && frame.value !== null && Reflect.get(frame.value, "schemaVersion") === 4) throw new CredentialMaintenanceHold("CREDENTIAL_CONVERSION_REQUIRED");
+  try {
+    const document = authenticateDocument(frame.value);
+    if (frame.revision !== document.record.revision) throw new Error("credential store protected.json disagrees with its authenticated revision");
+    return document;
+  } catch (error) { throw new CredentialRecordInvalidError(error); }
+}
+
 function credentialAccess(options: CredentialStoreOptions) {
   const admission = requireRuntimeAdmission(options.admission);
   if (options.stateRoot.split(/[/\\]+/u).includes("..")) throw new Error("directory-integrity: raw credential path contains a '..' component");
@@ -196,18 +139,11 @@ function credentialAccess(options: CredentialStoreOptions) {
       "credential commit reached protected.json but completion is uncertain", { cause: error });
     throw error;
   }
-  function parseCurrent(frame: CanonicalCredentialRecord | undefined): CredentialDocument {
-    if (frame === undefined) throw new CanonicalCredentialError("CREDENTIAL_UNAVAILABLE");
-    if (typeof frame.value === "object" && frame.value !== null && Reflect.get(frame.value, "schemaVersion") === 4) throw new CredentialMaintenanceHold("CREDENTIAL_CONVERSION_REQUIRED");
-    const document = authenticateDocument(frame.value);
-    if (frame.revision !== document.record.revision) throw new Error("credential store protected.json disagrees with its authenticated revision");
-    return document;
-  }
   function readCurrent(): CredentialDocument {
-    try { return parseCurrent(owner.readRecord("protected")); }
+    try { return parseProtectedRecord(owner.readRecord("protected")); }
     catch (error) { translate(error); }
   }
-  return { admission, hooks, owner, ids, readCurrent, parseCurrent, translate };
+  return { admission, hooks, owner, ids, readCurrent, parseCurrent: parseProtectedRecord, translate };
 }
 
 type CredentialAccess = ReturnType<typeof credentialAccess>;
@@ -274,6 +210,6 @@ export function createCredentialStore(options: CredentialStoreOptions): Credenti
       return evaluateReplay(readCurrent(), request) ?? divergent();
     },
   });
-  storeOwners.set(store, admission);
+  registerCredentialStoreOwner(store, admission);
   return store;
 }

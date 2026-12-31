@@ -12,8 +12,19 @@ export type ServedOption = Readonly<{
   confirm?: z.infer<typeof ActionConfirmWireSchema>;
 }>;
 
+type DecisionExtra = Readonly<{ title?: string; context?: string; answer?: DecisionAnswerWire; recommend?: string | null }
+  & Pick<RunDecisionWire, "spreadsheetDifferences" | "earlierRun">>;
+
+function decisionDetail({ context, earlierRun, spreadsheetDifferences }: DecisionExtra) {
+  return {
+    ...(context === undefined ? {} : { context }),
+    ...(earlierRun === undefined ? {} : { earlierRun }),
+    ...(spreadsheetDifferences === undefined ? {} : { spreadsheetDifferences }),
+  };
+}
+
 export function projectDecision(type: RunDecisionType, served: readonly ServedOption[],
-  extra: Readonly<{ title?: string; context?: string; answer?: DecisionAnswerWire; recommend?: string; strip?: RunDecisionWire["strip"] }> = {}): RunDecisionWire {
+  extra: DecisionExtra = {}): RunDecisionWire {
   const declaration = DECISION_CATALOG[type];
   if (declaration.projected === false) throw new Error(`decision ${type} is catalog-only`);
   const ordered = declaration.gateArms ? served : declaration.options.flatMap(option => {
@@ -21,13 +32,12 @@ export function projectDecision(type: RunDecisionType, served: readonly ServedOp
     return match === undefined ? [] : [{ ...match, label: match.label ?? option.label, hint: match.hint ?? option.hint }];
   });
   if (!declaration.gateArms && ordered.length !== served.length) throw new Error(`decision ${type} served an undeclared option`);
-  const recommended = declaration.gateArms ? ordered[0]?.id
-    : [...(extra.recommend === undefined ? [] : [extra.recommend]), ...declaration.recommended].find(id => ordered.some(option => option.id === id));
+  const candidates = extra.recommend === undefined ? declaration.recommended : extra.recommend === null ? [] : [extra.recommend, ...declaration.recommended];
+  const recommended = declaration.gateArms ? ordered[0]?.id : candidates.find(id => ordered.some(option => option.id === id));
   return RunDecisionWireSchema.parse({
     type,
     title: extra.title ?? declaration.title,
-    ...(extra.context === undefined ? {} : { context: extra.context }),
-    ...(extra.strip === undefined ? {} : { strip: extra.strip }),
+    ...decisionDetail(extra),
     ...(declaration.choiceLabel === undefined ? {} : { choiceLabel: declaration.choiceLabel }),
     options: ordered.map(option => {
       if (option.label === undefined) throw new Error(`decision ${type} option ${option.id} has no label`);

@@ -117,6 +117,8 @@ describe("workflow definition public equivalence characterization", () => {
           },
         },
         details: [
+          { key: "employee-id", label: "EID", source: { nodeId: "job-summary", fieldPath: "emplId" }, display: "eid", queue: { order: 1 } },
+          { key: "separation-date", label: "Separation date", source: { nodeId: "dates", fieldPath: "separationDate" }, display: "date", queue: { order: 2 } },
           { key: "ucpath-name", label: "UCPath shows", source: { nodeId: "job-summary", fieldPath: "displayedName" }, display: "text" },
           { key: "template", label: "Template", source: { nodeId: "termination-type", fieldPath: "template" }, display: "text" },
           { key: "reason-code", label: "Reason code", source: { nodeId: "termination-type", fieldPath: "reasonCode" }, display: "text" },
@@ -124,7 +126,7 @@ describe("workflow definition public equivalence characterization", () => {
           { key: "effective-date", label: "Termination effective", source: { nodeId: "dates", fieldPath: "terminationEffectiveDate" }, display: "text" },
           { key: "department", label: "Department", source: { nodeId: "department-option", fieldPath: "option" }, display: "text" },
           { key: "transaction-id", label: "Transaction", source: { nodeId: "receipt", fieldPath: "transactionNumber" }, display: "text" },
-          { key: "approval-status", label: "Transaction status", source: { nodeId: "receipt", fieldPath: "approvalStatus" }, display: "text" },
+          { key: "approval-status", queue: { order: 3, groupable: true }, label: "Transaction status", source: { nodeId: "receipt", fieldPath: "approvalStatus" }, display: "text" },
         ],
         subjectProjection: { nodeId: "job-summary", fieldPath: "displayedName", eidFieldPath: "emplId" },
         timelineDeclared: true,

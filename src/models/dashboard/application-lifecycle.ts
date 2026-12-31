@@ -14,3 +14,6 @@ export const ApplicationLifecycleSchema = z.strictObject({
   quitUnavailable: z.literal(true).optional(),
 });
 export type ApplicationLifecycle = z.infer<typeof ApplicationLifecycleSchema>;
+
+export const QuitCheckSchema = z.union([z.strictObject({ unreadableWriteRunId: RunIdSchema }), ApplicationLifecycleSchema]);
+export type QuitCheck = z.infer<typeof QuitCheckSchema>;

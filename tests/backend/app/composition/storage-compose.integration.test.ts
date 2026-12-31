@@ -13,7 +13,7 @@ import { WRITE_FIXTURE_RUN_ID, WRITE_FIXTURE_NODE_ID, WRITE_FIXTURE_IMPL_FINGERP
 import { writeFixtureDescriptor } from "../../../support/fixtures/write-sequencer-descriptors.js";
 import { createCommandKernel } from "../../../../src/backend/runs/commands/command-kernel.js";
 import { createWriteResolutionExecutor } from "../../../../src/backend/runtime/writes/write-recovery.js";
-import { NO_INTAKE_PROJECTIONS, UNWIRED_INTAKE_PARSER } from "../../../support/fixtures/intake-kernel-seams.js";
+
 import { descriptorRuntimeNodes } from "../../../../src/workflow-kit/workflow.js";
 import { transactionCheckpointProvenance } from "../../../../src/backend/runs/provenance/task-provenance.js";
 import { deriveSchemaHash } from "../../../../src/models/validation/schema-bound-value.js";
@@ -514,7 +514,7 @@ try {
     const unused = (): never => { throw new Error("unrelated resolution rehearsal operation"); };
     return createCommandKernel({ authority: database, lifecycle, clock, ids: { uuid: randomUUID }, appVersion: "0.1.0",
       configIdentity: { configFingerprint: active.configFingerprint, configSnapshotId: active.configSnapshotId },
-      intakeParser: UNWIRED_INTAKE_PARSER, intakeProjections: NO_INTAKE_PROJECTIONS,
+
       descriptors: { resolve: id => id === writeFixtureDescriptor.id ? writeFixtureDescriptor : undefined },
       writeResolution: createWriteResolutionExecutor({ continuation: testRunContinuation(database, clock),
         descriptors: { resolve: id => id === writeFixtureDescriptor.id ? writeFixtureDescriptor : undefined },
@@ -551,7 +551,7 @@ try {
     const recheck = requested.recheck;
     newer.withAuthorityTransaction(() => {
       newer.writes.commitRecheckedParkedWrite({ commit, checkpoint: { ...checkpoint, claimGeneration: running.run.claimGeneration }, claim: recheckClaim,
-        expectedIntentVersion: requested.version, resolution: { commandId: command.commandId, auditId: recheck.auditId,
+        expectedIntentVersion: requested.version, observedRunVersion: running.run.version, resolution: { commandId: command.commandId, auditId: recheck.auditId,
           expectedRunVersion: before.version, writeIntentId: intent.writeIntentId, writeAttemptId: intent.currentAttemptId,
           generation: intent.generation, bindingProofDigest: intent.bindingProofDigest, idempotencyKeyDigest: intent.idempotencyKeyDigest,
           runId: before.runId, runAttempt: intent.runAttempt, decision: "present", resolvedAt: clock.now().toISOString() } });

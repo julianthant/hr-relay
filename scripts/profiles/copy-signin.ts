@@ -1,3 +1,4 @@
+import { onTerminalStop } from "../../src/backend/app/host/closed-terminal.js";
 import { EventEmitter } from "node:events";
 import { mkdirSync, realpathSync, statSync, writeSync } from "node:fs";
 import { homedir, tmpdir } from "node:os";
@@ -9,10 +10,9 @@ import { z } from "zod";
 import { applicationDataWorkspace, disposableProfileWorkspace, rebuildRuntimeIsolation, runtimeProfile, useCopySigninFixtureWorkspace } from "../../src/backend/app/config/runtime-isolation.js";
 import { probeOwnedViteServer } from "../../src/backend/app/host/local-vite-probe.js";
 import { noSymlinkAncestry, statDirectory } from "../../src/backend/storage/configuration/credential-safe-file.js";
-import { createDashboardClient, type DashboardClient } from "../../src/dashboard/client/index.js";
 import { BranchNameSchema, RuntimeProfileSchema, runtimeProfiles } from "../../src/models/config/define-runtime-isolation.js";
 import type { CopyDuoScreen } from "../../src/models/profiles/profile.js";
-import type { PublicProfileState } from "../../src/models/profiles/public-profile.js";
+import { PublicProfileStateSchema } from "../../src/models/profiles/public-profile.js";
 import { systemClock } from "../../src/rules/time/clock.js";
 import { runtimeBranch } from "../../src/backend/app/config/launch-workspace.js";
 import { resolveCheckoutProfile, type CheckoutProfile } from "../dev/checkout-profile.js";
@@ -22,9 +22,6 @@ import { readSigninLaunch, type SigninLaunchShape } from "./copy-signin-launch.j
 
 const CopyProfileSchema = z.enum(["staging", "development"]);
 type CopyProfile = z.infer<typeof CopyProfileSchema>;
-export const stateRoute = "/api/v1/profile/state", resumeRoute = "/api/v1/profile/resume";
-export const resumeKey = "relay.profile.resume";
-
 function assertCopySigninReplay(profile: CopyProfile, fixtureWorkspace: string | undefined): void {
   if (profile !== "development" || runtimeProfile !== "development" || fixtureWorkspace !== undefined || disposableProfileWorkspace === undefined) {
     throw new CopySigninError("copy-signin-disposable-replay-required");
@@ -90,45 +87,15 @@ export function useCopySigninFixture(profile: CopyProfile, workspace: string): v
   useCopySigninFixtureWorkspace(workspace);
 }
 
-type ProfileDashboard = Pick<DashboardClient, "readProfileSession" | "resumeProfile" | "signInProfile" | "signUpProfile"
-  | "openProfileOnboardingPortal" | "completeProfileOnboarding">;
-
-async function resumeCopy(dashboard: ProfileDashboard): Promise<"resumed"> {
-  const resumed = await dashboard.resumeProfile();
-  if (resumed.state === "active" && resumed.duoState === "ready") return "resumed";
-  throw new CopySigninError("copy-signin-resume-refused");
-}
-
-async function finishOnboarding(dashboard: ProfileDashboard, initial: Extract<PublicProfileState, { state: "onboarding" }>) {
-  const { operationId, profileId } = initial;
-  let state: PublicProfileState = initial.step === "duo" ? await dashboard.openProfileOnboardingPortal({ operationId }) : initial;
-  if (state.state === "refused") throw new CopySigninError(`copy-signin-dashboard-refused ${state.code}`);
-  if (state.state !== "onboarding" || state.step !== "ready" || state.operationId !== operationId || state.profileId !== profileId) {
-    throw new CopySigninError("copy-signin-duo-unconfirmed");
-  }
-  state = await dashboard.completeProfileOnboarding({ operationId });
-  if (state.state !== "active" || state.profileId !== profileId) throw new CopySigninError("copy-signin-finish-unconfirmed");
-  return state;
-}
-
-export async function driveCopySignin(profile: CopyProfile, dashboard: ProfileDashboard,
-  credentials: () => SignInCredentials): Promise<"resumed" | "signed in"> {
+export async function readCopyWorkspace(origin: string, signal: AbortSignal) {
   try {
-    let state = await dashboard.readProfileSession();
-    if (state.state === "active" && state.duoState === "ready") return "resumed";
-    if (state.state === "signed-out") {
-      if (state.resumable === true) return await resumeCopy(dashboard);
-      if (state.logoutIncomplete === true) throw new CopySigninError("copy-signin-logout-incomplete");
-      const { RELAY_EMAIL: email, RELAY_PASSWORD: password, UCPATH_USERNAME: ucpathUsername, UCPATH_PASSWORD: ucpathPassword } = credentials();
-      state = state.signUpRequired === true
-        ? await dashboard.signUpProfile({ email, password, firstName: profile === "development" ? "Development" : "Staging", lastName: "Operator",
-          ucpathUsername, ucpathPassword })
-        : await dashboard.signInProfile({ email, password });
+    const response = await fetch(new URL("/api/v1/profile/state", origin), { redirect: "error", signal });
+    const state = PublicProfileStateSchema.parse(await response.json());
+    if (state.state === "refused" || state.state === "error") throw new CopySigninError(`copy-signin-dashboard-refused ${state.code}`);
+    if (response.status !== 200 || state.state !== "active" || !response.headers.get("x-relay-session")?.trim()) {
+      throw new CopySigninError("copy-signin-dashboard-refused");
     }
-    if (state.state === "onboarding") state = await finishOnboarding(dashboard, state);
-    if (state.state === "refused") throw new CopySigninError(`copy-signin-dashboard-refused ${state.code}`);
-    if (state.state !== "active" || state.duoState !== "ready") throw new CopySigninError("copy-signin-dashboard-refused");
-    return "signed in";
+    return state;
   } catch (error) {
     if (error instanceof CopySigninError) throw error;
     throw new CopySigninError("copy-signin-dashboard-failed");
@@ -140,7 +107,7 @@ export function formatCopyDuoScreens(screens: readonly CopyDuoScreen[]): string 
     `duo ${stage}: ${screen} (frames: ${frames.join(", ") || "none"}${framesTruncated ? ", truncated" : ""})\n`).join("");
 }
 
-export function operatorCredentials(): SignInCredentials {
+function operatorCredentials(): SignInCredentials {
   return readCopySigninCredentials(join(homedir(), ".config", "relay", "operator-signin.env"));
 }
 
@@ -203,36 +170,20 @@ export async function bindCopySigninBrowser(context: BindableContext, profile: s
 }
 
 export async function handOverCopySignin(context: BrowserContext, page: Page,
-  handover: Readonly<{ profile: string; origin: string; resumeProof: string; summary: string }>): Promise<string> {
-  const { profile, origin, resumeProof, summary } = handover;
-  await page.evaluate(({ origin, resumeKey, resumeProof }) => {
-    if (location.origin !== origin) throw new Error("copy-signin-dashboard-not-owned");
-    localStorage.setItem(resumeKey, resumeProof);
-  }, { origin, resumeKey, resumeProof });
+  handover: Readonly<{ profile: string; origin: string; summary: string }>): Promise<string> {
+  const { profile, origin, summary } = handover;
   await page.goto(origin);
+  if (new URL(page.url()).origin !== origin) throw new CopySigninError("copy-signin-dashboard-not-owned");
+  await page.getByRole("complementary", { name: "Workspace" }).waitFor({ timeout: 30_000 });
   process.stdout.write(summary);
   return bindCopySigninBrowser(context, profile);
 }
 
-async function signInBrowser(context: BrowserContext, profile: CopyProfile, origin: string, session: { signal: AbortSignal; approvals: () => number; branch: CheckoutProfile["branch"] }) {
+async function openBrowser(context: BrowserContext, profile: CopyProfile, origin: string, session: { signal: AbortSignal; approvals: () => number; branch: CheckoutProfile["branch"] }) {
   const page = context.pages()[0] ?? await context.newPage();
-  await page.goto(`${origin}${stateRoute}`);
-  let proof = await page.evaluate(({ origin, resumeKey }) => {
-    if (location.origin !== origin) throw new Error("copy-signin-dashboard-not-owned");
-    return localStorage.getItem(resumeKey);
-  }, { origin, resumeKey });
-  const dashboard = createDashboardClient({ baseUrl: origin, async fetchImpl(input, init) {
-    const url = new URL(input);
-    if (url.origin !== origin || url.username || url.password) throw new CopySigninError("copy-signin-dashboard-not-owned");
-    const headers = new Headers(init?.headers);
-    if (proof !== null && (url.pathname === stateRoute || url.pathname === resumeRoute)) headers.set("x-relay-resume", proof);
-    const response = await fetch(url, { ...init, headers, redirect: "error", signal: session.signal });
-    if (response.ok) proof = response.headers.get("x-relay-resume") ?? proof;
-    return response;
-  } });
-  const result = await driveCopySignin(profile, dashboard, operatorCredentials);
-  await handOverCopySignin(context, page, { profile: session.branch?.binding.folder ?? profile, origin, resumeProof: z.string().min(1).parse(proof),
-    summary: `${session.branch?.binding.branch ?? profile}: ${result} (${String(session.approvals())} Duo phone approvals)\n` });
+  await readCopyWorkspace(origin, session.signal);
+  await handOverCopySignin(context, page, { profile: session.branch?.binding.folder ?? profile, origin,
+    summary: `${session.branch?.binding.branch ?? profile}: opened (${String(session.approvals())} Duo phone approvals)\n` });
 }
 
 async function openCopyDashboard({ profile, branch, fixtureWorkspace, skipQueuedRestore }: ReturnType<typeof parseCopySigninLaunch>): Promise<void> {
@@ -251,27 +202,25 @@ async function openCopyDashboard({ profile, branch, fixtureWorkspace, skipQueued
     screens(seen) { screens = seen; },
   } }).finally(() => { stop.abort(); });
   const halt = () => { signals.emit("SIGTERM"); };
-  process.on("SIGINT", halt);
-  process.on("SIGTERM", halt);
+  const dispose = onTerminalStop(halt);
   let dashboardStatus: number;
   try {
     const nonce = await Promise.race([ready.promise, finished.then(() => { throw new CopySigninError("copy-signin-dashboard-stopped"); })]);
     await waitForFrontend(ports.frontendPort, nonce, stop.signal);
     const browserDirectory = join(workspace, "copy-signin-browser");
     mkdirSync(browserDirectory, { mode: 0o700, recursive: true });
-    statDirectory(browserDirectory, "copy sign-in browser", 0o700);
+    statDirectory(browserDirectory, "copy browser", 0o700);
     const { chromium } = await import("playwright");
     context = await chromium.launchPersistentContext(browserDirectory, copySigninLaunchOptions(fixtureWorkspace !== undefined));
     const closed = new Promise<void>(resolve => { context?.once("close", () => { resolve(); }); });
-    await signInBrowser(context, profile, origin, { signal: stop.signal, approvals: () => approvals, branch });
+    await openBrowser(context, profile, origin, { signal: stop.signal, approvals: () => approvals, branch });
     await Promise.race([closed, finished]);
   } finally {
     try { await context?.close(); }
     finally {
       halt();
-      dashboardStatus = await finished;
-      process.removeListener("SIGINT", halt);
-      process.removeListener("SIGTERM", halt);
+      try { dashboardStatus = await finished; }
+      finally { dispose(); }
       process.stdout.write(formatCopyDuoScreens(screens));
     }
   }

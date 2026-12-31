@@ -13,7 +13,6 @@ import {
   WorkbookLibraryActionRecordSchema,
 } from "../../../../../src/models/dashboard/workbook-library.js";
 import { WorkbookReferenceWriteSchema } from "../../../../../src/models/processing/workbooks/read-result.js";
-import { IntakeSessionWireSchema } from "../../../../../src/models/intake/wire.js";
 import type { LeafOrigin, RedactionSurface, SurfaceLeafOrigin } from "./surface-contract.js";
 
 const WORKBOOK_VALUE_ORIGINS: readonly Readonly<{ path: string; origin: LeafOrigin }>[] = [
@@ -69,7 +68,6 @@ export const workbookIntakeCatalog: {
     readonly workbookAndLibrary: readonly RedactionSurface[];
     readonly workbookOperations: readonly RedactionSurface[];
     readonly referenceWrite: readonly RedactionSurface[];
-    readonly intakeSession: readonly RedactionSurface[];
   };
   readonly origins: {
     readonly compatibilityAndReferenceWrite: readonly SurfaceLeafOrigin[];
@@ -77,7 +75,6 @@ export const workbookIntakeCatalog: {
     readonly runDetailReceipts: readonly SurfaceLeafOrigin[];
     readonly referenceWorksheets: readonly SurfaceLeafOrigin[];
     readonly workbookOperations: readonly SurfaceLeafOrigin[];
-    readonly intakeSession: readonly SurfaceLeafOrigin[];
   };
 } = {
   surfaces: {
@@ -112,9 +109,6 @@ export const workbookIntakeCatalog: {
     ],
     referenceWrite: [
       { id: "request/workbook-reference-write", egress: "operator-loopback", module: "src/models/processing/workbooks/read-result.ts", schema: WorkbookReferenceWriteSchema },
-    ],
-    intakeSession: [
-      { id: "wire/intake-session", egress: "operator-loopback", module: "src/models/intake/wire.ts", schema: IntakeSessionWireSchema },
     ],
   },
   origins: {
@@ -190,32 +184,6 @@ export const workbookIntakeCatalog: {
       { surface: 'wire/workbook-reference', path: 'libraryId', origin: 'repository-authored' },
       ...LIBRARY_TYPE_ORIGINS.map(path => ({ surface: 'wire/workbook-reference', path: `type.${path}`, origin: 'captured-hr-value' as const })),
       ...['rows[].key', 'rows[].matches[].sheetId', 'rows[].matches[].rowId', 'rows[].matches[].values'].map(path => ({ surface: 'wire/workbook-reference', path, origin: 'captured-hr-value' as const })),
-    ],
-    intakeSession: [
-      { surface: "wire/intake-session", path: "columns[].header", origin: "captured-hr-value" },
-      { surface: "wire/intake-session", path: "columns[].normalizedHeader", origin: "captured-hr-value" },
-      { surface: "wire/intake-session", path: "columns[].samples[]", origin: "captured-hr-value" },
-      { surface: "wire/intake-session", path: "constants[].value", origin: "captured-hr-value" },
-      { surface: "wire/intake-session", path: "corrections[].correctedValue", origin: "captured-hr-value" },
-      { surface: "wire/intake-session", path: "exclusions[].reason", origin: "operator-authored" },
-      { surface: "wire/intake-session", path: "headerCandidates[].cells[]", origin: "captured-hr-value" },
-
-      { surface: "wire/intake-session", path: "manifest.validRows[].parsedInput", origin: "captured-hr-value" },
-      { surface: "wire/intake-session", path: "rerun.diff.added[].parsedInput", origin: "captured-hr-value" },
-      { surface: "wire/intake-session", path: "rerun.diff.changes[].now", origin: "captured-hr-value" },
-      { surface: "wire/intake-session", path: "rerun.diff.changes[].was", origin: "captured-hr-value" },
-      { surface: "wire/intake-session", path: "rerun.diff.removed[].parsedInput", origin: "captured-hr-value" },
-      { surface: "wire/intake-session", path: "sheet", origin: "captured-hr-value" },
-      { surface: "wire/intake-session", path: "sheets[]", origin: "captured-hr-value" },
-      { surface: "wire/intake-session", path: "sourceName", origin: "captured-hr-value" },
-      { surface: "wire/intake-session", path: "workbookSource.libraryId", origin: "repository-authored" },
-      { surface: "wire/intake-session", path: "targets[].label", origin: "repository-authored" },
-      { surface: "wire/intake-session", path: "validation.rejected[].column.header", origin: "captured-hr-value" },
-      { surface: "wire/intake-session", path: "validation.rejected[].issues[].code", origin: "repository-authored" },
-      { surface: "wire/intake-session", path: "validation.rejected[].issues[].message", origin: "repository-authored" },
-      { surface: "wire/intake-session", path: "validation.rejected[].issues[].path[]", origin: "repository-authored" },
-      { surface: "wire/intake-session", path: "validation.rejected[].path[]", origin: "repository-authored" },
-      { surface: "wire/intake-session", path: "validation.rejected[].reason", origin: "repository-authored" },
     ],
   },
 };

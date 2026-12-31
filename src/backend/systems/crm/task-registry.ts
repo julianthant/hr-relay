@@ -1,3 +1,4 @@
+import { readOathWitnessTask } from "./tasks/read-oath-witness.js";
 import { readOnboardingResultsTask } from "./tasks/read-onboarding-results.js";
 import { readHireDataTask } from "./tasks/read-hire-data.js";
 import { verifyOnboardingRecordTask } from "./tasks/verify-onboarding-record.js";
@@ -12,6 +13,7 @@ import { readIdocsTask } from "./tasks/read-idocs.js";
 
 
 export const crmStore = defineBrowserStore("crm", crmDriver, crmSession, {
+  readOathWitness: readOathWitnessTask,
   searchDocumentRecords: searchDocumentRecordsTask,
   readIdocs: readIdocsTask,
   readHireData: readHireDataTask,

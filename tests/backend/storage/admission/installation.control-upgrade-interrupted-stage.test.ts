@@ -1,5 +1,6 @@
+import { stoppedLoginFiles } from "../../../support/fixtures/storage/stopped-login.js";
 import assert from "node:assert/strict";
-import { createHash, randomBytes } from "node:crypto";
+import { createHash } from "node:crypto";
 import fs, { existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import { syncBuiltinESMExports } from "node:module";
 import { tmpdir } from "node:os";
@@ -8,6 +9,7 @@ import { it, vi } from "vitest";
 import { z } from "zod";
 import { composeStoppedControlCredentialInventory } from "../../../../src/backend/app/composition/profile-credential-inventory.js";
 import { RuntimeAdmission } from "../../../../src/backend/storage/admission/admission.js";
+import * as privatePaths from "../../../../src/backend/storage/private-path.js";
 import { RuntimeLifetimeLock } from "../../../../src/backend/storage/admission/lifetime-lock.js";
 import { upgradeStoppedMachineControl } from "../../../../src/backend/storage/maintenance/upgrade.js";
 import { systemClock } from "../../../../src/rules/time/clock.js";
@@ -32,6 +34,7 @@ it.each([
   ["resumes a cold upgrade interrupted after staging browser roots and before advancing the receipt", "intact"],
   ["recreates an absent browser stage from the bound plan", "absent"],
   ["refuses altered bytes at the bound browser stage", "altered"],
+  ["refuses insufficient receipt capacity before staging browser roots", "capacity"],
 ] as const)("%s", async (_description, stageState) => {
   const workspace = realpathSync(mkdtempSync(join(tmpdir(), "control-upgrade-interrupted-stage-")));
   try {
@@ -51,17 +54,46 @@ it.each([
     write(join(machineRoot, "profile-registry-version.json"), { schemaVersion: 6 });
     fs.unlinkSync(browsers);
     for (const name of ["credential-keys", "duo-credentials"]) mkdirSync(join(machineRoot, name), { recursive: true, mode: 0o700 });
-    const pepper = join(machineRoot, "profile-pepper");
-    if (!existsSync(pepper)) writeFileSync(pepper, randomBytes(32), { mode: 0o600 });
+    stoppedLoginFiles(machineRoot, []);
 
     const rename = fs.renameSync, interruption = new Error("fixture stopped before advancing the receipt");
     const fault = vi.spyOn(fs, "renameSync").mockImplementation((source, target) => {
       if (String(target) === intent && read(String(source)).phase === "backing-up") throw interruption;
       rename(source, target);
     });
+    const byteLength = Buffer.byteLength.bind(Buffer);
+    const capacity = vi.spyOn(Buffer, "byteLength").mockImplementation((value, encoding) => {
+      if (stageState === "capacity" && typeof value === "string" && value.includes('"phase":"backing-up"')) {
+        return 128 * 1024 * 1024 - 255;
+      }
+      return byteLength(value, encoding);
+    });
+    const writeStage = privatePaths.writePrivateStage;
+    const stageWrite = vi.spyOn(privatePaths, "writePrivateStage").mockImplementation((path, bytes, mode) => {
+      if (path.endsWith(".browser.stage")) {
+        const pending = read(intent);
+        assert.equal(pending.phase, "preparing");
+        assert.equal(pending.browserStageDigest, createHash("sha256").update(bytes).digest("hex"));
+      }
+      writeStage(path, bytes, mode);
+    });
     syncBuiltinESMExports();
-    try { await assert.rejects(upgrade(workspace), interruption); }
-    finally { fault.mockRestore(); syncBuiltinESMExports(); }
+    try {
+      if (stageState === "capacity") {
+        await assert.rejects(upgrade(workspace), /profile-control-upgrade-evidence-too-large/u);
+        assert.equal(read(intent).browserStageDigest, undefined);
+        assert.equal(stageWrite.mock.calls.some(([path]) => path.endsWith(".browser.stage")), false);
+        assert.equal(existsSync(browsers), false);
+        return;
+      }
+      await assert.rejects(upgrade(workspace), interruption);
+      assert.ok(stageWrite.mock.calls.some(([path]) => path.endsWith(".browser.stage")));
+    } finally {
+      stageWrite.mockRestore();
+      capacity.mockRestore();
+      fault.mockRestore();
+      syncBuiltinESMExports();
+    }
 
     const receipt = read(intent), operationId = z.uuid().parse(receipt.operationId);
     assert.equal(receipt.phase, "preparing");

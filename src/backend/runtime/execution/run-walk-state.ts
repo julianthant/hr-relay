@@ -1,12 +1,15 @@
 import { deliverSettlementDiagnostic } from "./settlement-diagnostics.js";
+import { isUnreadableSave } from "./run-execution-write.js";
+import { isStoredRecordIntegrityFailure } from "../../storage/sqlite/authority-errors.js";
 import { AuthenticatedRunContinuation } from "../../storage/sqlite/run-continuation-delegation.js";
 import { timelineCheckpointReference } from "../../../models/events/timeline.js";
 import { localDatePart } from "../../../rules/time/clock.js";
 import { runtimeNodeLabel } from "../../../workflow-kit/workflow.js";
 import type { JsonValue } from "../../../rules/validation/canonical-json.js";
 import { withBrowserActionNotes } from "../../systems/browser-shared/action-notes.js";
-import { TaskIdSchema, type TaskId } from "../../../rules/identity/ids.js";
+import { TaskIdSchema } from "../../../rules/identity/ids.js";
 import type { RunCheckpointRecord } from "../../../models/workflow/checkpoint.js";
+import type { TerminalNotRunReason } from "../../../models/run/result.js";
 import type { RuntimeFlowNode } from "../../../models/workflow/graph.js";
 import { buildNodeFailureRecord, type FailureEvidenceCause } from "./run-failure.js";
 import { taskSpanPath } from "../../logs/span-emitter.js";
@@ -45,8 +48,21 @@ function branchState(context: RunExecutionContext, state: RunExecutionState) {
   return { markUnavailable, branchExcluded, excludedByBranch };
 }
 
+function failureWrites({ deps, getRun }: RunExecutionContext, error: unknown) {
+  return deps.authority.withAuthorityTransaction?.(repositories => {
+    const envelope = getRun().envelope;
+    const continuation = AuthenticatedRunContinuation.authenticate(repositories, envelope);
+    try {
+      return continuation.writeRunIds().flatMap(id => repositories.writeIntents.listByRun(id));
+    } catch (failure) {
+      if (envelope.continuation !== undefined && isUnreadableSave(error) && isStoredRecordIntegrityFailure(failure)) return "unknown" as const;
+      throw failure;
+    }
+  }) ?? [];
+}
+
 function failureHandling(context: RunExecutionContext) {
-  const { deps, clock, runId, instant, getRun, input, pauseAtBoundary, runSpanIdentity, drainBrowserActions, terminalizeAsFailure } = context;
+  const { deps, clock, envelope, runId, instant, getRun, input, pauseAtBoundary, runSpanIdentity, drainBrowserActions, terminalizeAsFailure } = context;
   const failNode = (
     node: RuntimeFlowNode,
     taskId: string | undefined,
@@ -60,8 +76,7 @@ function failureHandling(context: RunExecutionContext) {
     error,
     secondaryCauses,
     occurredAt: instant(),
-    writes: deps.authority.withAuthorityTransaction?.(repositories => AuthenticatedRunContinuation.authenticate(repositories, getRun().envelope)
-      .writeRunIds().flatMap(id => repositories.writeIntents.listByRun(id))) ?? [],
+    writes: failureWrites(context, error),
   }));
 
   const abortReason = (fallback: string): RunAbandonedError => new RunAbandonedError(
@@ -73,20 +88,21 @@ function failureHandling(context: RunExecutionContext) {
     pauseAtBoundary();
   };
 
-  const runTransactionOperation = async <T>(taskId: TaskId, operation: () => Promise<T>): Promise<T> => {
+  const runTransactionOperation = async <T>(node: Extract<RuntimeFlowNode, { kind: "transaction" }>, operation: () => Promise<T>): Promise<T> => {
+    const screenshotSpanPath = `${envelope.traceId}/${node.id}/${envelope.dryRun ? "prepare" : "commit"}`;
     let lost: RunLifecycleRefusedError | undefined;
     try {
       return await withBrowserActionNotes(clock, async () => {
         try { return await operation(); } catch (error) { if (isOwnerLost(error)) lost = error; throw error; }
       }, (actions) => { if (lost === undefined) drainBrowserActions(runSpanIdentity.spanPath, actions.filter(action => action.kind !== "screenshot")); },
-      action => { if (action.kind === "screenshot") drainBrowserActions(runSpanIdentity.spanPath, [action], taskId); });
+      action => { if (action.kind === "screenshot") drainBrowserActions(screenshotSpanPath, [action], node.commit.uses.id); });
     } catch (error) { throw lost ?? error; }
   };
   return { failNode, abortReason, interruptBeforeFence, runTransactionOperation };
 }
 
 function stepRecording(context: RunExecutionContext, state: RunExecutionState) {
-  const { deps, claim, descriptor, envelope, runId, instant, recordSteps, runSpanIdentity, emit } = context;
+  const { deps, claim, descriptor, envelope, runId, instant, recordSteps, finishWithRecord, runSpanIdentity, emit } = context;
   const { skippedReasons, dryRunSteps } = state;
   const recordCheckpointReplay = (nodeId: string, record: RunCheckpointRecord): void => {
     const now = deps.clock.now();
@@ -101,7 +117,7 @@ function stepRecording(context: RunExecutionContext, state: RunExecutionState) {
 
   const CONDITION_SKIP = { outcome: "skipped", notRunReason: "condition-false" } as const;
   const settleStep = (node: RuntimeFlowNode, end: Readonly<{ outcome: "done" }>
-    | { outcome: "skipped"; notRunReason: "condition-false" | "required-evidence-unavailable" | "step-omitted" | "operator-asserted" },
+    | { outcome: "skipped"; notRunReason: TerminalNotRunReason },
     spanPath = taskSpanPath(envelope.traceId, node.id, 1, claim.claimGeneration),
     { name = runtimeNodeLabel(node), checkpoint }: { name?: string; checkpoint?: RunCheckpointRecord } = {}): void => {
     const at = instant();
@@ -113,8 +129,8 @@ function stepRecording(context: RunExecutionContext, state: RunExecutionState) {
       if (deps.authority.withAuthorityTransaction === undefined) throw new Error("checkpoint-completion-transaction-unavailable");
       deps.authority.withAuthorityTransaction(repositories => {
         repositories.runCheckpoints.insert(checkpoint);
-        repositories.runStateFacts.step(runId, claim, started);
-        repositories.runStateFacts.step(runId, claim, finished);
+        recordSteps(started);
+        finishWithRecord(checkpoint, () => recordSteps(finished));
       });
     }
     deliverSettlementDiagnostic(() => emit({ t: "span.started", kind: "task", ts: at,
@@ -129,7 +145,12 @@ function stepRecording(context: RunExecutionContext, state: RunExecutionState) {
     if (envelope.dryRun) dryRunSteps.set(String(node.id), { nodeId: node.id, state: "not-run", reason: "condition-false" });
     settleStep(node, CONDITION_SKIP);
   };
-  return { recordCheckpointReplay, CONDITION_SKIP, settleStep, stepFinished, recordConditionSkip };
+  const recordBranchSkip = (node: RuntimeFlowNode): void => {
+    skippedReasons.set(String(node.id), "branch-not-selected");
+    if (envelope.dryRun) dryRunSteps.set(String(node.id), { nodeId: node.id, state: "not-run", reason: "branch-not-selected" });
+    settleStep(node, { outcome: "skipped", notRunReason: "branch-not-selected" });
+  };
+  return { recordCheckpointReplay, CONDITION_SKIP, settleStep, stepFinished, recordConditionSkip, recordBranchSkip };
 }
 
 export function createWalk(context: RunExecutionContext, state: RunExecutionState, preparedPlan: RunExecutionPlan) {

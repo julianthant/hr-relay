@@ -2,6 +2,8 @@ import { useMemo, useRef } from "react";
 import type { DashboardDayWire } from "../../models/dashboard/projection.js";
 import { resolveErrorCatalogFailure } from "../../models/failures/error-catalog.js";
 import { createServedClock, useClockView } from "../state/served-clock.js";
+import { STARTUP_READ_DEADLINE_MS } from "../state/use-bootstrap.js";
+import { readWithDeadline } from "../client/read-deadline.js";
 import { keptDayFrame, useDashboardDay, type DashboardDayState } from "../state/use-dashboard-day.js";
 import type { QueueSurfaceWire } from "../surfaces/queue/queue-model.js";
 import { serverLocalDay } from "../surfaces/shell/date-navigation-model.js";
@@ -43,7 +45,10 @@ function dayFrames(resource: DashboardDayState["day"], day: string): Readonly<{ 
 
 export function useWorkspaceDay(epoch: WorkspaceEpoch, route: AppRouteState, catalog: WorkspaceCatalog) {
   const { client, bootstrap: boot } = epoch, { harness } = catalog, actorId = boot.actor.id;
-  const clock = useMemo(() => createServedClock(boot.serverClock.now), [boot.serverClock.now]);
+  const clock = useMemo(() => createServedClock(boot.serverClock.now, undefined, async () => {
+    const { serverClock } = await readWithDeadline(signal => client.bootstrap(signal), "DASHBOARD_READ_FAILED", STARTUP_READ_DEADLINE_MS);
+    return serverClock.now;
+  }), [boot.serverClock.now, client]);
   const today = useClockView(clock, boot.serverClock.now, now => serverLocalDay({ ...boot.serverClock, now }));
   const selection = resolveDateSelection(route.day, today);
   const day = selection.state === "valid" ? selection.day : selection.requested;

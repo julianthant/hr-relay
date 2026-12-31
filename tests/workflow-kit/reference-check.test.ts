@@ -3,6 +3,7 @@ import { describe, it } from "vitest";
 import { CompareReferenceFields } from "../../src/models/processing/workbooks/reference-fields.js";
 import { evaluateNodeCondition } from "../../src/models/workflow/node-condition.js";
 import { compileWorkflow, projectRunTimeline } from "../../src/workflow-kit/workflow-definition.js";
+import { personLookupWorkflow } from "../../src/workflows/person-lookup/workflow.js";
 import { descriptorRuntimeNodes } from "../../src/workflow-kit/workflow.js";
 import { compareReferenceCapture, compareReferenceFields, defineReferenceCheck, newReferenceFields, referenceFieldsAt } from "../../src/workflow-kit/reference-check.js";
 import { onboardingWorkflow } from "../../src/workflows/onboarding/workflow.js";
@@ -81,7 +82,7 @@ describe("shared reference comparisons", () => {
 
   it("plans one reference check substep for each Onboarding step with comparison stages", () => {
     const { descriptor } = compileWorkflow(onboardingWorkflow);
-    const planned = projectRunTimeline(descriptor.timeline);
+    const planned = projectRunTimeline(descriptor);
     assert.deepEqual(planned.map(step => step.key), ["crm-data", "ucpath-search", "i9-search", "hire-review", "i9-creation", "ucpath-hire", "master-results"]);
     assert.deepEqual(planned.flatMap(step => step.referenceCheck === undefined ? [] : [[step.key, step.referenceCheck]]), [
       ["crm-data", { label: "Check reference spreadsheets", nodeIds: ["reference-fields-start", "reference-fields-crm-source", "reference-fields-hire-plan"] }],
@@ -91,6 +92,17 @@ describe("shared reference comparisons", () => {
     ]);
     assert.deepEqual(planned.flatMap(step => step.nodes.filter(node => node.id.startsWith("reference-field-review-")).map(node => [node.id, step.key])),
       planned.flatMap(step => (step.referenceCheck?.nodeIds ?? []).map(id => [id.replace("reference-fields-", "reference-field-review-"), step.key])));
+  });
+
+  it("refuses a generated reference stage whose source is not declared", () => {
+    const [generated, ...rest] = personLookupWorkflow.steps;
+    assert.ok(generated);
+    const sample = generated[1][0];
+    assert.ok(sample);
+    const orphan = { ...sample, id: "reference-fields-undeclared-node" };
+    const definition = { ...personLookupWorkflow, steps: [[generated[0], [...generated[1], orphan]], ...rest] as const };
+    assert.equal(definition.steps.some(([, entries]) => entries.some(entry => entry.id === orphan.id)), true);
+    assert.throws(() => compileWorkflow(definition), /omitted generated stage "reference-fields-undeclared-node"/u);
   });
 
   it("marks both hire branches terminal and opens the review on a live or dry-run mismatch", () => {

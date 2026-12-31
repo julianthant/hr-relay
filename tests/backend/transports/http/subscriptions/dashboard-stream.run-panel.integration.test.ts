@@ -540,19 +540,20 @@ describe("dashboard stream run panel rows", () => {
     assert.equal(timers.live(), 1, "the failed read is read again");
   });
 
-  it("streams the catalog refusal when its private diagnostic is empty", async () => {
+  it.each([
+    ["DASHBOARD_READ_MODEL_UNAVAILABLE", "unavailable", true],
+    ["READ_LANE_RESTARTED", "refused", true],
+    ["READ_SUPERSEDED", "refused", false],
+  ] as const)("streams the catalog refusal %s (%s) when its private diagnostic is empty, and reads again: %s", async (code, disposition, retryable) => {
     const { w, hub, reader, timers } = await harness();
     seedTwoRuns(w);
     const connection = await hub.connect({ day: DAY, run: R });
-    reader.reads[0]?.reject(new CatalogedError("DASHBOARD_READ_MODEL_UNAVAILABLE", {
-      disposition: "unavailable", retryable: true, wireText: "catalog",
-    }, ""));
+    reader.reads[0]?.reject(new CatalogedError(code, { disposition, retryable, wireText: "catalog" }, ""));
     const [snapshot] = await take(connection, 2);
     assert.deepEqual(snapshotOf(snapshot).rows[0]?.value, { state: "refused", error: {
-      state: "error", code: "DASHBOARD_READ_MODEL_UNAVAILABLE",
-      message: ERROR_CATALOG.DASHBOARD_READ_MODEL_UNAVAILABLE.text, retryable: true,
+      state: "error", code, message: ERROR_CATALOG[code].text, retryable,
     } });
-    assert.equal(timers.live(), 1);
+    assert.equal(timers.live(), retryable ? 1 : 0);
   });
 
   it.each([false, true])("settles an empty panel rejection and names a nested schema cause when present (%s)", async schema => {

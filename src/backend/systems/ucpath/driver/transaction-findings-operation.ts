@@ -5,6 +5,7 @@ import { EidSchema } from "../../../../rules/identity/ids.js";
 import type { Eid, ElementId } from "../../../../rules/identity/ids.js";
 import { UcpathExactTransactionInput, UcpathExactTransactionResult } from "../../../../models/systems/ucpath/read-exact-transaction.js";
 import type { UcpathExactTransactionRead } from "../../../../models/systems/ucpath/read-exact-transaction.js";
+import { ucpathUnsupportedApprovalStatusScan } from "../../../../models/systems/ucpath/search-transactions.js";
 import { UcpathTransactionScanSchema } from "../../../../models/ui/ucpath-smart-hr-termination.js";
 import type { UcpathSsSmartHrSettlementDiagnostic, UcpathTransactionScan } from "../../../../models/ui/ucpath-smart-hr-termination.js";
 import {
@@ -226,8 +227,10 @@ async function readFindingDetail(assertCurrent: () => void, page: Page, binding:
   const action = await visibleText(assertCurrent, resolveUcpathFindingElement(page, UCPATH_SS_SMART_HR_DETAIL_ACTION));
   const startDate = await visibleText(assertCurrent, resolveUcpathFindingElement(page, UCPATH_SS_SMART_HR_DETAIL_START_DATE));
   await detail.assertIdentity();
+  const approvalStatus = UcpathApprovalStatusSchema.safeParse(status);
+  if (!approvalStatus.success) throw new FindingReadRefusal(ucpathUnsupportedApprovalStatusScan);
   return { transactionId: detail.transactionId, emplId: binding.emplId, displayedName: detail.displayedName,
-    approvalStatus: UcpathApprovalStatusSchema.parse(status), submittedAt: requested, action, startDate, detailVerified: true };
+    approvalStatus: approvalStatus.data, submittedAt: requested, action, startDate, detailVerified: true };
 }
 
 function unreadableFindings(

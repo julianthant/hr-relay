@@ -2,6 +2,7 @@ import { createReadPreparer } from "../../support/helpers/backend/sqlite-read-au
 import { trustWorld } from "../../support/helpers/backend/trust-authority-fixture.js";
 import { auditBatchReads as batch, auditStartupReads as startup, reopenForAudit } from "./helpers/query-plan-audit-budgets.js";
 import assert from "node:assert/strict";
+import { randomUUID } from "node:crypto";
 import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
 import { z } from "zod";
 import { QUERY_INDEXES, SQLITE_MIGRATIONS } from "../../../src/backend/storage/sqlite/migrations.js";
@@ -53,6 +54,24 @@ describe("store query plans", () => {
     const unused = Object.keys(QUERY_INDEXES).filter(name =>
       !audit.planned.some(statement => statement.plan.some(line => new RegExp(` USING (?:COVERING )?INDEX ${name}\\b`, "u").test(line))));
     expect(unused).toEqual([]);
+  });
+
+  it("uses the status index for one bound unresolved contact lookup", async () => {
+    const fixture = await trustWorld();
+    try {
+      const { statements } = traceSqliteStatements(() =>
+        fixture.database.authority.writeIntents.listBySystem("ucpath", "unresolved", "ucpath/save-emergency-contact"));
+      const reads = statements.filter(({ sql }) => sql.includes("FROM write_intents"));
+      assert.equal(reads.length, 1);
+      const [read] = reads;
+      assert.ok(read);
+      assert.match(read.sql, /json_extract\(payload_json, '\$\.taskId'\) = \?/u);
+      using raw = new DatabaseSync(fixture.profile.path, { readOnly: true });
+      const plan = raw.prepare(`EXPLAIN QUERY PLAN ${read.sql}`).all("ucpath", "ucpath/save-emergency-contact");
+      assert.match(plan.map(row => row.detail).join(" "), /SEARCH write_intents USING INDEX write_intents_status_idx/u);
+    } finally {
+      await fixture.dispose();
+    }
   });
 
   it("replays checkpoints through the table's unique key", () => {
@@ -131,6 +150,8 @@ const plan = (database: DatabaseSync, sql: string) => database.prepare(`EXPLAIN 
   .map(row => z.object({ detail: z.string() }).parse(row).detail).join("\n");
 
 const PINNED_PLANS: readonly (readonly [RegExp, RegExp, string?])[] = [
+  [/^SELECT runs\.id FROM json_each\(\?\) ids CROSS JOIN main\.runs WHERE runs\.id=ids\.value AND runs\.state='terminal'/u,
+    /SEARCH (?:main\.)?runs USING INDEX sqlite_autoindex_runs_1 \(id=\?\)/u],
   [/^SELECT id, request_json, parent_id FROM commands WHERE id IN \(SELECT value FROM json_each\(\?1\)\) OR parent_id IN \(SELECT value FROM json_each\(\?1\)\)/u,
     /SEARCH commands USING INDEX commands_child_idx \(parent_id=\?\)/u, `bounded: it orders one ${String(CHANGE_LOG_PAGE_ENTRIES)}-entry change-log page's command groups (their commands, children and referenced parents), since each page's closure is checked on its own`],
   [/^SELECT \* FROM run_state_facts WHERE run_id=\? ORDER BY cursor$/u,
@@ -156,6 +177,10 @@ const PINNED_PLANS: readonly (readonly [RegExp, RegExp, string?])[] = [
   [/^SELECT \* FROM run_failures WHERE fingerprint = \? ORDER BY created_at, id$/u, /SEARCH run_failures USING INDEX failures_fingerprint_idx \(fingerprint=\?\)/u],
   [/^SELECT count\(\*\) AS count FROM run_failures WHERE fingerprint = \?$/u, /SEARCH run_failures USING COVERING INDEX failures_fingerprint_idx \(fingerprint=\?\)/u],
   [/^SELECT \* FROM ocr_approved_snapshots WHERE run_id=\? ORDER BY created_at,id$/u, /SEARCH ocr_approved_snapshots USING INDEX ocr_approved_run_idx \(run_id=\?\)/u],
+  [/^SELECT \* FROM write_intents WHERE status IN \('attempting', \?\) ORDER BY created_at, id$/u,
+    /SEARCH write_intents USING INDEX write_intents_\w+ \(status=\?\)/u, "bounded: it orders only the unresolved saves, normally none or a few"],
+  [/^SELECT \* FROM deleted_runs WHERE workflow = \? AND item_id = \? ORDER BY attempt$/u,
+    /SEARCH deleted_runs USING INDEX sqlite_autoindex_deleted_runs_2 \(workflow=\? AND item_id=\?\)/u],
   [/^SELECT 1 FROM commands WHERE family IN \('settings','settings-initialization'\) LIMIT 1$/u, /SEARCH commands USING (?:COVERING )?INDEX commands_\w+ \(family=\?\)/u],
 ];
 
@@ -167,6 +192,8 @@ async function shippedStatements(): Promise<readonly string[]> {
     assert.ok(workflow !== undefined);
     for (const work of [(): unknown => fixture.reader.authority.runs.listPage({ offset: 0, limit: 50 }),
       () => fixture.reader.authority.runs.listPage({ workflow, offset: 0, limit: 50 }),
+      () => fixture.reader.authority.writeIntents.listUnresolved(),
+      () => fixture.reader.authority.deletedRuns.listByItem({ workflow, itemId: randomUUID() }),
       () => fixture.reader.authority.failures.listByFingerprint("0".repeat(64))]) {
       for (const { sql } of traceSqliteStatements(work).statements) statements.add(normalizeSql(sql));
     }

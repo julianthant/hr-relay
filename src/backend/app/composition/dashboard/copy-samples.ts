@@ -12,12 +12,10 @@ import { SampleRunRefusedError } from "../../../runs/commands/refusals.js";
 import type { StartPlanService } from "../../../runs/commands/start-plan-service.js";
 import type { WorkerMemberView } from "../../../runtime/workers/worker-pool.js";
 
-/** Sample cards number from here, so their labels read apart from real workers'. */
 export const SAMPLE_WORKER_ORDINAL_FLOOR = 9000;
 const namespace = "relay-copy-seed-session";
 const fingerprint = sha256Hex(namespace);
 
-/** One sample Sessions card as the copy seed stores it: a worker in one state and the browsers it holds. */
 export const CopySampleSessionSchema = z.strictObject({
   workflow: WorkflowIdSchema, ordinal: PositiveIntSchema.refine(ordinal => ordinal > SAMPLE_WORKER_ORDINAL_FLOOR, "sample worker ordinal too low"),
   state: z.enum(["idle", "busy", "waiting", "starting", "stopping", "stopped"]),
@@ -26,7 +24,6 @@ export const CopySampleSessionSchema = z.strictObject({
 }).refine(session => (session.state === "busy" || session.state === "stopping") === (session.runId !== undefined), "a busy or stopping sample worker names its run");
 export type CopySampleSession = z.input<typeof CopySampleSessionSchema>;
 
-/** The `-sample-` namespace is one real slot allocation never writes, so a sample never names a real worker. */
 export function sampleWorkerId(session: Readonly<{ workflow: string; ordinal: number }>) {
   return WorkerIdSchema.parse(`${session.workflow}-sample-${String(session.ordinal)}`);
 }
@@ -50,7 +47,6 @@ function sampleOf(raw: unknown, poolIndex: number): Sample {
     lifetimeId: deriveStableUuid(namespace, `${workerId}/${session.state === "stopped" ? "stopped" : "lifetime"}`), version: 1,
     state,
     directive: "run", pid: undefined, startedAt,
-    // A stopping worker is still busy on its run until the step's cancellation lands, as a real one is.
     activity: session.runId !== undefined ? { state: "busy", runId: RunIdSchema.parse(session.runId) }
       : session.state === "waiting" ? { state: "waiting", waiting: "authenticating" } : state === "running" ? { state: "idle" } : undefined,
     browsers, browserSystems: session.browsers.map(browser => browser.system),
@@ -79,10 +75,6 @@ const RerunPlanSourceSchema = z.object({ rerunSource: z.object({ runId: RunIdSch
 const WarningSourceSchema = z.object({ source: z.object({ runId: RunIdSchema }) });
 const WorkerTargetSchema = z.object({ commandId: CommandIdSchema, family: z.literal("worker-browser"), type: z.string(), target: z.object({ workerId: WorkerIdSchema }) });
 
-/**
- * The copy's sample runs and Sessions cards. The runs live in the history archive the executor never reads; the cards are
- * served beside the pool's members but never reach it. Every command on either is answered here.
- */
 export function createCopySamples(input: Readonly<{ stored: StoredSamples; realSlots: () => readonly WorkerSlotRecord[]; changed: () => void }>) {
   const { runIds, sessions } = parseStored(input.stored);
   const real = new Set(input.realSlots().map(slot => slot.workerId));
@@ -95,7 +87,6 @@ export function createCopySamples(input: Readonly<{ stored: StoredSamples; realS
     const { commandId, type, target: { workerId } } = parsed.data;
     const sample = samples.get(workerId);
     if (sample === undefined) return undefined;
-    // Stop or close removes the card until the dashboard restarts.
     if (type !== "stop-worker" && type !== "remove-worker") return refused(commandId);
     samples.delete(workerId);
     input.changed();
@@ -112,9 +103,7 @@ export function createCopySamples(input: Readonly<{ stored: StoredSamples; realS
     slots: (): readonly WorkerSlotRecord[] => [...samples.values()].map(sample => sample.slot),
     views: (): readonly WorkerMemberView[] => [...samples.values()].map(sample => sample.view),
     leases: (workerId: string) => samples.get(WorkerIdSchema.parse(workerId))?.leases,
-    /** Refuses a command on a sample run before any resolver, write resolution or intake reads it. */
     refuseRun: runCommand,
-    /** A rerun from a sample run is refused before its Start plan runs preflight or reads credentials. */
     guardStartPlans: (service: StartPlanService): StartPlanService => Object.freeze<StartPlanService>({
       prepare: async (input: unknown, signal: AbortSignal) => { refuseSource(planSource(input)); await service.prepare?.(input, signal); },
       prepareAndPlan: async (input: unknown, signal: AbortSignal) => {

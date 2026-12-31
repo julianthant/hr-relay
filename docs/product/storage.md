@@ -3,9 +3,20 @@
 Where Relay keeps its data, who can open it and how backups and upgrades work.
 
 Relay keeps everything on the machine it runs on, in the operating system's per-user application
-data folder. An installation holds one person, with their own database, browser profiles and
-encrypted credentials. Relay opens that person when it starts, so my operating system login is what
-guards them. Two people who share a machine each use their own operating system user.
+data folder. An installation opens one workspace with its own database, browser profiles and
+encrypted credentials. My operating system login guards the installation. Two people who share a machine each use their own operating system user.
+
+**Settings → Account → Erase** asks for confirmation before removing my local
+runs, history, settings, credentials and keys. Once Relay confirms erasure, the dashboard opens a
+blank workspace. A refusal, pending result, incomplete closure or unconfirmed erasure keeps the erase control locked.
+I use Reload to check the workspace before continuing, and restart Relay first if closure is incomplete.
+Relay does not repeat the erase request.
+
+If Relay stops before the erasure begins, the next start finishes it. If it cannot, my workspace opens
+unchanged with a notice that says why my account was not deleted and whether the Assistant connection ended.
+The notice stays until I dismiss it. A backup missed at the last quit is still made. Stopped runs stay stopped until I resume them.
+I keep the original store and any recovery evidence intact until Relay confirms the outcome.
+Removing a local key does not remove the device from Duo.
 
 ## What one machine holds
 
@@ -13,7 +24,7 @@ guards them. Two people who share a machine each use their own operating system 
 
 | Scope | Contents |
 | --- | --- |
-| Installation | A control registry of the people who signed up. |
+| Installation | A control registry of the installation’s workspace. |
 | Each person | A database (runs, commands, settings, write intents), timeline and log databases, artifacts, browser profiles and encrypted credentials. |
 | OS keychain | The keys that unlock each person's credentials. |
 

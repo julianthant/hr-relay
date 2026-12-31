@@ -58,6 +58,7 @@ export interface ProjectedRunLogSnapshot {
 
 export class RunTimelineFold {
   readonly #rows = new Map<string, RunFoldRecord>();
+  readonly #pendingMembers = new Map<string, string[]>();
   readonly #runLogs = new Map<string, ProjectedRunLogEntry[]>();
 
   read(runId: string): RunFoldRecord | undefined {
@@ -142,13 +143,16 @@ export class RunTimelineFold {
       taskSpans: [],
       openGates: [],
       resolvedGates: [],
-      memberRunIds: [],
+      memberRunIds: this.#pendingMembers.get(event.runId) ?? [],
       lastEventAt: event.ts,
       eventCount: 1,
     }));
+    this.#pendingMembers.delete(event.runId);
     if (event.parentRunId !== undefined) {
       const parent = this.#rows.get(event.parentRunId);
-      if (parent !== undefined && !parent.memberRunIds.includes(event.runId)) parent.memberRunIds.push(event.runId);
+      const members = parent?.memberRunIds ?? this.#pendingMembers.get(event.parentRunId) ?? [];
+      members.push(event.runId);
+      if (parent === undefined) this.#pendingMembers.set(event.parentRunId, members);
     }
   }
 

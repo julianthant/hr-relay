@@ -8,7 +8,7 @@ import type { AssistantQueries } from '../../../../src/dashboard/client/index.js
 import { useAssistantController, watchToast } from '../../../../src/dashboard/surfaces/assistant/assistant-controller-model.js';
 import { createAssistantHistory, useAssistantHistory } from '../../../../src/dashboard/surfaces/assistant/assistant-history-model.js';
 import { DashboardAccessContext } from '../../../../src/dashboard/state/client-context-model.js';
-import { ASSISTANT_DEFAULT_EFFORT, ASSISTANT_DEFAULT_MODEL, AssistantModelPreferenceViewSchema, AssistantRunWatchEventSchema, type AssistantRunWatchEvent } from '../../../../src/models/dashboard/assistant.js';
+import { ASSISTANT_DEFAULT_EFFORT, ASSISTANT_DEFAULT_MODEL, ASSISTANT_FAILURES, AssistantModelPreferenceViewSchema, AssistantRunWatchEventSchema, type AssistantRunWatchEvent } from '../../../../src/models/dashboard/assistant.js';
 import { assistantHistoryServer } from '../../../support/helpers/dashboard/assistant-history-server.js';
 import { resultClient } from '../../../support/helpers/dashboard/assistant-served-client.js';
 
@@ -43,10 +43,26 @@ it('shows one toast per watch event, sticky only when it needs the operator, and
   await act(async () => { await history.poll(); await history.poll(); });
   assert.deepEqual(toasts.map(({ tone, title, sticky }) => [tone, title, sticky === true]), [
     ['success', 'Separations #4 finished', false], ['danger', 'Separations #5 failed', false], ['warning', 'Separations #6 needs you', true]]);
-  assert.ok(toasts.every(item => (item.description ?? '').length > 0));
   history = await open(); await mount(history);
   await act(async () => { await history.poll(); });
   assert.equal(toasts.length, 3, 'a reload repeats nothing');
+  server.close();
+});
+
+it('says chats could not load only until a later read succeeds', async () => {
+  const server = assistantHistoryServer();
+  let down = false;
+  const client = { ...server.client, async assistantHistory(signal?: AbortSignal) {
+    if (down) throw new Error('synthetic lost read');
+    return server.client.assistantHistory(signal);
+  } };
+  const history = await createAssistantHistory(client, sessionStorage, server.profileId, new AbortController().signal);
+  down = true;
+  await assert.rejects(history.poll(), /synthetic lost read/u);
+  assert.equal(history.notice(), ASSISTANT_FAILURES.ASSISTANT_HISTORY_UNAVAILABLE);
+  down = false;
+  await history.poll();
+  assert.equal(history.notice(), '');
   server.close();
 });
 

@@ -78,7 +78,7 @@ it("reuses Calendar across a preference save and stamps the current authority ge
   const nativeAll = StatementSync.prototype.all;
   let calendarReads = 0;
   const all = vi.spyOn(StatementSync.prototype, "all").mockImplementation(function (this: StatementSync, ...args) {
-    if (this.sourceSQL.includes("SELECT local_day AS day,count(*) AS count FROM runs")) calendarReads++;
+    if (this.sourceSQL.includes("SELECT workflowId,day,count(*) AS records FROM sources")) calendarReads++;
     return nativeAll.apply(this, args);
   });
   try {

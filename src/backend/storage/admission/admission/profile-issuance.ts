@@ -5,6 +5,7 @@ import { CURRENT_AUTHORITY_SCHEMA_VERSION, OPENABLE_AUTHORITY_SCHEMA_VERSIONS, t
 import { SignUpOperationSchema, type ProfileDatabaseBinding } from "../../../../models/profiles/profile.js";
 import { ensureChildDirectory, noSymlinkAncestry, outermostOperationProof, readPrivateFile, type DirectoryIdentity } from "../../configuration/credential-safe-file.js";
 import { assertMaintenanceCustodyAvailable } from "../../maintenance/custody-availability.js";
+import { readLiveAuthorityMeta } from "../../sqlite/live-authority-read.js";
 import { assertCanonicalProfileBinding, assertLiveProfileDatabaseBinding, assertProfileRestoreDatabaseBinding, readProfileDatabaseBinding } from "../../sqlite/profile-local-databases.js";
 import type { RuntimeAdmission } from "../admission.js";
 import { assertInstallationLease, PROFILE_CUSTODY_PROOF, type InstallationLease, type ProfilePublicationRead } from "../installation.js";
@@ -30,8 +31,8 @@ function admitProfilePublication(machine: RuntimeAdmission, issue: IssueAdmissio
   const id = z.uuid().parse(operationId), file = readPrivateFile(join(recordOf(machine).stateRoot, "machine", "operations", `${id}.json`), { label: "lock", maxBytes: 1_048_576 });
   if (file === undefined) throw new Error("profile-publication-operation-required");
   const operation = SignUpOperationSchema.parse(JSON.parse(new TextDecoder("utf-8", { fatal: true }).decode(file.bytes)));
-  if (operation.operationId !== id || operation.phase !== "publishing" || operation.onboarding?.finish === undefined
-    || operation.onboarding.abort !== undefined || operation.credentials.phase !== "ready") throw new Error("profile-publication-operation-required");
+  if (operation.operationId !== id || operation.phase !== "publishing" || !operation.workspace && operation.onboarding?.finish === undefined
+    || operation.onboarding?.abort !== undefined || operation.credentials.phase !== "ready") throw new Error("profile-publication-operation-required");
   const access = captureProfileAccess(machine, operation.profileId);
   if (access.phase !== "setup") throw new Error("profile-publication-operation-required");
   return admitProfile(machine, issue, access, { publication: true });
@@ -94,7 +95,7 @@ function verifyStoppedClaim(machine: RuntimeAdmission, claim: ProfileAccess, sto
   }
   claim.verify("custody");
   const row = machine.readProfileRegistry().profiles.find(row => row.profileId === claim.profileId);
-  if (row?.lifecycle !== "ready" || row.credentialState !== "saved" || row.registration.onboardingCompletion === undefined) throw new Error("profile-settings-upgrade-registration-changed");
+  if (row?.lifecycle !== "ready" || row.credentialState !== "saved" || (row.registration.onboardingCompletion === undefined && !row.registration.workspace)) throw new Error("profile-settings-upgrade-registration-changed");
 }
 
 function verifyProfileDatabase(machine: RuntimeAdmission, root: string, claim: ProfileAccess, options: ProfileIssueOptions): OpenableAuthoritySchemaVersion | undefined {
@@ -113,7 +114,7 @@ function verifyProfileDatabase(machine: RuntimeAdmission, root: string, claim: P
     return z.literal(OPENABLE_AUTHORITY_SCHEMA_VERSIONS).parse(readProfileDatabaseBinding(path).schemaVersion);
   } else if (!publication && claim.phase === "runtime") {
     assertLiveProfileDatabaseBinding(path, binding(), maintenance !== undefined);
-    if (!maintenance) requireStoreWitness(storeOwner(machine, claim.profileId), path);
+    if (!maintenance) requireStoreWitness(storeOwner(machine, claim.profileId), path, readLiveAuthorityMeta);
   } else if (!publication) {
     assertCanonicalProfileBinding(path, binding());
   }

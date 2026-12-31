@@ -12,7 +12,9 @@ npm exec vite -- preview --config tests/perf/frontend/vite.config.ts
 ```
 
 Open `http://127.0.0.1:54820/?kind=queue&count=1240` or
-`http://127.0.0.1:54820/?kind=logs&count=20000`. Counts are bounded to 1–20,000. Queue selection
+`http://127.0.0.1:54820/?kind=logs&count=20000`. Add `&steps=3` to put the log entries in three steps,
+`&first=3` for a first step of three entries, `&screenshots=900` for a screenshot every 900 entries of a step and
+`&open=step-1` to open at a step. Counts are bounded to 1–20,000. Queue selection
 and log search, copy, exact-step jump and latest-action navigation exercise their production components.
 `document.body.dataset.ready` records render-through-two-animation-frame time. The fixture's
 `disposeFixture` function unmounts the root for heap cleanup measurements.
@@ -24,8 +26,10 @@ p95, device-independent SLO or service throughput. Action timing includes Playwr
 scrolling. Heap samples follow Chromium garbage collection; repeated post-unmount samples test cleanup.
 
 Queue renders all list lines up to 100, counting both rows and band headers. Above 100, it mounts
-only lines in and near the viewport. Standalone Logs mounts all matching steps up to 200 and
-windows them above 200. Embedded Logs mounts all matching steps at any count. Headers, controls,
+only lines in and near the viewport. Logs mounts every
+entry up to 200. Above 200 entries it keeps every step and mounts only the entries in and near the
+viewport and those with the next, the previous and the last screenshot for Tab, also while searching. Above 200 steps it mounts only the steps in and near the viewport
+until a search starts. Headers, controls,
 and content outside the windowed lists stay mounted.
 
 This fixture measures rendering. The full loaded data stays in memory for operations such as

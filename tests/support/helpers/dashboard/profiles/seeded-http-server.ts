@@ -1,5 +1,7 @@
 import { FIXTURE_ACTIVE_PROFILE_STATE, FIXTURE_DUO_KEYS } from "./fixture-profile-setup.js";
+import { randomUUID } from "node:crypto";
 import { createServer, type IncomingMessage, type ServerResponse } from "node:http";
+import { PublicProfileStateSchema } from "../../../../../src/models/profiles/public-profile.js";
 import { type DashboardApp } from "../../../../../src/backend/transports/http/routes/api.js";
 import { createStaticAssetFixture } from "../static-assets.js";
 
@@ -36,13 +38,21 @@ async function bridge(app: DashboardApp, req: IncomingMessage, res: ServerRespon
   res.end();
 }
 
+function serveProfileState(session: string, req: IncomingMessage, res: ServerResponse): void {
+  const carried = req.headers["x-relay-session"];
+  res.writeHead(200, { "content-type": "application/json", "cache-control": "no-store",
+    ...(carried === undefined ? { "x-relay-session": session } : {}) });
+  res.end(JSON.stringify(carried === undefined || carried === session ? FIXTURE_ACTIVE_PROFILE_STATE
+    : PublicProfileStateSchema.parse({ state: "signed-out", signUpRequired: false })));
+}
+
 export function seededHttpServer(app: DashboardApp, distDir: string, serveStatic: ReturnType<typeof createStaticAssetFixture>) {
+  const session = `active.${randomUUID()}`;
   return createServer((req, res) => {
     void (async (): Promise<void> => {
       const url = new URL(req.url ?? "/", "http://127.0.0.1");
       if (url.pathname === "/api/v1/profile/state") {
-        res.writeHead(200, { "content-type": "application/json" });
-        res.end(JSON.stringify(FIXTURE_ACTIVE_PROFILE_STATE));
+        serveProfileState(session, req, res);
         return;
       }
       if (req.method === "GET" && url.pathname === "/api/v1/profile/account/duo-keys") {

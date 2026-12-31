@@ -19,6 +19,13 @@ function runWithOmissions(stepOmissions: readonly Readonly<{ step: string; facts
 }
 
 describe("runQueuedSpanEvent", () => {
+  it("keeps admission titles and subtitles out of the queued log", () => {
+    const event = runQueuedSpanEvent({ run: RunRecordSchema.parse(QUEUED_RUN), actorId: ACTOR, title: "Example-10000001.pdf", subtitle: "10000002" });
+    assert.equal(event.title, "Run queued");
+    assert.ok(!Object.hasOwn(event, "subtitle"));
+    assert.doesNotMatch(JSON.stringify(event), /Example-10000001|10000002/u);
+  });
+
   it("emits omittedSteps as the step keys only, never the operator's typed facts", () => {
     const run = runWithOmissions([
       { step: "kronos-timecard", facts: { lastDayWorked: "06/18/2026", separationDate: SENSITIVE_FACT_VALUE } },

@@ -61,7 +61,7 @@ function DrawerSurface({ title, description, side = "right", size = "480px", cla
             )}
           </div>
           <DialogPrimitive.Close asChild>
-            <IconButton label="Close" size="md" icon={<X aria-hidden className={dsIcon.md} />} />
+            <IconButton label="Close" title="" size="md" icon={<X aria-hidden className={dsIcon.md} />} />
           </DialogPrimitive.Close>
         </header>
         {children}

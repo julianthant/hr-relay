@@ -5,6 +5,11 @@ import { logReviewExamples } from "./log-review-examples.js";
 import { logReviewResolutionExamples } from "./log-review-resolution-examples.js";
 import { logDisplayExamples } from "./log-display-examples.js";
 
+const markAsFailed = {
+  id: "mark-as-failed", label: "Mark as failed", hint: "Ends the run. The save stays unresolved.",
+  send: { via: "action", actionKey: "fail-read-back" },
+} as const;
+
 export const logDecisionExamples = [
   {
     "id": "parked",
@@ -42,7 +47,7 @@ export const logDecisionExamples = [
             {
               "id": "check-again",
               "label": "Check again",
-              "hint": "Reads Smart HR Transactions again; files nothing.",
+              "hint": "Files nothing",
               "send": {
                 "via": "action",
                 "actionKey": "check-parked-write"
@@ -51,7 +56,7 @@ export const logDecisionExamples = [
             {
               "id": "saved",
               "label": "Saved in UCPath",
-              "hint": "Relay checks this number, then the run continues.",
+              "hint": "Relay verifies this number first",
               "send": {
                 "via": "action",
                 "actionKey": "recheck-write"
@@ -61,7 +66,7 @@ export const logDecisionExamples = [
                 "kind": "text",
                 "label": "Transaction number",
                 "placeholder": "T00000000",
-                "pattern": "^T\\d+$"
+                "pattern": "^T\\d{6,}$"
               }
             },
             {
@@ -72,7 +77,8 @@ export const logDecisionExamples = [
                 "via": "action",
                 "actionKey": "resolve-write-absent"
               }
-            }
+            },
+            markAsFailed
           ]
         }
       }
@@ -145,15 +151,7 @@ export const logDecisionExamples = [
                 "actionKey": "resolve-write-absent"
               }
             },
-            {
-              "id": "mark-as-failed",
-              "label": "Mark as failed",
-              "hint": "Ends the run and files nothing.",
-              "send": {
-                "via": "action",
-                "actionKey": "fail-read-back"
-              }
-            }
+            markAsFailed
           ]
         }
       }
@@ -196,7 +194,8 @@ export const logDecisionExamples = [
                 "via": "action",
                 "actionKey": "resolve-write-absent"
               }
-            }
+            },
+            markAsFailed
           ]
         }
       }

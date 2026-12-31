@@ -49,12 +49,12 @@ it("disables a spreadsheet with no compatible worksheet", async () => {
   await close();
 });
 
-it("names required fields once and keeps the unavailable spreadsheet out of selection", async () => {
+it("keeps only the References heading and blocks the unavailable spreadsheet", async () => {
   const { item, onPick, close } = await openFound([], ["Employee ID", "Legal name", "Union code"]);
   const section = document.querySelector('[role="region"][aria-label="References"]');
-  expect(section?.textContent).toContain("Choose a worksheet with Employee ID, Legal name and Union code.");
+  expect(section?.querySelector("h4")?.parentElement?.parentElement?.parentElement?.textContent).toBe("References");
   expect(item.textContent).toContain("No worksheet has all required fields");
-  expect(item.textContent).not.toContain("Union code");
+  expect(item.closest('[role="group"]')?.getAttribute("aria-label")).toBe("Roster · Employee ID, Legal name, Union code");
   expect(item.getAttribute("aria-disabled") ?? item.getAttribute("data-disabled")).not.toBeNull();
   await act(async () => { item.click(); });
   expect(onPick).not.toHaveBeenCalled();

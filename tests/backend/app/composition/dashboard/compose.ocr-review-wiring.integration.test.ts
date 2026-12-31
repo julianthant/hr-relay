@@ -14,7 +14,7 @@ import { manualClock } from "../../../../../src/rules/time/clock.js";
 import { createBoundProfileFixture } from "../../../../support/helpers/admission-fixture.js";
 import { createOcrReviewWorld } from "../../../../support/helpers/backend/ocr-review-world.js";
 import { healthyRuntimePreflightRunners } from "../../../../support/fixtures/preflight-seams.js";
-import { NO_INTAKE_PROJECTIONS, UNSTORED_CONFIG_IDENTITY, UNWIRED_INTAKE_PARSER } from "../../../../support/fixtures/intake-kernel-seams.js";
+import { UNSTORED_CONFIG_IDENTITY } from "../../../../support/fixtures/intake-kernel-seams.js";
 
 const composed = vi.hoisted((): CommandKernelDependencies[] => []);
 vi.mock("../../../../../src/backend/runs/commands/command-kernel.js", async importOriginal => {
@@ -30,7 +30,7 @@ it("allows current OCR edits and approval through the dashboard while refusing p
   const profile = await createBoundProfileFixture(), clock = manualClock(new Date("2026-10-21T12:00:00.000Z"));
   for (const name of ["package.json", "package-lock.json"]) copyFileSync(name, join(profile.workspace, name));
   const runtime = composeProfileRuntime({ admission: profile.machine, clock, hostFacts: { primaryDisplay: null } });
-  const active = runtime.storage.session.signIn({ email: "fixture@ucsd.edu", password: "disposable-fixture-password", at: clock.now().toISOString() });
+  const active = runtime.storage.session.openInstallationPerson({ at: clock.now().toISOString() });
   assert.ok(active.state === "active");
   let dashboard: Awaited<ReturnType<typeof composeDashboardRuntime>> | undefined;
   try {
@@ -50,7 +50,7 @@ it("allows current OCR edits and approval through the dashboard while refusing p
     const unused = (): never => { throw new Error("unrequested native fixture effect"); };
     const kernel = createCommandKernel({ authority: f.database, lifecycle: f.canonical.lifecycle, clock: f.clock,
       ids: { uuid: randomUUID }, appVersion: "0.1.0", descriptors: production.descriptors, readableDescriptors: readable,
-      configIdentity: UNSTORED_CONFIG_IDENTITY, intakeParser: UNWIRED_INTAKE_PARSER, intakeProjections: NO_INTAKE_PROJECTIONS,
+      configIdentity: UNSTORED_CONFIG_IDENTITY,
       writeResolution: { recheck: unused, resolveAbsent: unused }, workerRuntime: { pool: unusedWorkerPool(unused) } });
     const originalStart = authenticateRootRun(f.database.authority, f.run).command;
     const refused = kernel.execute({ ...originalStart, commandId: randomUUID() });

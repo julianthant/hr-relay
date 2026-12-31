@@ -79,14 +79,19 @@ function rowsByKey(source: Source, keyFieldId: string) {
   return keyIndex;
 }
 
+function mappedFieldIds(sheet: SelectedSheet) {
+  return (sheet.columnBindings ?? []).flatMap(binding =>
+    binding.fieldId !== null && binding.basis !== "unmapped" ? [binding.fieldId] : []);
+}
+
 function snapshotOf(source: Source, request: Request) {
   const { sheet } = source;
   if (source.currentVersion !== request.expectedVersion) throw new WorkbookLibraryError("WORKBOOK_VERSION_CONFLICT");
-  if (workbookFieldCoverage(request.fields, (sheet.columnBindings ?? []).flatMap(binding =>
-    binding.fieldId !== null && binding.basis !== "unmapped" ? [binding.fieldId] : [])).status !== "compatible")
-    throw new WorkbookLibraryError("WORKBOOK_INVALID");
+  const mapped = mappedFieldIds(sheet), coverage = workbookFieldCoverage(request.fields, mapped);
+  const keyColumns = mapped.filter(field => field === request.keyFieldId).length;
+  if (coverage.reasonCode === "WORKBOOK_FIELDS_MISSING" || keyColumns === 0) throw new WorkbookLibraryError("WORKBOOK_FIELDS_MISSING");
+  if (coverage.reasonCode === "WORKBOOK_FIELDS_DUPLICATE" || keyColumns > 1) throw new WorkbookLibraryError("WORKBOOK_FIELDS_DUPLICATE");
   const optional = (request.optionalFields ?? []).filter(field => !request.fields.includes(field));
-  const mapped = (sheet.columnBindings ?? []).flatMap(binding => binding.fieldId !== null && binding.basis !== "unmapped" ? [binding.fieldId] : []);
   if (optional.some(field => mapped.filter(value => value === field).length > 1)) throw new WorkbookLibraryError("WORKBOOK_INVALID");
   const fields = [...request.fields, ...optional.filter(field => mapped.includes(field))];
   const columns = fields.map(field => ({ field,

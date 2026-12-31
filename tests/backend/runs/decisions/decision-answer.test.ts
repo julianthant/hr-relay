@@ -20,6 +20,15 @@ describe("decisionAnswerer", () => {
     assert.deepEqual(answerOf(commandOf("local-operator", "assistant")).actor, { kind: "assistant", onBehalfOf: { name: "Fixture Operator" } });
   });
 
+  it.each([
+    ["run-detail", { kind: "person" }],
+    ["assistant", { kind: "assistant", onBehalfOf: {} }],
+  ])("keeps the recorded actor for an unnamed workspace using %s", (source, actor) => {
+    const command = commandOf("local-operator", source);
+    const answer = decisionAnswerer({ get: () => command }, () => undefined)(COMMAND_ID, { id: "confirm", label: "Confirm row" }, AT);
+    assert.deepEqual(answer.actor, actor);
+  });
+
   it("refuses another actor and a missing command", () => {
     assert.throws(() => answerOf(commandOf("other-operator", "run-detail")), /DECISION_ANSWER_ACTOR_UNKNOWN/);
     assert.throws(() => answerOf(undefined), /DECISION_ANSWER_COMMAND_MISSING/);

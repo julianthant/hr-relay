@@ -1,0 +1,103 @@
+import type { z } from "zod";
+import {
+  AssistantTurnOperationSchema, type AssistantM1RespondEnvelope, type AssistantTurnOperationResult, type AssistantTurnQueue,
+} from "../../models/dashboard/assistant.js";
+import { emitFaultWithCauses } from "../logs/debug-events.js";
+import { AssistantHistoryRefusal, type AssistantM1HistoryRepository, type AssistantQueuedTurn } from "../storage/sqlite/assistant-history.js";
+import { changesFiles } from "./typed-proposals.js";
+import type { ServiceState } from "./turn-state.js";
+import { captureNamedCheck } from "./worksheet-check-scope.js";
+
+type Operation = z.output<typeof AssistantTurnOperationSchema>;
+type Respond = (state: ServiceState, input: unknown, signal: AbortSignal, queued?: AssistantQueuedTurn) => Promise<AssistantM1RespondEnvelope>;
+
+export function kickQueue(state: ServiceState, conversationId: string, respond: Respond): void {
+  const { live, options, now } = state;
+  queueMicrotask(() => {
+    if (state.queueClosed || live.has(conversationId)) return;
+    try {
+      const head = options.history().queueHead(conversationId, now());
+      if (head === undefined) return;
+      drainAnswer(state, respond(state, head.request, new AbortController().signal, head));
+    } catch (error) { queueFailure(state, error); }
+  });
+}
+
+export function drainAnswer(state: ServiceState, answer: Promise<AssistantM1RespondEnvelope>): void {
+  const task = answer.then(envelope => {
+    if (envelope.kind === "result" && envelope.result.state === "no-reply" && envelope.receipt === undefined) {
+      queueFailure(state, new AssistantHistoryRefusal(envelope.result.reason));
+    }
+  }, (error: unknown) => { queueFailure(state, error); });
+  state.draining.add(task);
+  void task.finally(() => { state.draining.delete(task); });
+}
+
+function queueFailure(state: ServiceState, error: unknown): void {
+  if (error instanceof AssistantHistoryRefusal && error.code === "ASSISTANT_CONVERSATION_STALE") return;
+  emitFaultWithCauses(state.options.debugEvents, undefined, error, { category: "http", area: "assistant-turn", reason: "queue-drain-failed", code: "ASSISTANT_UNAVAILABLE" });
+}
+
+function changeQueue(state: ServiceState, history: AssistantM1HistoryRepository, operation: Exclude<Operation, { operation: "stop" | "steer" }>, id: string) {
+  const { options, answerCommand, now, liveAnswers } = state;
+  const text = operation.operation === "enqueue" ? operation.request.message : operation.operation === "edit" ? operation.message : undefined;
+  const approval = text !== undefined && answerCommand(text) && (operation.operation !== "enqueue" || !changesFiles(operation.request));
+  const selection = operation.operation === "enqueue" ? options.selectedModel() : undefined;
+  selection?.assertCurrent();
+  const captured = operation.operation === "enqueue" ? { ...operation, request: captureNamedCheck(options.crossCheck?.workbooks, operation.request) } : operation;
+  if (!history.changeQueue(captured, now(), selection?.preference, approval)) return;
+  if (operation.operation !== "enqueue") forgetIntent(state, id, operation);
+  else if (approval) liveAnswers.set(id, operation.request.messageId);
+}
+
+function forgetIntent({ liveAnswers, steered }: ServiceState, id: string, { operation, messageId }: Extract<Operation, { operation: "edit" | "remove" }>): void {
+  if (liveAnswers.get(id) === messageId) liveAnswers.delete(id);
+  if (operation === "remove" && steered.get(id) === messageId) steered.delete(id);
+}
+
+type Target = Pick<Extract<Operation, { operation: "stop" }>, "conversationId" | "messageId">;
+
+function stopAnswer(state: ServiceState, history: AssistantM1HistoryRepository, { conversationId, messageId }: Target): void {
+  const { live, now, operatorStop, options } = state;
+  const active = live.get(conversationId), activeId = history.queueView(conversationId, now())?.activeId;
+  if (active === undefined || activeId !== active.messageId || active.messageId !== messageId && !active.continues.includes(messageId)) {
+    throw new AssistantHistoryRefusal("ASSISTANT_CONVERSATION_STALE");
+  }
+  active.controller.abort(operatorStop);
+  options.changed?.(conversationId);
+}
+
+function steerWaiting(state: ServiceState, history: AssistantM1HistoryRepository, { conversationId, messageId }: Target): void {
+  const { live, now, steered, options } = state;
+  if (history.queueView(conversationId, now())?.items.some(item => item.messageId === messageId) !== true) {
+    const accepted = history.conversation(conversationId, now())?.messages.some(row => row.id === messageId && row.role === "operator");
+    if (accepted !== true) throw new AssistantHistoryRefusal("ASSISTANT_CONVERSATION_STALE");
+    return;
+  }
+  steered.set(conversationId, messageId);
+  live.get(conversationId)?.step?.abort();
+  options.changed?.(conversationId);
+}
+
+export function servedQueue(state: ServiceState, conversationId: string, queue: AssistantTurnQueue | undefined): AssistantTurnQueue | undefined {
+  const steerId = state.steered.get(conversationId);
+  return queue === undefined || steerId === undefined || !queue.items.some(item => item.messageId === steerId) ? queue : { ...queue, steerId };
+}
+
+export function changeTurn(state: ServiceState, input: unknown, respond: Respond): AssistantTurnOperationResult {
+  const { queueClosed, options, failure } = state;
+  const parsed = AssistantTurnOperationSchema.safeParse(input);
+  if (!parsed.success) return { state: "refused", code: "ASSISTANT_INVALID" };
+  if (queueClosed) return { state: "refused", code: "ASSISTANT_UNAVAILABLE" };
+  const operation = parsed.data, id = operation.operation === "enqueue" ? operation.request.conversationId : operation.conversationId;
+  try {
+    const history = options.history();
+    if (operation.operation === "stop") stopAnswer(state, history, operation);
+    else {
+      if (operation.operation === "steer") steerWaiting(state, history, operation);
+      else changeQueue(state, history, operation, id);
+      kickQueue(state, id, respond);
+    }
+    return { state: "updated" };
+  } catch (error) { return { state: "refused", code: failure(error, new AbortController().signal) }; }
+}

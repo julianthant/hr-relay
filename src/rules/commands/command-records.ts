@@ -31,6 +31,8 @@ const AuditFields = z.strictObject({
   versionChanges: z.array(z.strictObject({ target: CommandTargetReferenceSchema, before: NonNegativeIntSchema, after: PositiveIntSchema })),
   affectedDependencyIds: z.array(DependencyIdSchema),
   writeResolution: WriteIntentRecordSchema.optional(),
+  cancelledSave: z.strictObject({ before: WriteIntentRecordSchema, attemptDigest: FingerprintSchema,
+    attemptsDigest: FingerprintSchema, receiptDigest: FingerprintSchema, runDigest: FingerprintSchema }).optional(),
   parkedWriteCheck: ParkedWriteCheckAcknowledgementSchema.optional(),
 });
 type Audit = z.output<typeof AuditFields>;
@@ -58,6 +60,10 @@ function validateSettlement(audit: Audit, context: z.RefinementCtx) {
 function validateWriteResolution(audit: Audit, context: z.RefinementCtx) {
   const request = audit.request;
   const resolved = request.family === "run" && (request.type === "recheck-write" || request.type === "resolve-write-absent" || request.type === "fail-read-back") && audit.result.state === "applied";
+  if (audit.cancelledSave !== undefined && (!resolved || request.type === "fail-read-back" || audit.versionChanges.length !== 0
+    || audit.writeResolution?.status !== "parked" || audit.cancelledSave.before.status !== "parked" || audit.cancelledSave.before.recheck !== undefined)) {
+    context.addIssue({ code: "custom", path: ["cancelledSave"], message: "cancelled save requires a read-only answer" });
+  }
   if (!resolved) {
     if (audit.writeResolution !== undefined) context.addIssue({code:"custom",path:["writeResolution"],message:"resolution acknowledgement requires an applied resolution command"});
     return;

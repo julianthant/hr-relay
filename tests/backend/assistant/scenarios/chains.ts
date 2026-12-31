@@ -83,7 +83,7 @@ export const chainScenarios: readonly AssistantScenario[] = [{
     check(observation) {
       assert.deepEqual(states(observation), ["done", "done", "done"]);
       assert.equal(observation.proposalStarts, 1);
-      assert.ok(observation.activity?.().rows.some(row => row.label === "Chain completed"));
+      assert.ok(observation.activity?.().rows.some(row => row.label === "Chain done"));
     },
   }],
 }, {

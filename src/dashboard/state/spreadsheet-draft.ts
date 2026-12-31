@@ -2,11 +2,11 @@ import type { SavedWorkbook } from '../../models/dashboard/workbooks.js';
 import type { EditableWorkbook } from '../../rules/spreadsheets/workbook-io.js';
 import { spreadsheetSaveMatches, type SpreadsheetSaveResult } from '../surfaces/spreadsheets/spreadsheet-editor-model.js';
 
-type SaveIntent = { draft: EditableWorkbook; expectedVersion: number; libraryId?: string; error?: unknown };
+type SaveIntent = { draft: EditableWorkbook; expectedVersion: number; libraryId?: string; worksheetId?: string; error?: unknown; completedAuthority?: object };
 type Saving = Promise<SpreadsheetSaveResult>;
 export type SpreadsheetDraft =
   | { readonly phase: 'saved'; readonly document: EditableWorkbook; readonly opened: SavedWorkbook; readonly dirty: false; readonly intent?: undefined; readonly saving?: undefined }
-  | { readonly phase: 'edited'; readonly document: EditableWorkbook; readonly opened?: SavedWorkbook; readonly dirty: true; readonly intent?: undefined; readonly saving?: undefined }
+  | { readonly phase: 'edited'; readonly document: EditableWorkbook; readonly opened?: SavedWorkbook; readonly dirty: true; readonly refused?: true; readonly intent?: undefined; readonly saving?: undefined }
   | { readonly phase: 'saving'; readonly document: EditableWorkbook; readonly opened?: SavedWorkbook; readonly dirty: boolean; readonly intent: SaveIntent; readonly saving: Saving }
   | { readonly phase: 'unconfirmed'; readonly document: EditableWorkbook; readonly opened?: SavedWorkbook; readonly dirty: boolean; readonly intent: SaveIntent; readonly saving?: undefined }
   | { readonly phase: 'settling'; readonly document: EditableWorkbook; readonly opened: SavedWorkbook; readonly dirty: boolean; readonly intent?: undefined; readonly saving: Saving };
@@ -15,8 +15,9 @@ export type DraftEvent =
   | { readonly type: 'opened'; readonly opened: SavedWorkbook }
   | { readonly type: 'created'; readonly document: EditableWorkbook }
   | { readonly type: 'changed'; readonly document: EditableWorkbook; readonly dirty: boolean }
-  | { readonly type: 'save-started'; readonly document: EditableWorkbook; readonly saving: Saving; readonly readReady: boolean; readonly libraryPending: boolean }
+  | { readonly type: 'save-started'; readonly document: EditableWorkbook; readonly worksheetId?: string; readonly saving: Saving; readonly readReady: boolean; readonly libraryPending: boolean }
   | { readonly type: 'rejected' | 'unknown' | 'readback-mismatch' | 'released' | 'closed' | 'library-settled' }
+  | { readonly type: 'reconciled'; readonly opened: SavedWorkbook; readonly discardLaterEdits?: true }
   | { readonly type: 'confirmed'; readonly opened: SavedWorkbook; readonly refreshes: boolean };
 export type DraftRefusal = { readonly refusal: 'read-not-ready' | 'library-pending' | 'save-held' | 'out-of-phase' };
 
@@ -26,10 +27,20 @@ export const draftHasUnsavedWork = (draft: SpreadsheetDraft) => draft.dirty || d
 export const draftHoldsSave = (draft: SpreadsheetDraft) => draft.intent !== undefined || draft.saving !== undefined;
 
 const matchesOpened = (document: EditableWorkbook, opened: SavedWorkbook) => spreadsheetSaveMatches(document, { state: 'confirmed', version: opened.version, readback: opened.workbook });
+export function hasLaterEdits({ document, intent, opened }: Extract<SpreadsheetDraft, { phase: 'saving' | 'unconfirmed' }>): boolean {
+  const baseline = intent.worksheetId === undefined ? intent.draft : opened?.workbook;
+  return baseline !== undefined && !spreadsheetSaveMatches(document, { state: 'confirmed', version: intent.expectedVersion + 1, readback: baseline });
+}
+
 const settled = (document: EditableWorkbook, opened: SavedWorkbook | undefined, dirty: boolean): SpreadsheetDraft =>
   !dirty && opened ? { phase: 'saved', document, opened, dirty: false } : { phase: 'edited', document, opened, dirty: true };
 
-type SettlementEvent = Exclude<DraftEvent, { readonly type: 'opened' | 'created' | 'changed' | 'save-started' }>;
+function rejectSave({ document, opened, dirty }: SpreadsheetDraft): SpreadsheetDraft {
+  const next = settled(document, opened, dirty);
+  return next.phase === 'edited' ? { ...next, refused: true } : next;
+}
+
+type SettlementEvent = Exclude<DraftEvent, { readonly type: 'opened' | 'created' | 'changed' | 'save-started' | 'reconciled' }>;
 
 function startDraft(event: DraftEvent): SpreadsheetDraft | DraftRefusal {
   if (event.type === 'opened') return { phase: 'saved', document: event.opened.workbook, opened: event.opened, dirty: false };
@@ -50,11 +61,12 @@ function startSave(draft: SpreadsheetDraft, event: Extract<DraftEvent, { type: '
   if (draft.phase === 'unconfirmed') return { ...draft, phase: 'saving', saving: event.saving };
   if (!event.readReady) return refuse('read-not-ready');
   return { phase: 'saving', document: draft.document, opened: draft.opened, dirty: draft.dirty, saving: event.saving,
-    intent: { draft: structuredClone(event.document), libraryId: draft.opened?.libraryId, expectedVersion: draft.opened?.version ?? 0 } };
+    intent: { draft: structuredClone(event.document), libraryId: draft.opened?.libraryId, expectedVersion: draft.opened?.version ?? 0, worksheetId: event.worksheetId } };
 }
 
 function confirmSave(draft: Extract<SpreadsheetDraft, { phase: 'saving' }>, { opened, refreshes }: Extract<DraftEvent, { type: 'confirmed' }>): SpreadsheetDraft {
-  const document = draft.document.libraryId === undefined ? { ...draft.document, libraryId: opened.libraryId } : draft.document;
+  const current = draft.intent.worksheetId !== undefined && !hasLaterEdits(draft) ? opened.workbook : draft.document;
+  const document = current.libraryId === undefined ? { ...current, libraryId: opened.libraryId } : current;
   if (!matchesOpened(document, opened)) return { phase: 'edited', document, opened, dirty: true };
   return refreshes ? { phase: 'settling', document, opened, dirty: false, saving: draft.saving } : { phase: 'saved', document, opened, dirty: false };
 }
@@ -63,7 +75,7 @@ function settleDraft(draft: SpreadsheetDraft, event: SettlementEvent): Spreadshe
   if (event.type === 'released') return draft.phase === 'settling' ? settled(draft.document, draft.opened, draft.dirty) : refuse('out-of-phase');
   if (draft.phase !== 'saving') return refuse('out-of-phase');
   if (event.type === 'confirmed') return confirmSave(draft, event);
-  return event.type === 'rejected' ? settled(draft.document, draft.opened, draft.dirty)
+  return event.type === 'rejected' ? rejectSave(draft)
     : { phase: 'unconfirmed', document: draft.document, opened: draft.opened, dirty: draft.dirty, intent: draft.intent };
 }
 
@@ -75,6 +87,11 @@ export function draftTransition(draft: SpreadsheetDraft | undefined, event: Draf
     case 'changed': return changeDraft(draft, event);
     case 'save-started': return startSave(draft, event);
     case 'closed': return draftHoldsSave(draft) ? refuse('save-held') : undefined;
+    case 'reconciled': {
+      if (draft.phase !== 'unconfirmed') return refuse('out-of-phase');
+      const retain = !event.discardLaterEdits && hasLaterEdits(draft) && !matchesOpened(draft.document, event.opened);
+      return settled(retain ? draft.document : event.opened.workbook, event.opened, retain);
+    }
     case 'library-settled': return draft.phase === 'saved' ? undefined : draft;
     default: return settleDraft(draft, event);
   }

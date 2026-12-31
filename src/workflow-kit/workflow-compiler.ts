@@ -1,9 +1,10 @@
+import { deepFreeze } from "../rules/validation/immutability.js";
 import { WorkbookReferenceLookupSchema, type RunWorkbookReference } from "../models/dashboard/workbooks.js";
 import { PlannedRunOutputSchema } from "../models/dashboard/run-outputs.js";
 import { validateRerunValueMappings } from "../models/validation/rerun-values.js";
 import { ProtectedInputDeclarationSchema } from "../models/write-safety/protected-input.js";
 import type { z } from "zod";
-import { validateFailureCorrections, validateGateCorrections } from "../models/workflow/failure-correction.js";
+import { validateFailureCorrections } from "../models/workflow/failure-correction.js";
 import { FingerprintSchema, NodeIdSchema, WorkflowIdSchema } from "../rules/identity/ids.js";
 import { StepLockReasonSchema } from "../models/workflow/step-omission.js";
 import type { StepOmissionSpec, StepOmissions } from "../models/workflow/step-omission.js";
@@ -51,13 +52,12 @@ function deriveStepPlan<I extends z.ZodType>(id: string, spec: Declaration<I>, n
     throw new Error(`${id}: PDF OCR step "${ocrStep}" must name an omittable step`);
   }
   const failureCorrections = spec.failureCorrections === undefined ? undefined : validateFailureCorrections(spec.flow.input, nodes, spec.failureCorrections);
-  const gateCorrections = spec.gateCorrections === undefined ? undefined : validateGateCorrections(spec.flow.input, nodes, spec.gateCorrections);
   const rerunValues = deriveRerunValues(id, spec, nodes, stepOmissions);
   const omissionOfNode = indexOmissions(id, nodes, stepOmissions);
   const timeline = deriveTimeline(id, nodes, spec.timeline?.map(({ key, label, description, system, selection, operatorFields, nodes: members }) => ({ key, label, ...(description === undefined ? {} : { description }), ...(system === undefined ? {} : { system }), ...(operatorFields === undefined ? {} : { operatorFields }), ...(selection === undefined ? {} : { selection }), nodes: members })));
   const stepLocks = Object.freeze((spec.timeline ?? []).flatMap((step) =>
     step.locked === undefined ? [] : [Object.freeze({ step: step.key, reason: StepLockReasonSchema.parse(step.locked) })]));
-  return { stepOmissions, failureCorrections, gateCorrections, rerunValues, omissionOfNode, timeline, stepLocks };
+  return { stepOmissions, failureCorrections, rerunValues, omissionOfNode, timeline, stepLocks };
 }
 
 function deriveRerunValues<I extends z.ZodType>(id: string, spec: Declaration<I>, nodes: readonly RuntimeFlowNode[], stepOmissions: readonly StepOmissionSpec[]) {
@@ -116,10 +116,11 @@ export function compileDescriptor<
   assertReferenceKeys(workbook, referenceKeys);
   const graph = validateDeclaration<InputSchema>(id, spec, workbook);
   const { nodes, declaredScenarios, dryRun } = graph;
-  const { stepOmissions, failureCorrections, gateCorrections, rerunValues, omissionOfNode, timeline, stepLocks } = deriveStepPlan<InputSchema>(id, spec, nodes);
+  const { stepOmissions, failureCorrections, rerunValues, omissionOfNode, timeline, stepLocks } = deriveStepPlan<InputSchema>(id, spec, nodes);
   const surfaces = projectSurfaces(spec, dryRun);
   const descriptor: WorkflowDescriptor<InputSchema, ResultSchema, Nodes, Completion, S, D> = Object.freeze({
     ...spec,
+    presentation: deepFreeze(spec.presentation),
     ...(spec.protectedInputs === undefined ? {} : { protectedInputs: Object.freeze(ProtectedInputDeclarationSchema.array().max(1).parse(spec.protectedInputs)) }),
     id,
     contractFingerprint,
@@ -141,7 +142,6 @@ export function compileDescriptor<
     ]), declared: spec.rows, stopping: new Set(stepOmissions.filter(({ stop }) => stop !== undefined).map(({ step }) => step)) }),
     ...(rerunValues === undefined ? {} : { rerunValues }),
     ...(failureCorrections === undefined ? {} : { failureCorrections }),
-    ...(gateCorrections === undefined ? {} : { gateCorrections }),
     nodePurposes: deriveNodePurposes(id, nodes, spec.nodePurposes),
   });
   return { descriptor, graph, omissionOfNode, referenceKeys, workbook };

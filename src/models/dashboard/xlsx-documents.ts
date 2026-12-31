@@ -154,6 +154,7 @@ export function operatorXlsxActivityCaveats(document: OperatorXlsxActivityDocume
     `${openRunStatement} Open work contributes only to the workbook totals and buckets that explicitly name it.`,
     "Run totals come from the same validated summary snapshot served by Activity. Archived runs are excluded by that authority before this workbook is composed.",
     "Finished-run warning counts come from evidence receipts. A missing derived receipt remains warnings unread instead of being reported as clean.",
+    "Read back or operator-confirmed counts completions with either kind of receipt evidence and no warnings.",
     "The served Activity report carries sampled run identifiers for interactive drill-down. This XLSX includes each supplied sample and the longest-run identifier.",
     "The Ledger sheet is a second authority: it counts what was filed in HR systems and is not derived from run totals. Ledger entries can outlive archived runs.",
     "Every day is a typed spreadsheet date. Duration values are typed milliseconds, and absent medians or longest durations retain their served reason instead of becoming zero.",

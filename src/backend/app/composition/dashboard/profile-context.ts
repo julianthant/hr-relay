@@ -8,7 +8,7 @@ import { ConfigSchema } from "../../../../models/config/schema.js";
 import { runtimeProfiles, DashboardFrontendModeSchema } from "../../../../models/config/define-runtime-isolation.js";
 import { assertNoMigratedEnvironmentKeys, hostAwareResolutionEnvironment } from "../../../../models/config/secrets.js";
 import { readyPeople } from "../../../../models/profiles/profile.js";
-import { PublicProfileStateSchema, PROFILE_WAIT_CODES, type PublicProfileState } from "../../../../models/profiles/public-profile.js";
+import { PublicProfileStateSchema, PROFILE_UNREPORTED_REFUSALS, PROFILE_WAIT_CODES, type PublicProfileState } from "../../../../models/profiles/public-profile.js";
 import { systemClock } from "../../../../rules/time/clock.js";
 import { appendEmergencyFault } from "../../../logs/emergency-faults.js";
 import { serializeTokenedErrorCauses } from "../../../../models/failures/error-origins.js";
@@ -17,21 +17,22 @@ import { copySigninFixtureBrowser, createProfileOnboardingDuoProvider } from "..
 import { requireRuntimeAdmission } from "../../../storage/admission/admission-identity.js";
 import { PROFILE_ONBOARDING_BROWSER_DIRECTORY } from "../../../storage/browser-root-contract.js";
 import { createBrowserRoots } from "../../../storage/browser-roots.js";
-import { createProfileVerifiers } from "../../../storage/configuration/verifier-store.js";
 import { ensureChildDirectory } from "../../../storage/configuration/credential-safe-file.js";
+import { unreadableWriteRun } from "../../../storage/sqlite/unreadable-write-run.js";
 import { failureStatus } from "../../../transports/http/routes/failure-status.js";
 import { probePrimaryDisplay } from "../../host/primary-display.js";
 import { runtimeBranch } from "../../config/launch-workspace.js";
 import { applicationDataWorkspace, runtimeProfile } from "../../config/runtime-isolation.js";
 import { composeProfileRuntime } from "../profile-runtime.js";
+import { readAccountDeletionNotice, removeAccountDeletionNotice } from "../../../storage/maintenance/interrupted-account-deletion.js";
 import { RuntimeCustodyUncertainError } from "../../../storage/maintenance/startup-person-stores.js";
+import { validLoopback } from "./local-request.js";
 import { PackageVersionSchema } from "./package-version.js";
 import { docsDemoRegistryBinding, type DashboardComposeInput, type DashboardRuntime } from "./runtime-contracts.js";
 import { retainPublicFailureCustody } from "./shutdown-custody.js";
 import type { DashboardHttpListener } from "../../../transports/http/http-server.js";
 
 export type Selection = { sessionId: string; token: string; profileId: string; epoch: number; runtime: DashboardRuntime };
-export type ResumeBinding = { installationId: string; profileId: string; epoch: number; origin: string };
 
 export type OpeningRefusal = Readonly<{ status: ReturnType<ReturnType<typeof profileFailures>["publicFailure"]>["status"] | 200; body: PublicProfileState }>;
 
@@ -40,11 +41,9 @@ class ProfileSessions {
   onboardingSelection: { sessionId: string; token: string; operationId: string; profileId: string } | undefined;
   completedDraft: { operationId: string; sessionId: string; profileId: string; epoch: number;
     response: { status: ReturnType<ReturnType<typeof profileFailures>["publicFailure"]>["status"] | 200; body: PublicProfileState }; activeSessionId?: string } | undefined;
-  pending: { sessionId: string; operationId: string; profileId: string; epoch: number; runtime: DashboardRuntime; deleting: boolean } | undefined;
+  pending: { sessionId: string; operationId: string; profileId: string; epoch: number; runtime: DashboardRuntime } | undefined;
   transitioning = false;
   opening: Promise<OpeningRefusal | undefined> | undefined;
-  openedFrom: Omit<ResumeBinding, "origin"> | undefined;
-  resumeInFlight: { predecessor: ResumeBinding; result: Promise<PublicProfileState> } | undefined;
   registeredPort: number;
   constructor(port: number) { this.registeredPort = port; }
 }
@@ -104,7 +103,7 @@ function profileFailures({ machine, clock, repoRoot }: Environment) {
   const appVersion = PackageVersionSchema.parse(JSON.parse(readFileSync(join(repoRoot, "package.json"), "utf8"))).version;
   const debugEvents = { emit(input: unknown) {
     const failure = z.object({ code: z.string(), reason: z.string(), method: z.string().optional(), route: z.string().optional() }).parse(input);
-    if (PROFILE_WAIT_CODES.has(failure.code)) return;
+    if (PROFILE_UNREPORTED_REFUSALS.has(failure.code)) return;
     appendEmergencyFault({ stateRoot: machine.stateRoot, build: appVersion, code: failure.code, area: "profile-request",
       reason: failure.reason, now: clock.now() });
   } };
@@ -117,10 +116,12 @@ function profileFailures({ machine, clock, repoRoot }: Environment) {
       appendEmergencyFault({ stateRoot: machine.stateRoot, build: appVersion, code: cause.code, cause,
         area: "profile-request", reason: cause.token ?? "profile-request-cause", now: clock.now() });
     }
+    const unreadableWriteRunId = custodyUnproved ? undefined : unreadableWriteRun(error);
     if (error instanceof ProfileSessionRefusedError) return { status: 409 as const,
-      body: PublicProfileStateSchema.parse({ state: "refused", code: error.code, busyCounts: error.busyCounts }) };
+      body: PublicProfileStateSchema.parse({ state: "refused", code: error.code, busyCounts: error.busyCounts,
+        unreadableWriteRunId: error.unreadableWriteRunId ?? unreadableWriteRunId }) };
     const busyCounts = error instanceof RuntimeCustodyUncertainError && error.cause instanceof ProfileSessionRefusedError ? error.cause.busyCounts : undefined;
-    return { status: mapped.status, body: PublicProfileStateSchema.parse({ state: "error",
+    return { status: mapped.status, body: PublicProfileStateSchema.parse({ state: "error", unreadableWriteRunId,
       code: custodyUnproved ? "RUNTIME_CUSTODY_UNCERTAIN" : mapped.body.code, busyCounts }) };
   };
   return { debugEvents, retainedCustodyFailures, publicFailure, appVersion };
@@ -132,8 +133,7 @@ function sameSite(request: Request): boolean {
 }
 
 function sessionProofs(machine: Environment["machine"], sessions: ProfileSessions) {
-  const verifiers = createProfileVerifiers(machine.stateRoot);
-  const sessionHeader = "x-relay-session", resumeHeader = "x-relay-resume";
+  const sessionHeader = "x-relay-session";
   const originOf = (request: Request) => new URL(`http://${request.headers.get("host")}`).origin;
   const credential = (request: Request, secret: string, purpose: "active" | "draft" = "active") =>
     purpose + "." + createHmac("sha256", secret).update(JSON.stringify([purpose, originOf(request)])).digest("hex");
@@ -144,30 +144,13 @@ function sessionProofs(machine: Environment["machine"], sessions: ProfileSession
     return registry.activeProfileId === null ? undefined : { installationId: registry.installationId,
       profileId: registry.activeProfileId, epoch: registry.sessionGeneration, origin: originOf(request) };
   };
-  const verifiedResumeBinding = (request: Request, registry = machine.readProfileRegistry()) => {
-    const current = bindingFor(request, registry);
-    if (current === undefined) return undefined;
-    const proof = request.headers.get(resumeHeader);
-    const bindings = [sessions.resumeInFlight?.predecessor ?? current, ...(sessions.openedFrom === undefined ? [] : [{ ...sessions.openedFrom, origin: current.origin }])];
-    return bindings.find(bound => bound.origin === current.origin && bound.installationId === current.installationId && bound.profileId === current.profileId
-      && (current.epoch === bound.epoch || current.epoch === bound.epoch + 1) && verifiers.verifyResumeProof(bound, proof));
-  };
-  const issue = (c: Context, active: Selection, verifiedPredecessor?: string) => {
+  const issue = (c: Context, active: Selection) => {
     const binding = bindingFor(c.req.raw);
     if (sessions.selection !== active || binding?.profileId !== active.profileId || binding.epoch !== active.epoch) throw new ProfileSessionRefusedError("PROFILE_SESSION_STALE");
-    const proof = verifiers.issueResumeProof(binding, verifiedPredecessor);
     c.header("cache-control", "no-store");
     c.header(sessionHeader, credential(c.req.raw, active.sessionId));
-    c.header(resumeHeader, proof);
   };
-  return { carries, uncredentialed, verifiedResumeBinding, issue, credential, sessionHeader, resumeHeader };
-}
-
-function validLoopback(request: Request, host: string, allowedPorts: number[]) {
-  const url = new URL(`http://${host}`);
-  return (url.hostname === "127.0.0.1" || url.hostname === "localhost") && allowedPorts.includes(Number(url.port || 80))
-    && url.pathname === "/" && url.search === "" && url.hash === "" && url.username === "" && url.password === ""
-    && (request.headers.get("origin") === null || request.headers.get("origin") === url.origin);
+  return { carries, uncredentialed, issue, credential, sessionHeader };
 }
 
 export function profileContext(environment: Environment, profileRuntime: Awaited<ReturnType<typeof openProfileRuntime>>, listener: () => DashboardHttpListener) {
@@ -177,14 +160,10 @@ export function profileContext(environment: Environment, profileRuntime: Awaited
   const proofs = sessionProofs(machine, sessions);
   const { carries, uncredentialed } = proofs;
   const frontendPort = input.frontendPortOverride || input.isolation.frontendPort;
-  const loopback = (request: Request): boolean => {
-    const host = request.headers.get("host");
-    if (host === null || !URL.canParse(`http://${host}`)) return false;
-    return validLoopback(request, host, frontend === "vite-dev" ? [sessions.registeredPort, frontendPort] : [sessions.registeredPort]);
-  };
+  const loopback = (request: Request) => validLoopback(request, sessions.registeredPort, frontend === "vite-dev" ? frontendPort : undefined);
   const authenticatedSelection = (request: Request): Selection => {
     if (!loopback(request) || sessions.transitioning || sessions.selection === undefined
-      || !carries(request, sessions.selection.sessionId) && !uncredentialed(request)) throw new ProfileSessionRefusedError("PROFILE_SESSION_STALE");
+      || !carries(request, sessions.selection.sessionId) && !(request.method === "GET" && new URL(request.url).pathname === "/api/v1/profile/state" && uncredentialed(request))) throw new ProfileSessionRefusedError("PROFILE_SESSION_STALE");
     return sessions.selection;
   };
   const assertAdmitted = (request: Request, selected: Selection): void => {
@@ -206,14 +185,23 @@ export function profileContext(environment: Environment, profileRuntime: Awaited
     else profileRuntime.storage.session.readOnboarding(draft.token, operationId);
     return draft;
   };
+  const installation = machine.readInstallationContext();
+  if (installation === undefined) throw new Error("profile-installation-context-required");
+  const controlDirectory = join(installation.workspace, ".tracker", "control");
+  const dismissDeletionNotice = (profileId: string, noticeId: string): void => {
+    const notice = readAccountDeletionNotice(controlDirectory);
+    if (notice?.profileId === profileId && notice.operationId === noticeId) removeAccountDeletionNotice(controlDirectory);
+  };
   const activeState = (profileId: string, epoch: number, registry = machine.readProfileRegistry()) => {
     const row = registry.profiles.find(value => value.profileId === profileId);
     if (row === undefined) throw new ProfileSessionRefusedError("PROFILE_AUTHORITY_UNAVAILABLE");
+    const notice = readAccountDeletionNotice(controlDirectory);
     return { state: "active" as const, profileId, epoch, duoState: row.duoState,
-      account: profileRuntime.storage.session.account(row) };
+      account: profileRuntime.storage.session.account(row),
+      ...(notice?.profileId === profileId && { deletionNotice: { noticeId: notice.operationId, reason: notice.reason, assistant: notice.assistant } }) };
   };
   return { ...environment, ...failures, ...proofs, sessions, profileRuntime, listener, frontendPort, loopback,
-    authenticatedSelection, assertAdmitted, current, currentOnboarding, activeState };
+    authenticatedSelection, assertAdmitted, current, currentOnboarding, activeState, dismissDeletionNotice };
 }
 
 export type ProfileContext = ReturnType<typeof profileContext>;

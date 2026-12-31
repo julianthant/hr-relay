@@ -36,7 +36,7 @@ import { SETTINGS_SCHEMA_HASH,derivePersistedSettingsFingerprint,deriveRawSettin
 import { SettingsCommandRequestSchema,deriveSettingsCommandFingerprint } from "../../../../src/rules/commands/commands.js";
 import { LOCAL_OPERATOR_ACTOR_ID } from "../../../../src/rules/identity/ids.js";
 import { systemClock } from "../../../../src/rules/time/clock.js";
-import { boundProfileCredentials,createBoundProfileFixture,prepareUnenrolledPredecessor,readAuthenticatedCredentialFixture,syntheticOnboardingDuo, withFixtureUcpath } from "../../../support/helpers/admission-fixture.js";
+import { boundProfileCredentials,createBoundProfileFixture,prepareUnenrolledPredecessor,readAuthenticatedCredentialFixture,syntheticOnboardingDuo } from "../../../support/helpers/admission-fixture.js";
 import { assertRuntimeLifetimeHeld } from "../../../support/helpers/backend/runtime-lifetime.js";
 
 const hostFacts = { primaryDisplay: null };
@@ -230,7 +230,7 @@ it.each(["another person", "generation +2", "invalid MAC", "rollback", "unrelate
       } else if (change === "unrelated file") {
         writeFileSync(join(admission.stateRoot, "files", "downloads", "preserved.txt"), "changed");
       } else {
-        const key = readFileSync(join(stateRoot, "machine", "profile-pepper"));
+        const key = readFileSync(join(stateRoot, "machine", "authority-seal-key"));
         const next = change === "another person" ? { ...image, profileId: randomUUID() } : { ...image, generation: image.generation + 1 };
         const signed = (role: string, value: unknown) => canonicalJsonStringify({ value,
           mac: createHmac("sha256", key).update(`relay:stopped-store:${role}:v1\0`).update(canonicalJsonStringify(value)).digest("hex") });
@@ -339,9 +339,9 @@ it("moves an unfinished sign-up with no settings activation, preserving its oper
     runtime = composeProfileRuntime({ admission: machine, clock: systemClock, hostFacts, onboardingDuo: syntheticOnboardingDuo() });
     await runtime.storage.session.recoverOnboarding();
     assert.equal(existsSync(movedOperation), false); assert.equal(existsSync(stateRoot), false);
-    const resumed = runtime.storage.session.signUp(withFixtureUcpath({ firstName: operation.firstName, lastName: operation.lastName, createdAt: operation.createdAt,
-      email: "fixture@ucsd.edu", password: "disposable-fixture-password" }));
-    assert.equal(resumed.state, "onboarding");
+    assert.ok(operation.firstName !== undefined && operation.lastName !== undefined);
+    const resumed = runtime.storage.session.openInstallationPerson({ createWorkspace: true, at: systemClock.now().toISOString() });
+    assert.equal(resumed.state, "active");
     assert.notEqual("profileId" in resumed ? resumed.profileId : undefined, operation.profileId);
   } finally { layout.mockRestore(); await runtime?.logout.close(); machine?.release(); await profile.close(); await lifetime.close(); rmSync(target, { recursive: true, force: true }); }
 });

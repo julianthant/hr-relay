@@ -11,13 +11,13 @@ import { fanOutQueuedRuns, type TargetReference, type VersionChange } from "../l
 import { assertOcrRecoverySnapshotCurrent } from "../lifecycle/ocr-review-authority.js";
 import { RunContinuationRefusedError } from "../../storage/sqlite/run-continuation.js";
 import { reviewedRunSettingsCurrent } from "../settings/run-settings.js";
-import { workflowPreflightScope } from "../start/preflight-scope.js";
+import { assertInquiryStart, workflowPreflightScope } from "../start/preflight-scope.js";
 import { requiresOcrForStart, assertOcrStartReady } from "../start/ocr-readiness.js";
 import { buildRerunPlan, RerunRefusedError } from "../start/rerun.js";
 import { applied, type CommandApplication } from "./command-application.js";
 import type { CommandKernelDependencies } from "./command-kernel.js";
 import { CommandRefusal, conflict, reject } from "./command-refusal.js";
-import { lifecycleRefusal, requireRun, resolveDescriptorOrReject } from "./run-command-context.js";
+import { lifecycleRefusal, refuseRunAfterPlan, requireRun, resolveDescriptorOrReject } from "./run-command-context.js";
 import { PreflightAdmissionRefusal } from "../../../rules/preflight/preflight-admission.js";
 import { selectedWorkbooks } from "./start-workbooks.js";
 import type { AnyWorkflowDescriptor } from "../../../workflow-kit/workflow.js";
@@ -131,11 +131,12 @@ function readStartPlan(
 ) {
   const { descriptor, plan } = requirePlan(dependencies, repositories, request);
   confirmPlan(request, plan, now);
+  assertInquiryStart(descriptor, plan.dryRun, dependencies.inquiryReceipt);
   if (!reviewedRunSettingsCurrent(repositories, plan)) {
     reject(request, "replan-required", "Settings changed after this plan was reviewed; review a fresh plan before starting");
   }
   reviewRerun(dependencies, repositories, request, { descriptor, plan });
-  if (descriptor.enqueue === "supersede-active" || plan.rerun?.source.gateCorrection !== undefined) {
+  if (descriptor.enqueue === "supersede-active") {
     for (const entry of plan.planned) {
       const current = startSupersedeTargets(repositories.runs.listByItem({ workflow: plan.workflowId, itemId: entry.itemId }));
       if (entry.supersedeTargets === undefined || canonicalJsonStringify(entry.supersedeTargets) !== canonicalJsonStringify(current)) {
@@ -243,12 +244,16 @@ export function executeStartRun(
   }
   dependencies.preflight?.assertReady(workflowPreflightScope(descriptor, plan));
   assertOcrStartReady(repositories, descriptor, plan, dependencies.ocrProviderAvailable);
+  if (descriptor.enqueue === "reject-active") refuseRunAfterPlan(repositories, request, plan);
   verifyContinuation(dependencies, repositories, request, plan);
   const { affectedTargets, versionChanges } = consumePlan(repositories, request, now, plan);
   const fanOut = fanOutQueuedRuns(
     repositories,
     dependencies.lifecycle,
-    (message, refusal) => refusal === undefined ? reject(request, "policy-refused", message) : lifecycleRefusal(request, refusal),
+    (message, refusal, activeEntry) => {
+      if (refusal !== undefined) return lifecycleRefusal(request, refusal);
+      throw new CommandRefusal({ state: "rejected", commandId: request.commandId, code: "policy-refused", message, activeEntry });
+    },
     {
       descriptor,
       envelope: startOptions(dependencies, request, plan),

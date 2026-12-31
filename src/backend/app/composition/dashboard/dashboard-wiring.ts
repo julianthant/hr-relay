@@ -103,16 +103,22 @@ function faultReports(ctx: Startup) {
 
 export type DashboardStartup = Reads & ReturnType<typeof historyCommands> & ReturnType<typeof faultReports>;
 
-function safety(ctx: SupervisedDashboard, artifacts: ReturnType<typeof prepareArtifacts>["artifacts"], artifactReader: ReturnType<typeof createServerVerifiedArtifactReader>) {
+function safety(ctx: SupervisedDashboard, artifactReader: ReturnType<typeof createServerVerifiedArtifactReader>) {
   const { admission, database, lifecycle, history, reader, stateRoot, projection, workerMembers, readLanes, logWriter, startupCleanups, requiredClosure, assertCurrent, machineAdmission } = ctx;
-  const { intakeParser, intakeProjections, trustReads, runDetailDeps } = composeWriteSafety({ admission, database, lifecycle, history, reader, stateRoot, projection, workerMembers, artifacts, artifactReader, readLanes, waitForRunLogs: logWriter.waitForRunLogs, timeline: openMainThreadTimelineLog(history.authority.timelineEvents, stateRoot, admission.profileBinding, close => startupCleanups.push(requiredClosure(close))),
-    operatorName: () => { assertCurrent(); return readAdmittedProfileIdentity(machineAdmission, admission).displayName; } });
-  return { intakeParser, intakeProjections, trustReads, runDetailDeps };
+  const { trustReads, runDetailDeps } = composeWriteSafety({ admission, database, lifecycle, history, reader, stateRoot, projection, workerMembers, artifactReader, readLanes,
+    waitForRunLogs: logWriter.waitForRunLogs,
+    timeline: openMainThreadTimelineLog(history.authority.timelineEvents, stateRoot, admission.profileBinding, close => startupCleanups.push(requiredClosure(close))),
+    operatorName: () => {
+      assertCurrent();
+      const row = machineAdmission.readProfileRegistry().profiles.find(person => person.profileId === admission.profileBinding.profileId);
+      return row?.registration.workspace ? undefined : readAdmittedProfileIdentity(machineAdmission, admission)?.displayName;
+    } });
+  return { trustReads, runDetailDeps };
 }
 
 function dashboardShell(ctx: DashboardServices) {
   const { workbookLibrary, database, readLanes, projection, reports, readActivityDocument, clock, ids, artifacts, descriptors } = ctx;
-  const { assertCurrent, machineAdmission, admission, appVersion, setHash, backfillGapNotifier, debugEvents, stateRoot } = ctx;
+  const { assertCurrent, machineAdmission, admission, appVersion, setHash, backfillGapNotifier, debugEvents, stateRoot, resolved } = ctx;
   const { notificationInbox, notifications, notificationObserver, runDetailDeps, logWriter } = ctx;
   const { settingsBoundary, settingsChanges, preflightAuthority, startupCleanups, requiredClosure } = ctx;
   const shell = composeShell({ workbookCompatibility: workflows => workbookLibrary.compatibility(workflows), database, readLanes, projection, activity: reports, readActivityDocument, clock, ids, artifacts, descriptors,
@@ -120,8 +126,9 @@ function dashboardShell(ctx: DashboardServices) {
       assertCurrent();
       const person = machineAdmission.readProfileRegistry().profiles.find(row => row.profileId === admission.profileBinding.profileId);
       if (person === undefined) throw new Error("PROFILE_AUTHORITY_UNAVAILABLE");
-      return `${person.firstName} ${person.lastName}`;
+      return person.registration.workspace ? resolved.config.actor.label : `${person.firstName} ${person.lastName}`;
     },
+    onFirstSnapshotSent: () => readLanes.warmRunViews?.(),
     appVersion, descriptorSetHash: setHash, backfillGaps: backfillGapNotifier, readDiagnostics: { writer: debugEvents,
       onLoggingFault: fault => recordStreamLoggingFault({ ...fault, stateRoot, build: appVersion, now: clock.now() }) },
     notificationPublications: composeModelPublications({ notificationInbox, clock, readLanes }),
@@ -136,6 +143,7 @@ function dashboardShell(ctx: DashboardServices) {
         project: (runId, records) => readCommittedRunNotes(runDetailDeps, runId, records),
       },
     },
+    assistantChanges: ctx.composedAssistant.changes,
     settings: { read: settingsBoundary.editable, onChange: listener => {
       settingsChanges.add(listener);
       const stop = settingsBoundary.onChange(listener);
@@ -148,7 +156,8 @@ function dashboardShell(ctx: DashboardServices) {
   return shell;
 }
 
-async function launchDashboard(ctx: DashboardServices, shell: ReturnType<typeof composeShell>, timeline: Pick<Awaited<ReturnType<typeof composeDashboardTimeline>>, "noteWriter" | "stopTimeline" | "diagnosticRetentionTimer">, assemble: () => ReturnType<typeof dashboardApp>) {
+async function launchDashboard(ctx: DashboardServices, shell: ReturnType<typeof composeShell>, timeline: Pick<Awaited<ReturnType<typeof composeDashboardTimeline>>,
+  "noteWriter" | "stopTimeline" | "diagnosticRetentionTimer"> & { onResponseFinished: () => void }, assemble: () => ReturnType<typeof dashboardApp>) {
   const { preflightAuthority, assertCurrent, input, profile, selected, requireProducerClosure, notificationObserver, loopDelayMonitor, shutdownRequested, readLanes, settingsProcesses, stopLogWriter, workers, composedAssistant, custody, bootImport } = ctx;
   const { hub } = shell;
   const { noteWriter, stopTimeline, diagnosticRetentionTimer } = timeline;
@@ -158,7 +167,7 @@ async function launchDashboard(ctx: DashboardServices, shell: ReturnType<typeof 
   input.onInitialPreflight?.(initialPreflight);
   const mounted = { ...ctx, shell, ...assemble() };
   const reconcileWatches = recoverWatches(mounted);
-  const server = await listen(mounted);
+  const server = await listen(mounted, timeline.onResponseFinished);
   const { gateParkTimer, historyTimer, watchTimer } = observeDashboard(mounted, reconcileWatches);
   return composeDashboardShutdown({ profile, selected, requireProducerClosure, notificationObserver, loopDelayMonitor, shutdownRequested, noteWriter, stopTimeline, stopAssistant: composedAssistant.assistant.closeQueuedTurns, readLanes, settingsProcesses, diagnosticRetentionTimer, hub, stopLogWriter, stopWorkerControl: ctx.stopWorkerControl, takeWorkerStopFailures: workers.pool.takeShutdownStopFailures, server, gateParkTimer, historyTimer, watchTimer, custody });
 }
@@ -179,8 +188,9 @@ export async function composeDashboardRuntimeStartup(input: DashboardComposeInpu
   const { projection, workerState } = reads;
   await yieldToTimersAndRequests();
   const history = historyCommands(reads);
+  const firstResponse = Promise.withResolvers<void>();
   const { noteWriter, stopTimeline, diagnosticRetentionTimer } = await composeDashboardTimeline({ database, clock, loggingRepository, projection,
-    startupCleanups, admission, readLanes, logs: logWriter, lifecycle, debugEvents });
+    startupCleanups, admission, readLanes, logs: logWriter, lifecycle, debugEvents, firstResponse: firstResponse.promise });
   await yieldToTimersAndRequests();
   const prepared = { ...reads, ...history, ...faultReports(startup) };
   const supervisor = superviseDashboard(prepared, commandId => services.composedAssistant.assertEffect(commandId));
@@ -193,7 +203,7 @@ export async function composeDashboardRuntimeStartup(input: DashboardComposeInpu
   await artifacts.ready;
   const artifactReader = createServerVerifiedArtifactReader({ admission });
   await artifactReader.ready;
-  const ready = { ...supervised, ...control, ...preparedArtifacts, artifactReader, ...safety(supervised, artifacts, artifactReader) };
+  const ready = { ...supervised, ...control, ...preparedArtifacts, artifactReader, ...safety(supervised, artifactReader) };
   const commands = dashboardCommands(ready, {
     assistant: () => services.composedAssistant, surface: () => mounted.assistantSurface,
     workbooks: () => services.workbookLibrary, ocr: () => services.ocrSources,
@@ -202,7 +212,7 @@ export async function composeDashboardRuntimeStartup(input: DashboardComposeInpu
   const services: DashboardServices = { ...configured, ...dashboardServices(configured, () => shell.search) };
   const shell = dashboardShell(services);
   let mounted: ReturnType<typeof dashboardApp>;
-  return launchDashboard(services, shell, { noteWriter, stopTimeline, diagnosticRetentionTimer }, () => {
+  return launchDashboard(services, shell, { noteWriter, stopTimeline, diagnosticRetentionTimer, onResponseFinished: firstResponse.resolve }, () => {
     mounted = dashboardApp({ ...services, shell });
     return mounted;
   });

@@ -1,5 +1,6 @@
 import { hasUncertainBrowserLaunch } from "../../runtime/browser/native-browser.js";
 import { WorkerLogChannelError } from "../../storage/events/log-mutations.js";
+import { closeArtifactWrites } from "../../storage/artifacts/content-addressed-artifact-writer.js";
 import { WorkerSessionClosureUnprovedError } from "../../runtime/workers/worker-sessions.js";
 import { WorkerPoolError } from "../../runtime/workers/worker-pool.js";
 import { WorkerSignInHoldError } from "../../runtime/workers/worker-sign-in-hold.js";
@@ -30,6 +31,7 @@ type WorkerOutcome = { runtimeError: unknown; runtimeReport: WorkerLoopReport | 
 export async function finishWorker(context: WorkerContext, custody: WorkerCustody, cleanupErrors: unknown[], outcome: WorkerOutcome) {
   const { debugEvents, workerId, logChannel, removeLogPublisher, browserHost } = context;
   const { announcedWorkerReady, receivedProcessSignal, router } = custody;
+  await closeArtifactWrites(context.admission);
   if (cleanupErrors.length > 0) {
     try { emitFaultWithCauses(debugEvents, undefined, new AggregateError(cleanupErrors, "worker cleanup failed"), { category: "worker", area: "worker-cleanup",
       code: "WORKER_CLEANUP_FAILED", reason: "resource-closure-unproved", scope: { kind: "worker", workerId } }); }

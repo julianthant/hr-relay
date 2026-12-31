@@ -3,6 +3,9 @@ import assert from "node:assert/strict";
 import { act, createElement, useState, type ReactNode } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, describe, it } from "vitest";
+import { now, row } from "../../../support/helpers/dashboard/inbox-wiring-harness.js";
+import { notificationItem } from "../../../../src/dashboard/state/inbox-rows.js";
+import { notificationTitle } from "../../../../src/models/dashboard/notification-wire.js";
 import { ToastProvider } from "../../../../src/dashboard/ds/ui.js";
 import { PersonPreferencesContext, type PersonPreferencesPort } from "../../../../src/dashboard/lib/person-preferences.js";
 import type { InboxWiring } from "../../../../src/dashboard/state/inbox-wiring-adapter.js";
@@ -22,9 +25,16 @@ const item = (id: string, title: string, tone: NotificationItem["tone"], read = 
   id, title, tone, subject: `Subject ${id}`, workflow: "Person Lookup", detail: `${title} detail.`, age: "Just now", read,
   action: "Open log", kind: "run", destination: { kind: "refused", reason: "target-unavailable" },
 });
+function published(kind: "verified-done" | "operator-confirmed" | "write-parked", id: string) {
+  const wire = row(kind, { trigger: kind, title: notificationTitle(kind), standing: kind === "write-parked" ? true : undefined,
+    context: { state: "available", workflow: "Person Lookup", subject: `Subject ${id}` } });
+  assert.ok(wire.kind === "notification");
+  return { ...notificationItem(wire, now), id };
+}
 const ready = (...items: NotificationItem[]): NotificationsState => ({ state: "ready", items, pinned: [] });
 type Arrival = Parameters<Parameters<InboxWiring["onPublication"]>[0]>[0];
-const served = (state: NotificationsState, listeners: Set<(arrival: Arrival) => void>): InboxWiring => ({ state, notice: "", control: async () => true, canAct: () => true, canClear: () => true, readAll: async () => undefined, clear: async () => true, clearAll: async () => undefined, open: () => undefined,
+const served = (state: NotificationsState, listeners: Set<(arrival: Arrival) => void>): InboxWiring => ({
+  state, notice: "", canAct: () => true, canClear: () => true, readAll: async () => undefined, clear: async () => true, clearAll: async () => undefined, open: () => undefined,
   onPublication: listener => { listeners.add(listener); return () => { listeners.delete(listener); }; } });
 const preferencesPort = (notifications: Partial<PersonPreferences["notifications"]>): PersonPreferencesPort => {
   const snapshot = { value: resolvePersonPreferences({ notifications }), state: "ready" as const };
@@ -34,7 +44,6 @@ const preferencesPort = (notifications: Partial<PersonPreferences["notifications
 type Alert = { id: string; sound: boolean };
 type Probe = { alerts: Alert[]; sounds: number; unread: number | undefined; listed: string[]; open: (next: boolean) => void };
 
-/** Mounts the served rail model with its real alert delivery; `show` swaps the served snapshot, `publish` delivers one publication. */
 async function mount(initial: NotificationsState, notifications: Partial<PersonPreferences["notifications"]> = {}) {
   const probe: Probe = { alerts: [], sounds: 0, unread: undefined, listed: [], open: () => undefined };
   let setState: (next: NotificationsState) => void = () => undefined;
@@ -43,7 +52,7 @@ async function mount(initial: NotificationsState, notifications: Partial<PersonP
     const [state, set] = useState(initial); setState = set;
     const [open, setOpen] = useState(false);
     const deliver = useNotificationAlert(() => { probe.sounds += 1; });
-    const model = useNotificationRailModel({ open, setOpen, onRefused: () => undefined, onOpenNotification: () => undefined, served: served(state, listeners),
+    const model = useNotificationRailModel({ open, setOpen, onOpenNotification: () => undefined, served: served(state, listeners),
       onAlert: (arrived, sound) => { probe.alerts.push({ id: arrived.id, sound }); deliver(arrived, sound); } });
     probe.unread = model.unread; probe.open = model.changeOpen;
     probe.listed = model.state.state === "ready" ? model.state.items.map(entry => entry.id) : [];
@@ -61,7 +70,7 @@ describe("served notification alerts", () => {
     const before = item("old", "Run completed", "positive", true);
     const { probe, show, publish } = await mount(ready(before));
     assert.deepEqual(probe.alerts, [], "items present at first load raise nothing");
-    const fresh = item("new", "Run completed", "positive");
+    const fresh = published("verified-done", "new");
     await show(ready(fresh, before));
     assert.deepEqual(probe.alerts, [], "a snapshot alone is not a publication");
     await publish(fresh);
@@ -69,8 +78,20 @@ describe("served notification alerts", () => {
     await show(ready(item("new", "Run completed", "positive"), before));
     assert.deepEqual(probe.alerts, [{ id: "new", sound: true }]);
     assert.equal(probe.sounds, 1);
-    assert.match(document.body.textContent ?? "", /Run completed/);
-    assert.match(document.body.textContent ?? "", /Subject new · Person Lookup/);
+    assert.match(document.body.textContent ?? "", /Done: Subject /);
+    assert.match(document.body.textContent ?? "", /: Subject new/);
+  });
+
+  it("keeps parked writes in the list without an alert and distinguishes operator confirmation", async () => {
+    const parked = published("write-parked", "parked");
+    const { probe, publish } = await mount(ready({ ...parked, standing: true }));
+    await publish(parked);
+    assert.deepEqual(probe.listed, ["parked"]);
+    assert.deepEqual(probe.alerts, []);
+    assert.equal(probe.sounds, 0);
+    await publish(published("operator-confirmed", "confirmed"));
+    assert.match(document.body.textContent ?? "", /Write confirmed by the operator/u);
+    assert.doesNotMatch(document.body.textContent ?? "", /Done/u);
   });
 
   it("raises one alert for each distinct publication, including a later one for the same notice", async () => {
@@ -134,10 +155,10 @@ describe("served notification alerts", () => {
 
   it("Notification sound off silences the sound and keeps the toast", async () => {
     const { probe, publish } = await mount(ready(), { sound: "none" });
-    await publish(item("done", "Run completed", "positive"));
+    await publish(published("verified-done", "done"));
     assert.deepEqual(probe.alerts, [{ id: "done", sound: false }]);
     assert.equal(probe.sounds, 0);
-    assert.match(document.body.textContent ?? "", /Run completed/);
+    assert.match(document.body.textContent ?? "", /Done: Subject /);
   });
 
   it("leaves the unread count and list identical with every switch off", async () => {

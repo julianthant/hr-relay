@@ -1,8 +1,7 @@
 import { z } from "zod";
 import { CANONICAL_FIELD_IDS } from "../fields/registry.js";
-import { IsoInstantSchema, LOCAL_OPERATOR_ACTOR_ID } from "../../rules/identity/ids.js";
+import { IsoInstantSchema } from "../../rules/identity/ids.js";
 import { deepFreeze } from "../../rules/validation/immutability.js";
-import { IntakeCommandRequestSchema, CommandResultSchema } from "../../rules/commands/commands.js";
 import { populatedSpreadsheetValue, workbookSizeIssue } from "../../rules/spreadsheets/workbook-size.js";
 import {
   WorkbookIdSchema, WorkbookRevisionSchema, NameSchema, IndexSchema, WorkbookMappedBasisSchema,
@@ -123,12 +122,3 @@ export const WorkbookImportRequestSchema = z.strictObject({ workbook: EditableWo
 export const WorkbookImportResultSchema = z.strictObject({ workbook: SavedWorkbookWireSchema });
 export const WorkbookSaveRequestSchema = z.strictObject({ expectedVersion: z.number().int().positive(), workbook: EditableWorkbookWireSchema });
 export const WorkbookCopyMappingRequestSchema = z.strictObject({ expectedVersion: z.number().int().positive(), worksheetId: WorkbookIdSchema });
-export const IntakeCommandResultWireSchema = z.discriminatedUnion("state", [
-  z.strictObject({ state: z.literal("unavailable") }),
-  z.strictObject({ state: z.literal("recorded"), request: IntakeCommandRequestSchema, result: CommandResultSchema }).superRefine((record, context) => {
-    if (record.request.commandId !== record.result.commandId || record.request.requestedBy !== LOCAL_OPERATOR_ACTOR_ID
-      || record.result.state === "pending"
-      || ((record.result.state === "applied" || record.result.state === "already-applied") && (record.result.affectedTargets.filter(target => target.family === "intake").length !== 1 || record.result.affectedTargets.some(target => target.family === "intake" && target.intakeSessionId !== record.request.target.intakeSessionId)))) context.addIssue({ code: "custom", message: "intake command result identity mismatch" });
-  }),
-]);
-export type IntakeCommandResultWire = z.infer<typeof IntakeCommandResultWireSchema>;

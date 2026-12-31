@@ -2,7 +2,6 @@ import { z } from "zod";
 import { NotificationTriggerEventSchema } from "../../../../rules/notifications/notification-triggers.js";
 import { ActorIdSchema, FingerprintSchema, IsoInstantSchema, LOCAL_OPERATOR_ACTOR_ID, NotificationIdSchema } from "../../../../rules/identity/ids.js";
 import { NotificationWireSchema } from "../../../../models/dashboard/notification-wire.js";
-import type { NotificationCollectionOperation } from "../../../../models/notifications/notifications.js";
 import type { NotificationKey } from "../../../storage/sqlite/read-model/model-protocol.js";
 import type { ReadModel } from "../../../storage/sqlite/read-model/read-model.js";
 import type { NotificationSourceRead } from "../../../runs/notifications/observation.js";
@@ -59,19 +58,13 @@ export async function openPositionedNotificationList(model: ReadModel, signal?: 
   return { rows, position };
 }
 
-export function notificationReadsOnModel(model: ReadModel, assertCurrent: () => void) {
+export function notificationReadsOnModel(model: ReadModel) {
   const view = (actor: string, key: NotificationKey, signal?: AbortSignal) => {
     if (ActorIdSchema.parse(actor) !== LOCAL_OPERATOR_ACTOR_ID) throw new Error("notification-model-wrong-actor");
     return openNotificationBody(model, key, signal);
   };
   return {
     list: (actor: string, signal?: AbortSignal) => view(actor, "notification-list", signal),
-    collection: async (actor: string, operation: NotificationCollectionOperation) => {
-      assertCurrent();
-      const body = await view(actor, `notification-collection:${operation}`);
-      assertCurrent();
-      return body;
-    },
     target: (id: string, actor: string) => view(actor, `notification-target:${NotificationIdSchema.parse(id)}`),
   };
 }

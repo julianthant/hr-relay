@@ -2,10 +2,9 @@ import { z } from "zod";
 import { AssistantCommandAttributionSchema } from "../../../rules/commands/commands.js";
 import { FingerprintSchema, IsoInstantSchema, LocalDateSchema, PositiveIntSchema, RunIdSchema } from "../../../rules/identity/ids.js";
 import { ErrorCatalogCodeSchema } from "../../failures/error-catalog.js";
-import { ActionDescriptorWireSchema } from "../actions.js";
 import { AssistantTurnUsageSchema } from "../assistant-usage.js";
-import { RowRevisionSchema, RunDetailSectionSchema } from "../primitives.js";
-import { QueueStatusSchema, TERMINAL_QUEUE_STATUSES } from "../projection.js";
+import { RunDetailSectionSchema } from "../primitives.js";
+import { QueueStatusSchema } from "../projection.js";
 import { CrossDateSearchQuerySchema } from "../search.js";
 import { WorkbookCellChangeSchema, WorkbookIdSchema, WorkbookRevisionSchema } from "../workbooks.js";
 import { AssistantAcceptedTurnSchema } from "./edits.js";
@@ -64,7 +63,7 @@ export const AssistantReplyPartSchema = z.discriminatedUnion("kind", [
   z.strictObject({ kind: z.literal("plan"), steps: z.array(z.strictObject({ runs: z.array(AssistantInlineSchema).min(1).max(50), state: AssistantPlanStepStateSchema })).min(1).max(12) }),
   z.strictObject({ kind: z.literal("text"), runs: z.array(AssistantInlineSchema).min(1).max(500), editId: z.uuid().optional() }),
   z.strictObject({ kind: z.literal("bullets"), items: z.array(z.array(AssistantInlineSchema).min(1).max(500)).min(1).max(20),
-    report: z.literal("separations-cross-check").optional() }),
+    report: z.enum(["separations-cross-check", "worksheet-check"]).optional(), start: z.number().int().nonnegative().optional() }),
   AssistantSessionPartSchema,
   z.strictObject({ kind: z.literal("answered"), attribution: AssistantCommandAttributionSchema, at: IsoInstantSchema }),
 ]);
@@ -85,7 +84,7 @@ export function assistantReplyDisplayUnits(parts: readonly AssistantReplyPart[])
   }
   return display;
 }
-const crossCheckReport = (parts: readonly AssistantReplyPart[]) => parts.some(part => part.kind === "bullets" && part.report === "separations-cross-check");
+const crossCheckReport = (parts: readonly AssistantReplyPart[]) => parts.some(part => part.kind === "bullets" && part.report !== undefined);
 export const replyByteLimit = (parts: readonly AssistantReplyPart[]) => crossCheckReport(parts) ? 240_000 : 80_000;
 export const AssistantReplyPartsSchema = z.array(AssistantReplyPartSchema).min(1).max(40).superRefine((parts, context) => {
   if (assistantReplyDisplayUnits(parts) > (crossCheckReport(parts) ? 100_000 : 8000)
@@ -93,13 +92,6 @@ export const AssistantReplyPartsSchema = z.array(AssistantReplyPartSchema).min(1
 });
 export const AssistantReplySchema = z.strictObject({ parts: AssistantReplyPartsSchema, acceptedTurn: AssistantAcceptedTurnSchema, usage: AssistantTurnUsageSchema,
   navigation: AssistantDataTargetSchema.optional() }).refine(reply => new TextEncoder().encode(JSON.stringify(reply)).byteLength <= replyByteLimit(reply.parts), "assistant-reply-budget-exceeded");
-const AssistantStopDescriptorSchema = ActionDescriptorWireSchema.transform((action, context) => {
-  if (action.kind === "command" && action.command === "cancel") return { ...action, command: "cancel" as const };
-  context.addIssue({ code: "custom", message: "assistant-session-requires-cancel-descriptor" });
-  return z.NEVER;
-});
-export const AssistantSessionViewSchema = AssistantSessionPartSchema.omit({ kind: true }).extend({ rowRevision: RowRevisionSchema, state: QueueStatusSchema,
-  stop: z.strictObject({ runId: RunIdSchema, descriptor: AssistantStopDescriptorSchema }).nullable(),
-}).refine(view => view.stop === null || !TERMINAL_QUEUE_STATUSES.has(view.state) && view.state !== "cancelling"
-  && view.stop.runId === view.runId && view.stop.descriptor.kind === "command" && view.stop.descriptor.expectedVersion === view.rowRevision);
+export const AssistantSessionViewSchema = AssistantSessionPartSchema.pick({ runId: true, label: true }).extend({ workflow: ReplyLabelSchema, target: AssistantRunDataTargetSchema })
+  .refine(view => view.target.runId === view.runId);
 export type AssistantSessionView = z.infer<typeof AssistantSessionViewSchema>;

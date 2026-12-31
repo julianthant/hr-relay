@@ -81,6 +81,7 @@ export interface TransactionOpts<
   readonly dryRun: "stop-after-prepare" | "unsupported";
   readonly previewBind?: (scope: ScopeFor<InputSchema, S, D>) => DryRunBinding | undefined;
   readonly probePolicy: "always" | "retries-and-recovery-only";
+  readonly onAbsence?: "stay-parked";
   readonly probeToFenceMaxMs: number;
   readonly retryBeforeFence?: RetryPolicy;
 }

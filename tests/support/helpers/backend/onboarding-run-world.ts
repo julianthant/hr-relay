@@ -207,7 +207,8 @@ export function createOnboardingRunWorld() {
     const drivers = await executionFor(f, state, options, corruptAssertedSubject);
     const review = reviewExecution(f, drivers.rawExecution);
     const faults = injectFaults(f, corruptAssertedSubject);
-    return { ...f, descriptor, ...drivers, ...review, ...faults };
+    const restart = () => executionFor(f, state, options, false);
+    return { ...f, descriptor, ...drivers, ...review, ...faults, restart };
   }
 
   return { fixture, executionFixture, nextCommandId: world.nextCommandId, close: () => fixtureProfiles.close(), cleanup: async () => {

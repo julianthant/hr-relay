@@ -32,19 +32,27 @@ function projectionEvents(records: readonly TimelineRecord[]) {
 }
 
 type ProjectionEvent = ReturnType<typeof projectionEvents>[number];
-function compareEvents(left: ProjectionEvent, right: ProjectionEvent): number {
-  return left.event.ts.localeCompare(right.event.ts) || left.line.lineNumber - right.line.lineNumber;
-}
 
-// Merge sorted worker pages without a single sort or copy of the entire retained history.
-function mergeReplayPages(left: Iterator<ProjectionEvent>, right: Iterator<ProjectionEvent>): IterableIterator<ProjectionEvent> {
-  let a = left.next(), b = right.next();
-  return (function* () {
-    while (!a.done || !b.done) {
-      if (!a.done && (b.done || compareEvents(a.value, b.value) <= 0)) { yield a.value; a = left.next(); }
-      else if (!b.done) { yield b.value; b = right.next(); }
+function* replayEvents(pages: readonly ProjectionEvent[][], fold: RunTimelineFold) {
+  const pending = new Map<string, ProjectionEvent[]>();
+  for (const page of pages) {
+    for (const entry of page) {
+      const { event } = entry;
+      if (event.t === "run.queued") {
+        yield entry;
+        yield* pending.get(event.runId) ?? [];
+        pending.delete(event.runId);
+      } else if ("runId" in event && fold.read(event.runId) === undefined) {
+        const waiting = pending.get(event.runId) ?? [];
+        waiting.push(entry);
+        pending.set(event.runId, waiting);
+        yield undefined;
+      } else {
+        yield entry;
+      }
     }
-  })();
+  }
+  for (const waiting of pending.values()) yield* waiting;
 }
 
 function failure(prefix: string, error: unknown): RunQueueProjectionHealth {
@@ -58,9 +66,8 @@ interface LogsPollPorts {
   replace(fold: RunTimelineFold, through: number): void;
 }
 
-/** One background poll's view of the Logs: it admits live tails, or replays pages into an ordered replacement fold. */
 export class QueueLogsPoll {
-  readonly #replay: (IterableIterator<ProjectionEvent> | undefined)[] = [];
+  readonly #replay: ProjectionEvent[][] = [];
   readonly #ports: LogsPollPorts;
   #rebuilt?: RunTimelineFold;
 
@@ -73,23 +80,19 @@ export class QueueLogsPoll {
   }
 
   take(page: TimelineTail): void {
-    if (this.rebuilding && page.records.length > 0) this.#queue(page.records);
+    if (this.rebuilding && page.records.length > 0) this.#replay.push(projectionEvents(page.records));
     else if (!this.rebuilding && page.cursor > this.#ports.position()) {
-      // A synchronous command may already have consumed part or all of this page.
       const position = this.#ports.position();
       this.#ports.ingest({ records: page.records.filter(row => row.cursor > position), cursor: page.cursor });
     }
   }
 
-  /** Folds a replay in order, yielding every `pageSize` events; false once the poll is overtaken. */
   async finish(pageSize: number): Promise<boolean> {
     if (!this.rebuilding) return true;
     const rebuilt = new RunTimelineFold();
-    const ordered = this.#replay.reduce<IterableIterator<ProjectionEvent> | undefined>((left, right) =>
-      left === undefined ? right : right === undefined ? left : mergeReplayPages(left, right), undefined);
     let count = 0;
-    for (const { event, line } of ordered ?? []) {
-      rebuilt.apply(event, line);
+    for (const entry of replayEvents(this.#replay, rebuilt)) {
+      if (entry !== undefined) rebuilt.apply(entry.event, entry.line);
       if (++count % pageSize === 0) {
         await yieldTurn();
         if (!this.current()) return false;
@@ -102,17 +105,6 @@ export class QueueLogsPoll {
   adopt(through: number): void {
     if (this.#rebuilt !== undefined) this.#ports.replace(this.#rebuilt, through);
   }
-
-  #queue(records: readonly TimelineRecord[]): void {
-    let events: IterableIterator<ProjectionEvent> = projectionEvents(records).sort(compareEvents).values();
-    let level = 0;
-    for (const previous of this.#replay) {
-      if (previous === undefined) break;
-      events = mergeReplayPages(previous, events);
-      this.#replay[level++] = undefined;
-    }
-    this.#replay[level] = events;
-  }
 }
 
 interface QueueLogsDeps {
@@ -120,7 +112,6 @@ interface QueueLogsDeps {
   readonly replica?: true;
 }
 
-/** The observed Logs: their own timeline cursor, generation, health and fold, independent of Queue authority. */
 export class QueueLogs {
   readonly #deps: QueueLogsDeps;
   readonly #touched: (runIds: readonly RunId[]) => void;
@@ -176,13 +167,14 @@ export class QueueLogs {
     }
   }
 
-  /** Rebuild log presentation from its own retained events. */
   rebuild(): void {
     try {
       const whole = readTimelineRecords(this.#deps.timeline, 0, undefined, PROJECTION_SPAN_TYPES);
-      const events = projectionEvents(whole.records).sort(compareEvents);
-      this.#fold = new RunTimelineFold();
-      for (const { event, line } of events) this.#fold.apply(event, line);
+      const rebuilt = new RunTimelineFold();
+      for (const entry of replayEvents([projectionEvents(whole.records)], rebuilt)) {
+        if (entry !== undefined) rebuilt.apply(entry.event, entry.line);
+      }
+      this.#fold = rebuilt;
       this.#finishRebuild(whole.cursor);
     } catch (error) {
       this.#health = failure("timeline rebuild failed", error);

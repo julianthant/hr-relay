@@ -274,6 +274,16 @@ describe("resolveStartStepOmissions", () => {
     assert.ok(!error.message.includes("10873698"));
   });
 
+  it("refuses a typed date with a year below 1000", () => {
+    const error = refusal(() => resolveStartStepOmissions(
+      omissionAssertingDescriptor,
+      ["folding", "auditing"],
+      [{ step: "reading", facts: { ...READING_FACTS, effectiveDate: "08/03/0020" } }],
+    ));
+    assert.equal(error.code, "facts-invalid");
+    assert.match(error.message, /omission facts are invalid at: effectiveDate$/u);
+  });
+
   it("refuses an omission the operator's own selection leaves unread", () => {
 
     const error = refusal(() => resolveStartStepOmissions(
@@ -362,6 +372,12 @@ describe("served start rows", () => {
     "emergency-contact": [["ocr-source-pages", "switch", null], ["read-emergency-contact", "switch", null], ["ocr-group-records", "switch", null],
       ["match-extracted-people", "switch", null], ["ocr-signer-lookups", "switch", null], ["review-extracted-records", "switch", null],
       ["read-existing-contacts", "switch", null], ["fill-emergency-contact", "switch", null], ["file-to-onbase", "switch", null]],
+    "oath-upload": [["ocr-source-pages", "switch", null], ["read-oaths", "switch", null], ["ocr-group-records", "switch", null],
+      ["match-extracted-people", "switch", null], ["ocr-signer-lookups", "switch", null], ["review-extracted-records", "switch", null],
+      ["check-signers", "locked", "approval"], ["save-oath-dates", "locked", "form-action"], ["file-inquiry", "locked", "form-action"]],
+    "ucpath-transaction-lookup": [["search", "locked", null]],
+    "oath-signature": [["reference-check", "switch", null], ["crm-witness", "locked", null], ["employment", "locked", null], ["signature-save", "switch", null]],
+    "onbase-lookup": [["reference-check", "locked", "approval"], ["lookup", "locked", null]],
     "ucpath-check": [["job-row", "locked", null], ["transaction", "locked", null], ["emergency-contacts", "locked", null]],
   };
 

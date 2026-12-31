@@ -3,9 +3,15 @@ import { IsoInstantSchema } from "../../rules/identity/ids.js";
 import { ERROR_CATALOG, ErrorCatalogCodeSchema } from "../failures/error-catalog.js";
 
 export const AssistantAccessModeSchema = z.enum(["subscription", "api-key"]);
-export const AssistantAccessViewSchema = z.strictObject({ mode: AssistantAccessModeSchema, apiKeyAvailable: z.boolean() });
+export const AssistantAccessViewSchema = z.strictObject({ mode: AssistantAccessModeSchema, apiKeyAvailable: z.boolean(),
+  apiKeyProblem: z.literal("CHATGPT_KEY_FILE_REFUSED").optional() });
 export const AssistantAccessChangeSchema = z.strictObject({ mode: AssistantAccessModeSchema, expectedMode: AssistantAccessModeSchema });
 export type AssistantAccessView = z.infer<typeof AssistantAccessViewSchema>;
+export const AssistantKeyChangeSchema = z.discriminatedUnion("action", [
+  z.strictObject({ action: z.literal("save"), key: z.string().trim().min(1).max(4096) }),
+  z.strictObject({ action: z.literal("remove") }),
+]);
+export type AssistantKeyChange = z.infer<typeof AssistantKeyChangeSchema>;
 
 export const ChatGptAccountCodeSchema = ErrorCatalogCodeSchema.refine(code => code.startsWith("CHATGPT_"));
 const FailureSchema = z.strictObject({ code: ChatGptAccountCodeSchema, message: z.string() })
@@ -45,7 +51,7 @@ export const ChatGptSignInCompletionSchema = z.union([
 export const ChatGptCancelResultSchema = z.union([
   z.strictObject({ state: z.literal("cancelled"), attemptId: ChatGptAttemptIdSchema }), RefusedSchema, UncertainSchema,
 ]);
-export const ChatGptSignedOutSchema = z.strictObject({ state: z.literal("signed-out"), remoteRevocation: z.enum(["confirmed", "unconfirmed", "not-needed"]) });
+export const ChatGptSignedOutSchema = z.strictObject({ state: z.literal("signed-out"), remoteRevocation: z.enum(["not-needed", "unconfirmed", "confirmed"]) });
 export const ChatGptSignOutResultSchema = z.union([ChatGptSignedOutSchema, RefusedSchema, UncertainSchema]);
 export type ChatGptSignedOut = z.infer<typeof ChatGptSignedOutSchema>;
 export type ChatGptSignInRequest = z.infer<typeof ChatGptSignInRequestSchema>;
@@ -58,7 +64,6 @@ export const ChatGptCheckedConnectionSchema = z.discriminatedUnion("state", [
   z.strictObject({ state: z.literal("refused"), checkedAt: IsoInstantSchema, failureCode: ChatGptAccountCodeSchema }),
   z.strictObject({ state: z.literal("uncertain"), checkedAt: IsoInstantSchema, failureCode: ChatGptAccountCodeSchema }),
 ]);
-/** `unchecked`: nothing has asked the provider about the account as it is stored now. */
 export const ChatGptConnectionStatusSchema = z.discriminatedUnion("state", [
   z.strictObject({ state: z.literal("unchecked"), checkedAt: z.null(), failureCode: z.null() }),
   ...ChatGptCheckedConnectionSchema.options,
@@ -71,7 +76,6 @@ export const ChatGptUsageStatusSchema = z.discriminatedUnion("state", [
 export const ChatGptAccountStatusSchema = z.strictObject({
   account: ChatGptAccountViewSchema, connection: ChatGptConnectionStatusSchema, usage: ChatGptUsageStatusSchema,
   assistantAccess: AssistantAccessViewSchema.optional(),
-  /** Model evidence from a check that asked for OCR readiness. */
   ocrModelAvailable: z.boolean().optional(),
 });
 export type ChatGptAccountStatus = z.infer<typeof ChatGptAccountStatusSchema>;

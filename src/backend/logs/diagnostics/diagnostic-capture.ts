@@ -87,16 +87,37 @@ function assertAttachmentShape(source: DiagnosticAttachmentSource): void {
   }
 }
 
-type Preparations = WeakMap<object, { bundle: DiagnosticBundle; stages: StagedDiagnosticArtifact[]; settled?: DiagnosticBundle }>;
+type Preparation = { bundle: DiagnosticBundle; stages: StagedDiagnosticArtifact[]; settled?: DiagnosticBundle };
+type Preparations = WeakMap<object, Preparation>;
 
 const dispose = (stages: readonly StagedDiagnosticArtifact[], unpublishedOnly: boolean) => {
   const failures: unknown[] = [];
   for (const stage of stages) {
-    if (unpublishedOnly && stage.published) continue;
-    try { stage.dispose(); } catch (error) { failures.push(error); }
+    try {
+      if (unpublishedOnly && stage.published) stage.release();
+      else stage.dispose();
+    } catch (error) { failures.push(error); }
   }
   if (failures.length > 0) throw new AggregateError(failures, "diagnostic-stage-disposal-failed");
 };
+
+function settleCommitted(dependencies: DiagnosticCaptureDependencies, owner: Preparation) {
+  try {
+    const stored = dependencies.authority.diagnosticBundles.get(owner.bundle.bundleId);
+    if (stored === undefined) throw new Error("diagnostic-commit-owner-missing");
+    owner.settled = stored;
+  } catch (error) {
+    const failures = [error];
+    try {
+      dispose(owner.stages, false);
+    } catch (cleanup) {
+      failures.push(cleanup);
+    }
+    if (failures.length === 1) throw error;
+    throw new AggregateError(failures, "diagnostic-capture-settlement-failed", { cause: error });
+  }
+  dispose(owner.stages, false);
+}
 
 function persistBundle(dependencies: DiagnosticCaptureDependencies, prepared: Preparations, bundleInput: unknown): DiagnosticBundle {
   const bundle = DiagnosticBundleSchema.parse(bundleInput);
@@ -129,12 +150,7 @@ function persistBundle(dependencies: DiagnosticCaptureDependencies, prepared: Pr
             descriptorFingerprint: bundle.descriptorFingerprint, redaction: bundle.redaction, attachments,
             ...(bundle.operation === undefined ? {} : { operation: bundle.operation }) }) });
       },
-      committed: () => {
-        const stored = dependencies.authority.diagnosticBundles.get(bundle.bundleId);
-        if (stored === undefined) throw new Error("diagnostic-commit-owner-missing");
-        owner.settled = stored;
-        dispose(owner.stages, false);
-      },
+      committed: () => settleCommitted(dependencies, owner),
     }).record;
   } catch (error) {
     try { dispose(owner.stages, true); } catch (cleanup) { throw new AggregateError([error, cleanup], "diagnostic-capture-settlement-failed", { cause: cleanup }); }

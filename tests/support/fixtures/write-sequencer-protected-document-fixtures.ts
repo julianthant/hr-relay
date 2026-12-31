@@ -6,13 +6,11 @@ import { defineBrowserStore, defineTaskStoreRegistry, type TaskStoreRegistry } f
 import { defineTask } from "../../../src/workflow-kit/task.js";
 import {
   absentProbeEvidence, WRITE_FIXTURE_SCENARIO, WRITE_FIXTURE_STAGED_STATE, WriteFixtureCommit,
-  WriteFixturePrepare, WriteFixtureProbe, WriteFixtureProofSchema,
+  writeFixtureAttribution, WriteFixturePrepare, WriteFixtureProbe, WriteFixtureProofSchema,
 } from "./write-sequencer-contracts.js";
 import { writeFixtureDriverDeclaration, type WriteFixtureWorld } from "./write-sequencer-fixtures.js";
 
 const protectedDocumentSession = defineWorkerSessionProvider("ucpath");
-
-/* ── protected-document variant: the permanent key derives from a protected input ── */
 
 const ProtectedDocumentInput = z.strictObject({ eid: EidSchema, documentNumber: z.string().min(1) });
 
@@ -45,6 +43,7 @@ export const ProtectedDocumentFixtureCommit = defineTaskContract({
   scenarios: [WRITE_FIXTURE_SCENARIO],
   writeSafety: {
     completion: WriteFixtureCommit.writeSafety.completion,
+    attemptAttribution: writeFixtureAttribution,
     idempotency: {
       probe: { taskId: ProtectedDocumentFixtureProbe.id, effect: "read" as const },
       key: ({ documentNumber }: z.output<typeof ProtectedDocumentInput>) => protectedDocumentFixtureKey(documentNumber),
@@ -54,7 +53,6 @@ export const ProtectedDocumentFixtureCommit = defineTaskContract({
   example: { transactionId: "T123456", documentNumber: "12345678" },
 });
 
-/** The fixture store with the protected-document probe and commit in place of the EID-keyed pair, under the same task IDs. */
 export function buildProtectedDocumentWriteFixtureRegistry(world: WriteFixtureWorld): TaskStoreRegistry {
   const probe = defineTask(writeFixtureDriverDeclaration, ProtectedDocumentFixtureProbe, {
     sessions: [{ system: "ucpath", access: "read", session: "reuse-worker" }],

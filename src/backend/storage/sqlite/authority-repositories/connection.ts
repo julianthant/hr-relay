@@ -205,7 +205,7 @@ export interface AuthorityConnection {
   projectedLifecycleRows(key: string, index?: "run" | "manifest"): readonly LifecycleLookupRow[] | undefined;
   readDelegationInvocations(key: string, read: () => DelegationInvocations): DelegationInvocations;
   readDelegationGroup: Dependencies["authenticateGroup"];
-  readDelegationWaitState(run: RunRecord | string): ReturnType<Dependencies["waitState"]>;
+  readDelegationWaitState(run: RunRecord | string, view?: "timeline"): ReturnType<Dependencies["waitState"]>;
   delegationSnapshotMemo(): DelegationAuthenticationMemo | undefined;
   readonly delegation: AuthorityDelegationOperations;
   readonly writeReads: AuthorityWriteReads;
@@ -221,6 +221,7 @@ export interface AuthorityConnection {
   transactionMode(): "authority" | "projection" | "read" | undefined;
   readCommandRow(commandId: string): unknown;
   ownsCredentialCommandId(commandId: string): boolean;
+  readonly bulkReservations: Readonly<{ parentsOf(childId: string): readonly string[]; forget(): void }>;
   assertCommandIdentity(record: z.infer<typeof StoredAuthorityCommandRecordSchema>, parentCommandId?: string): void;
   afterAuthorityCommit(publish: () => void): void;
   repositories(): Pick<AuthorityRepositories, "notifications" | "workerSlots">;

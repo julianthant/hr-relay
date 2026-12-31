@@ -13,7 +13,7 @@ What Relay does, in the operator's words.
 | [How a run works](product/how-a-run-works.md) | One run from Start to result, the run states and the write sequence. |
 | [Scanned forms and review](product/scanned-forms.md) | How PDFs are read and approved before any workflow uses them. |
 | [The Assistant](product/assistant.md) | What the assistant panel can do and what it needs from the operator before it acts. |
-| [Spreadsheets and intake](product/spreadsheets.md) | The spreadsheet library and how a roster becomes runs. |
+| [Spreadsheets](product/spreadsheets.md) | Import a spreadsheet, map columns and start runs from saved rows. |
 | [Storage and backups](product/storage.md) | Where data lives, per-person stores, backups and upgrades. |
 | [Sign-in and Duo](product/sign-in-and-duo.md) | The two sign-ins and how Fast Duo answers Duo prompts without a phone. |
 | [The desktop app](product/desktop-app.md) | The Electron shell and Mac updates. |
@@ -57,7 +57,7 @@ Steps for one task.
 | --- | --- |
 | [Running Relay locally](guides/running-locally.md) | How to start the dashboard, with the command list. |
 | [Running Relay on Windows](guides/windows.md) | The Windows launcher. |
-| [Workflow authoring](guides/workflow-authoring.md) | Write or change a workflow. |
+| [Workflow authoring](guides/workflow-authoring.md) | Write or change a workflow, with a worked example and the coding agents' skill. |
 
 ## Reference
 

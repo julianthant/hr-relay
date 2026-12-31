@@ -50,7 +50,7 @@ function describeRow(error: unknown, describe: typeof failureStatus): { wire: z.
     if (catalogedError(error) === undefined && errorText(error) === "") return { wire: readFailed(), retry: true };
     const { status, body } = describe(error);
     const wire = WireErrorSchema.parse({ state: "error", code: body.code, message: body.message, retryable: body.retryable });
-    return { wire, retry: status >= 500 };
+    return { wire, retry: status >= 500 || wire.code === "READ_LANE_RESTARTED" };
   } catch {
     return { wire: readFailed(), retry: true };
   }

@@ -177,7 +177,7 @@ async function serveOperation(held: Owner, runtime: OperationRuntime) {
       availability: { state: "available" }, role, start: { readiness: { scope: "workbook-sources", state: "ready" },
         enqueue: descriptor.enqueue, version: descriptor.version, steps: projectStartSteps(descriptor).map((step) => ({ key: step.key,
         label: step.label, includedByDefault: step.includedByDefault, control: startStepWireControl(step.control) })),
-        inputRun: descriptor.surfaces.inputRun, spreadsheetIntake: false, requiredWorkbookFields: [...descriptor.requiredWorkbookFields] } })) });
+        inputRun: descriptor.surfaces.inputRun, requiredWorkbookFields: [...descriptor.requiredWorkbookFields] } })) });
   const shell = await startFixtureServer({ distDir: MOCK_DIST_DIR, bundle: { proof: "working-tree" }, profile: { bootstrap, descriptorHash: hash, day: projection.buildDashboardDayWire(day) } });
   held.shell = shell;
   app.get("/events/v1", (c) => c.body(new ReadableStream<Uint8Array>({ start(controller) {

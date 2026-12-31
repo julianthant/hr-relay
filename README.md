@@ -28,16 +28,20 @@ clicking and typing the way I would, while the dashboard shows every step as it 
 | --- | --- | --- |
 | Person Lookup | Finds an employee and reports whether they are active | Running |
 | Process EID | Reads saved onboarding worksheets and reports employee IDs from exact UCPath transactions | In review |
+| Search Smart HR Transactions | Lists one employee's Smart HR transactions in UCPath | In review |
 | Separations | Processes a separation request end to end across Kuali, Kronos and UCPath | Running |
+| OnBase Document Lookup | Checks whether an employee has Emergency Contact documents in OnBase | In review |
 | Emergency Contact | Reads scanned forms, waits for my review, then updates each record | In review |
 | Onboarding | Pulls a new hire's record, finds them in UCPath and starts their I-9 | In review |
 | I-9 Check | Checks a scanned I-9 packet against UCPath | In review |
 | Work-Study | Plans and files one employee's work-study pay transaction | In review |
+| Oath Signature | Verifies the employee and signed oath, then records the signature date in UCPath | In review |
+| Oath Upload | Reads a scanned oath PDF, waits for my review, then previews the Oath Signature change for each approved signer | Dry run only |
 | More to come | New workflows are on the way | Planned |
 
 "Running" means I use it for real work today. "In review" means it is built and waiting on a full
-dry run against the real systems and my sign-off. The [workflows page](docs/product/workflows.md)
-explains how each one works.
+dry run against the real systems and my sign-off. "Dry run only" means live runs are held. The
+[workflows page](docs/product/workflows.md) explains how each one works.
 
 ## How it works
 
@@ -85,7 +89,8 @@ The [write safety reference](docs/reference/write-safety.md) has the full contra
 - **It runs locally.** Records, evidence and credentials stay on the machine Relay runs on. The one
   outside service is the user's own ChatGPT account, which reads scanned forms and answers the
   Assistant.
-- **It is useless without a valid staff UCPath account.** Relay signs in as the person using it,
+- **University workflows require a valid staff UCPath account.** The dashboard opens with no
+  university credentials. For those workflows, Relay signs in as the person using it,
   through the university's own single sign-on and Duo, and can only do what that account already
   can.
 - **Nothing here is private.** Everything used to build Relay is publicly available, and the

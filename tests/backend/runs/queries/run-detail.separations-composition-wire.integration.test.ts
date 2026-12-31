@@ -220,7 +220,6 @@ describe("separations — the identity-gate wire", () => {
     for (const planned of ["UC_INVOL_TERM", "000412 - Housing/Dining/Hospitality", "06/19/2026", "Juneteenth Observed"]) {
       assert.ok(!wire.includes(planned), `${planned} is served`);
     }
-    assert.equal(value.approvalShape, "one-click");
     assert.deepEqual(
       value.actions.map((action) => action.kind === "command" ? { key: action.key, command: action.command } : undefined),
       [

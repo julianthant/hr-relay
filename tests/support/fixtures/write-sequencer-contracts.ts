@@ -117,6 +117,12 @@ export const WriteFixturePrepare = defineTaskContract({
   example: { staged: true as const, stagedPageState: WRITE_FIXTURE_STAGED_STATE },
 });
 
+export const WRITE_FIXTURE_FOREIGN_RECEIPT = "T000000";
+
+export function writeFixtureAttribution({ proof }: Readonly<{ proof: z.output<typeof WriteFixtureProofSchema> }>): boolean {
+  return proof.transactionId !== WRITE_FIXTURE_FOREIGN_RECEIPT;
+}
+
 export const WriteFixtureCommit = defineTaskContract({
   id: taskId("ucpath/submit-write-fixture"),
   title: "Submit Write Fixture",
@@ -134,6 +140,7 @@ export const WriteFixtureCommit = defineTaskContract({
       proofFromPresentProbe: ({ proof }: { proof: z.output<typeof WriteFixtureProofSchema> }) => proof,
       outputFromProof: (proof: z.output<typeof WriteFixtureProofSchema>) => proof,
     },
+    attemptAttribution: writeFixtureAttribution,
     idempotency: {
       probe: { taskId: TaskIdSchema.parse("ucpath/read-write-fixture-probe"), effect: "read" as const },
       key: ({ eid }: z.output<typeof SubjectInput>) => `${eid}|fixture-termination`,
@@ -183,6 +190,7 @@ export const WriteFixtureSaveCommit = defineTaskContract({
       proofFromPresentProbe: ({ proof }: { proof: z.output<typeof WriteFixtureProofSchema> }) => proof,
       outputFromProof: (proof: z.output<typeof WriteFixtureProofSchema>) => proof,
     },
+    attemptAttribution: writeFixtureAttribution,
     idempotency: {
       probe: { taskId: TaskIdSchema.parse("ucpath/read-write-fixture-probe"), effect: "read" as const },
       key: ({ eid }: z.output<typeof SubjectInput>) => `${eid}|fixture-termination`,
@@ -212,6 +220,7 @@ export function matchingWriteCommit(readback: boolean) {
     writeSafety: {
       completion: { ...completion, effectIdentity: proof => proof.transactionId },
       idempotency: { ...writeSafety.idempotency, key: () => WRITE_FIXTURE_KEY, repeat: "forbidden" },
+      attemptAttribution: writeFixtureAttribution,
       matchesRetainedProof: (request, proof) => request.eid === proof.documentNumber,
     } });
 }

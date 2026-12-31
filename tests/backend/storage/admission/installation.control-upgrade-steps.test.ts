@@ -1,5 +1,6 @@
+import { stoppedLoginFiles } from "../../../support/fixtures/storage/stopped-login.js";
 import assert from "node:assert/strict";
-import { createHash, randomBytes, randomUUID } from "node:crypto";
+import { createHash, randomUUID } from "node:crypto";
 import fs, { existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import { syncBuiltinESMExports } from "node:module";
 import { tmpdir } from "node:os";
@@ -79,7 +80,7 @@ async function stoppedAt(phase: ControlUpgradePhase, options: { retained?: true 
   write(control, { ...read(control), schemaVersion: 5, digest: sha256(Buffer.from(canonicalJsonStringify(priorRegistry))), completedRestores: [] });
   write(marker, { schemaVersion: 6 }); fs.unlinkSync(browsers);
   for (const name of ["credential-keys", "duo-credentials"]) mkdirSync(join(state, "machine", name), { recursive: true, mode: 0o700 });
-  if (!existsSync(join(state, "machine", "profile-pepper"))) writeFileSync(join(state, "machine", "profile-pepper"), randomBytes(32), { mode: 0o600 });
+  stoppedLoginFiles(join(state, "machine"), []);
   const retained = options.retained === true ? join(archives, `${randomUUID()}.receipt.json`) : undefined;
   if (retained !== undefined) { mkdirSync(archives, { mode: 0o700 }); writeFileSync(retained, "retained historical receipt", { mode: 0o600 }); }
   await stopAfterReceipt({ workspace, lifetime: held.lifetime, intent }, phase, probe);

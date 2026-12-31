@@ -7,6 +7,8 @@ import { lifecycleCommandId } from "../../../rules/commands/lifecycle-command-id
 import { WorkerSetupRefusedError } from "../../runtime/workers/worker-pool.js";
 import type { AuthorityRepositories } from "../../storage/sqlite/authority-repositories.js";
 import { authenticateDescendantHome } from "../../storage/sqlite/delegation-authority.js";
+import { cancelledAnswerHome } from "./cancelled-save-demand.js";
+import type { Clock } from "../../../rules/time/clock.js";
 
 export interface RunWorkerCapacity {
   workflowOf(request: CapacityRequest): string | undefined;
@@ -42,6 +44,7 @@ function continuationRun(authority: AuthorityRepositories, runId: string, includ
 type CapacityDependencies = {
   kernel: CommandKernel;
   authority: AuthorityRepositories;
+  clock: Pick<Clock, "now">;
   nextRosterSize(workflowId: string): number;
   ensureRunning(workflowId: string): Promise<void>;
   own: (work: Promise<void>) => void;
@@ -76,6 +79,8 @@ function capacityWorkflows(deps: CapacityDependencies) {
     for (const target of result.affectedTargets) {
       if (target.family !== "run") continue;
       const run = continuationRun(deps.authority, target.runId, includeCancelledParents);
+      const answered = run === undefined ? undefined : cancelledAnswerHome(deps.authority, run, deps.clock.now().toISOString());
+      if (answered !== undefined) workflows.add(answered);
       if (run?.lifecycle.state !== "queued" || run.pause !== undefined) continue;
       const home = homeWorkflow(run);
       if (authenticateDescendantHome(deps.authority, run, home)

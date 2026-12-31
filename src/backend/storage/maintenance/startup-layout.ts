@@ -14,13 +14,14 @@ import { CURRENT_AUTHORITY_SCHEMA_VERSION } from "../sqlite/migrations.js";
 import { assertMaintenanceCustodyAvailable } from "./custody-availability.js";
 import { file as layoutFile, hash as layoutHash } from "./existing-data-backup-files.js";
 import {
-  activateFixedLayoutProfiles, assertFixedLayoutSourceFence, createFixedLayoutDirectory, fixedLayoutEntries,
+  assertFixedLayoutSourceFence, createFixedLayoutDirectory, fixedLayoutEntries,
   FixedLayoutIntentSchema, FixedLayoutRefusedError, fixedLayoutOutputPaths, fixedLayoutUnfinished,
   readFixedLayoutIntent, type FixedLayoutActivation
 } from "./fixed-layout.js";
 import { prepareStoppedBackupClosure, type StoppedBackupClosure } from "./profile-inventory.js";
+import { activateFixedLayoutProfiles } from "./startup-layout-activation.js";
 import { startupStandingsFor, startupHolds, type StartupContext } from "./startup-standing.js";
-import { resumePendingAutomaticRestore } from "./startup-store-restore.js";
+import { repairBeforeStartupConversion, resumePendingAutomaticRestore } from "./startup-store-restore.js";
 
 type PrepareStores = (context: StartupContext) => Promise<readonly string[]>;
 type LayoutContext = StartupContext & { targetWorkspace: string };
@@ -129,7 +130,7 @@ async function migrateSource(context: LayoutContext, prepareStores: PrepareStore
     await resumePendingAutomaticRestore(dependencies, sourceWorkspace, lifetime);
     await withStoppedMachineStorage(sourceWorkspace, lifetime, async convert => {
       if (convert.machine.requiresFlatStoreMigration()) await convert.stopped.startCleanFlatStore(profileBrowserClosure);
-    });
+    }, repairBeforeStartupConversion(context));
     await withStoppedMachineStorage(sourceWorkspace, lifetime, control => upgradeStoppedControl(control, hostFacts, clock));
     await prepareStores(context);
     const [held] = startupHolds(startupStandingsFor(lifetime));

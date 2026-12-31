@@ -1,3 +1,4 @@
+import { randomUUID } from "node:crypto";
 import { isAbsolute, resolve } from "node:path";
 import { z } from "zod";
 import { IsoInstantSchema } from "../../../rules/identity/ids.js";
@@ -5,7 +6,7 @@ import type { RuntimeAdmission } from "../admission/admission.js";
 import { requireRuntimeAdmission } from "../admission/admission-identity.js";
 import { ERROR_CATALOG, type ErrorCatalogCode } from "../../../models/failures/error-catalog.js";
 import { hasUnprovedSourceClosure } from "../source-closure.js";
-import { CanonicalCredentialError, createCanonicalCredentials, type CanonicalCredentialRecord } from "./canonical-credential-store.js";
+import { CanonicalCredentialError, createCanonicalCredentials, withRetiredCredentials, type CanonicalCredentialRecord } from "./canonical-credential-store.js";
 
 const MAX_BYTES = 64_000;
 const text = z.string().min(1).max(16_384);
@@ -21,6 +22,10 @@ export const ChatGptCredentialRecordSchema = z.strictObject({
   clientId: ClientIdSchema.nullable(), registration: IdentitySchema.nullable(), session: SessionSchema.nullable(),
 }).refine(record => (record.registration === null || record.clientId !== null) && (record.session === null || record.registration !== null));
 export type ChatGptCredentialRecord = z.infer<typeof ChatGptCredentialRecordSchema>;
+
+export function forgotten(record: ChatGptCredentialRecord): ChatGptCredentialRecord {
+  return { ...record, revision: record.revision + 1, hostId: `urn:uuid:${randomUUID()}`, clientId: null, registration: null, session: null };
+}
 
 export class ChatGptCredentialError extends Error {
   constructor(readonly code: Extract<ErrorCatalogCode, `CHATGPT_CREDENTIAL_${string}`>) {
@@ -59,6 +64,10 @@ export function createChatGptCredentialRepository(options: ChatGptCredentialRepo
     if (!isAbsolute(options.stateRoot) || resolve(options.stateRoot) !== options.stateRoot || admission.stateRoot !== options.stateRoot) throw credentialError();
     owner = createCanonicalCredentials(admission, { afterReplace(kind) { if (kind === "chatgpt") options.afterRename?.(); } });
   } catch (error) { throw credentialError(error); }
+  return credentialRepository(owner);
+}
+
+function credentialRepository(owner: Pick<ReturnType<typeof createCanonicalCredentials>, "readRecord" | "withChatGptOperation">) {
   function read(): ChatGptCredentialRecord | undefined {
     try { return parseRecord(owner.readRecord("chatgpt")); }
     catch (error) { throw credentialError(error); }
@@ -87,4 +96,11 @@ export function createChatGptCredentialRepository(options: ChatGptCredentialRepo
     }
   }
   return Object.freeze({ read, withLock });
+}
+
+export async function forgetRetiredChatGptCredentials(machine: RuntimeAdmission, profileId: string): Promise<void> {
+  await withRetiredCredentials(machine, profileId, owner => credentialRepository(owner).withLock(async transaction => {
+    const current = transaction.read();
+    if (current !== undefined && (current.registration !== null || current.clientId !== null)) transaction.replace(forgotten(current), current.revision);
+  }));
 }

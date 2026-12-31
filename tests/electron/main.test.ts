@@ -5,15 +5,18 @@ import { EventEmitter } from "node:events";
 import { PassThrough } from "node:stream";
 import { afterEach, expect, it, vi } from "vitest";
 
+const OWN_DATA = join(tmpdir(), "own-window");
+
 it("keeps default Chromium user data inside Relay/electron under appData", async () => {
   const root = mkdtempSync(join(tmpdir(), "relay-app-data-"));
   const paths = new Map([["appData", root], ["userData", join(root, "Relay")]]);
   const app = {
-    setName: vi.fn(), commandLine: { hasSwitch: () => false },
+    isPackaged: true, setName: vi.fn(), commandLine: { hasSwitch: () => false },
     getPath: (key: string) => paths.get(key), setPath: (key: string, path: string) => paths.set(key, path),
     requestSingleInstanceLock: () => false, exit: vi.fn(),
   };
   vi.doMock("electron", () => ({ app, BrowserWindow: vi.fn(), dialog: {} }));
+  vi.doMock("../../electron/update/mac-updater.js", () => ({ UPDATE_READY_SWITCH: "trial" }));
   try {
     await import("../../electron/main.js");
     const expected = join(root, "Relay", "electron");
@@ -26,7 +29,32 @@ it("keeps default Chromium user data inside Relay/electron under appData", async
   }
 });
 
+it.each([
+  { title: "no profile", profile: undefined, folder: OWN_DATA },
+  { title: "the production profile", profile: "production", folder: OWN_DATA },
+  { title: "an empty profile", profile: "", folder: OWN_DATA },
+  { title: "an unknown profile", profile: "prod", folder: OWN_DATA },
+  { title: "a branch profile without a branch", profile: "branch:", folder: OWN_DATA },
+  { title: "no user data folder", profile: "development", folder: "" },
+  { title: "the installed app's user data folder", profile: "development", folder: join(tmpdir(), "Relay", "electron") },
+])("refuses a checkout start with $title before it takes the lock or starts a backend", async ({ profile, folder }) => {
+  vi.stubEnv("RELAY_RUNTIME_PROFILE", profile);
+  const app = {
+    isPackaged: false, setName: vi.fn(), commandLine: { hasSwitch: () => folder !== "", getSwitchValue: () => folder },
+    getPath: () => tmpdir(), setPath: vi.fn(), requestSingleInstanceLock: vi.fn(), whenReady: vi.fn(), exit: vi.fn(),
+  };
+  const spawn = vi.fn();
+  const written = vi.spyOn(process.stderr, "write").mockReturnValue(true);
+  vi.doMock("electron", () => ({ app, BrowserWindow: vi.fn(), dialog: {} }));
+  vi.doMock("node:child_process", () => ({ spawn }));
+  await import("../../electron/main.js");
+  expect(written).toHaveBeenCalledWith(expect.stringContaining("npm run app"));
+  expect(app.exit).toHaveBeenCalledExactlyOnceWith(1);
+  for (const untouched of [app.setPath, app.requestSingleInstanceLock, app.whenReady, spawn]) expect(untouched).not.toHaveBeenCalled();
+});
+
 afterEach(() => {
+  vi.unstubAllEnvs();
   vi.doUnmock("electron");
   vi.doUnmock("node:child_process");
   vi.doUnmock("node:fs");
@@ -37,14 +65,15 @@ afterEach(() => {
   vi.resetModules();
 });
 
-async function shell(failed = false, isPackaged = false) {
+async function shell(failed = false, isPackaged = false, trialReady?: () => Promise<void>) {
+  vi.stubEnv("RELAY_RUNTIME_PROFILE", "staging");
   const app = Object.assign(new EventEmitter(), {
     isPackaged, setName: vi.fn(), commandLine: { hasSwitch: (name: string) => name === "user-data-dir", getSwitchValue: () => tmpdir() },
     getPath: () => tmpdir(), getVersion: () => "1.0.0",
-    requestSingleInstanceLock: () => true, exit: vi.fn(), whenReady: () => Promise.resolve(),
+    requestSingleInstanceLock: () => true, exit: vi.fn(), whenReady: trialReady ?? (() => Promise.resolve()),
   });
   const child = Object.assign(new EventEmitter(), {
-    stdout: new PassThrough(), pid: failed ? undefined : 12345, connected: true, send: vi.fn(), kill: vi.fn(),
+    stdout: new PassThrough(), stderr: new PassThrough(), pid: failed ? undefined : 12345, connected: true, send: vi.fn(), kill: vi.fn(),
   });
   const loadURL = vi.fn<(url: string) => void>();
   const question = vi.fn(async () => ({ response: 0 }));
@@ -70,14 +99,19 @@ async function shell(failed = false, isPackaged = false) {
   vi.doMock("electron", () => ({ app, BrowserWindow: Window, dialog: { showMessageBox: question } }));
   vi.doMock("../../src/models/config/secrets.js", () => ({ workerBootstrapEnvironment: () => ({}) }));
   vi.doMock("../../electron/update/mac-updater.js", () => ({
-    UPDATE_READY_SWITCH: "trial", UPDATE_ROLLBACK_SWITCH: "rollback", macUpdateStartup: () => "normal", MacUpdater: class {},
+    UPDATE_READY_SWITCH: "trial", UPDATE_ROLLBACK_SWITCH: "rollback", macUpdateStartup: () => trialReady ? "trial" : "normal",
+    MacUpdater: class {
+      tryInstallOnQuit = vi.fn().mockResolvedValue(false);
+      finishShutdown = vi.fn();
+    },
   }));
   vi.doMock("node:child_process", () => ({ spawn }));
-  vi.doMock("node:fs", () => ({ mkdirSync: vi.fn(), createWriteStream: () => new PassThrough(), rmSync: remove, realpathSync: (path: string) => path }));
+  const log = new PassThrough();
+  vi.doMock("node:fs", () => ({ mkdirSync: vi.fn(), createWriteStream: () => log, rmSync: remove, realpathSync: (path: string) => path }));
   vi.doMock("../../scripts/build/output-lock.js", () => ({ currentGeneration: () => "initial", startPinned: pin }));
   await import("../../electron/main.js");
   await vi.waitFor(() => { expect(child.listenerCount("exit")).toBe(1); });
-  return { app, child, question, loadURL, kill, pin, spawn, remove, generation, fetch, onSendHeaders };
+  return { app, child, question, loadURL, kill, pin, spawn, remove, generation, fetch, onSendHeaders, log };
 }
 
 it("waits for backend exit after a confirmed quit and a clean receipt", async () => {
@@ -105,6 +139,24 @@ it("replays a spawn failure raised before the backend watcher attaches", async (
   expect(decodeURIComponent(loadURL.mock.calls[1][0])).toContain("The backend could not start: spawn refused");
 });
 
+it("shows the backend stop notice while the app starts", async () => {
+  const { INCOMPLETE_STOP_NOTICE } = await import("../../src/backend/app/bootstrap/stop-limit.js");
+  const { child, loadURL } = await shell();
+  child.stderr.write(`${INCOMPLETE_STOP_NOTICE}\n`);
+  await vi.waitFor(() => { expect(loadURL).toHaveBeenCalledTimes(2); });
+  expect(decodeURIComponent(loadURL.mock.calls[1][0])).toContain(INCOMPLETE_STOP_NOTICE);
+  child.emit("exit", 1, null);
+});
+
+it("says it is saving a backup while a start makes up the one the last quit missed", async () => {
+  const { child, loadURL } = await shell();
+  child.stderr.write("[dashboard] another line\n[dashboard] finishing the last quit-time backup.\n");
+  await vi.waitFor(() => { expect(loadURL).toHaveBeenCalledTimes(2); });
+  expect(decodeURIComponent(loadURL.mock.calls[0][0])).toContain("Relay is starting");
+  expect(decodeURIComponent(loadURL.mock.calls[1][0])).toContain("Relay is saving a backup");
+  child.emit("exit", 1, null);
+});
+
 it("releases a failed spawn without waiting for an exit event", async () => {
   const { app, remove, child } = await shell(true);
   expect(remove).toHaveBeenCalledWith("shell-pin", { force: true });
@@ -124,7 +176,7 @@ it("asks about unknown activity when no backend session can report a count", asy
   const { app, question, child } = await shell();
   app.emit("window-all-closed");
   await vi.waitFor(() => { expect(question).toHaveBeenCalledWith(expect.anything(), expect.objectContaining({
-    message: "Relay could not confirm that no run is active.", defaultId: 1,
+    type: "question", message: "Quit Relay?", detail: "Relay cannot tell if a run is in progress. If one is, it stops after its current step.", defaultId: 1,
   })); });
   child.emit("exit", 1, null);
 });
@@ -146,10 +198,10 @@ it("uses the installed sidecar without pinning or rebuilding checkout resources"
 });
 
 it.each([
-  { targets: [], message: undefined },
-  { targets: [{}, {}], message: "A run is in progress." },
-  { targets: null, message: "Relay could not confirm that no run is active." },
-])("checks active runs before quitting with targets $targets", async ({ targets, message }) => {
+  { targets: [], detail: undefined },
+  { targets: [{}, {}], detail: "A run is in progress. It stops after its current step." },
+  { targets: null, detail: "Relay cannot tell if a run is in progress. If one is, it stops after its current step." },
+])("checks active runs before quitting with targets $targets", async ({ targets, detail }) => {
   const { app, child, question, fetch, onSendHeaders } = await shell();
   const origin = "http://127.0.0.1:3938";
   child.stdout.write("dashboard BFF listening on 127.0.0.1:3938\n");
@@ -158,8 +210,101 @@ it.each([
   fetch.mockResolvedValue({ ok: true, json: async () => ({ targets }) });
   app.emit("window-all-closed");
   await vi.waitFor(() => { expect(child.send).toHaveBeenCalledOnce(); });
-  expect(fetch).toHaveBeenCalledWith(origin + "/api/v1/application-lifecycle", { headers: { "x-relay-session": "fixture-session" } });
-  if (message === undefined) expect(question).not.toHaveBeenCalled();
-  else expect(question).toHaveBeenCalledWith(expect.anything(), expect.objectContaining({ message }));
+  expect(fetch).toHaveBeenCalledWith(origin + "/api/v1/application-lifecycle?quit=1", { headers: { "x-relay-session": "fixture-session" } });
+  if (detail === undefined) expect(question).not.toHaveBeenCalled();
+  else expect(question).toHaveBeenCalledWith(expect.anything(), expect.objectContaining({ detail }));
   child.emit("exit", 1, null);
+});
+
+it.each([
+  { answer: "Keep working", response: 1, stops: 0 },
+  { answer: "Quit anyway", response: 0, stops: 1 },
+])("names the run whose Mark as failed record is damaged and follows $answer", async ({ response, stops }) => {
+  const { app, child, question, fetch, onSendHeaders } = await shell();
+  const runId = "00000000-0000-4000-8000-000000000001";
+  question.mockResolvedValue({ response });
+  child.stdout.write("dashboard BFF listening on 127.0.0.1:3938\n");
+  child.emit("message", { type: "hrauto-dashboard-ready" });
+  onSendHeaders.mock.calls[0][0]({ url: "http://127.0.0.1:3938", requestHeaders: { "X-Relay-Session": "fixture-session" } });
+  fetch.mockResolvedValue({ ok: true, json: async () => ({ unreadableWriteRunId: runId }) });
+  app.emit("window-all-closed");
+  await vi.waitFor(() => { expect(question).toHaveBeenCalledExactlyOnceWith(expect.anything(), {
+    type: "warning", message: `Could not quit: the Mark as failed record for run ${runId} is damaged.`,
+    detail: "If you quit, Relay cannot open this workspace again until the record is repaired.",
+    buttons: ["Quit anyway", "Keep working"], defaultId: 1, cancelId: 1,
+  }); });
+  await vi.waitFor(() => { expect(child.send).toHaveBeenCalledTimes(stops); });
+  expect(app.exit).not.toHaveBeenCalled();
+  child.emit("exit", 1, null);
+  expect(app.exit).not.toHaveBeenCalled();
+  await vi.waitFor(() => {
+    app.emit("window-all-closed");
+    expect(app.exit).toHaveBeenCalledExactlyOnceWith(0);
+  });
+  expect(question).toHaveBeenCalledOnce();
+  expect(child.send).toHaveBeenCalledTimes(stops);
+});
+
+it("pauses the backend group only at the force deadline and reports an unavailable browser census", async () => {
+  const { app, child, kill, log } = await shell();
+  const written = vi.spyOn(log, "write");
+  vi.useFakeTimers();
+  try {
+    app.emit("window-all-closed");
+    await vi.advanceTimersByTimeAsync(299_999);
+    expect(child.send).toHaveBeenCalledOnce();
+    expect(kill).not.toHaveBeenCalled();
+    await vi.advanceTimersByTimeAsync(1);
+    expect(kill).toHaveBeenCalledExactlyOnceWith(-12345, "SIGSTOP");
+    expect(child.kill).toHaveBeenCalledExactlyOnceWith("SIGKILL");
+    child.emit("exit", null, "SIGKILL");
+    expect(written).toHaveBeenCalledWith(JSON.stringify({ code: "BROWSER_CLOSURE_UNPROVED", pid: 12345 }) + "\n");
+  } finally {
+    vi.useRealTimers();
+  }
+});
+
+it.each([false, true])("drains once on trial SIGTERM after readiness with a pending quit confirmation: %s", async pendingQuit => {
+  const platform = process.platform;
+  const resources = Object.getOwnPropertyDescriptor(process, "resourcesPath");
+  const before = process.listeners("SIGTERM");
+  const handlers = () => process.listeners("SIGTERM").filter(listener => !before.includes(listener));
+  Object.defineProperty(process, "platform", { value: "darwin" });
+  Object.defineProperty(process, "resourcesPath", { configurable: true, value: join(tmpdir(), "trial-resources") });
+  try {
+    let earlyHandlers: number | undefined;
+    const { app, child, kill, question } = await shell(false, true, async () => { earlyHandlers = handlers().length; });
+    expect(earlyHandlers).toBe(0);
+    vi.useFakeTimers();
+    const confirmation = Promise.withResolvers<{ response: number }>();
+    if (pendingQuit) {
+      question.mockReturnValueOnce(confirmation.promise);
+      app.emit("window-all-closed");
+      await vi.advanceTimersByTimeAsync(0);
+      expect(question).toHaveBeenCalledOnce();
+      expect(child.send).not.toHaveBeenCalled();
+    }
+    expect(handlers()).toHaveLength(1);
+    handlers()[0]("SIGTERM");
+    expect(handlers()).toHaveLength(1);
+    handlers()[0]("SIGTERM");
+    expect(child.send).toHaveBeenCalledExactlyOnceWith({ type: "relay-dashboard-stop" });
+    confirmation.resolve({ response: 0 });
+    await vi.advanceTimersByTimeAsync(0);
+    expect(question).toHaveBeenCalledTimes(pendingQuit ? 1 : 0);
+    expect(child.send).toHaveBeenCalledOnce();
+    expect(vi.getTimerCount()).toBe(1);
+    child.emit("message", { type: "relay-dashboard-stopped", state: "clean" });
+    expect(app.exit).not.toHaveBeenCalled();
+    child.emit("exit", 0, null);
+    expect(vi.getTimerCount()).toBe(0);
+    expect(kill).toHaveBeenCalledExactlyOnceWith(-12345, "SIGKILL");
+    await vi.waitFor(() => { expect(app.exit).toHaveBeenCalledExactlyOnceWith(1); });
+  } finally {
+    vi.useRealTimers();
+    for (const listener of handlers()) process.removeListener("SIGTERM", listener);
+    Object.defineProperty(process, "platform", { value: platform });
+    if (resources) Object.defineProperty(process, "resourcesPath", resources);
+    else Reflect.deleteProperty(process, "resourcesPath");
+  }
 });

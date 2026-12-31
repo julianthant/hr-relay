@@ -2,6 +2,7 @@ import { Field, Input, SecretField } from "../../../ds/ui.js";
 import type { useEditableSettings } from "../editor/settings-editor-model.js";
 import { formatSetting } from "../editor/settings-draft-model.js";
 import { SavingMark } from "../editor/settings-controls.js";
+import { UNIVERSITY_CREDENTIAL_LABELS } from "../editor/ui-settings-records-labels.js";
 
 type Editor = ReturnType<typeof useEditableSettings>;
 type Name = Parameters<Editor["protectedEditor"]["update"]>[0];
@@ -26,10 +27,9 @@ function CredentialInput({ name, label, value, disabled, identity, onChange }: {
     onChange={event => onChange(event.target.value)} />;
 }
 
-export function ProtectedSettingField({ editor, name, description, controlWidth = "medium", className, inDialog = false }: {
+export function ProtectedSettingField({ editor, name, controlWidth = "medium", className, inDialog = false }: {
   editor: Editor;
   name: Name;
-  description: string;
   controlWidth?: "medium" | "wide";
   className?: string;
   inDialog?: boolean;
@@ -43,11 +43,11 @@ export function ProtectedSettingField({ editor, name, description, controlWidth 
   const stored = authority.state === "available" ? authority.entries[name] : undefined;
   const value = fieldValue(name, operation, stored);
   const disabled = credentials.locked || authority.state !== "available" || editor.readProblem !== undefined;
-  const label = name === "ucpathUserId" ? "UCPath username" : row.label;
-  const field = <Field {...inDialog ? { "data-settings-path": `protected.${name}` } : {}} label={label} {...inDialog ? {} : { description }} error={credentials.errors[name]}
+  const label = UNIVERSITY_CREDENTIAL_LABELS[name] ?? row.label;
+  const field = <Field {...inDialog ? { "data-settings-path": `protected.${name}` } : {}} label={label} error={credentials.errors[name]}
     orientation={inDialog ? "vertical" : "horizontal"} controlWidth={controlWidth} className={className}
     disabled={disabled}>
-    <CredentialInput name={name} label={label} value={value} disabled={disabled} identity={`${name}:${stored?.valueId ?? "empty"}`} onChange={next => credentials.update(name, next)} />
+    <CredentialInput name={name} label={label} value={value} disabled={disabled} identity={`${name}:${stored?.valueId ?? "empty"}`} onChange={next => credentials.update(name, next, inDialog)} />
   </Field>;
   return inDialog ? field : <div data-settings-path={`protected.${name}`}>{field}<SavingMark editor={{ savingPaths: credentials.savingNames }} path={name} /></div>;
 }

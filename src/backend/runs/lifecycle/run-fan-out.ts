@@ -9,9 +9,6 @@ import type { BrowserPresentationMode, InstanceSelection, RunPriority, RunShape 
 import type { StepOmissions } from "../../../models/workflow/step-omission.js";
 import { isTerminalRunState, type RunRecord } from "../../../models/run/record.js";
 import { RunSessionRecordSchema, type RunSessionOrigin } from "../../../models/run/session.js";
-import { capturedInstantClock } from "../../../rules/time/clock.js";
-import { createNoteTimelineWriter } from "../../storage/events/note-timeline-writer.js";
-import { runSpanPath } from "../../logs/span-emitter.js";
 
 export type TargetReference = Readonly<Record<string, unknown>>;
 
@@ -81,7 +78,7 @@ export interface FanOutEnvelope {
   readonly session: Readonly<{ sessionId: string; origin: RunSessionOrigin }>;
 }
 
-export type FanOutRefusal = (message: string, refusal?: RunRecordRefusal) => never;
+export type FanOutRefusal = (message: string, refusal?: RunRecordRefusal, activeEntry?: number) => never;
 
 interface FanOutContext {
   repositories: AuthorityRepositories;
@@ -95,20 +92,13 @@ interface FanOutContext {
   versionChanges: VersionChange[];
 }
 
-function supersedeActive({ repositories, lifecycle, refuse, descriptor, envelope, now, origin, affectedTargets, versionChanges }: FanOutContext,
-  entry: PlannedRunInsert) {
+function supersedeActive({ repositories, lifecycle, refuse, descriptor, envelope, now, affectedTargets, versionChanges }: FanOutContext,
+  entry: PlannedRunInsert, ordinal: number) {
   const active = activeRunsForItem(repositories, envelope.workflow, entry.itemId);
-  const gateCorrection = envelope.sourceBound?.source.gateCorrection;
-  const supersede = descriptor.enqueue === "supersede-active" || gateCorrection !== undefined;
-  const correctionLabel = gateCorrection === undefined ? undefined
-    : descriptor.gateCorrections?.find(entry => entry.gateId === gateCorrection.gateId && entry.inputField === gateCorrection.inputField)?.label;
-  if (descriptor.enqueue === "reject-active" && !supersede && active.length > 0) {
-    refuse(
-      `${envelope.workflow} item ${entry.itemId} (${entry.matchKey}) already has an active run `
-      + `(${active[0].envelope.traceId}); nothing from ${origin} was started`,
-    );
+  if (descriptor.enqueue === "reject-active" && active.length > 0) {
+    refuse(`Entry ${ordinal} is already running, so nothing started`, undefined, ordinal);
   }
-  if (!supersede) return;
+  if (descriptor.enqueue !== "supersede-active") return;
   for (const activeRun of active) {
     const outcome = lifecycle.transition({
       commandId: lifecycleCommandId("operator-supersede", { commandId: envelope.commandId, runId: activeRun.envelope.runId }),
@@ -117,13 +107,6 @@ function supersedeActive({ repositories, lifecycle, refuse, descriptor, envelope
       lifecycle: { state: "terminal", outcome: "superseded", endedAt: now },
     });
     requireApplied(outcome, `superseding run ${activeRun.envelope.runId}`);
-    if (correctionLabel !== undefined && "run" in outcome) {
-      createNoteTimelineWriter({ repository: repositories.timelineEvents, clock: capturedInstantClock(now) }).emitRunLog({
-        workflow: activeRun.envelope.workflow, level: "step", message: `Replaced: Relay is looking up the ${correctionLabel} you entered.`,
-        address: { runId: activeRun.envelope.runId, attempt: activeRun.envelope.attempt, traceId: activeRun.envelope.traceId,
-          spanPath: runSpanPath(activeRun.envelope.traceId) },
-      }, outcome.run);
-    }
     affectedTargets.push(runTarget(activeRun.envelope.runId));
     versionChanges.push({
       target: runTarget(activeRun.envelope.runId),
@@ -208,8 +191,8 @@ export function fanOutQueuedRuns(
     );
   }
   const context = { repositories, lifecycle, refuse, descriptor, envelope, now, origin, affectedTargets, versionChanges };
-  for (const entry of planned) {
-    supersedeActive(context, entry);
+  for (const [index, entry] of planned.entries()) {
+    supersedeActive(context, entry, index + 1);
     enqueueMember(context, entry, runs, runtimeConfig);
   }
   return Object.freeze({ affectedTargets, versionChanges, runs });

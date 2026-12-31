@@ -15,18 +15,20 @@ import type { WriteSequencer, WriteSequencerContext } from "../execution/run-exe
 import { beginBoundedTask, RunnableTaskSchema, taskCtx } from "./bounded-task.js";
 import type { TransactionDriverOperation, WriteSequencerDependencies } from "./write-sequencer/write-sequencer-ports.js";
 import { observeStagedSubject, stageWritePage } from "./write-sequencer/write-staging.js";
-import { FenceLostRaceError, fenceWrite, prepareWriteFence, refuseRequestedCancellation } from "./write-sequencer/write-fence.js";
+import { FenceLostRaceError, fenceWrite, prepareWriteFence, refuseRequestedCancellation, saveNotStarted } from "./write-sequencer/write-fence.js";
 import { verifySavedEffect } from "./write-sequencer/saved-effect-verification.js";
 import { admitTransaction, validateReviewWrite } from "./write-sequencer/transaction-admission.js";
 import { executeTransactionPreview } from "./write-sequencer/transaction-preview.js";
 import { aggregateSecondaryFailure, authorityReason, PostFenceWriteFailure, requireSuccessfulCommit, unprovedTransactionLease } from "./write-sequencer/write-failure.js";
 import type { TransactionDryRunPreview } from "../../../rules/write-safety/write-safety-primitives.js";
-import { createSequencerRuntime, systemOf } from "./write-runtime.js";
+import { cancelledProofServices, createSequencerRuntime, systemOf } from "./write-runtime.js";
 import type { SequencerRuntime } from "./write-runtime.js";
 
 export { assertMintedMutationCapability as assertSequencerMintedMutationCapability };
 
 export { WriteParkedError };
+export { refuseOpenSubjectWrite } from "./write-sequencer/open-subject-write.js";
+export const cancelledSaveProof = cancelledProofServices();
 
 export class StagedPageDiscardedError extends Error {
   constructor(message: string) {
@@ -154,7 +156,7 @@ async function invokeFencedCommit(execution: CommitExecution, fence: PreparedFen
   const { runtime: { deps, steps }, plan, lease: [, ownership] } = execution;
   const { preserveTaskFailure, reportDiagnosticFailure, startTaskStep } = steps;
   const { admission, assertProbeFresh } = plan;
-  const { input: { context, commitContract }, identity: { keyDigest }, ready: { expectedVersion: refenceExpectedVersion } } = admission;
+  const { input: { context, commitContract, commitInput }, identity: { system, key, keyDigest }, ready: { expectedVersion: refenceExpectedVersion, absence } } = admission;
   const { intentRecord, attemptRecord } = fence;
   const recordCommitFinish = startTaskStep(context, "commit");
   let fencedRecord: WriteIntentRecord;
@@ -165,9 +167,9 @@ async function invokeFencedCommit(execution: CommitExecution, fence: PreparedFen
         ? ownership.signal.reason
         : new Error(`${commitContract.id} was cancelled before its write fence`);
     }
-    refuseRequestedCancellation(deps, context);
     fencedRecord = fenceWrite(deps, {
-      context, intentRecord, attemptRecord, refenceExpectedVersion, keyDigest, assertProbeFresh,
+      context, intentRecord, attemptRecord, refenceExpectedVersion, keyDigest, absence, assertProbeFresh,
+      subjectWrite: { commitContract, commitInput, system, key },
     });
   } catch (error) {
     rethrowIfOwnerLost(error);
@@ -324,8 +326,8 @@ function requireFreshProbe(deps: WriteSequencerDependencies, node: StagingAdmiss
 
 function handleLeaseFailure(runtime: SequencerRuntime, plan: CommitPlan, custody: CommitCustody, error: unknown) {
   const { settlement, settledWriteReuse } = runtime;
-  const { deliverCommitEnd, admission: { input: { context, commitContract, commitInput }, identity: { keyDigest } } } = plan;
-  const { retainedIntent } = custody;
+  const { deliverCommitEnd, admission: { input: { context, commitContract, commitInput }, identity: { keyDigest }, ready } } = plan;
+  const { retainedIntent, commitEnd } = custody;
 
   if (retainedIntent === undefined) rethrowIfOwnerLost(error);
   if (error instanceof PostFenceWriteFailure) {
@@ -351,7 +353,7 @@ function handleLeaseFailure(runtime: SequencerRuntime, plan: CommitPlan, custody
       { cause: error },
     );
   }
-  throw error;
+  throw ready.absence === undefined || commitEnd !== undefined ? error : saveNotStarted(commitContract.id, error);
 }
 
 function transactionTasks(requireTask: SequencerRuntime["requireTask"], { node, commitContract, prepareContract }: StagingAdmission["input"]) {

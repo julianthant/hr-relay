@@ -5,6 +5,9 @@ export interface CommandRecoveryEntry {
   readonly detail?: string;
 }
 
-/** Shared by the sticky toast and its Priority notification so both name the command the same way. */
 export const recoveryTitle = (entry: CommandRecoveryEntry) => `${entry.label.replace(/ requested$/u, "")}: outcome unknown`;
 export const recoveryDetail = (entry: CommandRecoveryEntry) => `${entry.targets.length} ${entry.targets.length === 1 ? "run" : "runs"}`;
+export const recoveryToastTitle = (entry: CommandRecoveryEntry) => {
+  const action = entry.label.replace(/ requested$/u, "").replace(/ run$/iu, "");
+  return entry.targets.length === 0 ? `${action} not confirmed yet` : `${action} not confirmed for ${recoveryDetail(entry)}`;
+};

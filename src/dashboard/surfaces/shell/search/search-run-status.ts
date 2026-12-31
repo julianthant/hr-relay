@@ -1,7 +1,11 @@
 import { DISPLAY_STATUS_LABELS, queueDisplayOf } from "../../../../models/dashboard/status-vocabulary.js";
 import { NEEDS_DUO_LABEL, STARTING_LABEL, isNeedsDuo, isStarting, type QueueSurfaceWire } from "../../queue/queue-model.js";
 
-export const UNOPENABLE_RUN_TAG = "Can't open";
+export const UNOPENABLE_RUN_TAG = "Cannot open";
+
+export function queueStatusMark(row: QueueSurfaceWire) {
+  return { status: isNeedsDuo(row) ? "waiting" as const : queueDisplayOf(row.status), paused: row.pauseControl?.state === "paused" };
+}
 
 export function queueStatusWord(row: QueueSurfaceWire): string {
   if (isNeedsDuo(row)) return NEEDS_DUO_LABEL;

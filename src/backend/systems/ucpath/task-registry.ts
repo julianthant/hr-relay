@@ -1,4 +1,5 @@
 import { personnelTasks } from "./personnel-tasks.js";
+import { oathTasks } from "./oath-tasks.js";
 import { defineBrowserStore } from "../../../workflow-kit/task-registry.js";
 import { ucpathDriver } from "./driver-declaration.js";
 import { ucpathSession } from "./session-provider.js";
@@ -17,6 +18,7 @@ import { readTransactionFindingsTask } from "./tasks/read-transaction-findings.j
 import { readTransactionEmployeeTask } from "./tasks/read-transaction-employee.js";
 import { readExactTransactionTask } from "./tasks/read-exact-transaction.js";
 import { verifyTerminationFilingPresentTask } from "./tasks/verify-termination-filing-present.js";
+import { searchTransactionsTask } from "./tasks/search-transactions.js";
 
 export const ucpathStore = defineBrowserStore(
   "ucpath",
@@ -24,6 +26,7 @@ export const ucpathStore = defineBrowserStore(
   ucpathSession,
   {
     ...personnelTasks,
+    ...oathTasks,
     searchPersonOrg: searchPersonOrgTask,
     searchPersonOrgAssignments: searchPersonOrgAssignmentsTask,
     readJobSummary: readJobSummaryTask,
@@ -36,6 +39,7 @@ export const ucpathStore = defineBrowserStore(
     readTransactionFindings: readTransactionFindingsTask,
     readTransactionEmployee: readTransactionEmployeeTask,
     readExactTransaction: readExactTransactionTask,
+    searchTransactions: searchTransactionsTask,
     probePendingTerminations: matchPendingTerminationsTask,
     preparePendingTerminationSweep: stagePendingTerminationSweepTask,
     clearPendingTerminations: deletePendingTerminationsTask,

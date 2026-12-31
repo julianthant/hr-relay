@@ -209,6 +209,29 @@ describe("shared body interactions", () => {
     assert.equal(currentSecret().type, "password");
   });
 
+  it("keeps a secret shown while it is typed and hidden when a replaced value comes back", async () => {
+    mount(createElement(SecretHarness));
+    const press = async (text: string) => {
+      const button = [...(host?.querySelectorAll("button") ?? [])].find((entry) => entry.textContent === text);
+      assert.ok(button);
+      await act(async () => button.click());
+    };
+    await press("Change identity");
+    await act(async () => revealButton().click());
+    await press("Change value");
+    await press("Change identity");
+    assert.equal(currentSecret().value, "secret-fallback");
+    assert.equal(currentSecret().type, "password");
+
+    await act(async () => revealButton().click());
+    await act(async () => {
+      Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")?.set?.call(currentSecret(), "secret-typed");
+      currentSecret().dispatchEvent(new Event("input", { bubbles: true }));
+    });
+    assert.equal(currentSecret().value, "secret-typed");
+    assert.equal(currentSecret().type, "text");
+  });
+
   it("moves ranked entries by keyboard and drag to adjacent and final positions", async () => {
     mount(createElement(RankedHarness));
     await act(async () => {

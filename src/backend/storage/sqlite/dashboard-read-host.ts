@@ -1,3 +1,4 @@
+import { sha256Hex } from "../../../rules/validation/sha256.js";
 import { Worker } from "node:worker_threads";
 import { workerBootstrapEnvironment } from "../../../models/config/secrets.js";
 import { systemClock, type Clock } from "../../../rules/time/clock.js";
@@ -12,14 +13,13 @@ import { backendEntry, workerExecArgv } from "../../app/host/backend-entry.js";
 import { definitions, laneGate, ReadLaneClosedError, ReadLaneReadError, ReadLaneRestartedError, ReadLaneStartError, ReadSupersededError, ReplySchema,
   type LaneReadDefinition, type LaneReadMessage, type LaneReply, type LaneRequest, type ReadPosition } from "./dashboard-read-protocol.js";
 import { DashboardCheckpointHost, type WAL_CHECKPOINT_DEFAULTS, type WalCheckpointAttempt } from "./dashboard-read-checkpoint-host.js";
-import { createModelConnection } from "./read-model/model-connection.js";
+import { createModelConnection, type RunViewWarmer } from "./read-model/model-connection.js";
 import type { ReadModel } from "./read-model/read-model.js";
 import { closeReadLane, createLaneActivity } from "./dashboard-read-lane-close.js";
 import { prepareReadLaneStart, readLaneSourceIdentity, type ReadLaneName, type ReadLaneStart } from "./read-lane-admission.js";
-
-export { defineLaneRead, ReadLaneClosedError, ReadLaneReadError, ReadLaneRestartedError, ReadLaneStartError, ReadSupersededError } from "./dashboard-read-protocol.js";
+export { defineLaneRead, ReadLaneClosedError, ReadLaneReadError, ReadLaneRestartedError, ReadLaneStartError, ReadSupersededError, RequestSchema } from "./dashboard-read-protocol.js";
 export type { LaneReadContext, LaneReadDefinition, LaneWarmContext, ReadPosition } from "./dashboard-read-protocol.js";
-
+const requestKey = (name: string, key: string) => name === "activity" ? sha256Hex(key) : key;
 const { GATE_FLAG, GATE_LENGTH, laneIndex, readingAt } = laneGate;
 const LANE_RESTART_LIMIT = 3;
 export { WAL_CHECKPOINT_DEFAULTS } from "./dashboard-read-checkpoint-host.js";
@@ -39,7 +39,7 @@ export interface DashboardReadOptions {
   readonly initialSnapshot?: true;
 }
 
-export interface DashboardReadLanes {
+export interface DashboardReadLanes extends Partial<RunViewWarmer> {
   readonly ready: Promise<void>;
   readonly model?: ReadModel;
   refreshModel?(): void;
@@ -229,14 +229,14 @@ export function createDashboardReadHost(input: Readonly<{ admission: RuntimeAdmi
   }
   const failLane = (lane: Lane, failure: Error) => {
     lane.failure = failure;
-    if (lane.name === "model") model?.detach("degraded");
+    if (lane.name === "model") model?.detach("degraded", failure);
     lane.initialReady.reject(failure);
     if (lane.name === "navigation") { checkpoint.release(); failDeferredLanes(failure); }
     for (const request of lane.held.splice(0)) settleRequest(request, { error: failure });
   };
 
   const recoverExited = (lane: Lane, cause: Error) => {
-    if (lane.name === "model") model?.detach(closing ? "degraded" : "rebuilding");
+    if (lane.name === "model") model?.detach(closing ? "degraded" : "rebuilding", cause);
     Atomics.store(gate, readingAt(lane.index), 0);
     Atomics.notify(gate, readingAt(lane.index));
     if (lane.name === "navigation") {
@@ -338,7 +338,7 @@ export function createDashboardReadHost(input: Readonly<{ admission: RuntimeAdmi
   ready.catch(() => {});
   return Object.freeze({
     ready,
-    ...(model === undefined ? {} : { model: model.readModel, refreshModel: () => model.tick() }),
+    ...(model === undefined ? {} : { model: model.readModel, refreshModel: () => model.tick(), warmRunViews: model.warmRunViews }),
     read<Args>(definition: LaneReadDefinition<Args, unknown>, args: Args, options: DashboardReadOptions = {}): Promise<DashboardReadReply> {
       if (closing) return Promise.reject(new ReadLaneClosedError());
       const registered = definitions.get(definition.id);
@@ -356,7 +356,7 @@ export function createDashboardReadHost(input: Readonly<{ admission: RuntimeAdmi
       const signal = options.signal;
       const onAbort = () => { detach(request, signal?.reason instanceof Error ? signal.reason : new Error("read-aborted")); };
       const request: LaneReadRequest = { id: ++messageId, dispatchSeq: ++dispatchSeq, lane, definition: registered, priority, args: parsed,
-        key: canonicalJsonStringify({ lane: lane.name, read: registered.id, args: parsed }), processRevision, processFacts,
+        key: requestKey(registered.name, canonicalJsonStringify({ lane: lane.name, read: registered.id, args: parsed })), processRevision, processFacts,
         slot: options.slot === undefined ? undefined : canonicalJsonStringify(options.slot), settle: Promise.withResolvers(),
         release: () => signal?.removeEventListener("abort", onAbort), waiting: true, postedSeq: undefined };
       if (signal?.aborted === true) { onAbort(); return request.settle.promise; }

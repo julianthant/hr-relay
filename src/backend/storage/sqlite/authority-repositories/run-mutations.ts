@@ -54,8 +54,9 @@ function resume(connection: RunMutationConnection, input: unknown): Mutation {
     if (current.lifecycle.state !== "parked-gate" && current.lifecycle.state !== "parked-write") {
       throw new Error(`run ${request.runId} is ${current.lifecycle.state}; only a parked run resumes`);
     }
+    const { cancelRequested: _stop, cancelSummary: _summary, ...resumingWrite } = current;
     return RunRecordSchema.parse({
-      ...current,
+      ...(current.lifecycle.state === "parked-write" ? resumingWrite : current),
       envelope: { ...current.envelope, startAt: request.startAt },
       lifecycle: { state: "queued" },
     });
@@ -161,9 +162,7 @@ function injectCheckpointPatches(connection: RunMutationConnection, input: unkno
   });
 }
 
-/** The guarded run mutations: lifecycle moves, cancellation, pause and the envelope edits a resting run accepts. */
 export function createRunMutationRepository(connection: RunMutationConnection): RunMutationRepository {
-  // Typed before freezing so each arrow takes its parameter types from the contract.
   const repository: RunMutationRepository = {
     transition: input => transition(connection, input),
     requeue: input => requeue(connection, input),
