@@ -34,7 +34,11 @@ function watchRow(day: string, rowStatus: () => RowStatus): HeldDay {
   };
   const observer = new MutationObserver(note);
   observer.observe(document.body, { subtree: true, childList: true, attributes: true, characterData: true });
-  return { day, shown, stop: () => { note(); observer.disconnect(); } };
+  const stop = (): void => {
+    note();
+    observer.disconnect();
+  };
+  return { day, shown, stop };
 }
 
 function withheldAfterHold(response: Response, watch: DayStreamWatch): Response {
