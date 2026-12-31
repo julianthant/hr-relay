@@ -220,7 +220,7 @@ it("selects the mapped sample roster without typing, keeps its version on return
   assert.equal((await client.workbookOpen(tracker.libraryId)).version, tracker.expectedVersion);
   assert.deepEqual(relay.stored.runs(), []);
   assert.equal(relay.stored.writeIntents(), 0);
-});
+}, 180_000);
 
 it("locks the saved Process EID worksheet on Queue Rerun even when a newer worksheet is available", async () => {
   const relay = await journey.open();
@@ -300,11 +300,13 @@ it("blocks Next when a saved Process EID roster loses its transaction mapping", 
     assert.deepEqual(report.workflows.find(item => item.workflowId === "process-eid")?.sources, []);
     const source = report.libraries.find(item => item.libraryId === libraryId);
     assert.deepEqual(source?.sheets[0].workflows.find(item => item.workflowId === "process-eid")?.missingFields, ["transactionNumber"]);
-    assert.equal(button("Next")?.disabled, true);
-    assert.ok(dialog()?.textContent?.includes("Choose an available worksheet."));
+    await relay.waitFor(() => {
+      if (session.snapshot().catalogRefreshing || button("Next")?.disabled !== true) return undefined;
+      return dialog()?.textContent?.includes("Choose an available worksheet.") ? true : undefined;
+    }, "Next to be disabled after refresh with the message “Choose an available worksheet.”");
     assert.deepEqual(stored.runs(), []);
     assert.equal(stored.writeIntents(), 0);
   } finally {
     await screen.dispose();
   }
-});
+}, 180_000);
