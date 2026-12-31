@@ -554,6 +554,12 @@ unavailable access. It wraps and scrolls in place when it is long. A command err
 input refusal and a plan refusal that names no entry are cut to one line and open their full text when
 pressed. A plan refusal that names an entry cuts only the name and shows it whole in a tooltip.
 
+While dashboard access or the command binding is read-only, the PDF input in Start run opens no file picker and
+reads or uploads no chosen or dropped file. A sample says “Sample dashboard is read-only.” once inside that input, where
+“Drop PDFs here” otherwise stands. Loading access shows no notice, and an unavailable environment keeps its footer notice.
+Add PDFs carries the reason as its accessible description. The References menu stays usable. A change of access replaces
+the command scope, so it stops a file read or upload and clears its Retry, the chosen PDFs and their launch choices.
+
 The Start run text editor links its refusal in the footer to the field and marks it invalid until the entry is
 corrected or removed. Employee ID and Kuali document number guidance comes from the declared
 entry pattern. In a mixed list, the preview marks each refused identifier row and keeps the other
