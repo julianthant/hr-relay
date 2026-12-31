@@ -32,7 +32,7 @@ function accessNotice({ readOnlyReason, state }: Checks, { gates }: Gates, { onL
   if (readOnlyReason === READ_ONLY_REASONS.unavailable) return { sentence: readOnlyReason };
   const sample = readOnlyReason === undefined ? state.state === "sample-read-only" : readOnlyReason === READ_ONLY_REASONS.sample;
   const blockedHere = gates.checksBlocked && (onLastStage || showChecks);
-  const specific = footer.stageHint !== null || footer.failedChecks !== undefined || expiredPlan;
+  const specific = footer.stageHint !== null || footer.failedChecks !== undefined || onLastStage && expiredPlan;
   return sample && blockedHere && !specific ? { sentence: READ_ONLY_REASONS.sample } : null;
 }
 
