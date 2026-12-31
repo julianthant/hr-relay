@@ -625,7 +625,7 @@ A test's presence does not establish a current pass or external availability.
 ### 7.1 Concurrency evidence
 
 Overlap and soak tests sample claims during multiple worker loops over one database. They assert
-one active run per worker and simultaneous fleet work. Final counts cannot prove either invariant.
+one active run per worker and simultaneous work across workers. Final counts cannot prove either invariant.
 [Guards and tests](guards-and-tests.md) owns commands and gate policy.
 
 ## 10. Credential-wide Duo lease

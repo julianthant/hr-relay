@@ -1,6 +1,6 @@
 # Production release
 
-Subaru runs this on the operator’s go, from a checkout containing this tooling on the release Mac. Use an authenticated GitHub CLI account permitted to merge the production promotion and create releases. The release command deploys to the clean worktree at `~/Projects/hr-relay-production`. Fleet and agents use `~/Projects/hr-relay` on `development`. That worktree needs its own ignored `config/test-data.local.json`, a regular file with mode 0600, because the release's `person-lookup-canary` check reads it from that checkout only.
+Only the operator runs this from a checkout containing this tooling on the release Mac. Use an authenticated GitHub CLI account permitted to merge the production promotion and create releases. The release command deploys to the clean worktree at `~/Projects/hr-relay-production`. Keep `~/Projects/hr-relay` on `development`. That worktree needs its own ignored `config/test-data.local.json`, a regular file with mode 0600, because the release's `person-lookup-canary` check reads it from that checkout only.
 
 ```sh
 npm run release -- <staging-to-main PR number> --dry-run
@@ -78,4 +78,4 @@ Open `http://127.0.0.1:3938` and confirm the workspace opens directly before upd
 Keep the old launch setup until then. To undo the worktree move, quit the dashboard and confirm
 shutdown and backup. Resume from the original checkout only if it still holds the same release
 and that release supports the current storage format. If custody or compatibility is uncertain,
-keep Relay stopped for forward recovery. Never switch the Fleet checkout away from development.
+keep Relay stopped for forward recovery. Never switch the development checkout away from development.
