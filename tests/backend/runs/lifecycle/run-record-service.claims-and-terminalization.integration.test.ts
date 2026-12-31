@@ -1,3 +1,8 @@
+import { readableWorkflowDescriptor } from "../../../../src/backend/app/registries/workflow-descriptors.js";
+import { ONBOARDING_INPUT_EXAMPLE, OnboardingCanonicalValueSchema, OnboardingInput } from "../../../../src/models/workflows/onboarding/input.js";
+import { deriveSchemaHash } from "../../../../src/models/validation/schema-bound-value.js";
+import type { RunRecord } from "../../../../src/models/run/record.js";
+import { seedHistoricalRun } from "../../../support/fixtures/historical-run.js";
 import { isOwnerLost, requireLifecycleApplied, RunRecordService } from "../../../../src/backend/runs/lifecycle/run-record-service.js";
 import { AuthorityDatabase } from "../../../../src/backend/storage/sqlite/authority-database.js";
 import { boundProfileCredentials } from "../../../support/helpers/admission-fixture.js";
@@ -180,6 +185,58 @@ describe("canonical run-record service", () => {
       endedAt: clock.now().toISOString() }, childDescriptor).state, "applied");
     assert.deepEqual(database.authority.dependencies.readiness(blocked.envelope.runId, "join"), { state: "ready" });
     assert.equal(database.authority.dependencies.readiness(blocked.envelope.runId, "cancel").state, "ready");
+  });
+
+  it("skips an older launch-held Onboarding run and claims same-priority eligible work in order", async () => {
+    const { database, clock, request, runtimeConfig, root } = await fixture();
+    const descriptor = readableWorkflowDescriptor("onboarding");
+    assert.ok(descriptor);
+    const workflow = descriptor.id;
+    const worker = (poolIndex: number) => testAdmittedWorker(database, clock, {
+      path: join(root, "state.db"), workflow, poolIndex, browserSystems: ["crm", "ucpath", "i9"],
+    }).workerId;
+    const firstWorker = worker(1), secondWorker = worker(2);
+    const lifecycle = new RunRecordService({ database, clock, ids: { uuid: randomUUID },
+      resolveDescriptor: readableWorkflowDescriptor, publishQueued: () => assert.fail("claim cannot enqueue a run") });
+    const enqueue = (mode: "new-hire" | "rehire", dryRun: boolean) => {
+      const raw = { ...ONBOARDING_INPUT_EXAMPLE, mode };
+      return seedHistoricalRun(database, clock, { ...request, commandId: randomUUID(), code: descriptor.code, workflow, dryRun,
+        descriptorVersion: descriptor.version, contractFingerprint: descriptor.contractFingerprint,
+        resolvedInstance: { crm: "prod", ucpath: "prod", i9: "prod" },
+        input: { raw, ingressSchemaHash: deriveSchemaHash(OnboardingInput, "input"),
+          parsed: { schemaHash: deriveSchemaHash(OnboardingCanonicalValueSchema, "output"),
+            value: OnboardingCanonicalValueSchema.parse(raw), protectedBindings: [] } },
+      });
+    };
+    const held = enqueue("new-hire", false);
+    clock.advanceWall(1000);
+    const rehire = enqueue("rehire", false);
+    clock.advanceWall(1000);
+    const preview = enqueue("new-hire", true);
+    assert.equal(rehire.envelope.priority, held.envelope.priority);
+    assert.equal(preview.envelope.priority, held.envelope.priority);
+    const claim = (workerId: string, admit: (run: RunRecord) => void) =>
+      lifecycle.claimNext({ commandId: randomUUID(), workflow, workerId, runtimeConfig }, admit);
+    const refused = new Error("synthetic final admission refusal");
+    assert.throws(() => claim(firstWorker, run => {
+      assert.equal(run.envelope.runId, rehire.envelope.runId);
+      throw refused;
+    }), error => error === refused);
+    assert.deepEqual(database.authority.runs.get(rehire.envelope.runId), rehire);
+    for (const [workerId, expected] of [[firstWorker, rehire], [secondWorker, preview]] as const) {
+      const claimed = requireLifecycleApplied(claim(workerId, run => assert.equal(run.envelope.runId, expected.envelope.runId)));
+      assert.deepEqual(claimed.envelope, expected.envelope);
+      assert.equal(claimed.claimGeneration, expected.claimGeneration + 1);
+      assert.ok(claimed.lifecycle.state === "claimed");
+      assert.equal(claimed.lifecycle.workerId, workerId);
+    }
+    const runId = held.envelope.runId;
+    assert.deepEqual(lifecycle.read(runId), { state: "present", disposition: "live", run: held });
+    const cancelled = requireLifecycleApplied(lifecycle.transition({ commandId: randomUUID(), runId, expectedVersion: held.version,
+      lifecycle: { state: "terminal", outcome: "cancelled", endedAt: clock.now().toISOString() } }));
+    assert.ok(cancelled.lifecycle.state === "terminal");
+    assert.equal(cancelled.lifecycle.outcome, "cancelled");
+    assert.equal(cancelled.claimGeneration, held.claimGeneration);
   });
 
   it("admits ordinary Person Lookup and refuses an unsupported preview before reservation", async () => {
