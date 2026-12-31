@@ -634,8 +634,8 @@ runtime status and protected-setting presence only. The backend authenticates an
 learn presence, then discards its values; an unavailable, invalid or conversion-held record is served as `unknown`. An unproved source
 closure, a credential store of another owner or a superseded workspace fails the read. Account editing reads its own document. Missing readiness with deferred preparation holds
 the OCR connection check until preparation starts. Both commands require a confirmed installed
-environment, even when the readiness read returns an installed report. The typed sample response
-displays its reason. An unknown workflow still fails the read.
+environment, even when the readiness read returns an installed report. For the typed sample response,
+Start and Rerun show the dashboard's own read-only sentence, never the served reason. An unknown workflow still fails the read.
 One-click Rerun requires installed access from the original click through submission.
 Losing access or opening Settings ends automatic launch. Returning to the dialog requires
 an explicit Start and a fresh provider check when the run needs OCR.
