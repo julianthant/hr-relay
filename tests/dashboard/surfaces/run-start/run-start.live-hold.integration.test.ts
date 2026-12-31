@@ -1,7 +1,7 @@
 // @vitest-environment jsdom
 import assert from "node:assert/strict";
 import { act, createElement } from "react";
-import { afterEach, it } from "vitest";
+import { afterEach, it, vi } from "vitest";
 import type { DashboardClient } from "../../../../src/dashboard/client/index.js";
 import { DashboardAccessContext } from "../../../../src/dashboard/state/client-context-model.js";
 import type { DashboardAccess } from "../../../../src/dashboard/state/dashboard-access-model.js";
@@ -9,17 +9,20 @@ import type { RunStartWorkflow } from "../../../../src/dashboard/surfaces/run-st
 import { buildWorkflowCatalog } from "../../../../src/dashboard/surfaces/workflows/workflow-catalog-model.js";
 import { RerunValuesSnapshotSchema } from "../../../../src/models/dashboard/rerun-values.js";
 import { RerunWarningRequestSchema, RerunWarningWireSchema } from "../../../../src/models/dashboard/rerun-warning.js";
-import { StartPlanRequestSchema } from "../../../../src/models/dashboard/start-plan.js";
+import { StartPlanRequestSchema, StartPlanWireSchema } from "../../../../src/models/dashboard/start-plan.js";
 import { CommandResultSchema, type CommandResult } from "../../../../src/rules/commands/commands.js";
 import { RUN_DIALOG_RERUN_SOURCE } from "../../../support/fixtures/dashboard/run-dialog-story-fixtures.js";
 import { servedFixtureSources } from "../../../support/helpers/dashboard/mock-world/workflow-composition.js";
 import { descriptor, h, planFor, settleAll, settleLong, snapshot, typed } from "./run-start.dialog-plan.js";
 
-afterEach(h.cleanup);
+afterEach(async () => {
+  await h.cleanup();
+  vi.useRealTimers();
+});
 
 const REASON = "Oath Upload requires a dry run";
-const STOP = "Stops before signer Save and inquiry submission";
-const NEW_DRY_RUN = "This rerun stays live. For a dry run, use Start run and turn on Dry run";
+const STOP = "Relay stops before saving the signature date or submitting the inquiry.";
+const NEW_DRY_RUN = "To switch to a dry run, use Start run and turn on Dry run.";
 const UNSUPPORTED = "Dry run is unavailable for this workflow";
 const SAMPLE = "Sample dashboard is read-only.";
 
@@ -30,6 +33,7 @@ const heldWithoutDryRun: RunStartWorkflow = { ...held,
 const sourceOf = (dryRun: boolean) => RerunValuesSnapshotSchema.parse({ ...snapshot, source: { ...snapshot.source, outcome: "done", dryRun } });
 const catalogOf = (workflow: RunStartWorkflow) => buildWorkflowCatalog([workflow], servedFixtureSources([workflow]));
 const alerts = () => [...document.querySelectorAll('.launch-dialog [role="alert"]')].map(notice => notice.textContent);
+const offersLive = () => h.buttons().some(button => h.buttonName(button).startsWith("Start live run"));
 
 type Rerun = Readonly<{ dryRun: boolean; inOneClick: boolean }>;
 async function open(workflow: RunStartWorkflow, options: Readonly<{ served?: Partial<DashboardClient>; rerun?: Rerun; access?: DashboardAccess }> = {}) {
@@ -80,8 +84,8 @@ it("explains the hold on Input and at review, then starts only the chosen dry ru
   await review();
   assert.deepEqual([times(REASON), times(STOP)], [1, 1]);
   assert.equal(dryRunSwitch().checked, false);
-  assert.equal(dialog.disabled("Start live run"), true);
-  await dialog.press("Start live run");
+  assert.deepEqual([dialog.disabled("Start run"), offersLive()], [true, false]);
+  await dialog.press("Start run");
   assert.equal(await dialog.enter({ on: document.body }), false);
   assert.deepEqual([plans, commands], [[], []]);
 
@@ -127,9 +131,9 @@ it.each([true, false])("stops a live rerun before any request and names the way 
   const { dialog, plans, commands, warningChecks, times } = await open(held, { rerun: { dryRun: false, inOneClick } });
   await settleLong();
   assert.deepEqual([times(REASON), times(NEW_DRY_RUN), times(STOP)], [1, 1, 0]);
-  const action = inOneClick ? "Start live run" : "Next";
+  const action = inOneClick ? "Start run" : "Next";
   assert.equal(dialog.stage(), inOneClick ? "Start" : "Steps");
-  assert.equal(dialog.disabled(action), true);
+  assert.deepEqual([dialog.disabled(action), offersLive()], [true, false]);
   await dialog.press(action);
   assert.equal(await dialog.enter({ on: document.body }), false);
   assert.deepEqual([plans, commands, warningChecks], [[], [], []]);
@@ -166,14 +170,14 @@ it("drops a pending live plan when the hold arrives and starts nothing when it l
   await review();
   assert.equal(times(REASON), 0);
   await dialog.press("Start live run");
-  assert.equal(asked, 1);
+  assert.deepEqual([asked, offersLive()], [1, true]);
 
   await dialog.rerender({ catalog: catalogOf(held) });
   await act(async () => { pending.resolve(); });
   await settleLong();
   assert.deepEqual([times(REASON), times(STOP)], [1, 1]);
   assert.equal(dryRunSwitch().checked, false);
-  assert.equal(dialog.disabled("Start live run"), true);
+  assert.deepEqual([dialog.disabled("Start run"), offersLive()], [true, false]);
 
   await dialog.rerender({ catalog: catalogOf(typed) });
   await settleLong();
@@ -198,7 +202,55 @@ it("does not rebuild an expired live plan once the hold has arrived", async () =
   await settleLong();
   assert.deepEqual(plans, [false]);
   assert.equal(times(STOP), 1);
-  assert.equal(dialog.disabled("Start live run"), true);
+  assert.deepEqual([dialog.disabled("Start run"), offersLive()], [true, false]);
+});
+
+it("sends no live start when the hold arrives while Relay looks up an earlier start", async () => {
+  vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+  const tick = (ms: number) => act(async () => { await vi.advanceTimersByTimeAsync(ms); });
+  const lookup = Promise.withResolvers<void>();
+  const plans: boolean[] = [], commands: unknown[] = [];
+  let lookedUp = 0;
+  const { dialog, times, review } = await open(typed, { served: {
+    submitStartPlan: async request => {
+      const plan = planFor(request);
+      plans.push(plan.dryRun);
+      return StartPlanWireSchema.parse({ ...plan, startPlanId: `5a000000-0000-4000-8000-00000000000${String(plans.length)}` });
+    },
+    executeCommand: async command => {
+      commands.push(command);
+      throw new Error("connection lost");
+    },
+    startCommandResult: async () => {
+      if (plans.length === 2) {
+        lookedUp += 1;
+        await lookup.promise;
+      }
+      return { state: "unavailable" };
+    },
+  } });
+  await review();
+  await dialog.press("Dry run");
+  await dialog.press("Start dry run");
+  await settleAll();
+  await tick(3_000);
+  assert.equal(commands.length, 1);
+  assert.equal(dialog.disabled("Start dry run"), false);
+
+  await dialog.press("Dry run");
+  await dialog.press("Start live run");
+  await settleAll();
+  await tick(0);
+  assert.deepEqual([plans, lookedUp, offersLive()], [[true, false], 1, true]);
+
+  await dialog.rerender({ catalog: catalogOf(held) });
+  assert.deepEqual([dialog.disabled("Start run"), offersLive()], [true, false]);
+  await act(async () => { lookup.resolve(); });
+  await settleAll();
+  await tick(0);
+  assert.deepEqual([plans, commands.length, lookedUp], [[true, false], 1, 1]);
+  assert.deepEqual([times(REASON), times(STOP), dryRunSwitch().checked], [1, 1, false]);
+  assert.deepEqual([dialog.disabled("Start run"), offersLive()], [true, false]);
 });
 
 it("keeps the sample and spreadsheet explanations separate from the hold", async () => {
