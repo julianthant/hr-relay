@@ -28,6 +28,15 @@ function shownName(served: WorkspaceDay["served"], surface: QueueSurfaceWire): s
   return cardTitle(surface, soloMember(surface, membersOf.get(surface.runId) ?? [], membersOf));
 }
 
+export function rerunSourceName(served: WorkspaceDay["served"], source: WorkspaceLaunch["controller"]["rerunSource"]): string | undefined {
+  if (source === undefined) return undefined;
+  const row = rowOf(served, source.runId);
+  if (row === undefined || Number(row.rowRevision) !== source.expectedVersion) return undefined;
+  if (source.traceId !== undefined && source.traceId !== String(row.traceId)) return undefined;
+  const name = shownName(served, row);
+  return name === QUEUED_EVENT_TITLE ? undefined : name;
+}
+
 type RunActionInput = Readonly<{ commandScope: WorkspaceScope; commands: WorkspaceCommands; dayView: WorkspaceDay; rows: WorkspaceRows; workflow: WorkspaceWorkflow;
   navigation: WorkspaceNavigation; launch: WorkspaceLaunch; toast: ShowToast }>;
 type CommandSource = "queue" | "run-detail";
@@ -35,6 +44,7 @@ type ScopedCommand = PendingCommand & { readonly scope: CommandExecutionScope; r
 type ScopedRename = PendingRename & { readonly scope: CommandExecutionScope };
 type NavigationAction = Extract<ActionDescriptorWire, { kind: "navigation" }>;
 
+const QUEUED_EVENT_TITLE = "Run queued";
 const RUN_NOT_SHOWN = Object.freeze({ tone: "danger", title: "Open the day that run is on to rename it" } as const);
 
 const rowOf = (served: WorkspaceDay["served"], runId: string): QueueSurfaceWire | undefined => served?.queueSurfaces.find(row => String(row.runId) === runId);
@@ -82,7 +92,7 @@ function useNavigationAction(
     }
     const row = rowOf(served, target.runId);
     openRerun({ ...RerunValuesRequestSchema.parse({ runId: target.runId, expectedVersion: navigate.expectedVersion }),
-      ...(row === undefined ? {} : { label: row.title, traceId: String(row.traceId) }) }, undefined, row?.status === "done");
+      ...(row === undefined ? {} : { traceId: String(row.traceId) }) }, undefined, row?.status === "done");
   }, [served, selectRun, openRerun, rerunInOneClick, setAside, toast]);
 }
 

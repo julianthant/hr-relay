@@ -62,8 +62,8 @@ function retrySourceOf({ view, sending, send }: Lifecycle): (() => void) | null 
   return view.source.kind === "rerun" && view.source.load.state === "failed" && view.source.load.retryable && !sending ? () => send({ type: "retry-source" }) : null;
 }
 
-function dialogDescription({ isRerun, workflow }: Lifecycle, rerun: RunStartDialogProps["rerun"]): string {
-  if (isRerun) return [workflow?.label, rerun?.source.label].filter(Boolean).join(" · ");
+function dialogDescription({ isRerun, workflow }: Lifecycle, rerunName: string | undefined): string {
+  if (isRerun) return [workflow?.label, rerunName].filter(Boolean).join(" · ");
   return workflow ? workflow.label : "Choose a workflow to begin";
 }
 
@@ -103,8 +103,8 @@ function typedNotice({ currentStage, unanswered, error, planRefusal, input }: Di
     && pdfSurface === undefined && inputRun.state === "present" && !spreadsheets.compatibilityMissing;
 }
 
-export function RunStartDialog(props: RunStartDialogProps) {
-  const { catalog, hidden = false, onCloseAutoFocus, rerun } = props;
+export function RunStartDialog({ rerunName, ...props }: RunStartDialogProps & { readonly rerunName?: string | undefined }) {
+  const { catalog, hidden = false, onCloseAutoFocus } = props;
   const assistant = useContext(RunAssistantContext);
   const closeState = useRef({ hidden, focus: assistant?.focus, onCloseAutoFocus });
   closeState.current = { hidden, focus: assistant?.focus, onCloseAutoFocus };
@@ -122,7 +122,7 @@ export function RunStartDialog(props: RunStartDialogProps) {
         onCloseAutoFocus={closeFocus}
         size="lg"
         title={isRerun ? "Rerun" : "Start run"}
-        description={dialogDescription(lifecycle, rerun)}
+        description={dialogDescription(lifecycle, rerunName)}
         className={cn("launch-design launch-dialog", isRerun && "launch-rerun")}
       >
         {!isRerun && <RunWorkflowPicker catalog={catalog} value={workflowId} locked={sending} onChange={pickWorkflow} query={pickerQuery} onQuery={setPickerQuery} />}

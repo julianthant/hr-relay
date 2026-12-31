@@ -541,6 +541,7 @@ earlier start. A live Rerun is blocked at Steps and in one click, and says to us
 the workflow has no dry run, the dialog says so and nothing can start. A workflow without `liveHold` shows no notice, which grants no permission to
 run live. The sample, PDF and spreadsheet messages keep their own places.
 
+The Rerun subtitle shows the workflow and the name on the matching Queue row, and the link carries neither that name nor any other row title.
 Rerun shows source outcomes and retains lineage while creating a
 new attempt. Input methods follow declared workflow capability: typed identifiers, saved workbook rows,
 PDF documents or parent-only delegation.
