@@ -30,7 +30,7 @@ function launchNotice(lifecycle: Lifecycle, { rerunInputGone, dryRunGone }: Gate
 
 function accessNotice({ readOnlyReason, state }: Checks, { gates }: Gates, { onLastStage, showChecks, expiredPlan, footer }: RunDialogView): RunStartNoticeText | null {
   if (readOnlyReason === READ_ONLY_REASONS.unavailable) return { sentence: readOnlyReason };
-  const sample = readOnlyReason === READ_ONLY_REASONS.sample || state.state === "sample-read-only";
+  const sample = readOnlyReason === undefined ? state.state === "sample-read-only" : readOnlyReason === READ_ONLY_REASONS.sample;
   const blockedHere = gates.checksBlocked && (onLastStage || showChecks);
   const specific = footer.stageHint !== null || footer.failedChecks !== undefined || expiredPlan;
   return sample && blockedHere && !specific ? { sentence: READ_ONLY_REASONS.sample } : null;
