@@ -7,6 +7,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { it } from "vitest";
 import { z } from "zod";
+import { demoPeople } from "../../../../../scripts/seeds/everyday-runs.js";
 import { reserveSeededFolders, validateSeededStoreDirectory } from "../../../../../src/backend/app/config/launch-workspace.js";
 import { RuntimeAlreadyRunningError, RuntimeLifetimeLock } from "../../../../../src/backend/storage/admission/lifetime-lock.js";
 import { ApplicationLifecycleSchema } from "../../../../../src/models/dashboard/application-lifecycle.js";
@@ -20,7 +21,8 @@ import { RerunValuesResponseSchema } from "../../../../../src/models/dashboard/r
 import { searchPartitionDay } from "../../../../../src/models/dashboard/search-calendar.js";
 import { EditableSettingsWireSchema, LaunchSettingsWireSchema } from "../../../../../src/models/dashboard/settings-editor.js";
 import { DashboardStreamEnvelopeSchema } from "../../../../../src/models/dashboard/subscription.js";
-import { WorkbookLibraryCatalogSchema } from "../../../../../src/models/dashboard/workbook-library.js";
+import { WorkbookCompatibilitySchema, WorkbookLibraryCatalogSchema } from "../../../../../src/models/dashboard/workbook-library.js";
+import { decodeSavedWorkbook } from "../../../../../src/models/dashboard/workbooks.js";
 import { DASHBOARD_UNHANDLED_ERROR } from "../../../../../src/models/events/debug-report.js";
 import { ProfileDuoKeysReadSchema, PublicProfileStateSchema } from "../../../../../src/models/profiles/public-profile.js";
 import { DISPOSABLE_PROFILE_WORKSPACE_ENV, RUNTIME_PROFILE_ENV, windowsLocalApplicationData, workerBootstrapEnvironment } from "../../../../../src/models/config/secrets.js";
@@ -337,6 +339,36 @@ it("reports reservation release failure after both refused and successful spawn"
   await assert.rejects(run(seededEntry), { errors: [release] });
 });
 
+async function assertOnboardingTracker(read: (path: string) => Promise<unknown>) {
+  const catalog = WorkbookLibraryCatalogSchema.parse(await read("/api/v1/workbooks/catalog"));
+  const workStudy = catalog.find(entry => entry.name === "Sample Work Study Roster.xlsx");
+  assert.ok(workStudy);
+  const tracker = catalog.find(entry => entry.name === "Sample Onboarding Tracker.xlsx");
+  assert.ok(tracker);
+  const saved = decodeSavedWorkbook(await read(`/api/v1/workbooks/${tracker.libraryId}`));
+  assert.equal(saved.libraryId, tracker.libraryId);
+  assert.equal(saved.version, tracker.version);
+  const [sheet] = saved.workbook.sheets;
+  assert.deepEqual(sheet.columnBindings?.map(binding => binding.fieldId), [
+    "livedName", "transactionNumber", "eid", "fullName", "email", "firstName", "lastName", "middleName",
+    "roster.livedFirstName", "roster.livedLastName", "roster.livedMiddleName", "roster.notes",
+  ]);
+  const [header, ...people] = sheet.rows;
+  assert.deepEqual(sheet.columnBindings?.map(binding => binding.sourceHeader), header.cells.map(cell => cell.value));
+  assert.equal(header.cells.at(-1)?.value, "Next step");
+  assert.equal(people.length, demoPeople.length);
+  assert.deepEqual(people[0].cells.map(cell => cell.value), [
+    "Sammy Synthetic", "T009000001", "", "Sam Synthetic", "sam.synthetic@example.test", "Sam", "Synthetic", "", "Sammy", "Synthetic", "", "Review complete",
+  ]);
+  assert.deepEqual(people.slice(1).map(row => row.cells[2].value), demoPeople.slice(1).map(person => person[1]));
+  const report = WorkbookCompatibilitySchema.parse(await read("/api/v1/workbooks/compatibility"));
+  const onboarding = report.workflows.find(workflow => workflow.workflowId === "onboarding");
+  assert.deepEqual(onboarding?.requiredWorkbookFields, ["email", "fullName", "livedName", "eid", "transactionNumber"]);
+  assert.deepEqual(onboarding?.sources, [{ libraryId: tracker.libraryId, version: tracker.version, sheetId: "roster", sheetName: "Roster" }]);
+  const roster = report.libraries.find(entry => entry.libraryId === workStudy.libraryId)?.sheets.find(entry => entry.sheetId === "roster");
+  assert.equal(roster?.workflows.find(workflow => workflow.workflowId === "onboarding")?.status, "missing-fields");
+}
+
 it("serves everyday settings, library, explorer, assistant, notices and rerun without writing", () =>
   withSeeded(async (start, directory, seed) => {
     await seed("everyday");
@@ -386,8 +418,7 @@ it("serves everyday settings, library, explorer, assistant, notices and rerun wi
     const activity = AssistantActivityWireSchema.parse(await read("/api/v1/assistant/activity"));
     assert.equal(activity.day, searchPartitionDay(new Date()));
     assert.ok(activity.rows.some(row => row.label.includes("Proposed")));
-    const catalog = WorkbookLibraryCatalogSchema.parse(await read("/api/v1/workbooks/catalog"));
-    assert.ok(catalog.some(entry => entry.name === "Sample Work Study Roster.xlsx"));
+    await assertOnboardingTracker(read);
     for (const body of [
       JSON.stringify({ source: "sharepoint", url: "https://relay-audit-fixture-one-1.sharepoint.com/sites/hr/roster.xlsx", name: "Refused sync" }),
       "{",

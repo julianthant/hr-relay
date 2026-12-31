@@ -1,6 +1,6 @@
 import type { StateRuleContext } from "./state-rules.js";
 
-function buttonColors() {
+export function buttonColors() {
   const host = document.querySelector("[data-app-root]") ?? document.body;
   const canvas = document.createElement("canvas");
   canvas.width = 1;

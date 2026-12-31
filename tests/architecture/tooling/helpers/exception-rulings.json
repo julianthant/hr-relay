@@ -797,5 +797,7 @@
   {"path":"tests/architecture/tooling/fixtures/dashboard-presentation-file-set.json","key":["src/dashboard/ds/primitives/primitives-table-parts.tsx"],"count":1,"ruling":"https://github.com/julianthant/hr-relay/issues/3687#issuecomment-8015334624"},
   {"path":"tests/architecture/tooling/fixtures/dashboard-presentation-file-set.json","key":["src/dashboard/ds/theme/table.css"],"count":1,"ruling":"https://github.com/julianthant/hr-relay/issues/3687#issuecomment-8015334624"},
   {"path":"tests/architecture/tooling/fixtures/dashboard-presentation-file-set.json","key":["src/dashboard/surfaces/shared/date-range-choice.css"],"count":1,"ruling":"https://github.com/julianthant/hr-relay/issues/3687#issuecomment-8015335279"},
-  {"path":"tests/architecture/tooling/fixtures/dashboard-presentation-file-set.json","key":["src/dashboard/surfaces/shared/date-range-choice.tsx"],"count":1,"ruling":"https://github.com/julianthant/hr-relay/issues/3687#issuecomment-8015335279"}
+  {"path":"tests/architecture/tooling/fixtures/dashboard-presentation-file-set.json","key":["src/dashboard/surfaces/shared/date-range-choice.tsx"],"count":1,"ruling":"https://github.com/julianthant/hr-relay/issues/3687#issuecomment-8015335279"},
+  {"path":"tests/architecture/tooling/fixtures/dashboard-presentation-file-set.json","key":["src/dashboard/surfaces/run-detail/data/run-data.tsx"],"count":1,"ruling":"https://github.com/julianthant/hr-relay/issues/3392#issuecomment-8173826165"},
+  {"path":"tests/architecture/tooling/fixtures/dashboard-presentation-file-set.json","key":["src/dashboard/surfaces/run-detail/run-view-switch.tsx"],"count":1,"ruling":"https://github.com/julianthant/hr-relay/issues/3392#issuecomment-8173826165"}
 ]

@@ -54,7 +54,7 @@ export function DraftDetail({ draft, bank, fields, adding, onChange, onDiscard, 
   const unusable = useMemo(() => document === undefined ? 0 : spreadsheetRowsWithoutEid(document), [document]);
   const edit = (next: EditableWorkbook) => onChange({ ...draft, document: next });
   return <div className="min-w-0">
-    <LibraryLink disabled={adding} onClick={discard} />
+    <LibraryLink name={draft.name.trim() ? draft.name : 'New spreadsheet'} disabled={adding} onClick={discard} />
     <PageHeading className="mb-[var(--ds-space-page-heading-content)]"
       title={<input aria-label="Name" value={draft.name} placeholder="Name" onChange={event => onChange({ ...draft, name: event.target.value })} className="w-full min-w-0 rounded-sm border border-transparent bg-transparent font-[inherit] text-[length:inherit] leading-[inherit] outline-none placeholder:text-ui-muted focus-visible:border-[color:var(--ds-field-focus-edge)]" />}
       description={<span className="flex min-w-0 items-center gap-1.5 whitespace-nowrap">

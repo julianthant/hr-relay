@@ -97,7 +97,7 @@ export function finishRepositoryConnection(session: SessionReader<"admission" | 
       projectedLifecycleRows: (key, index) => session().lifecycleLookups.rows(key, index),
       readDelegationInvocations: (key, read) => session().delegationReads.invocations(key, read),
       readDelegationGroup: (manifest) => session().delegationReads.group(manifest),
-      readDelegationWaitState: (run) => session().delegationReads.waitState(run),
+      readDelegationWaitState: (run, view) => session().delegationReads.waitState(run, view),
       delegationSnapshotMemo: () => session().delegationReads.snapshotMemo(),
       delegation: session().delegation,
       writeReads: session().writeReads, writeRows: session().writeRows, runRows: session().runRows, claims: session().claims,

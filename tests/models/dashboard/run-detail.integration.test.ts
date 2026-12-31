@@ -12,18 +12,6 @@ import { RunDetailSectionResponseSchema } from "../../../src/models/dashboard/ru
 import { startOperationAuthorityServer } from "../../support/fixtures/dashboard/fixture-operation-authority.js";
 
 {
-describe("a timeline event's own measured duration", () => {
-
-  it("reads a FROZEN record with no duration leaf forward, by name", () => {
-
-    const measured = timelineEventDuration({});
-    assert.equal(measured.state, "absent");
-    assert.match(measured.state === "absent" ? measured.reason : "", /frozen before per-step durations/);
-  });
-});
-}
-
-{
 it("keeps archived notes and unread fields intact alongside a proposed date", () => {
   const runId = uuidOf(1);
   const at = "2026-09-22T17:00:00.000Z";
@@ -84,6 +72,20 @@ const BASE_DETAIL = {
   context: { dataFacts: 0, evidenceFacts: 0, attempts: 1 },
   availableSections: ["logs"],
 } as const;
+
+describe("a timeline event's own measured duration", () => {
+  it("reads a FROZEN record with no duration leaf forward, by name", () => {
+    const event = {
+      noteId: uuidOf(2), sequence: 1, at: BASE_DETAIL.outcome.completedAt, label: "Timecard", state: "done",
+      notRun: { state: "absent", reason: "this step ran" },
+    };
+    const parsed = RunDetailWireSchema.parse({ ...BASE_DETAIL, timeline: { events: [event] } });
+    assert.deepEqual(parsed.timeline, { events: [event] });
+    const measured = timelineEventDuration(parsed.timeline.events[0]);
+    assert.equal(measured.state, "absent");
+    assert.match(measured.state === "absent" ? measured.reason : "", /frozen before per-step durations/);
+  });
+});
 
 describe("run detail wire refusals under step omission", () => {
   it("refuses verified-done beside an omitted step", () => {

@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
-import { afterEach, it } from "vitest";
+import { StatementSync } from "node:sqlite";
+import { afterEach, it, vi } from "vitest";
 import { z } from "zod";
 import { childSettledObservationModules } from "../../../support/fixtures/child-execution-workflows.js";
 import { canonicalJsonStringify } from "../../../../src/rules/validation/canonical-json.js";
@@ -37,4 +38,66 @@ it("delegation invocation reads inside a transaction follow its writes and forge
     assert.deepEqual(journal.listDelegationInvocations(parentRunId), committed);
   });
   assert.deepEqual(f.database.authority.lifecycleJournal.listDelegationInvocations(parentRunId), committed);
+});
+
+it("reads each join's children once per snapshot and sees settlement in the next snapshot", async () => {
+  const world = createDelegationExecutionWorld(childSettledObservationModules);
+  cleanups.push(world.cleanup);
+  const f = await world.fixture();
+  const { runId } = f.run.envelope;
+  const { dependencies, runs } = f.database.authority;
+  assert.equal((await f.execution.step(f.run, world.SIGNAL)).outcome.state, "yielded-delegation");
+  assert.equal((await f.execution.step(f.run, world.SIGNAL)).outcome.state, "done");
+  const children = runs.listChildren(runId).map(child => child.envelope.runId);
+  assert.equal(children.length, 2);
+
+  const read = (ready: boolean) => f.database.withAuthorityReadSnapshot(() => {
+    using all = vi.spyOn(StatementSync.prototype, "all");
+    assert.deepEqual(dependencies.waitState(runId, "timeline"), {
+      nodeId: "members", state: "running", ...(ready ? { childrenReady: true } : {}),
+    });
+    const parent = dependencies.readiness(runId, "join");
+    assert.equal(parent.state, ready ? "ready" : "waiting");
+    assert.equal(Reflect.set(parent, "state", "blocked"), true);
+    assert.equal(dependencies.readiness(runId, "join").state, ready ? "ready" : "waiting");
+    for (const child of children) assert.deepEqual(dependencies.readiness(child, "join"), { state: "ready" });
+    const reads = all.mock.contexts.flatMap((statement, index) =>
+      statement instanceof StatementSync && /SELECT\s+\*\s+FROM\s+runs\s+WHERE\s+parent_id\s*=/u.test(statement.sourceSQL)
+        ? [all.mock.calls[index]?.[0]] : []);
+    assert.deepEqual(reads.sort(), [runId, ...children].sort());
+  });
+  read(false);
+  assert.equal((await f.execution.step(f.run, world.SIGNAL)).outcome.state, "done");
+  read(true);
+});
+
+it("proves ready children only for an unpaused parent that no worker has claimed since", async () => {
+  const world = createDelegationExecutionWorld(childSettledObservationModules);
+  cleanups.push(world.cleanup);
+  const f = await world.fixture();
+  const { runId } = f.run.envelope;
+  const { dependencies, runs } = f.database.authority;
+  const command = (type: "pause" | "resume") => {
+    const run = runs.get(runId);
+    assert.ok(run);
+    assert.equal(f.execution.kernel.execute({ commandId: randomUUID(), family: "run", type, source: "dashboard", requestedBy: "local-operator",
+      requestedAt: f.clock.now().toISOString(), target: { runId, expectedVersion: run.version } }).state, "applied");
+  };
+  assert.equal((await f.execution.step(f.run, world.SIGNAL)).outcome.state, "yielded-delegation");
+  assert.equal((await f.execution.step(f.run, world.SIGNAL)).outcome.state, "done");
+  assert.equal(dependencies.readiness(runId, "join").state, "waiting");
+  assert.deepEqual(dependencies.waitState(runId, "timeline"), { nodeId: "members", state: "running" });
+
+  assert.equal((await f.execution.step(f.run, world.SIGNAL)).outcome.state, "done");
+  assert.equal(dependencies.readiness(runId, "join").state, "ready");
+  assert.deepEqual(dependencies.waitState(runId, "timeline"), { nodeId: "members", state: "running", childrenReady: true });
+  assert.deepEqual(dependencies.waitState(runId), { nodeId: "members", state: "running" });
+  command("pause");
+  assert.deepEqual(dependencies.waitState(runId, "timeline"), { nodeId: "members", state: "running" });
+  command("resume");
+  assert.deepEqual(dependencies.waitState(runId, "timeline"), { nodeId: "members", state: "running", childrenReady: true });
+
+  assert.equal((await f.execution.step(f.run, world.SIGNAL)).outcome.state, "done");
+  assert.equal(runs.get(runId)?.lifecycle.state, "terminal");
+  assert.equal(dependencies.waitState(runId, "timeline"), null);
 });

@@ -40,6 +40,7 @@ export interface SeedWorld {
   readonly spans: ReturnType<typeof createTimelineEmitter>;
   readonly notes: ReturnType<typeof createNoteTimelineWriter>;
   readonly leaveQueueEmpty?: boolean;
+  readonly omitFailureEvent?: boolean;
 }
 
 export function enqueueRun(world: SeedWorld, spec: SeedSpec): RunRecord {

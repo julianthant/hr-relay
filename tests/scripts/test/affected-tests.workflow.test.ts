@@ -154,3 +154,38 @@ it("retains full-check files while newer Development times take precedence", asy
   expect(JSON.parse(readFileSync(recent, "utf8"))).toEqual({ "tests/full.test.ts": 30, "tests/both.test.ts": 20, "tests/new.test.ts": 10 });
   expect(JSON.parse(readFileSync(full, "utf8"))).toEqual({ "tests/full.test.ts": 30, "tests/both.test.ts": 5 });
 });
+
+it.each([
+  { initial: 5, before: [[0, 1, 2, 3]] },
+  { initial: 130, before: [[0, 1], [2, 3]] },
+])("redistributes only the selected dashboard tests after packing them at $initial seconds", ({ initial, before }) => {
+  const selected = ["a", "b", "c", "d"].map(id => `tests/dashboard/${id}.integration.test.ts`);
+  const deferred = "tests/dashboard/later.integration.test.ts";
+  const isolated = "tests/dashboard/serial.integration.test.ts";
+  const times = (seconds: number[]) => Object.fromEntries(selected.map((file, i) => [file, seconds[i]]));
+  const { root, write, commit } = fixture({ ...times(selected.map(() => initial)), [deferred]: 601 });
+  write("src/dashboard/start.ts", "export const ready = false;");
+  for (const file of [...selected, deferred, isolated]) write(file, 'import "../../src/dashboard/start.js";');
+  const base = commit();
+  write("src/dashboard/start.ts", "export const ready = true;");
+  const head = commit();
+  const plan = createAffectedTestsPlanner(root, new Set([isolated]));
+  const original = { core: true, shardCount: before.length + 1, shards: before.map(bin => bin.map(i => selected[i])),
+    pastCap: [deferred], excluded: [isolated] };
+  const landing = plan(base, head, 6);
+  expect(plan(base, head)).toEqual(original);
+  vi.stubEnv("RUNNER_TEMP", root);
+  vi.stubEnv("INTEGRATION_RUN", "27");
+  try {
+    const report = (seconds: number[]) => write("integration-times/ci-durations.json", JSON.stringify({ ...times(seconds), [deferred]: 1, [isolated]: 1 }));
+    report([110, 90, 55, 45]);
+    expect(plan(base, head)).toEqual(original);
+    report([420, 350, 230, 160]);
+    expect(plan(base, head)).toEqual({
+      ...original, shardCount: 3, shards: [[selected[0], selected[3]], [selected[1], selected[2]]],
+    });
+    expect(plan(base, head, 6)).toEqual(landing);
+  } finally {
+    vi.unstubAllEnvs();
+  }
+});

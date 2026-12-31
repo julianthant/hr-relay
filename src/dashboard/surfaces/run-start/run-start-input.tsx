@@ -26,6 +26,7 @@ export type RunStartInputView = {
   pdfInput: ReturnType<typeof usePdfRunInput>;
   draft: launchDraft.LaunchDraft;
   typedValues: TypedInputDraft;
+  errorId?: string | undefined;
   typedInputRef: RefObject<HTMLTextAreaElement | null>;
   preview: RunInputPreview;
   busy: boolean;
@@ -148,7 +149,8 @@ function InputSource({ scope }: { scope: InputScope }) {
   const { pdfSurface, pdfInput, inputRun, workflow, busy, sending, spreadsheets, savedRows: { rowCapability, workbookRows } } = view;
   if (pdfSurface !== undefined) {
     return <WorkflowPdfInput files={pdfInput.draft?.files.map(file => ({ name: file.source.fileName, size: file.source.artifact.bytes })) ?? []}
-      busy={busy || sending || pdfInput.loading} onChoose={files => { void pdfInput.choose(pdfSurface, files); }} onRemove={pdfInput.remove} onClear={pdfInput.clear} />;
+      busy={busy || sending || pdfInput.loading} readOnlyReason={pdfInput.readOnlyReason}
+      onChoose={files => { void pdfInput.choose(pdfSurface, files); }} onRemove={pdfInput.remove} onClear={pdfInput.clear} />;
   }
   if (inputRun.state !== "present") {
     return <Well>
@@ -156,11 +158,12 @@ function InputSource({ scope }: { scope: InputScope }) {
     </Well>;
   }
   return <TypedInput
+    key={view.workflowId}
     surface={inputRun.surface}
-    workflowId={view.workflowId}
     text={view.draft.text}
     onText={next => update(current => launchOptions.changeText(current, next))}
     preview={view.preview}
+    footerErrorId={view.errorId}
     inputRef={view.typedInputRef}
     draft={view.typedValues}
     locked={sending}

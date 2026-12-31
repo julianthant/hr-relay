@@ -124,6 +124,34 @@ it('finds a row far outside the visible part and copies its whole selection', as
   expect(await formats['text/html'].text()).toBe('<table><tr><td style="background:#ffeeaa;">R1999C0</td><td style="text-align:right;">1999</td><td style="">R1999C2</td></tr></table>');
 });
 
+it('copies the cells selected with the arrow keys', async () => {
+  const write = vi.fn(async (_items: { formats: Record<string, Blob> }[]) => {});
+  vi.stubGlobal('ClipboardItem', class {
+    constructor(readonly formats: Record<string, Blob>) {}
+  });
+  Object.defineProperty(navigator, 'clipboard', { configurable: true, value: { write } });
+  await show(100);
+  const press = async (init: KeyboardEventInit) => {
+    const event = new KeyboardEvent('keydown', { ...init, bubbles: true, cancelable: true });
+    await act(async () => document.activeElement?.dispatchEvent(event));
+    expect(event.defaultPrevented).toBe(true);
+  };
+  await act(async () => viewport().focus());
+  await press({ key: 'ArrowDown' });
+  await press({ key: 'ArrowRight', shiftKey: true });
+  await press({ key: 'ArrowDown', shiftKey: true });
+  expect(document.activeElement === cellAt(1, 1)).toBe(true);
+  expect(write).not.toHaveBeenCalled();
+  await press({ key: 'c', ctrlKey: true });
+  expect(write).toHaveBeenCalledTimes(1);
+  const [items] = write.mock.calls[0];
+  expect(items).toHaveLength(1);
+  const { formats } = items[0];
+  expect(await formats['text/plain'].text()).toBe('R0C0\t0\nR1C0\t1');
+  expect(await formats['text/html'].text()).toBe('<table><tr><td style="background:#ffeeaa;">R0C0</td><td style="text-align:right;">0</td></tr>'
+    + '<tr><td style="background:#ffeeaa;">R1C0</td><td style="text-align:right;">1</td></tr></table>');
+});
+
 it('selects and extends cells with arrows without starting a pointer drag', async () => {
   await show(100);
   const box = viewport();

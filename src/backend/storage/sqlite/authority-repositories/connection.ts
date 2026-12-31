@@ -213,7 +213,7 @@ export interface AuthorityConnection {
   projectedLifecycleRows(key: string, index?: "run" | "manifest"): readonly LifecycleLookupRow[] | undefined;
   readDelegationInvocations(key: string, read: () => DelegationInvocations): DelegationInvocations;
   readDelegationGroup: Dependencies["authenticateGroup"];
-  readDelegationWaitState(run: RunRecord | string): ReturnType<Dependencies["waitState"]>;
+  readDelegationWaitState(run: RunRecord | string, view?: "timeline"): ReturnType<Dependencies["waitState"]>;
   delegationSnapshotMemo(): DelegationAuthenticationMemo | undefined;
   readonly delegation: AuthorityDelegationOperations;
   readonly writeReads: AuthorityWriteReads;

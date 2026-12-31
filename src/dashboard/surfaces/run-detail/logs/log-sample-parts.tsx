@@ -71,7 +71,7 @@ export function LogsNotLoaded({ sentence = ERROR_CATALOG.LOGS_READ_FAILED_TITLE.
 
 export function LogNotices({ unconfirmed }: { unconfirmed?: UnconfirmedAnswer }) {
   if (unconfirmed === undefined) return null;
-  return <div data-log-notices className="shrink-0 border-b border-ui-stroke px-4 py-1.5">
+  return <div data-log-notices className="relative z-1 shrink-0 border-b border-ui-stroke px-4">
     <div className="flex min-h-[var(--ds-h-sm)] items-center justify-between gap-2">
       <RunFact icon={unconfirmed.replaying && <Spinner />}><span role="status">{unconfirmed.replaying ? "Pending" : "Answer not confirmed yet"}</span></RunFact>
       {unconfirmed.replay && !unconfirmed.replaying && <IconButton size="sm" variant="ghost" label="Send the same answer again"

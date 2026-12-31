@@ -3,7 +3,8 @@ import { Virtuoso } from "react-virtuoso";
 import { ArrowDownToLine, ClipboardList } from "lucide-react";
 import { Button, EmptyState } from "../../../ds/ui.js";
 import { cn } from "../../../lib/class-names.js";
-import { keepUnchanged, logPlainText, openingStep, visualLogSteps, type KeptLog, type LogStep } from "./log-feed-model.js";
+import { keepUnchanged, logPlainText, openingStep, visualLogSteps, type DecisionArrival, type FeedOpening, type KeptLog, type LogStep } from "./log-feed-model.js";
+import { LogsHiddenContext } from "./log-capture-viewer-model.js";
 import { ServedDraftsContext } from "./log-decision-model.js";
 import { BLOCK_ENTRIES, screenshotBlocks } from "./log-feed-text.js";
 import { EVERY_BLOCK, type Near } from "./log-feed-window.js";
@@ -73,7 +74,9 @@ function blockStarts(steps: readonly LogStep[]): readonly number[] {
 }
 
 type FeedMemory = Readonly<{ drafts: NonNullable<ContextType<typeof ServedDraftsContext>>; kept: KeptLog }>;
-type FeedArea = Readonly<{ trailingContent?: ReactNode; covered?: boolean }>;
+type FeedArea = Readonly<{ trailingContent?: ReactNode; covered?: boolean; data?: ReactNode; arrival?: DecisionArrival }>;
+
+const NO_AREA: FeedArea = {};
 
 function feedSteps(visual: readonly LogStep[], windowed: boolean, scroll: ReturnType<typeof useLogScroll>, ctx: FeedContext) {
   return windowed
@@ -83,11 +86,21 @@ function feedSteps(visual: readonly LogStep[], windowed: boolean, scroll: Return
     : visual.map((step, index) => feedStep(index, step, ctx));
 }
 
-function feedEnd(area: FeedArea | undefined, empty: boolean) {
-  return area?.trailingContent ?? (empty && <EmptyState icon={<ClipboardList aria-hidden />} className="h-full" title="No actions yet" />);
+function feedEnd({ trailingContent }: FeedArea, empty: boolean) {
+  return trailingContent ?? (empty && <EmptyState icon={<ClipboardList aria-hidden />} className="h-full" title="No actions yet" />);
 }
 
-export function LogFeed({ onCancelRun, steps, afterStep, timeNote, area, navigation, onDecision, initialStepId, openingReady = true, searchNotes }: {
+function feedOpening(visual: readonly LogStep[], arrival: DecisionArrival | undefined, first: string | undefined, ready: boolean): FeedOpening {
+  return { stepId: ready ? visual.find(step => step.id === arrival?.stepId)?.id ?? first : null, arrival: arrival?.count ?? 0 };
+}
+
+function feedJump({ atEnd, goLatest }: ReturnType<typeof useLogScroll>, empty: boolean) {
+  return !atEnd && !empty && <div className="order-last flex flex-none justify-center border-t border-ui-stroke px-4 py-1.5">
+    <Button size="sm" variant="ghost" icon={<ArrowDownToLine aria-hidden className="size-4" />} onClick={goLatest}>Jump to latest</Button>
+  </div>;
+}
+
+export function LogFeed({ onCancelRun, steps, afterStep, timeNote, area = NO_AREA, navigation, onDecision, initialStepId, openingReady = true, searchNotes }: {
   steps: readonly LogStep[];
   onDecision?: LogDecisionHandler;
   onCancelRun?: (entryId: string) => void;
@@ -109,9 +122,11 @@ export function LogFeed({ onCancelRun, steps, afterStep, timeNote, area, navigat
       long: visual.reduce((count, step) => count + step.entries.length, 0) > LOG_WINDOW_FROM };
   }, [steps, kept]);
   const needle = query.trim();
+  const { covered, data, arrival } = area;
   const windowed = visual.length > LOG_WINDOW_FROM && !needle;
-  const scroll = useLogScroll(visual, windowed ? "listed" : long ? "near" : "every", stops, openingReady ? initialStepId ?? opening : null);
-  const search = useLogSearch(needle, visual, searchNotes, scroll);
+  const scroll = useLogScroll(visual, windowed ? "listed" : long ? "near" : "every", stops,
+    feedOpening(visual, arrival, initialStepId ?? opening, openingReady));
+  const search = useLogSearch(needle, visual, { searchNotes, suspended: covered || data !== undefined }, scroll);
   const tools: LogTools = {
     query, position: search.position, total: search.total, searchFailed: search.searchFailed, step: search.step, copyState, canCopy: visual.length > 0,
     setQuery: next => {
@@ -127,19 +142,19 @@ export function LogFeed({ onCancelRun, steps, afterStep, timeNote, area, navigat
   const { headings, entryTargets, heights, near } = scroll;
   const feed = useMemo(() => ({ id, headings, entryTargets, heights, onDecision, onCancelRun }), [id, headings, entryTargets, heights, onDecision, onCancelRun]);
   const ctx: FeedContext = [feed, starts, windowed ? undefined : near, search, timeNote, afterStep];
-  const covered = area?.covered;
   return <ServedDraftsContext.Provider value={drafts}><div className={cn("min-h-0 min-w-0 flex-1 bg-ui-panel font-ui text-body text-ui-primary",
     covered ? "grid grid-cols-1 grid-rows-[auto_auto_auto_minmax(0,1fr)]" : "flex flex-col")}>
     {navigation?.(scroll.jump, tools)}
-    <div className={cn("relative flex min-h-0 min-w-0 flex-1 flex-col", covered && "invisible col-start-1 row-start-4")}>
-    {!scroll.atEnd && visual.length > 0 && <div className="order-last flex flex-none justify-center border-t border-ui-stroke px-4 py-1.5">
-      <Button size="sm" variant="ghost" icon={<ArrowDownToLine aria-hidden className="size-4" />} onClick={scroll.goLatest}>Jump to latest</Button>
-    </div>}
+    <div className={cn("relative flex min-h-0 min-w-0 flex-1 flex-col", covered && "invisible col-start-1 row-start-4", data !== undefined && "invisible")}>
+    {data}
+    {feedJump(scroll, visual.length === 0)}
     <div className="@container min-w-0 flex-1 px-4 pb-16 pt-5 overflow-y-auto focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-ui-info"
       onScroll={scroll.onScroll} onKeyDown={scroll.onKeyDown}
       onFocus={scroll.onFocus} ref={scroll.attachScroller} role="region" aria-label="Run logs" tabIndex={0}>
-      {feedSteps(visual, windowed, scroll, ctx)}
-      {feedEnd(area, visual.length === 0)}
+      <LogsHiddenContext.Provider value={data !== undefined}>
+        {feedSteps(visual, windowed, scroll, ctx)}
+        {feedEnd(area, visual.length === 0)}
+      </LogsHiddenContext.Provider>
       <div />
     </div>
     </div>

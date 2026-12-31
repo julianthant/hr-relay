@@ -107,7 +107,7 @@ it("delivers applied Cancel before the awakened chain waiter settles its reply",
       executeStart: unexpected, executeWorkerPool: unexpected, executeAssistantModelPreference: unexpected,
       assistantAvailability: unexpected, assistantManifest: unexpected,
     },
-    projection: { ingestAuthority: unexpected, refreshRun(id) { assert.equal(id, runId); changed.resolve(); } },
+    projection: { ingestAuthority() { changed.resolve(); }, refreshRun: unexpected },
   });
   const waiter = changed.promise.then(() => { events.push("observed cancellation"); });
   const reply = waiter.then(() => { events.push("settled reply"); });

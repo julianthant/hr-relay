@@ -1,5 +1,5 @@
 import { projectFailureDisplay } from "../../models/dashboard/failure-display.js";
-import type { FailureDetailWire, IdentityGateDetailWire, ParkedWriteDetailWire, RunDetailSectionResponse, RunDetailWire } from "../../models/dashboard/run-detail.js";
+import type { FailureDetailWire, IdentityGateDetailWire, NativeRunEventWire, ParkedWriteDetailWire, RunDetailSectionResponse, RunDetailWire } from "../../models/dashboard/run-detail.js";
 import { createErrorCatalogFailure, formatErrorCatalogFailure, operatorFailureSentence } from "../../models/failures/error-catalog.js";
 import { directIdentifierDisplay } from "../../rules/redaction/redaction.js";
 import { formatTimeWithSeconds } from "../lib/date-format.js";
@@ -34,6 +34,12 @@ function parkedWriteStep(write: ParkedWriteDetailWire, detail: RunDetailWire): P
     ...(write.decision === undefined || detail.header.workflowUnavailable === true ? {} : { served: write.decision }),
     ...(write.decision?.answer === undefined ? {} : { answered: write.decision.answer }) };
   return { step: { id, time, title: "Write parked", system: write.system, entries: [{ kind: "decision", id, time, decision }] }, order, nodeId };
+}
+
+export function unansweredParkedWrite(detail: RunDetailWire, sections: readonly RunDetailSectionResponse[]): NativeRunEventWire | undefined {
+  if (detail.header.status !== "blocked") return undefined;
+  const parked = sections.find(section => section.section === "parked-write");
+  return parked === undefined || parked.payload.decision?.answer !== undefined ? undefined : requireNative(parked.payload.native);
 }
 
 function settledSaveStep({ id, order, decision: served }: NonNullable<RunDetailWire["settledSaveDecisions"]>[number]): PlacedStep[] {

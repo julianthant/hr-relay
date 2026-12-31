@@ -297,7 +297,7 @@ it("keeps typed search out of navigation and restores it on Back from Logs", asy
     input.dispatchEvent(new Event("input", { bubbles: true }));
   });
   assert.equal(search()?.value, "Jordan");
-  const link = document.querySelector<HTMLAnchorElement>('a[aria-label^="Open logs for Jordan"]');
+  const link = document.querySelector<HTMLAnchorElement>('a[aria-label^="Open run for Jordan"]');
   assert.ok(link);
   await act(async () => link.click());
   const logs = update.mock.lastCall?.[0].activityBrowse;

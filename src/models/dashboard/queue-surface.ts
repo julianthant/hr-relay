@@ -83,6 +83,7 @@ export const QueueBaseFields = {
   cardLine: z.string().min(1).max(42).regex(/^[^\r\n]*[^.\r\n]$/u).optional(),
   warnings: RunWarningsWireSchema,
   pipeline: z.array(PipelineStepWireSchema),
+  childrenReady: z.literal(true).optional(),
   panelKind: PanelKindSchema,
   availableSections: z.array(RunDetailSectionSchema),
   actions: z.array(ActionDescriptorWireSchema),

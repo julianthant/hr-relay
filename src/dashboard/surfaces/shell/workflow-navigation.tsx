@@ -14,10 +14,10 @@ const WorkflowNavigationRow = memo(function WorkflowNavigationRow({ node, select
     aria-description={unavailable ?? description} onClick={() => onSelect(node.entry.id)}>
     <span className="truncate">{node.entry.label}</span>{node.harness && <WorkflowHarnessTag harness={node.harness} />}{metadata}
   </button>;
-  const row = unavailable === undefined ? <Tooltip side="right" content={node.entry.label} whenCut>{button}</Tooltip>
+  const row = unavailable === undefined ? <Tooltip side="right" sideOffset={onStart ? 24 + 4 + 8 : undefined} content={node.entry.label} whenCut>{button}</Tooltip>
     : <Tooltip side="right" variant="wrap" content={unavailable}><span className="flex min-w-0">{button}</span></Tooltip>;
   if (onStart === undefined || unavailable !== undefined) return row;
-  return <div className="workflow-rail-item">{row}<Tooltip content={`Start run: ${node.entry.label}`}>
+  return <div className="workflow-rail-item">{row}<Tooltip side="right" sideOffset={4 + 8} content={`Start run: ${node.entry.label}`}>
     <button type="button" className={`workflow-rail-start ${dsFocus}`} aria-label={`Start run: ${node.entry.label}`}
       onClick={() => onStart(node.entry.id)}><Plus aria-hidden className="size-3.5" /></button>
   </Tooltip></div>;

@@ -1,3 +1,5 @@
+import type { ReactNode } from "react";
+import { useDsModalOpen } from "../ds/primitives/overlay-model.js";
 import { usePersonPreferences } from "../lib/person-preferences.js";
 import { FailureNotice, Notice } from "../ds/ui.js";
 import { BulkCommandFeedback } from "../surfaces/queue/queue-toolbar.js";
@@ -64,11 +66,16 @@ function WorkspaceColumns({ workspace }: { workspace: Workspace }) {
   </div>;
 }
 
+function MainRegion({ searching, children }: { searching: boolean; children: ReactNode }) {
+  const covered = useDsModalOpen() || searching;
+  return <main id={DASHBOARD_MAIN_REGION_ID} tabIndex={-1} aria-hidden={covered || undefined} className="flex min-h-0 min-w-0 flex-1 flex-col">{children}</main>;
+}
+
 export function WorkspaceMain({ workspace, input }: { workspace: Workspace; input: WorkspaceInput }) {
-  const { route, setRoute, takeover, pageCovered, sessionsOpen, setSessionsOpen } = workspace;
+  const { route, setRoute, revealed, takeover, pageCovered, sessionsOpen, setSessionsOpen } = workspace;
   const profileId = input.profile.target?.profileId;
   const assistantOffered = takeover === "none" || takeover === "settings" && route.settings === "spreadsheets";
-  return <main id={DASHBOARD_MAIN_REGION_ID} tabIndex={-1} className="flex min-h-0 min-w-0 flex-1 flex-col">
+  return <MainRegion searching={revealed && route.view?.search === true}>
     <DashboardPageBoundary resetKey={JSON.stringify(route)} onRecover={() => setRoute({ start: false }, "replace")}>
       {input.profile.deletionNotice}
       <WorkspaceNotices workspace={workspace} />
@@ -83,5 +90,5 @@ export function WorkspaceMain({ workspace, input }: { workspace: Workspace; inpu
         </div>
       </div>
     </DashboardPageBoundary>
-  </main>;
+  </MainRegion>;
 }
