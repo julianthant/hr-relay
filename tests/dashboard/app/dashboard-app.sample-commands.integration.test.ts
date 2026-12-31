@@ -2,6 +2,7 @@
 import assert from "node:assert/strict";
 import { act, createElement, useState, type ReactNode } from "react";
 import { afterEach, it, vi } from "vitest";
+import { z } from "zod";
 import { DashboardApp } from "../../../src/dashboard/app/dashboard-app.js";
 import { DashboardAccessContext } from "../../../src/dashboard/state/client-context-model.js";
 import { DASHBOARD_MAIN_REGION_ID } from "../../../src/dashboard/surfaces/settings/settings-model.js";
@@ -35,6 +36,7 @@ async function mount(
   environment: () => Promise<DashboardEnvironment>,
   history?: ReturnType<typeof assistantHistoryServer>,
   accessWrapper?: (dashboard: ReactNode) => ReactNode,
+  day = FIXTURE_DAY_WIRE,
 ) {
   const { app } = createFixtureBff();
   if (history === undefined) {
@@ -61,7 +63,7 @@ async function mount(
     },
     assistantModelPreference: async () => ({ ...await fixture.assistantModelPreference!(), profileId: history.profileId }),
   }), environment, subscribeDay(input: Parameters<typeof fixture.subscribeDay>[0]) {
-    input.onDay(DashboardDayWireSchema.parse({ ...FIXTURE_DAY_WIRE, queueSurfaces: FIXTURE_DAY_WIRE.queueSurfaces.map(row => row.runId !== FIXTURE_IDS.runningRun ? row : {
+    input.onDay(DashboardDayWireSchema.parse({ ...day, queueSurfaces: day.queueSurfaces.map(row => row.runId !== FIXTURE_IDS.runningRun ? row : {
       ...row,
       ...(accessWrapper === undefined ? {} : { runNumber: { state: "absent", reason: "Unnumbered synthetic run" } }),
       actions: [...row.actions.filter(action => action.key !== "pause" && (accessWrapper === undefined || action.key !== "rename")), { kind: "command", key: "pause", command: "pause", label: "Pause", expectedVersion: row.rowRevision,
@@ -355,4 +357,50 @@ it.each([
   assert.deepEqual([...writes], []);
   await click(button(submit));
   await vi.waitFor(() => assert.equal(writes.filter(path => path.includes("command")).length, 1));
+});
+
+const rerunSource = FIXTURE_DAY_WIRE.queueSurfaces.find(row => row.runId === FIXTURE_IDS.failedRun);
+assert.ok(rerunSource);
+const RERUN_LINK = { runId: rerunSource.runId, expectedVersion: rerunSource.rowRevision, traceId: rerunSource.traceId };
+
+function rerunSubtitle(): string | null | undefined {
+  const described = document.querySelector('[role="dialog"]')?.getAttribute("aria-describedby");
+  return described ? document.getElementById(described)?.textContent : undefined;
+}
+
+function linkedView(): Record<string, unknown> {
+  return z.record(z.string(), z.unknown()).parse(JSON.parse(new URLSearchParams(window.location.search).get("view") ?? "null"));
+}
+
+const startRequests = (writes: readonly string[]) => writes.filter(path => /commands|start-plans/u.test(path));
+
+it.each(["failed", "interrupted", "done"] as const)("never shows a queued event under Rerun of a %s source or puts it in the link", async status => {
+  const day = DashboardDayWireSchema.parse({ ...FIXTURE_DAY_WIRE, queueSurfaces: FIXTURE_DAY_WIRE.queueSurfaces.map(row =>
+    row.runId === rerunSource.runId ? { ...row, status, title: "Run queued" } : row) });
+  const writes = await mount(async () => ({ ...INSTALLED, scenario: "everyday" }), undefined, undefined, day);
+  const row = document.querySelector(`[data-demo-row-id="${rerunSource.runId}"]`);
+  assert.match(row?.textContent ?? "", /Run queued/u);
+  const trigger = row?.querySelector<HTMLButtonElement>('button[aria-label="Rerun"]');
+  assert.ok(trigger);
+  await click(trigger);
+  await vi.waitFor(() => assert.equal(rerunSubtitle(), "Person Lookup"));
+  assert.deepEqual(linkedView().launchRerun, RERUN_LINK);
+  assert.deepEqual(startRequests(writes), []);
+});
+
+it.each([
+  { link: "the served run", source: {}, subtitle: "Person Lookup · EID 10555001" },
+  { link: "a run that has changed", source: { expectedVersion: rerunSource.rowRevision + 1 }, subtitle: "Person Lookup" },
+  { link: "another trace", source: { traceId: "another-trace" }, subtitle: "Person Lookup" },
+  { link: "a run outside the Queue", source: { runId: "00000000-0000-4000-8000-00000000abcd" }, subtitle: "Person Lookup" },
+])("names a Rerun link to $link from the Queue and ignores its old label", async ({ source, subtitle }) => {
+  const writes = await mount(async () => ({ ...INSTALLED, scenario: "everyday" }));
+  const view = JSON.stringify({ launchRerun: { ...RERUN_LINK, ...source, label: "Example, Robin · Run queued" } });
+  await act(async () => {
+    window.history.pushState({ hrDashboardRouteCursor: 1 }, "", `?${new URLSearchParams({ day: FIXTURE_DAY_WIRE.day, start: "1", view }).toString()}`);
+    window.dispatchEvent(new PopStateEvent("popstate"));
+  });
+  await vi.waitFor(() => assert.equal(rerunSubtitle(), subtitle));
+  assert.doesNotMatch(document.querySelector('[role="dialog"]')?.textContent ?? "", /Example, Robin|Run queued/u);
+  assert.deepEqual(startRequests(writes), []);
 });

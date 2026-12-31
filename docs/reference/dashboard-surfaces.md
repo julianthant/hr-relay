@@ -532,6 +532,16 @@ Sample readiness shows Not checked in Start and Rerun with no repair or Check ag
 Where the sample blocks Start or Next, the footer says “Sample dashboard is read-only.” It never shows the server's reason. Input, a Rerun's Steps,
 loading access and confirmed installed access with real readiness do not show it. An unavailable environment, a Retry, a failed check, an unfinished choice or, on the final stage,
 an expired plan keeps its own message.
+
+When the bootstrap marks a workflow with `liveHold`, Input shows its reason and where a dry run stops. At Start both sit on the Dry run row, and
+Steps repeats them when it is the final stage. Dry run stays off until the operator turns it on, and until then Start and the way to Steps are blocked,
+so no plan is requested. While a live request is held, the disabled button reads Start run and never Start live run, also in one click and with an
+earlier plan. The hold also stops a pending plan, the rebuild of an expired plan and a waiting send, including one that waits for the lookup of an
+earlier start. A live Rerun is blocked at Steps and in one click, and says to use Start run and turn on Dry run. A dry-run Rerun runs as before. When
+the workflow has no dry run, the dialog says so and nothing can start. A workflow without `liveHold` shows no notice, which grants no permission to
+run live. The sample, PDF and spreadsheet messages keep their own places.
+
+The Rerun subtitle shows the workflow and the name on the matching Queue row, and the link carries neither that name nor any other row title.
 Rerun shows source outcomes and retains lineage while creating a
 new attempt. Input methods follow declared workflow capability: typed identifiers, saved workbook rows,
 PDF documents or parent-only delegation.
@@ -553,6 +563,12 @@ problem is an earlier input or dry run that is gone, spreadsheets that cannot be
 unavailable access. It wraps and scrolls in place when it is long. A command error, a step difference, a typed
 input refusal and a plan refusal that names no entry are cut to one line and open their full text when
 pressed. A plan refusal that names an entry cuts only the name and shows it whole in a tooltip.
+
+While dashboard access or the command binding is read-only, the PDF input in Start run opens no file picker and
+reads or uploads no chosen or dropped file. A sample says “Sample dashboard is read-only.” once inside that input, where
+“Drop PDFs here” otherwise stands. Loading access shows no notice, and an unavailable environment keeps its footer notice.
+Add PDFs carries the reason as its accessible description. The References menu stays usable. A change of access replaces
+the command scope, so it stops a file read or upload and clears its Retry, the chosen PDFs and their launch choices.
 
 The Start run text editor links its refusal in the footer to the field and marks it invalid until the entry is
 corrected or removed. Employee ID and Kuali document number guidance comes from the declared
