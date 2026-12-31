@@ -1,7 +1,11 @@
 // @vitest-environment jsdom
 import assert from "node:assert/strict";
 import { rmSync } from "node:fs";
-import { act, createElement } from "react";
+import { act, createElement, createRef, useImperativeHandle } from "react";
+import { setSpreadsheetColumnField } from "../../../../src/dashboard/surfaces/spreadsheets/spreadsheet-column-import-model.js";
+import { DashboardApp } from "../../../../src/dashboard/app/dashboard-app.js";
+import { useWorkbookSession } from "../../../../src/dashboard/state/spreadsheet-wiring-adapter.js";
+import { createDashboardAppMount } from "../../../support/helpers/dashboard/dashboard-app-mount.js";
 import { DashboardAccessContext } from "../../../../src/dashboard/state/client-context-model.js";
 import { launchWorkflows } from "../../../../src/dashboard/surfaces/run-start/run-launch-model.js";
 import { previewRunInput } from "../../../../src/dashboard/surfaces/run-start/run-start-input-preview.js";
@@ -253,3 +257,54 @@ it("locks the saved Process EID worksheet on Queue Rerun even when a newer works
   assert.deepEqual(stored.runs(), runs);
   assert.equal(stored.writeIntents(), 0);
 }, 180_000);
+
+it("blocks Next when a saved Process EID roster loses its transaction mapping", async () => {
+  const relay = await journey.open();
+  const { client, stored } = relay;
+  const name = "Hiring tracker";
+  const { libraryId, expectedVersion } = await relay.importSpreadsheet({ name, sheet: "Roster", fields: PROCESS_EID_ROSTER_FIELDS,
+    rows: [["Jordan Sampleworker", "T009000001", "10000001"]] });
+  const screen = createDashboardAppMount();
+  const editor = createRef<ReturnType<typeof useWorkbookSession>>();
+  function Workspace() {
+    const session = useWorkbookSession(client);
+    useImperativeHandle(editor, () => session, [session]);
+    return createElement(DashboardApp);
+  }
+  const dialog = () => document.querySelector('[role="dialog"]');
+  const button = (label: string) => [...dialog()?.querySelectorAll("button") ?? []].find(item => h.buttonName(item) === label);
+  try {
+    await screen.mountSurface(client, createElement(Workspace));
+    await relay.press(() => document.querySelector('[aria-label="Queue header"]'), /^Start run$/u);
+    await relay.press(dialog, /^Process EID$/u);
+    await relay.waitFor(() => button("Add spreadsheet")?.disabled === false ? true : undefined, "the workbook catalog");
+    await h.chooseReference(name);
+    assert.equal(button("Hiring tracker worksheets, Roster")?.disabled, false);
+    assert.equal(button("Next")?.disabled, false);
+
+    const session = editor.current;
+    assert.ok(session);
+    await act(async () => {
+      await session.open(libraryId);
+      const draft = session.draft(libraryId);
+      assert.ok(draft);
+      const [sheet] = draft.document.sheets;
+      const column = PROCESS_EID_ROSTER_FIELDS.indexOf("transactionNumber");
+      const workbook = { ...draft.document, sheets: [setSpreadsheetColumnField(sheet, column, null)] };
+      session.change(libraryId, workbook, true);
+      const result = await session.save(libraryId, workbook);
+      assert.ok(result.state === "confirmed");
+      assert.equal(result.version, expectedVersion + 1);
+    });
+    const report = await client.workbookCompatibility();
+    assert.deepEqual(report.workflows.find(item => item.workflowId === "process-eid")?.sources, []);
+    const source = report.libraries.find(item => item.libraryId === libraryId);
+    assert.deepEqual(source?.sheets[0].workflows.find(item => item.workflowId === "process-eid")?.missingFields, ["transactionNumber"]);
+    assert.equal(button("Next")?.disabled, true);
+    assert.ok(dialog()?.textContent?.includes("Choose an available worksheet."));
+    assert.deepEqual(stored.runs(), []);
+    assert.equal(stored.writeIntents(), 0);
+  } finally {
+    await screen.dispose();
+  }
+});
