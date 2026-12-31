@@ -1127,8 +1127,9 @@ cannot establish continuity with the new revision. The worksheet viewport stays 
 The preview preserves source header text. An unmapped column with a competing field match is
 marked in the grid and in each field picker that offers the column. Ordinary unmapped columns show
 their headers without a warning. A blank header row shows an invalid-header message above the grid.
-These diagnostics also appear in read-only previews, where the Columns panel shows available field
-labels and mappings as text.
+Read-only previews keep these diagnostics. Columns shows field labels and mappings as text and explains
+why editing is unavailable. A workbook restriction takes precedence over the dashboard access message.
+The count covers current workflow fields. Saved mappings outside that count appear under Other mapped fields.
 
 The sample dashboard and an environment that is loading or unavailable allow library search, tag filtering,
 workbook reads and worksheet selection. Import, library changes, mapping edits and opening SharePoint links require
