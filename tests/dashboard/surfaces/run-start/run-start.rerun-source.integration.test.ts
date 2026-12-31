@@ -25,8 +25,10 @@ it("names the failed person under Rerun, keeps them out of the link and says que
   const row = await relay.queueRow(source);
 
   await relay.press(() => document.querySelector(`[data-demo-row-id="${source}"]`), /^Rerun$/u);
-  await relay.waitFor(subtitle, "the Rerun subtitle");
-  assert.equal(subtitle(), `Person Lookup · ${EXECUTOR_EID}`);
+  assert.equal(toasts().some(toast => toast.includes("Rerun queued")), false);
+  const expectedSubtitle = `Person Lookup · ${EXECUTOR_EID}`;
+  await relay.waitFor(() => subtitle() === expectedSubtitle ? true : undefined, "the Rerun subtitle");
+  assert.equal(subtitle(), expectedSubtitle);
   const link = new URLSearchParams(window.location.search);
   const view = z.object({ launchRerun: z.unknown() }).parse(JSON.parse(link.get("view") ?? "null"));
   assert.deepEqual(view.launchRerun, { runId: source, expectedVersion: row.rowRevision, traceId: row.traceId });

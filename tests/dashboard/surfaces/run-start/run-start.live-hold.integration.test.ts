@@ -101,6 +101,7 @@ it("explains the hold on Input and at review, then starts only the chosen dry ru
   await settleLong();
   assert.deepEqual(plans, [true]);
   assert.equal(commands.length, 1);
+  assert.deepEqual(h.closed, [false]);
 });
 
 it("holds the way to Steps until the operator chooses the dry run", async () => {
@@ -149,6 +150,7 @@ it("reruns a held dry run and shows where it stops at both stages", async () => 
   await settleLong();
   assert.deepEqual(plans, [true]);
   assert.equal(commands.length, 1);
+  assert.deepEqual(h.closed, [false]);
 });
 
 it("never sends a held dry run source to a live start when dry run support is gone", async () => {
