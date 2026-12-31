@@ -310,16 +310,22 @@ function depsOf(
   };
 }
 
-async function assertReadLane(app: DashboardApp) {
+async function assertReadLane(input: Parameters<typeof composeShell>[0]) {
+  const app: DashboardApp = new Hono();
+  const shell = composeShell(input);
   const getMeta = vi.spyOn(AuthorityDatabase.prototype, "getMeta").mockImplementation(() => { throw new Error("main-connection read"); });
   try {
+    registerShellRoutes(app, shell);
     const response = await app.request("/api/v1/bootstrap");
     assert.equal(response.status, 200, await response.clone().text());
     const wire = FrontendBootstrapWireSchema.parse(await response.json());
     assert.deepEqual(wire.storage, { authority: "healthy" });
     assert.equal(getMeta.mock.calls.length, 0);
     return wire;
-  } finally { getMeta.mockRestore(); }
+  } finally {
+    getMeta.mockRestore();
+    shell.hub.close();
+  }
 }
 
 describe("bootstrap storage summary", () => {
@@ -456,18 +462,19 @@ describe("bootstrap storage summary", () => {
       const world = await makeWorld({ profileFixture: async () => profile });
       try {
         const lanes = createComposedDashboardReadHost({ admission: profile.admission, database: world.database, clock: world.clock });
-        const artifacts = createContentAddressedArtifactWriter({ admission: profile.admission });
-        await artifacts.ready;
-        const deps = depsOf(world, { authorityReachable: true });
-        const shell = composeShell({ database: world.database, readLanes: lanes, clock: world.clock, ids: { uuid: randomUUID }, artifacts,
-          descriptors: { resolve: () => undefined }, appVersion: deps.appVersion, actorLabel: deps.actorLabel, descriptorSetHash: deps.descriptorSetHash,
-          preflightReport: deps.preflightReport, workbookCompatibility: () => { throw new Error("bootstrap read workbook compatibility on the main thread"); }, projection: world.projection,
-          activity: { read: () => { throw new Error("unused activity"); }, readSelected: () => { throw new Error("unused activity"); } },
-          backfillGaps: { detected: () => { throw new Error("unused gap"); } } });
         try {
-          const app: DashboardApp = new Hono();
-          registerShellRoutes(app, shell);
-          const wire = await assertReadLane(app);
+          const artifacts = createContentAddressedArtifactWriter({ admission: profile.admission });
+          await artifacts.ready;
+          const deps = depsOf(world, { authorityReachable: true });
+          const input: Parameters<typeof composeShell>[0] = {
+            database: world.database, readLanes: lanes, clock: world.clock, ids: { uuid: randomUUID }, artifacts,
+            descriptors: { resolve: () => undefined }, appVersion: deps.appVersion, actorLabel: deps.actorLabel, descriptorSetHash: deps.descriptorSetHash,
+            preflightReport: deps.preflightReport, workbookCompatibility: () => { throw new Error("bootstrap read workbook compatibility on the main thread"); },
+            projection: world.projection,
+            activity: { read: () => { throw new Error("unused activity"); }, readSelected: () => { throw new Error("unused activity"); } },
+            backfillGaps: { detected: () => { throw new Error("unused gap"); } },
+          };
+          const wire = await assertReadLane(input);
           const upload = wire.workflows.find(workflow => workflow.id === "oath-upload");
           const signer = wire.workflows.find(workflow => workflow.id === "oath-signature");
           assert.ok(upload);
@@ -482,14 +489,16 @@ describe("bootstrap storage summary", () => {
           }).success).toBe(false);
 
           const readAttachment = vi.fn(async () => null);
-          const injected = await buildBootstrap({ ...shell.bootstrap, inquiryReceipt: { readAttachment } });
-          const withReader = injected.workflows.find(workflow => workflow.id === upload.id);
+          const supplied = await assertReadLane({ ...input, inquiryReceipt: { readAttachment } });
+          const withReader = supplied.workflows.find(workflow => workflow.id === upload.id);
           assert.ok(withReader);
           expect("liveHold" in withReader.start).toBe(false);
           expect(withReader.start.readiness).toEqual(upload.start.readiness);
           expect(withReader.start.uploadRun).toEqual(upload.start.uploadRun);
           expect(readAttachment).not.toHaveBeenCalled();
-        } finally { shell.hub.close(); await lanes.close(); }
+        } finally {
+          await lanes.close();
+        }
       } finally { await world.dispose(); }
     } finally { await profiles.close(); }
   });
