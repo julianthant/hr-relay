@@ -1,5 +1,4 @@
 import assert from "node:assert/strict";
-import { execFileSync } from "node:child_process";
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -7,6 +6,7 @@ import { runInNewContext } from "node:vm";
 import { expect, it, vi } from "vitest";
 import { createAffectedTestsPlanner } from "../../../scripts/test/affected-tests.js";
 import stoppedRun from "../../support/fixtures/ci/landing-integration.json" with { type: "json" };
+import { captureNode } from "../../support/helpers/owned-child.js";
 import { fixture } from "../../support/helpers/scripts/affected-plan-world.js";
 import { job, workflowSources } from "../../support/helpers/scripts/workflow-steps.js";
 
@@ -145,12 +145,12 @@ it.each(["listArtifactsForRepo", "listWorkflowRuns"] as const)("keeps the existi
 
 function mergeTimes(root: string, input: string, output: string) {
   const script = fileURLToPath(new URL("../../../scripts/test/ci-files.ts", import.meta.url));
-  execFileSync(process.execPath, ["--import", import.meta.resolve("tsx"), script, "merge-times", input, output], {
-    cwd: root, timeout: 10_000,
+  return captureNode(["--import", import.meta.resolve("tsx"), script, "merge-times", input, output], {
+    cwd: root, env: {}, timeoutMs: 10_000,
   });
 }
 
-it.each(["development", "staging", "production"] as const)("keeps seed-only times when %s downloads full checks", workflow => {
+it.each(["development", "staging", "production"] as const)("keeps seed-only times when %s downloads full checks", async workflow => {
   const changes = job(workflowSources[workflow], "changes");
   const path = changes.match(/name: ci-timings\n +path: (.+)/u)?.[1];
   assert.ok(path);
@@ -160,13 +160,13 @@ it.each(["development", "staging", "production"] as const)("keeps seed-only time
   const seed = "scripts/test/ci-durations.json";
   const input = join(path.replace("${{ runner.temp }}", "temp"), "ci-durations.json");
   write(input, JSON.stringify({ "tests/both.test.ts": 20, "tests/deleted.test.ts": 8 }));
-  if (input !== seed) mergeTimes(root, input, seed);
+  if (input !== seed) await mergeTimes(root, input, seed);
   expect(JSON.parse(readFileSync(join(root, seed), "utf8"))).toEqual({ "tests/seed.test.ts": 445.6, "tests/both.test.ts": 20 });
   expect(path).toBe("${{ runner.temp }}/full-times/");
   expect(changes).toContain('node --import tsx scripts/test/ci-files.ts merge-times "$RUNNER_TEMP/full-times/ci-durations.json" scripts/test/ci-durations.json');
 });
 
-it("retains full-check files while newer Development times take precedence", () => {
+it("retains full-check files while newer Development times take precedence", async () => {
   const changes = job(workflowSources.development, "changes");
   expect(changes).toContain('recent="$RUNNER_TEMP/integration-times/ci-durations.json"');
   expect(changes).toContain('node --import tsx scripts/test/ci-files.ts merge-times "$recent" "$recent"');
@@ -175,7 +175,7 @@ it("retains full-check files while newer Development times take precedence", () 
   const full = join(root, "scripts/test/ci-durations.json");
   const recent = join(root, "integration-times/ci-durations.json");
   write("integration-times/ci-durations.json", JSON.stringify({ "tests/new.test.ts": 10, "tests/both.test.ts": 20 }));
-  mergeTimes(root, recent, recent);
+  await mergeTimes(root, recent, recent);
   expect(JSON.parse(readFileSync(recent, "utf8"))).toEqual({ "tests/full.test.ts": 30, "tests/both.test.ts": 20, "tests/new.test.ts": 10 });
   expect(JSON.parse(readFileSync(full, "utf8"))).toEqual({ "tests/full.test.ts": 30, "tests/both.test.ts": 5 });
 });
