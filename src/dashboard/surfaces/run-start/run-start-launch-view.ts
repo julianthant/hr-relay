@@ -1,7 +1,7 @@
 import type { RefObject } from "react";
 import { READ_ONLY_REASONS } from "../../state/dashboard-access-model.js";
 import type { useRunChecks } from "./run-checks-model.js";
-import { runDialogView, type RunDialogPrimaryInput } from "./run-dialog-view.js";
+import { runDialogView, type RunDialogPrimaryInput, type RunDialogView } from "./run-dialog-view.js";
 import { DRY_RUN_GONE, previewSubjectCount } from "./run-start-model.js";
 import * as launchOptions from "./run-launch-draft-options.js";
 import { RERUN_INPUT_GONE, type useRunStartLifecycle } from "./run-start-lifecycle-model.js";
@@ -26,6 +26,14 @@ function launchNotice(lifecycle: Lifecycle, { rerunInputGone, dryRunGone }: Gate
   if (dryRunGone) return { sentence: DRY_RUN_GONE };
   if (spreadsheetsError) return { sentence: "Spreadsheets cannot be checked", ...(sending ? {} : { action: { label: "Retry", onClick: () => void library.adapter.refreshCatalog() } }) };
   return pdfNotice(lifecycle);
+}
+
+function accessNotice({ readOnlyReason, state }: Checks, { gates }: Gates, { onLastStage, showChecks, expiredPlan, footer }: RunDialogView): RunStartNoticeText | null {
+  if (readOnlyReason === READ_ONLY_REASONS.unavailable) return { sentence: readOnlyReason };
+  const sample = readOnlyReason === READ_ONLY_REASONS.sample || state.state === "sample-read-only";
+  const blockedHere = gates.checksBlocked && (onLastStage || showChecks);
+  const specific = footer.stageHint !== null || footer.failedChecks !== undefined || expiredPlan;
+  return sample && blockedHere && !specific ? { sentence: READ_ONLY_REASONS.sample } : null;
 }
 
 function handOffReasonOf({ draft, handOffByStep, rows, steps }: Lifecycle): string | null {
@@ -54,8 +62,7 @@ export function runStartDerived({ lifecycle, checks, preview, openRows, typedOcr
     input: { ...lifecycle, typedInputRef, preview },
     stepsView: { ...lifecycle, ...gates, openRows, manualRows: draft.manualRows, copiedOmissions: draft.copiedOmissions },
   });
-  const unavailable = checks.readOnlyReason === READ_ONLY_REASONS.unavailable ? { sentence: checks.readOnlyReason } : null;
-  const notice = launchNotice(lifecycle, gates, readiness.spreadsheetsError) ?? unavailable;
+  const notice = launchNotice(lifecycle, gates, readiness.spreadsheetsError) ?? accessNotice(checks, gates, dialogView);
   const primaryInput: RunDialogPrimaryInput = { gates: gates.gates, authority: lifecycle.authority(), planRequest, prepare: target => lifecycle.launchService.prepareFinal(target) };
   return { gates, dialogView, notice, primaryInput, spreadsheetsReading: readiness.spreadsheetsReading };
 }
