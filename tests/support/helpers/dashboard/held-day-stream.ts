@@ -1,16 +1,19 @@
 import assert from "node:assert/strict";
 import { vi } from "vitest";
 
+type RowStatus = string | undefined;
+
 interface HeldDay {
   readonly day: string;
-  readonly preCancel: () => boolean;
+  readonly shown: RowStatus[];
+  readonly stop: () => void;
 }
 
 interface DayStreamWatch {
   held: HeldDay | undefined;
   openDay: string | undefined;
   cancels: number;
-  readonly reloads: boolean[];
+  readonly reloads: RowStatus[][];
 }
 
 const requestUrl = (url: RequestInfo | URL): URL => new URL(url instanceof Request ? url.url : url);
@@ -22,6 +25,17 @@ const dayStreamDay = (route: URL): string | undefined =>
   route.pathname === "/events/v1" ? /dashboard-day:([^,]+)/u.exec(route.searchParams.get("topics") ?? "")?.[1] : undefined;
 
 const resumes = (init?: RequestInit): boolean => new Headers(init?.headers).has("last-event-id");
+
+function watchRow(day: string, rowStatus: () => RowStatus): HeldDay {
+  const shown: RowStatus[] = [rowStatus()];
+  const note = (): void => {
+    const status = rowStatus();
+    if (status !== shown.at(-1)) shown.push(status);
+  };
+  const observer = new MutationObserver(note);
+  observer.observe(document.body, { subtree: true, childList: true, attributes: true, characterData: true });
+  return { day, shown, stop: () => { note(); observer.disconnect(); } };
+}
 
 function withheldAfterHold(response: Response, watch: DayStreamWatch): Response {
   if (response.body === null) return response;
@@ -38,7 +52,10 @@ async function watchDayStream(watch: DayStreamWatch, send: typeof fetch, url: Re
   const held = watch.held;
   if (held === undefined) watch.openDay = day;
   const fresh = held !== undefined && held.day === day && !resumes(init);
-  if (fresh) watch.reloads.push(held.preCancel());
+  if (fresh) {
+    held.stop();
+    watch.reloads.push([...held.shown]);
+  }
   const response = await send(url, init);
   return fresh ? response : withheldAfterHold(response, watch);
 }
@@ -48,11 +65,11 @@ export function withholdOpenDayStream() {
   const watch: DayStreamWatch = { held: undefined, openDay: undefined, cancels: 0, reloads: [] };
   vi.stubGlobal("fetch", (url: RequestInfo | URL, init?: RequestInit) => watchDayStream(watch, send, url, init));
   return {
-    hold: (preCancel: () => boolean): void => {
+    hold: (rowStatus: () => RowStatus): void => {
       assert.ok(watch.openDay !== undefined, "a day stream is open before Cancel");
-      watch.held = { day: watch.openDay, preCancel };
+      watch.held = watchRow(watch.openDay, rowStatus);
     },
     cancels: (): number => watch.cancels,
-    reloads: (): boolean[] => [...watch.reloads],
+    reloads: (): RowStatus[][] => [...watch.reloads],
   };
 }

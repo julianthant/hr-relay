@@ -104,11 +104,14 @@ describe("a separation whose Employee ID the operator typed", () => {
     const cancelledRow = `[data-demo-row-id="${relay.runId}"][aria-label*=" — cancelled"]`;
     const before = await relay.waitFor(() => queueRowStatus(relay.runId), "this run in the open Queue");
     assert.ok(!before.startsWith("cancel"), "the run is not cancelled before Cancel run");
-    dayStream.hold(() => queueRowStatus(relay.runId) === before);
+    dayStream.hold(() => queueRowStatus(relay.runId));
     await relay.press(answerCard, /^Cancel run$/u);
     await relay.ends(relay.runId, "cancelled");
     await relay.waitFor(() => document.querySelector(`${cancelledRow} button[aria-label="Rerun"]:enabled`), "Rerun on the cancelled row in the open Queue");
-    assert.deepEqual(dayStream.reloads(), [true], "one fresh day stream, opened while this run still showed its pre-Cancel status");
+    const [shown, ...laterReloads] = dayStream.reloads();
+    assert.deepEqual(laterReloads, [], "one fresh day stream after Cancel");
+    assert.ok(shown?.[0] === before && shown.every(status => status === before || status === undefined),
+      `until the reload, this run's Queue row showed only its pre-Cancel status: ${JSON.stringify(shown)}`);
     assert.equal(dayStream.cancels(), 1, "Relay sends Cancel once");
     assert.deepEqual(relay.stored.gateAnswers(relay.runId), []);
     assert.equal(relay.stored.writeIntents(), 0);
