@@ -34,6 +34,27 @@ const crmFlow: RunStartWorkflow = { ...h.WORKFLOWS[0], workflowId: crm.id, label
   steps: projectStartSteps(crm), rows: projectStartRows(crm).map(startRowWire), inputRun: { state: "present", surface: crm.surfaces.inputRun } };
 const EMAIL = "hire@example.test";
 const SECOND_EMAIL = "second@example.test";
+const KEEP_ONE = "Keep one worksheet. Use Remove beside this menu to take out the spreadsheet.";
+const worksheetItems = () => [...document.body.querySelectorAll<HTMLElement>('[role="menuitemcheckbox"]')];
+const worksheetStates = () => worksheetItems().map(item => [item.textContent, item.getAttribute("aria-checked"),
+  item.getAttribute("aria-disabled") === "true" ? document.getElementById(item.getAttribute("aria-describedby") ?? "")?.textContent : null]);
+function worksheetItem(name: string) {
+  const item = worksheetItems().find(node => node.textContent === name);
+  assert.ok(item, `no worksheet ${name}`);
+  return item;
+}
+async function clickWorksheet(name: string) {
+  await act(async () => { worksheetItem(name).click(); });
+  await h.settle();
+}
+async function pressWorksheet(name: string, key: string) {
+  const item = worksheetItem(name);
+  await act(async () => { item.focus(); });
+  for (const type of ["keydown", "keyup"]) {
+    await act(async () => { item.dispatchEvent(new KeyboardEvent(type, { key, bubbles: true, cancelable: true })); });
+  }
+  await h.settle();
+}
 
 it.each([false, true])("captures each chosen worksheet when starting CRM Document Download with manual records %s", async manual => {
   const f = await world.createHarness(undefined, { descriptors: [crm] });
@@ -71,8 +92,20 @@ it.each([false, true])("captures each chosen worksheet when starting CRM Documen
   await act(async () => { row.click(); }); await h.settle();
   const menu = open("Contact roster.xlsx worksheets, Nov 16"); assert.ok(menu, h.buttons().map(button => h.buttonName(button)).join(" / "));
   await act(async () => { menu.click(); });
-  const item = [...document.body.querySelectorAll<HTMLElement>('[role="menuitemcheckbox"]')].find(node => node.textContent === "Nov 2"); assert.ok(item);
-  await act(async () => { item.click(); }); await h.settle();
+  assert.deepEqual(worksheetStates(), [["Nov 16", "true", KEEP_ONE], ["Nov 9", "false", null], ["Nov 2", "false", null]]);
+  await pressWorksheet("Nov 16", "Enter");
+  await pressWorksheet("Nov 16", " ");
+  await clickWorksheet("Nov 16");
+  assert.deepEqual(worksheetStates()[0], ["Nov 16", "true", KEEP_ONE], "the only worksheet stays chosen");
+  assert.equal(dialog.disabled("Remove Contact roster.xlsx"), false);
+  const both = [["Nov 16", "true", null], ["Nov 9", "false", null], ["Nov 2", "true", null]];
+  await clickWorksheet("Nov 2");
+  assert.deepEqual(worksheetStates(), both);
+  assert.equal(document.body.textContent?.includes(KEEP_ONE), false);
+  await clickWorksheet("Nov 16");
+  assert.deepEqual(worksheetStates(), [["Nov 16", "false", null], ["Nov 9", "false", null], ["Nov 2", "true", KEEP_ONE]]);
+  await clickWorksheet("Nov 16");
+  assert.deepEqual(worksheetStates(), both);
   await act(async () => { document.body.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true })); });
   await dialog.type(manual ? `${EMAIL}; ${SECOND_EMAIL}` : EMAIL); await dialog.press("Next");
   const firstRecord = `fixture | | ${EMAIL} |`;
