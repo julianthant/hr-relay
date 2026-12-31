@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { vi } from "vitest";
+import { onTestFinished, vi } from "vitest";
 
 type RowStatus = string | undefined;
 
@@ -66,8 +66,9 @@ export function withholdOpenDayStream() {
   vi.stubGlobal("fetch", (url: RequestInfo | URL, init?: RequestInit) => watchDayStream(watch, send, url, init));
   return {
     hold: (rowStatus: () => RowStatus): void => {
-      assert.ok(watch.openDay !== undefined, "a day stream is open before Cancel");
+      assert.ok(watch.openDay !== undefined, "a day stream is open before the command");
       watch.held = watchRow(watch.openDay, rowStatus);
+      onTestFinished(watch.held.stop);
     },
     cancels: (): number => watch.cancels,
     reloads: (): RowStatus[][] => [...watch.reloads],

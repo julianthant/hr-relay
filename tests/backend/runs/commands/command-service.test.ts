@@ -106,6 +106,14 @@ function capacityService(ensure: RunWorkerCapacity["ensure"]) {
   return { service, executions, publications };
 }
 
+it.each(["pause", "resume", "rename", "bump"] as const)("includes an applied %s in the Queue position before replying", async type => {
+  const h = capacityService(async () => {});
+  const request = { ...resume(), type, source: "dashboard", ...(type === "rename" ? { payload: { displayName: "April lookup" } } : {}) };
+  assert.equal((await h.service.submit(request)).state, "applied");
+  assert.deepEqual(h.executions, [request.commandId]);
+  assert.deepEqual(h.publications, ["authority"]);
+});
+
 it.each(["applied", "already-applied"] as const)("completes a consumed %s Resume without executing or publishing it again", async state => {
   const command = resume(), result = applied(command.commandId, state), seen: unknown[] = [];
   const h = capacityService(async (request, outcome) => { seen.push([request, outcome]); });
@@ -113,7 +121,7 @@ it.each(["applied", "already-applied"] as const)("completes a consumed %s Resume
   assert.deepEqual(seen, [[command, result]]);
   assert.deepEqual(h.executions, []); assert.deepEqual(h.publications, []);
   h.service.publish(command, result);
-  assert.deepEqual(h.publications, state === "applied" ? [runId] : []);
+  assert.deepEqual(h.publications, state === "applied" ? ["authority"] : []);
 });
 
 it("does not ensure capacity for unconsumed results or nonqueueing actions", async () => {
@@ -232,7 +240,6 @@ it("admits Starts of one workflow one at a time without waiting for the first St
     queuedWorkflows: unexpected, ensureContinuation: unexpected, detach: () => undefined, startupPending: () => false } });
   const replies = await Promise.all([service.submit(start("1")), service.submit(start("2"))]);
   assert.deepEqual(replies.map(reply => reply.state), ["applied", "applied"]);
-  // The second Start admits after the first commits; its capacity queues behind the first one's, which stays open.
   assert.deepEqual(events.filter(event => !event.startsWith("capacity")), ["admit 1", "commit 1", "admit 2", "commit 2"]);
   assert.deepEqual(events.filter(event => event.startsWith("capacity")), ["capacity 1"]);
 });
