@@ -33,10 +33,7 @@ import { assertOcrChildRetryCurrent, assertOcrRecoverySnapshotCurrent } from "./
 import { runRuntimeMatches } from "./run-claim-admission.js";
 import { journalRun, refused, requireLifecycleApplied } from "./run-lifecycle-outcome.js";
 import type {
-  RelatedRunChange,
-  RunMutationOutcome,
-  RunQueuedPublication,
-  RunRecordOperationPort,
+  RelatedRunChange, RunMutationOutcome, RunQueuedPublication, RunRecordOperationPort,
   RunRecordServiceDependencies,
   RunRecoveryOutcome,
 } from "./run-record-service.js";
@@ -312,7 +309,10 @@ function enqueueSuccessorAttempt(source: AttemptSource, attempt: SuccessorAttemp
   const { command, delegation, publication } = attempt;
   const { workflow, itemId } = run.envelope;
   const message = launchRefusal(descriptor, run.envelope.dryRun, { reader: dependencies.inquiryReceipt, edgeId: run.envelope.parent?.edgeId, inputs: [run.input.parsed.value] });
-  if (message !== undefined) return refused({ reason: "policy-refused" });
+  if (message !== undefined) {
+    const registeredRetry = attempt.kind === "retry" && dependencies.resolveDescriptor?.(workflow) === descriptor;
+    return refused({ reason: "policy-refused", ...(registeredRetry ? { message } : {}) });
+  }
   const item = { workflow, itemId };
   if (descriptor.enqueue === "reject-active" && repositories.runs.listByItem(item)
     .some(entry => entry.lifecycle.state !== "terminal")) return refused({ reason: "policy-refused" });
