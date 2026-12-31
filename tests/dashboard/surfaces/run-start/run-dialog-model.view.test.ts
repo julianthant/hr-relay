@@ -16,7 +16,7 @@ const display = {
     workflow: undefined, workflowId: "person-lookup", inputRun: { state: "absent", reason: "No input." },
     pdfSurface: undefined,
     pdfInput: { draft: null, picks: {}, loading: false, error: null, retryable: false, restore: noop, pick: noop,
-      reset: noop, choose: async () => {}, retry: noop, clear: noop, remove: noop },
+      reset: noop, choose: async () => {}, retry: noop, clear: noop, remove: noop, readOnlyReason: undefined },
     draft: freshLaunchDraft(undefined), typedValues: {}, typedInputRef: { current: null },
     preview: { entries: [], submissions: [], problem: null }, busy: false, sending: false,
     spreadsheets: {
