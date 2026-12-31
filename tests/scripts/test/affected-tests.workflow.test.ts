@@ -1,6 +1,8 @@
 import assert from "node:assert/strict";
+import { execFileSync } from "node:child_process";
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
+import { fileURLToPath } from "node:url";
 import { runInNewContext } from "node:vm";
 import { expect, it, vi } from "vitest";
 import { createAffectedTestsPlanner } from "../../../scripts/test/affected-tests.js";
@@ -140,6 +142,29 @@ it.each(["listArtifactsForRepo", "listWorkflowRuns"] as const)("keeps the existi
   });
   expect(core.warning).toHaveBeenCalledOnce();
   expect(core.setOutput).not.toHaveBeenCalled();
+});
+
+function mergeTimes(root: string, input: string, output: string) {
+  const script = fileURLToPath(new URL("../../../scripts/test/ci-files.ts", import.meta.url));
+  execFileSync(process.execPath, ["--import", import.meta.resolve("tsx"), script, "merge-times", input, output], {
+    cwd: root, timeout: 10_000,
+  });
+}
+
+it.each(["development", "staging", "production"] as const)("keeps seed-only times when %s downloads full checks", workflow => {
+  const changes = job(workflowSources[workflow], "changes");
+  const path = changes.match(/name: ci-timings\n +path: (.+)/u)?.[1];
+  assert.ok(path);
+  const { root, write } = fixture({ "tests/seed.test.ts": 445.6, "tests/both.test.ts": 5, "tests/gone.test.ts": 7 });
+  write("tests/seed.test.ts", "");
+  write("tests/both.test.ts", "");
+  const seed = "scripts/test/ci-durations.json";
+  const input = join(path.replace("${{ runner.temp }}", "temp"), "ci-durations.json");
+  write(input, JSON.stringify({ "tests/both.test.ts": 20, "tests/deleted.test.ts": 8 }));
+  if (input !== seed) mergeTimes(root, input, seed);
+  expect(JSON.parse(readFileSync(join(root, seed), "utf8"))).toEqual({ "tests/seed.test.ts": 445.6, "tests/both.test.ts": 20 });
+  expect(path).toBe("${{ runner.temp }}/full-times/");
+  expect(changes).toContain('node --import tsx scripts/test/ci-files.ts merge-times "$RUNNER_TEMP/full-times/ci-durations.json" scripts/test/ci-durations.json');
 });
 
 it("retains full-check files while newer Development times take precedence", async () => {
