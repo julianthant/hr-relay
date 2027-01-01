@@ -50,11 +50,11 @@ describe("General Assistant group", () => {
   });
 });
 
-
 it("holds General account refresh demand only while its account card is shown", async () => {
   let consumers = 0;
+  const access = { mode: "subscription", apiKeyAvailable: false } as const;
   const account: ChatGptAccountPort = { ...port,
-    getAssistantAccess: () => ({ mode: "subscription", apiKeyAvailable: false }),
+    getAssistantAccess: () => access,
     subscribeForeground: () => {
       consumers++;
       return () => { consumers--; };
@@ -70,6 +70,6 @@ it("holds General account refresh demand only while its account card is shown", 
   assert.ok(group.querySelector('input[aria-label="API key"]'));
   assert.equal(consumers, 0);
   await act(async () => subscription.click());
-  assert.equal(group.querySelector('input[aria-label="API key"]'), null);
+  assert.ok(group.querySelector('input[aria-label="API key"]') === null);
   assert.equal(consumers, 1);
 });
