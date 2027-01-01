@@ -113,7 +113,15 @@ export function createRunJourneyWorld(workflowFixture?: "synthetic-onboarding") 
       observe() {}
       disconnect() {}
     });
-    const dashboard = await startDashboardJourneyProcess(cleanups, fault, capturedAt, { workflow: workflowFixture, prepare });
+    const { restart, ...dashboard } = await startDashboardJourneyProcess(cleanups, fault, capturedAt, { workflow: workflowFixture, prepare });
+    return { ...connect(dashboard), async restart() {
+      await screen.dispose();
+      return connect({ ...dashboard, ...await restart() });
+    } };
+  }
+
+  type Dashboard = Awaited<ReturnType<typeof startDashboardJourneyProcess>>;
+  function connect(dashboard: Omit<Dashboard, "restart">) {
     const { origin } = dashboard;
     let shown: Readonly<{ client: DashboardClient; runId: string }> | undefined;
     const diagnostics = () => JSON.stringify({ screen: document.body.textContent, runs: dashboard.stored.runs(), failures: dashboard.stored.failures(), parkedWrites: dashboard.stored.parkedWrites(),
