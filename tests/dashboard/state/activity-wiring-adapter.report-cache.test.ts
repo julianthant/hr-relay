@@ -307,12 +307,18 @@ it("retains a coherent completed report and browse across population refresh, fa
   b.snapshot.token = "ap1.fixture.refreshed";
   const client = clientOf(a);
   const browse = { metric: "completed" as const, page: 0 };
-  const held = Promise.withResolvers<Awaited<ReturnType<ActivityClient["readActivityPopulation"]>>>();
+  const cancelled = Promise.withResolvers<Awaited<ReturnType<ActivityClient["readActivityPopulation"]>>>();
+  const replacement = Promise.withResolvers<Awaited<ReturnType<ActivityClient["readActivityPopulation"]>>>();
   client.activityPopulation = vi.fn().mockResolvedValueOnce(a).mockResolvedValue(b);
-  let bCalls = 0;
-  client.readActivityPopulation = vi.fn<ActivityClient["readActivityPopulation"]>(async input => input === a
-    ? { selection: a, browse: browseResult(a, browse) }
-    : ++bCalls === 1 ? held.promise : { selection: b, browse: browseResult(b, browse) });
+  const bSignals: (AbortSignal | undefined)[] = [];
+  client.readActivityPopulation = vi.fn<ActivityClient["readActivityPopulation"]>(async (input, _browse, signal) => {
+    if (input === a) return { selection: a, browse: browseResult(a, browse) };
+    assert.equal(input, b);
+    bSignals.push(signal);
+    if (bSignals.length === 1) return cancelled.promise;
+    if (bSignals.length === 2) return replacement.promise;
+    return { selection: b, browse: browseResult(b, browse) };
+  });
   const host = document.createElement("div"); const root = createRoot(host);
   changeRunData(client, "2026-08-31");
   let state: ReturnType<typeof useActivityWiring>;
@@ -332,20 +338,27 @@ it("retains a coherent completed report and browse across population refresh, fa
     await act(async () => root.render(render(false)));
     changeRunData(client, a.report.from);
     await act(async () => root.render(render(true)));
-    assert.equal(bCalls, 1);
+    assert.equal(bSignals.length, 1);
+    const original = bSignals[0];
+    assert.equal(original?.aborted, false);
     assert.deepEqual(state!.data, firstReport); assert.deepEqual(state!.browse, firstBrowse);
     assert.equal(host.querySelector("table")?.textContent, text);
     assert.equal(host.querySelector('[data-slot="skeleton"]') === null, true);
     assert.equal(state!.pending, true); assert.equal(state!.exportReady, false);
     await assert.rejects(state!.exportCsv());
     await act(async () => root.render(render(false)));
+    assert.equal(original?.aborted, true);
     await act(async () => root.render(render(true)));
-    assert.equal(bCalls, 1);
+    assert.equal(bSignals.length, 2);
+    assert.notEqual(bSignals[1], original);
+    assert.equal(bSignals[1]?.aborted, false);
+    await act(async () => cancelled.resolve({ selection: b, browse: browseResult(b, browse) }));
+    assert.equal(state!.pending, true);
     assert.deepEqual(state!.data, firstReport); assert.deepEqual(state!.browse, firstBrowse);
     assert.equal(host.querySelector("table")?.textContent, text);
     assert.equal(host.querySelector('[data-slot="skeleton"]') === null, true);
     await assert.rejects(state!.exportCsv());
-    await act(async () => held.reject(new Error("synthetic new snapshot browse failed")));
+    await act(async () => replacement.reject(new Error("synthetic replacement browse failed")));
     assert.deepEqual(state!.data, firstReport); assert.deepEqual(state!.browse, firstBrowse);
     assert.equal(state!.notice, ERROR_CATALOG.DASHBOARD_READ_FAILED.text);
     assert.equal(state!.pending, false); assert.equal(state!.exportReady, false);
@@ -354,6 +367,7 @@ it("retains a coherent completed report and browse across population refresh, fa
       [`Could not load Analytics ${ERROR_CATALOG.DASHBOARD_READ_FAILED.text}`]);
     await act(async () => root.render(render(false)));
     await act(async () => root.render(render(true)));
+    assert.equal(bSignals.length, 3);
     assert.deepEqual(state!.data, { state: "loaded", report: projectActivityPopulation(b) });
     assert.equal(state!.browse?.state, "loaded"); assert.match(host.textContent ?? "", /Refreshed person/);
     assert.equal(host.querySelectorAll('a[aria-label^="Open run for Refreshed person"]').length, 1);
