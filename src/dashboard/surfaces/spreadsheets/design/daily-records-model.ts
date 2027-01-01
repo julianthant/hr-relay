@@ -22,10 +22,11 @@ function nextSort(column: SortColumn, sort: RecordSort): RecordSort {
   return direction === "descending" ? `${column}-asc` : undefined;
 }
 
-function useRecordsSort(owner: object, query: DailyRecordsQuery, change: ReturnType<typeof useRecordsQuery>["change"]) {
+function useRecordsSort(owner: object, query: DailyRecordsQuery, change: ReturnType<typeof useRecordsQuery>["change"], forget: () => void) {
   const [newestFirst, setNewestFirst] = useState<object>();
   const sort = query.sort ?? (newestFirst === owner ? "time-desc" : undefined);
   const sortBy = (column: SortColumn) => {
+    forget();
     const next = nextSort(column, sort);
     setNewestFirst(next === "time-desc" ? owner : undefined);
     const requested = next === "time-desc" ? undefined : next;
@@ -68,7 +69,6 @@ export function useDailyRecords(section: RefObject<HTMLElement | null>) {
   const parsed = DailyRecordsQuerySchema.safeParse(query);
   const owner = useMemo(() => ({ client, authority, readOnly }), [client, authority, readOnly]);
   const valid = parsed.success;
-  const sorting = useRecordsSort(owner, query, change);
   const onSettled = useRef<(result: Snapshot) => void>(undefined);
   const store = useMemo(() => createRecordsRead(owner, valid ? query : undefined, result => onSettled.current?.(result)),
     [owner, query, valid]);
@@ -89,7 +89,7 @@ export function useDailyRecords(section: RefObject<HTMLElement | null>) {
     turned.current = undefined;
     settled(result);
   };
-  const sortBy = (column: SortColumn) => { forget(); sorting.sortBy(column); };
+  const sorting = useRecordsSort(owner, query, change, forget);
   const page = (offset: number) => {
     if (!snapshot.loading && !snapshot.failure && snapshot.exportFailure?.kind !== "stale" && snapshot.value) {
       turned.current = offset;
@@ -97,12 +97,16 @@ export function useDailyRecords(section: RefObject<HTMLElement | null>) {
     }
   };
   const retry = () => {
+    section.current?.focus();
     if (query.selectionDigest !== undefined) change({});
     else store.read();
   };
-  const edit = (patch: Parameters<typeof change>[0]) => { forget(); change(patch); };
+  const edit = (patch: Parameters<typeof change>[0]) => {
+    forget();
+    change(patch);
+  };
   return {
-    query, searchField, today, valid, snapshot, sort: sorting.displayedSort(snapshot.value), sortBy, listed: authority?.bootstrap.workflows,
+    query, searchField, today, valid, snapshot, sort: sorting.displayedSort(snapshot.value), sortBy: sorting.sortBy, listed: authority?.bootstrap.workflows,
     turning: !typing && snapshot.loading && query.offset !== undefined, metadata, change: edit, page, retry,
     showToday: () => showToday(store.read), download: store.download, cancelDownload: store.cancelDownload, readOnly,
   };

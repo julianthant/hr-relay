@@ -231,8 +231,7 @@ export function DailyRecords({ onOpenRun }: { onOpenRun?: OpenRun }) {
   const records = useDailyRecords(section);
   const dates = useRecordDates(records);
   const model = withDraftDates(records, dates);
-  const { snapshot, metadata } = model;
-  const retry = () => { section.current?.focus(); model.retry(); };
+  const { snapshot, metadata, retry } = model;
   const failureProps = { metadata, retry, onOpenRun };
   return <div className="hub-sheets-library settings-compact-page min-w-0"><PageTop><PageHeading title="Records" /></PageTop><section ref={section} tabIndex={-1}
     aria-label="Daily records" className="settings-compact-page ds-table-list !gap-2 min-w-0 scroll-mt-4">
