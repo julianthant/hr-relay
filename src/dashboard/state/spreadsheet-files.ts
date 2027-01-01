@@ -59,6 +59,20 @@ async function requestOpen(library: SpreadsheetLibrary, id: string | null, signa
   }
 }
 
+function startOpen(library: SpreadsheetLibrary, id: string | null, view?: AbortController): Promise<void> {
+  const authority = library.readAuthority;
+  const interrupt = view ? new AbortController() : undefined;
+  const signal = view && interrupt ? AbortSignal.any([view.signal, interrupt.signal]) : undefined;
+  const result = requestOpen(library, id, signal).finally(() => {
+    if (library.pendingOpen?.result === result) library.pendingOpen = undefined;
+  });
+  library.pendingOpen = { result, view, id, interrupt };
+  if (!view || !interrupt) return result;
+  return result.then(() => {
+    if (interrupt.signal.aborted && !view.signal.aborted && library.readAuthority === authority) return openFile(library, id, view);
+  });
+}
+
 export function openFile(library: SpreadsheetLibrary, id: string | null, view?: AbortController): Promise<void> {
   const held = library.pendingOpen, authority = library.readAuthority;
   if (view && held && !held.view && id !== null) {
@@ -67,12 +81,9 @@ export function openFile(library: SpreadsheetLibrary, id: string | null, view?: 
       if (!view.signal.aborted && library.readAuthority === authority) return openFile(library, id, view);
     });
   }
-  held?.view?.abort();
-  const result = requestOpen(library, id, view?.signal).finally(() => {
-    if (library.pendingOpen?.result === result) library.pendingOpen = undefined;
-  });
-  library.pendingOpen = { result, view, id };
-  return result;
+  if (!view && held && held.id !== id) held.interrupt?.abort();
+  else held?.view?.abort();
+  return startOpen(library, id, view);
 }
 
 export async function readFileVersion({ client }: SpreadsheetLibrary, libraryId: string, version: number): Promise<SavedWorkbook> {
