@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { describe, it } from "vitest";
 import { composeCommandRequest, verifyShellCommandEffect } from "../../../../src/dashboard/app/commands/command-dispatch.js";
-import { CommandExecutor } from "../../../../src/dashboard/app/commands/command-executor.js";
+import { CommandExecutor, type CommandExecutionScope } from "../../../../src/dashboard/app/commands/command-executor.js";
 import { commandAttemptView } from "../../../../src/dashboard/app/commands/command-outcome.js";
 import { ActionDescriptorWireSchema, actionsAt } from "../../../../src/models/dashboard/actions.js";
 import { ParkedWriteDetailWireSchema, RunDetailWireSchema } from "../../../../src/models/dashboard/run-detail.js";
@@ -105,7 +105,8 @@ describe("parked-write command composition and projection", () => {
     };
     const read = (command = request) => verifyShellCommandEffect(client, "2026-08-03", command, reply);
     const scope = { client, actorId: context.actorId, authority: {}, dayRequest: {} };
-    const executor = new CommandExecutor(() => scope);
+    let current: CommandExecutionScope = scope;
+    const executor = new CommandExecutor(() => current);
     const outcome = await executor.execute(request, { scope, readback: () => read() });
     assert.equal(commandAttemptView(outcome).view, "unknown");
     detail = RunDetailWireSchema.parse({ ...cancelled, rowRevision: target.expectedVersion + 1 });
@@ -125,6 +126,19 @@ describe("parked-write command composition and projection", () => {
     assert.ok(otherOperator.type === "answer-parked-write" || otherOperator.type === "resolve-write-absent");
     assert.equal((await read(otherOperator)).state, "mismatch");
     assert.equal(executor.confirmCancelledSave(detail, { ...scope, dayRequest: {} }), false);
+    for (const replacement of [{ authority: {} }, { dayRequest: {} }, { client: { ...client } }, { actorId: "other-operator" }]) {
+      current = { ...scope, ...replacement };
+      assert.equal(executor.confirmCancelledSave(detail, scope), false);
+      assert.equal(executor.confirmCancelledSave(detail, current), false);
+    }
+    current = scope;
+    assert.equal(commandAttemptView(executor.retainedAttempts()[0]).view, "unknown");
+    const check = composeCommandRequest(descriptor("recheck-write"), target, { ...context, commandId: request.commandId });
+    assert.ok(check.state === "ready");
+    const checking = new CommandExecutor(() => scope);
+    await checking.execute(check.request, { scope, readback: async () => ({ state: "mismatch", evidence: detail }) });
+    assert.equal(checking.confirmCancelledSave(detail, scope), false);
+    assert.equal(commandAttemptView(checking.retainedAttempts()[0]).view, "unknown");
     assert.equal(executor.confirmCancelledSave(detail, scope), true);
     assert.equal(executor.confirmCancelledSave(detail, scope), false);
     assert.deepEqual(await read(), { state: "matched", evidence: settlement });

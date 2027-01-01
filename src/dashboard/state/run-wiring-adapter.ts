@@ -14,13 +14,13 @@ import { answerDecision } from "./run-decision-answer.js";
 import { commandBlocksDecision, decisionEntryId, runDecisionFacts, type RunDecisionFacts } from "./run-decision-match.js";
 import { keepRunLogs, projectRunLogs, type RunLogAuthority } from "./run-log-adapter.js";
 import { confirmRetainedSave, newestDecision, retainedDecision, shownCommand } from "./run-retained-command.js";
-import { streamedRunState, type RunWiringState } from "./run-streamed-logs.js";
+import { streamedRunState } from "./run-streamed-logs.js";
 
 export { projectRunLogs };
 export { commandRowRevision, runCommandRefreshesDay, runCommandState } from "./run-command-model.js";
 export type { RunWiringConfirm } from "./run-answer-send.js";
 
-function useStreamedRun(client: DashboardClient, row: LogSelection["row"], binding: DashboardCommandBinding | undefined): RunWiringState {
+function useStreamedRun(client: DashboardClient, row: LogSelection["row"], binding: DashboardCommandBinding | undefined) {
   const rows = binding?.authority.dayState.rows, epoch = binding?.authority.epoch, actorId = binding?.scope.actorId;
   const subscribeRows = useCallback((listener: () => void) => rows?.subscribe(listener) ?? (() => undefined), [rows]);
   const panel = useSyncExternalStore(subscribeRows, () => rows?.runPanel(row.runId));
@@ -32,13 +32,7 @@ function useStreamedRun(client: DashboardClient, row: LogSelection["row"], bindi
   const refusedAgain = rows?.refusedAgain(runId) === true;
   const value = useMemo(() => streamedRunState({ client, authority, row: { runId, attempt, traceId, workflowId, rowRevision }, panel, candidate, behind, confirmed, refusedAgain }),
     [client, authority, runId, attempt, traceId, workflowId, rowRevision, panel, candidate, behind, confirmed, refusedAgain]);
-  useEffect(() => {
-    const { snapshot, projection } = value;
-    if (snapshot === undefined || projection === undefined || candidate === undefined) return;
-    keepRunLogs(client, authority, { snapshot, projection });
-    rows?.confirmLogs(runId, candidate);
-  }, [client, authority, rows, runId, candidate, value]);
-  return value;
+  return { value, candidate, rows, authority };
 }
 
 function useCommandOwner(client: DashboardClient, runId: string, binding: DashboardCommandBinding | undefined): RunCommandOwner {
@@ -73,22 +67,31 @@ function useCommandSession(client: DashboardClient, row: LogSelection["row"], bi
   return { session, command };
 }
 
-function useShownCommand(session: RunCommandSession, facts: RunDecisionFacts, command: RunCommandAttempt | undefined, loaded: boolean): RunCommandAttempt | undefined {
-  const { owner, binding, setCommand } = session;
+function useShownCommand(session: RunCommandSession, facts: RunDecisionFacts, command: RunCommandAttempt | undefined): RunCommandAttempt | undefined {
+  const { owner, binding } = session;
   const newest = newestDecision(binding, facts);
   const kept = retainedDecision(newest, facts);
   const envelope = kept?.envelope, state = kept?.state, replaying = kept?.replaying, feedback = kept?.feedback;
   const retained = useMemo<RunCommandAttempt | undefined>(() => envelope === undefined || state === undefined ? undefined : { owner, envelope, state, replaying, feedback },
     [owner, envelope, state, replaying, feedback]);
-  const shown = shownCommand({ owner, command, retained, newest }, facts);
-  const detail = loaded ? facts.detail : undefined;
+  return shownCommand({ owner, command, retained, newest }, facts);
+}
+
+function usePanelConfirmation(stream: ReturnType<typeof useStreamedRun>, session: RunCommandSession, shown: RunCommandAttempt | undefined) {
+  const { value, candidate, rows, authority } = stream;
+  const { client, owner, binding, setCommand, mounted, live } = session;
+  const { runId } = owner;
   useEffect(() => {
-    const settled = confirmRetainedSave(binding, shown, detail);
+    const { snapshot, projection } = value;
+    if (snapshot === undefined || projection === undefined || candidate === undefined) return;
+    keepRunLogs(client, authority, { snapshot, projection });
+    rows?.confirmLogs(runId, candidate);
+    if (value.state !== "loaded" || rows?.runPanel(runId) !== candidate || !mounted.current || live.current?.session.owner !== owner) return;
+    const settled = confirmRetainedSave(binding, shown, snapshot.detail);
     if (settled === undefined) return;
     binding?.refreshRecovery?.();
     setCommand(current => current?.owner === owner && current.envelope.commandId !== settled.envelope.commandId ? current : settled);
-  }, [binding, shown, detail, owner, setCommand]);
-  return shown;
+  }, [client, authority, rows, runId, candidate, value, binding, shown, owner, setCommand, mounted, live]);
 }
 
 function useRetries(session: RunCommandSession, facts: RunDecisionFacts, loaded: boolean) {
@@ -132,7 +135,8 @@ function useReplay(session: RunCommandSession, facts: RunDecisionFacts, shown: R
 
 export function useRunWiring(client: DashboardClient, selection: LogSelection, binding: DashboardCommandBinding | undefined, confirm?: RunWiringConfirm) {
   const { row, workflowLabel } = selection;
-  const value = useStreamedRun(client, row, binding);
+  const stream = useStreamedRun(client, row, binding);
+  const { value } = stream;
   const { session, command } = useCommandSession(client, row, binding);
   const { snapshot } = value, { corrections, live } = session;
   const loaded = value.state === "loaded", dayLoaded = binding?.authority.dayState.day.state === "loaded";
@@ -141,7 +145,8 @@ export function useRunWiring(client: DashboardClient, selection: LogSelection, b
   const writable = binding?.scope.readOnlyReason === undefined;
   const answerable = writable && facts.workflowAvailable && loaded && facts.detail?.rowRevision.valueOf() === row.rowRevision.valueOf() && dayLoaded;
   live.current = { session, facts, answerable, command };
-  const shown = useShownCommand(session, facts, command, loaded);
+  const shown = useShownCommand(session, facts, command);
+  usePanelConfirmation(stream, session, shown);
   const handlers = { ...useRetries(session, facts, loaded && writable), ...useDecisionAnswers({ session, facts, loaded, workflowLabel, confirm }) };
   const replay = useReplay(session, facts, shown, dayLoaded);
   const open = answerable && (shown === undefined || !commandBlocksDecision(facts, shown));
