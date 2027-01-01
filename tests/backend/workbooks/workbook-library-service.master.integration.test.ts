@@ -1,9 +1,11 @@
+import assert from 'node:assert/strict';
 import { mkdtempSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { expect, it } from 'vitest';
 import { z } from 'zod';
 import { Workbook, writeXlsx } from '@shbernal/ts-xlsx';
+import { WorkbookLibraryError } from '../../../src/backend/workbooks/workbook-library-error.js';
 import { workbookMatches } from '../../../src/backend/workbooks/master-changes.js';
 import { validateWorkbookLibrary } from '../../../src/backend/storage/sqlite/workbook-library-repository.js';
 import { encodeSavedWorkbook, type WorkbookOperation } from '../../../src/models/dashboard/workbooks.js';
@@ -381,10 +383,11 @@ it.each([
   const state = f.repository.libraryState(f.id);
   const journal = f.repository.journal(f.id);
   const { workbook, version } = f.service.read(f.id);
-  Object.assign(workbook.sheets[0], { headerRow: 3, sourceHeaderRow: 3 });
-  expect(() => f.service.save(f.id, version, workbook)).toThrow(expect.objectContaining({
-    name: 'WorkbookLibraryError', code: 'WORKBOOK_STORAGE_CORRUPT', cause: expect.any(cause),
-  }));
+  const edited = structuredClone(workbook);
+  Object.assign(edited.sheets[0], { headerRow: 3, sourceHeaderRow: 3 });
+  assert.throws(() => f.service.save(f.id, version, edited), (error: unknown) =>
+    error instanceof WorkbookLibraryError && error.name === 'WorkbookLibraryError'
+    && error.code === 'WORKBOOK_STORAGE_CORRUPT' && error.cause instanceof cause);
   expect(master.get(f.id)).toEqual(before);
   expect(f.repository.libraryState(f.id)).toEqual(state);
   expect(f.repository.journal(f.id)).toEqual(journal);
@@ -413,7 +416,8 @@ it('refuses Save when a repeated header hides a keyed edit but allows the same m
   expect(workbookMatches(encodeSavedWorkbook(current).workbook, 'eid', '001').map(match => match.rowId)).toEqual(['alice']);
 
   const control = fixture(undefined, true);
-  const { workbook, version } = control.service.read(control.id);
+  const { workbook: originalWorkbook, version } = control.service.read(control.id);
+  const workbook = structuredClone(originalWorkbook);
   Object.assign(workbook.sheets[0], header);
   control.service.save(control.id, version, workbook);
   expect(control.service.read(control.id)).toEqual(expect.objectContaining({ version: version + 1, workbook }));
