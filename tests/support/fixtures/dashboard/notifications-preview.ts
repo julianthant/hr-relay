@@ -1,7 +1,7 @@
 import { useMemo, useState, type Dispatch, type SetStateAction } from "react";
 import { formatErrorCatalogFailure, createErrorCatalogFailure } from "../../../../src/models/failures/error-catalog.js";
 import { routeWithoutTakeovers } from "../../../../src/dashboard/app/navigation/url-state.js";
-import { resolveRunNavigation, type RunNavigation } from "../../../../src/dashboard/app/navigation/run-navigation.js";
+import type { RunNavigation } from "../../../../src/dashboard/app/navigation/run-navigation.js";
 import type { InboxHarnessInput, RunNavigationContext } from "../../../../src/dashboard/app/workflow-sources.js";
 import type { InboxWiring } from "../../../../src/dashboard/state/inbox-wiring-adapter.js";
 import type { NotificationTarget } from "../../../../src/models/notifications/notification-target.js";
@@ -94,7 +94,7 @@ export function sampleInbox(state: NotificationsState, base: NotificationsState,
     async readAll() { if (base.state === "ready") setReads(current => ({ ...current, ...Object.fromEntries(base.items.map(item => [item.id, true])) })); },
     async clear() { return false; },
     async clearAll() {},
-    open(item, { navigate, opened, refused, current, ignored }) {
+    open(item, { navigate, opened, refused, current, ignored, signal }) {
       const markRead = () => setReads(current => ({ ...current, [item.id]: true }));
       if (item.destination.kind === "none") {
         markRead();
@@ -103,7 +103,7 @@ export function sampleInbox(state: NotificationsState, base: NotificationsState,
         if (!current()) return;
         markRead();
         opened();
-      }, refused, { current, ignored });
+      }, refused, { current, ignored, signal });
     },
   };
 }
@@ -116,7 +116,7 @@ export function useNotificationsSampleInbox(input: InboxHarnessInput): InboxWiri
 }
 
 export async function resolveSampleRun(target: NotificationTarget, route: AppRouteState, context: RunNavigationContext): Promise<RunNavigation> {
-  if (target.kind !== "run") return resolveRunNavigation(context.client, target, route, context.canOpenRegisteredWorkflow);
+  if (target.kind !== "run") return context.resolveServed();
   const refusal = notificationDestinationRefusal(target, context);
   if (refusal) return { state: "refused", message: refusal };
   const row = context.rows.find(item => item.runId === target.runId);

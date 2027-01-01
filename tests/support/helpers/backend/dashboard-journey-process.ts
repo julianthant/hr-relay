@@ -2,12 +2,13 @@ import assert from "node:assert/strict";
 import { copyFileSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { DatabaseSync } from "node:sqlite";
+import { DatabaseSync, type SQLOutputValue } from "node:sqlite";
 import { pathToFileURL } from "node:url";
 import { GateResultRecordSchema } from "../../../../src/models/workflow/gates.js";
 import { CHANGE_LOG_TABLE } from "../../../../src/models/config/authority.js";
 import { ProfileDatabaseBindingSchema } from "../../../../src/models/profiles/profile.js";
 import { authoritySourceDatabaseIdentity } from "../../../../src/backend/storage/sqlite/database-identity.js";
+import { ASSISTANT_JOURNEY_IMPORT } from "../../fixtures/backend/assistant-journey.js";
 import { testProcessImport } from "../../compiled-process.js";
 import { scaledMs } from "../../time-scale.js";
 import { createBoundProfileFixture } from "../admission-fixture.js";
@@ -36,11 +37,9 @@ function listeningOrigin(child: OwnedChild, output: string[]): Promise<string> {
   return listening.promise;
 }
 
-function storedRows(path: string) {
-  const read = (sql: string, ...values: (string | number)[]) => {
-    using database = new DatabaseSync(path, { readOnly: true });
-    return database.prepare(sql).all(...values);
-  };
+type StoredRead = (sql: string, ...values: (string | number)[]) => Record<string, SQLOutputValue>[];
+
+function authorityObservation(read: StoredRead) {
   return {
     authorityPosition() {
       const [row] = read(`SELECT authority_generation AS generation, installation_id AS installationId, profile_id AS profileId,
@@ -52,6 +51,16 @@ function storedRows(path: string) {
     authorityTables: (after: number, through: number) => read(`SELECT table_name AS name, count(*) AS entries FROM ${CHANGE_LOG_TABLE}
       WHERE seq > ? AND seq <= ? GROUP BY table_name ORDER BY table_name`, after, through)
       .map(row => ({ name: String(row.name), entries: Number(row.entries) })),
+  };
+}
+
+function storedRows(path: string) {
+  const read = (sql: string, ...values: (string | number)[]) => {
+    using database = new DatabaseSync(path, { readOnly: true });
+    return database.prepare(sql).all(...values);
+  };
+  return {
+    ...authorityObservation(read),
     parkedReview: (parent: string) => read(`SELECT r.id FROM runs r WHERE r.parent_id = ? AND r.state = 'parked-gate'
       AND EXISTS (SELECT 1 FROM ocr_review_revisions v WHERE v.run_id = r.id)`, parent).map(row => String(row.id))[0],
     contacts: () => read(`SELECT i.id, i.run_id, i.status, count(a.id) AS attempts FROM write_intents i
@@ -80,6 +89,7 @@ function storedRows(path: string) {
     parkedWrites: () => read(`SELECT id, json_extract(payload_json, '$.taskId') AS task, json_extract(payload_json, '$.message') AS message,
       json_extract(payload_json, '$.authorityReason') AS reason FROM write_intents WHERE status = 'parked' ORDER BY rowid`)
       .map(row => ({ writeIntentId: String(row.id), task: String(row.task), message: String(row.message), reason: String(row.reason) })),
+    notificationStatus: (id: string) => read("SELECT status FROM notifications WHERE id=?", id)[0]?.status,
     writeAttempts: () => read("SELECT id, payload_json FROM write_attempts ORDER BY rowid"),
     writeIntents: () => read("SELECT id FROM write_intents").length,
     writes: () => read("SELECT json_extract(payload_json, '$.taskId') AS task, status, generation FROM write_intents ORDER BY rowid")
@@ -98,14 +108,33 @@ import ${JSON.stringify(preload)};
   return pathToFileURL(combined).href;
 }
 
-export async function startDashboardJourneyProcess(cleanups: (() => Promise<void> | void)[], fault: "journey" | "fail-run-insert" | "refuse-retry" = "journey", capturedAt?: string, workflowFixture?: "synthetic-onboarding") {
+function assistantCatalogControls(controls: string, enabled: boolean) {
+  const setAssistantCatalog = (state: "initial" | "recovered") => writeFileSync(join(controls, "assistant-catalog"), state);
+  if (enabled) setAssistantCatalog("initial");
+  const assistantArgs = enabled ? ["--experimental-test-module-mocks", "--import", ASSISTANT_JOURNEY_IMPORT] : [];
+  return { assistantArgs, setAssistantCatalog };
+}
+
+export type PrepareJourney = (profile: Awaited<ReturnType<typeof createBoundProfileFixture>>) => void;
+
+async function prepareJourneyProfile(cleanups: (() => Promise<void> | void)[], prepare: PrepareJourney | undefined) {
   const profile = await createBoundProfileFixture();
   cleanups.push(() => profile.close());
+  prepare?.(profile);
   for (const name of ["package.json", "package-lock.json"]) copyFileSync(name, join(profile.workspace, name));
   await profile.closeController();
+  return profile;
+}
+
+export async function startDashboardJourneyProcess(cleanups: (() => Promise<void> | void)[],
+  fault: "journey" | "fail-run-insert" | "refuse-retry" | "assistant-models" = "journey", capturedAt?: string,
+  fixtures?: Readonly<{ workflow: "synthetic-onboarding" | undefined; prepare: PrepareJourney | undefined }>) {
+  const workflowFixture = fixtures?.workflow;
+  const profile = await prepareJourneyProfile(cleanups, fixtures?.prepare);
   const controls = mkdtempSync(join(tmpdir(), "relay-journey-"));
   cleanups.push(() => { rmSync(controls, { recursive: true, force: true }); });
   const loader = journeyLoader(controls, workflowFixture);
+  const { assistantArgs, setAssistantCatalog } = assistantCatalogControls(controls, fault === "assistant-models");
   const worker = journeyWorkerControls(controls);
   worker.releaseSearch();
   const output: string[] = [];
@@ -113,7 +142,7 @@ export async function startDashboardJourneyProcess(cleanups: (() => Promise<void
   let origin = "";
   const { child, stop } = await startOwnedChild({
     command: process.execPath,
-    args: ["--conditions=development", "--import", loader, DASHBOARD_CHILD, profile.workspace, controls, fault, ...(capturedAt === undefined ? [] : [capturedAt])],
+    args: ["--conditions=development", "--import", loader, ...assistantArgs, DASHBOARD_CHILD, profile.workspace, controls, fault, ...(capturedAt === undefined ? [] : [capturedAt])],
     env: credentialKeychainTestEnvironment(workflowFixture === undefined ? process.env : { ...process.env, RELAY_TEST_PROCESS_IMPORT: loader }),
     readyMs: scaledMs(60_000), stopMs: 5_000, skipTerm: true, expectedExit: 0,
     async ready(started) {
@@ -126,7 +155,7 @@ export async function startDashboardJourneyProcess(cleanups: (() => Promise<void
     assert.deepEqual(await exited.promise, { code: 0, signal: null }, output.join(""));
   });
   const failure = join(controls, "fail-ucpath");
-  return { origin, contact: contactControls(controls), output: () => output.join(""), stored: storedRows(profile.path), worker, ucpath: journeyUcpathControls(controls),
+  return { origin, setAssistantCatalog, contact: contactControls(controls), output: () => output.join(""), stored: storedRows(profile.path), worker, ucpath: journeyUcpathControls(controls),
     async damageQueuedEnding(writeIntentId: string, markFailed: () => Promise<void>) {
       const damage = join(controls, "damage-ending");
       writeFileSync(damage, writeIntentId);

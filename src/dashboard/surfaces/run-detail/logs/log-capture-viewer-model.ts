@@ -1,4 +1,4 @@
-import { createContext, useCallback, useState, type KeyboardEvent } from "react";
+import { createContext, useCallback, useState, useSyncExternalStore, type KeyboardEvent } from "react";
 import type { LogScreenshot } from "./log-feed-model.js";
 import { NEAR_VIEW } from "./log-feed-window.js";
 import { captureGeometry, type CaptureMode } from "./log-screenshots-model.js";
@@ -27,6 +27,19 @@ function useElementSize() {
 export const canTakeFocus = (node: HTMLElement | null): node is HTMLElement => node !== null && node.isConnected && getComputedStyle(node).visibility === "visible";
 
 export const LogsHiddenContext = createContext(false);
+export const CaptureReadsSuspendedContext = createContext(false);
+
+function subscribeToWindowVisibility(changed: () => void): () => void {
+  document.addEventListener("visibilitychange", changed);
+  return () => document.removeEventListener("visibilitychange", changed);
+}
+
+function windowHidden(): boolean { return document.visibilityState === "hidden"; }
+
+export function useCaptureReadsSuspended(): boolean {
+  return useSyncExternalStore(subscribeToWindowVisibility, windowHidden, () => true);
+}
+
 
 export function useNearView(deferred: boolean) {
   const [near, setNear] = useState(!deferred);
