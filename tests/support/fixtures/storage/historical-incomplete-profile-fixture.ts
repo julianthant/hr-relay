@@ -134,8 +134,8 @@ export function historicalPlaintextProtectedDocument(document: CredentialDocumen
     history: document.history.map(entry => ({ ...entry, receipt: { ...entry.receipt, requestReceipt } })) };
 }
 
-async function closedSignup(workspace?: string) {
-  const root = workspace ?? realpathSync(mkdtempSync(join(tmpdir(), "incomplete-publication-")));
+async function closedSignup() {
+  const root = realpathSync(mkdtempSync(join(tmpdir(), "incomplete-publication-")));
   for (const name of ["package.json", "package-lock.json"]) copyFileSync(name, join(root, name));
   const lifetime = await RuntimeLifetimeLock.acquire(0);
   const machine = acquireEntrypointAdmission(root, "exclusive", lifetime), processLockRoot = join(root, rebuildRuntimeIsolation.processLockRoot);
@@ -255,8 +255,8 @@ function assertStoreWitnessAbsent({ root, machineRoot, draft }: Signup): void {
   }
 }
 
-export async function createHistoricalIncompleteProfileFixture(options: { workspace?: string; keyFormat?: "metadata" | "inline"; protectedFormat?: 2 | 3; wiped?: true; archivedAuthorityVersion?: 6 | 7 | 8 | typeof CURRENT_AUTHORITY_SCHEMA_VERSION; archivedAuthorityCopy?: "password" | "native-key" } = {}) {
-  const signup = await closedSignup(options.workspace), fixture = incompleteFixture(signup);
+export async function createHistoricalIncompleteProfileFixture(options: { keyFormat?: "metadata" | "inline"; protectedFormat?: 2 | 3; wiped?: true; archivedAuthorityVersion?: 6 | 7 | 8 | typeof CURRENT_AUTHORITY_SCHEMA_VERSION; archivedAuthorityCopy?: "password" | "native-key" } = {}) {
+  const signup = await closedSignup(), fixture = incompleteFixture(signup);
   const { lifetime, fields, draft, profileRoot, installationId, secret } = signup;
   assertStoreWitnessAbsent(signup);
   writePredecessor(signup, options);

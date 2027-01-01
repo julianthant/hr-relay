@@ -7,7 +7,7 @@ import { createHistoricalIncompleteProfileFixture } from "../../support/fixtures
 import { FakeKeyringEntry } from "../../support/helpers/credential-keychain-fake.js";
 import { DISPOSABLE_PROFILE_CLONE_MARKER } from "../../../src/backend/storage/configuration/duo-signing.js";
 import { randomUUID } from "node:crypto";
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, renameSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join, relative } from "node:path";
 import { DatabaseSync } from "node:sqlite";
@@ -30,7 +30,7 @@ import { QUEUED_RUN } from "../../support/fixtures/phase1f-run-fixtures.js";
 import { restoreSchema59WorkbookLayout } from "../../support/fixtures/storage/workbook-library-layout.js";
 import { createBoundProfileFixture, prepareUnenrolledPredecessor } from "../../support/helpers/admission-fixture.js";
 import { storageTree } from "../../support/helpers/integration/storage-recovery-fixture.js";
-import { rehearsalControlFiles } from "../../../scripts/verify/prelogin-rehearsal.js";
+import { rebindControlWorkspace, rehearsalControlFiles } from "../../../scripts/verify/prelogin-rehearsal.js";
 import { branchProfilesRoot, currentApplicationDataHostFacts, installedApplicationDataWorkspace, validateSeededStoreDirectory as validatePreviewStoreDirectory } from "../../../src/backend/app/config/launch-workspace.js";
 import { acquireRuntimeLifetimeLock } from "../../../src/backend/storage/admission/lifetime-lock.js";
 import { branchProfilePorts, BranchProfileSchema, runtimeProfiles } from "../../../src/models/config/define-runtime-isolation.js";
@@ -141,8 +141,10 @@ it("refuses a pending logout without deleting the development key", async () => 
 it("refuses legacy inline credentials without creating a development key", async () => {
   assert.equal(Entry, FakeKeyringEntry);
   const setup = fixture();
-  const legacy = await createHistoricalIncompleteProfileFixture({ workspace: setup.source, keyFormat: "inline" });
+  const legacy = await createHistoricalIncompleteProfileFixture({ keyFormat: "inline" });
   try {
+    renameSync(join(legacy.workspace, ".tracker"), join(setup.source, ".tracker"));
+    rebindControlWorkspace(setup.source, setup.source);
     assert.ok(new FakeKeyringEntry("Relay", legacy.nativeKeyAccount).deletePassword());
     await expectReadOnlyRefusal(setup, "branch-copy-credential-recovery-required");
   } finally { await legacy.close(); }
