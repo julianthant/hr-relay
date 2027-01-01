@@ -24,7 +24,8 @@ export function validateShortcutPreferences(value: unknown): ShortcutPreferences
   if (!parsed.success) throw new ShortcutRefusedError(parsed.error.issues[0]?.message ?? "That shortcut isn't allowed.");
   return parsed.data;
 }
-export async function saveShortcutPreferences(value: ShortcutPreferences, port: PersonPreferencesPort, action?: ShortcutAction): Promise<boolean | "recovered"> {
+export async function saveShortcutPreferences(value: ShortcutPreferences, port: PersonPreferencesPort, action?: ShortcutAction,
+  showsConflict?: (latest: readonly string[]) => boolean): Promise<boolean | "recovered"> {
   if (action) {
     const keys = value.bindings[action];
     const validate = ({ shortcuts }: { shortcuts: ShortcutPreferences }) => {
@@ -33,7 +34,8 @@ export async function saveShortcutPreferences(value: ShortcutPreferences, port: 
       resolveKeys(next, added);
     };
     validate(port.snapshot().value);
-    return port.change({ [`preferences.shortcuts.bindings.${action}`]: { set: keys } }, validate);
+    return port.change({ [`preferences.shortcuts.bindings.${action}`]: { set: keys } }, validate,
+      ({ shortcuts }) => showsConflict?.(shortcuts.bindings[action]) ?? false);
   }
   const validated = validateShortcutPreferences(value);
   const patch = { "preferences.shortcuts.numberMode": { set: validated.numberMode },
@@ -43,7 +45,8 @@ export async function saveShortcutPreferences(value: ShortcutPreferences, port: 
 export function useShortcutPreferences(): ShortcutPreferences { return usePersonPreferences().value.shortcuts; }
 export function useSaveShortcutPreferences() {
   const port = useContext(PersonPreferencesContext);
-  return (value: ShortcutPreferences, action?: ShortcutAction): Promise<boolean | "recovered"> => port === undefined ? Promise.resolve(false) : saveShortcutPreferences(value, port, action);
+  return (value: ShortcutPreferences, action?: ShortcutAction, showsConflict?: (latest: readonly string[]) => boolean): Promise<boolean | "recovered"> =>
+    port === undefined ? Promise.resolve(false) : saveShortcutPreferences(value, port, action, showsConflict);
 }
 
 type Key = Parameters<typeof nativeModifier>[0] & Pick<KeyboardEvent, "key" | "shiftKey"> & Partial<Pick<KeyboardEvent, "target">>;

@@ -15,6 +15,7 @@ export interface PreferencesConnection {
   readonly client: DashboardClient;
   readonly binding: PreferencesBinding;
   readonly current: () => PreferencesBinding;
+  readonly onConflict?: () => void;
 }
 
 export interface PreferencesModel {

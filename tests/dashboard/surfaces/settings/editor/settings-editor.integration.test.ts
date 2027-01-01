@@ -169,6 +169,16 @@ it("publishes failed reload, keeps its draft, and blocks new submissions", async
   await settingsAction(() => h.controller().submit()); assert.equal(h.commands.length, 0);
 });
 
+async function editShortcut(title: string, key: string, ctrlKey = false) {
+  const edit = document.querySelector<HTMLButtonElement>(`button[aria-label="Edit ${title} shortcut"]`);
+  assert.ok(edit);
+  await settingsAction(() => edit.click());
+  const field = document.querySelector<HTMLInputElement>(`input[aria-label="${title} shortcut 1"]`);
+  assert.ok(field);
+  await settingsAction(() => { field.dispatchEvent(new KeyboardEvent("keydown", { key, ctrlKey, bubbles: true, cancelable: true })); });
+  return field;
+}
+
 async function queueShortcut() {
   const authority = await syntheticSettingsAuthority();
   cleanups.push(authority.close);
@@ -188,10 +198,7 @@ async function queueShortcut() {
   await click('button[aria-label="Send shortcut"]');
   await click('[role="option"][data-value="mod-enter"]');
   assert.equal(h.commands.length, 1);
-  await click('button[aria-label="Edit Next run shortcut"]');
-  const field = document.querySelector<HTMLInputElement>('input[aria-label="Next run shortcut 1"]');
-  assert.ok(field);
-  await settingsAction(() => { field.dispatchEvent(new KeyboardEvent("keydown", { key: "x", bubbles: true, cancelable: true })); });
+  const field = await editShortcut("Next run", "x");
   const save = [...document.querySelectorAll<HTMLButtonElement>('[role="dialog"] button')].find(node => node.textContent === "Save");
   assert.ok(save);
   await settingsAction(() => save.click());
@@ -234,4 +241,39 @@ it.each(["Next run", "Search"])("keeps a new %s draft editable after a cancelled
   assert.equal(field.value, "z");
   assert.equal(save.disabled, false);
   assert.equal(queued.h.commands.length, 1);
+});
+
+it.each(["open", "reopened"])("keeps a newer Windows Start run binding and reports one conflict with the editor %s", async editor => {
+  const platform = vi.spyOn(navigator, "platform", "get").mockReturnValue("Win32");
+  cleanups.push(() => { platform.mockRestore(); });
+  const authority = await syntheticSettingsAuthority();
+  cleanups.push(authority.close);
+  const h = await mountSettingsHarness(authority, "keyboard", undefined, true);
+  cleanups.push(h.close);
+  const release = Promise.withResolvers<void>();
+  const held = h.holdSave(release.promise);
+  cleanups.push(() => release.resolve());
+  let field = await editShortcut("Start run", "b", true);
+  assert.equal(field.value, "Ctrl+B");
+  const save = [...document.querySelectorAll<HTMLButtonElement>('[role="dialog"] button')].find(node => node.textContent === "Save");
+  assert.ok(save);
+  await settingsAction(() => save.click());
+  assert.equal(save.getAttribute("aria-disabled"), "true");
+  assert.equal(authority.apply({ "preferences.shortcuts.bindings.start": { set: ["Ctrl+v"] } }).state, "applied");
+  await settingsAction(h.ports.deliver);
+  if (editor === "reopened") {
+    const cancel = [...document.querySelectorAll<HTMLButtonElement>('[role="dialog"] button')].find(node => node.textContent === "Cancel");
+    assert.ok(cancel);
+    await settingsAction(() => cancel.click());
+    field = await editShortcut("Start run", "x");
+  }
+  await settingsAction(() => release.resolve());
+  await held;
+  assert.equal(h.commands.length, 0);
+  const bindings = authority.read().sections.flatMap(section => section.leaves);
+  assert.deepEqual(bindings.find(leaf => leaf.path === "preferences.shortcuts.bindings.start")?.effectiveValue, ["Ctrl+v"]);
+  assert.equal(field.value, editor === "open" ? "Ctrl+B" : "x");
+  const conflicts = document.body.textContent?.match(/Shortcut changed in another window/g) ?? [];
+  assert.equal(conflicts.length, editor === "open" ? 1 : 0);
+  assert.equal(h.preferenceConflicts(), editor === "open" ? 0 : 1);
 });

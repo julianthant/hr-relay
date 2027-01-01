@@ -924,6 +924,10 @@ the focused field; Tab moves on and Escape closes the dialog. The bin empties it
 empty fields and applies all changes together. A command without keys reads Unassigned. A refused key
 is reported in the dialog, which stays open. Closing the dialog returns focus to the pencil.
 
+If another window changes the same shortcut while Save waits, Relay keeps the newer binding.
+The original dialog shows the conflict once when its draft differs from the newer binding.
+If that dialog has closed, a warning appears once and any reopened draft stays intact.
+
 Theme, animations, workflow panel mode, selected workflow and shortcuts share one renderer owner
 per person/session epoch. Switching people clears that owner and its settings read cache; superseded
 reads and command settlements cannot publish into the next person. Signed-out presentation uses

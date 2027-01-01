@@ -11,6 +11,11 @@ import { activeKeys, DEFAULT_SHORTCUT_PREFERENCES, SEND_SHORTCUT_OPTIONS, SEND_S
 
 const sameChords = (left: readonly string[], right: readonly string[]) => left.length === right.length && left.every((chord, position) => chord === right[position]);
 
+interface ShortcutAnswer {
+  readonly refuse: (message: string) => void;
+  readonly showsConflict?: (latest: readonly string[]) => boolean;
+}
+
 function ShortcutField({ name, chord, disabled, autoFocus, onChange }: { disabled: boolean; name: string; chord: string; autoFocus: boolean; onChange: (chord: string) => void }) {
   const active = activeKeys(usePersonPreferences().value.shortcuts);
   const field = useRef<HTMLInputElement>(null);
@@ -32,22 +37,24 @@ function ShortcutField({ name, chord, disabled, autoFocus, onChange }: { disable
 
 function ShortcutForm({ title, chords, readOnly, onSave, close }: {
   title: string; chords: readonly string[]; readOnly: boolean;
-  onSave: (chords: readonly string[], refuse: (message: string) => void) => Promise<void>; close: () => void;
+  onSave: (chords: readonly string[], answer: ShortcutAnswer) => Promise<void>; close: () => void;
 }) {
+  const notice = useRef<HTMLDivElement>(null);
   const [error, setError] = useState('');
   const [saving, setSaving] = useState(false);
   const [opened] = useState(chords);
   const [draft, setDraft] = useState<readonly string[]>(chords.length === 0 ? [''] : chords);
   const next = draft.filter(Boolean);
-  const problem = !saving && !sameChords(opened, chords) && !sameChords(next, chords) ? "Shortcut changed in another window" : error;
+  const lostTo = (latest: readonly string[]) => !sameChords(opened, latest) && !sameChords(next, latest);
+  const problem = !saving && lostTo(chords) ? "Shortcut changed in another window" : error;
   const submit = async () => {
     if (saving) return;
     setSaving(true);
-    try { await onSave(next, setError); } finally { setSaving(false); }
+    try { await onSave(next, { refuse: setError, showsConflict: latest => notice.current !== null && lostTo(latest) }); } finally { setSaving(false); }
   };
   return <>
     <DialogBody>
-      <div className="h-11">{problem && <FailureNotice form="row" sentence={problem} />}</div>
+      <div ref={notice} className="h-11">{problem && <FailureNotice form="row" sentence={problem} />}</div>
       {draft.map((chord, index) => <ShortcutField key={index} name={`${title} shortcut ${index + 1}`} chord={chord} disabled={saving} autoFocus={index === 0} onChange={pressed => {
         setDraft(draft.with(index, pressed));
         setError('');
@@ -79,20 +86,20 @@ export function KeyboardSection({ onSaved }: { onSaved?: SettingsSaveListener })
     return `${action.title} ${keys.join(' ')}`.toLowerCase().includes(query.toLowerCase());
   });
   const close = () => setEditing(null);
-  const commit = async (value: ShortcutPreferences, action?: ShortcutAction, refuse: (message: string) => void = setResetError) => {
+  const commit = async (value: ShortcutPreferences, action?: ShortcutAction, { refuse, showsConflict }: ShortcutAnswer = { refuse: setResetError }) => {
     refuse('');
     try {
-      return await saveShortcutPreferences(value, action);
+      return await saveShortcutPreferences(value, action, showsConflict);
     } catch (caught) {
       if (!(caught instanceof ShortcutRefusedError)) throw caught;
       refuse(caught.sentence.includes("already assigned") ? "Shortcut already assigned" : caught.sentence.replace(/\.$/u, ""));
       return "refused" as const;
     }
   };
-  const bind = (id: ShortcutAction, chords: readonly string[], refuse?: (message: string) => void) =>
-    commit({ ...preferences, bindings: { ...preferences.bindings, [id]: [...chords] } }, id, refuse);
-  const save = async ({ id, title }: typeof SHORTCUT_ACTIONS[number], chords: readonly string[], refuse: (message: string) => void) => {
-    const saved = await bind(id, chords, refuse);
+  const bind = (id: ShortcutAction, chords: readonly string[], answer?: ShortcutAnswer) =>
+    commit({ ...preferences, bindings: { ...preferences.bindings, [id]: [...chords] } }, id, answer);
+  const save = async ({ id, title }: typeof SHORTCUT_ACTIONS[number], chords: readonly string[], answer: ShortcutAnswer) => {
+    const saved = await bind(id, chords, answer);
     if (saved !== true && saved !== "recovered") return;
     setEditing(current => current === editing ? null : current);
     if (saved === true) onSaved?.({ title: `Saved ${title} shortcut` });
@@ -131,7 +138,7 @@ export function KeyboardSection({ onSaved }: { onSaved?: SettingsSaveListener })
         (pencil.current?.isConnected ? pencil.current : search.current)?.focus({ preventScroll: true });
       }}>
         <ShortcutForm title={editing.title} chords={preferences.bindings[editing.id]} readOnly={readOnly}
-          onSave={(chords, refuse) => save(editing, chords, refuse)} close={close} />
+          onSave={(chords, answer) => save(editing, chords, answer)} close={close} />
       </DialogContent>
     </Dialog>}
   </section>;
