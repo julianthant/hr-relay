@@ -1,5 +1,5 @@
 import type { Locator, Page, Route } from "@playwright/test";
-import { failMappingReadback, mappingFocusCsv, selectFilteredRows } from "../support/fixtures/dashboard/spreadsheet-focus-fixtures.js";
+import { compatibility, failMappingReadback, holdMappingRequest, mappingFocusCsv, mappingSave, selectFilteredRows } from "../support/fixtures/dashboard/spreadsheet-focus-fixtures.js";
 import { DESKTOP_VIEWPORTS, type DashboardPage } from "../support/helpers/dashboard/smoke/dashboard-page.js";
 import { expect, SEEDED_PREFERENCE_WRITE, test } from "../support/helpers/dashboard/smoke/smoke-fixtures.js";
 
@@ -119,19 +119,6 @@ async function openMappingWorkbook(page: Page, dashboard: DashboardPage, name: s
   return field;
 }
 
-async function holdMappingRequest(page: Page, matches: (url: URL) => boolean) {
-  const arrived = Promise.withResolvers<void>();
-  const release = Promise.withResolvers<void>();
-  await page.route(matches, async route => {
-    arrived.resolve();
-    await release.promise;
-    await route.continue();
-  }, { times: 1 });
-  return { arrived: arrived.promise, release: release.resolve };
-}
-
-const compatibility = (url: URL) => url.pathname === "/api/v1/workbooks/compatibility";
-const mappingSave = (url: URL) => /^\/api\/v1\/workbooks\/[^/]+\/save$/u.test(url.pathname);
 const gridPosition = (grid: Locator) => grid.evaluate(element => ({ left: element.scrollLeft, top: element.scrollTop }));
 
 async function selectMappingCell(grid: Locator, selected: Locator, wide: boolean) {
