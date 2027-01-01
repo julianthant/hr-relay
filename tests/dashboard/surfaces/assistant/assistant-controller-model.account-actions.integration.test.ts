@@ -5,7 +5,9 @@ import { createRoot } from 'react-dom/client';
 import { it, vi } from 'vitest';
 import { createDashboardClient } from '../../../../src/dashboard/client/index.js';
 import { useAssistantController } from '../../../../src/dashboard/surfaces/assistant/assistant-controller-model.js';
-import { ChatGptAccountContext, createServedChatGptAccountPort, type ChatGptAccountPort, type ChatGptAccountSnapshot } from '../../../../src/dashboard/surfaces/settings/general/chatgpt-account-model.js';
+import {
+  ChatGptAccountContext, createServedChatGptAccountPort, type ChatGptAccountPort, type ChatGptAccountSnapshot,
+} from '../../../../src/dashboard/surfaces/settings/general/chatgpt-account-model.js';
 import type { AssistantAccessView } from '../../../../src/models/dashboard/chatgpt-account.js';
 import { ERROR_CATALOG } from '../../../../src/models/failures/error-catalog.js';
 import { assistantConnectedAccount } from '../../../support/fixtures/dashboard/assistant-connected-account.js';
