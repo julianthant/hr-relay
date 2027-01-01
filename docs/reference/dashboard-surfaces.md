@@ -117,6 +117,7 @@ its own sources. All reports both run and spreadsheet failures when both reads f
 read does not count as No matches. While results are listed, a failure or refusal takes its own row above
 them. Without a message that row takes no space.
 When a later page of runs fails, the loaded runs stay and the row says Could not load more runs, with Retry.
+The All tab hides Show all while Retry is available.
 Retry asks for the same page once and returns focus to the search field. Scrolling never retries a failed page.
 Enter on a filter selects it and returns focus to the search field.
 A refused run also returns focus there. Escape clears a query first, then closes Search and restores
