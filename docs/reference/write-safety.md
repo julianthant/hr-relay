@@ -12,6 +12,7 @@ Relay refuses uncertain writes and reports completion only from validated extern
 | Earlier unresolved saves before an external write | `src/backend/storage/sqlite/earlier-save.ts` |
 | Lease acquisition, staged subject binding, and mutation invocation | `src/backend/runtime/writes/write-sequencer.ts`, which also exports the cancelled-save proof services |
 | Fence records and compare-and-swap | `src/backend/runtime/writes/write-sequencer/write-fence.ts` |
+| Worker-claim admission for initial and retry fences | [`src/rules/write-safety/write-claim.ts`](../../src/rules/write-safety/write-claim.ts) |
 | One open write per person | `src/backend/runtime/writes/write-sequencer/open-subject-write.ts` |
 | Saved-effect verification | `src/backend/runtime/writes/write-sequencer/saved-effect-verification.ts` |
 | Unforgeable commit capability | `src/workflow-kit/mutation-capability.ts`; system driver `commit` methods |
@@ -242,6 +243,13 @@ A selected repeat reaches fresh prepare, binding, fence, commit, and verificatio
 | Settle | Atomically commit operation authority, checkpoint, confirmation publication, timeline history, and the run transition | A failed transaction leaves no partial accepted settlement and parks the proven write `UNKNOWN` |
 
 A competing fence winner can be reused only if it has settled `committed` or `observed-present` proof. An unresolved winner refuses another click.
+
+Both fences check the run's worker and claim generation, then read the worker slot. For a
+descendant run, the slot must be active and authenticate the descendant's home workflow.
+The run must be running, have no requested cancellation or pause, and match the intent's run
+attempt. The rule calls the current execution assertion last and maps typed execution loss to
+`lost`. The SQLite adapter supplies these reads inside the fence transaction and rolls back the
+fence savepoint on a lost claim.
 
 ### Probe policy and age
 

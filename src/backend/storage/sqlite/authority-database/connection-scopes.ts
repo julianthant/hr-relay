@@ -1,8 +1,8 @@
+import { isWorkerExecutionLost } from "../../../../rules/write-safety/write-claim.js";
 import { assertLogoutBatchPreimage, publishLogoutBatchPostimage } from "./pending-logout-custody.js";
 import { prepareChangeLogCommit, validateExternalQuerySources, withReadSnapshot, type ReadSnapshotConnection } from "./read-snapshots.js";
 import { beginSlowOperation, type TransactionConnection } from "./transaction-scope.js";
 import { assertNativeAdmissionLive, failNativeClosure } from "./native-closure.js";
-import { isWorkerExecutionLost } from "../authority-repositories/write-intent-rows.js";
 import { CURRENT_AUTHORITY_SCHEMA_VERSION } from "../migrations.js";
 import { inspectNativeAuthority } from "../authority-inspection.js";
 import type { SessionReader } from "./session.js";
