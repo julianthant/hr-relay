@@ -951,6 +951,10 @@ The operator writes free text. When a served Queue run is selected, the assistan
 
 ## Settings
 
+The Settings scroll pane ends above the runtime profile label. A failed environment read gives
+the taller Retry notice extra room. The spreadsheet list keeps its existing clearance above the
+Assistant launcher when the profile is visible.
+
 Settings is a full-height takeover with its own navigation rail, search, a guarded Back to app
 control and body content. Back to app closes Settings and has the accessible name
 `Back to app, Close settings`. It looks the same under the pointer and shows a focus ring for the

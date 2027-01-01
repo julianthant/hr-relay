@@ -111,9 +111,53 @@ async function keepsLongNamesReachable({ dashboard, failures, page }: { dashboar
   await expect(dashboard.pageHeading("Analytics")).toBeVisible();
 }
 
+async function expectDatesAboveProfile(pane: Locator, dates: Locator, profile: Locator) {
+  const area = await boxOf(pane);
+  const label = await boxOf(profile);
+  expect(area.y + area.height).toBeLessThanOrEqual(label.y);
+  for (const control of await dates.all()) {
+    const box = await boxOf(control);
+    expect(box.y).toBeGreaterThanOrEqual(area.y);
+    expect(box.y + box.height).toBeLessThanOrEqual(area.y + area.height);
+    expect(box.y + box.height).toBeLessThanOrEqual(label.y);
+  }
+}
+
+async function keepsAssistantDatesClear({ dashboard, page }: { dashboard: DashboardPage; page: Page }) {
+  await dashboard.open();
+  await dashboard.openDataPage("Analytics");
+  const pane = page.locator("#dashboard-settings-content");
+  const profile = page.getByLabel("Runtime profile");
+  const section = pane.getByRole("region", { name: "Assistant", exact: true });
+  const dates = section.locator("header");
+  const choices = dates.locator("label[data-segment]");
+  await expect(profile).toBeVisible();
+  await expect(choices).toHaveCount(2);
+  await dates.evaluate(header => header.scrollIntoView({ block: "end" }));
+  await expectDatesAboveProfile(pane, choices, profile);
+  await dates.getByRole("button", { name: / Dates$/u }).focus();
+  await page.keyboard.press("Tab");
+  const focused = choices.filter({ has: page.locator("input:focus-visible") });
+  await expect(focused).toHaveCount(1);
+  const ring = focused.locator("span");
+  await expect(ring).toHaveCSS("outline-width", "2px");
+  const moved = await pane.evaluate(node => {
+    const before = node.scrollTop;
+    node.scrollTop += 16;
+    return node.scrollTop - before;
+  });
+  expect(moved).toBeGreaterThan(0);
+  await expectDatesAboveProfile(pane, choices, profile);
+  const box = await boxOf(ring);
+  const area = await boxOf(pane);
+  expect(box.y + box.height + 2).toBeLessThanOrEqual(area.y + area.height);
+}
+
 for (const viewport of DESKTOP_VIEWPORTS) {
   test.describe(`analytics at ${String(viewport.width)}x${String(viewport.height)}`, () => {
     test.use({ viewport });
+
+    test("Assistant dates and keyboard focus clear the runtime profile while scrolling", keepsAssistantDatesClear);
 
     test("each Analytics period fits the pane with both calendar fields open", async ({ dashboard, page }) => {
       await dashboard.open();
