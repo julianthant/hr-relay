@@ -65,7 +65,7 @@ export function visibleInterval(tickMs: number, advance: () => void, onReturn?: 
 
 export function createServedClock(servedInstant: string, tickMs: number = SERVED_CLOCK_TICK_MS, readInstant?: () => Promise<string>) {
   let reading = servedReading(servedInstant);
-  let rereading: "idle" | "pending" | "failed" = "idle";
+  let rereading: "idle" | "pending" | "stale" | "failed" = "idle";
   const now = (): string => reading.now();
   let current = now(), calendarInstant = current;
   const listeners = new Set<() => void>();
@@ -77,28 +77,26 @@ export function createServedClock(servedInstant: string, tickMs: number = SERVED
   };
   const refresh = (retry: boolean): void => {
     if (readInstant === undefined || stop === undefined || !dashboardVisible() || rereading === "pending") return;
-    if (rereading === "failed" ? !retry : !reading.drifted()) return;
+    if ((rereading === "failed" && !retry) || (rereading === "idle" && !reading.drifted())) return;
     rereading = "pending";
     const origins = clockOrigins();
     void readInstant().then(instant => {
-      reading = servedReading(instant, origins);
-      rereading = "idle";
-      if (stop !== undefined && dashboardVisible()) notify();
+      const confirmed = servedReading(instant, origins);
+      rereading = confirmed.drifted() ? "stale" : "idle";
+      if (rereading === "idle") reading = confirmed;
+      if (stop !== undefined && dashboardVisible()) advance();
     }, () => {
       rereading = "failed";
       if (stop !== undefined && dashboardVisible()) notify();
     });
   };
-  const advance = (retry = false) => {
-    refresh(retry);
-    notify();
-  };
+  const advance = (retry = false) => { refresh(retry); notify(); };
   const returned = () => advance(true);
   return {
     now,
     current: () => current,
     calendarInstant: () => calendarInstant,
-    checking: () => rereading,
+    checking: () => rereading === "stale" ? "pending" as const : rereading,
     retry: () => { if (rereading === "failed" && stop !== undefined && dashboardVisible()) returned(); },
     subscribe: (listener: () => void) => {
       listeners.add(listener);

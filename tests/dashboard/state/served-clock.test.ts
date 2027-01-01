@@ -241,16 +241,58 @@ it("tries a failed read again when a window that stayed visible gets the focus",
 
 it("reads once more when the laptop slept again during the read", async () => {
   const first = Promise.withResolvers<string>();
-  const read = vi.fn<() => Promise<string>>().mockReturnValueOnce(first.promise).mockResolvedValue("2026-08-21T07:03:33.000Z");
+  const second = Promise.withResolvers<string>();
+  const read = vi.fn<() => Promise<string>>().mockReturnValueOnce(first.promise).mockReturnValueOnce(second.promise);
   const laptop = sleepingLaptop(read);
+  const published: string[] = [];
+  const unsubscribe = laptop.clock.subscribe(() => {
+    if (laptop.clock.checking() === "idle") published.push(laptop.clock.calendarInstant());
+  });
   try {
     laptop.sleep(8 * 3_600_000);
     await laptop.awake(1000);
     laptop.sleep(8 * 3_600_000);
     first.resolve("2026-08-20T23:03:33.000Z");
     await laptop.awake(0);
+    assert.equal(read.mock.calls.length, 2);
+    assert.equal(laptop.clock.checking(), "pending");
+    assert.equal(laptop.clock.calendarInstant(), BOOTSTRAP_INSTANT);
+    assert.deepEqual(published, []);
+    second.resolve("2026-08-21T07:03:33.000Z");
+    await laptop.awake(0);
     assert.equal(laptop.clock.current(), "2026-08-21T07:03:33.000Z");
     assert.equal(read.mock.calls.length, 2);
+    assert.equal(laptop.clock.checking(), "idle");
+    assert.equal(laptop.clock.calendarInstant(), "2026-08-21T07:03:33.000Z");
+    assert.deepEqual(published, ["2026-08-21T07:03:33.000Z"]);
+  } finally { unsubscribe(); laptop.end(); }
+});
+
+it("keeps Today held through a stale clock reply while hidden and rereads on return", async () => {
+  const first = Promise.withResolvers<string>();
+  const second = Promise.withResolvers<string>();
+  const read = vi.fn<() => Promise<string>>().mockReturnValueOnce(first.promise).mockReturnValueOnce(second.promise);
+  const laptop = sleepingLaptop(read);
+  try {
+    laptop.sleep(8 * 3_600_000);
+    await laptop.awake(1000);
+    const visibility = vi.spyOn(document, "visibilityState", "get").mockReturnValue("hidden");
+    await laptop.show();
+    laptop.sleep(8 * 3_600_000);
+    first.resolve("2026-08-20T23:03:33.000Z");
+    await laptop.awake(0);
+    assert.equal(read.mock.calls.length, 1);
+    assert.equal(laptop.clock.checking(), "pending");
+    assert.equal(laptop.clock.calendarInstant(), BOOTSTRAP_INSTANT);
+    visibility.mockReturnValue("visible");
+    await laptop.show();
+    assert.equal(read.mock.calls.length, 2);
+    assert.equal(laptop.clock.checking(), "pending");
+    assert.equal(laptop.clock.calendarInstant(), BOOTSTRAP_INSTANT);
+    second.resolve("2026-08-21T07:03:33.000Z");
+    await laptop.awake(0);
+    assert.equal(laptop.clock.checking(), "idle");
+    assert.equal(laptop.clock.calendarInstant(), "2026-08-21T07:03:33.000Z");
   } finally { laptop.end(); }
 });
 
