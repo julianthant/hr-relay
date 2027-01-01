@@ -16,7 +16,7 @@ const ready = DuoReenrolStateSchema.parse({ ...draft, step: "ready", methods: { 
 const active = PublicProfileStateSchema.parse({ state: "active", profileId, epoch: 2, duoState: "ready" });
 const busy = { state: "refused", code: "PROFILE_DUO_REENROL_BUSY", busyCounts: { runs: 1, writes: 0, duo: 0, artifacts: 2, children: 0, commands: 0 } };
 
-async function fixture(routes: Record<string, () => Response | Promise<Response>>) {
+async function fixture(routes: Record<string, () => Response | Promise<Response>>, account?: Parameters<typeof useDuoReenrol>[2]) {
   const calls: { path: string; body: unknown }[] = [];
   const client = createDashboardClient({ baseUrl: "http://fixture.test", fetchImpl: async (url, init) => {
     const path = new URL(url).pathname;
@@ -27,7 +27,10 @@ async function fixture(routes: Record<string, () => Response | Promise<Response>
   } });
   const host = document.createElement("div"); document.body.append(host); const root = createRoot(host);
   let reenrol!: ReturnType<typeof useDuoReenrol>;
-  function Probe() { reenrol = useDuoReenrol(client, true); return createElement("output", null, reenrol.port?.onboarding?.state ?? "closed"); }
+  function Probe() {
+    reenrol = useDuoReenrol(client, true, account);
+    return createElement("output", null, reenrol.port?.onboarding?.state ?? "closed");
+  }
   await act(async () => root.render(createElement(Probe)));
   return { calls, reenrol: () => reenrol, async close() { await act(async () => root.unmount()); host.remove(); } };
 }
@@ -313,4 +316,55 @@ it("reads status instead of beginning again after a lost setup reply", async () 
     assert.ok(f.calls.some(call => call.path.endsWith("/state")));
     assert.equal(f.reenrol().port, undefined);
   } finally { await f.close(); }
+});
+
+it.each(["first key", "open browser", "lost reopen reply", "idle replacement"] as const)("distinguishes off-screen reads for %s", async scenario => {
+  vi.useFakeTimers();
+  const unopened = { ...draft, browser: { state: "closed", generation: 0 } };
+  const account = { state: "active", profileId, epoch: 2, duoState: scenario === "first key" ? "not-set-up" : "ready" } as const;
+  const f = await fixture({
+    "/api/v1/profile/duo/reenrol/begin": () => Response.json(scenario === "open browser" ? draft : unopened),
+    "/api/v1/profile/duo/reenrol/reopen": () => Promise.reject(new Error("lost reply")),
+    "/api/v1/profile/duo/reenrol/read": () => Response.json(draft),
+  }, account);
+  const tick = () => act(async () => { await vi.advanceTimersByTimeAsync(1000); });
+  try {
+    await act(() => f.reenrol().begin());
+    if (scenario === "lost reopen reply") {
+      await act(async () => { await assert.rejects(f.reenrol().port!.reopenBrowser()); });
+    }
+    await tick();
+    assert.equal(f.calls.filter(call => call.path.endsWith("/read")).length, scenario === "idle replacement" ? 0 : 1);
+  } finally {
+    await f.close();
+    vi.useRealTimers();
+  }
+});
+
+it.each(["commit", "cancel"] as const)("continues a pending %s off-screen from a passive draft", async action => {
+  vi.useFakeTimers();
+  const unopened = { ...draft, browser: { state: "closed", generation: 0 } };
+  let requests = 0;
+  const f = await fixture({
+    "/api/v1/profile/duo/reenrol/begin": () => Response.json(unopened),
+    "/api/v1/profile/duo/reenrol/read": () => Response.json(ready),
+    [`/api/v1/profile/duo/reenrol/${action}`]: () => ++requests === 1
+      ? Response.json(busy, { status: 409 }) : Response.json(active),
+    "/api/v1/profile/state": () => Response.json(active),
+  }, { state: "active", profileId, epoch: 2, duoState: "ready" });
+  try {
+    await act(() => f.reenrol().begin());
+    const port = f.reenrol().port!;
+    await act(async () => {
+      await assert.rejects(action === "commit" ? port.complete() : port.cancel(), { code: busy.code });
+    });
+    assert.equal(f.reenrol().port?.reenrolSwitch?.waiting, true);
+    await act(async () => { await vi.advanceTimersByTimeAsync(1000); });
+    assert.equal(requests, 2);
+    assert.equal(f.calls.filter(call => call.path.endsWith("/read")).length, action === "commit" ? 1 : 0);
+    assert.equal(f.reenrol().port, undefined);
+  } finally {
+    await f.close();
+    vi.useRealTimers();
+  }
 });

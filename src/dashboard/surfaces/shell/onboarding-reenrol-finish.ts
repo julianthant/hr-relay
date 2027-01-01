@@ -11,6 +11,7 @@ export type ReenrolScope = {
   account: Account | undefined; settle: ((value: Account) => void) | undefined;
   client: DashboardClient; operationId: string | undefined; profileId: string | undefined; cancelOnly: boolean;
   pending: "duo-switch" | "duo-cancel" | undefined; closing: boolean; status: "open" | "settled" | "held";
+  mountSetup: () => () => void; passive: boolean; mounted: boolean; visibilityChanged?: () => void;
   checkStart?: boolean; revision: number; inFlightSteps: number; counts: ProfileBusyCounts | undefined;
 };
 export type SwitchState = { held?: boolean; scope: ReenrolScope; feedback?: string | undefined; switching: boolean; waiting: boolean };
