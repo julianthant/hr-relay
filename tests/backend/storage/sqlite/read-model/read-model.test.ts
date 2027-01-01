@@ -55,10 +55,11 @@ describe("ReadModel", () => {
     const { readModel, publish, reopen, request } = host();
     const first = new AbortController(), second = new AbortController();
     const issuedFirst = vi.fn(), issuedSecond = vi.fn(), settledSecond = vi.fn();
+    publish({ state: "live", seq: 3, views: [row], removed: [], acknowledged: 0 });
+    const opened = readModel.open(key, first.signal, undefined, issuedFirst);
+    const pending = readModel.open(key, second.signal, undefined, issuedSecond).then(settledSecond);
+    const drained = Promise.allSettled([opened, pending]);
     try {
-      publish({ state: "live", seq: 3, views: [row], removed: [], acknowledged: 0 });
-      const opened = readModel.open(key, first.signal, undefined, issuedFirst);
-      const pending = readModel.open(key, second.signal, undefined, issuedSecond).then(settledSecond);
       expect(issuedFirst.mock.calls).toEqual([[1]]);
       expect(issuedSecond.mock.calls).toEqual([[2]]);
       publish({ state: "live", seq: 3, views: [row], removed: [], acknowledged: 1 });
@@ -80,6 +81,7 @@ describe("ReadModel", () => {
     } finally {
       first.abort();
       second.abort();
+      await drained;
     }
   });
 

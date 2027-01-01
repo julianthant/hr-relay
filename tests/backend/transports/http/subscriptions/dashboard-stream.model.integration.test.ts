@@ -434,6 +434,51 @@ it("refreshes the open run panel's worker facts at the same authority sequence",
   }
 });
 
+it.each([true, false])("reconciles the first same-sequence panel when worker facts change before pinning (%s)", async refresh => {
+  const world = await makeWorld();
+  const run = RunIdSchema.parse(uuidOf(1));
+  const { projection } = world;
+  const requests: ModelRequest[] = [];
+  const { emit, live, stream } = syntheticModel(projection.position(), request => requests.push(request));
+  emit(live);
+  let revision = 1;
+  const read = vi.fn(async () => {
+    const opening = panelOf(run, revision);
+    assert.equal(requests.some(request => request.kind === "model-open" && request.key === `run-panel:${run}`), false);
+    if (refresh) revision += 1;
+    return opening;
+  });
+  const panel = vi.fn(async (id: RunId, body: string) => panelOf(id, Number(body)));
+  const modelStream = { ...stream, panel, queueFacts: () => ({ revision, facts: {} }), runFacts: () => String(revision) };
+  const hub = createDashboardStreamHub({ projection, modelStream, backfillGaps: { detected: () => assert.fail("unexpected gap") },
+    runPanels: { read, describeRefusal: failureStatus } });
+  try {
+    const connection = await hub.connect({ day: DAY, run });
+    const snapshot = connection.initial.find(message => message.type === "snapshot") ?? await connection.next();
+    assert.ok(snapshot?.type === "snapshot");
+    assert.deepEqual(panelRevisions(snapshot.rows), [1]);
+    if (!connection.initial.some(message => message.type === "health")) assert.equal((await connection.next())?.type, "health");
+    const opened = requests.find(request => request.kind === "model-open" && request.key === `run-panel:${run}`);
+    assert.ok(opened?.kind === "model-open" && opened.facts === String(revision));
+    const frame = { ...live, seq: snapshot.position, acknowledged: opened.request,
+      views: [{ key: `run-panel:${run}` as const, body: String(revision), pinned: true }] };
+    emit(frame);
+    if (refresh) {
+      assert.equal(connection.pending, 1);
+      const updated = changeOf(await connection.next());
+      assert.equal(updated.position, snapshot.position);
+      assert.deepEqual(panelRevisions(updated.rows), [2]);
+    }
+    emit(frame);
+    assert.equal(connection.pending, 0);
+    assert.equal(read.mock.calls.length, 1);
+    assert.equal(panel.mock.calls.length, Number(refresh));
+  } finally {
+    hub.close();
+    await world.dispose();
+  }
+});
+
 it.each([false, true])("won't release an overflow reset during rebuild (overflow already pending %s)", async pendingBeforeRebuild => {
   const world = await makeWorld();
   const { emit, live, stream } = syntheticModel(world.projection.position());
