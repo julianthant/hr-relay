@@ -7,7 +7,7 @@ import { SettingsInitializationCommandSchema, SettingsInitializationAuditSchema 
 import { canonicalJsonStringify } from "../../../rules/validation/canonical-json.js";
 import { sha256Hex } from "../../../rules/validation/sha256.js";
 import { deepFreeze } from "../../../rules/validation/immutability.js";
-import { LOCAL_OPERATOR_ACTOR_ID } from "../../../rules/identity/ids.js";
+import { CommandIdSchema, LOCAL_OPERATOR_ACTOR_ID } from "../../../rules/identity/ids.js";
 import type { CommandRequest } from "../../../rules/commands/commands.js";
 import type { CommandRowCurrent } from "../../../rules/commands/command-lifecycle.js";
 import { CommandRowStateSchema, UNKNOWN_EFFECT_CODES, commandRowStateOf, commandRowTransition, nativeAuditEffect } from "../../../rules/commands/command-lifecycle.js";
@@ -119,6 +119,59 @@ export function commandIdentity(input: unknown, validateLifecycle: (command: z.o
   return { request, family, actor, createdAt, targetId, json: canonicalJsonStringify(request) };
 }
 const readCommandRecord = createNativeRecordReadMemo<ReturnType<typeof commandIdentity>["request"]>();
+export function lifecycleCommandFromRow(row: unknown) {
+  return RunLifecycleCommandRecordSchema.parse(commandFromRow(row));
+}
+
+export function onlyLifecycleCommand(rows: readonly unknown[], ambiguity: string) {
+  if (rows.length > 1) throw new Error(ambiguity);
+  return rows[0] === undefined ? undefined : lifecycleCommandFromRow(rows[0]);
+}
+
+export function pauseAcknowledgment(commandId: string, audit: LifecycleReceipt | undefined, row: unknown) {
+  if (!audit || String(audit.auditId) !== commandId || audit.result.kind !== "run" || audit.result.terminal
+    || RowSchema.parse(row).outcome_json !== canonicalJsonStringify(audit)) return undefined;
+  return canonicalJsonStringify(audit.result);
+}
+type LifecycleReceipt = z.output<typeof RunLifecycleCommandAuditRecordSchema>;
+type ReceiptRows = Readonly<{
+  commands(selection: "ids" | "source", value: string): readonly unknown[];
+  audits(ids: readonly string[]): readonly unknown[];
+}>;
+
+function pairedLifecycleReceipt(commands: ReadonlyMap<string, string>, raw: unknown): LifecycleReceipt {
+  const row = CommandAuditRowSchema.parse(raw);
+  const audit = readAuditPayload(row.payload_json, true);
+  if (!("kind" in audit) || audit.kind !== "run-lifecycle" || row.id !== audit.auditId || row.id !== row.command_id
+    || row.command_id !== audit.request.commandId || row.created_at !== audit.completedAt || row.code !== null
+    || commands.get(row.command_id) !== canonicalJsonStringify(audit)) throw new Error("start-command-result-lifecycle-receipt-mismatch");
+  return audit;
+}
+
+function matchedRunReceipts(lookups: ReceiptRows, rows: readonly unknown[]) {
+  const commands = new Map<string, string>(), receipts = new Map<string, LifecycleReceipt>();
+  for (const raw of rows) {
+    const { commandId } = lifecycleCommandFromRow(raw), row = RowSchema.parse(raw);
+    if (row.outcome_json === null || commands.has(commandId)) throw new Error("start-command-result-lifecycle-receipt-mismatch");
+    commands.set(commandId, row.outcome_json);
+  }
+  for (const raw of lookups.audits([...commands.keys()])) {
+    const audit = pairedLifecycleReceipt(commands, raw), id = audit.request.commandId;
+    if (receipts.has(id)) throw new Error("start-command-result-lifecycle-receipt-mismatch");
+    receipts.set(id, audit);
+  }
+  if (receipts.size !== commands.size) throw new Error("start-command-result-lifecycle-receipt-mismatch");
+  return receipts;
+}
+
+export function bindRunReceipts(lookups: ReceiptRows) {
+  return (ids: readonly string[], sourceCommandId?: string) => {
+    const commands = lookups.commands("ids", JSON.stringify(z.array(CommandIdSchema).parse(ids)));
+    const selected = sourceCommandId === undefined ? commands : [...commands, ...lookups.commands("source", CommandIdSchema.parse(sourceCommandId))];
+    return matchedRunReceipts(lookups, selected);
+  };
+}
+
 export function commandFromRow(input: unknown, validateLifecycle?: (command: unknown) => void) {
   const row = RowSchema.parse(input);
   return validateLifecycle === undefined ? readCommandRecord(row, () => decodeCommandRow(row)) : decodeCommandRow(row, validateLifecycle);

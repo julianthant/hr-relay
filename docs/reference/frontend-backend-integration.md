@@ -376,11 +376,12 @@ journaled yet, because another Start of its workflow is still being prepared, is
 returns `unavailable` when Relay does not have such a Start for the local operator: the command never
 arrived, it ended before it was journaled, or it belongs to another operator, another command family or a
 workflow that is no longer registered.
-An applied audit must agree with the consumed plan and that command’s native creation receipts.
-Those receipts bind the exact root IDs and recorded dry-run mode. Superseded or continued runs
-need their own matching native records. A contradiction fails the read and never authorizes a
-replay. These checks use the retained journal, so a later rename, retry, supersession or run
-deletion cannot invalidate a genuine receipt.
+An applied audit must agree with the consumed plan and the native receipts for that command.
+The lookup checks the exact root IDs, recorded dry-run mode, superseded runs and recovered delegated
+members. It checks each version against creation, supersession or a recorded parent hold in the
+same Start. The journal reads are batched by command identity. A contradiction fails the read and
+never authorizes a replay. A later rename, retry, supersession or run deletion leaves the original
+receipt readable.
 
 The Start dialog reads it when the answer to Start run or Rerun is lost, and goes on through the
 current client after a backend restart. A recorded start closes the dialog as an answered one does, and

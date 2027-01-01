@@ -6,13 +6,18 @@ import { StartCommandResultWireSchema, type StartCommandResultWire } from "../..
 import type { StartPlanRecord } from "../../../models/run/start-plan.js";
 import type { AuthorityDatabase } from "../../storage/sqlite/authority-database.js";
 import type { AuthorityRepositories } from "../../storage/sqlite/authority-repositories.js";
-import { CanonicalCreateRunRequestSchema, CanonicalRecoverRunRequestSchema, CanonicalTransitionRequestSchema } from "../../storage/sqlite/run-store-contracts.js";
+import { DelegationRetryRequestSchema } from "../../storage/sqlite/delegation-contracts.js";
+import { CanonicalCreateRunRequestSchema, CanonicalPauseRequestSchema, CanonicalRecoverRunRequestSchema, CanonicalTransitionRequestSchema } from "../../storage/sqlite/run-store-contracts.js";
 
 type Start = Extract<CommandRequest, { family: "start" }>;
 type Applied = Extract<CommandResult, { state: "applied" | "already-applied" }>;
 type Version = Readonly<{ before: number; after: number }>;
-type Journal = AuthorityRepositories["lifecycleJournal"];
-const CreationBinding = CanonicalCreateRunRequestSchema.pick({ sessionId: true, parent: true, workflow: true, dryRun: true }).strip();
+type Receipts = ReturnType<AuthorityRepositories["lifecycleJournal"]["readRunReceipts"]>;
+type Receipt = NonNullable<ReturnType<Receipts["get"]>>;
+type Creation = ReturnType<typeof CreationBinding.parse>;
+type RunReceipt = ReturnType<typeof nativeRunReceipt>["result"];
+type StartProof = Readonly<{ plan: StartPlanRecord; changes: ReadonlyMap<string, Version>; receipts: Receipts }>;
+const CreationBinding = CanonicalCreateRunRequestSchema.pick({ sessionId: true, parent: true, workflow: true, dryRun: true, matchKey: true, continuation: true }).strip();
 
 const same = (left: unknown, right: unknown): boolean => canonicalJsonStringify(left) === canonicalJsonStringify(right);
 
@@ -46,13 +51,12 @@ function runChanges(request: Start, applied: Applied, changes: CommandAuditRecor
   return members;
 }
 
-function nativeRunReceipt(journal: Journal, id: string, operation: "create" | "recover" | "transition") {
-  const command = journal.getCommand(id), audit = journal.findAuditByCommand(id);
-  if (command === undefined || !("kind" in command) || command.operation !== operation
-    || audit === undefined || !("kind" in audit) || !same(audit.request, command) || audit.result.kind !== "run") {
+function nativeRunReceipt(receipts: Receipts, id: string, operation: Receipt["request"]["operation"]) {
+  const audit = receipts.get(id);
+  if (audit?.request.operation !== operation || audit.result.kind !== "run") {
     throw new Error("start-command-result-lifecycle-receipt-mismatch");
   }
-  return { command, result: audit.result };
+  return { command: audit.request, result: audit.result };
 }
 
 function assertStartSession(sessions: AuthorityRepositories["runSessions"], id: string, request: Start) {
@@ -62,71 +66,130 @@ function assertStartSession(sessions: AuthorityRepositories["runSessions"], id: 
   })) throw new Error("start-command-result-session-mismatch");
 }
 
-function createdRoots(repositories: AuthorityRepositories, request: Start, plan: StartPlanRecord, changes: ReadonlyMap<string, Version>) {
-  const { lifecycleJournal, runSessions } = repositories;
-  const roots = new Set<string>();
+function confirmCreatedRun(created: Creation, result: RunReceipt, plan: StartPlanRecord, index: number) {
+  if (created.sessionId === undefined || created.parent !== undefined || result.terminal !== undefined
+    || created.matchKey !== plan.planned[index]?.matchKey || created.workflow !== plan.workflowId || created.dryRun !== plan.dryRun
+    || result.appliedVersion !== 1 || !same(created.continuation ?? null, result.continuation ?? null)) {
+    throw new Error("start-command-result-created-run-mismatch");
+  }
+  return created.sessionId;
+}
+
+function createdRoots(sessions: AuthorityRepositories["runSessions"], request: Start, proof: StartProof, ids: readonly string[]) {
+  const { plan, receipts } = proof, roots = new Set<string>();
   let sessionId: string | undefined;
-  for (let entry = 0; entry < plan.planned.length; entry += 1) {
-    const id = lifecycleCommandId("operator-create", { commandId: request.commandId, entry });
-    const { command, result } = nativeRunReceipt(lifecycleJournal, id, "create");
-    const created = CreationBinding.parse(command.request);
-    if (created.sessionId === undefined || created.parent !== undefined
-      || created.workflow !== plan.workflowId || created.dryRun !== plan.dryRun || result.appliedVersion !== 1
-      || changes.get(result.runId)?.before !== 0 || roots.has(result.runId)) throw new Error("start-command-result-created-run-mismatch");
-    if (sessionId !== undefined && created.sessionId !== sessionId) throw new Error("start-command-result-session-mismatch");
-    sessionId = created.sessionId;
+  for (const [index, id] of ids.entries()) {
+    const { command, result } = nativeRunReceipt(receipts, id, "create");
+    const createdSession = confirmCreatedRun(CreationBinding.parse(command.request), result, plan, index);
+    if (roots.has(result.runId)) throw new Error("start-command-result-created-run-mismatch");
+    if (sessionId !== undefined && createdSession !== sessionId) throw new Error("start-command-result-session-mismatch");
+    sessionId = createdSession;
     roots.add(result.runId);
   }
-  if (sessionId !== undefined) assertStartSession(runSessions, sessionId, request);
+  if (sessionId !== undefined) assertStartSession(sessions, sessionId, request);
   return roots;
 }
 
-function continuationParent(journal: Journal, commandId: string, runId: string): string {
-  const origin = journal.findRunOrigin(runId);
-  if (origin === undefined) throw new Error("start-command-result-continuation-mismatch");
-  const { command, result } = nativeRunReceipt(journal, origin.commandId, "recover");
-  const recovery = CanonicalRecoverRunRequestSchema.parse(command.request);
-  if (result.runId !== runId || result.appliedVersion !== 1 || recovery.sourceCommandId !== commandId || recovery.continuationOwner === undefined) {
-    throw new Error("start-command-result-continuation-mismatch");
-  }
-  return recovery.continuationOwner.runId;
-}
-
-function assertSupersession(journal: Journal, commandId: string, runId: string, version: Version) {
-  const id = lifecycleCommandId("operator-supersede", { commandId, runId });
-  const { command, result } = nativeRunReceipt(journal, id, "transition");
+function assertSupersession(proof: StartProof, id: string, runId: string, before: number) {
+  const { command, result } = nativeRunReceipt(proof.receipts, id, "transition");
   const transition = CanonicalTransitionRequestSchema.parse(command.request);
-  if (transition.runId !== runId || transition.expectedVersion !== version.before || result.runId !== runId
-    || result.appliedVersion !== version.after || version.after !== version.before + 1
-    || result.terminal?.outcome !== "superseded") throw new Error("start-command-result-supersession-mismatch");
+  const terminal = "lifecycle" in transition && transition.lifecycle.state === "terminal" ? transition.lifecycle : undefined;
+  const after = before + 1;
+  if (terminal?.outcome !== "superseded" || result.terminal?.outcome !== "superseded" || terminal.endedAt !== result.terminal.endedAt
+    || transition.runId !== runId || transition.expectedVersion !== before || result.runId !== runId || result.appliedVersion !== after
+    || !same(proof.changes.get(runId) ?? null, { before, after })) throw new Error("start-command-result-supersession-mismatch");
 }
 
-function assertOtherRuns(repositories: AuthorityRepositories, request: Start, plan: StartPlanRecord,
-  members: { roots: Set<string>; changes: ReadonlyMap<string, Version> }) {
-  const { changes, roots } = members;
-  const journal = repositories.lifecycleJournal, parents = new Map<string, string>();
-  for (const { runId, version } of plan.planned.flatMap(item => item.supersedeTargets ?? [])) {
-    if (changes.get(runId)?.before !== version) throw new Error("start-command-result-supersession-mismatch");
+function recoveredMembers(receipts: Receipts, commandId: string, roots: ReadonlySet<string>) {
+  const parents = new Map<string, string>();
+  for (const [id, audit] of receipts) {
+    if (audit.request.operation !== "recover") continue;
+    const { command, result } = nativeRunReceipt(receipts, id, "recover");
+    const recovery = CanonicalRecoverRunRequestSchema.parse(command.request), owner = recovery.continuationOwner;
+    if (owner === undefined || recovery.sourceCommandId !== commandId || result.appliedVersion !== 1 || result.terminal !== undefined
+      || id !== lifecycleCommandId("continuation-child-retry", { ownerRunId: owner.runId, previousRunId: recovery.runId })
+      || parents.has(result.runId) || roots.has(result.runId)) throw new Error("start-command-result-continuation-mismatch");
+    parents.set(result.runId, owner.runId);
   }
-  for (const [runId, version] of changes) {
-    if (roots.has(runId)) continue;
-    if (version.before !== 0) assertSupersession(journal, request.commandId, runId, version);
-    else {
-      if (plan.rerun?.continuation === undefined) throw new Error("start-command-result-created-run-mismatch");
-      parents.set(runId, continuationParent(journal, request.commandId, runId));
-    }
-  }
+  assertRootLineage(roots, parents);
+  return parents;
+}
+
+function assertRootLineage(roots: ReadonlySet<string>, parents: ReadonlyMap<string, string>) {
+  const bound = new Set(roots);
   for (const runId of parents.keys()) {
     let current = runId;
     const chain = new Set<string>();
-    while (!roots.has(current)) {
+    while (!bound.has(current)) {
       const parent = parents.get(current);
       if (parent === undefined || chain.has(current)) throw new Error("start-command-result-continuation-mismatch");
       chain.add(current);
       current = parent;
     }
-    for (const ancestor of chain) roots.add(ancestor);
+    for (const ancestor of chain) bound.add(ancestor);
   }
+}
+
+function delegationHolds(proof: StartProof, commandId: string, parents: ReadonlyMap<string, string>) {
+  const holds = new Map<string, string>(), matched = new Set<string>();
+  for (const [id, audit] of proof.receipts) {
+    if (audit.request.operation !== "delegation-retry") continue;
+    const { command, result } = nativeRunReceipt(proof.receipts, id, "delegation-retry");
+    const retry = DelegationRetryRequestSchema.parse(command.request), owner = retry.continuationOwner;
+    if (owner === undefined) throw new Error("start-command-result-continuation-mismatch");
+    const recoveryId = lifecycleCommandId("continuation-child-retry", { ownerRunId: owner.runId, previousRunId: retry.previousRunId });
+    if (retry.sourceCommandId !== commandId || parents.get(result.runId) !== owner.runId
+      || result.runId !== retry.replacementRunId || matched.has(result.runId)
+      || id !== lifecycleCommandId("delegation-retry", { dependencyId: retry.dependencyId, previousRunId: retry.previousRunId })
+      || !same(result, proof.receipts.get(recoveryId)?.result ?? null)) throw new Error("start-command-result-continuation-mismatch");
+    matched.add(result.runId);
+    if (retry.scope === undefined && retry.policy.afterChildRetry === "manual-parent-resume") {
+      holds.set(lifecycleCommandId("delegation-manual-pause", id), owner.runId);
+    }
+  }
+  if (matched.size !== parents.size) throw new Error("start-command-result-continuation-mismatch");
+  return holds;
+}
+
+function holdVersions(receipts: Receipts, holds: ReadonlyMap<string, string>) {
+  const advanced = new Set<string>(), acknowledged = new Set<string>();
+  for (const id of receipts.keys()) {
+    const { command, result } = nativeRunReceipt(receipts, id, "pause");
+    const pause = CanonicalPauseRequestSchema.parse(command.request);
+    if (pause.runId !== holds.get(id) || result.runId !== pause.runId || result.terminal !== undefined || result.appliedVersion !== 2) {
+      throw new Error("start-command-result-hold-mismatch");
+    }
+    if (pause.expectedVersion === 1 && !advanced.has(pause.runId)) advanced.add(pause.runId);
+    else if (pause.expectedVersion === 2) acknowledged.add(pause.runId);
+    else throw new Error("start-command-result-hold-mismatch");
+  }
+  for (const id of acknowledged) if (!advanced.has(id)) throw new Error("start-command-result-hold-mismatch");
+  return advanced;
+}
+
+function assertCreatedVersions(proof: StartProof, roots: ReadonlySet<string>, parents: ReadonlyMap<string, string>, advanced: ReadonlySet<string>) {
+  for (const runId of [...roots, ...parents.keys()]) {
+    const version = proof.changes.get(runId);
+    if (version?.before !== 0 || version.after !== (advanced.has(runId) ? 2 : 1)) throw new Error("start-command-result-created-run-mismatch");
+  }
+}
+
+function assertAppliedRuns(repositories: AuthorityRepositories, request: Start, plan: StartPlanRecord, changes: ReadonlyMap<string, Version>) {
+  const { lifecycleJournal, runSessions } = repositories, { commandId } = request;
+  const createIds = plan.planned.map((_, entry) => lifecycleCommandId("operator-create", { commandId, entry }));
+  const supersessions = plan.planned.flatMap(item => item.supersedeTargets ?? []).map(({ runId, version }) => ({
+    id: lifecycleCommandId("operator-supersede", { commandId, runId }), runId, version,
+  }));
+  const source = plan.rerun?.continuation === undefined ? undefined : commandId;
+  const receipts = lifecycleJournal.readRunReceipts([...createIds, ...supersessions.map(entry => entry.id)], source);
+  const proof = { plan, changes, receipts };
+  const roots = createdRoots(runSessions, request, proof, createIds);
+  for (const { id, runId, version } of supersessions) assertSupersession(proof, id, runId, version);
+  const parents = recoveredMembers(receipts, commandId, roots);
+  const holds = delegationHolds(proof, commandId, parents);
+  const advanced = holds.size === 0 ? new Set<string>() : holdVersions(lifecycleJournal.readRunReceipts([...holds.keys()]), holds);
+  assertCreatedVersions(proof, roots, parents, advanced);
+  if (changes.size !== roots.size + supersessions.length + parents.size) throw new Error("start-command-result-target-mismatch");
 }
 
 function assertRecordedStart(repositories: AuthorityRepositories, request: Start, audit: CommandAuditRecord) {
@@ -134,8 +197,7 @@ function assertRecordedStart(repositories: AuthorityRepositories, request: Start
   if (result.state !== "applied" && result.state !== "already-applied") return;
   const plan = consumedPlan(repositories, request, audit.completedAt);
   const changes = runChanges(request, result, audit.versionChanges);
-  const roots = createdRoots(repositories, request, plan, changes);
-  assertOtherRuns(repositories, request, plan, { roots, changes });
+  assertAppliedRuns(repositories, request, plan, changes);
 }
 
 export function createStartCommandResultQuery(database: Pick<AuthorityDatabase, "authority" | "withAuthorityReadSnapshot">, descriptors: { resolve(workflowId: string): unknown },
