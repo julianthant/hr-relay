@@ -26,7 +26,7 @@ interface StorageCommandOutcome {
 
 const STORAGE_USAGE = [
   "usage: storage doctor [--json]",
-  "       storage upgrade [--plan] [--machine-control] [--timeline-from <verified-copy-directory>] [--json]",
+  "       storage upgrade [--plan] [--machine-control] [--timeline-from <verified-copy-directory>] [--json]\n       storage upgrade --shutdown-markers --confirm-backend-and-launchers-stopped",
   "       storage cancel-queued-runs --plan [--json]",
   "       storage cancel-queued-runs --capture <digest> --apply [--json]",
   "       storage repair-span-root --run <run-id> [--person <profile-id>] [--json]",

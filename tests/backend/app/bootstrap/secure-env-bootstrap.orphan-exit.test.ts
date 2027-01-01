@@ -86,7 +86,7 @@ it("retains the root lock and admission on failed exit settlement when no child 
 it("ends the dashboard process with a named shutdown refusal when its worker settlement failed", async () => {
   const failure = new RuntimeCustodyUncertainError([new WorkerPoolError("WORKER_EXIT_SETTLEMENT_FAILED")]);
   const close = vi.fn(async () => undefined);
-  const lock = { assertHeld: () => undefined, close, abandonUnexitedChildren: async () => [] } as unknown as RuntimeLifetimeLock;
+  const lock = { assertHeld: () => undefined, onBeforeListenerClose: () => undefined, close, abandonUnexitedChildren: async () => [] } as unknown as RuntimeLifetimeLock;
   const stderr = vi.spyOn(process.stderr, "write").mockImplementation(() => true);
   const exit = vi.fn((_status: number): never => undefined as never);
   try {
@@ -115,7 +115,7 @@ it("names nested dashboard shutdown failures without exposing private error deta
     new RuntimeCustodyUncertainError([new AuthoritySourceClosureUnprovedError([first, second, timeout])]),
   ])]);
   const close = vi.fn(async () => undefined);
-  const lock = { assertHeld: () => undefined, close } as unknown as RuntimeLifetimeLock;
+  const lock = { assertHeld: () => undefined, onBeforeListenerClose: () => undefined, close } as unknown as RuntimeLifetimeLock;
   using stderr = vi.spyOn(process.stderr, "write").mockReturnValue(true);
   const exit = vi.fn((_status: number): never => undefined as never);
   await runSecureEnvironmentBootstrap(["cli", "dashboard"], {
@@ -138,7 +138,7 @@ it("names nested dashboard shutdown failures without exposing private error deta
 });
 
 async function dashboardStopLine(failure: unknown) {
-  const lock = { assertHeld: () => undefined, close: async () => undefined } as unknown as RuntimeLifetimeLock;
+  const lock = { assertHeld: () => undefined, onBeforeListenerClose: () => undefined, close: async () => undefined } as unknown as RuntimeLifetimeLock;
   using stderr = vi.spyOn(process.stderr, "write").mockReturnValue(true);
   const exit = vi.fn((_status: number): never => undefined as never);
   await runSecureEnvironmentBootstrap(["cli", "dashboard"], {

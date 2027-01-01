@@ -30,7 +30,7 @@ export function noteIncompleteStop(path: string, write: (message: string) => voi
   }
 }
 
-export function clearStopMarker(path: string, write: (message: string) => void): void {
+function clearStopMarker(path: string, write: (message: string) => void): void {
   try { unlinkSync(path); }
   catch (error) {
     if (!(error instanceof Error && "code" in error && error.code === "ENOENT")) write(STOP_NOTICE_FAILURE);

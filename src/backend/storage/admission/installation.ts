@@ -1,4 +1,11 @@
-import type { InstallationLocator } from "./installation-locator.js";
+import { join } from "node:path";
+import { CONTROL, readLocator, type InstallationLocator } from "./installation-locator.js";
+import { offlineMaintenanceWorkspace, type OfflineMaintenanceOperation } from "./lifetime-lock.js";
+
+export function readOfflineMaintenanceArtifactRoot(operation: OfflineMaintenanceOperation): string {
+  const workspace = offlineMaintenanceWorkspace(operation);
+  return readLocator(join(workspace, CONTROL), workspace).artifactRoot;
+}
 
 export type RuntimeLocator = InstallationLocator;
 export { requireStoppedControlProfileInventory, type StoppedControlProfileInventory } from "./installation/control-upgrade-inventory.js";

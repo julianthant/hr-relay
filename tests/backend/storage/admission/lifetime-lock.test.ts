@@ -262,3 +262,80 @@ it.each(["before", "after"] as const)("keeps the handoff held when the source cl
   f.lock.assertHeld();
   assert.equal(f.closes(), 0);
 });
+
+it.each(["child", "maintenance"] as const)("retires the root synchronously after %s drainage and before listener close", async drain => {
+  const f = await heldLock();
+  let retirements = 0;
+  f.lock.onBeforeListenerClose(() => {
+    f.lock.assertHeld();
+    assert.equal(f.closes(), 0);
+    retirements++;
+  });
+  let finish: () => void;
+  if (drain === "child") {
+    const child = new ChildProcess();
+    Object.defineProperty(child, "connected", { value: true });
+    Object.defineProperty(child, "send", { value: (_message: unknown, _handle: unknown, sent: (error: null) => void) => sent(null) });
+    await f.lock.share(child);
+    finish = () => { child.emit("close", 0, null); };
+    child.emit("exit", 0, null);
+    child.emit("disconnect");
+  } else {
+    const operation = f.lock.beginOfflineMaintenance(f.workspace);
+    finish = () => operation.release();
+  }
+  const closing = f.lock.close();
+  await Promise.resolve();
+  assert.equal(retirements, 0);
+  assert.equal(f.closes(), 0);
+  finish();
+  await closing;
+  await f.lock.close();
+  assert.equal(retirements, 1);
+  assert.equal(f.closes(), 1);
+});
+
+it.each(["before", "during", "after"] as const)("preserves source failure %s release without repeating root retirement", async timing => {
+  const f = await heldLock();
+  const failure = new AuthoritySourceClosureUnprovedError([new Error("synthetic source closure")]);
+  let retirements = 0;
+  f.lock.onBeforeListenerClose(() => {
+    f.lock.assertHeld();
+    retirements++;
+    if (timing === "after") f.lock.retainSourceClosure(failure);
+  });
+  const operation = timing === "during" ? f.lock.beginOfflineMaintenance(f.workspace) : undefined;
+  if (timing === "before") f.lock.retainSourceClosure(failure);
+  const closing = f.lock.close();
+  if (operation !== undefined) {
+    f.lock.retainSourceClosure(failure);
+    assert.throws(() => operation.release(), error => error === failure);
+  }
+  await assert.rejects(closing, error => error === failure);
+  await assert.rejects(f.lock.close(), error => error === failure);
+  assert.equal(retirements, timing === "after" ? 1 : 0);
+  assert.equal(f.closes(), timing === "after" ? 1 : 0);
+  if (timing !== "after") f.lock.assertHeld();
+});
+
+it("propagates a listener close error after one held retirement without repeating it", async () => {
+  const f = await heldLock();
+  const server: unknown = vi.mocked(createServer).mock.results.at(-1)?.value;
+  assert.ok(server instanceof Server);
+  const failure = new Error("synthetic listener close error");
+  const close = vi.spyOn(server, "close").mockImplementation(callback => {
+    queueMicrotask(() => callback?.(failure));
+    return server;
+  });
+  let retirements = 0;
+  f.lock.onBeforeListenerClose(() => {
+    f.lock.assertHeld();
+    retirements++;
+    assert.equal(close.mock.calls.length, 0);
+  });
+  await assert.rejects(f.lock.close(), error => error === failure);
+  await assert.rejects(f.lock.close(), error => error === failure);
+  f.lock.assertHeld();
+  assert.equal(retirements, 1);
+  assert.equal(close.mock.calls.length, 1);
+});

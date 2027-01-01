@@ -201,8 +201,8 @@ export const REVIEWED_CATCH_DEFAULTS = [
     ]
   },
   {
-    path: "src/backend/app/bootstrap/secure-env-bootstrap.ts",
-    reason: "The root listener or inherited lifetime is acquired before admission. Unproved source closure retains admission and rethrows; typed runtime or source-closure uncertainty retains the outer lifetime, while settled paths await its close. Stopped maintenance releases admission only when custody was not retained. No failed bootstrap becomes successful runtime admission. The real browser closure port is supplied to dashboard admission and offline cancellation without changing the failure-retention path. Layout preparation rethrows typed person-upgrade and automatic-repair refusals unchanged; other layout failures preserve their cause before ordinary admission, so nested closure uncertainty retains the same root listener.",
+    path: "src/backend/app/bootstrap/startup-maintenance.ts",
+    reason: "Stopped machine control retains admission on unproved source closure and rethrows with that admission. Other failures propagate unchanged. Only settled custody permits release.",
     statements: [
       statement("try", "fb65afd2aa2e866b806bf5131031fb3981df9d7b60f309e9a80a25222dadb5ef", 1)
     ]

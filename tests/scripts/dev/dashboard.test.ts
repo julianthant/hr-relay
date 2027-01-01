@@ -75,8 +75,9 @@ describe("dashboard launcher", () => {
     vi.resetModules();
     const root = realpathSync(mkdtempSync(join(tmpdir(), "relay-disposable-")));
     const data = join(root, ".tracker", "data");
-    mkdirSync(data, { recursive: true });
-    mkdirSync(join(root, ".tracker", "control"));
+    mkdirSync(join(root, ".tracker"), { mode: 0o700 });
+    mkdirSync(data, { mode: 0o700 });
+    mkdirSync(join(root, ".tracker", "control"), { mode: 0o700 });
     writeFileSync(join(root, ".tracker", "control", "installation.json"), "{}");
     if (layout === "flat") writeFileSync(join(data, "state.db"), "");
     vi.doMock("../../../src/backend/app/config/runtime-isolation.js", async original => ({
@@ -95,7 +96,9 @@ describe("dashboard launcher", () => {
       vi.advanceTimersByTime(LAUNCHER_STOP_MS);
       assert.equal(await done, 1);
       assert.deepEqual(child.kill.mock.calls, [["SIGTERM"], ["SIGKILL"]]);
-      assert.deepEqual(readdirSync(data), layout === "flat" ? ["state.db"] : ["stop-incomplete"]);
+      assert.deepEqual(readdirSync(data), layout === "flat" ? ["state.db"] : []);
+      assert.deepEqual(readdirSync(join(root, ".tracker", "control")),
+        layout === "flat" ? ["installation.json"] : ["installation.json", "stop-incomplete"]);
     } finally {
       vi.unstubAllEnvs();
       vi.doUnmock("../../../src/backend/app/config/runtime-isolation.js");
@@ -127,7 +130,9 @@ describe("dashboard launcher", () => {
     const { SHUTDOWN_BACKUP_WAIT_MS } = await import("../../../src/backend/app/bootstrap/secure-env-bootstrap.js");
     const directory = realpathSync(mkdtempSync(join(tmpdir(), "relay-stop-")));
     const workspace = join(directory, "workspace");
-    mkdirSync(join(workspace, ".tracker", "control"), { recursive: true, mode: 0o700 });
+    mkdirSync(workspace, { mode: 0o700 });
+    mkdirSync(join(workspace, ".tracker"), { mode: 0o700 });
+    mkdirSync(join(workspace, ".tracker", "control"), { mode: 0o700 });
     mkdirSync(join(workspace, ".tracker", "data"), { mode: 0o700 });
     writeFileSync(join(workspace, ".tracker", "control", "installation.json"), "{}");
     vi.doMock("../../../src/backend/app/config/runtime-isolation.js", async original => ({
@@ -151,7 +156,8 @@ describe("dashboard launcher", () => {
       assert.equal(signals.listenerCount("SIGTERM"), 0);
       children[0].close();
       assert.deepEqual(readdirSync(directory), ["workspace"]);
-      assert.deepEqual(readdirSync(join(workspace, ".tracker", "data")), ["stop-incomplete"]);
+      assert.deepEqual(readdirSync(join(workspace, ".tracker", "data")), []);
+      assert.deepEqual(readdirSync(join(workspace, ".tracker", "control")), ["installation.json", "stop-incomplete"]);
       const next = await launch(undefined, [], owner);
       next.signals.emit("SIGTERM");
       next.children[0].close(124);
