@@ -380,8 +380,9 @@ The read pairs every audit, including a refusal, with the exact outcome on its s
 An applied audit must also agree with the consumed plan and the native receipts for that command.
 The lookup checks the exact root IDs, recorded dry-run mode, superseded runs and recovered delegated
 members. It checks each version against creation, supersession or a recorded parent hold in the
-same Start. The retained delegation invocation binds the retry to a source of its continuation
-owner and determines whether a parent hold was required. An exemption reserved for an operator
+same Start. Each recovery names its continuation owner's issuance revision. The retained delegation
+invocation must be from that owner's continuation sources and must contain the retry's dependency.
+The invocation determines whether a parent hold was required. An exemption reserved for an operator
 Retry cannot satisfy a Start receipt. The journal reads are batched by command identity. A contradiction fails the read and
 never authorizes a replay. A later rename, retry, supersession or run deletion leaves the original
 receipt readable. Isolated history imports keep the consumed plan linked from a retained Start

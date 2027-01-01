@@ -1,5 +1,5 @@
 import { StartCommandRequestSchema, type CommandAuditRecord, type CommandRequest, type CommandResult } from "../../../rules/commands/commands.js";
-import { delegationInvocationCommandId, lifecycleCommandId } from "../../../rules/commands/lifecycle-command-id.js";
+import { delegationDependencyId, delegationInvocationCommandId, lifecycleCommandId } from "../../../rules/commands/lifecycle-command-id.js";
 import { CommandIdSchema, LOCAL_OPERATOR_ACTOR_ID } from "../../../rules/identity/ids.js";
 import { canonicalJsonStringify } from "../../../rules/validation/canonical-json.js";
 import { StartCommandResultWireSchema, type StartCommandResultWire } from "../../../models/dashboard/start-command-result.js";
@@ -154,14 +154,17 @@ function matchedRetries(receipts: Receipts, commandId: string, parents: Readonly
   return [...retries.values()];
 }
 
-function recordedInvocation(receipts: Receipts, retry: Retry, issuer: RunReceipt | undefined) {
+function recordedInvocation(receipts: Receipts, retry: Retry, issuer: RunReceipt) {
   const { command, result } = nativeRunReceipt(receipts, retry.invocationCommandId, "delegation-invocation");
   const invocation = DelegationInvocationRequestSchema.parse(command.request);
   if (invocation.commandId !== delegationInvocationCommandId(invocation) || result.runId !== invocation.runId
     || invocation.manifestId !== retry.manifestId || invocation.planFingerprint !== retry.planFingerprint
     || invocation.planFingerprint !== delegationPlanFingerprint({ ...invocation, workflowId: invocation.target.workflowId })
-    || !same(invocation.policy, retry.policy)) throw new Error("start-command-result-hold-mismatch");
-  if (!issuer?.continuation?.sources.some(source => source.runId === invocation.runId && source.attempt === invocation.attempt)) {
+    || !same(invocation.policy, retry.policy)
+    || !invocation.children.some((_, index) => delegationDependencyId(invocation.commandId, index) === retry.dependencyId)) {
+    throw new Error("start-command-result-hold-mismatch");
+  }
+  if (!issuer.continuation?.sources.some(source => source.runId === invocation.runId && source.attempt === invocation.attempt)) {
     throw new Error("start-command-result-continuation-source-mismatch");
   }
   return invocation;
@@ -175,7 +178,9 @@ function ownerHolds(journal: AuthorityRepositories["lifecycleJournal"], retries:
   for (const { id, retry } of indexed) {
     const owner = retry.continuationOwner;
     if (owner === undefined) throw new Error("start-command-result-hold-mismatch");
-    const invocation = recordedInvocation(receipts, retry, issuers.get(owner.runId));
+    const issuer = issuers.get(owner.runId);
+    if (issuer?.appliedVersion !== owner.version) throw new Error("start-command-result-continuation-mismatch");
+    const invocation = recordedInvocation(receipts, retry, issuer);
     if (invocation.join !== "none" && invocation.policy.afterChildRetry === "manual-parent-resume") {
       holds.set(id, owner.runId);
     } else if (receipts.has(id)) throw new Error("start-command-result-hold-mismatch");

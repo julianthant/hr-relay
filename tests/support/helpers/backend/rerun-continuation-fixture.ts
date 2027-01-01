@@ -6,7 +6,8 @@ import { defineTaskContract } from "../../../../src/models/task/task-contract.js
 import { defineCanonicalInput } from "../../../../src/models/workflow/canonical-input.js";
 import { defineWorkflowDescriptor, descriptorRuntimeNodes, type AnyWorkflowDescriptor } from "../../../../src/workflow-kit/workflow.js";
 import { flow } from "../../../../src/workflow-kit/flow.js";
-import { EidSchema } from "../../../../src/rules/identity/ids.js";
+import { DependencyIdSchema, EidSchema } from "../../../../src/rules/identity/ids.js";
+import { delegationPlanFingerprint } from "../../../../src/models/workflow/delegation.js";
 import { sourceBoundReadContract, sourceBoundReadDescriptor } from "../../fixtures/source-bound-read-fixtures.js";
 import { writeFixtureMemoDescriptor } from "../../fixtures/write-sequencer-descriptors.js";
 import { WRITE_FIXTURE_EID, WRITE_FIXTURE_NODE_ID } from "../../fixtures/write-sequencer-contracts.js";
@@ -107,6 +108,9 @@ function assertManualHold(world: ReceiptWorld, audit: ReceiptAudit, parentId: st
     /start-command-result-retry-scope-mismatch/u);
   assert.throws(() => recordedQuery(world, earlier, receipts => unjoinedInvocations(withoutPause(receipts))),
     /start-command-result-hold-mismatch/u);
+  const unjoined = unjoinedRetryWithForeignDependency(journal, source);
+  assert.throws(() => recordedQuery(world, earlier, receipts => unjoined(withoutPause(receipts))),
+    /start-command-result-hold-mismatch/u);
 }
 
 type LifecycleAudit = z.infer<typeof RunLifecycleCommandAuditRecordSchema>;
@@ -167,6 +171,50 @@ function unjoinedInvocations(receipts: ReturnType<Journal["readRunReceipts"]>) {
   return altered;
 }
 
+function unjoinedRetryWithForeignDependency(journal: Journal, source: ReturnType<Journal["readRunReceipts"]>): ReceiptEdit {
+  const retryReceipt = [...source.values()].find(row => row.request.operation === "delegation-retry");
+  assert.ok(retryReceipt);
+  const retry = DelegationRetryRequestSchema.parse(retryReceipt.request.request);
+  const invocationReceipt = journal.readRunReceipts([retry.invocationCommandId]).get(retry.invocationCommandId);
+  assert.ok(invocationReceipt);
+  const invocation = { ...DelegationInvocationRequestSchema.parse(invocationReceipt.request.request), join: "none" as const };
+  const planFingerprint = delegationPlanFingerprint({ ...invocation, workflowId: invocation.target.workflowId });
+  const dependencyId = DependencyIdSchema.parse(lifecycleCommandId("delegation-dependency", {
+    invocationCommandId: invocation.commandId, index: invocation.children.length,
+  }));
+  const commandId = lifecycleCommandId("delegation-retry", { dependencyId, previousRunId: retry.previousRunId });
+  return receipts => {
+    const altered = new Map(receipts);
+    for (const [id, row] of receipts) {
+      if (id === invocation.commandId) {
+        altered.set(id, withLifecycleRequest(row, id, DelegationInvocationRequestSchema.parse({ ...invocation, planFingerprint })));
+      } else if (row.request.operation === "delegation-retry") {
+        const member = DelegationRetryRequestSchema.parse(row.request.request);
+        assert.equal(member.invocationCommandId, invocation.commandId);
+        const request = id === retry.commandId ? { ...member, dependencyId, commandId } : member;
+        altered.delete(id);
+        altered.set(request.commandId, withLifecycleRequest(row, request.commandId, DelegationRetryRequestSchema.parse({ ...request, planFingerprint })));
+      }
+    }
+    return altered;
+  };
+}
+
+function alterOwnerVersion(receipts: ReturnType<Journal["readRunReceipts"]>) {
+  const altered = new Map(receipts);
+  for (const [id, audit] of receipts) {
+    const { operation, request } = audit.request;
+    if (operation !== "recover" && operation !== "delegation-retry") continue;
+    const schema = operation === "recover" ? CanonicalRecoverRunRequestSchema : DelegationRetryRequestSchema;
+    const parsed = schema.parse(request);
+    assert.ok(parsed.continuationOwner);
+    altered.set(id, withLifecycleRequest(audit, id, schema.parse({
+      ...parsed, continuationOwner: { ...parsed.continuationOwner, version: 99 },
+    })));
+  }
+  return altered;
+}
+
 function alterOwnerAttempt(receipts: ReturnType<Journal["readRunReceipts"]>) {
   const altered = new Map(receipts);
   for (const [id, audit] of receipts) {
@@ -216,8 +264,10 @@ export function assertRecordedDelegationReceipt(world: ReceiptWorld & { commandI
   assert.equal(parent.after, expected);
   assert.equal(database.authority.runs.get(parent.target.runId)?.version, expected);
   const result = { state: "recorded", request: applied.request, result: applied.result };
+  assert.deepEqual(createStartCommandResultQuery(database, world.descriptors, () => undefined)(commandId), result);
   assert.deepEqual(recordedQuery(world, applied), result);
   assert.throws(() => recordedQuery(world, applied, alterOwnerAttempt), /start-command-result-continuation-mismatch/u);
+  assert.throws(() => recordedQuery(world, applied, alterOwnerVersion), /start-command-result-continuation-mismatch/u);
   if (expected === 2) assertManualHold(world, applied, parent.target.runId);
   else {
     const [first, second] = replacements;
