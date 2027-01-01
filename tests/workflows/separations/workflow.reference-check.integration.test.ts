@@ -21,7 +21,7 @@ import { registeredModule, separationsDescriptor } from "../../support/helpers/r
 import { createDeterministicUcpathPersonOrgDriver } from "../../../src/backend/systems/ucpath/driver/fake.js";
 import { parsePersonOrgGridRows, searchPersonOrgWithPagePort, type PersonOrgSearchPageOutcome } from "../../../src/backend/systems/ucpath/driver/person-org-operation.js";
 import { UCPATH_SMART_HR_DELETE_SELECTED_BUTTON, UCPATH_SMART_HR_SAVE_AND_SUBMIT_BUTTON, UcpathPendingTransactionSetSchema } from "../../../src/models/ui/ucpath-smart-hr-termination.js";
-import { UcpathDeletePendingTerminations, ucpathPendingSweepIdempotencyKey } from "../../../src/models/systems/ucpath/delete-pending-terminations.js";
+import { UcpathDeletePendingTerminations, ucpathPendingSweepIdempotencyKey, ucpathPendingTransactionSetDigest } from "../../../src/models/systems/ucpath/delete-pending-terminations.js";
 import { deriveSchemaHash } from "../../../src/models/validation/schema-bound-value.js";
 import { deriveIdempotencyKeyDigest, WriteIntentRecordSchema } from "../../../src/rules/write-safety/write-safety.js";
 import { manualClock } from "../../../src/rules/time/clock.js";
@@ -360,6 +360,7 @@ describe("Separations composition with a reference spreadsheet", () => {
     const { observedAt } = observedSet;
     const observedProof = { schemaHash: deriveSchemaHash(completion.proofSchema, "output"), value: completion.proofSchema.parse({
       ...UcpathDeletePendingTerminations.example.cleared, observedAt, emplId: COMPOSITION_EID, selectedTransactionIds: "none", protectedTransactionIds: "none",
+      setDigest: ucpathPendingTransactionSetDigest({ ...observedSet, eligible: [] }),
     }) };
     const intent = WriteIntentRecordSchema.parse({ writeIntentId: "d0000000-0000-4000-8000-000000000001", workflowId: separationsDescriptor.id,
       itemId: source.envelope.itemId, system: "ucpath", taskId: id, idempotencyKey: key, idempotencyKeyDigest: deriveIdempotencyKeyDigest("ucpath", key),
@@ -370,6 +371,8 @@ describe("Separations composition with a reference spreadsheet", () => {
     assert.deepEqual(authority.failures.listByRun(refused.envelope.runId).map(({ nodeId }) => nodeId), ["clear-pending"]);
     assert.deepEqual(authority.writeIntents.get(intent.writeIntentId), intent);
     assert.deepEqual(authority.writeAttempts.listByIntent(intent.writeIntentId), []);
+    assert.deepEqual(c.writeIntents(refused), []);
+    assert.deepEqual(c.nodeSpans(refused, "file-termination"), []);
     assert.deepEqual(c.ucpath.rows.map(({ transactionId }) => transactionId), [row.transactionId]);
     assert.deepEqual(c.commits(), []);
     assert.throws(() => previewRerunWarnings(authority, separationsDescriptor, rerunSource),
