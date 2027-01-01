@@ -6,6 +6,8 @@ import { afterEach, describe, it } from "vitest";
 import { CommandExecutor, type CommandExecutionScope, type CommandOutcome } from "../../../../src/dashboard/app/commands/command-executor.js";
 import type { DashboardCommandBinding } from "../../../../src/dashboard/app/dashboard-app-model.js";
 import type { DashboardClient } from "../../../../src/dashboard/client/index.js";
+import { advanceQueueRevision } from "../../../../src/models/dashboard/queue-revision.js";
+import { deriveTraceId } from "../../../../src/rules/identity/identifiers.js";
 import { StartPlanWireSchema } from "../../../../src/models/dashboard/start-plan.js";
 import { verifyRunLaunchReadback } from "../../../../src/dashboard/surfaces/run-start/run-launch-readback.js";
 import { createRunLaunchService } from "../../../../src/dashboard/surfaces/run-start/run-launch-model.js";
@@ -169,10 +171,13 @@ describe("Start enqueue verification through the actual command and day transpor
       const queueSurfaces = snapshot.queueSurfaces.flatMap(row => {
         if (row.runId !== prior) return [row];
         if (fault === "missing") return [];
-        const change = fault === "later revision" ? { rowRevision: row.rowRevision + 1 } : { traceId: OTHER_RUN };
-        return [QueueSurfaceWireSchema.parse({ ...row, ...change })];
+        if (fault === "later revision") return [advanceQueueRevision(row, { rowRevision: row.rowRevision + 1, updatedAt: row.updatedAt })];
+        const traceId = deriveTraceId("zz", prior, w.h.clock);
+        assert.notEqual(traceId, row.traceId);
+        return [QueueSurfaceWireSchema.parse({ ...row, traceId })];
       });
-      return DashboardDayWireSchema.parse({ ...snapshot, queueSurfaces });
+      const attemptHistory = snapshot.attemptHistory?.filter(entry => fault !== "missing" || entry.runId !== prior);
+      return DashboardDayWireSchema.parse({ ...snapshot, queueSurfaces, attemptHistory });
     };
     const outcome = await w.launch.submit(command, w.binding, plan);
     assert.equal(outcome.kind, "uncertain");
