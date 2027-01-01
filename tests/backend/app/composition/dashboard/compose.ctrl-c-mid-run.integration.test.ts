@@ -93,7 +93,7 @@ async function launchDashboard(f: Awaited<ReturnType<typeof createBoundProfileFi
     rmSync(barrier, { recursive: true, force: true });
   });
   const loader = fault === "witness-admission-cancel" || fault === "witness-admission-silent"
-    ? installWitnessTraceLoader(barrier, fault === "witness-admission-silent") : testProcessImport();
+    ? installWitnessTraceLoader(barrier, fault === "witness-admission-silent", CHILD) : testProcessImport();
   const { child, stop } = await startOwnedChild({
     command: process.execPath, args: ["--conditions=development", "--import", loader, CHILD, f.workspace, barrier,
       fault ?? "normal", ...(capturedAt === undefined ? [] : [capturedAt])],

@@ -1,5 +1,6 @@
 import { subscribe } from "node:diagnostics_channel";
 import fs from "node:fs";
+import process from "node:process";
 import { syncBuiltinESMExports } from "node:module";
 import { basename, join } from "node:path";
 
@@ -23,8 +24,8 @@ function observeSender(owner, sent, write) {
 }
 
 function dashboardTrace(write) {
-  const abort = AbortController.prototype.abort;
-  AbortController.prototype.abort = function (reason) {
+  const abort = globalThis.AbortController.prototype.abort;
+  globalThis.AbortController.prototype.abort = function (reason) {
     const active = !this.signal.aborted;
     abort.call(this, reason);
     if (active && reason instanceof Error && reason.message === "health-observation-stopped") write("health-abort");
@@ -86,9 +87,9 @@ function helperTrace(directory, exitBeforeReady, write) {
   admissionBarrier(directory, exitBeforeReady, write);
 }
 
-export function installWitnessAdmissionTrace(directory, exitBeforeReady) {
+export function installWitnessAdmissionTrace(directory, exitBeforeReady, dashboardEntry) {
   const write = token => fs.appendFileSync(join(directory, "witness-admission-trace"), token + "\n", { mode: 0o600 });
   const entry = basename(process.argv[1] ?? "");
-  if (entry === "dashboard-signal-child.ts") dashboardTrace(write);
+  if (process.argv[1] === dashboardEntry) dashboardTrace(write);
   if (entry === witnessEntry) helperTrace(directory, exitBeforeReady, write);
 }

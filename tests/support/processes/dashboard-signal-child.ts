@@ -209,7 +209,11 @@ try {
         return child;
       } : observeStop } }) }).catch((error: unknown) => {
     if (fault === "witness-admission-silent" && error instanceof RuntimeCustodyUncertainError) {
+      admission.assertLive();
+      lifetime.assertHeld();
       recordWitnessStop(barrier, dashboardStopCauses(error));
+      process.exitCode = 1;
+      return;
     }
     if (fault === "stream-close-unproved" && error instanceof RuntimeCustodyUncertainError) {
       admission.assertLive();

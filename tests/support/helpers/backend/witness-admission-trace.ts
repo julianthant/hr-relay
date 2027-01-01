@@ -15,12 +15,12 @@ const TraceEvent = z.enum([
   "helper-ready-send", "helper-ready-send-ok", "helper-ready-send-error", "helper-failed-send", "helper-failed-send-ok", "helper-failed-send-error",
 ]);
 
-export function installWitnessTraceLoader(directory: string, exitBeforeReady: boolean): string {
+export function installWitnessTraceLoader(directory: string, exitBeforeReady: boolean, dashboardEntry: string): string {
   const fixture = pathToFileURL(join(process.cwd(), "tests", "support", "fixtures", "backend", "witness-admission-preload.mjs")).href;
   const loader = join(directory, "witness-admission-loader.mjs");
   writeFileSync(loader, `import ${JSON.stringify(testProcessImport())};
 import { installWitnessAdmissionTrace } from ${JSON.stringify(fixture)};
-installWitnessAdmissionTrace(${JSON.stringify(directory)}, ${JSON.stringify(exitBeforeReady)});
+installWitnessAdmissionTrace(${JSON.stringify(directory)}, ${JSON.stringify(exitBeforeReady)}, ${JSON.stringify(dashboardEntry)});
 `, { mode: 0o600 });
   return pathToFileURL(loader).href;
 }
