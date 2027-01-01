@@ -31,7 +31,7 @@ function libraryReads(library: SpreadsheetLibrary) {
     setReadAuthority: (authority: object) => resetLibraryReads(library, authority),
     refreshCatalog: () => refreshCatalog(library),
     loadCatalog: (view?: AbortController) => loadCatalog(library, view),
-    loadCatalogOnly: () => readCatalog(library),
+    loadCatalogOnly: (signal: AbortSignal) => readCatalog(library, signal),
     list: () => listFiles(library),
     observeList() {
       const settled = library.listSettled, authority = library.readAuthority;

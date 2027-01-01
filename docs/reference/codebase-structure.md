@@ -325,8 +325,8 @@ Paths in this table are relative to `src/backend/`.
 
 ### Dashboard and shared packages
 
-`dashboard/lib/visible-read.ts` waits for a visible document for notification reads and observes pending reads for the mounted Spreadsheets library.
-The notification target and run destination use the same click signal. Spreadsheets cancels and resumes with the mounted view's visibility.
+`dashboard/lib/visible-read.ts` waits for a visible document for notification reads and observes pending reads for the mounted Spreadsheets library and the Search workbook catalog.
+The notification target and run destination use the same click signal. The shared workbook catalog follows demand from either mounted view.
 
 | Path | Ownership |
 | --- | --- |

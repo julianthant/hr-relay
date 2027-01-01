@@ -18,7 +18,10 @@ type LibrarySnapshot = { files: readonly RegisteredSpreadsheet[]; loading: boole
   catalogLoading: boolean; catalogRefreshing: boolean; catalogError: string; catalogReadFailed: boolean;
   pendingLibraries: readonly string[]; pendingTypes: readonly WorkbookType[] };
 export type CatalogRead = { state: 'ready'; catalog: readonly WorkbookLibraryEntry[] } | { state: 'failed'; error: unknown };
-type CatalogFetch = { result: Promise<CatalogRead>; pending: boolean; retain: () => void };
+type CatalogFetch = {
+  result: Promise<CatalogRead>; pending: boolean;
+  join: (signal?: AbortSignal) => void; retain: () => void; cancelPassive: () => void;
+};
 export type CatalogRefresh = CatalogRead & { readonly types: readonly WorkbookType[] | undefined };
 export type OriginStatus = 'Attached' | 'Generated' | 'Updated';
 

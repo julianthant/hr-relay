@@ -20,41 +20,72 @@ async function fetchCatalog(library: SpreadsheetLibrary, signal?: AbortSignal): 
   } catch (error) { return { state: 'failed', error }; }
 }
 
+function catalogDemand(controller: AbortController | undefined, drop: () => void) {
+  const consumers = new Map<AbortSignal, () => void>();
+  let retained = controller === undefined;
+  const release = () => {
+    for (const [signal, leave] of consumers) signal.removeEventListener('abort', leave);
+    consumers.clear();
+  };
+  const cancelPassive = () => {
+    if (retained) return;
+    release();
+    drop();
+    controller?.abort();
+  };
+  const retain = () => {
+    retained = true;
+    release();
+  };
+  const join = (signal?: AbortSignal) => {
+    if (!signal) return retain();
+    if (retained || consumers.has(signal)) return;
+    const leave = () => {
+      consumers.delete(signal);
+      if (consumers.size === 0) cancelPassive();
+    };
+    consumers.set(signal, leave);
+    if (signal.aborted) leave();
+    else signal.addEventListener('abort', leave, { once: true });
+  };
+  return { join, retain, cancelPassive };
+}
+
 function startCatalogFetch(library: SpreadsheetLibrary, signal?: AbortSignal) {
   const controller = signal === undefined ? undefined : new AbortController();
-  const retain = () => signal?.removeEventListener('abort', cancel);
-  function cancel() {
-    retain();
+  const demand = catalogDemand(controller, () => {
     if (library.catalogRead === owner) library.catalogRead = undefined;
-    controller?.abort();
-  }
+  });
   const result = fetchCatalog(library, controller?.signal).then(settled => {
     owner.pending = false;
     if (library.catalogRead !== owner) return settled;
     if (settled.state === 'ready') publishLibrary(library, { catalog: settled.catalog, catalogReadFailed: false });
     else {
-      retain();
+      demand.retain();
       library.catalogRead = undefined;
       publishLibrary(library, { catalogReadFailed: true });
     }
     return settled;
   });
-  const owner = { result, pending: true, retain };
+  const owner = { result, pending: true, ...demand };
   library.catalogRead = owner;
-  signal?.addEventListener('abort', cancel, { once: true });
-  if (signal?.aborted) cancel();
   if (library.snapshot.catalogReadFailed) publishLibrary(library, { catalogReadFailed: false });
   return owner;
 }
 
 function acquireCatalog(library: SpreadsheetLibrary, force: boolean, signal?: AbortSignal) {
+  if (force) library.catalogRead?.cancelPassive();
   const read = (!force && library.catalogRead) || startCatalogFetch(library, signal);
-  if (!signal) read.retain();
+  read.join(signal);
   return read;
 }
 
-export function readCatalog(library: SpreadsheetLibrary): Promise<CatalogRead> {
-  return acquireCatalog(library, false).result;
+export function readCatalog(library: SpreadsheetLibrary, signal: AbortSignal): Promise<CatalogRead> {
+  const read = acquireCatalog(library, false, signal);
+  return read.result.then(result => {
+    if (!signal.aborted && result.state === 'ready') read.retain();
+    return result;
+  });
 }
 
 function checkedCatalog([catalogRead, compatibilityRead]: CatalogReads) {
