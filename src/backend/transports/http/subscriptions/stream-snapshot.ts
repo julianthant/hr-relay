@@ -179,7 +179,7 @@ export class StreamSnapshots {
           target: { runId, rowRevision }, replacement, counts: patchBasis.counts } });
       }
     }
-    return { cursor, position, payloadJson: this.#projection.stampDay(request.day, read, baseline), payload: built,
+    return { cursor, position, processRevision: read.processRevision, payloadJson: this.#projection.stampDay(request.day, read, baseline), payload: built,
       patchBasis: request.omitMonthCounts === true ? undefined : patchBasis, statusPatch,
       ...(request.omitMonthCounts === true ? { monthCountsPending: true } : {}) };
   }

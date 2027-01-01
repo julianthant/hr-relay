@@ -79,6 +79,7 @@ export interface DashboardDayRead {
   readonly generation: number;
   readonly dispatchCursor: number;
   readonly foldedHere: boolean;
+  readonly processRevision?: number;
   readonly wire: DashboardDayWire | undefined;
   current(): boolean;
 }
@@ -122,6 +123,7 @@ export class QueueDayReads {
     return lane.read(day, { ...request, minimumSeq: position }).then(reply => {
       const { dayJson, facts } = decodeLaneDay(reply.body);
       return { dayJson, facts, generation, dispatchCursor, foldedHere: false, wire: undefined,
+        ...(reply.processRevision === null ? {} : { processRevision: reply.processRevision }),
         current: () => currentGeneration() && reply.current?.() !== false && reply.processRevision === revision && lane.processRevision() === revision };
     });
   }

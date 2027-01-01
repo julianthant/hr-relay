@@ -45,7 +45,7 @@ interface Pinned {
   readonly key: ViewKey;
   seq: number;
   value?: string | number;
-  replayBaseline?: true;
+  needsBaseline?: true;
   processRevision?: number;
 }
 
@@ -63,9 +63,9 @@ function changed(frame: Live, pin: Pinned | undefined) {
   const day = pin.key.startsWith("queue-day:");
   if (day && pin.processRevision !== undefined && (view.processRevision ?? -1) < pin.processRevision) return undefined;
   const value = day ? view.processRevision : view.body;
-  const updated = pin.replayBaseline === true || seq > pin.seq || (pin.value !== undefined && pin.value !== value);
+  const updated = pin.needsBaseline === true || seq > pin.seq || (pin.value !== undefined && pin.value !== value);
   if (day && view.processRevision !== undefined) pin.processRevision = view.processRevision;
-  delete pin.replayBaseline;
+  delete pin.needsBaseline;
   pin.value = value;
   pin.seq = seq;
   return updated ? view : undefined;
@@ -142,15 +142,20 @@ function deliverFrame(sources: Sources, stream: ModelStream, frame: Live, { owne
   catch (error) { for (const owner of sources.subscribers) fail(owner, error); }
 }
 
-function pinTopics(owner: StreamOutbox, { position, resumed }: { position: number; resumed: boolean },
-  stream: ModelStream, context: TopicOwners) {
+type OpeningBaseline = { position: number; resumed: boolean; processRevision: number | undefined };
+
+function pinTopics(owner: StreamOutbox, { position, resumed, processRevision }: OpeningBaseline, stream: ModelStream, context: TopicOwners) {
   const signal = owner.monthCountRead.signal;
   if (signal.aborted) return;
   const { model } = stream;
   if (model === undefined) throw new DashboardReadModelError();
   const current = stream.queueFacts?.();
+  const minimumRevision = Math.max(processRevision ?? -1, current?.revision ?? -1);
+  const needsBaseline = resumed || (processRevision === undefined && current !== undefined);
   const day: Pinned = { key: `queue-day:${owner.day}`, seq: position,
-    ...(resumed ? { replayBaseline: true } : {}), ...(current === undefined ? {} : { processRevision: current.revision }) };
+    ...(needsBaseline ? { needsBaseline: true } : {}),
+    ...(processRevision === undefined ? {} : { value: processRevision }),
+    ...(minimumRevision < 0 ? {} : { processRevision: minimumRevision }) };
   const topic: Topic = { day, ...(owner.run === undefined ? {} : { panel: { key: `run-panel:${owner.run}`, seq: position } }) };
   context.owners.set(owner, topic);
   signal.addEventListener("abort", () => { context.owners.delete(owner); }, { once: true });
@@ -213,8 +218,8 @@ export function subscribeModelStream(stream: ModelStream, sources: Sources, clos
   const hold = modelHold(model, close);
   return {
     unsubscribe, refreshWorkers: watchWorkerFacts(stream, owners, fail), hold,
-    connect(owner: StreamOutbox, position: number, resumed: boolean) {
-      if (!hold(owner)) pinTopics(owner, { position, resumed }, stream, { owners, fail });
+    connect(owner: StreamOutbox, baseline: OpeningBaseline) {
+      if (!hold(owner)) pinTopics(owner, baseline, stream, { owners, fail });
       return () => {
         const failure = failures.get(owner);
         if (failure !== undefined) throw failure;

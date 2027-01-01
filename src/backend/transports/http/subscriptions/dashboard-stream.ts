@@ -203,8 +203,9 @@ export class DashboardStreamHub {
       replayHandoff(subscriber, resume, { projection: this.#projection, syncRows: this.#syncRows, runPanels: this.#runPanels });
     }
     const initial: DashboardStreamEnvelope[] = [hello];
-    const position = subscriber.entries?.find(entry => entry.kind === "snapshot")?.frame.position ?? this.#projection.position();
-    const check = this.#model?.connect(subscriber, position, resume !== undefined);
+    const opening = subscriber.entries?.find(entry => entry.kind === "snapshot")?.frame;
+    const check = this.#model?.connect(subscriber, { position: opening?.position ?? this.#projection.position(),
+      processRevision: opening?.processRevision, resumed: resume !== undefined });
     subscriber.drainInitial(initial);
     if (!held && !subscriber.isClosed) this.#subscribers.add(subscriber);
     const read = dayStreamReader(subscriber, { initial, resumed: resume !== undefined, deferMonthCounts },
