@@ -119,7 +119,8 @@ export function createCopySamples(input: Readonly<{ stored: StoredSamples; realS
       const parsed = z.object({ runId: RunIdSchema }).safeParse(request);
       return parsed.success && runIds.has(parsed.data.runId) ? { state: "refused", code: "sample-run" } : undefined;
     },
-    guard: (kernel: CommandKernel): CommandKernel => Object.freeze({ ...kernel,
+    guard: (kernel: CommandKernel): CommandKernel => Object.freeze<CommandKernel>({ ...kernel,
+      executeRetry: async (request, parentCommandId) => runCommand(request) ?? kernel.executeRetry(request, parentCommandId),
       execute: (request: unknown, parentCommandId?: string) => runCommand(request) ?? workerCommand(request) ?? kernel.execute(request, parentCommandId),
       executeWorkerPool: async (request: unknown, planOnly?: boolean) => workerCommand(request) ?? runCommand(request) ?? kernel.executeWorkerPool(request, planOnly),
     }),
