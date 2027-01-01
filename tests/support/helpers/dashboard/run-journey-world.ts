@@ -6,7 +6,7 @@ import { createDashboardClient, type DashboardClient } from "../../../../src/das
 import { projectRunLogs, readRunLogs } from "../../../../src/dashboard/state/run-log-adapter.js";
 import { systemClock } from "../../../../src/rules/time/clock.js";
 import { scaledMs } from "../../time-scale.js";
-import { startDashboardJourneyProcess, takeJourneyTurn } from "../backend/dashboard-journey-process.js";
+import { startDashboardJourneyProcess, takeJourneyTurn, type PrepareJourney } from "../backend/dashboard-journey-process.js";
 import { createDashboardAppMount } from "./dashboard-app-mount.js";
 import { journeyRequests } from "./journey-requests.js";
 import { loadLazyPages } from "./lazy-pages.js";
@@ -108,12 +108,12 @@ export function createRunJourneyWorld(workflowFixture?: "synthetic-onboarding") 
   Element.prototype.scrollTo = () => undefined;
   Element.prototype.scrollIntoView = () => undefined;
 
-  async function open(fault?: "fail-run-insert" | "refuse-retry" | "assistant-models", capturedAt?: string) {
+  async function open(fault?: "fail-run-insert" | "refuse-retry" | "assistant-models", capturedAt?: string, prepare?: PrepareJourney) {
     vi.stubGlobal("IntersectionObserver", class {
       observe() {}
       disconnect() {}
     });
-    const dashboard = await startDashboardJourneyProcess(cleanups, fault, capturedAt, workflowFixture);
+    const dashboard = await startDashboardJourneyProcess(cleanups, fault, capturedAt, { workflow: workflowFixture, prepare });
     const { origin } = dashboard;
     let shown: Readonly<{ client: DashboardClient; runId: string }> | undefined;
     const diagnostics = () => JSON.stringify({ screen: document.body.textContent, runs: dashboard.stored.runs(), failures: dashboard.stored.failures(), parkedWrites: dashboard.stored.parkedWrites(),
