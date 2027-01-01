@@ -49,10 +49,11 @@ data row in the selected worksheet order and retains its workbook version and st
 Rows with an existing numeric employee ID or an invalid transaction number are skipped. Repeated
 transaction numbers fail their affected rows before UCPath opens. Each eligible row reads the exact
 UCPath transaction and compares its sole hire name against the lived and optional legal spelling.
-Each spelling needs at least two words before Relay compares punctuation. Curly and straight
-apostrophes match, as do dashes and hyphens. Anne-Marie Lee matches Anne Marie Lee when the
-full name agrees in order. Anne-Marie alone still counts as one word. A similar name or an
-ambiguous page leaves the ID blank. Pending IDs remain pending.
+Each spelling needs at least two words containing letters. Only whitespace and commas separate
+words for this count. Apostrophe variants match, as do dashes, minus signs and hyphens.
+Anne-Marie Lee matches Anne Marie Lee when the full name agrees in order. Anne-Marie alone
+still counts as one word. A similar name or an ambiguous page leaves the ID blank. Pending IDs
+remain pending.
 
 Start reports the selected row count when it exceeds 6,249. The separate results workbook
 retains source row identities and explains blank IDs in the Reason column. For a failed lookup,

@@ -51,8 +51,10 @@ export const NameSimilarityTierSchema = z.enum(["same", "similar", "different"])
 type NameSimilarityTier = z.infer<typeof NameSimilarityTierSchema>;
 
 function rosterTokens(value: string): string[] {
-  return normalizeName(value).replaceAll("’", "'").replace(/\p{Pd}/gu, "-")
-    .match(/\p{L}[\p{L}\p{M}]*(?:['-]\p{L}[\p{L}\p{M}]*)*/gu) ?? [];
+  const folded = normalizeName(value).replace(/[‘’`´′＇ʹ]/gu, "'").replace(/[\p{Pd}−]/gu, "-");
+  const words = folded.split(/[\s,]+/u).filter(word => /\p{L}/u.test(word));
+  if (words.length < 2) return [];
+  return folded.match(/\p{L}[\p{L}\p{M}]*(?:['-]\p{L}[\p{L}\p{M}]*)*/gu) ?? [];
 }
 
 function sameSplitSpelling(left: string[], right: string[]): boolean {

@@ -91,6 +91,14 @@ it("publishes a separate result workbook with no ID for failed rows and preserve
 });
 
 it.each([
+  ["D‘Souza", "Maria D Souza", "different"],
+  ["D`Souza", "Maria D Souza", "different"],
+  ["D.Souza", "Maria D Souza", "different"],
+  ["D/Souza", "Maria D Souza", "different"],
+  ["D·Souza", "Maria D Souza", "different"],
+  ["Li−Na", "Li Na Wang", "different"],
+  ["Maria D Souza", "D.Souza", "different"],
+  ["D/Souza, 123 !", "Maria D Souza", "different"],
   ["Ann Lee", "Amy Lim", "similar"],
   ["Maria Garcia", "Mario Garza", "similar"],
   ["Al Li", "Jo Wu", "similar"],
@@ -127,6 +135,13 @@ it.each([
   ["Anne Marie Lee", "Anne‑Marie Lee"],
   ["Anne—Marie Lee", "Anne-Marie Lee"],
   ["Jo O’Brien", "O'Brien, Jo"],
+  ["Jo O‘Brien", "O'Brien,Jo"],
+  ["Jo O`Brien", "O'Brien, Jo"],
+  ["Jo O´Brien", "O'Brien, Jo"],
+  ["Jo O′Brien", "O'Brien, Jo"],
+  ["Jo O＇Brien", "O'Brien, Jo"],
+  ["Jo OʹBrien", "O'Brien, Jo"],
+  ["Li−Na Wang", "Li-Na Wang"],
 ])("publishes an ID for equivalent punctuation in %s and %s", async (livedName, ucpathName) => {
   const input = matchEmployeeTask.contract.input.parse({ row: { ...processEidRow, livedName }, lookup: { ...processEidLookup, ucpathName } });
   expect(await matchEmployeeTask.impl.run({ input, ctx: processEidContext() })).toMatchObject({ state: "found", nameMatch: "same", emplId: "10000001" });

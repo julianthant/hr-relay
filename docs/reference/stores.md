@@ -433,13 +433,15 @@ A recovered member produces a fresh publication child and workbook while preserv
 workbook. Retry retains successful upstream reads. Restart reads a changed transaction again.
 
 Only an exact transaction and exact name tokens against either roster spelling can supply an ID.
-The shorter spelling must contain at least two tokens and match a separate occurrence of each
-token in the longer spelling, in any order. A hyphenated or apostrophized name counts as one token
-toward the minimum. Curly and straight apostrophes match, as do Unicode dashes and hyphens.
+Each spelling needs at least two words containing a letter, separated by whitespace or commas.
+Punctuation inside a word cannot increase this count. Relay folds apostrophe variants to a straight
+apostrophe and Unicode dashes and the minus sign to a hyphen. Each token in the shorter spelling
+must match a separate occurrence in the longer spelling, in any order.
 Replacing hyphens with spaces requires the complete spelling in the same order.
 Rows without either name skip lookup. Similar and different names remain unresolved. The Reason
-column explains every blank ID without changing the source worksheet. Failed children supply
-a failure ID without a cause, so the workbook directs the operator to the row in Run details.
+column explains every blank ID without changing the source worksheet. A failed child supplies
+a failure ID. A blocked child also supplies a reason. For either outcome the workbook directs
+the operator to the row in Run details unless the roster itself proves a repeated transaction.
 
 Process EID refuses pre-existing no-match, detail or grid evidence before submitting the search.
 It accepts an explicit no-match banner only when processing made the search form unavailable
