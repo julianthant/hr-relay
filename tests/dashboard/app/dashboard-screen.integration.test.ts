@@ -1,5 +1,7 @@
 // @vitest-environment jsdom
 import assert from "node:assert/strict";
+import { readFileSync } from "node:fs";
+import { resolve } from "node:path";
 import { act, createElement, StrictMode } from "react";
 import { afterEach, it } from "vitest";
 import { DashboardApp } from "../../../src/dashboard/app/dashboard-app.js";
@@ -11,8 +13,14 @@ import { createRunJourneyWorld } from "../../support/helpers/dashboard/run-journ
 const world = createRunJourneyWorld();
 const screen = createDashboardAppMount();
 
+function expectTitle(expected: string) {
+  assert.equal(document.head.querySelectorAll("title").length, 1);
+  assert.equal(document.title, expected);
+}
+
 afterEach(async () => {
   await screen.dispose();
+  document.head.querySelectorAll("title").forEach(node => node.remove());
   await world.cleanup();
   window.history.replaceState(null, "", "/");
 }, 60_000);
@@ -68,6 +76,9 @@ async function currentStartup(invalid: boolean) {
   const relay = await world.open(undefined, "2026-08-03T17:30:00.000Z");
   assert.equal((await relay.client.readProfileSession()).state, "active");
   const day = serverLocalDay((await relay.client.bootstrap()).serverClock);
+  const html = readFileSync(resolve(import.meta.dirname, "../../../src/dashboard/index.html"), "utf8");
+  const entry = new DOMParser().parseFromString(html, "text/html");
+  document.head.append(...entry.head.querySelectorAll("title"));
   const watched = watchedStartup(relay.origin, day);
   window.history.replaceState(null, "", `/?day=${day}${invalid ? "&view=invalid" : ""}`);
   try {
@@ -77,6 +88,7 @@ async function currentStartup(invalid: boolean) {
     await relay.waitFor(() => watched.firstSnapshot() || undefined, "the predicted stream's day snapshot before Bootstrap release");
     assert.equal(watched.streams.length, 1);
     assert.equal(predicted.aborted, false);
+    expectTitle("Relay");
     await act(async () => { watched.release.resolve(); });
     return { relay, watched, predicted };
   } finally {
@@ -112,4 +124,39 @@ it("keeps the claimed startup stream while its Queue owns it", async () => {
   assert.equal(relay.stored.writeIntents(), 0);
   await screen.dispose();
   assert.equal(predicted.aborted, true);
+}, 180_000);
+
+it("keeps one document title through workflow navigation, overlapping dashboards and remount", async () => {
+  const { relay } = await currentStartup(false);
+  await relay.waitFor(emptyQueue, "the first Queue");
+  const workflows = () => document.querySelector('nav[aria-label="Workflows"]');
+  await relay.press(workflows, /^Person Lookup/u);
+  expectTitle("Person Lookup — Relay");
+  const other = createDashboardAppMount();
+  try {
+    await other.mountSurface(relay.client, createElement(DashboardApp));
+    await relay.waitFor(() => document.querySelectorAll("[data-queue-scroll]").length === 2 || undefined,
+      "both Queues");
+    expectTitle("Person Lookup — Relay");
+    await relay.press(workflows, /^Separations/u);
+    assert.equal(document.querySelector(".queue-header-title")?.textContent, "Separations");
+    expectTitle("Separations — Relay");
+  } finally {
+    await other.dispose();
+  }
+  expectTitle("Separations — Relay");
+  await screen.dispose();
+  assert.equal(document.head.querySelectorAll("title").length, 1);
+  const view = encodeURIComponent(JSON.stringify({ launchWorkflow: "unregistered-workflow" }));
+  window.history.replaceState(null, "", `/?start=1&view=${view}`);
+  await screen.mountSurface(relay.client, createElement(DashboardApp));
+  await relay.waitFor(() => document.body.textContent?.includes("Destination unavailable") || undefined,
+    "the unavailable launch destination after remount");
+  expectTitle("Run — Relay");
+  await relay.press(() => document.body, /^Open dashboard$/u);
+  await relay.waitFor(emptyQueue, "the recovered Queue");
+  await relay.press(workflows, /^Person Lookup/u);
+  expectTitle("Person Lookup — Relay");
+  assert.deepEqual(relay.stored.runs(), []);
+  assert.equal(relay.stored.writeIntents(), 0);
 }, 180_000);
