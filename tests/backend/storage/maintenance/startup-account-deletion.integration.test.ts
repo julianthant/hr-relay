@@ -416,7 +416,6 @@ it.each(["logout request", "sign-out"] as const)("finishes the deletion after a 
 
 type LogoutFault = "unproved" | "idle" | "rollback" | "intent" | "before" | "after" | "changed-after" | "ready";
 type LogoutPhase = "prepared" | "commit-intent" | "done";
-
 function logoutRecord(f: Fixture) {
   const { operationId } = AccountDeletionIntentSchema.parse(JSON.parse(readFileSync(f.journal, "utf8")));
   return join(f.machine.stateRoot, "machine", "operations", `${operationId}.json`);
@@ -442,7 +441,6 @@ async function startWithFailingLogout(f: Fixture, record: string, phase: LogoutP
   assert.equal(report.commits, committed ? 1 : 0);
   return report.result;
 }
-
 async function refuseAtLogout(f: Fixture, phase: LogoutPhase, fault: LogoutFault = "before") {
   const record = logoutRecord(f);
   assert.equal(await startWithFailingLogout(f, record, phase, { fault }), "PROFILE_ACCOUNT_DELETION_REFUSED");
@@ -464,12 +462,14 @@ it("opens the workspace at the second start while the logout keeps failing", asy
   assert.deepEqual([opened.profileId, opened.deletionNotice?.reason], [active.profileId, "storage-full"]);
 });
 
-it.each(["idle", "rollback"] as const)("opens on the next two starts after a proved logout rollback (%s)", async fault => {
+it("opens on the next two starts when the stopped database proves the logout commit failed", () => checkLogoutRollback("rollback"));
+it("opens on the next two starts after SQLite rolls back the original idle logout", () => checkLogoutRollback("idle"));
+
+async function checkLogoutRollback(fault: "idle" | "rollback") {
   const f = await deletionFixture(), active = await stopDeletion(f, "intent");
   const record = await refuseAtLogout(f, "commit-intent", fault);
   const { settlement } = LogoutOperationSchema.parse(JSON.parse(readFileSync(record, "utf8")));
-  assert.ok(settlement?.after);
-  assert.equal(settlement.before === settlement.after, fault === "idle");
+  assert.ok(settlement?.after && (settlement.before === settlement.after) === (fault === "idle"));
   assert.equal(readAccountDeletionNotice(f.control)?.reason, fault === "idle" ? "storage-full" : undefined);
   for (const start of [2, 3]) assert.equal(await startWithFailingLogout(f, record, "commit-intent", { fault, start }), "opened");
   await f.restart();
