@@ -131,7 +131,8 @@ export async function startDashboardJourneyProcess(cleanups: (() => Promise<void
     assert.deepEqual(await exited.promise, { code: 0, signal: null }, output.join(""));
   });
   const failure = join(controls, "fail-ucpath");
-  return { origin, setAssistantCatalog, ...workerLaunchControls(controls), contact: contactControls(controls), output: () => output.join(""), stored: storedRows(profile.path), worker, ucpath: journeyUcpathControls(controls),
+  return { origin, setAssistantCatalog, ...workerLaunchControls(controls), contact: contactControls(controls),
+    output: () => output.join(""), stored: storedRows(profile.path), worker, ucpath: journeyUcpathControls(controls),
     async damageQueuedEnding(writeIntentId: string, markFailed: () => Promise<void>) {
       const damage = join(controls, "damage-ending");
       writeFileSync(damage, writeIntentId);

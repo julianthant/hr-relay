@@ -65,7 +65,9 @@ function runEffect(machine: Machine, fx: RunDialogEffects, effect: RunDialogEffe
       break;
     case "feedback": if (machine.outcome !== undefined) fx.feedback(machine.outcome);
       break;
-    case "applied": fx.applied(effect.workflowId, effect.count, effect.runId, launchReceipt(machine.outcome)); break;
+    case "applied":
+      fx.applied(effect.workflowId, effect.count, effect.runId, launchReceipt(machine.outcome));
+      break;
     case "close-dialog": fx.closeDialog(); break;
     case "check-warnings": {
       const { request } = effect;

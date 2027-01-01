@@ -11,7 +11,6 @@ import { FIXTURE_DAY_WIRE, FIXTURE_IDS } from "../../support/helpers/dashboard/m
 import { createDashboardClient } from "../../../src/dashboard/client/index.js";
 import { createFixtureBff } from "../../support/helpers/dashboard/fixture-bff.js";
 import { servedLogsComposition } from "../../support/helpers/dashboard/mock-world/workflow-composition.js";
-import { dialogControls, settle } from "../../support/helpers/dashboard/run-start-dialog-controls.js";
 import { createRunJourneyWorld } from "../../support/helpers/dashboard/run-journey-world.js";
 import { EXECUTOR_EID } from "../../support/helpers/executor-sessions.js";
 
@@ -191,6 +190,7 @@ it("reconciles a lost failed-launch Retry with the same command after its replac
   await relay.show(id);
   const logs = () => document.querySelector('[aria-label="Selected run logs"]');
   const notice = () => logs()?.querySelector('[data-log-notices]');
+  await relay.waitFor(() => logs()?.textContent?.includes("This run never began.") || undefined, "the original Logs on the admitted dashboard");
   const source = await relay.queueRow(id);
   assert.ok(source.failedLaunch && source.session.state === "present");
   assert.equal((await relay.client.readProfileSession()).state, "active");
@@ -262,9 +262,14 @@ it.each([
   relay.breakWorkerLaunch();
   await relay.show();
   await relay.press(() => document.querySelector('nav[aria-label="Workflows"]'), /^Start run: Person Lookup$/u);
-  const dialog = () => document.querySelector('[role="dialog"]');
-  await relay.waitFor(() => dialog()?.querySelector("textarea"), "the Person Lookup input");
-  await dialogControls(settle).type("Fixture, Example");
+  const dialog = () => document.querySelector('[role="dialog"].launch-dialog');
+  const input = await relay.waitFor(() => dialog()?.querySelector<HTMLTextAreaElement>("textarea:not(:disabled)"), "the Person Lookup input");
+  const setter = Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, "value")?.set;
+  assert.ok(setter);
+  await act(async () => {
+    setter.call(input, "Fixture, Example");
+    input.dispatchEvent(new Event("input", { bubbles: true }));
+  });
   await relay.press(dialog, /^Next$/u);
   const transport = globalThis.fetch;
   const release = Promise.withResolvers<void>();
