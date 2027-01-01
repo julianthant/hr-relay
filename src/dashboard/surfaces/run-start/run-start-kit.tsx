@@ -16,7 +16,7 @@ export interface CheckSheet {
 export type ReferenceWorksheet = SheetWorksheet;
 
 export interface RunReferenceSheet {
-  readonly requiredFields: readonly string[]; readonly sheets: readonly ReferenceSheet[];
+  readonly requiredFields: readonly string[]; readonly optionalFields?: readonly string[] | undefined; readonly sheets: readonly ReferenceSheet[];
   readonly chosenLibraryId?: string | undefined; readonly chosenSheetIds: readonly string[]; readonly several: boolean;
   readonly worksheets: readonly ReferenceWorksheet[];
   readonly onPick: (libraryId: string) => void; readonly onWorksheets: (sheetIds: readonly string[]) => void; readonly onRemove: () => void;
@@ -62,6 +62,11 @@ function rowsShown(reference: RunReferenceSheet | undefined, chosen: ReferenceSh
   return reference !== undefined && chosen !== undefined || check?.sheets.some(sheet => sheet.pickedSheetIds !== undefined) === true;
 }
 
+function referenceDescription(reference: RunReferenceSheet | undefined) {
+  if (!reference?.optionalFields?.length) return undefined;
+  return `${reference.requiredFields.join(", ")} · Optional: ${reference.optionalFields.join(", ")}`;
+}
+
 export function RunSpreadsheets({ reference, check, busy: reading, locked = false, catalogError, onRefresh, inspectWorksheets = false }: {
   reference?: RunReferenceSheet | undefined; check?: CheckControls | undefined;
   busy: boolean; locked?: boolean; catalogError: string | null; onRefresh: () => void; inspectWorksheets?: boolean;
@@ -80,6 +85,7 @@ export function RunSpreadsheets({ reference, check, busy: reading, locked = fals
   }
   return <div className="flex min-w-0 flex-col gap-3">
     <SpreadsheetSection title={title} optional={optional}
+      description={referenceDescription(reference)}
       picker={inspectWorksheets ? null : <ReferencePicker reference={reference} check={check} chosen={chosen} busy={busy} />}>
       {rowsShown(reference, chosen, check) && <>
       {reference !== undefined && chosen && <ChosenReferenceRow reference={reference} name={chosen.name} reading={reading} locked={locked} inspectWorksheets={inspectWorksheets} />}

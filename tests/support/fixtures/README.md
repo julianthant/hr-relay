@@ -54,6 +54,8 @@ Paths are relative to `tests/support/`. Modules under `fixtures/` supply parsed 
 | `fixtures/person-lookup-workflow-presentation.ts` | Expected Person Lookup timeline and manual forms for the workflow descriptor unit test. |
 | `fixtures/person-lookup-log-snapshots.ts` | fictional served Person Lookup run-log snapshots (success, multiple matches, no match, CRM off, failed) for log projection tests |
 | `fixtures/ucpath-person-org.ts` | Serializes synthetic Person Org assignments into the grid cells used by driver and Person Lookup tests. |
+| `fixtures/process-eid-page.ts` | Synthetic UCPath transaction page states with exact lookup, pending employee ID and conflicting identity evidence. |
+| `fixtures/process-eid.ts` | Synthetic captured roster, transaction result and task contexts for Process EID. |
 | `fixtures/crm-doc-download.ts` | synthetic verified CRM identities and retained worksheet roster rows |
 | `fixtures/oath-signature.ts` | Synthetic approved OCR signer, CRM witness and UCPath Oath Signature evidence. |
 | `helpers/backend/oath-signature-world.ts` | Real signer workflow executor with deterministic CRM and UCPath drivers. |

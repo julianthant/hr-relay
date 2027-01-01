@@ -116,6 +116,46 @@ for (const viewport of DESKTOP_VIEWPORTS) {
   });
 }
 
+for (const viewport of DESKTOP_VIEWPORTS) {
+  test.describe(`Process EID roster at ${viewport.width}x${viewport.height}`, () => {
+    test.use({ viewport, scenario: "everyday" });
+
+    test("selects a mapped roster by keyboard and returns from review", async ({ dashboard, page }) => {
+      await dashboard.open();
+      await dashboard.openStartDialog();
+      await dashboard.dialog.getByRole("navigation", { name: "Workflow" }).getByRole("button", { name: "Process EID", exact: true }).click();
+      const next = dashboard.dialog.getByRole("button", { name: "Next", exact: true });
+      const add = dashboard.dialog.getByRole("button", { name: "Add spreadsheet" });
+      await expect(dashboard.dialog.locator("textarea")).toHaveCount(0);
+      await expect(next).toBeDisabled();
+      await add.click();
+      const search = page.getByRole("searchbox", { name: "Find a spreadsheet" });
+      await search.fill("Sample Work Study Roster");
+      await expect(page.getByRole("menuitem", { name: /Sample Work Study Roster/u })).toBeDisabled();
+      await search.press("Escape");
+      await expect(search).toBeHidden();
+      await expect(dashboard.dialog).toBeVisible();
+      await add.click();
+      await search.fill("Sample Onboarding Tracker");
+      await search.press("ArrowDown");
+      await page.keyboard.press("Enter");
+      await expect(next).toBeEnabled();
+      await dashboard.dialog.getByRole("button", { name: "Sample Onboarding Tracker.xlsx worksheets, Roster" }).click();
+      const worksheet = page.getByRole("searchbox", { name: "Find a worksheet" });
+      await worksheet.focus();
+      await worksheet.press("Escape");
+      await expect(worksheet).toBeHidden();
+      await expect(dashboard.dialog).toBeVisible();
+      await next.click();
+      await expect(dashboard.dialog.getByText("Sample Onboarding Tracker.xlsx", { exact: true })).toBeVisible();
+      await expect(dashboard.dialog).toBeInViewport({ ratio: 1 });
+      await dashboard.dialog.getByRole("button", { name: /Input$/u }).click();
+      await dashboard.dialog.getByRole("button", { name: "Remove Sample Onboarding Tracker.xlsx" }).click();
+      await expect(next).toBeDisabled();
+    });
+  });
+}
+
 test("a sidebar + opens the dialog with its workflow selected in the list", async ({ dashboard }) => {
   await dashboard.open();
   const label = WORKFLOW_LABELS.at(-1) ?? "";

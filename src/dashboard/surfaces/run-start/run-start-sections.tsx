@@ -33,12 +33,14 @@ function typedDateFacts({ input: { draft, typedValues }, typedDeclaration }: Run
   });
 }
 
-function referenceFacts({ input: { pdfSurface, draft: { referenceSelections }, spreadsheets: { library, requiredTypes } } }: RunDialogView): Fact[] {
-  return (pdfSurface === undefined ? [] : requiredTypes).flatMap(typeId => {
+function referenceFacts({ input: { pdfSurface, inputRun, draft: { referenceSelections }, spreadsheets: { library, requiredTypes, worksheetSources } } }: RunDialogView): Fact[] {
+  const worksheetInput = inputRun.state === "present" && inputRun.surface.worksheetInput !== undefined;
+  return (pdfSurface === undefined && !worksheetInput ? [] : requiredTypes).flatMap(typeId => {
     const selection = referenceSelections[typeId];
     const chosen = library.catalog.find(entry => entry.libraryId === selection?.libraryId);
     if (selection === undefined || chosen === undefined) return [];
-    return [{ key: "Reference spreadsheet", value: chosen.name }];
+    const names = worksheetSources.filter(source => selection.sheetIds.includes(source.sheetId)).map(source => source.sheetName);
+    return [{ key: "Reference spreadsheet", value: chosen.name }, ...(worksheetInput ? [{ key: "Worksheets", value: names.join(", ") }] : [])];
   });
 }
 

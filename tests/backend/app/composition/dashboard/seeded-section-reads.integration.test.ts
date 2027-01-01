@@ -362,6 +362,10 @@ async function assertOnboardingTracker(read: (path: string) => Promise<unknown>)
   ]);
   assert.deepEqual(people.slice(1).map(row => row.cells[2].value), demoPeople.slice(1).map(person => person[1]));
   const report = WorkbookCompatibilitySchema.parse(await read("/api/v1/workbooks/compatibility"));
+  const processEid = report.workflows.find(workflow => workflow.workflowId === "process-eid");
+  assert.deepEqual(processEid?.requiredWorkbookFields, ["livedName", "transactionNumber", "eid"]);
+  assert.deepEqual(processEid?.workbookReference?.optionalFields, ["fullName"]);
+  assert.deepEqual(processEid?.sources, [{ libraryId: tracker.libraryId, version: tracker.version, sheetId: "roster", sheetName: "Roster" }]);
   const onboarding = report.workflows.find(workflow => workflow.workflowId === "onboarding");
   assert.deepEqual(onboarding?.requiredWorkbookFields, ["email", "fullName", "livedName", "eid", "transactionNumber"]);
   assert.deepEqual(onboarding?.sources, [{ libraryId: tracker.libraryId, version: tracker.version, sheetId: "roster", sheetName: "Roster" }]);
@@ -381,6 +385,7 @@ it("serves everyday settings, library, explorer, assistant, notices and rerun wi
     assert.deepEqual(await read("/api/v1/preflight"), sample);
     const preflightPath = (workflowId: string) => `/api/v1/preflight?selection=${encodeURIComponent(JSON.stringify({ workflowId }))}`;
     assert.deepEqual(await read(preflightPath("person-lookup")), sample);
+    assert.deepEqual(await read(preflightPath("process-eid")), sample);
     assert.deepEqual(await read(preflightPath("unknown-workflow")), { state: "unavailable", code: "PREFLIGHT_READ_FAILED",
       reason: "Preflight workflow is not registered." });
     const lifecycle = ApplicationLifecycleSchema.parse(await read("/api/v1/application-lifecycle"));

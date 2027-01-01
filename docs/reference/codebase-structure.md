@@ -177,7 +177,7 @@ src/
 ├── workflows/{crm-doc-download,emergency-contact,emergency-contact-member,i9-check,
 │              i9-check-start,i9-lookup,ocr,ocr-page,onbase,onbase-lookup,onboarding,person-lookup,
 │              oath-signature,oath-upload,separations,ucpath-check,ucpath-transaction-lookup,
-│              work-study}/
+│              process-eid,process-eid-row,process-eid-results,work-study}/
 └── cli.ts
 ```
 
@@ -300,7 +300,7 @@ Paths in this table are relative to `src/backend/`.
 | `systems/kuali/driver/` | Import `interpreter.ts` for the Kuali browser driver and `ui-registry.ts` for semantic UI entries. The registry composes RRSS identity, read, finalization, and Action List rows. The interpreter keeps the Save route and staging proof per driver. Private modules handle Action List lookup, document controls and reads, finalization, field staging, and Save payload and response validation.The deterministic driver in `fake.ts` reads separation forms through `fake-separation.ts`. |
 | `systems/new-kronos/` | Import `task-registry.ts` for New Kronos tasks or `session-provider.ts` for its authenticated session. |
 | `systems/new-kronos/driver/` | Import `interpreter.ts` for the driver. It uses `employee-panel.ts` for search and selection, `timecard-visit.ts` for subject and range proof, and `driver-controls.ts` for locators and polling. `ui-registry.ts` combines the schemas in `registry-schema.ts` with the controls in `timecard-elements.ts`. The driver’s private `timecard-grid-reader.ts` pairs the panes by row UID, validates headers and cells, and reads the virtualized grid. |
-| `systems/ucpath/` | Import `task-registry.ts` for UCPath tasks or `session-provider.ts` for its authenticated session. The registry groups contact, hire, person match, and PayPath tasks in `personnel-tasks.ts`. |
+| `systems/ucpath/` | Import `task-registry.ts` for UCPath tasks or `session-provider.ts` for its authenticated session. The registry groups contact, hire, job summary, person match, and PayPath tasks in `personnel-tasks.ts`. |
 | `systems/ucpath/driver/` | Import `interpreter.ts` for the UCPath browser driver and the operation-specific UI registry for semantic lookup. `ui-registry.ts` composes the Person Org, Smart HR template, Smart HR search and Smart HR receipt rows. `ui-registry-schema.ts` validates the registry and evidence bindings. `subject-reader.ts` reads displayed subjects for the driver. `person-org-operation.ts` owns search policy, identity checks, and assignment selection. It uses `person-org-names.ts` for name variants and `person-org-assignments.ts` to parse and rank employment rows. Its private `person-org-page.ts` adapter implements search, drill, and Return to Search through the existing page port. `person-org-detail.ts` reads dates and rows from employment instances using the detail recipe exported by `ui-registry.ts` from `ui-person-org-detail.ts`. |
 | `systems/browser-shared/` | Shared sign-in, authenticated application, and action-note behavior. `ucsd-sso-guard.ts` owns the browser-context guard installed at launch and used to bind credential submission to the proved SSO form and POST. `duo-landing-screens.ts` handles Duo's device trust screen, chooses Duo Push from the device-factor screen under manual Duo, records the masked Duo screen on a landing stall, and chooses the terminal refusal for Fast Duo or manual Duo. Use `ucsd-sso.ts` for sign-in. Its private `ucsd-sso-form.ts` handles form discovery and submission, and `ucsd-verification.ts` handles cancellation and application verification. |
 | `systems/ucpath/driver/smart-hr-operation.ts` | Coordinates wizard staging and commit. `smart-hr-wizard.ts` fills and verifies the wizard. `smart-hr-pending-grid.ts` binds pending rows and guards selection. The fake driver models staged writes in `smart-hr-world-writes.ts`. |
@@ -430,7 +430,7 @@ Paths in this table are relative to `src/backend/`.
 | `src/workflow-kit/workflow-terminal.ts` | Terminal and preview dependency resolution and run-result authorization for workflow descriptors. |
 | `src/workflow-kit/workflow-delegation.ts` | Private delegation target binding, child start-row checks, and delegation refresh authorization for workflow descriptors. |
 | `src/workflow-kit/validation/` | Workflow roles, source paths, implementation bindings, scenario coverage, row-selection requirements, and the build manifest. |
-| `src/workflows/` | The backend registry imports workflow definitions and task modules from `registry.ts`. |
+| `src/workflows/` | `registry.ts` combines public and Assistant registrations with the delegated workflows in `child-registry.ts`. |
 | `src/workflows/separations/` | The registry imports the Separations workflow and task modules through `index.ts`. |
 | `src/workflows/separations/steps/` | The Separations graph imports each step definition from its `<step>/step.ts` file. |
 
@@ -478,7 +478,7 @@ run settlement through `read_run`.
 `src/workflows/person-lookup/` and `src/workflows/separations/` each contain `workflow.ts`,
 `task-registry.ts`, `index.ts`, and `tasks/`. The workflow definition is browser-safe. The index declares
 registration, importing the definition, backend task store and retained proofs. `src/workflows/registry.ts`
-lists every registration by hand; no dashboard entry imports it.
+imports the child list from `src/workflows/child-registry.ts`. Dashboard entries import neither registry.
 `src/models/ocr/stored-extraction.ts` owns immutable extraction storage envelopes: validated source-bound page readings and explicitly unbound source evidence. The native artifact repository reads exact extraction IDs and retains every deliberate reading version.
 `src/models/ocr/review.ts` owns uploaded PDF records, canonical review revisions and selected approval snapshots. `src/models/ocr/operator-record.ts` builds operator-added fields and validates corrections.
 `src/backend/storage/sqlite/ocr-review.ts` owns their native repository and migration.
@@ -530,7 +530,7 @@ the I-9 system store, then retains its typed result through `tasks/read-result.t
 store. Its one `lookup` timeline checkpoint groups both tasks. The registered harness at
 `steps/lookup/step.ts` reuses that exact group. Results contain `signerName`, `i9Status`, and record
 IDs when a summary was read.
-Its `index.ts` declares the store and the retained proof. `src/workflows/registry.ts` lists it in
+Its `index.ts` declares the store and the retained proof. `src/workflows/child-registry.ts` lists it in
 `CHILD_ONLY_WORKFLOWS`, separately from `PUBLIC_WORKFLOWS`. A caller must
 declare its delegation edge to resolve a child.
 
@@ -862,3 +862,14 @@ labels when a question or reply differs from the current view.
 The authority database binds `createAssistantM1HistoryRepository` for structured payloads, accepted-turn accounting, and reply correlation. Dashboard composition binds the service that reads and settles that history.
 
 `src/backend/runs/queries/run-retry.ts` owns read-only Lookup batch-root Retry eligibility. The Queue composition supplies it through the projection authority port. Native commands retain mutation authority.
+
+Process EID keeps captured-roster binding and its two-token rule in `src/rules/process-eid/`.
+It delegates Unicode name normalization and one-to-one name comparison to `src/rules/matching/name-match.ts`.
+`src/workflows/process-eid/` delegates approved rows and publishes a separate result workbook;
+`src/workflows/process-eid-row/` rejects duplicate transactions, reads UCPath and compares names.
+`src/workflows/process-eid-results/` binds one result table to one immutable publication child,
+allowing member recovery to preserve earlier workbooks. Its `tasks/publish-results.ts` reuses the shared
+workbook-result task contract without defining another implementation.
+Their contracts live under the matching `src/models/workflows/` folders.
+`src/backend/systems/ucpath/driver/transaction-employee-operation.ts` owns the exact transaction
+read; `transaction-employee-recipes.ts` retains source provenance pending live verification.

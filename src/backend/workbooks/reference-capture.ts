@@ -91,7 +91,10 @@ function snapshotOf(source: Source, request: Request) {
   const keyColumns = mapped.filter(field => field === request.keyFieldId).length;
   if (coverage.reasonCode === "WORKBOOK_FIELDS_MISSING" || keyColumns === 0) throw new WorkbookLibraryError("WORKBOOK_FIELDS_MISSING");
   if (coverage.reasonCode === "WORKBOOK_FIELDS_DUPLICATE" || keyColumns > 1) throw new WorkbookLibraryError("WORKBOOK_FIELDS_DUPLICATE");
-  const columns = request.fields.map(field => ({ field,
+  const optional = (request.optionalFields ?? []).filter(field => !request.fields.includes(field));
+  if (optional.some(field => mapped.filter(value => value === field).length > 1)) throw new WorkbookLibraryError("WORKBOOK_INVALID");
+  const fields = [...request.fields, ...optional.filter(field => mapped.includes(field))];
+  const columns = fields.map(field => ({ field,
     column: sheet.columnBindings?.findIndex(binding => binding.fieldId === field && binding.basis !== "unmapped") ?? -1 }));
   const values = (row: typeof sheet.rows[number]) => Object.fromEntries(columns.map(({ field, column }) => {
     const cell = row.cells[column];
@@ -115,5 +118,5 @@ function snapshotOf(source: Source, request: Request) {
   return deepFreeze(WorkbookReferenceSnapshotSchema.parse({ libraryId: request.libraryId, version: source.currentVersion,
     worksheets: [{ sheetId: sheet.id, name: sheet.name }],
     type: { id: request.typeId, name: source.name, keyFieldId: request.keyFieldId,
-      fields: request.fields, defaultWorkbookId: null }, rows }));
+      fields, defaultWorkbookId: null }, rows }));
 }

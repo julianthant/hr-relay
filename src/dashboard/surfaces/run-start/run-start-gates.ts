@@ -58,14 +58,16 @@ function problemReason(preview: RunInputPreview): string {
   return preview.rowProblems === undefined ? "Correct the marked entry." : "No row can start. Correct a skipped row in the spreadsheet.";
 }
 
-function inputBlockedReason({ draft, spreadsheets, savedRows, pdfSurface, pdfInput, preview, inputRun }: GateFacts): string | null {
+function inputBlockedReason({ draft, spreadsheets, savedRows, pdfSurface, pdfInput, preview, inputRun, readiness }: GateFacts): string | null {
   const referenceMissing = spreadsheets.requiredTypes.some(typeId => draft.referenceSelections[typeId] === undefined);
   if (pdfSurface !== undefined) return pdfBlockedReason(pdfInput, preview, referenceMissing);
   if (inputRun.state !== "present") return inputRun.reason;
   if (preview.problem !== null && (savedRows.rowCapability === undefined || preview.submissions.length === 0))
     return problemReason(preview);
   if (preview.entries.length === 0) return savedRows.rowCapability === undefined ? "Type at least one value." : "Select at least one saved row.";
-  return referenceMissing ? MISSING_REFERENCE_REASON : null;
+  if (referenceMissing) return MISSING_REFERENCE_REASON;
+  if (inputRun.surface.worksheetInput !== undefined && (readiness.referencesUnavailable || readiness.spreadsheetGone)) return "Choose an available worksheet.";
+  return null;
 }
 
 function rerunInputBlockedOf({ pdfSurface, preview, declaredInput }: GateFacts, blockedReason: string | null): boolean {

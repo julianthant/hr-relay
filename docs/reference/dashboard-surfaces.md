@@ -1632,3 +1632,10 @@ its method cards keep icon, title, one-line subtitle and status chip, without pr
 Unknown enrollment is labelled Unknown, not failed or completed. Method chips stay on one line.
 The Duo footer confirms Cancel setup before closing the saved draft. Lost cancellation responses prevent another attempt for that
 draft.
+
+## Process EID roster input
+
+The private Process EID candidate uses the mapped onboarding tracker. Choose a saved spreadsheet
+and one or more worksheets. Lived name, Transaction number and Employee ID are required. Legal name
+is optional. Relay supplies `roster` without typed input. Removing the workbook blocks Next.
+Review lists the workbook and worksheets. Rerun shows the saved selection read-only.

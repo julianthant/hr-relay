@@ -64,29 +64,5 @@
     "title": "reuses inbox projections across a pool change and refreshes them after a notification update",
     "line": "expect(unchanged.collections).toBe(first.collections);",
     "ruling": "https://github.com/julianthant/hr-relay/issues/3831#issuecomment-8084636991"
-  },
-  {
-    "path": "tests/backend/runs/queries/bootstrap.integration.test.ts",
-    "title": "bootstrap storage summary > serves GET /api/v1/bootstrap through the composed shell with authority and workbook compatibility read on the read lane",
-    "line": "expect(upload.start.liveHold).toBe(\"Oath Upload requires a dry run\");",
-    "ruling": "https://github.com/julianthant/hr-relay/issues/3437#issuecomment-8271697325"
-  },
-  {
-    "path": "tests/backend/runs/queries/bootstrap.integration.test.ts",
-    "title": "bootstrap storage summary > serves GET /api/v1/bootstrap through the composed shell with authority and workbook compatibility read on the read lane",
-    "line": ".toEqual([\"oath-upload\"]);",
-    "ruling": "https://github.com/julianthant/hr-relay/issues/3437#issuecomment-8271697325"
-  },
-  {
-    "path": "tests/backend/runs/queries/bootstrap.integration.test.ts",
-    "title": "bootstrap storage summary > serves GET /api/v1/bootstrap through the composed shell with authority and workbook compatibility read on the read lane",
-    "line": "}).success).toBe(false);",
-    "ruling": "https://github.com/julianthant/hr-relay/issues/3437#issuecomment-8271697325"
-  },
-  {
-    "path": "tests/backend/runs/queries/bootstrap.integration.test.ts",
-    "title": "bootstrap storage summary > serves GET /api/v1/bootstrap through the composed shell with authority and workbook compatibility read on the read lane",
-    "line": "expect(\"liveHold\" in withReader.start).toBe(false);",
-    "ruling": "https://github.com/julianthant/hr-relay/issues/3437#issuecomment-8271697325"
   }
 ]
