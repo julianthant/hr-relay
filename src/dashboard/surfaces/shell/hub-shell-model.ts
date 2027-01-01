@@ -9,7 +9,7 @@ export interface HubChatsPort {
   remove(id: string): Promise<void>;
   create(): Promise<HubChat>;
   selectedId?(): string | undefined;
-  select?(id: string): Promise<void>;
+  select?(id: string, signal?: AbortSignal): Promise<void>;
   subscribe?(this: void, listener: () => void): () => void;
   version?(this: void): unknown;
 }
@@ -50,6 +50,7 @@ function refusalText(result: Attempt, fallback: string): string {
   if (result.saved) return '';
   return result.cause instanceof Error ? result.cause.message : fallback;
 }
+type Choice = { readonly selecting: string | undefined; readonly abort: AbortController; settled?: boolean };
 export function useHubChats(supplied?: HubChatsPort) {
   const port = useMemo(() => supplied ?? createLocalHubChatsPort(), [supplied]);
   useSyncExternalStore(port.subscribe ?? noSubscribe, port.version ?? noVersion);
@@ -58,14 +59,40 @@ export function useHubChats(supplied?: HubChatsPort) {
   const [openId, setCurrentId] = useState<string | undefined>(() => port.selectedId?.() ?? chats[0]?.id);
   const currentId = chats.some(chat => chat.id === openId) ? openId : port.selectedId?.() ?? chats[0]?.id;
   const [error, setError] = useState('');
-  const settle = async (work: () => Promise<void>, fallback: string) => {
+  const choice = useRef<Choice>(undefined);
+  const settle = async (work: () => Promise<void>, fallback: string, current = () => true) => {
     const result = await attempt(work);
-    setError(refusalText(result, fallback));
+    if (current()) setError(refusalText(result, fallback));
     setSettled(count => count + 1);
-    return result.saved;
+    return result.saved && current();
+  };
+  const replaceChoice = (next?: Choice) => {
+    choice.current?.abort.abort();
+    choice.current = next;
+  };
+  const choose = async (selecting: string | undefined, work: (signal: AbortSignal) => Promise<string>, fallback: string) => {
+    const own: Choice = { selecting, abort: new AbortController() };
+    replaceChoice(own);
+    const current = () => choice.current === own;
+    const opened = await settle(async () => {
+      const id = await work(own.abort.signal);
+      if (current()) setCurrentId(id);
+    }, fallback, current);
+    own.settled = true;
+    if (opened) choice.current = undefined;
+    return opened;
   };
   return { chats, currentId, error, source: port.source,
-    select: (id: string) => settle(async () => { await port.select?.(id); setCurrentId(id); }, 'Chat could not be opened.'),
+    select: (id: string) => choice.current?.selecting === id && !choice.current.settled ? Promise.resolve(false)
+      : choose(id, async signal => {
+        await port.select?.(id, signal);
+        return id;
+      }, 'Chat could not be opened.'),
+    dropSelection: () => {
+      if (choice.current?.selecting === undefined) return;
+      replaceChoice();
+      setError('');
+    },
     rename: (id: string, title: string) => settle(() => port.rename(id, title), 'Chat could not be renamed.'),
     nameAutomatically: async (id: string, title: string) => {
       const result = await attempt(() => port.rename(id, title));
@@ -73,7 +100,7 @@ export function useHubChats(supplied?: HubChatsPort) {
       setSettled(count => count + 1);
     },
     remove: (id: string) => settle(() => port.remove(id), 'Chat could not be deleted.'),
-    create: () => settle(async () => { const chat = await port.create(); setCurrentId(chat.id); }, 'Chat could not be created.'),
+    create: () => choose(undefined, async () => (await port.create()).id, 'Chat could not be created.'),
   };
 }
 

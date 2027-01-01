@@ -57,13 +57,15 @@ export function reportServed(store: HistoryStore, { needsYou, watchEvents }: Ass
   store.watch.announce(watchEvents);
 }
 
-export async function write(store: HistoryStore, operation: AssistantHistoryOperation): Promise<Extract<AssistantHistoryResult, { state: 'saved' | 'cleared' }>> {
+export async function write(
+  store: HistoryStore, operation: AssistantHistoryOperation, wanted = store.signal,
+): Promise<Extract<AssistantHistoryResult, { state: 'saved' | 'cleared' }>> {
   if (store.readOnlyReason !== undefined) throw Error(store.readOnlyReason);
   store.signal.throwIfAborted();
   const result = await store.client.assistantHistoryWrite(operation, store.signal);
   store.signal.throwIfAborted();
   if (result.state === 'refused') {
-    if (result.code === 'ASSISTANT_CONVERSATION_STALE') await reload(store);
+    if (result.code === 'ASSISTANT_CONVERSATION_STALE' && !wanted.aborted) await reload(store);
     throw Error(ASSISTANT_FAILURES[result.code], { cause: result.code });
   }
   return result;
@@ -82,13 +84,16 @@ export function observe(store: HistoryStore, conversation: AssistantM1Conversati
   return true;
 }
 
-export const readBounded = <Value>({ signal }: HistoryStore, read: (signal: AbortSignal) => Promise<Value>): Promise<Value> =>
+export const readBounded = <Value>({ signal }: Pick<HistoryStore, 'signal'>, read: (signal: AbortSignal) => Promise<Value>): Promise<Value> =>
   readWithDeadline(current => read(AbortSignal.any([signal, current])), 'DASHBOARD_READ_FAILED', undefined, signal);
 
-export const readServedList = (store: HistoryStore): Promise<AssistantHistoryWire> =>
-  readBounded(store, signal => store.client.assistantHistory(signal));
+export const readServedList = (store: HistoryStore, signal = store.signal): Promise<AssistantHistoryWire> =>
+  readBounded({ signal }, current => store.client.assistantHistory(current));
 
-export function inTurn(store: HistoryStore, readList: () => Promise<void>): Promise<void> {
+export const readServedChat = (store: HistoryStore, id: string, signal: AbortSignal): Promise<AssistantM1ConversationWire> =>
+  readBounded({ signal }, current => store.client.assistantConversation(id, current));
+
+export function inTurn<Value>(store: HistoryStore, readList: () => Promise<Value>): Promise<Value> {
   const next = Promise.allSettled([store.lists]).then(readList);
   store.lists = next;
   return next;
@@ -97,7 +102,7 @@ export function inTurn(store: HistoryStore, readList: () => Promise<void>): Prom
 export const reload = (store: HistoryStore, all = false): Promise<void> => inTurn(store, () => readChats(store, all));
 
 async function readChats(store: HistoryStore, all: boolean): Promise<void> {
-  const { client, signal, conversations } = store;
+  const { signal, conversations } = store;
   signal.throwIfAborted();
   const list = await readServedList(store);
   signal.throwIfAborted();
@@ -107,7 +112,7 @@ async function readChats(store: HistoryStore, all: boolean): Promise<void> {
   const open = store.view.selectedId ?? store.view.chats[0]?.id;
   const { chats } = store.view;
   const wanted = chats.filter(({ id, revision }) => all || (id === open || conversations.has(id)) && conversations.get(id)?.revision !== revision);
-  const loaded = await Promise.all(wanted.map(({ id }) => readBounded(store, current => client.assistantConversation(id, current))));
+  const loaded = await Promise.all(wanted.map(({ id }) => readServedChat(store, id, signal)));
   signal.throwIfAborted();
   for (const id of conversations.keys()) if (!chats.some(chat => chat.id === id)) conversations.delete(id);
   for (const conversation of loaded) conversations.set(conversation.id, conversation);
@@ -122,11 +127,15 @@ async function readChat(store: HistoryStore, id: string): Promise<void> {
   changed(store);
 }
 
-async function readServed(store: HistoryStore): Promise<void> {
-  const list = await readServedList(store);
-  store.signal.throwIfAborted();
+async function readServed(store: HistoryStore, signal = store.signal): Promise<AssistantHistoryWire> {
+  const list = await readServedList(store, signal);
+  signal.throwIfAborted();
   reportServed(store, list);
+  return list;
 }
+
+export const readBack = (store: HistoryStore, id: string, signal: AbortSignal): Promise<[AssistantM1ConversationWire, AssistantHistoryWire]> =>
+  Promise.all([readServedChat(store, id, signal), inTurn(store, () => readServed(store, signal))]);
 
 export async function refresh(store: HistoryStore, id: string): Promise<void> {
   store.signal.throwIfAborted();

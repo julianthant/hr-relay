@@ -921,6 +921,11 @@ It clears the text unless the operator edited it or changed the ordered attachme
 the operator then reversed the edit. Refusals, reads in progress and file status changes do not
 count as edits. Each text edit saves the same text for the controller and the message box.
 Clearing the box after confirmation leaves the controller prompt intact.
+Choosing a chat in History keeps History open until Relay saves the selection and reads the chat back.
+The chat must still be listed and the read must include the saved selection. Otherwise History stays open
+with the reason and the chat can be chosen again. Back, Close, New chat or another choice replaces a
+pending selection. Relay stops its reads and ignores its late result. The server keeps a selection it
+already saved, so the next load can open that chat.
 The selected conversation refreshes when it opens. While the conversation is visible, Relay checks
 a waiting queued reply two seconds after the last read and checks direct reply progress every half
 second. Closing the panel, opening Chat History or hiding the window stops those periodic checks.

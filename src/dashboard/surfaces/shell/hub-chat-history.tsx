@@ -40,8 +40,7 @@ function chatGroups(model: ChatModel, query: string, edit: EditChat | undefined,
   return (["Today", "Yesterday", "Earlier"] as const).map(group => {
     const rows = model.chats.filter(chat => chat.group === group && chat.title.toLowerCase().includes(query.toLowerCase()));
     return rows.length > 0 && <section className="hub-chat-group" key={group}><h3>{group}</h3>{rows.map(chat => chatRow(chat, chat.id === model.currentId, () => {
-      void model.select(chat.id);
-      onLeave();
+      void model.select(chat.id).then(opened => { if (opened) onLeave(); });
     }, edit))}</section>;
   });
 }

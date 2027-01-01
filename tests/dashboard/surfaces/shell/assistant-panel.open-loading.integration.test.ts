@@ -3,7 +3,7 @@ import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
 import { act, createElement } from "react";
 import { createRoot } from "react-dom/client";
-import { afterEach, beforeEach, it, onTestFinished, vi } from "vitest";
+import { afterEach, beforeEach, it, vi } from "vitest";
 import { ToastProvider, TooltipProvider } from "../../../../src/dashboard/ds/ui.js";
 import { HubShell } from "../../../../src/dashboard/surfaces/shell/hub-shell.js";
 import { AssistantPanel } from "../../../../src/dashboard/surfaces/shell/assistant-panel.js";
@@ -99,12 +99,15 @@ function holdSelections(changeOther: () => Promise<void>) {
 }
 
 const world = createRunJourneyWorld();
+afterEach(world.cleanup, 60_000);
+
 it("keeps History through a refused selection and recovery, then ignores a late selection after New chat", async () => {
-  onTestFinished(world.cleanup);
   const relay = await world.open("assistant-models");
   const { client, waitFor, press } = relay;
   assert.equal((await client.readProfileSession()).state, "active");
-  const { assistantHistory, assistantHistoryWrite, assistantConversation } = client;
+  const assistantHistory = client.assistantHistory?.bind(client);
+  const assistantHistoryWrite = client.assistantHistoryWrite?.bind(client);
+  const assistantConversation = client.assistantConversation?.bind(client);
   assert.ok(assistantHistory && assistantHistoryWrite && assistantConversation);
   const other = randomUUID();
   const addMessage = async (conversationId: string, expectedRevision: number, text: string) => {
@@ -118,8 +121,8 @@ it("keeps History through a refused selection and recovery, then ignores a late 
   }
   const original = await assistantConversation(CHAT);
   const panel = () => document.querySelector("#hub-shell-assistant:not([hidden])");
-  const history = () => panel()?.querySelector(".hub-history");
-  const visible = () => panel()?.querySelector("[data-hub-assistant-slot]:not([hidden])");
+  const history = () => panel()?.querySelector(".hub-history") ?? null;
+  const visible = () => panel()?.querySelector("[data-hub-assistant-slot]:not([hidden])") ?? null;
   const show = async (title: string, transcript = title) => {
     await waitFor(() => visible()?.querySelector(".hub-chat-title")?.textContent === title ? visible()?.querySelector('textarea[name="message"]') : undefined, title);
     assert.equal(visible()?.querySelector('[role="log"]')?.textContent, transcript);
@@ -165,9 +168,11 @@ it("keeps History through a refused selection and recovery, then ignores a late 
     assert.deepEqual((await assistantConversation(CHAT)).messages, original.messages);
     assert.deepEqual(traffic.sends, []);
   } finally {
-    traffic.refusal.resolve();
-    traffic.readback.resolve();
-    traffic.late.resolve();
+    await act(async () => {
+      traffic.refusal.resolve();
+      traffic.readback.resolve();
+      traffic.late.resolve();
+    });
   }
 });
 

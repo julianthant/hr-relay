@@ -93,6 +93,22 @@ async function shell(openAtOnce: boolean, commands?: DashboardCommandBinding, wa
   } };
 }
 
+async function click(selector: string) {
+  const button = document.querySelector<HTMLButtonElement>(selector);
+  assert.ok(button, selector);
+  await act(async () => button.click());
+}
+
+function holdSelection({ client }: ReturnType<typeof assistantHistoryServer>, id: string) {
+  const write = client.assistantHistoryWrite.bind(client), held = Promise.withResolvers<void>();
+  vi.spyOn(client, "assistantHistoryWrite").mockImplementation(async input => {
+    const result = await write(input);
+    if (input.operation === "select" && input.conversationId === id) await held.promise;
+    return result;
+  });
+  return () => act(async () => held.resolve());
+}
+
 async function readsClosedThenOpened(commands?: DashboardCommandBinding) {
   const view = await shell(false, commands);
   try {
@@ -129,17 +145,47 @@ it("reads the chat list and the open chat once when the panel opens before the f
   } finally { await view.close(); }
 });
 
+it.each([
+  ["Back", '.hub-slot-header [aria-label="History"]', "Saved chat"],
+  ["Close", '.hub-slot-header [aria-label="Close assistant"]', undefined],
+  ["a newer choice", '.hub-chat-row[data-current="true"] .hub-chat-open', "Saved chat"],
+])("sends one pending selection and ignores its late completion after %s", async (_, leave, left) => {
+  const view = await shell(true);
+  const release = holdSelection(view.server, OTHER);
+  const shown = () => document.querySelector("#hub-shell-assistant:not([hidden]) [data-hub-assistant-slot]:not([hidden]) .hub-chat-title")?.textContent;
+  const pending = '.hub-chat-row[data-current="false"] .hub-chat-open';
+  try {
+    await click('#hub-panel-assistant [aria-label="History"]');
+    const before = view.server.writes.length;
+    await click(pending);
+    await click(pending);
+    await view.settle();
+    expect(view.server.writes.slice(before)).toMatchObject([{ operation: "select", conversationId: OTHER }]);
+    expect(shown()).toBeUndefined();
+    await click(leave);
+    await view.settle();
+    expect(assistantOpen.get()).toBe(left !== undefined);
+    expect(shown()).toBe(left);
+    await act(async () => assistantOpen.set(true));
+    await view.settle();
+    expect(shown()).toBe("Saved chat");
+    view.reads();
+    await release();
+    await view.settle();
+    expect(view.reads()).toEqual([]);
+    expect(shown()).toBe("Saved chat");
+  } finally {
+    await release();
+    await view.close();
+  }
+});
+
 it("pauses conversation polling in Chat History and keeps the visible history list current", async () => {
   vi.useFakeTimers();
   const rows = createRowStore(), { binding } = commandBindingFixture(), serverId = randomUUID();
   const commands: DashboardCommandBinding = { ...binding, authority: { ...binding.authority, dayState: { ...binding.authority.dayState, rows } } };
   const report = (other: number) => rows.apply([{ model: "assistant", key: "chats", value: { state: "available",
     value: { serverId, change: other, chats: [{ id: CHAT, change: 1 }, { id: OTHER, change: other }] } } }]);
-  const click = async (selector: string) => {
-    const button = document.querySelector<HTMLButtonElement>(selector);
-    assert.ok(button);
-    await act(async () => button.click());
-  };
   report(1);
   try {
     const view = await shell(true, commands, true);

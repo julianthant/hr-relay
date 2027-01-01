@@ -1,8 +1,10 @@
-import type { AssistantHistoryView } from '../../../models/dashboard/assistant.js';
+import { ASSISTANT_FAILURES, type AssistantHistoryView } from '../../../models/dashboard/assistant.js';
 import type { AssistantChanges } from '../../../models/dashboard/subscription.js';
 import { systemClock } from '../../../rules/time/clock.js';
 import type { HubChat, HubChatsPort } from '../shell/hub-shell-model.js';
-import { changed, refresh, reload, requireRevision, write, type HistoryStore } from './assistant-history-store.js';
+import {
+  changed, observe, readBack, readServedChat, refresh, reload, requireRevision, write, type HistoryStore,
+} from './assistant-history-store.js';
 
 const DAY_MS = 86_400_000;
 
@@ -24,11 +26,38 @@ export async function createChat(store: HistoryStore, served?: ServedChanges): P
   return id;
 }
 
+const lists = ({ chats }: Pick<AssistantHistoryView, 'chats'>, id: string) => chats.some(chat => chat.id === id);
+
+function targetOf(store: HistoryStore, id: string, known = 0) {
+  const listed = store.view.chats.find(chat => chat.id === id)?.revision ?? 0;
+  return { conversationId: id, expectedRevision: Math.max(requireRevision(store, id), listed, known) };
+}
+
+async function saveSelection(store: HistoryStore, unverified: Set<string>, id: string, signal: AbortSignal): Promise<number> {
+  const known = unverified.has(id) ? (await readServedChat(store, id, signal)).revision : 0;
+  signal.throwIfAborted();
+  unverified.add(id);
+  const saved = await write(store, { operation: 'select', ...targetOf(store, id, known) }, signal);
+  if (saved.state !== 'saved' || saved.conversationId !== id) throw Error(ASSISTANT_FAILURES.ASSISTANT_HISTORY_UNAVAILABLE);
+  return saved.revision;
+}
+
+async function selectChat(store: HistoryStore, unverified: Set<string>, id: string, chosen = store.signal): Promise<void> {
+  const writable = store.readOnlyReason === undefined;
+  if (!writable && !lists(store.view, id)) throw Error('HUB_CHAT_UNAVAILABLE');
+  const signal = AbortSignal.any([store.signal, chosen]);
+  const saved = writable ? await saveSelection(store, unverified, id, signal) : 0;
+  const [conversation, list] = await readBack(store, id, signal);
+  signal.throwIfAborted();
+  if (conversation.revision < saved || !lists(list, id) || !lists(store.view, id)) throw Error(ASSISTANT_FAILURES.ASSISTANT_HISTORY_UNAVAILABLE);
+  observe(store, conversation);
+  store.view = { ...store.view, selectedId: id };
+  unverified.delete(id);
+  changed(store);
+}
+
 export function historyChats(store: HistoryStore, served?: ServedChanges): HubChatsPort {
-  const target = (id: string) => {
-    const listed = store.view.chats.find(chat => chat.id === id)?.revision ?? 0;
-    return { conversationId: id, expectedRevision: Math.max(requireRevision(store, id), listed) };
-  };
+  const unverified = new Set<string>();
   const selectedId = () => store.view.selectedId ?? store.view.chats[0]?.id;
   return {
     source: 'local',
@@ -42,13 +71,7 @@ export function historyChats(store: HistoryStore, served?: ServedChanges): HubCh
     },
     version: () => store.view,
     selectedId,
-    async select(id) {
-      if (store.readOnlyReason === undefined) await write(store, { operation: 'select', ...target(id) });
-      else if (!store.view.chats.some(chat => chat.id === id)) throw Error('HUB_CHAT_UNAVAILABLE');
-      await refresh(store, id);
-      store.view = { ...store.view, selectedId: id };
-      changed(store);
-    },
+    select: (id, signal) => selectChat(store, unverified, id, signal),
     async create() {
       const id = await createChat(store, served);
       const created = store.view.chats.find(chat => chat.id === id);
@@ -58,11 +81,11 @@ export function historyChats(store: HistoryStore, served?: ServedChanges): HubCh
     async rename(id, name) {
       const title = name.trim();
       if (!title || title.length > 200) throw Error('HUB_CHAT_TITLE_INVALID');
-      await write(store, { operation: 'rename', ...target(id), title });
+      await write(store, { operation: 'rename', ...targetOf(store, id), title });
       await refresh(store, id);
     },
     async remove(id) {
-      await write(store, { operation: 'clear', ...target(id) });
+      await write(store, { operation: 'clear', ...targetOf(store, id) });
       await reload(store);
     },
   };
