@@ -79,7 +79,7 @@ it.each([
   const people = ["00000000-0000-4000-8000-000000000001"];
   const bytes = next === "malformed" ? "{" : JSON.stringify({ people, ...(next === "stopping" ? { stopping: true } : {}) });
   try {
-    writePendingShutdownBackup(workspace, people, true);
+    writePendingShutdownBackup(workspace, people, next === "pending" || next === "replaced early" ? true : undefined);
     assert.equal(existsSync(stage), false);
     let published = false, pathReads = 0;
     const early = next.endsWith(" early"), beforeOpen = next === "removed before open";
