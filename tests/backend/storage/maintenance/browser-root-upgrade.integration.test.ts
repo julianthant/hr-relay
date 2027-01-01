@@ -5,7 +5,7 @@ import { afterEach, it, vi } from "vitest";
 import { RuntimeAdmission } from "../../../../src/backend/storage/admission/admission.js";
 import { RuntimeLifetimeLock } from "../../../../src/backend/storage/admission/lifetime-lock.js";
 import { BrowserRootsSchema } from "../../../../src/backend/storage/browser-root-contract.js";
-import { createBrowserRoots } from "../../../../src/backend/storage/browser-roots.js";
+import { createBrowserRoots, profileReservations } from "../../../../src/backend/storage/browser-roots.js";
 import type { BrowserProfileProbeFactory } from "../../../../src/backend/storage/browser-roots.js";
 import { SignUpOperationSchema } from "../../../../src/models/profiles/profile.js";
 import { manualClock } from "../../../../src/rules/time/clock.js";
@@ -92,6 +92,37 @@ it("migrates a retained root with its owner and bytes intact, and the current re
     assert.equal(existsSync(join(control, "browser-root-upgrade.json")), false);
     assert.equal(await f.stopped.stopped.upgradeBrowserRoots(f.probe, clock), "current");
     assert.equal(f.probes.length, 1); assert.equal(io.moves, 1);
+  } finally { await f.cleanup(); }
+});
+
+it("releases the shared reservation and keeps the probing journal when stopped custody fails after probing", async () => {
+  const f = await priorFixture();
+  try {
+    const before = readFileSync(f.path);
+    const journal = join(f.workspace, ".tracker", "control", "browser-root-upgrade.json");
+    const interrupted = new Error("fixture lost stopped custody");
+    const offline = vi.spyOn(f.lifetime, "assertOfflineMaintenance");
+    let reserved = false;
+    const probe: BrowserProfileProbeFactory = input => ({
+      signal: input.signal,
+      async probe(_root, directory) {
+        reserved = profileReservations.has(directory);
+        offline.mockImplementationOnce(() => { throw interrupted; });
+      },
+    });
+    await assert.rejects(f.stopped.stopped.upgradeBrowserRoots(probe, clock), error => error === interrupted);
+    assert.equal(reserved, true);
+    assert.equal(profileReservations.has(f.directory), false);
+    assert.deepEqual(readFileSync(f.path), before);
+    assert.equal(io.moves, 0);
+    const intent: unknown = JSON.parse(readFileSync(journal, "utf8"));
+    assert.ok(typeof intent === "object" && intent !== null && "phase" in intent);
+    assert.equal(intent.phase, "probing");
+    f.reopen();
+    assert.equal(await f.stopped.stopped.upgradeBrowserRoots(f.probe, clock), "upgraded");
+    assert.deepEqual(f.probes, [f.directory]);
+    assert.equal(profileReservations.has(f.directory), false);
+    assert.equal(existsSync(journal), false);
   } finally { await f.cleanup(); }
 });
 
