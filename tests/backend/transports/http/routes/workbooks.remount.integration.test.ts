@@ -27,27 +27,28 @@ it('confirms a lost save acknowledgement by read on same-client remount', async 
   const h = await harness();
   const first = await workbookClient(h.app).workbookCreate(workbook);
   const id = first.libraryId;
-  const path = `/api/v1/workbooks/${id}`;
+  const path = `/api/v1/workbooks/${encodeURIComponent(id)}`;
   const store = h.database.authority.workbooks;
   const posts: string[] = [];
   const reads: string[] = [];
-  let dropRead = false;
+  let blockReadback = false;
+  let blockedReads = 0;
   const client = workbookClient(h.app, async request => {
     const url = new URL(request.url);
     if (request.method === 'POST') {
       posts.push(url.pathname);
       const response = await h.app.request(request);
-      if (response.ok) {
-        dropRead = true;
+      if (url.pathname === `${path}/save` && response.ok) {
+        blockReadback = true;
         throw new Error('Save acknowledgement lost');
       }
       return response;
     }
     if (request.method === 'GET' && url.pathname === path) {
       reads.push(url.search);
-      if (dropRead) {
-        dropRead = false;
-        throw new Error('Initial readback unavailable');
+      if (blockReadback && url.search === '') {
+        blockedReads++;
+        throw new Error('Readback unavailable until remount');
       }
     }
     return h.app.request(request);
@@ -61,7 +62,9 @@ it('confirms a lost save acknowledgement by read on same-client remount', async 
       before.session.change(id, mapped, true);
       assert.equal((await before.session.save(id, mapped)).state, 'uncertain');
       assert.equal(before.session.draft(id)?.phase, 'unconfirmed');
-      assert.deepEqual(reads, ['', '']);
+      assert.deepEqual(posts, [`${path}/save`]);
+      assert.deepEqual(reads, ['', '', '', '']);
+      assert.equal(blockedReads, 3);
     } finally {
       await before.unmount();
     }
@@ -74,13 +77,15 @@ it('confirms a lost save acknowledgement by read on same-client remount', async 
     try {
       assert.equal(after.session.draft(id)?.phase, 'unconfirmed');
       assert.equal(after.session.close(id), false);
+      blockReadback = false;
       assert.deepEqual(await after.session.reconcileSave(id, () => true), { state: 'confirmed', version: committed.version });
       const draft = after.session.draft(id);
       assert.equal(draft?.phase, 'saved');
       assert.equal(draft.opened.version, committed.version);
       assert.deepEqual(encodeEditableWorkbook(draft.document), encodeEditableWorkbook(mapped));
       assert.equal(after.session.close(id), true);
-      assert.deepEqual(reads, ['', '', '']);
+      assert.deepEqual(reads, ['', '', '', '', '']);
+      assert.equal(blockedReads, 3);
       assert.deepEqual(posts, [`${path}/save`]);
       assert.deepEqual(store.read(id), committed);
       assert.deepEqual(store.journal(id), journal);
