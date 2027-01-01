@@ -535,7 +535,7 @@ it.each([false, true])("recovers a pushed panel and a missing note through the m
   try {
     assert.equal(listeners.size, 1);
     const connection = await hub.connect({ day: DAY, run });
-    const snapshot = await openingSnapshot(connection);
+    await openingSnapshot(connection);
     read.mockClear();
     const original = requests.find(request => request.kind === "model-open" && request.key === `run-panel:${run}`);
     assert.ok(original?.kind === "model-open");
