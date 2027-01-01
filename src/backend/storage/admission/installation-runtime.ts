@@ -52,8 +52,7 @@ type SharedOptions = Readonly<{ machine?: true; readonlyControl?: true; inspectO
 type ExclusiveOptions = SharedOptions & Readonly<{
   offlineOperation?: OfflineMaintenanceOperation; stoppedControlForward?: true; defaultPair?: RuntimePair;
   verifyExisting?: AuthorityVerifier; initializeFresh?: FreshInitializer;
-  recoverAuthorityRestore?: { operationId: string; restoreAdmission: OfflineMaintenanceOperation };
-}>;
+  recoverAuthorityRestore?: { operationId: string; restoreAdmission: OfflineMaintenanceOperation } }>;
 type LeaseInput = Readonly<{
   control: string; workspace: string; mode: InstallationMode; lifetime: InstallationLifetime; options: ExclusiveOptions | undefined;
   coldLogoutObservations: ReturnType<typeof observeColdLogoutLifetime>;
