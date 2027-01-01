@@ -283,6 +283,7 @@ describe("a termination whose Submit did not confirm", () => {
     await relay.waitFor(confirmDialog, "the answer to be confirmed");
     const logs = document.querySelector('[aria-label="Selected run logs"]');
     assert.ok(logs);
+    assert.ok(logs.querySelector('button[aria-label="View data"]'));
     assert.equal((await relay.client.readProfileSession()).state, "active");
     const before = await relay.client.runDetail(relay.runId);
     const attempts = relay.stored.writeAttempts();
@@ -301,6 +302,9 @@ describe("a termination whose Submit did not confirm", () => {
     assert.ok(saveCard() === null);
     await relay.waitFor(() => notices() === null && recovery() === undefined || undefined, "the confirmed answer to clear Logs and Notifications");
     assert.ok(document.querySelector('[aria-label="Selected run logs"]') === logs);
+    assert.ok(logs.querySelector('button[aria-label="View data"]'));
+    assert.ok(logs.querySelector('[aria-label="Run data"]') === null);
+    assert.ok(logs.querySelector('[aria-label="Run logs"]')?.contains(answeredSave()));
     assert.ok(document.querySelector('button[aria-label="Send the same answer again"]') === null);
     const posts = sent.mock.calls.filter(([url, init]) => new URL(url instanceof Request ? url.url : url).pathname === "/api/v1/commands" && init?.method === "POST");
     assert.equal(posts.length, 1);
