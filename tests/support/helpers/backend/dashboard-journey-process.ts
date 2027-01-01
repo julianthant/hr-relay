@@ -128,13 +128,13 @@ async function prepareJourneyProfile(cleanups: (() => Promise<void> | void)[], p
   return profile;
 }
 
-async function launchDashboard(cleanups: (() => Promise<void> | void)[], args: string[], env: NodeJS.ProcessEnv) {
+async function launchDashboard(cleanups: (() => Promise<void> | void)[], nodeArgs: string[], dashboardArgs: string[], env: NodeJS.ProcessEnv) {
   const output: string[] = [];
   const exited = Promise.withResolvers<{ code: number | null; signal: NodeJS.Signals | null }>();
   let origin = "";
   const { child, stop } = await startOwnedChild({
     command: process.execPath,
-    args,
+    args: [...nodeArgs, DASHBOARD_CHILD, ...dashboardArgs],
     env,
     readyMs: scaledMs(60_000), stopMs: 5_000, skipTerm: true, expectedExit: 0,
     async ready(started) {
@@ -168,12 +168,13 @@ export async function startDashboardJourneyProcess(cleanups: (() => Promise<void
   const worker = journeyWorkerControls(controls);
   worker.releaseSearch();
   const launch = () => launchDashboard(cleanups,
-    ["--conditions=development", "--import", loader, ...assistantArgs, DASHBOARD_CHILD, profile.workspace, controls, fault, ...(capturedAt === undefined ? [] : [capturedAt])],
+    ["--conditions=development", "--import", loader, ...assistantArgs],
+    [profile.workspace, controls, fault, ...(capturedAt === undefined ? [] : [capturedAt])],
     credentialKeychainTestEnvironment(workflowFixture === undefined ? process.env : { ...process.env, RELAY_TEST_PROCESS_IMPORT: loader }));
   let running = await launch();
   const failure = join(controls, "fail-ucpath");
   return { ...running.session, setAssistantCatalog, contact: contactControls(controls), stored: storedRows(profile.path), worker, ucpath: journeyUcpathControls(controls),
-    async restart() {
+    restart: async () => {
       await running.close();
       running = await launch();
       return running.session;

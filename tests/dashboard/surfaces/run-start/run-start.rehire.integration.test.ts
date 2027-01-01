@@ -3,6 +3,7 @@ import assert from "node:assert/strict";
 import { act } from "react";
 import { afterEach, it, vi } from "vitest";
 import { projectWorkflowStartSteps } from "../../../../src/backend/runs/queries/bootstrap.js";
+import { searchPartitionDay } from "../../../../src/models/dashboard/search-calendar.js";
 import { StartCommandResultWireSchema } from "../../../../src/models/dashboard/start-command-result.js";
 import { StartPlanRequestSchema, StartPlanWireSchema, type StartPlanRequest, type StartPlanWire } from "../../../../src/models/dashboard/start-plan.js";
 import { ONBOARDING_ROSTER_FIELDS } from "../../../../src/models/workflows/onboarding/roster.js";
@@ -14,6 +15,8 @@ import { chooseReference } from "../../../support/helpers/dashboard/run-start-di
 import { JOURNEY_HIRE_EMAIL } from "../../../support/helpers/onboarding-journey-data.js";
 
 const steps = projectWorkflowStartSteps(syntheticOnboarding.descriptor);
+const capturedAt = "2026-08-03T17:30:00.000Z";
+const queueDay = searchPartitionDay(new Date(capturedAt));
 const world = createRunJourneyWorld("synthetic-onboarding");
 afterEach(world.cleanup, 60_000);
 type Session = Awaited<ReturnType<typeof world.open>>;
@@ -24,7 +27,7 @@ const start = () => buttonsIn(document).find(node => node.closest('[role="dialog
 const uncertain = "The run may have started, check the Queue first";
 
 async function reviewRehire(relay: Pick<Session, "show" | "press" | "waitFor" | "client">) {
-  await relay.show();
+  await relay.show(undefined, undefined, queueDay);
   await relay.press(() => document, /^Start run$/u);
   await relay.press(dialog, /^Onboarding$/u);
   const mode = await relay.waitFor(() => dialog()?.querySelector<HTMLInputElement>('input[type="radio"][name^="Hire mode-"][value="rehire"]'), "Rehire");
@@ -96,7 +99,7 @@ function assertQueued(stored: Session["stored"], runId: string) {
 }
 
 it("refuses the same Rehire in a new dashboard session without replaying a lost Start", async () => {
-  const first = await world.open();
+  const first = await world.open(undefined, capturedAt);
   first.worker.removeDuoSetup();
   const roster = await first.importSpreadsheet({ name: "Hire roster", sheet: "People", fields: ONBOARDING_ROSTER_FIELDS,
     rows: [[JOURNEY_HIRE_EMAIL, "Fixture Marie Hire", "Fix Hire", null, null]] });
@@ -146,7 +149,11 @@ it("refuses the same Rehire in a new dashboard session without replaying a lost 
     assert.equal(start()?.disabled, true);
     assert.doesNotMatch(message(), /The run may have started/u);
     await fresh.press(dialog, /^Go to queue$/u);
-    await fresh.waitFor(() => dialog() === null ? document.querySelector(`[data-demo-row-id="${runId}"]`) : undefined, "the original Rehire in the Queue");
+    await fresh.waitFor(() => dialog() === null ? true : undefined, "the Start dialog to close");
+    const workflows = () => document.querySelector('nav[aria-label="Workflows"]');
+    await fresh.press(workflows, /^Onboarding$/u);
+    await fresh.waitFor(() => workflows()?.querySelector('button[aria-label="Onboarding"][aria-current="page"]'), "Onboarding selected in the Workflow rail");
+    await fresh.waitFor(() => document.querySelector(`section[aria-label="Queue"] [data-demo-row-id="${runId}"]`), "the original Rehire in the Queue");
     assert.deepEqual(trace.requests, [request, request]);
     assert.equal(trace.plans.length, 2);
     const refusal = trace.plans[1];
