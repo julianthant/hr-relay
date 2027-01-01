@@ -12,6 +12,16 @@ import { encodeSavedWorkbook, SavedWorkbookSchema } from '../../../src/models/da
 import type { EditableWorkbook } from '../../../src/rules/spreadsheets/workbook-io.js';
 import { book, saved, savedFromPayload, setup, summaryOf } from '../../support/helpers/dashboard/spreadsheet-wiring-harness.js';
 
+async function openWorkbook(mode: 'listed' | 'unmapped') {
+  const { client, adapter } = setup();
+  const original = book();
+  const document = mode === 'listed' ? original : { ...original, sheets: [{ ...original.sheets[0], columnBindings: undefined }] };
+  if (mode === 'listed') await adapter.list();
+  else client.workbookOpen.mockResolvedValue(saved(3, document));
+  await adapter.open('saved');
+  return { client, adapter, document, sheet: document.sheets[0], headers: datasetOf(document.sheets[0]).headers };
+}
+
 describe('spreadsheet page writes', () => {
   const importReceipt = (document: EditableWorkbook) => ({ workbook: encodeSavedWorkbook(saved(1, { ...document, libraryId: 'generated' })) });
   const importId = '11111111-2222-4333-8444-555555555555', otherImportId = '11111111-2222-4333-8444-555555555556';
@@ -47,15 +57,13 @@ describe('spreadsheet page writes', () => {
   });
   it('never lets another draft take over an unconfirmed import; that draft is created on its own', async () => {
     const { client, adapter } = setup(); const first = { ...newEditableWorkbook(), name: 'A.xlsx' }, second = { ...newEditableWorkbook(), name: 'B.xlsx' };
-    client.workbookCatalog.mockResolvedValue([]); client.workbookTypes.mockResolvedValue([]);
     client.workbookImport.mockRejectedValueOnce(new Error('lost')).mockResolvedValueOnce(importReceipt(second));
     assert.equal((await importWorkbook(adapter, importId, first, [])).state, 'pending');
     assert.deepEqual(await importWorkbook(adapter, otherImportId, second, []), { state: 'added', name: 'B.xlsx' });
     assert.deepEqual(client.workbookImport.mock.calls, [[{ importId, workbook: first, tags: [] }], [{ importId: otherImportId, workbook: second, tags: [] }]]);
   });
   it('releases a definitively rejected copy and requires exact readback for a later copy', async () => {
-    const { client, adapter } = setup(); await adapter.list(); await adapter.open('saved');
-    const worksheet = book().sheets[0].id;
+    const { client, adapter, sheet: { id: worksheet } } = await openWorkbook('listed');
     client.workbookCopyMapping.mockRejectedValueOnce(new DashboardClientError({ kind: 'http', status: 409, code: 'WORKBOOK_VERSION_CONFLICT', message: 'Conflict' }));
     assert.equal((await adapter.copyMapping('saved', worksheet)).state, 'refused');
     assert.equal(adapter.draft('saved')?.phase, 'saved');
@@ -79,15 +87,11 @@ describe('spreadsheet page writes', () => {
     assert.deepEqual(client.workbookSave.mock.calls, []);
   });
   it('confirms column setup after a lost save reply and reopens the repaired worksheet', async () => {
-    const { client, adapter } = setup();
-    const original = book(), sheet = { ...original.sheets[0], columnBindings: undefined };
-    let store = saved(3, { ...original, sheets: [sheet] });
-    client.workbookOpen.mockImplementation(async () => store);
+    const { client, adapter, sheet } = await openWorkbook('unmapped');
     client.workbookSave.mockImplementationOnce(async (_id, version, document) => {
-      store = savedFromPayload(version + 1, document);
+      client.workbookOpen.mockResolvedValue(savedFromPayload(version + 1, document));
       throw new Error('lost reply');
     });
-    await adapter.open('saved');
     assert.equal((await editMapping(adapter, 'saved', { worksheet: sheet.id, patch: null, canEdit: () => true })).result?.state, 'confirmed');
     assert.equal(client.workbookSave.mock.calls.length, 1);
     assert.equal(await closeDraft(adapter, 'saved', false), true);
@@ -97,15 +101,8 @@ describe('spreadsheet page writes', () => {
     assert.deepEqual(reopened?.columnBindings?.map(binding => binding.fieldId), sheet.rows[0].cells.map(() => null));
   });
   it('holds a setup save through failed reloads and binds later edits to the reconciled version', async () => {
-    const { client } = setup();
-    const workbookSaveState = vi.fn<WorkbookLibraryQueries['workbookSaveState']>();
-    const adapter = createSpreadsheetWiringAdapter({ ...client, workbookSaveState });
-    const original = book(), sheet = { ...original.sheets[0], columnBindings: undefined };
-    const document = { ...original, sheets: [sheet] };
-    let store = saved(3, document);
-    client.workbookOpen.mockImplementation(async () => store);
+    const { client, adapter, sheet, document } = await openWorkbook('unmapped');
     client.workbookSave.mockRejectedValueOnce(new Error('lost reply'));
-    await adapter.open('saved');
     const setupColumns = { worksheet: sheet.id, patch: null, canEdit: () => true };
     assert.equal((await editMapping(adapter, 'saved', setupColumns)).result?.state, 'uncertain');
     const held = adapter.draft('saved');
@@ -122,9 +119,8 @@ describe('spreadsheet page writes', () => {
     assert.equal((await copyMapping(adapter, 'saved', sheet.id, () => true)).state, 'refused');
     assert.equal(client.workbookCopyMapping.mock.calls.length, 0);
     assert.equal(adapter.draft('saved'), held);
-    workbookSaveState.mockResolvedValue({ libraryId: 'saved', version: 3, createdAt: store.createdAt, hasQueuedOperation: false });
     assert.equal((await reloadSavedMapping(adapter, 'saved', () => true))?.state, 'uncertain');
-    assert.deepEqual(workbookSaveState.mock.calls, []);
+    assert.deepEqual(client.workbookSaveState.mock.calls, []);
     client.workbookOpen.mockRejectedValueOnce(new Error('offline')).mockResolvedValueOnce(saved(2, document));
     assert.equal((await reloadSavedMapping(adapter, 'saved', () => true))?.state, 'uncertain');
     assert.equal((await reloadSavedMapping(adapter, 'saved', () => true))?.state, 'uncertain');
@@ -134,7 +130,8 @@ describe('spreadsheet page writes', () => {
     const reload = reloadSavedMapping(adapter, 'saved', () => true);
     await vi.waitFor(() => assert.equal(client.workbookOpen.mock.calls.length, 6));
     adapter.setReadAuthority({});
-    store = saved(5, document);
+    const store = saved(5, document);
+    client.workbookOpen.mockResolvedValue(store);
     read.resolve(store);
     assert.equal((await reload)?.state, 'uncertain');
     assert.equal(adapter.draft('saved'), held);
@@ -142,17 +139,20 @@ describe('spreadsheet page writes', () => {
     assert.equal(client.workbookSave.mock.calls.length, 1);
     client.workbookList.mockResolvedValueOnce([summaryOf(store)]);
     assert.equal(await closeDraft(adapter, 'saved', false), true);
-    assert.equal(client.workbookList.mock.calls.length, 1); await adapter.open('saved');
+    assert.equal(client.workbookList.mock.calls.length, 1);
+    await adapter.open('saved');
     assert.equal(adapter.draft('saved')?.opened?.version, 5);
     assert.equal(adapter.draft('saved')?.document.sheets[0].columnBindings, undefined);
-    client.workbookSave.mockImplementationOnce(async (_id, version, workbook) => (store = savedFromPayload(version + 1, workbook)));
+    client.workbookSave.mockImplementationOnce(async (_id, version, workbook) => {
+      const next = savedFromPayload(version + 1, workbook);
+      client.workbookOpen.mockResolvedValue(next);
+      return next;
+    });
     assert.equal((await editMapping(adapter, 'saved', setupColumns)).result?.state, 'confirmed');
     assert.deepEqual(client.workbookSave.mock.calls.map(([id, version]) => [id, version]), [['saved', 3], ['saved', 5]]);
   });
   it('requires same-revision proof scoped to the completed request and workbook', async () => {
-    const { client } = setup();
-    const workbookSaveState = vi.fn<WorkbookLibraryQueries['workbookSaveState']>();
-    const adapter = createSpreadsheetWiringAdapter({ ...client, workbookSaveState });
+    const { client, adapter } = setup();
     const { libraryId, version, createdAt } = saved();
     const proof = { libraryId, version, createdAt, hasQueuedOperation: false };
     await adapter.open(libraryId);
@@ -161,25 +161,17 @@ describe('spreadsheet page writes', () => {
     assert.equal((await editMapping(adapter, libraryId, { worksheet: sheet.id, patch: { eid: datasetOf(sheet).headers[0] }, canEdit: () => true })).result?.state, 'uncertain');
     const held = adapter.draft(libraryId);
     for (const unproved of [{ ...proof, version: version + 1 }, { ...proof, hasQueuedOperation: true }]) {
-      workbookSaveState.mockResolvedValueOnce(unproved);
+      client.workbookSaveState.mockResolvedValueOnce(unproved);
       assert.equal((await reloadSavedMapping(adapter, libraryId, () => true))?.state, 'uncertain');
       assert.equal(adapter.draft(libraryId), held);
     }
-    workbookSaveState.mockResolvedValueOnce(proof);
+    client.workbookSaveState.mockResolvedValueOnce(proof);
     assert.deepEqual(await reloadSavedMapping(adapter, libraryId, () => true), { state: 'reloaded', version });
     assert.equal(adapter.draft(libraryId)?.intent, undefined);
     assert.equal(client.workbookSave.mock.calls.length, 1);
   });
   it('keeps a setup save unconfirmed when its POST is refused under a superseded authority', async () => {
-    const { client } = setup();
-    const workbookSaveState = vi.fn<WorkbookLibraryQueries['workbookSaveState']>();
-    const adapter = createSpreadsheetWiringAdapter({ ...client, workbookSaveState });
-    const original = book(), sheet = { ...original.sheets[0], columnBindings: undefined };
-    const current = saved(3, { ...original, sheets: [sheet] });
-    client.workbookOpen.mockResolvedValue(current);
-    workbookSaveState.mockResolvedValue({ libraryId: 'saved', version: 3, createdAt: current.createdAt, hasQueuedOperation: false });
-    await adapter.open('saved');
-
+    const { client, adapter, sheet, document } = await openWorkbook('unmapped');
     const post = Promise.withResolvers<ReturnType<typeof saved>>();
     client.workbookSave.mockReturnValueOnce(post.promise);
     const pending = editMapping(adapter, 'saved', { worksheet: sheet.id, patch: null, canEdit: () => true });
@@ -201,12 +193,12 @@ describe('spreadsheet page writes', () => {
 
     assert.equal((await reloadSavedMapping(adapter, 'saved', () => true))?.state, 'uncertain');
     assert.equal(adapter.draft('saved'), held);
-    const newer = saved(5, { ...current.workbook, libraryId: current.libraryId });
+    const newer = saved(5, document);
     client.workbookOpen.mockResolvedValueOnce(newer);
     assert.deepEqual(await reloadSavedMapping(adapter, 'saved', () => true), { state: 'reloaded', version: 5 });
     assert.equal(adapter.draft('saved')?.phase, 'saved');
     assert.deepEqual(adapter.draft('saved')?.document, newer.workbook);
-    assert.deepEqual(workbookSaveState.mock.calls, []);
+    assert.deepEqual(client.workbookSaveState.mock.calls, []);
     assert.deepEqual(client.workbookSave.mock.calls, [['saved', 3, intent.draft]]);
     assert.equal(await closeDraft(adapter, 'saved', false), true);
   });
@@ -239,15 +231,19 @@ describe('spreadsheet page writes', () => {
     assert.equal(await reloadSavedMapping(adapter, 'saved', () => writable), undefined);
     assert.deepEqual(client.workbookOpen.mock.calls, [['saved'], ['saved']]);
 
-    await adapter.list(); await adapter.open('saved'); assert.equal(adapter.draft('saved'), held);
+    await adapter.list();
+    await adapter.open('saved');
+    assert.equal(adapter.draft('saved'), held);
     client.workbookOpen.mockResolvedValueOnce(matching);
     assert.deepEqual(await reloadSavedMapping(adapter, 'saved', () => true), { state: 'confirmed', version: 4 });
     assert.deepEqual(client.workbookOpen.mock.calls, [['saved'], ['saved'], ['saved']]);
     assert.deepEqual(client.workbookSave.mock.calls, [['saved', 3, intent.draft]]);
     assert.deepEqual(adapter.draft('saved')?.document, matching.workbook);
     assert.equal(adapter.draft('saved')?.phase, 'saved');
-    assert.equal((await adapter.copyMapping('saved', sheet.id, () => true)).state, 'refused'); assert.deepEqual(client.workbookCopyMapping.mock.calls, []);
-    client.workbookList.mockResolvedValueOnce([summaryOf(matching)]); await adapter.list();
+    assert.equal((await adapter.copyMapping('saved', sheet.id, () => true)).state, 'refused');
+    assert.deepEqual(client.workbookCopyMapping.mock.calls, []);
+    client.workbookList.mockResolvedValueOnce([summaryOf(matching)]);
+    await adapter.list();
     client.workbookSave.mockImplementationOnce(async (_id, version, workbook) => {
       const next = savedFromPayload(version + 1, workbook);
       client.workbookOpen.mockResolvedValueOnce(next);
@@ -279,15 +275,16 @@ describe('spreadsheet page writes', () => {
     await adapter.open('saved');
     const invalid = { ...book(), libraryId: 'other' };
     adapter.change('saved', invalid, true);
-    const result = await adapter.save('saved', invalid); assert.equal(result.state, 'refused'); assert.ok(!('sent' in result));
+    const result = await adapter.save('saved', invalid);
+    assert.equal(result.state, 'refused');
+    assert.ok(!('sent' in result));
     assert.deepEqual(fetchImpl.mock.calls, []);
     assert.deepEqual(client.workbookOpen.mock.calls, [['saved']]);
     assert.equal(adapter.draft('saved')?.phase, 'edited');
     assert.equal(await closeDraft(adapter, 'saved', true), true);
   });
   it('sends an edit made while an earlier save is still in flight', async () => {
-    const { client, adapter } = setup(); await adapter.list(); await adapter.open('saved');
-    const sheet = adapter.draft('saved')!.document.sheets[0], headers = datasetOf(sheet).headers;
+    const { client, adapter, sheet, headers } = await openWorkbook('listed');
     let store = saved(3), release!: () => void; const gate = new Promise<void>(resolve => { release = resolve; });
     client.workbookSave.mockImplementationOnce(async (_id, version, workbook) => {
       await gate;
@@ -304,22 +301,25 @@ describe('spreadsheet page writes', () => {
     assert.equal(adapter.draft('saved')?.dirty, false);
   });
   it('saves both of two quick mapping edits and never closes a draft with unsaved edits', async () => {
-    const { client, adapter } = setup(); await adapter.list(); await adapter.open('saved');
-    const sheet = adapter.draft('saved')!.document.sheets[0], headers = datasetOf(sheet).headers;
-    let store = saved(3); client.workbookSave.mockImplementation(async (_id, version, workbook) => (store = savedFromPayload(version + 1, workbook)));
+    const { client, adapter, sheet, headers } = await openWorkbook('listed');
+    let store = saved();
+    client.workbookSave.mockImplementation(async (_id, version, workbook) => (store = savedFromPayload(version + 1, workbook)));
     client.workbookOpen.mockRejectedValueOnce(new Error('lost')).mockImplementation(async () => store);
     const a = editMapping(adapter, 'saved', { worksheet: sheet.id, patch: { eid: headers[0] }, canEdit: () => true });
     const b = editMapping(adapter, 'saved', { worksheet: sheet.id, patch: { fullName: headers[1] }, canEdit: () => true });
-    await Promise.all([a, b]); assert.equal(adapter.draft('saved')?.phase, 'unconfirmed');
-    assert.equal(client.workbookSave.mock.calls.length, 1); assert.equal(await closeDraft(adapter, 'saved', false), false);
+    await Promise.all([a, b]);
+    assert.equal(adapter.draft('saved')?.phase, 'unconfirmed');
+    assert.equal(client.workbookSave.mock.calls.length, 1);
+    assert.equal(await closeDraft(adapter, 'saved', false), false);
     assert.deepEqual(await reloadSavedMapping(adapter, 'saved', () => true), { state: 'confirmed', version: 4 });
-    assert(client.workbookSave.mock.calls.length >= 1); assert.equal(adapter.draft('saved')?.dirty, false);
+    assert(client.workbookSave.mock.calls.length >= 1);
+    assert.equal(adapter.draft('saved')?.dirty, false);
     const bound = store.workbook.sheets[0].columnBindings?.map(binding => binding.fieldId); assert(bound?.includes('eid') && bound.includes('fullName'));
-    assert.equal(await closeDraft(adapter, 'saved', false), true); assert.equal(client.workbookSave.mock.calls.length, 1);
+    assert.equal(await closeDraft(adapter, 'saved', false), true);
+    assert.equal(client.workbookSave.mock.calls.length, 1);
   });
   it('keeps a draft whose save was refused until the operator discards it', async () => {
-    const { client, adapter } = setup(); await adapter.list(); await adapter.open('saved');
-    const sheet = adapter.draft('saved')!.document.sheets[0], headers = datasetOf(sheet).headers;
+    const { client, adapter, sheet, headers } = await openWorkbook('listed');
     client.workbookSave.mockRejectedValue(new DashboardClientError({ kind: 'http', status: 409, code: 'WORKBOOK_VERSION_CONFLICT', message: 'Conflict' }));
     const { result } = await editMapping(adapter, 'saved', { worksheet: sheet.id, patch: { eid: headers[0] }, canEdit: () => true });
     assert.notEqual(result?.state, 'confirmed'); assert.equal(client.workbookSave.mock.calls.length, 1);

@@ -6,7 +6,16 @@ type SaveIntent = { draft: EditableWorkbook; expectedVersion: number; readonly l
 type Saving = Promise<SpreadsheetSaveResult>;
 export type SpreadsheetDraft =
   | { readonly phase: 'saved'; readonly document: EditableWorkbook; readonly opened: SavedWorkbook; readonly dirty: false; readonly intent?: undefined; readonly saving?: undefined }
-  | { readonly phase: 'edited'; readonly document: EditableWorkbook; readonly opened?: SavedWorkbook; readonly dirty: true; readonly refused?: true; readonly heldReason?: string; readonly intent?: undefined; readonly saving?: undefined }
+  | {
+      readonly phase: 'edited';
+      readonly document: EditableWorkbook;
+      readonly opened?: SavedWorkbook;
+      readonly dirty: true;
+      readonly refused?: true;
+      readonly heldReason?: string;
+      readonly intent?: undefined;
+      readonly saving?: undefined;
+    }
   | { readonly phase: 'saving'; readonly document: EditableWorkbook; readonly opened?: SavedWorkbook; readonly dirty: boolean; readonly intent: SaveIntent; readonly saving: Saving }
   | { readonly phase: 'unconfirmed'; readonly document: EditableWorkbook; readonly opened?: SavedWorkbook; readonly dirty: boolean; readonly intent: SaveIntent; readonly saving?: undefined }
   | { readonly phase: 'settling'; readonly document: EditableWorkbook; readonly opened: SavedWorkbook; readonly dirty: boolean; readonly intent?: undefined; readonly saving: Saving };
@@ -15,7 +24,15 @@ export type DraftEvent =
   | { readonly type: 'opened'; readonly opened: SavedWorkbook }
   | { readonly type: 'created'; readonly document: EditableWorkbook }
   | { readonly type: 'changed'; readonly document: EditableWorkbook; readonly dirty: boolean }
-  | { readonly type: 'save-started'; readonly document: EditableWorkbook; readonly worksheetId?: string; readonly saving: Saving; readonly listing: number; readonly readReady: boolean; readonly libraryPending: boolean }
+  | {
+      readonly type: 'save-started';
+      readonly document: EditableWorkbook;
+      readonly worksheetId?: string;
+      readonly saving: Saving;
+      readonly listing: number;
+      readonly readReady: boolean;
+      readonly libraryPending: boolean;
+    }
   | { readonly type: 'rejected'; readonly reason?: string }
   | { readonly type: 'unknown' | 'readback-mismatch' | 'released' | 'closed' | 'library-settled' }
   | { readonly type: 'reconciled'; readonly opened: SavedWorkbook; readonly discardLaterEdits?: true }

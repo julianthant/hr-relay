@@ -33,6 +33,14 @@ const click = (element: Element | null | undefined) => {
   assert.ok(element);
   return act(async () => { (element as HTMLElement).click(); });
 };
+async function mountOnboarding(root: ReturnType<typeof createRoot>, client: DashboardClient, row: () => Element | null) {
+  await act(async () => root.render(createElement(DashboardClientProvider, { client, children:
+    createElement(DashboardAccessContext.Provider, { value: 'installed' },
+      createElement(ToastProvider, null, createElement(TooltipProvider, null, createElement(SheetsV2)))),
+  })));
+  await vi.waitFor(() => assert.ok(row()));
+  await click(row());
+}
 it.each([
   { mode: 'small', windowed: false, reorder: true },
   { mode: 'windowed', windowed: true, reorder: false },
@@ -51,18 +59,11 @@ it.each([
   const unavailable = new Error('Synthetic read unavailable');
   const open = vi.fn<DashboardClient['workbookOpen']>(libraryId => client.workbookOpen(libraryId)).mockResolvedValueOnce(original);
   const save = vi.fn<DashboardClient['workbookSave']>((...args) => client.workbookSave(...args)).mockReturnValueOnce(pending.promise);
-  const served = { ...client, workbookOpen: open, workbookSave: save };
   const button = (name: string) => [...host.querySelectorAll('button')].find(node => node.textContent?.trim() === name);
   const viewport = () => host.querySelector<HTMLElement>('[role="region"][aria-label="Worksheet cells"]');
   const cell = () => viewport()?.querySelector('tbody tr:not([aria-hidden]) td:nth-child(2)');
   try {
-    await act(async () => root.render(createElement(DashboardClientProvider, { client: served, children:
-      createElement(DashboardAccessContext.Provider, { value: 'installed' },
-        createElement(ToastProvider, null, createElement(TooltipProvider, null, createElement(SheetsV2)))),
-    })));
-    const row = () => host.querySelector('li[aria-label="Onboarding list.xlsx"]');
-    await vi.waitFor(() => assert.ok(row()));
-    await click(row());
+    await mountOnboarding(root, { ...client, workbookOpen: open, workbookSave: save }, () => host.querySelector('li[aria-label="Onboarding list.xlsx"]'));
     const field = () => host.querySelector('button[aria-label="Employee ID column, Employee ID"]');
     await vi.waitFor(() => assert.ok(field()));
     await click(field());
@@ -136,12 +137,7 @@ async function withOnboarding(client: DashboardClient, exercise: (view: {
   const row = () => host.querySelector('li[aria-label="Onboarding list.xlsx"]');
   const button = (name: string) => [...host.querySelectorAll('button')].find(node => node.textContent?.trim() === name);
   try {
-    await act(async () => root.render(createElement(DashboardClientProvider, { client, children:
-      createElement(DashboardAccessContext.Provider, { value: 'installed' },
-        createElement(ToastProvider, null, createElement(TooltipProvider, null, createElement(SheetsV2)))),
-    })));
-    await vi.waitFor(() => assert.ok(row()));
-    await click(row());
+    await mountOnboarding(root, client, row);
     await vi.waitFor(() => assert.ok(host.querySelector('section[aria-label="Preview"]')));
     await exercise({ host, row, button });
   } finally {

@@ -35,7 +35,8 @@ let host: HTMLElement;
 beforeEach(() => {
   wiring.live = false;
   vi.stubGlobal('ResizeObserver', class { observe() {} unobserve() {} disconnect() {} });
-  wiring.adapter = { changeLibrary: vi.fn(async () => ({ state: 'refused', message: 'No.' })), refreshCatalog: vi.fn(async () => undefined), snapshot: vi.fn(() => ({ catalog: wiring.catalog, pendingLibraries: wiring.pending })) };
+  wiring.adapter = { readAuthority: vi.fn().mockReturnValue({}), changeLibrary: vi.fn(async () => ({ state: 'refused', message: 'No.' })),
+    refreshCatalog: vi.fn(async () => undefined), snapshot: vi.fn(() => ({ catalog: wiring.catalog, pendingLibraries: wiring.pending })) };
   wiring.catalog = [make('roster', 'Roster.xlsx', { pinned: true, linked: true })];
   wiring.loading = false; wiring.error = undefined; wiring.pending = []; wiring.draft = undefined;
   wiring.compatibility = undefined; wiring.read = () => new Promise<never>(() => {});
@@ -93,7 +94,6 @@ const pick = async (name: string) => {
   await act(async () => { input.dispatchEvent(new Event('change', { bubbles: true })); });
 };
 const button = (text: string) => [...document.body.querySelectorAll('button')].find(node => node.textContent?.trim() === text);
-
 it('offers column setup only with installed access and keeps the selected preview cell', async () => {
   const original: EditableWorkbook = { name: 'Roster.xlsx', themes: [], hasFormulas: false, sheets: [
     { id: 'people', name: 'People', width: 1, hidden: [], rows: [

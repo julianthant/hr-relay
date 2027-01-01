@@ -290,7 +290,8 @@ it('blocks a new save after read-authority replacement until current library dat
   assert.equal(adapter.draft('saved'), draft);
   assert.equal(adapter.draft('saved')?.document, document);
   assert.equal(client.workbookOpen.mock.calls.length, 1);
-  pending.resolve([summaryOf(saved())]); await listing;
+  pending.resolve([summaryOf(saved())]);
+  await listing;
   assert.deepEqual(await stale, { state: 'refused', reason: 'The library changed, reopen this spreadsheet' });
   assert.deepEqual(client.workbookSave.mock.calls, []);
   client.workbookOpen.mockResolvedValueOnce(saved(4, document)); assert.equal((await adapter.save('saved', document)).state, 'confirmed'); assert.equal(client.workbookSave.mock.calls.length, 1);

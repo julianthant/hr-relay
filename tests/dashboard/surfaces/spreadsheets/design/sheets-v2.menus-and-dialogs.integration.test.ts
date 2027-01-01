@@ -32,7 +32,8 @@ let host: HTMLElement;
 beforeEach(() => {
   wiring.actual = false;
   vi.stubGlobal('ResizeObserver', class { observe() {} unobserve() {} disconnect() {} });
-  wiring.adapter = { changeLibrary: vi.fn(async () => ({ state: 'confirmed' })), cloneLibrary: vi.fn(async () => ({ state: 'confirmed' })), importSharePoint: vi.fn(async () => ({ state: 'confirmed' })) };
+  wiring.adapter = { readAuthority: vi.fn().mockReturnValue({}), changeLibrary: vi.fn(async () => ({ state: 'confirmed' })),
+    cloneLibrary: vi.fn(async () => ({ state: 'confirmed' })), importSharePoint: vi.fn(async () => ({ state: 'confirmed' })) };
   wiring.adapter.refreshCatalog = vi.fn(async () => ({ state: 'ready', catalog: wiring.catalog }));
   wiring.pending = [];
   wiring.adapter.snapshot = vi.fn(() => ({ catalog: wiring.catalog, pendingLibraries: wiring.pending }));
