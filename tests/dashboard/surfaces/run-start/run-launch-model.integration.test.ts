@@ -7,6 +7,7 @@ import { CommandExecutor, type CommandExecutionScope, type CommandOutcome } from
 import type { DashboardCommandBinding } from "../../../../src/dashboard/app/dashboard-app-model.js";
 import type { DashboardClient } from "../../../../src/dashboard/client/index.js";
 import { StartPlanWireSchema } from "../../../../src/models/dashboard/start-plan.js";
+import { verifyRunLaunchReadback } from "../../../../src/dashboard/surfaces/run-start/run-launch-readback.js";
 import { createRunLaunchService } from "../../../../src/dashboard/surfaces/run-start/run-launch-model.js";
 import { DashboardDayWireSchema, QueueSurfaceWireSchema, type QueueSurfaceWire } from "../../../../src/models/dashboard/projection.js";
 import { CommandResultSchema } from "../../../../src/rules/commands/commands.js";
@@ -137,6 +138,49 @@ describe("Start enqueue verification through the actual command and day transpor
     assert.deepEqual(w.h.finalCommands[1], w.h.finalCommands[0]);
     assert.throws(() => w.launch.submit({ ...command, requestedAt: "2026-07-31T18:00:00.000Z" }, w.binding, plan), /divergent/u);
   });
+  it("rejects a substituted review before it reads any run history or Queue day", async () => {
+    const w = await setup();
+    const plan = w.h.proposal();
+    const command = w.launch.prepareFinal(plan);
+    const reply = await w.h.client.executeCommand(command);
+    assert.equal(reply.state, "applied");
+    const unexpected = async () => { throw new Error("read before checking the reviewed plan"); };
+    const client = { itemAttemptHistory: unexpected, dashboardDay: unexpected };
+    for (const change of [
+      { plannedBy: "another-operator" }, { workflowId: "another-workflow" }, { startPlanId: OTHER_PLAN },
+      { expectedVersion: plan.expectedVersion + 1 }, { fingerprints: { ...plan.fingerprints, inputFingerprint: "f".repeat(64) } },
+    ]) {
+      const review = StartPlanWireSchema.parse({ ...plan, ...change });
+      const result = await verifyRunLaunchReadback(client, command, reply, review);
+      assert.deepEqual(result, { state: "mismatch", evidence: review });
+    }
+    assert.equal(w.h.queueRoots.length, 1);
+    assert.equal(w.h.finalCommands.length, 1);
+  });
+
+  it.each(["missing", "later revision", "different trace"] as const)("keeps a superseding Start uncertain for a prior row with %s evidence", async fault => {
+    const w = await setup("supersede-active");
+    const prior = w.h.start(w.h.proposal()).envelope.runId;
+    const plan = w.h.proposal();
+    assert.equal(plan.planned[0]?.supersedeTargets?.[0]?.runId, prior);
+    const command = w.launch.prepareFinal(plan);
+    w.client.dashboardDay = async day => {
+      const snapshot = await w.h.client.dashboardDay(day);
+      const queueSurfaces = snapshot.queueSurfaces.flatMap(row => {
+        if (row.runId !== prior) return [row];
+        if (fault === "missing") return [];
+        const change = fault === "later revision" ? { rowRevision: row.rowRevision + 1 } : { traceId: OTHER_RUN };
+        return [QueueSurfaceWireSchema.parse({ ...row, ...change })];
+      });
+      return DashboardDayWireSchema.parse({ ...snapshot, queueSurfaces });
+    };
+    const outcome = await w.launch.submit(command, w.binding, plan);
+    assert.equal(outcome.kind, "uncertain");
+    assert.equal(w.h.finalCommands.length, 1);
+    assert.equal(w.h.queueRoots.length, 2);
+    assert.equal(w.binding.executor.retainedAttempts()[0]?.request.commandId, command.commandId);
+  });
+
   it("accepts only the reviewed supersede targets and retains no-plan replay with unprovable prior runs", async () => {
     const w = await setup("supersede-active"); w.h.start(w.h.proposal());
     const plan = w.h.proposal(); const command = w.launch.prepareFinal(plan);
