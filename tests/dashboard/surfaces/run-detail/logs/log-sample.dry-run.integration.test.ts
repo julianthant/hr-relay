@@ -1,7 +1,7 @@
 // @vitest-environment jsdom
 import assert from "node:assert/strict";
 import { act } from "react";
-import { afterEach, describe, it } from "vitest";
+import { afterEach, describe, it, vi } from "vitest";
 import { createRunJourneyWorld } from "../../../../support/helpers/dashboard/run-journey-world.js";
 import { personLookupDescriptor, separationsDescriptor } from "../../../../support/helpers/registered-workflows.js";
 import { EXECUTOR_EID } from "../../../../support/helpers/executor-sessions.js";
@@ -48,6 +48,64 @@ describe("the logs of a separations dry run", () => {
     assert.deepEqual(relay.ucpath.clicks(), []);
     assert.deepEqual(relay.ucpath.transactions(), before);
     assert.equal(relay.stored.writeIntents(), 0);
+  }, 180_000);
+
+  it("waits for visible Run Detail before fetching captures and aborts unfinished reads on hide", async () => {
+    const relay = await world.open();
+    const runId = await dryRunSeparation(relay);
+    await relay.ends(runId, "done");
+    const stored = relay.stored.runs(), transactions = relay.ucpath.transactions();
+    const reply = Promise.withResolvers<void>();
+    const requests: { path: string; signal: AbortSignal; status?: number }[] = [];
+    const fetchFromRelay = globalThis.fetch;
+    let visibility: DocumentVisibilityState = "hidden", delayReply = true, urls = 0;
+    using _visibility = vi.spyOn(document, "visibilityState", "get").mockImplementation(() => visibility);
+    vi.stubGlobal("URL", class FixtureURL extends URL {
+      static createObjectURL() { return `blob:synthetic-capture-${++urls}`; }
+      static revokeObjectURL() {}
+    });
+    vi.stubGlobal("fetch", async (input: Parameters<typeof fetch>[0], init?: RequestInit) => {
+      const target = new URL(input instanceof Request ? input.url : input);
+      if (target.origin !== relay.origin || !target.pathname.startsWith("/artifacts/v1/")) return fetchFromRelay(input, init);
+      assert.ok(init?.signal);
+      const request: (typeof requests)[number] = { path: target.pathname, signal: init.signal };
+      requests.push(request);
+      const hold = delayReply;
+      const response = await fetchFromRelay(input, init);
+      request.status = response.status;
+      if (hold) await reply.promise;
+      return response;
+    });
+    const show = (next: DocumentVisibilityState) => act(async () => {
+      visibility = next;
+      document.dispatchEvent(new Event("visibilitychange"));
+    });
+    const picture = () => logs()?.querySelector<HTMLImageElement>('figure img[src^="blob:synthetic-capture-"]');
+    try {
+      await relay.show(runId);
+      await relay.waitFor(() => logs()?.querySelector('button[aria-label^="Enlarge screenshot captured"]'), "the recorded capture");
+      assert.equal(requests.length, 0);
+      await show("visible");
+      const unfinished = await relay.waitFor(() => requests.find(request => request.status === 200), "a real capture awaiting delivery");
+      await show("hidden");
+      assert.equal(unfinished.signal.aborted, true);
+      const scheduled = requests.length;
+      delayReply = false;
+      await act(async () => { reply.resolve(); });
+      assert.equal(requests.length, scheduled);
+      assert.equal(picture(), null);
+      await show("visible");
+      await relay.waitFor(picture, "the capture after the window returns");
+      assert.ok(requests.slice(scheduled).some(request => request.path === unfinished.path && request.status === 200));
+      const accepted = picture()?.src, reads = requests.length;
+      await show("hidden");
+      await show("visible");
+      assert.equal(picture()?.src, accepted);
+      assert.equal(requests.length, reads);
+      assert.deepEqual(relay.stored.runs(), stored);
+      assert.deepEqual(relay.stored.writeAttempts(), []);
+      assert.deepEqual(relay.ucpath.transactions(), transactions);
+    } finally { reply.resolve(); }
   }, 180_000);
 
   it("show no result when the run failed", async () => {
