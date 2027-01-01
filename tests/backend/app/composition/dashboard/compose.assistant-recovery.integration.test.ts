@@ -10,6 +10,7 @@ import { replyText } from '../../../../../src/dashboard/surfaces/assistant/assis
 import { ChatGptAccountContext, createServedChatGptAccountPort } from '../../../../../src/dashboard/surfaces/settings/general/chatgpt-account-model.js';
 import { AssistantPanel } from '../../../../../src/dashboard/surfaces/shell/assistant-panel.js';
 import { createSessionDraft } from '../../../../../src/dashboard/surfaces/shell/composer-model.js';
+import { ASSISTANT_PROVIDER_EFFORTS } from '../../../../../src/models/config/assistant-model-preference.js';
 import { AssistantHistoryOperationSchema, AssistantTurnOperationResultSchema, AssistantTurnOperationSchema } from '../../../../../src/models/dashboard/assistant.js';
 import { AssistantTransportRequestSchema, withServedAssistant, type ServedAssistantFixture } from '../../../../support/helpers/backend/served-assistant.js';
 import { completedResponseStream } from '../../../../support/helpers/chatgpt-response-stream.js';
@@ -166,6 +167,8 @@ async function proveRecovery(fixture: ServedAssistantFixture) {
   try {
     const history = await createAssistantHistory({ assistantHistory, assistantConversation, assistantHistoryWrite },
       { getItem: () => null, removeItem() {} }, profileId, abort.signal);
+    assert.ok(client.assistantModelPreference);
+    const { preference } = await client.assistantModelPreference(abort.signal);
     const chatId = history.chats.selectedId?.();
     assert.ok(chatId);
     const conversationPort = { initial: () => ({ id: chatId, title: 'New chat', files: [] }) };
@@ -173,14 +176,16 @@ async function proveRecovery(fixture: ServedAssistantFixture) {
     const composer = createSessionDraft(savedDraft.read(), savedDraft.retain.bind(savedDraft));
     function Chat() {
       const served = useAssistantController(client, profileId, { chatId, history, shellMounted: false });
-      return createElement(AssistantPanel, { served, conversationPort, draft: composer });
+      return createElement(AssistantPanel, { served, conversationPort, draft: composer, history: { modelPreference: preference } });
     }
     transport.setResponse(init => {
       assert.ok(typeof init.body === 'string');
       const request = AssistantTransportRequestSchema.parse(JSON.parse(init.body));
+      assert.equal(request.model, preference.slug);
+      assert.equal(request.reasoning.effort, ASSISTANT_PROVIDER_EFFORTS[preference.effort]);
       assert.ok(JSON.stringify(request.input).includes(prompt));
       const output = [{ type: 'message', role: 'assistant', status: 'completed', content: [{ type: 'output_text', text: answer }] }];
-      return new Response(completedResponseStream(output, request.model, 'resp_recovered'), { headers: { 'Content-Type': 'text/event-stream' } });
+      return new Response(completedResponseStream(output, preference.slug, 'resp_recovered'), { headers: { 'Content-Type': 'text/event-stream' } });
     });
     await withScopedDom({ html: '<!doctype html><div id="root"></div>', url: fixture.origin, resizeObserver: true },
       () => createElement(DashboardClientProvider, { client,
