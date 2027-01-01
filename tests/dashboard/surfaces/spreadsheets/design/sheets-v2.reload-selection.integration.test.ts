@@ -551,7 +551,7 @@ describe('reopening after a mapping conflict', () => {
     const { list } = await holdConflict(command, 'authority');
     assert.deepEqual(alerts(), []);
     assert.ok(named('Reload columns'));
-    assert.equal(document.querySelector('[data-mapping-field]'), null);
+    assert.ok(document.querySelector('[data-mapping-field]') === null);
     assert.equal(list.mock.calls.length, 2);
   }, 180_000);
 

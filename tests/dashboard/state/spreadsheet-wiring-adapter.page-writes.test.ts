@@ -8,7 +8,7 @@ import { createDashboardClient } from '../../../src/dashboard/client/index.js';
 import { createSpreadsheetWiringAdapter } from '../../../src/dashboard/state/spreadsheet-wiring-adapter.js';
 import { setSpreadsheetColumnField } from '../../../src/dashboard/surfaces/spreadsheets/spreadsheet-column-import-model.js';
 import type { WorkbookLibraryQueries } from '../../../src/dashboard/client/queries/workbook-library-queries.js';
-import { encodeSavedWorkbook } from '../../../src/models/dashboard/workbooks.js';
+import { encodeSavedWorkbook, SavedWorkbookSchema } from '../../../src/models/dashboard/workbooks.js';
 import type { EditableWorkbook } from '../../../src/rules/spreadsheets/workbook-io.js';
 import { book, saved, savedFromPayload, setup, summaryOf } from '../../support/helpers/dashboard/spreadsheet-wiring-harness.js';
 
@@ -350,8 +350,8 @@ describe('a confirmed save settles while the catalog refreshes', () => {
 it.each([
   { reason: 'missing', records: [] },
   { reason: 'version', records: [summaryOf(saved(4))] },
-  { reason: 'creation time', records: [summaryOf({ ...saved(), createdAt: '2026-10-02T00:00:00Z' })] },
-  { reason: 'save time', records: [summaryOf({ ...saved(), savedAt: '2026-10-16T00:00:00Z' })] },
+  { reason: 'creation time', records: [summaryOf(SavedWorkbookSchema.parse({ ...saved(), createdAt: '2026-10-02T00:00:00Z' }))] },
+  { reason: 'save time', records: [summaryOf(SavedWorkbookSchema.parse({ ...saved(), savedAt: '2026-10-16T00:00:00Z' }))] },
 ])('holds a queued mapping when the list disagrees with the open revision on $reason', async ({ records }) => {
   const { client, adapter } = setup();
   await adapter.open('saved');

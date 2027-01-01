@@ -73,6 +73,11 @@ export function dropImport(adapter: Adapter): void {
   writes.held = undefined; void adapter.refreshCatalog();
 }
 
+function hasMappingColumns(sheet: EditableWorkbook['sheets'][number], patch: Record<string, string | null>): boolean {
+  const headers = mappingHeadersOf(sheet);
+  return !!sheet.columnBindings && Object.values(patch).every(header => header === null || headers.includes(header));
+}
+
 export function editMapping(
   adapter: Adapter,
   id: string,
@@ -86,11 +91,8 @@ export function editMapping(
   const writes = writesOf(adapter), current = draft?.document;
   const sheet = current?.sheets.find(candidate => candidate.id === worksheet);
   if (!current || !sheet) return Promise.resolve({ latest: true, result: { state: 'refused', reason: 'Open the worksheet before mapping its columns.' } });
-  if (patch !== null) {
-    const headers = mappingHeadersOf(sheet);
-    if (!sheet.columnBindings || Object.values(patch).some(header => header !== null && !headers.includes(header))) {
-      return Promise.resolve({ latest: true, result: { state: 'refused', reason: 'Column not found, reopen this spreadsheet' } });
-    }
+  if (patch !== null && !hasMappingColumns(sheet, patch)) {
+    return Promise.resolve({ latest: true, result: { state: 'refused', reason: 'Column not found, reopen this spreadsheet' } });
   }
   const document = patch === null ? initializeMissingColumnBindings(current, worksheet) : withSheetMapping(current, worksheet, patch);
   adapter.change(id, document, true);

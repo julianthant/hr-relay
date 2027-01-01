@@ -363,7 +363,7 @@ type SentRefusalChange = 'current' | 'switch' | 'return' | 'edit' | 'sample';
 
 function assertPendingCopy() {
   assert.match(document.querySelector('aside[aria-label="Columns"]')?.textContent ?? '', /Saving/u);
-  assert.equal(document.querySelector('[data-mapping-field]'), null);
+  assert.ok(document.querySelector('[data-mapping-field]') === null);
   assert.ok(named('Use for all 2 worksheets')?.matches(':disabled'));
 }
 
@@ -375,7 +375,7 @@ function assertRefusedMapping(command: 'save' | 'copy', change: SentRefusalChang
   if (command === 'copy' && (change === 'current' || change === 'return')) {
     assert.ok(field('Legal name column, Name'));
     assert.ok(named('Use for all 2 worksheets')?.matches(':enabled'));
-    assert.equal(document.querySelector('[data-column-save]'), null);
+    assert.ok(document.querySelector('[data-column-save]') === null);
   }
 }
 
@@ -439,8 +439,8 @@ async function sentRefusal(command: 'save' | 'copy', change: SentRefusalChange, 
   if (change === 'sample' && command === 'copy') {
     await select(original.libraryId, 'sample');
     await relay.waitFor(() => document.querySelector('[role="group"][aria-label="First.xlsx"] [aria-label="Preview"]'), 'the original workbook in sample access');
-    assert.equal(field('Legal name column, Name'), null);
-    assert.equal(named('Use for all 2 worksheets'), undefined);
+    assert.ok(field('Legal name column, Name') === null);
+    assert.ok(named('Use for all 2 worksheets') === undefined);
   }
   assert.deepEqual(notifications(), []);
   const sent = (command === 'save' ? save : copy).mock.results[0];
