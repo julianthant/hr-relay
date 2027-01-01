@@ -50,12 +50,25 @@ const TOKEN_VARIANT_MAX = 2;
 export const NameSimilarityTierSchema = z.enum(["same", "similar", "different"]);
 type NameSimilarityTier = z.infer<typeof NameSimilarityTierSchema>;
 
+function rosterTokens(value: string): string[] {
+  return normalizeName(value).replaceAll("’", "'").replace(/\p{Pd}/gu, "-")
+    .match(/\p{L}[\p{L}\p{M}]*(?:['-]\p{L}[\p{L}\p{M}]*)*/gu) ?? [];
+}
+
+function sameSplitSpelling(left: string[], right: string[]): boolean {
+  const compound = left.length < right.length ? left : right;
+  const separate = compound === left ? right : left;
+  if (compound.length === separate.length || separate.some(token => token.includes("-"))) return false;
+  return compound.join(" ").replaceAll("-", " ") === separate.join(" ");
+}
+
 export function classifyNameSimilarity(a: string, b: string, minimumTokens: 1 | 2 = 1): NameSimilarityTier {
-  const tokens = (value: string) => minimumTokens === 1 ? tokenizeName(value)
-    : normalizeName(value).match(/\p{L}[\p{L}\p{M}]*(?:['’\p{Pd}]\p{L}[\p{L}\p{M}]*)*/gu) ?? [];
+  const tokens = minimumTokens === 1 ? tokenizeName : rosterTokens;
   const at = tokens(a);
   const bt = tokens(b);
   if (at.length < minimumTokens || bt.length < minimumTokens) return "different";
+
+  if (minimumTokens === 2 && sameSplitSpelling(at, bt)) return "same";
 
   const [small, large] = at.length <= bt.length ? [at, bt] : [bt, at];
   const exactTokens = [...large];

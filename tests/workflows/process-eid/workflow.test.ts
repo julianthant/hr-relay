@@ -101,6 +101,12 @@ it.each([
   ["O'Brien", "O'Brien", "different"],
   ["Anne-Marie", "Anne-Marie", "different"],
   ["Anne-Marie Lee", "Marie Lee", "different"],
+  ["Anne-Marie Lee", "Anne Lee", "different"],
+  ["Anne-Marie Lee", "Marie Anne Lee", "different"],
+  ["Anne-Marie Lee", "Anne Marie Smith", "different"],
+  ["Anne-Marie Lee", "Anne Marie Lee Smith", "different"],
+  ["Anne-Marie Lee", "Anne Marie-Lee", "different"],
+  ["Anne-Marie", "Anne Marie", "different"],
   ["Jo O'Brien", "Jo Brien", "similar"],
 ])("withholds the ID for %s against %s", async (livedName, ucpathName, nameMatch) => {
   const input = matchEmployeeTask.contract.input.parse({ row: { ...processEidRow, livedName }, lookup: { ...processEidLookup, ucpathName } });
@@ -113,5 +119,15 @@ it.each([
 
 it.each(["Lee, Jordan Jr.", "Jordan Rae Lee", "Lee Jordan"])("accepts an exact subset of %s", async ucpathName => {
   const input = matchEmployeeTask.contract.input.parse({ row: { ...processEidRow, livedName: "Jordan Lee" }, lookup: { ...processEidLookup, ucpathName } });
+  expect(await matchEmployeeTask.impl.run({ input, ctx: processEidContext() })).toMatchObject({ state: "found", nameMatch: "same", emplId: "10000001" });
+});
+
+it.each([
+  ["Anne-Marie Lee", "Anne Marie Lee"],
+  ["Anne Marie Lee", "Anne‑Marie Lee"],
+  ["Anne—Marie Lee", "Anne-Marie Lee"],
+  ["Jo O’Brien", "O'Brien, Jo"],
+])("publishes an ID for equivalent punctuation in %s and %s", async (livedName, ucpathName) => {
+  const input = matchEmployeeTask.contract.input.parse({ row: { ...processEidRow, livedName }, lookup: { ...processEidLookup, ucpathName } });
   expect(await matchEmployeeTask.impl.run({ input, ctx: processEidContext() })).toMatchObject({ state: "found", nameMatch: "same", emplId: "10000001" });
 });
