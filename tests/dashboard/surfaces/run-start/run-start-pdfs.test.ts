@@ -1,6 +1,15 @@
+// @vitest-environment jsdom
 import assert from "node:assert/strict";
-import { describe, it } from "vitest";
-import { pdfRunOcrFooter, pdfRunOfferedFields, previewPdfRun, restorePdfRun } from "../../../../src/dashboard/surfaces/run-start/run-start-pdfs.js";
+import { act, createElement } from "react";
+import { createRoot } from "react-dom/client";
+import { describe, expect, it, vi } from "vitest";
+import { DashboardClientProvider } from "../../../../src/dashboard/state/client-context.js";
+import { DashboardClientContext, useDashboardClient, useDashboardCommandBinding } from "../../../../src/dashboard/state/client-context-model.js";
+import { FixtureCommandBinding } from "../../../support/helpers/dashboard/command-binding.js";
+import { dialogFixtures } from "../../../support/helpers/dashboard/run-start-dialog-fixtures.js";
+import { runDialogUpload } from "../../../support/fixtures/dashboard/run-dialog-story-fixtures.js";
+import { DashboardClientError } from "../../../../src/dashboard/client/errors.js";
+import { pdfRunOcrFooter, pdfRunOfferedFields, previewPdfRun, restorePdfRun, usePdfRunInput } from "../../../../src/dashboard/surfaces/run-start/run-start-pdfs.js";
 import { planRefusalNotice } from "../../../../src/dashboard/surfaces/run-start/run-start-model.js";
 import { EmergencyContactInputSchema } from "../../../../src/models/workflows/emergency-contact/input.js";
 import { I9CheckStartInput } from "../../../../src/models/workflows/i9-check/start.js";
@@ -18,6 +27,82 @@ function surfaceOf(workflow: Parameters<typeof compileWorkflow>[0]) {
   const surface = compileWorkflow(workflow).descriptor.surfaces.uploadRun; assert.ok(surface); return surface;
 }
 const i9 = surfaceOf(i9CheckStartWorkflow), contact = surfaceOf(emergencyContactWorkflow);
+
+function mountPdfInput() {
+  const { stubClient, ACTOR_ID } = dialogFixtures();
+  const upload = vi.fn(runDialogUpload);
+  const client = stubClient({ uploadOcrSource: upload });
+  const replacement = stubClient({});
+  const root = createRoot(document.createElement("div"));
+  let current: ReturnType<typeof usePdfRunInput>;
+  function Input() {
+    current = usePdfRunInput(useDashboardClient(), useDashboardCommandBinding(), undefined);
+    return null;
+  }
+  const render = (change?: string) => act(async () => {
+    const input = createElement(DashboardClientContext.Provider, {
+      value: change === "client" ? replacement : client,
+      children: createElement(Input),
+    });
+    const binding = createElement(FixtureCommandBinding, {
+      actorId: ACTOR_ID,
+      requestKey: change === "command scope" ? 1 : 0,
+      children: input,
+    });
+    root.render(createElement(DashboardClientProvider, { client, children: binding }));
+  });
+  return { render, upload, input: () => current, cleanup: () => act(async () => root.unmount()) };
+}
+
+function uploadFile(name: string) {
+  const bytes = new TextEncoder().encode(name);
+  const file = new File([bytes], name, { type: "application/pdf" });
+  return Object.defineProperty(file, "arrayBuffer", { value: async () => bytes.buffer });
+}
+
+it.each(["client", "command scope"])("clears PDF ownership when only the %s changes during upload", async change => {
+  vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
+  const { render, upload, input, cleanup } = mountPdfInput();
+  const pending = Promise.withResolvers<Awaited<ReturnType<typeof runDialogUpload>>>();
+  const picks = { onbaseFiling: "skip", extractWithOcr: false };
+  const expectCleared = () => {
+    expect(input()).toMatchObject({ draft: null, loading: false, error: null, retryable: false });
+    expect(input().picks).toEqual({});
+  };
+  try {
+    await render();
+    await act(async () => input().choose(contact, [uploadFile("accepted.pdf")]));
+    await act(async () => {
+      input().pick("onbaseFiling", picks.onbaseFiling);
+      input().pick("extractWithOcr", picks.extractWithOcr);
+    });
+    upload.mockReturnValueOnce(pending.promise);
+    let completion: Promise<void> | undefined;
+    await act(async () => {
+      completion = input().choose(contact, [uploadFile("delayed.pdf")]);
+    });
+    expect(input().draft?.files.map(file => file.source.fileName)).toEqual(["accepted.pdf"]);
+    expect(input().picks).toEqual(picks);
+    expect(input().loading).toBe(true);
+    expect(upload).toHaveBeenCalledTimes(2);
+    const [request, signal] = upload.mock.calls[1];
+    expect(signal?.aborted).toBe(false);
+    await render(change);
+    expect(signal?.aborted).toBe(true);
+    expectCleared();
+    await act(async () => {
+      if (change === "client") pending.resolve(await runDialogUpload(request));
+      else pending.reject(new DashboardClientError({ kind: "network", message: "offline", retryable: true }));
+      await completion;
+    });
+    expectCleared();
+    await act(async () => input().retry());
+    expect(upload).toHaveBeenCalledTimes(2);
+  } finally {
+    await cleanup();
+    vi.unstubAllGlobals();
+  }
+});
 const i9Run = (actorId = ACTOR) => ({ asOf: "2026-10-01", reviewerName: "Example Reviewer", documents: [
   { document: pdf("1"), fileName: "one.pdf", readingId: READING_A, reading: manual("i9", "1".repeat(64), actorId) },
   { document: pdf("2"), fileName: "two.pdf", readingId: READING_B, reading: { kind: "subscription" } }] });

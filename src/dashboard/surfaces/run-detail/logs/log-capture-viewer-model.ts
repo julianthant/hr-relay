@@ -1,4 +1,5 @@
-import { createContext, useCallback, useState, useSyncExternalStore, type KeyboardEvent } from "react";
+import { createContext, useCallback, useContext, useState, useSyncExternalStore, type KeyboardEvent } from "react";
+import { useAuthenticatedImage } from "../../shared/authenticated-image.js";
 import type { LogScreenshot } from "./log-feed-model.js";
 import { NEAR_VIEW } from "./log-feed-window.js";
 import { captureGeometry, type CaptureMode } from "./log-screenshots-model.js";
@@ -28,6 +29,21 @@ export const canTakeFocus = (node: HTMLElement | null): node is HTMLElement => n
 
 export const CapturePreviewsWithheldContext = createContext(false);
 export const CaptureReadsSuspendedContext = createContext(false);
+
+const LOAD_FAILED = "Could not load screenshot";
+
+export function useCaptureImage(screenshot: LogScreenshot, near = true, withheld = false) {
+  const [problem, setProblem] = useState<string>();
+  const [attempt, setAttempt] = useState(0);
+  const suspended = useContext(CaptureReadsSuspendedContext);
+  const image = useAuthenticatedImage(near ? screenshot.src : undefined, attempt, withheld || suspended);
+  const failure = problem ?? (image.failed ? LOAD_FAILED : undefined);
+  const retry = () => {
+    setProblem(undefined);
+    setAttempt(value => value + 1);
+  };
+  return { failure, retry, attempt, src: image.src, fail: (reason = LOAD_FAILED) => setProblem(reason) };
+}
 
 function subscribeToWindowVisibility(changed: () => void): () => void {
   document.addEventListener("visibilitychange", changed);

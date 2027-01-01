@@ -58,10 +58,12 @@ export function bindTransactionConnection(session: SessionReader<"admission" | "
     publishLogoutPostimage: () => {
       const { logoutCustody, owner, path, database, assertOpen } = session();
       if (logoutCustody.batch !== undefined) {
-        publishLogoutBatchPostimage({ custody: logoutCustody, database: owner, path }, logoutCustody.batch,
+        const idleLogout = publishLogoutBatchPostimage({ custody: logoutCustody, database: owner, path }, logoutCustody.batch,
           () => inspectNativeAuthority(database, CURRENT_AUTHORITY_SCHEMA_VERSION).authorityContentFingerprint);
         assertOpen();
+        return idleLogout;
       }
+      return undefined;
     },
     prepareChangeLogCommit: (mode, search, insideVersion) => prepareChangeLogCommit(session().readSnapshotConnection, mode, search, insideVersion),
     hasChangeReader: () => session().changePosition.reader !== undefined,

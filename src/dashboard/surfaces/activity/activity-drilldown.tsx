@@ -7,6 +7,7 @@ import { Button, ButtonLink, EmptyState, FailureNotice, PageBreadcrumbs, SearchI
 import { DS_STATUS, statusExplanation } from '../../ds/primitives/status-model.js';
 import { dsFocus, dsIcon, dsText } from '../../ds/theme/tokens.js';
 import { LogPanel } from '../run-detail/log-panel.js';
+import { analyticsPeriodLabel } from './analytics-model.js';
 import { activityDuration, type ActivitySummary } from './activity-view-model.js';
 import { activityDrilldown, activityDrilldownTitle, activityOrderValue, activityRunEnded, setActivityOrder, useActivityRunsRetry,
   ACTIVITY_RUN_ORDERS, ACTIVITY_RUN_PAGE_SIZE, type ActivityDrilldownData, type ActivityBrowse, type ActivityRefresh, type ActivityRunRecord, type ActivitySelectionHandler } from './activity-drilldown-model.js';
@@ -30,7 +31,10 @@ export function ActivityBreadcrumbs({ report, selection, onSelection, browse }: 
   const breadcrumbs = [{ label: 'Analytics', onClick: () => onSelection(null) },
     { id: JSON.stringify([selection.metric, selection.workflow]), label: title, onClick: () => onSelection({ ...selection, run: undefined }) },
     ...(selection.run ? [{ label: runLabel }] : [])];
-  return <PageBreadcrumbs label="Analytics breadcrumbs" className="settings-pane-path" items={breadcrumbs} />;
+  return <>
+    <PageBreadcrumbs label="Analytics breadcrumbs" className="settings-pane-path" items={breadcrumbs} />
+    <span data-analytics-period className="text-control tabular-nums text-ui-secondary">{analyticsPeriodLabel(report.range)}</span>
+  </>;
 }
 
 type LoadedDrilldown = Extract<ActivityDrilldownData, { state: 'loaded' }>;

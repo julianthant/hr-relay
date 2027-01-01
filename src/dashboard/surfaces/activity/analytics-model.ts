@@ -50,7 +50,10 @@ export const bucketCounts = (buckets: readonly AnalyticsBucket[], rows: readonly
 export function analyticsPeriodLabel(range: ActivityDateRange): string {
   const first = new Date(parse(range.from)), last = new Date(parse(range.to));
   if (range.from === range.to) return `${formatMonthDay(first, "UTC", "short")}, ${last.getUTCFullYear()}`;
-  const sameMonth = first.getUTCMonth() === last.getUTCMonth() && first.getUTCFullYear() === last.getUTCFullYear();
+  if (first.getUTCFullYear() !== last.getUTCFullYear()) {
+    return `${formatMonthDay(first, "UTC", "short")}, ${first.getUTCFullYear()} – ${formatMonthDay(last, "UTC", "short")}, ${last.getUTCFullYear()}`;
+  }
+  const sameMonth = first.getUTCMonth() === last.getUTCMonth();
   return `${formatMonthDay(first, "UTC", "short")} – ${sameMonth ? last.getUTCDate() : formatMonthDay(last, "UTC", "short")}, ${last.getUTCFullYear()}`;
 }
 

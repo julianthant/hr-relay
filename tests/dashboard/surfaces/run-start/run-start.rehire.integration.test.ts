@@ -98,7 +98,7 @@ function assertQueued(stored: Session["stored"], runId: string) {
   assert.deepEqual(stored.writeAttempts(), []);
 }
 
-it("refuses the same Rehire in a new dashboard session without replaying a lost Start", async () => {
+it.each(["a new", "the same"] as const)("refuses the same Rehire in %s dashboard session without replaying a lost Start", async session => {
   const first = await world.open(undefined, capturedAt);
   first.worker.removeDuoSetup();
   const roster = await first.importSpreadsheet({ name: "Hire roster", sheet: "People", fields: ONBOARDING_ROSTER_FIELDS,
@@ -136,11 +136,17 @@ it("refuses the same Rehire in a new dashboard session without replaying a lost 
     const runId = singleAppliedRunId(audit.result);
     assertQueued(first.stored, runId);
 
-    const fresh = await first.restart();
-    trace.release();
+    const fresh = session === "a new" ? await first.restart() : first;
+    if (session === "a new") trace.release();
     const after = await reviewRehire(fresh);
     assert.equal(after.profileId, before.profileId);
-    assert.ok(after.epoch > before.epoch);
+    if (session === "a new") assert.ok(after.epoch > before.epoch);
+    else {
+      assert.equal(after.epoch, before.epoch);
+      await act(async () => { trace.release(); });
+      assert.equal(start()?.disabled, false);
+      assert.ok(!message().includes(uncertain));
+    }
     assert.deepEqual([...trace.reads], [receipt.commandId]);
     assert.deepEqual([...trace.commands], [receipt.commandId]);
     assert.equal([...trace.plans].length, 1);

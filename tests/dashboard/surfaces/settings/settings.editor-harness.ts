@@ -157,4 +157,4 @@ async function mountSurface(client: DashboardClient, Surface: () => ReturnType<t
   return host;
 }
 
-export { DOCUMENT, JOB_END_DATE, authorities, button, host, mountReopenable, mountSettingsPage, mountSurface, overlayButton, root, savedJobEndDate, settingsClient };
+export { DOCUMENT, JOB_END_DATE, authorities, button, host, mountReopenable, mountSettingsPage, mountSurface, overlayButton, root, savedJobEndDate, settingsClient, settingsPage };

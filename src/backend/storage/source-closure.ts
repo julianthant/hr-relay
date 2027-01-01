@@ -1,5 +1,11 @@
 import { AsyncLocalStorage } from "node:async_hooks";
 
+export class IdleLogoutRolledBackError extends Error {
+  constructor(readonly operationId: string, cause: unknown) {
+    super("idle-logout-rolled-back", { cause });
+  }
+}
+
 export class AuthoritySourceClosureUnprovedError extends AggregateError {
   constructor(errors: readonly unknown[]) {
     super(errors, "authority-source-closure-unproved", { cause: errors[0] });
@@ -65,7 +71,6 @@ function sourceClosures(error: unknown, all = false): Set<AuthoritySourceClosure
   return closures;
 }
 
-/** True when a closure failure retained this snapshot, so its files must outlive the code that made it. */
 export function isRetainedSnapshot(snapshot: object): boolean { return retainedSnapshots.has(snapshot); }
 
 export function hasUnprovedSourceClosure(error: unknown): boolean { return sourceClosures(error).size !== 0; }

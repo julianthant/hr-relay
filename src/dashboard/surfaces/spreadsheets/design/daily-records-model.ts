@@ -66,9 +66,8 @@ export function useDailyRecords(section: RefObject<HTMLElement | null>) {
   const authority = useDashboardCommandBinding()?.authority.epoch;
   const readOnly = useDashboardReadOnlyReason();
   const { query, today: clockDay, opened, change, page: setPage, saveDefault, searchField, typing } = useRecordsQuery(client);
-  const parsed = DailyRecordsQuerySchema.safeParse(query);
+  const valid = DailyRecordsQuerySchema.safeParse(query).success;
   const owner = useMemo(() => ({ client, authority, readOnly }), [client, authority, readOnly]);
-  const valid = parsed.success;
   const onSettled = useRef<(result: Snapshot) => void>(undefined);
   const store = useMemo(() => createRecordsRead(owner, valid ? query : undefined, result => onSettled.current?.(result)),
     [owner, query, valid]);
@@ -107,6 +106,7 @@ export function useDailyRecords(section: RefObject<HTMLElement | null>) {
   };
   return {
     query, searchField, today, valid, snapshot, sort: sorting.displayedSort(snapshot.value), sortBy: sorting.sortBy, listed: authority?.bootstrap.workflows,
+    searching: valid && snapshot.loading && (typing || query.search !== undefined),
     turning: !typing && snapshot.loading && query.offset !== undefined, metadata, change: edit, page, retry,
     showToday: () => showToday(store.read), download: store.download, cancelDownload: store.cancelDownload, readOnly,
   };

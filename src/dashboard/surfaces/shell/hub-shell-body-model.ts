@@ -1,10 +1,10 @@
-import { useCallback, useContext, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
+import { useCallback, useContext, useEffect, useLayoutEffect, useMemo, useRef, useState, type RefObject } from "react";
 import { useAssistantController } from "../assistant/assistant-controller-model.js";
 import { useDashboardClient } from "../../state/client-context-model.js";
 import { useToasts } from "../../ds/primitives/toast-model.js";
 import { publishAssistantModelChoice } from "./assistant-approval-model.js";
 import { assistantOpen, focusAssistantLauncher, useAssistantOpen } from "./assistant-launcher-model.js";
-import { createLocalHubChatsPort, useHubChats, useHubPanelPosition, useLogsTop, type AssistantEditPrecondition, type HubChat, type HubChatsPort } from "./hub-shell-model.js";
+import { createLocalHubChatsPort, useHubChats, useLogsTop, type AssistantEditPrecondition, type HubChat, type HubChatsPort } from "./hub-shell-model.js";
 import { useHubAssistant } from "./hub-assistant-model.js";
 import { FirstScreenRevealedContext } from "../../app/startup/first-screen.js";
 import { useAssistantHistory, type AssistantHistory } from "../assistant/assistant-history-model.js";
@@ -19,7 +19,7 @@ type EditKind = "rename" | "delete";
 export type EditChat = (kind: EditKind, chat: HubChat) => void;
 export type ChatEditor = ReturnType<typeof useChatEditing>[0];
 export type HistoryFilter = ReturnType<typeof useHistoryList>[4];
-type PanelRef = ReturnType<typeof useHubPanelPosition>["element"];
+type PanelRef = RefObject<HTMLElement | null>;
 
 function keepsNativeKey(event: KeyboardEvent): boolean {
   const target = event.target;
@@ -35,8 +35,7 @@ function toggleFromKeyboard(panel: HTMLElement | null): void {
 }
 
 export function useShellPanel(settingsOpen: boolean, runAside?: HubRunAside) {
-  const panelPosition = useHubPanelPosition(4);
-  const { element, reset } = panelPosition;
+  const panel = useRef<HTMLElement>(null);
   const opened = useAssistantOpen();
   useLogsTop(opened && !settingsOpen && (runAside === undefined || runAside.active));
   const revealed = useContext(FirstScreenRevealedContext);
@@ -46,15 +45,14 @@ export function useShellPanel(settingsOpen: boolean, runAside?: HubRunAside) {
       if (!revealed || settingsOpen || event.defaultPrevented || event.isComposing || event.repeat || keepsNativeKey(event)) return;
       if (shortcutActionForEvent(event, preferences) !== "assistant") return;
       event.preventDefault();
-      panelPosition.reset();
-      if (runAside === undefined) toggleFromKeyboard(panelPosition.element.current);
+      if (runAside === undefined) toggleFromKeyboard(panel.current);
       else if (runAside.active) runAside.resume();
       else runAside.open();
     };
     document.addEventListener("keydown", toggle);
     return () => document.removeEventListener("keydown", toggle);
-  }, [settingsOpen, panelPosition, revealed, preferences, runAside]);
-  return [opened, element, reset] as const;
+  }, [settingsOpen, revealed, preferences, runAside]);
+  return [opened, panel] as const;
 }
 
 export function useShellHistory(client: Parameters<typeof useAssistantHistory>[0], authority: unknown, rows: Parameters<typeof useAssistantHistory>[3]) {
@@ -122,7 +120,7 @@ function watchTakeover(element: HTMLElement, onSettings: () => void): AbortContr
   return watch;
 }
 
-function useComposerFocus(onOpenTarget: HubShellProps["onOpenTarget"], [panel, conversationId, list, restoreFocus]: readonly [PanelRef, string | undefined, boolean, () => void]) {
+function useComposerFocus(onOpenTarget: HubShellProps["onOpenTarget"], [panel, conversationId, list, afterCommit]: readonly [PanelRef, string | undefined, boolean, () => void]) {
   const navigation = useRef([onOpenTarget, conversationId, list] as const);
   navigation.current = [onOpenTarget, conversationId, list];
   const focusComposer = useRef<string | undefined>(undefined);
@@ -149,7 +147,7 @@ function useComposerFocus(onOpenTarget: HubShellProps["onOpenTarget"], [panel, c
     const id = focusComposer.current;
     focusComposer.current = undefined;
     if (id !== undefined) restoreComposer(id);
-    restoreFocus();
+    afterCommit();
   });
   return onNavigation;
 }

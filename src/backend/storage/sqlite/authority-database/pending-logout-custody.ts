@@ -170,10 +170,14 @@ export function publishLogoutBatchPostimage(
   source: Readonly<{ custody: LogoutCustody; database: AuthorityDatabase; path: string }>,
   batch: NonNullable<LogoutCustody["batch"]>,
   fingerprint: () => string,
-): void {
+): string | undefined {
   const { admission } = batch, operation = admission.logout.assertPendingLogoutSettlementDatabase(source.path), settlement = operation.settlement;
   if (settlement === undefined) throw new Error("profile-logout-settlement-unprepared");
   const after = fingerprint();
-  if (settlement.phase === "prepared") publishPendingLogout(source.custody, source.database, admission, LogoutOperationSchema.parse({ ...operation, settlement: { ...settlement, phase: "commit-intent", after } }));
-  else if (settlement.phase !== "commit-intent" || settlement.after !== after) throw new Error("profile-logout-settlement-postimage-changed");
+  if (settlement.phase === "prepared") {
+    publishPendingLogout(source.custody, source.database, admission, LogoutOperationSchema.parse({ ...operation, settlement: { ...settlement, phase: "commit-intent", after } }));
+    return settlement.before === after ? operation.operationId : undefined;
+  }
+  if (settlement.phase !== "commit-intent" || settlement.after !== after) throw new Error("profile-logout-settlement-postimage-changed");
+  return undefined;
 }

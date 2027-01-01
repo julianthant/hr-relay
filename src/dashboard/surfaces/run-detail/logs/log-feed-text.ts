@@ -11,7 +11,7 @@ const CAPTURE_ROW_HEIGHT = 232;
 export const onlyScreenshots = (decision: LogDecision): boolean => decision.title === "Screenshot" && decision.state === "recorded" && decision.screenshots !== undefined;
 
 export const alwaysDrawn = (entries: readonly LogEntry[]): boolean => entries.some(entry => entry.kind === "decision"
-  ? !onlyScreenshots(entry.decision) : entry.kind === "note" && (entry.captureFailure !== undefined || entry.announce === true));
+  ? !onlyScreenshots(entry.decision) : entry.kind === "note" && entry.captureFailure !== undefined);
 
 export const screenshotsOf = (entry: LogEntry) => entry.kind === "decision" ? entry.decision.screenshots : entry.kind === "note" ? undefined : entry.screenshots;
 

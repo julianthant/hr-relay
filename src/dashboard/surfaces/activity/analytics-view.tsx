@@ -1,17 +1,17 @@
 import { ArrowUpRight, ChevronDown } from "lucide-react";
-import { Fragment, useState, type CSSProperties, type KeyboardEvent, type ReactNode, type Ref } from "react";
+import { Fragment, useState, type CSSProperties, type KeyboardEvent, type Ref } from "react";
 import {
-  BodySection, Button, DropdownMenu, DropdownMenuContent, DropdownMenuRadioGroup, DropdownMenuRadioItem, DropdownMenuSeparator,
-  DropdownMenuTrigger, DelayedSpinner, PageHeading, StatusDot, Table, TableDetails, TableOpener, TBody, TD, TH, THead, TR, type DsStatus,
+  SegmentedChoice, Button, DropdownMenu, DropdownMenuContent, DropdownMenuRadioGroup, DropdownMenuRadioItem, DropdownMenuSeparator,
+  DropdownMenuTrigger, DelayedSpinner, StatusDot, Table, TableDetails, TableOpener, TBody, TD, TH, THead, TR, Tooltip, type DsStatus,
 } from "../../ds/ui.js";
 import { dsIcon, dsText } from "../../ds/theme/tokens.js";
-import { DateRangeChoice, DateRangeProblem } from "../shared/date-range-choice.js";
+import { DateRangeFields, DateRangeProblem } from "../shared/date-range-choice.js";
 import { customDatesProblem, useDateRangeChoice } from "../shared/date-range-choice-model.js";
-import { ChartHeading, SmallLine, StackedBars, type ChartDay } from "./analytics-charts.js";
+import { ChartHeading, SmallLine, StackedBars } from "./analytics-charts.js";
 import { isActivityCalendarDate, type ActivityDateRange } from "./activity-model.js";
 import {
   analyticsBuckets, analyticsClock, analyticsPeriodLabel, bucketCounts, finished, rowTypicalSeconds, shiftDate,
-  type AnalyticsBucket, type AnalyticsData, type AnalyticsWorkflow,
+  type AnalyticsData, type AnalyticsWorkflow,
 } from "./analytics-model.js";
 
 const PRESET_DAYS = [7, 30, 90] as const;
@@ -29,43 +29,71 @@ const OUTCOMES: readonly { key: "done" | "failed" | "attention"; label: string; 
 ];
 const share = (count: number, total: number) => total === 0 ? "—" : `${Math.round(count / total * 100)}%`;
 
-function ReadingSpinner({ reading }: { reading: boolean }) {
-  return <span aria-hidden data-analytics-reading={reading ? "" : undefined} className="inline-flex size-4 items-center justify-center">{reading && <DelayedSpinner />}</span>;
+function WorkflowMenu({ workflow, workflows, onWorkflow, menuRef }: {
+  workflow: string; workflows: readonly AnalyticsWorkflow[]; onWorkflow: (id: string) => void; menuRef?: Ref<HTMLDivElement>;
+}) {
+  const selected = workflow === "all" ? "All workflows" : workflows.find(row => row.id === workflow)?.label;
+  const triggerLabel = <Tooltip content={selected} whenCut variant="wrap"><span className="truncate">{selected}</span></Tooltip>;
+  const workflowOptions = workflows.map(row => <DropdownMenuRadioItem closeOnClick key={row.id} value={row.id}>{row.label}</DropdownMenuRadioItem>);
+  const chevron = <ChevronDown aria-hidden className="size-3.5" />;
+  return <DropdownMenu>
+    <DropdownMenuTrigger asChild><Button variant="outline" size="sm" className="ds-menu-trigger max-w-[220px]" iconAfter={chevron}>
+      {triggerLabel}
+    </Button></DropdownMenuTrigger>
+    <DropdownMenuContent ref={menuRef} align="end" className="min-w-[var(--anchor-width)]"><DropdownMenuRadioGroup value={workflow} onValueChange={onWorkflow}>
+      <DropdownMenuRadioItem closeOnClick value="all">All workflows</DropdownMenuRadioItem><DropdownMenuSeparator />
+      {workflowOptions}
+    </DropdownMenuRadioGroup></DropdownMenuContent>
+  </DropdownMenu>;
 }
 
-export function AnalyticsToolbar({ range, shown = range, reading = false, today, onRange, workflows, workflow, onWorkflow, exportButton, toolbarFocus }: {
-  range: ActivityDateRange; today: string;
-  shown?: ActivityDateRange; reading?: boolean; onRange: (range: ActivityDateRange) => void;
-  workflows: readonly AnalyticsWorkflow[];
-  workflow: string;
-  onWorkflow: (id: string) => void;
-  exportButton: ReactNode;
+function PeriodMenu({ dates, interval }: { dates: ReturnType<typeof useDateRangeChoice>; interval: string | null }) {
+  const label = interval ? `${interval} · ${dates.value} Dates` : "Custom date Dates";
+  return <div className="flex">
+    <DropdownMenu>
+      <DropdownMenuTrigger asChild><Button variant="ghost" size="sm" className="h-6 gap-1 border-0 px-0 text-ui-secondary" aria-label={label}
+        iconAfter={<ChevronDown aria-hidden className="size-3.5" />}>
+        {interval ? <span data-analytics-period>{interval}</span> : "Custom date"}
+      </Button></DropdownMenuTrigger>
+      <DropdownMenuContent align="start" aria-label="Dates">
+        <DropdownMenuRadioGroup value={dates.value} onValueChange={dates.choose}>
+          {dates.options.map(option => <DropdownMenuRadioItem closeOnClick key={option.value} value={option.value} aria-label={option.label}>{option.label}</DropdownMenuRadioItem>)}
+        </DropdownMenuRadioGroup>
+      </DropdownMenuContent>
+    </DropdownMenu>
+  </div>;
+}
+
+export function AnalyticsToolbar({ section, period, shown, reading, workflows, workflow, onWorkflow, toolbarFocus }: {
+  section: string; period: { range: ActivityDateRange; today: string; onRange: (range: ActivityDateRange) => void };
+  shown: ActivityDateRange; reading: boolean;
+  workflows: readonly AnalyticsWorkflow[]; workflow: string; onWorkflow: (id: string) => void;
   toolbarFocus?: { row: Ref<HTMLDivElement>; menu: Ref<HTMLDivElement> };
 }) {
+  const { range, today, onRange } = period;
   const dates = useDateRangeChoice({ range, today, shortcuts: presetRanges(today), problemOf: periodProblem, onRange });
-  const { draft, finished } = dates;
-  const told = draft?.from === shown.from && draft.to === shown.to;
-  return <>
-    <PageHeading title="Analytics" actions={exportButton} />
-    <div ref={toolbarFocus?.row} className="ds-toolbar-row flex flex-wrap items-end gap-x-3 gap-y-2">
-      <DateRangeChoice dates={dates} />
-      <span className="flex min-h-7 items-center gap-2">
-        {isActivityCalendarDate(shown.from) && isActivityCalendarDate(shown.to) && shown.from <= shown.to
-          && <span data-analytics-period className={told ? "sr-only" : "text-control tabular-nums text-ui-secondary"}>{analyticsPeriodLabel(shown)}</span>}
-        <ReadingSpinner reading={reading} />
-      </span>
-      <span className="ml-auto flex items-center gap-2"><DropdownMenu>
-        <DropdownMenuTrigger asChild><Button variant="outline" className="ds-menu-trigger" iconAfter={<ChevronDown aria-hidden className="size-3.5" />}>
-          {workflow === "all" ? "All workflows" : workflows.find(row => row.id === workflow)?.label}
-        </Button></DropdownMenuTrigger>
-        <DropdownMenuContent ref={toolbarFocus?.menu} align="end" className="w-[220px]"><DropdownMenuRadioGroup value={workflow} onValueChange={onWorkflow}>
-          <DropdownMenuRadioItem value="all">All workflows</DropdownMenuRadioItem><DropdownMenuSeparator />
-          {workflows.map(row => <DropdownMenuRadioItem key={row.id} value={row.id}>{row.label}</DropdownMenuRadioItem>)}
-        </DropdownMenuRadioGroup></DropdownMenuContent>
-      </DropdownMenu></span>
-      <DateRangeProblem dates={dates} problem={periodProblem(finished, finished.day)} />
+  const interval = isActivityCalendarDate(shown.from) && isActivityCalendarDate(shown.to) && shown.from <= shown.to ? analyticsPeriodLabel(shown) : null;
+  const short = dates.options.slice(0, 2).map(({ value }, index) => ({ value, label: index === 0 ? "7d" : "30d" }));
+  const controls = <div className="analytics-controls flex min-w-0 flex-wrap items-end gap-2">
+    <div className="analytics-period flex shrink-0 items-center rounded-lg bg-ui-fill">
+      <SegmentedChoice hideLabel label={`${section} period`} value={dates.value ?? ""} options={short} onChange={dates.choose} />
     </div>
-  </>;
+    {section !== "Assistant" && <WorkflowMenu workflow={workflow} workflows={workflows} onWorkflow={onWorkflow} menuRef={toolbarFocus?.menu} />}
+    <DateRangeFields dates={dates} />
+  </div>;
+  return <div ref={toolbarFocus?.row} className="ds-toolbar-row grid min-w-0 gap-3">
+    <header className="flex flex-wrap items-center justify-between gap-3 border-b border-ui-stroke pb-3">
+      <div className="grid min-w-[min(15rem,100%)]">
+        <h2 className={`m-0 ${dsText.section} font-medium text-ui-primary`}>{section === "Runs" ? "Run history" : section}</h2>
+        <div className="flex items-center gap-2 text-control tabular-nums text-ui-secondary">
+          <PeriodMenu dates={dates} interval={interval} />
+          <span aria-hidden data-analytics-reading={reading ? "" : undefined} className="inline-flex size-4 items-center justify-center">{reading && <DelayedSpinner />}</span>
+        </div>
+      </div>
+      {controls}
+    </header>
+    <DateRangeProblem dates={dates} problem={periodProblem(dates.finished, dates.finished.day)} />
+  </div>;
 }
 
 const unavailableActionClass = "aria-disabled:pointer-events-none aria-disabled:opacity-45";
@@ -151,8 +179,10 @@ function WorkflowTable({ rows, open, toggle, onOpenRuns, openRunsState }: Readon
 
 const noun = (count: number, one: string, many: string) => `${count} ${count === 1 ? one : many}`;
 
-function AssistantCharts({ data, buckets, days }: Readonly<{ data: AnalyticsData; buckets: readonly AnalyticsBucket[]; days: readonly ChartDay[] }>) {
-  const messages = bucketCounts(buckets, data.assistant.messages), proposed = bucketCounts(buckets, data.assistant.actions.map(row => ({ date: row.date, count: row.proposed })));
+export function AssistantCharts({ assistant, range }: { assistant: AnalyticsData["assistant"]; range: ActivityDateRange }) {
+  const buckets = analyticsBuckets(range, []);
+  const days = buckets.map(bucket => ({ label: bucket.label, date: bucket.date }));
+  const messages = bucketCounts(buckets, assistant.messages), proposed = bucketCounts(buckets, assistant.actions.map(row => ({ date: row.date, count: row.proposed })));
   const messageTotal = messages.reduce((n, value) => n + value, 0), proposedTotal = proposed.reduce((n, value) => n + value, 0);
   const smallDays = days.length <= 7 ? days.map(day => ({ ...day, label: day.label.split(" ")[0] ?? day.label })) : days;
   if (messageTotal + proposedTotal === 0) return <p className="m-0 text-body text-ui-secondary">No assistant use in this period</p>;
@@ -162,10 +192,8 @@ function AssistantCharts({ data, buckets, days }: Readonly<{ data: AnalyticsData
   </div>;
 }
 
-export function AnalyticsSections({ data, range, workflow, onOpenRuns, openRunsState }: {
-  data: AnalyticsData; range: ActivityDateRange; workflow: string;
-  onOpenRuns?: OpenRuns;
-  openRunsState: OpenRunsState;
+export function AnalyticsWorkflows({ data, workflow, onOpenRuns, openRunsState }: {
+  data: AnalyticsData; workflow: string; onOpenRuns?: OpenRuns; openRunsState: OpenRunsState;
 }) {
   const [open, setOpen] = useState<ReadonlySet<string>>(new Set());
   const toggle = (id: string) => setOpen(current => {
@@ -173,8 +201,15 @@ export function AnalyticsSections({ data, range, workflow, onOpenRuns, openRunsS
     if (!next.delete(id)) next.add(id);
     return next;
   });
+  const active = data.workflows.filter(row => (workflow === "all" || row.id === workflow) && finished(row) > 0);
+  if (active.length === 0) return <p className="m-0 text-body text-ui-secondary">No finished runs in this period</p>;
+  return <WorkflowTable rows={active} open={open} toggle={toggle} onOpenRuns={onOpenRuns} openRunsState={openRunsState} />;
+}
+
+export function AnalyticsRuns({ data, range, workflow, onOpenRuns, openRunsState }: {
+  data: AnalyticsData; range: ActivityDateRange; workflow: string; onOpenRuns?: OpenRuns; openRunsState: OpenRunsState;
+}) {
   const shown = data.workflows.filter(row => workflow === "all" || row.id === workflow);
-  const active = shown.filter(row => finished(row) > 0);
   const buckets = analyticsBuckets(range, shown);
   const totals = { done: shown.reduce((n, r) => n + r.done, 0), failed: shown.reduce((n, r) => n + r.failed, 0), attention: shown.reduce((n, r) => n + r.attention, 0) };
   const total = finished(totals);
@@ -184,9 +219,7 @@ export function AnalyticsSections({ data, range, workflow, onOpenRuns, openRunsS
   const opens = (metric: "failed" | "outstanding", id?: string) => onOpenRuns && openRunsState !== "held-period" ? () => onOpenRuns(metric, id) : undefined;
   const locked = openRunsState === "unavailable";
   const scope = workflow === "all" ? undefined : workflow;
-  return <div className="ds-body-stack">
-    <section aria-label="Runs">
-      <StackedBars label="Runs per day" days={days} series={series} unit={["run", "runs"]}
+  return <StackedBars label="Runs per day" days={days} series={series} unit={["run", "runs"]}
         header={<dl className="m-0 mb-6 grid grid-cols-5 gap-4">
           <Figure label="Runs" value={String(total)} />
           <Figure label="Done" status="verifiedDone" value={String(totals.done)} note={share(totals.done, total)} />
@@ -196,13 +229,4 @@ export function AnalyticsSections({ data, range, workflow, onOpenRuns, openRunsS
             onOpen={totals.attention ? opens("outstanding", scope) : undefined} locked={locked} />
           <Figure label="Typical time" value={analyticsClock(typical)} />
         </dl>} />
-    </section>
-    <BodySection title="Workflows">
-      {active.length === 0 ? <p className="m-0 text-body text-ui-secondary">No finished runs in this period</p> :
-      <WorkflowTable rows={active} open={open} toggle={toggle} onOpenRuns={onOpenRuns} openRunsState={openRunsState} />}
-    </BodySection>
-    <BodySection title="Assistant">
-      <AssistantCharts data={data} buckets={buckets} days={days} />
-    </BodySection>
-  </div>;
 }

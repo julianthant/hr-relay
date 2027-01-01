@@ -34,6 +34,10 @@ function chatRow(chat: ChatModel["chats"][number], current: boolean, onOpen: () 
     {iconAction(`Rename chat ${title}`, <Pencil aria-hidden />, () => edit?.("rename", chat), edit === undefined)}{iconAction(`Delete chat ${title}`, <Trash2 aria-hidden />, () => edit?.("delete", chat), edit === undefined)}</div>;
 }
 
+async function openChat(model: ChatModel, id: string, onLeave: () => void): Promise<void> {
+  if (await model.select(id)) onLeave();
+}
+
 function chatGroups(model: ChatModel, query: string, edit: EditChat | undefined, onLeave: () => void) {
   const chatList = chatListView(model.chats, query);
   if (chatList === "empty") return <EmptyState icon={<MessageSquare aria-hidden />} title="No chats yet" />;
@@ -41,8 +45,7 @@ function chatGroups(model: ChatModel, query: string, edit: EditChat | undefined,
   return (["Today", "Yesterday", "Earlier"] as const).map(group => {
     const rows = model.chats.filter(chat => chat.group === group && chat.title.toLowerCase().includes(query.toLowerCase()));
     return rows.length > 0 && <section className="hub-chat-group" key={group}><h3>{group}</h3>{rows.map(chat => chatRow(chat, chat.id === model.currentId, () => {
-      void model.select(chat.id);
-      onLeave();
+      void openChat(model, chat.id, onLeave);
     }, edit))}</section>;
   });
 }

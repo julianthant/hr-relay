@@ -290,18 +290,21 @@ it("lets the owner dispose a retained snapshot after unproved operation closure"
   const profile = await createBoundProfileFixture();
   let snapshot: ReturnType<typeof createReadonlyAuthoritySnapshot> | undefined;
   let cached: ReturnType<typeof createReadonlyAuthoritySnapshot> | undefined;
+  let snapshotDigest: string | undefined;
   const failure = retainAuthoritySourceClosure([new Error("retained source")], { database: {} });
   try {
     assert.throws(() => withOperationProof(() => {
       snapshot = createReadonlyAuthoritySnapshot(profile.path);
       cached = createReadonlyAuthoritySnapshot(profile.path);
       assert.equal(cached.path, snapshot.path);
+      snapshotDigest = digest(snapshot.path);
       snapshot.dispose(); cached.dispose();
       assert.equal(fs.existsSync(snapshot.path), true);
       throw failure;
     }), error => error === failure);
     assert.ok(snapshot && cached);
     assert.equal(fs.existsSync(snapshot.path), true);
+    assert.equal(digest(snapshot.path), snapshotDigest);
     snapshot.dispose(); cached.dispose(); snapshot.dispose();
     assert.equal(fs.existsSync(dirname(snapshot.path)), false);
   } finally { await profile.close(); }
