@@ -1397,6 +1397,8 @@ An `activity=from..to` link sets all three periods. After an edit, `activity` se
 `view.activityPeriods` sets Workflows and Assistant. Empty values follow the served day.
 `view.activityFilters` keeps the two workflow choices. A drilldown records its source section
 and concrete dates in `view.activityOrigin`. Correcting a linked drilldown changes its source.
+The run list and run detail show the source dates below the breadcrumbs.
+Dates that span New Year show both years in section headings, chart ranges and the export caption.
 Back and Forward restore the overview choices. Opening Analytics from Settings or an Assistant
 target starts a fresh overview.
 
