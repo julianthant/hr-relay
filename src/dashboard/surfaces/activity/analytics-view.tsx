@@ -48,12 +48,14 @@ function WorkflowMenu({ workflow, workflows, onWorkflow, menuRef }: {
 }
 
 function PeriodMenu({ dates, interval, inspected }: { dates: ReturnType<typeof useDateRangeChoice>; interval: string | null; inspected?: string }) {
-  const label = interval ? `${interval} · ${dates.value} Dates` : "Custom date Dates";
+  const shown = inspected ?? interval;
+  const label = shown ? `${shown} · ${dates.value} Dates` : "Custom date Dates";
   return <div className="flex">
     <DropdownMenu>
       <DropdownMenuTrigger asChild><Button variant="ghost" size="sm" className="h-6 gap-1 border-0 px-0 text-ui-secondary" aria-label={label}
+        aria-description={inspected && interval ? `Selected period: ${interval}` : undefined}
         iconAfter={<ChevronDown aria-hidden className="size-3.5" />}>
-        {interval ? <span data-analytics-period>{inspected ?? interval}</span> : "Custom date"}
+        {shown ? <span data-analytics-period>{shown}</span> : "Custom date"}
       </Button></DropdownMenuTrigger>
       <DropdownMenuContent align="start" aria-label="Dates">
         <DropdownMenuRadioGroup value={dates.value} onValueChange={dates.choose}>

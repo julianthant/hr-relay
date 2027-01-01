@@ -187,6 +187,14 @@ it("exports all Runs while a filtered workflow opens its own month and returns t
     assert.equal(runsPeriod(), week);
     const freshCell = runs.querySelector<HTMLElement>('figure[aria-label="Runs per day"] [role="gridcell"]');
     assert.ok(freshCell);
+    assert.equal(runs.querySelectorAll('figure[aria-label="Runs per day"] [role="gridcell"][tabindex="0"]').length, 1);
+    assert.equal(freshCell.tabIndex, 0);
+    await act(async () => {
+      freshCell.focus();
+      freshCell.dispatchEvent(new KeyboardEvent("keydown", { key: "ArrowRight", bubbles: true, cancelable: true }));
+    });
+    assert.equal(document.activeElement, freshCell.nextElementSibling);
+    assert.equal(freshCell.nextElementSibling?.getAttribute("aria-selected"), "true");
     await act(async () => freshCell.dispatchEvent(new PointerEvent("pointerover", { bubbles: true, pointerType: "mouse" })));
     assert.equal(freshCell.getAttribute("aria-selected"), "true");
     await act(async () => download.click());

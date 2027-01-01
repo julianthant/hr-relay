@@ -40,6 +40,8 @@ it("inspects Runs days while links and the export caption keep the selected peri
     const empty = cells.find(cell => cell.getAttribute("aria-label")?.includes("Failed 0"));
     assert.ok(occupied && empty);
     const shown = () => runs.querySelector("[data-analytics-period]")?.textContent;
+    const dates = runs.querySelector('button[aria-label$=" Dates"]');
+    assert.ok(dates);
     const figures = () => [...chart.querySelectorAll("dl dd")].map(node => [...node.querySelectorAll("span")].map(value => value.textContent));
     const full = [["1"], ["0", "0%"], ["1", "100%"], ["0", "0%"], [typical]];
     const emptyLabel = analyticsPeriodLabel({ from, to: from });
@@ -48,6 +50,8 @@ it("inspects Runs days while links and the export caption keep the selected peri
 
     await act(async () => empty.dispatchEvent(new PointerEvent("pointerover", { bubbles: true, pointerType: "mouse" })));
     assert.equal(shown(), emptyLabel);
+    assert.equal(dates.getAttribute("aria-label"), `${emptyLabel} · Last 7 days Dates`);
+    assert.equal(dates.getAttribute("aria-description"), `Selected period: ${period}`);
     assert.deepEqual(figures(), [["0"], ["0", "—"], ["0", "—"], ["0", "—"], ["—"]]);
     assert.equal(empty.getAttribute("aria-selected"), "true");
     assert.ok(chart.querySelector('[style*="opacity: 0.38"]'));
@@ -64,8 +68,14 @@ it("inspects Runs days while links and the export caption keep the selected peri
     const caption = download?.getAttribute("aria-describedby");
     assert.ok(caption);
     assert.equal(document.getElementById(caption)?.textContent, `Full report · All workflows · ${period}`);
+    await act(async () => occupied.dispatchEvent(new PointerEvent("pointercancel", { bubbles: true, pointerType: "touch" })));
+    assert.equal(shown(), period);
+    await act(async () => occupied.dispatchEvent(new PointerEvent("pointerdown", { bubbles: true, pointerType: "touch" })));
+    assert.equal(shown(), day);
     await act(async () => document.body.dispatchEvent(new PointerEvent("pointerdown", { bubbles: true, pointerType: "touch" })));
     assert.equal(shown(), period);
+    assert.equal(dates.getAttribute("aria-label"), `${period} · Last 7 days Dates`);
+    assert.equal(dates.getAttribute("aria-description"), null);
     await act(async () => occupied.dispatchEvent(new KeyboardEvent("keydown", { key: "Home", bubbles: true })));
     assert.equal(document.activeElement, cells[0]);
     assert.equal(shown(), emptyLabel);

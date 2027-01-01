@@ -13,7 +13,7 @@ export interface AnalyticsData {
   running: number; typicalSeconds: number | null;
   workflows: readonly AnalyticsWorkflow[];
   assistant: { messages: readonly { date: string; count: number }[]; actions: readonly { date: string; proposed: number }[] };
-  bucketTimes?: ReadonlyMap<string | undefined, ReadonlyMap<number, number>>;
+  bucketTimes: ReadonlyMap<string | undefined, ReadonlyMap<number, number>>;
 }
 export interface AnalyticsBucket { date: string; label: string; start: string; end: string; step: number; done: number; failed: number; attention: number; seconds: Record<string, number | null> }
 
@@ -46,7 +46,9 @@ export type RunsInspection = ReturnType<typeof useRunsInspection>;
 
 const bucketStep = (total: number) => total <= MAX_DAILY_BARS ? 1 : Math.max(7, Math.ceil(total / MAX_BARS));
 
-export function bucketTimes(range: ActivityDateRange, population: readonly ActivityPopulationRun[]) {
+type BucketTimingRun = Pick<ActivityPopulationRun, "day" | "workflowId" | "terminal" | "durationMs">;
+
+export function bucketTimes(range: ActivityDateRange, population: readonly BucketTimingRun[]) {
   const step = bucketStep(rangeDays(range));
   const start = parse(range.from);
   const groups = new Map<string | undefined, Map<number, number[]>>();
@@ -74,10 +76,7 @@ export function bucketTimes(range: ActivityDateRange, population: readonly Activ
 }
 
 export function inspectedTime(data: AnalyticsData, bucket: AnalyticsBucket, index: number, scope?: string): number | null {
-  if (!finished(bucket)) return null;
-  if (data.bucketTimes) return data.bucketTimes.get(scope)?.get(index) ?? null;
-  const times = Object.values(bucket.seconds);
-  return bucket.start === bucket.end && times.length === 1 ? times[0] : null;
+  return finished(bucket) === 0 ? null : data.bucketTimes.get(scope)?.get(index) ?? null;
 }
 
 export function analyticsBuckets(range: ActivityDateRange, workflows: readonly AnalyticsWorkflow[]): AnalyticsBucket[] {

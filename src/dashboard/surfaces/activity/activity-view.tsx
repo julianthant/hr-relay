@@ -44,7 +44,8 @@ function ReportContent({ name, loaded, period, workflow, held, blocked, usage, o
   if (noRuns(loaded.analytics)) return <EmptyState className="min-h-[60vh]" icon={<BarChart3 aria-hidden />} title="No runs in this period"
     description={held ? analyticsPeriodLabel(loaded.range) : undefined} />;
   return <section aria-label="Runs">
-    <AnalyticsRuns data={loaded.analytics} range={loaded.range} workflow={workflow} openRunsState={openRunsState} onOpenRuns={onOpenRuns} inspection={inspection} />
+    <AnalyticsRuns key={`${loaded.range.from}/${loaded.range.to}`} data={loaded.analytics} range={loaded.range} workflow={workflow}
+      openRunsState={openRunsState} onOpenRuns={onOpenRuns} inspection={inspection} />
   </section>;
 }
 

@@ -1414,8 +1414,11 @@ target starts a fresh overview.
 
 Runs filters its chart and figures. Hover, tap or focus a bar to inspect its day or grouped dates.
 The other bars dim, and the Runs date and five figures show that bucket. Each chart cell announces
-the full date or range, outcome counts and shares, and the typical time. Escape, leaving with the
-pointer or keyboard, or tapping outside restores the period. Pending reads clear inspection.
+the full date or range, outcome counts and shares, and the median of measured terminal runs in
+that bucket and workflow selection. The Dates button announces its displayed dates and describes
+the selected period during inspection. Escape, leaving with the pointer or keyboard, or tapping
+outside restores the period. Pending reads clear inspection. A new period starts keyboard
+navigation at its first bar.
 Run links and Export use the selected period throughout. Workflows filters its table separately.
 Export downloads all workflows in the displayed Runs snapshot, including Assistant totals for the Runs dates.
 Each section shows its own empty result or refusal. Sections sharing a failed read share one Retry.
