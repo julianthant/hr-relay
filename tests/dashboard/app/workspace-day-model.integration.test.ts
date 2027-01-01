@@ -4,6 +4,7 @@ import { act, createElement } from "react";
 import { afterEach, it, vi } from "vitest";
 import { ActivityPopulationSelectedRequestSchema, type ActivityPopulationSelection } from "../../../src/models/dashboard/activity.js";
 import { FrontendBootstrapWireSchema } from "../../../src/models/dashboard/bootstrap.js";
+import { DashboardCommandRequestSchema } from "../../../src/rules/commands/commands.js";
 import { DashboardApp } from "../../../src/dashboard/app/dashboard-app.js";
 import { createDashboardClient, type DashboardClient } from "../../../src/dashboard/client/index.js";
 import { serverLocalDay } from "../../../src/dashboard/surfaces/shell/date-navigation-model.js";
@@ -384,6 +385,8 @@ it.each(["default", "explicit"] as const)("keeps the active Analytics search whe
   const day = serverLocalDay(serverClock);
   const show = visibility();
   const pendingDate = Promise.withResolvers<"refuse" | "continue">();
+  const resumeIdleRefresh = Promise.withResolvers<void>();
+  const idleCommands: ReturnType<DashboardClient["executeCommand"]>[] = [];
   const population: (string | null)[] = [], queries: (string | undefined)[] = [];
   const populationReads: ReadTrace<Awaited<ReturnType<DashboardClient["activityPopulation"]>>>[] = [];
   const selectedReads: ReadTrace<Awaited<ReturnType<DashboardClient["readActivityPopulation"]>>>[] = [];
@@ -408,6 +411,13 @@ it.each(["default", "explicit"] as const)("keeps the active Analytics search whe
   });
   const client: DashboardClient = {
     ...observed,
+    executeCommand(raw) {
+      const command = DashboardCommandRequestSchema.parse(raw);
+      if (!sleep || command.family !== "worker-browser" || command.type !== "refresh-browser") return observed.executeCommand(raw);
+      const result = resumeIdleRefresh.promise.then(() => observed.executeCommand(raw));
+      idleCommands.push(result);
+      return result;
+    },
     activityPopulation(from, to, signal) {
       return traceRead(observed.activityPopulation(from, to, signal), populationReads);
     },
@@ -503,16 +513,18 @@ it.each(["default", "explicit"] as const)("keeps the active Analytics search whe
       assert.ok(heldDateSignal && !heldDateSignal.aborted, "the first date read still owns the held response");
       assert.equal(dateReads, 1);
     }
+    pendingDate.resolve("continue");
+    await relay.waitFor(() => search()?.value === first && queries.length > browsesBefore
+      && region()?.getAttribute("aria-busy") === null || undefined, "the retained Analytics search");
+    assert.deepEqual(queries.slice(browsesBefore), [first]);
+    assert.deepEqual(population.slice(populationBefore), [day]);
+    assert.match(region()?.textContent ?? "", /1 of 2/u);
+    assert.equal(decodeURIComponent(window.location.search).includes(first), false);
   } finally {
     pendingDate.resolve("continue");
+    resumeIdleRefresh.resolve();
+    await Promise.all(idleCommands);
   }
-
-  await relay.waitFor(() => search()?.value === first && queries.length > browsesBefore
-    && region()?.getAttribute("aria-busy") === null || undefined, "the retained Analytics search");
-  assert.deepEqual(queries.slice(browsesBefore), [first]);
-  assert.deepEqual(population.slice(populationBefore), [day]);
-  assert.match(region()?.textContent ?? "", /1 of 2/u);
-  assert.equal(decodeURIComponent(window.location.search).includes(first), false);
   assert.deepEqual(new Set(relay.stored.runs().map(run => run.runId)), new Set([first, second]));
   assert.equal(relay.stored.writeIntents(), 0);
   assert.deepEqual(relay.stored.writeAttempts(), []);

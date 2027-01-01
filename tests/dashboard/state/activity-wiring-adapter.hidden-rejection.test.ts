@@ -156,7 +156,7 @@ it("stops a selected day HTTP retry when the window hides before React cleanup",
     days.push(request.search);
     return Response.json({ state: "error", code: "STORAGE_SNAPSHOT_CHANGED", message: "busy", retryable: true }, { status: 503 });
   } });
-  client.dashboardDay = real.dashboardDay;
+  client.dashboardDay = (...args) => real.dashboardDay(...args);
   const root = createRoot(document.createElement("div"));
   function Screen() {
     useActivityWiring(client, selected.report, browse, { sources, enabled: true });
