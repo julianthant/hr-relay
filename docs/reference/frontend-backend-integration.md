@@ -745,9 +745,11 @@ decodes only candidates and diagnostics. Stream refreshes decode only the inbox.
 `DASHBOARD_READ_MODEL_UNAVAILABLE` if the view stays unavailable.
 
 Opening a notice owns one destination read through target lookup, day verification, and the
-required run detail. Closing the panel, replacing the click, or navigating elsewhere cancels its
-pending requests. While the window is hidden, the active click waits before sending a new read or
-retrying a busy day request. Relay marks the notice read only after the verified destination opens.
+required run detail. Closing the panel, replacing the click, or navigating elsewhere cancels the
+dashboard's pending requests. A disconnected target lookup can still wait for the server's read
+deadline. While the window is hidden, the click waits before sending a new read or retrying a busy
+day request. A refused lookup leaves the notice unread and you can select it again. Relay marks
+the notice read only after the verified destination opens.
 If a sample notice opens Settings and its discard confirmation is answered while hidden, Relay
 keeps the draft and leaves the notice unread.
 
