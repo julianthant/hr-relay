@@ -40,7 +40,7 @@ Read the [README](README.md) and the [terminology reference](docs/reference/term
 ### Code shape
 
 Give each file one job. For size, split an owned file by responsibility into a new private file in the same directory without asking.
-Keep validation, error handling, all ceilings and the module boundary. [Register](#pr-instructions) and list the new file in the PR body.
+Keep validation, error handling, all ceilings and the module boundary. [Register](docs/engineering/code-quality.md#edits-allowed-without-asking) and list the new file in the PR body.
 Split into another directory or add a public interface only when acceptance needs it, and name it with the reason in the PR body.
 Keep new factories thin. Define their inner functions at module level and pass dependencies as a parameter.
 Use `it.each` for repeated cases. Keep test payloads in `tests/support/fixtures/`. Keep one route group per transport file.
@@ -99,7 +99,7 @@ For any branch that is not a ticket branch, read [branch names](docs/engineering
 - Wait for a live dry run and operator sign-off on workflow behavior PRs. Before requesting live or mock sign-off, verify each ticket acceptance item on the exact surface the operator will judge and report the evidence. Find check names in [branches and checks](docs/engineering/branches-and-checks.md).
 - Decide scope yourself and name each path outside the ticket, with its reason, in the PR body. Refer only workflow or CI configuration edits, HR write-path changes and weakened guards to the operator.
 - File an out-of-scope audit addition separately with the original as its blocker. Land the original as reviewed.
-- Before editing outside the ticket's paths, read [edits allowed without asking](docs/engineering/code-quality.md#edits-allowed-without-asking). List each use in the PR body.
+- Before working a deepening or move ticket, editing outside the ticket's paths or carrying a gate result to a later head, read [edits allowed without asking](docs/engineering/code-quality.md#edits-allowed-without-asking). List each use in the PR body.
 - When changing a catch you may re-pin its fingerprint and explanation in `reviewed-catch-defaults.ts`. Preserve its guard, reason and count.
 - The coordinator opens the milestone's `development` to `staging` PR once its Features merge. The `staging` to `main` PR runs every suite, the native proofs and the coverage floors. Only the operator releases. Use the [release command](scripts/release/README.md) to merge `staging` into `main`, publish the release tag and open the `main` to `staging` sync PR.
 - At the operator's request, run `npm run profile -- staging` or `npm run profile -- development` from another checkout to update the detached copy and record its branch.
