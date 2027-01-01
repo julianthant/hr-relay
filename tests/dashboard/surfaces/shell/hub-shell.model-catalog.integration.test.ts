@@ -84,6 +84,9 @@ it("reads the model catalog only while the Assistant and window are visible", as
     assert.equal(relay.stored.writeIntents(), 0);
     assert.deepEqual(relay.stored.writeAttempts(), []);
   } finally {
-    await act(async () => { traffic.history.resolve(); traffic.release.resolve(); });
+    await act(async () => {
+      traffic.history.resolve();
+      traffic.release.resolve();
+    });
   }
 });

@@ -86,6 +86,13 @@ import ${JSON.stringify(preload)};
   return pathToFileURL(combined).href;
 }
 
+function assistantCatalogControls(controls: string, enabled: boolean) {
+  const setAssistantCatalog = (state: "initial" | "recovered") => writeFileSync(join(controls, "assistant-catalog"), state);
+  if (enabled) setAssistantCatalog("initial");
+  const assistantArgs = enabled ? ["--experimental-test-module-mocks", "--import", ASSISTANT_JOURNEY_IMPORT] : [];
+  return { assistantArgs, setAssistantCatalog };
+}
+
 export async function startDashboardJourneyProcess(cleanups: (() => Promise<void> | void)[],
   fault: "journey" | "fail-run-insert" | "refuse-retry" | "assistant-models" = "journey", capturedAt?: string, workflowFixture?: "synthetic-onboarding") {
   const profile = await createBoundProfileFixture();
@@ -95,9 +102,7 @@ export async function startDashboardJourneyProcess(cleanups: (() => Promise<void
   const controls = mkdtempSync(join(tmpdir(), "relay-journey-"));
   cleanups.push(() => { rmSync(controls, { recursive: true, force: true }); });
   const loader = journeyLoader(controls, workflowFixture);
-  const setAssistantCatalog = (state: "initial" | "recovered") => writeFileSync(join(controls, "assistant-catalog"), state);
-  const assistant = fault === "assistant-models" ? ["--experimental-test-module-mocks", "--import", ASSISTANT_JOURNEY_IMPORT] : [];
-  if (fault === "assistant-models") setAssistantCatalog("initial");
+  const { assistantArgs, setAssistantCatalog } = assistantCatalogControls(controls, fault === "assistant-models");
   const worker = journeyWorkerControls(controls);
   worker.releaseSearch();
   const output: string[] = [];
@@ -105,7 +110,7 @@ export async function startDashboardJourneyProcess(cleanups: (() => Promise<void
   let origin = "";
   const { child, stop } = await startOwnedChild({
     command: process.execPath,
-    args: ["--conditions=development", "--import", loader, ...assistant, DASHBOARD_CHILD, profile.workspace, controls, fault, ...(capturedAt === undefined ? [] : [capturedAt])],
+    args: ["--conditions=development", "--import", loader, ...assistantArgs, DASHBOARD_CHILD, profile.workspace, controls, fault, ...(capturedAt === undefined ? [] : [capturedAt])],
     env: credentialKeychainTestEnvironment(workflowFixture === undefined ? process.env : { ...process.env, RELAY_TEST_PROCESS_IMPORT: loader }),
     readyMs: scaledMs(60_000), stopMs: 5_000, skipTerm: true, expectedExit: 0,
     async ready(started) {
