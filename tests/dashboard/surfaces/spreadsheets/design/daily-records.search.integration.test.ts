@@ -122,7 +122,7 @@ it("pages a grouped selection in server order and binds a narrowed export to its
   }));
 
 it.each(["Person", "Workflow", "Result"])("cycles %s through both directions and normal order", column =>
-  withSearchableRecords(async ({ host, view }) => {
+  withSearchableRecords(async ({ host, view, exchanges }) => {
     await vi.waitFor(() => expect(text(host)).toContain(all));
     const heading = [...host.querySelectorAll("thead th")].find(cell => cell.textContent === column);
     for (const direction of ["descending", "ascending", "none"]) {
@@ -130,7 +130,12 @@ it.each(["Person", "Workflow", "Result"])("cycles %s through both directions and
       await vi.waitFor(() => expect(heading?.getAttribute("aria-sort")).toBe(direction));
       const sort = direction === "none" ? undefined : `${column.toLowerCase()}-${direction === "ascending" ? "asc" : "desc"}`;
       expect(view().dailyRecords?.sort).toBe(sort);
-      expect(heading?.querySelector("svg")?.classList.contains("invisible")).toBe(direction === "none");
+      const request = exchanges.at(-1);
+      if (!request) throw new Error("Missing Records request");
+      expect(request.method).toBe("GET");
+      const parameters = new URL(request.url).searchParams;
+      expect(parameters.getAll("sort")).toEqual(sort ? [sort] : []);
+      expect(heading?.querySelector("button.ds-table-sort > svg")?.getAttribute("aria-hidden")).toBe("true");
       expect(heading?.querySelector("svg")?.classList.contains("lucide-arrow-up")).toBe(direction === "ascending");
     }
     expect(names(host)[0]).toBe("Example, Person 102");

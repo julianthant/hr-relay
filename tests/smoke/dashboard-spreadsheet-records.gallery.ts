@@ -63,6 +63,20 @@ for (const width of [1024, 1440]) {
     await expect(time.locator(".lucide-arrow-down")).toBeVisible();
     await page.keyboard.press("Tab");
     await expect(arrow).toHaveCSS("opacity", "1");
+    for (const name of ["Person", "Workflow", "Result"]) {
+      const heading = page.getByRole("columnheader", { name, exact: true });
+      const button = heading.getByRole("button");
+      const icon = button.locator("svg");
+      for (const direction of ["descending", "ascending", "none"]) {
+        await button.press("Enter");
+        await expect(button).toHaveAttribute("aria-disabled", "false");
+        await expect(heading).toHaveAttribute("aria-sort", direction);
+        await expect(button).toBeFocused();
+        await expect(icon).toHaveCSS("opacity", "1");
+        await time.focus();
+        await expect(icon).toHaveCSS("opacity", direction === "none" ? "0" : "1");
+      }
+    }
   });
 }
 
