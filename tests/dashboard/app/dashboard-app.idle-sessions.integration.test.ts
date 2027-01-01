@@ -1,16 +1,22 @@
 // @vitest-environment jsdom
 import assert from "node:assert/strict";
-import { act } from "react";
+import { act, createElement } from "react";
 import { afterEach, it, vi } from "vitest";
+import { DashboardApp } from "../../../src/dashboard/app/dashboard-app.js";
 import { CommandExecutor } from "../../../src/dashboard/app/commands/command-executor.js";
+import { serverLocalDay } from "../../../src/dashboard/surfaces/shell/date-navigation-model.js";
 import { IDLE_REFRESH_MS } from "../../../src/dashboard/surfaces/sessions/session-idle-model.js";
 import { CommandRequestSchema } from "../../../src/rules/commands/commands.js";
+import { createDashboardAppMount } from "../../support/helpers/dashboard/dashboard-app-mount.js";
+import { loadLazyPages } from "../../support/helpers/dashboard/lazy-pages.js";
 import { createRunJourneyWorld } from "../../support/helpers/dashboard/run-journey-world.js";
 import { EXECUTOR_EID } from "../../support/helpers/executor-sessions.js";
 
 const world = createRunJourneyWorld();
+const screen = createDashboardAppMount();
 const serverTime = "2026-12-22T18:30:00.000Z";
 afterEach(async () => {
+  await screen.dispose();
   vi.restoreAllMocks();
   await world.cleanup();
   vi.useRealTimers();
@@ -22,10 +28,13 @@ const collapseToggle = () => document.querySelector<HTMLButtonElement>('button[a
 
 function idleTime() {
   const visibility = vi.spyOn(document, "visibilityState", "get").mockReturnValue("visible");
-  const wall = vi.spyOn(Date, "now").mockReturnValue(Date.now());
+  const wallNow = Date.now.bind(Date), monotonicNow = performance.now.bind(performance);
+  let elapsed = 0;
+  vi.spyOn(Date, "now").mockImplementation(() => wallNow() + elapsed);
+  vi.spyOn(performance, "now").mockImplementation(() => monotonicNow() + elapsed);
   vi.useFakeTimers({ toFake: ["setInterval", "clearInterval"] });
   const beyondDeadline = () => act(async () => {
-    wall.mockReturnValue(Date.now() + IDLE_REFRESH_MS + 1000);
+    elapsed += IDLE_REFRESH_MS + 1000;
     await vi.advanceTimersByTimeAsync(1000);
   });
   const setVisibility = (state: DocumentVisibilityState) => act(async () => {
@@ -58,7 +67,7 @@ async function confirmedRefresh(relay: Awaited<ReturnType<typeof world.open>>, a
   const { requestedAt } = recorded.request;
   assert.ok(Date.parse(serverBefore) <= Date.parse(requestedAt) && Date.parse(requestedAt) <= Date.parse(serverAfter), "the recorded request uses the server clock");
   assert.equal(requestedAt, serverTime);
-  assert.notEqual(attempt.command.requestedAt, requestedAt);
+  assert.ok(Date.parse(attempt.command.requestedAt) > Date.parse(requestedAt), "the client clock advances beyond the pinned server time");
   assert.equal(attempt.command.source, "dashboard-sessions");
   assert.deepEqual(recorded.request, { ...attempt.command, source: "dashboard", requestedAt });
   return attempt.command;
@@ -73,7 +82,11 @@ it("defers idle refresh through closing, collapsing and hiding Sessions, then re
 
   const time = idleTime(), attempts = refreshes();
   const toggle = () => relay.press(() => document, /^Sessions console$/u);
-  await relay.show();
+  const { serverClock } = await relay.client.bootstrap();
+  assert.equal(serverClock.now, serverTime);
+  window.history.replaceState(null, "", `/?day=${serverLocalDay(serverClock)}`);
+  await screen.mountSurface(relay.client, createElement(DashboardApp));
+  await loadLazyPages();
   await toggle();
   await relay.waitFor(idleRing, "the authenticated worker's idle ring");
   await relay.press(() => document, /^Close Sessions$/u);

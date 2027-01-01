@@ -790,8 +790,11 @@ and monotonic browser time. Terminal durations stop at `endedAt`. Missing timing
 
 ### Recurring dashboard checks
 
-- The clock, eligible five-minute idle refresh deadlines and pending pause, update or recovery
-  checks run once a second while visible and immediately on return. Idle refresh waits for acknowledgment.
+- The clock and pending pause, update or recovery checks run once a second while visible and
+  immediately on return.
+- Sessions checks eligible five-minute idle refresh deadlines once a second while its body is
+  open and the window is visible, and immediately when both conditions return. Idle refresh waits
+  for acknowledgment.
 - Assistant follows server revisions even with the panel closed. A visible conversation follows
   queued replies every two seconds and direct progress every 500 ms. Opening Chat History or closing
   the panel stops both timers. Failed reads retry after two seconds while the view is open.
