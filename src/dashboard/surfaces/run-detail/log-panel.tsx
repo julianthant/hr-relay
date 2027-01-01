@@ -88,6 +88,7 @@ export type LogPanelBody = Readonly<{
   content?: ReactNode;
   initialStepId?: string;
   openingReady?: boolean;
+  failedLaunch?: boolean;
   cover?: ReactNode;
   searchNotes?: SearchLogNotes;
   afterStep?: (id: string) => ReactNode;
@@ -178,7 +179,8 @@ export const LogPanel = memo(function LogPanel({ title, steps, timeline, onDecis
   regionRef?: Ref<HTMLElement>;
 }) {
   const { notices, content, initialStepId, openingReady, cover, searchNotes, afterStep, timeNote, trailingContent, summary = NO_SUMMARY } = body;
-  const run = useRunView(steps, initialStepId, trailingContent !== undefined && steps.length === 0 && summary.facts.length === 0);
+  const previewOnly = trailingContent !== undefined && steps.length === 0 && summary.facts.length === 0;
+  const run = useRunView(steps, initialStepId, body.failedLaunch === true || previewOnly);
   const covered = cover !== undefined;
   const { memory, followSteps } = useRunDataMemory(steps);
   const capturesSuspended = useCaptureReadsSuspended();

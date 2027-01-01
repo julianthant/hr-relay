@@ -381,7 +381,7 @@ The run header ends with Search, then a View logs button while Data shows or a V
 
 Data separates key facts Relay cannot serve from key facts that are absent. When the row marks its workflow unavailable and serves no key facts, Data says "Key facts unavailable", or shows the Key facts card with "Unavailable" above the values the steps recorded. When a recorded screenshot cannot be read and Data has nothing else to list, it says "Screenshot unavailable", or "Key facts and screenshot unavailable" when Relay cannot serve the key facts either. Otherwise a run without key facts, recorded values or screenshots says "No data to show", or "No data to show yet" until it ends.
 
-Logs opens instead when a dry-run preview is all the run has, and for a linked step, a timeline step, a log search or an unresolved decision, including a parked write and a decision that arrives while Data shows. An operator's own pause does not count. The chosen view then stays through updates and answered decisions until another run is selected. While Data shows, the feed stays mounted and hidden, so drafts, scroll and streaming continue. While Logs shows, Data keeps its scroll position and loaded screenshots. It releases a screenshot when the run no longer lists it, and all of them when another run is selected or the panel closes. View logs, in the header or in More, returns to the same place in Logs. While a decision waits, it brings the newest waiting step into view and moves focus there. A failed refresh covers both views.
+Logs opens instead when the worker never started, when a dry-run preview is all the run has, and for a linked step, a timeline step, a log search or an unresolved decision, including a parked write and a decision that arrives while Data shows. An operator's own pause does not count. The chosen view then stays through updates and answered decisions until another run is selected. While Data shows, the feed stays mounted and hidden, so drafts, scroll and streaming continue. While Logs shows, Data keeps its scroll position and loaded screenshots. It releases a screenshot when the run no longer lists it, and all of them when another run is selected or the panel closes. View logs, in the header or in More, returns to the same place in Logs. While a decision waits, it brings the newest waiting step into view and moves focus there. A failed refresh covers both views.
 
 Selecting a run opens its panel beside Queue. An explicit step link takes priority. Otherwise, Logs
 opens at the latest unanswered decision with available choices in the first fresh snapshot, or the
@@ -463,7 +463,8 @@ a [failed launch](execution-and-sessions.md#113-capacity-for-a-submitted-start).
 When Start reads back an interrupted launch, it reports that the worker could not start.
 A queued run reports that it is queued without claiming the worker started.
 If Relay can confirm only the saved command, Start reports that it was recorded.
-Rerun confirms the queue entry. Until the worker starts, opening the workflow after
+Rerun says it is queued when Relay verifies the queue entry. A saved command alone gets the same
+recorded notice as Start. Until the worker starts, opening the workflow after
 submission leaves the saved selection alone.
 This keeps the reviewed settings current for Retry. Once Retry is unavailable, Logs
 shows the reason without a confirmation form.
