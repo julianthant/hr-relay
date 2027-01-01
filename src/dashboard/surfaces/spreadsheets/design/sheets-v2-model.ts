@@ -3,6 +3,7 @@ import { useDashboardCommandBinding } from '../../../state/client-context-model.
 import type { WorkbookCompatibility, WorkbookLibraryEntry, WorkbookLibrarySyncStatus } from '../../../../models/dashboard/workbook-library.js';
 import { workbookFailure } from './sheets-v2-sentences.js';
 import { spreadsheetField } from '../../../../models/fields/workbook-fields.js';
+import { ONBOARDING_ROSTER_FIELDS } from '../../../../models/workflows/onboarding/roster.js';
 import type { EditableWorkbook } from '../../../../rules/spreadsheets/workbook-io.js';
 import { formatDayTime } from '../../../lib/date-format.js';
 import type { ReconcileSaveResult } from '../../../state/spreadsheet-save.js';
@@ -72,8 +73,10 @@ export function addTag(tags: readonly string[], text: string): readonly string[]
   return [...tags, tag];
 }
 
-export const fieldsOf = (ids: readonly WorkbookCompatibility['workflows'][number]['requiredWorkbookFields'][number][]): readonly Field[] =>
-  [...new Set(ids)].map(key => ({ key, label: spreadsheetField(key).label }));
+export const fieldsOf = (ids: readonly WorkbookCompatibility['workflows'][number]['requiredWorkbookFields'][number][]): readonly Field[] => {
+  const roster = ONBOARDING_ROSTER_FIELDS.filter(key => ids.includes(key));
+  return [...new Set([...roster, ...ids])].map(key => ({ key, label: spreadsheetField(key).label }));
+};
 
 type DiscardOffer = Extract<ReconcileSaveResult, { state: 'discard-available' }>;
 
