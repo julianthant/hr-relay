@@ -169,7 +169,7 @@ it("marks a deleted run on its own item, opens nothing and leaves it unread", as
   assert.equal(item.gone, undefined);
   await act(async () => {
     h.value.open(item, { navigate: () => assert.fail("must not navigate"), opened: () => assert.fail("must not open"),
-      refused: () => assert.fail("a deleted run is item state, not a refusal"), current: () => true, ignored: () => {} });
+      refused: () => assert.fail("a deleted run is item state, not a refusal"), current: () => true, ignored: () => {}, signal: new AbortController().signal });
     await new Promise(resolve => setTimeout(resolve, 0));
   });
   assert(h.value.state.state === "ready");
@@ -189,6 +189,7 @@ it("revokes the provider navigation callback when the canonical target changes",
       refused: message => assert.fail(message),
       current: () => true,
       ignored: () => {},
+      signal: new AbortController().signal,
     });
   });
   assert.equal(pending.length, 1);
@@ -275,7 +276,7 @@ it("shows a first status that could not be read with the day's rows, controls of
   let opened = false;
   await act(async () => {
     await h.value.readAll();
-    h.value.open(firstItem(h.value), { navigate: () => { opened = true; }, opened: () => {}, refused: () => {}, current: () => true, ignored: () => {} });
+    h.value.open(firstItem(h.value), { navigate: () => { opened = true; }, opened: () => {}, refused: () => {}, current: () => true, ignored: () => {}, signal: new AbortController().signal });
     await tick();
   });
   assert.equal(h.commands.length, 0); assert.equal(opened, false); assert.deepEqual(h.requests, []);

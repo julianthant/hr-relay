@@ -200,9 +200,10 @@ it.each([
     disappear();
     throw expired;
   }, active, [first, second]);
+  expect(read).not.toHaveBeenCalled();
   await panel.press('Send message');
   await vi.waitFor(() => expect(panel.toast.mock.calls).toEqual([[NOT_SENT]]));
-  expect(panel.uploaded).toEqual(expire ? ['a.pdf', 'b.pdf', 'a.pdf'] : ['a.pdf']);
+  expect(panel.uploaded).toEqual(expire ? ['a.pdf', 'b.pdf'] : []);
   expect(panel.queued.mock.calls.map(([, , ids, context]) => [ids.length, context?.attachmentsLeftOut])).toEqual(expire ? [[2, undefined]] : []);
   expect(panel.host.querySelector('.hub-transcript [role="alert"]')).toBeNull();
   expect(panel.host.querySelector('.hub-chat-notice')).toBeNull();
@@ -222,6 +223,35 @@ it.each([
   expect(last?.[3]?.attachmentsLeftOut).toBeUndefined();
   expect(panel.host.querySelector('.hub-file')).toBeNull();
   expect(panel.host.querySelector('textarea')?.value).toBe('');
+});
+
+it('checks the original file again on Send even when an earlier Send staged a copy', async () => {
+  const first = ready('a.pdf');
+  assert.ok(first.stage?.state === 'ready');
+  const read = vi.spyOn(first.stage.source, 'arrayBuffer');
+  const panel = await mountPanel(async name => name === 'b.pdf'
+    ? { state: 'refused', code: 'ASSISTANT_ATTACHMENT_INVALID' } : staged(name), async () => undefined, null, [first, ready('b.pdf')]);
+
+  expect(read).not.toHaveBeenCalled();
+  await panel.press('Send message');
+  expect(panel.uploaded).toEqual(['a.pdf', 'b.pdf']);
+  expect(panel.queued).not.toHaveBeenCalled();
+  expect(read).toHaveBeenCalledTimes(1);
+
+  read.mockRejectedValue(new DOMException('Unavailable', 'NotFoundError'));
+  await panel.press('Remove attachment b.pdf');
+  expect(read).toHaveBeenCalledTimes(1);
+  expect(fileStatus(panel.button('Remove attachment a.pdf'))).not.toBe('File not found');
+  panel.toast.mockClear();
+  await panel.press('Send message');
+
+  expect(read).toHaveBeenCalledTimes(2);
+  expect(panel.uploaded).toEqual(['a.pdf', 'b.pdf']);
+  expect(panel.queued).not.toHaveBeenCalled();
+  expect(panel.host.querySelector('textarea')?.value).toBe('Check these');
+  expect([...panel.host.querySelectorAll('.hub-file [role="status"]')].map(line => line.textContent)).toEqual(['File not found']);
+  expect(panel.toast.mock.calls).toEqual([[NOT_SENT]]);
+  expect(panel.button('Send message').disabled).toBe(true);
 });
 
 it('does not send again when the delivery is unknown', async () => {

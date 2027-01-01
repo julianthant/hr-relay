@@ -3,6 +3,8 @@
 The dashboard is a browser app for one local operator. `src/dashboard/app/main.tsx` imports the module graph in
 stages, yielding a task after each, so no single task evaluates it all. `app/boot.tsx` then mounts `DashboardApp`; `app/dashboard-screen.tsx` picks startup, setup recovery or the workspace and loads the sign-in and Duo setup screens after the first screen, and `app/loaded-app.tsx` composes the workspace, Queue, Logs, launcher, Settings,
 and Sessions from `app/workspace-model.ts`. `app/dashboard-takeovers.tsx` mounts Settings, Records, Analytics, and Explorer.
+When the first screen is an invalid navigation link, Relay releases the predicted day stream.
+Open dashboard opens the Queue on its own stream.
 The product workflow policy declares each configured source as `served` or `hidden` in
 [`config/dashboard-workflow-sources.json`](../../config/dashboard-workflow-sources.json).
 The design harness supplies its own fixtures. Bootstrap, Settings, Preflight, and storage use the typed client. Retained backend
@@ -14,7 +16,7 @@ Paths under `app/`, `state/`, `surfaces/` and `kit/` are relative to `src/dashbo
 
 | Surface | Mounted owner | Producer |
 | --- | --- | --- |
-| Startup | `app/dashboard-session-model.ts` selects the workspace, recovery or a startup refusal | Public profile state and `state/use-bootstrap.ts` |
+| Startup | `app/dashboard-session-model.ts` selects the workspace, recovery or a startup refusal. Its startup route handoff retires an unclaimed day stream after the first settled screen | Public profile state and request ownership in `state/use-bootstrap.ts` |
 | Workspace and workflow rail | `surfaces/shell/workspace-rail.tsx`, `surfaces/shell/workflow-rail.tsx` | Shared workflow catalog and current run counts |
 | Search | `surfaces/shell/search/navbar-view.tsx` | Served cross-date search; the harness may supply sample results |
 | Action panel and date | `surfaces/queue/queue-focus.tsx`, app composition | Selected workflow/day, filters, and shared served clock |
@@ -377,7 +379,7 @@ Notification subject display requires a unique declared category for each record
 
 Served Logs combines action notes, declared operator observations, fences and decisions in native ingestion order. Contiguous actions nest under their registered timeline group and system; helper completions do not create their own headings. Unknown field paths remain in Run data instead of becoming operator labels. Browser action labels come from exact frozen declarations; gestures labelled only by the UI registry stay in Run data and are not shown. Values appear only through declared fields and existing frozen classification; legacy unbound gesture values remain explicitly unavailable. Captures join exact bundle, artifact, node, attempt and physical session metadata while their labels stay operator text. Within each displayed step, identical declared field labels and values render once at their first observation time; different values stay separate. Run data retains all source observations, and repeated-field captures remain visible.
 
-The run header ends with Search, then a View logs button while Data shows or a View data button while Logs shows, then More. Tab follows that order. More starts with the same action. Both are disabled while a failed refresh covers the run. A run opens on Data, which lists the Queue key facts and then the fields each step recorded, from the same redacted steps the feed renders. The screenshots a step captured sit under its fields in the same card and open the same viewer as Logs. Each recorded capture shows once, at the first step that holds it, and loads when its card comes near the visible area. Logs starts no screenshot read while it is hidden. Captures of an unchanged page stay separate, each with its own step, label and time. While an Onboarding run waits on conflicting roster rows, that step's card also compares them: each saved row's name, its legal name and every other value that differs, masked as in Logs. The comparison has no controls and goes away once the choice is no longer offered. The choice itself and the full rows stay in Logs. A step with no fields, comparison or screenshots has no card. Notes, clicks, computed values and the reason a screenshot is unavailable stay in Logs.
+The run header ends with Search, then a View logs button while Data shows or a View data button while Logs shows, then More. Tab follows that order. More starts with the same action. Both are disabled while a failed refresh covers the run. A run opens on Data, which lists the Queue key facts and then the fields each step recorded, from the same redacted steps the feed renders. The screenshots a step captured sit under its fields in the same card and open the same viewer as Logs. Each recorded capture shows once, at the first step that holds it, and loads when its card comes near the visible area. Logs starts no screenshot read while Data covers it. A hidden dashboard window suspends unfinished screenshot requests for Logs, Data and the capture viewer. Loaded images stay in place. Requests for still-visible captures resume when the window becomes visible. Captures of an unchanged page stay separate, each with its own step, label and time. While an Onboarding run waits on conflicting roster rows, that step's card also compares them: each saved row's name, its legal name and every other value that differs, masked as in Logs. The comparison has no controls and goes away once the choice is no longer offered. The choice itself and the full rows stay in Logs. A step with no fields, comparison or screenshots has no card. Notes, clicks, computed values and the reason a screenshot is unavailable stay in Logs.
 
 Data separates key facts Relay cannot serve from key facts that are absent. When the row marks its workflow unavailable and serves no key facts, Data says "Key facts unavailable", or shows the Key facts card with "Unavailable" above the values the steps recorded. When a recorded screenshot cannot be read and Data has nothing else to list, it says "Screenshot unavailable", or "Key facts and screenshot unavailable" when Relay cannot serve the key facts either. Otherwise a run without key facts, recorded values or screenshots says "No data to show", or "No data to show yet" until it ends.
 
@@ -510,7 +512,7 @@ unavailable rather than looking like a successful receipt.
 ## Run and Rerun
 
 `RunLaunchHost` mounts the common launcher. Its picker uses the catalog's capability/availability
-and current workflow. Served launches use the canonical planner and typed client. Pending locks prevent duplicate
+and current workflow. When a route restores Start for a selected workflow, the initial draft uses that workflow’s defaults. Reopening an edited draft keeps its edits and reports Draft kept. Served launches use the canonical planner and typed client. Pending locks prevent duplicate
 activation, and a refusal stays visible inside the launcher.
 
 When a reference needs several fields, the References heading lists them once. The picker
@@ -850,7 +852,12 @@ Switching between waiting messages keeps each unfinished edit separate from the 
 An open or parked edit retains the original text. If it changed elsewhere, the first Save acknowledges that version and the next Save uses the displayed queue revision.
 If the original leaves the queue during an edit, sending the new text uses Ask.
 
-The composer provides model, effort and approval controls. The model and effort picker saves through the same preference command as the text setup command. Supported dry runs can start in Full access when the active profile permits it. Run and spreadsheet proposals that require confirmation wait for an explicit typed answer. Started sessions can be opened in Queue and Logs or cancelled with Stop.
+The composer provides model, effort and approval controls. The model and effort picker reads its catalog
+while the Assistant panel is open and the window is visible. Hiding either cancels a pending read.
+Reopening reuses a loaded catalog for the same account check. The picker saves through the same
+preference command as the text setup command. Supported dry runs can start in Full access when the
+active profile permits it. Run and spreadsheet proposals that require confirmation wait for an explicit
+typed answer. Started sessions can be opened in Queue and Logs or cancelled with Stop.
 
 Dashboard help uses the existing `describe_workflow` read tool. A served workflow ID returns exact
 facts. An argument beginning with `help:` followed by a space searches the operator help compiled into this build and
@@ -895,10 +902,12 @@ It clears the text unless the operator edited it or changed the ordered attachme
 the operator then reversed the edit. Refusals, reads in progress and file status changes do not
 count as edits. Each text edit saves the same text for the controller and the message box.
 Clearing the box after confirmation leaves the controller prompt intact.
-The open chat is read when the server reports a change to it, when the panel opens and when the window
-returns. While a reply waits, it is also read two seconds after the last read, even when the panel is
-closed. A started run whose link is not served yet is read up to three times that way. An idle chat has
-no timer, and a hidden window reads nothing.
+The selected conversation refreshes when it opens. While the conversation is visible, Relay checks
+a waiting queued reply two seconds after the last read and checks direct reply progress every half
+second. Closing the panel, opening Chat History or hiding the window stops those periodic checks.
+Chat History still receives updates to the list. A server change can refresh the selected chat even
+with the panel closed. Relay also checks up to three times for a started run whose link is missing.
+A hidden window defers those reads until it returns. An idle chat has no timer.
 The chat list, run notices and attention count are read when the server reports a change to any chat,
 when the panel opens and when the window returns with the panel open or a change waiting. Each window
 keeps its own open chat. If that chat was deleted, the window opens the last selected chat. The list
@@ -1106,6 +1115,9 @@ names only the server’s Pacific day.
 Typed and linked dates are never changed.
 Search text, paging and download authority stay in memory. Search pauses 250 ms before it reads and
 starts empty when Records opens from Settings or Search. A new or cleared search starts at the first page.
+When the window hides, Records pauses search and cancels any unfinished selection read. On return,
+it reads the latest selection once if a read was deferred. An unchanged, loaded table stays in place.
+An explicit download can finish while the window is hidden.
 From the first edit of the search or a date, and during every filter change, page change, refresh and Retry,
 the loading rows replace the earlier rows and counts until the current read answers. Paging, export and row
 actions wait with them, and an edited search or date drops a pending download. A page change keeps its locked
@@ -1116,7 +1128,7 @@ An export sends the search text in its request body, never in the address. A pen
 Changing Records filters invalidates paging and downloads. Settings search leaves them intact. A failed read or
 a stale digest hides the previous results and disables exports until the operator reads again. A failed
 export keeps them. An unreadable run failure shows the short run ID and the workflow when available, with Open run.
-Export waits for current workflow choices. Opening Records again reads it again.
+Export waits for current workflow choices. Reopening Records loads the current selection when the window is visible.
 Day and range downloads include every matching page and are disabled when the selection is empty.
 Workbook exports include all retained dates for the selected workflow, result and search, even from an
 empty day. Export is off when no records are retained at all. Exports require an installed dashboard and verify the attachment against the current

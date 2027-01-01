@@ -4,6 +4,7 @@ import { dsFocus } from "../../ds/theme/tokens.js";
 import { DelayedSpinner, IconButton, Tooltip } from "../../ds/ui.js";
 import { DASHBOARD_LOGS_REGION_ID } from "../settings/settings-model.js";
 import { LogFeed, type LogTools } from "./logs/log-feed.js";
+import { CaptureReadsSuspendedContext, useCaptureReadsSuspended } from "./logs/log-capture-viewer-model.js";
 import type { LogDecisionHandler } from "./logs/log-feed-entry.js";
 import type { SearchLogNotes } from "./logs/log-feed-search.js";
 import type { LogStep } from "./logs/log-feed-model.js";
@@ -180,12 +181,15 @@ export const LogPanel = memo(function LogPanel({ title, steps, timeline, onDecis
   const run = useRunView(steps, initialStepId, trailingContent !== undefined && steps.length === 0 && summary.facts.length === 0);
   const covered = cover !== undefined;
   const { memory, followSteps } = useRunDataMemory(steps);
+  const capturesSuspended = useCaptureReadsSuspended();
   const head: PanelHeadProps = { title, header };
   return <section ref={regionRef} id={DASHBOARD_LOGS_REGION_ID} tabIndex={-1} aria-label="Selected run logs" className={cn("flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden rounded-lg border border-ui-stroke bg-ui-panel font-ui text-ui-primary [--ds-control-bg:var(--ui-fill)] [--ds-control-fg:var(--ui-primary)] [--ds-control-bg-hover:var(--ui-hover)] [--ds-border-strong:var(--ui-stroke-control)] [--ds-focus-ring:var(--ui-info)]", regionRef && dsFocus)}>
-    {content ? <><PanelHead {...head} />{notices}{content}</> : <LogFeed steps={steps} afterStep={afterStep} timeNote={timeNote}
-      area={{ trailingContent, covered, arrival: run.arrival,
-        data: run.view === "data" ? <RunData covered={covered} steps={steps} summary={summary} memory={memory} /> : undefined }}
-      initialStepId={initialStepId} openingReady={openingReady} onDecision={onDecision} onCancelRun={onCancelRun}
-      searchNotes={searchNotes} navigation={feedNavigation({ ...head, followSteps }, timeline, { notices, cover }, run)} />}
+    {content ? <><PanelHead {...head} />{notices}{content}</> : <CaptureReadsSuspendedContext.Provider value={capturesSuspended}>
+      <LogFeed steps={steps} afterStep={afterStep} timeNote={timeNote}
+        area={{ trailingContent, covered, arrival: run.arrival,
+          data: run.view === "data" ? <RunData covered={covered} steps={steps} summary={summary} memory={memory} /> : undefined }}
+        initialStepId={initialStepId} openingReady={openingReady} onDecision={onDecision} onCancelRun={onCancelRun}
+        searchNotes={searchNotes} navigation={feedNavigation({ ...head, followSteps }, timeline, { notices, cover }, run)} />
+    </CaptureReadsSuspendedContext.Provider>}
   </section>;
 });

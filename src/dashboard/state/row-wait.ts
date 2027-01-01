@@ -8,12 +8,12 @@ export function createPause(ms: number) {
   };
   return {
     stop, waiting: () => timer !== undefined,
-    start(then: () => void) {
+    start(then: () => void, delay = ms) {
       stop();
       timer = setTimeout(() => {
         timer = undefined;
         then();
-      }, ms);
+      }, delay);
     },
   };
 }

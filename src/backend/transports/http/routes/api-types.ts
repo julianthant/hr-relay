@@ -33,7 +33,7 @@ export interface DashboardAppDeps extends
     status(): import("../../../runs/notifications/observation.js").NotificationObservationStatus;
     lane?: Readonly<{
       list(actor: string, signal?: AbortSignal): Promise<string>;
-      target(id: string, actor: string): Promise<string>;
+      target(id: string, actor: string, signal?: AbortSignal): Promise<string>;
     }>;
   };
   readonly assistant?: AssistantService;

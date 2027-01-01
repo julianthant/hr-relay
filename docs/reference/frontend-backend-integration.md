@@ -29,11 +29,13 @@ owns the profile authority and its stored credentials. `transport.ts` builds the
 requests, read deadlines and failure reports, and `transport-stream.ts` owns event streams. `errors.ts` owns
 `DashboardClientError`. `subscriptions/day-stream-session.ts` runs the day stream's connection phases and
 `subscriptions/day-stream-envelopes.ts` applies its envelopes. `subscriptions/day-stream-prestart.ts` opens the day stream for the
-window's predicted day alongside the first bootstrap read and hands it to the first matching day subscription,
-so the Queue does not wait for bootstrap. The client discards unclaimed frames when the stream ends,
+window's predicted day alongside the first bootstrap read. The first matching day subscription receives the
+stream and the frames that arrived before it. The client discards unclaimed frames when the stream ends,
 another stream opens, a new bootstrap starts, or the bootstrap request or schema validation fails.
-The 20-second startup deadline aborts the bootstrap read and closes any unclaimed day stream.
-A subscription that already claimed the stream keeps it.
+The startup owner closes an unclaimed stream after the first settled screen has had a chance to
+subscribe, including when an invalid link prevents the workspace from mounting. Cancelling the
+startup request or reaching its 20-second deadline also closes an unclaimed stream. Once a
+day subscription claims the stream, it owns the stream and its reconnects.
 Feature code uses this facade rather than a second fetch,
 stream, API, or schema layer. Responses are parsed through canonical `src/models/dashboard/**`
 schemas. `src/rules/commands/commands.ts` defines command envelopes and exports the result schema
@@ -146,6 +148,9 @@ Preflight and storage use typed clients. Fixtures provide data in the design har
 | Explorer | `WorkflowExplorer` reads the served review spec through `useExplorerWiring` | Stable workflow/node/operation/field IDs, source metadata and ordered timeline. Public display conditions compare string, boolean and null values exactly; withheld/missing values are not guessed. |
 | Spreadsheets | `SheetsV2` uses `spreadsheet-wiring-adapter.ts` and the workbook import worker | The served catalogue and worksheet reads bind the library, current content revision, and row and column identities. Local Add to library sends the prepared workbook, tags and a draft-scoped import ID to `POST /api/v1/workbooks/import`. The service saves the workbook and tags atomically. A retry with the same ID and payload returns the original receipt. Mapping saves, copy, download and Sync stay under the corresponding library authority. Records uses the strict daily records wire at `GET /api/v1/records/daily`. It sends the calendar month, date range, optional workflow and outcome, and the digest and offset for paging. Explicit downloads use `POST /api/v1/records/daily/export` with the currently served selection and scope. [Dashboard surfaces](dashboard-surfaces.md#spreadsheets) describes the mounted page. A cancelled unresolved save carries “Save unclear”. |
 
+In Spreadsheets, local Save refuses a header change that moves a row with an owned cell or a
+recorded key witness outside the worksheet’s data range.
+
 `QueueSurfaceWire.facts` carries up to three ordered label and value pairs or an absence reason.
 The [workflow declaration](workflow-model.md) selects the fields. `groupable: true` marks a value the
 Queue may group runs by. The day snapshot and row updates share the same projection, which reads the
@@ -194,7 +199,7 @@ resolved at its owning contract before workflow execution.
 | Connect ChatGPT | Continue invokes the account port directly; show verified account state and acknowledged sign-out. | OAuth, consent, eligibility and secure token persistence are backend responsibilities. A logged-in identity alone does not establish subscription-based OCR eligibility. Keep expired, unavailable and usage-limit states distinct. | `chatgpt-account.test.ts` and the ChatGPT account browser specs. |
 | Manage a worker and keep an idle browser alive | Resource state → add/pause/resume/stop/remove command. A white five-minute ring requests refresh only while idle and every resource is ready. | Refresh the owned physical browser session, not the dashboard page. Backend checks session identity, ownership/generation and busy/replaced refusal. Rearm only after matching acknowledgment; use/unavailability/unmount cancels the timer. No uncertain/refused automatic resubmission. | `session-preview-command-model.served.test.ts`, `session-idle-model.test.ts`. Pending controls hydrate from native operations after remount; use, another control, replacement, unavailable authority or unmount cancels the ring. Only all exact physical acknowledgments rearm it. |
 | Inspect readiness | Served Preflight/storage checks with scope/fingerprint/time → rerun → remedy navigation. | Retain completed geometry during rerun; acknowledge the checked identity/time. A remedy navigates, never repairs merely by rendering. Missing checks remain explicit. | `settings-preflight.integration.test.ts`; Preflight browser spec. |
-| Find a run or open a notice | Complete authoritative search / canonical inbox event → validated exact destination. Mark read separately from resolution. | Signed `sc1` pages retain one query, facet set and snapshot through completion. Refused or expired cursors fail visibly. Read/unread/read-all and canonical snooze use the shared command executor and matching readback; Mark all read sends `notification-read-listed` with the ids and revisions on screen; uncertainty retains the original attempt without automatic retry. | `search-wiring-adapter.test.ts`, `inbox-wiring-adapter.test.ts`, `run-navigation.test.ts`, `dashboard-app.notifications.test.ts`; mocks retain the existing local fixtures and controls. |
+| Find a run or open a notice | Complete authoritative search / canonical inbox event → validated exact destination. Wait for visibility before showing the destination or a failed lookup. A hidden discard confirmation keeps the Settings draft. Mark read after the selected target opens. | Signed `sc1` pages retain one query, facet set and snapshot through completion. Refused or expired cursors fail visibly. Read/unread/read-all and canonical snooze use the shared command executor and matching readback; Mark all read sends `notification-read-listed` with the ids and revisions on screen; uncertainty retains the original attempt without automatic retry. | `search-wiring-adapter.test.ts`, `inbox-wiring-adapter.test.ts`, `run-navigation.test.ts`, `dashboard-app.notifications.test.ts` and `dashboard-app.notification-reads.integration.test.ts`. App mocks retain the existing local fixtures and controls. |
 | Undo an edit or discarded review | Settings text fields retain native typing undo without inline Undo buttons; unsaved date/folder selections revert within their field. A discarded OCR review restores with Ctrl+Z/Cmd+Z while focus remains in Records; approval cannot be reversed this way. | Preserve exact run identity and draft records through discard/restore. Do not turn text undo into a global run action or retry an uncertain write. | `settings-editor.test.ts`; `review.test.ts`. |
 | Review OCR document fields | Roster and document-type choices share one row. Supported direct choices exclude Verify. Every current OCR shape omits Notes; valid manually entered Employee IDs show no provenance warning. | Preserve manual identity provenance separately from verified lookup evidence. Employee IDs must match `^10\d{6}$`; invalid IDs, unknown records and other required approval fields still refuse release. Parent document type controls predefined fields. | `review.test.ts`, `workflow-catalog-model.test.ts`. |
 | Enter a date | Shared segmented date controls display MM/DD/YYYY, preserve month/day during year entry and retain partial segments during unrelated rerenders. A press on the month, day or year selects that part; a press elsewhere in the field opens its calendar. A field publishes the exact date its parts show; an empty part, a short year or a day such as 02/30 publishes an empty date at once. Settings shows the saved date again on leaving. | Keep ISO transport values separate from display formatting; the US-format parser and emitted four-digit year must round-trip. Invalid/incomplete edits remain editor state. Settings saves a date only while the field shows that date. | `date-format.test.ts`; `settings.date-saves.test.ts`; `primitives-date.shown-date.test.ts`; `primitives-date.test.ts` checks date bounds, invalid drafts, calendar selection and partial-year publication; `primitives-date.integration.test.ts` checks what a press opens. |
@@ -220,7 +225,7 @@ for a workflow. Malformed JSON never selects general readiness.
 | Bootstrap | `queries/shell-queries.ts`, `queries/bootstrap-parse.ts` | `shell.ts`: `GET /api/v1/bootstrap` |
 | Calendar | `queries/shell-queries.ts` | `shell.ts`: `GET /api/v1/calendar` |
 | Cross-date search and exports | `queries/shell-queries.ts`, `commands/export-commands.ts` | `shell.ts`: `GET /api/v1/search`, `POST /api/v1/exports/search`, `POST /api/v1/exports/xlsx` |
-| Day snapshot | `queries/queue-queries.ts` | `queue.ts`: `GET /api/v1/dashboard?day=` |
+| Day snapshot | `queries/queue-queries.ts` | `queue.ts`: `GET /api/v1/dashboard?day=`. A notice click cancels the request and waits for visibility before a busy-day retry. |
 | Start and rerun planning | `commands/start-commands.ts` | `queue.ts`: `POST /api/v1/start-plans`, `POST /api/v1/rerun-warnings` |
 | Run detail, attempts | `queries/detail-queries.ts` | `run-detail.ts`: `GET /api/v1/runs/:runId`, `/attempt-history` |
 | Lazy run sections and rerun values | `queries/detail-queries.ts`, `queries/rerun-queries.ts` | `data.ts`, `trust.ts`: `GET /api/v1/runs/:runId/:section`; `data.ts`: `/rerun-values` |
@@ -229,7 +234,7 @@ for a workflow. Malformed JSON never selects general readiness.
 | Settings | `queries/settings-queries.ts`, `commands/settings-commands.ts` | `settings.ts`: `GET /api/v1/settings/editable`, with `?view=launch` for runtime status and presence only; `POST /api/v1/settings/path-picker`; commands through `/api/v1/commands` |
 | Preflight | `queries/preflight-queries.ts`, `queries/chatgpt-account-queries.ts` | `settings-preflight.ts`: `GET /api/v1/preflight`, `POST /api/v1/preflight/rerun`; explicit diagnostic through the existing `chatgpt-account.ts`: `POST /api/v1/settings/chatgpt-account/test-ocr` |
 | Clear run history | `commands/settings-commands.ts` | `storage.ts`: confirmed `POST /api/v1/storage/run-history/clear`, result-only `POST /api/v1/storage/run-history/result` (never starts an unrecorded command); requires the selected-person `runHistory` service in composition; Clear/result carry the confirmed profile ID and session epoch, admitted before effects and stripped from the internal journal request |
-| Notifications | `queries/notification-queries.ts` | `notifications.ts`: `GET /api/v1/notifications` and `/:notificationId/target` under the notifications path |
+| Notifications | `queries/notification-queries.ts` | `notifications.ts` serves `GET /api/v1/notifications` and `/:notificationId/target` under the notifications path. The target request follows the active notice click. Both model reads end when the request disconnects or the read deadline expires. |
 | Analytics | `queries/activity-queries.ts` | `activity.ts`: `GET /api/v1/reports/activity`, `/api/v1/reports/activity/population`, `/api/v1/reports/activity/population.csv`, `POST /api/v1/reports/activity/population/selected` |
 | Explorer | `queries/explorer-queries.ts` | `explorer.ts`: read-only `GET /api/v1/explorer` |
 | Assistant | `queries/assistant-queries.ts` | `assistant.ts` under `/api/v1/assistant`. Reads models, model preference, history, conversations and activity. Posts respond, queued turns, history operations and conversation attachments. |
@@ -741,6 +746,15 @@ destination and each collection operation. HTTP serves those strings directly. T
 decodes only candidates and diagnostics. Stream refreshes decode only the inbox. During a rebuild, reads wait for a live view until their deadline and report
 `DASHBOARD_READ_MODEL_UNAVAILABLE` if the view stays unavailable.
 
+Opening a notice owns one destination read through target lookup, day verification, and the
+required run detail. Closing the panel, replacing the click, or navigating elsewhere cancels the
+dashboard's pending requests. The server stops a target model read when the request disconnects
+or its deadline expires. While the window is hidden, the click waits before sending a new read or
+retrying a busy day request. A refused lookup leaves the notice unread and you can select it again. Relay marks
+the notice read only after the verified destination opens.
+If a sample notice opens Settings and its discard confirmation is answered while hidden, Relay
+keeps the draft and leaves the notice unread.
+
 The stream hands off the inbox in a separate actor-keyed `notification-list` row with the same
 list as `GET /api/v1/notifications`. Inbox refreshes carry that row independently of the queue
 when read state, membership, snooze expiry or display evidence changes. Display context is reused
@@ -778,9 +792,10 @@ and monotonic browser time. Terminal durations stop at `endedAt`. Missing timing
 
 - The clock, eligible five-minute idle refresh deadlines and pending pause, update or recovery
   checks run once a second while visible and immediately on return. Idle refresh waits for acknowledgment.
-- Assistant chats follow revision changes even when closed. Failed reads retry every two seconds
-  while open or following outstanding work. Otherwise they wait for opening or a new revision.
-  Missing runs get up to three checks. Hidden windows catch up on return. Pending replies check every 500 ms.
+- Assistant follows server revisions even with the panel closed. A visible conversation follows
+  queued replies every two seconds and direct progress every 500 ms. Opening Chat History or closing
+  the panel stops both timers. Failed reads retry after two seconds while the view is open.
+  Missing run links get up to three checks. Hidden windows catch up on return.
 - Sign-in keeps its own deadlines and one-second onboarding checks. Live streams reconnect on loss.
   Uncertain commands read back at 0, 250, 750 and 1,500 ms without repeating the write.
 - Other timers handle request limits, bounded retries, delayed edits and temporary UI states.
@@ -789,7 +804,8 @@ and monotonic browser time. Terminal durations stop at `endedAt`. Missing timing
 ## Acceptance
 
 The checklist's acceptance files live under `tests/dashboard/`, grouped by source owner.
-`tests/dashboard/state/use-bootstrap.test.ts` checks session admission and superseded bootstrap replies.
+`tests/dashboard/state/use-bootstrap.test.ts` checks session admission and cancellation of superseded requests.
+`tests/dashboard/app/dashboard-screen.integration.test.ts` checks the predicted stream handoff and invalid-link recovery.
 `tests/dashboard/client/subscriptions/subscription.test.ts` checks cursor idempotence, stream failure
 classification and reconnect/resume. `tests/dashboard/app/dashboard-app.command-refusals.test.ts`
 checks refused commands through the mounted app. These checks do not establish live service admission.
@@ -1006,7 +1022,16 @@ request values and private file paths are omitted. HTTP responses retain the cat
 A request whose client disconnected records `request-disconnected` and its cause rows without an
 HTTP status, so a cancelled transfer is never logged as a delivered 500.
 
-`logs/debug-events.ts` is the debug event writer. Debug events live in their own `debug_events` table with their own cursor, outside the timeline and the change log, so a debug write wakes no timeline or run reader. Severity is derived from the persisted phase, reason and HTTP status for terminal output and diagnostics reads; no level is stored. Events retain redacted text and per-category size caps, and expire after 7 days (`DEBUG_EVENT_RETENTION_DAYS`) unless pinned or scoped to a run that is not terminal. Development backend and worker launches mirror inserted events to stderr with time, level, category, phase, code, area, reason and structural IDs. HTTP events also retain method, registered route template and status in that mirror. Client routes, messages, stacks and request values stay out of the mirror. Production builds do not mirror.
+`logs/debug-events.ts` is the debug event writer. Debug events live in their own `debug_events` table with their own cursor, outside the timeline and the change log, so a debug write wakes no timeline or run reader. Severity is derived from the persisted phase, reason and HTTP status for terminal output and diagnostics reads; no level is stored. Events retain redacted text and per-category size caps. Cleanup skips pinned events and checks unpinned events for expiry after 7 days (`DEBUG_EVENT_RETENTION_DAYS`). Development backend and worker launches mirror inserted events to stderr with time, level, category, phase, code, area, reason and structural IDs. HTTP events also retain method, registered route template and status in that mirror. Client routes, messages, stacks and request values stay out of the mirror. Production builds do not mirror.
+
+Cleanup processes the timeline and debug logs in separate transactions, in that order.
+For run-scoped events, each sidecar stages deletions only when the read-only state connection confirms the run is terminal.
+Before committing any such deletions, a separate connection reserves the `state.db` writer with `BEGIN IMMEDIATE`.
+It verifies the file and profile binding, then rechecks both the stored state and lifecycle of every affected run.
+The reservation blocks competing writers through the sidecar commit.
+If a retry requeues a run between the two checks, the sidecar rolls back its pending deletions.
+For a run with an expired timeline note and debug event, a requeue before timeline cleanup preserves both.
+A requeue between the timeline commit and debug cleanup preserves only the debug event, even after replay.
 
 The shared HTTP response observer records returned refusals, failures and uncertain outcomes, including HTTP 200 envelopes, and failures mapped by the thrown-error handler. It records the registered route template and approved codes, never body values. Asynchronous ChatGPT authorization, worker process/transfer faults and provider failures use the same writer at their terminal owner. A logging failure remains a named unavailable response or retained runtime failure. Asynchronous authorization retains its original completion separately from a diagnostic fault; completion readback shows the catalogued `LOGGING_UNAVAILABLE` error without an unobserved rejection or authorization retry.
 
