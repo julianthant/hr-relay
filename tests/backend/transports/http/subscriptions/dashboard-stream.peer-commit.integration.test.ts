@@ -5,6 +5,7 @@ import { it, vi } from "vitest";
 import { createOperatorProjection } from "../../../../../src/backend/app/composition/dashboard/queue.js";
 import { createOperatorRunDetail, runDetailLane } from "../../../../../src/backend/app/composition/dashboard/run-detail.js";
 import { createComposedDashboardReadHost } from "../../../../../src/backend/app/composition/dashboard/runtime-resources.js";
+import * as backendEntry from "../../../../../src/backend/app/host/backend-entry.js";
 import { DESCRIPTORS, descriptorSetHash } from "../../../../../src/backend/app/registries/workflow-registry.js";
 import { RunRecordService } from "../../../../../src/backend/runs/lifecycle/run-record-service.js";
 import { openRunBodies } from "../../../../../src/backend/runs/queries/run-detail/model-bodies.js";
@@ -20,6 +21,7 @@ import { personLookupDescriptor } from "../../../../support/helpers/registered-w
 import { AuthorityDatabase } from "../../../../support/helpers/synthetic-database-admission.js";
 import { DAY, makeWorld, runRecordOf } from "../../../../support/helpers/backend/dashboard-harness.js";
 import { lane } from "../../../../support/helpers/backend/model-replica.js";
+import { testProcessImport } from "../../../../support/compiled-process.js";
 import { setRunViewFacts } from "../../../../../src/backend/storage/sqlite/read-model/read-model.js";
 import { RunRecordSchema } from "../../../../../src/models/run/record.js";
 import type { ModelFrame, ModelRequest, ViewKey } from "../../../../../src/backend/storage/sqlite/read-model/model-protocol.js";
@@ -46,7 +48,7 @@ function assertColdPinRequests(requests: readonly [ModelRequest][], key: ViewKey
   assert.deepEqual(releases.map(item => item.openId), [firstRead.request, secondRead.request]);
   const secondRelease = releases[1];
   assert.ok(secondRelease && secondRelease.request > secondOpen.request);
-  return { firstRead, secondOpen, secondRelease };
+  return { secondOpen, secondRelease };
 }
 
 async function assertQueueUpdate(connection: DashboardStreamConnection, position: number) {
@@ -55,12 +57,6 @@ async function assertQueueUpdate(connection: DashboardStreamConnection, position
   assert.equal(update.position, position);
   assert.deepEqual(panelRevisions(update.rows), []);
   assert.equal(connection.pending, 0);
-}
-
-function deliverAcknowledgedFrames(frames: readonly ModelFrame[], deliver: (frame: ModelFrame) => void, request: number) {
-  for (const frame of frames) {
-    if (frame.state === "live" && frame.acknowledged >= request) deliver(frame);
-  }
 }
 
 it("closes the subscriber and releases the day pin when run facts throw during handoff", async () => {
@@ -105,12 +101,15 @@ it("acknowledges two cold stream pins at the opening position without another co
   } });
   const model = host.readModel;
   const seed = new AbortController();
-  let deliver: ((frame: ModelFrame) => void) | undefined;
+  const publish = host.publish;
   const panel = vi.fn(async () => panelOf(run, 2));
   const hub = createDashboardStreamHub({ projection, backfillGaps: { detected: () => assert.fail("unexpected gap") },
     modelStream: { model, panel, onModelFrame(listener) {
-      deliver = listener;
-      return () => { deliver = undefined; };
+      const subscription = vi.spyOn(host, "publish").mockImplementation((frame: ModelFrame) => {
+        publish(frame);
+        listener(frame);
+      });
+      return () => { subscription.mockRestore(); };
     } },
     runPanels: { async read(id, signal) {
       const pending = openRunBodies(model, { kind: "panel", runId: id, captures: { state: "absent", reason: "no-captures" } },
@@ -137,6 +136,7 @@ it("acknowledges two cold stream pins at the opening position without another co
     database.authority.runs.enqueue(runRecordOf({ seed: 82 }));
     settle();
     const position = model.position().seq;
+    assert.equal(model.position().state, "live");
     assert.ok(position > before);
     assert.equal(database.changes.capturedChangeKey().changeLogSeq, position);
     assert.equal(model.body(key)?.seq, before);
@@ -154,15 +154,14 @@ it("acknowledges two cold stream pins at the opening position without another co
     }
     const [first, second] = subscriptions;
     assert.ok(first !== undefined && second !== undefined);
-    const { firstRead, secondOpen, secondRelease } = assertColdPinRequests(requests.mock.calls, key, position);
+    const { secondOpen, secondRelease } = assertColdPinRequests(requests.mock.calls, key, position);
     settle();
     const frame = frames.at(-1);
-    assert.ok(frame?.state === "live" && deliver !== undefined);
+    assert.ok(frame?.state === "live");
     assert.equal(frame.seq, position);
     assert.equal(frame.acknowledged, secondRelease.request);
     assert.deepEqual(frame.views.find(view => view.key === key), { key, pinned: true, bodySeq: position, body });
     assert.equal(model.body(key, { request: secondOpen.request, position })?.seq, position);
-    deliverAcknowledgedFrames(frames, deliver, firstRead.request);
     for (const connection of subscriptions) await assertQueueUpdate(connection, position);
     assert.equal(panel.mock.calls.length, 0);
     first.close();
@@ -183,10 +182,21 @@ it("acknowledges two cold stream pins at the opening position without another co
   }
 });
 
+function startPeerLanes(f: Awaited<ReturnType<typeof foundationFixture>>) {
+  const argv = backendEntry.workerExecArgv().map((arg, index, args) => args[index - 1] === "--import" ? testProcessImport() : arg);
+  const loader = vi.spyOn(backendEntry, "workerExecArgv").mockReturnValue(argv);
+  try {
+    return createComposedDashboardReadHost({ admission: f.profile.admission, database: f.db, clock: f.clock,
+      lanes: ["navigation", "model"], start: "parallel" });
+  } finally {
+    loader.mockRestore();
+  }
+}
+
 it("pushes a peer commit at its model sequence without a projection fold or another day or panel request", async () => {
   const f = await foundationFixture();
   const { db: database, clock, root: stateRoot } = f;
-  const lanes = createComposedDashboardReadHost({ admission: f.profile.admission, database, clock, lanes: ["navigation", "model"] });
+  const lanes = startPeerLanes(f);
   const peer = AuthorityDatabase.open({ path: f.path, busyTimeoutMs: 250, migrationOwner: "stream-model-peer" }, { clock });
   try {
     const resolve = (id: string) => id === personLookupDescriptor.id ? personLookupDescriptor : undefined;
@@ -214,11 +224,10 @@ it("pushes a peer commit at its model sequence without a projection fold or anot
       runPanels: { read, describeRefusal: failureStatus } });
     let stop: (() => void) | undefined;
     try {
-      await model.whenAt(projection.position(), AbortSignal.timeout(5_000));
+      await Promise.all([lanes.ready, model.whenAt(projection.position(), AbortSignal.timeout(5_000))]);
       const day = searchPartitionDay(new Date(f.run.envelope.enqueuedAt));
-      const connection = await hub.connect({ day, run: f.run.envelope.runId });
       const pins = new Set<string>([`queue-day:${day}`, `run-panel:${f.run.envelope.runId}`]);
-      assert.deepEqual([...issued.keys()], [...pins]);
+      const expected = [...pins];
       const ready = Promise.withResolvers<void>();
       assert.ok(lanes.onModelFrame);
       stop = lanes.onModelFrame(frame => {
@@ -229,6 +238,8 @@ it("pushes a peer commit at its model sequence without a projection fold or anot
         }
         if (pins.size === 0) ready.resolve();
       });
+      const connection = await hub.connect({ day, run: f.run.envelope.runId });
+      assert.deepEqual([...issued.keys()], expected);
       const initial = connection.initial.find(item => item.type === "snapshot") ?? await connection.next();
       assert.ok(initial?.type === "snapshot");
       assert.equal(initial.payload.queueSurfaces[0]?.status, "running");

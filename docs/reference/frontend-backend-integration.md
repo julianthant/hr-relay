@@ -654,6 +654,8 @@ before returning the error to the caller.
 After the opening handoff, the stream takes the day and panel directly from each committed
 model frame. A changed day arrives as a snapshot at the model sequence. A panel from the
 same frame travels with it. A panel-only update arrives as a rows-only change.
+The host applies each frame to its cache before notifying subscribers. A new connection
+starts from the current model position and receives subsequent publications in order.
 The stream holds delivery during model startup and rebuilds. Connections that open during
 either hold receive the hello and wait for `generation-changed` when the model goes live.
 The outbox stays bounded during the hold and waits for that reset even after overflow.

@@ -137,7 +137,7 @@ function modelUpdates(model: NonNullable<ModelStream["model"]>, stream: ModelStr
     }
     if (frame.state === "degraded") {
       state = "degraded";
-      for (const owner of sources.subscribers) fail(owner);
+      for (const owner of sources.subscribers) fail(owner, frame.cause);
       return;
     }
     const nextGeneration = model.position().generation;
