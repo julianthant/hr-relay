@@ -29,8 +29,7 @@ import { boundProfileCredentials, createBoundProfileFixture } from "../../../sup
 async function shutdownFixture() {
   const f = await createBoundProfileFixture();
   const clock = manualClock(new Date("2026-10-21T12:00:00.000Z"));
-  const hostFacts = { primaryDisplay: null };
-  const credentials = boundProfileCredentials(f.admission);
+  const hostFacts = { primaryDisplay: null }, credentials = boundProfileCredentials(f.admission);
   const context = composeSelectedProfileStorage({ machineAdmission: f.machine, admission: f.admission, credentials, clock, hostFacts });
   const inventory = composeProfileClosureInventory({ admission: f.admission, database: context.database, clock, hostFacts });
   let stopped = false;
@@ -40,20 +39,15 @@ async function shutdownFixture() {
     context.database.close();
     stopped = true;
   };
-  const close = async () => {
-    await stop();
-    await f.close();
-  };
+  const close = async () => { await stop(); await f.close(); };
   return { f, context, inventory, stop, close };
 }
 
 it("shutdown waits for evidence publication to remove its temporary hard link and refuses a lasting second link", async () => {
   const { f, context, inventory, close } = await shutdownFixture();
-  const bytes = Buffer.from("synthetic evidence");
-  const digest = createHash("sha256").update(bytes).digest("hex");
+  const bytes = Buffer.from("synthetic evidence"), digest = createHash("sha256").update(bytes).digest("hex");
   const path = join(f.admission.artifactRoot, `${digest}.artifact`);
-  const custody = context.database.custody;
-  const read = custody.readProfileResourceCustody.bind(custody);
+  const custody = context.database.custody, read = custody.readProfileResourceCustody.bind(custody);
   const spy = vi.spyOn(custody, "readProfileResourceCustody");
   let shutdown: Promise<{ error: unknown } | void> | undefined;
   try {
@@ -127,7 +121,8 @@ async function checkListedFiles(scenario: string, ...expected: number[]) {
   const { f, inventory, close } = await shutdownFixture();
   const logs = join(f.stateRoot, "logs"), path = join(logs, "boot.jsonl");
   const receipt = () => join(f.stateRoot, `.startup-inspection-${randomUUID()}.tmp`);
-  const receipts = scenario === "receipts" ? [receipt(), receipt()] : [];
+  const receipts = ["receipts", "staggered"].includes(scenario) ? [receipt(), receipt()].sort() : [];
+  const late = scenario === "staggered" ? receipts.pop() : undefined;
   const targets = receipts.length ? [{ directory: f.stateRoot, files: receipts, listings: 0 }]
     : [{ directory: logs, files: [path], listings: 0 }];
   if (scenario === "nested") targets.push({ directory: f.stateRoot, files: [receipt()], listings: 0 });
@@ -135,16 +130,18 @@ async function checkListedFiles(scenario: string, ...expected: number[]) {
   let original: unknown;
   const stat = fs.lstatSync;
   const observed = vi.spyOn(fs, "lstatSync").mockImplementation((file, options) => {
-    try { return stat(file, options); }
-    catch (error) {
+    try {
+      const info = stat(file, options);
+      if (file === late && info) unlinkSync(file);
+      return info;
+    } catch (error) {
       if (file !== path) throw error;
       original ??= error;
       if (scenario === "replaced") create(path);
       throw error;
     }
   });
-  const list = fs.readdirSync;
-  const spy = vi.spyOn(fs, "readdirSync").mockImplementation((...args) => {
+  const list = fs.readdirSync, spy = vi.spyOn(fs, "readdirSync").mockImplementation((...args) => {
     const target = targets.find(({ directory }) => directory === args[0]);
     if (!target) return list(...args);
     target.listings++;
@@ -156,10 +153,11 @@ async function checkListedFiles(scenario: string, ...expected: number[]) {
     return entries;
   });
   try {
+    if (late) create(late);
     if (!receipts.length) mkdirSync(logs, { recursive: true, mode: 0o700 });
     for (const { files } of targets) files.forEach(create);
     syncBuiltinESMExports();
-    if (["receipts", "nested", "removed"].includes(scenario)) await inventory.prepareShutdown();
+    if (["receipts", "staggered", "nested", "removed"].includes(scenario)) await inventory.prepareShutdown();
     else if (scenario === "logout") await assert.rejects(inventory.prepare(), { code: "ENOENT" });
     else if (scenario === "hard-linked") await assert.rejects(inventory.prepareShutdown(), /profile-inventory-path-unsafe/u);
     else if (scenario === "replaced") await assert.rejects(inventory.prepareShutdown(), /profile-inventory-directory-changed/u);
@@ -175,7 +173,9 @@ async function checkListedFiles(scenario: string, ...expected: number[]) {
 
 it("shuts down when a root receipt and nested boot log disappear after their listings", () => checkListedFiles("nested", 2, 3));
 it("shuts down when two temporary receipts disappear after the same directory listing", () => checkListedFiles("receipts", 2));
-it.each<[string, number]>([["removed", 2], ["repeated", 3], ["replaced", 1], ["hard-linked", 1], ["logout", 1]])("checks the boot log for %s", checkListedFiles);
+it("shuts down when a second receipt disappears after its first stat", () => checkListedFiles("staggered", 3));
+it.each<[string, number]>([["removed", 2], ["repeated", 3], ["replaced", 1]])("rechecks a %s boot log during shutdown", checkListedFiles);
+it.each(["hard-linked", "logout"])("keeps the strict boot log check for %s", scenario => checkListedFiles(scenario, 1));
 
 it.skipIf(process.platform === "win32").each([
   ["artifacts", "link-count", "evidence"],
