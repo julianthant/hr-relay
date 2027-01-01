@@ -98,6 +98,13 @@ function readForView(pauseWhenHidden: boolean, read: (view?: AbortController) =>
   return undefined;
 }
 
+function observeCatalog(adapter: ReturnType<typeof createSpreadsheetWiringAdapter>, pauseWhenHidden: boolean) {
+  if (pauseWhenHidden) return observeVisibleRead(adapter.loadCatalog);
+  const view = new AbortController();
+  void adapter.loadCatalog(view);
+  return () => view.abort();
+}
+
 export function useSpreadsheetWiringAdapter(enabled: boolean, selectedId: string | null,
   { showCatalog = false, loadList = true, pauseWhenHidden = false }: LibraryDemand = {}) {
   const client = useDashboardClient();
@@ -110,7 +117,7 @@ export function useSpreadsheetWiringAdapter(enabled: boolean, selectedId: string
     void adapter.list();
   }, [adapter, enabled, loadList, authority, pauseWhenHidden]);
   useEffect(() => {
-    if (enabled && showCatalog) return readForView(pauseWhenHidden, adapter.loadCatalog);
+    if (enabled && showCatalog) return observeCatalog(adapter, pauseWhenHidden);
   }, [adapter, enabled, showCatalog, authority, pauseWhenHidden]);
   useEffect(() => {
     if (enabled && selectedId !== null) return readForView(pauseWhenHidden, view => adapter.open(selectedId, view));

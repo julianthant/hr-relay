@@ -59,30 +59,34 @@ async function requestOpen(library: SpreadsheetLibrary, id: string | null, signa
   }
 }
 
-function startOpen(library: SpreadsheetLibrary, id: string | null, view?: AbortController): Promise<void> {
+type PendingOpen = NonNullable<SpreadsheetLibrary['pendingOpen']>;
+
+async function waitForOpen(library: SpreadsheetLibrary, id: string | null, view: AbortController, held: PendingOpen): Promise<void> {
   const authority = library.readAuthority;
+  await held.result;
+  if (view.signal.aborted || library.readAuthority !== authority) return;
+  if (id !== held.id || held.replaced) await openFile(library, id, view);
+}
+
+function startOpen(library: SpreadsheetLibrary, id: string | null, view?: AbortController): Promise<void> {
   const interrupt = view ? new AbortController() : undefined;
   const signal = view && interrupt ? AbortSignal.any([view.signal, interrupt.signal]) : undefined;
   const result = requestOpen(library, id, signal).finally(() => {
     if (library.pendingOpen?.result === result) library.pendingOpen = undefined;
   });
-  library.pendingOpen = { result, view, id, interrupt };
-  if (!view || !interrupt) return result;
-  return result.then(() => {
-    if (interrupt.signal.aborted && !view.signal.aborted && library.readAuthority === authority) return openFile(library, id, view);
-  });
+  const held: PendingOpen = { result, view, id, interrupt, replaced: false };
+  library.pendingOpen = held;
+  return view ? waitForOpen(library, id, view, held) : result;
 }
 
 export function openFile(library: SpreadsheetLibrary, id: string | null, view?: AbortController): Promise<void> {
-  const held = library.pendingOpen, authority = library.readAuthority;
-  if (view && held && !held.view && id !== null) {
-    if (held.id === id) return held.result;
-    return held.result.then(() => {
-      if (!view.signal.aborted && library.readAuthority === authority) return openFile(library, id, view);
-    });
+  const held = library.pendingOpen;
+  if (view && held && !held.view && id !== null) return waitForOpen(library, id, view, held);
+  if (held) {
+    held.replaced = true;
+    if (view) held.view?.abort();
+    else held.interrupt?.abort();
   }
-  if (!view && held && held.id !== id) held.interrupt?.abort();
-  else held?.view?.abort();
   return startOpen(library, id, view);
 }
 

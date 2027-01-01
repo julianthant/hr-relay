@@ -481,7 +481,12 @@ it('resumes the selected preview when another action replaces its joined open', 
 
 const startCatalog = (host: HTMLElement) => host.querySelector('output[aria-label="Start catalog"]')?.textContent;
 
-it.each(['Settings', 'Start'] as const)('shares a pending workbook catalog when %s joins first', first =>
+it.each([
+  { first: 'Settings', remaining: 'Start' },
+  { first: 'Settings', remaining: 'Settings' },
+  { first: 'Start', remaining: 'Settings' },
+  { first: 'Start', remaining: 'Start' },
+])('shares the pending workbook catalog when $first joins first and $remaining stays open', ({ first, remaining }) =>
   withSpreadsheetView(async ({ host, sent, mount, show, hold }) => {
     await show('visible');
     const held = hold();
@@ -490,12 +495,16 @@ it.each(['Settings', 'Start'] as const)('shares a pending workbook catalog when 
     assert.deepEqual(sent.map(entry => entry.path).sort(), catalogReads);
     assert.equal(startCatalog(host), 'Waiting');
     const group = sent.filter(entry => entry.path !== `${BASE}/list`);
-    await mount(false, false, true);
+    await mount(remaining === 'Settings', false, remaining === 'Start');
     assert.ok(group.every(entry => entry.signal?.aborted === false));
     held.detach();
     await held.release();
-    await vi.waitFor(() => assert.equal(startCatalog(host), 'Ready'));
+    if (remaining === 'Start') await vi.waitFor(() => assert.equal(startCatalog(host), 'Ready'));
+    else await vi.waitFor(() => assert.ok(row(host, 'First fixture.xlsx')));
     await mount(true, false, true);
-    await vi.waitFor(() => assert.ok(row(host, 'First fixture.xlsx')));
+    await vi.waitFor(() => {
+      assert.equal(startCatalog(host), 'Ready');
+      assert.ok(row(host, 'First fixture.xlsx'));
+    });
     assert.deepEqual(sent.filter(entry => entry.path !== `${BASE}/list`), group);
   }));

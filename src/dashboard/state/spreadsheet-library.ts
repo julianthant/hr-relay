@@ -18,10 +18,8 @@ type LibrarySnapshot = { files: readonly RegisteredSpreadsheet[]; loading: boole
   catalogLoading: boolean; catalogRefreshing: boolean; catalogError: string; catalogReadFailed: boolean;
   pendingLibraries: readonly string[]; pendingTypes: readonly WorkbookType[] };
 export type CatalogRead = { state: 'ready'; catalog: readonly WorkbookLibraryEntry[] } | { state: 'failed'; error: unknown };
-type CatalogFetch = {
-  result: Promise<CatalogRead>; pending: boolean;
-  join: (signal?: AbortSignal) => void; retain: () => void; cancelPassive: () => void;
-};
+type CatalogDemand = { join: (signal?: AbortSignal) => void; retain: () => void; cancelPassive: () => void };
+type CatalogFetch = CatalogDemand & { result: Promise<CatalogRead>; pending: boolean };
 export type CatalogRefresh = CatalogRead & { readonly types: readonly WorkbookType[] | undefined };
 export type OriginStatus = 'Attached' | 'Generated' | 'Updated';
 
@@ -43,9 +41,9 @@ export interface SpreadsheetLibrary {
   listed: boolean;
   pendingList?: WorkbookRead<void>;
   opening: number;
-  pendingOpen?: WorkbookRead<void> & { id: string | null; interrupt?: AbortController };
+  pendingOpen?: WorkbookRead<void> & { id: string | null; interrupt?: AbortController; replaced: boolean };
   catalogRequest: number;
-  pendingCatalog?: WorkbookRead<CatalogRefresh | undefined>;
+  pendingCatalog?: CatalogDemand & { result: Promise<CatalogRefresh | undefined> };
   catalogRead?: CatalogFetch;
 }
 
@@ -147,7 +145,7 @@ export function resetLibraryReads(library: SpreadsheetLibrary, authority: object
   library.pendingOpen?.view?.abort();
   library.pendingOpen = undefined;
   library.catalogRequest++;
-  library.pendingCatalog?.view?.abort();
+  library.pendingCatalog?.cancelPassive();
   library.pendingCatalog = undefined;
   library.catalogRead = undefined;
 

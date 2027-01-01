@@ -126,11 +126,17 @@ async function requestCatalog(library: SpreadsheetLibrary, force: boolean, signa
 }
 
 function startCatalog(library: SpreadsheetLibrary, force: boolean, view?: AbortController): Promise<CatalogRefresh | undefined> {
-  library.pendingCatalog?.view?.abort();
-  const result = requestCatalog(library, force, view?.signal).finally(() => {
-    if (library.pendingCatalog?.result === result) library.pendingCatalog = undefined;
+  library.pendingCatalog?.cancelPassive();
+  const controller = view ? new AbortController() : undefined;
+  const drop = () => { if (library.pendingCatalog === pending) library.pendingCatalog = undefined; };
+  const demand = catalogDemand(controller, drop);
+  const result = requestCatalog(library, force, controller?.signal).finally(() => {
+    demand.retain();
+    drop();
   });
-  library.pendingCatalog = { result, view };
+  const pending = { result, ...demand };
+  library.pendingCatalog = pending;
+  demand.join(view?.signal);
   return result;
 }
 
@@ -140,7 +146,10 @@ export function refreshCatalog(library: SpreadsheetLibrary, force = true): Promi
 
 export function loadCatalog(library: SpreadsheetLibrary, view?: AbortController): Promise<CatalogRefresh | undefined> | undefined {
   const { pendingCatalog: held, snapshot } = library;
-  if (held && !held.view?.signal.aborted && (view || !held.view)) return held.result;
+  if (held) {
+    held.join(view?.signal);
+    return held.result;
+  }
   if (snapshot.compatibility === undefined || snapshot.typesError) {
     const force = Boolean(snapshot.catalogError) && library.catalogRead?.pending !== true;
     return startCatalog(library, force, view);
