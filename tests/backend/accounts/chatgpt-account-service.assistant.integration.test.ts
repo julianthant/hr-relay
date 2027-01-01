@@ -163,14 +163,18 @@ it("a page close while the catalog body is read is a cancellation and leaves the
   const f = await chatGptFixture(undefined, profiles.create), entered = Promise.withResolvers<void>(), abort = new AbortController();
   try {
     await f.connected();
-    // As the native fetch does: an aborted request errors its body with the signal's reason.
+    let bodyFailure: unknown;
     let calls = 0, pulls = 0;
     f.setModelsHook(init => calls++ > 0 ? Promise.resolve(Response.json({ models: [{ slug: request.model, display_name: "Sol", visibility: "list" }] })) : Promise.resolve(new Response(new ReadableStream<Uint8Array>({ start(controller) {
-      init?.signal?.addEventListener("abort", () => { controller.error(init.signal?.reason); }, { once: true });
+      init?.signal?.addEventListener("abort", () => {
+        bodyFailure = init.signal?.reason;
+        controller.error(bodyFailure);
+      }, { once: true });
     }, pull(controller) { if (pulls++ === 0) controller.enqueue(new TextEncoder().encode('{"models":[')); else entered.resolve(); } }, { highWaterMark: 0 }), { headers: { "content-type": "application/json" } })));
     const catalog = f.service.listAssistantModels(abort.signal);
     await entered.promise; abort.abort();
     await assert.rejects(catalog, { code: "CHATGPT_OCR_CANCELLED" });
+    assert.equal(bodyFailure, abort.signal.reason);
     assert.deepEqual((await f.service.listAssistantModels()).catalog.models.map(model => model.slug), [request.model]);
     assert.equal(f.service.readAccount().state, "connected");
   } finally { await f.cleanup(); }
@@ -360,7 +364,6 @@ it('selection catalog access preserves explicit consent and model availability g
   } finally { await f.cleanup(); }
 });
 
-// The fixture holds an unreleased reader on purpose and is never cleaned up.
 const retainedFixtures = new Set<Awaited<ReturnType<typeof chatGptFixture>>>();
 it('retains an unsettled catalog reader and prevents later selection requests', async () => {
   const f = await chatGptFixture(); retainedFixtures.add(f);
