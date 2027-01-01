@@ -277,6 +277,33 @@ describe("automatic Run capacity", () => {
     assertLaunchRetry(h, run, request, commands.startupPending);
   });
 
+  it("settles a failed single launch when the second stopped worker was not needed", async () => {
+    const h = await openControlHarness({ ready: false });
+    const planned = planWorkers(h, 2);
+    await vi.waitFor(() => assert.equal(h.children.length, 2));
+    for (const child of h.children) child.ready();
+    const roster = await planned;
+    assert.equal(roster.length, 2);
+    for (const child of h.children) child.exit(null, "SIGKILL");
+    for (const member of roster) await waitForWorkerExit(h, member.workerId);
+    const commands = launchCommands(h);
+    const { request } = dashboardLaunch(h);
+    assert.equal((await replyWhileStartupHeld(h, commands, request)).state, "applied");
+    await vi.waitFor(() => assert.equal(h.children.length, 3));
+    h.clock.advanceMonotonic(60_000);
+    for (const entry of h.scheduler.pending()) entry.fire();
+    await waitForStartupSettled(h);
+    assert.deepEqual(h.children[2]?.kills, ["SIGKILL"]);
+    assert.equal(h.children.length, 3);
+    const { runs, workerSlots } = h.database.authority;
+    assert.deepEqual(workerSlots.active(WORKFLOW).map(slot => slot.workerId), roster.map(member => member.workerId));
+    const [run] = runs.listByWorkflow(WORKFLOW);
+    assert.ok(run?.lifecycle.state === "terminal");
+    assert.deepEqual(run.lifecycle.launchFailure, { commandId: request.commandId, queuedVersion: 1, reason: "ready-timeout" });
+    assert.equal(run.claimGeneration, 0);
+    assertLaunchRetry(h, run, request, commands.startupPending);
+  });
+
   it("records a later failed launch after a different member was removed and settled", async () => {
     const h = await openControlHarness({ ready: false, reply: () => ({ state: "done", result: { closed: true } }) });
     const planned = planWorkers(h, 2);

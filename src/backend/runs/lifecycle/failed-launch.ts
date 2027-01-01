@@ -16,7 +16,7 @@ type Terminal = Extract<RunRecord["lifecycle"], { state: "terminal" }>;
 export type LaunchFailure = Readonly<{
   submitted: SubmittedStart;
   candidates: readonly RunRecord[];
-  members: readonly WorkerSlotRecord[];
+  roster: readonly WorkerSlotRecord[];
   reason: NonNullable<Terminal["launchFailure"]>["reason"];
 }>;
 
@@ -41,12 +41,12 @@ function eligible(run: RunRecord, repositories: AuthorityRepositories, workflow:
     && repositories.dependencies.readiness(runId, "join").state === "ready";
 }
 
-export function settleFailedLaunch({ repositories, journal, now }: Settlement, { submitted, candidates, members, reason }: LaunchFailure) {
+export function settleFailedLaunch({ repositories, journal, now }: Settlement, { submitted, candidates, roster, reason }: LaunchFailure) {
   if (repositories.runs.admission().state !== "open") return;
   const { request: { commandId, target } } = submitted;
   const slots = repositories.workerSlots.active(target.workflowId);
-  if (slots.length === 0 || slots.length !== members.length || slots.some(slot => slot.paused
-    || !members.some(member => member.workerId === slot.workerId && member.updatedAt === slot.updatedAt && member.poolIndex === slot.poolIndex)
+  if (slots.length === 0 || slots.length !== roster.length || slots.some(slot => slot.paused
+    || !roster.some(member => member.workerId === slot.workerId && member.updatedAt === slot.updatedAt && member.poolIndex === slot.poolIndex)
     || repositories.runs.listByWorker(slot.workerId).length !== 0)) return;
   const queued = new Set(candidates.filter(run => run.version === 1).map(run => run.envelope.runId));
   for (const runId of createdByStart(repositories, submitted)) {
