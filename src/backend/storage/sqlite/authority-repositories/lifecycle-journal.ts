@@ -6,10 +6,10 @@ import { canonicalJsonStringify } from "../../../../rules/validation/canonical-j
 import { sqliteChanges } from "../authority-connection.js";
 import type { AuthorityRepositories } from "../authority-repositories.js";
 import { commandFromRow } from "../command-record-row.js";
-import { hasCompetingWriteTransition } from "./lifecycle-command-lookups.js";
+import { MissingRunPauseAuditError } from "../authority-errors.js";
 import { CanonicalPauseRequestSchema } from "../run-store-contracts.js";
 import type { AuthorityConnection, AuthorityDelegationOperations, AuthorityNativeOperations, LifecycleLookupRow, RunResultRead } from "./connection.js";
-type JournalConnection = Pick<AuthorityConnection, "assertCommandIdentity" | "authorityWrite" | "parseNativeRow" | "prepare" | "projectedLifecycleRows"
+type JournalConnection = Pick<AuthorityConnection, "assertCommandIdentity" | "authorityWrite" | "hasCompetingWriteTransition" | "parseNativeRow" | "prepare" | "projectedLifecycleRows"
   | "readDelegationInvocations" | "readProjectedAudit" | "readProjectedCommand" | "readRecord" | "revisionRows" | "runRevisions"> & Readonly<{
   runQueries: Pick<AuthorityConnection["runQueries"], "historyOwned">; delegation: Pick<AuthorityDelegationOperations, "authenticateDelegationDependency" | "lifecycleJournal">;
   nativeOperations: Pick<AuthorityNativeOperations, "insertNativeCommand" | "readDelegationRefreshCommands" | "readRunSettlementRow" | "settleNativeCommand">;
@@ -32,11 +32,11 @@ function findAuditByCommand(connection: JournalConnection, commandId: string) {
     return row === undefined ? undefined : connection.parseNativeRow("command_audits", row, AuthorityCommandAuditRecordSchema);
   });
 }
-function auditOfCommand(connection: JournalConnection, command: LifecycleCommand): LifecycleAudit | undefined {
+function auditOfCommand(connection: JournalConnection, command: LifecycleCommand, pauseRunId?: string): LifecycleAudit | undefined {
   const audit = findAuditByCommand(connection, command.commandId);
-  if (audit === undefined || !("kind" in audit) || audit.kind !== "run-lifecycle"
-    || canonicalJsonStringify(audit.request) !== canonicalJsonStringify(command)) return undefined;
-  return audit;
+  if (audit === undefined && pauseRunId !== undefined) throw new MissingRunPauseAuditError(pauseRunId);
+  return audit !== undefined && "kind" in audit && audit.kind === "run-lifecycle"
+    && canonicalJsonStringify(audit.request) === canonicalJsonStringify(command) ? audit : undefined;
 }
 function assertInterruptUnambiguous(connection: JournalConnection, audit: LifecycleAudit, previousRow: unknown): void {
   const other = findAuditByCommand(connection, lifecycleCommandFromRow(previousRow).commandId);
@@ -57,7 +57,7 @@ function findInterrupt(connection: JournalConnection, operation: "pause" | "resu
       .sort(lifecycleVersionOrder).slice(0, 2).map(entry => entry.row);
   const row = rows[0];
   if (row === undefined) return undefined;
-  const audit = auditOfCommand(connection, lifecycleCommandFromRow(row));
+  const audit = auditOfCommand(connection, lifecycleCommandFromRow(row), operation === "pause" ? id : undefined);
   if (audit === undefined
     || z.object({ outcome_json: z.string() }).parse(row).outcome_json !== canonicalJsonStringify(audit)) throw new Error(`run-${operation}-audit-unavailable`);
   if (rows[1] !== undefined) assertInterruptUnambiguous(connection, audit, rows[1]);
@@ -283,7 +283,7 @@ export function createLifecycleJournalRepository(connection: JournalConnection):
     findRunOrigin: (runId: string) => findRunOrigin(connection, runId),
     claimVersions: (runId: string) => revisionsOf(connection, runId).filter(row => row.operation === "claim-next").map(row => row.version),
     runRevisions: (runId: string) => revisionsOf(connection, runId),
-    hasCompetingWriteTransition: (runId: string, current: Readonly<{ commandId: string; version: number }>) => hasCompetingWriteTransition(connection, runId, current),
+    hasCompetingWriteTransition: connection.hasCompetingWriteTransition,
     findRunRevision: (runId: string, version: number, pausedBefore?: boolean) => findRunRevision(connection, runId, PositiveIntSchema.parse(version), pausedBefore),
     findGatePark: (runId: string, gateId: string, throughVersion: number) => findGatePark(connection, runId, gateId, throughVersion),
     findCancellation: (runId: string) => findCancellation(connection, runId),

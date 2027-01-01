@@ -185,7 +185,9 @@ it.each(["attempting", "parked"] as const)("skips a settled system pause whose d
   assert.equal(f.database.authority.lifecycleJournal.findRunResume(runId), undefined);
 });
 
-it.each(["recheck-write", "resolve-write-absent"] as const)("resumes an eligible sibling when a %s answer lost its shutdown Pause revision", async type => {
+it.each((["recheck-write", "resolve-write-absent"] as const).flatMap(type =>
+  (["audit", "command and audit"] as const).map(missing => [type, missing] as const)))(
+  "resumes an eligible sibling when a %s answer lost its shutdown Pause %s", async (type, missing) => {
   const h = await writes.roundTrip();
   await h.park();
   const intent = writes.parkedIntent(h.database);
@@ -211,11 +213,13 @@ it.each(["recheck-write", "resolve-write-absent"] as const)("resumes an eligible
   {
     using raw = new DatabaseSync(h.profile.path);
     editStoredProof(raw, "command_audits_retained", "DELETE FROM command_audits WHERE command_id=?", [held.pause.commandId]);
-    editStoredProof(raw, undefined, "DELETE FROM commands WHERE id=?", [held.pause.commandId]);
+    if (missing === "command and audit") editStoredProof(raw, undefined, "DELETE FROM commands WHERE id=?", [held.pause.commandId]);
   }
   const { database, resume } = h.restart();
   const { authority } = database;
-  assert.equal(authority.lifecycleJournal.findRunRevision(WRITE_FIXTURE_RUN_ID, held.version), undefined);
+  const pauseRevision = authority.lifecycleJournal.findRunRevision(WRITE_FIXTURE_RUN_ID, held.version);
+  assert.equal(pauseRevision?.commandId, missing === "audit" ? held.pause.commandId : undefined);
+  if (missing === "audit") assert.throws(() => authority.lifecycleJournal.findRunPause(WRITE_FIXTURE_RUN_ID, held.version), /run-pause-audit-unavailable/u);
   assert.deepEqual(database.custody.readProfileResourceCustody().recordedEndingWriteAttempts,
     [{ runId: intent.runId, writeIntentId: intent.writeIntentId, currentAttemptId: intent.currentAttemptId }]);
   const lifecycle = testRunService(database, h.clock);
@@ -225,6 +229,8 @@ it.each(["recheck-write", "resolve-write-absent"] as const)("resumes an eligible
   assert.throws(() => resumeSystemPausedRuns(database, {
     resumePaused: () => ({ state: "refused", refusal: { reason: "policy-refused" } }),
   }), /run lifecycle policy-refused/u);
+  const storageError = new Error("run-pause-audit-unavailable");
+  assert.throws(() => resumeSystemPausedRuns(database, { resumePaused: () => { throw storageError; } }), error => error === storageError);
   resumeSystemPausedRuns(database, lifecycle);
   assert.deepEqual(h.world.events, events);
   assert.equal(authority.runs.get(healthy)?.pause, undefined);

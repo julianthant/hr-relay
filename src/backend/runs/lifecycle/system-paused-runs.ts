@@ -1,5 +1,6 @@
 import { startupResumeCommandId } from "../../../rules/commands/lifecycle-command-id.js";
 import { interruptTransition } from "../../../rules/runs/run-interrupt.js";
+import { MissingRunPauseAuditError } from "../../storage/sqlite/authority-errors.js";
 import type { AuthorityDatabase } from "../../storage/sqlite/authority-database.js";
 import type { AuthorityRepositories } from "../../storage/sqlite/authority-repositories.js";
 import { captureDelegationResume } from "../../storage/sqlite/delegation-retry-lineage.js";
@@ -21,16 +22,25 @@ export function resumeSystemPausedRuns(database: Pick<AuthorityDatabase, "withAu
     for (const run of repositories.runs.listByPauseState("paused")) {
       const { pause, envelope: { runId }, version } = run;
       if (pause?.state !== "paused" || pause.origin !== "shutdown" || interruptTransition(run, { kind: "resume" }).state === "refused") continue;
-      if (repositories.writeIntents.listByRun(runId).some(intent => intent.status === "attempting" || intent.status === "parked")) {
+      const pendingWrite = repositories.writeIntents.listByRun(runId).some(intent => intent.status === "attempting" || intent.status === "parked");
+      if (pendingWrite) {
         counts ??= unresolvedAttemptCounts(repositories.writeIntents.listForShutdown());
         const attempts = counts;
         const proof = readWriteAudit(() => shutdownAnswer(repositories, run, attempts));
         if (proof.state === "audit-mismatch" || proof.value === undefined) continue;
       }
       if (captureDelegationResume(repositories, runId)?.length !== 0) continue;
-      const outcome = lifecycle.resumePaused({ commandId: startupResumeCommandId(runId, version), runId, expectedVersion: version });
-      if (outcome.state === "refused" && outcome.refusal.reason === "unresolved-write") continue;
-      requireLifecycleApplied(outcome);
+      resumeCandidate(lifecycle, runId, version, pendingWrite);
     }
   });
+}
+
+function resumeCandidate(lifecycle: Pick<RunRecordService, "resumePaused">, runId: string, version: number, pendingWrite: boolean) {
+  try {
+    const outcome = lifecycle.resumePaused({ commandId: startupResumeCommandId(runId, version), runId, expectedVersion: version });
+    if (outcome.state === "refused" && outcome.refusal.reason === "unresolved-write") return;
+    requireLifecycleApplied(outcome);
+  } catch (error) {
+    if (!(pendingWrite && error instanceof MissingRunPauseAuditError && error.runId === runId)) throw error;
+  }
 }
