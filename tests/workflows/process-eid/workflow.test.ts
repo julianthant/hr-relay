@@ -104,7 +104,7 @@ it.each([
   ["Anne-Marie Lee", "Anne Lee", "different"],
   ["Anne-Marie Lee", "Marie Anne Lee", "different"],
   ["Anne-Marie Lee", "Anne Marie Smith", "different"],
-  ["Anne-Marie Lee", "Anne Marie Lee Smith", "different"],
+  ["Anne-Marie Lee", "Anne Marie Lee Sampleworker", "different"],
   ["Anne-Marie Lee", "Anne Marie-Lee", "different"],
   ["Anne-Marie", "Anne Marie", "different"],
   ["Jo O'Brien", "Jo Brien", "similar"],
