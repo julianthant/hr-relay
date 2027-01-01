@@ -82,9 +82,11 @@ the identifier in their existing request metadata. An enqueue whose delivery out
 verified by readback before any later send. If the earlier message was received and the text,
 attachments and spreadsheet files match, even after a run or approval change, Relay counts that
 message as sent, clears the draft and sends nothing twice. Spreadsheets are
-saved to the library and never become message attachments. Attaching a file checks only its type
-and size. Send uploads the files, then sends the message. If an attached file is missing, Relay keeps
-my message and marks the file. I remove or replace it before sending again.
+saved to the library and never become message attachments. Relay checks the original attachments
+when I press Send, including files it uploaded on an earlier attempt. When every file is readable,
+Relay uploads the needed copies and sends the message. If a file is missing, Relay keeps my draft
+and marks the file before uploading anything. I remove or replace it before sending again.
+A receipt for the same draft can still confirm an earlier send if the original file has gone missing.
 A file refused before it became an attachment stays out of the message. The send carries a mark
 that a file was left out, without its name, and the model never sees the mark. From that message on, the Assistant
 reads only files sent with it or after it, and a new start never takes an earlier PDF instead.

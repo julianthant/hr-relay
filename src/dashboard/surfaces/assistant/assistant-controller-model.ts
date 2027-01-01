@@ -88,7 +88,9 @@ function useListReads(history: AssistantHistory | undefined, toast: Binding["toa
 
 function useChatReads(controller: Controller, chatId: string, served: Readonly<{ history: AssistantHistory | undefined; reads: boolean; open: boolean; rows: RowStore | undefined }>): void {
   const { history, reads, open, rows } = served;
-  const start = useMemo(() => createChatReads({ chatId, snapshot: controller.snapshot, subscribe: controller.subscribe, responsePending: controller.responsePending, timer: chatTimer, takeFresh: () => history?.takeFresh(chatId),
+  const start = useMemo(() => createChatReads({
+    chatId, snapshot: controller.snapshot, subscribe: controller.subscribe, responsePending: controller.responsePending,
+    timer: chatTimer, takeFresh: () => history?.takeFresh(chatId),
     read: signal => readWithDeadline(current => controller.followQueue(current), 'DASHBOARD_READ_FAILED', undefined, signal),
   }), [controller, chatId, history]);
   useEffect(() => reads ? start(open, rows) : undefined, [start, reads, open, rows]);
