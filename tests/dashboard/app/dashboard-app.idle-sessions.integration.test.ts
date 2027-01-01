@@ -7,6 +7,7 @@ import { CommandExecutor } from "../../../src/dashboard/app/commands/command-exe
 import { serverLocalDay } from "../../../src/dashboard/surfaces/shell/date-navigation-model.js";
 import { IDLE_REFRESH_MS } from "../../../src/dashboard/surfaces/sessions/session-idle-model.js";
 import { CommandRequestSchema } from "../../../src/rules/commands/commands.js";
+import { systemClock } from "../../../src/rules/time/clock.js";
 import { createDashboardAppMount } from "../../support/helpers/dashboard/dashboard-app-mount.js";
 import { loadLazyPages } from "../../support/helpers/dashboard/lazy-pages.js";
 import { createRunJourneyWorld } from "../../support/helpers/dashboard/run-journey-world.js";
@@ -14,7 +15,6 @@ import { EXECUTOR_EID } from "../../support/helpers/executor-sessions.js";
 
 const world = createRunJourneyWorld();
 const screen = createDashboardAppMount();
-const serverTime = "2026-12-22T18:30:00.000Z";
 afterEach(async () => {
   await screen.dispose();
   vi.restoreAllMocks();
@@ -80,14 +80,15 @@ async function confirmedRefresh(relay: Awaited<ReturnType<typeof world.open>>, a
     return entry?.settlement && entry.settlement.type !== "incomplete" ? entry : undefined;
   }, "the idle refresh to settle");
   assert.ok(attempt.settlement?.type === "fulfilled");
-  assert.equal(attempt.settlement.value.kind, "confirmed");
+  const outcome = attempt.settlement.value;
+  assert.equal(outcome.kind, "confirmed", JSON.stringify(outcome));
   assert.equal(attempt.settlement.value.commandId, attempt.command.commandId);
   const recorded = await relay.client.workerCommandResult(attempt.command.commandId);
   assert.ok(recorded.state === "recorded" && recorded.result.state === "applied");
   const serverAfter = (await relay.client.bootstrap()).serverClock.now;
   const { requestedAt } = recorded.request;
   assert.ok(Date.parse(serverBefore) <= Date.parse(requestedAt) && Date.parse(requestedAt) <= Date.parse(serverAfter), "the recorded request uses the server clock");
-  assert.equal(requestedAt, serverTime);
+  assert.equal(requestedAt, serverBefore);
   assert.ok(Date.parse(attempt.command.requestedAt) > Date.parse(requestedAt), "the client clock advances beyond the pinned server time");
   assert.equal(attempt.command.source, "dashboard-sessions");
   assert.deepEqual(recorded.request, { ...attempt.command, source: "dashboard", requestedAt });
@@ -95,6 +96,7 @@ async function confirmedRefresh(relay: Awaited<ReturnType<typeof world.open>>, a
 }
 
 it("defers idle refresh through closing, collapsing and hiding Sessions, then refreshes once when visible and open", async () => {
+  const serverTime = systemClock.now().toISOString();
   const relay = await world.open(undefined, serverTime);
   const runId = await relay.start("person-lookup", { mode: "search", emplId: EXECUTOR_EID,
     crmCheck: false, keepNonHdh: false, includeCrmDates: false });
@@ -115,6 +117,7 @@ it("defers idle refresh through closing, collapsing and hiding Sessions, then re
   await time.beyondDeadline();
   assert.equal(attempts().length, 0);
   const beforeReopen = (await relay.client.bootstrap()).serverClock.now;
+  assert.equal(beforeReopen, serverTime);
   await toggle();
   const first = await confirmedRefresh(relay, attempts, 0, beforeReopen);
   await relay.waitFor(idleRing, "the refreshed worker's rearmed ring");
@@ -132,6 +135,7 @@ it("defers idle refresh through closing, collapsing and hiding Sessions, then re
   assert.ok(sessions());
   assert.equal(attempts().length, 1);
   const beforeReveal = (await relay.client.bootstrap()).serverClock.now;
+  assert.equal(beforeReveal, serverTime);
   const reply = holdRefreshReply();
   try {
     await time.setVisibility("visible");
