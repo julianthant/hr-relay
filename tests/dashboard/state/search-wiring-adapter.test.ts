@@ -316,13 +316,19 @@ it.each([
 ] as const)("keeps the loaded rows after a next page %s and retries its cursor once", async (_failure, failedPage) => {
   const retried = Promise.withResolvers<ReturnType<typeof page>>();
   const requests: (string | undefined)[] = [];
-  const search = mountSearch(async ({ cursor: requestedCursor }) => {
+  const search = mountSearch(({ cursor: requestedCursor }) => {
     requests.push(requestedCursor);
-    if (requestedCursor === undefined) return page(1, true);
-    return requests.length === 2 ? failedPage() : retried.promise;
+    if (requestedCursor === undefined) return Promise.resolve(page(1, true));
+    return requests.length === 2 ? failed : retried.promise;
   });
   await search.show("");
-  await act(async () => search.data().more?.());
+  const more = search.data().more, failed = failedPage();
+  await act(async () => {
+    more?.();
+    await failed.then(() => undefined, () => undefined);
+    assert.equal(search.data().more, more);
+    more?.();
+  });
   assert.deepEqual(search.ids(), [result(1).runId]);
   assert.equal(search.data().more, undefined);
   const retry = search.data().retryMore;
@@ -333,7 +339,12 @@ it.each([
     retry();
   });
   assert.deepEqual(requests, [undefined, cursor, cursor]);
-  await act(async () => retried.resolve(page(2)));
+  await act(async () => {
+    retried.resolve(page(2));
+    await retried.promise.then(() => undefined);
+    assert.equal(search.data().retryMore, retry);
+    retry();
+  });
   await act(async () => retry());
   assert.deepEqual(requests, [undefined, cursor, cursor]);
   assert.deepEqual(search.ids(), [result(1).runId, result(2).runId]);

@@ -123,12 +123,12 @@ export function useSearchWiring({ client, enabled, query, today, epoch, workflow
   const active = useRef({ request, settled });
   active.current = { request, settled };
   const reading = useRef<AbortController | undefined>(undefined);
-  const paging = useRef(false);
+  const requestedPage = useRef<typeof settled>(undefined);
   useEffect(() => {
     if (!enabled) return;
     const controller = new AbortController();
     reading.current = controller;
-    paging.current = false;
+    requestedPage.current = undefined;
     return scheduleSearch(controller, () => {
       void readSearchSnapshot(client, workspaceSearchQuery(query, workflows), controller.signal).then(snapshot => {
         if (active.current.request !== request || controller.signal.aborted) return;
@@ -141,17 +141,15 @@ export function useSearchWiring({ client, enabled, query, today, epoch, workflow
   const openable = useMemo(() => new Set(workflows.map(flow => flow.id)), [workflows]);
   const more = useCallback(() => {
     const current = settled;
-    if (current?.request !== active.current.request || current !== active.current.settled || current.snapshot?.cursor === undefined || paging.current) return;
+    if (current?.request !== active.current.request || current !== active.current.settled || current.snapshot?.cursor === undefined || requestedPage.current === current) return;
     const controller = reading.current;
     if (controller === undefined || controller.signal.aborted) return;
-    paging.current = true;
+    requestedPage.current = current;
     readMoreSearch(client, current.snapshot, controller.signal).then(snapshot => {
       if (active.current.request !== current.request || controller.signal.aborted) return;
-      paging.current = false;
       setSettled({ request: current.request, snapshot });
     }, () => {
       if (active.current.request !== current.request || controller.signal.aborted) return;
-      paging.current = false;
       setSettled({ ...current, more: "failed" });
     });
   }, [settled, client]);
