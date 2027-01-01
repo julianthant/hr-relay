@@ -11,8 +11,11 @@ import { createSpreadsheetWiringAdapter } from '../../../../src/dashboard/state/
 import { createHubAssistantSession } from '../../../../src/dashboard/surfaces/shell/hub-assistant-model.js';
 import { AssistantPanel } from '../../../../src/dashboard/surfaces/shell/assistant-panel.js';
 import type { AssistantFile } from '../../../../src/dashboard/surfaces/shell/assistant-panel-model.js';
+import { ChatGptAccountContext, type ChatGptAccountPort } from '../../../../src/dashboard/surfaces/settings/general/chatgpt-account-model.js';
+import type { AssistantAccessView } from '../../../../src/models/dashboard/chatgpt-account.js';
 import type { AssistantStageResult } from '../../../../src/models/dashboard/assistant.js';
 import { CatalogedError } from '../../../../src/models/failures/cataloged-error.js';
+import { assistantConnectedAccount } from '../../../support/fixtures/dashboard/assistant-connected-account.js';
 import { resultClient, type ScriptedReply } from '../../../support/helpers/dashboard/assistant-served-client.js';
 import { MeasurementFreeResizeObserver } from '../../../support/helpers/settings-storage-doctor-fixtures.js';
 
@@ -45,6 +48,9 @@ async function mountPanel(upload: (name: string) => Promise<AssistantStageResult
   const stopTurn = vi.fn(async () => undefined);
   const uploaded: string[] = [];
   const queued = vi.fn<Enqueue>(enqueue);
+  let choice: AssistantAccessView | undefined;
+  const account: ChatGptAccountPort = { ...assistantConnectedAccount, getAssistantAccess: () => choice };
+  const selectApiKey = () => { choice = { mode: 'api-key', apiKeyAvailable: true }; };
   const chat = createHubAssistantSession('chat', adapter);
   const other = createHubAssistantSession('other', adapter);
   chat.draft.retain({ text: 'Check these', files });
@@ -66,7 +72,8 @@ async function mountPanel(upload: (name: string) => Promise<AssistantStageResult
   const mounted = createRoot(host);
   root = mounted;
   const show = (away: boolean, canCompose = true) => act(async () =>
-    mounted.render(createElement(TooltipProvider, null, createElement(Harness, { key: String(away), away, canCompose }))));
+    mounted.render(createElement(ChatGptAccountContext.Provider, { value: account },
+      createElement(TooltipProvider, null, createElement(Harness, { key: String(away), away, canCompose })))));
   await show(false);
   const button = (label: string) => {
     const found = host.querySelector<HTMLButtonElement>(`button[aria-label="${label}"]`);
@@ -74,7 +81,7 @@ async function mountPanel(upload: (name: string) => Promise<AssistantStageResult
     return found;
   };
   const press = (label: string) => act(async () => { button(label).click(); });
-  return { host, button, press, toast, stopTurn, uploaded, queued, show, change };
+  return { host, button, press, toast, stopTurn, uploaded, queued, show, change, selectApiKey };
 }
 
 function fileStatus(removeButton: HTMLButtonElement) {
@@ -155,6 +162,29 @@ it.each([false, true])('keeps a staged draft when account access ends before dis
   await panel.show(false);
   await panel.press('Send message');
   await vi.waitFor(() => expect(panel.queued).toHaveBeenCalledTimes(Number(retry) + 1));
+});
+
+it('holds the draft when the live provider changes during staging before the panel renders it', async () => {
+  const entered = Promise.withResolvers<void>(), release = Promise.withResolvers<void>();
+  const panel = await mountPanel(async name => {
+    entered.resolve();
+    await release.promise;
+    return staged(name);
+  }, async () => undefined, null, [ready('report.pdf')]);
+  try {
+    await panel.press('Send message');
+    await entered.promise;
+    assert.deepEqual(panel.uploaded, ['report.pdf']);
+    panel.selectApiKey();
+  } finally { await act(async () => { release.resolve(); }); }
+  assert.equal(panel.queued.mock.calls.length, 0);
+  assert.equal(panel.host.querySelector('textarea')?.value, 'Check these');
+  assert.ok(panel.button('Remove attachment report.pdf'));
+
+  await panel.show(false);
+  await panel.press('Send message');
+  assert.equal(panel.queued.mock.calls.length, 1);
+  assert.deepEqual(panel.uploaded, ['report.pdf']);
 });
 
 it('settles a queue request already dispatched when account access ends', async () => {
