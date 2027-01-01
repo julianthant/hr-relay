@@ -185,6 +185,56 @@ it.each(["attempting", "parked"] as const)("skips a settled system pause whose d
   assert.equal(f.database.authority.lifecycleJournal.findRunResume(runId), undefined);
 });
 
+it.each(["recheck-write", "resolve-write-absent"] as const)("resumes an eligible sibling when a %s answer lost its shutdown Pause revision", async type => {
+  const h = await writes.roundTrip();
+  await h.park();
+  const intent = writes.parkedIntent(h.database);
+  const run = h.database.authority.runs.get(WRITE_FIXTURE_RUN_ID);
+  assert.ok(run?.lifecycle.state === "parked-write");
+  const target = { runId: WRITE_FIXTURE_RUN_ID, expectedVersion: run.version, writeIntentId: intent.writeIntentId, intentGeneration: intent.generation };
+  const answer = writes.resolutionCommand(type, target, {});
+  assert.equal(h.kernel.execute(answer).state, "applied");
+  const healthy = randomUUID();
+  h.enqueue(healthy, 2, undefined, true);
+  const service = testRunService(h.database, h.clock);
+  for (const runId of [WRITE_FIXTURE_RUN_ID, healthy]) {
+    const queued = h.database.authority.runs.get(runId);
+    assert.ok(queued);
+    requireLifecycleApplied(service.pause({ commandId: randomUUID(), runId, expectedVersion: queued.version, origin: "shutdown" }));
+  }
+  const held = h.database.authority.runs.get(WRITE_FIXTURE_RUN_ID);
+  assert.ok(held?.pause?.state === "paused");
+  const pending = writes.parkedIntent(h.database);
+  const attempts = h.database.authority.writeAttempts.listByIntent(intent.writeIntentId);
+  const audit = h.database.authority.commandAudits.findByCommand(answer.commandId);
+  assert.ok(audit);
+  {
+    using raw = new DatabaseSync(h.profile.path);
+    editStoredProof(raw, "command_audits_retained", "DELETE FROM command_audits WHERE command_id=?", [held.pause.commandId]);
+    editStoredProof(raw, undefined, "DELETE FROM commands WHERE id=?", [held.pause.commandId]);
+  }
+  const { database, resume } = h.restart();
+  const { authority } = database;
+  assert.equal(authority.lifecycleJournal.findRunRevision(WRITE_FIXTURE_RUN_ID, held.version), undefined);
+  assert.deepEqual(database.custody.readProfileResourceCustody().recordedEndingWriteAttempts,
+    [{ runId: intent.runId, writeIntentId: intent.writeIntentId, currentAttemptId: intent.currentAttemptId }]);
+  const lifecycle = testRunService(database, h.clock);
+  const { machine, admission, lifetime: lock } = h.profile;
+  reconcileStartupCrash({ database, machine, admission, lock, clock: h.clock, lifecycle });
+  const events = [...h.world.events];
+  resumeSystemPausedRuns(database, lifecycle);
+  assert.deepEqual(h.world.events, events);
+  assert.equal(authority.runs.get(healthy)?.pause, undefined);
+  assert.ok(authority.lifecycleJournal.findRunResume(healthy));
+  assert.deepEqual((await resume()).outcomes.map(outcome => outcome.runId), [healthy]);
+  assert.equal(authority.runs.get(healthy)?.lifecycle.state, "terminal");
+  assert.deepEqual(authority.runs.get(WRITE_FIXTURE_RUN_ID), held);
+  assert.equal(authority.lifecycleJournal.findRunResume(WRITE_FIXTURE_RUN_ID), undefined);
+  assert.deepEqual(authority.commandAudits.findByCommand(answer.commandId), audit);
+  assert.deepEqual(writes.parkedIntent(database), pending);
+  assert.deepEqual(authority.writeAttempts.listByIntent(intent.writeIntentId), attempts);
+});
+
 it("finishes a healthy run after restart while a damaged Mark as failed record stays paused", async () => {
   const h = await writes.roundTrip();
   h.world.afterCommitClickBeforeTaskSettlement = async () => { throw new Error("Save response lost"); };
