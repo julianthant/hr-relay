@@ -60,8 +60,10 @@ export function boundNaturalKey(node: Extract<RuntimeFlowNode, { kind: "transact
     commitInput = node.commit.uses.input.parse(node.commit.bind({ input, outputs }));
     key = keyOf(commitInput);
   } else {
-    try { commitInput = node.commit.bind({ input, outputs }); key = keyOf(commitInput); }
-    catch { throw new RerunRefusedError("schema-mismatch", "Rerun transaction source input is invalid"); }
+    try {
+      commitInput = node.commit.bind({ input, outputs });
+      key = keyOf(commitInput);
+    } catch { throw new RerunRefusedError("schema-mismatch", "Rerun transaction source input is invalid"); }
   }
   return { system, key, digest: deriveIdempotencyKeyDigest(system, key), commitInput };
 }
