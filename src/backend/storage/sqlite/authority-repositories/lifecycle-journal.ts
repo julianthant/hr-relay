@@ -6,6 +6,7 @@ import { canonicalJsonStringify } from "../../../../rules/validation/canonical-j
 import { sqliteChanges } from "../authority-connection.js";
 import type { AuthorityRepositories } from "../authority-repositories.js";
 import { commandFromRow } from "../command-record-row.js";
+import { hasCompetingWriteTransition } from "./lifecycle-command-lookups.js";
 import { CanonicalPauseRequestSchema } from "../run-store-contracts.js";
 import type { AuthorityConnection, AuthorityDelegationOperations, AuthorityNativeOperations, LifecycleLookupRow, RunResultRead } from "./connection.js";
 type JournalConnection = Pick<AuthorityConnection, "assertCommandIdentity" | "authorityWrite" | "parseNativeRow" | "prepare" | "projectedLifecycleRows"
@@ -282,6 +283,7 @@ export function createLifecycleJournalRepository(connection: JournalConnection):
     findRunOrigin: (runId: string) => findRunOrigin(connection, runId),
     claimVersions: (runId: string) => revisionsOf(connection, runId).filter(row => row.operation === "claim-next").map(row => row.version),
     runRevisions: (runId: string) => revisionsOf(connection, runId),
+    hasCompetingWriteTransition: (runId: string, current: Readonly<{ commandId: string; version: number }>) => hasCompetingWriteTransition(connection, runId, current),
     findRunRevision: (runId: string, version: number, pausedBefore?: boolean) => findRunRevision(connection, runId, PositiveIntSchema.parse(version), pausedBefore),
     findGatePark: (runId: string, gateId: string, throughVersion: number) => findGatePark(connection, runId, gateId, throughVersion),
     findCancellation: (runId: string) => findCancellation(connection, runId),
@@ -291,8 +293,7 @@ export function createLifecycleJournalRepository(connection: JournalConnection):
     findDelegationInvocation: (manifestId: string) => findDelegationInvocation(connection, manifestId),
     listDelegationAdmissions: (runId: string, claimGeneration: number) => listDelegationAdmissions(connection, runId, claimGeneration),
     findDelegationOwner: (runId: string, claimGeneration: number, throughVersion: number) => findDelegationOwner(connection, { runId, claimGeneration, throughVersion }),
-    insertCommand: (input: unknown) => insertCommand(connection, input),
-    getCommand: (commandId: string) => getCommand(connection, commandId),
+    insertCommand: (input: unknown) => insertCommand(connection, input), getCommand: (commandId: string) => getCommand(connection, commandId),
     insertAudit: (input: unknown) => insertAudit(connection, input),
     findAuditByCommand: (commandId: string) => findAuditByCommand(connection, commandId),
   });

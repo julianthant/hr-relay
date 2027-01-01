@@ -7,6 +7,10 @@ export function lifecycleCommandId(operation: string, identity: unknown) {
   return CommandIdSchema.parse(`${hash.slice(0, 8)}-${hash.slice(8, 12)}-4${hash.slice(13, 16)}-8${hash.slice(17, 20)}-${hash.slice(20, 32)}`);
 }
 
+export function startupResumeCommandId(runId: string, pausedVersion: number) {
+  return lifecycleCommandId("startup-resume", { runId, pausedVersion });
+}
+
 export function delegationInvocationCommandId(identity: Readonly<{ runId: string; attempt: number; nodeId: string;
   revision?: Readonly<{ previousInvocationCommandId: string; refreshCommandId: string; settlementCommandId: string }> }>) {
   const { runId, attempt, nodeId, revision } = identity;

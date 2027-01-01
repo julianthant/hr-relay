@@ -146,6 +146,11 @@ export function shutdownAnswer(repositories: AuthorityRepositories, run: RunReco
   const answers = repositories.commands.listRunWriteAnswers(run.envelope.runId);
   const answer = linkedShutdownAnswer(repositories, run, answers);
   if (answer === undefined || counts.get(answer.currentAttemptId) !== 1 || !latestAnswer(repositories, answer, answers)) return undefined;
+  const { commandId, expectedRunVersion } = answer.recheck;
+  const transition = { commandId: lifecycleCommandId("write-recheck", commandId), version: expectedRunVersion + 1 };
+  const { lifecycleJournal } = repositories;
+  if (lifecycleJournal.findRunRevision(answer.runId, transition.version)?.commandId !== transition.commandId
+    || lifecycleJournal.hasCompetingWriteTransition(answer.runId, transition)) return undefined;
   return answer;
 }
 

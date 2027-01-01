@@ -26,9 +26,12 @@ type LookupConnection = Pick<AuthorityConnection, "prepare"> & Readonly<{
   projectionOrder(): LookupOrder | undefined;
 }>;
 
-function readRows(connection: LookupConnection, order: LookupOrder, index: LookupIndex, key: string): readonly LifecycleLookupRow[] {
+function readRows(connection: Pick<AuthorityConnection, "prepare">, order: LookupOrder, index: LookupIndex | "write", key: string): readonly LifecycleLookupRow[] {
   const references = `FROM ${RUN_REFERENCES_TABLE} WHERE +table_name='commands'`;
-  const scope = index === "run"
+  const scope = index === "write"
+    ? `family='run-lifecycle' AND json_extract(request_json,'$.request.runId')=?
+        AND json_extract(request_json,'$.operation')='transition' AND json_type(request_json,'$.request.writeResolution') IS NOT NULL`
+    : index === "run"
     ? `+family='run-lifecycle' AND id IN (SELECT json_extract(row_key,'$[0]') ${references} AND run_id=?)
         AND ? IN (target_id,json_extract(request_json,'$.request.runId'),json_extract(outcome_json,'$.result.runId'),
           json_extract(request_json,'$.request.continuationOwner.runId'))`
@@ -58,10 +61,16 @@ function readRows(connection: LookupConnection, order: LookupOrder, index: Looku
         CROSS JOIN candidates ON candidates.id=position.command_id
         WHERE position.command_id IN (SELECT id FROM candidates)
         ORDER BY position.source,position.ordinal`;
-  return connection.prepare(sql).all(key, key).map(stored => {
+  return connection.prepare(sql).all(...(index === "write" ? [key] : [key, key])).map(stored => {
     const { lookup_json, ...row } = LookupRowSchema.parse(stored);
     return { ...LifecycleLookupSchema.parse(JSON.parse(lookup_json)), row };
   });
+}
+
+export function hasCompetingWriteTransition(connection: Pick<AuthorityConnection, "prepare">, runId: string,
+  { commandId, version }: Readonly<{ commandId: string; version: number }>) {
+  return readRows(connection, "commands", "write", runId).some(row => row.commandId !== commandId
+    && (row.version === null || row.expectedVersion === null || row.version >= version || row.expectedVersion >= version - 1));
 }
 
 const REVISION_OPERATIONS = JSON.stringify(["worker-transition", "transition", "pause", "resume", "requeue", "recover-crash", "claim-next", "renew-claim", "acknowledge-pause"]);

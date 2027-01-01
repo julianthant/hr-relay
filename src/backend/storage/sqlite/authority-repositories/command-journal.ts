@@ -69,13 +69,11 @@ export function createBulkReservationReads(connection: ReservationConnection): A
     forget(): void { held = undefined; },
   });
 }
-
 function assertReservedChildHasParent(connection: IdentityConnection, record: StoredCommand, parentCommandId?: string): void {
   if (connection.bulkReservations.parentsOf(record.commandId).some(parentId => parentId !== parentCommandId)) {
     throw new CommandIdentityConflictError("command-group child identity requires its parent");
   }
 }
-
 function assertParentReservesNewIdentities(connection: IdentityConnection, record: StoredCommand): void {
   if (!("kind" in record) || record.kind !== "bulk-parent" || readParentId(connection, record.commandId) !== undefined) return;
   for (const target of record.acceptance.request.targets) {
@@ -84,7 +82,6 @@ function assertParentReservesNewIdentities(connection: IdentityConnection, recor
       || readParentId(connection, childId) !== undefined) throw new CommandIdentityConflictError("command-group parent reserves an existing command identity");
   }
 }
-
 function assertStoredRequestMatches(connection: IdentityConnection, record: StoredCommand): void {
   const row = connection.prepare("SELECT request_json AS payload_json FROM commands WHERE id = ?").get(record.commandId);
   if (row === undefined || canonicalJsonStringify(JSON.parse(JsonRowSchema.parse(row).payload_json) as unknown) === canonicalJsonStringify(record)) return;
@@ -226,7 +223,6 @@ function readForNotice(connection: CommandConnection, commandId: string) {
   const audit = findAuditByCommand(connection, request.commandId);
   return audit === undefined ? { request, state } : { request, state, result: audit.result };
 }
-
 function listBulkChildren(connection: CommandConnection, bulkCommandId: string) {
   return connection.prepare("SELECT id FROM commands WHERE parent_id = ? ORDER BY id").all(CommandIdSchema.parse(bulkCommandId)).map(row => {
     const child = readForNotice(connection, RecordKeyRowSchema.parse(row).id);

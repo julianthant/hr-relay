@@ -69,9 +69,6 @@ type ImmutableRepository<RecordValue> = Readonly<{
   insert(input: unknown): ImmutableInsertResult<RecordValue>;
   get(recordKey: string): RecordValue | undefined;
 }>;
-
-type ReadRepository<RecordValue> = Readonly<{ get(recordKey: string): RecordValue | undefined }>;
-
 type CommandNoticeRead = Readonly<{
   request: z.infer<typeof CommandRequestSchema>;
   state: CommandRowState;
@@ -114,6 +111,7 @@ type RunLifecycleJournalRepository = Readonly<{
   findRunResume(runId: string, throughVersion?: number): z.infer<typeof RunLifecycleCommandAuditRecordSchema> | undefined;
   findDelegationParentHold(runId: string, sourceCommandId: string, appliedVersion: number): z.infer<typeof RunLifecycleCommandRecordSchema> | undefined;
   claimVersions(runId: string): readonly number[]; runRevisions(runId: string): readonly { commandId: string; operation: string; state: string | null; version: number; position: number | null }[];
+  hasCompetingWriteTransition(runId: string, current: Readonly<{ commandId: string; version: number }>): boolean;
   findRunRevision(runId: string, version: number, pausedBefore?: boolean): z.infer<typeof RunLifecycleCommandRecordSchema> | undefined;
   findRunOrigin(runId: string): z.infer<typeof RunLifecycleCommandRecordSchema> | undefined;
   findGatePark(runId: string, gateId: string, throughVersion: number): z.infer<typeof RunLifecycleCommandRecordSchema> | undefined;
@@ -471,7 +469,6 @@ export type AuthorityRepositories = Readonly<{
     listByParentRun(parentRunId: string): readonly z.infer<typeof DelegationManifestSchema>[];
   }>;
   gateResults: ImmutableRepository<z.infer<typeof GateResultRecordSchema>> & Readonly<{
-
     listByRun(runId: string): readonly z.infer<typeof GateResultRecordSchema>[];
   }>;
   runCheckpoints: RunCheckpointRepository;
@@ -482,7 +479,8 @@ export type AuthorityRepositories = Readonly<{
   settingsCurrent: SettingsCurrentRepository;
   runtimeConfig: RuntimeConfigRepository;
   writeIntents: WriteIntentRepository;
-  writeAttempts: ReadRepository<z.infer<typeof WriteAttemptRecordSchema>> & Readonly<{
+  writeAttempts: Readonly<{
+    get(writeAttemptId: string): z.infer<typeof WriteAttemptRecordSchema> | undefined;
     listByIntent(writeIntentId: string): readonly z.infer<typeof WriteAttemptRecordSchema>[];
   }>;
   generatedArtifacts: ReturnType<typeof createGeneratedArtifactRepository>;

@@ -713,8 +713,9 @@ claim, a clean close accepts a paused run with Mark as failed, Saved or Not save
 its audit, the queued transition and the original attempt prove the exact answer on the current save.
 To close or automatically resume a run paused for shutdown, Relay checks the latest answer for that
 run and attempt. A competing answer at the same or a later run version blocks that check unless its
-audit matches the stored command outcome and proves a refusal or conflict. Check again supersedes
-earlier answers but cannot authorize a close. If another attempting, parked or retryable save names
+audit matches the stored command outcome and proves a refusal or conflict. A same-version, later or
+unversioned competing save transition blocks close and startup resume even when its answer
+command and audit are missing. Check again supersedes earlier answers but cannot authorize a close. If another attempting, parked or retryable save names
 the same attempt, Relay refuses to close and leaves the answered run paused at startup.
 These checks do not cover manual Resume or a run that was still queued when Relay stopped.
 Mark as failed ends the run. Saved and Not saved keep their usual read and recovery rules.
