@@ -99,21 +99,30 @@ export function inTurn<Value>(store: HistoryStore, work: () => Promise<Value>, q
 
 export const reload = (store: HistoryStore, all = false, signal = store.signal): Promise<void> => inTurn(store, () => readChats(store, all, signal));
 
+function selectionAfter({ readOnlyReason, view: { selectedId } }: HistoryStore, list: AssistantHistoryView, before: string | null): string | null {
+  const kept = readOnlyReason !== undefined || selectedId !== before;
+  return kept && list.chats.some(chat => chat.id === selectedId) ? selectedId : list.selectedId;
+}
+
+function newestOf({ chats }: AssistantHistoryView, listed: AssistantHistoryView['chats'][number]): AssistantHistoryView['chats'][number] {
+  const shown = chats.find(chat => chat.id === listed.id);
+  return shown !== undefined && shown.revision > listed.revision ? { ...listed, title: shown.title, revision: shown.revision } : listed;
+}
+
 async function readChats(store: HistoryStore, all: boolean, signal: AbortSignal): Promise<void> {
   const { conversations } = store;
   signal.throwIfAborted();
   const list = await readServedList(store, signal);
   signal.throwIfAborted();
-  const selected = store.view.selectedId;
-  store.view = store.readOnlyReason !== undefined && selected !== null && list.chats.some(chat => chat.id === selected) ? { ...list, selectedId: selected } : list;
-  reportServed(store, list);
-  const open = store.view.selectedId ?? store.view.chats[0]?.id;
-  const { chats } = store.view;
+  const { chats } = list, before = store.view.selectedId;
+  const open = selectionAfter(store, list, before) ?? chats[0]?.id;
   const wanted = chats.filter(({ id, revision }) => all || (id === open || conversations.has(id)) && conversations.get(id)?.revision !== revision);
   const loaded = await Promise.all(wanted.map(({ id }) => readServedChat(store, id, signal)));
   signal.throwIfAborted();
+  store.view = { ...list, chats: chats.map(chat => newestOf(store.view, chat)), selectedId: selectionAfter(store, list, before) };
   for (const id of conversations.keys()) if (!chats.some(chat => chat.id === id)) conversations.delete(id);
-  for (const conversation of loaded) conversations.set(conversation.id, conversation);
+  for (const conversation of loaded) observe(store, conversation);
+  reportServed(store, list);
   if (!store.blocked && store.notice === ASSISTANT_FAILURES.ASSISTANT_HISTORY_UNAVAILABLE) store.notice = '';
   changed(store);
 }

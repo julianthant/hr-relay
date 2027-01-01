@@ -930,10 +930,12 @@ the operator then reversed the edit. Refusals, reads in progress and file status
 count as edits. Each text edit saves the same text for the controller and the message box.
 Clearing the box after confirmation leaves the controller prompt intact.
 Choosing a chat in History keeps History open until Relay saves the selection and reads the chat back.
-The chat must still be listed and selected, and the read must include the saved selection. Otherwise
-History stays open with the reason and the chat can be chosen again. The read-only dashboard checks only
-that the chat is listed. Back, New chat, another choice or hiding the panel replaces a pending selection.
-Relay stops its reads and ignores its late result. Each window saves one choice at a time: a newer choice
+The chat must still be listed and selected, and the read must include the saved selection and be as new
+as the chat's list entry. Otherwise History stays open with the reason and the chat can be chosen again.
+The read-only dashboard checks only that the chat is listed and that the read is as new as its list entry.
+Back, New chat, another choice or hiding the panel replaces a pending selection.
+Relay stops its reads and ignores its late result. A reload shows its list, attention count and
+conversations together, or nothing if it is replaced first. Each window saves one choice at a time: a newer choice
 or New chat waits until the server answers the earlier save, then saves last. A choice replaced before
 it is sent is never saved. After Back or hiding the panel, the server keeps a selection it already
 received, so the next load can open that chat.

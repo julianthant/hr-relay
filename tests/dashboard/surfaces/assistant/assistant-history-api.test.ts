@@ -2,7 +2,9 @@
 import assert from 'node:assert/strict';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import { SETTINGS_READ_DEADLINE_MS } from '../../../../src/dashboard/client/read-deadline.js';
+import { historyChats } from '../../../../src/dashboard/surfaces/assistant/assistant-history-chats.js';
 import { createAssistantHistory } from '../../../../src/dashboard/surfaces/assistant/assistant-history-model.js';
+import { createHistoryStore, reload } from '../../../../src/dashboard/surfaces/assistant/assistant-history-store.js';
 import { assistantNeeds } from '../../../../src/dashboard/surfaces/shell/assistant-launcher-model.js';
 import { ASSISTANT_CHAT_TTL_MS, ASSISTANT_FAILURES } from '../../../../src/models/dashboard/assistant.js';
 import { assistantHistoryServer } from '../../../support/helpers/dashboard/assistant-history-server.js';
@@ -135,6 +137,28 @@ it('opens a selected chat only after a readback at its saved revision, and again
   expect(history.chats.selectedId?.()).toBe(created.id);
   await history.chats.select?.(own);
   expect(history.chats.selectedId?.()).toBe(own);
+});
+
+it.each([['writable', undefined], ['read-only', 'Read only']])('refuses a transcript older than its served list entry in a %s window, and opens the current one next', async (_, reason) => {
+  const seeded = await openWindow(), own = seeded.chats.selectedId?.();
+  assert.ok(own);
+  const created = await seeded.chats.create(), saved = server.writes.length;
+  const assistantConversation = vi.fn(server.client.assistantConversation.bind(server.client));
+  const store = createHistoryStore({ ...server.client, assistantConversation }, server.profileId, new AbortController().signal, reason);
+  await reload(store);
+  const chats = historyChats(store);
+  assistantConversation.mockImplementationOnce(id => {
+    const read = server.client.assistantConversation(id);
+    const { revision } = server.repository.conversation(id, server.now()) ?? assert.fail();
+    server.repository.apply({ operation: 'rename', conversationId: id, expectedRevision: revision, title: 'Renamed elsewhere' }, server.now());
+    return read;
+  });
+  await expect(chats.select?.(own)).rejects.toThrow(ASSISTANT_FAILURES.ASSISTANT_HISTORY_UNAVAILABLE);
+  expect(chats.selectedId?.()).toBe(created.id);
+  await chats.select?.(own);
+  expect(chats.selectedId?.()).toBe(own);
+  expect(store.conversations.get(own)?.title).toBe('Renamed elsewhere');
+  expect(server.writes).toHaveLength(saved + (reason === undefined ? 2 : 0));
 });
 
 it('refuses a selected chat that was deleted before its readback list', async () => {

@@ -29,10 +29,10 @@ export async function createChat(store: HistoryStore, served?: ServedChanges, si
   return id;
 }
 
-const lists = ({ chats }: Pick<AssistantHistoryView, 'chats'>, id: string) => chats.some(chat => chat.id === id);
+const listedRevision = ({ chats }: Pick<AssistantHistoryView, 'chats'>, id: string) => chats.find(chat => chat.id === id)?.revision;
 
 function targetOf(store: HistoryStore, id: string, known = 0) {
-  const listed = store.view.chats.find(chat => chat.id === id)?.revision ?? 0;
+  const listed = listedRevision(store.view, id) ?? 0;
   return { conversationId: id, expectedRevision: Math.max(requireRevision(store, id), listed, known) };
 }
 
@@ -47,12 +47,12 @@ async function saveSelection(store: HistoryStore, unverified: Set<string>, id: s
 
 async function selectChat(store: HistoryStore, unverified: Set<string>, id: string, signal: AbortSignal): Promise<void> {
   const writable = store.readOnlyReason === undefined;
-  if (!writable && !lists(store.view, id)) throw Error('HUB_CHAT_UNAVAILABLE');
+  if (!writable && listedRevision(store.view, id) === undefined) throw Error('HUB_CHAT_UNAVAILABLE');
   const saved = writable ? await inTurn(store, () => saveSelection(store, unverified, id, signal), 'selections') : 0;
   const [conversation, list] = await readBack(store, id, signal);
   signal.throwIfAborted();
-  const verified = conversation.revision >= saved && (!writable || list.selectedId === id) && lists(list, id) && lists(store.view, id);
-  if (!verified) throw Error(ASSISTANT_FAILURES.ASSISTANT_HISTORY_UNAVAILABLE);
+  const needed = Math.max(saved, listedRevision(list, id) ?? Infinity, listedRevision(store.view, id) ?? Infinity);
+  if (conversation.revision < needed || writable && list.selectedId !== id) throw Error(ASSISTANT_FAILURES.ASSISTANT_HISTORY_UNAVAILABLE);
   observe(store, conversation);
   store.view = { ...store.view, selectedId: id };
   unverified.delete(id);
