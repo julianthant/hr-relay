@@ -37,6 +37,12 @@ it("checks new settings snapshot identities without scanning unchanged history t
   expect(read).toThrow("isolated-history-local-id-collision: settings_snapshots");
 });
 
+it("reads keyed lifecycle receipts from the compound history journal", async () => {
+  const { history } = await importedCopy();
+  const receipts = history.withAuthorityReadSnapshot(() => history.authority.lifecycleJournal.readRunReceipts([randomUUID()], randomUUID()));
+  expect(receipts.size).toBe(0);
+});
+
 it("looks up only the ordered page IDs in each run table when history is attached", async () => {
   const { history, archivedId, commit } = await importedCopy();
   commit();

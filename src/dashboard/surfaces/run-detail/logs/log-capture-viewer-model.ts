@@ -26,7 +26,7 @@ function useElementSize() {
 
 export const canTakeFocus = (node: HTMLElement | null): node is HTMLElement => node !== null && node.isConnected && getComputedStyle(node).visibility === "visible";
 
-export const LogsHiddenContext = createContext(false);
+export const CapturePreviewsWithheldContext = createContext(false);
 export const CaptureReadsSuspendedContext = createContext(false);
 
 function subscribeToWindowVisibility(changed: () => void): () => void {

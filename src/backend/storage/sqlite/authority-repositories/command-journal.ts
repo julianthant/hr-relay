@@ -75,7 +75,6 @@ function assertReservedChildHasParent(connection: IdentityConnection, record: St
     throw new CommandIdentityConflictError("command-group child identity requires its parent");
   }
 }
-
 function assertParentReservesNewIdentities(connection: IdentityConnection, record: StoredCommand): void {
   if (!("kind" in record) || record.kind !== "bulk-parent" || readParentId(connection, record.commandId) !== undefined) return;
   for (const target of record.acceptance.request.targets) {
@@ -84,7 +83,6 @@ function assertParentReservesNewIdentities(connection: IdentityConnection, recor
       || readParentId(connection, childId) !== undefined) throw new CommandIdentityConflictError("command-group parent reserves an existing command identity");
   }
 }
-
 function assertStoredRequestMatches(connection: IdentityConnection, record: StoredCommand): void {
   const row = connection.prepare("SELECT request_json AS payload_json FROM commands WHERE id = ?").get(record.commandId);
   if (row === undefined || canonicalJsonStringify(JSON.parse(JsonRowSchema.parse(row).payload_json) as unknown) === canonicalJsonStringify(record)) return;
@@ -163,7 +161,6 @@ function getCommand(connection: CommandConnection, commandId: string) {
   if (record !== undefined && "kind" in record) throw new CommandIdentityConflictError();
   return record;
 }
-
 function findProtectedSettingsCommandIdByWriteId(connection: CommandConnection, input: unknown) {
   const { writeId, excludingCommandId } = ProtectedSettingsWriteIdLookupSchema.parse(input);
   const row = connection.prepare(`
@@ -196,11 +193,9 @@ function readAudit(connection: CommandConnection, commandId: string, duplicateMe
   if (rows.length > 1) throw new Error(duplicateMessage(rows.length));
   return rows[0] === undefined ? undefined : connection.parseNativeRow("command_audits", rows[0], CommandAuditRecordSchema);
 }
-
 function findAuditByCommand(connection: CommandConnection, id: string) {
   return readAudit(connection, id, count => `command ${id} has ${String(count)} recorded audits; exactly one outcome may exist`);
 }
-
 function appliedGateCommand(connection: CommandConnection, command: z.infer<typeof CommandRequestSchema>, gate: OperatorGateResultRecord) {
   const audit = findAuditByCommand(connection, gate.commandId);
   return audit !== undefined && matchesGateTransition(gate, audit)
@@ -251,13 +246,11 @@ function insertAudit(connection: CommandConnection, input: unknown) {
     return { result: Object.freeze({ state: "inserted" as const, record }), changes: sqliteChanges(result.changes) };
   });
 }
-
 function parkedWriteChecks(connection: CommandConnection, runId: string) {
   return connection.prepare(`SELECT * FROM command_audits WHERE json_extract(payload_json,'$.request.type')='check-parked-write'
           AND json_extract(payload_json,'$.request.target.runId')=? ORDER BY created_at, id`).all(RunIdSchema.parse(runId))
     .map(row => connection.parseNativeRow("command_audits", row, CommandAuditRecordSchema));
 }
-
 function parkedWriteSelections(connection: CommandConnection, runId: string, writeAttemptId: string) {
   return connection.prepare(`SELECT * FROM command_audits
           WHERE json_extract(payload_json,'$.request.type')='recheck-write' AND json_extract(payload_json,'$.request.source')='run-detail'
@@ -279,6 +272,13 @@ export function createCommandJournalRepositories(connection: CommandConnection):
       assertIdentity: (input: unknown, parentCommandId?: string) => { assertCommandIdentity(connection, AuthorityCommandRecordSchema.parse(input), parentCommandId); },
       insert: (input: unknown, parentCommandId?: string) => insertCommand(connection, input, parentCommandId),
       get: (commandId: string) => getCommand(connection, commandId),
+      getWithSettlement: (commandId: string) => {
+        const row = connection.readCommandRow(CommandIdSchema.parse(commandId));
+        if (row === undefined) return undefined;
+        const request = commandFromRow(row);
+        if ("kind" in request) throw new CommandIdentityConflictError();
+        return { request, outcome: z.object({ outcome_json: z.string().nullable() }).parse(row).outcome_json };
+      },
       getSettingsHistory: (commandId: string) => connection.readRecord("commands", commandId, CommandRequestSchema),
       findProtectedSettingsCommandIdByWriteId: (input: unknown) => findProtectedSettingsCommandIdByWriteId(connection, input),
       parentId: (commandId: string) => readParentId(connection, commandId),

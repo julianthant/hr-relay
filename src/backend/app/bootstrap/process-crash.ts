@@ -32,7 +32,7 @@ const helperReasons = [
   "profile-database-identity-invalid", "profile-database-open-source-changed", "profile-machine-authority-required",
   "profile-parent-context-unavailable", "profile-runtime-authority-unavailable", "profile-storage-claim-changed",
   "profile-storage-claim-generation-changed", "profile-storage-claim-unavailable", "profile-storage-claim-unregistered",
-  "profile-storage-root-disappeared", "runtime-admission", "runtime-lifetime-installation-required", "runtime-lifetime-lock-transfer-invalid",
+  "profile-storage-root-disappeared", "runtime-admission", "runtime-control", "runtime-lifetime-installation-required", "runtime-lifetime-lock-transfer-invalid",
   "runtime-lifetime-required", "runtime-lifetime-workspace-invalid", "runtime-lifetime-workspace-unproved", "runtime-parent-channel-required",
   "runtime-parent-disconnected-before-lock", "witness-write-channel-failed", "witness-write-channel-required",
   "witness-write-owner-mismatch", "witness-write-profile-required",
