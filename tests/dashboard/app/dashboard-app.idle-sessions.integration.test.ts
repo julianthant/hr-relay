@@ -49,7 +49,7 @@ async function confirmedRefresh(relay: Awaited<ReturnType<typeof world.open>>, a
     const entry = attempts()[index];
     return entry?.settlement && entry.settlement.type !== "incomplete" ? entry : undefined;
   }, "the idle refresh to settle");
-  assert.equal(attempt.settlement?.type, "fulfilled");
+  assert.ok(attempt.settlement?.type === "fulfilled");
   assert.equal(attempt.settlement.value.kind, "confirmed");
   const recorded = await relay.client.workerCommandResult(attempt.command.commandId);
   assert.ok(recorded.state === "recorded" && recorded.result.state === "applied");
@@ -62,6 +62,7 @@ it("defers idle refresh through closing, collapsing and hiding Sessions, then re
   const runId = await relay.start("person-lookup", { mode: "search", emplId: EXECUTOR_EID,
     crmCheck: false, keepNonHdh: false, includeCrmDates: false });
   await relay.ends(runId, "done");
+  assert.equal((await relay.client.readProfileSession()).state, "active");
 
   const time = idleTime(), attempts = refreshes();
   const toggle = () => relay.press(() => document, /^Sessions console$/u);

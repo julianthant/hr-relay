@@ -1,5 +1,5 @@
 import type { IdleSessionCountdown } from './session-idle-model.js';
-import { useLayoutEffect, useRef, useState, type KeyboardEvent, type PointerEvent } from "react";
+import { useLayoutEffect, useRef, useState, type KeyboardEvent, type PointerEvent, type Ref } from "react";
 import { ChevronDown, ChevronUp, UsersRound, X } from "lucide-react";
 import { BareButton, DelayedSpinner, EmptyState, FailureNotice, IconButton, Skeleton } from "../../ds/ui.js";
 import { dsFocus } from "../../ds/theme/tokens.js";
@@ -45,6 +45,7 @@ type SessionsViewProps = {
   onControl: (id: string, control: SessionControl) => void;
   idleCountdowns?: Readonly<Record<string, IdleSessionCountdown>>;
   operations?: Readonly<Record<string, SessionPreviewOperation>>;
+  bodyRef?: Ref<HTMLDivElement>;
 };
 
 function pendingAddOf(operations: Readonly<Record<string, SessionPreviewOperation>>): PendingAdd | undefined {
@@ -86,7 +87,7 @@ function closeSessions(onOpenChange: (open: boolean) => void) {
   onOpenChange(false);
 }
 
-export function SessionsView({ data, open, onOpenChange, onControl, workflows = [], operations = {}, idleCountdowns = {} }: SessionsViewProps) {
+export function SessionsView({ data, open, onOpenChange, onControl, workflows = [], operations = {}, idleCountdowns = {}, bodyRef }: SessionsViewProps) {
   const toggleRef = useRef<HTMLButtonElement>(null);
   const [collapsed, setCollapsed] = useState(false);
   const consoleRef = useRef<HTMLElement>(null);
@@ -124,7 +125,7 @@ export function SessionsView({ data, open, onOpenChange, onControl, workflows = 
       <IconButton variant="ghost" size="sm" label="Close Sessions" title="" onClick={() => closeSessions(onOpenChange)} icon={<X aria-hidden className="size-4" />} />
     </header>
     {progress}
-    {!collapsed && <div id={`${SESSIONS_CONSOLE_ID}-body`} role="region" aria-label="Sessions" className="session-body">
+    {!collapsed && <div ref={bodyRef} id={`${SESSIONS_CONSOLE_ID}-body`} role="region" aria-label="Sessions" className="session-body">
       <div className="session-body-cards">
       {data.state === "ready" ? <WorkerStrip data={data} pendingAdd={pendingAdd} pendingAddLabel={pendingAddLabel} operations={operations} idleCountdowns={idleCountdowns} onControl={onWorkerControl} />
         : data.state === "loading" ? <SessionsSkeleton /> : <FailureNotice empty sentence="Could not load sessions" className="min-h-32" />}

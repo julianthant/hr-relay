@@ -11,6 +11,6 @@ export function SessionsProvider({ catalog, harness, binding, children }: { cata
 }
 
 export function SessionPanel({ open, onOpenChange }: { open: boolean; onOpenChange: (open: boolean) => void }) {
-  const { data, addable, commands } = useSessionsState();
-  return <SessionsView data={data} open={open} onOpenChange={onOpenChange} workflows={addable} idleCountdowns={commands.idleCountdowns} onControl={commands.control} operations={commands.operations} />;
+  const { data, addable, commands, bodyRef } = useSessionsState();
+  return <SessionsView data={data} open={open} bodyRef={bodyRef} onOpenChange={onOpenChange} workflows={addable} idleCountdowns={commands.idleCountdowns} onControl={commands.control} operations={commands.operations} />;
 }
