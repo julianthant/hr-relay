@@ -845,7 +845,12 @@ Switching between waiting messages keeps each unfinished edit separate from the 
 An open or parked edit retains the original text. If it changed elsewhere, the first Save acknowledges that version and the next Save uses the displayed queue revision.
 If the original leaves the queue during an edit, sending the new text uses Ask.
 
-The composer provides model, effort and approval controls. The model and effort picker saves through the same preference command as the text setup command. Supported dry runs can start in Full access when the active profile permits it. Run and spreadsheet proposals that require confirmation wait for an explicit typed answer. Started sessions can be opened in Queue and Logs or cancelled with Stop.
+The composer provides model, effort and approval controls. The model and effort picker reads its catalog
+while the Assistant panel is open and the window is visible. Hiding either cancels a pending read.
+Reopening reuses a loaded catalog for the same account check. The picker saves through the same
+preference command as the text setup command. Supported dry runs can start in Full access when the
+active profile permits it. Run and spreadsheet proposals that require confirmation wait for an explicit
+typed answer. Started sessions can be opened in Queue and Logs or cancelled with Stop.
 
 Dashboard help uses the existing `describe_workflow` read tool. A served workflow ID returns exact
 facts. An argument beginning with `help:` followed by a space searches the operator help compiled into this build and
