@@ -4,8 +4,8 @@ import assert from "node:assert/strict";
 import { it, vi } from "vitest";
 import { createDashboardClient } from "../../../../../src/dashboard/client/index.js";
 import type { ChatGptAccountQueries } from "../../../../../src/dashboard/client/queries/chatgpt-account-queries.js";
-import { createServedChatGptAccountPort } from "../../../../../src/dashboard/surfaces/settings/general/chatgpt-account-model.js";
-import { ChatGptAccountStateSchema, ChatGptSignInStartSchema, type ChatGptSignInCompletion } from "../../../../../src/models/dashboard/chatgpt-account.js";
+import { createServedChatGptAccountPort, type ChatGptAccountPort } from "../../../../../src/dashboard/surfaces/settings/general/chatgpt-account-model.js";
+import { ChatGptAccountStateSchema, ChatGptAccountStatusSchema, ChatGptSignInStartSchema, type ChatGptSignInCompletion } from "../../../../../src/models/dashboard/chatgpt-account.js";
 import { ERROR_CATALOG } from "../../../../../src/models/failures/error-catalog.js";
 import { account, attemptId, started, setup } from "./chatgpt-account-model.served-fixture.js";
 
@@ -274,7 +274,7 @@ for (const failure of ["hung", "rejected"] as const)
       await vi.advanceTimersByTimeAsync(0);
       assert.equal(f.port.getChecking(), true); assert.notEqual(f.port.getSnapshot().state, "signing-in");
       await vi.advanceTimersByTimeAsync(10 * 60_000); await signing;
-      assert.deepEqual(f.port.getResource(), { state: "failed", code: "CHATGPT_AUTH_UNAVAILABLE" });
+      assert.deepEqual(f.port.getResource(), { state: "failed", code: "CHATGPT_AUTH_UNAVAILABLE", account });
       assert.equal(f.port.getChecking(), false);
       await f.port.refresh();
       assert.deepEqual(f.port.getSnapshot(), account); assert.equal(f.calls.filter(call => call === "start").length, 1);
@@ -302,3 +302,99 @@ it("withholds a connected account read after Cancel until its guarded check sett
     completion.resolve({ state: "completed", attemptId, account }); await signing;
   } finally { completion.resolve({ state: "completed", attemptId, account }); check.resolve(chatGptStatusFixture(account)); f.port.dispose(); }
 });
+
+
+it("does not replace a held Disconnect when the visible account expires", async () => {
+  vi.useFakeTimers();
+  const disconnected = Promise.withResolvers<Awaited<ReturnType<ChatGptAccountQueries["signOutChatGpt"]>>>();
+  const reads = vi.fn(async () => chatGptStatusFixture(account));
+  const signOuts = vi.fn(() => disconnected.promise);
+  const f = setup({ chatGptAccount: reads, signOutChatGpt: signOuts });
+  const port: ChatGptAccountPort = f.port;
+  const stop = (port.subscribeForeground ?? port.subscribe)(() => undefined);
+  try {
+    await f.port.refresh();
+    await vi.advanceTimersByTimeAsync(3_599_000);
+    const command = f.port.signOut();
+    await vi.advanceTimersByTimeAsync(1_000);
+    assert.deepEqual(f.port.getSnapshot(), { state: "expired" });
+    assert.equal(reads.mock.calls.length, 1);
+    assert.equal(signOuts.mock.calls.length, 1);
+
+    disconnected.resolve({ state: "signed-out", remoteRevocation: "confirmed" });
+    assert.equal(await command, undefined);
+    assert.deepEqual(f.port.getResource(), { state: "empty", account: { state: "signed-out" } });
+    assert.equal(reads.mock.calls.length, 1);
+    assert.equal(signOuts.mock.calls.length, 1);
+  } finally {
+    disconnected.resolve({ state: "signed-out", remoteRevocation: "confirmed" });
+    stop();
+    f.port.dispose();
+    vi.useRealTimers();
+  }
+});
+
+it("keeps an uncertain sign-in held through the known session deadline", async () => {
+  vi.useFakeTimers();
+  const reads = vi.fn(async () => chatGptStatusFixture(account));
+  const starts = vi.fn<ChatGptAccountQueries["startChatGptSignIn"]>(async () => ({
+    state: "uncertain", code: "CHATGPT_USAGE_UNAVAILABLE", message: ERROR_CATALOG.CHATGPT_USAGE_UNAVAILABLE.text,
+  }));
+  const f = setup({ chatGptAccount: reads, startChatGptSignIn: starts });
+  const port: ChatGptAccountPort = f.port;
+  const stop = (port.subscribeForeground ?? port.subscribe)(() => undefined);
+  try {
+    await f.port.refresh();
+    await f.port.signIn({ usePlan: true });
+    assert.deepEqual(f.port.getResource(), { state: "uncertain", code: "CHATGPT_USAGE_UNAVAILABLE", account });
+    await vi.advanceTimersByTimeAsync(3_600_000);
+    assert.deepEqual(f.port.getResource(), { state: "uncertain", code: "CHATGPT_USAGE_UNAVAILABLE", account: { state: "expired" } });
+    await f.port.signIn({ usePlan: true });
+    assert.equal(reads.mock.calls.length, 2);
+    assert.equal(starts.mock.calls.length, 1);
+  } finally {
+    stop();
+    f.port.dispose();
+    vi.useRealTimers();
+  }
+});
+
+it.each(["CHATGPT_USAGE_UNAVAILABLE", "CHATGPT_AUTH_UNAVAILABLE"] as const)(
+  "keeps the cold status deadline when the first guarded check returns %s", async code => {
+    vi.useFakeTimers();
+    using visibility = vi.spyOn(document, "visibilityState", "get").mockReturnValue("hidden");
+    let checks = 0;
+    const refused = chatGptStatusFixture({ state: "unavailable", code, message: ERROR_CATALOG[code].text });
+    const status = ChatGptAccountStatusSchema.parse({ ...refused, connection: { ...refused.connection, failureCode: code } });
+    const connected = (hour: number) => chatGptStatusFixture({ ...account, expiresAt: `2026-10-12T${hour}:00:00.000Z` });
+    const replies = [status, connected(14), { ...connected(15), connection: status.connection }, connected(15), connected(16)];
+    const f = setup({ chatGptAccount: async () => chatGptStatusFixture(account),
+      checkChatGptAccount: async () => ChatGptAccountStatusSchema.parse(replies[checks++]) });
+    const port: ChatGptAccountPort = f.port;
+    const stop = (port.subscribeForeground ?? port.subscribe)(() => undefined);
+    try {
+      await f.port.refresh();
+      assert.deepEqual(f.port.getResource(), { state: "failed", code, account });
+      await vi.advanceTimersByTimeAsync(3_600_000);
+      assert.deepEqual(f.port.getSnapshot(), { state: "expired" });
+      assert.equal(checks, 1);
+      visibility.mockReturnValue("visible");
+      document.dispatchEvent(new Event("visibilitychange"));
+      await vi.advanceTimersByTimeAsync(0);
+      assert.equal(checks, 2);
+      assert.deepEqual(f.port.getSnapshot(), { ...account, expiresAt: "2026-10-12T14:00:00.000Z" });
+      await vi.advanceTimersByTimeAsync(3_600_000);
+      assert.equal(checks, 3);
+      assert.deepEqual(f.port.getResource(), { state: "failed", code, account: { state: "expired" } });
+      await f.port.refresh();
+      assert.deepEqual(f.port.getSnapshot(), connected(15).account);
+      await vi.advanceTimersByTimeAsync(3_600_000);
+      assert.equal(checks, 5);
+      assert.deepEqual(f.port.getSnapshot(), connected(16).account);
+    } finally {
+      stop();
+      f.port.dispose();
+      vi.useRealTimers();
+    }
+  },
+);

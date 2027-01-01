@@ -68,7 +68,7 @@ async function readBackChange(operation: AssistantTurnOperation, reading: Promis
 
 export type CheckedQueue = { revision?: number | undefined };
 type SendContext = Readonly<{ revision: number | undefined; spreadsheets: readonly string[]; worksheet?: AssistantWorksheetScope | undefined;
-  attachmentsLeftOut?: true | undefined; checked?: CheckedQueue; atPress?: Unresolved | undefined; onReceived?: () => void; receiptOnly?: true | undefined }>;
+  attachmentsLeftOut?: true | undefined; checked?: CheckedQueue; atPress?: Unresolved | undefined; onReceived?: () => void; receiptOnly?: true | undefined; canDispatch?: () => boolean }>;
 type EnqueueContent = Omit<Enqueue['request'], 'conversationId' | 'expectedRevision' | 'messageId'>;
 
 function newEnqueue(ctx: ControllerContext, request: EnqueueContent, revisions: Revisions): Enqueue {
@@ -107,8 +107,8 @@ function earlierSend(previous: Unresolved | undefined, key: string, { atPress, r
 function createEnqueue(ctx: ControllerContext, tracking: QueueTracking, change: Change, served: ServedQueue) {
   const { pending, origins, unresolved } = tracking;
   return async (message: string, approvalMode: ApprovalMode, attachments: string[],
-    { revision, spreadsheets, worksheet, attachmentsLeftOut, checked = {}, atPress, onReceived, receiptOnly }: SendContext
-      = { revision: served.displayedRevision(), spreadsheets: [] }): Promise<void> => {
+    { revision, spreadsheets, worksheet, attachmentsLeftOut, checked = {}, atPress, onReceived, receiptOnly, canDispatch }: SendContext
+      = { revision: served.displayedRevision(), spreadsheets: [] }): Promise<void | 'held'> => {
     const { screen, subjectRef, origin } = ctx;
     const request = { message, approvalMode, ...(screen === undefined ? {} : { screen }), ...(subjectRef === undefined ? {} : { subjectRef }), ...(attachments.length === 0 ? {} : { attachments }),
       ...(worksheet === undefined ? {} : { worksheet }), ...(attachmentsLeftOut && { attachmentsLeftOut }) };
@@ -117,6 +117,7 @@ function createEnqueue(ctx: ControllerContext, tracking: QueueTracking, change: 
     const previous = earlierSend(unresolved.current, key, { atPress, receiptOnly });
     if (previous !== undefined) checked.revision = await resolveUnresolved(tracking, previous, key, served);
     if (receiptOnly === true) return;
+    if (canDispatch?.() === false) return 'held';
     const submitted = newEnqueue(ctx, request, { conversation: revision, queue: checked.revision });
     const { messageId } = submitted.request;
     unresolved.current = { operation: submitted, key };
@@ -132,7 +133,6 @@ function createEnqueue(ctx: ControllerContext, tracking: QueueTracking, change: 
     }
   };
 }
-
 function settleReceived(tracking: QueueTracking, view: AssistantM1ConversationWire): void {
   const { current } = tracking.unresolved;
   if (current?.onReceived === undefined || !readbackSettled(current.operation, view)) return;

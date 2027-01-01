@@ -1,5 +1,5 @@
 import type { createAssistantController } from "./assistant-controller-model.js";
-import type { AccountAccess } from "./assistant-account-model.js";
+import { readCanCompose, type AccountAccess } from "./assistant-account-model.js";
 import type { AssistantAction } from "./assistant-model.js";
 import { commandAttemptView } from '../../app/commands/command-outcome.js';
 import { AssistantModelPreferenceCommandRequestSchema } from '../../../rules/commands/commands.js';
@@ -74,13 +74,17 @@ export async function stageAttachment(ctx: ControllerContext, file: Readonly<{ n
   return ctx.client.assistantStageAttachment(ctx.conversationId, file);
 }
 
-export function controllerActions(controller: ReturnType<typeof createAssistantController>, { readOnlyReason, readChecking }: AccountAccess) {
+export function controllerActions(controller: ReturnType<typeof createAssistantController>, access: AccountAccess) {
+  const { accountPort, readOnlyReason, readChecking, accountBinding, keyRevision } = access;
   const writable = readOnlyReason === undefined;
+  const canDispatch = () => writable && readCanCompose(accountPort, accountBinding, keyRevision);
   return {
+    canDispatch,
     stageAttachment: (file: Parameters<ReturnType<typeof createAssistantController>["stage"]>[0]) => writable ? controller.stage(file) : Promise.reject(Error(readOnlyReason)),
     chooseModel: (preference: AssistantModelPreference) => !writable || readChecking() ? Promise.resolve() : controller.choose(preference),
     onAction: (action: AssistantAction) => {
-      if (writable && (!readChecking() || action.type !== 'send' && action.type !== 'retry')) controller.action(action);
+      const submitting = action.type === 'send' || action.type === 'retry';
+      if (writable && (!submitting || canDispatch())) controller.action(action);
     },
   };
 }

@@ -1,15 +1,16 @@
 // @vitest-environment jsdom
 import assert from 'node:assert/strict';
+import { ChatGptAccountContext } from '../../../../src/dashboard/surfaces/settings/general/chatgpt-account-model.js';
 import { useAssistantController } from '../../../../src/dashboard/surfaces/assistant/assistant-controller-model.js';
 import {
   ASSISTANT_DEFAULT_EFFORT, ASSISTANT_DEFAULT_MODEL, ASSISTANT_FAILURES, ASSISTANT_MODEL_COMMAND,
   type AssistantM1Request, type AssistantStageResult, type AssistantTurnOperation,
 } from '../../../../src/models/dashboard/assistant.js';
-
 import { act, createElement } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { useAssistantPanel, type AssistantPorts, type AssistantFile } from '../../../../src/dashboard/surfaces/shell/assistant-panel-model.js';
+import { assistantConnectedAccount } from '../../../support/fixtures/dashboard/assistant-connected-account.js';
 import { resultClient, type ScriptedReply } from '../../../support/helpers/dashboard/assistant-served-client.js';
 import { assistantHistoryServer } from '../../../support/helpers/dashboard/assistant-history-server.js';
 import { createAssistantHistory } from '../../../../src/dashboard/surfaces/assistant/assistant-history-model.js';
@@ -58,7 +59,6 @@ it('blocks every setup attachment before panel registration and both local file 
   await act(async () => { expect(await model.attachFile()).toBe(file); });
   expect(attachments).toBe(1);
 });
-
 describe('assistant attachments', () => {
   const sendValue = (text: string, files: readonly AssistantFile[]) => ({ text, files, model: 'ignored', effort: 'ignored', approvalMode: 'ask' as const });
   const upload = (name: string, bytes = 'fixture', size = bytes.length) => ({ name, size, async arrayBuffer() { return new TextEncoder().encode(bytes).buffer; } }) as unknown as File;
@@ -71,7 +71,7 @@ describe('assistant attachments', () => {
       return null;
     }
     host = document.createElement('div'); document.body.append(host); root = createRoot(host);
-    await act(async () => root?.render(createElement(Harness)));
+    await act(async () => root?.render(createElement(ChatGptAccountContext.Provider, { value: assistantConnectedAccount }, createElement(Harness))));
     return () => controller;
   }
   function recordingClient(stage: (name: string) => Promise<AssistantStageResult>) {
@@ -297,7 +297,7 @@ async function mountUnknownDelivery(screen = false) {
   host = document.createElement('div');
   document.body.append(host);
   root = createRoot(host);
-  await act(async () => root?.render(createElement(Harness)));
+  await act(async () => root?.render(createElement(ChatGptAccountContext.Provider, { value: assistantConnectedAccount }, createElement(Harness))));
   return { server, sent, uploaded, reads, sends, id };
 }
 

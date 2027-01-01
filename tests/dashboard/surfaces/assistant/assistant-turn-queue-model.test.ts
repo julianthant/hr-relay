@@ -141,10 +141,12 @@ it.each([
 it('refuses when readback fails, recovers when readback proves the earlier message absent, and refuses the late original', async () => {
   const sent: AssistantTurnOperation[] = [];
   let failReads = false;
-  let dropNextMutation = true;
+  let dropNextMutation = true, canDispatch = true;
+  const release = Promise.withResolvers<void>();
   const fixture = await queueController({ view: 'run-checks' }, server => ({
     async assistantConversation(id) {
       if (failReads) throw new TypeError('readback unavailable');
+      if (!dropNextMutation) await release.promise;
       return { ...await server.client.assistantConversation(id), turnQueue: server.repository.queueView(id, server.now()) };
     },
     async assistantChangeTurn(operation) {
@@ -163,13 +165,18 @@ it('refuses when readback fails, recovers when readback proves the earlier messa
     failReads = true;
     await assert.rejects(() => fixture.controller.enqueue('Check again', 'ask', []), { message: ASSISTANT_UNKNOWN_NOTICE });
     assert.equal(sent.length, 1);
-
     fixture.controller.bind({ authority: 'selected', view: 'run-logs' });
     await assert.rejects(() => fixture.controller.enqueue('Check again', 'ask', []), { message: ASSISTANT_UNKNOWN_NOTICE });
     assert.equal(sent.length, 1, 'failed readback keeps refusing without resending');
-
     failReads = false;
     dropNextMutation = false;
+    const held = fixture.controller.enqueue('Draft while access changes', 'ask', [], {
+      revision: fixture.controller.displayedRevision(), spreadsheets: [], canDispatch: () => canDispatch,
+    });
+    canDispatch = false;
+    release.resolve();
+    assert.equal(await held, 'held');
+    assert.equal(sent.length, 1, 'settled readback does not send while account access is held');
     await fixture.controller.enqueue('Check logs instead', 'ask', []);
     assert.equal(sent.length, 2, 'absent readback clears unresolved and sends the new message with the read revision');
     const first = sent[0], second = sent[1];
@@ -182,6 +189,7 @@ it('refuses when readback fails, recovers when readback proves the earlier messa
       'arrival order 1: late original is refused after new send lands first');
     assert.equal(fixture.server.repository.queueView(fixture.id, fixture.server.now())?.items.length, 1);
   } finally {
+    release.resolve();
     fixture.controller.retire();
     fixture.server.close();
   }

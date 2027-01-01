@@ -70,13 +70,14 @@ function HubShellBody({ shell, history, everOpened, listed, restoreFocus }: {
   const [model, assistant] = useShellChats(shell.chatsPort, history.store);
   const [editor, edit, announcement, setAnnouncement] = useChatEditing(model);
   const hidden = assistantHidden(settingsOpen, opened, runAside);
+  const current = currentChatOf(model);
   const conversationOpen = !hidden && !list;
-  const controller = useShellAssistant(shell, history, { readModels: everOpened, panelOpen: !hidden, conversationOpen },
+  const accountOpen = conversationOpen && current !== undefined;
+  const controller = useShellAssistant(shell, history, { readModels: everOpened, panelOpen: !hidden, conversationOpen, accountOpen },
     [panel, model.currentId, list, restoreFocus]);
   const writable = history.readOnlyReason === undefined;
   const historyPending = !writable || history.pending || history.blocked || history.store === undefined;
   const served = historyPending ? { ...controller, canCompose: false } : controller;
-  const current = currentChatOf(model);
   const currentSession = current ? assistant.session(current.id, current.title) : undefined;
   const leave = () => setList(false);
   const retryChats = () => {

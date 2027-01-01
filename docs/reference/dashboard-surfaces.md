@@ -27,7 +27,7 @@ Paths under `app/`, `state/`, `surfaces/` and `kit/` are relative to `src/dashbo
 | Notifications | `surfaces/notifications/notifications-popover.tsx`, opened from the workspace rail bell | Served inbox, persisted read state and canonical destinations |
 | Sessions | `surfaces/sessions/session-panel.tsx`, `surfaces/sessions/sessions-view.tsx` | The served day through `createSessionPreviewPort`; the harness supplies `sessionsSampleHarness` |
 | Settings | `surfaces/settings/settings.tsx` | Typed editor, protected authority, readiness, storage, and local preferences |
-| ChatGPT account | `surfaces/settings/general/chatgpt-account.tsx` | `ChatGptAccountContext` with the served account port |
+| ChatGPT account | `surfaces/settings/general/chatgpt-account.tsx` | The visible General account row can request renewal through the served `ChatGptAccountContext` port |
 | Spreadsheets | `surfaces/spreadsheets/design/sheets-v2.tsx` | Visibility-bound library reads, revision-bound mapping saves and explicit setup of missing worksheet bindings through `state/spreadsheet-wiring-adapter.ts`; the mock library lives in `tests/support/fixtures/dashboard/spreadsheet-mock-model.ts` |
 | Records | `surfaces/spreadsheets/design/daily-records.tsx` | Read-only workflow records, search and exports through `client/queries/daily-records-queries.ts`; the search text stays in memory and never enters the route |
 | Analytics | `surfaces/activity/activity.tsx`, `surfaces/activity/activity-view.tsx` | AP1 population and selected browse through `state/activity-wiring-adapter.ts`; the harness supplies `useActivitySampleReport` |
@@ -849,7 +849,7 @@ The operator can edit, steer or remove a waiting message. Steer interrupts model
 tool finish and keeps the messages in order. A yes, a retry and an approved start finish separately.
 Switching between waiting messages keeps each unfinished edit separate from the composer draft.
 An open or parked edit retains the original text. If it changed elsewhere, the first Save acknowledges that version and the next Save uses the displayed queue revision.
-If the original leaves the queue during an edit, sending the new text uses Ask.
+If the original leaves the queue during an edit, sending the new text uses Ask. Account expiry pauses that Send and keeps the edit.
 
 The composer provides model, effort and approval controls. The model and effort picker reads its catalog
 while the Assistant panel is open and the window is visible. Hiding either cancels a pending read.
@@ -943,6 +943,21 @@ Settings sidebar has no Advanced or Status group, and no Preflight, Storage or c
 ### General and ChatGPT account
 
 General composes ChatGPT account, appearance, ordinary General fields and annual dates. Appearance has a Light/Dark toggle and an Animations switch. A preference shows its new value at once, with a row that stays in view at the top of the page if saving fails. An edit that lost to a different newer value is not sent. It shows one warning toast instead, or the notice in its shortcut editor while that is open and names the change; the newer value and any failure already shown stay. When the same value is stored while an edit waits for an earlier save, the edit settles without a send or a message, and its shortcut editor closes. The Full access setting governs whether the assistant can directly start supported dry runs.
+
+When the known ChatGPT session expires, Relay marks it expired locally. A visible General account card
+or an open Assistant panel using the connected account can request one account check. The check waits
+while the dashboard tab is hidden or neither surface is open. The New chat panel can request a check
+before a chat is saved. Chat History, the API-key editor and OCR availability observers do not request
+renewal. An unavailable authentication or usage check retains the deadline from a connected status already read.
+An unavailable authentication check pauses new sends until a connected result is served. An unread usage
+result alone leaves that pause in effect. An earlier
+check that fails around expiry leaves one visible recovery opportunity. A transport failure during
+that recovery keeps the existing Retry action. Send and message Retry check the session deadline
+against the current clock, even before the expiry timer updates the screen. Each new attachment upload
+and Send checks that the draft still has access under its original provider and account. Replacing a saved API key
+requires a new Send for a draft still waiting to dispatch. An upload or reply already admitted can still settle.
+A renewal result with fresh account authority retires the previous binding. The
+server fences Assistant work by credential revision and attempt generation.
 
 **Erase** in Account uses the active ready profile's session owner and the typed delete client. Its confirmation
 is keyed to the profile and session epoch, and the request carries both as expected authority. The server

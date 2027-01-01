@@ -5,6 +5,7 @@ import { createRoot, type Root } from 'react-dom/client';
 import { afterEach, beforeEach, it, vi } from 'vitest';
 import { TooltipProvider } from '../../../../src/dashboard/ds/ui.js';
 import { useAssistantController } from '../../../../src/dashboard/surfaces/assistant/assistant-controller-model.js';
+import { ChatGptAccountContext, createPreviewChatGptAccountPort } from '../../../../src/dashboard/surfaces/settings/general/chatgpt-account-model.js';
 import { createSessionDraft } from '../../../../src/dashboard/surfaces/shell/composer-model.js';
 import { PersonPreferencesContext } from '../../../../src/dashboard/lib/person-preferences.js';
 import { createPersonPreferences } from '../../../../src/dashboard/state/person-preferences-model.js';
@@ -12,6 +13,7 @@ import { NEUTRAL_PERSON_PREFERENCES } from '../../../../src/models/config/person
 import { AssistantPanel } from '../../../../src/dashboard/surfaces/shell/assistant-panel.js';
 import { ChatNotice, QueueCard } from '../../../../src/dashboard/surfaces/shell/assistant-thread.js';
 import type { AssistantTurnQueue } from '../../../../src/models/dashboard/assistant.js';
+import { assistantConnectedAccount } from '../../../support/fixtures/dashboard/assistant-connected-account.js';
 import { resultClient, type ScriptedReply } from '../../../support/helpers/dashboard/assistant-served-client.js';
 import { MeasurementFreeResizeObserver } from '../../../support/helpers/settings-storage-doctor-fixtures.js';
 
@@ -31,7 +33,7 @@ afterEach(async () => {
   document.body.replaceChildren();
 });
 
-async function mountQueue(historyNotice?: string) {
+async function mountQueue(historyNotice?: string, account = assistantConnectedAccount) {
   const editQueued = vi.fn(async (_messageId: string, _message: string, _revision: number) => {});
   const removeQueued = vi.fn(async (_messageId: string) => {});
   const steerQueued = vi.fn(async (_messageId: string) => {});
@@ -39,10 +41,10 @@ async function mountQueue(historyNotice?: string) {
   const preferences = createPersonPreferences('preview', { ...NEUTRAL_PERSON_PREFERENCES, assistantFullAccess: true });
   const allowFullAccess = (enabled: boolean) => act(async () => { await preferences.change({ 'preferences.assistantFullAccess': { set: enabled } }); });
   const draft = createSessionDraft('Not sent yet');
-  function Harness({ items }: { items: AssistantTurnQueue['items'] }) {
+  function Harness({ items, canCompose }: { items: AssistantTurnQueue['items']; canCompose: boolean }) {
     const served = useAssistantController(client, 'profile', { shellMounted: false });
     return createElement(AssistantPanel, { conversationPort, draft, history: { notice: historyNotice, modelPreference: { slug: 'gpt-6.1-sol', effort: 'medium' } }, served: {
-      ...served, canCompose: true, onAction() {},
+      ...served, canCompose, onAction() {},
       state: { ...served.state, messages: [{ id: 'active', role: 'operator', text: 'What changed today?' }], turnQueue: { revision: items[0] === FIRST ? 1 : 2, activeId: 'active', items } },
       queue: { displayedRevision: () => 1, unresolved: () => undefined, enqueue, editQueued, removeQueued, steerQueued, stopTurn: async () => {} },
     } });
@@ -50,8 +52,9 @@ async function mountQueue(historyNotice?: string) {
   const host = document.body.appendChild(document.createElement('div'));
   const mounted = createRoot(host);
   root = mounted;
-  const show = (items: AssistantTurnQueue['items']) => act(async () => {
-    mounted.render(createElement(PersonPreferencesContext.Provider, { value: preferences }, createElement(TooltipProvider, null, createElement(Harness, { items }))));
+  const show = (items: AssistantTurnQueue['items'], canCompose = true) => act(async () => {
+    mounted.render(createElement(ChatGptAccountContext.Provider, { value: account },
+      createElement(PersonPreferencesContext.Provider, { value: preferences }, createElement(TooltipProvider, null, createElement(Harness, { items, canCompose })))));
   });
   await show([FIRST, SECOND]);
   const press = (label: string, index = 0) => act(async () => {
@@ -236,7 +239,7 @@ it('keeps each unfinished queued edit separate from the composer and other messa
 });
 
 it.each(['open', 'parked'])('preserves the %s edit until a second save against the same refreshed message', async state => {
-  const panel = await mountQueue();
+  const panel = await mountQueue(undefined, createPreviewChatGptAccountPort());
   await panel.press('Edit');
   await panel.type('My revision');
   if (state === 'parked') await panel.press('Edit');
@@ -262,4 +265,26 @@ it.each(['open', 'parked'])('preserves the %s edit until a second save against t
   await act(async () => save.resolve());
   assert.equal(panel.box()?.value, 'Not sent yet');
   assert.equal(panel.box()?.readOnly, false);
+});
+
+it('holds the converted queued draft when account expiry blocks new messages', async () => {
+  const panel = await mountQueue();
+  await panel.press('Edit');
+  await panel.type('Revised message');
+  await panel.show([SECOND], false);
+
+  const form = panel.host.querySelector<HTMLFormElement>('form[aria-label="New message"]');
+  assert.ok(form);
+  const send = form.querySelector<HTMLButtonElement>('button[aria-label="Send message"]');
+  assert.ok(send?.disabled);
+  await act(async () => { form.dispatchEvent(new Event('submit', { bubbles: true, cancelable: true })); });
+  assert.equal(panel.enqueue.mock.calls.length, 0);
+  assert.equal(panel.editQueued.mock.calls.length, 0);
+  assert.equal(panel.box()?.value, 'Revised message');
+
+  await panel.show([SECOND]);
+  await panel.press('Send message');
+  assert.equal(panel.enqueue.mock.calls.length, 1);
+  assert.equal(panel.enqueue.mock.calls[0]?.[0], 'Revised message');
+  assert.equal(panel.enqueue.mock.calls[0]?.[1], 'ask');
 });

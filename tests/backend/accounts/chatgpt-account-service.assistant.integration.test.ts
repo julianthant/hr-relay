@@ -163,14 +163,18 @@ it("a page close while the catalog body is read is a cancellation and leaves the
   const f = await chatGptFixture(undefined, profiles.create), entered = Promise.withResolvers<void>(), abort = new AbortController();
   try {
     await f.connected();
-    // As the native fetch does: an aborted request errors its body with the signal's reason.
+    let bodyFailure: unknown;
     let calls = 0, pulls = 0;
     f.setModelsHook(init => calls++ > 0 ? Promise.resolve(Response.json({ models: [{ slug: request.model, display_name: "Sol", visibility: "list" }] })) : Promise.resolve(new Response(new ReadableStream<Uint8Array>({ start(controller) {
-      init?.signal?.addEventListener("abort", () => { controller.error(init.signal?.reason); }, { once: true });
+      init?.signal?.addEventListener("abort", () => {
+        bodyFailure = init.signal?.reason;
+        controller.error(bodyFailure);
+      }, { once: true });
     }, pull(controller) { if (pulls++ === 0) controller.enqueue(new TextEncoder().encode('{"models":[')); else entered.resolve(); } }, { highWaterMark: 0 }), { headers: { "content-type": "application/json" } })));
     const catalog = f.service.listAssistantModels(abort.signal);
     await entered.promise; abort.abort();
     await assert.rejects(catalog, { code: "CHATGPT_OCR_CANCELLED" });
+    assert.equal(bodyFailure, abort.signal.reason);
     assert.deepEqual((await f.service.listAssistantModels()).catalog.models.map(model => model.slug), [request.model]);
     assert.equal(f.service.readAccount().state, "connected");
   } finally { await f.cleanup(); }
@@ -252,6 +256,26 @@ it("keeps catalog authority privately issued and refreshes before capturing its 
     assert.equal(a.catalog.models[0]?.slug, request.model);
     await first.service.signOut(); assert.equal(first.service.revalidateAuthority(a.authority), false);
   } finally { await second.cleanup(); await first.cleanup(); }
+});
+
+it("rejects the earlier Assistant grant after a successful check rotates the same account", async () => {
+  const f = await chatGptFixture(undefined, profiles.create);
+  try {
+    await f.connected();
+    const before = await f.service.listAssistantModels();
+    f.clock.advanceWall(3_540_000);
+    assert.equal(f.service.revalidateAuthority(before.authority), true);
+    const status = await f.service.checkStatus();
+    assert.equal(status.connection.state, "completed");
+    assert.equal(status.account.state, "connected");
+    const after = await f.service.listAssistantModels();
+    assert.ok(before.authority.revision !== null);
+    assert.equal(after.authority.revision, before.authority.revision + 1);
+    assert.equal(after.authority.attemptGeneration, before.authority.attemptGeneration);
+    assert.equal(f.service.revalidateAuthority(before.authority), false);
+    assert.equal(f.service.revalidateAuthority(after.authority), true);
+    assert.equal(f.calls.filter(call => call.url.endsWith("/oauth/token")).length, 2);
+  } finally { await f.cleanup(); }
 });
 
 const capabilityPreference = { slug: ASSISTANT_DEFAULT_MODEL, effort: ASSISTANT_DEFAULT_EFFORT } as const;
@@ -340,7 +364,6 @@ it('selection catalog access preserves explicit consent and model availability g
   } finally { await f.cleanup(); }
 });
 
-// The fixture holds an unreleased reader on purpose and is never cleaned up.
 const retainedFixtures = new Set<Awaited<ReturnType<typeof chatGptFixture>>>();
 it('retains an unsettled catalog reader and prevents later selection requests', async () => {
   const f = await chatGptFixture(); retainedFixtures.add(f);
@@ -366,7 +389,9 @@ it('retains an unsettled catalog reader and prevents later selection requests', 
   const before = f.calls.length;
   await assert.rejects(f.service.prepareAssistantModelPreference(capabilityPreference, () => true), { code: 'CHATGPT_RESOURCE_CLOSURE_UNPROVED' });
   assert.equal(f.calls.length, before);
+  assert.equal(retained?.body?.locked, true);
   await assert.rejects(f.cleanup(), { code: 'CHATGPT_RESOURCE_CLOSURE_UNPROVED' });
+  assert.ok(retainedFixtures.has(f));
   assert.equal(attempts, 1); assert.equal(retained?.body?.locked, true);
 });
 

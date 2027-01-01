@@ -3,9 +3,18 @@ import { ChatGptAuthorizationUrlSchema } from "../../../../models/dashboard/chat
 import type { ErrorCatalogCode } from "../../../../models/failures/error-catalog.js";
 import type { ChatGptAuthorizationWindow } from "./chatgpt-account-model.js";
 import { checkCompleted, completeSignIn } from "./chatgpt-account-reads.js";
-import { accept, begin, closePopup, finish, isCurrent, problem, queryAccount, reconcileProblem, scheduleSignInExpiry, signingIn, UNAVAILABLE, type ServedAccount } from "./chatgpt-account-served.js";
+import {
+  accept, closePopup, finish, isCurrent, notifyAccount, problem, queryAccount, reconcileProblem, scheduleSignInExpiry, signingIn, UNAVAILABLE, type ServedAccount,
+} from "./chatgpt-account-served.js";
 
 type SignInInput = { readonly usePlan: boolean };
+
+function begin(m: ServedAccount): number {
+  m.busy = true;
+  const request = ++m.epoch;
+  notifyAccount(m);
+  return request;
+}
 
 function pendingAccount(m: ServedAccount) {
   return m.snapshot.state === "unavailable" ? m.snapshot.account : m.snapshot;

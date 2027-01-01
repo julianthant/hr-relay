@@ -2,7 +2,7 @@
 import assert from 'node:assert/strict';
 import { act, createElement } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
-import { afterEach, beforeEach, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, expect, it, onTestFinished, vi } from 'vitest';
 import { TooltipProvider } from '../../../../src/dashboard/ds/ui.js';
 import { useAssistantController } from '../../../../src/dashboard/surfaces/assistant/assistant-controller-model.js';
 import { AssistantTurnDeliveryUnknown } from '../../../../src/dashboard/surfaces/assistant/assistant-turn-queue-model.js';
@@ -11,8 +11,11 @@ import { createSpreadsheetWiringAdapter } from '../../../../src/dashboard/state/
 import { createHubAssistantSession } from '../../../../src/dashboard/surfaces/shell/hub-assistant-model.js';
 import { AssistantPanel } from '../../../../src/dashboard/surfaces/shell/assistant-panel.js';
 import type { AssistantFile } from '../../../../src/dashboard/surfaces/shell/assistant-panel-model.js';
+import { ChatGptAccountContext, type ChatGptAccountPort } from '../../../../src/dashboard/surfaces/settings/general/chatgpt-account-model.js';
+import type { AssistantAccessView } from '../../../../src/models/dashboard/chatgpt-account.js';
 import type { AssistantStageResult } from '../../../../src/models/dashboard/assistant.js';
 import { CatalogedError } from '../../../../src/models/failures/cataloged-error.js';
+import { assistantConnectedAccount, assistantSavedKeyFixture } from '../../../support/fixtures/dashboard/assistant-connected-account.js';
 import { resultClient, type ScriptedReply } from '../../../support/helpers/dashboard/assistant-served-client.js';
 import { MeasurementFreeResizeObserver } from '../../../support/helpers/settings-storage-doctor-fixtures.js';
 
@@ -40,21 +43,24 @@ afterEach(async () => {
 type Enqueue = NonNullable<ReturnType<typeof useAssistantController>['queue']>['enqueue'];
 
 async function mountPanel(upload: (name: string) => Promise<AssistantStageResult>, enqueue: Enqueue, activeId: string | null = null,
-  files: readonly AssistantFile[] = [ready('a.pdf'), ready('b.pdf')]) {
+  { files = [ready('a.pdf'), ready('b.pdf')], account: servedAccount }: { files?: readonly AssistantFile[]; account?: ChatGptAccountPort } = {}) {
   const toast = vi.fn(() => 'toast');
   const stopTurn = vi.fn(async () => undefined);
   const uploaded: string[] = [];
   const queued = vi.fn<Enqueue>(enqueue);
+  let choice: AssistantAccessView | undefined;
+  const account = servedAccount ?? { ...assistantConnectedAccount, getAssistantAccess: () => choice };
+  const selectApiKey = () => { choice = { mode: 'api-key', apiKeyAvailable: true }; };
   const chat = createHubAssistantSession('chat', adapter);
   const other = createHubAssistantSession('other', adapter);
   chat.draft.retain({ text: 'Check these', files });
   const change = vi.fn(async (): Promise<void> => { throw new Error('unexpected queue change'); });
-  function Harness({ away }: { away: boolean }) {
+  function Harness({ away, canCompose }: { away: boolean; canCompose: boolean }) {
     const session = away ? other : chat;
     const { draft, conversationPort } = session;
     const served = useAssistantController(client, 'profile', { shellMounted: false, toast });
     return createElement(AssistantPanel, { conversationPort, draft, onAttachFile: file => file ? session.attach(file) : Promise.resolve(null), served: {
-      ...served, canCompose: true, accountAvailable: true, onAction() {}, state: { ...served.state, turnQueue: { revision: 1, activeId, items: activeId ? [row] : [] } },
+      ...served, canCompose, accountAvailable: canCompose, onAction() {}, state: { ...served.state, turnQueue: { revision: 1, activeId, items: activeId ? [row] : [] } },
       stageAttachment: ({ name }) => {
         uploaded.push(name);
         return upload(name);
@@ -65,7 +71,9 @@ async function mountPanel(upload: (name: string) => Promise<AssistantStageResult
   const host = document.body.appendChild(document.createElement('div'));
   const mounted = createRoot(host);
   root = mounted;
-  const show = (away: boolean) => act(async () => mounted.render(createElement(TooltipProvider, null, createElement(Harness, { key: String(away), away }))));
+  const show = (away: boolean, canCompose = true) => act(async () =>
+    mounted.render(createElement(ChatGptAccountContext.Provider, { value: account },
+      createElement(TooltipProvider, null, createElement(Harness, { key: String(away), away, canCompose })))));
   await show(false);
   const button = (label: string) => {
     const found = host.querySelector<HTMLButtonElement>(`button[aria-label="${label}"]`);
@@ -73,7 +81,7 @@ async function mountPanel(upload: (name: string) => Promise<AssistantStageResult
     return found;
   };
   const press = (label: string) => act(async () => { button(label).click(); });
-  return { host, button, press, toast, stopTurn, uploaded, queued, show, change };
+  return { host, button, press, toast, stopTurn, uploaded, queued, show, change, selectApiKey };
 }
 
 function fileStatus(removeButton: HTMLButtonElement) {
@@ -129,6 +137,107 @@ it('does not claim an unsent message when the chat closes after the message left
 });
 
 const expired = new CatalogedError('ASSISTANT_ATTACHMENT_UNAVAILABLE', { disposition: 'refused', retryable: false, wireText: 'catalog' });
+
+it.each([false, true])('keeps a staged draft when account access ends before dispatch (repeat upload %s)', async retry => {
+  const entered = Promise.withResolvers<void>(), release = Promise.withResolvers<void>();
+  let uploads = 0;
+  const panel = await mountPanel(async name => {
+    if (++uploads === (retry ? 2 : 1)) {
+      entered.resolve();
+      await release.promise;
+    }
+    return staged(name);
+  }, async () => { if (retry && uploads === 1) throw expired; }, null, { files: [ready('report.pdf')] });
+  try {
+    await panel.press('Send message');
+    await entered.promise;
+    await panel.show(false, false);
+    assert.equal(panel.queued.mock.calls.length, Number(retry));
+    assert.equal(panel.button('Send message').disabled, true);
+  } finally { await act(async () => { release.resolve(); }); }
+  assert.equal(panel.queued.mock.calls.length, Number(retry));
+  assert.equal(panel.host.querySelector('textarea')?.value, 'Check these');
+  assert.ok(panel.button('Remove attachment report.pdf'));
+
+  await panel.show(false);
+  await panel.press('Send message');
+  await vi.waitFor(() => expect(panel.queued).toHaveBeenCalledTimes(Number(retry) + 1));
+});
+
+it('holds the draft when the live provider changes during staging before the panel renders it', async () => {
+  const entered = Promise.withResolvers<void>(), release = Promise.withResolvers<void>();
+  const panel = await mountPanel(async name => {
+    entered.resolve();
+    await release.promise;
+    return staged(name);
+  }, async () => undefined, null, { files: [ready('report.pdf')] });
+  try {
+    await panel.press('Send message');
+    await entered.promise;
+    assert.deepEqual(panel.uploaded, ['report.pdf']);
+    panel.selectApiKey();
+  } finally { await act(async () => { release.resolve(); }); }
+  assert.equal(panel.queued.mock.calls.length, 0);
+  assert.equal(panel.host.querySelector('textarea')?.value, 'Check these');
+  assert.ok(panel.button('Remove attachment report.pdf'));
+
+  await panel.show(false);
+  await panel.press('Send message');
+  await vi.waitFor(() => expect(panel.queued).toHaveBeenCalledTimes(1));
+  assert.deepEqual(panel.uploaded, ['report.pdf']);
+});
+
+it.each([
+  { change: 'provider', repeat: false }, { change: 'provider', repeat: true }, { change: 'saved key', repeat: false },
+])('holds the second file after changing the $change during the first upload (repeat $repeat)', async ({ change, repeat }) => {
+  const saved = change === 'saved key' ? await assistantSavedKeyFixture() : undefined;
+  if (saved !== undefined) onTestFinished(() => saved.account.dispose());
+  const entered = Promise.withResolvers<void>(), release = Promise.withResolvers<void>();
+  const beforeChange = repeat ? ['a.pdf', 'b.pdf', 'a.pdf'] : ['a.pdf'];
+  let uploads = 0;
+  const panel = await mountPanel(async name => {
+    if (++uploads === beforeChange.length) {
+      entered.resolve();
+      await release.promise;
+    }
+    return staged(name);
+  }, async () => { if (repeat && uploads === 2) throw expired; }, null, { ...(saved && { account: saved.account }) });
+  try {
+    await panel.press('Send message');
+    await entered.promise;
+    assert.deepEqual(panel.uploaded, beforeChange);
+    if (saved === undefined) panel.selectApiKey();
+    else {
+      const access = saved.account.getAssistantAccess?.();
+      assert.deepEqual(access, { mode: 'api-key', apiKeyAvailable: true });
+      await act(async () => { await saved.replace(); });
+      assert.equal(saved.account.getAssistantAccess?.(), access);
+    }
+  } finally { await act(async () => { release.resolve(); }); }
+  assert.deepEqual(panel.uploaded, beforeChange);
+  assert.equal(panel.queued.mock.calls.length, Number(repeat));
+  assert.equal(panel.host.querySelector('textarea')?.value, 'Check these');
+  assert.ok(panel.button('Remove attachment a.pdf'));
+  assert.ok(panel.button('Remove attachment b.pdf'));
+
+  await panel.show(false);
+  await panel.press('Send message');
+  await vi.waitFor(() => expect(panel.queued).toHaveBeenCalledTimes(Number(repeat) + 1));
+  assert.deepEqual(panel.uploaded, [...beforeChange, 'b.pdf']);
+  assert.equal(panel.queued.mock.calls.at(-1)?.[2].length, 2);
+});
+
+it('settles a queue request already dispatched when account access ends', async () => {
+  const settling = Promise.withResolvers<void>();
+  const panel = await mountPanel(async name => staged(name), () => settling.promise, null, { files: [ready('report.pdf')] });
+  try {
+    await panel.press('Send message');
+    await vi.waitFor(() => expect(panel.queued).toHaveBeenCalledTimes(1));
+    await panel.show(false, false);
+  } finally { await act(async () => { settling.resolve(); }); }
+  assert.equal(panel.queued.mock.calls.length, 1);
+  assert.equal(panel.host.querySelector('textarea')?.value, '');
+});
 
 it('uploads expired copies again in the same Send', async () => {
   let refuse = true;
@@ -199,7 +308,7 @@ it.each([
     refuse = false;
     disappear();
     throw expired;
-  }, active, [first, second]);
+  }, active, { files: [first, second] });
   expect(read).not.toHaveBeenCalled();
   await panel.press('Send message');
   await vi.waitFor(() => expect(panel.toast.mock.calls).toEqual([[NOT_SENT]]));
@@ -230,7 +339,7 @@ it('checks the original file again on Send even when an earlier Send staged a co
   assert.ok(first.stage?.state === 'ready');
   const read = vi.spyOn(first.stage.source, 'arrayBuffer');
   const panel = await mountPanel(async name => name === 'b.pdf'
-    ? { state: 'refused', code: 'ASSISTANT_ATTACHMENT_INVALID' } : staged(name), async () => undefined, null, [first, ready('b.pdf')]);
+    ? { state: 'refused', code: 'ASSISTANT_ATTACHMENT_INVALID' } : staged(name), async () => undefined, null, { files: [first, ready('b.pdf')] });
 
   expect(read).not.toHaveBeenCalled();
   await panel.press('Send message');
@@ -313,7 +422,7 @@ it('stops a running reply while files upload', async () => {
 
 it('says that a reply is stopping until it ends, and takes that back when Stop fails', async () => {
   const gate = Promise.withResolvers<undefined>();
-  const panel = await mountPanel(async name => staged(name), async () => undefined, ACTIVE, []);
+  const panel = await mountPanel(async name => staged(name), async () => undefined, ACTIVE, { files: [] });
   const line = () => panel.host.querySelector('.hub-typing')?.textContent;
   await type(panel.host, '');
   expect(line()).toBe('Preparing a reply…');
@@ -331,7 +440,7 @@ it.each(['Steer', 'Remove', 'Edit', 'switch chats', 'fail while away'])('keeps a
   assert.ok(file.stage?.state === 'ready');
   const read = Promise.withResolvers<ArrayBuffer>();
   vi.spyOn(file.stage.source, 'arrayBuffer').mockReturnValue(read.promise);
-  const panel = await mountPanel(stagedUpload, async () => undefined, ACTIVE, [file]);
+  const panel = await mountPanel(stagedUpload, async () => undefined, ACTIVE, { files: [file] });
   await panel.press('Send message');
   const late = action === 'fail while away';
   if (late) await panel.show(true);
@@ -380,7 +489,7 @@ it('ignores a late missing file after a same-name replacement', async () => {
   assert.ok(file.stage?.state === 'ready');
   const read = Promise.withResolvers<ArrayBuffer>();
   vi.spyOn(file.stage.source, 'arrayBuffer').mockReturnValue(read.promise);
-  const panel = await mountPanel(stagedUpload, async () => undefined, null, [file]);
+  const panel = await mountPanel(stagedUpload, async () => undefined, null, { files: [file] });
   await panel.press('Send message');
   await panel.show(true);
   await panel.show(false);
@@ -396,7 +505,7 @@ it('ignores a late missing file after a same-name replacement', async () => {
 });
 
 it.each([false, true])('keeps a refused pick with yes across chats until sent or removed (remove %s)', async remove => {
-  const panel = await mountPanel(stagedUpload, async () => undefined, null, []);
+  const panel = await mountPanel(stagedUpload, async () => undefined, null, { files: [] });
   await type(panel.host, 'yes');
   await pick(panel.host, 'sample.zip');
   await panel.show(true);
@@ -420,7 +529,7 @@ it.each(['first', 'queued', 'edited back'])('settles a held PDF read with a late
   assert.ok(file.stage?.state === 'ready');
   const read = Promise.withResolvers<ArrayBuffer>();
   vi.spyOn(file.stage.source, 'arrayBuffer').mockReturnValue(read.promise);
-  const panel = await mountPanel(stagedUpload, async () => undefined, mode === 'queued' ? ACTIVE : null, [file]);
+  const panel = await mountPanel(stagedUpload, async () => undefined, mode === 'queued' ? ACTIVE : null, { files: [file] });
   await panel.press('Send message');
   await pick(panel.host, 'later.zip');
   expect(panel.queued).not.toHaveBeenCalled();
@@ -439,7 +548,7 @@ it.each(['first', 'queued', 'edited back'])('settles a held PDF read with a late
 
 it.each(['receipt', 'closed chat', 'reopened chat'])('clears only the submitted files and refusals on confirmation (%s)', async mode => {
   const gate = Promise.withResolvers<void>();
-  const panel = await mountPanel(stagedUpload, () => gate.promise, null, [ready('report.pdf')]);
+  const panel = await mountPanel(stagedUpload, () => gate.promise, null, { files: [ready('report.pdf')] });
   await pick(panel.host, 'first.zip');
   await panel.press('Send message');
   await vi.waitFor(() => expect(panel.queued).toHaveBeenCalledTimes(1));
@@ -467,7 +576,7 @@ it.each(['receipt', 'closed chat', 'reopened chat'])('clears only the submitted 
 
 it('keeps a later file reading across confirmation and a chat switch', async () => {
   const gate = Promise.withResolvers<void>();
-  const panel = await mountPanel(stagedUpload, () => gate.promise, null, []);
+  const panel = await mountPanel(stagedUpload, () => gate.promise, null, { files: [] });
   await panel.press('Send message');
   expect(panel.queued).toHaveBeenCalledTimes(1);
   const read = Promise.withResolvers<ArrayBuffer>();

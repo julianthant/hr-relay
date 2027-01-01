@@ -10,6 +10,7 @@ import { registerChatGptAccountRoutes } from "../../../../../src/backend/transpo
 import { createDashboardClient } from "../../../../../src/dashboard/client/index.js";
 import { createServedChatGptAccountPort } from "../../../../../src/dashboard/surfaces/settings/general/chatgpt-account-model.js";
 import { ChatGptAccountSettings } from "../../../../../src/dashboard/surfaces/settings/general/chatgpt-account.js";
+import { createServedPreflightOcrPort } from "../../../../../src/dashboard/surfaces/settings/preflight/preflight-ocr-model.js";
 import { runtimeProfiles } from "../../../../../src/models/config/define-runtime-isolation.js";
 import { chatGptFixture } from "../../../../support/helpers/chatgpt-account-fixtures.js";
 import { scaledMs } from "../../../../support/time-scale.js";
@@ -117,4 +118,73 @@ it("keeps the stored session and offers Reconnect again when the sign-in window 
     assert.deepEqual(f.repository.read(), stored);
     assert.equal(f.calls.length, sent);
   } finally { await close(); }
+});
+
+async function expiryScreen() {
+  const f = await chatGptFixture();
+  await f.connected();
+  assert.ok(f.admission.lifetime instanceof RuntimeLifetimeLock);
+  const lockPort = vi.spyOn(f.admission.lifetime, "port", "get").mockReturnValue(runtimeProfiles.development.lockPort);
+  const app: DashboardApp = new Hono(), requests: string[] = [];
+  registerChatGptAccountRoutes(app, { clock: f.clock, chatGptAccount: f.service });
+  const client = createDashboardClient({ baseUrl: ORIGIN, fetchImpl: async (url, init) => {
+    requests.push(new URL(String(url)).pathname.split("/").at(-1) ?? "");
+    return app.request(url, { ...init, headers: { host: "127.0.0.1", origin: ORIGIN, "content-type": "application/json" } });
+  } });
+  vi.useFakeTimers();
+  const port = createServedChatGptAccountPort(client, { nowMs: () => f.clock.nowMs(), open: () => assert.fail("Unexpected sign-in") });
+  const ocr = createServedPreflightOcrPort(client, port);
+  const ready = port.refresh();
+  const host = document.body.appendChild(document.createElement("div"));
+  root = createRoot(host);
+  const render = (open: boolean) => act(async () => root?.render(open ? createElement(ChatGptAccountSettings, { port }) : null));
+  return { f, port, ocr, ready, render, requests, close: async () => {
+    await render(false);
+    ocr.dispose();
+    port.dispose();
+    lockPort.mockRestore();
+    await f.cleanup();
+  } };
+}
+
+it.each(["closed General", "hidden tab"] as const)("defers an expired account check with %s until General is visible again", async away => {
+  const screen = await expiryScreen();
+  const visible = vi.spyOn(document, "visibilityState", "get").mockReturnValue("visible");
+  try {
+    await screen.render(true);
+    await act(async () => { await screen.ready; });
+    assert.deepEqual(actions(), ["Manage usage", "Disconnect"]);
+    assert.deepEqual(screen.requests, ["chatgpt-account", "check"]);
+    const calls = screen.f.calls.length;
+    if (away === "closed General") await screen.render(false);
+    else {
+      visible.mockReturnValue("hidden");
+      document.dispatchEvent(new Event("visibilitychange"));
+    }
+    await act(async () => {
+      screen.f.clock.advanceWall(3_600_000);
+      await vi.advanceTimersByTimeAsync(3_600_000);
+    });
+    assert.deepEqual(screen.port.getSnapshot(), { state: "expired" });
+    assert.equal(screen.ocr.getSnapshot().state, "disabled");
+    assert.deepEqual(screen.requests, ["chatgpt-account", "check"]);
+    assert.equal(screen.f.calls.length, calls);
+
+    vi.useRealTimers();
+    if (away === "closed General") await screen.render(true);
+    else {
+      visible.mockReturnValue("visible");
+      await act(async () => { document.dispatchEvent(new Event("visibilitychange")); });
+    }
+    await settle(() => assert.deepEqual(actions(), ["Reconnect", "Disconnect"]));
+    assert.match(row()?.textContent ?? "", /Session expired/u);
+    assert.deepEqual(screen.requests, ["chatgpt-account", "check", "chatgpt-account", "check"]);
+    await act(async () => { document.dispatchEvent(new Event("visibilitychange")); });
+    assert.deepEqual(screen.requests, ["chatgpt-account", "check", "chatgpt-account", "check"]);
+    assert.equal(screen.f.calls.length, calls);
+  } finally {
+    visible.mockRestore();
+    vi.useRealTimers();
+    await screen.close();
+  }
 });

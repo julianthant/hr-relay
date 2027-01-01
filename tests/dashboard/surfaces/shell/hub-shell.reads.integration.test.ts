@@ -8,6 +8,9 @@ import type { DashboardCommandBinding } from "../../../../src/dashboard/app/dash
 import { createDashboardClient, createRowStore } from "../../../../src/dashboard/client/index.js";
 import { ToastProvider, TooltipProvider } from "../../../../src/dashboard/ds/ui.js";
 import { DashboardClientProvider } from "../../../../src/dashboard/state/client-context.js";
+import {
+  ChatGptAccountContext, createPreviewChatGptAccountPort, type ChatGptAccountPort, type ChatGptAccountSnapshot,
+} from "../../../../src/dashboard/surfaces/settings/general/chatgpt-account-model.js";
 import { assistantOpen } from "../../../../src/dashboard/surfaces/shell/assistant-launcher-model.js";
 import { HubShell } from "../../../../src/dashboard/surfaces/shell/hub-shell.js";
 import { ASSISTANT_DEFAULT_EFFORT, ASSISTANT_DEFAULT_MODEL, AssistantHistoryOperationSchema } from "../../../../src/models/dashboard/assistant.js";
@@ -48,15 +51,21 @@ async function settleShell(): Promise<void> {
   });
 }
 
-async function shell(openAtOnce: boolean, commands?: DashboardCommandBinding, waiting = false) {
-  const server = assistantHistoryServer(), { app } = createFixtureBff();
+async function seedChats(server: ReturnType<typeof assistantHistoryServer>) {
   for (const [conversationId, title] of [[OTHER, "Other chat"], [CHAT, "Saved chat"]] as const) {
     await server.client.assistantHistoryWrite({ operation: "create", conversationId, title });
   }
   const list = await server.client.assistantHistory();
   const revision = list.chats.find(chat => chat.id === CHAT)?.revision ?? assert.fail();
   await server.client.assistantHistoryWrite({ operation: "select", conversationId: CHAT, expectedRevision: revision });
-  if (waiting) seedWaiting(server);
+}
+
+async function shell(openAtOnce: boolean, commands?: DashboardCommandBinding, options: {
+  empty?: boolean; account?: ChatGptAccountPort; waiting?: boolean; models?: (signal: AbortSignal | null | undefined) => Promise<Response>;
+} = {}) {
+  const server = assistantHistoryServer(), { app } = createFixtureBff();
+  if (!options.empty) await seedChats(server);
+  if (options.waiting) seedWaiting(server);
   let paths: string[] = [];
   const opened = Promise.withResolvers<void>();
   if (!openAtOnce) opened.resolve();
@@ -70,13 +79,15 @@ async function shell(openAtOnce: boolean, commands?: DashboardCommandBinding, wa
     paths.push(path);
     await opened.promise;
     if (path === "history") return Response.json(await server.client.assistantHistory());
+    if (path === "models" && options.models !== undefined) return options.models(init?.signal);
     const id = path.split("/")[1];
     if (id === undefined) return app.request(url, init);
     return Response.json({ ...await server.client.assistantConversation(id), turnQueue: server.repository.queueView(id, server.now()) });
   } });
   const host = document.body.appendChild(document.createElement("div")), root = createRoot(host);
   const children = createElement(TooltipProvider, null, createElement(ToastProvider, null, createElement(HubShell, { settingsOpen: false, commands })));
-  await act(async () => root.render(createElement(DashboardClientProvider, { client, children })));
+  const account = createElement(ChatGptAccountContext.Provider, { value: options.account ?? createPreviewChatGptAccountPort() }, children);
+  await act(async () => root.render(createElement(DashboardClientProvider, { client, children: account })));
   if (openAtOnce) await act(async () => assistantOpen.set(true));
   opened.resolve();
   await settleShell();
@@ -129,9 +140,49 @@ it("reads the chat list and the open chat once when the panel opens before the f
   } finally { await view.close(); }
 });
 
+
+it("leases account refresh for a visible New chat panel with no saved selection", async () => {
+  let consumers = 0;
+  const account: ChatGptAccountPort = { ...createPreviewChatGptAccountPort(), mode: "live",
+    subscribeForeground: () => {
+      consumers++;
+      return () => { consumers--; };
+    },
+  };
+  const view = await shell(false, undefined, { empty: true, account });
+  try {
+    assert.equal(consumers, 0);
+    assert.deepEqual(view.reads(), [`conversations/${view.created()}`, "history", "history"]);
+    await act(async () => assistantOpen.set(true));
+    await view.settle();
+    assert.match(document.querySelector('#hub-panel-assistant .hub-chat-title')?.textContent ?? "", /New chat/u);
+    assert.equal(consumers, 1);
+    const history = document.querySelector<HTMLButtonElement>('#hub-panel-assistant [aria-label="History"]');
+    assert.ok(history);
+    await act(async () => history.click());
+    assert.ok(document.querySelector(".hub-history"));
+    assert.equal(consumers, 0);
+  } finally { await view.close(); }
+});
+
 it("pauses conversation polling in Chat History and keeps the visible history list current", async () => {
   vi.useFakeTimers();
   const rows = createRowStore(), { binding } = commandBindingFixture(), serverId = randomUUID();
+  let snapshot: Extract<ChatGptAccountSnapshot, { state: "connected" }> = {
+    state: "connected", name: "Synthetic", email: "synthetic@example.com", planUsage: "enabled", expiresAt: "2026-10-12T13:00:00.000Z",
+  };
+  const listeners = new Set<() => void>();
+  const account: ChatGptAccountPort = { ...createPreviewChatGptAccountPort(), mode: "live", getSnapshot: () => snapshot, subscribe: listener => {
+    listeners.add(listener);
+    return () => { listeners.delete(listener); };
+  } };
+  const catalog = Promise.withResolvers<void>(), signals: AbortSignal[] = [];
+  const models = async (signal: AbortSignal | null | undefined) => {
+    assert.ok(signal);
+    signals.push(signal);
+    await catalog.promise;
+    return Response.json({ models: [] });
+  };
   const commands: DashboardCommandBinding = { ...binding, authority: { ...binding.authority, dayState: { ...binding.authority.dayState, rows } } };
   const report = (other: number) => rows.apply([{ model: "assistant", key: "chats", value: { state: "available",
     value: { serverId, change: other, chats: [{ id: CHAT, change: 1 }, { id: OTHER, change: other }] } } }]);
@@ -142,17 +193,25 @@ it("pauses conversation polling in Chat History and keeps the visible history li
   };
   report(1);
   try {
-    const view = await shell(true, commands, true);
+    const view = await shell(true, commands, { waiting: true, account, models });
     try {
       view.reads();
       await act(async () => { await vi.advanceTimersByTimeAsync(2_000); });
       expect(view.reads()).toEqual([`conversations/${CHAT}`]);
+      assert.equal(signals.length, 1);
+      assert.equal(signals[0]?.aborted, false);
       await click('#hub-panel-assistant [aria-label="History"]');
       assert.ok(document.querySelector(".hub-history"));
       assert.ok(document.querySelector("[data-hub-assistant-slot][hidden]"));
+      assert.equal(signals[0]?.aborted, true);
+      await act(async () => {
+        snapshot = { ...snapshot, expiresAt: "2026-10-12T14:00:00.000Z" };
+        for (const listener of listeners) listener();
+      });
       expect(view.reads()).toEqual([]);
       await act(async () => { await vi.advanceTimersByTimeAsync(6_000); });
       expect(view.reads()).toEqual([]);
+      assert.equal(signals.length, 1);
 
       const now = view.server.now(), other = view.server.repository.conversation(OTHER, now);
       assert.ok(other);
@@ -167,11 +226,15 @@ it("pauses conversation polling in Chat History and keeps the visible history li
       await click('.hub-slot-header [aria-label="History"]');
       await view.settle();
       expect(view.reads()).toEqual([`conversations/${CHAT}`]);
+      assert.equal(signals.length, 2);
+      assert.equal(signals[1]?.aborted, false);
       expect(view.server.repository.queueView(CHAT, view.server.now())?.items).toHaveLength(1);
     } finally {
+      catalog.resolve();
       await view.close();
     }
   } finally {
+    catalog.resolve();
     vi.useRealTimers();
   }
 });

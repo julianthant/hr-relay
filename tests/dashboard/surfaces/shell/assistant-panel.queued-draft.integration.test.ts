@@ -1,5 +1,6 @@
 // @vitest-environment jsdom
 import assert from 'node:assert/strict';
+import { ChatGptAccountContext } from '../../../../src/dashboard/surfaces/settings/general/chatgpt-account-model.js';
 import { act, createElement } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
 import { afterEach, beforeEach, it, vi } from 'vitest';
@@ -13,6 +14,7 @@ import { createHubAssistantSession } from '../../../../src/dashboard/surfaces/sh
 import { createSpreadsheetWiringAdapter } from '../../../../src/dashboard/state/spreadsheet-wiring-adapter.js';
 import { AssistantPanel } from '../../../../src/dashboard/surfaces/shell/assistant-panel.js';
 import { ASSISTANT_DEFAULT_MODEL, ASSISTANT_DEFAULT_EFFORT, ASSISTANT_MODEL_COMMAND, AssistantModelPreferenceViewSchema } from '../../../../src/models/dashboard/assistant.js';
+import { assistantConnectedAccount } from '../../../support/fixtures/dashboard/assistant-connected-account.js';
 import { resultClient, type ScriptedReply } from '../../../support/helpers/dashboard/assistant-served-client.js';
 import { MeasurementFreeResizeObserver } from '../../../support/helpers/settings-storage-doctor-fixtures.js';
 
@@ -57,7 +59,7 @@ async function mountPanel(initialText: string, enqueue: Enqueue, draft?: Compose
   const mounted = createRoot(host);
   root = mounted;
   const show = (messages: readonly AssistantMessage[], queued = false, panelKey = 0) => act(async () => {
-    mounted.render(createElement(TooltipProvider, null, createElement(Harness, { messages, queued, panelKey })));
+    mounted.render(createElement(ChatGptAccountContext.Provider, { value: assistantConnectedAccount }, createElement(TooltipProvider, null, createElement(Harness, { messages, queued, panelKey }))));
   });
   await show([]);
   const send = () => act(async () => {

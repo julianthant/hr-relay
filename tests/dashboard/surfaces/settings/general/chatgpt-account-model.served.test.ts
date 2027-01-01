@@ -4,8 +4,8 @@ import assert from "node:assert/strict";
 import { it, vi } from "vitest";
 import { createDashboardClient } from "../../../../../src/dashboard/client/index.js";
 import type { ChatGptAccountQueries } from "../../../../../src/dashboard/client/queries/chatgpt-account-queries.js";
-import { createServedChatGptAccountPort } from "../../../../../src/dashboard/surfaces/settings/general/chatgpt-account-model.js";
-import { type AssistantAccessView, type ChatGptAccountView, type ChatGptSignInCompletion } from "../../../../../src/models/dashboard/chatgpt-account.js";
+import { createServedChatGptAccountPort, type ChatGptAccountPort } from "../../../../../src/dashboard/surfaces/settings/general/chatgpt-account-model.js";
+import { ChatGptAccountStatusSchema, type AssistantAccessView, type ChatGptAccountView, type ChatGptSignInCompletion } from "../../../../../src/models/dashboard/chatgpt-account.js";
 import { ERROR_CATALOG } from "../../../../../src/models/failures/error-catalog.js";
 import { account, attemptId, started, setup } from "./chatgpt-account-model.served-fixture.js";
 
@@ -75,7 +75,22 @@ it("reads current state once at connected expiry without starting sign-in", asyn
   vi.useFakeTimers(); let reads = 0, now = Date.parse("2026-10-12T12:59:59.000Z");
   const queries: ChatGptAccountQueries = { checkChatGptAccount: async () => chatGptStatusFixture(reads === 1 ? account : { state: "expired" }), signOutChatGpt: async () => ({ state: "signed-out", remoteRevocation: "confirmed" }), testChatGptOcr: async () => ({ state: "completed", model: "Synthetic OCR" }), chatGptAccount: async () => { reads++; return chatGptStatusFixture(reads === 1 ? account : { state: "expired" }); }, startChatGptSignIn: async () => started, completeChatGptSignIn: async () => ({ state: "completed", attemptId, account }), cancelChatGptSignIn: async () => ({ state: "cancelled", attemptId }) };
   const port = createServedChatGptAccountPort(queries, { nowMs: () => now });
-  try { await port.refresh(); now += 1000; await vi.advanceTimersByTimeAsync(1000); assert.equal(reads, 2); assert.deepEqual(port.getResource(), { state: "failed", code: "CHATGPT_ACCOUNT_EXPIRED", account: { state: "expired" } }); } finally { port.dispose(); vi.useRealTimers(); }
+  const visiblePort: ChatGptAccountPort = port;
+  const subscribe = visiblePort.subscribeForeground ?? visiblePort.subscribe;
+  const stop = subscribe(() => undefined);
+  const stopSecond = subscribe(() => undefined);
+  try {
+    await port.refresh();
+    now += 1_000;
+    await vi.advanceTimersByTimeAsync(1_000);
+    assert.equal(reads, 2);
+    assert.deepEqual(port.getResource(), { state: "failed", code: "CHATGPT_ACCOUNT_EXPIRED", account: { state: "expired" } });
+  } finally {
+    stopSecond();
+    stop();
+    port.dispose();
+    vi.useRealTimers();
+  }
 });
 
 it("closes its owned popup immediately on disposal while completion is pending", async () => {
@@ -263,4 +278,106 @@ it.each(["before", "during"] as const)("does not publish a cached connected repl
     await Promise.resolve(); assert.deepEqual(port.getSnapshot(), { state: "signed-out" });
     unsubscribe();
   } finally { first.resolve(Response.json({ state: "completed", attemptId, account })); replay.resolve(Response.json({ state: "completed", attemptId, account })); port.dispose(); }
+});
+
+
+it("retains one visible renewal after an earlier connected check arrives past expiry", async () => {
+  vi.useFakeTimers();
+  using visibility = vi.spyOn(document, "visibilityState", "get").mockReturnValue("visible");
+  const held = Promise.withResolvers<ReturnType<typeof chatGptStatusFixture>>();
+  let checks = 0;
+  const f = setup({ chatGptAccount: async () => chatGptStatusFixture(account),
+    checkChatGptAccount: async () => ++checks === 2 ? held.promise : chatGptStatusFixture(account) });
+  const port: ChatGptAccountPort = f.port;
+  const stop = (port.subscribeForeground ?? port.subscribe)(() => undefined);
+  try {
+    await f.port.refresh();
+    await vi.advanceTimersByTimeAsync(3_599_000);
+    const oldRead = f.port.refresh();
+    await vi.advanceTimersByTimeAsync(0);
+    assert.equal(checks, 2);
+    visibility.mockReturnValue("hidden");
+    document.dispatchEvent(new Event("visibilitychange"));
+    await vi.advanceTimersByTimeAsync(1_000);
+    held.resolve(chatGptStatusFixture(account));
+    await oldRead;
+    assert.deepEqual(f.port.getSnapshot(), { state: "expired" });
+    assert.equal(checks, 2);
+
+    visibility.mockReturnValue("visible");
+    document.dispatchEvent(new Event("visibilitychange"));
+    await vi.advanceTimersByTimeAsync(0);
+    assert.equal(checks, 3);
+    assert.deepEqual(f.port.getResource(), { state: "failed", code: "CHATGPT_AUTH_UNAVAILABLE", account: { state: "expired" } });
+    document.dispatchEvent(new Event("visibilitychange"));
+    await vi.advanceTimersByTimeAsync(0);
+    assert.equal(checks, 3);
+  } finally {
+    held.resolve(chatGptStatusFixture(account));
+    stop();
+    f.port.dispose();
+    vi.useRealTimers();
+  }
+});
+
+it.each([
+  { reason: "a usage refusal delivered after expiry", failEarly: false, failure: "CHATGPT_USAGE_UNAVAILABLE" },
+  { reason: "an auth refusal delivered after expiry", failEarly: false, failure: "CHATGPT_AUTH_UNAVAILABLE" },
+  { reason: "an auth refusal delivered before expiry", failEarly: true, failure: "CHATGPT_AUTH_UNAVAILABLE" },
+  { reason: "a rejection delivered after expiry", failEarly: false, failure: undefined },
+  { reason: "a rejection delivered before expiry", failEarly: true, failure: undefined },
+] as const)("keeps one guarded recovery after $reason", async ({ failEarly, failure }) => {
+  vi.useFakeTimers();
+  using visibility = vi.spyOn(document, "visibilityState", "get").mockReturnValue("visible");
+  const held = Promise.withResolvers<ReturnType<typeof chatGptStatusFixture>>();
+  let checks = 0;
+  const f = setup({ chatGptAccount: async () => chatGptStatusFixture(account),
+    checkChatGptAccount: async () => {
+      checks++;
+      if (checks === 2) return held.promise;
+      if (checks === 3) throw new Error("Synthetic recovery rejection");
+      return chatGptStatusFixture(account);
+    },
+  });
+  const port: ChatGptAccountPort = f.port;
+  const stop = (port.subscribeForeground ?? port.subscribe)(() => undefined);
+  const fail = () => {
+    if (failure === undefined) held.reject(new Error("Synthetic status rejection"));
+    else {
+      const unavailable = chatGptStatusFixture({ state: "unavailable", code: failure, message: ERROR_CATALOG[failure].text });
+      held.resolve(ChatGptAccountStatusSchema.parse({ ...unavailable, connection: { ...unavailable.connection, failureCode: failure } }));
+    }
+  };
+  try {
+    await f.port.refresh();
+    await vi.advanceTimersByTimeAsync(3_599_000);
+    const oldRead = f.port.refresh();
+    await vi.advanceTimersByTimeAsync(0);
+    assert.equal(checks, 2);
+    visibility.mockReturnValue("hidden");
+    document.dispatchEvent(new Event("visibilitychange"));
+    if (failEarly) {
+      fail();
+      await oldRead;
+      assert.deepEqual(f.port.getResource(), { state: "failed", code: "CHATGPT_AUTH_UNAVAILABLE", account });
+    }
+    await vi.advanceTimersByTimeAsync(1_000);
+    if (!failEarly) fail();
+    await oldRead;
+    assert.equal(checks, 2);
+
+    visibility.mockReturnValue("visible");
+    document.dispatchEvent(new Event("visibilitychange"));
+    await vi.advanceTimersByTimeAsync(0);
+    assert.equal(checks, 3);
+    assert.deepEqual(f.port.getResource(), { state: "failed", code: "CHATGPT_AUTH_UNAVAILABLE", account: { state: "expired" } });
+    document.dispatchEvent(new Event("visibilitychange"));
+    await vi.advanceTimersByTimeAsync(0);
+    assert.equal(checks, 3);
+  } finally {
+    held.resolve(chatGptStatusFixture(account));
+    stop();
+    f.port.dispose();
+    vi.useRealTimers();
+  }
 });
