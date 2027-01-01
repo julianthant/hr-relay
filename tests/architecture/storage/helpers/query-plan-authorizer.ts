@@ -21,6 +21,10 @@ export function measureSyntheticAuthorizerReads(db: DatabaseSync, measure: (name
   measure("failure-page", "SELECT * FROM run_failures WHERE run_id IN (SELECT value FROM json_each(?)) ORDER BY created_at,id");
   measure("schema", "SELECT type,name,tbl_name,sql FROM sqlite_schema WHERE sql IS NOT NULL AND name NOT LIKE 'sqlite_%' ORDER BY type,name");
   measure("tables", "SELECT name FROM sqlite_master WHERE type='table' AND name NOT LIKE 'sqlite_%' ORDER BY name");
+  measureSyntheticCommandReads(db, measure);
+}
+
+function measureSyntheticCommandReads(db: DatabaseSync, measure: (name: string, sql: string) => void) {
   const definitions = {
     commands: "id,family,actor_id,parent_id,target_id,request_digest,request_json,state,outcome_json,created_at,updated_at",
     command_audits: "id,command_id,code,payload_json,created_at",
