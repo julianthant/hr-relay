@@ -167,3 +167,28 @@ it("names the unreadable run in the day response and keeps the cause text out", 
   expect(body.message).toBe(`Daily records could not read run ${runId} (emergency-contact). Open that run's Logs.`);
   expect(JSON.stringify(body)).not.toContain("daily-records-checkpoint-identity-mismatch");
 });
+
+it("accepts canonical grouped filters only in the guarded Records POST body", async () => {
+  const app: DashboardApp = new Hono();
+  const read = vi.fn(() => Promise.resolve("{}"));
+  registerDailyRecordsRoute(app, { read });
+  app.onError((error, c) => {
+    const failure = failureStatus(error);
+    return c.json(failure.body, failure.status);
+  });
+  const query = { month: "2026-08", from: "2026-08-03", to: "2026-08-03",
+    workflowIds: ["separations", "person-lookup"], outcomes: ["pending", "cancelled"], sort: "person-asc" };
+  const send = (body: unknown) => app.request("/api/v1/records/daily/search", {
+    method: "POST", headers: { host: "localhost", origin: "http://localhost", "content-type": "application/json" }, body: JSON.stringify(body),
+  });
+  for (const filters of ["workflowIds=person-lookup&workflowIds=separations", "outcomes=pending&outcomes=cancelled"]) {
+    expect((await app.request(`/api/v1/records/daily?month=2026-08&from=2026-08-03&to=2026-08-03&${filters}`)).status).toBe(400);
+  }
+  for (const refused of [{ ...query, workflow: "person-lookup" }, { ...query, outcome: "pending" },
+    { ...query, outcomes: ["pending", "pending"] }, { ...query, workflowIds: ["person-lookup", "person-lookup"] }]) {
+    expect((await send(refused)).status).toBe(400);
+  }
+  expect(read).not.toHaveBeenCalled();
+  expect((await send(query)).status).toBe(200);
+  expect(read).toHaveBeenCalledWith({ ...query, workflowIds: ["person-lookup", "separations"], outcomes: ["cancelled", "pending"] }, expect.any(AbortSignal));
+});

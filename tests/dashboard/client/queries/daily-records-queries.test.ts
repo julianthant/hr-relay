@@ -7,6 +7,7 @@ import { OPERATOR_XLSX_MEDIA_TYPE } from "../../../../src/models/dashboard/xlsx-
 import { dailyRecordsFixture, RECORD_DIGEST, RECORD_TOTALS, RECORD_WORKFLOW } from "../../../support/fixtures/dashboard/daily-records-fixture.js";
 
 const query = DailyRecordsQuerySchema.parse({ month: "2026-12", from: "2026-12-21", to: "2026-12-21", workflow: RECORD_WORKFLOW, offset: 100, selectionDigest: RECORD_DIGEST });
+const day = { month: query.month, from: query.from, to: query.to };
 
 function exportResponse(format: "csv" | "xlsx", overrides?: Record<string, string>) {
   const body = "synthetic";
@@ -41,6 +42,31 @@ describe("daily records client", () => {
     expect(await new Response(options?.body).json()).toEqual({ ...query, search: "synthetic" });
   });
 
+  it("sends canonical grouped filters with their sort in a guarded body and checks the echoed selection and membership", async () => {
+    const input = DailyRecordsQuerySchema.parse({ ...day, offset: 100, selectionDigest: RECORD_DIGEST,
+      workflowIds: ["separations", RECORD_WORKFLOW], outcomes: ["pending", "completed"], sort: "person-asc" });
+    const response = dailyRecordsFixture(input);
+    const fetchImpl = vi.fn(async (_url: string, _init?: RequestInit) => Response.json(response));
+    const client = createDashboardClient({ baseUrl: "http://fixture.test", fetchImpl });
+    expect(await client.dailyRecords(input)).toEqual(response);
+    const [url, options] = fetchImpl.mock.calls[0] ?? [];
+    expect(url).toBe("http://fixture.test/api/v1/records/daily/search");
+    expect(options?.method).toBe("POST");
+    expect(await new Response(options?.body).json()).toEqual({ ...input, workflowIds: [RECORD_WORKFLOW, "separations"], outcomes: ["completed", "pending"] });
+    const [row] = response.rows;
+    const stale = [
+      { ...response, selection: { ...response.selection, sort: "person-desc" } },
+      { ...response, selection: { ...response.selection, workflowIds: [RECORD_WORKFLOW, "ocr"] } },
+      { ...response, selection: { ...response.selection, outcomes: ["completed", "failed"] } },
+      { ...response, rows: [{ ...row, workflowId: "ocr" }] },
+      { ...response, rows: [{ ...row, outcome: "failed" }] },
+    ];
+    for (const value of stale) {
+      fetchImpl.mockResolvedValueOnce(Response.json(value));
+      await expect(client.dailyRecords(input)).rejects.toMatchObject({ kind: "protocol" });
+    }
+  });
+
   it.each(["scope", "digest", "offset", "month", "rows", "totals", "people", "extra"] as const)("rejects a mismatched %s response", async kind => {
     const wire = dailyRecordsFixture(query);
     const wrong = {
@@ -63,8 +89,7 @@ describe("daily records client", () => {
   ] as const;
 
   it.each(exports)("downloads an explicit $scope export as $format through authenticated transport", async ({ scope, format }) => {
-    const { offset: _offset, ...visible } = query;
-    const selection = { ...visible, ...(scope === "range" ? { to: "2026-12-22" } : {}), workflow: RECORD_WORKFLOW,
+    const selection = { ...day, ...(scope === "range" ? { to: "2026-12-22" } : {}), workflow: RECORD_WORKFLOW,
       selectionDigest: FingerprintSchema.parse(RECORD_DIGEST) };
     const request = { selection, scope, format };
     const fetchImpl = vi.fn(async (_url: string, _init?: RequestInit) => exportResponse(format));
@@ -109,8 +134,7 @@ describe("daily records client", () => {
     { name: "wrong content length", header: "content-length", value: "1" },
     { name: "wrong media type", header: "content-type", value: OPERATOR_XLSX_MEDIA_TYPE },
   ])("refuses a download with $name", async ({ header, value }) => {
-    const { offset: _offset, ...visible } = query;
-    const selection = { ...visible, workflow: RECORD_WORKFLOW, selectionDigest: FingerprintSchema.parse(RECORD_DIGEST) };
+    const selection = { ...day, workflow: RECORD_WORKFLOW, selectionDigest: FingerprintSchema.parse(RECORD_DIGEST) };
     const client = createDashboardClient({ baseUrl: "http://fixture.test", fetchImpl: async () => exportResponse("csv", { [header]: value }) });
     await expect(client.exportDailyRecords({ selection, scope: "day", format: "csv" })).rejects.toMatchObject({ kind: "schema" });
   });
