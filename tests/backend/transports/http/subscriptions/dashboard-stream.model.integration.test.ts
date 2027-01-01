@@ -5,10 +5,9 @@ import { TargetNotFoundError } from "../../../../../src/backend/runs/commands/re
 import { createNoteTimelineWriter } from "../../../../../src/backend/storage/events/note-timeline-writer.js";
 import type { TimelineEventRecord } from "../../../../../src/models/events/timeline.js";
 import { RunIdSchema, type RunId } from "../../../../../src/rules/identity/ids.js";
-import { changeOf, manualTimers, panelOf, panelRevisions } from "./dashboard-stream.panel-reader.js";
+import { changeOf, manualTimers, panelOf, panelRevisions, syntheticModel } from "./dashboard-stream.panel-reader.js";
 import { DashboardReadModelError } from "../../../../../src/backend/storage/sqlite/authority-errors.js";
-import { createReadModel } from "../../../../../src/backend/storage/sqlite/read-model/read-model.js";
-import type { ModelFrame, ModelRequest } from "../../../../../src/backend/storage/sqlite/read-model/model-protocol.js";
+import type { ModelRequest } from "../../../../../src/backend/storage/sqlite/read-model/model-protocol.js";
 import assert from "node:assert/strict";
 import { it, vi } from "vitest";
 import { createOperatorProjection } from "../../../../../src/backend/app/composition/dashboard/queue.js";
@@ -136,28 +135,6 @@ it("holds a rebuild until live, resets the generation and fails pending demand o
 });
 
 
-function syntheticModel(seq: number, send: Parameters<typeof createReadModel>[0] = () => {}) {
-  let issued = 0;
-  const { readModel, publish } = createReadModel(request => {
-    if ("request" in request) issued = request.request;
-    send(request);
-  });
-  const listeners = new Set<(frame: ModelFrame) => void>();
-  const emit = (frame: ModelFrame) => {
-    const reply = frame.state === "live" && frame.acknowledged === 0 ? { ...frame, acknowledged: issued } : frame;
-    publish(reply);
-    for (const listener of listeners) listener(reply);
-  };
-  const live: Extract<ModelFrame, { state: "live" }> = { state: "live", seq, acknowledged: 0, views: [], removed: [] };
-  const stream = {
-    model: readModel,
-    onModelFrame(listener: (frame: ModelFrame) => void) {
-      listeners.add(listener);
-      return () => { listeners.delete(listener); };
-    },
-  };
-  return { emit, live, stream, listeners };
-}
 
 it("refreshes worker facts at the same committed sequence on a resumed day without another lane read", async () => {
   const world = await makeWorld();
@@ -434,8 +411,9 @@ it("refreshes the open run panel's worker facts at the same authority sequence",
   }
 });
 
-it.each([true, false])("reconciles the first same-sequence panel when worker facts change before pinning (%s)", async refresh => {
+async function verifyPanelOpening(refresh: boolean, cachedBehindQueue = false) {
   const world = await makeWorld();
+  if (cachedBehindQueue) queuedEventOf(world, { seed: 1 });
   const run = RunIdSchema.parse(uuidOf(1));
   const { projection } = world;
   const requests: ModelRequest[] = [];
@@ -460,10 +438,17 @@ it.each([true, false])("reconciles the first same-sequence panel when worker fac
     if (!connection.initial.some(message => message.type === "health")) assert.equal((await connection.next())?.type, "health");
     const opened = requests.find(request => request.kind === "model-open" && request.key === `run-panel:${run}`);
     assert.ok(opened?.kind === "model-open" && opened.facts === String(revision));
-    const frame = { ...live, seq: snapshot.position, acknowledged: opened.request,
-      views: [{ key: `run-panel:${run}` as const, body: String(revision), pinned: true }] };
+    const view = { key: `run-panel:${run}` as const, body: String(revision), pinned: true };
+    const frame = { ...live, seq: snapshot.position, acknowledged: opened.request, views: [view] };
+    if (cachedBehindQueue) {
+      assert.ok(snapshot.position > 0);
+      emit({ ...frame, views: [{ ...view, bodySeq: snapshot.position - 1 }] });
+      assert.equal(connection.pending, 0);
+      assert.equal(panel.mock.calls.length, 0);
+      frame.views = [{ ...view, body: "2" }];
+    }
     emit(frame);
-    if (refresh) {
+    if (refresh || cachedBehindQueue) {
       assert.equal(connection.pending, 1);
       const updated = changeOf(await connection.next());
       assert.equal(updated.position, snapshot.position);
@@ -472,12 +457,24 @@ it.each([true, false])("reconciles the first same-sequence panel when worker fac
     emit(frame);
     assert.equal(connection.pending, 0);
     assert.equal(read.mock.calls.length, 1);
-    assert.equal(panel.mock.calls.length, Number(refresh));
+    const expectedReads = Number(refresh || cachedBehindQueue);
+    assert.equal(panel.mock.calls.length, expectedReads);
+    for (let offset = 1; offset <= 3; offset++) emit({ ...frame, seq: frame.seq + offset });
+    assert.equal(connection.pending, 0);
+    assert.equal(panel.mock.calls.length, expectedReads);
+    emit({ ...frame, seq: frame.seq + 3, views: [{ ...view, body: "99", bodySeq: frame.seq + 2 }] });
+    assert.equal(connection.pending, 0);
   } finally {
     hub.close();
     await world.dispose();
   }
-});
+}
+
+it.each([true, false])("reconciles the first same-sequence panel when worker facts change before pinning (%s)", refresh =>
+  verifyPanelOpening(refresh));
+
+it("keeps an older acknowledged panel as the baseline for a subsequent panel at the Queue sequence", () =>
+  verifyPanelOpening(false, true));
 
 it.each([false, true])("won't release an overflow reset during rebuild (overflow already pending %s)", async pendingBeforeRebuild => {
   const world = await makeWorld();
@@ -518,7 +515,10 @@ it("recovers a pushed panel and a missing note target through the pinned model w
   queuedEventOf(world, { seed: 1 });
   claimRunOf(world, 1);
   const run = RunIdSchema.parse(uuidOf(1));
-  const { emit, live, stream } = syntheticModel(world.projection.position());
+  const requests: ModelRequest[] = [];
+  const { emit, live, stream } = syntheticModel(world.projection.position(), request => requests.push(request));
+  const changes = vi.spyOn(world.projection, "onChange");
+  let revision = 1;
   const timers = manualTimers();
   emit(live);
   let committedNotes: ((records: readonly TimelineEventRecord[]) => void) | undefined;
@@ -526,7 +526,7 @@ it("recovers a pushed panel and a missing note target through the pinned model w
   const panel = vi.fn(async (id: RunId, body: string) => panelOf(id, body === "pinned-panel" ? 2 : 99))
     .mockRejectedValueOnce(new DashboardReadModelError());
   const hub = createDashboardStreamHub({ projection: world.projection, schedule: timers.schedule,
-    backfillGaps: { detected: () => assert.fail("unexpected gap") }, modelStream: { ...stream, panel },
+    backfillGaps: { detected: () => assert.fail("unexpected gap") }, modelStream: { ...stream, panel, queueFacts: () => ({ revision, facts: {} }), runFacts: () => String(revision) },
     runPanels: { read, describeRefusal: failureStatus, committedNotes: {
       subscribe(listener) {
         committedNotes = listener;
@@ -541,7 +541,9 @@ it("recovers a pushed panel and a missing note target through the pinned model w
     assert.deepEqual(panelRevisions(snapshot.rows), [1]);
     if (!connection.initial.some(message => message.type === "health")) assert.equal((await connection.next())?.type, "health");
     read.mockClear();
-    const frame = { ...live, seq: live.seq + 1, views: [{ key: `run-panel:${run}` as const, body: "pinned-panel", pinned: true }] };
+    const original = requests.find(request => request.kind === "model-open" && request.key === `run-panel:${run}`);
+    assert.ok(original?.kind === "model-open");
+    const frame = { ...live, seq: live.seq + 1, acknowledged: original.request, views: [{ key: `run-panel:${run}` as const, body: "pinned-panel", pinned: true }] };
     emit(frame);
     const refused = changeOf(await connection.next());
     assert.deepEqual(panelRevisions(refused.rows), ["DASHBOARD_READ_MODEL_UNAVAILABLE"]);
@@ -554,7 +556,23 @@ it("recovers a pushed panel and a missing note target through the pinned model w
       address: { runId: run, traceId: traceOf(1), attempt: 1, spanPath: traceOf(1) } });
     const note = world.timeline.page({ runId: run }).findLast(entry => entry.payload.kind === "note");
     assert.ok(note !== undefined && committedNotes !== undefined);
+    const observe = changes.mock.calls[0]?.[0];
+    assert.ok(observe);
+    revision++;
+    observe({ kind: "snapshot", cursor: world.projection.takeCursor(), position: frame.seq });
+    const older = { ...frame, views: [{ ...frame.views[0], body: "obsolete-worker-lifetime" }] };
+    emit(older);
     committedNotes([note]);
+    await Promise.resolve();
+    await Promise.resolve();
+    const recovery = requests.filter(item => item.kind === "model-open" && item.key === `run-panel:${run}`).at(-1);
+    assert.ok(recovery?.kind === "model-open");
+    assert.equal(requests.filter(item => item.kind === "model-open" && item.key === `run-panel:${run}`).length, 3);
+    emit({ ...frame, acknowledged: recovery.request, views: [] });
+    await Promise.resolve();
+    await Promise.resolve();
+    assert.equal(panel.mock.calls.length, 2);
+    emit({ ...frame, acknowledged: recovery.request });
     assert.deepEqual(panelRevisions(changeOf(await connection.next()).rows), [2]);
     assert.equal(panel.mock.calls.length, 3);
     assert.equal(read.mock.calls.length, 0);

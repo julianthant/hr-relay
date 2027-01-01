@@ -1,4 +1,6 @@
 import assert from "node:assert/strict";
+import { createReadModel } from "../../../../../src/backend/storage/sqlite/read-model/read-model.js";
+import type { ModelFrame } from "../../../../../src/backend/storage/sqlite/read-model/model-protocol.js";
 import { expect } from "vitest";
 import { RunDetailWireSchema } from "../../../../../src/models/dashboard/run-detail.js";
 import type { DashboardStreamEnvelope, RunPanel, StreamRow } from "../../../../../src/models/dashboard/subscription.js";
@@ -98,4 +100,27 @@ export async function take(connection: DashboardStreamConnection, count: number)
     out.push(envelope);
   }
   return out;
+}
+
+export function syntheticModel(seq: number, send: Parameters<typeof createReadModel>[0] = () => {}) {
+  let issued = 0;
+  const { readModel, publish } = createReadModel(request => {
+    if ("request" in request) issued = request.request;
+    send(request);
+  });
+  const listeners = new Set<(frame: ModelFrame) => void>();
+  const emit = (frame: ModelFrame) => {
+    const reply = frame.state === "live" && frame.acknowledged === 0 ? { ...frame, acknowledged: issued } : frame;
+    publish(reply);
+    for (const listener of listeners) listener(reply);
+  };
+  const live: Extract<ModelFrame, { state: "live" }> = { state: "live", seq, acknowledged: 0, views: [], removed: [] };
+  const stream = {
+    model: readModel,
+    onModelFrame(listener: (frame: ModelFrame) => void) {
+      listeners.add(listener);
+      return () => { listeners.delete(listener); };
+    },
+  };
+  return { emit, live, stream, listeners };
 }

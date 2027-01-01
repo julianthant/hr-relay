@@ -91,7 +91,7 @@ export class DashboardStreamHub {
       schedule: deps.schedule,
       readDiagnostics: deps.readDiagnostics,
       clock: deps.clock ?? systemClock,
-      ...(deps.modelStream === undefined ? {} : { recoverPanel: modelPanelRecovery(deps.modelStream) }),
+      ...(deps.modelStream === undefined ? {} : { recoverPanel: modelPanelRecovery(deps.modelStream, run => this.#model?.panelFence(run)) }),
       change: position => unstampedChange({ cursor: this.#projection.takeCursor(), position: position ?? this.#projection.position() }),
     };
     this.#runPanels = new StreamRunPanels(deps.runPanels, this.#projection, rows);

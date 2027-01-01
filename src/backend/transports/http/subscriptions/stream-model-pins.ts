@@ -13,6 +13,7 @@ interface Pinned {
   value?: string | number;
   needsBaseline?: true;
   processRevision?: number;
+  openingPosition?: number;
   openRequest?: number;
   factsRequest?: number;
 }
@@ -22,13 +23,20 @@ export interface Topic {
   readonly panel?: Pinned;
 }
 
+function requiredRequest(pin: Pinned): number | undefined {
+  return pin.openRequest === undefined ? undefined : Math.max(pin.openRequest, pin.factsRequest ?? 0);
+}
+
 function acknowledgedView(frame: Live, pin: Pinned) {
-  if (pin.openRequest === undefined || frame.acknowledged < Math.max(pin.openRequest, pin.factsRequest ?? 0)) return undefined;
+  const request = requiredRequest(pin);
+  if (request === undefined || frame.acknowledged < request) return undefined;
   return frame.views.find(item => item.key === pin.key);
 }
 
 function takeValue(pin: Pinned, seq: number, value: Pinned["value"]): boolean {
-  const updated = pin.needsBaseline === true || seq > pin.seq || (pin.value !== undefined && pin.value !== value);
+  const differentValue = pin.value !== undefined && pin.value !== value;
+  const advanced = pin.openingPosition === undefined ? seq > pin.seq : pin.value === undefined && seq > pin.openingPosition;
+  const updated = pin.needsBaseline === true || differentValue || advanced;
   delete pin.needsBaseline;
   pin.value = value;
   pin.seq = seq;
@@ -55,6 +63,19 @@ export function refusedTopic(topic: Topic, refused: ReadonlyMap<ViewKey, ViewRef
   return refusalFor(topic.day, refused, acknowledged) ?? refusalFor(topic.panel, refused, acknowledged);
 }
 
+export function panelFence(owners: TopicOwners["owners"], run: StreamOutbox["run"]) {
+  let minimum: number | undefined;
+  let position = 0;
+  for (const [owner, { panel }] of owners) {
+    if (owner.run !== run || !owner.isOpen || panel === undefined) continue;
+    const request = requiredRequest(panel);
+    if (request === undefined) return undefined;
+    minimum = Math.max(minimum ?? 0, request);
+    position = Math.max(position, panel.seq);
+  }
+  return minimum === undefined ? undefined : { request: minimum, position };
+}
+
 function openPin(model: ReadModel, pin: Pinned, signal: AbortSignal, queue?: QueueInput) {
   return model.open(pin.key, signal, queue, request => { pin.openRequest = request; });
 }
@@ -73,7 +94,7 @@ function dayPin(owner: StreamOutbox, { position, resumed, processRevision }: Ope
 function panelPin(owner: StreamOutbox, { position, panelRevision }: OpeningBaseline, revision: number | undefined): Pinned | undefined {
   if (owner.run === undefined) return undefined;
   const needsBaseline = panelRevision !== undefined && revision !== panelRevision;
-  return { key: `run-panel:${owner.run}`, seq: position, ...(needsBaseline ? { needsBaseline: true } : {}) };
+  return { key: `run-panel:${owner.run}`, seq: 0, openingPosition: position, ...(needsBaseline ? { needsBaseline: true } : {}) };
 }
 
 export function pinTopics(owner: StreamOutbox, baseline: OpeningBaseline, stream: ModelStream, context: TopicOwners) {

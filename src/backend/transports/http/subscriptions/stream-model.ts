@@ -1,3 +1,4 @@
+import { setRunViewFacts } from "../../../storage/sqlite/read-model/read-model.js";
 import type { DashboardReadLanes } from "../../../storage/sqlite/dashboard-read-host.js";
 import type { ModelFrame, ViewBody } from "../../../storage/sqlite/read-model/model-protocol.js";
 import { DashboardReadModelError } from "../../../storage/sqlite/authority-errors.js";
@@ -6,7 +7,7 @@ import type { RunId } from "../../../../rules/identity/ids.js";
 import { onProjectionChange, unstampedChange } from "./stream-changes.js";
 import { cursorNumber, type StreamOutbox } from "./stream-outbox.js";
 import type { DashboardStreamRunPanels } from "./stream-run-panel.js";
-import { changed, pinTopics, refusedTopic, watchWorkerFacts, type OpeningBaseline, type Topic, type TopicOwners } from "./stream-model-pins.js";
+import { changed, panelFence, pinTopics, refusedTopic, watchWorkerFacts, type OpeningBaseline, type Topic, type TopicOwners } from "./stream-model-pins.js";
 
 type Sources = Parameters<typeof onProjectionChange>[0];
 type Live = Extract<ModelFrame, { state: "live" }>;
@@ -16,16 +17,23 @@ export interface ModelStream extends Pick<DashboardReadLanes, "model" | "onModel
   panel?(this: void, id: RunId, body: string, signal: AbortSignal): ReturnType<DashboardStreamRunPanels["read"]>;
 }
 
-export function modelPanelRecovery({ model, panel }: ModelStream): DashboardStreamRunPanels["read"] {
+export function modelPanelRecovery({ model, panel, runFacts }: ModelStream,
+  fenceFor: (run: RunId) => ReturnType<typeof panelFence>): DashboardStreamRunPanels["read"] {
   return async (id, signal) => {
     if (model === undefined || panel === undefined || model.position().state === "degraded") throw new DashboardReadModelError();
     const key = `run-panel:${id}` as const;
-    const cached = model.body(key);
-    if (cached !== undefined) return panel(id, cached.body, signal);
+    const fence = fenceFor(id);
+    const cached = fence === undefined ? undefined : model.body(key, fence.request);
+    if (cached !== undefined && cached.seq >= (fence?.position ?? 0)) return panel(id, cached.body, signal);
     const owner = new AbortController();
+    let opened: number | undefined;
     try {
-      const body = await model.open(key, AbortSignal.any([owner.signal, signal]));
-      return await panel(id, body, signal);
+      if (runFacts !== undefined) setRunViewFacts(model, runFacts());
+      await model.open(key, AbortSignal.any([owner.signal, signal]), undefined, request => { opened = request; });
+      const current = fenceFor(id);
+      const body = opened === undefined ? undefined : model.body(key, Math.max(opened, current?.request ?? 0));
+      if (body === undefined || body.seq < (current?.position ?? 0)) throw new DashboardReadModelError();
+      return await panel(id, body.body, signal);
     } finally { owner.abort(); }
   };
 }
@@ -152,7 +160,7 @@ export function subscribeModelStream(stream: ModelStream, sources: Sources, clos
   });
   const hold = modelHold(model, close);
   return {
-    unsubscribe, refreshWorkers: watchWorkerFacts(stream, owners, fail), hold,
+    unsubscribe, panelFence: (run: RunId) => panelFence(owners, run), refreshWorkers: watchWorkerFacts(stream, owners, fail), hold,
     panelRevision: (run: RunId | undefined) => run === undefined ? undefined : stream.queueFacts?.().revision,
     connect(owner: StreamOutbox, opening: OpeningHandoff) {
       if (!hold(owner)) pinTopics(owner, openingBaseline(owner, opening, sources.projection), stream, { owners, fail });

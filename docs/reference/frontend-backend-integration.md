@@ -705,8 +705,10 @@ note list from those rows when it builds the Logs snapshot. Paged sections retai
 list and `run-notes` still carries committed notes. Rows are never retained or replayed. The hub
 verifies captures for each pushed panel and shares the result across connections to that run.
 Each outbox hands envelopes out in cursor order once its
-own rows are in, so one connection's slow read holds no other connection. A pushed panel's retry
-or a missing committed-note target recovers through the pinned model view. A read is cut off after
+own rows are in, so one connection's slow read holds no other connection. The panel tracks its own
+model body independently of the Queue position. An identical panel body advances its watermark
+without queuing another row. A pushed panel's retry or a missing committed-note target recovers
+from a body that acknowledges the run pin and worker-fact refresh. A read is cut off after
 5 s and sent as a retryable refusal; a timed-out or failed read, or one refused with
 `READ_LANE_RESTARTED`, is read again every 5 s while a connection still has the run open. A cut-off read's cause row names the phase
 it was in and the time it spent preparing, waiting for pending timeline writes, on the read lane and finishing. A run read
