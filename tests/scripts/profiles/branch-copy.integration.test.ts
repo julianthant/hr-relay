@@ -128,7 +128,10 @@ async function expectReadOnlyRefusal({ source, root, registry, options }: Return
     expect(storageTree(source)).toEqual(before);
     expect(existsSync(join(root, "branch-task-one"))).toBe(false);
     expect(existsSync(registry)).toBe(false);
-  } finally { set.mockRestore(); remove.mockRestore(); }
+  } finally {
+    set.mockRestore();
+    remove.mockRestore();
+  }
 }
 
 it("refuses a pending logout without deleting the development key", async () => {
