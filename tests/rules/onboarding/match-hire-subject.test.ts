@@ -56,6 +56,9 @@ describe("onboarding duplicate identity", () => {
     assert.deepEqual(hireReviewChoices("new-hire", base.match, hire), { newHire: true, existing: [] });
     const confirmed = { hits: [person, other], confirmed: [person], dropped: [{ ...other, reason: "Last name does not match" }] };
     assert.deepEqual(hireReviewChoices("new-hire", confirmed, hire), { newHire: false, existing: [{ ...person, confirmedBy: "person-org" }] });
+    const matchingDrop = { ...other, name: person.name, reason: "No Person Org record" };
+    assert.deepEqual(hireReviewChoices("new-hire", { hits: [person, matchingDrop], confirmed: [person], dropped: [matchingDrop] }, hire),
+      { newHire: false, existing: [{ ...person, confirmedBy: "person-org" }] });
     const dropped = { hits: [person, other], confirmed: [], dropped: [{ ...person, reason: "No Person Org record" }, { ...other, reason: "Last name does not match" }] };
     assert.deepEqual(hireReviewChoices("new-hire", dropped, hire), { newHire: true, existing: [{ ...person, confirmedBy: "operator", reason: "No Person Org record" }] },
       "a hit under another name is never offered: the UCPath hire scans and checks identity by the hire's name");
