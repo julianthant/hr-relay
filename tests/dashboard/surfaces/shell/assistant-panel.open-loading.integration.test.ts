@@ -81,16 +81,17 @@ function holdSelections(changeOther: () => Promise<void>) {
     const operation = AssistantHistoryOperationSchema.parse(JSON.parse(init.body));
     if (operation.operation !== "select") return send(input, init);
     if (!held.refusal) await changeOther();
+    if (operation.conversationId === CHAT) {
+      held.late = true;
+      await late.promise;
+    }
     const response = await send(input, init);
     const result = AssistantHistoryResultSchema.parse(await response.clone().json());
     if (result.state === "refused") {
       assert.equal(result.code, "ASSISTANT_CONVERSATION_STALE");
       held.refusal = true;
       await refusal.promise;
-    } else if (operation.conversationId === CHAT) {
-      held.late = true;
-      await late.promise;
-    } else {
+    } else if (operation.conversationId !== CHAT) {
       verify = `/api/v1/assistant/conversations/${operation.conversationId}`;
     }
     return response;
@@ -101,7 +102,7 @@ function holdSelections(changeOther: () => Promise<void>) {
 const world = createRunJourneyWorld();
 afterEach(world.cleanup, 60_000);
 
-it("keeps History through a refused selection and recovery, then ignores a late selection after New chat", async () => {
+it("keeps History through a refused selection and recovery, then saves New chat after the selection it replaced", async () => {
   const relay = await world.open("assistant-models");
   const { client, waitFor, press } = relay;
   assert.equal((await client.readProfileSession()).state, "active");
@@ -155,12 +156,17 @@ it("keeps History through a refused selection and recovery, then ignores a late 
     await press(panel, /^History$/u);
     await press(history, /^Filed forms/u);
     await waitFor(() => traffic.held.late || undefined, "the held selection of Filed forms");
-    await checkHistory(CHAT);
+    await checkHistory(other);
     await press(panel, /^New chat$/u);
+    await settle();
+    const waiting = await assistantHistory();
+    assert.equal(waiting.selectedId, other);
+    assert.equal(waiting.chats.length, 2);
+    await act(async () => traffic.late.resolve());
     await show("New chat", "How can I help?");
     const { selectedId } = await assistantHistory();
     assert.ok(selectedId && selectedId !== CHAT && selectedId !== other);
-    await act(async () => traffic.late.resolve());
+    assert.ok((await assistantConversation(CHAT)).revision > original.revision);
     await settle();
     assert.equal(visible()?.querySelector(".hub-chat-title")?.textContent, "New chat");
     assert.equal(visible()?.querySelector('[role="log"]')?.textContent, "How can I help?");

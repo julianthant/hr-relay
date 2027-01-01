@@ -3,7 +3,7 @@ import type { AssistantChanges } from '../../../models/dashboard/subscription.js
 import { systemClock } from '../../../rules/time/clock.js';
 import type { HubChat, HubChatsPort } from '../shell/hub-shell-model.js';
 import {
-  changed, observe, readBack, readServedChat, refresh, reload, requireRevision, write, type HistoryStore,
+  changed, inTurn, observe, readBack, readServedChat, refresh, reload, requireRevision, write, type HistoryStore,
 } from './assistant-history-store.js';
 
 const DAY_MS = 86_400_000;
@@ -17,11 +17,14 @@ function chatOf({ id, title, createdAt }: AssistantHistoryView['chats'][number],
 
 type ServedChanges = () => AssistantChanges | undefined;
 
-export async function createChat(store: HistoryStore, served?: ServedChanges): Promise<string> {
+export async function createChat(store: HistoryStore, served?: ServedChanges, signal = store.signal): Promise<string> {
   const id = crypto.randomUUID();
-  await write(store, { operation: 'create', conversationId: id, title: 'New chat' });
+  await inTurn(store, async () => {
+    signal.throwIfAborted();
+    await write(store, { operation: 'create', conversationId: id, title: 'New chat' }, signal);
+  }, 'selections');
   const changes = served?.();
-  await reload(store);
+  await reload(store, false, signal);
   store.fresh.set(id, { changes });
   return id;
 }
@@ -42,14 +45,14 @@ async function saveSelection(store: HistoryStore, unverified: Set<string>, id: s
   return saved.revision;
 }
 
-async function selectChat(store: HistoryStore, unverified: Set<string>, id: string, chosen = store.signal): Promise<void> {
+async function selectChat(store: HistoryStore, unverified: Set<string>, id: string, signal: AbortSignal): Promise<void> {
   const writable = store.readOnlyReason === undefined;
   if (!writable && !lists(store.view, id)) throw Error('HUB_CHAT_UNAVAILABLE');
-  const signal = AbortSignal.any([store.signal, chosen]);
-  const saved = writable ? await saveSelection(store, unverified, id, signal) : 0;
+  const saved = writable ? await inTurn(store, () => saveSelection(store, unverified, id, signal), 'selections') : 0;
   const [conversation, list] = await readBack(store, id, signal);
   signal.throwIfAborted();
-  if (conversation.revision < saved || !lists(list, id) || !lists(store.view, id)) throw Error(ASSISTANT_FAILURES.ASSISTANT_HISTORY_UNAVAILABLE);
+  const verified = conversation.revision >= saved && (!writable || list.selectedId === id) && lists(list, id) && lists(store.view, id);
+  if (!verified) throw Error(ASSISTANT_FAILURES.ASSISTANT_HISTORY_UNAVAILABLE);
   observe(store, conversation);
   store.view = { ...store.view, selectedId: id };
   unverified.delete(id);
@@ -58,6 +61,7 @@ async function selectChat(store: HistoryStore, unverified: Set<string>, id: stri
 
 export function historyChats(store: HistoryStore, served?: ServedChanges): HubChatsPort {
   const unverified = new Set<string>();
+  const whileChosen = (chosen = store.signal) => AbortSignal.any([store.signal, chosen]);
   const selectedId = () => store.view.selectedId ?? store.view.chats[0]?.id;
   return {
     source: 'local',
@@ -71,9 +75,9 @@ export function historyChats(store: HistoryStore, served?: ServedChanges): HubCh
     },
     version: () => store.view,
     selectedId,
-    select: (id, signal) => selectChat(store, unverified, id, signal),
-    async create() {
-      const id = await createChat(store, served);
+    select: (id, chosen) => selectChat(store, unverified, id, whileChosen(chosen)),
+    async create(chosen) {
+      const id = await createChat(store, served, whileChosen(chosen));
       const created = store.view.chats.find(chat => chat.id === id);
       if (created === undefined) throw Error('HUB_CHAT_UNAVAILABLE');
       return chatOf(created, systemClock.nowMs());

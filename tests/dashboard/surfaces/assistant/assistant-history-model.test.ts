@@ -10,7 +10,12 @@ import { assistantHistoryServer } from '../../../support/helpers/dashboard/assis
 const servers: ReturnType<typeof assistantHistoryServer>[] = [];
 afterEach(() => { for (const server of servers.splice(0)) server.close(); });
 function world() {
-  const server = assistantHistoryServer(); servers.push(server);
+  let reads = 0;
+  const server = assistantHistoryServer(undefined, () => {
+    reads += 1;
+    return new Date(Date.now() + reads).toISOString();
+  });
+  servers.push(server);
   const bytes = new Map<string, string>(), key = 'relay-assistant-history:' + server.profileId;
   const storage = { getItem: (name: string) => bytes.get(name) ?? null, removeItem(name: string) { bytes.delete(name); } };
   const open = () => createAssistantHistory(server.client, storage, server.profileId, new AbortController().signal);

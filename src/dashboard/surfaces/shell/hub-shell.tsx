@@ -71,8 +71,12 @@ function HubShellBody({ shell, history, everOpened, listed, restoreFocus }: {
   const [editor, edit, announcement, setAnnouncement] = useChatEditing(model);
   const hidden = assistantHidden(settingsOpen, opened, runAside);
   const conversationOpen = !hidden && !list;
+  const afterCommit = () => {
+    if (hidden) model.dropSelection();
+    restoreFocus();
+  };
   const controller = useShellAssistant(shell, history, { readModels: everOpened, panelOpen: !hidden, conversationOpen },
-    [panel, model.currentId, list, restoreFocus]);
+    [panel, model.currentId, list, afterCommit]);
   const writable = history.readOnlyReason === undefined;
   const historyPending = !writable || history.pending || history.blocked || history.store === undefined;
   const served = historyPending ? { ...controller, canCompose: false } : controller;

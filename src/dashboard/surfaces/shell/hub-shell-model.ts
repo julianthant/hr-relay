@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore, type PointerEvent as ReactPointerEvent, type KeyboardEvent as ReactKeyboardEvent } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore, type PointerEvent as ReactPointerEvent, type KeyboardEvent as ReactKeyboardEvent, type RefObject } from "react";
 import type { AssistantFailureCode } from "../../../models/dashboard/assistant.js";
 
 export interface HubChat { readonly id: string; readonly title: string; readonly minutes: number; readonly group: "Today" | "Yesterday" | "Earlier" }
@@ -7,7 +7,7 @@ export interface HubChatsPort {
   read(this: void): readonly HubChat[];
   rename(id: string, title: string): Promise<void>;
   remove(id: string): Promise<void>;
-  create(): Promise<HubChat>;
+  create(signal?: AbortSignal): Promise<HubChat>;
   selectedId?(): string | undefined;
   select?(id: string, signal?: AbortSignal): Promise<void>;
   subscribe?(this: void, listener: () => void): () => void;
@@ -51,6 +51,10 @@ function refusalText(result: Attempt, fallback: string): string {
   return result.cause instanceof Error ? result.cause.message : fallback;
 }
 type Choice = { readonly selecting: string | undefined; readonly abort: AbortController; settled?: boolean };
+function replaceChoice(choice: RefObject<Choice | undefined>, next?: Choice): void {
+  choice.current?.abort.abort();
+  choice.current = next;
+}
 export function useHubChats(supplied?: HubChatsPort) {
   const port = useMemo(() => supplied ?? createLocalHubChatsPort(), [supplied]);
   useSyncExternalStore(port.subscribe ?? noSubscribe, port.version ?? noVersion);
@@ -66,13 +70,9 @@ export function useHubChats(supplied?: HubChatsPort) {
     setSettled(count => count + 1);
     return result.saved && current();
   };
-  const replaceChoice = (next?: Choice) => {
-    choice.current?.abort.abort();
-    choice.current = next;
-  };
   const choose = async (selecting: string | undefined, work: (signal: AbortSignal) => Promise<string>, fallback: string) => {
     const own: Choice = { selecting, abort: new AbortController() };
-    replaceChoice(own);
+    replaceChoice(choice, own);
     const current = () => choice.current === own;
     const opened = await settle(async () => {
       const id = await work(own.abort.signal);
@@ -90,7 +90,7 @@ export function useHubChats(supplied?: HubChatsPort) {
       }, 'Chat could not be opened.'),
     dropSelection: () => {
       if (choice.current?.selecting === undefined) return;
-      replaceChoice();
+      replaceChoice(choice);
       setError('');
     },
     rename: (id: string, title: string) => settle(() => port.rename(id, title), 'Chat could not be renamed.'),
@@ -100,7 +100,7 @@ export function useHubChats(supplied?: HubChatsPort) {
       setSettled(count => count + 1);
     },
     remove: (id: string) => settle(() => port.remove(id), 'Chat could not be deleted.'),
-    create: () => choose(undefined, async () => (await port.create()).id, 'Chat could not be created.'),
+    create: () => choose(undefined, async signal => (await port.create(signal)).id, 'Chat could not be created.'),
   };
 }
 

@@ -12,7 +12,13 @@ const openWindow = (client = server.client, signal = new AbortController().signa
   createAssistantHistory(client, { getItem: () => null, removeItem() {} }, server.profileId, signal);
 const titles = (history: Awaited<ReturnType<typeof openWindow>>) => history.chats.read().map(({ title }) => title).sort();
 
-beforeEach(() => { server = assistantHistoryServer(); });
+beforeEach(() => {
+  let reads = 0;
+  server = assistantHistoryServer(undefined, () => {
+    reads += 1;
+    return new Date(Date.now() + reads).toISOString();
+  });
+});
 afterEach(() => {
   vi.useRealTimers();
   server.close();
@@ -147,7 +153,104 @@ it('refuses a selected chat that was deleted before its readback list', async ()
   expect(history.chats.selectedId?.()).toBe(created.id);
 });
 
-it.each(['save', 'conversation', 'list'])('opens newer choices while the %s answer of a replaced selection is held, then ignores that answer', async answer => {
+it('refuses a selection that another window replaced before the readback list, and opens the chat when it is chosen again', async () => {
+  const assistantHistory = vi.fn(server.client.assistantHistory.bind(server.client));
+  const history = await openWindow({ ...server.client, assistantHistory });
+  const own = history.chats.selectedId?.();
+  assert.ok(own);
+  const created = await history.chats.create();
+  assistantHistory.mockImplementationOnce(() => {
+    const { revision } = server.repository.conversation(created.id, server.now()) ?? assert.fail();
+    server.repository.apply({ operation: 'select', conversationId: created.id, expectedRevision: revision }, server.now());
+    return server.client.assistantHistory();
+  });
+  await expect(history.chats.select?.(own)).rejects.toThrow(ASSISTANT_FAILURES.ASSISTANT_HISTORY_UNAVAILABLE);
+  expect(history.chats.selectedId?.()).toBe(created.id);
+  await history.chats.select?.(own);
+  expect(history.chats.selectedId?.()).toBe(own);
+  expect((await openWindow()).chats.selectedId?.()).toBe(own);
+});
+
+it.each(['another chat', 'the same chat', 'New chat'])('saves %s only after an earlier selection request settles, and keeps the newer choice', async newer => {
+  const assistantHistoryWrite = vi.fn(server.client.assistantHistoryWrite.bind(server.client));
+  const history = await openWindow({ ...server.client, assistantHistoryWrite });
+  const own = history.chats.selectedId?.();
+  assert.ok(own);
+  const other = await history.chats.create(), open = await history.chats.create();
+  const choose = async () => {
+    if (newer === 'New chat') return (await history.chats.create()).id;
+    const id = newer === 'the same chat' ? own : other.id;
+    await history.chats.select?.(id);
+    return id;
+  };
+  const arrival = Promise.withResolvers<void>(), choice = new AbortController(), saved = server.writes.length;
+  assistantHistoryWrite.mockClear();
+  assistantHistoryWrite.mockImplementationOnce(async input => {
+    await arrival.promise;
+    return server.client.assistantHistoryWrite(input);
+  });
+  const late = Promise.allSettled([history.chats.select?.(own, choice.signal)]);
+  await vi.waitFor(() => expect(assistantHistoryWrite).toHaveBeenCalledTimes(1));
+  choice.abort();
+  const choosing = choose();
+  await new Promise(resolve => setTimeout(resolve, 0));
+  expect(assistantHistoryWrite).toHaveBeenCalledTimes(1);
+  expect((await server.client.assistantHistory()).selectedId).toBe(open.id);
+  arrival.resolve();
+  const chosen = await choosing;
+  expect(await late).toMatchObject([{ status: 'rejected' }]);
+  expect(server.writes.slice(saved)).toMatchObject([
+    { operation: 'select', conversationId: own },
+    { operation: newer === 'New chat' ? 'create' : 'select', conversationId: chosen },
+  ]);
+  expect(history.chats.selectedId?.()).toBe(chosen);
+  expect((await openWindow()).chats.selectedId?.()).toBe(chosen);
+});
+
+it('never sends a selection that was replaced while it waited for an earlier one', async () => {
+  const assistantHistoryWrite = vi.fn(server.client.assistantHistoryWrite.bind(server.client));
+  const history = await openWindow({ ...server.client, assistantHistoryWrite });
+  const own = history.chats.selectedId?.();
+  assert.ok(own);
+  const other = await history.chats.create();
+  const arrival = Promise.withResolvers<void>(), choice = new AbortController(), saved = server.writes.length;
+  assistantHistoryWrite.mockImplementationOnce(async input => {
+    await arrival.promise;
+    return server.client.assistantHistoryWrite(input);
+  });
+  assistantHistoryWrite.mockClear();
+  const sent = history.chats.select?.(own);
+  await vi.waitFor(() => expect(assistantHistoryWrite).toHaveBeenCalledTimes(1));
+  const replaced = Promise.allSettled([history.chats.select?.(other.id, choice.signal), history.chats.create(choice.signal)]);
+  await new Promise(resolve => setTimeout(resolve, 0));
+  choice.abort();
+  arrival.resolve();
+  await sent;
+  expect((await replaced).map(({ status }) => status)).toEqual(['rejected', 'rejected']);
+  expect(server.writes.slice(saved)).toMatchObject([{ operation: 'select', conversationId: own }]);
+  expect(history.chats.selectedId?.()).toBe(own);
+});
+
+it.each(['New chat', 'a refused selection'])('opens a newer choice while the list read after %s is held', async earlier => {
+  const assistantHistory = vi.fn(server.client.assistantHistory.bind(server.client));
+  const assistantHistoryWrite = vi.fn(server.client.assistantHistoryWrite.bind(server.client));
+  const history = await openWindow({ ...server.client, assistantHistory, assistantHistoryWrite });
+  const own = history.chats.selectedId?.();
+  assert.ok(own);
+  const other = await history.chats.create(), choice = new AbortController();
+  assistantHistory.mockClear();
+  assistantHistory.mockReturnValueOnce(Promise.withResolvers<never>().promise);
+  if (earlier !== 'New chat') assistantHistoryWrite.mockResolvedValueOnce({ state: 'refused', code: 'ASSISTANT_CONVERSATION_STALE' });
+  const replaced = Promise.allSettled([earlier === 'New chat' ? history.chats.create(choice.signal) : history.chats.select?.(other.id, choice.signal)]);
+  await vi.waitFor(() => expect(assistantHistory).toHaveBeenCalledTimes(1));
+  choice.abort();
+  await history.chats.select?.(own);
+  expect(await replaced).toMatchObject([{ status: 'rejected' }]);
+  expect(history.chats.selectedId?.()).toBe(own);
+  expect((await openWindow()).chats.selectedId?.()).toBe(own);
+});
+
+it.each(['conversation', 'list'])('opens newer choices while the %s answer of a replaced selection is held, then ignores that answer', async answer => {
   const held = new Map<string, Promise<void>>(), arrival = Promise.withResolvers<void>();
   const serve = async <Value>(kind: string, served: Promise<Value>) => {
     const wait = held.get(kind);
@@ -158,9 +261,9 @@ it.each(['save', 'conversation', 'list'])('opens newer choices while the %s answ
   };
   const { client } = server;
   const history = await openWindow({
+    ...client,
     assistantHistory: signal => serve('list', client.assistantHistory(signal)),
     assistantConversation: (id, signal) => serve('conversation', client.assistantConversation(id, signal)),
-    assistantHistoryWrite: (input, signal) => serve('save', client.assistantHistoryWrite(input, signal)),
   });
   const own = history.chats.selectedId?.();
   assert.ok(own);

@@ -8,6 +8,7 @@ import type { DashboardCommandBinding } from "../../../../src/dashboard/app/dash
 import { createDashboardClient, createRowStore } from "../../../../src/dashboard/client/index.js";
 import { ToastProvider, TooltipProvider } from "../../../../src/dashboard/ds/ui.js";
 import { DashboardClientProvider } from "../../../../src/dashboard/state/client-context.js";
+import { AssistantLauncher } from "../../../../src/dashboard/surfaces/shell/assistant-launcher.js";
 import { assistantOpen } from "../../../../src/dashboard/surfaces/shell/assistant-launcher-model.js";
 import { HubShell } from "../../../../src/dashboard/surfaces/shell/hub-shell.js";
 import { ASSISTANT_DEFAULT_EFFORT, ASSISTANT_DEFAULT_MODEL, AssistantHistoryOperationSchema } from "../../../../src/models/dashboard/assistant.js";
@@ -75,7 +76,7 @@ async function shell(openAtOnce: boolean, commands?: DashboardCommandBinding, wa
     return Response.json({ ...await server.client.assistantConversation(id), turnQueue: server.repository.queueView(id, server.now()) });
   } });
   const host = document.body.appendChild(document.createElement("div")), root = createRoot(host);
-  const children = createElement(TooltipProvider, null, createElement(ToastProvider, null, createElement(HubShell, { settingsOpen: false, commands })));
+  const children = createElement(TooltipProvider, null, createElement(ToastProvider, null, createElement(HubShell, { settingsOpen: false, commands }), createElement(AssistantLauncher)));
   await act(async () => root.render(createElement(DashboardClientProvider, { client, children })));
   if (openAtOnce) await act(async () => assistantOpen.set(true));
   opened.resolve();
@@ -145,11 +146,15 @@ it("reads the chat list and the open chat once when the panel opens before the f
   } finally { await view.close(); }
 });
 
+const pressShortcut = () => act(async () => {
+  document.body.dispatchEvent(new KeyboardEvent("keydown", { key: "j", metaKey: true, bubbles: true, cancelable: true }));
+});
 it.each([
-  ["Back", '.hub-slot-header [aria-label="History"]', "Saved chat"],
-  ["Close", '.hub-slot-header [aria-label="Close assistant"]', undefined],
-  ["a newer choice", '.hub-chat-row[data-current="true"] .hub-chat-open', "Saved chat"],
-])("sends one pending selection and ignores its late completion after %s", async (_, leave, left) => {
+  ["Back", () => click('.hub-slot-header [aria-label="History"]'), "Saved chat", "Saved chat"],
+  ["Close", () => click('.hub-slot-header [aria-label="Close assistant"]'), undefined, "Saved chat"],
+  ["the launcher closes the panel", () => click("[data-assistant-launcher]"), undefined, undefined],
+  ["the shortcut closes the panel", pressShortcut, undefined, undefined],
+])("sends one pending selection and ignores its late completion after %s", async (_, leave, left, reopened) => {
   const view = await shell(true);
   const release = holdSelection(view.server, OTHER);
   const shown = () => document.querySelector("#hub-shell-assistant:not([hidden]) [data-hub-assistant-slot]:not([hidden]) .hub-chat-title")?.textContent;
@@ -162,20 +167,48 @@ it.each([
     await view.settle();
     expect(view.server.writes.slice(before)).toMatchObject([{ operation: "select", conversationId: OTHER }]);
     expect(shown()).toBeUndefined();
-    await click(leave);
+    await leave();
     await view.settle();
     expect(assistantOpen.get()).toBe(left !== undefined);
     expect(shown()).toBe(left);
     await act(async () => assistantOpen.set(true));
     await view.settle();
-    expect(shown()).toBe("Saved chat");
+    expect(shown()).toBe(reopened);
     view.reads();
     await release();
     await view.settle();
     expect(view.reads()).toEqual([]);
-    expect(shown()).toBe("Saved chat");
+    expect(shown()).toBe(reopened);
+    expect(document.querySelector("#hub-shell-assistant .hub-chat-title")?.textContent).toBe("Saved chat");
   } finally {
     await release();
+    await view.close();
+  }
+});
+
+it("keeps History open on a newer choice until the earlier request settles, then saves and opens the newer chat", async () => {
+  const view = await shell(true);
+  const { client } = view.server, write = client.assistantHistoryWrite.bind(client), held = Promise.withResolvers<void>();
+  const sent = vi.spyOn(client, "assistantHistoryWrite").mockImplementationOnce(async input => {
+    await held.promise;
+    return write(input);
+  });
+  const shown = () => document.querySelector("#hub-shell-assistant:not([hidden]) [data-hub-assistant-slot]:not([hidden]) .hub-chat-title")?.textContent;
+  try {
+    await click('#hub-panel-assistant [aria-label="History"]');
+    const before = view.server.writes.length;
+    await click('.hub-chat-row[data-current="false"] .hub-chat-open');
+    await click('.hub-chat-row[data-current="true"] .hub-chat-open');
+    await view.settle();
+    expect(sent).toHaveBeenCalledTimes(1);
+    expect(shown()).toBeUndefined();
+    await act(async () => held.resolve());
+    await view.settle();
+    expect(shown()).toBe("Saved chat");
+    expect(view.server.writes.slice(before)).toMatchObject([{ operation: "select", conversationId: OTHER }, { operation: "select", conversationId: CHAT }]);
+    expect(view.created()).toBe(CHAT);
+  } finally {
+    await act(async () => held.resolve());
     await view.close();
   }
 });
