@@ -1391,6 +1391,10 @@ Logs keep a cancelled run’s save question. Shared
 [design rules](../../DESIGN.md) and [state gallery](../../src/dashboard/MOCKS.md)
 own composition and visual checks.
 
+The [separations dry-run screen journey](../../tests/dashboard/surfaces/run-detail/logs/log-sample.dry-run.integration.test.ts)
+checks that a failed Logs refresh aborts pending authenticated captures and that recovery
+loads the current previews in the visible Data or Logs view.
+
 Command results remain `applied`, `already-applied`, `confirmation-required`, `conflict`, or `rejected`
 through the shared settlement owner. Post-dispatch transport failure is unknown. Loading, empty,
 unavailable, refused, and uncertain states never turn into fixture success. Served data errors never
