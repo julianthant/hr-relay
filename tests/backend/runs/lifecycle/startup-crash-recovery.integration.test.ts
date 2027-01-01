@@ -185,9 +185,42 @@ it.each(["attempting", "parked"] as const)("skips a settled system pause whose d
   assert.equal(f.database.authority.lifecycleJournal.findRunResume(runId), undefined);
 });
 
+const siblingProofDamage = ["missing Pause audit", "missing Pause command and audit", "mismatched Pause audit",
+  "mismatched answer audit", "unsettled answer command", "missing prior Resume audit", "mismatched prior Resume audit"] as const;
+type SiblingProofDamage = (typeof siblingProofDamage)[number];
+
+function removePauseProof(path: string, damage: SiblingProofDamage, pauseId: string) {
+  if (damage !== "missing Pause audit" && damage !== "missing Pause command and audit") return;
+  using raw = new DatabaseSync(path);
+  editStoredProof(raw, "command_audits_retained", "DELETE FROM command_audits WHERE command_id=?", [pauseId]);
+  if (damage === "missing Pause command and audit") editStoredProof(raw, undefined, "DELETE FROM commands WHERE id=?", [pauseId]);
+}
+
+function damageOpenProof(store: { database: AuthorityDatabase; profile: { path: string } },
+  damage: SiblingProofDamage, ids: { answer: string; pause: string; priorResume: string | undefined }) {
+  if (damage === "unsettled answer command") editOpenStore(DatabaseSync, store, raw => {
+    editStoredProof(raw, undefined, "UPDATE commands SET state='admitted', outcome_json=NULL WHERE id=?", [ids.answer]);
+  });
+  if (damage === "missing prior Resume audit") {
+    const id = ids.priorResume;
+    assert.ok(id);
+    editOpenStore(DatabaseSync, store, raw => {
+      editStoredProof(raw, "command_audits_retained", "DELETE FROM command_audits WHERE command_id=?", [id]);
+    });
+  }
+  if (damage === "mismatched Pause audit" || damage === "mismatched answer audit" || damage === "mismatched prior Resume audit") {
+    const id = damage === "mismatched Pause audit" ? ids.pause
+      : damage === "mismatched prior Resume audit" ? ids.priorResume : lifecycleCommandId("write-recheck", ids.answer);
+    assert.ok(id);
+    editOpenStore(DatabaseSync, store, raw => {
+      editStoredProof(raw, "command_audits_immutable", "UPDATE command_audits SET payload_json=json_set(payload_json,'$.request.recordedAt',?) WHERE command_id=?",
+        ["2000-01-01T00:00:00.000Z", id]);
+    });
+  }
+}
+
 it.each((["recheck-write", "resolve-write-absent"] as const).flatMap(type =>
-  (["missing Pause audit", "missing Pause command and audit", "mismatched Pause audit", "mismatched answer audit",
-    "unsettled answer command", "missing prior Resume audit", "mismatched prior Resume audit"] as const).map(damage => [type, damage] as const)))(
+  siblingProofDamage.map(damage => [type, damage] as const)))(
   "resumes an eligible sibling after a %s answer with a %s", async (type, damage) => {
   const h = await writes.roundTrip();
   await h.park();
@@ -221,31 +254,9 @@ it.each((["recheck-write", "resolve-write-absent"] as const).flatMap(type =>
   const attempts = h.database.authority.writeAttempts.listByIntent(intent.writeIntentId);
   const audit = h.database.authority.commandAudits.findByCommand(answer.commandId);
   assert.ok(audit);
-  if (damage === "missing Pause audit" || damage === "missing Pause command and audit") {
-    using raw = new DatabaseSync(h.profile.path);
-    editStoredProof(raw, "command_audits_retained", "DELETE FROM command_audits WHERE command_id=?", [held.pause.commandId]);
-    if (damage === "missing Pause command and audit") editStoredProof(raw, undefined, "DELETE FROM commands WHERE id=?", [held.pause.commandId]);
-  }
+  removePauseProof(h.profile.path, damage, held.pause.commandId);
   const { database, resume } = h.restart();
-  if (damage === "unsettled answer command") editOpenStore(DatabaseSync, { ...h, database }, raw => {
-    editStoredProof(raw, undefined, "UPDATE commands SET state='admitted', outcome_json=NULL WHERE id=?", [answer.commandId]);
-  });
-  if (damage === "missing prior Resume audit") {
-    assert.ok(priorResumeId);
-    const id = priorResumeId;
-    editOpenStore(DatabaseSync, { ...h, database }, raw => {
-      editStoredProof(raw, "command_audits_retained", "DELETE FROM command_audits WHERE command_id=?", [id]);
-    });
-  }
-  if (damage === "mismatched Pause audit" || damage === "mismatched answer audit" || damage === "mismatched prior Resume audit") {
-    const id = damage === "mismatched Pause audit" ? held.pause.commandId
-      : damage === "mismatched prior Resume audit" ? priorResumeId : lifecycleCommandId("write-recheck", answer.commandId);
-    assert.ok(id);
-    editOpenStore(DatabaseSync, { ...h, database }, raw => {
-      editStoredProof(raw, "command_audits_immutable", "UPDATE command_audits SET payload_json=json_set(payload_json,'$.request.recordedAt',?) WHERE command_id=?",
-        ["2000-01-01T00:00:00.000Z", id]);
-    });
-  }
+  damageOpenProof({ ...h, database }, damage, { answer: answer.commandId, pause: held.pause.commandId, priorResume: priorResumeId });
   const { authority } = database;
   const pauseRevision = authority.lifecycleJournal.findRunRevision(WRITE_FIXTURE_RUN_ID, held.version);
   assert.equal(pauseRevision?.commandId, damage === "missing Pause command and audit" ? undefined : held.pause.commandId);
