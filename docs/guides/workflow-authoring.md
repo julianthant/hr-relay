@@ -274,6 +274,11 @@ sentence in the error catalog. Session requirements describe preparation and use
 sign-ins or acquired locks. Explorer serves child-only definitions for inspection without adding
 them to the Run picker.
 
+Use `review.transactionHolds` when a transaction permits dry-run preparation and its live
+prepare always stops with a declared failure. Explorer shows that failure as the live outcome
+and omits Save and reuse choices for the held transaction. The launch and execution policies
+remain with the workflow and task contracts.
+
 ## 5 · Person Lookup: reuse and a pure fold
 
 `src/workflows/person-lookup/workflow.ts` declares `searching`, `cross-verify`, `active-status`,

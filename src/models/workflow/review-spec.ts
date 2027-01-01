@@ -79,6 +79,7 @@ export const WorkflowStepReviewSchema = z.strictObject({
   branchLabels: z.array(z.strictObject({ nodeId: NodeIdSchema, outcome: ReviewTextSchema, label: ReviewTextSchema })),
   branches: z.array(z.strictObject({ nodeId: NodeIdSchema, label: ReviewTextSchema.optional(), initial: ReviewValueSchema })).optional(),
   decisions: z.array(WorkflowReviewDecisionSchema).optional(),
+  transactionHolds: z.array(z.strictObject({ nodeId: NodeIdSchema, failureCode: ReviewTextSchema })).optional(),
   starts: z.array(z.strictObject({ nodeId: NodeIdSchema, each: ReviewTextSchema, ...Gate })).optional(),
   optionsFrom: z.array(z.strictObject({ workflowId: WorkflowIdSchema, fields: z.array(ContractFieldPathSchema).min(1) })).optional(),
   outcomes: z.array(z.strictObject({ nodeId: NodeIdSchema, value: z.string().min(1), then: ReviewTextSchema, stops: z.boolean().optional() })).optional(),

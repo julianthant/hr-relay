@@ -118,9 +118,10 @@ it("names Onboarding's delegated I-9 workflow and follows every retained lookup 
   assert.equal(visible(lookup.outcomes, fresh.values).some(outcome => outcome.value === "not-required"), false);
   assert.equal(walk(spec, {}, { "i9-lookup-result": "not-required" }).values["i9-lookup-result"], "checked");
   const existing = walk(spec, {}, { "hire-match": "review-required", "i9-lookup-result": "checked", "i9-status": "unable-to-access", "hire-approval": "existing-person" });
-  assert.equal(existing.stop, undefined);
-  assert.equal(existing.values["concurrent-hire-create"], "saved");
+  assert.equal(existing.stop?.value, "UCPATH_CONCURRENT_HIRE_UNVERIFIED");
+  assert.equal(existing.values["concurrent-hire-create"], "UCPATH_CONCURRENT_HIRE_UNVERIFIED");
   assert.equal(existing.values["i9-profile-save"], undefined);
+  assert.equal(existing.steps.at(-1)?.id, "ucpath-hire");
   const skipped = walk(spec, {}, { "hire-match": "review-required", "i9-lookup-result": "not-required" });
   const approval = blocks(spec, "hire-review", "decision").find(block => block.id === "hire-approval"); assert.ok(approval);
   assert.equal(visible(approval.outcomes, skipped.values).some(outcome => outcome.value === "new-hire"), false);
@@ -161,7 +162,20 @@ it("follows Onboarding's hire approval, rejection and existing-person path witho
   assert.equal(existing.values["i9-profile-save"], undefined);
   assert.equal(existing.values["i9-remote-create"], undefined);
   assert.equal(existing.values["hire-create"], undefined);
-  assert.equal(existing.values["concurrent-hire-create"], "saved");
+  assert.equal(existing.values["concurrent-hire-create"], "UCPATH_CONCURRENT_HIRE_UNVERIFIED");
+  assert.equal(existing.stop?.value, "UCPATH_CONCURRENT_HIRE_UNVERIFIED");
+  assert.deepEqual(visible(blocks(spec, "ucpath-hire", "card"), existing.values), []);
+  assert.deepEqual(visible(blocks(spec, "ucpath-hire", "click"), existing.values), []);
+  const held = blocks(spec, "ucpath-hire", "decision").find(block => block.id === "concurrent-hire-create");
+  assert.ok(held);
+  const unavailable = ["saved", "already-present", "unconfirmed"];
+  assert.equal(held.outcomes.some(outcome => unavailable.includes(outcome.value)), false);
+  const preview = walk(spec, { mode: "rehire", "dry-run": "true" });
+  assert.equal(preview.values["concurrent-hire-create"], "dry-run");
+  assert.equal(preview.stop, undefined);
+  assert.ok(visible(blocks(spec, "ucpath-hire", "card"), preview.values).some(card => card.id === "hire-setup"));
+  assert.deepEqual(visible(blocks(spec, "ucpath-hire", "click"), preview.values), []);
+  assert.equal(preview.steps.some(entry => entry.id === "master-results"), false);
   const switched = walk(spec, {}, { "hire-match": "existing-person", "hire-approval": "existing-person" });
   assert.equal(switched.values["i9-lookup-result"], "not-required");
   assert.equal(switched.values["i9-route"], "existing");
@@ -215,7 +229,7 @@ it("shows each step's system and only the personal fields and sample template of
   assert.deepEqual(spec.steps.map(entry => entry.system), ["local", "crm", "ucpath", "i9", "ucpath", "i9", "ucpath", "local"]);
   assert.deepEqual(blocks(spec, "ucpath-search", "card").map(card => [card.title, card.mode]),
     [["Smart HR person search", "fill"], ["Smart HR person search results", "read"]]);
-  const existing = walk(spec, { mode: "rehire" }).values, fresh = walk(spec).values;
+  const existing = walk(spec, { mode: "rehire", "dry-run": "true" }).values, fresh = walk(spec).values;
   const personal = blocks(spec, "ucpath-hire", "card").find(card => card.id === "personal-data"); assert.ok(personal);
   assert.equal(visible(personal.rows, existing).length, 0);
   assert.ok(visible(personal.rows, fresh).some(row => row.label === "Legal first name"));
@@ -280,7 +294,9 @@ it("finishes Onboarding with the master receipt's review outcome, and never pres
     assert.match(result.outcomes.find(outcome => outcome.value === value)?.then ?? "", /Master needs review/u);
   }
   const existing = walk(spec, { mode: "rehire" }, { "master-result-existing": "resolve-required" });
-  assert.equal(existing.values["master-result-existing"], "resolve-required");
+  assert.equal(existing.stop?.value, "UCPATH_CONCURRENT_HIRE_UNVERIFIED");
+  assert.equal(existing.values["master-result-existing"], undefined);
+  assert.equal(existing.steps.some(entry => entry.id === "master-results"), false);
   const dry = walk(spec, { "dry-run": "true" });
   assert.equal(dry.steps.some(entry => entry.id === "master-results"), false);
   assert.equal(visible(blocks(spec, "ucpath-hire", "card"), dry.values).some(card => card.id === "hire-receipt"), false);

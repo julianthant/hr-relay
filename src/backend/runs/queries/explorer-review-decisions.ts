@@ -53,7 +53,7 @@ type NodeChoice = { step: ReviewStep; node: ExplorerNodeWire; decisions: Decisio
 type Point = (initial: ExplorerSpecValue, outcomes: Outcome[]) => void;
 
 function chooseOutcome({ step, node, decisions, child }: NodeChoice, point: Point, continuing: Continuing) {
-  const { descriptor, review, previewsOnDryRun } = step;
+  const { descriptor, review } = step;
   const { shape } = node;
   if (shape.kind === "branch") {
     point(review?.branches?.find(branch => branch.nodeId === node.id)?.initial ?? shape.cases[0]?.name ?? "", shape.cases.map(branch => {
@@ -67,18 +67,29 @@ function chooseOutcome({ step, node, decisions, child }: NodeChoice, point: Poin
         { value: "cancelled", label: "Cancel run", then: "Cancels this run before the next step.", stops: true }]);
     }
   } else if ("leaseScope" in shape) {
-    transactionOutcome(previewsOnDryRun(node), point, continuing);
+    transactionOutcome(step, node, point, continuing);
   } else if (shape.kind === "child-run" && shape.await === "terminal" && child !== undefined) {
     childOutcome(shape, child.descriptor.label, point, continuing);
   }
 }
 
-function transactionOutcome(preview: boolean, point: Point, continuing: Continuing) {
+function dryTransactionOutcome(): Outcome {
+  return { value: DRY_RUN, label: "Dry run", then: "Prepares the change without saving it, then continues.", stops: false, ...gated(DRY) };
+}
+
+function transactionOutcome(step: ReviewStep, node: ExplorerNodeWire, point: Point, continuing: Continuing) {
+  const preview = step.previewsOnDryRun(node);
+  const hold = step.review?.transactionHolds?.find(candidate => candidate.nodeId === node.id);
+  if (hold !== undefined) {
+    if (!preview) throw new Error("Explorer transaction hold requires a dry-run preview");
+    point({ by: DRY_RUN, values: { false: hold.failureCode }, otherwise: DRY_RUN }, [dryTransactionOutcome()]);
+    return;
+  }
   const live = preview ? LIVE : undefined;
   point(live === undefined ? "saved" : { by: DRY_RUN, values: { true: DRY_RUN }, otherwise: "saved" }, [continuing("saved", "Saved", live),
     { value: "already-present", label: "Already present", then: "Uses the verified existing change without saving it again, then continues.", stops: false },
     { value: "unconfirmed", label: "Save unconfirmed", then: "Parks the write for your review in Logs and does not retry it.", stops: true, ...gated(live) },
-    ...(live === undefined ? [] : [{ value: DRY_RUN, label: "Dry run", then: "Prepares the change without saving it, then continues.", stops: false, ...gated(DRY) }])]);
+    ...(live === undefined ? [] : [dryTransactionOutcome()])]);
 }
 
 function childOutcome(shape: Extract<ExplorerNodeWire["shape"], { kind: "child-run" }>, name: string, point: Point, continuing: Continuing) {

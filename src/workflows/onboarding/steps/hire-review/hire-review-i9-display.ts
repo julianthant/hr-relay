@@ -114,7 +114,7 @@ export const I9_CREATION_STEP = Object.freeze({ ...defineWorkflowStep({ key: "i9
       ] },
       { id: "existing-write-path", label: "Reviewed existing-person hire plan", reads: { nodeId: "write-plan", fieldPath: "hire.mode" },
         nodeIds: ["write-plan"], when: [{ "hire-approval": ["existing-person"] }], initial: "rehire", outcomes: [
-        { value: "rehire", label: "Existing person approved", then: "Uses the approved Employee ID and files the concurrent hire without an I-9 record." },
+        { value: "rehire", label: "Existing person approved", then: "Uses the approved Employee ID for the concurrent hire preview. Filing requires independent saved-mode evidence." },
       ] }],
     branches: [{ nodeId: "i9-route", label: "I-9 record path", initial: { by: "hire-approval", values: { "existing-person": "existing" }, otherwise: "create" } }],
     branchLabels: [

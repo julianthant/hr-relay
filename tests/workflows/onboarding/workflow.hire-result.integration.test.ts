@@ -15,7 +15,7 @@ import { I9CreateRemoteRecord } from "../../../src/models/systems/i9/create-remo
 import { UCPATH_HIRE_PROOF_EXAMPLE, UcpathHireProofSchema } from "../../../src/models/ui/ucpath-hire.js";
 import { ONBOARDING_INPUT_EXAMPLE } from "../../../src/models/workflows/onboarding/input.js";
 import { OnboardingReadHirePlan } from "../../../src/models/workflows/onboarding/read-hire-plan.js";
-import { OnboardingReadWritePlan } from "../../../src/models/workflows/onboarding/read-write-plan.js";
+import { ONBOARDING_WRITE_REVIEW_GATE, OnboardingReadWritePlan } from "../../../src/models/workflows/onboarding/read-write-plan.js";
 import { OnboardingResultSchema } from "../../../src/models/workflows/onboarding/result.js";
 import { EidSchema } from "../../../src/rules/identity/ids.js";
 import { compileWorkflow, type AnyWorkflowDefinition } from "../../../src/workflow-kit/workflow-definition.js";
@@ -299,6 +299,31 @@ it.each(["new-hire", "rehire"] as const)("refuses an unprovable exact existing-p
   assert.deepEqual(h.i9.events, []);
   assert.equal(h.hire.events.filter(event => event === "commit:hire").length, 0);
   assert.equal(h.hire.events.some(event => event.startsWith("prepare:hire:")), false);
+  assert.deepEqual(h.hire.rows, []);
+  assert.deepEqual(h.repository.runOperations(root.envelope.runId), []);
+  assert.deepEqual(h.library.read(h.id), before);
+});
+
+it("holds the reviewed existing person before any hire intent or roster patch", async () => {
+  const chosen = { emplId: EidSchema.parse("10800000"), name: "Hire, Fixture" };
+  const other = { emplId: EidSchema.parse("10800001"), name: "Other, Person" };
+  const personMatch = { hits: [chosen, other], confirmed: [],
+    dropped: [{ ...chosen, reason: "No Person Org record" }, { ...other, reason: "Last name does not match" }] };
+  const h = await runWorld.executionFixture(false, { match: "unique", selectedRow: true, personMatch });
+  const root = h.start(), before = h.library.read(h.id), signal = new AbortController().signal;
+  const { run: review } = await h.rawExecution.execute(root, signal);
+  assert.ok(review?.lifecycle.state === "parked-gate" && review.lifecycle.gateId === ONBOARDING_WRITE_REVIEW_GATE);
+  const decision = { decision: "existing-person", emplId: chosen.emplId, confirmedBy: "operator" } as const;
+  assert.equal(h.approve(root, decision).state, "applied");
+  const { run } = await h.rawExecution.execute(root, signal);
+  assert.ok(run?.lifecycle.state === "terminal" && run.lifecycle.outcome === "failed");
+  const { failures, gateResults, writeIntents } = h.database.authority;
+  assert.deepEqual(failures.listByRun(root.envelope.runId).map(failure => failure.code), ["UCPATH_CONCURRENT_HIRE_UNVERIFIED"]);
+  assert.deepEqual(gateResults.listByRun(root.envelope.runId).find(gate => gate.gateId === ONBOARDING_WRITE_REVIEW_GATE)?.result.value, decision);
+  assert.deepEqual(writeIntents.listByRun(root.envelope.runId), []);
+  assert.deepEqual(writeIntents.countDryRunEvidenceByRun(root.envelope.runId), { writeIntents: 0, writeAttempts: 0, confirmedOperations: 0 });
+  assert.equal(h.i9.events.some(event => event.startsWith("commit:")), false);
+  assert.equal(h.hire.events.some(event => event.startsWith("prepare:hire:") || event === "commit:hire"), false);
   assert.deepEqual(h.hire.rows, []);
   assert.deepEqual(h.repository.runOperations(root.envelope.runId), []);
   assert.deepEqual(h.library.read(h.id), before);

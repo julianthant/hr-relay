@@ -49,7 +49,7 @@ const HIRE_WRITE_NODE_PURPOSES = [
   { nodeId: "i9-remote-create", purpose: "Create or reuse the exact profile's remote I-9 record for the hire date." },
   { nodeId: "hire-create", purpose: "Stage the entire reviewed wizard and file one independently verified hire transaction." },
   { nodeId: "hire-receipt", purpose: "Read the exact filed T-number and current status again before filling master cells." },
-  { nodeId: "concurrent-hire-create", purpose: "File the reviewed existing person's concurrent hire without an I-9 creation or Tracker profile fill." },
+  { nodeId: "concurrent-hire-create", purpose: "Preview the reviewed existing person's concurrent hire. Hold filing until saved mode can be proved." },
   { nodeId: "concurrent-hire-receipt", purpose: "Read the concurrent hire's exact T-number and current approval status again." },
   { nodeId: "concurrent-master-results", purpose: "Fill only verified concurrent-hire results through the captured master reference." },
   { nodeId: "master-results", purpose: "Write verified result cells through the run-bound master reference and retain ownership/refusal receipts." },
