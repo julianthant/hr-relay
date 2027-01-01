@@ -148,7 +148,8 @@ export function useAssistantPanel({ conversationPort, ports, served, onOpenTarge
   const { conversation, error, setError, busy, unsentFile, setUnsentFile, generation, perform } = usePanelWork(conversationPort);
   const scrolling = useTranscript();
   const [stoppingId, setStoppingId] = useState<string>();
-  const current = useRef(served); current.current = served;
+  const current = useRef(served);
+  current.current = served;
   const { notSent, notSentClosed } = sendNotices(served.toast, setError);
   function refuseAttachments(value: Pick<ComposerValue, 'text' | 'files'>) {
     const refusal = attachmentRefusal(value);
