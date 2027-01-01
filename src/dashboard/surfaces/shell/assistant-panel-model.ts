@@ -62,6 +62,18 @@ async function sendQueued(queue: AssistantSendQueue, { value, served, isCurrent,
   }
 }
 
+function dispatchDirect({ served, value, progress, onReceived }: SendRound, upload: AssistantUpload): void {
+  if (served.state.turnQueue?.activeId != null || (served.state.turnQueue?.items.length ?? 0) > 0) throw new Error(ASSISTANT_FAILURES.ASSISTANT_CONVERSATION_BUSY);
+  served.onAction({ type: 'edit', value: value.text });
+  const onDispatch = () => {
+    progress.result = 'waiting';
+    releaseUploads(value.files);
+    return onReceived;
+  };
+  served.onAction({ type: 'send', onDispatch, approvalMode: value.approvalMode, attachments: upload.sent.map(({ id, name }) => ({ id, name })), staged: upload.staged,
+    ...(value.worksheet === undefined ? {} : { worksheet: value.worksheet }), ...leftOutMark(value) });
+}
+
 async function sendWork(round: SendRound): Promise<AssistantConversation> {
   const { value, conversation, served, ports, isCurrent, progress } = round;
   const press = { revision: served.queue?.displayedRevision(), atPress: served.queue?.unresolved() };
@@ -79,15 +91,7 @@ async function sendWork(round: SendRound): Promise<AssistantConversation> {
     const queued = await sendQueued(served.queue, round, upload, press);
     return next(queued);
   }
-  if (served.state.turnQueue?.activeId != null || (served.state.turnQueue?.items.length ?? 0) > 0) throw new Error(ASSISTANT_FAILURES.ASSISTANT_CONVERSATION_BUSY);
-  served.onAction({ type: 'edit', value: value.text });
-  const onDispatch = () => {
-    progress.result = 'waiting';
-    releaseUploads(value.files);
-    return round.onReceived;
-  };
-  served.onAction({ type: 'send', onDispatch, approvalMode: value.approvalMode, attachments: upload.sent.map(({ id, name }) => ({ id, name })), staged: upload.staged,
-    ...(value.worksheet === undefined ? {} : { worksheet: value.worksheet }), ...leftOutMark(value) });
+  dispatchDirect(round, upload);
   return next(upload);
 }
 
