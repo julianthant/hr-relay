@@ -709,6 +709,9 @@ and lets journeys select the synthetic I-9 launch contract or prepare their temp
 `tests/support/helpers/backend/dashboard-journey-process.ts` prepares the temporary store and
 starts the real backend. It uses `tests/support/helpers/backend/onboarding-journey-preload.mjs` to load
 the synthetic contract for those journeys, their read lanes and their fixture worker.
+The Dashboard SIGINT suite uses `tests/support/helpers/backend/witness-admission-trace.ts` and its
+`tests/support/fixtures/backend/witness-admission-preload.mjs` to hold the health helper during admission
+and record fixed IPC and closure tokens across the parent and helper.
 The Assistant journey uses `tests/support/fixtures/backend/assistant-journey.ts` for synthetic account and model results.
 The journey reads the stored runs, answers, notification status and write intents. A fixture can seed
 the temporary store before the child opens it, as `tests/support/fixtures/dashboard/notification-journey.ts`
