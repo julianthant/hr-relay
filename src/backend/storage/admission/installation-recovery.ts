@@ -7,7 +7,7 @@ import { CONTROL, equalLocator, fail, readLocator } from "./installation-locator
 
 export {
   AUTHORITY_RESTORE_EVENTS, AuthorityRestoreInputSchema, AuthorityRestoreJournalSchema, authorityRestoreStageOf,
-  authorityRestoreTransition, readAuthorityRestoreJournal, RUNTIME_ROOT_AUTHORITY_ENTRY_NAMES,
+  authorityRestoreTransition, readAuthorityRestoreJournal, RUNTIME_ROOT_AUTHORITY_ENTRY_NAMES, CONTROL,
 } from "./installation-locator.js";
 
 export function assertInstallationLease(value: Parameters<typeof assertIssuedInstallationLease>[0]): asserts value is InstallationLease {

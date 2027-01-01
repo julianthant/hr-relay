@@ -4,8 +4,11 @@ import { ERROR_CATALOG } from "../../../models/failures/error-catalog.js";
 import { assertSourceClosuresProved, rememberUnprovedSourceClosure } from "../source-closure.js";
 import { RuntimeLifetimeLockReleasedError } from "./worker-lifetime-lock.js";
 
-function closeListener(server: Server): Promise<void> {
-  return new Promise<void>((resolve, reject) => server.close(error => {
+async function closeListener(server: Server, state: LifetimeState): Promise<void> {
+  const beforeClose = state.beforeListenerClose;
+  state.beforeListenerClose = undefined;
+  beforeClose?.();
+  await new Promise<void>((resolve, reject) => server.close(error => {
     if (error !== undefined) reject(error);
     else resolve();
   }));
@@ -22,6 +25,7 @@ export class OfflineMaintenanceOperationUnavailableError extends Error {
 export type OfflineMaintenanceOperation = Readonly<{ operationId: string; assertHeld(): void; assertAvailable(): void; consume(): void; release(): void }>;
 export class LifetimeState {
   closing: Promise<void> | undefined;
+  beforeListenerClose: (() => void) | undefined;
   readonly sourceFailures = new Set<unknown>();
   readonly children = new Set<ChildProcess>();
   exclusiveAdmission = false;
@@ -60,6 +64,12 @@ export abstract class ListenerLifetime {
     if (this.#state.closing !== undefined) throw new RuntimeLifetimeLockReleasedError();
     if (this.#state.startup === "inspection") throw new Error("profile-control-inspection-lifetime-read-only");
     if (this.#state.exclusiveOperation !== undefined) throw new OfflineMaintenanceOperationUnavailableError("offline-maintenance-busy");
+  }
+
+  onBeforeListenerClose(retire: () => void): void {
+    this.assertHeld();
+    if (this.#state.closing !== undefined || this.#state.beforeListenerClose !== undefined) throw new RuntimeLifetimeLockReleasedError();
+    this.#state.beforeListenerClose = retire;
   }
 
   share(child: ChildProcess): Promise<void> {
@@ -118,7 +128,7 @@ export abstract class ListenerLifetime {
     const survivors = [...this.#state.children].map(child => child.pid);
     if (survivors.length === 0) return survivors;
     this.#state.sourceFailures.add(cause);
-    this.#state.closing ??= closeListener(this.#server);
+    this.#state.closing ??= closeListener(this.#server, this.#state);
     await this.#state.closing;
     return survivors;
   }
@@ -129,7 +139,7 @@ export abstract class ListenerLifetime {
       assertSourceClosuresProved(this.#state.sourceFailures);
       await this.awaitOwnedChildrenClosed();
       assertSourceClosuresProved(this.#state.sourceFailures);
-      await closeListener(this.#server);
+      await closeListener(this.#server, this.#state);
       assertSourceClosuresProved(this.#state.sourceFailures);
     })();
   }

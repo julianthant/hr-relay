@@ -207,7 +207,7 @@ it.each(["dashboard", "worker"])("keeps the %s process running and its debug log
         await new Promise(resolve => setTimeout(resolve, 50));
       };
       await runSecureEnvironmentBootstrap(["cli", ${JSON.stringify(processKind)}], {
-        acquireLifetimeLock: async () => ({ close: async () => undefined }),
+        acquireLifetimeLock: async () => ({ assertHeld: () => undefined, onBeforeListenerClose: () => undefined, close: async () => undefined }),
         receiveLifetimeLock: async () => ({}),
         acquireAdmission: async () => {
           process.stdout.write("ready\\n");
@@ -281,7 +281,7 @@ it.skipIf(process.platform === "win32")("keeps the dashboard alive through two h
         await new Promise(resolve => setTimeout(resolve, 50));
       };
       await runSecureEnvironmentBootstrap(["cli", "dashboard"], {
-        acquireLifetimeLock: async () => ({ close: async () => undefined }),
+        acquireLifetimeLock: async () => ({ assertHeld: () => undefined, onBeforeListenerClose: () => undefined, close: async () => undefined }),
         receiveLifetimeLock: async () => ({}),
         acquireAdmission: async () => {
           await hangUp();
@@ -306,7 +306,7 @@ it.each(["dashboard", "worker"])("installs crash capture through the %s process 
     const child = spawnSync(process.execPath, ["--import", testProcessImport(), "--input-type=module", "--eval", `
       import { runSecureEnvironmentBootstrap } from ${JSON.stringify(BOOTSTRAP_MODULE)};
       await runSecureEnvironmentBootstrap(["cli", ${JSON.stringify(processKind)}], {
-        acquireLifetimeLock: async () => ({ close: async () => undefined }),
+        acquireLifetimeLock: async () => ({ assertHeld: () => undefined, onBeforeListenerClose: () => undefined, close: async () => undefined }),
         receiveLifetimeLock: async () => ({}),
         acquireAdmission: () => ({ stateRoot: ${JSON.stringify(root)}, release: () => undefined }),
         assertEnvironment: () => undefined,

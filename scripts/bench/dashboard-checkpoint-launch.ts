@@ -95,8 +95,8 @@ async function closeLaunchFinisher({ directory, workspace, signal, retain }: {
   directory: string; workspace: string; signal: AbortSignal; retain: () => void;
 }) {
   try {
-    const { hasPendingShutdownBackup } = await import("../../src/backend/storage/maintenance/shutdown-backup-launch.js");
-    const pendingBackup = () => hasPendingShutdownBackup(workspace);
+    const { shutdownBackupPendingBeforeLock } = await import("../../src/backend/storage/maintenance/shutdown-markers.js");
+    const pendingBackup = () => shutdownBackupPendingBeforeLock(workspace);
     if (!pendingBackup() && lstatSync(join(directory, CHECKPOINT_FINISHER_PID_FILE), { throwIfNoEntry: false }) === undefined) {
       signal.throwIfAborted();
       return undefined;

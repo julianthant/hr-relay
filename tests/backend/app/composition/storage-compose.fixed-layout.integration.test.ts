@@ -38,6 +38,8 @@ import { LOCAL_OPERATOR_ACTOR_ID } from "../../../../src/rules/identity/ids.js";
 import { systemClock } from "../../../../src/rules/time/clock.js";
 import { boundProfileCredentials,createBoundProfileFixture,prepareUnenrolledPredecessor,readAuthenticatedCredentialFixture,syntheticOnboardingDuo } from "../../../support/helpers/admission-fixture.js";
 import { assertRuntimeLifetimeHeld } from "../../../support/helpers/backend/runtime-lifetime.js";
+import { openShutdownMarkers } from "../../../../src/backend/storage/maintenance/shutdown-markers.js";
+import { readPendingShutdownBackup, writePendingShutdownBackup } from "../../../../src/backend/storage/maintenance/shutdown-backup-launch.js";
 
 const hostFacts = { primaryDisplay: null };
 function restorePredecessorSchema(path: string, sourceVersion: number) {
@@ -260,13 +262,31 @@ it("resumes configuring at the next startup using the recorded backup and transa
   let lifetime = await RuntimeLifetimeLock.acquire(0);
   const publish = vi.spyOn(AuthorityDatabase.stopped, "publishFixedLayoutActivation").mockImplementationOnce(() => { throw new Error("injected-before-layout-sql"); });
   try {
+    const people = [f.before.binding.profileId];
+    writePendingShutdownBackup(f.profile.workspace, people);
+    assert.equal(openShutdownMarkers(f.profile.workspace).noteStop(), true);
+    const debt = readFileSync(join(f.profile.workspace, ".tracker", "control", "shutdown-backup.pending.json"));
     await assert.rejects(prepareApplicationDataWorkspace(f.profile.workspace, target, lifetime, { hostFacts }), /injected-before-layout-sql/u);
     publish.mockRestore();
     const pending = readFixedLayoutIntent(target); assert.equal(pending?.phase, "configuring"); assert.ok(pending);
+    const source = fixedLayoutEntries(join(f.profile.workspace, ".tracker"));
+    const control = join(target, ".tracker", "control");
+    assert.deepEqual(readFileSync(join(control, "shutdown-backup.pending.json")), debt);
+    assert.equal(readFileSync(join(control, "stop-incomplete")).length, 0);
+    assert.throws(() => readPendingShutdownBackup(target), /shutdown-marker-layout-unfinished/u);
+    lifetime.assertWorkspace(target);
+    await assertRuntimeLifetimeHeld(lifetime);
     await lifetime.close(); lifetime = await RuntimeLifetimeLock.acquire(0);
     await prepareApplicationDataWorkspace(f.profile.workspace, target, lifetime, { hostFacts });
     const complete = readFixedLayoutIntent(target); assert.ok(complete); assert.equal(complete.phase, "complete");
     assert.deepEqual(complete.profiles, pending.profiles);
+    assert.deepEqual(fixedLayoutEntries(join(f.profile.workspace, ".tracker")), source);
+    assert.deepEqual(readFileSync(join(control, "shutdown-backup.pending.json")), debt);
+    assert.deepEqual([...readPendingShutdownBackup(target) ?? []], people);
+    assert.equal(readFileSync(join(control, "stop-incomplete")).length, 0);
+    assert.equal(existsSync(join(target, ".tracker", "data", "shutdown-backup.pending.json")), false);
+    lifetime.assertWorkspace(target);
+    await assertRuntimeLifetimeHeld(lifetime);
     const plan = complete.profiles[0]; assert.ok(plan);
     const backupDirectory = join(target, ".tracker", "data", "profiles", plan.profileId, "backups", "authority");
     assert.deepEqual(readdirSync(backupDirectory).sort(),
@@ -278,8 +298,15 @@ it("leaves the source untouched when its required backup fails", async () => {
   const f = await predecessor(), target = realpathSync(mkdtempSync(join(tmpdir(), "relay-fixed-refusal-"))), lifetime = await RuntimeLifetimeLock.acquire(0);
   const bytes = readFileSync(f.profile.path), backup = vi.spyOn(AuthorityBackupService.prototype, "request").mockRejectedValueOnce(new Error("injected-layout-backup-failure"));
   try {
+    writePendingShutdownBackup(f.profile.workspace, [f.before.binding.profileId], true);
+    const debtPath = join(f.profile.workspace, ".tracker", "control", "shutdown-backup.pending.json");
+    const debt = readFileSync(debtPath);
     await assert.rejects(prepareApplicationDataWorkspace(f.profile.workspace, target, lifetime, { hostFacts }), /injected-layout-backup-failure/u);
     assert.deepEqual(readFileSync(f.profile.path), bytes);
+    assert.deepEqual(readFileSync(debtPath), debt);
+    assert.deepEqual([...readPendingShutdownBackup(f.profile.workspace) ?? []], [f.before.binding.profileId]);
+    lifetime.assertWorkspace(f.profile.workspace);
+    await assertRuntimeLifetimeHeld(lifetime);
     assert.equal(readFixedLayoutIntent(target), undefined);
     assert.equal(existsSync(join(target, ".tracker", "data")), false);
     assert.equal(existsSync(join(f.profile.workspace, ".tracker", "control", "locator.json")), true);

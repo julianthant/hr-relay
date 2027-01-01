@@ -21,11 +21,11 @@ Installation admission owns the active storage roots. None of these authorities 
 | Credential access | `src/models/config/secrets.ts` checks availability and reads protected values through `src/models/config/secret-source.ts`. |
 | Private credential persistence | `src/backend/storage/configuration/credential-store.ts` |
 | Shared credential file safety | `src/backend/storage/configuration/credential-safe-file.ts` |
-| Installation identity, current locator, ownership witnesses, and forward layout journal | `src/backend/storage/admission/installation.ts` |
+| Installation identity, current locator, ownership witnesses, forward layout journal, and stopped artifact-root admission | `src/backend/storage/admission/installation.ts` |
 | Lifetime and path-specific storage capability | `src/backend/storage/admission/admission.ts` |
-| Entrypoint admission and secure bootstrap | `src/backend/storage/admission/bootstrap-admission.ts`, `src/backend/app/bootstrap/secure-env-bootstrap.ts` |
+| Entrypoint admission secure bootstrap, and stopped marker dispatch | `src/backend/storage/admission/bootstrap-admission.ts`, `src/backend/app/bootstrap/secure-env-bootstrap.ts` |
 
-[Execution and sessions](execution-and-sessions.md) owns browser leases, Duo ceremonies, and shutdown.
+[Execution and sessions](execution-and-sessions.md) owns browser leases, Duo ceremonies, and shutdown process custody.
 Browser probes run through `runtime/browser/native-browser.ts` under the registry authority in
 `storage/browser-roots.ts` and the existing admission and native root lifetime. The stopped control converter records its browser plan before native probing and performs
 credential assessment after actual browser closure. Ordinary bootstrap has no probe child selector.
@@ -759,8 +759,9 @@ drain, and restore paths retain their held custody after ordinary access is revo
 The kernel-held lifetime listener owns process exclusion. Bootstrap binds the dedicated configured
 loopback `lockPort` before installation admission and holds it through shutdown. A busy port refuses
 with `RUNTIME_ALREADY_RUNNING`, except that a starting dashboard and the quit-time backup finisher wait
-up to ten minutes while the port is busy, `.tracker/data/shutdown-backup.pending.json` exists without
-its `stopping` mark and no dashboard serves on `backendPort`. Workers receive the listening handle over IPC before storage
+up to ten minutes while the port is busy, validated shutdown backup debt exists without
+its `stopping` mark and no dashboard serves on `backendPort`. The finite pre-lock probe reads
+predecessor data or current control debt; ordinary admission requires current control markers. Workers receive the listening handle over IPC before storage
 admission. Each worker retains its copy through parent disconnect and its write-safe drain. Controller
 close waits for each owned child process's actual `close` event before closing the listener. Standalone
 and offline commands acquire the same port. Existing source-byte, closure, credential, profile-creation,
@@ -1249,7 +1250,7 @@ eviction. Its last-completed report cache separately retains at most 256 selecti
 entry eviction. Dashboard report evidence expires after 60 seconds or a config change.
 `storage doctor` is a read-only storage inspection; it does not repair authority or substitute an
 empty inventory. Run from the CLI, it inspects each ready person's store in turn and `--json` prints
-`{ profiles: [{ profileId, report }] }`; the Settings storage section reads the selected person's report directly. Protected presence comes from the exact constructor-owned profile store through a passive fixed-name/boolean observer. It authenticates the complete current envelope, key and external erasure head across both observations and refuses missing, pending or repair-needed authority without rewriting bytes. It never creates a credential store or an empty baseline for inspection. [Execution and sessions](execution-and-sessions.md) owns workflow admission and
+`{ profiles: [{ profileId, report }] }`; the Settings storage section reads the selected person's report directly. Protected presence comes from the exact constructor-owned profile store through a passive fixed-name/boolean observer. It authenticates the complete current envelope, key and external erasure head across both observations and refuses missing, pending or repair-needed authority without rewriting bytes. It never creates a credential store or an empty baseline for inspection. [Execution and sessions](execution-and-sessions.md) covers workflow admission and
 worker readiness details.
 `backup-service.ts` removes only its owned read-only inspection companions and refuses nonempty WAL; live database companions are never cleanup targets.
 `storage-doctor.ts` reconciles exact run/root, attempt, path, and terminal identities in one inspection; malformed authority withholds absence classifications and never selects a substitute database or row.
@@ -1604,9 +1605,52 @@ Normal bootstrap then uses current registry readers and an eligible state read c
 artifact-root identity and the empty fixed process-lock directory stay in place. Ordinary document
 and report roots outside the erased state are preserved.
 
+Shutdown debt lives in `.tracker/control/shutdown-backup.pending.json`; the private staged
+publication uses the same name with `.stage` appended. The unfinished-stop notice is the empty
+private file `.tracker/control/stop-incomplete`. Ordinary marker operations validate canonical
+control/data parents and current evidence without changing either ordinary root. Malformed
+pending debt refuses before startup layout preparation or stop-notice consumption and stays on disk.
+Malformed stop evidence also stays on disk. If a backup attempt fails after validation, Relay
+keeps the pending record and reports an unfinished-backup warning. Held and signed-out people remain owed;
+unreadable registry evidence cannot settle anyone's debt.
+
+`storage upgrade --shutdown-markers --confirm-backend-and-launchers-stopped` is the one-way
+stopped-only conversion from predecessor data markers to current control markers. The exact flag
+pair is required; extra, duplicate or incomplete arguments refuse before lifetime acquisition.
+The operator runs it from the same profile after stopping the backend and every launcher, and
+keeps them stopped until it succeeds. The confirmation is operator attestation, not automatic
+process-closure proof. Interactive downgrade and simultaneously active different-build dashboards
+are unsupported.
+
+Ordinary startup refuses predecessor pending, stop or staged evidence and gives that command.
+The existing fixed-layout and supported flat cleanup owners finish under genuine lifetime custody
+before a fresh offline maintenance operation converts the markers. Conversion validates the bound
+operation, authority bytes, parents and publisher attestation, preserves exact debt bytes and
+flushes both parents. Retained stages, conflicting predecessor/current records and mixed flat
+authority with predecessor debt require offline inspection; they are not deleted or repaired
+implicitly. A genuinely fresh installation follows its existing initialization owner. An already
+detached predecessor finisher may finish first under the shared lifetime or later find no
+predecessor task and return without settlement effects; deterministic process proof remains a
+separate requirement.
+
+`shutdown-backup-launch.ts` owns ordinary add, settle, drop, handoff and registered-person backup
+selection through the current marker service. Bootstrap and the development launcher publish and
+consume the control stop notice through `workspace-stop.ts`; launcher-local and web-owner notes
+keep their existing owners. Bootstrap, production release and benchmark checkpoint teardown use
+the pre-lock pending-debt probe in `shutdown-markers.ts`. It leaves the stop notice for the
+lifetime holder. A stage can indicate active publication while another process holds the lock.
+The probe waits without opening that stage. When the observed pending file is removed or replaced
+and descriptor closure is proved, it checks the same paths once more. If a failed bind follows a
+confirmed backup wait and the debt then clears, startup tries the bind once more when the
+dashboard is still offline. Startup, stopped conversion and release refuse a stage still
+present under exclusive custody. Stop-notice publication and cleanup retain lifetime custody
+when descriptor closure is unproved. Release also verifies the backup's manifest and bytes and proves the previous backend
+and launcher have closed. Benchmark teardown requires process disappearance, no pending debt
+and clone retention on failure. The existing Windows backup custody refusal remains in force.
+
 Backups are automatic. In-session retention stops without deleting any backups if a database or manifest is a symbolic link or has multiple hard links.
 
-After clean application resource closure, the `dashboard` command spawns a detached `storage finish-shutdown-backup <workspace> <profileId>...` finisher and exits; the finisher takes the lifetime lock the dashboard released, obtains stopped exclusive custody and verifies a SQLite backup for each handed READY saved person. An accepted stop first adds the people due a backup to `.tracker/data/shutdown-backup.pending.json`, marked `stopping`, so a stop that skips or fails the backup leaves the record for the next start. A record an earlier quit left unfinished stays unmarked. A start never waits on a record marked `stopping`; handing the people to the finisher clears the mark. A record that cannot be written makes the stop report an error after it finishes. Whoever next holds the lifetime lock completes the record, and only people backed up or no longer in the profile registry leave it. An accepted stop also drops people who are no longer registered. Held and signed-out people stay, and so does every person when the registry cannot be read. The finisher backs up only recorded people and removes the record afterwards, and a starting dashboard that finds the record backs those people up before serving, keeping it if that fails, so an unfinished backup is never lost or counted. Its output goes to `.tracker/data/logs/shutdown-backup.log`. Other compositions take the backup in process before stop resolves. The shutdown backup reuses the stopped source's native authority inspection when the staged copy has the same normalized SQLite image digest and schema. A missing or different digest requires a full inspection of the copy. The copy always passes its own SQLite integrity, file and log checks before the manifest is published. A backup counts only once its manifest exists. Shutdown backups use the `.shutdown.sqlite` filename class. Each person's backup first removes that person's startup receipt. Its last step, after retention, issues a new receipt for the exact source image it fully inspected. The new receipt keeps the removed receipt's evidence-plan claim only when that receipt was authentic for the same build and the claim's input fingerprint matches the inspected source image. The pinned source witness is checked before and after that write, so a crash, kill or failed check leaves no receipt. Retention checks each manifest's binding and its copy's bytes and keeps this quit's verified backup. A shutdown pair can be retired only when this quit's backup and at least three verified backups in total are provably newer. A newer copy must have a creation time and authority generation at least as high as the older copy's, with at least one strictly higher. Ties and conflicting order can leave more than three retained copies. Restore inspects a backup fully before using it. Pre-upgrade backups and the pre-erase flat archive stay protected. Retirement first durably renames the obsolete manifest to `.retiring`. Startup and shutdown finish that exact same-person record before full backup inventory: three provably newer verified shutdown backups must remain even if their timestamps are ahead of the current clock. Before deleting any remaining file, replay verifies the remaining log copies and database, then rechecks their identities, the retirement record and the keepers. Replay accepts files already removed by an interrupted deletion. The record disappears only after copy deletion and directory sync.
+After clean application resource closure, the `dashboard` command spawns a detached `storage finish-shutdown-backup <workspace> <profileId>...` finisher and exits; the finisher takes the lifetime lock the dashboard released, obtains stopped exclusive custody and verifies a SQLite backup for each handed READY saved person. An accepted stop first adds the people due a backup to `.tracker/control/shutdown-backup.pending.json`, marked `stopping`, so a stop that skips or fails the backup leaves the record for the next start. A record an earlier quit left unfinished stays unmarked. A start never waits on a record marked `stopping`; handing the people to the finisher clears the mark. A record that cannot be written makes the stop report an error after it finishes. Whoever next holds the lifetime lock completes the record, and only people backed up or no longer in the profile registry leave it. An accepted stop also drops people who are no longer registered. Held and signed-out people stay, and so does every person when the registry cannot be read. The finisher backs up only recorded people and removes the record afterwards, and a starting dashboard that finds the record backs those people up before serving, keeping it if that fails, so an unfinished backup is never lost or counted. Its output goes to `.tracker/data/logs/shutdown-backup.log`. Other compositions take the backup in process before stop resolves. The shutdown backup reuses the stopped source's native authority inspection when the staged copy has the same normalized SQLite image digest and schema. A missing or different digest requires a full inspection of the copy. The copy always passes its own SQLite integrity, file and log checks before the manifest is published. A backup counts only once its manifest exists. Shutdown backups use the `.shutdown.sqlite` filename class. Each person's backup first removes that person's startup receipt. Its last step, after retention, issues a new receipt for the exact source image it fully inspected. The new receipt keeps the removed receipt's evidence-plan claim only when that receipt was authentic for the same build and the claim's input fingerprint matches the inspected source image. The pinned source witness is checked before and after that write, so a crash, kill or failed check leaves no receipt. Retention checks each manifest's binding and its copy's bytes and keeps this quit's verified backup. A shutdown pair can be retired only when this quit's backup and at least three verified backups in total are provably newer. A newer copy must have a creation time and authority generation at least as high as the older copy's, with at least one strictly higher. Ties and conflicting order can leave more than three retained copies. Restore inspects a backup fully before using it. Pre-upgrade backups and the pre-erase flat archive stay protected. Retirement first durably renames the obsolete manifest to `.retiring`. Startup and shutdown finish that exact same-person record before full backup inventory: three provably newer verified shutdown backups must remain even if their timestamps are ahead of the current clock. Before deleting any remaining file, replay verifies the remaining log copies and database, then rechecks their identities, the retirement record and the keepers. Replay accepts files already removed by an interrupted deletion. The record disappears only after copy deletion and directory sync.
 
 Shutdown admits each current profile through the stopped backup purpose under the held stopped machine owner, verifies worker, browser, Duo and control custody closed before and after backup, and repeats native browser closure against the exact source. Never-initialized settings and retained ordinary files keep their meaning; parked write evidence is copied without resubmission.
 

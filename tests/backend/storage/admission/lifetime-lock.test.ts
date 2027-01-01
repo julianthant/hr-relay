@@ -1,9 +1,14 @@
 import { AuthoritySourceClosureUnprovedError } from "../../../../src/backend/storage/source-closure.js";
 import assert from "node:assert/strict";
 import { ChildProcess } from "node:child_process";
-import { realpathSync } from "node:fs";
+import { mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import { createServer, Server } from "node:net";
-import { afterEach, it, vi } from "vitest";
+import { afterEach, it, onTestFinished, vi } from "vitest";
+import { rebuildRuntimeIsolation } from "../../../../src/backend/app/config/runtime-isolation.js";
+import { noteWorkspaceStop } from "../../../../src/backend/app/bootstrap/workspace-stop.js";
+import * as privatePaths from "../../../../src/backend/storage/private-path.js";
 import { assertOfflineMaintenanceOperation, isOfflineMaintenanceOperationActive, offlineMaintenanceWorkspace,
   OfflineMaintenanceOperationUnavailableError, RuntimeLifetimeLock, RuntimeLifetimeLockReleasedError,
   WorkerRuntimeLifetimeLock, type OfflineMaintenanceOperation } from "../../../../src/backend/storage/admission/lifetime-lock.js";
@@ -261,4 +266,112 @@ it.each(["before", "after"] as const)("keeps the handoff held when the source cl
   await assert.rejects(f.lock.close(), error => error === failure);
   f.lock.assertHeld();
   assert.equal(f.closes(), 0);
+});
+
+it.each(["child", "maintenance"] as const)("retires the root synchronously after %s drainage and before listener close", async drain => {
+  const f = await heldLock();
+  let retirements = 0;
+  f.lock.onBeforeListenerClose(() => {
+    f.lock.assertHeld();
+    assert.equal(f.closes(), 0);
+    retirements++;
+  });
+  let finish: () => void;
+  if (drain === "child") {
+    const child = new ChildProcess();
+    Object.defineProperty(child, "connected", { value: true });
+    Object.defineProperty(child, "send", { value: (_message: unknown, _handle: unknown, sent: (error: null) => void) => sent(null) });
+    await f.lock.share(child);
+    finish = () => { child.emit("close", 0, null); };
+    child.emit("exit", 0, null);
+    child.emit("disconnect");
+  } else {
+    const operation = f.lock.beginOfflineMaintenance(f.workspace);
+    finish = () => operation.release();
+  }
+  const closing = f.lock.close();
+  await Promise.resolve();
+  assert.equal(retirements, 0);
+  assert.equal(f.closes(), 0);
+  finish();
+  await closing;
+  await f.lock.close();
+  assert.equal(retirements, 1);
+  assert.equal(f.closes(), 1);
+});
+
+it.each(["before", "during", "after"] as const)("preserves source failure %s release without repeating root retirement", async timing => {
+  const f = await heldLock();
+  const failure = new AuthoritySourceClosureUnprovedError([new Error("synthetic source closure")]);
+  let retirements = 0;
+  f.lock.onBeforeListenerClose(() => {
+    f.lock.assertHeld();
+    retirements++;
+    if (timing === "after") f.lock.retainSourceClosure(failure);
+  });
+  const operation = timing === "during" ? f.lock.beginOfflineMaintenance(f.workspace) : undefined;
+  if (timing === "before") f.lock.retainSourceClosure(failure);
+  const closing = f.lock.close();
+  if (operation !== undefined) {
+    f.lock.retainSourceClosure(failure);
+    assert.throws(() => operation.release(), error => error === failure);
+  }
+  await assert.rejects(closing, error => error === failure);
+  await assert.rejects(f.lock.close(), error => error === failure);
+  assert.equal(retirements, timing === "after" ? 1 : 0);
+  assert.equal(f.closes(), timing === "after" ? 1 : 0);
+  if (timing !== "after") f.lock.assertHeld();
+});
+
+it("propagates a listener close error after one held retirement without repeating it", async () => {
+  const f = await heldLock();
+  const server: unknown = vi.mocked(createServer).mock.results.at(-1)?.value;
+  assert.ok(server instanceof Server);
+  const failure = new Error("synthetic listener close error");
+  const close = vi.spyOn(server, "close").mockImplementation(callback => {
+    queueMicrotask(() => callback?.(failure));
+    return server;
+  });
+  let retirements = 0;
+  f.lock.onBeforeListenerClose(() => {
+    f.lock.assertHeld();
+    retirements++;
+    assert.equal(close.mock.calls.length, 0);
+  });
+  await assert.rejects(f.lock.close(), error => error === failure);
+  await assert.rejects(f.lock.close(), error => error === failure);
+  f.lock.assertHeld();
+  assert.equal(retirements, 1);
+  assert.equal(close.mock.calls.length, 1);
+});
+
+it.each(["close", "abandon"] as const)("retains listener custody when stop marker retirement cannot prove descriptor closure during %s", async mode => {
+  const fixture = await heldLock();
+  const workspace = realpathSync(mkdtempSync(join(tmpdir(), "synthetic-stop-retirement-")));
+  onTestFinished(() => rmSync(workspace, { recursive: true, force: true }));
+  const control = join(workspace, ".tracker", "control");
+  mkdirSync(control, { recursive: true, mode: 0o700 });
+  mkdirSync(join(workspace, rebuildRuntimeIsolation.stateRoot), { recursive: true, mode: 0o700 });
+  writeFileSync(join(control, "installation.json"), "{}", { mode: 0o600 });
+  const report = vi.fn();
+  const retire = noteWorkspaceStop(workspace, report);
+  assert.ok(retire);
+  const failure = new AuthoritySourceClosureUnprovedError([new Error("synthetic descriptor close")]);
+  using flush = vi.spyOn(privatePaths, "fsyncPath").mockImplementation(() => { throw failure; });
+  fixture.lock.onBeforeListenerClose(retire);
+  const child = new ChildProcess();
+  if (mode === "abandon") {
+    Object.defineProperty(child, "connected", { value: true });
+    Object.defineProperty(child, "send", { value: (_message: unknown, _handle: unknown, sent: (error: null) => void) => sent(null) });
+    await fixture.lock.share(child);
+  }
+  const drainFailure = new Error("synthetic worker close");
+  for (let attempt = 0; attempt < 2; attempt++) {
+    await assert.rejects(mode === "close" ? fixture.lock.close() : fixture.lock.abandonUnexitedChildren(drainFailure), error => error === failure);
+    fixture.lock.assertHeld();
+  }
+  assert.equal(fixture.closes(), 0);
+  assert.equal(flush.mock.calls.length, 1);
+  assert.equal(report.mock.calls.length, 0);
+  if (mode === "abandon") child.emit("close", 0, null);
 });

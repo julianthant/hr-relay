@@ -20,7 +20,7 @@ vi.mock("../../../scripts/bench/dashboard-checkpoint-store.js", () => ({
     targets: () => Promise.resolve({ data: "copy" as const, logs: { runId: "run", day: "2026-01-01" }, review: { runId: "review", day: "2026-01-01" } }),
   }),
 }));
-vi.mock("../../../src/backend/storage/maintenance/shutdown-backup-launch.js", () => ({ hasPendingShutdownBackup: () => false }));
+vi.mock("../../../src/backend/storage/maintenance/shutdown-markers.js", () => ({ shutdownBackupPendingBeforeLock: () => false }));
 
 const MiB = 1024 * 1024;
 const memory = (rss: number, committed: number) => ({

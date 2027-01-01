@@ -8,6 +8,11 @@ import { RuntimeAlreadyRunningError, RuntimeLifetimeLock } from "../../../../src
 it("keeps the worker's listener reserved after abnormal controller shutdown until worker exit", async () => {
   const lock = await RuntimeLifetimeLock.acquire(0);
   let abandoned = false;
+  let retirements = 0;
+  lock.onBeforeListenerClose(() => {
+    lock.assertHeld();
+    retirements++;
+  });
   try {
     const root = realpathSync(".");
     lock.initializeWorkspace(root, () => {});
@@ -25,6 +30,9 @@ it("keeps the worker's listener reserved after abnormal controller shutdown unti
       const survivors = await lock.abandonUnexitedChildren(new Error("drain failed"));
       abandoned = survivors.length > 0;
       assert.deepEqual(survivors, [child.pid]);
+      assert.equal(retirements, 1);
+      await lock.abandonUnexitedChildren(new Error("repeated abandonment"));
+      assert.equal(retirements, 1);
       await assert.rejects(async () => {
         const contender = await RuntimeLifetimeLock.acquire(lock.port);
         await contender.close();

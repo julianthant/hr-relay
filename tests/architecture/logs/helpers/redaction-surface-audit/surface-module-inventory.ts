@@ -17,6 +17,7 @@ const SURFACE_MODULE_ROOTS: readonly string[] = Object.freeze([
 
 const EXTRA_SURFACE_MODULES: readonly string[] = Object.freeze([
   "src/backend/assistant/service.ts",
+  "src/backend/storage/maintenance/shutdown-markers.ts",
   ...ASSISTANT_PLUGIN_MODULES,
   "src/models/processing/workbooks/read-result.ts",
   "src/rules/runs/ledger.ts",
@@ -43,6 +44,7 @@ export function scannedSurfaceModules(): readonly string[] {
 
 export const SURFACE_MODULE_DISPOSITIONS: readonly SurfaceModuleDisposition[] = Object.freeze(
   SurfaceModuleDispositionSchema.array().parse([
+    { module: "src/backend/storage/maintenance/shutdown-markers.ts", state: "no-surface", reason: "Private local shutdown debt contains validated person UUIDs and an optional literal stopping mark; no captured HR text, credentials, diagnostic publication or remote egress." },
     { module: "src/models/profiles/public-profile.ts", state: "audited", reason: "Signup completion serves its existing local startup report and exact profile epoch only on loopback; detector summaries may name local storage basenames, never credentials or remote diagnostics." },
     { module: "src/models/dashboard/assistant.ts", state: "audited", reason: "Operator request and response stay on loopback: authored questions, reference-substituted answer text, confirmation proposals built from served plans, and the served chat history with its titles, drafts and display rows. Inference transport is a separate account boundary." },
     { module: "src/backend/assistant/service.ts", state: "audited", reason: "The process-egress leaves of the agent loop: the masked user message it sends to ChatGPT (decision D1) and the replayed answers and fixed captions of earlier turns (decision D3)." },

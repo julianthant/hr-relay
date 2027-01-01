@@ -1,28 +1,32 @@
+import { lstatSync } from "node:fs";
 import { fileURLToPath } from "node:url";
 import { profileBrowserClosure } from "../../runtime/browser/profile-browser-closure.js";
 import { acquireRuntimeLifetimeLock, receiveRuntimeLifetimeLock, RuntimeAlreadyRunningError, RuntimeLifetimeLock, WorkerRuntimeLifetimeLock } from "../../storage/admission/lifetime-lock.js";
 import { hasUnprovedSourceClosure, retainAuthoritySourceClosure } from '../../storage/source-closure.js';
 
 import { resolve } from "node:path";
-import { hostConfigFacts, type HostConfigFacts } from "../../../models/config/host-display.js";
-import { assertNoMigratedEnvironmentKeys,hostAwareResolutionEnvironmentAsync } from "../../../models/config/secrets.js";
+import type { HostConfigFacts } from "../../../models/config/host-display.js";
+import { assertNoMigratedEnvironmentKeys } from "../../../models/config/secrets.js";
 import { systemClock } from "../../../rules/time/clock.js";
 import { acquireExclusiveRuntimeAdmission,RuntimeAdmission } from "../../storage/admission/admission.js";
 import { acquireDashboardEntrypointAdmission, acquireEntrypointAdmission } from "../../storage/admission/bootstrap-admission.js";
 import type { DashboardComposeInput } from "../composition/dashboard/runtime-contracts.js";
 import { processShutdownSignals, registerDashboardStopSignal } from "../composition/runtime-composition.js";
-import { FINISH_SHUTDOWN_BACKUP, hasPendingShutdownBackup, readPendingShutdownBackup, removePendingShutdownBackup, writePendingShutdownBackup } from "../../storage/maintenance/shutdown-backup-launch.js";
+import { FINISH_SHUTDOWN_BACKUP, readPendingShutdownBackup, removePendingShutdownBackup, writePendingShutdownBackup } from "../../storage/maintenance/shutdown-backup-launch.js";
 import { RuntimeCustodyUncertainError } from "../../storage/maintenance/startup-person-stores.js";
 import { applicationDataWorkspace, rebuildRuntimeIsolation, runtimeProfile } from "../config/runtime-isolation.js";
-import { probePrimaryDisplayAsync } from "../host/primary-display.js";
 import { dashboardStopCauses, installProcessCrashHandlers, workerExitCauses } from "./process-crash.js";
 import { ignoreClosedStandardOutputs } from "../host/closed-terminal.js";
 
 import {
-  BACKEND_STOP_MS, clearStopMarker, reportIncompleteStop, SHUTDOWN_BACKUP_WAIT_MS, STOP_TIMEOUT_EXIT, WORKER_ORPHAN_EXIT_MS, workerExitCustodyUnproved,
+  BACKEND_STOP_MS, SHUTDOWN_BACKUP_WAIT_MS, STOP_RECORD_FAILURE, STOP_TIMEOUT_EXIT, WORKER_ORPHAN_EXIT_MS, workerExitCustodyUnproved,
 } from "./stop-limit.js";
-import { noteWorkspaceStop, stopMarker } from "./workspace-stop.js";
-import { backendListening, finishBackup, prepareLayout, validateBundle } from "./startup-maintenance.js";
+import { noteWorkspaceStop, reportWorkspaceStop } from "./workspace-stop.js";
+import { assertShutdownMarkersCurrent, shutdownBackupPendingBeforeLock, validateStartupShutdownMarkers } from "../../storage/maintenance/shutdown-markers.js";
+import {
+  assertShutdownMarkerLayoutPreparation, backendListening, completePendingShutdownBackup, finishBackup, hostConfigFactsOnce,
+  parseShutdownMarkerUpgrade, prepareLayout, upgradeControl, upgradeShutdownMarkerCommand, validateBundle,
+} from "./startup-maintenance.js";
 
 export type SecureEnvironmentEntrypoint = "cli" | "test-target-document-number";
 
@@ -54,7 +58,7 @@ export function secureEnvironmentEntrypoint(
   );
 }
 
-export { SHUTDOWN_BACKUP_WAIT_MS, WORKER_ORPHAN_EXIT_MS };
+export { completePendingShutdownBackup, SHUTDOWN_BACKUP_WAIT_MS, WORKER_ORPHAN_EXIT_MS };
 
 export interface ShutdownBackupLockWait {
   readonly acquire: (port: number) => Promise<RuntimeLifetimeLock>;
@@ -71,42 +75,14 @@ export async function acquireLifetimeLockAfterShutdownBackup(port: number, wait:
   for (;;) {
     try { return await wait.acquire(port); }
     catch (error) {
-      if (!(error instanceof RuntimeAlreadyRunningError) || wait.nowMs() >= deadline || !wait.backupPending() || await wait.backendListening()) throw error;
+      if (!(error instanceof RuntimeAlreadyRunningError) || wait.nowMs() >= deadline) throw error;
+      const pending = wait.backupPending();
+      if (!pending && announced && !await wait.backendListening() && wait.nowMs() < deadline) return wait.acquire(port);
+      if (!pending || await wait.backendListening()) throw error;
     }
     if (!announced) { announced = true; wait.onWait(); }
     await wait.sleep(1000);
   }
-}
-
-export async function completePendingShutdownBackup(deps: Readonly<{ read: () => ReadonlySet<string> | undefined; backup: (people: ReadonlySet<string>) => Promise<ReadonlySet<string>>;
-  remove: () => void; write: (people: readonly string[]) => void; only?: ReadonlySet<string>; warn?: (error: unknown) => void }>): Promise<void> {
-  try {
-    const record = deps.read();
-    if (record === undefined) return;
-    const people = new Set([...record].filter(person => deps.only?.has(person) ?? true));
-    if (people.size === 0) return;
-    const settled = await deps.backup(people);
-    if (settled.size === 0) return;
-    const remaining = [...record].filter(person => !settled.has(person));
-    if (remaining.length === 0) deps.remove(); else deps.write(remaining);
-  } catch (error) { if (deps.warn === undefined || hasUnprovedSourceClosure(error)) throw error; deps.warn(error); }
-}
-
-type SettledHostFacts = Readonly<{ facts: HostConfigFacts }> | Readonly<{ error: unknown }>;
-
-function hostConfigFactsOnce(eager: boolean): () => Promise<HostConfigFacts> {
-  let pending: Promise<SettledHostFacts> | undefined;
-  const settle = (): Promise<SettledHostFacts> => {
-    pending ??= hostAwareResolutionEnvironmentAsync(() => probePrimaryDisplayAsync())
-      .then(env => ({ facts: hostConfigFacts(env) }), (error: unknown) => ({ error }));
-    return pending;
-  };
-  if (eager) void settle();
-  return async () => {
-    const settled = await settle();
-    if ("error" in settled) throw settled.error instanceof Error ? settled.error : new Error("host-display-probe-failed", { cause: settled.error });
-    return settled.facts;
-  };
 }
 
 function validateLaunch(selector: string | undefined, entrypointArgs: readonly string[], dependencies: SecureEnvironmentBootstrapDependencies) {
@@ -122,7 +98,7 @@ function acquireRoot(args: readonly string[], dependencies: SecureEnvironmentBoo
   const [selector, ...entrypointArgs] = args;
   const acquire = dependencies.acquireLifetimeLock ?? acquireRuntimeLifetimeLock;
   return dashboard || selector === "cli" && entrypointArgs[0] === "storage" && entrypointArgs[1] === FINISH_SHUTDOWN_BACKUP
-    ? acquireLifetimeLockAfterShutdownBackup(rebuildRuntimeIsolation.lockPort, { acquire, backupPending: () => hasPendingShutdownBackup(applicationDataWorkspace()),
+    ? acquireLifetimeLockAfterShutdownBackup(rebuildRuntimeIsolation.lockPort, { acquire, backupPending: () => shutdownBackupPendingBeforeLock(applicationDataWorkspace()),
       backendListening: () => backendListening(rebuildRuntimeIsolation.backendPort),
       sleep: ms => new Promise(done => setTimeout(done, ms)), nowMs: () => systemClock.nowMs(),
       onWait: () => { if (dashboard) process.stderr.write("[dashboard] finishing the last quit-time backup; starting when it is done.\n"); } })
@@ -154,6 +130,7 @@ export async function runSecureEnvironmentBootstrap(
   const args = [...input];
   const [selector, ...entrypointArgs] = args;
   secureEnvironmentEntrypoint(selector);
+  parseShutdownMarkerUpgrade(args);
   if (isMachineControlUpgrade(args)) {
     const { parseMachineControlFlags } = await import("../../transports/cli/storage-command.js");
     const refusal = parseMachineControlFlags(entrypointArgs.slice(2))?.refusal;
@@ -176,29 +153,48 @@ function writeStopNotice(message: string): void {
 
 function dashboardStop(lock: RuntimeLifetimeLock, controller: AbortController, exit: (status: number) => never) {
   let timer: ReturnType<typeof setTimeout> | undefined;
-  let marker: string | undefined;
+  let clearMarker: (() => void) | undefined;
+  let markerFailure: unknown;
+  let retired = false;
+  let disposed = false;
+  const retire = () => {
+    if (retired) return;
+    if (hasUnprovedSourceClosure(markerFailure)) throw markerFailure;
+    lock.assertHeld();
+    retired = true;
+    try { clearMarker?.(); }
+    catch (error) {
+      lock.retainSourceClosure(error);
+      throw error;
+    }
+  };
+  lock.onBeforeListenerClose(retire);
   const begin = () => {
-    if (timer !== undefined) return;
+    if (disposed || timer !== undefined) return;
     timer = setTimeout(() => {
       try { lock.terminateOwnedChildren(); }
       finally { exit(STOP_TIMEOUT_EXIT); }
     }, BACKEND_STOP_MS);
-    marker = noteWorkspaceStop(applicationDataWorkspace(), writeStopNotice);
+    if (retired) return;
+    try { clearMarker = noteWorkspaceStop(applicationDataWorkspace(), writeStopNotice); }
+    catch (error) {
+      if (!hasUnprovedSourceClosure(error)) throw error;
+      markerFailure = error;
+      lock.retainSourceClosure(error);
+      writeStopNotice(STOP_RECORD_FAILURE);
+    }
   };
   const dispose = processShutdownSignals(undefined).subscribe(() => {
     begin();
     controller.abort(new Error("dashboard-stop-requested"));
   });
   const unregister = registerDashboardStopSignal(controller.signal, begin);
-  return () => {
-    if (timer !== undefined) {
-      clearTimeout(timer);
-      timer = undefined;
-      if (marker !== undefined) clearStopMarker(marker, writeStopNotice);
-    }
+  return { retire, dispose: () => {
+    disposed = true;
+    if (timer !== undefined) clearTimeout(timer);
     unregister();
     dispose();
-  };
+  } };
 }
 
 async function runRoot(args: readonly string[], dependencies: SecureEnvironmentBootstrapDependencies,
@@ -215,14 +211,14 @@ async function runRoot(args: readonly string[], dependencies: SecureEnvironmentB
       const survivors = await lock.abandonUnexitedChildren(error);
       if (survivors.length > 0) {
         process.stderr.write(`${JSON.stringify({ code: "WORKER_EXIT_UNOBSERVED", survivors })}\n`);
-        stop?.();
+        stop?.retire();
         return exit(1);
       }
     }
     if (dashboard && retain) {
       process.stderr.write(`${JSON.stringify({ code: "RUNTIME_CUSTODY_UNCERTAIN",
         causes: dashboardStopCauses(error) })}\n`);
-      stop?.();
+      stop?.retire();
       return exit(1);
     }
     throw error;
@@ -230,7 +226,10 @@ async function runRoot(args: readonly string[], dependencies: SecureEnvironmentB
     try {
       if (!retain) await lock.close();
       if (dashboard) await new Promise<void>(resolve => setImmediate(resolve));
-    } finally { stop?.(); }
+    } finally {
+      try { stop?.retire(); }
+      finally { stop?.dispose(); }
+    }
   }
 }
 
@@ -248,10 +247,20 @@ function lifetimeReaders(lifetime: RuntimeLifetime) {
   return { workerLifetime, rootLifetime };
 }
 
-export async function initializeDashboard(workspace: string, rootLifetime: () => RuntimeLifetimeLock, hostFacts: () => Promise<HostConfigFacts>, stopping = false) {
-  if (!stopping) reportIncompleteStop(stopMarker(workspace), writeStopNotice);
+export async function initializeDashboard(workspace: string, rootLifetime: () => RuntimeLifetimeLock, hostFacts: () => Promise<HostConfigFacts>, stopping = () => false) {
+  const lock = rootLifetime();
+  if (!(lock instanceof RuntimeLifetimeLock)) throw new Error("exclusive-root-lifetime-required");
+  lock.assertHeld();
+  validateStartupShutdownMarkers(workspace);
+  if (!stopping()) reportWorkspaceStop(workspace, writeStopNotice);
   const { initializeRegisteredPersonStores } = await import("../composition/startup-person-stores.js");
   await initializeRegisteredPersonStores(workspace, rootLifetime(), await hostFacts());
+  const control = resolve(workspace, ".tracker", "control");
+  const data = resolve(workspace, rebuildRuntimeIsolation.stateRoot);
+  const absent = (path: string) => lstatSync(path, { throwIfNoEntry: false }) === undefined;
+  if (absent(control) && absent(data)) return;
+  if (absent(resolve(control, "shutdown-backup.pending.json"))
+    && (!absent(resolve(data, "state.db")) || !absent(resolve(control, "flat-start-clean.json")))) return;
   const { backupRegisteredPeopleAtCleanShutdown } = await import("../composition/shutdown-backup.js");
   await completePendingShutdownBackup({ read: () => readPendingShutdownBackup(workspace), remove: () => { removePendingShutdownBackup(workspace); },
     write: remaining => { writePendingShutdownBackup(workspace, remaining); },
@@ -262,27 +271,6 @@ export async function initializeDashboard(workspace: string, rootLifetime: () =>
 function writeStorageOutcome({ output, exitCode }: Readonly<{ output: string; exitCode: number }>): void {
   process.stdout.write(output.endsWith("\n") ? output : `${output}\n`);
   if (exitCode !== 0) process.exitCode = exitCode;
-}
-
-async function upgradeControl(workspace: string, rootLifetime: () => RuntimeLifetimeLock, entrypointArgs: readonly string[]) {
-  const admission = entrypointArgs.includes("--plan")
-    ? RuntimeAdmission.issue.acquireStoppedMachineControlMaintenance(workspace, rootLifetime(), { inspectOnly: true })
-    : await RuntimeAdmission.issue.convertStoppedMachineControl(workspace, rootLifetime(), { convertPredecessor: true });
-  let retainCustody = false;
-    try {
-      const { composeStorageCommand } = await import("../../transports/cli/storage-command.js");
-      const outcome = await composeStorageCommand(rebuildRuntimeIsolation, entrypointArgs.slice(1), systemClock, { admission });
-      process.stdout.write(outcome.output.endsWith("\n") ? outcome.output : `${outcome.output}\n`);
-      if (outcome.exitCode !== 0) process.exitCode = outcome.exitCode;
-    } catch (error) {
-      if (hasUnprovedSourceClosure(error)) {
-        retainCustody = true;
-        throw retainAuthoritySourceClosure([error], { admission });
-      }
-      throw error;
-    } finally {
-      if (!retainCustody) admission.release();
-    }
 }
 
 function admissionMode(bootDiagnostics: boolean, entrypoint: SecureEnvironmentEntrypoint, entrypointArgs: readonly string[]) {
@@ -299,6 +287,16 @@ function isMachineControlUpgrade(args: readonly string[]) {
   return isStorage(args, "upgrade") && args.includes("--machine-control");
 }
 
+function needsLayoutPreparation(repoRoot: string, workspace: string, dependencies: SecureEnvironmentBootstrapDependencies, lifetime: RuntimeLifetime) {
+  return repoRoot !== workspace && dependencies.acquireAdmission === undefined && !(lifetime.lock instanceof WorkerRuntimeLifetimeLock);
+}
+
+async function cancelQueuedRuns(workspace: string, entrypointArgs: readonly string[], rootLifetime: ReturnType<typeof lifetimeReaders>["rootLifetime"]) {
+  const { runOfflineQueuedRunCancellation } = await import("../../storage/maintenance/cancel-queued-runs.js");
+  const { report, json } = await runOfflineQueuedRunCancellation(profileBrowserClosure, workspace, entrypointArgs.slice(2), { lifetime: rootLifetime() });
+  process.stdout.write(json ? `${JSON.stringify(report)}\n` : `storage queued runs: ${report.state}; ${String(report.runIds.length)} runs\n`);
+}
+
 async function runAdmittedEnvironmentBootstrap(
   args: readonly string[], dependencies: SecureEnvironmentBootstrapDependencies, lifetime: RuntimeLifetime,
   hostFacts: () => Promise<HostConfigFacts>,
@@ -306,23 +304,29 @@ async function runAdmittedEnvironmentBootstrap(
   lifetime.parentSignal.throwIfAborted();
   const [selector, ...entrypointArgs] = args;
   const entrypoint = secureEnvironmentEntrypoint(selector);
+  const dashboard = entrypoint === "cli" && entrypointArgs[0] === "dashboard";
   const repoRoot = resolve(fileURLToPath(new URL("../../../..", import.meta.url)));
   const workspace = lifetime.lock instanceof WorkerRuntimeLifetimeLock ? lifetime.lock.workspace : applicationDataWorkspace();
   const { workerLifetime, rootLifetime } = lifetimeReaders(lifetime);
   if (isStorage(args, FINISH_SHUTDOWN_BACKUP)) return finishBackup(workspace, entrypointArgs, rootLifetime, completePendingShutdownBackup);
   if (isMachineControlUpgrade(args) && entrypointArgs.includes("--plan")) return upgradeControl(workspace, rootLifetime, entrypointArgs);
-  if (repoRoot !== workspace && dependencies.acquireAdmission === undefined && !(lifetime.lock instanceof WorkerRuntimeLifetimeLock)) {
+  const markerUpgrade = parseShutdownMarkerUpgrade(args);
+  if (needsLayoutPreparation(repoRoot, workspace, dependencies, lifetime)) {
+    if (dashboard) validateStartupShutdownMarkers(workspace);
+    assertShutdownMarkerLayoutPreparation(runtimeProfile === "production" ? repoRoot : workspace, workspace, markerUpgrade);
     await prepareLayout(repoRoot, workspace, rootLifetime, hostFacts);
   }
-  if (entrypoint === "cli" && entrypointArgs[0] === "dashboard" && dependencies.acquireAdmission === undefined) {
-    await initializeDashboard(workspace, rootLifetime, hostFacts, lifetime.parentSignal.aborted);
+  if (markerUpgrade) {
+    await upgradeShutdownMarkerCommand(workspace, rootLifetime(), markerUpgrade);
+    return writeStorageOutcome({ output: "storage upgrade: shutdown markers current; backend and launcher closure was operator-confirmed", exitCode: 0 });
   }
-  if (isStorage(args, "cancel-queued-runs")) {
-    const { runOfflineQueuedRunCancellation } = await import("../../storage/maintenance/cancel-queued-runs.js");
-    const { report, json } = await runOfflineQueuedRunCancellation(profileBrowserClosure, workspace, entrypointArgs.slice(2), { lifetime: rootLifetime() });
-    process.stdout.write(json ? `${JSON.stringify(report)}\n` : `storage queued runs: ${report.state}; ${String(report.runIds.length)} runs\n`);
-    return;
+  if (dependencies.acquireAdmission === undefined) {
+    assertShutdownMarkersCurrent(workspace);
+    if (dashboard) {
+      await initializeDashboard(workspace, rootLifetime, hostFacts, () => lifetime.parentSignal.aborted);
+    }
   }
+  if (isStorage(args, "cancel-queued-runs")) return cancelQueuedRuns(workspace, entrypointArgs, rootLifetime);
   const bootDiagnostics = isBootDiagnostics(entrypoint, entrypointArgs);
   if (bootDiagnostics) {
     const { parseDiagnosticArgs } = await import("../composition/explain-compose.js");

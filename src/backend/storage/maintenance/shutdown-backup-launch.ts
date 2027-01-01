@@ -1,16 +1,14 @@
 import { spawn } from "node:child_process";
 import { once } from "node:events";
-import { closeSync, existsSync, mkdirSync, openSync, readFileSync, renameSync, rmSync } from "node:fs";
-import { dirname, join } from "node:path";
-import { z } from "zod";
+import { closeSync, existsSync, mkdirSync, openSync } from "node:fs";
+import { join } from "node:path";
 import { ERROR_CATALOG } from "../../../models/failures/error-catalog.js";
 import { systemClock, type Clock } from "../../../rules/time/clock.js";
 import { rebuildRuntimeIsolation } from "../../app/config/runtime-isolation.js";
 import { inspectStoppedStore, storeOwner } from "../admission/stopped-store-witness.js";
-import { lstatMaybe } from "../admission/process-root.js";
 import type { RuntimeAdmission } from "../admission/admission.js";
 import type { OfflineMaintenanceOperation, RuntimeLifetimeLock } from "../admission/lifetime-lock.js";
-import { fsyncPath, writePrivateStage } from "../private-path.js";
+import { openShutdownMarkers } from "./shutdown-markers.js";
 import { hasUnprovedSourceClosure, retainAuthoritySourceClosure } from "../source-closure.js";
 import { AuthorityDatabase } from "../sqlite/authority-database.js";
 import { createReadonlyAuthoritySnapshot, withReusableReadonlyAuthoritySnapshots } from "../sqlite/readonly-authority-snapshot.js";
@@ -23,17 +21,8 @@ export const FINISH_SHUTDOWN_BACKUP = "finish-shutdown-backup";
 
 export type ShutdownBackup = (workspace: string, lifetime: RuntimeLifetimeLock, clock: Clock) => Promise<void>;
 
-const pendingShutdownBackupPath = (workspace: string) => join(workspace, rebuildRuntimeIsolation.stateRoot, "shutdown-backup.pending.json");
-
-const PendingShutdownBackupSchema = z.strictObject({ people: z.array(z.uuid()).min(1), stopping: z.literal(true).optional() });
-
 export function writePendingShutdownBackup(workspace: string, people: readonly string[], stopping?: true): void {
-  const path = pendingShutdownBackupPath(workspace), directory = dirname(path), stage = `${path}.stage`;
-  mkdirSync(directory, { recursive: true, mode: 0o700 });
-  rmSync(stage, { force: true });
-  writePrivateStage(stage, Buffer.from(JSON.stringify({ people, stopping })));
-  renameSync(stage, path);
-  fsyncPath(directory);
+  openShutdownMarkers(workspace).writePending({ people: [...people], stopping });
 }
 
 export function addPendingShutdownBackup(workspace: string, people: readonly string[], stopping?: true): void {
@@ -45,12 +34,8 @@ export function hasPendingShutdownBackup(workspace: string): boolean {
   return record !== undefined && record.stopping === undefined;
 }
 
-function pendingShutdownBackupRecord(workspace: string): z.infer<typeof PendingShutdownBackupSchema> | undefined {
-  const path = pendingShutdownBackupPath(workspace);
-  const status = lstatMaybe(path);
-  if (status === undefined) return undefined;
-  if (!status.isFile()) throw new Error("Invalid pending shutdown backup record type.");
-  return PendingShutdownBackupSchema.parse(JSON.parse(readFileSync(path, "utf8")));
+function pendingShutdownBackupRecord(workspace: string) {
+  return openShutdownMarkers(workspace).readPending();
 }
 
 export function readPendingShutdownBackup(workspace: string): ReadonlySet<string> | undefined {
@@ -59,8 +44,7 @@ export function readPendingShutdownBackup(workspace: string): ReadonlySet<string
 }
 
 export function removePendingShutdownBackup(workspace: string): void {
-  rmSync(pendingShutdownBackupPath(workspace), { force: true });
-  fsyncPath(dirname(pendingShutdownBackupPath(workspace)));
+  openShutdownMarkers(workspace).removePending();
 }
 
 function settlePendingShutdownBackup(workspace: string, settled: ReadonlySet<string>): void {

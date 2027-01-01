@@ -1,7 +1,10 @@
 import { createHash, randomUUID } from "node:crypto";
 import { existsSync, lstatSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
-import { join } from "node:path";
-import { onTestFinished } from "vitest";
+import { dirname, join } from "node:path";
+import { expect, onTestFinished, vi, type Mock } from "vitest";
+import { acquireEntrypointAdmission } from "../../../../src/backend/storage/admission/bootstrap-admission.js";
+import { rebuildRuntimeIsolation } from "../../../../src/backend/app/config/runtime-isolation.js";
+import { completePendingShutdownBackup, finishBackup } from "../../../../src/backend/app/bootstrap/startup-maintenance.js";
 import { RuntimeLifetimeLock } from "../../../../src/backend/storage/admission/lifetime-lock.js";
 import { BrowserRootsSchema } from "../../../../src/backend/storage/browser-root-contract.js";
 import { fileIdentityObservation } from "../../../../src/backend/storage/file-identity.js";
@@ -13,6 +16,72 @@ import { systemClock } from "../../../../src/rules/time/clock.js";
 import { canonicalJsonStringify } from "../../../../src/rules/validation/canonical-json.js";
 import { createProfileSessionWorld } from "../../helpers/backend/profile-session-world.js";
 import { stoppedLoginStore } from "../storage/stopped-login.js";
+
+export async function pendingShutdownFixture(workspace: string) {
+  mkdirSync(workspace, { recursive: true, mode: 0o700 });
+  const lifetime = await RuntimeLifetimeLock.acquire(0);
+  onTestFinished(() => lifetime.close());
+  const admission = acquireEntrypointAdmission(workspace, "exclusive", lifetime);
+  try { expect(admission.readProfileRegistry().profiles).toEqual([]); }
+  finally { admission.release(); }
+  const actual = await vi.importActual<typeof import("../../../../src/backend/storage/maintenance/shutdown-markers.js")>(
+    "../../../../src/backend/storage/maintenance/shutdown-markers.js");
+  const markers = actual.openShutdownMarkers(workspace);
+  const person = "00000000-0000-4000-8000-000000000001";
+  markers.writePending({ people: [person] });
+  markers.noteStop();
+  const control = join(workspace, ".tracker", "control");
+  const path = join(control, "shutdown-backup.pending.json");
+  const registry = readFileSync(join(control, "profile-registry.json"));
+  const bytes = readFileSync(path);
+  const assertPending = () => {
+    lifetime.assertHeld();
+    expect(readFileSync(path)).toEqual(bytes);
+    expect(readFileSync(join(control, "profile-registry.json"))).toEqual(registry);
+    expect(readFileSync(join(control, "stop-incomplete"))).toEqual(Buffer.alloc(0));
+    expect(actual.shutdownBackupPendingBeforeLock(workspace)).toBe(true);
+  };
+  return { lifetime, probe: () => actual.shutdownBackupPendingBeforeLock(workspace), assertPending,
+    async settle() {
+      assertPending();
+      await finishBackup(workspace, ["storage", "finish-shutdown-backup", workspace, person], () => lifetime, completePendingShutdownBackup);
+      expect(markers.readPending()).toBeUndefined();
+      expect(actual.shutdownBackupPendingBeforeLock(workspace)).toBe(false);
+      expect(readFileSync(join(control, "profile-registry.json"))).toEqual(registry);
+      expect(readFileSync(join(control, "stop-incomplete"))).toEqual(Buffer.alloc(0));
+      lifetime.assertHeld();
+    },
+  };
+}
+
+export function syntheticShutdownMarkerRefusal(workspace: string, cause: "abandoned-stage" | "invalid-parent"): string | undefined {
+  const root = join(workspace, rebuildRuntimeIsolation.stateRoot);
+  if (cause === "invalid-parent") {
+    mkdirSync(dirname(root), { recursive: true });
+    writeFileSync(root, "invalid parent");
+    return;
+  }
+  const control = join(workspace, ".tracker", "control");
+  mkdirSync(control, { recursive: true, mode: 0o700 });
+  mkdirSync(root, { recursive: true, mode: 0o700 });
+  const retained = join(control, "shutdown-backup.pending.json.stage");
+  writeFileSync(retained, "synthetic interrupted publication", { mode: 0o600 });
+  return retained;
+}
+
+export async function holdSyntheticShutdown(workspace: string, pending: Mock<(workspace: string) => boolean>, pause: Mock<(ms: number) => Promise<void>>, assertWaiting: () => void) {
+  const fixture = await pendingShutdownFixture(workspace);
+  pending.mockImplementation(target => {
+    expect(target).toBe(workspace);
+    return fixture.probe();
+  });
+  pause.mockImplementationOnce(async ms => {
+    expect(ms).toBe(1000);
+    assertWaiting();
+    await fixture.settle();
+    await fixture.lifetime.close();
+  });
+}
 
 function snapshotFiles(paths: readonly string[]) {
   return paths.map(path => existsSync(path) ? readFileSync(path) : undefined);
