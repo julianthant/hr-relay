@@ -16,7 +16,7 @@ import { readControlUpgradeReceipt, type StoppedControlUpgradeReceipt } from "./
 import { runControlUpgrade } from "./control-upgrade-run.js";
 import { priorControlUpgradeEvidence, validateStoppedControlUpgrade } from "./control-upgrade-source.js";
 import type { InstallationLease } from "./installation-types.js";
-import { assertIssuedInstallationLease, assertRestoreHeld } from "./lease-custody.js";
+import { assertIssuedInstallationLease, assertRestoreHeld } from "../stopped-lease-checks.js";
 import { equalLocator, type InstallationLocator } from "./locator-records.js";
 import { StoppedProfileRegistryDocumentSchema } from "./profile-control-formats.js";
 import { CONTROL } from "./root-ownership.js";

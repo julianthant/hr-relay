@@ -79,8 +79,8 @@ async function forStoppedFlatSource(self: RuntimeAdmission, issue: IssueAdmissio
     stateRoot: root, artifactRoot: join(root, "artifacts"), authorityDatabasePaths: [path], scope: "flat-backup", mode: "exclusive",
     locator: recordOf(self).locator, profileParent: self, flatBackup: { sourcePath: path, processLockRoot } });
   try {
-    const { AuthorityDatabase } = await import("../../sqlite/authority-database.js");
-    if (!lease.flatStoreMigrationPending()) AuthorityDatabase.stopped.readFlatArchiveInventory(path, restore);
+    const { assertFlatBackupSource } = await import("../../maintenance/existing-data-backup.js");
+    if (!lease.flatStoreMigrationPending()) assertFlatBackupSource(root, restore);
     return child;
   } catch (error) {
     if (hasUnprovedSourceClosure(error)) throw retainAuthoritySourceClosure([error], { admission: child });
