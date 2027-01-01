@@ -125,7 +125,10 @@ function trackCaptureReads(relayOrigin: string, stream?: (response: Response) =>
     return response;
   });
   return { requests, delivered, revoked, settled, clientFactory,
-    release() { delayReply = false; reply.resolve(); },
+    release() {
+      delayReply = false;
+      reply.resolve();
+    },
   };
 }
 
