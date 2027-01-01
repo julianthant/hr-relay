@@ -948,7 +948,8 @@ renewal. An unavailable authentication or usage check retains the deadline from 
 An unavailable authentication check pauses new sends until a connected result is served. An unread usage
 result alone leaves that pause in effect. An earlier
 check that fails around expiry leaves one visible recovery opportunity. A transport failure during
-that recovery keeps the existing Retry action. Local expiry stops new sends, including drafts still
+that recovery keeps the existing Retry action. Send and message Retry check the current account even
+when their actions were opened before expiry. Local expiry stops new sends, including drafts still
 staging files or waiting for earlier-send confirmation. An admitted reply can still settle. A renewal result with fresh account authority retires the previous binding. The
 server fences Assistant work by credential revision and attempt generation.
 

@@ -1,9 +1,11 @@
 // @vitest-environment jsdom
+import { assistantConnectedAccount } from '../../../support/helpers/dashboard/assistant-served-client.js';
 import { act, createElement, useSyncExternalStore } from 'react';
 import { createRoot } from 'react-dom/client';
 import { useAssistantPanel, type AssistantFile, type AssistantPorts } from '../../../../src/dashboard/surfaces/shell/assistant-panel-model.js';
 import { useComposer } from '../../../../src/dashboard/surfaces/shell/composer-model.js';
 import assert from 'node:assert/strict';
+import { ChatGptAccountContext } from '../../../../src/dashboard/surfaces/settings/general/chatgpt-account-model.js';
 import { it, vi } from 'vitest';
 import { isTypedYes } from '../../../../src/backend/assistant/typed-proposals.js';
 import { AssistantHistoryRefusal } from '../../../../src/backend/storage/sqlite/assistant-history.js';
@@ -140,7 +142,7 @@ it.each(['held spreadsheet save', 'history refresh before queue read'])('keeps a
   }
   const root = createRoot(document.createElement('div'));
   try {
-    await act(async () => root.render(createElement(Harness)));
+    await act(async () => root.render(createElement(ChatGptAccountContext.Provider, { value: assistantConnectedAccount }, createElement(Harness))));
     if (scenario === 'held spreadsheet save') await act(async () => controller.refreshQueue(new AbortController().signal));
     assert.equal(controller.snapshot().messages.at(-1)?.text, 'Start one dry run');
     await act(async () => controller.bind({ authority: 'selected', view: 'run-logs' }));
@@ -264,7 +266,7 @@ async function loseYes(ports: AssistantPorts = {}, files: readonly AssistantFile
     return null;
   }
   const root = createRoot(document.createElement('div'));
-  await act(async () => root.render(createElement(Harness)));
+  await act(async () => root.render(createElement(ChatGptAccountContext.Provider, { value: assistantConnectedAccount }, createElement(Harness))));
   const read = () => act(async () => { await controller.followQueue(new AbortController().signal); });
   const composer = () => shown.composer ?? assert.fail();
   await read();

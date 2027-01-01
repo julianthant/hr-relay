@@ -7,13 +7,12 @@ import { ASSISTANT_MODEL_COMMAND, ASSISTANT_DEFAULT_EFFORT, type AssistantM1Requ
 import { AssistantPanel as ShellAssistantPanel } from '../../../../src/dashboard/surfaces/shell/assistant-panel.js';
 import { TooltipProvider } from '../../../../src/dashboard/ds/ui.js';
 import { type AssistantFile } from '../../../../src/dashboard/surfaces/shell/assistant-panel-model.js';
-
 import assert from 'node:assert/strict';
 import { afterEach, it, vi } from 'vitest';
 import { act, createElement } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
 import { createAssistantHistory } from '../../../../src/dashboard/surfaces/assistant/assistant-history-model.js';
-import { resultClient, type ScriptedReply } from '../../../support/helpers/dashboard/assistant-served-client.js';
+import { assistantConnectedAccount, resultClient, type ScriptedReply } from '../../../support/helpers/dashboard/assistant-served-client.js';
 import { assistantHistoryServer } from '../../../support/helpers/dashboard/assistant-history-server.js';
 import { MeasurementFreeResizeObserver } from '../../../support/helpers/settings-storage-doctor-fixtures.js';
 import { useAssistantController } from '../../../../src/dashboard/surfaces/assistant/assistant-controller-model.js';
@@ -74,7 +73,6 @@ it('isolates retained chats, cancels cross-chat replies and invalidates every ch
   await act(async () => current.forgetSession('b'));
   await render('b'); assert.equal(current.state.draft, ''); assert.equal(current.state.messages.length, 0);
 });
-
 it('clears only the submitted composer version on a valid reply and retains newer edits, files, failures and cancellation', async () => {
   const replies: { resolve: (value: ScriptedReply) => void; reject: (error: Error) => void }[] = [];
   const client = resultClient({ assistantRespond: () => new Promise<ScriptedReply>((resolve, reject) => replies.push({ resolve, reject })) });
@@ -89,7 +87,8 @@ it('clears only the submitted composer version on a valid reply and retains newe
     return null;
   }
   const host = document.createElement('div'); document.body.append(host); root = createRoot(host);
-  async function render(chat = 'a', authority = 1) { await act(async () => root?.render(createElement(Harness, { key: chat, chat, authority }))); }
+  async function render(chat = 'a', authority = 1) { await act(async () => root?.render(createElement(ChatGptAccountContext.Provider, { value: assistantConnectedAccount },
+    createElement(Harness, { key: chat, chat, authority })))); }
   await render();
   async function send(text: string) { await act(async () => composer.setText(text)); await act(async () => { await composer.send(); }); }
   const file = { id: 'file', name: 'Notes.txt', status: 'Attached' as const };
@@ -355,8 +354,12 @@ it.each(['CHATGPT_USAGE_UNAVAILABLE', 'CHATGPT_AUTH_UNAVAILABLE'] as const)('hol
       assert.equal(replySignal.aborted, false);
       await deliverReply();
     }
-    await act(async () => { document.dispatchEvent(new Event('visibilitychange')); });
+    await act(async () => {
+      current.onAction({ type: 'send' });
+      document.dispatchEvent(new Event('visibilitychange'));
+    });
     assert.equal(account.checks.length, 3);
+    assert.equal(requests, 1);
     await act(async () => { current.accountRetry(); });
     await account.settle();
     assert.equal(account.checks.length, 4);
@@ -440,7 +443,6 @@ it('refuses setup attachments before send callbacks, file readers and registrati
     } finally { await act(async () => root?.unmount()); root = undefined; host.remove(); account.port.dispose(); }
   }
 });
-
 it('shows one retryable failure after a lost chat response', async () => {
   vi.stubGlobal('ResizeObserver', MeasurementFreeResizeObserver);
   let current!: ReturnType<typeof useAssistantController>, calls = 0;
@@ -461,7 +463,6 @@ it('shows one retryable failure after a lost chat response', async () => {
   await act(async () => { document.querySelector<HTMLButtonElement>('button[aria-label="Retry"]')?.click(); });
   assert.equal(calls, 2);
 });
-
 it('offers no Retry for a recorded refusal the server marked not resendable, so a turn that may have started a run is never sent twice', async () => {
   vi.stubGlobal('ResizeObserver', MeasurementFreeResizeObserver);
   let current!: ReturnType<typeof useAssistantController>, calls = 0;
@@ -501,7 +502,6 @@ it('shows a refused reply as one failure notice with no button, so nothing resen
   assert.equal(calls, 1);
   assert.equal((document.body.textContent?.match(/The assistant could not reply\./gu) ?? []).length, 1);
 });
-
 it.each([
   { name: 'a saved answer whose response is lost', reply: 'answer', lost: true, shown: 'Stored answer.' },
   { name: 'an answered delivery receipt', reply: 'answer', lost: false, shown: 'Stored answer.' },

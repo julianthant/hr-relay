@@ -1,5 +1,6 @@
 // @vitest-environment jsdom
 import assert from 'node:assert/strict';
+import { ChatGptAccountContext } from '../../../../src/dashboard/surfaces/settings/general/chatgpt-account-model.js';
 import { randomUUID } from 'node:crypto';
 import { act, createElement } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
@@ -15,7 +16,7 @@ import {
   type AssistantDataTarget, type AssistantM1ConversationWire, type AssistantM1Request, type AssistantTurnOperation,
 } from '../../../../src/models/dashboard/assistant.js';
 import { assistantHistoryServer } from '../../../support/helpers/dashboard/assistant-history-server.js';
-import { resultClient, type ScriptedReply } from '../../../support/helpers/dashboard/assistant-served-client.js';
+import { assistantConnectedAccount, resultClient, type ScriptedReply } from '../../../support/helpers/dashboard/assistant-served-client.js';
 import { commandBindingFixture } from '../../../support/helpers/dashboard/run-wiring-logs-harness.js';
 
 Reflect.set(globalThis, 'IS_REACT_ACT_ENVIRONMENT', true);
@@ -135,7 +136,7 @@ beforeEach(async () => {
         messageId: randomUUID(), text: 'Earlier reply' }, now);
       directHistory = await createAssistantHistory(directClient, portal, server.profileId, new AbortController().signal);
     }
-    await act(async () => root.render(createElement(Harness, { panelOpen, commands, direct })));
+    await act(async () => root.render(createElement(ChatGptAccountContext.Provider, { value: assistantConnectedAccount }, createElement(Harness, { panelOpen, commands, direct }))));
   };
   reads = 0;
   listReads = 0;

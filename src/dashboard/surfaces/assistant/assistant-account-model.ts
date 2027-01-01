@@ -43,6 +43,20 @@ function accountResource(accountPort: ChatGptAccountPort) {
   };
 }
 
+type ComposeAccount = Pick<AccountAccess, 'accountPort' | 'account' | 'usingApiKey' | 'apiKeyAvailable' | 'checking'>;
+
+function canCompose({ accountPort, account, usingApiKey, apiKeyAvailable, checking }: ComposeAccount, usageUnread: boolean): boolean {
+  return accountPort.mode === 'live' && !checking && (usingApiKey ? apiKeyAvailable : account.state === 'connected' && account.planUsage === 'enabled' || usageUnread);
+}
+
+export function readCanCompose(accountPort: ChatGptAccountPort): boolean {
+  const choice = accountPort.getAssistantAccess?.();
+  const usingApiKey = choice?.mode === 'api-key';
+  return canCompose({ accountPort, account: accountPort.getSnapshot(), usingApiKey,
+    apiKeyAvailable: usingApiKey && choice.apiKeyAvailable, checking: !usingApiKey && (accountPort.getChecking?.() ?? false) },
+  accountResource(accountPort).usageUnread);
+}
+
 function accountAction({ usingApiKey, checking, account, accountPort }: AccountAccess) {
   if (usingApiKey) return 'settings';
   if (checking || account.state === 'loading') return undefined;
@@ -68,12 +82,12 @@ function accountNotice(account: ChatGptAccountSnapshot, usingApiKey: boolean, fa
 }
 
 export function accountPresentation(access: AccountAccess) {
-  const { readOnlyReason, accountPort, account, usingApiKey, apiKeyAvailable, checking } = access;
+  const { readOnlyReason, accountPort, account, usingApiKey } = access;
   if (readOnlyReason !== undefined) return { readOnlyReason, accountAvailable: false,
     accountAction: readOnlyReason === READ_ONLY_REASONS.loading ? undefined : 'settings' as const,
     accountNotice: readOnlyReason };
   const { usageUnread, failure } = accountResource(accountPort);
-  const accountAvailable = accountPort.mode === 'live' && !checking && (usingApiKey ? apiKeyAvailable : account.state === 'connected' && account.planUsage === 'enabled' || usageUnread);
+  const accountAvailable = canCompose(access, usageUnread);
   return {
     accountAvailable,
     accountAction: accountAction(access),
