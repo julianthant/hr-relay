@@ -129,7 +129,7 @@ browser time. A completed duration uses its terminal bound rather than advancing
 The clock stops ticking while hidden. On return it immediately adds elapsed monotonic time.
 A gap of at least five seconds between monotonic elapsed time and the wall clock triggers one check of
 the server instant. During the check, Queue and Logs keep their mounted state and wait to show implicit
-Today. Queue shortcuts wait with them. A refusal offers Retry. The next visible focus, return, or restored
+Today. Queue shortcuts wait with them, and any open Queue calendar closes. A refusal offers Retry. The next visible focus, return, or restored
 day stream can also retry. An explicitly selected day remains available under its date.
 
 `app/navigation/url-state.ts` is the single public route owner. Top-level coordinates include
