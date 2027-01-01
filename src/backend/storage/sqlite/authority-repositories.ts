@@ -71,7 +71,6 @@ type ImmutableRepository<RecordValue> = Readonly<{
 }>;
 
 type ReadRepository<RecordValue> = Readonly<{ get(recordKey: string): RecordValue | undefined }>;
-
 type CommandNoticeRead = Readonly<{
   request: z.infer<typeof CommandRequestSchema>;
   state: CommandRowState;
@@ -87,6 +86,7 @@ type CommandRepository = Readonly<{
   listBulkChildren(bulkCommandId: string): readonly CommandNoticeRead[];
   parentId(commandId: string): string | null | undefined;
   get(commandId: string): z.infer<typeof CommandRequestSchema> | undefined;
+  getWithSettlement(commandId: string): Readonly<{ request: z.infer<typeof CommandRequestSchema>; outcome: string | null }> | undefined;
   getSettingsHistory(commandId: string): z.infer<typeof CommandRequestSchema> | undefined;
   findProtectedSettingsCommandIdByWriteId(input: unknown): string | undefined;
   listStarts(state: "admitted" | "refused"): readonly Extract<z.infer<typeof CommandRequestSchema>, { family: "start" }>[];

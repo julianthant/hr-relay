@@ -20,6 +20,7 @@ import { DelegationInvocationRequestSchema, DelegationRetryRequestSchema, Finish
 import { continuationEvidenceDigest } from "../../../../src/backend/storage/sqlite/run-continuation.js";
 import type { AuthorityDatabase } from "../../../../src/backend/storage/sqlite/authority-database.js";
 import { CommandAuditRecordSchema, RunLifecycleCommandAuditRecordSchema, type CommandAuditRecord } from "../../../../src/rules/commands/commands.js";
+import { canonicalJsonStringify } from "../../../../src/rules/validation/canonical-json.js";
 import { lifecycleCommandId } from "../../../../src/rules/identity/identifiers.js";
 
 export const ContinuationInput = z.strictObject({ eid: EidSchema, memo: z.string().optional() });
@@ -79,7 +80,8 @@ function recordedQuery({ database, descriptors }: ReceiptWorld, audit: CommandAu
   const lifecycleJournal = edit === undefined ? authority.lifecycleJournal : { ...authority.lifecycleJournal,
     readRunReceipts: (ids: readonly string[], source?: string) => edit(authority.lifecycleJournal.readRunReceipts(ids, source)) };
   const commandAudits = { ...authority.commandAudits, findByCommand: () => audit };
-  return createStartCommandResultQuery({ authority: { ...authority, commandAudits, lifecycleJournal },
+  const commands = { ...authority.commands, getWithSettlement: () => ({ request: audit.request, outcome: canonicalJsonStringify(audit) }) };
+  return createStartCommandResultQuery({ authority: { ...authority, commands, commandAudits, lifecycleJournal },
     withAuthorityReadSnapshot: read => database.withAuthorityReadSnapshot(read) }, descriptors, () => undefined)(audit.request.commandId);
 }
 

@@ -238,12 +238,16 @@ export function createStartCommandResultQuery(database: Pick<AuthorityDatabase, 
   return (commandId: string): StartCommandResultWire => {
     const id = CommandIdSchema.parse(commandId);
     return database.withAuthorityReadSnapshot(() => {
-      const request = StartCommandRequestSchema.safeParse(database.authority.commands.get(id) ?? heldStart(id));
+      const stored = database.authority.commands.getWithSettlement(id);
+      const request = StartCommandRequestSchema.safeParse(stored?.request ?? heldStart(id));
       if (!request.success || request.data.requestedBy !== LOCAL_OPERATOR_ACTOR_ID) return { state: "unavailable" };
       if (descriptors.resolve(request.data.target.workflowId) === undefined) return { state: "unavailable" };
       const audit = database.authority.commandAudits.findByCommand(id);
+      if (audit !== undefined && !same(audit.request, request.data)) throw new Error("start-command-result-request-mismatch");
+      if ((stored?.outcome ?? null) !== (audit === undefined ? null : canonicalJsonStringify(audit))) {
+        throw new Error("start-command-result-settlement-mismatch");
+      }
       if (audit === undefined) return { state: "pending" };
-      if (!same(audit.request, request.data)) throw new Error("start-command-result-request-mismatch");
       assertRecordedStart(database.authority, request.data, audit);
       return StartCommandResultWireSchema.parse({ state: "recorded", request: request.data, result: audit.result });
     });

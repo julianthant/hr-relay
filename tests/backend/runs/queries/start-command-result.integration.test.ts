@@ -2,12 +2,18 @@ import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
 import { rmSync } from "node:fs";
 import { join } from "node:path";
+import { Hono } from "hono";
 import { DatabaseSync, StatementSync } from "node:sqlite";
 import { afterAll, afterEach, describe, it, vi } from "vitest";
 import { createStartCommandResultQuery } from "../../../../src/backend/runs/queries/start-command-result.js";
 import { CommandAuditRecordSchema, CommandRequestSchema, StartCommandRequestSchema, type CommandAuditRecord } from "../../../../src/rules/commands/commands.js";
 import { importIsolatedProfileData } from "../../../../src/backend/storage/maintenance/isolated-library-import.js";
-import type { AuthorityDatabase } from "../../../../src/backend/storage/sqlite/authority-database.js";
+import { AuthorityDatabase } from "../../../../src/backend/storage/sqlite/authority-database.js";
+import { historyArchivePath } from "../../../../src/backend/storage/sqlite/isolated-history-store.js";
+import type { DashboardApp } from "../../../../src/backend/transports/http/routes/api-types.js";
+import { registerCommandResultReads } from "../../../../src/backend/transports/http/routes/commands.js";
+import { createDashboardClient } from "../../../../src/dashboard/client/index.js";
+import { canonicalJsonStringify } from "../../../../src/rules/validation/canonical-json.js";
 import { lifecycleCommandId } from "../../../../src/rules/identity/identifiers.js";
 import { singleAppliedRunId } from "../../../support/fixtures/operator-command-fixtures.js";
 import { NOW } from "../../../support/fixtures/phase1c-contract-fixtures.js";
@@ -83,6 +89,35 @@ function queryWith(database: AuthorityDatabase, patch: Partial<AuthorityDatabase
   }, REGISTERED, NOT_HELD);
 }
 
+function pairedAuditQuery(database: AuthorityDatabase, audit: CommandAuditRecord) {
+  const commandAudits = { ...database.authority.commandAudits, findByCommand: () => audit };
+  const commands = { ...database.authority.commands, getWithSettlement: () => ({ request: audit.request, outcome: canonicalJsonStringify(audit) }) };
+  return queryWith(database, { commandAudits, commands });
+}
+
+it("requires refused Start audits to match the settled command outcome", async () => {
+  const { database, harness, kernel, request, audit } = await recordedStart();
+  const late = StartCommandRequestSchema.parse(startCommand(createPlan(harness, rejectActiveDescriptor, ["10800003"])));
+  harness.clock.advanceWall(3_600_000);
+  const refused = kernel.execute(late);
+  assert.ok(refused.state === "rejected");
+  const query = createStartCommandResultQuery(database, REGISTERED, NOT_HELD);
+  assert.deepEqual(query(late.commandId), { state: "recorded", request: late, result: refused });
+
+  const forged = CommandAuditRecordSchema.parse({ ...audit, result: { ...refused, commandId: request.commandId }, versionChanges: [] });
+  const commandAudits = { ...database.authority.commandAudits, findByCommand: () => forged };
+  assert.throws(() => queryWith(database, { commandAudits })(request.commandId), /start-command-result-settlement-mismatch/u);
+
+  const refusalAudit = database.authority.commandAudits.findByCommand(late.commandId);
+  assert.ok(refusalAudit?.result.state === "rejected");
+  const altered = CommandAuditRecordSchema.parse({ ...refusalAudit, result: { ...refusalAudit.result, message: "Synthetic contradictory result" } });
+  const changedRefusal = { ...database.authority.commandAudits, findByCommand: () => altered };
+  assert.throws(() => queryWith(database, { commandAudits: changedRefusal })(late.commandId), /start-command-result-settlement-mismatch/u);
+
+  const absentAudit = { ...database.authority.commandAudits, findByCommand: () => undefined };
+  assert.throws(() => queryWith(database, { commandAudits: absentAudit })(late.commandId), /start-command-result-settlement-mismatch/u);
+});
+
 async function recordedStart() {
   const harness = await createHarness();
   const { database, kernel } = harness;
@@ -115,10 +150,8 @@ it.each(TARGET_MUTATIONS)("refuses an applied Start audit naming $case", async (
   const { database, harness, kernel, request, audit, runId } = await recordedStart();
   const unrelated = singleAppliedRunId(kernel.execute(startCommand(createPlan(harness, rejectActiveDescriptor, ["10800003"]))));
   const altered = substituteRunTargets(audit, change(runId, unrelated));
-  const commandAudits = { ...database.authority.commandAudits,
-    findByCommand: (id: string) => id === request.commandId ? altered : database.authority.commandAudits.findByCommand(id) };
   const before = database.getMeta().authorityGeneration;
-  assert.throws(() => queryWith(database, { commandAudits })(request.commandId), /start-command-result-/u);
+  assert.throws(() => pairedAuditQuery(database, altered)(request.commandId), /start-command-result-/u);
   assert.equal(database.getMeta().authorityGeneration, before);
 });
 
@@ -126,8 +159,7 @@ it("refuses a fabricated version for a newly created Start run", async () => {
   const { database, request, audit, runId } = await recordedStart();
   const altered = CommandAuditRecordSchema.parse({ ...audit, versionChanges: audit.versionChanges.map(change =>
     change.target.family === "run" && change.target.runId === runId ? { ...change, after: 99 } : change) });
-  const commandAudits = { ...database.authority.commandAudits, findByCommand: () => altered };
-  assert.throws(() => queryWith(database, { commandAudits })(request.commandId), /start-command-result-/u);
+  assert.throws(() => pairedAuditQuery(database, altered)(request.commandId), /start-command-result-/u);
 });
 
 it("keeps native receipt statements constant across a multi-entry Start", async () => {
@@ -143,15 +175,23 @@ it("keeps native receipt statements constant across a multi-entry Start", async 
   const single = start(["10800000"]);
   const multiple = start(["10800001", "10800002", "10800003", "10800004"]);
   const query = createStartCommandResultQuery(database, REGISTERED, NOT_HELD);
-  using prepare = vi.spyOn(DatabaseSync.prototype, "prepare");
+  using all = vi.spyOn(StatementSync.prototype, "all");
+  using get = vi.spyOn(StatementSync.prototype, "get");
   const queryStatements = ({ request, result }: typeof single) => {
-    prepare.mockClear();
+    all.mockClear();
+    get.mockClear();
     assert.deepEqual(query(request.commandId), { state: "recorded", request, result });
-    return prepare.mock.calls.filter(([sql]) => /FROM (?:command_audits|commands|json_each)\b/u.test(sql)).length;
+    const executed = [...all.mock.contexts, ...get.mock.contexts]
+      .flatMap(statement => statement instanceof StatementSync ? [statement.sourceSQL] : [])
+      .filter(sql => /FROM (?:command_audits|commands)\b/u.test(sql));
+    return {
+      executed: executed.length,
+      batched: executed.filter(sql => /WHERE (?:id|command_id) IN \(SELECT value FROM json_each/u.test(sql)).length,
+    };
   };
   const singleStatements = queryStatements(single);
-  assert.ok(singleStatements > 0);
-  assert.equal(queryStatements(multiple), singleStatements);
+  assert.equal(singleStatements.batched, 2);
+  assert.deepEqual(queryStatements(multiple), singleStatements);
 });
 
 it("executes three indexed journal statements for a scoped receipt batch", async () => {
@@ -187,8 +227,7 @@ it("refuses an unrelated older run presented as a Start supersession", async () 
     affectedTargets: [...audit.result.affectedTargets, target] },
     versionChanges: [...audit.versionChanges, { target, before: 1, after: 2 }],
   });
-  const commandAudits = { ...database.authority.commandAudits, findByCommand: () => altered };
-  assert.throws(() => queryWith(database, { commandAudits })(request.commandId), /start-command-result-/u);
+  assert.throws(() => pairedAuditQuery(database, altered)(request.commandId), /start-command-result-/u);
 });
 
 it("refuses an applied Start missing its consumed plan from the execution store", async () => {
@@ -279,6 +318,12 @@ it("keeps the exact recorded replies after supersession and deletion, without re
   assert.equal(database.getMeta().authorityGeneration, before);
 });
 
+function startDashboardClient(database: AuthorityDatabase) {
+  const app: DashboardApp = new Hono();
+  registerCommandResultReads(app, { startCommandResult: createStartCommandResultQuery(database, REGISTERED, NOT_HELD) });
+  return createDashboardClient({ baseUrl: "http://fixture.test", fetchImpl: async (url, init) => app.request(url, init) });
+}
+
 it("reads an exact Start receipt from isolated history after every run in its session was deleted", async () => {
   const { database, kernel, harness, request, audit, runId } = await recordedStart();
   const profile = world.profiles.at(-1);
@@ -296,22 +341,43 @@ it("reads an exact Start receipt from isolated history after every run in its se
   assert.ok(session && plan?.consumedBy?.commandId === request.commandId);
   const expected = { state: "recorded", request, result: audit.result };
   assert.deepEqual(createStartCommandResultQuery(database, REGISTERED, NOT_HELD)(request.commandId), expected);
+  assert.deepEqual(await startDashboardClient(database).startCommandResult(request.commandId), expected);
 
   const cleanups: (() => void | Promise<void>)[] = [];
   try {
     const { openCurrentWorld, takeBackup } = createBackupFixtures(cleanups, harness.clock);
     const copy = await openCurrentWorld();
     const backup = await takeBackup({ admission: profile.admission, database, backupDirectory: join(profile.stateRoot, "backups", "authority") });
-    await importIsolatedProfileData(copy.admission, copy.database, { source: { manifestPath: backup.manifestPath,
-      binding: profile.admission.profileBinding }, destination: copy.admission.profileBinding }, harness.clock);
-    assert.equal(copy.database.authority.startPlans.get(plan.startPlanId), undefined);
-    const history = copy.database.history.dashboardHistory();
+    const importHistory = (destination: AuthorityDatabase) => importIsolatedProfileData(copy.admission, destination, {
+      source: { manifestPath: backup.manifestPath, binding: profile.admission.profileBinding }, destination: copy.admission.profileBinding,
+    }, harness.clock);
+    await importHistory(copy.database);
+    {
+      using archive = new DatabaseSync(historyArchivePath(copy.stateRoot));
+      assert.equal(Number(archive.prepare("DELETE FROM run_requests WHERE id=?").run(plan.startPlanId).changes), 1);
+    }
+    const incomplete = copy.database.history.dashboardHistory();
+    assert.throws(() => createStartCommandResultQuery(incomplete, REGISTERED, NOT_HELD)(request.commandId), /start-command-result-plan-mismatch/u);
+    assert.deepEqual(await startDashboardClient(copy.database).startCommandResult(request.commandId), { state: "unavailable" });
+    copy.closeDatabase();
+
+    const execution = AuthorityDatabase.open(copy.admission, { path: copy.authorityPath, busyTimeoutMs: 250, migrationOwner: "history-start-receipt" },
+      { clock: harness.clock, credentials: copy.credentials });
+    cleanups.push(() => { execution.close(); });
+    await importHistory(execution);
+    const before = execution.getMeta().authorityGeneration;
+    assert.equal(execution.authority.startPlans.get(plan.startPlanId), undefined);
+    assert.equal(execution.authority.commands.get(request.commandId), undefined);
+    assert.deepEqual(await startDashboardClient(execution).startCommandResult(request.commandId), { state: "unavailable" });
+    const history = execution.history.dashboardHistory();
     assert.equal(history.authority.runs.get(runId), undefined);
     assert.ok(history.authority.deletedRuns.get(runId));
     assert.deepEqual(history.authority.runSessions.get(sessionId), session);
     assert.deepEqual(createStartCommandResultQuery(history, REGISTERED, NOT_HELD)(request.commandId), expected);
+    assert.throws(() => history.withAuthorityTransaction(() => assert.fail("A history transaction must never run")), /isolated-history-read-only/u);
     assert.deepEqual(history.authority.startPlans.get(plan.startPlanId), plan);
     assert.equal(history.authority.startPlans.get(unused.startPlanId), undefined);
+    assert.equal(execution.getMeta().authorityGeneration, before);
   } finally {
     for (const release of cleanups.reverse()) await release();
   }

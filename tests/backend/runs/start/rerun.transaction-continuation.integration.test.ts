@@ -29,7 +29,7 @@ import {
   WRITE_FIXTURE_KEY_DIGEST, WRITE_FIXTURE_NODE_ID,
 } from "../../../support/fixtures/write-sequencer-contracts.js";
 import { buildWriteFixtureRegistry } from "../../../support/fixtures/write-sequencer-fixtures.js";
-import { assertRecordedDelegationReceipt, ContinuationInput as Input, continuationMetadata as metadata, operatorRecover, runOwnedTransactionEffects, staleChildDescriptor, staleRead } from "../../../support/helpers/backend/rerun-continuation-fixture.js";
+import { ContinuationInput as Input, continuationMetadata as metadata, operatorRecover, runOwnedTransactionEffects, staleChildDescriptor, staleRead } from "../../../support/helpers/backend/rerun-continuation-fixture.js";
 
 const transactionFlow = () => flow(Input).step("before", sourceBoundReadContract, { dependsOn: [], replay: "checkpoint", bind: ({ input }) => ({ eid: input.eid }) })
     .transaction(WRITE_FIXTURE_NODE_ID, { dependsOn: [], prepare: { uses: WriteFixturePrepare, bind: ({ input }) => ({ eid: EidSchema.parse(input.memo ?? input.eid) }) },
@@ -211,6 +211,7 @@ it.each(["resume-parent", "manual-parent-resume"] as const)("requires the record
   assert.equal(replacements.length, 2);
   const commandId = h.database.authority.startPlans.get(plan.startPlanId)?.consumedBy?.commandId;
   assert.ok(commandId); assert.equal(commandId, command.commandId);
+  const { assertRecordedDelegationReceipt } = await import("../../../support/helpers/backend/rerun-continuation-fixture.js");
   assertRecordedDelegationReceipt({ ...h, commandId, replacements, expected: policy === "manual-parent-resume" ? 2 : 1 });
   assert.deepEqual(effects(h), before);
 });
