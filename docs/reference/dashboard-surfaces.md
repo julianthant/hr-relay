@@ -16,7 +16,7 @@ Paths under `app/`, `state/`, `surfaces/` and `kit/` are relative to `src/dashbo
 
 | Surface | Mounted owner | Producer |
 | --- | --- | --- |
-| Startup | `app/dashboard-session-model.ts` selects the workspace, recovery or a startup refusal. `app/dashboard-screen.tsx` retires an unclaimed day stream after the first settled screen | Public profile state and request ownership in `state/use-bootstrap.ts` |
+| Startup | `app/dashboard-session-model.ts` selects the workspace, recovery or a startup refusal. Its startup route handoff retires an unclaimed day stream after the first settled screen | Public profile state and request ownership in `state/use-bootstrap.ts` |
 | Workspace and workflow rail | `surfaces/shell/workspace-rail.tsx`, `surfaces/shell/workflow-rail.tsx` | Shared workflow catalog and current run counts |
 | Search | `surfaces/shell/search/navbar-view.tsx` | Served cross-date search; the harness may supply sample results |
 | Action panel and date | `surfaces/queue/queue-focus.tsx`, app composition | Selected workflow/day, filters, and shared served clock |

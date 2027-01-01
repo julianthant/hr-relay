@@ -17,10 +17,26 @@ afterEach(async () => {
   window.history.replaceState(null, "", "/");
 }, 60_000);
 
+function holdAfterDaySnapshot(response: Response, observed: () => void): Response {
+  assert.ok(response.body);
+  const decoder = new TextDecoder();
+  let rest = "", held = false;
+  return new Response(response.body.pipeThrough(new TransformStream<Uint8Array, Uint8Array>({
+    transform(chunk, output) {
+      if (held) return;
+      output.enqueue(chunk);
+      const frames = (rest + decoder.decode(chunk, { stream: true })).split("\n\n");
+      rest = frames.pop() ?? "";
+      held = frames.some(frame => frame.includes('"type":"snapshot"') && frame.includes('"topic":"dashboard-day"'));
+      if (held) observed();
+    },
+  })), response);
+}
+
 function watchedStartup(origin: string, day: string) {
   const release = Promise.withResolvers<void>();
   const streams: AbortSignal[] = [];
-  let bootstrapReplies = 0;
+  let bootstrapReplies = 0, firstSnapshot = false;
   const client = createDashboardClient({
     baseUrl: origin,
     prestartDay: () => day,
@@ -28,11 +44,14 @@ function watchedStartup(origin: string, day: string) {
       const { pathname, searchParams } = new URL(url);
       const headers = new Headers(init?.headers);
       headers.set("origin", origin);
-      if (pathname === "/events/v1" && searchParams.get("topics") === `dashboard-day:${day}`) {
+      const matchingDay = pathname === "/events/v1" && searchParams.get("topics") === `dashboard-day:${day}`;
+      const predicted = matchingDay && streams.length === 0;
+      if (matchingDay) {
         assert.ok(init?.signal);
         streams.push(init.signal);
       }
       const response = await fetch(url, { ...init, headers });
+      if (predicted) return holdAfterDaySnapshot(response, () => { firstSnapshot = true; });
       if (pathname === "/api/v1/bootstrap" && response.ok) {
         bootstrapReplies += 1;
         await release.promise;
@@ -40,7 +59,7 @@ function watchedStartup(origin: string, day: string) {
       return response;
     },
   });
-  return { client, streams, release, bootstrapReplies: () => bootstrapReplies };
+  return { client, streams, release, bootstrapReplies: () => bootstrapReplies, firstSnapshot: () => firstSnapshot };
 }
 
 const emptyQueue = () => document.querySelector("[data-queue-scroll]")?.textContent?.includes("No runs on this day") || undefined;
@@ -55,6 +74,7 @@ async function currentStartup(invalid: boolean) {
     await screen.mountSurface(watched.client, createElement(StrictMode, null, createElement(DashboardApp)));
     const predicted = await relay.waitFor(() => watched.bootstrapReplies() === 1 ? watched.streams[0] : undefined,
       "the predicted day stream while the successful Bootstrap reply is held");
+    await relay.waitFor(() => watched.firstSnapshot() || undefined, "the predicted stream's day snapshot before Bootstrap release");
     assert.equal(watched.streams.length, 1);
     assert.equal(predicted.aborted, false);
     await act(async () => { watched.release.resolve(); });

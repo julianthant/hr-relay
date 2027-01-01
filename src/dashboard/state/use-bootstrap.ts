@@ -26,5 +26,5 @@ export function useBootstrap(authority: unknown = true, enabled = true) {
   }, [client, request, enabled]);
 
   const current = result?.request === request ? result : undefined;
-  return { resource: current?.resource ?? LOADING, releasePrestart: current?.releasePrestart };
+  return { resource: current?.resource ?? LOADING, releasePrestart: current?.resource.state === "loaded" ? current.releasePrestart : undefined };
 }
