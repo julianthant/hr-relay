@@ -9,6 +9,7 @@ import { deriveSettingsPatchFingerprint } from "../../../src/models/config/setti
 import type { DashboardStreamEnvelope, StreamRow } from "../../../src/models/dashboard/subscription.js";
 import type { EditableSettingsWire } from "../../../src/models/dashboard/settings-editor.js";
 import { SettingsCommandRequestSchema } from "../../../src/rules/commands/commands.js";
+import { ProjectionCursorSchema } from "../../../src/rules/identity/ids.js";
 import { systemClock } from "../../../src/rules/time/clock.js";
 import { createDashboardAppMount } from "../../support/helpers/dashboard/dashboard-app-mount.js";
 import { loadLazyPages } from "../../support/helpers/dashboard/lazy-pages.js";
@@ -78,7 +79,7 @@ function holdSettingsRows(store: RowStoreWriter) {
   return { writer, deliver, deliverEqual, ready: () => pending.length > 0 };
 }
 
-function holdReads(client: DashboardClient, count: number) {
+function holdReads(client: DashboardClient, count: number, failFirst: boolean) {
   const reads: PendingRead[] = [];
   let started = 0;
   let active: ReturnType<typeof holdSettingsRows> | undefined;
@@ -93,6 +94,7 @@ function holdReads(client: DashboardClient, count: number) {
       if (++started > count) return client.editableSettings(options);
       const signal = options?.signal;
       assert.ok(signal);
+      const fail = failFirst && started === 1;
       const document = await client.editableSettings(options);
       const release = Promise.withResolvers<void>();
       const completed = Promise.withResolvers<void>();
@@ -102,6 +104,7 @@ function holdReads(client: DashboardClient, count: number) {
       } });
       await release.promise;
       completed.resolve();
+      if (fail) throw new Error("Settings GET unavailable");
       return document;
     },
     subscribeDay(input) {
@@ -137,7 +140,6 @@ function holdReads(client: DashboardClient, count: number) {
   return {
     observed, deliver, reads, day: () => day, cursor: () => cursor, connection: () => connection,
     ready: () => connection === "live" && active?.ready() || undefined,
-    pending: () => active?.ready() || undefined,
     replacement: () => resume && active?.ready() || undefined,
     holdLive: () => { holdLive = true; },
     deliverEqual(read: PendingRead) {
@@ -155,11 +157,14 @@ function holdReads(client: DashboardClient, count: number) {
 }
 
 type Held = ReturnType<typeof holdReads>;
-type StreamControl = Extract<DashboardStreamEnvelope, { type: "reset-required" | "health" }>;
+type StreamControl = Extract<DashboardStreamEnvelope, { type: "reset-required" }>;
 
 function observeTransport(origin: string, held: Held) {
   const attempts: unknown[] = [];
   const send = globalThis.fetch;
+  const reconnect = Promise.withResolvers<void>();
+  let disconnected = false;
+  let lastEventId: string | null = null;
   let stream: TransformStreamDefaultController<Uint8Array> | undefined;
   vi.stubGlobal("fetch", async (url: RequestInfo | URL, init?: RequestInit) => {
     const route = new URL(url instanceof Request ? url.url : url);
@@ -168,17 +173,31 @@ function observeTransport(origin: string, held: Held) {
       assert.ok(typeof init?.body === "string");
       attempts.push(JSON.parse(init.body));
     }
+    if (route.pathname !== "/events/v1" || route.searchParams.get("topics") !== `dashboard-day:${held.day()}`) return send(url, init);
+    if (disconnected) {
+      lastEventId = new Headers(init?.headers ?? (url instanceof Request ? url.headers : undefined)).get("last-event-id");
+      await reconnect.promise;
+    }
     const response = await send(url, init);
-    if (route.pathname !== "/events/v1" || route.searchParams.get("topics") !== `dashboard-day:${held.day()}`) return response;
     assert.ok(response.body);
     return new Response(response.body.pipeThrough(new TransformStream<Uint8Array, Uint8Array>({
       start(controller) { stream = controller; },
     })), response);
   });
-  return { attempts, emit(envelope: StreamControl) {
-    assert.ok(stream);
-    stream.enqueue(new TextEncoder().encode(`data: ${JSON.stringify(envelope)}\n\n`));
-  } };
+  return {
+    attempts,
+    disconnect() {
+      assert.ok(stream);
+      disconnected = true;
+      stream.terminate();
+    },
+    handoff: () => lastEventId ?? undefined,
+    reconnect: () => reconnect.resolve(),
+    emit(envelope: StreamControl) {
+      assert.ok(stream);
+      stream.enqueue(new TextEncoder().encode(`data: ${JSON.stringify(envelope)}\n\n`));
+    },
+  };
 }
 
 type Transport = ReturnType<typeof observeTransport>;
@@ -187,7 +206,7 @@ async function resetDuringRead(relay: Journey, held: Held, transport: Transport,
   const cursor = held.cursor();
   assert.ok(cursor);
   held.holdLive();
-  transport.emit({ type: "reset-required", reason: "cursor-expired", cursor });
+  transport.emit({ type: "reset-required", reason: "cursor-expired", cursor: ProjectionCursorSchema.parse(cursor) });
   const replacement = await relay.waitFor(() => held.reads[1], "the replacement Settings GET");
   assertSuperseded(initial, "the reset cancels the original read");
   assert.deepEqual(replacement.document, initial.document);
@@ -222,7 +241,9 @@ async function refreshRetained(relay: Journey, held: Held, transport: Transport,
   const previous = control.checked;
   await relay.press(() => document.body, /^Back to app, Close settings$/);
   await relay.waitFor(() => toggle() === null || undefined, "Settings to close");
-  transport.emit({ type: "health", state: "reconnecting" });
+  held.holdLive();
+  const cursor = ProjectionCursorSchema.parse(held.cursor());
+  transport.disconnect();
   await relay.waitFor(() => held.connection() === "reconnecting" || undefined, "the reconnecting day stream");
   await relay.press(() => document.body, /^Settings$/);
   const refresh = await relay.waitFor(() => held.reads[1], "the retained Settings refresh");
@@ -230,10 +251,12 @@ async function refreshRetained(relay: Journey, held: Held, transport: Transport,
   assert.equal(toggle()?.checked, previous);
   await act(async () => held.deliverEqual(refresh));
   const newer = await advanceSettings(relay.client, refresh.document, !previous, transport.attempts);
-  await relay.waitFor(held.pending, "the newer Settings row during reconnection");
+  assert.equal(await relay.waitFor(transport.handoff, "the resumed request’s Last-Event-ID"), cursor);
+  transport.reconnect();
+  await relay.waitFor(held.replacement, "the resumed row with live delivery held at the dashboard");
   assert.equal(held.connection(), "reconnecting");
   await act(async () => held.deliver(refresh, newer));
-  transport.emit({ type: "health", state: "live" });
+  await act(async () => held.resume());
   await relay.waitFor(() => held.connection() === "live" || undefined, "the recovered day stream");
   return newer;
 }
@@ -265,27 +288,45 @@ async function saveOnce(relay: Journey, held: Held, before: EditableSettingsWire
   assert.deepEqual(relay.stored.writeAttempts(), []);
 }
 
+async function retryAccount(relay: Journey, held: Held, initial: PendingRead) {
+  await act(async () => { await initial.release(); });
+  await relay.press(() => document.body, /^Retry$/);
+  const retry = await relay.waitFor(() => held.reads[1], "the pending Account Retry GET");
+  assert.deepEqual(retry.document, initial.document);
+  await act(async () => held.deliver(retry));
+  assert.equal([...document.querySelectorAll("button")].some(button =>
+    button.textContent?.trim() === "Retry" || button.getAttribute("aria-label") === "Retry"), false);
+  const general = [...document.querySelectorAll<HTMLAnchorElement>('nav[aria-label="Settings sections"] a')]
+    .find(link => link.textContent?.trim() === "General");
+  assert.ok(general);
+  await act(async () => general.click());
+  return retry.document;
+}
+
 it.each([
   { name: "preferences take the current stream row before the first Settings GET returns", scenario: "cold" },
+  { name: "the current row supersedes Account Retry after the initial GET fails", scenario: "retry" },
   { name: "a reset replaces the pending GET and the new snapshot arrives before live", scenario: "reset" },
-  { name: "a newer row supersedes a retained refresh while reconnecting before live", scenario: "retained" },
+  { name: "a newer row supersedes a retained refresh on resume before the dashboard receives live", scenario: "retained" },
 ])("saves Failures once when $name", async ({ scenario }) => {
   const relay = await world.open();
-  const held = holdReads(relay.client, scenario === "cold" ? 1 : 2);
+  const held = holdReads(relay.client, scenario === "cold" ? 1 : 2, scenario === "retry");
   const transport = observeTransport(relay.origin, held);
   try {
-    window.history.replaceState(null, "", "/?settings=general");
+    window.history.replaceState(null, "", scenario === "retry" ? "/?settings=account" : "/?settings=general");
     await screen.mountSurface(held.observed, createElement(DashboardApp));
     await loadLazyPages();
     const read = await relay.waitFor(() => held.reads[0], "the pending Settings GET");
     await relay.waitFor(held.ready, "the live subscription’s Settings row");
     let before = read.document;
     if (scenario === "reset") before = await resetDuringRead(relay, held, transport, read);
+    else if (scenario === "retry") before = await retryAccount(relay, held, read);
     else if (scenario === "retained") before = await refreshRetained(relay, held, transport, read);
     else await act(async () => held.deliver(read));
     assert.equal(held.connection(), "live");
     await saveOnce(relay, held, before, transport.attempts);
   } finally {
+    transport.reconnect();
     await held.release();
   }
 }, 180_000);
