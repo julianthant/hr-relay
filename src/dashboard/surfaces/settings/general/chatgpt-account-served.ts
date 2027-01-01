@@ -17,6 +17,7 @@ export type ServedAccount = {
   foreground?: boolean;
   expiryCheck?: "waiting" | "owed" | "checked" | undefined;
   expiryBinding?: ChatGptAccountSnapshot | undefined;
+  authCheckRequired?: boolean | undefined;
   disposed?: boolean;
   busy?: boolean;
   loaded?: boolean;
@@ -26,7 +27,6 @@ export type ServedAccount = {
   refreshing?: Promise<void> | undefined;
   controller?: AbortController | undefined;
 };
-
 export const UNAVAILABLE = "CHATGPT_AUTH_UNAVAILABLE";
 export const retainsCheckedDeadline = (code: ErrorCatalogCode): boolean => code === UNAVAILABLE || code === "CHATGPT_USAGE_UNAVAILABLE";
 
@@ -77,7 +77,7 @@ function rejectedAccount(m: ServedAccount, code: ErrorCatalogCode, account: Chat
 function updateProblemExpiry(m: ServedAccount, { kind, code }: { kind: ProblemState; code: ErrorCatalogCode },
   current: ChatGptAccountView | undefined, binding: ChatGptAccountSnapshot | undefined): void {
   if (current?.state !== "expired") {
-    m.expiryBinding = code === UNAVAILABLE && current?.state === "connected" && binding?.state === "connected" ? binding : undefined;
+    m.expiryBinding = m.authCheckRequired && retainsCheckedDeadline(code) && current?.state === "connected" && binding?.state === "connected" ? binding : undefined;
   }
   if (m.expiryCheck === "checked" || kind === "check-failed" && m.expiryCheck === "owed") return;
   m.expiryCheck = kind === "check-failed" && current?.state === "connected" ? "waiting" : undefined;
@@ -87,6 +87,7 @@ export function problem(m: ServedAccount, kind: ProblemState, code: ErrorCatalog
   const state = kind === "check-failed" ? "failed" : kind;
   const current = kind === "check-failed" ? rejectedAccount(m, code, account) : account;
   const held = current === undefined ? {} : { account: current };
+  m.authCheckRequired ||= kind === "check-failed" && code === UNAVAILABLE;
   updateProblemExpiry(m, { kind, code }, current, binding);
   m.expiry();
   m.resource = { state, code, ...held };
@@ -108,7 +109,7 @@ export function expireSignIn(m: ServedAccount): void {
   m.controller?.abort();
   m.busy = false;
   m.cancelling = m.refreshing = undefined;
-  m.expiryBinding = m.expiryCheck = undefined;
+  m.expiryBinding = m.expiryCheck = m.authCheckRequired = undefined;
   m.expiry();
   m.resource = { state: "refused", code: "CHATGPT_AUTH_EXPIRED" };
   m.snapshot = { state: "sign-in-expired" };
@@ -121,7 +122,7 @@ export function scheduleSignInExpiry(m: ServedAccount, expiresAt: string, reques
 }
 
 export function signingIn(m: ServedAccount, { attemptId, expiresAt, authorizationUrl }: { attemptId: string; expiresAt: string; authorizationUrl: string }, request: number): void {
-  m.expiryBinding = m.expiryCheck = undefined;
+  m.expiryBinding = m.expiryCheck = m.authCheckRequired = undefined;
   m.resource = { state: "loading", attemptId };
   m.snapshot = { state: "signing-in", attemptId, expiresAt, authorizationUrl };
   scheduleSignInExpiry(m, expiresAt, request);
@@ -153,7 +154,7 @@ export function accept(m: ServedAccount, account: ChatGptAccountState): void {
     }
     return;
   }
-  m.expiryBinding = m.expiryCheck = undefined;
+  m.expiryBinding = m.expiryCheck = m.authCheckRequired = undefined;
   m.resource = { state: account.state === "signed-out" ? "empty" : "loaded", account };
   m.snapshot = account;
   if (account.state === "connected") scheduleConnectedExpiry(m, account.expiresAt);

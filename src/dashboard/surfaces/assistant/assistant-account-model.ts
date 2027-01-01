@@ -38,7 +38,7 @@ function accountResource(accountPort: ChatGptAccountPort) {
   const problem = resource !== undefined && 'code' in resource ? resource : undefined;
   const code = problem?.code;
   return {
-    usageUnread: code === 'CHATGPT_USAGE_UNAVAILABLE' && problem?.account?.state !== 'expired',
+    usageUnread: code === 'CHATGPT_USAGE_UNAVAILABLE' && problem?.account?.state !== 'expired' && !accountPort.getAuthCheckRequired?.(),
     failure: code === undefined ? undefined : code === 'CHATGPT_AUTH_UNAVAILABLE' ? ACCOUNT_READ_FAILED : ERROR_CATALOG[code].text,
   };
 }

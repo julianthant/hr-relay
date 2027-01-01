@@ -315,7 +315,6 @@ it.each(['CHATGPT_USAGE_UNAVAILABLE', 'CHATGPT_AUTH_UNAVAILABLE'] as const)('hol
     });
     assert.equal(requests, 1);
     assert.ok(replySignal);
-
     await act(async () => {
       visibility.mockReturnValue('hidden');
       document.dispatchEvent(new Event('visibilitychange'));
@@ -337,7 +336,6 @@ it.each(['CHATGPT_USAGE_UNAVAILABLE', 'CHATGPT_AUTH_UNAVAILABLE'] as const)('hol
       document.dispatchEvent(new Event('visibilitychange'));
     });
     assert.equal(account.checks.length, 2);
-
     await render(true);
     await account.settle();
     assert.equal(account.checks.length, 3);
@@ -395,16 +393,18 @@ it('holds composing through a Retry check and offers Retry again when that check
     await account.resolve(1, unread);
     assert.equal(current.canCompose, true);
     await retry();
-    account.checks[2].reject(new Error('synthetic lost check')); await account.settle();
-    assert.equal(current.canCompose, false); assert.equal(current.accountAction, 'retry');
+    const code = 'CHATGPT_AUTH_UNAVAILABLE', status = chatGptStatusFixture({ ...unread, code, message: ERROR_CATALOG[code].text });
+    await account.resolveStatus(2, ChatGptAccountStatusSchema.parse({ ...status, connection: { ...status.connection, failureCode: code } }));
     await retry();
-    await account.resolve(3, { ...unread, code: 'CHATGPT_AUTH_UNAVAILABLE', message: ERROR_CATALOG.CHATGPT_AUTH_UNAVAILABLE.text });
-    await retry();
-    await account.resolve(4, unread);
+    await account.resolve(3, unread);
     assert.equal(current.canCompose, false);
     await retry();
-    await account.resolve(5, { state: 'connected', name: 'Synthetic', email: 'synthetic@example.com', planUsage: 'enabled', expiresAt: '2026-10-12T14:00:00.000Z' });
+    await account.resolve(4, { state: 'connected', name: 'Synthetic', email: 'synthetic@example.com', planUsage: 'enabled', expiresAt: '2026-10-12T14:00:00.000Z' });
     assert.equal(current.canCompose, true);
+    await retry();
+    account.checks[5].reject(new Error('synthetic lost check'));
+    await account.settle();
+    assert.equal(current.canCompose, false); assert.equal(current.accountAction, 'retry');
   } finally { account.port.dispose(); vi.useRealTimers(); }
 });
 it('refuses setup attachments before send callbacks, file readers and registration through the existing composer', async () => {
@@ -550,7 +550,6 @@ it('shows a failed activity read as one notice, not "No activity today", and Ret
   await act(async () => { [...host.querySelectorAll('button')].find(button => button.textContent === 'Retry')?.click(); });
   assert.equal(reads, 2); assert.match(host.textContent ?? '', /No activity today/u);
 });
-
 it('retires an admitted reply when renewal replaces the served Assistant authority', async () => {
   vi.useFakeTimers();
   using visibility = vi.spyOn(document, 'visibilityState', 'get').mockReturnValue('visible');

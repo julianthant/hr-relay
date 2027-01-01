@@ -943,10 +943,11 @@ or an open Assistant panel using the connected account can request one account c
 while the dashboard tab is hidden or neither surface is open. The New chat panel can request a check
 before a chat is saved. Chat History, the API-key editor and OCR availability observers do not request
 renewal. An unavailable authentication or usage check retains the deadline from a connected status already read.
-An unavailable authentication check pauses new sends until a connected result is served. An earlier
+An unavailable authentication check pauses new sends until a connected result is served. An unread usage
+result alone leaves that pause in effect. An earlier
 check that fails around expiry leaves one visible recovery opportunity. A transport failure during
-that recovery keeps the existing Retry action. Local expiry stops new sends while an admitted reply
-can still settle. A renewal result with fresh account authority retires the previous binding. The
+that recovery keeps the existing Retry action. Local expiry stops new sends, including drafts still
+staging files or waiting for earlier-send confirmation. An admitted reply can still settle. A renewal result with fresh account authority retires the previous binding. The
 server fences Assistant work by credential revision and attempt generation.
 
 **Erase** in Account uses the active ready profile's session owner and the typed delete client. Its confirmation

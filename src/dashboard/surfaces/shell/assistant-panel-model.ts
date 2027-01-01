@@ -41,14 +41,20 @@ function attachmentRefusal(value: Pick<ComposerValue, 'text' | 'files'>): string
 
 export type UnsentFile = FileProblem & { readonly id: string };
 type SendRound = Readonly<{ value: ComposerValue; conversation: AssistantConversation; served: Served; ports: AssistantPorts;
-  isCurrent: () => boolean; progress: SendProgress; onReceived: () => void }>;
+  canDispatch: () => boolean; progress: SendProgress; onReceived: () => void }>;
 
-async function sendQueued(queue: AssistantSendQueue, { value, served, isCurrent, progress, onReceived }: SendRound, first: AssistantUpload, press: SendPress): Promise<AssistantUpload> {
-  const tracking = { ...press, checked: {}, onReceived };
+async function sendQueued(queue: AssistantSendQueue, { value, served, canDispatch, progress, onReceived }: SendRound, first: AssistantUpload,
+  press: SendPress): Promise<AssistantUpload | undefined> {
+  const tracking = { ...press, checked: {}, onReceived, canDispatch };
   let upload = first;
   let expired: Error | undefined;
-  for (;;) {
+  while (canDispatch()) {
+    progress.requested = true;
     const outcome = await enqueueUpload(queue, value, upload, tracking);
+    if (outcome.state === 'held') {
+      progress.requested = false;
+      return undefined;
+    }
     if (outcome.state !== 'expired') {
       if (outcome.state === 'queued') progress.result = 'settled';
       return upload;
@@ -56,10 +62,9 @@ async function sendQueued(queue: AssistantSendQueue, { value, served, isCurrent,
     if (expired !== undefined) throw expired;
     expired = outcome.cause;
     progress.requested = false;
-    upload = await uploadFiles(value.files, served);
-    if (!isCurrent()) return upload;
-    progress.requested = true;
+    if (canDispatch()) upload = await uploadFiles(value.files, served);
   }
+  return undefined;
 }
 
 function dispatchDirect({ served, value, progress, onReceived }: SendRound, upload: AssistantUpload): void {
@@ -75,7 +80,7 @@ function dispatchDirect({ served, value, progress, onReceived }: SendRound, uplo
 }
 
 async function sendWork(round: SendRound): Promise<AssistantConversation> {
-  const { value, conversation, served, ports, isCurrent, progress } = round;
+  const { value, conversation, served, ports, canDispatch, progress } = round;
   const press = { revision: served.queue?.displayedRevision(), atPress: served.queue?.unresolved() };
   const { upload, reconciled } = await uploadForSend(value, served, { ...press, onReceived: round.onReceived });
   const next = ({ sent }: AssistantUpload) => ({ ...conversation, files: [...conversation.files, ...sent] });
@@ -84,13 +89,16 @@ async function sendWork(round: SendRound): Promise<AssistantConversation> {
     if (reconciled === 'queued') progress.result = 'settled';
     return next(upload);
   }
-  for (const file of value.files) if (file.workbook) await ports.onRegisterSpreadsheet?.(file);
-  if (!isCurrent()) return next(upload);
-  progress.requested = true;
+  for (const file of value.files) {
+    if (!canDispatch()) return conversation;
+    if (file.workbook) await ports.onRegisterSpreadsheet?.(file);
+  }
+  if (!canDispatch()) return conversation;
   if (served.queue !== undefined && assistantSetupCommand(value.text) === undefined) {
     const queued = await sendQueued(served.queue, round, upload, press);
-    return next(queued);
+    return queued === undefined ? conversation : next(queued);
   }
+  progress.requested = true;
   dispatchDirect(round, upload);
   return next(upload);
 }
@@ -140,7 +148,7 @@ export function useAssistantPanel({ conversationPort, ports, served, onOpenTarge
   const { conversation, error, setError, busy, unsentFile, setUnsentFile, generation, perform } = usePanelWork(conversationPort);
   const scrolling = useTranscript();
   const [stoppingId, setStoppingId] = useState<string>();
-  const currentAuthority = useRef(served.authorityKey); currentAuthority.current = served.authorityKey;
+  const current = useRef(served); current.current = served;
   const { notSent, notSentClosed } = sendNotices(served.toast, setError);
   function refuseAttachments(value: Pick<ComposerValue, 'text' | 'files'>) {
     const refusal = attachmentRefusal(value);
@@ -155,17 +163,18 @@ export function useAssistantPanel({ conversationPort, ports, served, onOpenTarge
   }
   async function send(value: ComposerValue, onReceived?: () => void): Promise<ComposerResult> {
     if (refuseAttachments(value)) return 'stopped';
-    const identity = generation.current, authority = currentAuthority.current;
+    const identity = generation.current, authority = served.authorityKey;
     const progress: SendProgress = { requested: false, result: 'stopped' };
     const isShown = () => identity === generation.current;
-    const isCurrent = () => isShown() && authority === currentAuthority.current;
+    const isCurrent = () => isShown() && authority === current.current.authorityKey;
+    const canDispatch = () => isCurrent() && current.current.canCompose;
     const received = () => {
       releaseUploads(value.files);
       if (isShown()) setError(shown => shown === ASSISTANT_UNKNOWN_NOTICE ? null : shown);
       onReceived?.();
     };
     const failures: unknown[] = [];
-    await perform(() => sendWork({ value, conversation, served, ports, isCurrent, progress, onReceived: received }), cause => { failures.push(cause); });
+    await perform(() => sendWork({ value, conversation, served, ports, canDispatch, progress, onReceived: received }), cause => { failures.push(cause); });
     reportSend({ failure: failures[0], progress, shown: isShown(), current: isCurrent() }, { notSent, notSentClosed, setError, setUnsentFile, draft });
     return progress.result;
   }

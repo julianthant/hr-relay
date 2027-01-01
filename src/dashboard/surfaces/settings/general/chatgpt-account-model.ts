@@ -24,6 +24,7 @@ export interface ChatGptAccountPort {
   readonly chooseAssistantAccess?: (mode: AssistantAccessView["mode"]) => Promise<void>;
   readonly changeAssistantKey?: (change: AssistantKeyChange) => Promise<void>;
   readonly getChecking?: () => boolean;
+  readonly getAuthCheckRequired?: () => boolean;
   readonly refresh?: () => Promise<void>;
   readonly mode: "preview" | "live";
   readonly getSnapshot: () => ChatGptAccountSnapshot;
@@ -173,7 +174,7 @@ export function createServedChatGptAccountPort(client: ChatGptAccountQueries, op
     ...subscriptions,
     mode: "live", getSnapshot: () => m.snapshot, getResource: (): ChatGptAccountResource => m.resource.state === "loaded" && (m.busy || m.refreshing !== undefined) ? { state: "loading" } : m.resource,
     getChecking: () => m.checking === m.epoch || m.expiryCheck === "owed",
-    getAssistantAccountBinding: () => m.expiryBinding ?? m.snapshot, ...assistantAccess,
+    getAssistantAccountBinding: () => m.expiryBinding ?? m.snapshot, getAuthCheckRequired: () => m.authCheckRequired === true, ...assistantAccess,
     refresh,
     dispose: () => {
       m.disposed = true;

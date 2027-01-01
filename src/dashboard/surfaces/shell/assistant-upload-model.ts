@@ -83,13 +83,14 @@ function cachedUpload(files: readonly AssistantFile[]): AssistantUpload | undefi
 }
 
 export type SendPress = Readonly<{ revision: number | undefined; atPress: ReturnType<AssistantSendQueue['unresolved']> }>;
-type SendTracking = SendPress & Readonly<{ checked: CheckedQueue; onReceived: () => void; receiptOnly?: true }>;
-type EnqueueOutcome = { readonly state: 'queued' | 'received' | 'unreceived' } | { readonly state: 'expired'; readonly cause: Error };
+type SendTracking = SendPress & Readonly<{ checked: CheckedQueue; onReceived: () => void; receiptOnly?: true; canDispatch?: () => boolean }>;
+type EnqueueOutcome = { readonly state: 'queued' | 'received' | 'unreceived' | 'held' } | { readonly state: 'expired'; readonly cause: Error };
 export async function enqueueUpload(queue: AssistantSendQueue, value: ComposerValue, upload: AssistantUpload, tracking: SendTracking): Promise<EnqueueOutcome> {
   const spreadsheets = value.files.filter(file => file.workbook !== undefined).map(file => file.id);
   try {
-    await queue.enqueue(value.text, value.approvalMode, upload.staged,
+    const result = await queue.enqueue(value.text, value.approvalMode, upload.staged,
       { ...tracking, spreadsheets, worksheet: value.worksheet, ...leftOutMark(value) });
+    if (result === 'held') return { state: 'held' };
   } catch (error) {
     const refusal = catalogedError(error), code = refusal?.code;
     if (code === undefined) throw error;
