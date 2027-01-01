@@ -52,8 +52,11 @@ it("shows the pending termination hold and preserves the row without attempting 
   });
   await relay.ends(run, "failed");
   await relay.show(run);
-  await relay.waitFor(() => document.querySelector('[aria-label="Selected run logs"]')?.textContent
-    ?.includes("Review the pending terminations in UCPath, then start again."), "the pending termination hold");
+  const reason = "Review the pending terminations in UCPath, then start again.";
+  await relay.waitFor(() => {
+    const card = document.querySelector('[aria-label="Selected run logs"] [data-decision-state="failed"]');
+    return card?.textContent?.includes(reason) ? card : undefined;
+  }, reason);
   assert.deepEqual(relay.stored.failures().filter(row => row.runId === run).map(row => [row.nodeId, row.code]), [
     ["clear-pending", "PENDING_TERMINATIONS"],
   ]);

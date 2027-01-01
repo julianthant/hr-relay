@@ -1,3 +1,4 @@
+import assert from "node:assert/strict";
 import { FINALIZATION_JOB_SUMMARY_READ } from "./kuali-finalization-data.js";
 import { currentBuildId } from "../../../src/backend/runtime/build-id.js";
 import { admitProtectedInput } from "../../../src/backend/runs/start/protected-input.js";
@@ -15,7 +16,7 @@ import { WorkerIdSchema, WorkflowIdSchema } from "../../../src/rules/identity/id
 import type { RunRecord } from "../../../src/models/run/record.js";
 import { deriveSchemaHash } from "../../../src/models/validation/schema-bound-value.js";
 import { type KualiObservedFinalizationFields } from "../../../src/models/ui/kuali-separation-finalization.js";
-import type { UcpathTerminationEmploymentRecordObservation, UcpathTransactionRow } from "../../../src/models/ui/ucpath-smart-hr-termination.js";
+import { UcpathPendingSweepSettlementProofSchema, type UcpathTerminationEmploymentRecordObservation, type UcpathTransactionRow } from "../../../src/models/ui/ucpath-smart-hr-termination.js";
 import type { RuntimeFlowNode } from "../../../src/models/workflow/graph.js";
 import { AuthorityDatabase } from "./synthetic-storage-admission.js";
 import { createDeterministicKualiDriver, createKualiFakeWorld, type KualiFakeWorld } from "../../../src/backend/systems/kuali/driver/fake.js";
@@ -60,6 +61,14 @@ export {
   FINALIZATION_IDEMPOTENCY_KEY,
   COMPOSITION_SCOPE_OUTPUTS
 } from "./separations-composition-data.js";
+
+export function assertCommittedPendingSweep(database: AuthorityDatabase, run: RunRecord, selectedId: string) {
+  const { writeIntents } = database.authority;
+  const sweep = writeIntents.listByRun(run.envelope.runId).find(intent => intent.taskId === "ucpath/delete-pending-terminations");
+  assert.ok(sweep?.status === "committed");
+  const proof = UcpathPendingSweepSettlementProofSchema.parse(writeIntents.getPublication(sweep.writeIntentId)?.ledger.proof.value);
+  assert.equal(proof.selectedTransactionIds, selectedId);
+}
 
 export function compositionNode(id: string): Extract<RuntimeFlowNode, { kind: "transaction" }> {
   const node = descriptorRuntimeNodes(separationsDescriptor)
