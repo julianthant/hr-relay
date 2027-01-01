@@ -72,7 +72,7 @@ async function readBackChange(operation: AssistantTurnOperation, reading: Promis
 
 export type CheckedQueue = { revision?: number | undefined };
 type SendContext = Readonly<{ revision: number | undefined; spreadsheets: readonly string[]; worksheet?: AssistantWorksheetScope | undefined;
-  attachmentsLeftOut?: true | undefined; checked?: CheckedQueue; atPress?: Unresolved | undefined; onReceived?: () => void }>;
+  attachmentsLeftOut?: true | undefined; checked?: CheckedQueue; atPress?: Unresolved | undefined; onReceived?: () => void; receiptOnly?: true | undefined }>;
 
 type EnqueueContent = Omit<Enqueue['request'], 'conversationId' | 'expectedRevision' | 'messageId'>;
 
@@ -108,19 +108,23 @@ function forget({ pending, origins }: QueueTracking, messageId: string): void {
   origins.delete(messageId);
 }
 
+function earlierSend(previous: Unresolved | undefined, key: string, { atPress, receiptOnly }: Pick<SendContext, 'atPress' | 'receiptOnly'>) {
+  if (atPress?.receivedKey === key) throw alreadyReceived();
+  return receiptOnly === true && previous?.key !== key ? undefined : previous;
+}
 function createEnqueue(ctx: ControllerContext, tracking: QueueTracking, change: Change, served: ServedQueue) {
   const { pending, origins, unresolved } = tracking;
   return async (message: string, approvalMode: ApprovalMode, attachments: string[],
-    { revision, spreadsheets, worksheet, attachmentsLeftOut, checked = {}, atPress, onReceived }: SendContext
+    { revision, spreadsheets, worksheet, attachmentsLeftOut, checked = {}, atPress, onReceived, receiptOnly }: SendContext
       = { revision: served.displayedRevision(), spreadsheets: [] }): Promise<void> => {
     const { screen, subjectRef, origin } = ctx;
     const request = { message, approvalMode, ...(screen === undefined ? {} : { screen }), ...(subjectRef === undefined ? {} : { subjectRef }), ...(attachments.length === 0 ? {} : { attachments }),
       ...(worksheet === undefined ? {} : { worksheet }), ...(attachmentsLeftOut && { attachmentsLeftOut }) };
-    const previous = unresolved.current;
     const scope = worksheet === undefined ? undefined : [worksheet.kind, worksheet.libraryId, worksheet.sheetId, worksheet.rowIds];
     const key = JSON.stringify([message, attachments, spreadsheets, scope]);
-    if (atPress?.receivedKey === key) throw alreadyReceived();
+    const previous = earlierSend(unresolved.current, key, { atPress, receiptOnly });
     if (previous !== undefined) checked.revision = await resolveUnresolved(tracking, previous, key, served);
+    if (receiptOnly === true) return;
     const submitted = newEnqueue(ctx, request, { conversation: revision, queue: checked.revision });
     const { messageId } = submitted.request;
     unresolved.current = { operation: submitted, key };

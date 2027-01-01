@@ -68,6 +68,7 @@ function storedRows(path: string) {
     parkedWrites: () => read(`SELECT id, json_extract(payload_json, '$.taskId') AS task, json_extract(payload_json, '$.message') AS message,
       json_extract(payload_json, '$.authorityReason') AS reason FROM write_intents WHERE status = 'parked' ORDER BY rowid`)
       .map(row => ({ writeIntentId: String(row.id), task: String(row.task), message: String(row.message), reason: String(row.reason) })),
+    notificationStatus: (id: string) => read("SELECT status FROM notifications WHERE id=?", id)[0]?.status,
     writeAttempts: () => read("SELECT id, payload_json FROM write_attempts ORDER BY rowid"),
     writeIntents: () => read("SELECT id FROM write_intents").length,
     writes: () => read("SELECT json_extract(payload_json, '$.taskId') AS task, status, generation FROM write_intents ORDER BY rowid")
@@ -93,12 +94,22 @@ function assistantCatalogControls(controls: string, enabled: boolean) {
   return { assistantArgs, setAssistantCatalog };
 }
 
-export async function startDashboardJourneyProcess(cleanups: (() => Promise<void> | void)[],
-  fault: "journey" | "fail-run-insert" | "refuse-retry" | "assistant-models" = "journey", capturedAt?: string, workflowFixture?: "synthetic-onboarding") {
+export type PrepareJourney = (profile: Awaited<ReturnType<typeof createBoundProfileFixture>>) => void;
+
+async function prepareJourneyProfile(cleanups: (() => Promise<void> | void)[], prepare: PrepareJourney | undefined) {
   const profile = await createBoundProfileFixture();
   cleanups.push(() => profile.close());
+  prepare?.(profile);
   for (const name of ["package.json", "package-lock.json"]) copyFileSync(name, join(profile.workspace, name));
   await profile.closeController();
+  return profile;
+}
+
+export async function startDashboardJourneyProcess(cleanups: (() => Promise<void> | void)[],
+  fault: "journey" | "fail-run-insert" | "refuse-retry" | "assistant-models" = "journey", capturedAt?: string,
+  fixtures?: Readonly<{ workflow: "synthetic-onboarding" | undefined; prepare: PrepareJourney | undefined }>) {
+  const workflowFixture = fixtures?.workflow;
+  const profile = await prepareJourneyProfile(cleanups, fixtures?.prepare);
   const controls = mkdtempSync(join(tmpdir(), "relay-journey-"));
   cleanups.push(() => { rmSync(controls, { recursive: true, force: true }); });
   const loader = journeyLoader(controls, workflowFixture);
