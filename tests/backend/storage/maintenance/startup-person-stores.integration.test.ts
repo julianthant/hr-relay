@@ -341,7 +341,7 @@ async function withRecoveredWriter<T>(fixture: BoundFixture, profileId: string,
     signInBoundProfileFixture(machine);
     const admission = machine.profiles.admitProfile(profileId);
     try {
-      using writer = AuthorityDatabase.open(admission, { ...OPEN, path: fixture.path }, { clock });
+      using writer = AuthorityDatabase.open(admission, { ...OPEN, path: fixture.path }, { clock, credentials: boundProfileCredentials(admission) });
       return await work(writer, admission);
     } finally { admission.release(); }
   } finally { machine.release(); }
