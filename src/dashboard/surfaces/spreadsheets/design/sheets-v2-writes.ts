@@ -12,12 +12,13 @@ import { mappingHeadersOf, withSheetMapping } from './sheets-v2-dataset-model.js
 type Adapter = ReturnType<typeof createSpreadsheetWiringAdapter>;
 type Held = { importId: string; document: EditableWorkbook; tags: readonly string[]; running?: Promise<ImportOutcome> };
 type ShownTags = ReadonlyMap<string, readonly string[]>;
-type Writes = { held?: Held; queue: Promise<unknown>; edits: number; library: Map<string, Promise<unknown>>; tags: ShownTags; unclear: ReadonlySet<string>; listeners: Set<() => void> };
+type Writes = { held?: Held; queue: Promise<unknown>; edits: number; sentRefusals: WeakSet<EditableWorkbook>;
+  library: Map<string, Promise<unknown>>; tags: ShownTags; unclear: ReadonlySet<string>; listeners: Set<() => void> };
 const sessions = new WeakMap<Adapter, Writes>();
 function writesOf(adapter: Adapter): Writes {
   const known = sessions.get(adapter);
   if (known) return known;
-  const writes: Writes = { queue: Promise.resolve(), edits: 0, library: new Map(), tags: new Map(), unclear: new Set(), listeners: new Set() };
+  const writes: Writes = { queue: Promise.resolve(), edits: 0, sentRefusals: new WeakSet(), library: new Map(), tags: new Map(), unclear: new Set(), listeners: new Set() };
   sessions.set(adapter, writes);
   return writes;
 }
@@ -100,8 +101,13 @@ export function editMapping(
     let result: SpreadsheetSaveResult | undefined;
     if (canEdit() && latest?.document === document && draftHasUnsavedWork(latest)) {
       if (latest.phase === 'edited' && (latest.refused || latest.heldReason)) {
+        if (writes.sentRefusals.delete(document)) return { latest: mine === writes.edits };
         result = { state: 'refused', reason: latest.heldReason ?? 'Columns not saved, reopen this spreadsheet' };
       } else result = await adapter.save(id, document, canEdit);
+    }
+    if (result && result.state !== 'confirmed' && result.sent) {
+      const held = adapter.draft(id);
+      if (held?.phase === 'edited' && held.refused && held.document !== document) writes.sentRefusals.add(held.document);
     }
     return { result, latest: mine === writes.edits };
   });

@@ -3,6 +3,7 @@ import assert from 'node:assert/strict';
 import { act, createElement, useState } from 'react';
 import { afterEach, it, vi } from 'vitest';
 import { ViewNavigationContext, type ViewRoute } from '../../../../../src/dashboard/app/navigation/view-route-model.js';
+import { DashboardClientError } from '../../../../../src/dashboard/client/errors.js';
 import type { DashboardClient } from '../../../../../src/dashboard/client/index.js';
 import { ToastProvider, TooltipProvider } from '../../../../../src/dashboard/ds/ui.js';
 import { DashboardAccessContext } from '../../../../../src/dashboard/state/client-context-model.js';
@@ -344,39 +345,59 @@ function twoSheets() {
   return { ...document, sheets: [first, second] };
 }
 
-it.each([
-  { command: 'save', access: 'installed', alerts: ['Changed elsewhere, reopen this spreadsheet'] },
-  { command: 'copy', access: 'installed', alerts: ['Changed elsewhere, reopen this spreadsheet'] },
-  { command: 'save', access: 'sample', alerts: [] },
-  { command: 'copy', access: 'sample', alerts: [] },
-] as const)('reports a sent $command refusal after switching only with $access access', async ({ command, access, alerts }) => {
+async function sentRefusal(command: 'save' | 'copy', change: 'switch' | 'return' | 'edit' | 'sample', alerts: string[]) {
   const relay = await world.open();
   const { client } = relay;
   await client.readProfileSession();
   const original = await client.workbookCreate(twoSheets());
   const other = await client.workbookCreate({ ...newEditableWorkbook(), name: 'Other.xlsx' });
+  let received: unknown;
   const release = Promise.withResolvers<void>();
   const served = { ...client };
-  const save = vi.spyOn(served, 'workbookSave').mockImplementationOnce(async (...args) => {
-    await release.promise;
-    return client.workbookSave(...args);
-  });
-  const copy = vi.spyOn(served, 'workbookCopyMapping').mockImplementationOnce(async (...args) => {
-    await release.promise;
-    return client.workbookCopyMapping(...args);
-  });
+  const catalog = vi.spyOn(served, 'workbookCatalog');
+  const display = (name: string) => async () => (await client.workbookCatalog()).map(entry =>
+    entry.libraryId === original.libraryId ? { ...entry, name } : entry);
+  catalog.mockImplementation(display('First.xlsx'));
+  const hold = async (request: Promise<typeof original>) => {
+    try {
+      return await request;
+    } catch (error) {
+      received = error;
+      await release.promise;
+      throw error;
+    }
+  };
+  const save = vi.spyOn(served, 'workbookSave').mockImplementationOnce((...args) => hold(client.workbookSave(...args)));
+  const copy = vi.spyOn(served, 'workbookCopyMapping').mockImplementationOnce((...args) => hold(client.workbookCopyMapping(...args)));
   const select = await mount(served, original.libraryId);
+  await relay.waitFor(() => document.querySelector('[role="group"][aria-label="First.xlsx"] [data-mapping-field]'), 'the original workbook');
+  const newer = await client.workbookSave(original.libraryId, original.version, original.workbook);
   if (command === 'save') {
     await chooseMapping(relay, 'Employee ID column, Employee ID');
     await relay.waitFor(() => save.mock.calls[0], 'the sent save');
-    await chooseMapping(relay, 'Legal name column, Name');
   } else {
     await click(await relay.waitFor(() => named('Use for all 2 worksheets'), 'the copy control'));
     await relay.waitFor(() => copy.mock.calls[0], 'the sent copy');
   }
-  await select(other.libraryId, access);
+  const refusal = await relay.waitFor(() => received, 'the real client refusal');
+  assert.ok(refusal instanceof DashboardClientError);
+  assert.equal(refusal.kind, 'http');
+  assert.equal(refusal.code, 'WORKBOOK_VERSION_CONFLICT');
+  assert.deepEqual(notifications(), []);
+  if (command === 'save') await chooseMapping(relay, 'Legal name column, Name');
+  await select(other.libraryId, change === 'sample' ? 'sample' : 'installed');
   await relay.waitFor(() => document.querySelector('[role="group"][aria-label="Other.xlsx"] [aria-label="Preview"]'), 'the other workbook');
-  const newer = await client.workbookSave(original.libraryId, original.version, original.workbook);
+  if (change === 'return' || change === 'edit') {
+    catalog.mockImplementation(display('Renamed.xlsx'));
+    await click(named('Refresh catalog'));
+    await select(original.libraryId);
+    await relay.waitFor(() => document.querySelector('[role="group"][aria-label="Renamed.xlsx"] [aria-label="Preview"]'), 'the renamed workbook');
+    if (change === 'edit') {
+      await chooseMapping(relay, 'Employee ID column, not mapped', 'Employee ID');
+      assert.ok(field('Employee ID column, Employee ID'));
+    }
+  }
+  assert.deepEqual(notifications(), []);
   const sent = (command === 'save' ? save : copy).mock.results[0];
   assert.equal(sent.type, 'return');
   await act(async () => {
@@ -384,10 +405,30 @@ it.each([
     await assert.rejects(sent.value, { code: 'WORKBOOK_VERSION_CONFLICT' });
   });
   assert.deepEqual(notifications(), alerts);
+  assert.equal(document.querySelectorAll('[data-slot="toast"][role="alert"]:not([data-ending-style])').length, alerts.length);
   assert.equal(save.mock.calls.length, command === 'save' ? 1 : 0);
   assert.equal(copy.mock.calls.length, command === 'copy' ? 1 : 0);
   assert.deepEqual(await client.workbookOpen(original.libraryId), newer);
   assert.deepEqual(await client.workbookOpen(other.libraryId), other);
+  if (change === 'edit') {
+    assert.ok(field('Legal name column, not mapped'));
+    assert.match(document.querySelector('[data-column-save]')?.textContent ?? '', /Columns not saved/u);
+  }
+}
+
+it.each([
+  { command: 'save', change: 'switch', alerts: ['Save conflict for First.xlsx, reopen it'] },
+  { command: 'copy', change: 'switch', alerts: ['Copy conflict for First.xlsx, reopen it'] },
+  { command: 'save', change: 'return', alerts: ['Save conflict for First.xlsx, reopen it'] },
+  { command: 'copy', change: 'return', alerts: ['Copy conflict for First.xlsx, reopen it'] },
+  { command: 'save', change: 'edit', alerts: ['Save conflict for First.xlsx, reopen it'] },
+  { command: 'copy', change: 'sample', alerts: [] },
+] as const)('reports a sent $command refusal once for its original workbook after $change', async ({ command, change, alerts }) => {
+  await sentRefusal(command, change, [...alerts]);
+}, 180_000);
+
+it('keeps a sent save refusal silent after switching to sample access with a queued edit', async () => {
+  await sentRefusal('save', 'sample', []);
 }, 180_000);
 
 it.each(['save', 'copy'])('retires a %s waiting for a list on switch without dispatching or alerting', async command => {

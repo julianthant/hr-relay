@@ -3,8 +3,8 @@ import { closeDraft, copyMapping, dropImport, editMapping, changesUnavailable, i
 import { useToasts } from '../../../ds/primitives/toast-model.js';
 import type { useSpreadsheetWiringAdapter } from '../../../state/spreadsheet-wiring-adapter.js';
 import type { EditableWorkbook } from '../../../../rules/spreadsheets/workbook-io.js';
-import { fieldsOf, sheetOf, useImportDraft, type Field } from './sheets-v2-model.js';
-import { refusalSentence, workbookFailure } from './sheets-v2-sentences.js';
+import { fieldsOf, mappingDispatch, sheetOf, useImportDraft, type Field } from './sheets-v2-model.js';
+import { workbookFailure } from './sheets-v2-sentences.js';
 import type { SheetAccess } from './sheets-v2-access-model.js';
 import { MAX_WORKBOOK_FILE_BYTES, MAX_WORKBOOK_FILE_MEGABYTES } from '../../../../rules/spreadsheets/workbook-size.js';
 import { prepareSpreadsheetColumns } from '../../../../rules/spreadsheets/column-mapping.js';
@@ -18,7 +18,7 @@ export function additionalMappedFields(fields: readonly Field[], mappedKeys: rea
 
 type Wiring = ReturnType<typeof useSpreadsheetWiringAdapter>;
 export type Adapter = Wiring['adapter'];
-type ToastExtra = Readonly<{ key?: string }>;
+type ToastExtra = Readonly<{ key?: string; name?: string }>;
 export type SheetToasts = ReturnType<typeof useSheetToasts>;
 export function useSheetToasts() {
   const { toast } = useToasts();
@@ -153,32 +153,32 @@ function mappingUnavailable({ catalogReadFailed, catalogLoading, catalogRefreshi
   return undefined;
 }
 
-const CHANGED_ELSEWHERE = 'Changed elsewhere, reopen this spreadsheet';
-
-export function useOpenSheetActions(adapter: Adapter, openId: string | null, { setOpenId, access: { canMap, canEdit } }: SheetNavigation, toasts: SheetToasts) {
+export function useOpenSheetActions(adapter: Adapter, openId: string | null, { setOpenId, access }: SheetNavigation, toasts: SheetToasts) {
+  const { canMap } = access;
   const { added, failed } = toasts;
   const { back, resetBack, discardOnBack } = useBackNavigation(adapter, openId, setOpenId, toasts);
   const onMap = (worksheet: string, patch: Record<string, string | null> | null) => {
     if (!canMap() || !openId) return;
     if (patch !== null && mappingUnavailable(adapter.snapshot())) return;
     resetBack();
-    void editMapping(adapter, openId, { worksheet, patch, canEdit: canMap }).then(({ result, latest }) => {
-      if (result && result.state !== 'confirmed' && (canMap() ? latest : canEdit() && result.sent)) {
-        const held = adapter.draft(openId);
-        if (held?.phase === 'unconfirmed' && !result.sent) return;
-        const failure = held?.phase === 'edited' && held.refused ? 'Columns not saved, reopen this spreadsheet'
-          : held?.phase === 'edited' && held.heldReason ? held.heldReason : 'Could not save the columns, try again';
-        failed(refusalSentence(result.reason, { conflict: CHANGED_ELSEWHERE, failure }));
-      }
+    const dispatch = mappingDispatch(adapter, openId, access, failed);
+    void editMapping(adapter, openId, { worksheet, patch, canEdit: dispatch.ready }).then(({ result, latest }) => {
+      if (!result || result.state === 'confirmed' || (!latest && !result.sent)) return;
+      const held = adapter.draft(openId);
+      if (held?.phase === 'unconfirmed' && !result.sent) return;
+      const failure = held?.phase === 'edited' && held.refused ? 'Columns not saved, reopen this spreadsheet'
+        : held?.phase === 'edited' && held.heldReason ? held.heldReason : 'Could not save the columns, try again';
+      dispatch.refused('Save', result.reason, failure, result.sent);
     });
   };
   const onCopy = (worksheet: string) => {
     if (!canMap() || !openId) return;
-    void copyMapping(adapter, openId, worksheet, canMap).then(result => {
+    const dispatch = mappingDispatch(adapter, openId, access, failed);
+    void copyMapping(adapter, openId, worksheet, dispatch.ready).then(result => {
       if (result.state === 'confirmed') {
         if (canMap()) added('Columns copied');
-      } else if (canMap() ? adapter.draft(openId)?.phase !== 'unconfirmed' : canEdit() && result.sent) {
-        failed(refusalSentence(result.message, { conflict: CHANGED_ELSEWHERE, failure: 'Columns not copied, reopen this spreadsheet' }));
+      } else if (result.sent || adapter.draft(openId)?.phase !== 'unconfirmed') {
+        dispatch.refused('Copy', result.message, 'Columns not copied, reopen this spreadsheet', result.sent);
       }
     });
   };

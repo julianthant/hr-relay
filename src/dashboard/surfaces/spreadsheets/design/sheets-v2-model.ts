@@ -1,7 +1,9 @@
 import { useMemo, useRef, useState, useSyncExternalStore, type ChangeEvent, type RefObject, type SetStateAction } from 'react';
 import { useDashboardCommandBinding } from '../../../state/client-context-model.js';
 import type { WorkbookCompatibility, WorkbookLibraryEntry, WorkbookLibrarySyncStatus } from '../../../../models/dashboard/workbook-library.js';
-import { workbookFailure } from './sheets-v2-sentences.js';
+import { refusalSentence, workbookFailure } from './sheets-v2-sentences.js';
+import type { SheetAccess } from './sheets-v2-access-model.js';
+import { ERROR_CATALOG } from '../../../../models/failures/error-catalog.js';
 import { spreadsheetField } from '../../../../models/fields/workbook-fields.js';
 import type { ONBOARDING_ROSTER_FIELDS } from '../../../../models/workflows/onboarding/roster.js';
 import type { EditableWorkbook } from '../../../../rules/spreadsheets/workbook-io.js';
@@ -96,6 +98,25 @@ function reportReload(result: Exclude<ReconcileSaveResult, DiscardOffer>, { adde
   if (result.state === 'draft-retained') failed('Later column changes are still unsaved', { key });
   else if (result.state === 'confirmed') added('Column save confirmed', { key });
   else if (result.state === 'reloaded') added(`Opened library version ${result.version}`, { key });
+}
+
+export function mappingDispatch(adapter: Adapter, id: string, { canMap, canEdit }: SheetAccess, failed: SheetToasts['failed']) {
+  let name: string | undefined;
+  return {
+    ready: () => {
+      if (!canMap()) return false;
+      name = adapter.snapshot().catalog.find(entry => entry.libraryId === id)?.name;
+      return name !== undefined;
+    },
+    refused: (action: 'Save' | 'Copy', reason: string, failure: string, sent?: true) => {
+      if (canMap()) {
+        failed(refusalSentence(reason, { conflict: 'Changed elsewhere, reopen this spreadsheet', failure }));
+      } else if (sent && canEdit() && name !== undefined) {
+        const outcome = reason === ERROR_CATALOG.WORKBOOK_VERSION_CONFLICT.text ? 'conflict' : 'refused';
+        failed(`${action} ${outcome} for ${name}, reopen it`, { name });
+      }
+    },
+  };
 }
 
 export function useMappingReload(adapter: Adapter, openId: string | null, canEdit: () => boolean, toasts: SheetToasts) {

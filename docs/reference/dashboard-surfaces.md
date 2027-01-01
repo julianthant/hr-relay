@@ -1198,9 +1198,10 @@ available with write access. Field pickers return after readback confirms the sa
 Switching workbooks retires queued column edits and copies from the previous visit. Returning
 to the same workbook starts a new visit. A save already sent can finish its readback. Later
 edits stay in the draft with an unsaved notice until the operator edits again or discards them.
-When the first save is refused, the last queued edit shows the reason once. After a switch,
-Relay shows a refusal once for a sent save or copy while the same write access and dashboard
-authority apply. Retired edits and copies that never went out stay silent. If Relay confirms
+Each sent save or copy can show one refusal while the same write access and dashboard authority
+apply. After a switch, even on return, the toast names the action and the workbook as displayed
+at dispatch. A queued edit keeps the refusal on the draft without repeating the toast or
+resending the write. Retired edits and copies that never went out stay silent. If Relay confirms
 the first save after a lost reply, it keeps later edits unsaved and alerts the operator.
 If the library list disagrees with the open workbook, Relay holds edits and copies. Closing
 the workbook requests a fresh list so the operator can reopen it against the current revision.
