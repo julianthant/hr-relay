@@ -79,7 +79,7 @@ async function reportClient(relay: Awaited<ReturnType<typeof world.open>>, mode?
     const request = new URL(url);
     const headers = new Headers(init?.headers);
     headers.set("origin", relay.origin);
-    if (mode === "cancelled" && reads.length === 1 && request.pathname.endsWith("/population")) {
+    if (mode === "cancelled" && reads.length === 1 && reads[0] === "409" && request.pathname.endsWith("/population")) {
       pending = init?.signal;
       await gate.promise;
     }
@@ -91,7 +91,7 @@ async function reportClient(relay: Awaited<ReturnType<typeof world.open>>, mode?
     if (request.pathname.endsWith("/selected")) reads.push(String(response.status));
     if (request.pathname.endsWith("/population")) {
       assert.equal(request.searchParams.get("to"), today);
-      if (mode === "raced" && reads.length === 1) await unrelatedUpdate(relay.client);
+      if (mode === "raced" && reads.length === 1 && reads[0] === "409") await unrelatedUpdate(relay.client);
       reads.push(request.searchParams.get("from") ?? "");
     }
     return response;
@@ -116,11 +116,11 @@ it("refuses an old export before dispatch and after download when the live selec
     assert.notEqual(next.snapshot.token, previous.snapshot.token);
     await act(async () => {
       owner.accept(next, { browseToken: previous.snapshot.token });
-      const refused = assert.rejects(exportCsv(), stale);
+      assert.equal(current().exportCsv, exportCsv);
+      const refused = assert.rejects(current().exportCsv(), stale);
       download.resolve();
       await refused;
       await assertStaleDownload(held);
-      assert.equal(current().exportCsv, exportCsv);
     });
     assert.deepEqual(csvTokens, [previous.snapshot.token]);
     assert.equal(relay.stored.writeIntents(), 0);
@@ -144,7 +144,10 @@ async function retryHiddenLogs(relay: Awaited<ReturnType<typeof world.open>>, cu
   assert.match(section("Analytics runs").textContent ?? "", /Logs unavailable/u);
   const fresh = owner.snapshot().value;
   assert.ok(fresh);
-  await act(async () => { retry.focus(); retry.click(); });
+  await act(async () => {
+    retry.focus();
+    retry.click();
+  });
   await relay.waitFor(() => reads.length > recovered.length ? settled() : undefined, "unavailable Logs after Retry");
   assert.ok(current().owner === owner);
   assert.ok(owner.snapshot().value === fresh);
@@ -166,7 +169,10 @@ it.each(modes)("checks a stale workflow month once when the selection is %s", as
     await relay.waitFor(() => section("Workflows").querySelector("tbody button"), "workflow");
     const monthOption = section("Workflows").querySelector<HTMLInputElement>('input[value="Last 30 days"]');
     assert.ok(monthOption);
-    await act(async () => { monthOption.focus(); monthOption.click(); });
+    await act(async () => {
+      monthOption.focus();
+      monthOption.click();
+    });
     assert.ok(monthOption.checked && monthOption.matches(":focus"));
     const expand = await relay.waitFor(() => {
       const workflows = section("Workflows");
@@ -179,7 +185,10 @@ it.each(modes)("checks a stale workflow month once when the selection is %s", as
     reads.length = 0;
     const open = buttonsIn(section("Workflows")).find(button => button.textContent === "Open runs");
     assert.ok(open);
-    await act(async () => { open.focus(); open.click(); });
+    await act(async () => {
+      open.focus();
+      open.click();
+    });
     if (mode === "cancelled") {
       const pending = await relay.waitFor(pendingRefresh, "refresh started");
       const back = buttonsIn(document).find(button => button.textContent === "Analytics");
@@ -192,10 +201,13 @@ it.each(modes)("checks a stale workflow month once when the selection is %s", as
     } else if (mode === "changed" || mode === "raced") {
       const retry = await relay.waitFor(() => buttonsIn(document).find(button => button.textContent === "Retry"), "changed selection");
       assert.match(section("Analytics runs").textContent ?? "", /out of date/u);
-      assert.equal(section("Analytics runs").querySelector("tbody"), null);
+      assert.ok(section("Analytics runs").querySelector("tbody") === null);
       const refused = mode === "changed" ? ["409", month] : ["409", month, "409"];
       assert.deepEqual(reads, refused);
-      await act(async () => { retry.focus(); retry.click(); });
+      await act(async () => {
+        retry.focus();
+        retry.click();
+      });
       await relay.waitFor(() => section("Analytics runs").querySelectorAll("tbody tr").length === (mode === "changed" ? 2 : 1) || undefined, "explicit retry");
       assert.deepEqual(reads, [...refused, month, "200"]);
     } else {
@@ -211,7 +223,10 @@ it.each(modes)("checks a stale workflow month once when the selection is %s", as
       await relay.waitFor(() => csvTokens[0], "CSV response");
       assert.deepEqual(csvTokens, [previous.snapshot.token]);
       await unrelatedUpdate(relay.client);
-      await act(async () => { link.focus(); link.click(); });
+      await act(async () => {
+        link.focus();
+        link.click();
+      });
       const recovered = ["409", month, "200", "409", month, "200"];
       if (hidden) {
         await retryHiddenLogs(relay, current, reads, recovered);
