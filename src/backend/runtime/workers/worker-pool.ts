@@ -47,14 +47,20 @@ function readinessFailure(fact: WorkerExitFact) {
   return new WorkerPoolError("WORKER_EXITED", { cause });
 }
 
+function observedExit(record: MemberRecord, identity: Pick<WorkerExitFact, "code" | "signal" | "at">): WorkerExitFact {
+  if (record.setupRefusal !== undefined && (record.stopReason === "fault"
+    || record.stopping === undefined && identity.code === 1 && identity.signal === null)) {
+    return { ...identity, outcome: "setup-refused", failureCode: record.setupRefusal };
+  }
+  if (record.stopping !== undefined && !record.channelLost) {
+    return { ...identity, outcome: "stopped", ...(record.stopReason === undefined ? {} : { reason: record.stopReason }) };
+  }
+  return { ...identity, outcome: "crashed", ...(record.failureCode === undefined ? {} : { failureCode: record.failureCode }) };
+}
+
 async function onExit(pool: Pool, record: MemberRecord, code: number | null, signal: string | null): Promise<void> {
   const { at, refreshIdle, changed, deps } = pool;
-  const identity = { code, signal, at: at() };
-  const fact: WorkerExitFact = record.stopping !== undefined && !record.channelLost
-    ? { ...identity, outcome: "stopped", ...(record.stopReason === undefined ? {} : { reason: record.stopReason }) }
-    : record.setupRefusal !== undefined && code === 1 && signal === null
-      ? { ...identity, outcome: "setup-refused", failureCode: record.setupRefusal }
-      : { ...identity, outcome: "crashed", ...(record.failureCode === undefined ? {} : { failureCode: record.failureCode }) };
+  const fact = observedExit(record, { code, signal, at: at() });
   record.state = "exited";
   record.held = undefined;
   record.exit = { fact, state: "pending" };
@@ -231,7 +237,9 @@ function attachWorker(pool: Pool, record: MemberRecord): void {
   port.onWorkerMessage(raw => { receive(messages, record, raw); });
   record.timers.push(after(timeouts.readyMs, () => {
     if (record.state !== "starting") return;
-    const error = new WorkerPoolError("WORKER_START_TIMED_OUT", { detail: record.port.pid === undefined ? {} : { pid: record.port.pid } });
+    const error = record.setupRefusal === undefined
+      ? new WorkerPoolError("WORKER_START_TIMED_OUT", { detail: record.port.pid === undefined ? {} : { pid: record.port.pid } })
+      : new WorkerSetupRefusedError(record.setupRefusal);
     record.ready?.(error); record.ready = undefined;
     void escalate(pool, record, "fault", true);
   }, deps));
