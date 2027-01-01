@@ -2,6 +2,7 @@
 import assert from "node:assert/strict";
 import { act, createElement } from "react";
 import { afterEach, it, vi } from "vitest";
+import { ActivityPopulationSelectedRequestSchema, type ActivityPopulationSelection } from "../../../src/models/dashboard/activity.js";
 import { FrontendBootstrapWireSchema } from "../../../src/models/dashboard/bootstrap.js";
 import { DashboardApp } from "../../../src/dashboard/app/dashboard-app.js";
 import { createDashboardClient, type DashboardClient } from "../../../src/dashboard/client/index.js";
@@ -28,11 +29,11 @@ function visibility() {
   });
 }
 
-function observedClient(origin: string, read: (url: URL, forward: () => Promise<Response>, signal?: AbortSignal | null) => Promise<Response>) {
+function observedClient(origin: string, read: (url: URL, forward: () => Promise<Response>, init?: RequestInit) => Promise<Response>) {
   return createDashboardClient({ baseUrl: origin, fetchImpl: (url, init) => {
     const headers = new Headers(init?.headers);
     headers.set("origin", origin);
-    return read(new URL(url), () => fetch(url, { ...init, headers }), init?.signal);
+    return read(new URL(url), () => fetch(url, { ...init, headers }), init);
   } });
 }
 
@@ -233,6 +234,49 @@ function requireReply<Value>(reply: Reply<Value>, stage: string): Value {
   return reply.value;
 }
 
+type JourneyStore = Awaited<ReturnType<typeof world.open>>["stored"];
+type Position = ReturnType<JourneyStore["authorityPosition"]>;
+type Snapshot = ActivityPopulationSelection["snapshot"];
+
+function selectedRequest(init: RequestInit | undefined) {
+  assert.ok(init?.method === "POST" && typeof init.body === "string");
+  const parsed = ActivityPopulationSelectedRequestSchema.safeParse(JSON.parse(init.body));
+  assert.ok(parsed.success, "the selected Analytics request has the served wire shape");
+  return parsed.data;
+}
+
+type WireRead = { request: ReturnType<typeof selectedRequest>; beforeDispatch: Position; afterRefusal?: Position };
+
+function positionEvidence(position: Position | undefined, refreshed: Snapshot, submitted: Snapshot) {
+  if (position === undefined) return undefined;
+  return { generation: position.generation, cursor: position.cursor, matchesRefreshedSource: position.source === refreshed.sourceIdentity,
+    matchesClientSource: position.source === submitted.sourceIdentity };
+}
+
+function selectionEvidence(refreshed: Snapshot, submitted: Snapshot, wire: WireRead | undefined) {
+  const address = ({ from, to, authorityGeneration }: Snapshot) => ({ from, to, authorityGeneration });
+  return {
+    refreshed: address(refreshed), suppliedToClient: address(submitted),
+    clientSelectionMatchesRefreshed: submitted.token === refreshed.token,
+    clientSourceMatchesRefreshed: submitted.sourceIdentity === refreshed.sourceIdentity,
+    wire: wire === undefined ? undefined : {
+      from: wire.request.from, to: wire.request.to,
+      matchesRefreshedToken: wire.request.snapshot === refreshed.token,
+      matchesClientToken: wire.request.snapshot === submitted.token,
+      matchesClientBounds: wire.request.from === submitted.from && wire.request.to === submitted.to,
+    },
+    beforeDispatch: positionEvidence(wire?.beforeDispatch, refreshed, submitted),
+    afterRefusalResponse: positionEvidence(wire?.afterRefusal, refreshed, submitted),
+  };
+}
+
+function changedTables(store: JourneyStore, from: Position | undefined, to: Position | undefined) {
+  if (from === undefined || to === undefined) return undefined;
+  const tables = store.authorityTables(from.cursor, to.cursor);
+  const retainedEntries = tables.reduce((total, item) => total + item.entries, 0);
+  return { after: from.cursor, through: to.cursor, complete: retainedEntries === to.cursor - from.cursor, tables };
+}
+
 it.each(["default", "explicit"] as const)("keeps the active Analytics search when the date check holds the %s range", async range => {
   const relay = await world.open(undefined, "2026-12-22T18:30:00.000Z");
   const serverClock = await readFixtureClock(relay.client);
@@ -242,14 +286,22 @@ it.each(["default", "explicit"] as const)("keeps the active Analytics search whe
   const population: (string | null)[] = [], queries: (string | undefined)[] = [];
   const populationReads: ReadTrace<Awaited<ReturnType<DashboardClient["activityPopulation"]>>>[] = [];
   const selectedReads: ReadTrace<Awaited<ReturnType<DashboardClient["readActivityPopulation"]>>>[] = [];
+  const submitted: Snapshot[] = [], wireReads: WireRead[] = [];
   const terminal = new Set<string>();
   let settledWorkers = new Set<string>();
   let dayLive = false, sleep = false, dateReads = 0;
   let heldDateSignal: AbortSignal | null | undefined;
-  const observed = observedClient(relay.origin, async ({ pathname, searchParams }, forward, signal) => {
+  const observed = observedClient(relay.origin, async ({ pathname, searchParams }, forward, init) => {
     if (pathname === activityPath) population.push(searchParams.get("to"));
+    if (range === "explicit" && sleep && pathname === `${activityPath}/selected`) {
+      const wire: WireRead = { request: selectedRequest(init), beforeDispatch: relay.stored.authorityPosition() };
+      wireReads.push(wire);
+      const response = await forward();
+      if (response.status === 409) wire.afterRefusal = relay.stored.authorityPosition();
+      return response;
+    }
     if (pathname !== "/api/v1/bootstrap" || !sleep || ++dateReads !== 1) return forward();
-    heldDateSignal = signal;
+    heldDateSignal = init?.signal;
     if (await pendingDate.promise === "continue") return forward();
     return Response.json({ state: "error", code: "DASHBOARD_READ_FAILED", message: "Synthetic clock refusal", retryable: true }, { status: 503 });
   });
@@ -260,6 +312,7 @@ it.each(["default", "explicit"] as const)("keeps the active Analytics search whe
     },
     readActivityPopulation(selection, browse, signal) {
       queries.push(browse?.query);
+      submitted.push(selection.snapshot);
       return traceRead(observed.readActivityPopulation(selection, browse, signal), selectedReads);
     },
     subscribeDay(input) {
@@ -306,6 +359,7 @@ it.each(["default", "explicit"] as const)("keeps the active Analytics search whe
   sleep = true;
   const wall = Date.now.bind(Date);
   vi.spyOn(Date, "now").mockImplementation(() => wall() + 86_400_000);
+  const beforeWake = range === "explicit" ? relay.stored.authorityPosition() : undefined;
   try {
     await show("visible");
     await relay.waitFor(() => dateReads === 1 || undefined, "the held date read");
@@ -336,10 +390,19 @@ it.each(["default", "explicit"] as const)("keeps the active Analytics search whe
         stage = "selected reply";
         const selected = selectedRead.reply;
         if (selected === undefined) return undefined;
+        const clientSelection = submitted[browsesBefore], wire = wireReads[0];
+        const evidence = selectionEvidence(refreshed.snapshot, clientSelection, wire);
         if ("error" in selected) {
-          const generation = String(refreshed.snapshot.authorityGeneration), stored = String(relay.stored.authorityGeneration());
-          throw new Error(`Explicit Analytics selected read refused, population generation ${generation}, store generation ${stored}`, { cause: selected.error });
+          const change = {
+            beforeWake: positionEvidence(beforeWake, refreshed.snapshot, clientSelection),
+            wakeThroughDispatch: changedTables(relay.stored, beforeWake, wire?.beforeDispatch),
+            dispatchThroughRefusal: changedTables(relay.stored, wire?.beforeDispatch, wire?.afterRefusal),
+          };
+          throw new Error(`Explicit Analytics selected read refused: ${JSON.stringify({ ...evidence, change })}`, { cause: selected.error });
         }
+        assert.equal(wireReads.length, 1);
+        assert.ok(evidence.clientSelectionMatchesRefreshed && evidence.clientSourceMatchesRefreshed);
+        assert.ok(evidence.wire?.matchesRefreshedToken && evidence.wire.matchesClientToken && evidence.wire.matchesClientBounds);
         assert.ok(selected.value.selection.snapshot.token === refreshed.snapshot.token, "the selected reply matches the refreshed population");
         assert.equal(selected.value.browse?.identity.browse.query, first);
         assert.equal(selected.value.browse?.total, 2);
