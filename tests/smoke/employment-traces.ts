@@ -134,10 +134,9 @@ export async function failHireRead({ dashboard, seeded, page, failures }: TraceF
   expect(seeded.scripted.writes()).toHaveLength(0);
 }
 
-type SignerFailure = "I9_AUDIT_INCONCLUSIVE" | "I9_SEARCH_INCOMPLETE_RECORD";
 const AUDIT_REASON = "The I-9 audit did not establish whether Section 2 was signed. No profile was created.";
 
-async function failSigner(fixtures: TraceFixtures, code: SignerFailure, reason: string) {
+async function failSigner(fixtures: TraceFixtures, code: I9LookupError["code"], reason: string) {
   const { request, runId, row } = await onboardingStarted(fixtures);
   const run = await fixtures.seeded.scripted.drive(runId);
   expect(run.position).toEqual({ at: "step", nodeId: "crm-source" });
@@ -158,7 +157,7 @@ async function failSigner(fixtures: TraceFixtures, code: SignerFailure, reason: 
   }
   const { title, lastCompleted } = failure.payload.value.display;
   if (lastCompleted === undefined) throw new Error("Expected a completed step before the signer failure");
-  return { request, runId, row, rowRevision, title, lastCompleted };
+  return { request, runId, row, rowRevision, title };
 }
 
 async function openSignerLogs({ dashboard, page }: Pick<TraceFixtures, "dashboard" | "page">, { row, runId }: Awaited<ReturnType<typeof failSigner>>) {
@@ -167,7 +166,7 @@ async function openSignerLogs({ dashboard, page }: Pick<TraceFixtures, "dashboar
   await dashboard.expectRunOpen(runId);
 }
 
-export function retryHireSigner(code: SignerFailure, reason: string) {
+export function retryHireSigner(code: I9LookupError["code"], reason: string) {
   return async ({ dashboard, seeded, page, failures }: TraceFixtures) => {
     const failed = await failSigner({ dashboard, seeded, page, failures }, code, reason);
     const { request, runId, rowRevision, title } = failed;
@@ -219,7 +218,7 @@ export function signerFallback(variant: "unverified" | "older") {
     if (variant === "unverified") {
       await expect(card.getByRole("heading", { name: failed.title, exact: true })).toBeVisible();
       await expect(card.getByText("While trying to")).toHaveCount(0);
-      await expect(card.getByText(`Last completed · ${failed.lastCompleted}`, { exact: true })).toBeVisible();
+      await expect(card.getByText(/^Last completed · /u)).toHaveCount(0);
     }
     await expect(card).not.toContainText(AUDIT_REASON);
     await expect(card).not.toContainText(WITHHELD_SIGNER);

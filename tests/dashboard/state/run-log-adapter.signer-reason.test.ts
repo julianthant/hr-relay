@@ -61,7 +61,7 @@ describe("signer failure reasons in Logs", () => {
     assert.equal(card.querySelector(".log-attempted") === null, true);
     assert.doesNotMatch(card.textContent ?? "", /While trying to/u);
     assert.equal(card.textContent?.split(SIGNER_DISPLAY.title).length, display ? 2 : 1);
-    assert.equal(card.querySelector(".log-last-completed")?.textContent, display && "Last completed · Check UCPath duplicate identity");
+    assert.equal(card.querySelector(".log-last-completed") === null, true);
     assert.doesNotMatch(card.innerHTML, /No profile was created|No changes were made|Retry step|Section 2 was signed|Synthetic Withheld Signer|SYNTHETIC-I9-PROFILE/u);
   });
 });
