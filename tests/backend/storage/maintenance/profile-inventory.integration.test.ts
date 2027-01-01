@@ -95,8 +95,10 @@ it("requires the issued receiver before reading a stopped browser facet and resu
     finally { writeFileSync(intent, bytes); }
     const pending = source.browserPlan();
     assert.ok(pending);
-    assert.equal(pending.roots[0]?.native?.phase, "probing");
-    assert.equal(pending.roots[0]?.launch.state, "unknown");
+    const first = pending.roots[0];
+    assert.ok(first?.native);
+    assert.equal(first.native.phase, "probing");
+    assert.equal(first.launch.state, "unknown");
     let reads = 0;
     const borrowed = new Proxy(admission, {
       get(target, key): unknown {
@@ -126,11 +128,14 @@ it("requires the issued receiver before reading a stopped browser facet and resu
     assert.equal(profileReservations.has(directory), false);
     assert.deepEqual(probes, [directory]);
     const recovered = source.browserPlan();
-    assert.equal(recovered?.revision, pending.revision + 2);
-    assert.equal(recovered?.roots[0]?.launch.launchId, pending.roots[0]?.launch.launchId);
-    assert.equal(recovered?.roots[0]?.launch.state, "closed");
-    assert.equal(recovered?.roots[0]?.native?.launchId, pending.roots[0]?.native?.launchId);
-    assert.equal(recovered?.roots[0]?.native?.phase, "observed");
+    assert.ok(recovered);
+    assert.equal(recovered.revision, pending.revision + 2);
+    const resumed = recovered.roots[0];
+    assert.ok(resumed?.native);
+    assert.equal(resumed.launch.launchId, first.launch.launchId);
+    assert.equal(resumed.launch.state, "closed");
+    assert.equal(resumed.native.launchId, first.native.launchId);
+    assert.equal(resumed.native.phase, "observed");
   } finally {
     owned?.release();
     await f.close();
