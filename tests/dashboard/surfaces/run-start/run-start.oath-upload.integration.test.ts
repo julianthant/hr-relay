@@ -75,6 +75,7 @@ it("holds New hire at review and restores the live default only for an all-Rehir
   assert.deepEqual([count(reason), count(stop), count("Ready to start"), count("Start live run")], [1, 1, 0, 0]);
   const start = buttonsIn(document).find(button => button.closest('[role="dialog"]') && button.textContent === "Start run");
   assert.ok(start?.disabled);
+  assert.equal(count("Turn on Dry run to start"), 1);
   await act(async () => {
     start.click();
     document.body.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", bubbles: true, cancelable: true }));

@@ -23,6 +23,8 @@ afterEach(async () => {
 const REASON = "Oath Upload requires a dry run";
 const STOP = "Stops before signer Save and inquiry submission";
 const UNSUPPORTED = "Cannot verify how this workflow can start";
+const START_HINT = "Turn on Dry run to start";
+const RERUN_HINT = "Use Start run for a dry run";
 const SAMPLE = "Sample dashboard is read-only.";
 
 assert.ok(descriptor?.surfaces.inputRun);
@@ -82,6 +84,9 @@ it("explains the hold on Input and at review, then starts only the chosen dry ru
 
   await review();
   assert.deepEqual([times(REASON), times(STOP)], [1, 1]);
+  assert.equal(times(START_HINT), 1);
+  const note = document.getElementById(dryRunSwitch().getAttribute("aria-describedby") ?? "");
+  assert.equal(note?.textContent, `${REASON}. ${STOP}`);
   assert.equal(dryRunSwitch().checked, false);
   assert.deepEqual([dialog.disabled("Start run"), offersLive()], [true, false]);
   await dialog.press("Start run");
@@ -89,6 +94,7 @@ it("explains the hold on Input and at review, then starts only the chosen dry ru
   assert.deepEqual([plans, commands], [[], []]);
 
   await dialog.press("Dry run");
+  assert.equal(times(START_HINT), 0);
   assert.equal(document.activeElement === dryRunSwitch(), true);
   assert.equal(dialog.disabled("Start dry run"), false);
 
@@ -131,6 +137,7 @@ it.each([true, false])("stops a live rerun before any request and shows the prev
   const { dialog, plans, commands, warningChecks, times } = await open(held, { rerun: { dryRun: false, inOneClick } });
   await settleLong();
   assert.deepEqual([times(REASON), times(STOP)], [1, 1]);
+  assert.equal(times(RERUN_HINT), 1);
   const action = inOneClick ? "Start run" : "Next";
   assert.equal(dialog.stage(), inOneClick ? "Start" : "Steps");
   assert.deepEqual([dialog.disabled(action), offersLive()], [true, false]);
@@ -141,6 +148,7 @@ it.each([true, false])("stops a live rerun before any request and shows the prev
 
 it("reruns a held dry run and shows where it stops at both stages", async () => {
   const { dialog, plans, commands, times } = await open(held, { rerun: { dryRun: true, inOneClick: false } });
+  assert.equal(times(RERUN_HINT), 0);
   assert.deepEqual([times(REASON), times(STOP)], [1, 1]);
   await dialog.press("Next");
   await settleAll();
@@ -258,6 +266,7 @@ it("keeps the sample and spreadsheet explanations separate from the hold", async
   const { dialog, plans, commands, times, review } = await open(held, { access: "sample" });
   assert.deepEqual([times(REASON), alerts()], [1, []]);
   await review();
+  assert.equal(times(START_HINT), 0);
   assert.deepEqual([times(REASON), alerts()], [1, [SAMPLE]]);
   await dialog.press("Dry run");
   assert.deepEqual([times(REASON), alerts()], [1, [SAMPLE]]);
@@ -274,6 +283,7 @@ it.each([false, true])("refuses an unverified rerun even with dry run support, s
   const workflow: RunStartWorkflow = { ...typed, launchHold: { state: "unverified", supportsDryRun: true, reason: UNSUPPORTED } };
   const { dialog, plans, commands, times } = await open(workflow, { rerun: { dryRun, inOneClick: true } });
   await settleLong();
+  assert.equal(times(RERUN_HINT), 0);
   assert.deepEqual([times(UNSUPPORTED), times(STOP), offersLive()], [1, 0, false]);
   assert.equal(dialog.disabled("Start run"), true);
   assert.equal(await dialog.enter({ on: document.body }), false);
