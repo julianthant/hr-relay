@@ -98,7 +98,7 @@ function useActivityBrowse(range: ActivityRange, browse: ActivityBrowse | null, 
       void browseResource.read(read, "DASHBOARD_READ_FAILED", undefined, { signal: controller.signal, current }).then(value => {
         if (!current()) return;
         settle(value.data);
-        if (value.selection !== selection && value.data.state === "loaded") {
+        if (value.selection !== selection) {
           retainPopulation(client, { owner, rangeKey }, selection, value.selection);
           resource.accept(value.selection, { browseToken: token });
         }

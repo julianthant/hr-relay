@@ -42,21 +42,22 @@ async function unrelatedUpdate(client: ReturnType<typeof createDashboardClient>)
   assert.equal(result.state, "applied");
 }
 
-async function mountReport(client: ReturnType<typeof createDashboardClient>, today: string) {
+async function mountReport(client: ReturnType<typeof createDashboardClient>, today: string, hidden = false) {
   let wire: ReturnType<typeof useActivityWiring>;
+  const workflowSources = hidden ? { "person-lookup": "hidden" as const } : undefined;
   function useReport(...inputs: Parameters<typeof useActivityWiring>) {
     wire = useActivityWiring(...inputs);
     return wire;
   }
   function Page() {
     const [range, onRange] = useState("");
-    return createElement(ActivityReport, { client, today, range, onRange, useReport });
+    return createElement(ActivityReport, { client, today, range, onRange, useReport, workflowSources });
   }
   await screen.mountSurface(client, createElement(TooltipProvider, null, createElement(Page)));
   return () => wire;
 }
 
-const modes = ["unchanged", "changed", "cancelled", "raced"] as const;
+const modes = ["unchanged", "changed", "cancelled", "raced", "unchanged with hidden Logs"] as const;
 const stale = { code: "ACTIVITY_SNAPSHOT_STALE_OR_SELECTION_MISMATCH", kind: "protocol" };
 
 async function assertStaleDownload(held: Promise<unknown>) {
@@ -129,6 +130,28 @@ it("refuses an old export before dispatch and after download when the live selec
   }
 }, 180_000);
 
+async function retryHiddenLogs(relay: Awaited<ReturnType<typeof world.open>>, current: Awaited<ReturnType<typeof mountReport>>, reads: string[], recovered: string[]) {
+  const { owner } = current();
+  const settled = () => {
+    const { browse, pending, exportReady } = current();
+    if (pending || !exportReady || browse?.state !== "unavailable") return undefined;
+    return buttonsIn(section("Analytics runs")).find(button => button.textContent === "Retry");
+  };
+  const retry = await relay.waitFor(settled, "unavailable Logs after refresh");
+  assert.deepEqual(reads, recovered);
+  assert.equal(current().pending, false);
+  assert.deepEqual(current().browse, { state: "unavailable", reason: "Logs unavailable" });
+  assert.match(section("Analytics runs").textContent ?? "", /Logs unavailable/u);
+  const fresh = owner.snapshot().value;
+  assert.ok(fresh);
+  await act(async () => { retry.focus(); retry.click(); });
+  await relay.waitFor(() => reads.length > recovered.length ? settled() : undefined, "unavailable Logs after Retry");
+  assert.ok(current().owner === owner);
+  assert.ok(owner.snapshot().value === fresh);
+  assert.equal(current().pending, false);
+  assert.equal(current().exportReady, true);
+}
+
 it.each(modes)("checks a stale workflow month once when the selection is %s", async mode => {
   const relay = await world.open();
   const run = async () => relay.ends(await relay.start("person-lookup", {
@@ -137,8 +160,9 @@ it.each(modes)("checks a stale workflow month once when the selection is %s", as
   await run();
   const { client, today, reads, gate, download, csvTokens, pendingRefresh } = await reportClient(relay, mode);
   const month = shiftDate(today, -29);
+  const hidden = mode === "unchanged with hidden Logs";
   try {
-    const current = await mountReport(client, today);
+    const current = await mountReport(client, today, hidden);
     await relay.waitFor(() => section("Workflows").querySelector("tbody button"), "workflow");
     const monthOption = section("Workflows").querySelector<HTMLInputElement>('input[value="Last 30 days"]');
     assert.ok(monthOption);
@@ -176,7 +200,9 @@ it.each(modes)("checks a stale workflow month once when the selection is %s", as
       assert.deepEqual(reads, [...refused, month, "200"]);
     } else {
       const link = await relay.waitFor(() => document.querySelector<HTMLElement>('[aria-label^="Open run for "]'), "Runs");
-      assert.equal(document.activeElement, section("Analytics runs").querySelector("h2"));
+      const heading = section("Analytics runs").querySelector("h2");
+      assert.ok(heading);
+      assert.ok(document.activeElement === heading);
       assert.deepEqual(reads, ["409", month, "200"]);
       const { owner, exportCsv } = current();
       const previous = owner.snapshot().value;
@@ -186,17 +212,26 @@ it.each(modes)("checks a stale workflow month once when the selection is %s", as
       assert.deepEqual(csvTokens, [previous.snapshot.token]);
       await unrelatedUpdate(relay.client);
       await act(async () => { link.focus(); link.click(); });
-      const logs = await relay.waitFor(() => document.querySelector('[aria-label="Selected run logs"]'), "Logs");
-      assert.equal(document.activeElement, logs);
-      assert.deepEqual(reads, ["409", month, "200", "409", month, "200"]);
+      const recovered = ["409", month, "200", "409", month, "200"];
+      if (hidden) {
+        await retryHiddenLogs(relay, current, reads, recovered);
+        recovered.push("200");
+      } else {
+        const logs = await relay.waitFor(() => document.querySelector('[aria-label="Selected run logs"]'), "Logs");
+        assert.ok(logs);
+        assert.ok(document.activeElement === logs);
+      }
+      assert.deepEqual(reads, recovered);
+      assert.ok(current().owner === owner);
       const replacement = owner.snapshot().value;
       assert.ok(replacement);
+      assert.ok(replacement.snapshot.authorityGeneration > previous.snapshot.authorityGeneration);
       assert.notEqual(replacement.snapshot.token, previous.snapshot.token);
       download.resolve();
       await assertStaleDownload(held);
       await current().exportCsv();
       assert.deepEqual(csvTokens, [previous.snapshot.token, replacement.snapshot.token]);
-      assert.deepEqual(reads, ["409", month, "200", "409", month, "200"]);
+      assert.deepEqual(reads, recovered);
     }
     assert.equal(relay.stored.writeIntents(), 0);
   } finally {
