@@ -45,6 +45,5 @@ export interface ArtifactSinkProjectionRequest {
 export interface ArtifactSink {
   readonly sinkId: string;
   writerLockPath(row: ArtifactOutboxStorageRecord): Promise<string>;
-  /** Publishes the row and returns its verified content hash. */
   project(request: ArtifactSinkProjectionRequest): Promise<Readonly<{ contentSha256: Fingerprint; artifact: ArtifactRef }>>;
 }
