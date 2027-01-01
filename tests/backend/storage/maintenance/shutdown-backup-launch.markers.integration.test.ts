@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { once } from "node:events";
-import { existsSync, mkdtempSync, readFileSync, readdirSync, realpathSync, rmSync, statSync, writeFileSync } from "node:fs";
+import { chmodSync, existsSync, mkdtempSync, readFileSync, readdirSync, realpathSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
@@ -65,7 +65,11 @@ it.each([
   { next: "pending", eligible: true },
   { next: "stopping", eligible: false },
   { next: "malformed", eligible: undefined },
-] as const)("rechecks $next debt replaced during a launcher read", async ({ next, eligible }) => {
+  { next: "removed", eligible: false },
+  { next: "removed early", eligible: false },
+  { next: "replaced early", eligible: true },
+  { next: "permissive early", eligible: undefined },
+] as const)("rechecks $next debt during a launcher read", async ({ next, eligible }) => {
   const workspace = realpathSync(mkdtempSync(join(tmpdir(), "shutdown-publication-read-")));
   const lifetime = await RuntimeLifetimeLock.acquire(0);
   const admission = acquireEntrypointAdmission(workspace, "exclusive", lifetime);
@@ -74,24 +78,42 @@ it.each([
   const people = ["00000000-0000-4000-8000-000000000001"];
   const bytes = next === "malformed" ? "{" : JSON.stringify({ people, ...(next === "stopping" ? { stopping: true } : {}) });
   try {
-    writePendingShutdownBackup(workspace, people, next === "pending" ? true : undefined);
+    writePendingShutdownBackup(workspace, people, true);
     assert.equal(existsSync(stage), false);
-    let published = false;
-    const status = fileIdentity.fileStatus;
-    using _status = vi.spyOn(fileIdentity, "fileStatus").mockImplementation((target, absent?: true) => {
-      if (!published && target === path && absent === undefined) {
-        lifetime.assertHeld();
-        published = true;
+    let published = false, pathReads = 0;
+    const early = next.endsWith(" early");
+    const original = fileIdentity.fileStatus(path);
+    const publish = () => {
+      lifetime.assertHeld();
+      published = true;
+      if (next.startsWith("removed")) rmSync(path);
+      else {
         privatePaths.writePrivateStage(stage, Buffer.from(bytes));
         privatePaths.replacePrivateFile(stage, path);
+        if (next === "permissive early") chmodSync(path, 0o644);
       }
+    };
+    const status = fileIdentity.fileStatus;
+    using _status = vi.spyOn(fileIdentity, "fileStatus").mockImplementation((target, absent?: true) => {
+      if (!early && target === path && ++pathReads === 2) publish();
       return absent ? status(target, true) : status(target);
     });
-    if (eligible === undefined) assert.throws(() => shutdownBackupPendingBeforeLock(workspace), SyntaxError);
+    const descriptorStatus = fileIdentity.descriptorStatus;
+    using _descriptor = vi.spyOn(fileIdentity, "descriptorStatus").mockImplementation(descriptor => {
+      const opened = descriptorStatus(descriptor);
+      if (early && !published && opened.dev === original.dev && opened.ino === original.ino) {
+        publish();
+        return descriptorStatus(descriptor);
+      }
+      return opened;
+    });
+    if (next === "malformed") assert.throws(() => shutdownBackupPendingBeforeLock(workspace), SyntaxError);
+    else if (next === "permissive early") assert.throws(() => shutdownBackupPendingBeforeLock(workspace), /permissions or identity are invalid/u);
     else assert.equal(shutdownBackupPendingBeforeLock(workspace), eligible);
     assert.equal(published, true);
     assert.equal(existsSync(stage), false);
-    assert.equal(readFileSync(path, "utf8"), bytes);
+    if (next.startsWith("removed")) assert.equal(existsSync(path), false);
+    else assert.equal(readFileSync(path, "utf8"), bytes);
   } finally {
     admission.release();
     await lifetime.close();

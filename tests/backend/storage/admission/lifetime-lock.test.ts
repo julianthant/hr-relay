@@ -1,9 +1,14 @@
 import { AuthoritySourceClosureUnprovedError } from "../../../../src/backend/storage/source-closure.js";
 import assert from "node:assert/strict";
 import { ChildProcess } from "node:child_process";
-import { realpathSync } from "node:fs";
+import { mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import { createServer, Server } from "node:net";
-import { afterEach, it, vi } from "vitest";
+import { afterEach, it, onTestFinished, vi } from "vitest";
+import { rebuildRuntimeIsolation } from "../../../../src/backend/app/config/runtime-isolation.js";
+import { noteWorkspaceStop } from "../../../../src/backend/app/bootstrap/workspace-stop.js";
+import * as privatePaths from "../../../../src/backend/storage/private-path.js";
 import { assertOfflineMaintenanceOperation, isOfflineMaintenanceOperationActive, offlineMaintenanceWorkspace,
   OfflineMaintenanceOperationUnavailableError, RuntimeLifetimeLock, RuntimeLifetimeLockReleasedError,
   WorkerRuntimeLifetimeLock, type OfflineMaintenanceOperation } from "../../../../src/backend/storage/admission/lifetime-lock.js";
@@ -338,4 +343,35 @@ it("propagates a listener close error after one held retirement without repeatin
   f.lock.assertHeld();
   assert.equal(retirements, 1);
   assert.equal(close.mock.calls.length, 1);
+});
+
+it.each(["close", "abandon"] as const)("retains listener custody when stop marker retirement cannot prove descriptor closure during %s", async mode => {
+  const fixture = await heldLock();
+  const workspace = realpathSync(mkdtempSync(join(tmpdir(), "synthetic-stop-retirement-")));
+  onTestFinished(() => rmSync(workspace, { recursive: true, force: true }));
+  const control = join(workspace, ".tracker", "control");
+  mkdirSync(control, { recursive: true, mode: 0o700 });
+  mkdirSync(join(workspace, rebuildRuntimeIsolation.stateRoot), { recursive: true, mode: 0o700 });
+  writeFileSync(join(control, "installation.json"), "{}", { mode: 0o600 });
+  const report = vi.fn();
+  const retire = noteWorkspaceStop(workspace, report);
+  assert.ok(retire);
+  const failure = new AuthoritySourceClosureUnprovedError([new Error("synthetic descriptor close")]);
+  using flush = vi.spyOn(privatePaths, "fsyncPath").mockImplementation(() => { throw failure; });
+  fixture.lock.onBeforeListenerClose(retire);
+  const child = new ChildProcess();
+  if (mode === "abandon") {
+    Object.defineProperty(child, "connected", { value: true });
+    Object.defineProperty(child, "send", { value: (_message: unknown, _handle: unknown, sent: (error: null) => void) => sent(null) });
+    await fixture.lock.share(child);
+  }
+  const drainFailure = new Error("synthetic worker close");
+  for (let attempt = 0; attempt < 2; attempt++) {
+    await assert.rejects(mode === "close" ? fixture.lock.close() : fixture.lock.abandonUnexitedChildren(drainFailure), error => error === failure);
+    fixture.lock.assertHeld();
+  }
+  assert.equal(fixture.closes(), 0);
+  assert.equal(flush.mock.calls.length, 1);
+  assert.equal(report.mock.calls.length, 0);
+  if (mode === "abandon") child.emit("close", 0, null);
 });

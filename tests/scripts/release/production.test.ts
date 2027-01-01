@@ -5,10 +5,9 @@ import { dirname, join, resolve } from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { applicationDataWorkspace, rebuildRuntimeIsolation } from "../../../src/backend/app/config/runtime-isolation.js";
 import { backendBundle } from "../../../scripts/dev/relay-start.js";
-import { activeProductionWorkspace as active, captureCheckoutLauncher, installCheckout, mockProductionLaunch,
-  productionFetch, productionProofCommands, releaseRepository, syntheticProductionQuit } from "../../support/fixtures/release/production.js";
+import { activeProductionWorkspace as active, captureCheckoutLauncher, installCheckout, mockProductionLaunch, productionFetch, productionProofCommands, releaseRepository, syntheticProductionQuit } from "../../support/fixtures/release/production.js";
 import { syntheticBoundBuild, syntheticLauncherLock } from "../../support/fixtures/release/launcher-build.js";
-import { holdSyntheticShutdown } from "../../support/fixtures/release/stopped-control.js";
+import { holdSyntheticShutdown, syntheticAbandonedShutdownStage } from "../../support/fixtures/release/stopped-control.js";
 import * as sessions from "../../../scripts/release/production-session.js";
 import { productionRelease } from "../../../scripts/release/production.js";
 import * as quitProcesses from "../../../scripts/release/production-processes.js";
@@ -18,17 +17,12 @@ import { acquireRuntimeLifetimeLock } from "../../../src/backend/storage/admissi
 const pause = vi.hoisted(() => vi.fn((ms: number) => ms === 5000 ? Promise.withResolvers<void>().promise : Promise.resolve()));
 vi.mock("node:timers/promises", async original => ({ ...await original<typeof import("node:timers/promises")>(), setTimeout: pause }));
 const pending = vi.hoisted(() => vi.fn<(workspace: string) => boolean>(() => false));
-vi.mock("../../../src/backend/storage/maintenance/shutdown-markers.js", async original => ({
-  ...await original<typeof import("../../../src/backend/storage/maintenance/shutdown-markers.js")>(), shutdownBackupPendingBeforeLock: pending,
-}));
+vi.mock("../../../src/backend/storage/maintenance/shutdown-markers.js", async original => ({ ...await original<typeof import("../../../src/backend/storage/maintenance/shutdown-markers.js")>(), shutdownBackupPendingBeforeLock: pending }));
 vi.mock("../../../src/backend/storage/admission/release-control.js", () => ({ assertStoppedReleaseControl: vi.fn() }));
 vi.mock("playwright", () => ({ chromium: { launch: vi.fn() } }));
-vi.mock("node:child_process", async importOriginal => ({ ...await importOriginal<typeof import("node:child_process")>(),
-  execFileSync: vi.fn(), fork: vi.fn(), spawn: vi.fn(), spawnSync: vi.fn() }));
-vi.mock("node:os", async importOriginal => ({ ...await importOriginal<typeof import("node:os")>(), homedir: vi.fn(), userInfo: () => ({ homedir: homedir() }),
-}));
-vi.mock("../../../src/backend/app/config/runtime-isolation.js", async original => ({ ...await original<typeof import("../../../src/backend/app/config/runtime-isolation.js")>(),
-  applicationDataWorkspace: vi.fn() }));
+vi.mock("node:child_process", async original => ({ ...await original<typeof import("node:child_process")>(), execFileSync: vi.fn(), fork: vi.fn(), spawn: vi.fn(), spawnSync: vi.fn() }));
+vi.mock("node:os", async original => ({ ...await original<typeof import("node:os")>(), homedir: vi.fn(), userInfo: () => ({ homedir: homedir() }) }));
+vi.mock("../../../src/backend/app/config/runtime-isolation.js", async original => ({ ...await original<typeof import("../../../src/backend/app/config/runtime-isolation.js")>(), applicationDataWorkspace: vi.fn() }));
 vi.mock("../../../src/backend/storage/admission/lifetime-lock.js", async importOriginal => ({ ...await importOriginal<typeof import("../../../src/backend/storage/admission/lifetime-lock.js")>(),
   acquireRuntimeLifetimeLock: vi.fn() }));
 const privateDiagnostic = "private\ndiagnostic", temporaries: string[] = [];
@@ -378,20 +372,25 @@ it("waits without custody for a stopped backup and refuses publication at ten mi
   expect(operations).not.toContain("lock");
   expect(report).not.toHaveBeenCalledWith(expect.stringContaining("Published "));
 });
-it.each(["publication", "recovery", "held recovery"])("refuses invalid pending evidence before %s", async phase => {
-  const { release, operations, report, before, checkout } = failedRelease(true, {
+it.each(["publication", "recovery", "held recovery", "abandoned stage"])("refuses invalid pending evidence before %s", async phase => {
+  const { release, operations, report, before, checkout, workspace: releaseWorkspace, publish } = failedRelease(true, {
     ...(phase === "held recovery" ? { failedBuilds: ["attempted"] as const } : {}),
   });
-  const workspace = join(checkout, "synthetic-workspace");
+  const stage = phase === "abandoned stage";
+  const workspace = stage ? releaseWorkspace : join(checkout, "synthetic-workspace");
   const root = join(workspace, rebuildRuntimeIsolation.stateRoot);
-  mkdirSync(dirname(root), { recursive: true });
-  writeFileSync(root, "invalid parent");
+  const retained = stage ? syntheticAbandonedShutdownStage(workspace) : undefined;
+  if (!stage) { mkdirSync(dirname(root), { recursive: true }); writeFileSync(root, "invalid parent"); }
   const actual = await vi.importActual<typeof import("../../../src/backend/storage/maintenance/shutdown-markers.js")>("../../../src/backend/storage/maintenance/shutdown-markers.js");
   pending.mockImplementation(() => {
-    if (phase === "publication" || operations.some(command => command.startsWith("git switch"))) return actual.shutdownBackupPendingBeforeLock(workspace);
+    if (stage || phase === "publication" || operations.some(command => command.startsWith("git switch"))) return actual.shutdownBackupPendingBeforeLock(workspace);
     return false;
   });
-  await expect(release()).rejects.toThrow(phase === "publication" ? /ENOTDIR/u : /Stopped forward recovery custody could not be confirmed/u);
+  if (stage) pause.mockRejectedValue(new Error("Unexpected wait with abandoned shutdown marker"));
+  await expect(release()).rejects.toThrow(stage ? /stopped-upgrade-required/u
+    : phase === "publication" ? /ENOTDIR/u : /Stopped forward recovery custody could not be confirmed/u);
+  if (retained !== undefined) expect({ acquired: operations.includes("lock"), sleeps: pause.mock.calls.length, published: publish.mock.calls.length,
+    evidence: readFileSync(retained, "utf8") }).toEqual({ acquired: true, sleeps: 0, published: 0, evidence: "synthetic interrupted publication" });
   expect(operations).not.toContain(`git switch --detach refs/tags/${before.tag}`);
   if (phase === "publication") {
     expect(report).not.toHaveBeenCalledWith(expect.stringContaining("Published "));

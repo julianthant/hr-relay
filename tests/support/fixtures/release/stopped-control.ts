@@ -3,6 +3,7 @@ import { existsSync, lstatSync, mkdirSync, readFileSync, rmSync, writeFileSync }
 import { join } from "node:path";
 import { expect, onTestFinished, vi, type Mock } from "vitest";
 import { acquireEntrypointAdmission } from "../../../../src/backend/storage/admission/bootstrap-admission.js";
+import { rebuildRuntimeIsolation } from "../../../../src/backend/app/config/runtime-isolation.js";
 import { completePendingShutdownBackup, finishBackup } from "../../../../src/backend/app/bootstrap/startup-maintenance.js";
 import { RuntimeLifetimeLock } from "../../../../src/backend/storage/admission/lifetime-lock.js";
 import { BrowserRootsSchema } from "../../../../src/backend/storage/browser-root-contract.js";
@@ -51,6 +52,15 @@ export async function pendingShutdownFixture(workspace: string) {
       lifetime.assertHeld();
     },
   };
+}
+
+export function syntheticAbandonedShutdownStage(workspace: string): string {
+  const control = join(workspace, ".tracker", "control");
+  mkdirSync(control, { recursive: true, mode: 0o700 });
+  mkdirSync(join(workspace, rebuildRuntimeIsolation.stateRoot), { recursive: true, mode: 0o700 });
+  const retained = join(control, "shutdown-backup.pending.json.stage");
+  writeFileSync(retained, "synthetic interrupted publication", { mode: 0o600 });
+  return retained;
 }
 
 export async function holdSyntheticShutdown(workspace: string, pending: Mock<(workspace: string) => boolean>, pause: Mock<(ms: number) => Promise<void>>, assertWaiting: () => void) {
