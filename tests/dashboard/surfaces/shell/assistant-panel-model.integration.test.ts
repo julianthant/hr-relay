@@ -10,7 +10,8 @@ import { act, createElement } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { useAssistantPanel, type AssistantPorts, type AssistantFile } from '../../../../src/dashboard/surfaces/shell/assistant-panel-model.js';
-import { assistantConnectedAccount, resultClient, type ScriptedReply } from '../../../support/helpers/dashboard/assistant-served-client.js';
+import { assistantConnectedAccount } from '../../../support/fixtures/dashboard/assistant-connected-account.js';
+import { resultClient, type ScriptedReply } from '../../../support/helpers/dashboard/assistant-served-client.js';
 import { assistantHistoryServer } from '../../../support/helpers/dashboard/assistant-history-server.js';
 import { createAssistantHistory } from '../../../../src/dashboard/surfaces/assistant/assistant-history-model.js';
 import { ASSISTANT_UNKNOWN_NOTICE } from '../../../../src/dashboard/surfaces/assistant/assistant-model.js';
@@ -58,7 +59,6 @@ it('blocks every setup attachment before panel registration and both local file 
   await act(async () => { expect(await model.attachFile()).toBe(file); });
   expect(attachments).toBe(1);
 });
-
 describe('assistant attachments', () => {
   const sendValue = (text: string, files: readonly AssistantFile[]) => ({ text, files, model: 'ignored', effort: 'ignored', approvalMode: 'ask' as const });
   const upload = (name: string, bytes = 'fixture', size = bytes.length) => ({ name, size, async arrayBuffer() { return new TextEncoder().encode(bytes).buffer; } }) as unknown as File;

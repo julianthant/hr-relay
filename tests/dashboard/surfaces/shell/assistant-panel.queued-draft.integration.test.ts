@@ -14,7 +14,8 @@ import { createHubAssistantSession } from '../../../../src/dashboard/surfaces/sh
 import { createSpreadsheetWiringAdapter } from '../../../../src/dashboard/state/spreadsheet-wiring-adapter.js';
 import { AssistantPanel } from '../../../../src/dashboard/surfaces/shell/assistant-panel.js';
 import { ASSISTANT_DEFAULT_MODEL, ASSISTANT_DEFAULT_EFFORT, ASSISTANT_MODEL_COMMAND, AssistantModelPreferenceViewSchema } from '../../../../src/models/dashboard/assistant.js';
-import { assistantConnectedAccount, resultClient, type ScriptedReply } from '../../../support/helpers/dashboard/assistant-served-client.js';
+import { assistantConnectedAccount } from '../../../support/fixtures/dashboard/assistant-connected-account.js';
+import { resultClient, type ScriptedReply } from '../../../support/helpers/dashboard/assistant-served-client.js';
 import { MeasurementFreeResizeObserver } from '../../../support/helpers/settings-storage-doctor-fixtures.js';
 
 Reflect.set(globalThis, 'IS_REACT_ACT_ENVIRONMENT', true);

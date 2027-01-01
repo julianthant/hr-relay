@@ -16,7 +16,8 @@ import {
   type AssistantDataTarget, type AssistantM1ConversationWire, type AssistantM1Request, type AssistantTurnOperation,
 } from '../../../../src/models/dashboard/assistant.js';
 import { assistantHistoryServer } from '../../../support/helpers/dashboard/assistant-history-server.js';
-import { assistantConnectedAccount, resultClient, type ScriptedReply } from '../../../support/helpers/dashboard/assistant-served-client.js';
+import { assistantConnectedAccount } from '../../../support/fixtures/dashboard/assistant-connected-account.js';
+import { resultClient, type ScriptedReply } from '../../../support/helpers/dashboard/assistant-served-client.js';
 import { commandBindingFixture } from '../../../support/helpers/dashboard/run-wiring-logs-harness.js';
 
 Reflect.set(globalThis, 'IS_REACT_ACT_ENVIRONMENT', true);

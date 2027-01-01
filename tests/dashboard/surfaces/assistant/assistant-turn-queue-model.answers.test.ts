@@ -1,5 +1,5 @@
 // @vitest-environment jsdom
-import { assistantConnectedAccount } from '../../../support/helpers/dashboard/assistant-served-client.js';
+import { assistantConnectedAccount } from '../../../support/fixtures/dashboard/assistant-connected-account.js';
 import { act, createElement, useSyncExternalStore } from 'react';
 import { createRoot } from 'react-dom/client';
 import { useAssistantPanel, type AssistantFile, type AssistantPorts } from '../../../../src/dashboard/surfaces/shell/assistant-panel-model.js';

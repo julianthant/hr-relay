@@ -7,7 +7,8 @@ import { useAssistantController } from '../../../../src/dashboard/surfaces/assis
 import { ChatGptAccountContext, type ChatGptAccountPort, type ChatGptAccountSnapshot } from '../../../../src/dashboard/surfaces/settings/general/chatgpt-account-model.js';
 import type { AssistantAccessView } from '../../../../src/models/dashboard/chatgpt-account.js';
 import { ERROR_CATALOG } from '../../../../src/models/failures/error-catalog.js';
-import { assistantConnectedAccount, resultClient } from '../../../support/helpers/dashboard/assistant-served-client.js';
+import { assistantConnectedAccount } from '../../../support/fixtures/dashboard/assistant-connected-account.js';
+import { resultClient } from '../../../support/helpers/dashboard/assistant-served-client.js';
 
 Reflect.set(globalThis, 'IS_REACT_ACT_ENVIRONMENT', true);
 
