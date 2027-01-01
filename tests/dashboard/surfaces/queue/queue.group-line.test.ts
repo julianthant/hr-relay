@@ -65,10 +65,14 @@ it.each([
   const warned = QueueSurfaceWireSchema.parse({ ...parent, cardLine, warnings: { state: "present", count: 1, first: "Check the dates" } });
   const rows = [warned, first, pending];
   await render(rows);
-  assert.equal(host.querySelector("[data-queue-line]")?.textContent, `${lead}Save unclear · 1 warning · 2 of 2 ended · 1 cancelled`);
+  assert.equal(host.querySelector("[data-queue-line]")?.textContent, `${lead}Save unclear · 1 warning: Check the dates · 2 of 2 ended · 1 cancelled`);
+  const button = host.querySelector<HTMLButtonElement>("tbody button");
+  assert.ok(button);
+  assert.equal(button.disabled, false);
   assert.match(host.querySelector("[data-queue-open]")?.getAttribute("aria-description") ?? "", /Check the dates/u);
-  assert.equal(host.querySelector("[data-queue-open]")?.getAttribute("aria-description"),
-    `${lead}Save unclear · 1 person to check · 1 warning: Check the dates · 2 of 2 ended · 1 cancelled`);
+  const full = `${lead}Save unclear · 1 person to check · 1 warning: Check the dates · 2 of 2 ended · 1 cancelled`;
+  assert.equal(host.querySelector("[data-queue-open]")?.getAttribute("aria-description"), full);
+  assert.equal(host.querySelector("[data-queue-line]")?.getAttribute("data-hover-label"), full);
   assert.equal(host.querySelector("tbody")?.textContent, "BenUnclear save");
   assert.equal(host.querySelector("tbody button")?.getAttribute("aria-label"), "Ben, Sections fixture, unclear save");
   assert.deepEqual(attentionQueueKeys(rows), [pending.runId]);
@@ -84,9 +88,23 @@ it("keeps a live parent message without a card line alongside the save and warni
   await render([warned, first, pending]);
   const line = host.querySelector("[data-queue-line]");
   const full = "Finishing the save first · Save unclear · 1 person to check · 1 warning: Check the dates · 2 of 2 ended · 1 cancelled";
-  assert.equal(line?.textContent, "Finishing the save first · Save unclear · 1 warning · 2 of 2 ended · 1 cancelled");
+  assert.equal(line?.textContent, "Finishing the save first · Save unclear · 1 warning: Check the dates · 2 of 2 ended · 1 cancelled");
   assert.equal(line?.getAttribute("data-hover-label"), full);
   assert.equal(host.querySelector("[data-queue-open]")?.getAttribute("aria-description"), full);
+});
+
+it("shows the warning count and describes the full long warning on a held group", async () => {
+  const [parent, first, second] = group(20, "August", "cancelled", [["Ann", "done"], ["Ben", "cancelled"]]);
+  const pending = QueueSurfaceWireSchema.parse({ ...second, needsSaveAnswer: true, cardLine: "Save unclear" });
+  const warning = "Check the dates against the original request before proceeding";
+  const warned = QueueSurfaceWireSchema.parse({ ...parent, warnings: { state: "present", count: 1, first: warning } });
+  await render([warned, first, pending]);
+  const line = host.querySelector("[data-queue-line]");
+  const full = `Save unclear · 1 person to check · 1 warning: ${warning} · 2 of 2 ended · 1 cancelled`;
+  assert.equal(line?.textContent, "Save unclear · 1 warning · 2 of 2 ended · 1 cancelled");
+  assert.equal(line?.getAttribute("data-hover-label"), full);
+  assert.equal(host.querySelector("[data-queue-open]")?.getAttribute("aria-description"), full);
+  assert.deepEqual(attentionQueueKeys([warned, first, pending]), [pending.runId]);
 });
 
 it.each([
@@ -144,7 +162,7 @@ it("opens the solo parent from the row and the older unanswered attempt from its
   assert.deepEqual(opened, [parent.runId, pending.runId]);
 });
 
-it.each(["none", "damaged", "failed", "retrying"])("keeps the exact cancelled record ahead of filing state %s until settlement", async state => {
+function filingGroup(state: string) {
   const [parent, first, second] = group(20, "August", "cancelled", [["Ann", "done"], ["Ben", "cancelled"]]);
   const current = { runId: uuid(23), status: state === "damaged" ? "blocked" : state === "retrying" ? "running" : "failed",
     partitionDay: "2026-08-03", panelKind: "member", section: "logs",
@@ -159,6 +177,11 @@ it.each(["none", "damaged", "failed", "retrying"])("keeps the exact cancelled re
   const runIds = [first.runId, ...members[1].childRunIds];
   const card = QueueSurfaceWireSchema.parse({ ...parent, memberRollup: { total: runIds.length, terminal: 2, failed: 0 },
     memberRunIds: runIds, recordMembers: { members, runIds } });
+  return { card, first, second, current, members, runIds };
+}
+
+it.each(["none", "damaged", "failed", "retrying"])("keeps the exact cancelled record ahead of filing state %s until settlement", async state => {
+  const { card, first, second, current, members, runIds } = filingGroup(state);
   const pending = QueueSurfaceWireSchema.parse({ ...second, needsSaveAnswer: true, cardLine: "Save unclear" });
   const rows = [card, first, pending];
   const opened: string[] = [];

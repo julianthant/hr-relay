@@ -1,3 +1,4 @@
+import type { MouseEvent } from "react";
 import { ArrowRight } from "lucide-react";
 import { BareButton, Tooltip } from "../../ds/ui.js";
 import { dsFocus, dsIcon, dsMotion, dsText } from "../../ds/theme/tokens.js";
@@ -20,10 +21,11 @@ import { QueueButtons } from "./queue-row-actions.js";
 import { linkedRunLinks, rowFacts, type RunLink } from "./queue-row-model.js";
 import type { QueueHandlers, QueueViewState } from "./queue.js";
 
-function MemberLine({ line, view, run, factColumn, groupWaits, selected, links, onSelect, actionsOf, handlers }: {
+function MemberLine({ line, view, run, needsSaveAnswer, factColumn, groupWaits, selected, links, onSelect, actionsOf, handlers }: {
   line: QueueMemberLine;
   view: MemberView;
   run?: QueueSurfaceWire;
+  needsSaveAnswer?: boolean;
   factColumn: boolean;
   groupWaits: boolean;
   selected: boolean;
@@ -32,20 +34,23 @@ function MemberLine({ line, view, run, factColumn, groupWaits, selected, links, 
   actionsOf: QueueActionsOf;
   handlers: QueueHandlers;
 }) {
-  const needsSaveAnswer = line.kind === "run" ? run?.needsSaveAnswer : line.needsSaveAnswer;
+  const select = (event: MouseEvent) => {
+    event.stopPropagation();
+    onSelect?.();
+  };
   const word = needsSaveAnswer ? view.statusLabel : memberWord(line, groupWaits, view.statusLabel);
   const record = recordOf(line);
   const [fact] = rowFacts(run);
   const name = view.detail === undefined ? view.title : `${view.title} · ${view.detail}`;
   return <tr data-demo-row-id={view.key}
     data-queue-record-id={record?.record.recordId}
-    onClick={onSelect === undefined ? undefined : event => { event.stopPropagation(); onSelect(); }}
+    onClick={onSelect === undefined ? undefined : select}
     className={cn(dsText.meta, dsMotion.fast, "queue-member h-[var(--ds-h-member-line)] cursor-pointer hover:bg-[var(--ds-surface-3)]", selected && "bg-[var(--ds-surface-selected)]")}
   >
     <td className="w-full max-w-0 py-[var(--ds-space-hair)] pl-9 pr-[var(--ds-space-tight)]">
       <div className="flex min-w-0 items-center gap-[var(--ds-space-snug)]">
         <CutTitleButton type="button" fullTitle={view.title} disabled={onSelect === undefined}
-          aria-label={view.accessibleName} aria-description={view.detail} aria-pressed={selected} onClick={event => { event.stopPropagation(); onSelect?.(); }}
+          aria-label={view.accessibleName} aria-description={view.detail} aria-pressed={selected} onClick={select}
           className={cn("min-w-0 truncate text-left text-[color:var(--ds-sidebar-fg)]", dsFocus)}
         ><Tooltip content={`${name} — ${view.statusAccessibleLabel.toLowerCase()}`} whenCut={view.detail === undefined} align="start" variant="wrap">
           <span className="block truncate">{view.title}</span>
@@ -102,7 +107,8 @@ type RowsProps = Readonly<{ runs: ReadonlyMap<string, QueueSurfaceWire>; actions
 function RecordMemberLine({ line, runs, actionsOf, factColumn, groupWaits, workflowLabel, state, handlers }: RowsProps & Readonly<{ line: RecordLine }>) {
   const selected = state.selectedMember !== undefined && queueMemberKey(state.selectedMember) === line.key;
   const run = memberRun(line, runs);
-  return <MemberLine line={line} view={queueMemberPresentation(line, undefined, workflowLabel, run)} run={run} factColumn={factColumn} groupWaits={groupWaits}
+  return <MemberLine line={line} view={queueMemberPresentation(line, undefined, workflowLabel, run)} run={run}
+    needsSaveAnswer={line.needsSaveAnswer} factColumn={factColumn} groupWaits={groupWaits}
     selected={selected} links={NO_LINKS} actionsOf={hasDamagedFiling(line) ? NO_ACTIONS : actionsOf} handlers={handlers}
     onSelect={handlers.onOpenMember === undefined ? undefined : () => handlers.onOpenMember?.(memberTarget(line.member, line.needsSaveAnswer))} />;
 }
@@ -112,7 +118,8 @@ function ItemMemberLine({ line, actionsOf, factColumn, groupWaits, workflowLabel
   const visible = memberAttempt(item, state.selectedRunId);
   const selected = item.attempts.some(attempt => String(attempt.runId) === state.selectedRunId);
   const view = queueMemberPresentation(line, state.selectedRunId, workflowLabel, visible);
-  return <MemberLine line={line} view={view} run={visible} factColumn={factColumn} groupWaits={groupWaits} selected={selected} actionsOf={actionsOf} handlers={handlers}
+  return <MemberLine line={line} view={view} run={visible} needsSaveAnswer={visible.needsSaveAnswer} factColumn={factColumn} groupWaits={groupWaits}
+    selected={selected} actionsOf={actionsOf} handlers={handlers}
     onSelect={() => handlers.onSelect(String(visible.runId))} links={linkedRunLinks(visible.linkedRuns, handlers.onOpenLinked)} />;
 }
 
