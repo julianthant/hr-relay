@@ -78,11 +78,12 @@ type ReceiptEdit = (journal: ReturnType<Journal["readRunReceipts"]>) => ReturnTy
 
 function recordedQuery({ database, descriptors }: ReceiptWorld, audit: CommandAuditRecord, edit?: ReceiptEdit) {
   const authority = database.authority;
+  const runs = { ...authority.runs, get: () => assert.fail("Start receipt read consulted a current run") };
   const lifecycleJournal = edit === undefined ? authority.lifecycleJournal : { ...authority.lifecycleJournal,
     readRunReceipts: (ids: readonly string[], source?: string) => edit(authority.lifecycleJournal.readRunReceipts(ids, source)) };
   const commandAudits = { ...authority.commandAudits, findByCommand: () => audit };
   const commands = { ...authority.commands, getWithSettlement: () => ({ request: audit.request, outcome: canonicalJsonStringify(audit) }) };
-  return createStartCommandResultQuery({ authority: { ...authority, commands, commandAudits, lifecycleJournal },
+  return createStartCommandResultQuery({ authority: { ...authority, commands, commandAudits, lifecycleJournal, runs },
     withAuthorityReadSnapshot: read => database.withAuthorityReadSnapshot(read) }, descriptors, () => undefined)(audit.request.commandId);
 }
 
@@ -200,6 +201,23 @@ function unjoinedRetryWithForeignDependency(journal: Journal, source: ReturnType
   };
 }
 
+function substituteSibling({ database }: ReceiptWorld, sourceId: string, duplicate: boolean): ReceiptEdit {
+  const source = database.authority.lifecycleJournal.readRunReceipts([], sourceId);
+  const [first, second] = [...source.values()].filter(row => row.request.operation === "delegation-retry");
+  assert.ok(first && second);
+  const retry = DelegationRetryRequestSchema.parse(first.request.request);
+  const other = DelegationRetryRequestSchema.parse(second.request.request);
+  const manifest = database.authority.delegationManifests.get(retry.manifestId);
+  const successful = manifest?.children.find(child => child.dependencyId !== retry.dependencyId && child.dependencyId !== other.dependencyId);
+  assert.ok(successful && other.invocationCommandId === retry.invocationCommandId);
+  assert.equal(database.authority.runs.get(successful.childRunId)?.completion?.kind, "done");
+  const dependencyId = duplicate ? other.dependencyId : successful.dependencyId;
+  const commandId = lifecycleCommandId("delegation-retry", { dependencyId, previousRunId: retry.previousRunId });
+  const replacement = withLifecycleRequest(first, commandId, DelegationRetryRequestSchema.parse({ ...retry, dependencyId, commandId }));
+  return receipts => receipts.has(retry.commandId)
+    ? new Map([...receipts].filter(([id]) => id !== retry.commandId)).set(commandId, replacement) : receipts;
+}
+
 function alterOwnerVersion(receipts: ReturnType<Journal["readRunReceipts"]>) {
   const altered = new Map(receipts);
   for (const [id, audit] of receipts) {
@@ -270,6 +288,8 @@ export function assertRecordedDelegationReceipt(world: ReceiptWorld & { commandI
   assert.throws(() => recordedQuery(world, applied, alterOwnerVersion), /start-command-result-continuation-mismatch/u);
   if (expected === 2) assertManualHold(world, applied, parent.target.runId);
   else {
+    assert.throws(() => recordedQuery(world, applied, substituteSibling(world, commandId, false)), /start-command-result-retry-child-mismatch/u);
+    assert.throws(() => recordedQuery(world, applied, substituteSibling(world, commandId, true)), /start-command-result-duplicate-dependency/u);
     const [first, second] = replacements;
     assert.ok(first && second);
     const nested: ReceiptEdit = receipts => moveRecoveredMember(receipts, [first, second]);

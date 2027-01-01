@@ -6,7 +6,7 @@ import { parseRunWorkbookReference } from "../../../models/dashboard/workbooks.j
 import { valueFreeProtectedInput } from "../../../models/write-safety/protected-input.js";
 import { type RunRecord } from "../../../models/run/record.js";
 import { canonicalJsonStringify } from "../../../rules/validation/canonical-json.js";
-import { delegationDependencyId, lifecycleCommandId } from "../../../rules/commands/lifecycle-command-id.js";
+import { delegationChildCreateCommandId, delegationDependencyId } from "../../../rules/commands/lifecycle-command-id.js";
 import { DelegationManifestSchema, DependencyRecordSchema } from "../../../rules/workflow/dependencies.js";
 import { allowsMultiChildStepOmissions, authenticateOriginalDelegationGroup } from "../../storage/sqlite/delegation-authority.js";
 import { resolveInstances } from "../start/plan.js";
@@ -63,7 +63,7 @@ function createChild(leaf: ChildContext, planned: ChildContext["plan"]["children
       childRunId: child.envelope.runId, childItemId: child.envelope.itemId, canonicalInputFingerprint: planned.canonicalInputFingerprint, reuse: retained };
   }
   assertTargetAvailable(leaf, planned);
-  const child = lifecycle.create({ commandId: lifecycleCommandId("delegation-child-create", { invocationCommandId, index }),
+  const child = lifecycle.create({ commandId: delegationChildCreateCommandId(invocationCommandId, index),
     code: target.code, workflow: target.id, matchKey, descriptorVersion: target.version, contractFingerprint: target.contractFingerprint,
     configSnapshotId: parent.envelope.configSnapshotId, configFingerprint: parent.envelope.configFingerprint, resolvedInstance,
     ...(Object.keys(inherited).length === 0 ? {} : { requestedInstance: inherited }),

@@ -19,6 +19,10 @@ export function delegationDependencyId(invocationCommandId: string, index: numbe
   return DependencyIdSchema.parse(lifecycleCommandId("delegation-dependency", { invocationCommandId, index }));
 }
 
+export function delegationChildCreateCommandId(invocationCommandId: string, index: number) {
+  return lifecycleCommandId("delegation-child-create", { invocationCommandId, index });
+}
+
 type StopTreeRun = Readonly<{ envelope: Readonly<{ runId: string; parent?: Readonly<{ runId: string }> | undefined }> }>;
 
 export function descendantPauseCommandId(rootPauseCommandId: string, runId: string) {
