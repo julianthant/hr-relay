@@ -138,10 +138,11 @@ export function pinTopics(owner: StreamOutbox, baseline: OpeningBaseline, stream
 
 function refreshView(model: ReadModel, key: ViewKey, owner: StreamOutbox, options: {
   fail: TopicOwners["fail"]; queue?: QueueInput; onIssued?: (request: number) => void;
-}): void {
+}): Promise<void> {
   const controller = new AbortController();
   const signal = AbortSignal.any([controller.signal, owner.monthCountRead.signal]);
-  void model.open(key, signal, options.queue, { onIssued: options.onIssued })
+  return model.open(key, signal, options.queue, { onIssued: options.onIssued })
+    .then(() => undefined)
     .catch((error: unknown) => { if (!signal.aborted) options.fail(owner, error); })
     .finally(() => controller.abort());
 }
@@ -153,7 +154,7 @@ function refreshPanelFacts(model: ReadModel, runFacts: ModelStream["runFacts"], 
   if (selected === undefined || panel === undefined) return;
   const [owner] = selected;
   setRunViewFacts(model, runFacts());
-  refreshView(model, panel.key, owner, { fail, onIssued(request) {
+  void refreshView(model, panel.key, owner, { fail, onIssued(request) {
     for (const { panel } of owners.values()) {
       if (panel === undefined) continue;
       panel.factsRequest = request;
@@ -162,32 +163,32 @@ function refreshPanelFacts(model: ReadModel, runFacts: ModelStream["runFacts"], 
   } });
 }
 
-function refreshExpiredDays(model: ReadModel, { owners, fail }: TopicOwners) {
+function refreshExpiredDays(model: ReadModel, { owners, fail }: TopicOwners, requested: Set<ViewKey>) {
   const now = systemClock.nowMs();
-  const requested = new Set<ViewKey>();
   for (const [owner, { day }] of owners) {
     const { key, validUntil } = day;
     if (validUntil === undefined || validUntil > now || requested.has(key)) continue;
     requested.add(key);
-    refreshView(model, key, owner, { fail, onIssued(request) {
+    void refreshView(model, key, owner, { fail, onIssued(request) {
       for (const topic of owners.values()) if (topic.day.key === key) topic.day.factsRequest = request;
-    } });
+    } }).finally(() => requested.delete(key));
   }
 }
 
 export function watchWorkerFacts(stream: ModelStream, owners: Map<StreamOutbox, Topic>, fail: TopicOwners["fail"]) {
   const { model, queueFacts } = stream;
   if (model === undefined || queueFacts === undefined) return;
+  const pendingExpiry = new Set<ViewKey>();
   let revision = queueFacts().revision;
   return () => {
     const first = owners.entries().next().value;
     if (first === undefined || model.position().state !== "live") return;
     const current = queueFacts();
-    if (revision === current.revision) return refreshExpiredDays(model, { owners, fail });
+    if (revision === current.revision) return refreshExpiredDays(model, { owners, fail }, pendingExpiry);
     revision = current.revision;
     for (const { day } of owners.values()) day.processRevision = Math.max(day.processRevision ?? revision, revision);
     const [owner, topic] = first;
-    refreshView(model, topic.day.key, owner, { fail, queue: { revision, facts: JSON.stringify(current.facts) } });
+    void refreshView(model, topic.day.key, owner, { fail, queue: { revision, facts: JSON.stringify(current.facts) } });
     refreshPanelFacts(model, stream.runFacts, { owners, fail });
   };
 }
