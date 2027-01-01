@@ -76,7 +76,7 @@ function useRunDestination(input: NotificationInput, context: ReturnType<typeof 
   const { onFilter, routeRef, setRoute, launch: { controller: { setOpen: setLaunchOpen } }, navigation: { leaveSettings } } = input;
   const { client, scope, currentScope } = input.commandScope, resolveRun = input.catalog.harness?.resolveRun;
   return useCallback((destination: RunDestination, { opened, refused, current, cancel, signal }: OpenIntent): void => {
-    const { day, rows, canOpenRegisteredWorkflow } = context.current;
+    const { day, rows, canOpenRegisteredWorkflow, canSelectWorkflowId } = context.current;
     const row = (destination.kind === "run" || destination.kind === "failure") && destination.day === day
       ? rows.find(item => item.runId === destination.runId) : undefined;
     if (row !== undefined && !canOpenRegisteredWorkflow(row.workflowId, row)) {
@@ -89,11 +89,10 @@ function useRunDestination(input: NotificationInput, context: ReturnType<typeof 
       cancel?.();
       return false;
     };
+    const resolveServed = () => resolveRunNavigation(signal === undefined ? client : notificationRunReads(client, signal),
+      destination, origin, (id, run) => context.current.canOpenRegisteredWorkflow(id, run));
     openResolvedRun({
-      resolve: () => resolveRun !== undefined
-        ? resolveRun(destination, origin, { client, ...context.current })
-        : resolveRunNavigation(signal === undefined ? client : notificationRunReads(client, signal),
-          destination, origin, (id, run) => context.current.canOpenRegisteredWorkflow(id, run)),
+      resolve: () => resolveRun === undefined ? resolveServed() : resolveRun(destination, origin, { day, rows, canSelectWorkflowId, resolveServed }),
       current: active,
       open: result => {
         if (result.state === "refused") {
