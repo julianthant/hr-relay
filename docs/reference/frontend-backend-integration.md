@@ -106,7 +106,10 @@ Tests pass the sample composition from
 [`tests/support/helpers/dashboard/mock-world/`](../../tests/support/helpers/dashboard/mock-world/).
 The product uses the served producers.
 
-Installed and sample bootstrap share the workflow catalog. When the direct live-start restriction
+Installed and sample bootstrap share the workflow catalog. Each entry requires `start.launchModes`.
+It reports live support, preview only with the reason and stop point, or an unverified mode that
+blocks both choices. A named live input mode applies only when every entry qualifies. Workbook
+readiness and the sample restriction remain independent. When the direct live-start restriction
 applies, `workflows[].start.liveHold` carries the single literal `Oath Upload requires a dry run`.
 The catalog omits the field elsewhere, including direct Oath Signature starts. Clients read workbook
 readiness from `start.readiness` and preview support from `start.uploadRun.supportsDryRun` independently.

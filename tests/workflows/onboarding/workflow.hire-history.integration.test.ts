@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
 import { DatabaseSync } from "node:sqlite";
 import { withTriggersDropped } from "../../support/fixtures/storage/predecessor-worker-custody.js";
+import { OnboardingReadWritePlan } from "../../../src/models/workflows/onboarding/read-write-plan.js";
 import { UcpathCreateHire } from "../../../src/models/systems/ucpath/create-hire.js";
 import { refuseOpenSubjectWrite } from "../../../src/backend/runtime/writes/write-sequencer.js";
 import { TaskError } from "../../../src/workflow-kit/errors.js";
@@ -9,9 +10,9 @@ import { afterEach, it } from "vitest";
 import { earlierSaveBlocksRetry, earlierSaveContext, earlierSaveOf } from "../../../src/backend/runs/queries/run-detail/failure-retry.js";
 import { DateOnlySchema, ErrorCodeSchema, RunIdSchema, WriteIntentIdSchema } from "../../../src/rules/identity/ids.js";
 import { testRunService } from "../../support/fixtures/run-lifecycle-fixtures.js";
-import { createOnboardingWriteWorld, withHirePlan } from "../../support/helpers/backend/onboarding-write-world.js";
+import { createOnboardingWriteWorld } from "../../support/helpers/backend/onboarding-write-world.js";
 
-const world = createOnboardingWriteWorld();
+const world = createOnboardingWriteWorld({ hireOnly: true });
 afterEach(world.cleanup);
 
 it("blocks the same name after deletion despite corrected email and birth date and a saved proof", async () => {
@@ -40,10 +41,11 @@ it.each(["committed", "parked"] as const)("stops on unreadable %s hire history w
   assert.ok(save?.status === "committed" || save?.status === "parked");
   assert.equal(save.status, status);
   const key = { workflowId: save.workflowId, itemId: save.itemId, runId: first.envelope.runId, attempt: save.runAttempt, nodeId: "write-plan" };
-  const [unrelated] = authority.runCheckpoints.listByRunAttempt(key.workflowId, key.itemId, key.runId, key.attempt);
-  assert.ok(unrelated);
-  assert.ok(authority.runCheckpoints.listByRunNodeAttempt({ ...key, nodeId: unrelated.nodeId }).some(row => row.runId === key.runId));
-  assert.deepEqual(authority.runCheckpoints.listByRunNodeAttempt(key), []);
+  assert.deepEqual(authority.runCheckpoints.listByRunNodeAttempt({ ...key, attempt: key.attempt + 1 }), []);
+  assert.deepEqual(authority.runCheckpoints.listByRunNodeAttempt({ ...key, nodeId: "unrelated-plan" }), []);
+  const [plan] = authority.runCheckpoints.listByRunNodeAttempt(key);
+  assert.ok(plan);
+  assert.equal(OnboardingReadWritePlan.output.parse(plan.output.value).hire.employee.email, h.example.email);
   h.hire.rows.length = 0;
   const second = await h.run(false, { ...h.example, hirePosition: "87654321" });
   assert.deepEqual(reads, [key]);
@@ -73,7 +75,7 @@ it("gives manual instructions when an attempting hire has a terminal or missing 
   let runId = save.runId;
   const database = {
     withAuthorityReadSnapshot: h.database.withAuthorityReadSnapshot.bind(h.database),
-    authority: { ...withHirePlan(h.database, run).authority, writeIntents: { ...writeIntents, get: () => ({ ...save, status: "attempting" as const, runId }) } },
+    authority: { ...h.database.authority, writeIntents: { ...writeIntents, get: () => ({ ...save, status: "attempting" as const, runId }) } },
   };
   const earlier = () => earlierSaveOf({ database, reader }, failure);
   const ended = earlier();
@@ -200,13 +202,15 @@ it.each([true, false])("checks each possible hire before giving filing advice, p
   assert.ok(parked?.status === "parked" && saved?.status === "committed");
   const id = WriteIntentIdSchema.parse(randomUUID());
   const second = { ...parked, writeIntentId: id };
-  const plan = withHirePlan(h.database, run);
+  const plan = h.database;
   const reader = testRunService(h.database, h.clock);
   const failure = { runId: run.envelope.runId, code: ErrorCodeSchema.parse("EARLIER_SAVE_UNRESOLVED"), taskId: UcpathCreateHire.id, earlierWriteIntentId: parked.writeIntentId };
   const { authority } = plan;
   const check = (records: ReturnType<typeof authority.writeIntents.listBySystem>, complete: boolean) => {
     const writeIntents = { ...authority.writeIntents, listBySystem: () => records };
-    const database = { ...plan, authority: { ...(complete ? authority : h.database.authority), writeIntents } };
+    const runCheckpoints = complete ? authority.runCheckpoints : { ...authority.runCheckpoints, listByRunNodeAttempt: () => [] };
+    const database = { authority: { ...authority, writeIntents, runCheckpoints },
+      withAuthorityReadSnapshot: h.database.withAuthorityReadSnapshot.bind(h.database) };
     const shown = earlierSaveOf({ database, reader }, failure);
     assert.ok(shown);
     assert.equal(earlierSaveBlocksRetry(shown), true);

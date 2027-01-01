@@ -25,7 +25,7 @@ import { RunReplayResultError } from "../run-state-presentation.js";
 
 type RowAuthority = Pick<QueueProjectionReadDeps["authority"], "aggregateMemberRetryAvailable" | "batchMemberRetryAvailable" | "resumeAwaitsRetriedMembers"
   | "delegationWait" | "earlierSave" | "getFailure" | "getRunBatch" | "listCheckpoints" | "listGateResults" | "readReplayEvent" | "readRunResult" | "listWorkerSlots" | "recordMembers"
-  | "needsSaveAnswer" | "startedByAssistant" | "workerMembers" | "workerStartupPending" | "unreadableEnding" | "writeInFlight" | "writeUnresolved">;
+  | "needsSaveAnswer" | "startedByAssistant" | "workerMembers" | "workerStartupPending" | "queuedCheckControl" | "unreadableEnding" | "writeInFlight" | "writeUnresolved">;
 
 type QueueRowInput = Readonly<{
   run: RunRecord;
@@ -144,19 +144,31 @@ function resumeWaitsForRetries({ run, deps }: QueueRowInput): boolean {
   return (pending === "paused" || pending === "pause-requested") && deps.authority.resumeAwaitsRetriedMembers?.(run.envelope.runId) === true;
 }
 
-function prepareRow(input: QueueRowInput) {
-  const { run, children, read, deps } = input;
-  const queued = run.envelope;
-  const state = read.presentation(run);
-  read.rememberRun(run);
-  for (const child of children) read.rememberRun(child);
-  const delegationWait = deps.authority.delegationWait?.(queued.runId, input.waitView);
+function checkControl({ run, deps: { authority } }: QueueRowInput) {
+  if (run.lifecycle.state !== "queued" || run.envelope.startAt === undefined || !authority.writeUnresolved?.(run.envelope.runId)) return undefined;
+  return authority.queuedCheckControl?.(run) ?? "held";
+}
+
+function rowStatus(input: QueueRowInput) {
+  const { run, read, deps } = input;
+  const delegationWait = deps.authority.delegationWait?.(run.envelope.runId, input.waitView);
   const operatorWait = read.operatorWait(run);
   const sourceStatus = read.status(run, delegationWait, operatorWait);
   const damaged = run.lifecycle.state === "queued" && deps.authority.unreadableEnding?.(run) === true;
   const status = damaged ? "blocked" : sourceStatus;
   const consumedHandoff = status === "running" && delegationWait?.consumedHandoff === true;
   const displayStatus = consumedHandoff ? "queued" : status;
+  return { delegationWait, consumedHandoff, operatorWait, sourceStatus, damaged, status, displayStatus };
+}
+
+function prepareRow(input: QueueRowInput) {
+  const { run, children, read, deps } = input;
+  const queued = run.envelope;
+  const state = read.presentation(run);
+  read.rememberRun(run);
+  for (const child of children) read.rememberRun(child);
+  const facts = rowStatus(input);
+  const { damaged, status } = facts;
   const receipt = read.receipt(run, status);
   const descriptor = deps.descriptors.resolve(queued.workflow);
   const warningVerdict = receiptWarningVerdict(status, receipt, descriptor === undefined);
@@ -168,10 +180,13 @@ function prepareRow(input: QueueRowInput) {
   const terminalMembers = members.filter(member => member.lifecycle.state === "terminal");
   const displayName = displayNameOf(run);
   const resumeAwaitsRetries = resumeWaitsForRetries(input);
-  const pauseControl = damaged || review.recordsUnavailable ? { state: "unavailable" as const, expectedVersion: run.version } : pauseControlOf(run, descriptor, resumeAwaitsRetries);
+  const check = checkControl(input);
+  const queuedCheck = !damaged && (check === "held" || check === "resume");
+  const pauseControl = damaged || check === "held" || review.recordsUnavailable
+    ? { state: "unavailable" as const, expectedVersion: run.version } : pauseControlOf(run, descriptor, resumeAwaitsRetries);
   const claim = runClaim(run);
   const interrupt = claim === undefined ? undefined : stepInterruptOf(run, deps.authority.writeInFlight?.(queued.runId) === true);
-  return { state, delegationWait, consumedHandoff, operatorWait, sourceStatus, damaged, status, displayStatus, receipt, descriptor, warningVerdict, ...review, members,
+  return { state, ...facts, queuedCheck, receipt, descriptor, warningVerdict, ...review, members,
     operation, memberChildIds, failedTerminalMembers, terminalMembers, displayName, pauseControl, resumeAwaitsRetries, claim, interrupt,
     ...failureFacts(input), unresolvedWrite: endedWithUnresolvedWrite(input), notStarting: notStarting(deps.authority, queued.workflow, status) };
 }
@@ -321,7 +336,7 @@ function aggregateRetry({ run, deps }: QueueRowInput, blocked: boolean): boolean
   return !blocked && run.envelope.parent?.edgeId !== "onbase-filing" && deps.authority.aggregateMemberRetryAvailable?.(run) === true;
 }
 
-function actionsOf(input: QueueRowInput, { descriptor, pauseControl, claim, status, memberChildIds, retryBlocked, damaged, recordMembers, unresolvedWrite }: PreparedRow) {
+function actionsOf(input: QueueRowInput, { descriptor, pauseControl, claim, status, memberChildIds, retryBlocked, damaged, queuedCheck, recordMembers, unresolvedWrite }: PreparedRow) {
   const { run, deps } = input;
   return queueRowActions(descriptor === undefined
     ? { enabled: claim === undefined ? ["rename", "delete", "cancel"] : ["rename", "delete"] }
@@ -333,7 +348,7 @@ function actionsOf(input: QueueRowInput, { descriptor, pauseControl, claim, stat
     rowRevision: run.version,
     dryRun: run.envelope.dryRun,
     isChild: run.envelope.parent !== undefined,
-    damaged, recordMembers,
+    damaged, queuedCheck, recordMembers,
     parkedWrite: run.lifecycle.state === "parked-write",
     unresolvedWrite,
     writeInFlight: hasWriteInFlight(input),

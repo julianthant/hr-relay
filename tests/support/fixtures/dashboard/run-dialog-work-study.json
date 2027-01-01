@@ -16,6 +16,10 @@
       "scope": "workbook-sources",
       "state": "ready"
     },
+    "launchModes": {
+      "state": "live",
+      "supportsDryRun": true
+    },
     "summary": "Opens UCPath PayPath Actions for each employee and files the work-study transaction: the supplied effective date, reason JRL and pool F, with matching comments. Dry run fills it and saves nothing.",
     "enqueue": "reject-active",
     "version": 1,

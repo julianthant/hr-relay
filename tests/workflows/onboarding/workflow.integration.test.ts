@@ -46,7 +46,6 @@ import { createOperatorProjection, createOperatorRunDetail } from "../../../src/
 import { boundProfileAdmission } from "../../support/helpers/admission-fixture.js";
 import { bindFixtureLogFiles } from "../../support/helpers/storage/captured-logs.js";
 import { createTransactionHistory } from "../../../src/backend/storage/sqlite/transaction-history.js";
-
 const standardReferenceStages = ["start", "crm-source", "hire-plan", "ucpath-source", "hire-subject", "write-plan"];
 const referenceStages = [
   ...expectedReferenceStages([...standardReferenceStages, "hire-receipt"]),
@@ -55,7 +54,6 @@ const referenceStages = [
 const descriptor = compileWorkflow(onboardingWorkflow).descriptor;
 const nodes = descriptorRuntimeNodes(descriptor);
 const plan = OnboardingReadHirePlan.output.parse(OnboardingReadHirePlan.example);
-
 describe("onboarding workflow", () => {
   it("onboarding/crm-extraction — binds the real CRM task output to the snapshot-backed hire plan", async () => {
     const result = await readCrmHirePlan(nodes);
@@ -231,10 +229,16 @@ describe("onboarding workflow", () => {
 });
 
 const { harness, cleanup } = createOnboardingWriteWorld();
+const hireWorld = createOnboardingWriteWorld({ hireOnly: true });
+const profileWorld = createOnboardingWriteWorld({ profileOnly: true });
+const syntheticWorld = createOnboardingWriteWorld({ syntheticRemote: true });
 afterEach(cleanup);
-
+afterEach(hireWorld.cleanup);
+afterEach(async () => {
+  for (const world of [profileWorld, syntheticWorld]) await world.cleanup();
+});
 it("onboarding/write-transactions — saves the profile and remote record through separate fenced, verified writes", async () => {
-  const h = await harness(), run = await h.run();
+  const h = await syntheticWorld.harness(), run = await h.run();
   assert.ok(run.lifecycle.state === "terminal" && run.lifecycle.outcome === "done");
   assert.deepEqual(h.driver.events.filter(event => event.startsWith("commit:")), ["commit:profile", "commit:remote"]);
   const intents = h.database.authority.writeIntents.listByRun(run.envelope.runId);
@@ -248,7 +252,6 @@ it("onboarding/write-transactions — saves the profile and remote record throug
   assert.ok(repeat.lifecycle.state === "terminal" && repeat.lifecycle.outcome === "done");
   assert.equal(h.driver.events.filter(event => event.startsWith("commit:")).length, 2);
 });
-
 it("fills both preview forms with labelled numeric provenance and creates no write authority or master fill", async () => {
   const h = await harness(), run = await h.run(true);
   assert.ok(run.lifecycle.state === "terminal" && run.lifecycle.outcome === "done");
@@ -265,9 +268,8 @@ it("fills both preview forms with labelled numeric provenance and creates no wri
   assert.deepEqual(h.database.authority.runCheckpoints.listByItem(run.envelope.workflow, run.envelope.itemId), []);
   assert.deepEqual(h.database.authority.workbooks.runOperations(run.envelope.runId), []);
 });
-
 it("refuses a real numeric sample before opening a browser or probing, and rejects it as either completion proof", async () => {
-  const h = await harness(), run = await h.run(false, { ...h.example, existingProfileId: DRY_RUN_I9_PROFILE_ID });
+  const h = await syntheticWorld.harness(), run = await h.run(false, { ...h.example, existingProfileId: DRY_RUN_I9_PROFILE_ID });
   assert.ok(run.lifecycle.state === "terminal" && run.lifecycle.outcome === "failed");
   assert.equal(h.database.authority.failures.listByRun(run.envelope.runId)[0]?.code, "DRY_RUN_SAMPLE_REFUSED");
   assert.equal(I9RecordIdsSchema.safeParse({ profileId: DRY_RUN_I9_PROFILE_ID, i9Id: "900002" }).success, false);
@@ -279,9 +281,8 @@ it("refuses a real numeric sample before opening a browser or probing, and rejec
   [I9RemoteProofSchema, { kind: "i9-remote-record", profileId: DRY_RUN_I9_PROFILE_ID, i9Id: "900002", startDate: "09/11/2026",
     email: "hire@example.test", source: "i9-record-read" }]] as const) assert.equal(schema.safeParse(proof).success, false);
 });
-
 for (const role of ["profile", "remote"] as const) it(`parks an UNKNOWN ${role} submit and refuses another unattended attempt`, async () => {
-  const h = await harness({ [role === "profile" ? "profileSubmitFailure" : "remoteSubmitFailure"]: new Error("synthetic lost submit response") });
+  const h = await (role === "profile" ? profileWorld.harness : syntheticWorld.harness)({ [role === "profile" ? "profileSubmitFailure" : "remoteSubmitFailure"]: new Error("synthetic lost submit response") });
   const run = await h.run(); assert.equal(run.lifecycle.state, "parked-write");
   const key = role === "profile" ? i9ProfileKey(h.example) : i9RemoteKey({ ...h.example, profileId: "900001" });
   const intent = h.database.authority.writeIntents.findByPermanentKey("i9", key); assert.equal(intent?.status, "parked");
@@ -294,7 +295,7 @@ for (const role of ["profile", "remote"] as const) it(`parks an UNKNOWN ${role} 
 });
 
 for (const role of ["profile", "remote"] as const) it(`preserves an UNKNOWN ${role} fence during a preview`, async () => {
-  const h = await harness({ [role === "profile" ? "profileSubmitFailure" : "remoteSubmitFailure"]: new Error("synthetic lost submit response") });
+  const h = await (role === "profile" ? profileWorld.harness : syntheticWorld.harness)({ [role === "profile" ? "profileSubmitFailure" : "remoteSubmitFailure"]: new Error("synthetic lost submit response") });
   const initial = await h.run();
   assert.ok(initial.lifecycle.state === "parked-write");
   const intent = h.database.authority.writeIntents.get(initial.lifecycle.writeIntentId);
@@ -309,9 +310,8 @@ for (const role of ["profile", "remote"] as const) it(`preserves an UNKNOWN ${ro
   assert.deepEqual(h.database.authority.writeIntents.get(intent.writeIntentId), intent);
   assert.deepEqual(h.database.authority.writeAttempts.listByIntent(intent.writeIntentId), [original]);
 });
-
 it("keeps the unresolved I-9 profile fence after an email correction", async () => {
-  const h = await harness({ profileSubmitFailure: new Error("synthetic lost profile response") });
+  const h = await profileWorld.harness({ profileSubmitFailure: new Error("synthetic lost profile response") });
   const initial = await h.run();
   assert.equal(initial.lifecycle.state, "parked-write");
   const [intent] = h.database.authority.writeIntents.listByRun(initial.envelope.runId);
@@ -326,7 +326,7 @@ it("keeps the unresolved I-9 profile fence after an email correction", async () 
 });
 
 for (const dryRun of [false, true]) it(`refuses a legacy remote I-9 receipt in a fresh ${dryRun ? "preview" : "hire"}`, async () => {
-  const h = await harness({}, {});
+  const h = await (dryRun ? harness : syntheticWorld.harness)({}, {});
   const legacyProof = { ...I9_REMOTE_PROOF_EXAMPLE, startDate: h.example.startDate, email: h.example.email };
   const key = i9RemoteKey({ ...h.example, profileId: legacyProof.profileId });
   const observedAt = IsoInstantSchema.parse("2026-08-03T09:00:00.000Z");
@@ -352,7 +352,7 @@ for (const dryRun of [false, true]) it(`refuses a legacy remote I-9 receipt in a
 });
 
 it("re-probes a foreign remote I-9 checkpoint before a fresh run can replay it", async () => {
-  const h = await harness({ records: [I9_REMOTE_PROOF_EXAMPLE] }, {});
+  const h = await syntheticWorld.harness({ records: [I9_REMOTE_PROOF_EXAMPLE] }, {});
   const first = await h.run();
   assert.ok(first.lifecycle.state === "terminal" && first.lifecycle.outcome === "done");
   const { itemId, workflow } = first.envelope;
@@ -371,7 +371,7 @@ it("re-probes a foreign remote I-9 checkpoint before a fresh run can replay it",
 });
 
 it("refuses to reuse a settled I-9 profile for a distinct person sharing its key", async () => {
-  const h = await harness({}, {});
+  const h = await profileWorld.harness({}, {});
   const first = await h.run(false, { ...h.example, ssn: "123456789" });
   assert.ok(first.lifecycle.state === "terminal" && first.lifecycle.outcome === "done");
   const key = i9ProfileKey(h.example);
@@ -390,7 +390,7 @@ it("refuses to reuse a settled I-9 profile for a distinct person sharing its key
 });
 
 it("files the hire through the sequencer after both I-9 receipts and reuses all three saved effects", async () => {
-  const h = await harness({}, {}), run = await h.run();
+  const h = await syntheticWorld.harness({}, {}), run = await h.run();
   assert.ok(run.lifecycle.state === "terminal" && run.lifecycle.outcome === "done", JSON.stringify({ lifecycle: run.lifecycle, failures: h.database.authority.failures.listByRun(run.envelope.runId), intents: h.database.authority.writeIntents.listByRun(run.envelope.runId) }));
   assert.equal(h.database.authority.writeIntents.listByRun(run.envelope.runId).length, 3);
   assert.deepEqual(h.hire.events.filter(event => event === "commit:hire"), ["commit:hire"]);
@@ -421,7 +421,7 @@ it("previews the entire three-write sequence with a labelled Tracker Profile ID 
 
 for (const fault of [{ submitFailure: new Error("synthetic lost hire response") }, { approvalStatus: "Denied" as const }]) {
   it(`parks an unproved hire submission (${fault.approvalStatus ?? "lost response"}) without a second submit`, async () => {
-    const h = await harness({}, fault), run = await h.run();
+    const h = await hireWorld.harness({}, fault), run = await h.run();
     assert.equal(run.lifecycle.state, "parked-write");
     assert.equal(h.hire.events.filter(event => event === "commit:hire").length, 1);
     const retry = await h.run(); assert.ok(retry.lifecycle.state === "terminal" && retry.lifecycle.outcome === "failed");

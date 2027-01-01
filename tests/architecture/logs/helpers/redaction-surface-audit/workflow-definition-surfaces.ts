@@ -79,7 +79,9 @@ export const workflowDefinitionCatalog: {
       { surface: "wire/bootstrap", path: "preflight[].remediation", origin: "repository-authored" },
 
       { surface: "wire/bootstrap", path: "workflows[].availability.reason", origin: "repository-authored" },
-      // WorkflowCodeSchema limits values to lowercase short codes, so no free-text disposition is required.
+      { surface: "wire/bootstrap", path: "workflows[].start.launchModes.reason", origin: "repository-authored" },
+      { surface: "wire/bootstrap", path: "workflows[].start.launchModes.stopPoint", origin: "repository-authored" },
+      { surface: "wire/bootstrap", path: "workflows[].start.launchModes.liveInputMode", origin: "repository-authored" },
       { surface: "wire/bootstrap", path: "workflows[].label", origin: "repository-authored" },
 
       { surface: "wire/bootstrap", path: "workflows[].start.summary", origin: "repository-authored" },

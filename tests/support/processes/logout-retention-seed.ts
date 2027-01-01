@@ -69,14 +69,16 @@ async function claimLogoutRun(database: LogoutSeedDatabase, { wall, path, fields
   const runtimeConfig = { generation: activeConfig.generation, settingsRevision: activeConfig.settingsRevision,
     settingsFingerprint: activeConfig.settingsFingerprint, configFingerprint: activeConfig.configFingerprint };
   const emitter = createTimelineEmitter({ repository: database.authority.timelineEvents, clock: wall });
-  const lifecycle = new RunRecordService({ database, clock: wall, ids: { uuid: randomUUID }, publishQueued: run => {
-    emitter.emit(runQueuedSpanEvent({ run, actorId: LOCAL_OPERATOR_ACTOR_ID,
-      ...protectedSubjectDisplay(retainedRunProtectedBindings(run), () => ({ title: "Synthetic logout run" })) }));
-  } });
+  const lifecycle = new RunRecordService({ database, clock: wall, ids: { uuid: randomUUID },
+    resolveDescriptor: id => id === personLookupDescriptor.id ? personLookupDescriptor : undefined,
+    publishQueued: run => {
+      emitter.emit(runQueuedSpanEvent({ run, actorId: LOCAL_OPERATOR_ACTOR_ID,
+        ...protectedSubjectDisplay(retainedRunProtectedBindings(run), () => ({ title: "Synthetic logout run" })) }));
+    } });
   const created = requireLifecycleApplied(lifecycle.create({ commandId: randomUUID(), code: "pl", matchKey: "logout-source-child",
     workflow: personLookupDescriptor.id, descriptorVersion: personLookupDescriptor.version, contractFingerprint: personLookupDescriptor.contractFingerprint,
     configFingerprint: activeConfig.configFingerprint, configSnapshotId: activeConfig.configSnapshotId, resolvedInstance: RunEnvelopeSchema.parse(QUEUED_RUN.envelope).resolvedInstance,
-    priority: "bulk", shape: "single", dryRun: true, input: QUEUED_RUN.input, runtimeConfig }));
+    priority: "bulk", shape: "single", dryRun: false, input: QUEUED_RUN.input, runtimeConfig }));
   const claimed = requireLifecycleApplied(lifecycle.claimNext({ commandId: randomUUID(), workflow: personLookupDescriptor.id,
     workerId: worker.workerId, runtimeConfig }));
   assert.equal(claimed.envelope.runId, created.envelope.runId);

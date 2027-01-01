@@ -122,6 +122,14 @@ describe("bootstrap start-surface block", () => {
         expect(served.get(String(descriptor.id)), String(descriptor.id)).toEqual({
           ...(descriptor.summary === undefined ? {} : { summary: descriptor.summary }),
           ...(descriptor.id === "oath-upload" ? { liveHold: "Oath Upload requires a dry run" } : {}),
+          launchModes: descriptor.id === "onboarding" ? {
+            state: "preview-only", supportsDryRun: true, liveInputMode: "rehire",
+            reason: "Cannot verify remote I-9 creation",
+            stopPoint: "Stops before saving a new I-9 profile or submitting an existing person’s hire",
+          } : descriptor.id === "oath-upload" ? {
+            state: "preview-only", supportsDryRun: true, reason: "Oath Upload requires a dry run",
+            stopPoint: "Stops before signer Save and inquiry submission",
+          } : { state: "live", supportsDryRun: workflowDryRunSupport(descriptor).state === "supported" },
           enqueue: descriptor.enqueue,
           version: descriptor.version,
 
@@ -493,6 +501,7 @@ describe("bootstrap storage summary", () => {
           const withReader = supplied.workflows.find(workflow => workflow.id === upload.id);
           assert.ok(withReader);
           expect("liveHold" in withReader.start).toBe(false);
+          expect(withReader.start.launchModes).toEqual({ state: "live", supportsDryRun: true });
           expect(withReader.start.readiness).toEqual(upload.start.readiness);
           expect(withReader.start.uploadRun).toEqual(upload.start.uploadRun);
           expect(readAttachment).not.toHaveBeenCalled();
