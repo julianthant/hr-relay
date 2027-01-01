@@ -1262,9 +1262,11 @@ reachable. A cut name shows in full on hover, and on keyboard focus for a parent
 Logs.
 
 The displayed label is Analytics. Its source folder and route IDs are `activity`. The default report
-waits for the served date after a clock gap and for the replacement day to open. While the window is hidden, overlapping day changes can
-invalidate the report. Analytics asks for the latest range and drilldown on return. Closing the page
-cancels its reads. Keyboard Retry keeps
+waits for the served date after a clock gap and for the replacement day to open. It keeps the active
+search in memory while the date is checked. An explicit range can still load and search during the
+check. While the window is hidden, overlapping day changes can invalidate the report. Analytics
+asks for the latest range and drilldown on return. Closing the page cancels its reads. Reopening
+starts a replacement read for an unfinished selection. Keyboard Retry keeps
 focus in the report results during recovery and returns to Retry on a repeated refusal of the same
 report read. The named results section accepts scripted focus and stays outside the Tab order.
 A same-authority reset keeps the population refusal and Retry mounted. A successful passive read
