@@ -1,3 +1,5 @@
+import type { WorkflowBootstrapPrimitive } from "../../../models/dashboard/bootstrap.js";
+import type { CommandExecutionReply } from "./command-executor.js";
 import { ERROR_CATALOG } from "../../../models/failures/error-catalog.js";
 import { commandResultEffect } from "../../../rules/commands/command-lifecycle.js";
 import type { CommandResult } from "../../../rules/commands/commands.js";
@@ -67,4 +69,12 @@ export function settleCommandResult(result: CommandResult): CommandSettlement {
 
 export function sampleRunRefusalToast() {
   return { tone: "danger" as const, title: toastSentence(ERROR_CATALOG.SAMPLE_RUN_REFUSED.text, "Sample runs cannot start") };
+}
+
+export function retryLaunchReason(reply: CommandExecutionReply | undefined, workflows: readonly WorkflowBootstrapPrimitive[]): string | undefined {
+  if (reply === undefined || !("state" in reply) || reply.state !== "rejected" || reply.code !== "policy-refused") return undefined;
+  for (const { start: { launchModes } } of workflows) {
+    if (launchModes.state !== "live" && launchModes.reason === reply.message) return launchModes.reason;
+  }
+  return undefined;
 }

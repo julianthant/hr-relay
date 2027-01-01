@@ -2,7 +2,8 @@
 import assert from "node:assert/strict";
 import { JsonValueSchema } from "../../../../src/rules/validation/canonical-json.js";
 import { describe,it } from "vitest";
-import { START_DOOR_ABSENCE, runControlGroups, startRequestFingerprint, planRefusalNotice, type StartRequestShape } from "../../../../src/dashboard/surfaces/run-start/run-start-model.js";
+import { launchHoldFor, START_DOOR_ABSENCE,
+  runControlGroups, startRequestFingerprint, planRefusalNotice, type StartRequestShape } from "../../../../src/dashboard/surfaces/run-start/run-start-model.js";
 import { inputRunFieldLabel, previewRunInput } from "../../../../src/dashboard/surfaces/run-start/run-start-input-preview.js";
 import { typedInputDefaults, typedInputMode, typedControlAvailable, restoreTypedInput, changeTypedInput } from "../../../../src/dashboard/surfaces/run-start/run-start-typed-draft.js";
 import { DESCRIPTORS } from "../../../../src/backend/app/registries/workflow-registry.js";
@@ -316,4 +317,15 @@ describe("planRefusalNotice", () => {
   it("leaves the other codes the same on rerun", () => {
     for (const code of ["preflight-failed", "other"]) assert.deepEqual(planRefusalNotice(refused(code), undefined, true), planRefusalNotice(refused(code)));
   });
+});
+
+it.each([
+  { modes: [], held: true },
+  { modes: ["rehire", "rehire"], held: false },
+  { modes: ["new-hire", "rehire"], held: true },
+  { modes: ["rehire", "new-hire"], held: true },
+  { modes: ["rehire", undefined], held: true },
+])("checks the whole batch before offering live for $modes", ({ modes, held }) => {
+  const hold = { state: "preview-only", supportsDryRun: true, liveInputMode: "rehire", reason: "Unverified", stopPoint: "Before Save" } as const;
+  assert.equal(launchHoldFor(hold, modes.map(mode => ({ mode })), null), held ? hold : undefined);
 });

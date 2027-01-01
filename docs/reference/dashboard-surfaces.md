@@ -536,13 +536,16 @@ Where the sample blocks Start or Next, the footer says “Sample dashboard is re
 loading access and confirmed installed access with real readiness do not show it. An unavailable environment, a Retry, a failed check, an unfinished choice or, on the final stage,
 an expired plan keeps its own message.
 
-When the bootstrap marks a workflow with `liveHold`, Input shows its reason and where a dry run stops. At Start both sit on the Dry run row, and
-Steps repeats them when it is the final stage. Dry run stays off until the operator turns it on, and until then Start and the way to Steps are blocked,
-so no plan is requested. While a live request is held, the disabled button reads Start run and never Start live run, also in one click and with an
-earlier plan. The hold also stops a pending plan, the rebuild of an expired plan and a waiting send, including one that waits for the lookup of an
-earlier start. A live Rerun is blocked at Steps and in one click, and says to use Start run and turn on Dry run. A dry-run Rerun runs as before. When
-the workflow has no dry run, the dialog says so and nothing can start. A workflow without `liveHold` shows no notice, which grants no permission to
-run live. The sample, PDF and spreadsheet messages keep their own places.
+Start and Rerun read `workflows[].start.launchModes`. For a preview-only workflow, Input and Steps show the reason and stop point once.
+At Start the same line sits beside Dry run and describes the switch to screen readers. New Hire stops before saving an I-9 profile or submitting a hire. Onboarding can start live
+when every submitted row is a Rehire. Without an inquiry receipt reader, Oath Upload stops before signer Save and inquiry submission.
+Dry run stays off until the operator turns it on. A blocked action reads Start run. A Rerun keeps the original mode, including in one click.
+On the installed dashboard, a held Start says “Turn on Dry run to start” in the footer until Dry run is on.
+A held live Rerun says “Use Start run for a dry run” there. Input, step and expired-plan messages take priority.
+An unverified workflow shows only its reason and blocks both modes. Workflows with live support keep their defaults, including those with no transactions.
+
+The dialog checks the hold before requesting a plan, rebuilding an expired plan and sending a start after looking up an earlier attempt.
+Retry shows the server's policy refusal when it matches a served launch reason. The sample, PDF and spreadsheet notices stay separate.
 
 The Rerun subtitle shows the workflow and the name on the matching Queue row, and the link carries neither that name nor any other row title.
 Rerun shows source outcomes and retains lineage while creating a

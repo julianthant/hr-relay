@@ -121,11 +121,10 @@ describe("bootstrap start-surface block", () => {
       for (const descriptor of DESCRIPTORS) {
         expect(served.get(String(descriptor.id)), String(descriptor.id)).toEqual({
           ...(descriptor.summary === undefined ? {} : { summary: descriptor.summary }),
-          ...(descriptor.id === "oath-upload" ? { liveHold: "Oath Upload requires a dry run" } : {}),
           launchModes: descriptor.id === "onboarding" ? {
             state: "preview-only", supportsDryRun: true, liveInputMode: "rehire",
-            reason: "Cannot verify remote I-9 creation",
-            stopPoint: "Stops before saving a new I-9 profile or submitting an existing person’s hire",
+            reason: "Live new hires cannot be verified",
+            stopPoint: "Stops before saving an I-9 profile or submitting a hire",
           } : descriptor.id === "oath-upload" ? {
             state: "preview-only", supportsDryRun: true, reason: "Oath Upload requires a dry run",
             stopPoint: "Stops before signer Save and inquiry submission",
@@ -487,21 +486,25 @@ describe("bootstrap storage summary", () => {
           const signer = wire.workflows.find(workflow => workflow.id === "oath-signature");
           assert.ok(upload);
           assert.ok(signer);
-          expect(upload.start.liveHold).toBe("Oath Upload requires a dry run");
+          expect(upload.start.launchModes).toEqual({
+            state: "preview-only", supportsDryRun: true, reason: "Oath Upload requires a dry run",
+            stopPoint: "Stops before signer Save and inquiry submission",
+          });
+          expect(signer.start.launchModes.state).toBe("live");
           expect(upload.start.uploadRun?.supportsDryRun).toBe(true);
           expect(upload.start.readiness.state).toBe("unavailable");
-          expect(wire.workflows.filter(workflow => "liveHold" in workflow.start).map(workflow => workflow.id))
+          expect(wire.workflows.filter(({ start: { launchModes } }) =>
+            launchModes.state === "preview-only" && launchModes.reason === "Oath Upload requires a dry run").map(workflow => workflow.id))
             .toEqual(["oath-upload"]);
           expect(WorkflowBootstrapPrimitiveSchema.safeParse({
-            ...upload, start: { ...upload.start, liveHold: "Custom restriction" },
+            ...upload, start: { ...upload.start, launchModes: { ...upload.start.launchModes, stopPoint: "" } },
           }).success).toBe(false);
 
           const readAttachment = vi.fn(async () => null);
           const supplied = await assertReadLane({ ...input, inquiryReceipt: { readAttachment } });
           const withReader = supplied.workflows.find(workflow => workflow.id === upload.id);
           assert.ok(withReader);
-          expect("liveHold" in withReader.start).toBe(false);
-          expect(withReader.start.launchModes).toEqual({ state: "live", supportsDryRun: true });
+          expect(withReader.start).toEqual({ ...upload.start, launchModes: { state: "live", supportsDryRun: true } });
           expect(withReader.start.readiness).toEqual(upload.start.readiness);
           expect(withReader.start.uploadRun).toEqual(upload.start.uploadRun);
           expect(readAttachment).not.toHaveBeenCalled();

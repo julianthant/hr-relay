@@ -170,7 +170,7 @@ describe("selected saved Onboarding row start authority", () => {
     const f = await fixture(installed);
     const hire = { ...f.submission(), mode: "new-hire" };
     const request = { ...f.request(), submissions: [hire] };
-    const refusal = { message: "Cannot verify remote I-9 creation" };
+    const refusal = { message: "Live new hires cannot be verified" };
     assert.throws(() => f.plan(request), refusal);
     const missing = { runId: UUID_4, expectedVersion: 1, intent: "rerun", selectedStepKeys: [] };
     for (const submissions of [request.submissions, []]) {
@@ -201,7 +201,7 @@ describe("selected saved Onboarding row start authority", () => {
     assert.ok(skip);
     const changed = compileWorkflow({ ...onboardingWorkflow, modeSkipsTransaction: { ...skip, nodeId: "i9-profile-save" } }).descriptor;
     const f = await fixture(changed);
-    assert.throws(() => f.plan(), { message: "Cannot verify remote I-9 creation" });
+    assert.throws(() => f.plan(), { message: "Live new hires cannot be verified" });
     assert.deepEqual(f.plannerIds.minted(), []);
   });
 

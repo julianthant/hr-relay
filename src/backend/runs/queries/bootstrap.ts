@@ -1,4 +1,5 @@
-import { inquiryHold, launchModes } from "../start/launch-modes.js";
+import type { InquiryReceiptReader } from "../../systems/servicenow/driver-declaration.js";
+import { launchModes } from "../start/launch-modes.js";
 import type { AnyWorkflowDescriptor } from "../../../workflow-kit/workflow.js";
 import { descriptorRuntimeNodes } from "../../../workflow-kit/workflow.js";
 import type { Clock } from "../../../rules/time/clock.js";
@@ -29,7 +30,7 @@ export interface BootstrapQueryDeps {
   readonly actorLabel: () => string;
   readonly clock: Clock;
 
-  readonly inquiryReceipt?: Parameters<typeof inquiryHold>[2];
+  readonly inquiryReceipt?: InquiryReceiptReader | undefined;
   readonly modules: readonly BootstrapModuleView[];
   readonly descriptorSetHash: Fingerprint;
   readonly settingsSchemaHash: Fingerprint;
@@ -110,7 +111,6 @@ export function projectWorkflowStartReadiness(workflow: WorkbookReferenceWorkflo
 function bootstrapWorkflows(deps: BootstrapQueryDeps, workbookCompatibility: WorkbookCompatibility) {
   return deps.modules.map(({ descriptor, role }) => {
     const modes = launchModes(descriptor, { reader: deps.inquiryReceipt });
-    const liveHold = inquiryHold(descriptor, false, deps.inquiryReceipt);
     return {
       id: descriptor.id,
       code: descriptor.code,
@@ -123,7 +123,6 @@ function bootstrapWorkflows(deps: BootstrapQueryDeps, workbookCompatibility: Wor
 
       start: {
         launchModes: modes,
-        ...(liveHold === undefined ? {} : { liveHold }),
         readiness: projectWorkflowStartReadiness(descriptor, workbookCompatibility),
         ...(descriptor.summary === undefined ? {} : { summary: descriptor.summary }),
         enqueue: descriptor.enqueue,

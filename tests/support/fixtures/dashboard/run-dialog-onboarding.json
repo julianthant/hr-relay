@@ -25,8 +25,8 @@
     "launchModes": {
       "state": "preview-only",
       "supportsDryRun": true,
-      "reason": "Cannot verify remote I-9 creation",
-      "stopPoint": "Stops before saving a new I-9 profile or submitting an existing person’s hire",
+      "reason": "Live new hires cannot be verified",
+      "stopPoint": "Stops before saving an I-9 profile or submitting a hire",
       "liveInputMode": "rehire"
     },
     "summary": "Review CRM hire data, independently confirmed UCPath identities and complete transaction findings. Create or reuse the I-9 record, verify the filed hire and fill result cells through the captured master reference.",

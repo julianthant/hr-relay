@@ -1,5 +1,6 @@
 import { createErrorCatalogFailure, formatErrorCatalogFailure } from "../../../models/failures/error-catalog.js";
-import type { WorkflowStartWire } from "../../../models/dashboard/bootstrap.js";
+import type { RerunValuesSnapshot } from "../../../models/dashboard/rerun-values.js";
+import type { RunStartWorkflow } from "./run-start.js";
 import type { StartPlanWire } from "../../../models/dashboard/start-plan.js";
 import type { RunInputPreview } from "./run-start-input-preview.js";
 import type { StepOmissionDraft } from "./run-start-omission-model.js";
@@ -78,21 +79,21 @@ function refusedName(refused: StartPlanWire["refused"], entry: PlanRefusal, sour
 }
 
 export const DRY_RUN_GONE = "Dry run is unavailable, use Start run for a live run";
+
 const DRY_RUN_UNSUPPORTED = "Dry run is unavailable for this workflow";
-const LIVE_RERUN_HELD = "To switch to a dry run, use Start run and turn on Dry run.";
 
-type LiveHold = NonNullable<WorkflowStartWire["liveHold"]>;
-const PREVIEW_STOP: Readonly<Record<LiveHold, string>> = {
-  "Oath Upload requires a dry run": "Relay stops before saving the signature date or submitting the inquiry.",
-};
-
-export function heldLive(workflow: Readonly<{ liveHold?: LiveHold }> | undefined, dryRun: boolean): boolean {
-  return workflow?.liveHold !== undefined && !dryRun;
+export function launchBlocked(hold: RunStartWorkflow["launchHold"], dryRun: boolean): boolean {
+  return hold !== undefined && (!dryRun || hold.state === "unverified");
 }
 
-export function liveHoldDetail(hold: LiveHold, { isRerun, supportsDryRun, dryRun }: Readonly<Record<"isRerun" | "supportsDryRun" | "dryRun", boolean>>): string {
-  if (!supportsDryRun) return DRY_RUN_UNSUPPORTED;
-  return isRerun && !dryRun ? LIVE_RERUN_HELD : PREVIEW_STOP[hold];
+export function launchHoldFor(hold: RunStartWorkflow["launchHold"], submissions: readonly unknown[], snapshot: RerunValuesSnapshot | null) {
+  if (hold?.state !== "preview-only" || hold.liveInputMode === undefined) return hold;
+  const source = snapshot?.sourceInput;
+  const inputs = snapshot?.retainedSteps === undefined ? submissions
+    : source?.state === "available" || source?.state === "partial" ? [source.value] : [];
+  const matches = inputs.length > 0 && inputs.every(input =>
+    typeof input === "object" && input !== null && "mode" in input && input.mode === hold.liveInputMode);
+  return matches ? undefined : hold;
 }
 
 function refusedSentence(entry: PlanRefusal, name: string, rerun: boolean) {
@@ -127,7 +128,9 @@ export function workflowById<T extends Readonly<{ workflowId: string }>>(workflo
   return workflows.find(entry => entry.workflowId === workflowId);
 }
 
-export function refuseHeldLive<T extends Readonly<{ workflowId: string; liveHold?: LiveHold }>>(workflows: readonly T[], start: Readonly<{ workflowId: string; dryRun: boolean }>): void {
+export function refuseHeldLaunch(workflows: readonly RunStartWorkflow[], start: Pick<StartPlanWire, "workflowId" | "dryRun">,
+  submissions: readonly unknown[], snapshot: RerunValuesSnapshot | null): void {
   const workflow = workflowById(workflows, start.workflowId);
-  if (heldLive(workflow, start.dryRun)) throw new Error(workflow?.liveHold);
+  const hold = launchHoldFor(workflow?.launchHold, submissions, snapshot);
+  if (launchBlocked(hold, start.dryRun)) throw new Error(hold?.reason);
 }

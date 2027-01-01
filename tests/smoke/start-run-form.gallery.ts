@@ -61,6 +61,24 @@ async function expectInside(part: Locator, frame: Locator): Promise<void> {
 const SIZES = [{ width: 1280, height: 720 }, { width: 1024, height: 720 }];
 
 for (const viewport of SIZES) {
+  test(`the preview boundary fits beside Dry run and Space selects it at ${viewport.width}px`, async ({ mount, page }) => {
+    const id = "run-dialog/held-launch/start-dry-run-off";
+    await page.setViewportSize(viewport);
+    await mount(id);
+    await storyOf(CATALOGUE, id).play?.(page);
+    const dialog = page.getByRole("dialog");
+    const note = dialog.getByText("Oath Upload requires a dry run. Stops before signer Save and inquiry submission", { exact: true });
+    await expect(note).toHaveCount(1);
+    await expectInside(note, dialog);
+    expect(await note.evaluate(node => node.getClientRects().length)).toBe(1);
+    const toggle = dialog.getByRole("switch", { name: "Dry run" });
+    await toggle.press("Space");
+    await expect(toggle).toBeFocused();
+    await expect(toggle).toBeChecked();
+    await expect(dialog.getByRole("button", { name: "Start dry run", exact: true })).toBeVisible();
+    await expect(dialog.getByRole("button", { name: "Start live run" })).toHaveCount(0);
+  });
+
   test(`Start run and Rerun open their first section near the stage tabs at ${viewport.width}px`, async ({ mount, page }) => {
     for (const id of ["run-dialog/stage/Input", "run-dialog/stage/Start", "run-dialog/stage/RerunSteps"]) {
       await page.setViewportSize(viewport);

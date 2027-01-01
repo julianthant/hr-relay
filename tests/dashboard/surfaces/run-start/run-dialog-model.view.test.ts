@@ -37,7 +37,7 @@ const display = {
   },
   stepsView: { snapshot: null, rows: [], selectedStepKeys: [], manualRows: [], forcedByStep: new Map(),
     handOffByStep: new Map(), openRows: [], multiSubject: false, inputDriven: () => false, stepsFailure: null, copiedOmissions: {} },
-  isRerun: false, steps: [], customizeSteps: false, defaultStepKeys: [],
+  installed: true, isRerun: false, steps: [], customizeSteps: false, defaultStepKeys: [],
   priority: "bulk", typedOcr: false, browserMode: "headless", supportsDryRun: true, dryRun: true,
   launchFields: [], checks: { state: "ready", rows: [] }, typedDeclaration: undefined,
   sourceError: null, error: null, sentOmittedSteps: [], planOmittedSteps: [],
