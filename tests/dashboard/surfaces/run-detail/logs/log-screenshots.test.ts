@@ -78,6 +78,25 @@ describe("classified log screenshot viewer", () => {
     assert.deepEqual(panes(), [title(2), title(3)].map(name => `${name}, screenshot image`));
   });
 
+  it("keeps the surviving comparison in its original viewport when the selected screenshot disappears", async () => {
+    const [first, second] = captures;
+    const third = { ...first, src: "/third.svg", alt: "Third form", time: "09:34:29" };
+    await mount([first, second, third]);
+    await click("Enlarge screenshot captured at 09:33:29");
+    await click("Compare captures");
+    const viewports = () => document.querySelectorAll<HTMLElement>(".log-image-viewport");
+    const comparison = viewports()[1];
+    assert.equal(comparison.querySelector("img")?.alt, "First form");
+    const scroll = vi.spyOn(comparison, "scrollTo");
+    await refresh([first, third]);
+    assert.equal(viewports()[0].querySelector("img")?.alt, "Third form");
+    assert.ok(viewports()[1] === comparison);
+    assert.equal(comparison.querySelector("img")?.alt, "First form");
+    assert.equal(scroll.mock.calls.length, 0);
+    scroll.mockRestore();
+    assert.equal(document.querySelector(".log-viewer-caption [role=status]")?.textContent, "Previous screenshot no longer available");
+  });
+
   it.each(["selected", "compared"])("shows the remaining image and a notice when the %s screenshot goes away", async missing => {
     await mount();
     await click("Enlarge screenshot captured at 09:32:38");

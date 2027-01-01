@@ -1,13 +1,13 @@
-import { useCallback, useContext, useEffect, useRef, useState, type CSSProperties } from "react";
+import { useCallback, useContext, useEffect, useRef, type CSSProperties } from "react";
 import { ChevronLeft, ChevronRight, Columns2, Expand, ImageOff, LockKeyhole, Minus, Monitor, Plus, RotateCw } from "lucide-react";
 import { Select, Button, Dialog, DialogBody, DialogContent, DialogTrigger, IconButton, SegmentedChoice } from "../../../ds/ui.js";
 import { cn } from "../../../lib/class-names.js";
 import { useAuthenticatedImage } from "../../shared/authenticated-image.js";
 import { DASHBOARD_LOGS_REGION_ID } from "../../settings/settings-model.js";
 import type { LogScreenshot } from "./log-feed-model.js";
-import { captureGeometry, captureKeys, captureKindLabel, captureLoadProblem, captureNames, captureSourceDimensions, FULL_FORM_HINT, type CaptureName } from "./log-screenshots-model.js";
+import { captureGeometry, captureKindLabel, captureLoadProblem, captureNames, captureSourceDimensions, FULL_FORM_HINT, type CaptureName } from "./log-screenshots-model.js";
 import { canTakeFocus, CaptureNamesContext, CapturePreviewsWithheldContext, CaptureReadsSuspendedContext,
-  useCaptureImage, useCaptureViewer, useNearView, type CaptureViewer } from "./log-capture-viewer-model.js";
+  useCaptureImage, useCaptureSelection, useCaptureViewer, useNearView, type CaptureViewer } from "./log-capture-viewer-model.js";
 import "./log-presentation.css";
 
 const FOCUS_HOMES = [':is([aria-label="Run logs"], [aria-label="Run data"])[role="region"]', `#${DASHBOARD_LOGS_REGION_ID}`];
@@ -79,10 +79,7 @@ function ImagePane({ capture, name, viewer, pane }: { capture: LogScreenshot; na
     </div></div>
   </div>;
 }
-type CaptureGroup = Readonly<{
-  screenshots: readonly LogScreenshot[]; keys: readonly string[]; names: readonly CaptureName[];
-  selected: number; choose: (index: number) => void; selectionMissing: boolean;
-}>;
+type CaptureGroup = ReturnType<typeof useCaptureSelection> & { names: readonly CaptureName[] };
 
 const captureSidebar = ({ screenshots, keys, names, selected }: CaptureGroup, onSwitch: (index: number) => void) => <aside className="log-capture-sidebar" aria-label="Capture selection">
   <p>{screenshots.length} {screenshots.length === 1 ? "capture" : "captures"}</p>
@@ -137,24 +134,21 @@ function CaptureWorkspace({ group }: { group: CaptureGroup }) {
   </div>;
 }
 export function LogScreenshots({ screenshots, presentation, deferred = false }: { screenshots: readonly LogScreenshot[]; presentation?: "submit"; deferred?: boolean }) {
-  const [selection, setSelection] = useState<string>();
+  const selection = useCaptureSelection(screenshots);
   const opener = useRef<HTMLButtonElement>(null);
   const homes = useRef<readonly (HTMLElement | null)[]>([]);
   const [near, watchNear] = useNearView(deferred);
   const runNames = useContext(CaptureNamesContext);
   if (!screenshots.length) return null;
-  const keys = captureKeys(screenshots);
-  const matched = selection === undefined ? 0 : keys.indexOf(selection);
-  const selected = Math.max(matched, 0);
+  const { keys, selected, openCapture } = selection;
   const names = runNames?.get(screenshots) ?? captureNames([screenshots]).get(screenshots);
   if (names === undefined) throw new Error("log-screenshot-names-missing");
-  const choose = (index: number) => setSelection(keys[index]);
-  const group = { screenshots, keys, names, selected, choose, selectionMissing: matched === -1 };
+  const group = { ...selection, names };
   const browsers = screenshots.length > 1 && screenshots.every(item => item.kind === "browser");
   const open = (button: HTMLButtonElement, index: number) => {
     opener.current = button;
     homes.current = FOCUS_HOMES.map(home => button.closest<HTMLElement>(home));
-    choose(index);
+    openCapture(index);
   };
   return <Dialog>
     <div ref={watchNear} className={cn("log-capture-group", browsers && "log-capture-group--browsers", screenshots.length === 1 && "log-capture-group--single", presentation === "submit" && "log-capture-group--submit")} aria-label="Screenshots">
