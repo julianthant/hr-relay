@@ -272,6 +272,7 @@ test("keeps worksheet keyboard focus and the range anchor after wheel scrolling"
   await expect(grid.locator('[data-cell="1:0"]')).toBeFocused();
   await grid.hover();
   await page.mouse.wheel(0, 1000);
+  await expect(grid.locator('[data-cell="1:0"]')).toHaveCount(0);
   await expect(grid.locator("[data-selected]")).toHaveCount(0);
   await expect(grid).toBeFocused();
   await expect(grid).toHaveAttribute("tabindex", "0");
@@ -279,15 +280,26 @@ test("keeps worksheet keyboard focus and the range anchor after wheel scrolling"
   await expect(grid.locator('[data-cell="1:1"]')).toBeFocused();
   const announcement = page.getByRole("region", { name: "Preview", exact: true }).locator('[aria-live="polite"]');
   await expect(announcement).toHaveText("A1 to B2 selected");
+  await expect(grid.locator("[data-selected]")).toHaveCount(4);
   await page.mouse.wheel(0, 1000);
+  await expect(grid.locator('[data-cell="1:1"]')).toHaveCount(0);
   await expect(grid.locator("[data-selected]")).toHaveCount(0);
+  await expect(grid).toBeFocused();
   await page.keyboard.press("Escape");
   await expect(announcement).toBeEmpty();
   await expect(page.getByRole("button", { name: "Copy", exact: true })).toHaveCount(0);
   await expect(grid).toBeFocused();
+  await expect(grid).toHaveAttribute("tabindex", "0");
   for (const label of ["Email", "Legal name", "Lived name"]) {
     await page.keyboard.press("Tab");
-    await expect(page.getByRole("button", { name: `${label} column, not mapped`, exact: true })).toBeFocused();
+    const target = page.getByRole("button", { name: `${label} column, not mapped`, exact: true });
+    await expect(target).toBeFocused().catch(async (cause: unknown) => {
+      const active = await page.evaluate(() => {
+        const node = document.activeElement;
+        return { tag: node?.tagName, role: node?.getAttribute("role"), grid: node?.getAttribute("aria-label") === "Worksheet cells" };
+      });
+      throw new Error(`Tab to ${label} failed with focus on ${JSON.stringify(active)}`, { cause });
+    });
   }
   await page.keyboard.press("Tab");
   await expect(field).toBeFocused();
