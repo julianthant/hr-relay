@@ -2,6 +2,7 @@ import { useEffect, useMemo, useSyncExternalStore } from 'react';
 import type { WorkbookLibraryAction, WorkbookLibraryActionResult, WorkbookLibraryEntry } from '../../models/dashboard/workbook-library.js';
 import type { WorkbookType } from '../../models/dashboard/workbooks.js';
 import type { EditableWorkbook } from '../../rules/spreadsheets/workbook-io.js';
+import { observeVisibleRead } from '../lib/visible-read.js';
 import { useDashboardClient, useDashboardCommandBinding } from './client-context-model.js';
 import { loadCatalog, readCatalog, refreshCatalog } from './spreadsheet-catalog.js';
 import { addLibrary, changeLibrary, saveType, settleLibrary } from './spreadsheet-changes.js';
@@ -29,9 +30,13 @@ function libraryReads(library: SpreadsheetLibrary) {
     draft: (id: string | null) => id === null ? undefined : library.drafts.get(draftKey(library, id)),
     setReadAuthority: (authority: object) => resetLibraryReads(library, authority),
     refreshCatalog: () => refreshCatalog(library),
-    loadCatalog: () => loadCatalog(library),
-    loadCatalogOnly: () => readCatalog(library),
+    loadCatalog: (view?: AbortController) => loadCatalog(library, view),
+    loadCatalogOnly: (signal: AbortSignal) => readCatalog(library, signal),
     list: () => listFiles(library),
+    observeList() {
+      const settled = library.listSettled, authority = library.readAuthority;
+      return observeVisibleRead(view => library.listSettled === settled && library.readAuthority === authority ? listFiles(library, view) : undefined);
+    },
     readVersion: (libraryId: string, version: number) => readFileVersion(library, libraryId, version),
   };
 }
@@ -51,7 +56,7 @@ function libraryChanges(library: SpreadsheetLibrary) {
 
 function libraryFiles(library: SpreadsheetLibrary) {
   return {
-    open: (id: string | null) => openFile(library, id),
+    open: (id: string | null, view?: AbortController) => openFile(library, id, view),
     close: (id: string) => closeFile(library, id),
     discard: () => discardFiles(library),
     markRegistered: (id: string, version: number, status: OriginStatus) => markFileRegistered(library, id, version, status),
@@ -85,13 +90,37 @@ export function useWorkbookSession(client: WorkbookLibraryQueries, authority?: o
   return adapter;
 }
 
-export function useSpreadsheetWiringAdapter(enabled: boolean, selectedId: string | null, showCatalog = false, loadList = true) {
+type LibraryDemand = { showCatalog?: boolean; loadList?: boolean; pauseWhenHidden?: boolean };
+
+function readForView(pauseWhenHidden: boolean, read: (view?: AbortController) => Promise<unknown> | undefined) {
+  if (pauseWhenHidden) return observeVisibleRead(read);
+  void read();
+  return undefined;
+}
+
+function observeCatalog(adapter: ReturnType<typeof createSpreadsheetWiringAdapter>, pauseWhenHidden: boolean) {
+  if (pauseWhenHidden) return observeVisibleRead(adapter.loadCatalog);
+  const view = new AbortController();
+  void adapter.loadCatalog(view);
+  return () => view.abort();
+}
+
+export function useSpreadsheetWiringAdapter(enabled: boolean, selectedId: string | null,
+  { showCatalog = false, loadList = true, pauseWhenHidden = false }: LibraryDemand = {}) {
   const client = useDashboardClient();
   const authority = useDashboardCommandBinding()?.authority.epoch;
   const adapter = useWorkbookSession(client, authority);
   const snapshot = useSyncExternalStore(adapter.subscribe, adapter.snapshot, adapter.snapshot);
-  useEffect(() => { if (enabled && loadList) void adapter.list(); }, [adapter, enabled, loadList, authority]);
-  useEffect(() => { if (enabled && showCatalog) void adapter.loadCatalog(); }, [adapter, enabled, showCatalog, authority]);
-  useEffect(() => { if (enabled) void adapter.open(selectedId); }, [adapter, enabled, selectedId, authority]);
+  useEffect(() => {
+    if (!enabled || !loadList) return;
+    if (pauseWhenHidden) return adapter.observeList();
+    void adapter.list();
+  }, [adapter, enabled, loadList, authority, pauseWhenHidden]);
+  useEffect(() => {
+    if (enabled && showCatalog) return observeCatalog(adapter, pauseWhenHidden);
+  }, [adapter, enabled, showCatalog, authority, pauseWhenHidden]);
+  useEffect(() => {
+    if (enabled && selectedId !== null) return readForView(pauseWhenHidden, view => adapter.open(selectedId, view));
+  }, [adapter, enabled, selectedId, authority, pauseWhenHidden]);
   return { ...snapshot, adapter, key: selectedId === null ? null : adapter.key(selectedId), draft: adapter.draft(selectedId) };
 }

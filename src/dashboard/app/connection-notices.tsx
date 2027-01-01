@@ -1,5 +1,11 @@
-import { Notice } from "../ds/ui.js";
+import { DelayedSpinner, FailureNotice, Notice } from "../ds/ui.js";
 import { useStreamNotice } from "../state/stream-notice.js";
+
+export function DateCheckNotice({ failed, retry }: { failed: boolean; retry: () => void }) {
+  return failed
+    ? <FailureNotice form="row" sentence="Could not check the date" action={{ label: "Retry", onClick: retry }} />
+    : <DelayedSpinner label="Checking date" />;
+}
 
 export function ConnectionNotices({ streamDown, dayFailed, lifecycleFailed, frozenIso }: { streamDown: boolean; dayFailed: boolean; lifecycleFailed: boolean; frozenIso: string }) {
   const stream = useStreamNotice(streamDown, frozenIso);

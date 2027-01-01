@@ -16,13 +16,17 @@ it("marks a served command notice read once its result has opened", async () => 
   const request = NotificationCommandRequestSchema.parse({ commandId: refused, requestedAt: now, requestedBy: "local-operator", source: "dashboard", family: "notification",
     type: "notification-read", target: { notificationId: id, actorId: "local-operator", expectedVersion: 1 } });
   const result = CommandResultSchema.parse({ state: "rejected", commandId: refused, code: "policy-refused", message: "Relay did not do this, so nothing changed." });
-  const client = { ...h.client, notificationTarget: async () => ({ kind: "command-result" as const, commandId: refused, day: "2026-08-03", request, result }) };
+  const { signal } = new AbortController();
+  const client = { ...h.client, notificationTarget: async (_id: string, active?: AbortSignal) => {
+    assert.equal(active, signal);
+    return { kind: "command-result" as const, commandId: refused, day: "2026-08-03", request, result };
+  } };
   const scope = { ...h.binding.scope, client };
   await h.render(true, { ...h.binding, scope }, client);
   assert.equal(firstItem(h.value).read, false);
   const steps: string[] = [];
   await act(async () => {
-    h.value.open(firstItem(h.value), { current: () => true, ignored: () => steps.push("ignored"), refused: () => steps.push("refused"),
+    h.value.open(firstItem(h.value), { signal, current: () => true, ignored: () => steps.push("ignored"), refused: () => steps.push("refused"),
       opened: () => steps.push("opened"), navigate: (target, opened) => {
         steps.push(target.kind);
         opened();

@@ -5,7 +5,7 @@ import { backupLogPaths } from "../../../../src/backend/storage/sqlite/backup-se
 import { ChatGptCredentialRecordSchema, type ChatGptCredentialRecord } from "../../../../src/backend/storage/configuration/chatgpt-credential-repository.js";
 import { RuntimeLifetimeLock, type OfflineMaintenanceOperation } from "../../../../src/backend/storage/admission/lifetime-lock.js";
 import { BrowserRootsSchema } from "../../../../src/backend/storage/browser-root-contract.js";
-import { acquireStoppedProfileControlUpgrade } from "../../../../src/backend/storage/admission/installation.js";
+import { acquireStoppedProfileControlUpgrade } from "../../../../src/backend/storage/admission/admission.js";
 import { retainAuthoritySourceClosure } from "../../../../src/backend/storage/source-closure.js";
 import { CURRENT_AUTHORITY_SCHEMA_VERSION } from "../../../../src/backend/storage/sqlite/migrations.js";
 import { FakeKeyringEntry } from "../../../support/helpers/credential-keychain-fake.js";

@@ -147,9 +147,9 @@ function useComposerFocus(onOpenTarget: HubShellProps["onOpenTarget"], [panel, c
   return onNavigation;
 }
 
-type AssistantReads = Readonly<{ readModels: boolean; panelOpen: boolean }>;
+type AssistantReads = Readonly<{ readModels: boolean; panelOpen: boolean; conversationOpen: boolean }>;
 
-export function useShellAssistant(shell: HubShellProps, history: ShellHistory, { readModels, panelOpen }: AssistantReads,
+export function useShellAssistant(shell: HubShellProps, history: ShellHistory, { readModels, panelOpen, conversationOpen }: AssistantReads,
   focus: readonly [PanelRef, string | undefined, boolean, () => void]) {
   const { toast } = useToasts();
   const onNavigation = useComposerFocus(shell.onOpenTarget, focus);
@@ -157,7 +157,7 @@ export function useShellAssistant(shell: HubShellProps, history: ShellHistory, {
   const { preference } = history;
   const served = useAssistantController(useDashboardClient(), shell.authority, {
     subjectRef: shell.subjectRef, view: shell.view, runLabel: shell.runLabel, shellMounted: false, chatId: conversationId, commands: shell.commands,
-    history: history.store, preferenceChanged: history.preferenceChanged, readModels, panelOpen, toast, onNavigation,
+    history: history.store, preferenceChanged: history.preferenceChanged, readModels: readModels && history.store !== undefined, panelOpen, conversationOpen, toast, onNavigation,
   });
   const { models, chooseModel } = served;
   const choose = useRef(chooseModel);

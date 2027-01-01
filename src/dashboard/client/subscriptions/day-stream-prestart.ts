@@ -28,19 +28,24 @@ function openPrestart(transport: DashboardTransport, path: string): Prestart {
 export function withDayStreamPrestart(transport: DashboardTransport, predictDay: (() => string | undefined) | undefined): DashboardTransport {
   if (predictDay === undefined) return transport;
   let started = false;
-  let pending: Prestart | undefined;
-  const drop = (prestart: Prestart | undefined): void => {
+  type Pending = Prestart & { detachAbort(): void };
+  let pending: Pending | undefined;
+  const drop = (prestart: Pending | undefined): void => {
     if (prestart === undefined || pending !== prestart) return;
     pending = undefined;
+    prestart.detachAbort();
     prestart.handle.close();
   };
   const start = (bootstrap: Promise<unknown>, signal?: AbortSignal | null): void => {
     started = true;
     const day = predictDay();
-    if (day === undefined) return;
-    const prestart = openPrestart(transport, dayStreamPath(day));
-    pending = prestart;
+    if (day === undefined || signal?.aborted === true) return;
     const discard = () => drop(prestart);
+    const prestart: Pending = {
+      ...openPrestart(transport, dayStreamPath(day)),
+      detachAbort: () => signal?.removeEventListener("abort", discard),
+    };
+    pending = prestart;
     signal?.addEventListener("abort", discard, { once: true });
     void prestart.handle.done.then(discard, discard);
     void bootstrap.catch(discard);
@@ -59,6 +64,7 @@ export function withDayStreamPrestart(transport: DashboardTransport, predictDay:
       const prestart = pending;
       if (prestart !== undefined && prestart.path === path && options.lastEventId === undefined && options.lastProjectionGeneration === undefined) {
         pending = undefined;
+        prestart.detachAbort();
         return prestart.claim(options.onMessage);
       }
       drop(prestart);

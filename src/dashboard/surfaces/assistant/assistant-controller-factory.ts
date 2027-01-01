@@ -2,11 +2,12 @@ import type { AssistantModelPreference } from '../../../models/config/assistant-
 import type { AssistantQueries } from '../../client/index.js';
 import { choosePreference, stageAttachment } from './assistant-controller-commands.js';
 import {
-  abortTurn, bindController, createControllerContext, refreshProgress, retire, subscribe,
+  abortTurn, bindController, createControllerContext, retire, subscribe,
   type AssistantControllerHistory, type Binding,
 } from './assistant-controller-state.js';
 import type { AssistantAction } from './assistant-model.js';
-import { controllerAction, type ProgressTimer } from './assistant-respond-model.js';
+import { controllerAction } from './assistant-respond-model.js';
+import { restoreVisibleProgress, type ProgressTimer } from './assistant-progress-reads.js';
 import { createTurnQueue } from './assistant-turn-queue-model.js';
 
 export function buildAssistantController(
@@ -20,11 +21,14 @@ export function buildAssistantController(
     snapshot: () => ctx.state,
     subscribe: (listener: () => void) => subscribe(ctx, listener),
     abort: () => abortTurn(ctx),
-    ...createTurnQueue(ctx),
-    restoreProgress(signal: AbortSignal) {
-      const owner = ctx.binding;
-      return refreshProgress(ctx, signal, () => !ctx.retired && ctx.binding === owner && ctx.outstanding === undefined);
+    responsePending: () => ctx.outstanding !== undefined,
+    showProgress(open: boolean) {
+      ctx.progressOpen = open;
+      if (!open) ctx.restoringProgress?.abort();
+      ctx.progressChanged?.();
     },
+    ...createTurnQueue(ctx),
+    restoreProgress: (signal: AbortSignal) => restoreVisibleProgress(ctx, signal),
     retire: () => retire(ctx),
     stage: (file: Parameters<typeof stageAttachment>[1]) => stageAttachment(ctx, file),
     choose: (preference: AssistantModelPreference) => choosePreference(ctx, preference),

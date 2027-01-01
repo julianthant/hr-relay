@@ -65,7 +65,7 @@ export function notificationReadsOnModel(model: ReadModel) {
   };
   return {
     list: (actor: string, signal?: AbortSignal) => view(actor, "notification-list", signal),
-    target: (id: string, actor: string) => view(actor, `notification-target:${NotificationIdSchema.parse(id)}`),
+    target: (id: string, actor: string, signal?: AbortSignal) => view(actor, `notification-target:${NotificationIdSchema.parse(id)}`, signal),
   };
 }
 

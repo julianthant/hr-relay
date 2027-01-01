@@ -10,7 +10,7 @@ import { ToastProvider, TooltipProvider } from "../../../../src/dashboard/ds/ui.
 import { DashboardClientProvider } from "../../../../src/dashboard/state/client-context.js";
 import { assistantOpen } from "../../../../src/dashboard/surfaces/shell/assistant-launcher-model.js";
 import { HubShell } from "../../../../src/dashboard/surfaces/shell/hub-shell.js";
-import { AssistantHistoryOperationSchema } from "../../../../src/models/dashboard/assistant.js";
+import { ASSISTANT_DEFAULT_EFFORT, ASSISTANT_DEFAULT_MODEL, AssistantHistoryOperationSchema } from "../../../../src/models/dashboard/assistant.js";
 import { assistantHistoryServer } from "../../../support/helpers/dashboard/assistant-history-server.js";
 import { createFixtureBff } from "../../../support/helpers/dashboard/fixture-bff.js";
 import { commandBindingFixture } from "../../../support/helpers/dashboard/run-wiring-logs-harness.js";
@@ -33,7 +33,22 @@ function servedRows(): DashboardCommandBinding {
   return { ...binding, authority: { ...binding.authority, dayState: { ...binding.authority.dayState, rows } } };
 }
 
-async function shell(openAtOnce: boolean, commands?: DashboardCommandBinding) {
+function seedWaiting(server: ReturnType<typeof assistantHistoryServer>) {
+  const now = server.now(), conversation = server.repository.conversation(CHAT, now);
+  assert.ok(conversation);
+  server.repository.changeQueue({ operation: "enqueue", expectedQueueRevision: 0, request: {
+    conversationId: CHAT, expectedRevision: conversation.revision, messageId: randomUUID(), message: "Pending answer",
+  } }, now, { slug: ASSISTANT_DEFAULT_MODEL, effort: ASSISTANT_DEFAULT_EFFORT });
+}
+
+async function settleShell(): Promise<void> {
+  await act(async () => {
+    if (vi.isFakeTimers()) await vi.advanceTimersByTimeAsync(100);
+    else await new Promise(resolve => setTimeout(resolve, 100));
+  });
+}
+
+async function shell(openAtOnce: boolean, commands?: DashboardCommandBinding, waiting = false) {
   const server = assistantHistoryServer(), { app } = createFixtureBff();
   for (const [conversationId, title] of [[OTHER, "Other chat"], [CHAT, "Saved chat"]] as const) {
     await server.client.assistantHistoryWrite({ operation: "create", conversationId, title });
@@ -41,6 +56,7 @@ async function shell(openAtOnce: boolean, commands?: DashboardCommandBinding) {
   const list = await server.client.assistantHistory();
   const revision = list.chats.find(chat => chat.id === CHAT)?.revision ?? assert.fail();
   await server.client.assistantHistoryWrite({ operation: "select", conversationId: CHAT, expectedRevision: revision });
+  if (waiting) seedWaiting(server);
   let paths: string[] = [];
   const opened = Promise.withResolvers<void>();
   if (!openAtOnce) opened.resolve();
@@ -59,19 +75,18 @@ async function shell(openAtOnce: boolean, commands?: DashboardCommandBinding) {
     return Response.json({ ...await server.client.assistantConversation(id), turnQueue: server.repository.queueView(id, server.now()) });
   } });
   const host = document.body.appendChild(document.createElement("div")), root = createRoot(host);
-  const settle = () => act(async () => { await new Promise(resolve => setTimeout(resolve, 100)); });
   const children = createElement(TooltipProvider, null, createElement(ToastProvider, null, createElement(HubShell, { settingsOpen: false, commands })));
   await act(async () => root.render(createElement(DashboardClientProvider, { client, children })));
   if (openAtOnce) await act(async () => assistantOpen.set(true));
   opened.resolve();
-  await settle();
+  await settleShell();
   const reads = () => {
     const read = paths.filter(path => path === "history" || path.startsWith("conversations/")).sort();
     paths = [];
     return read;
   };
   const created = () => server.repository.list(server.now()).selectedId ?? assert.fail();
-  return { reads, created, all: () => [...paths], settle, close: async () => {
+  return { reads, created, server, all: () => [...paths], settle: settleShell, close: async () => {
     await act(async () => root.unmount());
     host.remove();
     server.close();
@@ -112,4 +127,51 @@ it("reads the chat list and the open chat once when the panel opens before the f
   try {
     expect(view.reads()).toEqual([`conversations/${CHAT}`, "history"]);
   } finally { await view.close(); }
+});
+
+it("pauses conversation polling in Chat History and keeps the visible history list current", async () => {
+  vi.useFakeTimers();
+  const rows = createRowStore(), { binding } = commandBindingFixture(), serverId = randomUUID();
+  const commands: DashboardCommandBinding = { ...binding, authority: { ...binding.authority, dayState: { ...binding.authority.dayState, rows } } };
+  const report = (other: number) => rows.apply([{ model: "assistant", key: "chats", value: { state: "available",
+    value: { serverId, change: other, chats: [{ id: CHAT, change: 1 }, { id: OTHER, change: other }] } } }]);
+  const click = async (selector: string) => {
+    const button = document.querySelector<HTMLButtonElement>(selector);
+    assert.ok(button);
+    await act(async () => button.click());
+  };
+  report(1);
+  try {
+    const view = await shell(true, commands, true);
+    try {
+      view.reads();
+      await act(async () => { await vi.advanceTimersByTimeAsync(2_000); });
+      expect(view.reads()).toEqual([`conversations/${CHAT}`]);
+      await click('#hub-panel-assistant [aria-label="History"]');
+      assert.ok(document.querySelector(".hub-history"));
+      assert.ok(document.querySelector("[data-hub-assistant-slot][hidden]"));
+      expect(view.reads()).toEqual([]);
+      await act(async () => { await vi.advanceTimersByTimeAsync(6_000); });
+      expect(view.reads()).toEqual([]);
+
+      const now = view.server.now(), other = view.server.repository.conversation(OTHER, now);
+      assert.ok(other);
+      await view.server.client.assistantHistoryWrite({
+        operation: "rename", conversationId: OTHER, expectedRevision: other.revision, title: "Updated chat",
+      });
+      await act(async () => report(2));
+      await view.settle();
+      expect(view.reads()).toEqual(["history"]);
+      expect(document.querySelector(".hub-history")?.textContent).toContain("Updated chat");
+
+      await click('.hub-slot-header [aria-label="History"]');
+      await view.settle();
+      expect(view.reads()).toEqual([`conversations/${CHAT}`]);
+      expect(view.server.repository.queueView(CHAT, view.server.now())?.items).toHaveLength(1);
+    } finally {
+      await view.close();
+    }
+  } finally {
+    vi.useRealTimers();
+  }
 });

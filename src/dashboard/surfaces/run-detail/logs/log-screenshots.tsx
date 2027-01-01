@@ -6,7 +6,7 @@ import { useAuthenticatedImage } from "../../shared/authenticated-image.js";
 import { DASHBOARD_LOGS_REGION_ID } from "../../settings/settings-model.js";
 import type { LogScreenshot } from "./log-feed-model.js";
 import { captureGeometry, captureKindLabel, captureLoadProblem, captureSourceDimensions, FULL_FORM_HINT } from "./log-screenshots-model.js";
-import { canTakeFocus, LogsHiddenContext, useCaptureViewer, useNearView, type CaptureViewer } from "./log-capture-viewer-model.js";
+import { canTakeFocus, CaptureReadsSuspendedContext, LogsHiddenContext, useCaptureViewer, useNearView, type CaptureViewer } from "./log-capture-viewer-model.js";
 import "./log-presentation.css";
 
 const LOAD_FAILED = "Could not load screenshot";
@@ -19,7 +19,8 @@ type CaptureImageProps = Readonly<{
 function CaptureImage({ screenshot, className, style, eager = false, onFailure, retryable = false, near = true, withheld = false }: CaptureImageProps) {
   const [problem, setProblem] = useState<string>();
   const [attempt, setAttempt] = useState(0);
-  const image = useAuthenticatedImage(near ? screenshot.src : undefined, attempt, withheld);
+  const suspended = useContext(CaptureReadsSuspendedContext);
+  const image = useAuthenticatedImage(near ? screenshot.src : undefined, attempt, withheld || suspended);
   const failure = problem ?? (image.failed ? LOAD_FAILED : undefined);
   useEffect(() => { if (image.failed) onFailure?.(); }, [image.failed, onFailure]);
   const fail = (reason: string) => {
@@ -47,7 +48,8 @@ function CaptureImage({ screenshot, className, style, eager = false, onFailure, 
     }} />;
 }
 function CaptureThumb({ src }: { src: string }) {
-  const image = useAuthenticatedImage(src);
+  const suspended = useContext(CaptureReadsSuspendedContext);
+  const image = useAuthenticatedImage(src, 0, suspended);
   return image.src === undefined ? <span aria-hidden /> : <img src={image.src} alt="" loading="lazy" />;
 }
 type CapturePreviewProps = Readonly<{ screenshot: LogScreenshot; near: boolean; timed: boolean; submit?: boolean; onChoose: (button: HTMLButtonElement) => void }>;

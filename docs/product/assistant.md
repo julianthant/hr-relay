@@ -70,8 +70,11 @@ detail, it asks which screen, workflow or error I mean. The current visible Run 
 Queue, Spreadsheets, Explorer or Analytics surface can resolve a close match. From a drawn Run
 dialog, pressing the Open assistant shortcut sets the dialog
 aside while keeping my run and opens the Assistant; closing the Assistant or choosing Back to run
-restores the dialog and focus. Changing screens never stops or cancels work in progress; instead,
-each question and its answer show a local origin label (such as Asked from Logs, including the
+restores the dialog and focus. Assistant turns continue when I close the panel or hide the window.
+Relay follows pending replies while the conversation is visible. Opening Chat History pauses the
+conversation's progress checks and keeps the list current. Server updates still refresh the chat
+when the panel is closed and the window is visible. Changes received while the
+window is hidden are read when I return. Each question and its answer show a local origin label (such as Asked from Logs, including the
 run reference when another run is now selected) whenever it differs from the current view. A view
 outside the six above can show Records, the Run dialog or another local label. Intake is an
 older label for a screen that has closed. These labels stay in the browser. Reloaded history without a recorded origin shows no screen claim. Only a fixed
@@ -80,9 +83,11 @@ the identifier in their existing request metadata. An enqueue whose delivery out
 verified by readback before any later send. If the earlier message was received and the text,
 attachments and spreadsheet files match, even after a run or approval change, Relay counts that
 message as sent, clears the draft and sends nothing twice. Spreadsheets are
-saved to the library and never become message attachments. Attaching a file checks only its type
-and size. Send uploads the files, then sends the message. If an attached file is missing, Relay keeps
-my message and marks the file. I remove or replace it before sending again.
+saved to the library and never become message attachments. Relay checks the original attachments
+when I press Send, including files it uploaded on an earlier attempt. When every file is readable,
+Relay uploads the needed copies and sends the message. If a file is missing, Relay keeps my draft
+and marks the file before uploading anything. I remove or replace it before sending again.
+A receipt for the same draft can still confirm an earlier send if the original file has gone missing.
 A file refused before it became an attachment stays out of the message. The send carries a mark
 that a file was left out, without its name, and the model never sees the mark. From that message on, the Assistant
 reads only files sent with it or after it, and a new start never takes an earlier PDF instead.
