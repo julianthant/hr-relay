@@ -414,7 +414,7 @@ it.each(["logout request", "sign-out"] as const)("finishes the deletion after a 
   assert.deepEqual(f.machine.readProfileRegistry().profiles, []);
 });
 
-type LogoutFault = "intent" | "before" | "after" | "ready";
+type LogoutFault = "rollback" | "intent" | "before" | "after" | "ready";
 type LogoutPhase = "prepared" | "commit-intent" | "done";
 
 function logoutRecord(f: Fixture) {
@@ -438,7 +438,7 @@ async function startWithFailingLogout(f: Fixture, record: string, phase: LogoutP
     assert.equal(report.hits, start === 1 ? 1 : 0);
     assert.equal(report.rollbacks, start === 1 ? 1 : 0);
   }
-  if (phase !== "prepared") assert.equal(report.hits, 1);
+  if (phase !== "prepared") assert.equal(report.hits, fault === "rollback" && start > 1 ? 0 : 1);
   const committed = fault === "after" || (fault === "ready" && start === 1);
   assert.equal(report.commits, committed ? 1 : 0);
   return report.result;
@@ -465,6 +465,17 @@ it("opens the workspace at the second start while the logout keeps failing", asy
   assert.deepEqual([opened.profileId, opened.deletionNotice?.reason], [active.profileId, "storage-full"]);
 });
 
+it("opens on the next two starts when the stopped database proves the logout commit failed", async () => {
+  const f = await deletionFixture(), active = await stopDeletion(f, "intent");
+  const record = await refuseAtLogout(f, "commit-intent", "rollback");
+  const { settlement } = LogoutOperationSchema.parse(JSON.parse(readFileSync(record, "utf8")));
+  assert.ok(settlement && settlement.before !== settlement.after);
+  assert.equal(readAccountDeletionNotice(f.control), undefined);
+  for (const start of [2, 3]) assert.equal(await startWithFailingLogout(f, record, "commit-intent", { fault: "rollback", start }), "opened");
+  await f.restart();
+  assertWithdrawn(f, active.profileId);
+  assert.equal((await openWorkspace(await f.open())).active.profileId, active.profileId);
+});
 it("withdraws after native rollback when logout commit intent cannot be published", async () => {
   const f = await deletionFixture(), active = await stopDeletion(f, "intent");
   const intent = AccountDeletionIntentSchema.parse(JSON.parse(readFileSync(f.journal, "utf8")));
