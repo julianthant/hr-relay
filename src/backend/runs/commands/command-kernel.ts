@@ -16,7 +16,7 @@ import type { NotificationInbox } from "../notifications/inbox.js";
 import { applied, applyAdministrative, rollbackSettings, failedStart, unexpectedStartFailure, bulkChildFailure,
   commandRefusal, commandTime, type CommandApplication } from "./command-application.js";
 import { CommandRefusal, conflict, reject } from "./command-refusal.js";
-import { isAdmittedUnsettled, replay } from "./command-replay.js";
+import { hasSettledRetry, isAdmittedUnsettled, replay } from "./command-replay.js";
 import { executeResolveGate } from "./gate-command.js";
 import { executeNotification, notificationCommandReceipt } from "./notification-commands.js";
 import { pauseApplication, lifecycleRun, editableReview, reviewRefusalText, requireRun, requireStoredRunContract, requireStoredRunWorkflow, type WorkflowDescriptorResolver } from "./run-command-context.js";
@@ -224,10 +224,7 @@ const applyCommand = (dependencies: CommandKernelDependencies, request: CommandR
     const result = dependencies.authority.withAuthorityTransaction((repositories) => {
       preferenceCurrent?.();
       const now = commandTime(dependencies);
-      if (request.family === "run" && request.type === "retry") {
-        repositories.commands.assertIdentity(request, parentCommandId);
-        if (repositories.commandAudits.findByCommand(request.commandId) !== undefined) return replay(dependencies, repositories, request, now);
-      }
+      if (hasSettledRetry(repositories, request, parentCommandId)) return replay(dependencies, repositories, request, now);
       const journalRequest = request;
       const auditId = dependencies.ids.uuid();
       const application = request.family === "ocr-review" || request.family === "start" || request.family === "run" && (request.type === "retry" || request.type === "cancel" || request.type === "resume")
@@ -307,7 +304,7 @@ export function refuseInterruptedStarts(repositories: AuthorityRepositories, clo
 
 function startCommands(dependencies: CommandKernelDependencies, withCommandSerialization: Serialize) {
   return {
-    async executeStart(input: unknown, intent?: "retry", parentCommandId?: string): Promise<CommandResult> {
+    async executeStart(this: void, input: unknown, intent?: "retry", parentCommandId?: string): Promise<CommandResult> {
       const request = intent === "retry" ? parseRetry(input) : StartCommandRequestSchema.parse(input);
       const key = request.family === "start" ? `start:${request.target.startPlanId}` : `retry:${request.target.runId}`;
       if (Buffer.byteLength(JSON.stringify(request)) > 256 * 1024) throw new Error("command-envelope-size-exceeded");

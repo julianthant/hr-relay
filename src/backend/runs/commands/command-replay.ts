@@ -21,6 +21,12 @@ export function commandAudit(repositories: AuthorityRepositories, request: Comma
   return repositories.commandAudits.findByCommand(request.commandId);
 }
 
+export function hasSettledRetry(repositories: AuthorityRepositories, request: CommandRequest, parentCommandId?: string): boolean {
+  if (request.family !== "run" || request.type !== "retry") return false;
+  repositories.commands.assertIdentity(request, parentCommandId);
+  return commandAudit(repositories, request) !== undefined;
+}
+
 export function createdByStart(repositories: AuthorityRepositories, { request, result }: SubmittedStart) {
   const source = repositories.commands.get(request.commandId);
   const audit = commandAudit(repositories, request);
