@@ -667,6 +667,10 @@ launcher. The `host-programs` channel permits only those non-secret keys and the
 in `secrets.ts`. The launcher validates provided roots before locating Edge; neither key is copied
 into worker bootstrap inheritance.
 
+The environment registry limits reads of `INTEGRATION_RUN` and `RUNNER_TEMP` in TypeScript
+outside tests to `scripts/test/affected-tests.ts`. Both keys are test-only inputs to
+[CI scheduling](guards-and-tests.md#2-vitest-selection-and-commands).
+
 `config/test-data.json` owns public subject declarations and safe fixtures.
 Ignored `config/test-data.local.json` owns private canary values and private document paths.
 `src/models/config/test-data.ts`, `src/backend/app/registries/test-data.ts`, and
@@ -703,8 +707,14 @@ and disposable markers, and refuse pending removal. The runtime class stays `dev
 Each branch has its own frontend ownership file and browser session.
 
 Creation holds the development lifetime lock while copying its tracker and rebinding the
-installation and owner records. The disposable clone marker stays in place. The copy retains
-the source keychain references and the restrictions on keychain writes and Duo signing.
+installation and owner records. Before registration, the command takes the branch lifetime
+lock and checks for unfinished profile operations, account deletion and legacy credential
+conversion. Finish recovery in development before copying. The command upgrades the copied
+stores if needed, admits the copied workspace exclusively and rebases its active settings.
+The copy retains the source keychain references. During preparation the command blocks
+keychain writes and deletes, even when running as development. An attempted write prevents
+registration even if startup catches the error. A refusal removes the unpublished copy.
+The disposable clone marker continues to block Duo signing and re-enrolment.
 Preview stores, disposable workspaces and library import targets cannot overlap the branch
 directory. Repeating the command leaves the copy intact. `--remove` requires the registered
 folder's ownership marker and both branch locks. Each marker records the original ID and

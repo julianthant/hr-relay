@@ -54,8 +54,15 @@ it.each(["newer attempt", "unsettled transition"] as const)("holds a direct Not 
   retained();
 });
 
+function localName(expectedVersion: number, displayName: string) {
+  return { family: "run", type: "rename", source: "dashboard", requestedBy: "local-operator",
+    commandId: randomUUID(), requestedAt: WRITE_FIXTURE_NOW, target: { runId: WRITE_FIXTURE_RUN_ID, expectedVersion }, payload: { displayName } } as const;
+}
+
 it.each(["later check", "cross-run check", "missing link", "damaged audit", "shared proof"] as const)("holds Not saved with a %s before either claim path", async damage => {
   const { h, runId, workflow, check } = await waiting();
+  const parked = parkedSaveOf(h.database, runId);
+  assert.equal(h.kernel.execute(localName(parked.run.version, "Synthetic original")).state, "applied");
   assert.equal(answerParkedSave(h, runId, "resolve-write-absent").state, "applied");
   const intent = parkedIntent(h.database);
   assert.ok(intent.status === "parked" && intent.recheck !== undefined);
@@ -84,7 +91,37 @@ it.each(["later check", "cross-run check", "missing link", "damaged audit", "sha
   assert.equal(row.liveMessage.state, "present");
   assert.match(row.liveMessage.value, /do not save again/iu);
   assert.equal(row.liveMessage.value, "Relay cannot verify the latest save answer. Ask support to check the record. Do not save again.");
-  assert.deepEqual(row.actions.map(action => action.key), ["rename"]);
+  assert.ok(queued);
+  assert.equal(queued.displayName, "Synthetic original");
+  assert.equal(row.rowRevision, queued.version);
+  assert.equal(row.pauseControl?.state, "unavailable");
+  assert.deepEqual(row.actions, []);
+  const { commandAudits, delegationManifests } = h.database.authority;
+  const attempts = writeAttempts.listByIntent(intent.writeIntentId);
+  using raw = new DatabaseSync(h.profile.path, { readOnly: true });
+  const audits = raw.prepare("SELECT * FROM command_audits WHERE command_id=? ORDER BY id");
+  const savedAnswer = audits.all(commandId);
+  assert.equal(savedAnswer.length, 1);
+  for (const displayName of ["Synthetic replacement", ""]) {
+    const request = localName(queued.version, displayName);
+    const result = h.kernel.execute(request);
+    assert.ok(result.state === "rejected");
+    assert.equal(result.code, "policy-refused");
+    const audit = commandAudits.findByCommand(request.commandId);
+    assert.ok(audit);
+    assert.deepEqual(audit.request, request);
+    assert.deepEqual(audit.result, result);
+    assert.deepEqual(audit.versionChanges, []);
+    assert.deepEqual(h.kernel.execute(request), result);
+    assert.equal(audits.all(request.commandId).length, 1);
+    assert.deepEqual(commandAudits.findByCommand(request.commandId), audit);
+    assert.deepEqual(audits.all(commandId), savedAnswer);
+    assert.deepEqual(runs.get(runId), queued);
+    assert.deepEqual(parkedIntent(h.database), before);
+    assert.deepEqual(writeAttempts.listByIntent(intent.writeIntentId), attempts);
+    assert.deepEqual(delegationManifests.listByParentRun(runId), []);
+    assert.deepEqual(queueFor(h).buildDashboardDayWire(h.clock.todayLocal()).queueSurfaces, [row]);
+  }
   assert.equal(runs.claimNext({ workflow, workerId: WRITE_FIXTURE_WORKER_ID, now: WRITE_FIXTURE_NOW }).state, "idle");
   assert.deepEqual((await h.resume()).outcomes, []);
   assert.deepEqual(h.world.events, []);

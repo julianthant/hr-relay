@@ -26,6 +26,9 @@ async function measure({ context, page, origin }: BenchBrowserSession, fixture: 
   const paint = () => page.evaluate(() => new Promise<void>(resolve => requestAnimationFrame(() => requestAnimationFrame(() => resolve()))));
   const openedAt = performance.now();
   await row.press("Enter");
+  const viewLogs = page.getByRole("button", { name: "View logs", exact: true });
+  await visible.or(viewLogs).first().waitFor();
+  if (await visible.isHidden()) await viewLogs.click();
   await visible.waitFor();
   await page.getByRole("button", { name: "Search logs" }).waitFor();
   await paint();

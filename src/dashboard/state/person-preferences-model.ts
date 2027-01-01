@@ -166,7 +166,7 @@ export function createPersonPreferences(mode: keyof typeof OPENING_STATE, previe
       };
     },
 
-    async change(patch, validate): Promise<boolean | "recovered"> {
+    async change(patch, validate, showsConflict): Promise<boolean | "recovered"> {
       if (!Object.keys(patch).every(path => path.startsWith("preferences."))) throw new Error("person-preferences-path-invalid");
       if (mode === "sample" && !Object.keys(patch).every(path => path === "preferences.selectedWorkflowId")) return false;
       if (mode !== "preview" && mode !== "sample") {
@@ -175,7 +175,8 @@ export function createPersonPreferences(mode: keyof typeof OPENING_STATE, previe
         return orderedSave(active.binding.executor, async () => {
           if (model.connection !== active || !model.document) return false;
           if (document !== model.document && settingsChanged(settingsLeaves(document), model.document, patch)) {
-            publishPreferences(model, { ...model.state, problem: "Settings changed in another window" });
+            if (ordinaryReadbackConfirms(model.document, patch)) return "recovered";
+            if (!showsConflict?.(model.state.value)) active.onConflict();
             return false;
           }
           validate?.(model.state.value);
@@ -187,8 +188,8 @@ export function createPersonPreferences(mode: keyof typeof OPENING_STATE, previe
     },
   };
   return Object.assign(port, {
-    connect: (client: DashboardClient, binding: PreferencesBinding, current: () => PreferencesBinding): () => void =>
-      mode === "person" ? connectPreferences(model, { client, binding, current }) : () => {},
+    connect: (client: DashboardClient, binding: PreferencesBinding, current: () => PreferencesBinding, onConflict: () => void): () => void =>
+      mode === "person" ? connectPreferences(model, { client, binding, current, onConflict }) : () => {},
     streamChanged: () => recheckRows(model),
     clear: () => clearPreferences(model),
   });

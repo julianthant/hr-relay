@@ -58,3 +58,54 @@ it("opens one profile and preflight read in Strict Mode and sends a hidden searc
   assert.deepEqual(relay.stored.runs(), []);
   assert.equal(relay.stored.writeIntents(), 0);
 }, 180_000);
+
+it("holds a settled search at its first page while hidden and asks for the rest once on return", async () => {
+  const relay = await world.open();
+  const people = Array.from({ length: 21 }, (_, index) => ({
+    mode: "search", crmCheck: false, keepNonHdh: false, includeCrmDates: false, emplId: String(10_800_001 + index),
+  }));
+  for (const runId of await relay.startBatch("person-lookup", people)) await relay.ends(runId, "done");
+  const settled = relay.stored.runs();
+  assert.equal(settled.length, 21);
+  const visibility = vi.spyOn(document, "visibilityState", "get").mockReturnValue("visible");
+  const change = (state: DocumentVisibilityState) => act(async () => {
+    visibility.mockReturnValue(state);
+    document.dispatchEvent(new Event("visibilitychange"));
+  });
+  const searches: { page: "first" | "next"; shown: DocumentVisibilityState }[] = [];
+  let answered = false;
+  const release = Promise.withResolvers<void>();
+  const client = createDashboardClient({ baseUrl: relay.origin, fetchImpl: async (url, init) => {
+    const { pathname, searchParams } = new URL(url);
+    const headers = new Headers(init?.headers);
+    headers.set("origin", relay.origin);
+    if (pathname !== "/api/v1/search") return fetch(url, { ...init, headers });
+    searches.push({ page: searchParams.has("cursor") ? "next" : "first", shown: document.visibilityState });
+    const response = await fetch(url, { ...init, headers });
+    answered = true;
+    await release.promise;
+    return response;
+  } });
+  const rows = () => document.querySelectorAll('.search-palette-list [data-value^="run:"]').length;
+  const filter = () => document.querySelector('[role="group"][aria-label="Filter results"]');
+  await screen.mountSurface(client, createElement(DashboardApp));
+  const search = await relay.waitFor(() => document.querySelector<HTMLButtonElement>('button[aria-label="Search"]'), "Search");
+  await act(async () => search.click());
+  await relay.waitFor(() => answered || undefined, "the first page to be answered");
+  await relay.press(filter, /^Runs$/u);
+  assert.equal(rows(), 0);
+
+  await change("hidden");
+  release.resolve();
+  await relay.waitFor(() => rows() === 20 || undefined, "the first page on the hidden screen");
+  await change("hidden");
+  assert.deepEqual(searches, [{ page: "first", shown: "visible" }]);
+
+  await change("visible");
+  await relay.waitFor(() => rows() === 21 || undefined, "every run after the return");
+  await change("hidden");
+  await change("visible");
+  assert.deepEqual(searches, [{ page: "first", shown: "visible" }, { page: "next", shown: "visible" }]);
+  assert.deepEqual(relay.stored.runs(), settled);
+  assert.equal(relay.stored.writeIntents(), 0);
+}, 180_000);

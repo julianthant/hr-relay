@@ -4,7 +4,7 @@ import { readProjectionRecord, validateExternalQuerySources, withReadSnapshot } 
 import { authorityWrite, publishLogAfterCommit } from "./transaction-scope.js";
 import { bindAuthorityConnection, buildAuthorityRepositories } from "./repository-binding.js";
 import type { AuthorityClaimOperations, AuthorityConnection, AuthorityWriteReads } from "../authority-repositories/connection.js";
-import { createLifecycleCommandLookups, hasCompetingWriteTransition, saveDecisionRows } from "../authority-repositories/lifecycle-command-lookups.js";
+import { createLifecycleCommandLookups, hasCompetingWriteTransition, revisionRows, runRevisions, saveDecisionRows } from "../authority-repositories/lifecycle-command-lookups.js";
 import { bindDelegationOperations } from "../authority-repositories/delegation-operations.js";
 import { createRunRows } from "../authority-repositories/run-rows.js";
 import { createWriteIntentRows } from "../authority-repositories/write-intent-rows.js";
@@ -99,10 +99,12 @@ export function finishRepositoryConnection(session: SessionReader<"admission" | 
       saveDecisionScope,
       saveDecisionRows: (select, runId, attemptId) => saveDecisionRows(session().rowAccess, order(), select, { runId, attemptId }),
       hasCompetingWriteTransition: (runId, commandId, version) => hasCompetingWriteTransition(session().rowAccess, order(), runId, { commandId, version }),
+      revisionRows,
+      runRevisions,
       projectedLifecycleRows: (key, index) => session().lifecycleLookups.rows(key, index),
       readDelegationInvocations: (key, read) => session().delegationReads.invocations(key, read),
       readDelegationGroup: (manifest) => session().delegationReads.group(manifest),
-      readDelegationWaitState: (run) => session().delegationReads.waitState(run),
+      readDelegationWaitState: (run, view) => session().delegationReads.waitState(run, view),
       delegationSnapshotMemo: () => session().delegationReads.snapshotMemo(),
       delegation: session().delegation,
       writeReads: session().writeReads, writeRows: session().writeRows, runRows: session().runRows, claims: session().claims,

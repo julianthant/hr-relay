@@ -47,7 +47,7 @@ import type { DuoCeremonyLeaseTakeoverSchema, DuoCeremonyLeaseRecord, DuoCeremon
 import type { WriteAttemptRecordSchema, WriteIntentRecordSchema, WriteIntentRecord } from "../../../rules/write-safety/write-safety.js";
 import type { DuoCeremonyLeaseToken } from "../../../workflow-kit/duo-ceremony-lease.js";
 import type { AnyWorkflowDescriptor } from "../../../workflow-kit/workflow.js";
-import type { DelegationAuthenticationMemo, authenticateDelegationGroup, readDelegationCancellation, readDelegationEvidence, readQueueParents, readDelegationWait, readDelegationWaitState } from "./delegation-authority.js";
+import type { DelegationAuthenticationMemo, authenticateDelegationGroup, readDelegationCancellation, readDelegationEvidence, readQueueParents, readDelegationWait } from "./delegation-authority.js";
 import type { createExclusiveSessionLeaseRepository } from "./exclusive-session-leases.js";
 import type { AssistantM1HistoryRepository } from "./assistant-history.js";
 import type { AssistantProposalRepository } from "./assistant-proposals.js";
@@ -59,17 +59,15 @@ import type { AtomicWriteCommitStorageStep, PermanentWriteResolution } from "./w
 import type { AuthorityDatabase } from "./authority-database.js";
 export const ImmutableInsertDispositionSchema = z.enum(["inserted", "existing"]);
 export const DiagnosticPurgeDispositionSchema = z.enum(["purged", "absent"]);
-
 export type ImmutableInsertResult<RecordValue> = Readonly<{
   state: z.infer<typeof ImmutableInsertDispositionSchema>;
   record: RecordValue;
 }>;
-
 type ImmutableRepository<RecordValue> = Readonly<{
   insert(input: unknown): ImmutableInsertResult<RecordValue>;
   get(recordKey: string): RecordValue | undefined;
 }>;
-
+type ReadRepository<RecordValue> = Readonly<{ get(recordKey: string): RecordValue | undefined }>;
 type CommandNoticeRead = Readonly<{
   request: z.infer<typeof CommandRequestSchema>;
   state: CommandRowState; result?: z.infer<typeof CommandAuditRecordSchema>["result"];
@@ -87,8 +85,9 @@ type CommandRepository = Readonly<{
   getSettingsHistory(commandId: string): z.infer<typeof CommandRequestSchema> | undefined;
   findProtectedSettingsCommandIdByWriteId(input: unknown): string | undefined;
   listStarts(state: "admitted" | "refused"): readonly Extract<z.infer<typeof CommandRequestSchema>, { family: "start" }>[];
-  listRunResumes(runId: string, expectedVersion: number): readonly z.infer<typeof CommandRequestSchema>[];
-  listRunBumpCommands(runId: string): readonly z.infer<typeof CommandRequestSchema>[]; listRunPauses(runId: string): readonly z.infer<typeof CommandRequestSchema>[];
+  listRunRenames(runId: string, expectedVersion: number): readonly z.infer<typeof CommandRequestSchema>[];
+  listRunResumes(runId: string, expectedVersion: number, appliedOnly?: boolean): readonly z.infer<typeof CommandRequestSchema>[];
+  listRunBumpCommands(runId: string): readonly z.infer<typeof CommandRequestSchema>[]; listRunPauses(runId: string, version?: number, appliedOnly?: boolean): readonly CommandNoticeRead["request"][];
   saveDecisionScope(repositories: AuthorityRepositories): object | undefined;
   listSaveDecisions(runId: string, attemptId?: string): readonly { command: z.infer<typeof CommandRequestSchema>; audit: z.infer<typeof CommandAuditRecordSchema> | undefined }[];
   listRunWriteAnswers(runId: string): readonly z.infer<typeof CommandRequestSchema>[]; listUnsettledParkedChecks(runId: string): readonly z.infer<typeof CommandRequestSchema>[];
@@ -109,8 +108,11 @@ type RunLifecycleJournalRepository = Readonly<{
   findContinuationIssue(runId: string, appliedVersion?: number): z.infer<typeof RunLifecycleCommandAuditRecordSchema> | undefined;
   matchesOutcome(audit: z.infer<typeof RunLifecycleCommandAuditRecordSchema>): boolean;
   hasCompetingWriteTransition(runId: string, commandId: string, version: number): boolean;
+  findRunPause(runId: string, version: number): z.infer<typeof RunLifecycleCommandAuditRecordSchema> | undefined;
   findRunResume(runId: string, throughVersion?: number): z.infer<typeof RunLifecycleCommandAuditRecordSchema> | undefined;
   findDelegationParentHold(runId: string, sourceCommandId: string, appliedVersion: number): z.infer<typeof RunLifecycleCommandRecordSchema> | undefined;
+  claimVersions(runId: string): readonly number[]; runRevisions(runId: string): readonly { commandId: string; operation: string; state: string | null; version: number; position: number | null }[];
+  findRunRevision(runId: string, version: number, pausedBefore?: boolean): z.infer<typeof RunLifecycleCommandRecordSchema> | undefined;
   findRunOrigin(runId: string): z.infer<typeof RunLifecycleCommandRecordSchema> | undefined;
   findGatePark(runId: string, gateId: string, throughVersion: number): z.infer<typeof RunLifecycleCommandRecordSchema> | undefined;
   findCancellation(runId: string): z.infer<typeof RunLifecycleCommandRecordSchema> | undefined;
@@ -121,7 +123,6 @@ type RunLifecycleJournalRepository = Readonly<{
   listDelegationAdmissions(runId: string, claimGeneration: number): readonly z.infer<typeof RunLifecycleCommandRecordSchema>[];
   findDelegationOwner(runId: string, claimGeneration: number, throughVersion: number): z.infer<typeof RunLifecycleCommandRecordSchema> | undefined;
 }>;
-
 type RuntimeConfigRepository = Readonly<{
   matchesClaim(input: unknown): boolean;
   matchesRun(configFingerprint: string, runFingerprint: string): boolean;
@@ -161,7 +162,7 @@ type DependencyRepository = Readonly<{
   evidence(parentRunId: string, nodeId: string): ReturnType<typeof readDelegationEvidence>;
   continuedEvidence(parentRunId: string, nodeId: string, edgeId: string): ReturnType<AuthenticatedRunContinuation["delegation"]>;
   readiness(parentRunId: string, intent: "join" | "cancel"): DelegationReadiness;
-  waitState(parentRunId: string): ReturnType<typeof readDelegationWaitState>;
+  waitState(parentRunId: string, view?: "timeline"): (import("../../../models/run/summary.js").DelegationWaitState & { consumedHandoff?: true; childrenReady?: true }) | null;
   wait(parentRunId: string, descriptor: AnyWorkflowDescriptor): ReturnType<typeof readDelegationWait>;
 }>;
 
@@ -240,7 +241,6 @@ export type RunRepository = Readonly<{
   releaseQuitAdmission(input: unknown): void;
   admission(): RunAdmission;
   quitAdmission(): string | undefined;
-
   enqueue(input: unknown): ImmutableInsertResult<RunRecord>;
 
   assertDeletionAllowed(input: unknown): void;

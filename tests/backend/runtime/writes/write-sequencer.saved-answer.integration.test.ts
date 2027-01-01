@@ -48,7 +48,7 @@ function identifyReceipt(proof: ReturnType<typeof WriteFixtureProofSchema.parse>
 function unattributedCommit(afterRead: () => void = () => undefined, optedIn = true) {
   const { id, title, effect, input, output, errorCodes, subject, scenarios, writeSafety, example } = matchingWriteCommit(false);
   const { completion, idempotency, matchesRetainedProof } = writeSafety;
-  return defineTaskContract({ id, title, effect, input, output, errorCodes, subject, scenarios, example,
+  return defineTaskContract({ id, title, effect, launch: { state: "live" }, input, output, errorCodes, subject, scenarios, example,
     writeSafety: { completion, idempotency, ...(optedIn ? { savedRecovery: {
       membership: "complete-and-stable", identify: identifyReceipt, observations: [
         savedObservationSource(WriteFixtureProofSchema, proof => [identifyReceipt(proof)]),

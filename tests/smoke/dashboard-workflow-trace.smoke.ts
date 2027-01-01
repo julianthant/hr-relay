@@ -4,7 +4,7 @@ import { PERSON_LOOKUP_SCRIPT } from "../support/helpers/dashboard/served-fixtur
 import { setTimeout as delay } from "node:timers/promises";
 import { appliedRunIds } from "../support/fixtures/operator-command-fixtures.js";
 import { RunDetailWireSchema } from "../../src/models/dashboard/run-detail.js";
-import { SEEDED_PREFERENCE_WRITE } from "../support/helpers/dashboard/smoke/smoke-fixtures.js";
+import { SEEDED_PREFERENCE_WRITE, showLogs } from "../support/helpers/dashboard/smoke/smoke-fixtures.js";
 import { expect, test } from "../support/helpers/dashboard/smoke/scripted-run-fixtures.js";
 import { lookupPerson, downloadDocuments, failDownload, saveContacts, failContact, parkContactSave, repairContactAddress, checkI9, failI9 } from "./document-traces.js";
 import { completeSeparation, submitHire, failHireRead, parkHireSubmit, failSeparation } from "./employment-traces.js";
@@ -136,7 +136,7 @@ test("Work-Study: the Start run dialog starts one run, a second press while pend
   await expect(page.getByText("Select a run", { exact: true })).toBeVisible();
   await row.click();
   await dashboard.expectRunOpen(runId);
-  await expect(dashboard.runPanel.getByRole("region", { name: "Run logs" })).toBeVisible();
+  await showLogs(dashboard.runPanel);
 });
 
 test("Person Lookup: Rerun starts one new run, a second press while pending sends nothing", async ({ dashboard, seeded, page, failures }) => {

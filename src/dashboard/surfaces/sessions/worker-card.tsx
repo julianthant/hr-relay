@@ -14,8 +14,8 @@ type WorkerBrowser = SessionWorker["browsers"][number];
 const BROWSER_WORD: Record<WorkerBrowser["state"], string> = { ready: "Open", active: "In use", starting: "Opening", unopened: "Not opened", closed: "Closed", unavailable: "Unavailable", failed: "Failed", "needs-duo": "Needs Duo", "signed-out": "Signed out" };
 const BROWSER_TONE: Record<WorkerBrowser["state"], string> = { ready: "text-ui-positive", active: "text-ui-info", starting: "text-ui-warning", unopened: "text-ui-muted", closed: "text-ui-muted", unavailable: "text-ui-warning", failed: "text-ui-danger", "needs-duo": "text-ui-warning", "signed-out": "text-ui-warning" };
 const MAX_SYSTEMS = 4;
-const CARD = "flex shrink-0 flex-col rounded-xl border border-ui-stroke bg-[var(--ds-worker-card-bg)] px-3.5 pb-2.5 pt-3.5";
-const EMPTY_BROWSERS = "m-0 min-h-[5.875rem] flex-1 py-3 text-caption text-ui-muted";
+const CARD = "row-span-4 grid grid-cols-1 grid-rows-subgrid rounded-xl border border-ui-stroke bg-[var(--ds-worker-card-bg)] px-3.5 pb-2.5 pt-3.5";
+const EMPTY_BROWSERS = "m-0 min-h-[5.875rem] py-3 text-caption text-ui-muted";
 
 function cardNote(worker: SessionWorker): string | undefined {
   if (worker.state === "failed" || worker.state === "stopped" || worker.state === "idle" || worker.state === "unavailable") return worker.problem;
@@ -38,14 +38,17 @@ function BrowserRow({ browser }: { browser: WorkerBrowser }) {
 function Browsers({ worker, wide }: { worker: SessionWorker; wide: boolean }) {
   if (worker.browsers.length === 0) return <p className={EMPTY_BROWSERS}>{worker.browsersNote ?? "No browser sessions open"}</p>;
   return <ul aria-label={`${worker.label} systems`}
-    className={cn("m-0 grid min-h-[5.875rem] flex-1 list-none content-start gap-1.5 py-3 pl-0", wide ? "grid-cols-3" : "grid-cols-2")}>
+    className={cn("m-0 grid min-h-[5.875rem] list-none content-start gap-1.5 py-3 pl-0", wide ? "grid-cols-3" : "grid-cols-2")}>
     {worker.browsers.map(browser => <BrowserRow key={browser.id} browser={browser} />)}</ul>;
 }
 
 function WorkerElapsed({ worker }: { worker: SessionWorker }) {
   const card = worker.authority;
   const elapsed = useServedView("", now => card === undefined || card.state === "idle" || now === "" ? worker.elapsed : formatDuration(workerElapsedSeconds(card, now)));
-  return <span className="flex h-7 items-center text-caption tabular-nums text-ui-muted">{elapsed !== undefined && worker.state === "running" ? `Working · ${elapsed}` : elapsed ?? (worker.state === "idle" ? "Available" : worker.state === "unavailable" ? "" : "Not measured")}</span>;
+  const fallback = worker.state === "idle" ? "Available" : worker.state === "unavailable" ? "" : "Not measured";
+  return <span className="flex h-7 shrink-0 items-center text-caption tabular-nums text-ui-muted">
+    {elapsed !== undefined && worker.state === "running" ? `Working · ${elapsed}` : elapsed ?? fallback}
+  </span>;
 }
 
 type WorkerCardProps = { worker: SessionWorker; countdown?: IdleSessionCountdown; operation?: SessionPreviewOperation; disabled?: boolean; onControl: (id: string, control: SessionControl) => void };
@@ -81,26 +84,36 @@ function WorkerControls({ worker, locked, onControl }: { worker: SessionWorker; 
     {worker.state === "unavailable" ? null : worker.state !== "idle" ? icon("Stop", "stop", Square) : icon("Remove worker", "remove", Trash2)}</>;
 }
 
+function operationMessage(operation: SessionPreviewOperation | undefined, removing: boolean): string | undefined {
+  return removing || operation?.state === "refused" || operation?.request.action === "refresh" ? undefined : operation?.message;
+}
+
 export function WorkerCard({ worker, countdown, operation, disabled = false, onControl }: WorkerCardProps) {
   const pending = operation?.state === "pending";
   const locked = disabled || pending;
   const removing = pending && operation.request.action === "remove";
+  const message = operationMessage(operation, removing);
   const wide = worker.browsers.length > MAX_SYSTEMS;
   return <article aria-label={`${worker.label} · ${worker.workflow}`} className={cn(CARD, wide ? "w-[32rem]" : "w-[25rem]")}>
     <WorkerHeading workflow={worker.workflow} worker={worker} countdown={countdown} removing={removing} />
     <Browsers worker={worker} wide={wide} />
-    <div className="mb-2 h-8 shrink-0">{!removing && <WorkerOperationNote operation={operation} />}</div>
-    <footer className="flex items-center justify-between gap-2 border-t border-ui-stroke pt-2"><WorkerElapsed worker={worker} /><span className="flex h-7 items-center gap-1">
-      <WorkerControls worker={worker} locked={locked} onControl={onControl} />
-    </span></footer>
+    <footer className="relative flex items-center justify-between gap-2 border-t border-ui-stroke pt-2">
+      <WorkerElapsed worker={worker} />
+      <div aria-live="polite" role={message ? "status" : undefined}
+        className={message ? "min-w-0 text-caption text-ui-secondary [overflow-wrap:anywhere]" : "sr-only"}>{message}</div>
+      {operation?.state === "refused" && <WorkerRefusal message={operation.message} />}
+      <span className="flex h-7 shrink-0 items-center gap-1">
+        <WorkerControls worker={worker} locked={locked} onControl={onControl} />
+      </span>
+    </footer>
   </article>;
 }
 
 export function StartingCard({ workflow, count }: { workflow: string; count: number }) {
-  return <ul aria-label="Workers being added" className="m-0 flex shrink-0 list-none p-0"><li aria-busy className={cn(CARD, "w-[25rem]")}>
+  return <ul aria-label="Workers being added" className="row-span-4 m-0 grid grid-rows-subgrid list-none p-0"><li aria-busy className={cn(CARD, "w-[25rem]")}>
     <WorkerHeading workflow={workflow} count={count} />
     <p className={EMPTY_BROWSERS}>No browser sessions open</p>
-    <footer className="mt-10 border-t border-ui-stroke pt-2"><span className="flex h-7" /></footer>
+    <footer className="border-t border-ui-stroke pt-2"><span className="flex h-7" /></footer>
   </li></ul>;
 }
 
@@ -118,18 +131,12 @@ export function IdleRefreshRing({ countdown }: { countdown: IdleSessionCountdown
   </Tooltip>;
 }
 
-function WorkerOperationNote({ operation }: { operation?: SessionPreviewOperation }) {
-  if (!operation) return null;
-  if (operation.state === "refused") {
-    const { message } = operation;
-    const action = message.replace(/\.$/u, "").split(". ").at(-1);
-    const short = message.endsWith("already finished or changed") ? "Run changed, check it again" : action;
-    return <Tooltip content={message} variant="wrap">
-      <div data-worker-operation="" role="group" aria-label={message} tabIndex={0}>
-        <FailureNotice form="row" className="py-[3px] [&_span]:line-clamp-1" sentence={short || "Could not change this worker"} />
-      </div>
-    </Tooltip>;
-  }
-  if (operation.request.action === "refresh") return null;
-  return <div role="status" className="truncate text-caption text-ui-secondary">{operation.message}</div>;
+function WorkerRefusal({ message }: { message: string }) {
+  const action = message.replace(/\.$/u, "").split(". ").at(-1);
+  const short = message.endsWith("already finished or changed") ? "Run changed, check it again" : action;
+  return <Tooltip content={message} variant="wrap">
+    <div data-worker-operation="" role="group" aria-label={message} tabIndex={0} className="min-w-0">
+      <FailureNotice className="text-caption" sentence={short || "Could not change this worker"} />
+    </div>
+  </Tooltip>;
 }

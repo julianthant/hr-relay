@@ -54,9 +54,11 @@ function world() {
     if (streamed) { const saved = people.get(id) ?? { settings: {}, revision: 1 }; stream.rows.apply([{ model: "settings", key: "editable", value: { state: "available", value: fixtureSettingsDocument(saved.settings, saved.revision) } }]); }
     const binding = () => ({ scope, executor, authority: { epoch, now: () => FIXTURE_BOOTSTRAP.serverClock.now,
       ...(streamed ? { dayState: { request: scope.dayRequest, day: LOADING, ...stream, queueRowRevision: () => undefined, subscribeQueueRows: () => () => undefined, subscribePublications: () => () => undefined, refresh: () => undefined } } : {}) } });
-    const close = owner.connect(client, binding(), binding);
+    const onConflict = vi.fn();
+    const close = owner.connect(client, binding(), binding, onConflict);
     const editor = settingsReadResource<EditableSettingsWire>(client, epoch, canonicalJsonStringify([scope.actorId, epoch.bootstrap.descriptorHash]), "editor");
-    return { owner, close, stream, editor, unresolved: () => executor.retainedAttempts().some(attempt => attempt.state === "pending" || attempt.outcome?.kind === "uncertain") };
+    return { owner, close, stream, editor, conflicts: () => onConflict.mock.calls.length,
+      unresolved: () => executor.retainedAttempts().some(attempt => attempt.state === "pending" || attempt.outcome?.kind === "uncertain") };
   }
   return { select, people, writes: () => writes, read: (value: typeof readOverride) => { readOverride = value; }, write: (value: typeof writeOverride) => { writeOverride = value; } };
 }
@@ -248,19 +250,32 @@ it("keeps only sample workflow selection local and refuses other preference writ
   assert.equal(owner.snapshot().readOnlyReason, "Sample dashboard is read-only.");
 });
 
-it("keeps a competing preference while another save waits for its row", async () => {
+async function editLostToNewerRow(animations: boolean) {
   const w = world();
   const a = w.select("A", true);
   await ready(a.owner);
   const first = a.owner.change({ "preferences.animations": { set: false } });
   const second = a.owner.change({ "preferences.sendShortcut": { set: "enter" } });
   await vi.waitFor(() => assert.equal(w.people.get("A")?.revision, 2));
-  const row = fixtureSettingsDocument({ preferences: { animations: false, sendShortcut: "mod-enter" } }, 3);
+  const row = fixtureSettingsDocument({ preferences: { animations, sendShortcut: "mod-enter" } }, 3);
   a.stream.rows.apply([{ model: "settings", key: "editable", value: { state: "available", value: row } }]);
   await first;
   assert.equal(await second, false);
   assert.equal(w.writes(), 1);
+  assert.equal(a.conflicts(), 1, "the rejected edit is reported once");
+  return a;
+}
+
+it("keeps a competing preference while another save waits for its row", async () => {
+  const a = await editLostToNewerRow(false);
   assert.equal(a.owner.snapshot().value.sendShortcut, "mod-enter");
-  assert.equal(a.owner.snapshot().problem, "Settings changed in another window");
+  assert.equal(a.owner.snapshot().problem, undefined, "a settled rejection leaves no standing problem");
+  a.close();
+});
+
+it("keeps the standing problem of a failed save when the edit queued behind it is rejected", async () => {
+  const a = await editLostToNewerRow(true);
+  assert.equal(a.owner.snapshot().value.animations, true);
+  assert.equal(a.owner.snapshot().problem, "Settings not saved");
   a.close();
 });

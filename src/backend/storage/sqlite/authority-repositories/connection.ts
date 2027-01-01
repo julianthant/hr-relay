@@ -47,6 +47,18 @@ type Dependencies = AuthorityRepositories["dependencies"];
 type WriteExpectation = Readonly<{ generation?: number; version?: number }>;
 type Runs = AuthorityRepositories["runs"];
 
+export type RunResultRead = (query: Readonly<{ columns: string; clause: string; values?: readonly (string | number)[] }>) => readonly unknown[];
+export type JournalConnection = Pick<AuthorityConnection, "assertCommandIdentity" | "authorityWrite" | "hasCompetingWriteTransition" | "parseNativeRow" | "prepare" | "projectedLifecycleRows"
+  | "readDelegationInvocations" | "readProjectedAudit" | "readProjectedCommand" | "readCommandRow" | "readRecord" | "revisionRows" | "runRevisions"> & Readonly<{
+  runQueries: Pick<AuthorityConnection["runQueries"], "historyOwned">; delegation: Pick<AuthorityDelegationOperations, "authenticateDelegationDependency" | "lifecycleJournal">;
+  nativeOperations: Pick<AuthorityNativeOperations, "insertNativeCommand" | "readDelegationRefreshCommands" | "readRunSettlementRow" | "settleNativeCommand">;
+}>;
+
+export type SettlementConnection = Pick<AuthorityConnection, "parseNativeRow"> & Readonly<{
+  delegation: Pick<AuthorityDelegationOperations, "authenticateDelegationDependency" | "lifecycleJournal">;
+  nativeOperations: Pick<AuthorityNativeOperations, "readRunSettlementRow">;
+}>;
+
 export type LifecycleLookupRow = Readonly<{
   commandId: string; operation: string; targetId: string | null;
   requestRunId: string | null; resultRunId: string | null; resultKind: string | null;
@@ -206,10 +218,12 @@ export interface AuthorityConnection {
   saveDecisionScope(): object | undefined;
   saveDecisionRows(select: (where: string, columns?: string) => string, runId: string, attemptId: string | undefined): readonly unknown[];
   hasCompetingWriteTransition(runId: string, commandId: string, version: number): boolean;
+  revisionRows(read: RunResultRead, runId: string, version: number): Iterable<unknown>;
+  runRevisions(read: RunResultRead, historyOwned: boolean, connection: SettlementConnection): ReturnType<LifecycleJournal["runRevisions"]>;
   projectedLifecycleRows(key: string, index?: "run" | "manifest"): readonly LifecycleLookupRow[] | undefined;
   readDelegationInvocations(key: string, read: () => DelegationInvocations): DelegationInvocations;
   readDelegationGroup: Dependencies["authenticateGroup"];
-  readDelegationWaitState(run: RunRecord | string): ReturnType<Dependencies["waitState"]>;
+  readDelegationWaitState(run: RunRecord | string, view?: "timeline"): ReturnType<Dependencies["waitState"]>;
   delegationSnapshotMemo(): DelegationAuthenticationMemo | undefined;
   readonly delegation: AuthorityDelegationOperations;
   readonly writeReads: AuthorityWriteReads;

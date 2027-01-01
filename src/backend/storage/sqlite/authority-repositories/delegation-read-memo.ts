@@ -1,4 +1,5 @@
 import { z } from "zod";
+import type { AuthorityRepositories } from "../authority-repositories.js";
 import type { RunRecord } from "../../../../models/run/record.js";
 import type { DelegationManifest } from "../../../../rules/workflow/dependencies.js";
 import { type DelegationAuthenticationMemo, memoizedDelegationGroup, newDelegationAuthenticationMemo } from "../delegation-authority.js";
@@ -6,7 +7,8 @@ import type { AuthorityConnection, AuthorityDelegationOperations } from "./conne
 
 type DelegationInvocations = ReturnType<AuthorityConnection["readDelegationInvocations"]>;
 type OperationReads = { saveScope: object; memo: DelegationAuthenticationMemo; invocations: Map<string, DelegationInvocations> };
-type SnapshotReads = OperationReads & { waits: Map<string, ReturnType<AuthorityDelegationOperations["readDelegationWaitState"]>> };
+type WaitRead = ReturnType<AuthorityRepositories["dependencies"]["waitState"]>;
+type SnapshotReads = OperationReads & { waits: Map<string, WaitRead> };
 type MemoState = {
   snapshot: SnapshotReads | undefined;
   transaction: OperationReads & { changes: number; rollbacks: number } | undefined;
@@ -46,15 +48,29 @@ function readGroup(connection: MemoConnection, state: MemoState, manifest: Deleg
   return structuredClone(memoizedDelegationGroup(memo, manifest) ?? connection.delegation.authenticateDelegationGroup(manifest, new Set(), memo));
 }
 
-function readWaitState(connection: MemoConnection, state: MemoState, run: RunRecord | string) {
+function handoffFact(parent: RunRecord, generation: number | undefined): Pick<NonNullable<WaitRead>, "consumedHandoff" | "childrenReady"> {
+  if (generation === undefined || parent.pause !== undefined || parent.cancelRequested === true) return {};
+  return parent.claimGeneration > generation ? { consumedHandoff: true } : { childrenReady: true };
+}
+
+function snapshotWait(connection: MemoConnection, state: MemoState, run: RunRecord | string): WaitRead {
   const runId = typeof run === "string" ? run : run.envelope.runId;
   const cached = state.snapshot?.waits.get(runId);
-  if (cached !== undefined) return cached === null ? null : { ...cached };
+  if (cached !== undefined) return cached;
   const parent = typeof run === "string" ? connection.delegation.getRun(runId) : run;
   if (parent === undefined) throw new Error("delegation-parent-unavailable");
-  const wait = connection.delegation.readDelegationWaitState(parent);
-  state.snapshot?.waits.set(runId, wait === null ? null : { ...wait });
+  const proof = connection.delegation.readDelegationWaitState(parent);
+  const wait: WaitRead = proof === null ? null : {
+    nodeId: proof.nodeId, state: proof.state, ...handoffFact(parent, proof.handoffGeneration),
+  };
+  state.snapshot?.waits.set(runId, wait);
   return wait;
+}
+
+function readWaitState(connection: MemoConnection, state: MemoState, run: RunRecord | string, view?: "timeline"): WaitRead {
+  const wait = snapshotWait(connection, state, run);
+  if (wait === null) return null;
+  return view === "timeline" ? { ...wait } : { nodeId: wait.nodeId, state: wait.state };
 }
 
 function readInvocations(connection: MemoConnection, state: MemoState, key: string, read: () => DelegationInvocations) {
@@ -82,7 +98,7 @@ export function createDelegationReadMemo(connection: MemoConnection) {
       : transactionReads(connection, state)?.saveScope,
     snapshotMemo: () => state.snapshot?.memo,
     group: (manifest: DelegationManifest) => readGroup(connection, state, manifest),
-    waitState: (run: RunRecord | string) => readWaitState(connection, state, run),
+    waitState: (run: RunRecord | string, view?: "timeline") => readWaitState(connection, state, run, view),
     invocations: (key: string, read: () => DelegationInvocations) => readInvocations(connection, state, key, read),
   });
 }

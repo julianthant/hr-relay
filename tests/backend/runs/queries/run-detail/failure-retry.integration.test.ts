@@ -283,7 +283,7 @@ it("never lists saves or reads plans for Queue rows naming earlier hires", async
   assert.deepEqual(calls, ["get"]);
 });
 
-const hireWorld = createOnboardingWriteWorld();
+const hireWorld = createOnboardingWriteWorld({ hireOnly: true });
 afterEach(hireWorld.cleanup);
 
 it.each([false, true])("keeps a damaged observed hire proof private on same-key reuse, preview %s", async dryRun => {
@@ -317,7 +317,7 @@ it.each([false, true])("keeps a damaged observed hire proof private on same-key 
   const { observations } = projectCandidates([{ run, failures: [failure], receipt: undefined }], [], false);
   const notice = observations.find(({ event }) => event.kind === "run-failed");
   assert.ok(notice);
-  const detail = served({ ...h, descriptor: h.combinedDescriptor }, runId);
+  const detail = served({ ...h, descriptor: h.descriptor }, runId);
   assert.equal(detail.retry, undefined);
   assert.match(detail.decision?.context ?? "", /^Relay could not read earlier hire history\. Ask support to repair it before starting this hire again\./u);
   assert.equal(JSON.stringify([failure, h.logs(), h.spans(), notice, projectEvent(notice.event), detail]).includes(secret), false);

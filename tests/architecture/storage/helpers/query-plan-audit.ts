@@ -137,6 +137,9 @@ export async function tracedStatements(): Promise<Map<string, Set<string>>> {
     record("commands.listSaveDecisions", () => {
       fixture.reader.authority.commands.listSaveDecisions(run.envelope.runId, randomUUID());
     });
+    record("commands.listRunBumpCommands", () => {
+      fixture.reader.authority.commands.listRunBumpCommands(run.envelope.runId);
+    });
     for (const [id, read] of Object.entries(STORAGE_READS)) record(`dashboard ${id}`, () => { read.read(fixture); });
     for (const kind of ["heartbeat", "completion"] as const) {
       record(`worker ${kind}`, () => {

@@ -1,3 +1,4 @@
+import { launchRefusal } from "../start/launch-modes.js";
 import { stopPauseCommandId } from "../../../rules/commands/lifecycle-command-id.js";
 import { ERROR_CATALOG } from "../../../models/failures/error-catalog.js";
 import { OcrReviewRefusedError } from "../../processing/ocr/review-authority.js";
@@ -35,6 +36,11 @@ function requireWorkflowDescriptor(resolver: WorkflowDescriptorResolver, request
 export function resolveDescriptorOrReject(dependencies: CommandKernelDependencies, request: CommandRequest, workflowId: string): AnyWorkflowDescriptor {
   const resolver = request.family === "gate" ? dependencies.readableDescriptors ?? dependencies.descriptors : dependencies.descriptors;
   return requireWorkflowDescriptor(resolver, request, workflowId);
+}
+
+export function requireLaunchMode(request: CommandRequest, descriptor: AnyWorkflowDescriptor, plan: StartPlanRecord, reader: CommandKernelDependencies["inquiryReceipt"]): void {
+  const reason = launchRefusal(descriptor, plan.dryRun, { reader, inputs: () => plan.planned.map(entry => entry.input.value) });
+  if (reason !== undefined) reject(request, "policy-refused", reason);
 }
 
 export function requireStoredRunWorkflow(dependencies: CommandKernelDependencies, request: CommandRequest, run: RunRecord): AnyWorkflowDescriptor {
@@ -100,7 +106,7 @@ export function lifecycleRefusal(request: CommandRequest, refusal: RunRecordRefu
     case "conflict": return conflict(request, refusal.currentVersion, "run version changed");
     case "schema-mismatch": return reject(request, "schema-mismatch", "run schema changed");
     case "source-deleted": case "tombstoned": return reject(request, "target-deleted", "run was deleted");
-    case "policy-refused": return reject(request, "policy-refused", "run policy refuses this operation");
+    case "policy-refused": return reject(request, "policy-refused", refusal.message ?? "run policy refuses this operation");
     case "shared-checkpoint": return reject(request, "policy-refused", "This run owns a checkpoint still referenced by retained evidence.");
     case "unresolved-write": return reject(request, "RUN_DELETE_SAVE_UNRESOLVED", ERROR_CATALOG.RUN_DELETE_SAVE_UNRESOLVED.text);
     case "runtime-stale": return reject(request, "schema-mismatch", "runtime configuration changed");

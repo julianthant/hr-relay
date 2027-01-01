@@ -1,6 +1,18 @@
 import { catalogEntry, EmptyParametersSchema } from "./error-catalog-entry.js";
 
 export const WORKFLOW_ERRORS = Object.freeze({
+  PROCESS_EID_ALREADY_ASSIGNED: catalogEntry("The roster already has an employee ID.", EmptyParametersSchema),
+  PROCESS_EID_CANCELLED: catalogEntry("The employee ID lookup was cancelled.", EmptyParametersSchema),
+  PROCESS_EID_INVALID_TRANSACTION: catalogEntry("The roster transaction number is missing or invalid.", EmptyParametersSchema),
+  PROCESS_EID_LOOKUP_FAILED: catalogEntry("The employee ID lookup did not complete. Check the row in Run details.", EmptyParametersSchema),
+  PROCESS_EID_MISSING_NAME: catalogEntry("The roster has no lived or legal name for this transaction.", EmptyParametersSchema),
+  PROCESS_EID_NAME_SIMILAR: catalogEntry("The names are close but do not match. Check the roster and the UCPath transaction.", EmptyParametersSchema),
+  PROCESS_EID_NOT_FOUND: catalogEntry("UCPath found no matching transaction.", EmptyParametersSchema),
+  PROCESS_EID_PENDING: catalogEntry("UCPath has not assigned an employee ID to this transaction.", EmptyParametersSchema),
+  PROCESS_EID_ROSTER_INVALID: catalogEntry("The local roster could not be read. Check its worksheet, headers and values.", EmptyParametersSchema),
+  PROCESS_EID_ROSTER_CONFLICT: catalogEntry("The roster repeats this transaction. Correct the conflicting rows. No employee ID was assigned.", EmptyParametersSchema),
+  PROCESS_EID_TRANSACTION_UNREADABLE: catalogEntry("The exact UCPath transaction could not be read. No employee ID was assigned.", EmptyParametersSchema),
+  PROCESS_EID_NAME_MISMATCH: catalogEntry("The UCPath transaction name matches neither roster spelling. No employee ID was assigned.", EmptyParametersSchema),
   OATH_IDENTITY_MISMATCH: catalogEntry("The displayed employee does not match the Oath Signature signer.", EmptyParametersSchema),
   OATH_DATE_CONFLICT: catalogEntry("The Oath Signature dates conflict. Review the existing and requested dates before saving.", EmptyParametersSchema),
   OATH_PROFILE_UNREADABLE: catalogEntry("UCPath did not show a complete, unambiguous Oath Signature date set.", EmptyParametersSchema),

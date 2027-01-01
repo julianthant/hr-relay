@@ -86,13 +86,13 @@ export function markTiming({ status, paused }: ReturnType<typeof markPresentatio
   return status === "running" && !paused ? ` for ${duration}` : `, open for ${duration}`;
 }
 
-function stepsPresentation({ pipeline }: QueueSurfaceWire) {
+function stepsPresentation({ pipeline, childrenReady }: QueueSurfaceWire) {
   if (pipeline.length === 0) return undefined;
   const done = pipeline.filter(step => step.state === "done").length;
   return {
     count: `${String(Math.min(pipeline.length, done + 1))} of ${String(pipeline.length)}`,
     share: Math.min(1, (done + 0.5) / pipeline.length),
-    current: pipeline.find(step => step.state === "active")?.label,
+    current: childrenReady === true ? undefined : pipeline.find(step => step.state === "active")?.label,
   };
 }
 

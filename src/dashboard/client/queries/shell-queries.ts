@@ -17,7 +17,7 @@ import type { DashboardTransport } from "../transport.js";
 export interface ShellQueries {
   applicationLifecycle(): Promise<ApplicationLifecycle>;
 
-  quitCheck(): Promise<QuitCheck>;
+  quitCheck(signal?: AbortSignal): Promise<QuitCheck>;
 
   calendar(query: CalendarQuery): Promise<CalendarWire>;
 
@@ -31,7 +31,7 @@ export interface ShellQueries {
 export function createShellQueries(transport: DashboardTransport): ShellQueries { return Object.freeze({
     async applicationLifecycle() { return parseOrThrow(ApplicationLifecycleSchema, "GET /api/v1/application-lifecycle", await transport.requestJson("/api/v1/application-lifecycle")); },
 
-    async quitCheck() { return parseOrThrow(QuitCheckSchema, "GET /api/v1/application-lifecycle", await transport.requestJson("/api/v1/application-lifecycle?quit=1")); },
+    async quitCheck(signal?: AbortSignal) { return parseOrThrow(QuitCheckSchema, "GET /api/v1/application-lifecycle", await transport.requestJson("/api/v1/application-lifecycle?quit=1", { signal })); },
 
     async calendar(input: CalendarQuery): Promise<CalendarWire> {
       const query = CalendarQuerySchema.parse(input);

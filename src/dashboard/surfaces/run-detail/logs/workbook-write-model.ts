@@ -2,6 +2,7 @@ import type { RunDetailWire, RunWorkbookWritesWire } from "../../../../models/da
 import { ERROR_CATALOG } from "../../../../models/failures/error-catalog.js";
 import type { LogDecision } from "./log-decision-model.js";
 import type { LogStep } from "./log-feed-model.js";
+import { rosterComparison } from "./roster-comparison-model.js";
 import { formatTimeWithSeconds } from "../../../lib/date-format.js";
 import type { CommandRequest, DashboardCommandRequest } from "../../../../rules/commands/commands.js";
 import { canonicalJsonStringify } from "../../../../rules/validation/canonical-json.js";
@@ -70,10 +71,12 @@ function referenceValues(candidate: Extract<WorkbookReferenceChoice['resolution'
   return candidate.values.map(cell => `${SPREADSHEET_FIELDS.find(field => field.id === cell.fieldId)?.label ?? cell.fieldId}: ${cell.value === null ? '(empty)' : typeof cell.value === 'object' ? cell.value.value : String(cell.value)}`).join(' · ');
 }
 export function workbookReferenceLogDecision(choice: WorkbookReferenceChoice): LogDecision {
+  const comparison = rosterComparison(choice);
   return { title: choice.resolution.state === 'available' ? choice.resolution.decision?.title ?? 'Look up in roster' : 'Look up in roster', state: choice.resolution.state === 'resolved' ? 'recorded' : choice.resolution.state === 'unavailable' ? 'failed' : 'review',
     message: choice.resolution.state === 'resolved' ? `${choice.resolution.selected.label} · ${referenceValues(choice.resolution.selected)}`
       : choice.resolution.state === 'unavailable' ? ERROR_CATALOG[choice.resolution.code].text
       : 'No unique roster row was found. Choose the matching row to continue.',
     ...(choice.resolution.state === 'available' && choice.resolution.decision !== undefined ? { served: choice.resolution.decision } : {}),
+    ...(comparison === undefined ? {} : { rosterComparison: comparison }),
     ...(choice.resolution.state === 'resolved' && choice.resolution.answer !== undefined ? { answered: choice.resolution.answer } : {}) };
 }

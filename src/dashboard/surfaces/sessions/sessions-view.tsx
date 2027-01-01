@@ -28,7 +28,7 @@ function SessionsSkeleton() {
   return <LoadingRegion label="Loading sessions" className="flex gap-3 overflow-hidden pb-1">{[0, 1, 2].map(index =>
     <div key={index} aria-hidden className="flex w-[25rem] shrink-0 flex-col rounded-xl border border-ui-stroke bg-ui-panel px-3.5 pb-2.5 pt-3.5">
     <div className="flex items-center justify-between gap-3"><SkeletonText className="w-32 text-control" /><SkeletonText className="w-14 text-caption" /></div><div className="mt-1 text-caption"><SkeletonText className="w-4/5" /></div>
-    <div className="mb-10 grid grid-cols-2 gap-1.5 py-3">{[0, 1, 2, 3].map(browser =>
+    <div className="grid grid-cols-2 gap-1.5 py-3">{[0, 1, 2, 3].map(browser =>
       <div key={browser} className="flex min-h-8 items-center rounded-md bg-ui-table px-2 py-1"><SkeletonText className="w-full text-caption" /></div>)}</div>
     <div className="border-t border-ui-stroke pt-2"><div className="flex h-7 items-center justify-between"><SkeletonText className="w-14 text-caption" /><Skeleton className="h-6 w-14" /></div></div>
   </div>)}</LoadingRegion>;
@@ -73,7 +73,7 @@ function WorkerStrip({ data, pendingAdd, pendingAddLabel, operations, idleCountd
   const adding = pendingAdd !== undefined;
   useLayoutEffect(() => { if (adding && stripRef.current !== null) stripRef.current.scrollLeft = 0; }, [adding]);
   if (data.workers.length === 0 && !pendingAdd) return <EmptyState icon={<UsersRound aria-hidden />} title="No workers yet" className="min-h-32" />;
-  return <div ref={stripRef} data-session-strip role="group" aria-label="Workers" tabIndex={0} className={cn("flex items-stretch gap-3 overflow-x-auto pb-1", dsFocus)}>
+  return <div ref={stripRef} data-session-strip role="group" aria-label="Workers" tabIndex={0} className={cn("grid auto-cols-max grid-flow-col grid-rows-[repeat(4,auto)] gap-x-3 overflow-x-auto pb-1", dsFocus)}>
     {pendingAdd && <StartingCard workflow={pendingAddLabel ?? pendingAdd.workflow} count={pendingAdd.count} />}
     {data.workers.map(worker => <WorkerCard key={worker.id} countdown={idleCountdowns[worker.id]} worker={worker} operation={operations[worker.id]}
       disabled={data.stale === true || data.readOnlyReason !== undefined} onControl={onControl} />)}
@@ -113,7 +113,8 @@ export function SessionsView({ data, open, onOpenChange, onControl, workflows = 
   const pendingAdd = pendingAddOf(operations);
   const pendingAddLabel = pendingAdd && (workflows.find(item => item.id === pendingAdd.workflow)?.label ?? pendingAdd.workflow);
   const announcement = sessionsAnnouncement(all, operations, pendingAdd, pendingAddLabel);
-  if (!open) return <section id={SESSIONS_CONSOLE_ID} aria-label="Session Panel" className="sr-only"><p role="status">{announcement}</p></section>;
+  const progress = <p key="announcement" aria-live="polite" role={announcement ? "status" : undefined} className="sr-only">{announcement}</p>;
+  if (!open) return <section id={SESSIONS_CONSOLE_ID} aria-label="Session Panel" className="sr-only">{progress}</section>;
   return <section ref={consoleRef} id={SESSIONS_CONSOLE_ID} aria-label="Session Panel" tabIndex={-1} className={"session-console font-ui text-ui-primary outline-none"} style={{ maxHeight: height }}>
     <div role="separator" aria-orientation="horizontal" aria-label="Resize Sessions" aria-valuemin={MIN_HEIGHT} aria-valuemax={Math.max(height, limit)} aria-valuenow={height} tabIndex={0} className={cn("session-console-grip", dsFocus)} onPointerDown={drag} onKeyDown={key} />
     <header className="session-console-header">
@@ -122,7 +123,7 @@ export function SessionsView({ data, open, onOpenChange, onControl, workflows = 
       </BareButton>
       <IconButton variant="ghost" size="sm" label="Close Sessions" title="" onClick={() => closeSessions(onOpenChange)} icon={<X aria-hidden className="size-4" />} />
     </header>
-    <p role="status" className="sr-only">{announcement}</p>
+    {progress}
     {!collapsed && <div id={`${SESSIONS_CONSOLE_ID}-body`} role="region" aria-label="Sessions" className="session-body">
       <div className="session-body-cards">
       {data.state === "ready" ? <WorkerStrip data={data} pendingAdd={pendingAdd} pendingAddLabel={pendingAddLabel} operations={operations} idleCountdowns={idleCountdowns} onControl={onWorkerControl} />

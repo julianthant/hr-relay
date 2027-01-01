@@ -60,6 +60,12 @@ const onboardingStarted = async ({ dashboard, seeded, page, failures }: TraceFix
 const approveHire = (request: ReturnType<typeof seededRequestOver>, runId: string) =>
   answerScriptedGate(request, SEEDED_NOW, runId, { gateId: ONBOARDING_WRITE_REVIEW_GATE, schema: OnboardingWriteApprovalSchema, value: { decision: "new-hire", ruledOut: [] } });
 
+const i9Writes = (runId: string) => [
+  { runId, nodeId: "i9-profile-save", eid: ONBOARDING_EMAIL },
+  { runId, nodeId: "i9-remote-create", eid: ONBOARDING_EMAIL },
+];
+const hireWrites = (runId: string) => [...i9Writes(runId), { runId, nodeId: "hire-create", eid: ONBOARDING_EMAIL }];
+
 export async function submitHire({ dashboard, seeded, page, failures }: TraceFixtures) {
   const { request, runId, row } = await onboardingStarted({ dashboard, seeded, page, failures });
   const status = async () => RunDetailWireSchema.parse(await request(`/api/v1/runs/${runId}`)).header.status;
@@ -80,16 +86,17 @@ export async function submitHire({ dashboard, seeded, page, failures }: TraceFix
   expect(resumed.position).toEqual({ at: "step", nodeId: "crm-source" });
   expect(await resumed.advance()).toEqual({ at: "step", nodeId: "ucpath-source" });
   expect(await resumed.advance()).toEqual({ at: "step", nodeId: "hire-create" });
-  expect(seeded.scripted.writes()).toEqual([{ runId, nodeId: "i9-profile-save", eid: ONBOARDING_EMAIL }]);
+  expect(seeded.scripted.writes()).toEqual(i9Writes(runId));
   expect(await resumed.advance()).toEqual({ at: "step", nodeId: "hire-create" });
-  expect(seeded.scripted.writes()).toEqual([{ runId, nodeId: "i9-profile-save", eid: ONBOARDING_EMAIL }, { runId, nodeId: "hire-create", eid: ONBOARDING_EMAIL }]);
+  expect(seeded.scripted.writes()).toEqual(hireWrites(runId));
   expect(await resumed.advance()).toMatchObject({ at: "settled", outcome: { state: "done" } });
   await expect(row).toContainText("Done");
   await expect(row).not.toContainText("Running");
-  expect(seeded.scripted.writes()).toEqual([{ runId, nodeId: "i9-profile-save", eid: ONBOARDING_EMAIL }, { runId, nodeId: "hire-create", eid: ONBOARDING_EMAIL }]);
+  expect(seeded.scripted.writes()).toEqual(hireWrites(runId));
   await dashboard.reloadRun(runId);
   await expect(dashboard.runPanel.getByText("Done", { exact: true }).first()).toBeVisible();
-  expect(seeded.scripted.writes()).toHaveLength(2);
+  expect(seeded.scripted.writes()).toHaveLength(3);
+  expect(seeded.scripted.writes()).toEqual(hireWrites(runId));
 }
 
 export function failSeparation(step: string, writesBefore: number) {
@@ -153,6 +160,7 @@ export async function parkHireSubmit({ dashboard, seeded, page, failures }: Trac
   expect(await run.advance()).toEqual({ at: "step", nodeId: "hire-create" });
   expect(await run.advance()).toEqual({ at: "step", nodeId: "hire-create" });
   expect(await run.parkWrite()).toMatchObject({ at: "settled", outcome: { state: "parked-write" } });
+  expect(seeded.scripted.writes()).toEqual(hireWrites(runId));
   await expect.poll(async () => RunDetailWireSchema.parse(await request(`/api/v1/runs/${runId}`)).header.status, { message: "the parked write is not Done" }).toBe("blocked");
   const resumed = await fetch(`${seeded.baseUrl}/events/v1?topics=dashboard-day:${seeded.day},run:${runId}`, { headers: resume });
   try { expect(resumed.status, "resuming across the queue snapshot opens a fresh stream").toBe(200); }
@@ -160,5 +168,5 @@ export async function parkHireSubmit({ dashboard, seeded, page, failures }: Trac
   await dashboard.openRun(runId);
   await dashboard.reloadRun(runId);
   await expect(page.locator(`[data-demo-row-id="${runId}"]`)).toContainText("Write parked");
-  expect(seeded.scripted.writes()).toEqual([{ runId, nodeId: "i9-profile-save", eid: ONBOARDING_EMAIL }, { runId, nodeId: "hire-create", eid: ONBOARDING_EMAIL }]);
+  expect(seeded.scripted.writes()).toEqual(hireWrites(runId));
 }

@@ -207,7 +207,7 @@ function createDependencyRepository(connection: DelegationConnection): Delegatio
     groups: (parentRunId: string, selection?: "current" | "retained", display?: DelegationAuthenticationMemo) => groups(connection, parentRunId, selection, display),
     continuedEvidence: (parentRunId: string, nodeId: string, edgeId: string) =>
       connection.delegation.continuedDelegation(parentRun(connection, parentRunId).envelope, nodeId, edgeId),
-    waitState: (parentRunId: string) => connection.readDelegationWaitState(parentRunId),
+    waitState: (parentRunId: string, view?: "timeline") => connection.readDelegationWaitState(parentRunId, view),
     wait: (parentRunId: string, descriptor: AnyWorkflowDescriptor) => connection.delegation.readDelegationWait(parentRun(connection, parentRunId), descriptor),
     evidence: (parentRunId: string, nodeId: string) => connection.delegation.readDelegationEvidence(parentRunId, nodeId),
     lifecycleEdgeForChild: (parentRunId: string, childRunId: string) => connection.delegation.lifecycleChildEdge(parentRunId, childRunId),

@@ -40,22 +40,18 @@ describe("store query plans", () => {
   it("plans every collected statement that names a listed table", () => {
     expect(audit.unexplained.map(entry => `${entry.sources.join(", ")}: ${entry.error}`)).toEqual([]);
   });
-
   it("reads no listed table by a scan that no index or limit bounds", () => {
     expect(audit.scans.map(scan => `${scan.table}: ${scan.plan} <- ${scan.sql.slice(0, 160)} (${scan.sources.join(", ")})`)).toEqual([]);
   });
-
   it("keeps a reason only for whole-table reads that are still collected", () => {
     const planned = new Set(audit.planned.map(statement => statement.sql));
     expect(Object.keys(WHOLE_TABLE_READS).filter(sql => !planned.has(sql))).toEqual([]);
   });
-
   it("uses every current index added for store queries", () => {
     const unused = Object.keys(QUERY_INDEXES).filter(name =>
       !audit.planned.some(statement => statement.plan.some(line => new RegExp(` USING (?:COVERING )?INDEX ${name}\\b`, "u").test(line))));
     expect(unused).toEqual([]);
   });
-
   it("traces both indexed targets of the save decision lookup", () => {
     expect(QUERY_INDEXES).toMatchObject({ commands_target_write_attempt_idx: { serves: "commands.listSaveDecisions" } });
     const lookup = audit.planned.find(statement => statement.sources.includes("traced: commands.listSaveDecisions")
@@ -64,6 +60,13 @@ describe("store query plans", () => {
     for (const key of ["run", "write_attempt"]) {
       expect(lookup.plan).toContain(`SEARCH commands USING INDEX commands_target_${key}_idx (family=? AND <expr>=?)`);
     }
+  });
+  it("plans the command repository's target-run lookup with its full record projection", () => {
+    const reads = audit.planned.filter(statement => statement.sources.includes("traced: commands.listRunBumpCommands"));
+    expect(reads).toHaveLength(1);
+    expect(reads[0]?.sql).toBe("SELECT * FROM commands WHERE family=? AND json_extract(request_json,'$.type')=? "
+      + "AND json_extract(request_json,'$.target.runId')=? AND (? IS NULL OR json_extract(request_json,'$.target.expectedVersion')=?) ORDER BY id");
+    expect(reads[0]?.plan.join("\n")).toMatch(/SEARCH commands USING INDEX commands_target_run_idx \(family=\? AND <expr>=\?\)/u);
   });
 
   it("uses the status index for one bound unresolved contact lookup", async () => {

@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
+import { fileURLToPath } from "node:url";
 import { runInNewContext } from "node:vm";
 import { expect, it, vi } from "vitest";
 import { createAffectedTestsPlanner } from "../../../scripts/test/affected-tests.js";
@@ -142,15 +143,74 @@ it.each(["listArtifactsForRepo", "listWorkflowRuns"] as const)("keeps the existi
   expect(core.setOutput).not.toHaveBeenCalled();
 });
 
+function mergeTimes(root: string, input: string, output: string) {
+  const script = fileURLToPath(new URL("../../../scripts/test/ci-files.ts", import.meta.url));
+  return captureNode(["--import", import.meta.resolve("tsx"), script, "merge-times", input, output], {
+    cwd: root, env: {}, timeoutMs: 10_000,
+  });
+}
+
+it.each(["development", "staging", "production"] as const)("keeps seed-only times when %s downloads full checks", async workflow => {
+  const changes = job(workflowSources[workflow], "changes");
+  const path = changes.match(/name: ci-timings\n +path: (.+)/u)?.[1];
+  assert.ok(path);
+  const { root, write } = fixture({ "tests/seed.test.ts": 445.6, "tests/both.test.ts": 5, "tests/gone.test.ts": 7 });
+  write("tests/seed.test.ts", "");
+  write("tests/both.test.ts", "");
+  const seed = "scripts/test/ci-durations.json";
+  const input = join(path.replace("${{ runner.temp }}", "temp"), "ci-durations.json");
+  write(input, JSON.stringify({ "tests/both.test.ts": 20, "tests/deleted.test.ts": 8 }));
+  if (input !== seed) await mergeTimes(root, input, seed);
+  expect(JSON.parse(readFileSync(join(root, seed), "utf8"))).toEqual({ "tests/seed.test.ts": 445.6, "tests/both.test.ts": 20 });
+  expect(path).toBe("${{ runner.temp }}/full-times/");
+  expect(changes).toContain('node --import tsx scripts/test/ci-files.ts merge-times "$RUNNER_TEMP/full-times/ci-durations.json" scripts/test/ci-durations.json');
+});
+
 it("retains full-check files while newer Development times take precedence", async () => {
   const changes = job(workflowSources.development, "changes");
-  const script = changes.match(/name: Merge integration times\n[\s\S]*?node -e '([^']+)'/u)?.[1];
-  assert.ok(script);
+  expect(changes).toContain('recent="$RUNNER_TEMP/integration-times/ci-durations.json"');
+  expect(changes).toContain('node --import tsx scripts/test/ci-files.ts merge-times "$recent" "$recent"');
   const { root, write } = fixture({ "tests/full.test.ts": 30, "tests/both.test.ts": 5 });
+  for (const file of ["full", "both", "new"]) write(`tests/${file}.test.ts`, "");
   const full = join(root, "scripts/test/ci-durations.json");
   const recent = join(root, "integration-times/ci-durations.json");
   write("integration-times/ci-durations.json", JSON.stringify({ "tests/new.test.ts": 10, "tests/both.test.ts": 20 }));
-  await captureNode(["-e", script, full, recent], { env: {}, timeoutMs: 10_000 });
+  await mergeTimes(root, recent, recent);
   expect(JSON.parse(readFileSync(recent, "utf8"))).toEqual({ "tests/full.test.ts": 30, "tests/both.test.ts": 20, "tests/new.test.ts": 10 });
   expect(JSON.parse(readFileSync(full, "utf8"))).toEqual({ "tests/full.test.ts": 30, "tests/both.test.ts": 5 });
+});
+
+it.each([
+  { initial: 5, before: [[0, 1, 2, 3]] },
+  { initial: 130, before: [[0, 1], [2, 3]] },
+])("redistributes only the selected dashboard tests after packing them at $initial seconds", ({ initial, before }) => {
+  const selected = ["a", "b", "c", "d"].map(id => `tests/dashboard/${id}.integration.test.ts`);
+  const deferred = "tests/dashboard/later.integration.test.ts";
+  const isolated = "tests/dashboard/serial.integration.test.ts";
+  const times = (seconds: number[]) => Object.fromEntries(selected.map((file, i) => [file, seconds[i]]));
+  const { root, write, commit } = fixture({ ...times(selected.map(() => initial)), [deferred]: 601 });
+  write("src/dashboard/start.ts", "export const ready = false;");
+  for (const file of [...selected, deferred, isolated]) write(file, 'import "../../src/dashboard/start.js";');
+  const base = commit();
+  write("src/dashboard/start.ts", "export const ready = true;");
+  const head = commit();
+  const plan = createAffectedTestsPlanner(root, new Set([isolated]));
+  const original = { core: true, shardCount: before.length + 1, shards: before.map(bin => bin.map(i => selected[i])),
+    pastCap: [deferred], excluded: [isolated] };
+  const landing = plan(base, head, 6);
+  expect(plan(base, head)).toEqual(original);
+  vi.stubEnv("RUNNER_TEMP", root);
+  vi.stubEnv("INTEGRATION_RUN", "27");
+  try {
+    const report = (seconds: number[]) => write("integration-times/ci-durations.json", JSON.stringify({ ...times(seconds), [deferred]: 1, [isolated]: 1 }));
+    report([110, 90, 55, 45]);
+    expect(plan(base, head)).toEqual(original);
+    report([420, 350, 230, 160]);
+    expect(plan(base, head)).toEqual({
+      ...original, shardCount: 3, shards: [[selected[0], selected[3]], [selected[1], selected[2]]],
+    });
+    expect(plan(base, head, 6)).toEqual(landing);
+  } finally {
+    vi.unstubAllEnvs();
+  }
 });

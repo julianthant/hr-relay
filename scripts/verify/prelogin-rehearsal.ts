@@ -4,7 +4,7 @@ import { chmodSync, constants, cpSync, lstatSync, mkdirSync, mkdtempSync, readFi
 import { tmpdir } from "node:os";
 import { dirname, isAbsolute, join, relative, resolve, sep } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
-import { Entry } from "@napi-rs/keyring";
+import { blockKeychainWrites } from "./clone-keychain.js";
 import { z } from "zod";
 import { initializeRegisteredPersonStores, prepareApplicationDataWorkspace } from "../../src/backend/app/composition/startup-person-stores.js";
 import { applicationDataWorkspace, rebuildRuntimeIsolation } from "../../src/backend/app/config/runtime-isolation.js";
@@ -81,12 +81,6 @@ function failureToken(error: unknown): string {
   const coded = z.object({ code: z.string().regex(/^[A-Z][A-Z0-9_]*$/u) }).safeParse(error);
   if (coded.success) return coded.data.code;
   return causeChainToken(error) ?? "error";
-}
-
-function blockKeychainWrites(): void {
-  const refuse = (): never => { throw new Error("prelogin-keychain-write-refused"); };
-  Entry.prototype.setPassword = refuse;
-  Entry.prototype.deletePassword = refuse;
 }
 
 function bootLogPath(workspace: string): string {
@@ -228,7 +222,7 @@ export async function runPreloginRehearsal(options: { readonly workspace?: strin
     write(`REFUSED ports-occupied ${occupied.map(String).join(" ")}`);
     return 1;
   }
-  blockKeychainWrites();
+  blockKeychainWrites("prelogin-keychain-write-refused");
   const tmpRoot = realpathSync(tmpdir());
   const copy = mkdtempSync(join(tmpRoot, "relay-prelogin-"));
   chmodSync(copy, 0o700);

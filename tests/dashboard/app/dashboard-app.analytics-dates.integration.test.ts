@@ -9,9 +9,11 @@ import { createPersonPreferences } from "../../../src/dashboard/state/person-pre
 import { analyticsPeriodLabel } from "../../../src/dashboard/surfaces/activity/analytics-model.js";
 import { IsoInstantSchema } from "../../../src/rules/identity/ids.js";
 import { createFixtureBff } from "../../support/helpers/dashboard/fixture-bff.js";
+import { typeFocusedDate } from "../../support/helpers/dashboard/date-keys.js";
 import { loadLazyPages } from "../../support/helpers/dashboard/lazy-pages.js";
 import { DEFAULT_DASHBOARD_PROFILE } from "../../support/helpers/dashboard/mock-world/fixture-profile.js";
 import { MOCK_WORKFLOW_COMPOSITION } from "../../support/helpers/dashboard/mock-world/workflow-composition.js";
+import { pressMouse, settleFocus } from "../../support/helpers/dashboard/mouse-press.js";
 import { chooseRecordDates, typeRecordDate } from "../../support/helpers/dashboard/records-dates.js";
 import { MeasurementFreeResizeObserver } from "../../support/helpers/settings-storage-doctor-fixtures.js";
 
@@ -151,3 +153,38 @@ it("keeps chosen dates over midnight", () => withAnalytics(async page => {
   await page.midnight();
   expect(page.shown()).toEqual(customDates("2026-12-18", "2026-12-21"));
 }));
+
+function calendarArrow(label: string) {
+  const arrow = document.querySelector<HTMLButtonElement>(`button[aria-label="${label}"]`);
+  if (!arrow) throw new Error(`Missing calendar button ${label}`);
+  return arrow;
+}
+
+const focusedDay = (day: string) => document.activeElement?.matches(`[role="grid"] [aria-label*="${day}, 2026"]`);
+
+it.each([
+  { arrow: "Previous month", field: "Start", button: 0, before: [], turned: "November 15", day: "October 15", after: "October 16" },
+  { arrow: "Next month", field: "End", button: 1, before: ["Previous month"], turned: "November 21", day: "November 21", after: "November 22" },
+])("moves the focus to the days when the mouse presses $arrow in the Analytics $field calendar", ({ button, before, arrow, turned, day, after }) =>
+  withAnalytics(async page => {
+    await chooseRecordDates(page.host, "Custom date");
+    const trigger = page.host.querySelectorAll<HTMLElement>('[role="group"][aria-label="Custom dates"] button')[button];
+    if (!trigger) throw new Error("Missing calendar trigger");
+    await pressMouse(trigger);
+    expect(calendarArrow("Next month").disabled).toBe(true);
+    const previous = calendarArrow("Previous month");
+    await act(async () => previous.focus());
+    await act(async () => previous.click());
+    await settleFocus();
+    expect(document.querySelector(`[role="grid"] [tabindex="0"][aria-label*="${turned}, 2026"]`) !== null).toBe(true);
+    expect(document.activeElement === previous).toBe(true);
+    for (const label of [...before, arrow]) await pressMouse(calendarArrow(label));
+    expect(focusedDay(day)).toBe(true);
+    await typeFocusedDate(["ArrowRight"]);
+    expect(focusedDay(after)).toBe(true);
+    await typeFocusedDate(["Escape"]);
+    await settleFocus();
+    expect(document.querySelector('[role="grid"]') === null).toBe(true);
+    expect(document.activeElement === trigger).toBe(true);
+    expect(page.shown()).toEqual(customDates("2026-12-15", "2026-12-21"));
+  }));

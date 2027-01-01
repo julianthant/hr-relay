@@ -1,4 +1,4 @@
-import type { ReactNode } from "react";
+import { useId, type ReactNode } from "react";
 import { SegmentedChoice, Switch } from "../../ds/ui.js";
 import { dsFg, dsText } from "../../ds/theme/tokens.js";
 import { FailureNotice } from "../../ds/primitives/failure-notice.js";
@@ -20,8 +20,9 @@ export function RetryNotice({ sentence, onRetry }: { sentence: string; onRetry: 
 export function RunSwitchRow({ label, note, description, checked, locked, onChange }: {
   label: string; note?: string; description?: string | undefined; checked: boolean; locked: boolean; onChange: (next: boolean) => void;
 }) {
-  return <RunListRow title={<>{label}{note && <span className="ml-2 text-caption text-ui-muted">{note}</span>}</>} description={description}>
-    <Switch hideLabel disabled={locked} label={label} checked={checked} onCheckedChange={onChange} className="!min-h-0 !w-auto !py-0" />
+  const noteId = useId();
+  return <RunListRow title={<>{label}{note && <span id={noteId} className="ml-2 text-caption text-ui-muted">{note}</span>}</>} description={description}>
+    <Switch hideLabel aria-describedby={note ? noteId : undefined} disabled={locked} label={label} checked={checked} onCheckedChange={onChange} className="!min-h-0 !w-auto !py-0" />
   </RunListRow>;
 }
 

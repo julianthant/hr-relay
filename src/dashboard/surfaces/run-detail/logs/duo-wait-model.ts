@@ -5,12 +5,11 @@ export type ClaimedLogView = Readonly<{ steps: readonly LogStep[]; timeline: rea
 
 const isRunningNote = (entry: LogEntry): boolean => entry.kind === "note" && entry.state === "active";
 
-/** A claimed run shows its planned timeline and the first step's heading before any step logs; a Duo wait takes the running step's place in the time column, its line and its bar. */
 export function claimedLogView(view: Readonly<{ steps: readonly LogStep[]; timeline: readonly LogTimelineStage[] }>, claim: Readonly<{ time: string; duoSystem?: string }>): ClaimedLogView {
   const first = view.timeline[0];
   const steps = view.steps.length > 0 || first === undefined ? view.steps
     : [{ id: `claimed-${first.id}`, time: claim.time, title: first.label, ...(first.system === undefined ? {} : { system: first.system }), entries: [] }];
-  const stage = view.timeline.findIndex(candidate => candidate.state === "active");
+  const stage = view.timeline.findIndex(candidate => candidate.state === "active" || candidate.state === "parked");
   const current = stage >= 0 ? stage : view.timeline.findIndex(candidate => candidate.state === "pending");
   const timeline = view.timeline.map((candidate, index) => index !== current ? candidate
     : { ...candidate, state: claim.duoSystem === undefined ? "active" as const : "waiting" as const, ...(claim.duoSystem === undefined ? {} : { statusLabel: "Duo" }) });

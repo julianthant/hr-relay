@@ -78,7 +78,8 @@ function dialogSession(fixtures: ReturnType<typeof dialogFixtures>) {
 
   async function openDialog(
     client: DashboardClient,
-    catalogue: Readonly<{ workflows: readonly RunStartWorkflow[]; panelWorkflowId: string; rerunSource?: RerunLaunchSource; rerunInOneClick?: boolean }> = {
+    catalogue: Readonly<{ workflows: readonly RunStartWorkflow[]; panelWorkflowId: string; rerunSource?: RerunLaunchSource; rerunInOneClick?: boolean;
+      bind?: (dialog: ReactElement) => ReactElement }> = {
       workflows: WORKFLOWS,
       panelWorkflowId: WORKFLOW_ID,
     },
@@ -86,10 +87,11 @@ function dialogSession(fixtures: ReturnType<typeof dialogFixtures>) {
     wrap: (dialog: ReactElement) => ReactElement = dialog => dialog,
   ): Promise<OpenDialog> {
     intakeHandoffs.length = 0; closed.length = 0;
+    const bind = catalogue.bind ?? (dialog => dialog);
     const catalog = buildWorkflowCatalog(catalogue.workflows, servedFixtureSources(catalogue.workflows));
     const dialogElement = (extra: Partial<ComponentProps<typeof RunStartDialog>>) => wrap(createElement(ToastProvider, { children: createElement(DashboardClientProvider, {
       client,
-      children: createElement(FixtureCommandBinding, { actorId: ACTOR_ID, children: createElement(RunStartDialog, {
+      children: createElement(FixtureCommandBinding, { actorId: ACTOR_ID, children: bind(createElement(RunStartDialog, {
         open: true,
         onOpenChange: next => closed.push(next),
         catalog,
@@ -98,7 +100,7 @@ function dialogSession(fixtures: ReturnType<typeof dialogFixtures>) {
         rerun: catalogue.rerunSource === undefined ? undefined : { source: catalogue.rerunSource, oneClick: catalogue.rerunInOneClick },
         onApplied,
         ...extra,
-      }) }),
+      })) }),
     }) }));
     await render(dialogElement({}));
     const rerender = async (extra: Partial<ComponentProps<typeof RunStartDialog>>): Promise<void> => {
