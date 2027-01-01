@@ -41,13 +41,12 @@ const predecessorUnsigned = { i9Status: "unsigned", signerName: "" } as const sa
 
 it("runs a fresh delegated signer read despite a fresh base-format unsigned checkpoint", async () => {
   let reads = 0;
-  let lookup = predecessorLookup;
-  const h = await world.executionFixture(false, { selectedRow: true, dryRun: true, i9LookupDescriptor: () => lookup, readSigner: async input => {
-    reads++;
-    if (lookup === predecessorLookup) return predecessorUnsigned;
-    return createI9Driver(() => undefined, fakeI9Page({ rows: [i9SearchRow({ ...input, nextAction: "Complete Section 2" })] }).page)
-      .readSection2Signer(input);
-  } });
+  const h = await world.executionFixture(false, { selectedRow: true, dryRun: true, i9LookupDescriptor: predecessorLookup,
+    readSigner: async () => {
+      reads++;
+      return predecessorUnsigned;
+    },
+  });
   const { runs, runCheckpoints, failures } = h.database.authority;
   const signal = new AbortController().signal;
   const earlier = h.start();
@@ -58,9 +57,16 @@ it("runs a fresh delegated signer read despite a fresh base-format unsigned chec
   const { workflow, itemId, attempt } = oldChild.envelope;
   const retained = readPredecessorSignerCheckpoint(h, oldChild, predecessorUnsigned);
 
-  lookup = currentLookup;
-  const current = h.start();
-  const { outcome } = await h.rawExecution.step(current, signal);
+  const upgraded = await h.restart({ i9LookupDescriptor: currentLookup, readSigner: async input => {
+    reads++;
+    return createI9Driver(() => undefined, fakeI9Page({ rows: [i9SearchRow({ ...input, nextAction: "Complete Section 2" })] }).page)
+      .readSection2Signer(input);
+  } });
+  assert.notEqual(upgraded.descriptor, h.descriptor);
+  assert.equal(upgraded.descriptor.contractFingerprint, h.descriptor.contractFingerprint);
+  const current = upgraded.rawExecution.start(upgraded.descriptor, h.request.submissions[0],
+    { dryRun: h.request.dryRun, workbookReferences: h.request.workbookReferences });
+  const { outcome } = await upgraded.rawExecution.step(current, signal);
   assert.equal(outcome.state, "yielded-delegation");
   const [queued] = runs.listChildren(current.envelope.runId);
   assert.ok(queued);
@@ -68,7 +74,7 @@ it("runs a fresh delegated signer read despite a fresh base-format unsigned chec
   assert.equal(queued.envelope.contractFingerprint, currentLookup.contractFingerprint);
   assert.ok(queued.envelope.attempt > attempt);
   assert.deepEqual(readRunCheckpoint(h.database.authority, queued.envelope, "lookup-source", true), retained);
-  await h.rawExecution.step(current, signal);
+  await upgraded.rawExecution.step(current, signal);
   assert.equal(reads, 2, "the new child must read I-9 instead of replaying the unsigned checkpoint");
   const child = runs.get(queued.envelope.runId);
   assert.ok(child?.lifecycle.state === "terminal" && child.lifecycle.outcome === "failed" && child.lifecycle.failureId);
@@ -121,9 +127,9 @@ async function interruptAfterLookup(h: Fixture, root: RunRecord) {
   return interrupted.run;
 }
 
-function recoverParent(h: Fixture, source: RunRecord): RunRecord {
+function recoverParent(h: Fixture, source: RunRecord, active: Pick<Fixture, "descriptor" | "rawExecution">): RunRecord {
   const { database, clock } = h;
-  const recovered = recordHistoricalRecover({ database, clock, lifecycle: h.rawExecution.lifecycle }, h.descriptor, {
+  const recovered = recordHistoricalRecover({ database, clock, lifecycle: active.rawExecution.lifecycle }, active.descriptor, {
     commandId: randomUUID(), family: "run", type: "recover-run", source: "dashboard", requestedBy: "local-operator",
     requestedAt: clock.now().toISOString(), target: { runId: source.envelope.runId, expectedVersion: source.version },
   });
@@ -137,9 +143,9 @@ function recoverParent(h: Fixture, source: RunRecord): RunRecord {
 }
 
 async function replaySettledSigner(result: I9SignerOutput, legacy = false) {
-  let lookup = legacy ? predecessorLookup : currentLookup;
+  const lookup = legacy ? predecessorLookup : currentLookup;
   const h = await world.executionFixture(false, { selectedRow: true, dryRun: true,
-    i9LookupDescriptor: () => lookup, readSigner: async () => result });
+    i9LookupDescriptor: lookup, readSigner: async () => result });
   const root = h.start();
   const source = await interruptAfterLookup(h, root);
   const { runs, runResults, gateResults, writeIntents } = h.database.authority;
@@ -152,9 +158,9 @@ async function replaySettledSigner(result: I9SignerOutput, legacy = false) {
   assert.deepEqual(receipt?.result.value, result);
   const parentCheckpoint = readRunCheckpoint(h.database.authority, root.envelope, "i9-lookup", true);
   assert.deepEqual(parentCheckpoint?.output.value, { state: "checked", childRunId: child.envelope.runId, result });
-  lookup = currentLookup;
-  const recovered = recoverParent(h, source);
-  const execution = await h.rawExecution.execute(recovered, new AbortController().signal);
+  const active = legacy ? await h.restart({ i9LookupDescriptor: currentLookup }) : h;
+  const recovered = recoverParent(h, source, active);
+  const execution = await active.rawExecution.execute(recovered, new AbortController().signal);
   const run = execution.run;
   assert.ok(run);
   assert.deepEqual(gateResults.listByRun(recovered.envelope.runId), []);
@@ -163,6 +169,7 @@ async function replaySettledSigner(result: I9SignerOutput, legacy = false) {
   assert.deepEqual(writeIntents.listByRun(child.envelope.runId), []);
   assert.deepEqual(runs.listChildren(recovered.envelope.runId), []);
   assert.equal(h.calls.filter(call => call.system === "i9").length, 1);
+  if (legacy) assert.equal(active.calls.filter(call => call.system === "i9").length, 0);
   assert.deepEqual(runResults.get(child.envelope.runId), receipt);
   if (legacy) assert.deepEqual(readPredecessorSignerCheckpoint(h, child, result), signerCheckpoint);
   assert.deepEqual(readRunCheckpoint(h.database.authority, root.envelope, "i9-lookup", true), parentCheckpoint);

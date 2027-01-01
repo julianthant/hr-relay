@@ -2,7 +2,7 @@ import { RunCheckpointRecordSchema } from "../../../../src/models/workflow/check
 import { createNoteTimelineWriter } from "../../../../src/backend/storage/events/note-timeline-writer.js";
 import { type Eid } from "../../../../src/rules/identity/ids.js";
 import { defineTaskStoreRegistry } from "../../../../src/workflow-kit/task-registry.js";
-import { syntheticI9Store } from "../../fixtures/onboarding-module.js";
+import { createSyntheticOnboarding, syntheticI9Store } from "../../fixtures/onboarding-module.js";
 import { i9Store } from "../../../../src/backend/systems/i9/task-registry.js";
 import { taskStoreRegistry } from "../../../../src/backend/app/registries/task-registry.js";
 import { childWorkflowModuleOf } from "../../../../src/backend/app/registries/workflow-registry.js";
@@ -56,7 +56,7 @@ type ExecutionOptions = {
   newHireReceiptEid?: Eid;
   i9?: Partial<Omit<Parameters<typeof createDeterministicI9Driver>[0], "now">>;
   readSigner?: I9Driver["readSection2Signer"];
-  i9LookupDescriptor?: () => AnyWorkflowDescriptor;
+  i9LookupDescriptor?: AnyWorkflowDescriptor;
   screenshotCapture?: RunBrowserScreenshotCapture;
 };
 function onboardingSessions(f: Fixture, options: ExecutionOptions) {
@@ -129,8 +129,9 @@ async function executionFor(f: Fixture, { descriptor, managers }: World, options
     taskNotes: createNoteTimelineWriter({ repository: f.database.authority.timelineEvents, clock: f.clock }),
     clock: f.clock, ids: { uuid: randomUUID }, scheduler: new ManualScheduler(f.clock), taskDeadlineMs: 60_000,
     log: recordingLogger().log }, f.database, f.profilePath,
-    id => id === descriptor.id ? descriptor : id === "i9-lookup"
-      ? options.i9LookupDescriptor?.() ?? childWorkflowModuleOf("onboarding", "i9-lookup").descriptor : undefined);
+    { resolve: id => id === descriptor.id ? descriptor : id === "i9-lookup"
+      ? options.i9LookupDescriptor ?? childWorkflowModuleOf("onboarding", "i9-lookup").descriptor : undefined,
+    options: { workbooks: { createReferenceCapture: () => f.library.createReferenceCapture() } } });
   return { ...drivers, rawExecution };
 }
 
@@ -229,15 +230,23 @@ export function operatorRunDetail(h: Fixture & Pick<World, "descriptor">, timeli
 
 export function createOnboardingRunWorld() {
   const state = createWorld();
-  const { descriptor, managers, fixtureProfiles, world } = state;
+  const { managers, fixtureProfiles, world } = state;
   const fixture = openOnboarding.bind(undefined, state);
+  function executionWorld(lookup: AnyWorkflowDescriptor | undefined): World {
+    return lookup === undefined ? state : { ...state, descriptor: createSyntheticOnboarding(lookup).descriptor };
+  }
   async function executionFixture(corruptAssertedSubject = false, options: ExecutionOptions = {}) {
-    const f = await fixture(options.match, options);
-    const drivers = await executionFor(f, state, options, corruptAssertedSubject);
+    const initial = executionWorld(options.i9LookupDescriptor);
+    const f = await openOnboarding(initial, options.match, options);
+    const drivers = await executionFor(f, initial, options, corruptAssertedSubject);
     const review = reviewExecution(f, drivers.rawExecution);
     const faults = injectFaults(f, corruptAssertedSubject);
-    const restart = () => executionFor(f, state, options, false);
-    return { ...f, descriptor, ...drivers, ...review, ...faults, restart };
+    const restart = async (overrides: Pick<ExecutionOptions, "i9LookupDescriptor" | "readSigner"> = {}) => {
+      const nextOptions = { ...options, ...overrides };
+      const next = nextOptions.i9LookupDescriptor === options.i9LookupDescriptor ? initial : executionWorld(nextOptions.i9LookupDescriptor);
+      return { descriptor: next.descriptor, ...await executionFor(f, next, nextOptions, false) };
+    };
+    return { ...f, descriptor: initial.descriptor, ...drivers, ...review, ...faults, restart };
   }
 
   return { fixture, executionFixture, nextCommandId: world.nextCommandId, close: () => fixtureProfiles.close(), cleanup: async () => {
