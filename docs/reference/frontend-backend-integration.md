@@ -622,7 +622,9 @@ The outbox stays bounded during the hold and waits for that reset even after ove
 A degraded model refuses new connections and closes open ones with `DASHBOARD_READ_MODEL_UNAVAILABLE`.
 A refusal for one pinned view closes its subscribers and leaves other topics live.
 A reconnect across a day snapshot starts with a fresh snapshot. A resumed Queue takes its first
-current pinned body, including worker facts that changed without a storage commit.
+current pinned body. A fresh Queue compares its opening snapshot's worker revision with the first
+pinned body. New worker facts can advance the view at the same storage sequence, and an unchanged
+body adds no envelope.
 
 A change at or below the held cursor is ignored. A change whose `after` is above the held cursor is
 a gap. Missing baseline, gaps, and invalid row application trigger a resnapshot. A reconnect is
