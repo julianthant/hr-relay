@@ -85,22 +85,18 @@ type EditorRefresh = (publish: boolean, signal?: AbortSignal, reset?: number) =>
 export type EditorVisit = { refresh: EditorRefresh; stale: number; stream: { readonly current: DashboardDayState | undefined };
   isLive: () => boolean; show: (document: EditableSettingsWire) => void };
 
-function currentRows({ current }: EditorVisit["stream"]) {
-  return current?.connection.state === "stopped" || current?.connection.state === "reconnecting" ? undefined : current?.rows;
-}
-
-function observeInitialRow(resource: Resource, { stale, stream, isLive, show }: EditorVisit): () => void {
-  const rows = currentRows(stream);
-  const initial = resource.snapshot();
-  if (rows === undefined || stale !== 0 || initial.value !== undefined || initial.state === "failed"
-    || (initial.state === "loading" && initial.refusal !== undefined)) return () => undefined;
+function observeStreamRead(resource: Resource, { stale, stream, isLive, show }: EditorVisit): () => void {
+  const rows = stream.current?.rows;
+  if (rows === undefined) return () => undefined;
   const unsubscribe = resource.subscribe(() => {
     const snapshot = resource.snapshot();
     if (snapshot.state === "loading" && resource.stale() === stale) return;
     unsubscribe();
-    if (snapshot.state !== "loaded" || resource.stale() !== stale || !isLive() || currentRows(stream) !== rows) return;
+    if (snapshot.state !== "loaded" || resource.stale() !== stale || !isLive()) return;
+    const active = stream.current;
+    if (active === undefined || active.rows !== rows || active.connection.state === "stopped") return;
     const row = rows.settings();
-    if (row?.unavailable === false && row.document === snapshot.value) show(snapshot.value);
+    if (row?.unavailable === false && row === snapshot.source) show(snapshot.value);
   });
   return unsubscribe;
 }
@@ -112,7 +108,7 @@ export function startEditorRead(resource: Resource, visit: EditorVisit,
   const last = previous.current;
   const reset = stale > 0 && (last?.refresh === refresh && last.stale !== stale || resource.snapshot().state === "loading");
   previous.current = visit;
-  const unsubscribe = observeInitialRow(resource, visit);
+  const unsubscribe = observeStreamRead(resource, visit);
   const stop = refreshEditor(resource, stale, () => refresh(true, undefined, reset ? stale : undefined), setEditor);
   return () => { unsubscribe(); stop(); };
 }
