@@ -115,6 +115,22 @@ for (const viewport of DESKTOP_VIEWPORTS) {
   test.describe(`analytics at ${String(viewport.width)}x${String(viewport.height)}`, () => {
     test.use({ viewport });
 
+    test("each Analytics period fits the pane with both calendar fields open", async ({ dashboard, page }) => {
+      await dashboard.open();
+      await dashboard.openDataPage("Analytics");
+      const report = page.getByRole("region", { name: "Analytics report", exact: true });
+      for (const name of ["Runs history", "Workflows", "Assistant"]) {
+        const section = report.getByRole("region", { name, exact: true });
+        await section.getByRole("button", { name: / Dates$/u }).click();
+        await page.getByRole("menuitemradio", { name: "Custom date" }).click();
+        const header = section.locator("header").first();
+        await expect(header.getByRole("group", { name: "Custom dates" })).toBeVisible();
+        await expect(header.locator("input[type=radio]")).toHaveCount(2);
+        expect(await header.evaluate(node => node.scrollWidth <= node.clientWidth)).toBe(true);
+      }
+      expect(await report.evaluate(node => node.scrollWidth <= node.clientWidth)).toBe(true);
+    });
+
     test("the page takes focus on navigation with no ring on Analytics or Spreadsheets", async ({ dashboard, failures, page }) => {
       failures.allow(SEEDED_PREFERENCE_WRITE, "the seeded backend cannot save the chosen workflow");
       await dashboard.open();

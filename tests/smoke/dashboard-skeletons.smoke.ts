@@ -101,7 +101,7 @@ function rangeChange() {
     const drillIn = page.getByRole("region", { name: "Analytics runs" });
     await expect(openRuns).toBeVisible();
     await expect(openRuns).toBeEnabled();
-    await page.getByRole("button", { name: / Dates$/u }).click();
+    await page.getByRole("region", { name: "Runs history" }).getByRole("button", { name: / Dates$/u }).click();
     const selectRange = page.getByRole("menuitemradio", { name: "Last 90 days", exact: true });
     const hold = await holdDashboardSkeletonRead(page, { pathname: "/api/v1/reports/activity/population", query: { from, to } });
     await measure(page, selectRange, { act: async () => {

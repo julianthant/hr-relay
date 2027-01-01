@@ -258,6 +258,13 @@ backend paths are connected to that preview.
 
 ### Analytics
 
+Runs and Workflows share a population read for equal dates. Assistant reuses that report for
+matching dates and requests the activity summary alone for a distinct interval. Only the
+originating population and its selected browse are active in Runs and Logs. Date checks,
+visibility and run changes apply to each requested interval. A refused interval clears its
+own results. Retry refreshes the affected interval. CSV uses the Runs population token and
+its exact bounds.
+
 `POST /api/v1/reports/activity/population/selected` accepts up to 16 KiB of same-origin loopback JSON.
 The body carries the report dates, snapshot token and optional browse selection. Search text stays out of request URLs, grouping keys and diagnostics.
 The client makes one attempt with a 10-second deadline.

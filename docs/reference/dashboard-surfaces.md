@@ -1285,7 +1285,7 @@ returns to the run list with its search, order and page. Long names truncate and
 reachable. A cut name shows in full on hover, and on keyboard focus for a parent, without covering
 Logs.
 
-The displayed label is Analytics. Its source folder and route IDs are `activity`. The default report
+The displayed label is Analytics. Its source folder and route IDs are `activity`. Each section using default dates
 waits for the served date after a clock gap. It can then open even while the Queue reconnects.
 Analytics keeps the active search in memory while the date is checked. An explicit range can
 still load and search during the check. While the window is hidden, overlapping day changes can invalidate the report. Analytics
@@ -1319,8 +1319,24 @@ Start or End calendar moves the focus to the days of the new month; a keyboard p
 arrow. Search runs keeps typed text in page memory across Logs and Back. Navigation drops the search
 from incoming links and never writes it into history.
 
-The page provides period/range selection, status/workflow filtering, outcome/duration/volume/transaction/
-coverage/performance sections, and snapshot-bound browse. The server filters and sorts before
+Runs history, Workflows and Assistant start on the last seven Pacific calendar days. Each section
+has 7d and 30d controls and a dates menu for those periods, Last 90 days and Custom date.
+Start and End belong to that section. Its displayed dates identify the results during a change.
+Invalid drafts leave the applied dates in place. A future link shows the dates for correction and
+sends no read for those dates. The clock check holds only sections following the served day.
+
+An `activity=from..to` link sets all three periods. After an edit, `activity` sets Runs and
+`view.activityPeriods` sets Workflows and Assistant. Empty values follow the served day.
+`view.activityFilters` keeps the two workflow choices. A drilldown records its source section
+and concrete dates in `view.activityOrigin`. Correcting a linked drilldown changes its source.
+Back and Forward restore the overview choices. Opening Analytics from Settings or an Assistant
+target starts a fresh overview.
+
+Runs filters its chart and figures. Workflows filters its table separately. Export downloads
+all workflows in the displayed Runs snapshot, including Assistant totals for the Runs dates.
+Each section shows its own empty result or refusal. Sections sharing a failed read share one Retry.
+
+The server filters and sorts before
 20-row paging; the view consumes its authoritative rows and counts once. Interrupted runs count toward Needs attention
 and appear in its drilldown. Screen readers announce each summary label once. The colored dots
 are decorative. Pending filter reads retain

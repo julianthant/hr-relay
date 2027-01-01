@@ -2,33 +2,28 @@ import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore
 import { ActivityPopulationBrowseSchema, type ActivityPopulationSelection } from "../../models/dashboard/activity.js";
 import { ERROR_CATALOG } from "../../models/failures/error-catalog.js";
 import { sha256Hex } from "../../rules/validation/sha256.js";
-import { systemClock } from "../../rules/time/clock.js";
 import { canonicalJsonStringify } from "../../rules/validation/canonical-json.js";
 import type { WorkflowSourcePolicy } from "../app/workflow-sources.js";
-import type { DashboardClient } from "../client/index.js";
 import type { ActivityBrowse, ActivityDrilldownData } from "../surfaces/activity/activity-drilldown-model.js";
-import type { ActivityViewState } from "../surfaces/activity/activity-view-model.js";
 import type { ActivityDateRange } from "../surfaces/activity/activity-model.js";
-import { projectActivityPopulation } from "./activity-population.js";
 import { activityFailureText, browseFailure, projectActivityBrowse, refused } from "./activity-browse.js";
 import { rememberRefusal, retainedBrowse, sameBrowseSelection, type BrowseRequest, type SettledBrowse } from "./activity-browse-view-model.js";
+import { useActivityRead, useSlots, useAssistantUsage, useReportData, type Slot, type ActivityClient, type PeriodRequest } from "./activity-periods.js";
+import { systemClock } from "../../rules/time/clock.js";
 import { useDashboardCommandBinding } from "./client-context-model.js";
 import { dashboardVisible, subscribeDashboardVisibility } from "./served-clock.js";
 import { keptActivityRanges, subscribeRunData } from "./run-data-changes.js";
-import { SettingsReadSuperseded, useSettingsRead, type SettingsRead, type SettingsReadInvalidation } from "./settings-read-model.js";
-export type ActivityClient = Pick<DashboardClient, "activityPopulation" | "readActivityPopulation" | "exportActivityPopulationCsv" | "dashboardDay" | "runDetail" | "runSection" | "artifactUrl">;
-const unavailableActivityClient = {};
-function useActivityRead<Value>(client: ActivityClient | undefined, name: string, invalidation: SettingsReadInvalidation) {
-  const resource = useSettingsRead<Value>(client ?? unavailableActivityClient, name, { invalidation });
-  return { resource, read: useSyncExternalStore(resource.subscribe, resource.snapshot, resource.snapshot), reset: resource.stale() };
-}
+import { SettingsReadSuperseded, type SettingsRead } from "./settings-read-model.js";
+export type { ActivityClient } from "./activity-periods.js";
+
 function useActivityOwner(client: ActivityClient | undefined) {
   const binding = useDashboardCommandBinding();
   const authority = binding?.authority.epoch ?? client;
   const actor = binding?.scope.actorId;
   return useMemo(() => [authority, actor, client], [authority, actor, client]);
 }
-function useActivityRange(client: ActivityClient | undefined, range: ActivityDateRange, enabled: boolean, attempt: number) {
+function useActivityRange(client: ActivityClient | undefined, range: Slot) {
+  const { enabled, attempt } = range;
   const request = useMemo(() => ({ client, from: range.from, to: range.to, enabled }), [client, range.from, range.to, enabled]);
   const { resource, read: base, reset } = useActivityRead<ActivityPopulationSelection>(client, `activity:${range.from}:${range.to}`, "retain-deferred");
   const selection = enabled ? base.value : undefined;
@@ -45,10 +40,6 @@ function useActivityRange(client: ActivityClient | undefined, range: ActivityDat
   }), [activeClient, resource, revision]);
   const version = useSyncExternalStore(subscribe, () => revision.version, () => revision.version);
   const shown = useSyncExternalStore(subscribeDashboardVisibility, dashboardVisible, dashboardVisible);
-  const [settledReport, setSettledReport] = useState<{ owner: typeof owner; selection: ActivityPopulationSelection }>();
-  const settled = enabled && settledReport?.owner === owner ? settledReport : undefined;
-  const nextSettled = enabled && base.state === "loaded" && settled?.selection !== base.value ? { owner, selection: base.value } : settled;
-  if (nextSettled !== settledReport) setSettledReport(nextSettled);
   const refusal = base.state === "failed" ? base : base.state === "loading" ? base.refusal : undefined;
   useEffect(() => {
     if (activeClient === undefined) return;
@@ -70,9 +61,10 @@ function useActivityRange(client: ActivityClient | undefined, range: ActivityDat
     });
     return () => controller.abort();
   }, [activeClient, request, resource, revision, version, owner, rangeKey, attempt, reset, shown]);
-  return { request, resource, base, selection, owner, rangeKey, reset, refusal, shown, held: refusal === undefined ? settled?.selection : undefined };
+  return { request, resource, base, selection, owner, rangeKey, reset, refusal, shown };
 }
-type ActivityRange = ReturnType<typeof useActivityRange>;
+export type ActivityRange = ReturnType<typeof useActivityRange>;
+
 type Completed = { resource: SettingsRead<ActivityPopulationSelection>; selection: ActivityPopulationSelection; browse: Extract<ActivityDrilldownData, { state: "loaded" }> };
 type BrowseResult = { selection: ActivityPopulationSelection; data: ActivityDrilldownData };
 function expirePopulation(client: ActivityClient, owner: ActivityRange["owner"], rangeKey: string, selection: ActivityPopulationSelection): void {
@@ -164,13 +156,6 @@ function useActivityExport(range: ActivityRange, blocked: boolean) {
     return download;
   }, [client, request, resource, selection]);
 }
-function activityData(range: ActivityRange, projected: ReturnType<typeof projectActivityPopulation> | undefined, summary: boolean): ActivityViewState {
-  const { refusal, request: { client, enabled } } = range;
-  if (!enabled || client === undefined) return { state: "unavailable", reason: ERROR_CATALOG.DASHBOARD_READ_FAILED.text };
-  if (projected === undefined && refusal !== undefined) return { state: "unavailable", reason: activityFailureText(refusal.error) };
-  return projected === undefined ? { state: "loading" } : {
-    state: "loaded", report: projected, ...(summary && refusal !== undefined ? { populationRefusal: activityFailureText(refusal.error) } : {}) };
-}
 function browseData(view: ActivityBrowseState, state: ReturnType<typeof useBrowseView>, history: Completed | undefined): ActivityDrilldownData | undefined {
   if (history !== undefined) return history.browse;
   if (state.invalidBrowse) return { state: "unavailable", reason: ERROR_CATALOG.ACTIVITY_POPULATION_BROWSE_INVALID.text };
@@ -186,15 +171,23 @@ function activityNotice(range: ActivityRange, view: ActivityBrowseState, state: 
   return state.pending && (state.retain || history !== undefined) ? "Refreshing Analytics selection…" : "";
 }
 export function useActivityWiring(client: ActivityClient | undefined, range: ActivityDateRange, browse: ActivityBrowse | null,
-  { sources, enabled, attempt = 0 }: { sources: WorkflowSourcePolicy; enabled: boolean; attempt?: number }) {
-  const activityRange = useActivityRange(client, range, enabled, attempt);
+  { sources, enabled, attempt = 0, periods }: { sources: WorkflowSourcePolicy; enabled: boolean; attempt?: number; periods?: { workflows: PeriodRequest; assistant: PeriodRequest } }) {
+  const primary = { ...range, attempt, enabled };
+  const secondary = browse || !periods ? undefined : periods;
+  const slots = useSlots(primary, secondary);
+  const first = useActivityRange(client, slots.first);
+  const second = useActivityRange(client, slots.second);
+  const third = useActivityRange(client, slots.third);
+  const reads = [first, second, third];
+  const activityRange = reads[slots.primary];
+  const workflows = useReportData(reads[slots.workflows]);
+  const assistant = useAssistantUsage(client, secondary?.assistant, reads[slots.assistant]);
   const view = useActivityBrowse(activityRange, browse, sources, attempt);
   const state = useBrowseView(activityRange, view, browse);
   const pairHistory = usePairHistory(activityRange, state.completed, browse, sources);
   const history = !state.invalidBrowse && !view.loaded ? pairHistory : undefined;
   const exportCsv = useActivityExport(activityRange, state.blocked);
-  const displayed = history?.selection ?? activityRange.selection ?? activityRange.held;
-  const projected = useMemo(() => displayed === undefined ? undefined : projectActivityPopulation(displayed), [displayed]);
-  return { data: activityData(activityRange, projected, browse === null), browse: browseData(view, state, history), authoritativeBrowse: true, pending: state.pending, exportReady: !state.blocked,
-    reading: enabled && client !== undefined && activityRange.base.state === "loading", notice: activityNotice(activityRange, view, state, history), exportCsv, owner: activityRange.resource };
+  const report = useReportData(activityRange, history?.selection, browse === null);
+  return { ...report, workflows, assistant, browse: browseData(view, state, history), authoritativeBrowse: true, pending: state.pending,
+    exportReady: !state.blocked && enabled, notice: activityNotice(activityRange, view, state, history), exportCsv };
 }
