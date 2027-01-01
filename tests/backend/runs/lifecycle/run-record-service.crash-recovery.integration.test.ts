@@ -4,10 +4,8 @@ import { afterEach, it } from "vitest";
 import { randomUUID } from "node:crypto";
 import { requireLifecycleApplied } from "../../../../src/backend/runs/lifecycle/run-record-service.js";
 import { createRunRecordServiceTestWorld } from "../../../support/helpers/backend/run-record-service-world.js";
-import { attemptingOwnedWrite } from "../../../support/helpers/backend/worker-lifetime-world.js";
+import { attemptingOwnedWrite, commitOwnedWrite } from "../../../support/helpers/backend/worker-lifetime-world.js";
 import { settledWriteState } from "../../../../src/models/trust/failure.js";
-import { ATOMIC_WRITE_COMMIT, LEDGER_PAYLOAD, SPAN_OUTBOX_PAYLOAD } from "../../../support/fixtures/phase1c-contract-fixtures.js";
-import { atomicWriteCheckpoint } from "../../../support/helpers/timeline-write-fixture.js";
 
 const world = createRunRecordServiceTestWorld();
 afterEach(() => world.cleanup());
@@ -52,16 +50,7 @@ it("parks an unfinished attempt unchanged without a terminal result or a retry",
 
 it("records a crash after the run's own committed write as a failure after that write", async () => {
   const f = await world.interruptedFixture({ dryRun: false });
-  const intent = await attemptingOwnedWrite({ database: f.database, fence: async input => f.database.authority.writeIntents.fenceAttempt(input) }, f.run);
-  const owned = f.database.authority.runs.get(f.run.envelope.runId); assert.ok(owned);
-  const owner = { writeIntentId: intent.writeIntentId, workflowId: intent.workflowId, itemId: intent.itemId, runId: owned.envelope.runId,
-    traceId: owned.envelope.traceId, attempt: intent.runAttempt, bindingProofDigest: intent.bindingProofDigest };
-  const commit = { ...ATOMIC_WRITE_COMMIT, writeIntentId: intent.writeIntentId, generation: intent.generation,
-    transaction: { ...LEDGER_PAYLOAD, ...owner, configFingerprint: owned.envelope.configFingerprint, fencedAt: intent.fencedAt,
-      instance: owned.envelope.resolvedInstance.ucpath },
-    committedSpan: { ...SPAN_OUTBOX_PAYLOAD, ...owner } };
-  f.database.writes.commitWriteAttempt(commit, { ...atomicWriteCheckpoint(commit), claimGeneration: owned.claimGeneration,
-    descriptorVersion: owned.envelope.descriptorVersion, contractFingerprint: owned.envelope.contractFingerprint });
+  await commitOwnedWrite(f.database, f.run);
   const committed = f.database.authority.writeIntents.listByRun(f.run.envelope.runId);
   assert.deepEqual(committed.map(({ status }) => status), ["committed"]);
   assert.equal(f.service.recoverCrash(f.recoveryRequest, f.lock).state, "applied");

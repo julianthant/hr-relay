@@ -938,7 +938,8 @@ run, uncertain worker custody or deferred capacity leaves the existing recovery 
 The interrupted run stores the Start command ID, queued version and failure reason. It has
 no worker completion or receipt. Start replay returns the same targets. Only an explicit
 Retry can create the successor after Relay verifies the original command, lifecycle evidence,
-workflow and configuration. Retry keeps the original session.
+workflow and configuration. Retry keeps the original session. Any later attempt for the same
+workflow and item closes Retry on the original run, even in another session or after deletion.
 
 While any capacity
 step for a workflow is unsettled, that workflow's members that are not live are served as starting and

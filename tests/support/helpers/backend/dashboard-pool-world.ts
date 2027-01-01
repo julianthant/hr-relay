@@ -185,7 +185,7 @@ export function createDashboardPoolTestWorld(world?: {
     return harness.database.authority.workerSlots.active(workflowId).map(workerPoolMember);
   }
 
-  function dashboardLaunch(harness: ControlHarness, eid = "10873698", options: { items?: number; workflowId?: "person-lookup" | "work-study"; rerunSource?: RerunSource } = {}) {
+  function dashboardLaunch(harness: ControlHarness, eid = "10873698", options: { items?: number; dryRun?: boolean; workflowId?: "person-lookup" | "work-study"; rerunSource?: RerunSource } = {}) {
     const active = harness.database.authority.runtimeConfig.get(); assert.ok(active);
     const planner = createStartPlanService({ authority: harness.database, authorityRead: harness.database,
       descriptors: { resolve: workflowId => DESCRIPTORS.find(descriptor => descriptor.id === workflowId) }, clock: harness.clock,
@@ -193,7 +193,7 @@ export function createDashboardPoolTestWorld(world?: {
     const workflowId = options.workflowId ?? WORKFLOW;
     const submissions = workflowId === "work-study" ? [{ emplId: eid, effectiveDate: "08/03/2026" }]
       : Array.from({ length: options.items ?? 1 }, (_, index) => ({ emplId: String(Number(eid) + index) }));
-    const plan = planner.plan({ workflowId, submissions, dryRun: workflowId === "work-study",
+    const plan = planner.plan({ workflowId, submissions, dryRun: options.dryRun ?? (workflowId === "work-study"),
       ...(options.rerunSource === undefined ? {} : { rerunSource: options.rerunSource, selectedStepKeys: options.rerunSource.selectedStepKeys }) });
     assert.deepEqual(plan.refused, []);
     const request = { commandId: nextCommandId(), requestedAt: harness.clock.now().toISOString(), requestedBy: "local-operator", source: "dashboard",

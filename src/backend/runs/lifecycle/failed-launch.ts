@@ -92,7 +92,8 @@ export function failedLaunchRetryAvailable(repositories: AuthorityRepositories, 
     && descriptor.actions.enabled.includes("retry") && repositories.runs.admission().state === "open" && launchEvidence(repositories, run)
     && reviewedRunSettingsCurrent(repositories, run.envelope)
     && repositories.writeIntents.listByRun(runId).length === 0 && repositories.writeIntents.listAttemptingByItem({ workflowId: workflow, itemId }).length === 0
-    && !repositories.runs.listByItem({ workflow, itemId }).some(other => other.envelope.retryOf === runId || other.lifecycle.state !== "terminal");
+    && repositories.runs.nextItemAttempt({ workflow, itemId }) === run.envelope.attempt + 1
+    && !repositories.runs.listByItem({ workflow, itemId }).some(other => other.lifecycle.state !== "terminal");
 }
 
 export function authorizeLaunchRetry(repositories: AuthorityRepositories, run: RunRecord, descriptor: AnyWorkflowDescriptor,

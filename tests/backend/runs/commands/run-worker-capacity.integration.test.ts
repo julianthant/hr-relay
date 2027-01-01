@@ -1,5 +1,7 @@
 import assert from "node:assert/strict";
 import { afterEach, describe, it, vi } from "vitest";
+import { NOW as WRITE_TIME, LATER as COMMIT_TIME } from "../../../support/fixtures/phase1c-contract-fixtures.js";
+import { commitOwnedWrite } from "../../../support/helpers/backend/worker-lifetime-world.js";
 import { createDashboardPoolTestWorld } from "../../../support/helpers/backend/dashboard-pool-world.js";
 import { createOperatorCommandIngress } from "../../../../src/backend/runs/commands/operator-command-ingress.js";
 import { RunWorkerStartupError } from "../../../../src/backend/runs/commands/run-worker-capacity.js";
@@ -214,6 +216,51 @@ describe("automatic Run capacity", () => {
     assert.deepEqual(runs.get(run.envelope.runId), run);
     assert.equal(h.kernel.execute({ ...retry, commandId: nextCommandId() }).state, "rejected");
     assert.equal(runs.listByWorkflow(WORKFLOW).length, 2);
+  });
+
+  it("refuses launch Retry after a fresh Start in another session commits a write for the same item", async () => {
+    const h = await openControlHarness({ ready: false });
+    h.clock.setWall(new Date(WRITE_TIME));
+    const commands = launchCommands(h);
+    const workflow = "work-study";
+    const start = () => dashboardLaunch(h, "10873690", { workflowId: workflow, dryRun: false }).request;
+    assert.equal((await commands.submit(start())).state, "applied");
+    await vi.waitFor(() => assert.equal(h.children.length, 1));
+    h.clock.advanceMonotonic(60_000);
+    for (const entry of h.scheduler.pending()) entry.fire();
+    await vi.waitFor(() => assert.deepEqual(h.children[0]?.kills, ["SIGKILL"]));
+    await vi.waitFor(() => assert.equal(commands.startupPending(workflow), false));
+    const { runs, writeIntents } = h.database.authority;
+    const [source] = runs.listByWorkflow(workflow);
+    assert.ok(source?.lifecycle.state === "terminal" && source.lifecycle.launchFailure);
+    const runId = source.envelope.runId;
+    const prior = () => servedDay(h, commands.startupPending).queueSurfaces.find(row => row.runId === runId);
+    assert.equal(prior()?.actions.some(action => action.key === "retry-launch"), true);
+    assert.equal((await commands.submit(start())).state, "applied");
+    await vi.waitFor(() => assert.equal(h.children.length, 2));
+    const worker = h.children[1]; assert.ok(worker);
+    worker.ready();
+    await vi.waitFor(() => assert.equal(commands.startupPending(workflow), false));
+    const claim = runs.claimNext({ workflow, workerId: worker.workerId, now: WRITE_TIME });
+    assert.ok(claim.state === "claimed");
+    const later = claim.run;
+    assert.notEqual(later.sessionId, source.sessionId);
+    assert.equal(later.envelope.itemId, source.envelope.itemId);
+    assert.equal(later.envelope.attempt, source.envelope.attempt + 1);
+    assert.equal(later.envelope.retryOf, undefined);
+    await commitOwnedWrite(h.database, later);
+    h.clock.setWall(new Date(COMMIT_TIME));
+    worker.exit(1, null);
+    await waitForWorkerExit(h, worker.workerId);
+    assert.equal(runs.get(later.envelope.runId)?.lifecycle.state, "terminal");
+    assert.deepEqual(writeIntents.listByRun(later.envelope.runId).map(intent => intent.status), ["committed"]);
+    assert.equal(prior()?.failedLaunch, true);
+    assert.equal(prior()?.actions.some(action => action.kind === "command" && action.command === "retry"), false);
+    const retry = { commandId: nextCommandId(), requestedAt: COMMIT_TIME, requestedBy: "local-operator",
+      source: "run-detail", family: "run", type: "retry", target: { runId, expectedVersion: source.version } };
+    assert.equal(h.kernel.execute(retry).state, "rejected");
+    assert.equal(runs.listByWorkflow(workflow).length, 2);
+    assert.deepEqual(runs.get(runId), source);
   });
 
   it.each(["changed", "claimed", "replacement"] as const)("retains the current owner when a failed launch is %s", async mode => {
