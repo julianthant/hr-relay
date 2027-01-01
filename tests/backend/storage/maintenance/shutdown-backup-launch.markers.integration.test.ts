@@ -4,7 +4,9 @@ import { existsSync, mkdtempSync, readFileSync, readdirSync, realpathSync, rmSyn
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
-import { it, onTestFinished } from "vitest";
+import { it, onTestFinished, vi } from "vitest";
+import * as privatePaths from "../../../../src/backend/storage/private-path.js";
+import { shutdownBackupPendingBeforeLock } from "../../../../src/backend/storage/maintenance/shutdown-markers.js";
 import { acquireEntrypointAdmission } from "../../../../src/backend/storage/admission/bootstrap-admission.js";
 import { RuntimeAlreadyRunningError, RuntimeLifetimeLock, RuntimeLifetimeLockReleasedError } from "../../../../src/backend/storage/admission/lifetime-lock.js";
 import { addPendingShutdownBackup, hasPendingShutdownBackup, readPendingShutdownBackup, removePendingShutdownBackup, writePendingShutdownBackup } from "../../../../src/backend/storage/maintenance/shutdown-backup-launch.js";
@@ -27,6 +29,36 @@ import { runRecordOf } from "../../../support/helpers/backend/dashboard-harness.
 import { CONFIG_SNAPSHOT } from "../../../support/fixtures/phase1c-contract-fixtures.js";
 
 type ChildProcess = Parameters<typeof createAdmissionChildFixtures>[0][number];
+
+it("waits for the pending backup rewrite while its publisher still holds the lifetime lock", async () => {
+  const workspace = realpathSync(mkdtempSync(join(tmpdir(), "shutdown-publication-")));
+  const lifetime = await RuntimeLifetimeLock.acquire(0);
+  const admission = acquireEntrypointAdmission(workspace, "exclusive", lifetime);
+  const people = ["00000000-0000-4000-8000-000000000001"];
+  const replace = privatePaths.replacePrivateFile;
+  try {
+    writePendingShutdownBackup(workspace, people, true);
+    assert.equal(shutdownBackupPendingBeforeLock(workspace), false);
+    const publish = vi.spyOn(privatePaths, "replacePrivateFile").mockImplementationOnce((source, target) => {
+      lifetime.assertHeld();
+      assert.equal(source, join(workspace, ".tracker", "control", "shutdown-backup.pending.json.stage"));
+      assert.equal(shutdownBackupPendingBeforeLock(workspace), true);
+      assert.throws(() => readPendingShutdownBackup(workspace), /stopped-upgrade-required/u);
+      replace(source, target);
+    });
+    writePendingShutdownBackup(workspace, people);
+    assert.equal(publish.mock.calls.length, 1);
+    assert.equal(shutdownBackupPendingBeforeLock(workspace), true);
+    assert.deepEqual([...readPendingShutdownBackup(workspace) ?? []], people);
+    removePendingShutdownBackup(workspace);
+    assert.equal(shutdownBackupPendingBeforeLock(workspace), false);
+  } finally {
+    vi.restoreAllMocks();
+    admission.release();
+    await lifetime.close();
+    rmSync(workspace, { recursive: true, force: true });
+  }
+});
 
 it("keeps live root custody valid while ordinary shutdown publishers use only control", async () => {
   const workspace = realpathSync(mkdtempSync(join(tmpdir(), "shutdown-consumers-")));
