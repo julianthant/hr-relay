@@ -83,7 +83,8 @@ export function savedObservationSource<Schema extends z.ZodType>(schema: Schema,
   return { schema, identify: value => identify(schema.parse(value)) };
 }
 
-export type WriteProofEffect = "no-write" | "possible-write" | "mismatch";
+export const WriteProofEffectSchema = z.enum(["no-write", "possible-write", "mismatch"]);
+export type WriteProofEffect = z.infer<typeof WriteProofEffectSchema>;
 
 export interface WriteSafety<
   Input extends z.ZodType,

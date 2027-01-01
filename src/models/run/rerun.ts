@@ -8,7 +8,7 @@ import { deriveIdempotencyKeyDigest } from "../../rules/write-safety/write-bindi
 import type { WriteIntentRecord } from "../../rules/write-safety/write-safety.js";
 import { deriveSchemaHash, type SchemaBoundCanonicalValue } from "../validation/schema-bound-value.js";
 import { ContractFieldPathSchema, type AnyCommitTaskContract } from "../task/task-contract.js";
-import type { WriteProofEffect } from "../task/write-safety.js";
+import { WriteProofEffectSchema, type WriteProofEffect } from "../task/write-safety.js";
 import { ValueFieldPathSchema } from "../workflow/rerun-values.js";
 import { RunContinuationSchema } from "./continuation.js";
 
@@ -105,8 +105,8 @@ export function writeProofEffect(contract: AnyCommitTaskContract, commitInput: u
   const input = contract.input.safeParse(commitInput), parsed = completion.proofSchema.safeParse(proof);
   if (!input.success || !parsed.success || (intent !== undefined && intent.taskId !== contract.id)
     || (intent?.status === "observed-present" && !observedKeyMatches(contract, input.data, intent))) return "mismatch";
-  const effect: unknown = Reflect.apply(proofEffect, undefined, [input.data, parsed.data]);
-  return effect === "no-write" || effect === "possible-write" ? effect : "mismatch";
+  const effect = WriteProofEffectSchema.safeParse(Reflect.apply(proofEffect, undefined, [input.data, parsed.data]));
+  return effect.success ? effect.data : "mismatch";
 }
 
 export function observedWithoutWrite(contract: AnyCommitTaskContract, commitInput: unknown, intent: WriteIntentRecord): boolean {
