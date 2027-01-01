@@ -163,7 +163,7 @@ function DuoCeremony({ page, port }: { page: "fast" | "duo"; port: ServedOnboard
   return <div className="hub-duo-setup" ref={reopen.attachCeremony}>
     <a tabIndex={0} href="#setup-main" className="skip-link">Skip to setup</a>
     <header className="setup-brand"><AppLockup /><span>Duo setup</span></header>
-    <main id="setup-main" ref={reopen.restoreFocus}><header className="heading">
+    <main id="setup-main" ref={reopen.restoreFocus}><header className="heading" ref={port.mountSetup}>
       <h1 tabIndex={-1} ref={port.firstSetup ? focusSetupHeading : undefined}>
         {port.reenrol && !port.firstSetup ? "Set up Duo again" : "Set up Duo"}
       </h1>

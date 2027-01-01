@@ -821,6 +821,10 @@ and monotonic browser time. Terminal durations stop at `endedAt`. Missing timing
   Missing run links get up to three checks. Hidden windows catch up on return.
 - Sign-in keeps its own deadlines and one-second onboarding checks. Live streams reconnect on loss.
   Uncertain commands read back at 0, 250, 750 and 1,500 ms without repeating the write.
+- Passive reads of an idle Duo replacement draft pause before the setup browser has opened when
+  the setup screen is unmounted or the tab is hidden. Returning to visible setup refreshes the
+  draft once after any outstanding read settles. First-key checks, active ceremonies, recovery
+  reads, and pending switches and cancellations continue off-screen.
 - Other timers handle request limits, bounded retries, delayed edits and temporary UI states.
   Frames handle focus, measurement and transitions. Subscriptions follow their mounted owner.
 

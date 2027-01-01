@@ -304,3 +304,72 @@ it("restores Settings before running its exit guard on a dirty popstate", async 
     await act(async () => root.unmount());
   }
 });
+
+it("refreshes an unopened replacement draft once when setup returns after a hidden tab or invalid link", async () => {
+  const prefix = "/api/v1/profile/duo/reenrol/";
+  const draft = { state: "duo-reenrol", profileId: active.profileId, operationId: "00000000-0000-4000-8000-000000000003",
+    step: "duo", browser: { state: "closed", generation: 0 }, methods: { key: { state: "idle",
+      ceremonyObserved: false, portalAccepted: false, operatorConfirmed: false, exactCredentialRequestObserved: false } } };
+  const story = settingsStoryServer({ save: "rejected" });
+  const late = Promise.withResolvers<Response>();
+  const fresh = Promise.withResolvers<Response>();
+  const app = await start({
+    "/api/v1/profile/state": () => Response.json(active),
+    "/api/v1/profile/account/duo-keys": () => Response.json({ profileId: active.profileId, epoch: active.epoch,
+      snapshot: { revision: 1, keys: [{ id: "a".repeat(64), shortId: "aB12cd34", name: "Test key", addedAt: "2026-11-10T16:30:00.000Z" }] } }),
+    "/api/v1/settings/editable": () => story.fetchImpl("http://fixture.test/api/v1/settings/editable"),
+    [prefix + "begin"]: () => Response.json(draft),
+    [prefix + "read"]: () => [late.promise, fresh.promise][reads() - 1] ?? Response.json(draft),
+  }, dashboardServer(), "/?settings=account");
+  const reads = () => app.paths.filter(path => path === prefix + "read").length;
+  const visibility = vi.spyOn(document, "visibilityState", "get").mockReturnValue("visible");
+  const show = (state: DocumentVisibilityState) => act(async () => {
+    visibility.mockReturnValue(state);
+    document.dispatchEvent(new Event("visibilitychange"));
+  });
+  const tick = () => act(async () => { await vi.advanceTimersByTimeAsync(1000); });
+  try {
+    await loadLazyPages();
+    await vi.waitFor(() => assert.equal(accountButton("Set up again").disabled, false));
+    vi.useFakeTimers({ toFake: ["setInterval", "clearInterval"] });
+    await act(async () => accountButton("Set up again").click());
+    assert.ok(app.host.querySelector(".hub-duo-setup"));
+    await tick();
+    assert.equal(reads(), 1);
+    await show("hidden");
+    await tick();
+    await show("visible");
+    await tick();
+    assert.equal(reads(), 1);
+    await act(async () => late.resolve(Response.json({ ...draft, browser: { state: "open", generation: 1 } })));
+    assert.equal(reads(), 2);
+    assert.ok(accountButton("Reopen"));
+    await act(async () => fresh.resolve(Response.json(draft)));
+    await show("hidden");
+    await tick();
+    assert.equal(reads(), 2);
+    await show("visible");
+    await show("visible");
+    assert.equal(reads(), 3);
+    const entry: unknown = window.history.state;
+    await act(async () => {
+      window.history.pushState({ hrDashboardRouteCursor: 1 }, "", "/?settings=account&view=unreadable");
+      window.dispatchEvent(new PopStateEvent("popstate", { state: window.history.state }));
+    });
+    assert.match(app.host.textContent ?? "", /Invalid navigation link/u);
+    await tick();
+    assert.equal(reads(), 3);
+    await act(async () => {
+      window.history.replaceState(entry, "", "/?settings=account");
+      window.dispatchEvent(new PopStateEvent("popstate", { state: entry }));
+    });
+    assert.ok(app.host.querySelector(".hub-duo-setup"));
+    assert.equal(reads(), 4);
+    await tick();
+    assert.equal(reads(), 5);
+  } finally {
+    visibility.mockRestore();
+    await app.stop();
+    vi.useRealTimers();
+  }
+});

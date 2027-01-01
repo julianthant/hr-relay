@@ -14,6 +14,7 @@ export interface ServedOnboardingPort {
   readonly onboarding?: ProfileOnboardingState;
   readonly unavailable?: boolean;
   readonly reenrol?: true;
+  readonly mountSetup?: () => () => void;
   readonly firstSetup?: boolean;
   readonly cancelOnly?: boolean;
   readonly reenrolSwitch?: { readonly held?: boolean; readonly waiting: boolean; readonly switching: boolean; readonly feedback?: string | undefined };
