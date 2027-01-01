@@ -61,7 +61,7 @@ async function setup(world: World, mode: Mode, descriptor: AnyWorkflowDescriptor
 
 type Setup = Awaited<ReturnType<typeof setup>>;
 
-function filingChild(fixture: Setup, home: RunRecord) {
+export function filingChild(fixture: Pick<Setup, "database">, home: RunRecord) {
   const { database } = fixture;
   const manifests = database.authority.delegationManifests.listByParentRun(home.envelope.runId);
   assert.equal(manifests.length, 1);

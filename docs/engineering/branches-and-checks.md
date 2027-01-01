@@ -1,11 +1,20 @@
 # Branches and checks
 
-The [pull request instructions](../../AGENTS.md#pr-instructions) own branch naming and release policy.
+The [pull request instructions](../../AGENTS.md#pr-instructions) own ticket branch naming and release policy.
+
+## Branch names
+
+| Thing | Name |
+| --- | --- |
+| Standalone feature or fix | `feat/<area>-<deliverable>` or `fix/<area>-<symptom>`: from `origin/development`, push runs Development CI, one issue, one PR into `development` |
+| Typed change | `chore/`, `ci/`, `docs/`, `refactor/`, `perf/`, `test/`, `deps/` or `revert/` with `<area>-<change>`: from `origin/development`, push runs Development CI as for `dependabot/**`, one PR into `development`; `chore/` is maintenance no other prefix covers and `PR metadata` enforces each prefix's [scope](../reference/guards-and-tests.md#branch-prefix-scope). A `spike/<area>-<question>` branch is a throwaway proof that never opens a PR |
+| Hotfix | `hotfix/<area>-<symptom>`: from `main`, one PR into `main` titled `Hotfix: <what it fixes>`; the same commits reach `development` through a `fix/*` PR |
+| Design | `design/<area>`: mock with real components for operator approval, never merged |
 
 ## Branch protection
 
 `development` requires `development` and `PR metadata` and accepts Task, Dependabot and
-[prefixed](../../AGENTS.md#pr-instructions) pull requests. Task and prefixed branches start from `origin/development` and open one pull
+[prefixed](#branch-names) pull requests. Task and prefixed branches start from `origin/development` and open one pull
 request into `development`. The coordinator opens the PR and requires a PUSH for its exact head. Auto-merge uses merge commits, with no up-to-date rule.
 `staging` receives one pull request from `development` per coherent batch, with the `staging`
 check and no up-to-date rule. A red check is repaired through a pull request into `development`.
