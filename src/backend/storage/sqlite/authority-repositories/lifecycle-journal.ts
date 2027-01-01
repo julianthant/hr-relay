@@ -63,8 +63,7 @@ function findInterrupt(connection: JournalConnection, operation: "pause" | "resu
   return audit;
 }
 function findContinuationIssue(connection: JournalConnection, runId: string, appliedVersion?: number) {
-  const version = z.number().int().positive().optional().parse(appliedVersion) ?? null;
-  const id = RunIdSchema.parse(runId), projected = connection.projectedLifecycleRows(id);
+  const version = z.number().int().positive().optional().parse(appliedVersion) ?? null, id = RunIdSchema.parse(runId), projected = connection.projectedLifecycleRows(id);
   const row = projected === undefined ? connection.prepare(`SELECT * FROM commands WHERE family='run-lifecycle'
             AND json_extract(request_json,'$.operation') IN ('create','retry','resume','recover')
             AND json_extract(outcome_json,'$.result.kind')='run' AND json_extract(outcome_json,'$.result.runId')=?
@@ -75,7 +74,8 @@ function findContinuationIssue(connection: JournalConnection, runId: string, app
       && entry.resultKind === "run" && entry.resultRunId === id && entry.continuationKind === "object"
       && (version === null || entry.version === version)).sort(lifecycleVersionOrder)[0]?.row;
   if (row === undefined) return undefined;
-  const audit = auditOfCommand(connection, lifecycleCommandFromRow(row));
+  const command = lifecycleCommandFromRow(row), audit = auditOfCommand(connection, command);
+  if (audit === undefined && command.operation === "resume") throw new RunInterruptAuditProofError(CanonicalPauseRequestSchema.parse(command.request).runId, "resume");
   if (audit === undefined) throw new Error("run-continuation-issue-unavailable");
   return audit;
 }

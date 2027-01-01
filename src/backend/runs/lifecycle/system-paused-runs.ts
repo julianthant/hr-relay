@@ -29,14 +29,15 @@ export function resumeSystemPausedRuns(database: Pick<AuthorityDatabase, "withAu
         const proof = readWriteAudit(() => shutdownAnswer(repositories, run, attempts));
         if (proof.state === "audit-mismatch" || proof.value === undefined) continue;
       }
-      if (captureDelegationResume(repositories, runId)?.length !== 0) continue;
-      resumeCandidate(lifecycle, runId, version, pendingWrite);
+      resumeCandidate(repositories, lifecycle, { runId, version, pendingWrite });
     }
   });
 }
 
-function resumeCandidate(lifecycle: Pick<RunRecordService, "resumePaused">, runId: string, version: number, pendingWrite: boolean) {
+function resumeCandidate(repositories: AuthorityRepositories, lifecycle: Pick<RunRecordService, "resumePaused">,
+  { runId, version, pendingWrite }: { runId: string; version: number; pendingWrite: boolean }) {
   try {
+    if (captureDelegationResume(repositories, runId)?.length !== 0) return;
     const outcome = lifecycle.resumePaused({ commandId: startupResumeCommandId(runId, version), runId, expectedVersion: version });
     if (outcome.state === "refused" && outcome.refusal.reason === "unresolved-write") return;
     requireLifecycleApplied(outcome);

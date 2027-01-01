@@ -152,8 +152,12 @@ export function shutdownAnswer(repositories: AuthorityRepositories, run: RunReco
   const answers = repositories.commands.listRunWriteAnswers(run.envelope.runId);
   const answer = linkedShutdownAnswer(repositories, run, answers);
   if (answer === undefined || counts.get(answer.currentAttemptId) !== 1 || !latestAnswer(repositories, answer, answers)) return undefined;
+  return hasShutdownTransition(repositories, answer) ? answer : undefined;
+}
+
+function hasShutdownTransition(repositories: AuthorityRepositories, answer: Answered): boolean {
   const { commandId, expectedRunVersion } = answer.recheck;
-  if (!hasSettledShutdownAnswer(repositories, commandId)) return undefined;
+  if (!hasSettledShutdownAnswer(repositories, commandId)) return false;
   const transition = { commandId: lifecycleCommandId("write-recheck", commandId), version: expectedRunVersion + 1 };
   const { lifecycleJournal } = repositories;
   const owner = lifecycleJournal.findRunRevision(answer.runId, transition.version);
@@ -161,8 +165,8 @@ export function shutdownAnswer(repositories: AuthorityRepositories, run: RunReco
   if (owner?.commandId !== transition.commandId || audit === undefined || !("kind" in audit) || audit.kind !== "run-lifecycle"
     || String(audit.auditId) !== transition.commandId || canonicalJsonStringify(audit.request) !== canonicalJsonStringify(owner)
     || !lifecycleJournal.matchesOutcome(audit)
-    || lifecycleJournal.hasCompetingWriteTransition(answer.runId, transition)) return undefined;
-  return answer;
+    || lifecycleJournal.hasCompetingWriteTransition(answer.runId, transition)) return false;
+  return true;
 }
 
 export function recordedEndingWriteAttempts(repositories: AuthorityRepositories, writeIntents: readonly WriteIntentRecord[], unreadable: Set<string>) {

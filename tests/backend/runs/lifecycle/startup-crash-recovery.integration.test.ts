@@ -219,28 +219,32 @@ function damageOpenProof(store: { database: AuthorityDatabase; profile: { path: 
   }
 }
 
+function seedPriorResume(database: AuthorityDatabase, service: ReturnType<typeof testRunService>, damage: SiblingProofDamage) {
+  if (damage !== "missing prior Resume audit" && damage !== "mismatched prior Resume audit") return undefined;
+  const queued = database.authority.runs.get(WRITE_FIXTURE_RUN_ID);
+  assert.ok(queued?.lifecycle.state === "queued");
+  const first = requireLifecycleApplied(service.pause({ commandId: randomUUID(), runId: WRITE_FIXTURE_RUN_ID, expectedVersion: queued.version, origin: "shutdown" }));
+  resumeSystemPausedRuns(database, service);
+  const priorResumeId = lifecycleCommandId("startup-resume", { runId: WRITE_FIXTURE_RUN_ID, pausedVersion: first.version });
+  assert.equal(database.authority.lifecycleJournal.findRunResume(WRITE_FIXTURE_RUN_ID)?.request.commandId, priorResumeId);
+  assert.equal(database.authority.runs.get(WRITE_FIXTURE_RUN_ID)?.pause, undefined);
+  return priorResumeId;
+}
+
 it.each((["recheck-write", "resolve-write-absent"] as const).flatMap(type =>
   siblingProofDamage.map(damage => [type, damage] as const)))(
   "resumes an eligible sibling after a %s answer with a %s", async (type, damage) => {
   const h = await writes.roundTrip();
   await h.park();
   const intent = writes.parkedIntent(h.database);
+  assert.equal(intent.status, "parked");
   const run = h.database.authority.runs.get(WRITE_FIXTURE_RUN_ID);
   assert.ok(run?.lifecycle.state === "parked-write");
   const target = { runId: WRITE_FIXTURE_RUN_ID, expectedVersion: run.version, writeIntentId: intent.writeIntentId, intentGeneration: intent.generation };
   const answer = writes.resolutionCommand(type, target, {});
   assert.equal(h.kernel.execute(answer).state, "applied");
   const service = testRunService(h.database, h.clock);
-  let priorResumeId: string | undefined;
-  if (damage === "missing prior Resume audit" || damage === "mismatched prior Resume audit") {
-    const queued = h.database.authority.runs.get(WRITE_FIXTURE_RUN_ID);
-    assert.ok(queued?.lifecycle.state === "queued");
-    const first = requireLifecycleApplied(service.pause({ commandId: randomUUID(), runId: WRITE_FIXTURE_RUN_ID, expectedVersion: queued.version, origin: "shutdown" }));
-    resumeSystemPausedRuns(h.database, service);
-    priorResumeId = lifecycleCommandId("startup-resume", { runId: WRITE_FIXTURE_RUN_ID, pausedVersion: first.version });
-    assert.equal(h.database.authority.lifecycleJournal.findRunResume(WRITE_FIXTURE_RUN_ID)?.request.commandId, priorResumeId);
-    assert.equal(h.database.authority.runs.get(WRITE_FIXTURE_RUN_ID)?.pause, undefined);
-  }
+  const priorResumeId = seedPriorResume(h.database, service, damage);
   const healthy = randomUUID();
   h.enqueue(healthy, 2, undefined, true);
   for (const runId of [WRITE_FIXTURE_RUN_ID, healthy]) {
