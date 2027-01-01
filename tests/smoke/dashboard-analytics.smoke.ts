@@ -133,6 +133,8 @@ async function keepsAssistantDatesClear({ dashboard, page }: { dashboard: Dashbo
   const choices = dates.locator("label[data-segment]");
   await expect(profile).toBeVisible();
   await expect(choices).toHaveCount(2);
+  await expect(pane.getByRole("table", { name: "Workflows", exact: true })).toBeVisible();
+  await expect(section.getByRole("figure", { name: "Messages per day", exact: true })).toBeVisible();
   await dates.evaluate(header => header.scrollIntoView({ block: "end" }));
   await expectDatesAboveProfile(pane, choices, profile);
   await dates.getByRole("button", { name: / Dates$/u }).focus();
@@ -147,6 +149,8 @@ async function keepsAssistantDatesClear({ dashboard, page }: { dashboard: Dashbo
     return node.scrollTop - before;
   });
   expect(moved).toBeGreaterThan(0);
+  await expect(focused).toHaveCount(1);
+  await expect(ring).toHaveCSS("outline-width", "2px");
   await expectDatesAboveProfile(pane, choices, profile);
   const box = await boxOf(ring);
   const area = await boxOf(pane);
