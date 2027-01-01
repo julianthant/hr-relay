@@ -146,8 +146,11 @@ function useActivityExport(range: ActivityRange, blocked: boolean) {
   useEffect(() => { mounted.current = true; return () => { mounted.current = false; }; }, []);
   return useCallback(async (signal?: AbortSignal) => {
     const reset = resource.stale();
-    const stale = () => !mounted.current || latest.current.request !== request || latest.current.resource !== resource || latest.current.selection !== selection
-      || latest.current.blocked || resource.snapshot().state !== "loaded" || resource.stale() !== reset;
+    const stale = () => {
+      const live = resource.snapshot();
+      return !mounted.current || latest.current.request !== request || latest.current.resource !== resource || latest.current.selection !== selection
+        || latest.current.blocked || live.state !== "loaded" || live.value !== selection || resource.stale() !== reset;
+    };
     if (selection === undefined || client === undefined || stale()) throw refused();
     const download = await client.exportActivityPopulationCsv(selection, signal);
     if (stale() || signal?.aborted) throw refused();

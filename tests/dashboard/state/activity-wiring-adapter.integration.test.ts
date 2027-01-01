@@ -6,7 +6,9 @@ import { systemClock } from "../../../src/rules/time/clock.js";
 import assert from "node:assert/strict";
 import { act, createElement, useState } from "react";
 import { afterEach, it } from "vitest";
+import { DashboardClientError } from "../../../src/dashboard/client/errors.js";
 import { createDashboardClient } from "../../../src/dashboard/client/index.js";
+import { useActivityWiring } from "../../../src/dashboard/state/activity-wiring-adapter.js";
 import { TooltipProvider } from "../../../src/dashboard/ds/ui.js";
 import { ActivityReport } from "../../../src/dashboard/surfaces/activity/activity.js";
 import { createDashboardAppMount } from "../../support/helpers/dashboard/dashboard-app-mount.js";
@@ -40,14 +42,35 @@ async function unrelatedUpdate(client: ReturnType<typeof createDashboardClient>)
   assert.equal(result.state, "applied");
 }
 
-it.each(["unchanged", "changed", "cancelled", "raced"] as const)("checks a stale workflow month once when the selection is %s", async mode => {
-  const relay = await world.open();
-  const run = async () => relay.ends(await relay.start("person-lookup", {
-    mode: "search", crmCheck: true, keepNonHdh: false, includeCrmDates: true, emplId: EXECUTOR_EID,
-  }), "done");
-  await run();
+async function mountReport(client: ReturnType<typeof createDashboardClient>, today: string) {
+  let wire: ReturnType<typeof useActivityWiring>;
+  function useReport(...inputs: Parameters<typeof useActivityWiring>) {
+    wire = useActivityWiring(...inputs);
+    return wire;
+  }
+  function Page() {
+    const [range, onRange] = useState("");
+    return createElement(ActivityReport, { client, today, range, onRange, useReport });
+  }
+  await screen.mountSurface(client, createElement(TooltipProvider, null, createElement(Page)));
+  return () => wire;
+}
+
+const modes = ["unchanged", "changed", "cancelled", "raced"] as const;
+const stale = { code: "ACTIVITY_SNAPSHOT_STALE_OR_SELECTION_MISMATCH", kind: "protocol" };
+
+async function assertStaleDownload(held: Promise<unknown>) {
+  const error = await held;
+  assert.ok(error instanceof DashboardClientError);
+  assert.equal(error.kind, stale.kind);
+  assert.equal(error.code, stale.code);
+}
+
+async function reportClient(relay: Awaited<ReturnType<typeof world.open>>, mode?: typeof modes[number]) {
   const reads: string[] = [];
   const gate = Promise.withResolvers<void>();
+  const download = Promise.withResolvers<void>();
+  const csvTokens: (string | null)[] = [];
   let pending: AbortSignal | null | undefined;
   await relay.client.readProfileSession();
   const today = searchPartitionDay(new Date((await relay.client.bootstrap()).serverClock.now));
@@ -60,6 +83,10 @@ it.each(["unchanged", "changed", "cancelled", "raced"] as const)("checks a stale
       await gate.promise;
     }
     const response = await fetch(url, { ...init, headers });
+    if (request.pathname.endsWith("/population.csv")) {
+      csvTokens.push(request.searchParams.get("snapshot"));
+      await download.promise;
+    }
     if (request.pathname.endsWith("/selected")) reads.push(String(response.status));
     if (request.pathname.endsWith("/population")) {
       assert.equal(request.searchParams.get("to"), today);
@@ -70,13 +97,48 @@ it.each(["unchanged", "changed", "cancelled", "raced"] as const)("checks a stale
   } });
   await client.readProfileSession();
   await client.bootstrap();
-  const month = shiftDate(today, -29);
-  function Page() {
-    const [range, onRange] = useState("");
-    return createElement(ActivityReport, { client, today, range, onRange });
-  }
+  return { client, today, reads, gate, download, csvTokens, pendingRefresh: () => pending };
+}
+
+it("refuses an old export before dispatch and after download when the live selection changes before React renders", async () => {
+  const relay = await world.open();
+  const { client, today, download, csvTokens } = await reportClient(relay);
   try {
-    await screen.mountSurface(client, createElement(TooltipProvider, null, createElement(Page)));
+    const current = await mountReport(client, today);
+    const { owner, exportCsv } = await relay.waitFor(() => current().exportReady ? current() : undefined, "Analytics");
+    const previous = owner.snapshot().value;
+    assert.ok(previous);
+    const held = exportCsv().then(() => undefined, (error: unknown) => error);
+    await relay.waitFor(() => csvTokens[0], "CSV response");
+    await unrelatedUpdate(relay.client);
+    const next = await relay.client.activityPopulation(previous.snapshot.from, previous.snapshot.to);
+    assert.notEqual(next.snapshot.token, previous.snapshot.token);
+    await act(async () => {
+      owner.accept(next, { browseToken: previous.snapshot.token });
+      const refused = assert.rejects(exportCsv(), stale);
+      download.resolve();
+      await refused;
+      await assertStaleDownload(held);
+      assert.equal(current().exportCsv, exportCsv);
+    });
+    assert.deepEqual(csvTokens, [previous.snapshot.token]);
+    assert.equal(relay.stored.writeIntents(), 0);
+  } finally {
+    download.resolve();
+    await screen.dispose();
+  }
+}, 180_000);
+
+it.each(modes)("checks a stale workflow month once when the selection is %s", async mode => {
+  const relay = await world.open();
+  const run = async () => relay.ends(await relay.start("person-lookup", {
+    mode: "search", crmCheck: true, keepNonHdh: false, includeCrmDates: true, emplId: EXECUTOR_EID,
+  }), "done");
+  await run();
+  const { client, today, reads, gate, download, csvTokens, pendingRefresh } = await reportClient(relay, mode);
+  const month = shiftDate(today, -29);
+  try {
+    const current = await mountReport(client, today);
     await relay.waitFor(() => section("Workflows").querySelector("tbody button"), "workflow");
     const monthOption = section("Workflows").querySelector<HTMLInputElement>('input[value="Last 30 days"]');
     assert.ok(monthOption);
@@ -95,7 +157,7 @@ it.each(["unchanged", "changed", "cancelled", "raced"] as const)("checks a stale
     assert.ok(open);
     await act(async () => { open.focus(); open.click(); });
     if (mode === "cancelled") {
-      await relay.waitFor(() => pending || undefined, "refresh started");
+      const pending = await relay.waitFor(pendingRefresh, "refresh started");
       const back = buttonsIn(document).find(button => button.textContent === "Analytics");
       assert.ok(back);
       await act(async () => back.click());
@@ -116,15 +178,30 @@ it.each(["unchanged", "changed", "cancelled", "raced"] as const)("checks a stale
       const link = await relay.waitFor(() => document.querySelector<HTMLElement>('[aria-label^="Open run for "]'), "Runs");
       assert.equal(document.activeElement, section("Analytics runs").querySelector("h2"));
       assert.deepEqual(reads, ["409", month, "200"]);
+      const { owner, exportCsv } = current();
+      const previous = owner.snapshot().value;
+      assert.ok(previous);
+      const held = exportCsv().then(() => undefined, (error: unknown) => error);
+      await relay.waitFor(() => csvTokens[0], "CSV response");
+      assert.deepEqual(csvTokens, [previous.snapshot.token]);
       await unrelatedUpdate(relay.client);
       await act(async () => { link.focus(); link.click(); });
       const logs = await relay.waitFor(() => document.querySelector('[aria-label="Selected run logs"]'), "Logs");
       assert.equal(document.activeElement, logs);
       assert.deepEqual(reads, ["409", month, "200", "409", month, "200"]);
+      const replacement = owner.snapshot().value;
+      assert.ok(replacement);
+      assert.notEqual(replacement.snapshot.token, previous.snapshot.token);
+      download.resolve();
+      await assertStaleDownload(held);
+      await current().exportCsv();
+      assert.deepEqual(csvTokens, [previous.snapshot.token, replacement.snapshot.token]);
+      assert.deepEqual(reads, ["409", month, "200", "409", month, "200"]);
     }
     assert.equal(relay.stored.writeIntents(), 0);
   } finally {
     gate.resolve();
+    download.resolve();
     await screen.dispose();
   }
 }, 180_000);

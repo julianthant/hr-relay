@@ -1423,6 +1423,8 @@ mock workflow detail is explicitly unavailable; served detail requires exact day
 the existing run-detail/log reader. AS1 retains summary/summary CSV/XLSX exports through the same
 nested report authority. Export CSV downloads the snapshot-bound AP1 full population. The control stays
 pending until the download settles and reports refusal without starting another request.
+Analytics checks the current selection before sending the request and before offering the file.
+If a refresh replaces the snapshot during export, Analytics discards the download.
 Retrying the export clears the previous refusal.
 
 ## Explorer

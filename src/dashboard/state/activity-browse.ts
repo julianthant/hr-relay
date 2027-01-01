@@ -46,7 +46,7 @@ function requireSelection(current: ActivityBrowseRead["current"]): void {
   if (current?.() === false) throw new SettingsReadSuperseded();
 }
 
-function selectedLogReads(client: ActivityBrowseClient, current: ActivityBrowseRead["current"]): Pick<ActivityBrowseClient, "runSection" | "runDetail"> {
+function selectedLogReads(client: ActivityBrowseClient, current: ActivityBrowseRead["current"], signal: AbortSignal): Pick<ActivityBrowseClient, "runSection" | "runDetail"> {
   const owned = () => {
     signal.throwIfAborted();
     requireSelection(current);
@@ -72,7 +72,7 @@ export async function projectActivityBrowse(client: ActivityBrowseClient, { sele
     const source = storedRunWorkflowSource(row, sources);
     const metadata = { ...runRecord(selected, selection),
       ...(source === "unavailable" ? { workflowLabel: UNAVAILABLE_WORKFLOW_LABEL } : {}) };
-    const logs = await readRunLogs(selectedLogReads(client, current), { row, workflowLabel: metadata.workflowLabel }, signal);
+    const logs = await readRunLogs(selectedLogReads(client, current, signal), { row, workflowLabel: metadata.workflowLabel }, signal);
     run = { ...metadata, summary: browseSummary(row, source === "unavailable"), ...projectRunLogs(logs, client) };
   }
   const workflowId = result.identity.browse.workflow;
