@@ -45,6 +45,6 @@ export function useApplicationLifecycle(client: DashboardClient, authority: obje
       clearTimeout(timer);
     };
   }, [client, request, revision, refresh]);
-  const readQuit = useCallback(() => client.quitCheck(), [client]);
+  const readQuit = useCallback((signal: AbortSignal) => client.quitCheck(signal), [client]);
   return { resource: result?.request === request ? result.value : LOADING, refresh, readQuit };
 }

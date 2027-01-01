@@ -5,8 +5,7 @@ import { withBoundRunConfigFingerprint } from "../../../../src/backend/runtime/w
 import { plan1Stores } from "../../../support/fixtures/plan1-operation-workflows.js";
 import { randomUUID } from "node:crypto";
 import { canonicalChildExecution } from "../../../support/helpers/backend/canonical-child-execution.js";
-import { testWorkerPorts, testWorkerLifetime } from "../../../support/fixtures/run-lifecycle-fixtures.js";
-import { testRunLifecycle, testRunService } from "../../../support/fixtures/run-lifecycle-fixtures.js";
+import { testWorkerPorts, testWorkerLifetime, testRunLifecycle, testRunService } from "../../../support/fixtures/run-lifecycle-fixtures.js";
 import { afterAll, afterEach, describe, it } from "vitest";
 import { z } from "zod";
 import { taskStoreRegistry } from "../../../../src/backend/app/registries/task-registry.js";
@@ -25,6 +24,7 @@ import { deriveSchemaHash } from "../../../../src/models/validation/schema-bound
 import type { GateResultRecord } from "../../../../src/models/workflow/gates.js";
 import { GateIdSchema, RunIdSchema, TraceIdSchema } from "../../../../src/rules/identity/ids.js";
 import { flow } from "../../../../src/workflow-kit/flow.js";
+import { createWorkflowDescriptorRegistry } from "../../../../src/workflows/registry.js";
 import { defineWorkflowDescriptor, type AnyWorkflowDescriptor } from "../../../../src/workflow-kit/workflow.js";
 import { HASH_A, UUID_7 } from "../../../support/fixtures/phase1c-contract-fixtures.js";
 import { QUEUED_RUN, RUN_ID, sequentialIdFactory } from "../../../support/fixtures/phase1f-run-fixtures.js";
@@ -43,6 +43,7 @@ import {
   GateResultSchema,
   descriptorMeta,
   gateBranchDescriptor,
+  transactionGateBranchDescriptor,
   settledParallelDescriptor,
   childLeafDescriptor,
   childRunDescriptor,
@@ -387,20 +388,28 @@ describe("registered source gate settlement", () => {
     }
   });
 });
-
 describe("branch + gate dispatch", () => {
-
-  it("parks at the gate under dryRun exactly as it does under a real run", async () => {
+  it("rejects a gate-only preview at entry before opening a gate", async () => {
     const harness = await controlHarness(gateBranchDescriptor);
     const { database } = harness.authority;
     const queued = controlQueuedRun(gateBranchDescriptor, "left");
+    database.authority.runs.enqueue({ ...queued, envelope: { ...queued.envelope, dryRun: true } });
+    const outcome = await executeClaimedRun(harness.deps, { ...claim(database, gateBranchDescriptor), signal: SIGNAL });
+    assert.ok(outcome.state === "failed");
+    assert.match(database.authority.failures.get(outcome.failureId)?.summary ?? "", /has no transaction node/u);
+    assert.equal(database.authority.runs.get(RUN_ID)?.lifecycle.state, "terminal");
+    assert.equal(harness.emitter.events().some(event => event.t === "gate.opened"), false);
+  });
+  it("parks at the gate under dryRun exactly as it does under a real run", async () => {
+    const harness = await controlHarness(transactionGateBranchDescriptor);
+    const { database } = harness.authority;
+    const queued = controlQueuedRun(transactionGateBranchDescriptor, "left");
     database.authority.runs.enqueue({
       ...queued,
       envelope: { ...queued.envelope, dryRun: true },
     });
-    const claimed = claim(database, gateBranchDescriptor);
+    const claimed = claim(database, transactionGateBranchDescriptor);
     assert.equal(claimed.run.envelope.dryRun, true);
-
     const parked = await executeClaimedRun(harness.deps, { ...claimed, signal: SIGNAL });
     assert.deepEqual(parked, { state: "parked-gate", runId: RUN_ID, gateId: "left-gate" });
     const parkedRun = database.authority.runs.get(RUN_ID);
@@ -414,7 +423,7 @@ describe("branch + gate dispatch", () => {
       now: harness.authority.clock.now().toISOString(),
     });
     assert.equal(resumed.state, "applied");
-    const second = claim(database, gateBranchDescriptor);
+    const second = claim(database, transactionGateBranchDescriptor);
     const outcome = await executeClaimedRun(harness.deps, { ...second, signal: SIGNAL });
     assert.equal(outcome.state, "failed");
     const failure = database.authority.failures.get(
@@ -425,24 +434,20 @@ describe("branch + gate dispatch", () => {
       /gate "left-gate" has no stored result; a resume past an unresolved gate is impossible/,
     );
   });
-
   it("selects a branch case, parks on the reached gate, and resumes through the stored result", async () => {
-    const harness = await controlHarness(gateBranchDescriptor);
+    const harness = await controlHarness(transactionGateBranchDescriptor);
     const { database } = harness.authority;
-    database.authority.runs.enqueue(controlQueuedRun(gateBranchDescriptor, "left"));
-    const first = claim(database, gateBranchDescriptor);
-
+    database.authority.runs.enqueue(controlQueuedRun(transactionGateBranchDescriptor, "left"));
+    const first = claim(database, transactionGateBranchDescriptor);
     const parked = await executeClaimedRun(harness.deps, { ...first, signal: SIGNAL });
     assert.deepEqual(parked, { state: "parked-gate", runId: RUN_ID, gateId: "left-gate" });
     const gateOpened = harness.emitter.events().find((event) => event.t === "gate.opened");
     assert.ok(gateOpened && "gate" in gateOpened && gateOpened.gate === "left-gate");
     assert.ok(harness.emitter.events().every(event => !event.spanPath.includes("/right-gate#")));
-
     const parkedRun = database.authority.runs.get(RUN_ID);
     assert.ok(parkedRun && parkedRun.lifecycle.state === "parked-gate");
     const resumeAt = parkedRun.lifecycle.state === "parked-gate" ? parkedRun.lifecycle.resumeAt : undefined;
     assert.ok(resumeAt);
-
     const gateResult = {
       schemaHash: deriveSchemaHash(GateResultSchema, "output"),
       value: { approved: true },
@@ -464,8 +469,7 @@ describe("branch + gate dispatch", () => {
       now: harness.authority.clock.now().toISOString(),
     });
     assert.equal(resumed.state, "applied");
-
-    const second = claim(database, gateBranchDescriptor);
+    const second = claim(database, transactionGateBranchDescriptor);
     const outcome = await executeClaimedRun(harness.deps, { ...second, signal: SIGNAL });
     assert.deepEqual(outcome, { state: "done", runId: RUN_ID });
     const result = database.authority.runResults.get(RUN_ID);
@@ -475,7 +479,6 @@ describe("branch + gate dispatch", () => {
     assert.ok(database.authority.runStateFacts.list(RUN_ID).some(({ fact }) => fact.kind === "step-finished"
       && fact.execution.includes("/right-gate#") && fact.outcome === "skipped" && fact.notRunReason === "branch-not-selected"));
   });
-
   it("fails loud when choose returns an undeclared case", async () => {
     const brokenFlow = flow(ControlInput)
       .branch("route", {
@@ -510,7 +513,6 @@ describe("branch + gate dispatch", () => {
     assert.match(failure.summary, /chose "sideways", which is not a declared case/);
   });
 });
-
 describe("parallel and seam arms", () => {
   it("refuses an all-settled parallel join loudly instead of guessing member semantics", async () => {
     const harness = await controlHarness(settledParallelDescriptor);
@@ -530,6 +532,7 @@ describe("parallel and seam arms", () => {
   });
 
   it("fails a child-run node loudly when the delegation seam is not wired, and dispatches when it is", async () => {
+    createWorkflowDescriptorRegistry([childRunDescriptor], [childLeafDescriptor]);
     const unwired = await controlHarness(childRunDescriptor);
     unwired.authority.database.authority.runs.enqueue(controlQueuedRun(childRunDescriptor, "left"));
     const claimed = claim(unwired.authority.database, childRunDescriptor);

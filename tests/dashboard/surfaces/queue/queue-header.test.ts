@@ -96,6 +96,30 @@ it("shows no day beside the title on today", async () => {
   assert.equal(menuItem("menuitem", "Date").querySelector(".queue-options-value")?.textContent, "Today");
 });
 
+it("ends the calendar at its days and returns to today from the day cell", async () => {
+  const { element, days } = setup({ days: { day: "2026-10-29" } });
+  await render(element);
+  await openOptions();
+  const date = menuItem("menuitem", "Date");
+  await act(async () => {
+    date.focus();
+    date.dispatchEvent(new KeyboardEvent("keydown", { bubbles: true, key: "ArrowRight" }));
+  });
+  const calendar = document.querySelector('[role="menu"][aria-label="Pick a date"]');
+  assert(calendar);
+  assert.equal([...calendar.querySelectorAll("button")].filter(button => button.textContent === "Today").length, 0);
+  const cell = (day: string) => {
+    const found = calendar.querySelector<HTMLElement>(`[role="grid"] [role="button"][aria-label*="${day}, 2026"]`);
+    assert(found, day);
+    return found;
+  };
+  assert.equal(cell("October 31").getAttribute("aria-disabled"), "true");
+  await act(async () => cell("October 31").click());
+  assert.deepEqual(vi.mocked(days.onDay).mock.calls, []);
+  await act(async () => cell("October 30").click());
+  assert.deepEqual(vi.mocked(days.onDay).mock.calls, [[TODAY]]);
+});
+
 it("routes Reset to defaults through the grouped day, sort and filter callbacks", async () => {
   const { element, days, options } = setup({ days: { day: "2026-10-29" }, options: { sort: "oldest", order: "oldest", group: "started-by", active: ["failed"] } });
   await render(element);

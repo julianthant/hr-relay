@@ -306,7 +306,7 @@ describe("runtime environment inventory coverage", () => {
       ...RUNTIME_ENVIRONMENT_REGISTRY,
       computedReaders: RUNTIME_ENVIRONMENT_REGISTRY.computedReaders.map((reader) =>
         reader.path === "scripts/dev/dashboard.ts" && reader.targets.kind === "bulk-pass-through"
-          ? { ...reader, targets: { ...reader.targets, boundary: "test-command-child" as const } }
+          ? { ...reader, targets: { ...reader.targets, boundary: "xcode-tool-child" as const } }
           : reader),
     };
     assert.match(

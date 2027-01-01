@@ -66,11 +66,16 @@ export function validateRunContinuation(repositories: ContinuationRepositories, 
 
 export function captureRunContinuation(repositories: ContinuationRepositories, run: RunRecord) {
   validateRunContinuation(repositories, run.envelope);
+  return continuationSnapshot(repositories, run);
+}
+
+export function continuationSnapshot(repositories: ContinuationRepositories, run: RunRecord, throughGeneration = Number.POSITIVE_INFINITY) {
   const sources = new Map(run.envelope.continuation?.sources.map(source => [source.runId, source]));
   sources.set(run.envelope.runId, { runId: run.envelope.runId, version: run.version, attempt: run.envelope.attempt,
     identityDigest: sourceIdentityDigest(run) });
   const checkpoints = new Map(run.envelope.continuation?.checkpoints.map(row => [row.nodeId, row]));
   for (const row of repositories.runCheckpoints.listByRunAttempt(run.envelope.workflow, run.envelope.itemId, run.envelope.runId, run.envelope.attempt)) {
+    if (row.claimGeneration > throughGeneration) continue;
     checkpoints.set(row.nodeId, { nodeId: row.nodeId, runId: row.runId, attempt: row.attempt,
       claimGeneration: row.claimGeneration, digest: continuationEvidenceDigest(row) });
   }
@@ -129,8 +134,7 @@ export function retainedCheckpoint(repositories: Pick<AuthorityRepositories, "ru
 
 export function originalCheckpoint(repositories: Pick<AuthorityRepositories, "runCheckpoints"> & Pick<ContinuationRepositories, "lifecycleJournal">,
   source: RunRecord, nodeId: string, claimGeneration: number) {
-  const own = repositories.runCheckpoints.listByAttempt(source.envelope.workflow, source.envelope.itemId, nodeId, source.envelope.attempt)
-    .filter(row => row.runId === source.envelope.runId && row.claimGeneration <= claimGeneration).at(-1);
+  const own = ownRunCheckpoint(repositories, source.envelope, nodeId, claimGeneration);
   if (own !== undefined) return own;
   if (source.envelope.continuation === undefined) return undefined;
   if (repositories.lifecycleJournal === undefined) throw new RunContinuationRefusedError("run-continuation-authority-unavailable");
@@ -140,9 +144,10 @@ export function originalCheckpoint(repositories: Pick<AuthorityRepositories, "ru
   return reference === undefined ? undefined : retainedCheckpoint(repositories, source.envelope, reference);
 }
 
-function ownRunCheckpoint(repositories: Pick<AuthorityRepositories, "runCheckpoints">, envelope: RunEnvelope, nodeId: string) {
+export function ownRunCheckpoint(repositories: Pick<AuthorityRepositories, "runCheckpoints">, envelope: RunEnvelope, nodeId: string,
+  throughGeneration = Number.POSITIVE_INFINITY) {
   return repositories.runCheckpoints.listByAttempt(envelope.workflow, envelope.itemId, nodeId, envelope.attempt)
-    .filter(row => row.runId === envelope.runId).at(-1);
+    .filter(row => row.runId === envelope.runId && row.claimGeneration <= throughGeneration).at(-1);
 }
 
 export function readAttemptOrContinuationCheckpoint(repositories: Parameters<typeof readRunCheckpoint>[0], envelope: RunEnvelope, nodeId: string) {

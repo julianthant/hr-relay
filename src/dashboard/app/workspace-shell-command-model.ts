@@ -2,6 +2,7 @@ import { useCallback, useRef, useState, type RefObject } from "react";
 import type { DashboardCommandRequest } from "../../rules/commands/commands.js";
 import { safeParseCommand } from "../../rules/commands/parse-command.js";
 import { formatTime } from "../lib/date-format.js";
+import { createPause, ROW_REVISION_WAIT_MS } from "../state/row-wait.js";
 import { commandResultFeedEntry, type CommandResultFeedEntry } from "../surfaces/shared/actions/actions-model.js";
 import type { ActionTarget } from "../surfaces/shared/actions/actions.js";
 import { composeCommandRequest, verifyShellCommandEffect, type CommandAction } from "./commands/command-dispatch.js";
@@ -57,8 +58,35 @@ function closesDeletedRun(request: DashboardCommandRequest, outcome: CommandOutc
   return outcome.reply.affectedTargets.some(target => target.family === "run" && target.runId === runId);
 }
 
+function useCancelRefresh({ commandScope, dayView }: ShellCommandInput) {
+  const { scope, currentScope } = commandScope;
+  const { queueRowRevision, subscribeQueueRows, refresh } = dayView.state;
+  return useCallback((request: DashboardCommandRequest) => {
+    if (request.family !== "run" || request.type !== "cancel") return;
+    const { runId, expectedVersion } = request.target;
+    const behind = () => {
+      const revision = queueRowRevision(runId);
+      return currentScope.current === scope && revision !== undefined && revision <= expectedVersion;
+    };
+    if (!behind()) return;
+    const wait = createPause(ROW_REVISION_WAIT_MS);
+    wait.start(() => {
+      unsubscribe();
+      if (behind()) refresh();
+    });
+    const unsubscribe = subscribeQueueRows(signal => {
+      if (signal === "retired") wait.stop();
+      else if (!behind()) {
+        wait.stop();
+        unsubscribe();
+      }
+    });
+  }, [scope, currentScope, queueRowRevision, subscribeQueueRows, refresh]);
+}
+
 function useShellExecution(input: ShellCommandInput, recordRefusal: ReturnType<typeof useRefusalFeed>["recordRefusal"]) {
   const { routeRef, setRoute } = input, { client, executor, scope, feedback } = input.commandScope;
+  const refreshAfterCancel = useCancelRefresh(input);
   const labels = useRef(new Map<string, string>());
   const [, refresh] = useState(0);
   const execute = useCallback(async (request: DashboardCommandRequest, label: string): Promise<boolean> => {
@@ -82,8 +110,9 @@ function useShellExecution(input: ShellCommandInput, recordRefusal: ReturnType<t
     const execution = executor.execute(request, options);
     refresh(value => value + 1);
     await execution;
+    if (confirmed) refreshAfterCancel(request);
     return confirmed;
-  }, [scope, feedback, executor, client, recordRefusal, routeRef, setRoute]);
+  }, [scope, feedback, executor, client, recordRefusal, routeRef, setRoute, refreshAfterCancel]);
   return { execute, labels: labels.current };
 }
 

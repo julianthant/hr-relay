@@ -113,7 +113,7 @@ test("the collapsed sidebar still opens a workflow and a data page", async ({ da
   await page.getByRole("button", { name: "Settings", exact: true }).press("Enter");
   await page.getByRole("link", { name: "Explorer", exact: true }).press("Enter");
   await expect(dashboard.pageHeading("Explorer")).toBeVisible();
-  await page.getByRole("button", { name: "Close settings" }).click();
+  await page.getByRole("button", { name: "Back to app, Close settings" }).click();
   await page.getByRole("button", { name: "Expand sidebar" }).click();
   await expect(page.getByRole("button", { name: "Collapse sidebar" })).toBeVisible();
 });

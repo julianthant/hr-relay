@@ -66,12 +66,12 @@ it("publishes pending material durably and reserves only its exact confirmed sco
     const path = join(f.machine.stateRoot, "machine", "duo-credentials", `${f.admission.profileBinding.profileId}.json`), pending = readFileSync(path);
     assert.equal(pending.includes(input.privateKeyPkcs8), false);
     assert.equal(view.readForScope(input.scope).find(row => row.credentialId === input.credentialId)?.state, "pending");
-    assert.throws(() => view.reserveForAttempt(input.credentialId, randomUUID(), input.scope), /duo-ready-credential-required/u);
+    await assert.rejects(view.signForScope(signRequest(input), input.scope), /duo-ready-credential-required/u);
     assert.throws(() => view.confirm(input.credentialId, { ...input.scope, tabId: 2 }), /duo-pending-credential-mismatch/u);
     assert.deepEqual(readFileSync(path), pending);
     view.confirm(input.credentialId, input.scope);
-    assert.throws(() => view.reserveForAttempt(input.credentialId, randomUUID(), { ...input.scope, armId: randomUUID() }), /duo-credential-scope-mismatch/u);
-    assert.equal(view.reserveForAttempt(input.credentialId, randomUUID(), input.scope).count, clock.nowMs() / 1000);
+    await assert.rejects(view.signForScope(signRequest(input), { ...input.scope, armId: randomUUID() }), /duo-credential-scope-mismatch/u);
+    assert.equal((await view.signForScope(signRequest(input), input.scope)).signCount, clock.nowMs() / 1000);
     clock.advanceWall(600_000);
     assert.throws(() => view.provision(input.credentialId, input.scope), /duo-arm-expired/u);
   } finally { await f.close(); }

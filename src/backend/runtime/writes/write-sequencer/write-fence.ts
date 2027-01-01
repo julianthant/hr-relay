@@ -25,7 +25,7 @@ import { refuseStoppedRun, RunLifecycleRefusedError } from "../../../runs/lifecy
 import { ERROR_CATALOG } from "../../../../models/failures/error-catalog.js";
 import { TaskError } from "../../../../workflow-kit/errors.js";
 import { WorkerLogChannelError } from "../../../storage/events/log-mutations.js";
-import { RunAbandonedError, RunCancellationRequestedError } from "../../execution/run-execution-outcome.js";
+import { RunAbandonedError, RunCancellationRequestedError, RunControlAbortError } from "../../execution/run-execution-outcome.js";
 import type { WriteSequencerContext } from "../../execution/run-execution-write.js";
 import type { createTransactionTaskSteps } from "./transaction-task-steps.js";
 import { requireEarlierSavesSettled, settleProvedAbsence, type ProvedAbsence, type WriteSequencerDependencies, type WriteSequencerRepositories } from "./write-sequencer-ports.js";
@@ -62,6 +62,12 @@ export class FenceLostRaceError extends Error {
 export function saveNotStarted(taskId: TaskId, error: unknown): unknown {
   if (error instanceof RunAbandonedError || error instanceof RunLifecycleRefusedError || error instanceof WorkerLogChannelError) return error;
   return new TaskError(taskId, "WRITE_NOT_STARTED", ERROR_CATALOG.WRITE_NOT_STARTED.text, { cause: error });
+}
+
+export function abortedWithoutControl(deps: Pick<FenceDeps, "authority">, { run, signal }: WriteSequencerContext): boolean {
+  const current = deps.authority.authority.runs.get(run.envelope.runId);
+  return signal.aborted && !(signal.reason instanceof RunControlAbortError)
+    && current?.pause?.state !== "requested" && current?.cancelRequested !== true;
 }
 
 export function refuseRequestedCancellation(deps: Pick<FenceDeps, "authority">, context: WriteSequencerContext): void {

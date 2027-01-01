@@ -93,7 +93,10 @@ jobs:
           github-token: ${{ github.token }}
           run-id: ${{ steps.timings.outputs.run }}
           name: ci-timings
-          path: scripts/test/
+          path: ${{ runner.temp }}/full-times/
+      - name: Merge full-check times
+        if: steps.timings.outputs.run != ''
+        run: node --import tsx scripts/test/ci-files.ts merge-times "$RUNNER_TEMP/full-times/ci-durations.json" scripts/test/ci-durations.json
       - uses: actions/upload-artifact@v7
         with:
           name: ci-balancing

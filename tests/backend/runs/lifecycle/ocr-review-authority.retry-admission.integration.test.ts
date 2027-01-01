@@ -6,9 +6,26 @@ import { createOcrReviewWorld } from "../../../support/helpers/backend/ocr-revie
 import { testWorkerLifetime } from "../../../support/fixtures/run-lifecycle-fixtures.js";
 import { deriveStableUuid, lifecycleCommandId } from "../../../../src/rules/identity/identifiers.js";
 import { checkpointLookupKey } from "../../../../src/models/workflow/checkpoint.js";
+import { compileWorkflow } from "../../../../src/workflow-kit/workflow-definition.js";
+import { workflowDelegatedDescriptor } from "../../../../src/workflow-kit/workflow.js";
+import { ocrWorkflow } from "../../../../src/workflows/ocr/workflow.js";
+import { emergencyContactModule, ocrModule } from "../../../support/helpers/registered-workflows.js";
 
 const world = createOcrReviewWorld();
 afterEach(world.cleanup);
+
+it.each(["registered", "substituted"] as const)("binds the exact %s OCR descriptor for coordinator launch", async kind => {
+  const ocr = kind === "registered" ? ocrModule : compileWorkflow({ ...ocrWorkflow });
+  const { root, resolve } = await world.fixture({ coordinator: true, ocr, holdPages: true });
+  assert.equal(root.descriptor === emergencyContactModule.descriptor, kind === "registered");
+  assert.equal(resolve("ocr"), ocr.descriptor);
+  assert.equal(workflowDelegatedDescriptor(root.descriptor, "ocr"), ocr.descriptor);
+  for (const [parent, childId] of [[root.descriptor, "emergency-contact-member"], [ocr.descriptor, "ocr-page"]] as const) {
+    const child = resolve(childId);
+    assert.ok(child);
+    assert.equal(workflowDelegatedDescriptor(parent, childId), child);
+  }
+});
 
 function claimParent(f: Awaited<ReturnType<typeof world.fixture>>, activeState: "claimed" | "validating" | "running") {
   const owner = testWorkerLifetime(f.database, "ocr", 1);

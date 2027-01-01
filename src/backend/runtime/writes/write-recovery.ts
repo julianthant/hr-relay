@@ -231,8 +231,10 @@ function requestResolution(deps: WriteResolutionDependencies, repositories: Auth
     return { outcome, applyAfterAudit: () => outcome };
   }
   const { cancelRequested: _stop, cancelSummary: _summary, ...resumingWrite } = context.run;
+  const { pause } = resumingWrite;
   const run = RunRecordSchema.parse({
     ...resumingWrite, envelope: { ...resumingWrite.envelope, startAt: nodeId },
+    ...(pause?.state === "requested" ? { pause: { ...pause, state: "paused", pausedAt: context.now } } : {}),
     lifecycle: { state: "queued" }, version: context.run.version + 1, updatedAt: context.now
   });
   return {

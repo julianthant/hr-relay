@@ -15,7 +15,7 @@ export interface DailyRecordsQueries {
   exportDailyRecords(request: DailyRecordsExportRequest, signal?: AbortSignal): Promise<SelectionDownload>;
 }
 
-export function sameDailyRecordsSelection(first: DailyRecordsWire["selection"], second: DailyRecordsWire["selection"]): boolean {
+function sameDailyRecordsSelection(first: DailyRecordsWire["selection"], second: DailyRecordsWire["selection"]): boolean {
   return first.from === second.from && first.to === second.to && first.workflow === second.workflow && first.outcome === second.outcome;
 }
 

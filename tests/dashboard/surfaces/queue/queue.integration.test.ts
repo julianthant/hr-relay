@@ -193,7 +193,7 @@ describe("Queue consumes the served day boundary", () => {
       assert.equal(line.querySelector("td:first-child button > [data-hover-label]")?.getAttribute("data-hover-label"), "Example, Avery — failed");
       assert.match(line.lastElementChild?.className ?? "", /text-ui-danger/u);
       const fine = host.querySelector('tr[data-queue-record-id$="#emergency-contact#2"]');
-      assert.equal(fine?.lastElementChild?.textContent, "");
+      assert.equal(fine?.lastElementChild?.textContent, "Saved");
       assert.doesNotMatch(fine.outerHTML, /text-ui-danger|--ds-status-failed/u);
       await act(async () => line.querySelector<HTMLButtonElement>("button[aria-pressed]")?.click());
       assert.deepEqual(selected, [{ ...member, target: current }]);

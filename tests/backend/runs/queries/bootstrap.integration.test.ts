@@ -103,6 +103,7 @@ describe("bootstrap start-surface block", () => {
       expect([...served.keys()].sort())
         .toEqual(DESCRIPTORS.map((d) => String(d.id)).sort());
       const systemsByStep: Readonly<Record<string, Readonly<Record<string, readonly string[]>>>> = {
+        "process-eid": { roster: [] },
         "person-lookup": { searching: ["ucpath"], "cross-verify": ["crm"], "active-status": ["ucpath"], "reference-check": [], "crm-dates": ["crm"] },
         separations: { "kuali-extraction": ["kuali"], "identity-check": ["ucpath"], "kronos-timecard": ["new-kronos"], "identity-review": [], "reference-check": [], "pending-termination": ["ucpath"], "ucpath-transaction": ["ucpath"], "kuali-finalization": ["ucpath", "kuali"] },
         "crm-doc-download": { "search-records": ["crm"], reference: [], "read-idocs": ["crm"], "package-worksheets": [] },
@@ -121,6 +122,14 @@ describe("bootstrap start-surface block", () => {
       for (const descriptor of DESCRIPTORS) {
         expect(served.get(String(descriptor.id)), String(descriptor.id)).toEqual({
           ...(descriptor.summary === undefined ? {} : { summary: descriptor.summary }),
+          launchModes: descriptor.id === "onboarding" ? {
+            state: "preview-only", supportsDryRun: true, liveInputMode: "rehire",
+            reason: "Live new hires cannot be verified",
+            stopPoint: "Stops before saving an I-9 profile or submitting a hire",
+          } : descriptor.id === "oath-upload" ? {
+            state: "preview-only", supportsDryRun: true, reason: "Oath Upload requires a dry run",
+            stopPoint: "Stops before signer Save and inquiry submission",
+          } : { state: "live", supportsDryRun: workflowDryRunSupport(descriptor).state === "supported" },
           enqueue: descriptor.enqueue,
           version: descriptor.version,
 
@@ -309,14 +318,22 @@ function depsOf(
   };
 }
 
-async function assertReadLane(app: DashboardApp) {
+async function assertReadLane(input: Parameters<typeof composeShell>[0]) {
+  const app: DashboardApp = new Hono();
+  const shell = composeShell(input);
   const getMeta = vi.spyOn(AuthorityDatabase.prototype, "getMeta").mockImplementation(() => { throw new Error("main-connection read"); });
   try {
+    registerShellRoutes(app, shell);
     const response = await app.request("/api/v1/bootstrap");
     assert.equal(response.status, 200, await response.clone().text());
-    assert.deepEqual(FrontendBootstrapWireSchema.parse(await response.json()).storage, { authority: "healthy" });
+    const wire = FrontendBootstrapWireSchema.parse(await response.json());
+    assert.deepEqual(wire.storage, { authority: "healthy" });
     assert.equal(getMeta.mock.calls.length, 0);
-  } finally { getMeta.mockRestore(); }
+    return wire;
+  } finally {
+    getMeta.mockRestore();
+    shell.hub.close();
+  }
 }
 
 describe("bootstrap storage summary", () => {
@@ -453,19 +470,48 @@ describe("bootstrap storage summary", () => {
       const world = await makeWorld({ profileFixture: async () => profile });
       try {
         const lanes = createComposedDashboardReadHost({ admission: profile.admission, database: world.database, clock: world.clock });
-        const artifacts = createContentAddressedArtifactWriter({ admission: profile.admission });
-        await artifacts.ready;
-        const deps = depsOf(world, { authorityReachable: true });
-        const shell = composeShell({ database: world.database, readLanes: lanes, clock: world.clock, ids: { uuid: randomUUID }, artifacts,
-          descriptors: { resolve: () => undefined }, appVersion: deps.appVersion, actorLabel: deps.actorLabel, descriptorSetHash: deps.descriptorSetHash,
-          preflightReport: deps.preflightReport, workbookCompatibility: () => { throw new Error("bootstrap read workbook compatibility on the main thread"); }, projection: world.projection,
-          activity: { read: () => { throw new Error("unused activity"); }, readSelected: () => { throw new Error("unused activity"); } },
-          backfillGaps: { detected: () => { throw new Error("unused gap"); } } });
         try {
-          const app: DashboardApp = new Hono();
-          registerShellRoutes(app, shell);
-          await assertReadLane(app);
-        } finally { shell.hub.close(); await lanes.close(); }
+          const artifacts = createContentAddressedArtifactWriter({ admission: profile.admission });
+          await artifacts.ready;
+          const deps = depsOf(world, { authorityReachable: true });
+          const input: Parameters<typeof composeShell>[0] = {
+            database: world.database, readLanes: lanes, clock: world.clock, ids: { uuid: randomUUID }, artifacts,
+            descriptors: { resolve: () => undefined }, appVersion: deps.appVersion, actorLabel: deps.actorLabel, descriptorSetHash: deps.descriptorSetHash,
+            preflightReport: deps.preflightReport, workbookCompatibility: () => { throw new Error("bootstrap read workbook compatibility on the main thread"); },
+            projection: world.projection,
+            activity: { read: () => { throw new Error("unused activity"); }, readSelected: () => { throw new Error("unused activity"); } },
+            backfillGaps: { detected: () => { throw new Error("unused gap"); } },
+          };
+          const wire = await assertReadLane(input);
+          const upload = wire.workflows.find(workflow => workflow.id === "oath-upload");
+          const signer = wire.workflows.find(workflow => workflow.id === "oath-signature");
+          assert.ok(upload);
+          assert.ok(signer);
+          expect(upload.start.launchModes).toEqual({
+            state: "preview-only", supportsDryRun: true, reason: "Oath Upload requires a dry run",
+            stopPoint: "Stops before signer Save and inquiry submission",
+          });
+          expect(signer.start.launchModes.state).toBe("live");
+          expect(upload.start.uploadRun?.supportsDryRun).toBe(true);
+          expect(upload.start.readiness.state).toBe("unavailable");
+          expect(wire.workflows.filter(({ start: { launchModes } }) =>
+            launchModes.state === "preview-only" && launchModes.reason === "Oath Upload requires a dry run").map(workflow => workflow.id))
+            .toEqual(["oath-upload"]);
+          expect(WorkflowBootstrapPrimitiveSchema.safeParse({
+            ...upload, start: { ...upload.start, launchModes: { ...upload.start.launchModes, stopPoint: "" } },
+          }).success).toBe(false);
+
+          const readAttachment = vi.fn(async () => null);
+          const supplied = await assertReadLane({ ...input, inquiryReceipt: { readAttachment } });
+          const withReader = supplied.workflows.find(workflow => workflow.id === upload.id);
+          assert.ok(withReader);
+          expect(withReader.start).toEqual({ ...upload.start, launchModes: { state: "live", supportsDryRun: true } });
+          expect(withReader.start.readiness).toEqual(upload.start.readiness);
+          expect(withReader.start.uploadRun).toEqual(upload.start.uploadRun);
+          expect(readAttachment).not.toHaveBeenCalled();
+        } finally {
+          await lanes.close();
+        }
       } finally { await world.dispose(); }
     } finally { await profiles.close(); }
   });

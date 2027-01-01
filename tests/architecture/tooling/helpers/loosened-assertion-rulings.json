@@ -1,11 +1,5 @@
 [
   {
-    "path": "tests/scripts/bench/dashboard-checkpoint-screens.test.ts",
-    "title": "opens every %s screen once per pass and ends on the Queue",
-    "line": "expect(checkpointTraceFile(\"Run Detail with Logs\")).toBe(\"trace-run-detail-with-logs.json\");",
-    "ruling": "https://github.com/julianthant/hr-relay/issues/3192#issuecomment-7678177443"
-  },
-  {
     "path": "tests/backend/storage/maintenance/upgrade.test.ts",
     "title": "native authority backup > plans a fresh native root without creating authority and initializes only behind stopped admission",
     "line": "await expect(withOfflineMaintenance(admission, operation => upgradeStorage(profileBrowserClosure, admission, {stateRoot:root,processLockRoot,plan:true}, clock, operation))).resolves.toMatchObject({state:\"planned\",fromSchemaVersion:0,toSchemaVersion:CURRENT_AUTHORITY_SCHEMA_VERSION});",
@@ -61,15 +55,9 @@
   },
   {
     "path": "tests/dashboard/surfaces/spreadsheets/design/sheets-v2-grid.test.ts",
-    "title": "says that a sheet has no rows yet, and that no rows match only after a search",
-    "line": "expect(host.querySelector('tbody')?.textContent).toBe('No rows yet');",
-    "ruling": "https://github.com/julianthant/hr-relay/issues/3841#issuecomment-8082854664"
-  },
-  {
-    "path": "tests/dashboard/surfaces/spreadsheets/design/sheets-v2-grid.test.ts",
-    "title": "says that a sheet has no rows yet, and that no rows match only after a search",
-    "line": "expect(host.querySelector('tbody')?.textContent).toBe('No rows match');",
-    "ruling": "https://github.com/julianthant/hr-relay/issues/3841#issuecomment-8082854664"
+    "title": "copies the selected filtered cells and clears their selection when the search is cleared",
+    "line": "expect.soft(copy.isConnected).toBe(false);",
+    "ruling": "https://github.com/julianthant/hr-relay/issues/3392#issuecomment-8193091617"
   },
   {
     "path": "tests/backend/app/composition/dashboard/notification-sources.integration.test.ts",

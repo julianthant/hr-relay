@@ -6,7 +6,7 @@ import { declaredWorkflowId, moduleReferences, normalizeSourcePath } from "../..
 import { gitVisibleFiles, REPO_ROOT, walkFiles } from "../support/helpers/guard-files.js";
 
 const WORKFLOWS_ROOT = "src/workflows";
-const TOP_LEVEL_FILES = new Set(["registry.ts", "AGENTS.md"]);
+const TOP_LEVEL_FILES = new Set(["registry.ts", "child-registry.ts", "AGENTS.md"]);
 
 type SourceDeclaration = { readonly value: string } | { readonly unreadable: string };
 

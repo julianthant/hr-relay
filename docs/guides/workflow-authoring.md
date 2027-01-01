@@ -110,7 +110,9 @@ For a new operator workflow:
    the proof takes different inputs. Reference typed build results directly, never search the
    parent graph by group key or entry id. Declare proof result dependencies in the step module.
    Add `records` when Records should name the person, as in [Records declaration](#records-declaration).
-3. Add one line to `src/workflows/registry.ts`: put operator-started registrations in `PUBLIC_WORKFLOWS` in Run picker order. Use `ASSISTANT_ONLY_WORKFLOWS` with `surfaces.inputRun.assistantOnly: true` for Assistant-only entries and `CHILD_ONLY_WORKFLOWS` for workflows admitted through delegation. `src/backend/app/registries/workflow-registry.ts` composes each entry
+3. In `src/workflows/registry.ts`, put operator-started registrations in `PUBLIC_WORKFLOWS` in Run picker order.
+   Use `ASSISTANT_ONLY_WORKFLOWS` with `surfaces.inputRun.assistantOnly: true` for Assistant-only entries.
+   Put delegated workflows in `CHILD_ONLY_WORKFLOWS` in `src/workflows/child-registry.ts`. `src/backend/app/registries/workflow-registry.ts` composes each entry
    against the task-store inventory; a store or contract that does not bind fails at startup.
 4. Add the workflow's failure codes to `src/models/failures/error-catalog.ts`.
 5. Record copied source provenance, acceptance evidence and unfinished checks in the brief's
@@ -154,7 +156,7 @@ Harnesses derived from the step definitions in `index.ts` enter `STEP_PROOF_MODU
 They do not enter the operator tuple or picker.
 A group without a harness needs no step folder.
 
-List delegated-only workflows in `CHILD_ONLY_WORKFLOWS` in `src/workflows/registry.ts`, outside
+List delegated-only workflows in `CHILD_ONLY_WORKFLOWS` in `src/workflows/child-registry.ts`, outside
 `PUBLIC_WORKFLOWS`. Give them no start surface.
 The registry resolves a child only for a parent that declares its delegation edge. A child may
 remain registered without a parent; I-9 Lookup uses this shape.

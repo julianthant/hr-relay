@@ -201,9 +201,9 @@ describe_m1("approved mixed queue presentation", () => {
     const ordered = orderMembers_m1(members);
     assert_m1.deepEqual([...host.querySelectorAll("tbody tr")].map(row => row.getAttribute("data-demo-row-id")), ordered.map(row => String(row.runId)));
     for (const line of host.querySelectorAll("tbody tr")) {
-      const normal = members.find(member => member.runId === line.getAttribute("data-demo-row-id"))?.status === "done";
-      assert_m1.equal(line.querySelector("td:last-child svg") === null, normal);
-      assert_m1.equal(line.querySelector("td:last-child")?.textContent === "", normal);
+      const finished = members.find(member => member.runId === line.getAttribute("data-demo-row-id"))?.status === "done";
+      assert_m1.equal(line.querySelectorAll("td:last-child [data-queue-member-word] > svg").length, 1);
+      assert_m1.equal(line.querySelector("td:last-child")?.textContent === "Done", finished);
     }
     const unloaded = render(operation);
     assert_m1.ok(unloaded.textContent?.includes("Members not loaded"));

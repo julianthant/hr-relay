@@ -92,12 +92,6 @@ const HOVERS = [
     rest: /border-ui-stroke-control bg-(ui-[a-z-]+)/u,
     hover: /const STEP_BUTTON = "[^"]* hover:bg-(ui-[a-z-]+)/u,
   },
-  {
-    control: "the calendar button in a date field",
-    file: "ds/theme/tokens.css",
-    rest: /\.ds-date-picker \{[^}]*--field: var\(--([a-z0-9-]+)\)/u,
-    hover: /\.date-picker__trigger:hover \{ background: var\(--([a-z0-9-]+)\)/u,
-  },
 ];
 
 describe("dashboard status palette", () => {
@@ -105,7 +99,6 @@ describe("dashboard status palette", () => {
     const allowed = new Set([
       "--ds-sheet-contrast-light: #ffffff;",
       "--ds-sheet-contrast-dark: #171717;",
-      "--tw-shadow: 0 0 #0000;",
     ]);
     const literals = tokens
       .split("\n")
@@ -150,6 +143,17 @@ describe("dashboard status palette", () => {
     for (const { mode, colors } of STANDS) {
       assert.notEqual(paint(colors, hovered), paint(colors, resting), `${mode}: ${hovered} looks like ${resting}`);
     }
+  });
+
+  it.each(STANDS)("leaves the calendar button unfilled and the hovered date field quiet on a $mode", ({ colors }) => {
+    const file = "ds/theme/tokens.css";
+    const group = fill(file, /\.ds-date-picker \{[^}]*--field-hover: var\(--([a-z0-9-]+)\)/u);
+    const edge = fill(file, /\.ds-date-picker \{[^}]*--field-border-hover: var\(--([a-z0-9-]+)\)/u);
+    const rest = fill(file, /\.ds-date-picker \{[^}]*--field: var\(--([a-z0-9-]+)\)/u);
+    assert.match(tokens, /\.ds-date-picker \.date-input-group:hover[^{]*\{\s*background: var\(--field-hover\)/u);
+    assert.doesNotMatch(tokens, /\.date-picker__trigger[^{]*:hover/u);
+    assert.equal(paint(colors, group), paint(colors, rest));
+    assert.equal(paint(colors, edge), named(colors, "stroke-control"));
   });
 
   it("makes faint text the muted step, never an alpha wash", () => {

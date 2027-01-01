@@ -17,7 +17,8 @@ import type { QueueRowProps, RowDerived } from "./queue-row.js";
 
 function QueueTag({ tag }: { tag: RowTag }) {
   return <Tooltip content={tag.title} variant="wrap"><span data-queue-labels
-    className={cn(dsText.meta, "inline-flex h-5 shrink-0 items-center rounded-md border border-[color:var(--ds-border)] px-1.5 text-[color:var(--ds-fg-secondary)]")}>
+    className={cn(dsText.meta, tag.label === "Dry run" && "uppercase",
+      "inline-flex h-5 shrink-0 items-center rounded-md border border-[color:var(--ds-border)] px-1.5 text-[color:var(--ds-fg-secondary)]")}>
     {tag.label}
   </span></Tooltip>;
 }

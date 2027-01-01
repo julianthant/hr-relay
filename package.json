@@ -37,7 +37,6 @@
     "test:architecture": "vitest run --project architecture --passWithNoTests=false",
     "test:coverage": "vitest run --coverage --project unit --project integration --project architecture",
     "test:perf": "vitest run --project perf --passWithNoTests=false",
-    "test:pc": "tsx scripts/test/pc.ts",
     "test:watch": "vitest --project unit --project integration --project architecture --project perf",
     "perf:dashboard": "TZ=UTC tsx tests/perf/dashboard-benchmark.ts",
     "test:smoke": "playwright test --config playwright.smoke.config.ts",
@@ -103,7 +102,7 @@
     "clsx": "2.1.1",
     "cmdk": "^1.1.1",
     "csv-parse": "^7.0.3",
-    "hono": "^4.13.22",
+    "hono": "^4.13.26",
     "jszip": "3.10.2",
     "koffi": "3.3.8",
     "lucide-react": "1.80.0",
@@ -126,8 +125,10 @@
     "koffi": false
   },
   "overrides": {
-    "@electron/universal": { "minimatch": "11.0.10" },
-    "minimatch@^10.0.0": "11.0.10",
-    "tar": "^8.0.2"
+    "app-builder-lib": { "semver@~7.7.3": "7.8.6" },
+    "@electron/universal": { "minimatch": "11.0.25" },
+    "minimatch@^10.0.0": "11.0.25",
+    "micromark-extension-math": { "katex": "0.18.2" },
+    "tar": "^8.2.1"
   }
 }

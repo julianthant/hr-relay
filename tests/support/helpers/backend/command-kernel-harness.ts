@@ -119,7 +119,9 @@ function harnessKernel(context: { database: AuthorityDatabase; stateRoot: string
   const credentials = createCredentialStore({ stateRoot });
   const kernel = createCommandKernel({
     ...kernelOverrides(options),
-    lifecycle: new RunRecordService({ database: database, clock: clock, ids: sequentialIdFactory("e"), publishQueued: options.publishQueued ?? (() => {}) }),
+    lifecycle: new RunRecordService({
+      resolveDescriptor: id => descriptors.find(descriptor => descriptor.id === id),
+      database: database, clock: clock, ids: sequentialIdFactory("e"), publishQueued: options.publishQueued ?? (() => {}) }),
     appVersion: "0.1.0",
     configIdentity: { configFingerprint: database.authority.runtimeConfig.get()!.configFingerprint, configSnapshotId: database.authority.runtimeConfig.get()!.configSnapshotId },
 

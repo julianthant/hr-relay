@@ -69,6 +69,9 @@ export type LogStep = Readonly<{
   entries: readonly LogEntry[];
 }>;
 
+export type DecisionArrival = Readonly<{ stepId: string; count: number }>;
+export type FeedOpening = Readonly<{ stepId: string | undefined | null; arrival: number }>;
+
 export function visualLogSteps(steps: readonly LogStep[]): readonly LogStep[] {
   return steps.flatMap(step => {
     const entries = step.entries.flatMap<LogEntry>(entry => {
