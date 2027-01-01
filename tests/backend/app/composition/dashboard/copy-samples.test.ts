@@ -22,7 +22,7 @@ function fixture(realSlots: readonly WorkerSlotRecord[] = []) {
   const pending = (request: unknown) => { forwarded.push(request); return CommandResultSchema.parse({ state: "pending", commandId: randomUUID() }); };
   const unused = () => { throw new Error("unused kernel member"); };
   const kernel: CommandKernel = { assistantAvailability: unused, assistantManifest: unused, execute: pending,
-    executeRetry: async () => unused(), executeStart: async () => unused(), executeWorkerPool: async request => pending(request), executeAssistantModelPreference: async () => unused() };
+    executeStart: async () => unused(), executeWorkerPool: async request => pending(request), executeAssistantModelPreference: async () => unused() };
   const samples = createCopySamples({ stored: { runIds: [sampleRun], sessions: sessions.map(payload => ({ workerId: sampleWorkerId(payload), payload })) },
     realSlots: () => realSlots, changed: () => { changes++; } });
   return { samples, guarded: samples.guard(kernel), forwarded, changes: () => changes };
@@ -63,6 +63,7 @@ it("serves each sample worker state, holds the Duo wait, and never forwards a sa
 
   const control = (type: string, workerId: string) => ({ ...envelope(), family: "worker-browser", type,
     target: { workerId, workflowId: "person-lookup", lifetimeId: randomUUID(), expectedVersion: 1 } });
+  // Stop and close each remove the card.
   const removed = sampleWorkerId(sessions[2]);
   assert.equal((await guarded.executeWorkerPool(control("stop-worker", busy))).state, "applied");
   assert.equal((await guarded.executeWorkerPool(control("remove-worker", removed))).state, "applied");

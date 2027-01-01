@@ -222,14 +222,17 @@ function submitRequest(context: CommandContext, request: CommandRequest): Comman
   if (request.family === "start") {
     return holdStart(context, request, () => submitStart(context, request, capacity, key));
   }
-  const execute = async () => {
-    if (request.family !== "run" || request.type !== "retry") return executeOne(context, request);
-    const result = await deps.kernel.executeRetry(request);
-    publish(context, request, result);
-    return result;
-  };
-  if (capacity === undefined || key === undefined || !needsWorkerCapacity(request)) return execute();
-  return inWorkflowLane(key, async () => completeCapacity(capacity, request, await execute()));
+  if (request.family === "run" && request.type === "retry") {
+    const retry = async () => {
+      const result = await deps.kernel.executeStart(request, "retry");
+      publish(context, request, result);
+      return result;
+    };
+    if (capacity === undefined || key === undefined) return retry();
+    return inWorkflowLane(key, async () => completeCapacity(capacity, request, await retry()));
+  }
+  if (capacity === undefined || key === undefined || !needsWorkerCapacity(request)) return executeOne(context, request);
+  return inWorkflowLane(key, async () => completeCapacity(capacity, request, executeOne(context, request)));
 }
 
 async function holdStart<Result>({ heldStarts }: CommandContext, request: StartRequest, work: () => Promise<Result>): Promise<Result> {

@@ -3,7 +3,7 @@ import { isStartPlanExpired, type StartPlanRecord } from "../../../models/run/st
 import { SourceBoundRunSchema } from "../../../models/run/rerun.js";
 import { startSupersedeTargets } from "../../../models/run/start-supersede.js";
 import { deriveSchemaHash } from "../../../models/validation/schema-bound-value.js";
-import { type CommandRequest, CommandResultSchema } from "../../../rules/commands/commands.js";
+import { CommandAdmissionRequestSchema, type CommandRequest, CommandResultSchema } from "../../../rules/commands/commands.js";
 import { canonicalJsonStringify } from "../../../rules/validation/canonical-json.js";
 import { runtimeBuildIsCurrent } from "../../runtime/build-id.js";
 import type { AuthorityRepositories } from "../../storage/sqlite/authority-repositories.js";
@@ -18,7 +18,7 @@ import { buildRerunPlan, RerunRefusedError } from "../start/rerun.js";
 import { applied, type CommandApplication } from "./command-application.js";
 import type { CommandKernelDependencies } from "./command-kernel.js";
 import { CommandRefusal, conflict, reject } from "./command-refusal.js";
-import { launchRetryPreparation, lifecycleRefusal, requireLaunchMode, refuseRunAfterPlan, requireRun, resolveDescriptorOrReject } from "./run-command-context.js";
+import { failedLaunchRetryScope, lifecycleRefusal, requireLaunchMode, refuseRunAfterPlan, requireRun, resolveDescriptorOrReject } from "./run-command-context.js";
 import { PreflightAdmissionRefusal } from "../../../rules/preflight/preflight-admission.js";
 import { selectedWorkbooks } from "./start-workbooks.js";
 import type { AnyWorkflowDescriptor } from "../../../workflow-kit/workflow.js";
@@ -30,35 +30,28 @@ export interface RunConfigIdentity {
   readonly configSnapshotId: string;
 }
 
-function refusePreflight(error: unknown): never {
+export function refusePreflight(error: unknown): never {
   if (error instanceof PreflightAdmissionRefusal) throw error;
   throw new PreflightAdmissionRefusal("unavailable", "Preflight detectors could not verify readiness.", { cause: error });
 }
 
-function startPreparation(dependencies: CommandKernelDependencies, repositories: AuthorityRepositories, request: StartRequest) {
+export function parseRetry(input: unknown) {
+  const request = CommandAdmissionRequestSchema.parse(input);
+  if (request.family !== "run" || request.type !== "retry") throw new Error("retry-command-required");
+  return request;
+}
+
+export function startPreparation(dependencies: CommandKernelDependencies, repositories: AuthorityRepositories, request: StartRequest | RunBasicCommand) {
+  if (request.family === "run") {
+    const scope = failedLaunchRetryScope(dependencies, repositories, request);
+    if (scope !== undefined && dependencies.preflight === undefined) {
+      throw new PreflightAdmissionRefusal("unavailable", "Preflight detectors could not verify readiness.");
+    }
+    return { scope, needsOcr: false };
+  }
   const { descriptor, plan } = readStartPlan(dependencies, repositories, request, dependencies.clock.now().toISOString());
   return { scope: workflowPreflightScope(descriptor, plan), needsOcr: dependencies.prepareOcrProvider !== undefined
     && requiresOcrForStart(repositories, descriptor, plan) };
-}
-
-export async function prepareCommandReadiness(dependencies: CommandKernelDependencies, request: StartRequest | RunBasicCommand) {
-  const { scope, needsOcr } = dependencies.authority.withAuthorityTransaction(repositories => request.family === "start"
-    ? startPreparation(dependencies, repositories, request)
-    : launchRetryPreparation(dependencies, repositories, request));
-  if (scope !== undefined) {
-    const { preflight } = dependencies;
-    if (preflight !== undefined) {
-      try {
-        await preflight.prepare(scope, new AbortController().signal);
-      } catch (error) {
-        refusePreflight(error);
-      }
-      preflight.assertReady(scope);
-    } else if (request.family !== "start") {
-      throw new PreflightAdmissionRefusal("unavailable", "Preflight detectors could not verify readiness.");
-    }
-  }
-  if (needsOcr) await dependencies.prepareOcrProvider?.(new AbortController().signal);
 }
 
 function requirePlan(dependencies: CommandKernelDependencies, repositories: AuthorityRepositories, request: StartRequest) {

@@ -104,7 +104,7 @@ it("delivers applied Cancel before the awakened chain waiter settles its reply",
   const commands = createDashboardCommandService({
     kernel: {
       execute: () => CommandResultSchema.parse({ state: "applied", commandId, affectedTargets: [{ family: "run", runId }] }),
-      executeRetry: unexpected, executeStart: unexpected, executeWorkerPool: unexpected, executeAssistantModelPreference: unexpected,
+      executeStart: unexpected, executeWorkerPool: unexpected, executeAssistantModelPreference: unexpected,
       assistantAvailability: unexpected, assistantManifest: unexpected,
     },
     projection: { ingestAuthority() { changed.resolve(); }, refreshRun: unexpected },

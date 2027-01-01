@@ -28,7 +28,7 @@ it("routes admitted ordinary Settings commands to the worker and protected comma
     resolveIdentityGateAnswer: unexpected, resolveGateArmAnswer: unexpected });
   const service = createDashboardCommandService({
     kernel: { execute(input) { assert.deepEqual(input, { ...protectedCommand, source: "dashboard" }); return protectedResult; },
-      assistantAvailability: unexpected, assistantManifest: unexpected, executeRetry: unexpected, executeStart: unexpected, executeWorkerPool: unexpected,
+      assistantAvailability: unexpected, assistantManifest: unexpected, executeStart: unexpected, executeWorkerPool: unexpected,
       executeAssistantModelPreference: unexpected },
     projection: { ingestAuthority: unexpected, refreshRun: unexpected },
     executeOrdinarySettings(command) { assert.deepEqual(command, { ...ordinary, source: "dashboard" }); return held.promise; },
@@ -56,7 +56,7 @@ it.each([
   const result = CommandResultSchema.parse({ state: "applied", commandId,
     affectedTargets: [{ family: "application", runtimeGeneration: 1 }] });
   const service = createDashboardCommandService({ kernel: { execute: () => result, assistantAvailability: unexpected,
-    assistantManifest: unexpected, executeRetry: unexpected, executeStart: unexpected, executeWorkerPool: unexpected, executeAssistantModelPreference: unexpected },
+    assistantManifest: unexpected, executeStart: unexpected, executeWorkerPool: unexpected, executeAssistantModelPreference: unexpected },
     projection: { ingestAuthority: unexpected, refreshRun: runId => {
       events.push(runId);
       if (refreshFails && runId === runIds[0]) throw queueError;
@@ -81,7 +81,7 @@ it("requests capacity for work requeued by a gate command", async () => {
     payload: { result: { schemaHash: "a".repeat(64), value: { approved: true } } } });
   const result = applied(request.commandId), detached: Promise<void>[] = [], admitted: string[] = [];
   const unexpected = (): never => { throw new Error("unexpected command route"); };
-  const service = createDashboardCommandService({ kernel: { execute: () => result, executeRetry: unexpected, executeStart: unexpected, assistantAvailability: unexpected,
+  const service = createDashboardCommandService({ kernel: { execute: () => result, executeStart: unexpected, assistantAvailability: unexpected,
     assistantManifest: unexpected, executeWorkerPool: unexpected, executeAssistantModelPreference: unexpected },
   projection: { ingestAuthority: () => undefined, refreshRun: unexpected },
   startWorkerCapacity: { workflowOf: unexpected, ensure: unexpected, queuedWorkflows: outcome => {
@@ -99,7 +99,7 @@ function capacityService(ensure: RunWorkerCapacity["ensure"]) {
   const unexpected = () => { throw new Error("unexpected kernel route"); };
   const service = createDashboardCommandService({ kernel: { execute(input) {
     const request = CommandRequestSchema.parse(input); executions.push(request.commandId); return applied(request.commandId);
-  }, executeRetry: unexpected, executeStart: unexpected, assistantAvailability: unexpected, assistantManifest: unexpected, executeWorkerPool: unexpected, executeAssistantModelPreference: unexpected },
+  }, executeStart: unexpected, assistantAvailability: unexpected, assistantManifest: unexpected, executeWorkerPool: unexpected, executeAssistantModelPreference: unexpected },
   projection: { ingestAuthority() { publications.push("authority"); }, refreshRun(id) { publications.push(id); } },
   startWorkerCapacity: { workflowOf: () => "person-lookup", ensure, queuedWorkflows: unexpected, ensureContinuation: unexpected,
     detach: () => { throw new Error("a consumed action detaches no worker startup"); }, startupPending: () => false } });
@@ -181,7 +181,7 @@ for (const capacityMode of ["absent", "workflow", "unknown-workflow"] as const) 
       const unexpected = (): never => { throw new Error("unexpected synchronous or unrelated kernel route"); };
       let finishCapacity: () => void = () => undefined;
       const capacityHeld = new Promise<void>(resolve => { finishCapacity = resolve; });
-      const service = createDashboardCommandService({ kernel: { execute: unexpected, executeRetry: unexpected, executeStart: async input => {
+      const service = createDashboardCommandService({ kernel: { execute: unexpected, executeStart: async input => {
         assert.deepEqual(input, request); events.push("start"); await Promise.resolve(); events.push("settled"); return result;
       }, assistantAvailability: unexpected, assistantManifest: unexpected, executeWorkerPool: unexpected, executeAssistantModelPreference: unexpected },
       projection: { ingestAuthority: () => { events.push("projection"); }, refreshRun: unexpected },
@@ -212,7 +212,7 @@ it("hands a Start's failing capacity step to its owner, which settles it after t
     startPlanId: "a1000000-0000-4000-8000-000000000002", expectedVersion: 1 }] });
   const unexpected = (): never => { throw new Error("unexpected kernel route"); };
   const closed = new Error("pool authority closed"), detached: Promise<void>[] = [];
-  const service = createDashboardCommandService({ kernel: { execute: unexpected, executeRetry: unexpected, executeStart: () => Promise.resolve(result),
+  const service = createDashboardCommandService({ kernel: { execute: unexpected, executeStart: () => Promise.resolve(result),
     assistantAvailability: unexpected, assistantManifest: unexpected, executeWorkerPool: unexpected, executeAssistantModelPreference: unexpected },
   projection: { ingestAuthority: () => undefined, refreshRun: unexpected },
   startWorkerCapacity: { workflowOf: () => "person-lookup", ensure: () => Promise.reject(closed), queuedWorkflows: unexpected, ensureContinuation: unexpected,
@@ -231,7 +231,7 @@ it("admits Starts of one workflow one at a time without waiting for the first St
     payload: { descriptorFingerprint: fingerprint, configFingerprint: fingerprint, ingressSchemaHash: fingerprint,
       canonicalInputSchemaHash: fingerprint, inputFingerprint: fingerprint } });
   const unexpected = (): never => { throw new Error("unexpected kernel route"); };
-  const service = createDashboardCommandService({ kernel: { execute: unexpected, executeRetry: unexpected, executeStart: async input => {
+  const service = createDashboardCommandService({ kernel: { execute: unexpected, executeStart: async input => {
     const request = CommandRequestSchema.parse(input); if (request.family !== "start") throw new Error("not a start");
     events.push(`admit ${request.commandId.slice(-1)}`); await new Promise(resolve => { setImmediate(resolve); }); events.push(`commit ${request.commandId.slice(-1)}`);
     return CommandResultSchema.parse({ state: "applied", commandId: request.commandId, affectedTargets: [{ family: "start", ...request.target }] });
