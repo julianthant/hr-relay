@@ -176,6 +176,7 @@ describe("Start enqueue verification through the actual command and day transpor
     };
     const outcome = await w.launch.submit(command, w.binding, plan);
     assert.equal(outcome.kind, "uncertain");
+    assert.partialDeepStrictEqual(outcome.cause, { state: "mismatch", evidence: { reply: { state: "applied" } } });
     assert.equal(w.h.finalCommands.length, 1);
     assert.equal(w.h.queueRoots.length, 2);
     assert.equal(w.binding.executor.retainedAttempts()[0]?.request.commandId, command.commandId);

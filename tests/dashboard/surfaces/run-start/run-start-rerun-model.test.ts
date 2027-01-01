@@ -99,6 +99,7 @@ it.each([
   { name: "missing mode", sourceInput: { state: "partial", value: {}, identityCopied: false }, retained: true, replacement: "rehire", live: false },
   { name: "new hire", sourceInput: { state: "available", value: { mode: "new-hire" } }, retained: true, replacement: "rehire", live: false },
   { name: "replaced", sourceInput: { state: "available", value: { mode: "rehire" } }, retained: false, replacement: "new-hire", live: false },
+  { name: "replaced with rehire", sourceInput: { state: "available", value: { mode: "new-hire" } }, retained: false, replacement: "rehire", live: true },
 ])("checks the input the Rerun will actually use when its source is $name", ({ sourceInput, retained, replacement, live }) => {
   const hold = { state: "preview-only", supportsDryRun: true, reason: "Review required", stopPoint: "Before Save", liveInputMode: "rehire" } as const;
   const source = RerunValuesSnapshotSchema.parse({ ...snapshot, sourceInput, ...(retained ? {
