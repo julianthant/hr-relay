@@ -1,5 +1,4 @@
-import * as workflow from "../../../src/workflow-kit/workflow.js";
-import { createOnboardingRunWorld } from "../../support/helpers/backend/onboarding-run-world.js";
+import { createOnboardingRunWorld, historicalConcurrentHire } from "../../support/helpers/backend/onboarding-run-world.js";
 import { CommandRequestSchema } from "../../../src/rules/commands/commands.js";
 import { randomUUID } from "node:crypto";
 import assert from "node:assert/strict";
@@ -205,21 +204,9 @@ afterEach(runWorld.cleanup);
 afterEach(() => vi.restoreAllMocks());
 
 it("holds the exact already-attempted concurrent hire UNKNOWN without a probe when its recheck prerequisites are unproved", async () => {
-  const person = { emplId: EidSchema.parse("10800000"), name: "Hire, Fixture" };
-  const personMatch = { hits: [person], confirmed: [person], dropped: [] };
-  const h = await runWorld.executionFixture(false, { match: "unique", mode: "rehire", personMatch, ssn: "123-45-6789" });
-  const root = h.start(), before = h.library.read(h.id), signal = new AbortController().signal;
-  const readNodes = workflow.descriptorRuntimeNodes;
-  const nodes = readNodes(h.descriptor);
-  const historical = nodes.map(node => node.kind === "transaction" && node.id === "concurrent-hire-create"
-    ? { ...node, prepare: { ...node.prepare, bind: (scope: Parameters<typeof node.prepare.bind>[0]) => ({ ...UcpathCreateHire.input.parse(node.commit.bind(scope)), previewOnly: true }) } }
-    : node);
-  const submit = vi.spyOn(h.hire, "submitHire");
-  const simulatedPreviousPreparation = vi.spyOn(workflow, "descriptorRuntimeNodes").mockImplementation(value => value === h.descriptor ? historical : readNodes(value));
-  let run;
-  try { ({ run } = await h.rawExecution.execute(root, signal)); }
-  finally { simulatedPreviousPreparation.mockRestore(); }
-  assert.ok(run?.lifecycle.state === "parked-write");
+  const { h, root, before, person, run, submit } = await historicalConcurrentHire(runWorld);
+  const signal = new AbortController().signal;
+  assert.ok(run.lifecycle.state === "parked-write");
   const { gateResults, runCheckpoints, writeIntents, writeAttempts } = h.database.authority;
   assert.deepEqual(gateResults.listByRun(root.envelope.runId).filter(row => String(row.gateId) === "hire-review"), []);
   const checkpoints = runCheckpoints.listByItem(h.descriptor.id, root.envelope.itemId).filter(row => row.runId === root.envelope.runId);
