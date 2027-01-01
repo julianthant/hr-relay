@@ -1392,8 +1392,10 @@ Logs keep a cancelled run’s save question. Shared
 own composition and visual checks.
 
 The [separations dry-run screen journey](../../tests/dashboard/surfaces/run-detail/logs/log-sample.dry-run.integration.test.ts)
-checks that a failed Logs refresh aborts pending authenticated captures and that recovery
-loads the current previews in the visible Data or Logs view.
+uses authenticated rename receipts and matching Run Detail revisions to drive two failed Logs
+refreshes and recovery. The retained Timekeeper binding keeps the rename out of Queue and Run
+Detail titles. The journey checks that the cover aborts pending captures, recovery loads the current
+previews in the visible Data or Logs view, and closing Run Detail releases the recovered capture.
 
 Command results remain `applied`, `already-applied`, `confirmation-required`, `conflict`, or `rejected`
 through the shared settlement owner. Post-dispatch transport failure is unknown. Loading, empty,

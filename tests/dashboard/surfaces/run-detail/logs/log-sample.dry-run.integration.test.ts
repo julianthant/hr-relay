@@ -5,6 +5,7 @@ import { afterEach, describe, it, vi } from "vitest";
 import * as resourceClient from "../../../../../src/dashboard/client/resource-client.js";
 import { DashboardStreamEnvelopeSchema } from "../../../../../src/models/dashboard/subscription.js";
 import { ERROR_CATALOG } from "../../../../../src/models/failures/error-catalog.js";
+import { systemClock } from "../../../../../src/rules/time/clock.js";
 import { createRunJourneyWorld } from "../../../../support/helpers/dashboard/run-journey-world.js";
 import { personLookupDescriptor, separationsDescriptor } from "../../../../support/helpers/registered-workflows.js";
 import { EXECUTOR_EID } from "../../../../support/helpers/executor-sessions.js";
@@ -40,10 +41,11 @@ async function enterRunName(relay: Awaited<ReturnType<typeof world.open>>, runId
   await act(async () => { field.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", bubbles: true, cancelable: true })); });
 }
 
-function refusePanelRefreshes(runId: string) {
-  let refusing = false, refusals = 0;
+function trackPanelRefreshes(runId: string) {
+  const refused = new Set<number>();
+  const updates = new Map<number, { state: "available" | "refused"; title: string }>();
   function replacePanel(block: string) {
-    if (!refusing || !block.includes('"model":"run-panel"')) return block;
+    if (!block.includes('"model":"run-panel"')) return block;
     const lines = block.split("\n");
     const index = lines.findIndex(line => line.startsWith("data: "));
     assert.ok(index >= 0);
@@ -51,7 +53,10 @@ function refusePanelRefreshes(runId: string) {
     if (envelope.type !== "change") return block;
     const rows = envelope.rows.map(row => {
       if (row.model !== "run-panel" || row.key !== runId || row.value.state !== "available") return row;
-      refusals++;
+      const { rowRevision, header } = row.value.detail;
+      const refuse = refused.has(rowRevision);
+      updates.set(rowRevision, { state: refuse ? "refused" : "available", title: header.title });
+      if (!refuse) return row;
       return { ...row, value: { state: "refused", error: { state: "error", code: "DASHBOARD_READ_FAILED",
         message: ERROR_CATALOG.DASHBOARD_READ_FAILED.text, retryable: true } } };
     });
@@ -59,8 +64,8 @@ function refusePanelRefreshes(runId: string) {
     return lines.join("\n");
   }
   return {
-    setRefusing(value: boolean) { refusing = value; },
-    count: () => refusals,
+    refused,
+    updates,
     stream(response: Response) {
       assert.ok(response.body);
       const decoder = new TextDecoder(), encoder = new TextEncoder();
@@ -81,6 +86,7 @@ function trackCaptureReads(relayOrigin: string, stream?: (response: Response) =>
   const requests: { path: string; signal: AbortSignal; status?: number }[] = [];
   const fetchFromRelay = globalThis.fetch;
   const delivered = new Map<string, string>(), revoked = vi.fn<(url: string) => void>();
+  const settled = new Set<AbortSignal>();
   let delayReply = true, urls = 0;
   vi.stubGlobal("URL", class FixtureURL extends URL {
     static createObjectURL() { return `blob:synthetic-capture-${++urls}`; }
@@ -90,14 +96,19 @@ function trackCaptureReads(relayOrigin: string, stream?: (response: Response) =>
   const clientFactory = vi.spyOn(resourceClient, "createResourceClient").mockImplementation((transport, session, origin) => {
     const real = createResourceClient(transport, session, origin);
     return { ...real, async fetchAuthenticatedResource(url, signal) {
-      const loaded = await real.fetchAuthenticatedResource(url, signal);
-      delivered.set(loaded.url, new URL(url, origin).pathname);
-      return loaded;
+      try {
+        const loaded = await real.fetchAuthenticatedResource(url, signal);
+        delivered.set(loaded.url, new URL(url, origin).pathname);
+        return loaded;
+      } finally { settled.add(signal); }
     } };
   });
   vi.stubGlobal("fetch", async (input: Parameters<typeof fetch>[0], init?: RequestInit) => {
     const target = new URL(input instanceof Request ? input.url : input);
     if (target.origin !== relayOrigin) return fetchFromRelay(input, init);
+    if (stream !== undefined && target.pathname === "/api/v1/commands" && init?.method === "POST") {
+      assert.ok(new Headers(init.headers).has("x-relay-session"), "the rename carries the authenticated session");
+    }
     if (stream !== undefined && target.pathname === "/events/v1") {
       const response = await fetchFromRelay(input, init);
       return response.ok ? stream(response) : response;
@@ -113,9 +124,29 @@ function trackCaptureReads(relayOrigin: string, stream?: (response: Response) =>
     if (hold) await reply.promise;
     return response;
   });
-  return { requests, delivered, revoked, clientFactory,
+  return { requests, delivered, revoked, settled, clientFactory,
     release() { delayReply = false; reply.resolve(); },
   };
+}
+
+async function renameForPanelRefresh(relay: Awaited<ReturnType<typeof world.open>>, runId: string,
+  refresh: ReturnType<typeof trackPanelRefreshes>, { displayName, refuse }: { displayName: string; refuse: boolean }) {
+  const { rowRevision: expectedVersion } = await relay.queueRow(runId);
+  const revision = expectedVersion + 1;
+  if (refuse) refresh.refused.add(revision);
+  const commandId = crypto.randomUUID();
+  const result = await relay.client.executeCommand({ commandId, requestedAt: systemClock.now().toISOString(),
+    requestedBy: "local-operator", source: "queue", family: "run", type: "rename",
+    target: { runId, expectedVersion }, payload: { displayName } });
+  assert.ok(result.state === "applied", `rename returned ${result.state}`);
+  assert.deepEqual(result.affectedTargets, [{ family: "run", runId }]);
+  assert.ok(relay.stored.runCommands(runId, "rename").some(command => command.commandId === commandId && command.state === "applied"));
+  const panel = await relay.waitFor(() => refresh.updates.get(revision), `the served panel at rename revision ${revision}`);
+  assert.equal(panel.state, refuse ? "refused" : "available");
+  assert.ok(!panel.title.includes(displayName), "the served detail title withholds the rename");
+  const row = await relay.queueRow(runId);
+  assert.equal(row.rowRevision, revision);
+  assert.deepEqual(row.displayName, { state: "absent", reason: "the operator's display name is withheld because this run carries protected input" });
 }
 
 function captureWindow() {
@@ -204,7 +235,7 @@ describe("the logs of a separations dry run", () => {
     const runId = await dryRunSeparation(relay);
     await relay.ends(runId, "done");
     const stored = relay.stored.runs(), transactions = relay.ucpath.transactions();
-    const refresh = refusePanelRefreshes(runId);
+    const refresh = trackPanelRefreshes(runId);
     const captures = trackCaptureReads(relay.origin, response => refresh.stream(response));
     using _clientFactory = captures.clientFactory;
     const windowState = captureWindow();
@@ -213,39 +244,44 @@ describe("the logs of a separations dry run", () => {
     const other = view === "data" ? feed : data;
     const switchToView = view === "data" ? /^View data$/u : /^View logs$/u;
     const switchAway = view === "data" ? "View logs" : "View data";
-    const viewControl = () => logs()?.querySelector(`button[aria-label="${switchAway}"]`);
+    const viewControl = () => logs()?.querySelector<HTMLButtonElement>(`button[aria-label="${switchAway}"]`);
     try {
       await relay.show(runId);
       await relay.waitFor(() => logs()?.querySelector(captureButton), "the served capture");
       if (!viewControl()) await relay.press(logs, switchToView);
       await relay.waitFor(() => region()?.querySelector(captureButton), `the recorded capture in ${view}`);
+      const originalHeading = await relay.waitFor(heading, "the detail heading");
+      const originalQueueTitle = await relay.waitFor(() => queueTitle(runId)?.textContent, "the Queue title");
+      assert.equal((await relay.client.readProfileSession()).state, "active");
       assert.ok(viewControl());
+      assert.equal(cover(), null);
       assert.equal(captures.requests.length, 0);
       await windowState.show("visible");
       const pending = await relay.waitFor(() => captures.requests.find(request => request.status === 200), "the authenticated capture awaiting delivery");
       assert.equal(pending.signal.aborted, false);
-      refresh.setRefusing(true);
-      await enterRunName(relay, runId, "First refresh");
-      await relay.waitFor(() => refresh.count() || undefined, "the first served panel refusal");
-      await relay.waitFor(() => queueTitle(runId)?.textContent === "First refresh" || undefined, "the first stored name in Queue");
-      await enterRunName(relay, runId, "Second refresh");
+      await renameForPanelRefresh(relay, runId, refresh, { displayName: "First refresh", refuse: true });
+      await renameForPanelRefresh(relay, runId, refresh, { displayName: "Second refresh", refuse: true });
       await relay.waitFor(cover, "the failed-refresh cover");
-      assert.ok(refresh.count() >= 2);
       assert.equal(cover()?.textContent, "Could not load logs");
+      assert.equal(viewControl()?.disabled, true);
       assert.ok(captures.requests.every(request => request.signal.aborted));
       const covered = captures.requests.length;
       await act(async () => { captures.release(); });
-      await relay.waitFor(() => queueTitle(runId)?.textContent === "Second refresh" || undefined, "the second stored name in Queue");
+      await relay.waitFor(() => captures.requests.slice(0, covered).every(request => captures.settled.has(request.signal)) || undefined,
+        "the aborted capture reads to settle after releasing the replies");
       assert.ok(cover());
+      assert.equal(queueTitle(runId)?.textContent, originalQueueTitle);
+      assert.equal(heading(), originalHeading);
       assert.equal(captures.requests.length, covered);
       assert.equal(captures.delivered.size, 0);
+      assert.equal(captures.revoked.mock.calls.length, 0);
       assert.deepEqual(capturePictures(region()), []);
       assert.deepEqual(capturePictures(other()), []);
 
-      refresh.setRefusing(false);
-      await enterRunName(relay, runId, "Recovered run");
-      await relay.waitFor(() => (!cover() && heading() === "Recovered run") || undefined, "the recovered run panel");
-      assert.ok(viewControl());
+      await renameForPanelRefresh(relay, runId, refresh, { displayName: "Recovered run", refuse: false });
+      await relay.waitFor(() => (!cover() && viewControl()?.disabled === false) || undefined, "the recovered run panel");
+      assert.equal(queueTitle(runId)?.textContent, originalQueueTitle);
+      assert.equal(heading(), originalHeading);
       const picture = await relay.waitFor(
         () => capturePictures(region()).find(image => captures.delivered.get(image.src) === pending.path), "the matching preview in the visible view");
       assert.ok(picture.isConnected);
@@ -253,6 +289,11 @@ describe("the logs of a separations dry run", () => {
       const resumed = captures.requests.slice(covered);
       assert.deepEqual(resumed.map(request => request.path).sort(), captures.requests.slice(0, covered).map(request => request.path).sort());
       assert.ok(resumed.some(request => request.path === pending.path && request.status === 200 && !request.signal.aborted));
+      const source = picture.src;
+      assert.ok(!captures.revoked.mock.calls.some(([url]) => url === source));
+      await relay.show();
+      await relay.waitFor(() => captures.revoked.mock.calls.some(([url]) => url === source) || undefined, "the recovered capture to release on close");
+      assert.equal(captures.revoked.mock.calls.filter(([url]) => url === source).length, 1);
       assert.deepEqual(relay.stored.runs(), stored);
       assert.deepEqual(relay.stored.runCommands(runId, "rename").map(command => command.state), ["applied", "applied", "applied"]);
       assert.deepEqual(relay.stored.writeAttempts(), []);
