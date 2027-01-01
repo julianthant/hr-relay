@@ -250,7 +250,7 @@ async function crmPublicationAuthorityFixture() {
 it.each([
   ["cancel", "before-settlement"], ["claim", "staged"], ["claim", "prepared"],
   ["claim", "published"], ["claim", "before-settlement"],
-] as const)("refuses CRM publication after %s authority loss at %s and after reopen", async (kind, window) => {
+] as const)("refuses CRM publication after %s authority loss at %s and on a new database connection", async (kind, window) => {
   const f = await crmPublicationAuthorityFixture();
   try {
     let reached = false;
@@ -275,7 +275,6 @@ it.each([
     assert.equal(pending.prepared === null, window === "staged");
     if (window !== "staged") assert.equal(pending.prepared?.updateId, f.row.outboxId);
     assert.deepEqual(f.db.authority.artifactOutbox.listPending(), [f.row]);
-    f.db.close();
     const reopened = AuthorityDatabase.open(f.profile.admission, { path: f.path, busyTimeoutMs: 250, migrationOwner: "crm-authority-reopen" }, { clock: f.clock });
     try {
       await assert.rejects(f.make(undefined, reopened).projectOutbox([f.row.outboxId], () => assert.fail("settled after reopen"), f.assertClaim), /synthetic-/u);
@@ -307,7 +306,6 @@ it.each(["after-head", "after-ack"] as const)("rolls back CRM settlement on %s f
     assert.equal(f.db.authority.artifactSinkHeads.get(f.sinkId), undefined);
     assert.deepEqual(f.db.authority.artifactOutbox.listPending(), [f.row]);
     assert.deepEqual(f.db.authority.generatedArtifacts.get(`sink:${f.sinkId}`)?.versions, []);
-    f.db.close();
     const reopened = AuthorityDatabase.open(f.profile.admission, { path: f.path, busyTimeoutMs: 250, migrationOwner: "crm-rollback-reopen" }, { clock: f.clock });
     try {
       await assert.rejects(f.make(undefined, reopened).projectOutbox([f.row.outboxId], undefined, f.assertClaim), /prepared-conflict/u);

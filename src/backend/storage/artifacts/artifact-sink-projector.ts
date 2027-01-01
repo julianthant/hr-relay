@@ -174,6 +174,7 @@ export function createArtifactSinkProjector(options: ArtifactSinkProjectorOption
           throw new Error(`artifact outbox row ${outboxId} does not exist; nothing to project`);
         }
         const assertClaim: ProjectionSettlement["assertClaim"] = isCrmArchive(row) ? ({ runs }) => {
+          options.assertCurrent?.();
           if (assertNamedClaim === undefined) throw new Error("named-file-output-publication-guard-unavailable");
           return assertNamedClaim(row.sourceRunId, runs.get(row.sourceRunId));
         } : undefined;
