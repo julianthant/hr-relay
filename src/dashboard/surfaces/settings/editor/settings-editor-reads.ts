@@ -56,6 +56,10 @@ export async function readEditorDocument(client: Pick<Client, "editableSettings"
   return document;
 }
 
+export function supersededRead(resource: Resource, error: unknown, publish: boolean): boolean {
+  return error instanceof SettingsReadSuperseded || publish && resource.snapshot().error !== error;
+}
+
 function refreshEditor(
   resource: Resource, stale: number, refresh: () => Promise<EditableSettingsWire>, setEditor: (editor: EditableSettingsState) => void,
 ): () => void {

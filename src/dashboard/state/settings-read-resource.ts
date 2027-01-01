@@ -100,7 +100,7 @@ function readSnapshot<Value>(
     }
   };
   signal?.addEventListener("abort", cancel, { once: true });
-  publish(readingWith(previous, held.state === "loading" && held.refusal !== undefined));
+  publish(readingWith<Value>(previous, held.state === "loading" && held.refusal !== undefined));
   return readWithDeadline(reader, code, milliseconds, signal).then(value => {
     requireReadOwner(active(), signal, current, cancel);
     publish({ state: "loaded", value });
@@ -156,7 +156,7 @@ export function createSettingsRead<Value>(invalidation?: SettingsReadInvalidatio
     invalidate() {
       requests.retire();
       stale += 1;
-      publish(invalidation === "retain" || invalidation === "retain-deferred" ? readingWith(beforeRead(snapshot), true) : { state: "loading" });
+      publish(invalidation === "retain" || invalidation === "retain-deferred" ? readingWith<Value>(beforeRead<Value>(snapshot), true) : { state: "loading" });
       if (invalidation !== "defer" && invalidation !== "retain-deferred") void requests.restart()?.catch(current);
     },
   };

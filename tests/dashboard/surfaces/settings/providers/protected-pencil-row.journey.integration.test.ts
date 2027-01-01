@@ -161,8 +161,8 @@ function assertPencilsLocked() {
 
 function assertCredentialsLoading() {
   assert.ok(document.querySelector('[data-settings-loading="credentials"]'));
-  assert.equal(pencil("username"), null);
-  assert.equal(pencil("password"), null);
+  assert.ok(pencil("username") === null);
+  assert.ok(pencil("password") === null);
 }
 
 async function assertNoSettingsWrites(current: Awaited<ReturnType<typeof owner>>, held: ReturnType<typeof holdSave>) {
@@ -200,7 +200,7 @@ it.each(["preferences leave", "Account leaves", "only the stream remains"] as co
     await act(async () => held.refresh.resolve());
     if (!accountFirst) await ready();
     else {
-      assert.equal(pencil("username"), null);
+      assert.ok(pencil("username") === null);
       if (streamed) assert.equal(preferences.snapshot().state, "loading");
       else await vi.waitFor(() => assert.equal(preferences.snapshot().state, "ready"), { timeout: 30_000 });
     }
@@ -235,7 +235,7 @@ it("lets preferences finish a hidden Account retry after a failed reset and Acco
     await act(async () => held.refresh.resolve());
     await vi.waitFor(() => assert.equal(preferences.snapshot().state, "ready"), { timeout: 30_000 });
     assert.equal(held.reads(), 3);
-    assert.equal(pencil("username"), null);
+    assert.ok(pencil("username") === null);
     await assertNoSettingsWrites(current, held);
   } finally {
     restore();
@@ -285,7 +285,7 @@ it.each(["Account first", "preferences first"] as const)("defers hidden Account 
     await screen.render(current, "installed", false, preferences);
     await show("visible");
     assert.equal(held.reads(), 2);
-    assert.equal(pencil("username"), null);
+    assert.ok(pencil("username") === null);
     await assertNoSettingsWrites(current, held);
   } finally {
     restore();
@@ -325,7 +325,7 @@ it.each(["visible", "hidden"] as const)("refreshes preferences without day rows 
     await screen.render(current, "installed", false);
     await show("visible");
     assert.equal(held.reads(), 2);
-    assert.equal(pencil("username"), null);
+    assert.ok(pencil("username") === null);
     await assertNoSettingsWrites(current, held);
   } finally {
     restore();
@@ -357,7 +357,7 @@ it("shares the no-row reset read and lets preferences finish it after Account cl
     await act(async () => held.refresh.resolve());
     await vi.waitFor(() => assert.equal(preferences.snapshot().state, "ready"), { timeout: 30_000 });
     assert.equal(held.reads(), 2);
-    assert.equal(pencil("username"), null);
+    assert.ok(pencil("username") === null);
     assert.equal(held.attempts(), 0);
     assert.deepEqual(current.stored.writeAttempts(), []);
   } finally {
@@ -378,7 +378,7 @@ it.each(["Account remains", "both leave"] as const)("reopens hidden Account and 
   const close = async () => {
     await press("Back to app, Close settings");
     assert.equal(window.location.search, "");
-    assert.equal(pencil("username"), null);
+    assert.ok(pencil("username") === null);
   };
   try {
     window.history.replaceState(null, "", "/?settings=account");
@@ -406,7 +406,7 @@ it.each(["Account remains", "both leave"] as const)("reopens hidden Account and 
     }
     await act(async () => held.refresh.resolve());
     if (visit === "Account remains") await ready();
-    else assert.equal(pencil("username"), null);
+    else assert.ok(pencil("username") === null);
     assert.equal(held.reads(), 2);
     await assertNoSettingsWrites(current, held);
   } finally {

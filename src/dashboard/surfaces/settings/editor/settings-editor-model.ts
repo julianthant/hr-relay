@@ -14,7 +14,7 @@ import { useSettingsClient } from "./settings-client.js";
 import { useDiscardChecking, useSettingsDrafts } from "./settings-editor-drafts.js";
 import { ordinaryCommand, orderedSave, runOrdinarySave, type EditorPorts } from "./settings-editor-save.js";
 import { editorShowing, failureText, INITIAL_READ_UNAVAILABLE, readEditorDocument,
-  startEditorRead, useEditorObservation, type EditorVisit, visibleEditor, type EditableSettingsState } from "./settings-editor-reads.js";
+  startEditorRead, supersededRead, useEditorObservation, type EditorVisit, visibleEditor, type EditableSettingsState } from "./settings-editor-reads.js";
 export type { SettingsSaveState } from "./settings-attempt-model.js";
 export type { EditableSettingsState } from "./settings-editor-reads.js";
 type EditorInput = Readonly<{ actorId: string; descriptorFingerprint: string; onSaved?: SettingsSaveListener; onSaveProblem?: SettingsSaveProblemListener }>;
@@ -89,7 +89,7 @@ function useEditorReads(input: EditorInput, binding: Binding, setCredentialsUnce
       if (publish) show(document);
       return document;
     } catch (error) {
-      if (error instanceof SettingsReadSuperseded || publish && resource.snapshot().error !== error) throw error;
+      if (supersededRead(resource, error, publish)) throw error;
       if (publish && isLive()) setReadProblem(failureText("SETTINGS_REFRESH_UNAVAILABLE"));
       throw new Error("settings-read-unavailable", { cause: error });
     }
