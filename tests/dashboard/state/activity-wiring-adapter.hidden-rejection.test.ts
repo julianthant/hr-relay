@@ -51,7 +51,7 @@ it.each(["population browse", "selected run details"] as const)("replaces a hidd
     });
     await act(async () => document.dispatchEvent(new Event("visibilitychange")));
     assert.equal(reads.mock.calls.length, 1);
-    assert.equal(host.querySelector('[role="alert"]'), null);
+    assert.ok(host.querySelector('[role="alert"]') === null);
     visibility.mockReturnValue("visible");
     await act(async () => document.dispatchEvent(new Event("visibilitychange")));
     assert.equal(reads.mock.calls.length, 2);

@@ -7,7 +7,7 @@ import { FailureNotice, PageHeading } from "../../ds/ui.js";
 import { activityRangeValue, parseActivityRange, type ActivityDateRange } from "./activity-model.js";
 import { ActivityView } from "./activity-view.js";
 import { useViewNavigation, useViewState } from '../../app/navigation/view-route-model.js';
-import type { ActivityDrilldownData, ActivitySelectionHandler } from './activity-drilldown-model.js';
+import type { ActivityBrowse, ActivityDrilldownData, ActivitySelectionHandler } from './activity-drilldown-model.js';
 import type { ActivityViewState } from './activity-view-model.js';
 
 const EXPORT_FAILED = "Could not export report";
@@ -29,6 +29,10 @@ function currentBrowse(wire: ActivityReportWiring) {
   return wire.browse ?? (wire.authoritativeBrowse ? null : undefined);
 }
 
+function searchSelection(route: ActivityBrowse | null, query: string | undefined) {
+  return route && query !== undefined ? { ...route, query } : route;
+}
+
 export function ActivityReport({ range, onRange, client, today = "", useReport = useActivityWiring, workflowSources = WORKFLOW_SOURCES, hold }: {
   range: string; onRange: (range: string) => void; client?: ActivityClient; today?: string; useReport?: ActivityReportHook; workflowSources?: WorkflowSourcePolicy; hold?: ReactNode;
 }) {
@@ -36,7 +40,7 @@ export function ActivityReport({ range, onRange, client, today = "", useReport =
   const [notice, setNotice] = useState<{ scope: object; text: string }>();
   const [route, setSelection] = useViewState('activityBrowse', null);
   const [query, setQuery] = useState(route?.query);
-  const selection = route && query !== undefined ? { ...route, query } : route;
+  const selection = searchSelection(route, query);
   const navigation = useViewNavigation();
   const resolved = useMemo(() => parseActivityRange(range, today), [range, today]);
   const wire = useReport(client, resolved, selection, { sources: workflowSources, enabled: hold === undefined && !resolved.refusal, attempt });

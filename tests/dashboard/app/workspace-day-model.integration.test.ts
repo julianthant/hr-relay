@@ -38,14 +38,19 @@ function observedClient(origin: string, read: (url: URL, forward: () => Promise<
 
 function openAnalytics(search: string) {
   return act(async () => {
-    const current = window.history.state;
+    const current: unknown = window.history.state;
     assert.ok(current && typeof current === "object");
-    const cursor = Reflect.get(current, "hrDashboardRouteCursor");
-    assert.equal(typeof cursor, "number");
-    const next = { ...current, hrDashboardRouteCursor: Number(cursor) + 1 };
+    const cursor: unknown = Reflect.get(current, "hrDashboardRouteCursor");
+    assert.ok(typeof cursor === "number");
+    const next = { ...current, hrDashboardRouteCursor: cursor + 1 };
     window.history.pushState(next, "", `/${search}`);
     window.dispatchEvent(new PopStateEvent("popstate", { state: next }));
   });
+}
+
+async function readFixtureClock(client: DashboardClient) {
+  assert.equal((await client.readProfileSession()).state, "active");
+  return (await client.bootstrap()).serverClock;
 }
 
 const queueOptions = () => document.querySelector<HTMLButtonElement>('header[aria-label="Queue header"] button[aria-label^="Options"]');
@@ -76,7 +81,7 @@ function retry() {
 
 it("holds implicit Today through a failed wake and accepts one visible Retry", async () => {
   const relay = await world.open(undefined, "2026-12-22T08:30:00.000Z");
-  const { serverClock } = await relay.client.bootstrap();
+  const serverClock = await readFixtureClock(relay.client);
   const oldInstant = new Date(Date.parse(serverClock.now) - 86_400_000).toISOString();
   const oldDay = serverLocalDay({ ...serverClock, now: oldInstant }), today = serverLocalDay(serverClock);
   assert.notEqual(oldDay, today);
@@ -117,9 +122,9 @@ it("holds implicit Today through a failed wake and accepts one visible Retry", a
   assert.equal(columns.getAttribute("aria-hidden"), "true");
   assert.equal(columns.hasAttribute("inert"), true);
   assert.equal(calendar.isConnected, false);
-  assert.equal(dateMenu(), null);
-  assert.equal(document.querySelector('[role="menu"][aria-label="Queue options"]'), null);
-  assert.equal(queueOptions(), null);
+  assert.ok(dateMenu() === null);
+  assert.ok(document.querySelector('[role="menu"][aria-label="Queue options"]') === null);
+  assert.ok(queueOptions() === null);
   assert.equal(new URLSearchParams(window.location.search).has("day"), false);
   for (const key of ["j", "k", "n", "r"]) {
     const event = new KeyboardEvent("keydown", { key, bubbles: true, cancelable: true });
@@ -129,14 +134,14 @@ it("holds implicit Today through a failed wake and accepts one visible Retry", a
   failWake.resolve();
   const button = await relay.waitFor(retry, "Retry for the refused date");
   assert.equal(columns.getAttribute("aria-hidden"), "true");
-  assert.equal(queueOptions(), null);
-  assert.equal(dateMenu(), null);
+  assert.ok(queueOptions() === null);
+  assert.ok(dateMenu() === null);
   assert.equal(recoveredReads, 1);
   assert.equal(readDays.includes(`dashboard-day:${today}`), false);
   await show("hidden");
   await act(async () => button.click());
   assert.equal(recoveredReads, 1);
-  assert.equal(retry(), button);
+  assert.ok(retry() === button);
 
   await show("visible");
   const repeated = await relay.waitFor(retry, "Retry after another refused wake");
@@ -144,11 +149,11 @@ it("holds implicit Today through a failed wake and accepts one visible Retry", a
   await act(async () => repeated.click());
   await relay.waitFor(() => columns.getAttribute("aria-hidden") === null && readDays.includes(`dashboard-day:${today}`) || undefined, "Queue on the confirmed day");
   assert.equal(recoveredReads, 3);
-  assert.equal(document.querySelector(".dashboard-panel-columns"), columns);
+  assert.ok(document.querySelector(".dashboard-panel-columns") === columns);
   assert.ok(queueOptions());
-  assert.equal(dateMenu(), null);
+  assert.ok(dateMenu() === null);
   assert.equal(new URLSearchParams(window.location.search).has("day"), false);
-  assert.equal(retry(), undefined);
+  assert.ok(retry() === undefined);
   assert.equal(readDays.filter(day => day === `dashboard-day:${today}`).length, 1);
   assert.deepEqual(reportEnds, []);
   await openAnalytics("?settings=activity");
@@ -162,7 +167,7 @@ it("holds implicit Today through a failed wake and accepts one visible Retry", a
 
 it("coalesces terminal day updates into one visible Analytics population and browse refresh", async () => {
   const relay = await world.open();
-  const { serverClock } = await relay.client.bootstrap();
+  const serverClock = await readFixtureClock(relay.client);
   const day = serverLocalDay(serverClock);
   const show = visibility();
   const population: { from: string | null; to: string | null; shown: DocumentVisibilityState }[] = [];
@@ -202,7 +207,7 @@ it("coalesces terminal day updates into one visible Analytics population and bro
   await relay.waitFor(() => browse.length === 2 && results.getAttribute("aria-busy") === null || undefined, "refreshed Analytics browse");
   assert.deepEqual(population, [{ from: day, to: day, shown: "visible" }, { from: day, to: day, shown: "visible" }]);
   assert.deepEqual(browse, ["visible", "visible"]);
-  assert.equal(results.querySelector('[role="alert"]'), null);
+  assert.ok(results.querySelector('[role="alert"]') === null);
   assert.deepEqual(relay.stored.runs().map(run => run.runId), runs);
   assert.equal(relay.stored.writeIntents(), 0);
   assert.deepEqual(relay.stored.writeAttempts(), []);
@@ -210,7 +215,7 @@ it("coalesces terminal day updates into one visible Analytics population and bro
 
 it.each(["default", "explicit"] as const)("keeps the active Analytics search when the date check holds the %s range", async range => {
   const relay = await world.open(undefined, "2026-12-22T18:30:00.000Z");
-  const { serverClock } = await relay.client.bootstrap();
+  const serverClock = await readFixtureClock(relay.client);
   const day = serverLocalDay(serverClock);
   const show = visibility();
   const pendingDate = Promise.withResolvers<"refuse" | "continue">();
@@ -272,7 +277,7 @@ it.each(["default", "explicit"] as const)("keeps the active Analytics search whe
   await relay.waitFor(() => dateReads === 1 || undefined, "the held date read");
 
   if (range === "default") {
-    assert.equal(search(), undefined);
+    assert.ok(search() === undefined);
     assert.equal(population.length, populationBefore);
     assert.equal(queries.length, browsesBefore);
     pendingDate.resolve("refuse");
@@ -282,7 +287,7 @@ it.each(["default", "explicit"] as const)("keeps the active Analytics search whe
     assert.equal(dateReads, 2);
   } else {
     assert.equal(search()?.value, first);
-    assert.equal(retry(), undefined);
+    assert.ok(retry() === undefined);
     await relay.waitFor(() => queries.length > browsesBefore && region()?.getAttribute("aria-busy") === null || undefined,
       "the explicit range to finish while the date is held");
     assert.equal(dateReads, 1);
