@@ -37,7 +37,7 @@ function subscribeToWindowVisibility(changed: () => void): () => void {
 function windowHidden(): boolean { return document.visibilityState === "hidden"; }
 
 export function useCaptureReadsSuspended(): boolean {
-  return useSyncExternalStore(subscribeToWindowVisibility, windowHidden);
+  return useSyncExternalStore(subscribeToWindowVisibility, windowHidden, () => true);
 }
 
 

@@ -93,7 +93,7 @@ describe("the logs of a separations dry run", () => {
       delayReply = false;
       await act(async () => { reply.resolve(); });
       assert.equal(requests.length, scheduled);
-      assert.equal(picture(), null);
+      assert.equal(picture() === null, true);
       await show("visible");
       const accepted = await relay.waitFor(() => requests.slice(scheduled).some(request => request.path === unfinished.path && request.status === 200)
         ? picture() : undefined, "the capture after the window returns");
