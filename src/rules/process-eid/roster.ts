@@ -15,6 +15,8 @@ function text(value: unknown): string {
 
 function emptyEidMarker(value: string) { return !value || /^(?:pending|requested|not\s*found|n\/?a|new)$/iu.test(value); }
 
+export class ProcessEidRosterLimitError extends Error {}
+
 function captureRows(bounds: readonly SchemaBoundCanonicalValue[]) {
   if (!bounds.length) throw new Error("Select a roster from Spreadsheets");
   const captured = bounds.flatMap(bound => {
@@ -29,8 +31,9 @@ function captureRows(bounds: readonly SchemaBoundCanonicalValue[]) {
         workbookVersion: snapshot.version, sheetId: match.sheetId, rowId: match.rowId, sheet: sheet.name, sourceOrder: index + 1 }, values: match.values };
     });
   });
-  if ((captured.length + 1) * PROCESS_EID_RESULT_COLUMNS.length > MAX_WORKBOOK_TABLE_CELLS) {
-    throw new Error("Process EID results workbook exceeds the cell limit. Split the roster into smaller runs.");
+  const limit = Math.floor(MAX_WORKBOOK_TABLE_CELLS / PROCESS_EID_RESULT_COLUMNS.length) - 1;
+  if (captured.length > limit) {
+    throw new ProcessEidRosterLimitError(`The roster has ${captured.length.toLocaleString("en-US")} rows. The results workbook limit is ${limit.toLocaleString("en-US")} rows.`);
   }
   captured.forEach((row, index) => { row.binding.sourceOrder = index + 1; });
   const identities = captured.map(row => canonicalJsonStringify([row.binding.sourceDigest, row.binding.sheetId, row.binding.rowId]));
