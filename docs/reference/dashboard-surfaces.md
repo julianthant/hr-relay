@@ -1322,8 +1322,10 @@ from incoming links and never writes it into history.
 Runs history, Workflows and Assistant start on the last seven Pacific calendar days. Each section
 has 7d and 30d controls and a dates menu for those periods, Last 90 days and Custom date.
 Start and End belong to that section. Its displayed dates identify the results during a change.
-Invalid drafts leave the applied dates in place. A future link shows the dates for correction and
-sends no read for those dates. The clock check holds only sections following the served day.
+Invalid drafts leave the applied dates in place. A future section range shows the dates for
+correction and sends no read for those dates. A direct filtered report link without a section
+origin keeps its explicit valid interval even when it extends beyond the served day.
+The clock check holds only sections following the served day.
 Those sections share one notice and a single Retry if the check fails.
 
 An `activity=from..to` link sets all three periods. After an edit, `activity` sets Runs and

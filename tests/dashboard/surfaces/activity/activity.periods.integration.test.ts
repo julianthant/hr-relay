@@ -208,11 +208,11 @@ it.each(["pending", "failed"] as const)("holds only the default dates while the 
   try {
     const { relay, reads } = await routedAnalytics({ activityPeriods: { workflows: "2026-02-08..2026-03-09", assistant: "" } }, false, checking);
     await relay.waitFor(() => section("Workflows").textContent?.includes("No finished runs") || undefined, "fixed month");
-    assert.equal(document.querySelector('[aria-label="Runs history"]'), null);
-    assert.equal(document.querySelector('[aria-label="Assistant"]'), null);
+    assert.ok(document.querySelector('[aria-label="Runs history"]') === null);
+    assert.ok(document.querySelector('[aria-label="Assistant"]') === null);
     assert.deepEqual(reads, [monthRead]);
     if (checking === "failed") {
-      const retries = buttonsIn(document).filter(button => button.textContent === "Retry");
+      const retries = buttonsIn(document).filter(button => (button.getAttribute("aria-label") ?? button.textContent) === "Retry");
       assert.equal(retries.length, 1);
       await act(async () => retries[0].click());
       await relay.waitFor(() => section("Assistant").textContent?.includes("No assistant use") || undefined, "date retry");

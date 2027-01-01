@@ -1,9 +1,9 @@
-import { useCallback, useEffect, useMemo, useState, useSyncExternalStore } from "react";
+import { useCallback, useMemo, useState, useSyncExternalStore } from "react";
 import type { DashboardClient } from "../client/index.js";
 import type { ActivityDateRange } from "../surfaces/activity/activity-model.js";
 import { dashboardVisible, subscribeDashboardVisibility } from "./served-clock.js";
 import { subscribeRunData } from "./run-data-changes.js";
-import { useSettingsRead, type SettingsReadInvalidation } from "./settings-read-model.js";
+import { useSettingsRead, type RetainedRead, type SettingsReadInvalidation } from "./settings-read-model.js";
 import type { ActivityRange } from "./activity-wiring-adapter.js";
 import type { ActivityPopulationSelection } from "../../models/dashboard/activity.js";
 import { ERROR_CATALOG } from "../../models/failures/error-catalog.js";
@@ -16,15 +16,18 @@ export type Slot = PeriodRequest & { enabled: boolean };
 const key = (range: ActivityDateRange) => range.from + ":" + range.to;
 const inactive = { from: "", to: "", enabled: false, attempt: 0 };
 
+function activeKey(range?: PeriodRequest) {
+  return range && !range.waiting && !range.refusal ? key(range) : "";
+}
+
 export function useSlots(primary: Slot, periods?: { workflows: PeriodRequest; assistant: PeriodRequest }) {
   const [previous, setPrevious] = useState(["", ""]);
-  const workflows = periods ? { ...periods.workflows, enabled: !periods.workflows.waiting && !periods.workflows.refusal } : primary;
+  const workflows = periods ? { ...periods.workflows, enabled: !!activeKey(periods.workflows) } : primary;
   const needed = new Map<string, Slot>();
   for (const range of [primary, workflows]) {
     if (range.enabled) needed.set(key(range), range);
   }
-  const usage = periods?.assistant;
-  const assistant = usage && !usage.waiting && !usage.refusal ? key(usage) : "";
+  const assistant = activeKey(periods?.assistant);
   const keys = previous.map(value => needed.has(value) ? value : "");
   for (const value of needed.keys()) {
     if (!keys.includes(value)) keys[keys.indexOf("")] = value;
@@ -41,57 +44,78 @@ export function useActivityRead<Value>(client: ActivityClient | undefined, name:
   const resource = useSettingsRead<Value>(client ?? unavailableActivityClient, name, { invalidation });
   return { resource, read: useSyncExternalStore(resource.subscribe, resource.snapshot, resource.snapshot), reset: resource.stale() };
 }
+function isRefused(read: RetainedRead<unknown>) {
+  return read.state === "failed" || read.state === "loading" && !!read.refusal;
+}
+
 function useSummary(client: ActivityClient | undefined, range: PeriodRequest | undefined) {
   const { from, to, attempt } = range ?? inactive;
   const active = range ? client : undefined;
   const resource = useSettingsRead<ReturnType<typeof projectAssistantUsage>>(client ?? unavailableActivityClient, "activity-usage:" + key(range ?? inactive), { invalidation: "retain-deferred" });
-  useEffect(() => () => resource.reset(), [resource]);
+  const subscribe = useCallback((notify: () => void) => {
+    const unsubscribe = resource.subscribe(notify);
+    return () => {
+      unsubscribe();
+      resource.reset();
+    };
+  }, [resource]);
   const reset = resource.stale();
   const shown = useSyncExternalStore(subscribeDashboardVisibility, dashboardVisible, dashboardVisible);
-  const revision = useMemo(() => ({ from, to, version: 0 }), [from, to, resource]);
+  const revision = useMemo(() => ({ from, to, version: 0, attempt }), [from, to, attempt]);
   const listen = useCallback((notify: () => void) => {
     if (!active?.activityReport) return () => undefined;
-    const unsubscribe = resource.subscribe(notify);
-    const stop = subscribeRunData(active, revision, () => resource.invalidate());
+    const stop = subscribeRunData(active, revision, () => {
+      resource.invalidate();
+      notify();
+    });
     const controller = new AbortController();
     const current = () => !controller.signal.aborted && dashboardVisible() && resource.stale() === reset;
     if (shown && resource.snapshot().state !== "loaded") queueMicrotask(() => {
       if (!current() || !active.activityReport) return;
       const report = active.activityReport;
-      void resource.read(async signal => projectAssistantUsage(await report(from, to, signal)),
+      void resource.read(async signal => projectAssistantUsage(await report(revision.from, revision.to, signal)),
         "DASHBOARD_READ_FAILED", undefined, { signal: controller.signal, current }).then(() => undefined, () => resource.snapshot());
     });
     return () => {
-      unsubscribe();
       controller.abort();
       stop();
     };
-  }, [active, resource, revision, from, to, reset, attempt, shown]);
-  const read = useSyncExternalStore(listen, resource.snapshot, resource.snapshot);
-  const failed = !active?.activityReport || read.state === "failed" || read.state === "loading" && !!read.refusal;
+  }, [active, resource, revision, reset, shown]);
+  const read = useSyncExternalStore(subscribe, resource.snapshot, resource.snapshot);
+  useSyncExternalStore(listen, resource.stale, resource.stale);
+  const failed = !active?.activityReport || isRefused(read);
   return { failed, reading: !failed && read.state !== "loaded", owner: resource, assistant: failed ? undefined : read.value };
 }
 
 export function useAssistantUsage(client: ActivityClient | undefined, range?: PeriodRequest, population?: ActivityRange) {
   const shared = population?.request.enabled ? population : undefined;
-  const separate = range && !range.waiting && !range.refusal && !shared ? range : undefined;
+  const separate = !shared && activeKey(range) ? range : undefined;
   const summary = useSummary(client, separate);
   const result = shared ? {
-    failed: !client || !!shared.refusal, reading: shared.base.state === "loading", owner: shared.resource,
+    failed: !client || !!shared.refusal, reading: populationReading(shared), owner: shared.resource,
     assistant: shared.selection && !shared.refusal ? projectAssistantUsage(shared.selection.report) : undefined,
   } : summary;
   return { ...result, usage: range && result.assistant ? { range, assistant: result.assistant } : undefined };
 }
 
+function populationReading(range: ActivityRange) {
+  return range.request.enabled && !!range.request.client && (range.base.state === "idle" || range.base.state === "loading");
+}
+
+function canHold(range: ActivityRange, owner?: ActivityRange["owner"]) {
+  return range.request.enabled && !range.refusal && owner?.every((part, index) => part === range.owner[index]);
+}
+
 export function useReportData(range: ActivityRange, history?: ActivityPopulationSelection, summary = true) {
   const [last, setLast] = useState<{ owner: ActivityRange["owner"]; selection: ActivityPopulationSelection }>();
   const current = history ?? range.selection;
-  const held = summary && range.request.enabled && !range.refusal && last?.owner.every((part, index) => part === range.owner[index]) ? last : undefined;
-  const next = summary && current && range.base.state === "loaded" && current !== held?.selection ? { owner: range.owner, selection: current } : held;
+  const held = summary && canHold(range, last?.owner) ? last : undefined;
+  const settled = summary && range.base.state === "loaded" ? current : undefined;
+  const next = settled && settled !== held?.selection ? { owner: range.owner, selection: settled } : held;
   if (next !== last) setLast(next);
-  const displayed = range.refusal && summary ? undefined : current ?? held?.selection;
+  const displayed = current ?? held?.selection;
   const projected = useMemo(() => displayed && projectActivityPopulation(displayed), [displayed]);
-  return { data: activityData(range, projected, summary), owner: range.resource, reading: range.request.enabled && !!range.request.client && range.base.state === "loading", blocked: range.base.state !== "loaded" };
+  return { data: activityData(range, projected, summary), owner: range.resource, reading: populationReading(range), blocked: range.base.state !== "loaded" };
 }
 function activityData(range: ActivityRange, projected: ReturnType<typeof projectActivityPopulation> | undefined, summary: boolean): ActivityViewState {
   const { refusal, request: { client, enabled } } = range;

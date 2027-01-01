@@ -155,6 +155,10 @@ function exportRange(range: ActivityPeriod["range"], loaded?: ActivitySummary) {
   return range.refusal ? undefined : loaded?.range ?? range;
 }
 
+function dateNotice(period: Periods, drilling: boolean) {
+  return period.hold ?? (!drilling && (period.workflows?.hold ?? period.assistant?.hold));
+}
+
 export function ActivityView({ data, period, browsing, onExport, onRetry, notice, exportNotice, pending = false, reading = false, blocked = false }: {
   data: ActivityViewState; period: Periods; browsing?: ActivityBrowsing; onRetry?: () => void;
   onExport?: (format: "csv" | "xlsx") => void | Promise<void>; notice?: string; exportNotice?: string;
@@ -167,14 +171,15 @@ export function ActivityView({ data, period, browsing, onExport, onRetry, notice
   const csv = useCsvExport(data, canExportReport(data, range, reading || pending, blocked) ? onExport : undefined);
   const target = browseTarget(loaded, browsing);
   const primary = { data, reading, blocked, owner: browsing?.owner };
+  const drilling = !!browsing?.selection;
   return <section aria-label="Analytics report" className="flex min-w-0 flex-col gap-[var(--ds-space-page-heading-content)] settings-reference-page settings-data-section text-ui-primary">
     {target ? <ActivityBreadcrumbs report={target.report} selection={target.selection} onSelection={target.onSelection} browse={browsing?.browse} /> :
       <PageHeading title="Analytics" actions={<ExportReport csv={csv} range={exportRange(range, loaded)} />} />}
     <ReportNotices exportFailure={csv.error ?? (loaded ? exportNotice : undefined)} />
     <div className="analytics-sections grid min-w-0 gap-9">
-      {period.hold ?? (!browsing?.selection && (period.workflows?.hold ?? period.assistant?.hold))}
+      {dateNotice(period, drilling)}
       <SectionResults filters={filters} results={results} name="Runs" period={{ ...period, onRetry }} result={primary} browsing={browsing} pending={pending} notice={notice} />
-      {!browsing?.selection && <SecondarySections filters={filters} period={{ ...period, onRetry }} primary={primary} results={results} browsing={browsing} />}
+      {!drilling && <SecondarySections filters={filters} period={{ ...period, onRetry }} primary={primary} results={results} browsing={browsing} />}
     </div>
   </section>;
 }

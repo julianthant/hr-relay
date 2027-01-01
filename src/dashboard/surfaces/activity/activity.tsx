@@ -32,17 +32,24 @@ function currentBrowse(wire: ActivityReportWiring) {
   return wire.browse ?? (wire.authoritativeBrowse ? null : undefined);
 }
 
+function missingCalendar(refusal: string | undefined, today: string) {
+  return refusal && parseActivityRange("", today).refusal;
+}
+
+function allWaiting(periods: ReturnType<typeof usePeriods>, drilling: boolean) {
+  return drilling || periods.workflows.waiting && periods.assistant.waiting;
+}
+
 export function ActivityReport({ range, onRange, routed = false, hold, client, today = "", useReport = useActivityWiring, workflowSources = WORKFLOW_SOURCES }: {
   range: string; onRange: ChangeRange; routed?: boolean; hold?: ReactNode; client?: ActivityClient; today?: string; useReport?: ActivityReportHook; workflowSources?: WorkflowSourcePolicy
 }) {
-  const periods = usePeriods(range, today, onRange, routed, hold !== undefined);
+  const periods = usePeriods(range, today, onRange, { routed, checking: hold !== undefined });
   const [notice, setNotice] = useState<{ scope: object; text: string }>();
   const { selection, setSelection, setQuery } = useBrowseSelection();
   const navigation = useViewNavigation();
-  const value = selection && periods.origin ? periods.origin.period : range;
-  const request = periods.resolve(value);
+  const { source: origin, request, enabled } = periods.primary(!!selection);
   const resolved = useMemo(() => ({ from: request.from, to: request.to, refusal: request.refusal }), [request.from, request.to, request.refusal]);
-  const wire = useReport(client, resolved, selection, { sources: workflowSources, enabled: !resolved.refusal && !request.waiting, attempt: request.attempt, periods });
+  const wire = useReport(client, resolved, selection, { sources: workflowSources, enabled, attempt: request.attempt, periods });
   const scope = useMemo(() => ({ client, owner: wire.owner, from: resolved.from, to: resolved.to }), [client, wire.owner, resolved.from, resolved.to]);
   const select = (section: "Runs" | "Workflows"): ActivitySelectionHandler => (next, mode = "push") => {
     const ready = section === "Workflows" && wire.workflows ? !wire.workflows.blocked : wire.exportReady;
@@ -74,8 +81,8 @@ export function ActivityReport({ range, onRange, routed = false, hold, client, t
     }, error => setNotice({ scope, text: exportFailureText(error) }));
   };
   const badRange = { state: "unavailable" as const, reason: "Choose a valid date range" };
-  if (request.waiting && (selection || periods.workflows.waiting && periods.assistant.waiting)) return <>{hold}</>;
-  if (resolved.refusal && parseActivityRange("", today).refusal) {
+  if (request.waiting && allWaiting(periods, !!selection)) return <>{hold}</>;
+  if (missingCalendar(resolved.refusal, today)) {
     return <section aria-label="Analytics report" className="flex min-w-0 flex-col gap-[var(--ds-space-page-heading-content)] settings-reference-page settings-data-section">
       <PageHeading title="Analytics" />
       <FailureNotice form="row" sentence={badRange.reason} />
@@ -86,7 +93,7 @@ export function ActivityReport({ range, onRange, routed = false, hold, client, t
     onRange: (next: ActivityDateRange) => {
       if (section === "Runs") setNotice(undefined);
       if (selection && !routed) select("Runs")(null);
-      periods.change(selection && periods.origin ? periods.origin.section : section, next);
+      periods.change(origin?.section ?? section, next);
     },
   });
   const period = { ...periodFor("Runs", request),

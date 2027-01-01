@@ -46,7 +46,8 @@ function useActivityRange(client: ActivityClient | undefined, range: Slot) {
     const kept = keptActivityRanges.get(activeClient, owner, rangeKey)?.value;
     if (kept !== undefined && resource.snapshot().value !== kept.selection) resource.accept(kept.selection);
     if (kept !== undefined && kept.readVersion === version && systemClock.monotonicMs() - kept.readAt < kept.lifetimeMs) return;
-    if (resource.snapshot().state === "loaded") return resource.invalidate();
+    const state = resource.snapshot().state;
+    if (state === "loaded" || state === "failed") return resource.invalidate();
     if (!shown) return;
     const controller = new AbortController();
     const current = () => !controller.signal.aborted && dashboardVisible() && revision.version === version && resource.stale() === reset;

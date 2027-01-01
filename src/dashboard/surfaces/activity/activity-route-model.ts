@@ -6,17 +6,22 @@ export type Section = "Runs" | "Workflows" | "Assistant";
 type Ranges = NonNullable<ViewRoute["activityPeriods"]>;
 export type ChangeRange = (range: string, periods: Ranges) => void;
 
-export function usePeriods(range: string, today: string, onRange: ChangeRange, routed: boolean, checking: boolean) {
+export function usePeriods(range: string, today: string, onRange: ChangeRange, { routed, checking }: { routed: boolean; checking: boolean }) {
   const [choices, setChoices] = useViewState("activityPeriods", undefined);
   const [origin, setOrigin] = useViewState("activityOrigin", undefined);
   const [attempts, setAttempts] = useState<Record<string, number>>({});
   const missingDay = parseActivityRange("", today).refusal;
   const values = choices ?? { workflows: range, assistant: range };
-  const resolve = (value: string) => {
+  const resolve = (value: string, directBrowse = false) => {
     const parsed = parseActivityRange(value, today);
     const dates = parsed.refusal ? { from: "", to: "", refusal: parsed.refusal }
-      : missingDay || parsed.to > today ? { ...parsed, refusal: "Choose a valid date range" } : parsed;
+      : missingDay || (!directBrowse && parsed.to > today) ? { ...parsed, refusal: "Choose a valid date range" } : parsed;
     return { ...dates, waiting: checking && value === "", attempt: attempts[activityRangeValue(dates)] ?? 0 };
+  };
+  const primary = (drilling: boolean) => {
+    const source = drilling ? origin : undefined;
+    const request = resolve(source?.period ?? range, drilling && !source);
+    return { source, request, enabled: !request.refusal && !request.waiting };
   };
   const retry = (dates: ActivityDateRange) => () => {
     const key = activityRangeValue(dates);
@@ -29,7 +34,7 @@ export function usePeriods(range: string, today: string, onRange: ChangeRange, r
     if (!routed) setChoices(periods);
     if (routed || section === "Runs") onRange(section === "Runs" ? value : range, periods);
   };
-  return { origin, setOrigin, resolve, retry, change, workflows: resolve(values.workflows), assistant: resolve(values.assistant) };
+  return { origin, setOrigin, primary, retry, change, workflows: resolve(values.workflows), assistant: resolve(values.assistant) };
 }
 
 export function useBrowseSelection() {
