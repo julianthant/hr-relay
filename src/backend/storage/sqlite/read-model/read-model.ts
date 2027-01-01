@@ -13,7 +13,7 @@ export interface ReadModel {
   position(): ModelPosition;
   body(view: ViewKey): ReadyBody | undefined;
   whenAt(seq: number, signal: AbortSignal): Promise<void>;
-  open(view: ViewKey, signal: AbortSignal, queue?: QueueInput): Promise<string>;
+  open(view: ViewKey, signal: AbortSignal, queue?: QueueInput, onIssued?: (request: number) => void): Promise<string>;
 }
 
 const runFacts = new WeakMap<ReadModel, string>();
@@ -25,6 +25,8 @@ export function setRunViewFacts(model: ReadModel, facts: string): void {
 type RequestBody = { readonly kind: "model-tick" } | { readonly kind: "model-release"; readonly key: ViewKey; readonly openId: number }
   | { readonly kind: "model-open"; readonly reopen?: number; readonly key: ViewKey; readonly queue?: QueueInput };
 type Refusals = ReadonlyMap<number, RefusalCause>;
+type OpenObserver = ((request: number) => void) | undefined;
+type HeldOpen = { request: number; readonly onIssued: OpenObserver };
 interface Host {
   position: ModelPosition;
   degradedBy?: RefusalCause | undefined;
@@ -33,7 +35,7 @@ interface Host {
   acknowledged: number;
   readonly bodies: ReturnType<typeof createModelBodyCache<ReadyBody>>;
   readonly pending: Set<(refused?: Refusals) => void>;
-  readonly opens: Map<ViewKey, Map<number, number>>;
+  readonly opens: Map<ViewKey, Map<number, HeldOpen>>;
   readonly facts: () => string | undefined;
   readonly send: (request: ModelRequest) => void;
 }
@@ -46,10 +48,15 @@ function bodyOf(host: Host, view: ViewKey): ReadyBody | undefined {
 }
 
 function issue(host: Host, request: RequestBody): number {
-  host.issued += 1;
+  const issued = ++host.issued;
+  const open = request.kind === "model-open" ? host.opens.get(request.key)?.get(request.reopen ?? issued) : undefined;
+  if (open !== undefined) {
+    open.request = issued;
+    open.onIssued?.(issued);
+  }
   const facts = request.kind === "model-open" && request.key.startsWith("run-") ? host.facts() : undefined;
-  host.send({ ...request, request: host.issued, ...(facts === undefined ? {} : { facts }) });
-  return host.issued;
+  host.send({ ...request, request: issued, ...(facts === undefined ? {} : { facts }) });
+  return issued;
 }
 
 function wait<Value>(host: Host, read: (request: number) => Value | undefined, signal: AbortSignal, request: RequestBody): Promise<Value> {
@@ -67,7 +74,7 @@ function wait<Value>(host: Host, read: (request: number) => Value | undefined, s
         reject(new DashboardReadModelError(cause === undefined ? undefined : new ModelRefusalError(cause)));
         return;
       }
-      const current = request.kind === "model-open" ? host.opens.get(request.key)?.get(mine) : mine;
+      const current = request.kind === "model-open" ? host.opens.get(request.key)?.get(mine)?.request : mine;
       const value = current === undefined ? undefined : read(current);
       if (value !== undefined) { finish(); resolve(value); }
     };
@@ -95,12 +102,14 @@ function openRequest(host: Host, key: ViewKey, reopen?: number): RequestBody {
   return { kind: "model-open", key, ...(reopen === undefined ? {} : { reopen }), ...(queue === undefined ? {} : { queue }) };
 }
 
-function openView(host: Host, key: ViewKey, signal: AbortSignal, queue?: QueueInput): Promise<string> {
+function openView(host: Host, key: ViewKey, signal: AbortSignal, { queue, onIssued }: {
+  queue: QueueInput | undefined; onIssued: OpenObserver;
+}): Promise<string> {
   if (!signal.aborted && host.position.state !== "degraded") {
     if (queue !== undefined) host.queue = queue;
     const token = host.issued + 1;
-    const opens = host.opens.get(key) ?? new Map<number, number>();
-    opens.set(token, token);
+    const opens = host.opens.get(key) ?? new Map<number, HeldOpen>();
+    opens.set(token, { request: token, onIssued });
     host.opens.set(key, opens);
     signal.addEventListener("abort", () => { release(host, key, token); }, { once: true });
   }
@@ -110,7 +119,7 @@ function openView(host: Host, key: ViewKey, signal: AbortSignal, queue?: QueueIn
 function refuseOpens(host: Host, { key, cause }: ViewRefusal, acknowledged: number, refused: Map<number, RefusalCause>): void {
   const opens = host.opens.get(key);
   if (opens === undefined) return;
-  for (const [token, request] of opens) {
+  for (const [token, { request }] of opens) {
     if (request > acknowledged) continue;
     refused.set(token, cause);
     opens.delete(token);
@@ -139,7 +148,7 @@ function publish(host: Host, frame: ModelFrame): void {
 
 function reopen(host: Host): void {
   for (const [key, opens] of host.opens) {
-    for (const token of opens.keys()) opens.set(token, issue(host, openRequest(host, key, token)));
+    for (const token of opens.keys()) issue(host, openRequest(host, key, token));
   }
 }
 
@@ -151,7 +160,7 @@ export function createReadModel(send: (request: ModelRequest) => void, maxBodyBy
     body: (view: ViewKey) => bodyOf(host, view),
     whenAt: (seq: number, signal: AbortSignal) => wait(host, () => host.position.state === "live" && host.position.seq >= seq ? true : undefined,
       signal, { kind: "model-tick" }).then(() => undefined),
-    open: (key: ViewKey, signal: AbortSignal, queue?: QueueInput) => openView(host, key, signal, queue),
+    open: (key: ViewKey, signal: AbortSignal, queue?: QueueInput, onIssued?: OpenObserver) => openView(host, key, signal, { queue, onIssued }),
   });
   return { readModel, publish: (frame: ModelFrame) => { publish(host, frame); }, reopen: () => { reopen(host); }, tick: () => { issue(host, { kind: "model-tick" }); } };
 }
