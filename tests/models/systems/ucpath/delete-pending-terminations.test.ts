@@ -30,6 +30,7 @@ const SWEEP_TARGET = { emplId: EID, expectedName: NAME, observedSet: EMPTY_SET }
 
 describe("ucpath termination verdicts", () => {
   const { completion, proofEffect } = UcpathDeletePendingTerminations.writeSafety;
+  assert.ok(proofEffect);
   const protectedRow = row({ transactionId: "T002197996", approvalStatus: "Approved" });
   const onlyProtected = { ...SWEEP_TARGET, observedSet: { ...EMPTY_SET, protected: [protectedRow] } };
   const pending = { ...onlyProtected, observedSet: { ...onlyProtected.observedSet, eligible: [row()] } };
