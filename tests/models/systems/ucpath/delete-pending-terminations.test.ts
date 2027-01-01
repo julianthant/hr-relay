@@ -5,10 +5,11 @@ import { describe,it } from "vitest";
 import {
   UcpathDeletePendingTerminations,
   ucpathPendingSweepIdempotencyKey,
+  ucpathPendingTransactionSetDigest,
   ucpathPersonSweepIdempotencyKey,
 } from "../../../../src/models/systems/ucpath/delete-pending-terminations.js";
 
-import { EidSchema,IsoInstantSchema } from "../../../../src/rules/identity/ids.js";
+import { EidSchema, IsoInstantSchema } from "../../../../src/rules/identity/ids.js";
 
 const EID = EidSchema.parse("10203262");
 const NAME = "Droli Clauldoa";
@@ -28,11 +29,32 @@ const EMPTY_SET = {
 const SWEEP_TARGET = { emplId: EID, expectedName: NAME, observedSet: EMPTY_SET };
 
 describe("ucpath termination verdicts", () => {
-  it.each([["none", true], ["T002209631", false], ["T002209631,T002209999", false]])("clearing %s needs no write: %s", (selectedTransactionIds, expected) => {
-    const { completion } = UcpathDeletePendingTerminations.writeSafety;
-    const proof = completion.proofSchema.parse({ ...UcpathDeletePendingTerminations.example.cleared, selectedTransactionIds });
-    assert.ok(completion.noWriteNeeded);
-    assert.equal(completion.noWriteNeeded(proof), expected);
+  const { completion, proofEffect } = UcpathDeletePendingTerminations.writeSafety;
+  const protectedRow = row({ transactionId: "T002197996", approvalStatus: "Approved" });
+  const onlyProtected = { ...SWEEP_TARGET, observedSet: { ...EMPTY_SET, protected: [protectedRow] } };
+  const pending = { ...onlyProtected, observedSet: { ...onlyProtected.observedSet, eligible: [row()] } };
+  const proof = completion.proofSchema.parse({ ...UcpathDeletePendingTerminations.example.cleared, emplId: EID,
+    protectedTransactionIds: protectedRow.transactionId, setDigest: ucpathPendingTransactionSetDigest(onlyProtected.observedSet) });
+
+  it("distinguishes a matching no-write observation from a matching completed sweep", () => {
+    assert.equal(proofEffect(onlyProtected, proof), "no-write");
+    assert.equal(proofEffect(pending, completion.proofSchema.parse({ ...proof,
+      setDigest: ucpathPendingTransactionSetDigest(pending.observedSet), selectedTransactionIds: row().transactionId })), "possible-write");
+  });
+
+  it.each([
+    { field: "different employee", changed: { emplId: "10000000" } },
+    { field: "different set digest", changed: { setDigest: "f".repeat(64) } },
+    { field: "missing protected row", changed: { protectedTransactionIds: "none" } },
+    { field: "different protected row", changed: { protectedTransactionIds: "T002209999" } },
+    { field: "different selected row", changed: { selectedTransactionIds: "T002209999" } },
+  ])("refuses the otherwise valid proof with $field", ({ changed }) => {
+    assert.equal(proofEffect(onlyProtected, completion.proofSchema.parse({ ...proof, ...changed })), "mismatch");
+  });
+
+  it("refuses a none observation even with the requested digest when the set has eligible rows", () => {
+    const wrong = completion.proofSchema.parse({ ...proof, setDigest: ucpathPendingTransactionSetDigest(pending.observedSet) });
+    assert.equal(proofEffect(pending, wrong), "mismatch");
   });
 
   it("keeps the person-only sweep key retired on the live exact-set contract", () => {
