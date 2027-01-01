@@ -76,11 +76,9 @@ export async function acquireLifetimeLockAfterShutdownBackup(port: number, wait:
     try { return await wait.acquire(port); }
     catch (error) {
       if (!(error instanceof RuntimeAlreadyRunningError) || wait.nowMs() >= deadline) throw error;
-      if (!wait.backupPending()) {
-        if (announced && !await wait.backendListening() && wait.nowMs() < deadline) return wait.acquire(port);
-        throw error;
-      }
-      if (await wait.backendListening()) throw error;
+      const pending = wait.backupPending();
+      if (!pending && announced && !await wait.backendListening() && wait.nowMs() < deadline) return wait.acquire(port);
+      if (!pending || await wait.backendListening()) throw error;
     }
     if (!announced) { announced = true; wait.onWait(); }
     await wait.sleep(1000);
@@ -165,7 +163,10 @@ function dashboardStop(lock: RuntimeLifetimeLock, controller: AbortController, e
     lock.assertHeld();
     retired = true;
     try { clearMarker?.(); }
-    catch (error) { lock.retainSourceClosure(error); throw error; }
+    catch (error) {
+      lock.retainSourceClosure(error);
+      throw error;
+    }
   };
   lock.onBeforeListenerClose(retire);
   const begin = () => {
