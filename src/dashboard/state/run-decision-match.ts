@@ -1,7 +1,8 @@
 import type { FailureDetailWire, ParkedWriteDetailWire, RunDetailWire, RunWorkbookWritesWire } from "../../models/dashboard/run-detail.js";
 import type { DashboardCommandRequest } from "../../rules/commands/commands.js";
 import { canonicalJsonStringify } from "../../rules/validation/canonical-json.js";
-import { batchMemberRetryAction, batchMemberRetrySourceMatches, childRetrySourceMatches, failedLaunchSourceMatches, composeCommandRequest, type CommandAction, type CommandContext, type IdentityGatePayload } from "../app/commands/command-dispatch.js";
+import { batchMemberRetryAction, batchMemberRetrySourceMatches, childRetrySourceMatches, failedLaunchSourceMatches,
+  composeCommandRequest, type CommandAction, type CommandContext, type IdentityGatePayload } from "../app/commands/command-dispatch.js";
 import type { LogSelection } from "../surfaces/run-detail/logs/log-selection-model.js";
 import { workbookReferenceChoiceId, workbookReferenceMatchesReplay, workbookWriteMatchesReplay,
   type WorkbookReferenceChoice, type WorkbookWrite } from "../surfaces/run-detail/logs/workbook-write-model.js";

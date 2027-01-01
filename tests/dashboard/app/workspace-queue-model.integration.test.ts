@@ -131,6 +131,7 @@ it("offers Retry in Queue and Logs when a worker never starts and keeps the firs
   await relay.press(logs, /^Retry$/u);
   const next = await relay.waitFor(() => relay.stored.runs().find(run => run.runId !== id), "the replacement run");
   await relay.ends(next.runId, "done");
+  assert.equal((await relay.client.readProfileSession()).state, "active");
   assert.equal((await relay.client.runDetail(next.runId)).header.retryOf, id);
   const replacement = await relay.queueRow(next.runId);
   assert.ok(replacement.session.state === "present");

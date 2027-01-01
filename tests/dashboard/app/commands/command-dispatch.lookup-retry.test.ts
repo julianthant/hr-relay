@@ -81,7 +81,8 @@ it("permits only a served Retry for a never-started root and checks the successo
   assert.ok(composed.state === "ready");
   const command = CommandRequestSchema.parse(composed.request);
   assert.equal(command.type, "retry");
-  for (const change of [{ failedLaunch: undefined }, { actions: [] }, { rowRevision: 4 }, { workflowUnavailable: true }]) {
+  for (const change of [{ failedLaunch: undefined }, { actions: [] },
+    { rowRevision: 4, actions: [{ ...action, expectedVersion: 4 }] }, { workflowUnavailable: true }]) {
     const retryRow = QueueSurfaceWireSchema.parse({ ...root, ...change });
     assert.equal(composeCommandRequest(action, target, { ...scope, retryRow }).state, "refused");
   }
