@@ -233,7 +233,10 @@ it.each([false, true])("won't release an overflow reset during rebuild (overflow
   const overflow = () => { for (let index = 0; index < 3; index += 1) notify(); };
   const hub = createDashboardStreamHub({ projection: world.projection, maxPending: 2,
     backfillGaps: { detected: () => assert.fail("unexpected gap") }, modelStream: stream,
-    notificationList: { read: () => [], onChange(listener) { notify = listener; return () => {}; } } });
+    notificationList: { read: () => [], onChange(listener) {
+      notify = listener;
+      return () => {};
+    } } });
   try {
     const connection = await hub.connect({ day: DAY });
     if (pendingBeforeRebuild) overflow();
@@ -271,7 +274,10 @@ it("recovers a pushed panel and a missing note target through the pinned model w
   const hub = createDashboardStreamHub({ projection: world.projection, schedule: timers.schedule,
     backfillGaps: { detected: () => assert.fail("unexpected gap") }, modelStream: { ...stream, panel },
     runPanels: { read, describeRefusal: failureStatus, committedNotes: {
-      subscribe(listener) { committedNotes = listener; return () => { committedNotes = undefined; }; },
+      subscribe(listener) {
+        committedNotes = listener;
+        return () => { committedNotes = undefined; };
+      },
       project() { throw new TargetNotFoundError("fixture note target missing"); },
     } } });
   try {
