@@ -17,6 +17,7 @@ type SaveReceipt = Extract<SpreadsheetSaveResult, { state: 'confirmed' }>;
 type WriteOutcome = { kind: 'written'; opened: SavedWorkbook } | { kind: 'failed'; error: unknown };
 const changedIntent = 'The pending save changed before it could be verified.';
 const changedAuthority = 'Save not confirmed. The dashboard authority changed.';
+const writtenLibraryId = (written: WriteOutcome | undefined) => written?.kind === 'written' ? written.opened.libraryId : undefined;
 const saveReceipt = (opened: SavedWorkbook): SaveReceipt => ({ state: 'confirmed', version: opened.version, readback: opened.workbook });
 const confirmsSave = (intent: SaveIntent, libraryId: string, opened: SavedWorkbook) =>
   opened.libraryId === libraryId && opened.version === intent.expectedVersion + 1
@@ -25,7 +26,6 @@ const definitiveSaveRefusals = new Set([
   'OPERATOR_MUTATION_ORIGIN_REFUSED', 'OPERATOR_MUTATION_MEDIA_TYPE_REFUSED', 'WORKBOOK_NOT_FOUND',
   'WORKBOOK_INVALID', 'WORKBOOK_MAPPING_SAVE_REFUSED', 'WORKBOOK_VERSION_CONFLICT', 'WORKBOOK_METADATA_UNSUPPORTED', 'WORKBOOK_OPERATION_CONFLICT',
 ]);
-
 async function writeDraft({ client }: SpreadsheetLibrary, intent: SaveIntent): Promise<WriteOutcome> {
   const { libraryId, expectedVersion, worksheetId, draft } = intent;
   try {
@@ -135,7 +135,7 @@ export async function reconcileSave(library: SpreadsheetLibrary, id: string, can
 }
 
 async function executeSave(library: SpreadsheetLibrary, key: string, intent: SaveIntent, recovering: boolean): Promise<SpreadsheetSaveResult> {
-  const { readAuthority: authority } = library;
+  const authority = library.readAuthority;
   const written = recovering ? undefined : await writeDraft(library, intent);
   const current = savingDraft(library, key, intent), failed = written?.kind === 'failed';
   if (!current) return { state: 'uncertain', reason: changedIntent };
@@ -148,7 +148,7 @@ async function executeSave(library: SpreadsheetLibrary, key: string, intent: Sav
     moveDraft(library, key, { type: 'rejected', reason: refusal.reason });
     return refusal;
   }
-  const libraryId = intent.libraryId ?? (written?.kind === 'written' ? written.opened.libraryId : undefined);
+  const libraryId = intent.libraryId ?? writtenLibraryId(written);
   if (!libraryId) {
     await listFiles(library);
     if (!savingDraft(library, key, intent)) return { state: 'uncertain', reason: changedIntent };
