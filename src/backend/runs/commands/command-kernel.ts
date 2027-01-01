@@ -23,7 +23,7 @@ import { pauseApplication, lifecycleRun, editableReview, reviewRefusalText, requ
 import { executeBump, executeCancel, executeDelete, executePauseResume, executeRetry, type RunBasicCommand } from "./run-lifecycle-commands.js";
 import { executePresentation } from "./run-rename-command.js";
 import { executeSettings, executeSettingsCommand, type SettingsApplicationExecutor, type SettingsCommitted } from "./settings-command.js";
-import { executeStartRun, parseRetry, startPreparation, refusePreflight, type RunConfigIdentity } from "./start-command.js";
+import { assertRetryReady, executeStartRun, parseRetry, startPreparation, refusePreflight, type RunConfigIdentity } from "./start-command.js";
 import { executeWorkerPoolCommand, type WorkerPoolRuntimeAdoption, workerPoolSerializationKey } from "./worker-pool-commands.js";
 import { executeWriteResolution, validateRecheckNumber, type WriteResolutionExecutor } from "./write-resolution-command.js";
 import type { z } from "zod";
@@ -113,6 +113,7 @@ function dispatchRun(dependencies: CommandKernelDependencies, repositories: Auth
     case "resume": return executePauseResume(dependencies, repositories, request);
     case "retry":
       repositories.runtimeConfig.requireSettingsCurrent();
+      assertRetryReady(dependencies, repositories, request);
       return executeRetry(dependencies, repositories, request, now);
     case "cancel": return executeCancel(dependencies, repositories, request, { now, finishFencedWrite: true });
     case "delete": return executeDelete(dependencies, repositories, request, now);
