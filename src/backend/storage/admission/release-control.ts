@@ -42,10 +42,23 @@ export function assertRetainedControlUpgradeExcludesProfile(control: string, ins
   observeLoginArchive({ control, ports: { fail, privateDirectory } }, installationId, profileId);
 }
 
+function hasUnfinishedOperation(operations: readonly ReleaseOperation[]): boolean {
+  return operations.some(operation => operation.kind !== "logout" || operation.phase !== "complete");
+}
+
+export function requiresCredentialRecovery(workspace: string, lifetime: RuntimeLifetimeLock): boolean {
+  lifetime.assertExclusiveWorkspaceTarget(workspace);
+  const control = join(workspace, CONTROL);
+  const { stateRoot } = readLocator(control, workspace);
+  const version = readProfileEvidence(join(stateRoot, "machine", "profile-registry-version.json"), z.strictObject({ schemaVersion: z.int() }));
+  if (version.schemaVersion < 6 || lstatMaybe(join(control, "account-deletion.json"))) return true;
+  return hasUnfinishedOperation(version.schemaVersion === 10 ? stoppedOperations(stateRoot) : readProfileOperations(stateRoot, ProfileOperationSchema));
+}
+
 export function assertReleaseWorkspaceEligible(registry: ReleaseRegistry, operations: readonly ReleaseOperation[]): void {
   const { profiles, activeProfileId, revision, sessionGeneration } = registry;
   if (profiles.length > 1) throw new Error("Person Lookup workspace ownership is ambiguous.");
-  if (operations.some(operation => operation.kind !== "logout" || operation.phase !== "complete")) {
+  if (hasUnfinishedOperation(operations)) {
     throw new Error("Person Lookup workspace has an unfinished profile operation.");
   }
   if (profiles.length === 0 && activeProfileId === null && revision === 0 && sessionGeneration === 0) return;
