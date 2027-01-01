@@ -7,14 +7,14 @@ import { assistantSetupCommand, assistantReducer, type AssistantAction, type Ass
 import { replyText } from './assistant-reply-parts-model.js';
 import { ASSISTANT_UNSAVED_REPLY } from './assistant-transcript-model.js';
 import {
-  abortTurn, announceEdit, announceMissingSource, publish, publishSettled, refreshProgress, refreshSessions, retainEdit,
+  abortTurn, announceEdit, announceMissingSource, finishTurn, publish, publishSettled, refreshSessions, retainEdit,
   type AssistantControllerHistory, type Binding, type ControllerContext, type Outstanding,
 } from './assistant-controller-state.js';
 import { savePreference } from './assistant-controller-commands.js';
+import { watchProgress, type ProgressTimer } from './assistant-progress-reads.js';
 
 type AssistantM1Result = Extract<AssistantM1RespondEnvelope, { kind: 'result' }>['result'];
 type SentTurn = Exclude<AssistantTurn, { state: 'idle' }>;
-export type ProgressTimer = (run: () => void) => ReturnType<typeof setTimeout>;
 
 const live = (ctx: ControllerContext, request: Outstanding) =>
   !ctx.retired && ctx.outstanding === request && !request.abort.signal.aborted && ctx.binding === request.binding;
@@ -133,29 +133,13 @@ async function sendTurn(ctx: ControllerContext, request: Outstanding, turn: Sent
   settleAnswer(ctx, request, result, reply);
 }
 
-function watchProgress(ctx: ControllerContext, request: Outstanding, timer: ProgressTimer): () => void {
-  const progress = new AbortController();
-  const signal = AbortSignal.any([request.abort.signal, progress.signal]);
-  const current = () => live(ctx, request);
-  let handle: ReturnType<typeof setTimeout> | undefined;
-  const watch = () => {
-    if (ctx.client.assistantConversation === undefined || signal.aborted || !current()) return;
-    handle = timer(() => { void refreshProgress(ctx, signal, current).then(watch); });
-  };
-  watch();
-  return () => {
-    progress.abort();
-    clearTimeout(handle);
-  };
-}
-
 async function respond(ctx: ControllerContext, turn: SentTurn, timer: ProgressTimer, action: AssistantAction) {
   const { requestId, prompt, messageId = crypto.randomUUID() } = turn;
   const onReceived = action.type === 'send' ? action.onDispatch?.() : undefined;
   const request = { requestId, messageId, onReceived, abort: new AbortController(), binding: ctx.binding };
   ctx.outstanding = request;
   const setup = assistantSetupCommand(prompt);
-  const stopProgress = setup === 'model' ? undefined : watchProgress(ctx, request, timer);
+  const stopProgress = setup === 'model' ? undefined : watchProgress(ctx, request.abort.signal, timer, () => live(ctx, request));
   try {
     if (setup === 'model') await runModelCommand(ctx, request, prompt);
     else await sendTurn(ctx, request, turn);
@@ -163,10 +147,7 @@ async function respond(ctx: ControllerContext, turn: SentTurn, timer: ProgressTi
     if (live(ctx, request)) await readBack(ctx, request, { type: setup === undefined ? "fail" : "uncertain", requestId });
   } finally {
     stopProgress?.();
-    if (ctx.outstanding === request) {
-      ctx.outstanding = undefined;
-      ctx.chainPreview = undefined;
-    }
+    finishTurn(ctx, request);
   }
 }
 

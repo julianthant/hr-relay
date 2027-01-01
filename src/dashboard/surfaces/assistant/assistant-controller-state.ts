@@ -48,6 +48,7 @@ export interface ControllerContext {
   readonly client: AssistantQueries; readonly history?: AssistantControllerHistory; readonly listeners: Set<() => void>;
   state: AssistantState; binding: Binding; commands: Binding['commands']; screen?: AssistantScreen; subjectRef?: string; origin: AssistantOrigin;
   outstanding?: Outstanding; retired: boolean; chainPreview?: string; conversationId: string;
+  progressOpen: boolean; progressChanged?: (() => void) | undefined;
 }
 
 const emptyState = (): AssistantState => ({ draft: '', messages: [], sequence: 0, turn: { state: 'idle' } });
@@ -57,7 +58,7 @@ export function createControllerContext(client: AssistantQueries, binding: Bindi
     client, history, binding, commands: binding.commands, screen: sentScreen(binding.view), subjectRef: binding.subjectRef,
     origin: originFor(binding.view, binding.subjectRef, binding.runLabel),
     state: history?.read() ?? emptyState(), conversationId: history?.conversationId ?? crypto.randomUUID(),
-    listeners: new Set(), retired: false,
+    listeners: new Set(), retired: false, progressOpen: true,
   };
 }
 
@@ -84,6 +85,10 @@ export function publish(ctx: ControllerContext, next: AssistantState): void {
   if (ctx.retired) return;
   ctx.state = next === ctx.state ? next : keepShown(ctx.state, next);
   ctx.history?.retain(next);
+  notify(ctx);
+}
+
+function notify(ctx: ControllerContext): void {
   for (const listener of ctx.listeners) listener();
 }
 
@@ -119,6 +124,13 @@ export function abortTurn(ctx: ControllerContext): void {
   ctx.chainPreview = undefined;
   outstanding.abort.abort();
   ctx.outstanding = undefined;
+}
+
+export function finishTurn(ctx: ControllerContext, request: Outstanding): void {
+  if (ctx.outstanding !== request) return;
+  ctx.outstanding = undefined;
+  ctx.chainPreview = undefined;
+  notify(ctx);
 }
 
 export function subscribe(ctx: ControllerContext, listener: () => void): () => void {

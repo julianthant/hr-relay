@@ -8,7 +8,7 @@ import type { DashboardCommandBinding } from '../../../../src/dashboard/app/dash
 import { createRowStore } from '../../../../src/dashboard/client/index.js';
 import { useAssistantController } from '../../../../src/dashboard/surfaces/assistant/assistant-controller-model.js';
 import { createAssistantHistory } from '../../../../src/dashboard/surfaces/assistant/assistant-history-model.js';
-import { ASSISTANT_DEFAULT_EFFORT, ASSISTANT_DEFAULT_MODEL, ASSISTANT_MODEL_COMMAND, type AssistantTurnOperation } from '../../../../src/models/dashboard/assistant.js';
+import { ASSISTANT_DEFAULT_EFFORT, ASSISTANT_DEFAULT_MODEL, ASSISTANT_MODEL_COMMAND, type AssistantM1Request, type AssistantTurnOperation } from '../../../../src/models/dashboard/assistant.js';
 import { assistantHistoryServer } from '../../../support/helpers/dashboard/assistant-history-server.js';
 import { resultClient, type ScriptedReply } from '../../../support/helpers/dashboard/assistant-served-client.js';
 import { commandBindingFixture } from '../../../support/helpers/dashboard/run-wiring-logs-harness.js';
@@ -83,7 +83,7 @@ beforeEach(async () => {
       server.repository.changeQueue(operation, server.now(), { slug: ASSISTANT_DEFAULT_MODEL, effort: ASSISTANT_DEFAULT_EFFORT });
       return { state: 'updated' as const };
     },
-    async assistantRespond(_request, signal): Promise<ScriptedReply> {
+    async assistantRespond(_request: AssistantM1Request, signal?: AbortSignal): Promise<ScriptedReply> {
       assert.ok(reply, 'unexpected direct send');
       replySignals.push(signal);
       return reply.promise;
@@ -94,7 +94,7 @@ beforeEach(async () => {
   const selected = history.chats.selectedId?.();
   if (selected === undefined) throw new Error('missing chat');
   chatId = selected;
-  function Harness({ panelOpen, commands, direct }: { panelOpen: boolean; commands?: DashboardCommandBinding; direct?: true }) {
+  function Harness({ panelOpen, commands, direct }: { panelOpen: boolean; commands?: DashboardCommandBinding; direct?: true | undefined }) {
     current = useAssistantController(direct ? directClient : client, server.profileId, { history, chatId, panelOpen, commands, shellMounted: false });
     return null;
   }

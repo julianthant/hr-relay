@@ -10,7 +10,7 @@ import { historyFor, type AssistantControllerHistory, type Binding } from './ass
 import { buildAssistantController } from './assistant-controller-factory.js';
 import type { createTurnQueue } from './assistant-turn-queue-model.js';
 import { controllerActions } from './assistant-controller-commands.js';
-import type { ProgressTimer } from './assistant-respond-model.js';
+import type { ProgressTimer } from './assistant-progress-reads.js';
 import { accountPresentation, useAccountAccess, type AccountAccess } from './assistant-account-model.js';
 
 const CHAT_READ_MS = 2000;
@@ -40,23 +40,37 @@ function useChatController(client: AssistantQueries, history: AssistantHistory |
   return { controller, controllers, servedClient: sessions.client };
 }
 
-function useControllerBinding(controller: Controller, controllers: Map<string, Controller>, binding: Binding, accountPort: AccountAccess["accountPort"]): void {
+function useControllerBinding(controller: Controller, controllers: Map<string, Controller>, binding: Binding,
+  { accountPort, panelOpen }: Pick<AccountAccess, 'accountPort'> & { panelOpen: boolean }): void {
   useLayoutEffect(() => {
-    for (const current of controllers.values()) current.bind(binding);
-  }, [controller, controllers, binding, accountPort]);
+    for (const current of controllers.values()) {
+      current.bind(binding);
+      current.showProgress(current === controller && panelOpen);
+    }
+  }, [controller, controllers, binding, accountPort, panelOpen]);
 }
 
-function useControllerLifecycle(controller: Controller, controllers: Map<string, Controller>, history: AssistantHistory | undefined, writable: boolean): void {
+function useControllerLifecycle(controller: Controller, controllers: Map<string, Controller>,
+  { history, writable, panelOpen }: { history: AssistantHistory | undefined; writable: boolean; panelOpen: boolean }): void {
   useEffect(() => () => {
     if (writable && controller.snapshot().turn.state === 'waiting') controller.action({ type: 'cancel' });
     else controller.abort();
   }, [controller, writable]);
   useEffect(() => {
-    if (history === undefined || !controller.snapshot().restored || controller.snapshot().turnQueue !== undefined) return;
+    if (!panelOpen || history === undefined || !controller.snapshot().restored || controller.snapshot().turnQueue !== undefined) return;
     const request = new AbortController();
-    void controller.restoreProgress(request.signal);
-    return () => request.abort();
-  }, [controller, history]);
+    const read = () => {
+      if (document.visibilityState === 'hidden') return;
+      document.removeEventListener('visibilitychange', read);
+      void controller.restoreProgress(request.signal);
+    };
+    document.addEventListener('visibilitychange', read);
+    read();
+    return () => {
+      document.removeEventListener('visibilitychange', read);
+      request.abort();
+    };
+  }, [controller, history, panelOpen]);
   useEffect(() => () => { for (const current of controllers.values()) current.abort(); }, [controllers]);
 }
 
@@ -74,7 +88,7 @@ function useListReads(history: AssistantHistory | undefined, toast: Binding["toa
 
 function useChatReads(controller: Controller, chatId: string, served: Readonly<{ history: AssistantHistory | undefined; reads: boolean; open: boolean; rows: RowStore | undefined }>): void {
   const { history, reads, open, rows } = served;
-  const start = useMemo(() => createChatReads({ chatId, snapshot: controller.snapshot, subscribe: controller.subscribe, timer: chatTimer, takeFresh: () => history?.takeFresh(chatId),
+  const start = useMemo(() => createChatReads({ chatId, snapshot: controller.snapshot, subscribe: controller.subscribe, responsePending: controller.responsePending, timer: chatTimer, takeFresh: () => history?.takeFresh(chatId),
     read: signal => readWithDeadline(current => controller.followQueue(current), 'DASHBOARD_READ_FAILED', undefined, signal),
   }), [controller, chatId, history]);
   useEffect(() => reads ? start(open, rows) : undefined, [start, reads, open, rows]);
@@ -137,8 +151,9 @@ export function useAssistantController(client: AssistantQueries, authority: unkn
     [authorityKey, subjectRef, view, runLabel, commands, preferenceChanged, toast, onNavigation]);
   const currentOrigin = useMemo(() => originFor(view, subjectRef, runLabel), [view, subjectRef, runLabel]);
   const { controller, controllers, servedClient } = useChatController(client, history, chatId);
-  useControllerBinding(controller, controllers, binding, accountPort);
-  useControllerLifecycle(controller, controllers, liveHistory, writable);
+  const panelOpen = options.panelOpen ?? true;
+  useControllerBinding(controller, controllers, binding, { accountPort, panelOpen });
+  useControllerLifecycle(controller, controllers, { history: liveHistory, writable, panelOpen });
   const open = opensChat(options);
   useListReads(liveHistory, toast, open, servedRows(commands));
   const state = useSyncExternalStore(controller.subscribe, controller.snapshot);

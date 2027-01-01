@@ -6,7 +6,8 @@ import {
   type AssistantControllerHistory, type Binding,
 } from './assistant-controller-state.js';
 import type { AssistantAction } from './assistant-model.js';
-import { controllerAction, type ProgressTimer } from './assistant-respond-model.js';
+import { controllerAction } from './assistant-respond-model.js';
+import type { ProgressTimer } from './assistant-progress-reads.js';
 import { createTurnQueue } from './assistant-turn-queue-model.js';
 
 export function buildAssistantController(
@@ -20,6 +21,11 @@ export function buildAssistantController(
     snapshot: () => ctx.state,
     subscribe: (listener: () => void) => subscribe(ctx, listener),
     abort: () => abortTurn(ctx),
+    responsePending: () => ctx.outstanding !== undefined,
+    showProgress(open: boolean) {
+      ctx.progressOpen = open;
+      ctx.progressChanged?.();
+    },
     ...createTurnQueue(ctx),
     restoreProgress(signal: AbortSignal) {
       const owner = ctx.binding;
