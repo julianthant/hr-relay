@@ -15,6 +15,7 @@ import { withStoppedMachineStorage } from "../../../../src/backend/app/compositi
 import { createProfileRegistry } from "../../../../src/backend/profiles/registry.js";
 import { profileBrowserClosure } from "../../../../src/backend/runtime/browser/profile-browser-closure.js";
 import { startupStandingForProfile } from "../../../../src/backend/storage/maintenance/startup-person-stores.js";
+import { createCredentialStore } from "../../../../src/backend/storage/configuration/credential-store.js";
 import { AuthorityDatabase } from "../../../../src/backend/storage/sqlite/authority-database.js";
 import { AuthorityBackupService } from "../../../../src/backend/storage/sqlite/backup-service.js";
 import { OfflineAuthorityRestoreService } from "../../../../src/backend/storage/sqlite/offline-restore.js";
@@ -341,7 +342,8 @@ async function withRecoveredWriter<T>(fixture: BoundFixture, profileId: string,
     signInBoundProfileFixture(machine);
     const admission = machine.profiles.admitProfile(profileId);
     try {
-      using writer = AuthorityDatabase.open(admission, { ...OPEN, path: fixture.path }, { clock, credentials: boundProfileCredentials(admission) });
+      const credentials = createCredentialStore({ admission, stateRoot: admission.stateRoot });
+      using writer = AuthorityDatabase.open(admission, { ...OPEN, path: fixture.path }, { clock, credentials });
       return await work(writer, admission);
     } finally { admission.release(); }
   } finally { machine.release(); }
