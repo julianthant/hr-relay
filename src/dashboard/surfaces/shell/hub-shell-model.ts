@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore, type PointerEvent as ReactPointerEvent, type KeyboardEvent as ReactKeyboardEvent } from "react";
+import { useEffect, useMemo, useState, useSyncExternalStore } from "react";
 import type { AssistantFailureCode } from "../../../models/dashboard/assistant.js";
 
 export interface HubChat { readonly id: string; readonly title: string; readonly minutes: number; readonly group: "Today" | "Yesterday" | "Earlier" }
@@ -74,56 +74,6 @@ export function useHubChats(supplied?: HubChatsPort) {
     },
     remove: (id: string) => settle(() => port.remove(id), 'Chat could not be deleted.'),
     create: () => settle(async () => { const chat = await port.create(); setCurrentId(chat.id); }, 'Chat could not be created.'),
-  };
-}
-
-export function useHubPanelPosition(inset: number, altKeyOnly = false) {
-  const element = useRef<HTMLElement>(null);
-  const drag = useRef<{ x: number; y: number; left: number; top: number; moved: boolean } | null>(null);
-  const moved = useRef(false);
-  const place = useCallback((x: number, y: number) => {
-    const panel = element.current;
-    if (!panel) return;
-    const box = panel.getBoundingClientRect();
-    panel.style.left = `${Math.max(inset, Math.min(x, window.innerWidth - box.width - inset))}px`;
-    panel.style.top = `${Math.max(inset, Math.min(y, window.innerHeight - box.height - inset))}px`;
-    panel.style.right = "auto"; panel.style.bottom = "auto";
-  }, [inset]);
-  useEffect(() => {
-    const resize = () => {
-      const panel = element.current;
-      if (panel?.style.left) { const box = panel.getBoundingClientRect(); place(box.left, box.top); }
-    };
-    window.addEventListener("resize", resize);
-    return () => window.removeEventListener("resize", resize);
-  }, [place]);
-  return { element, moved,
-    reset(this: void) { const panel = element.current; if (panel) for (const name of ["left", "top", "right", "bottom"]) panel.style.removeProperty(name); },
-    onPointerDown(this: void, event: ReactPointerEvent<HTMLElement>) {
-      if (event.button !== 0 || !altKeyOnly && event.target instanceof Element && event.target.closest("button")) return;
-      const panel = element.current;
-      if (!panel) return;
-      const box = panel.getBoundingClientRect(); moved.current = false;
-      drag.current = { x: event.clientX, y: event.clientY, left: box.left, top: box.top, moved: false };
-      event.currentTarget.setPointerCapture(event.pointerId);
-      if (!altKeyOnly) event.preventDefault();
-    },
-    onPointerMove(this: void, event: ReactPointerEvent<HTMLElement>) {
-      const current = drag.current;
-      if (!current) return;
-      const dx = event.clientX - current.x, dy = event.clientY - current.y;
-      if (!altKeyOnly || Math.hypot(dx, dy) > 5) current.moved = true;
-      if (current.moved) { moved.current = true; place(current.left + dx, current.top + dy); }
-    },
-    onPointerUp(this: void) { drag.current = null; },
-    onPointerCancel(this: void) { drag.current = null; moved.current = false; },
-    onKeyDown(this: void, event: ReactKeyboardEvent<HTMLElement>) {
-      if (event.target !== event.currentTarget || altKeyOnly && !event.altKey) return;
-      const delta = event.key === "ArrowLeft" ? [-16, 0] : event.key === "ArrowRight" ? [16, 0] : event.key === "ArrowUp" ? [0, -16] : event.key === "ArrowDown" ? [0, 16] : undefined;
-      const panel = element.current;
-      if (!delta || !panel) return;
-      event.preventDefault(); const box = panel.getBoundingClientRect(); place(box.left + delta[0], box.top + delta[1]);
-    },
   };
 }
 

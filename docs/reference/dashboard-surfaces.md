@@ -30,7 +30,7 @@ Paths under `app/`, `state/`, `surfaces/` and `kit/` are relative to `src/dashbo
 | ChatGPT account | `surfaces/settings/general/chatgpt-account.tsx` | `ChatGptAccountContext` with the served account port |
 | Spreadsheets | `surfaces/spreadsheets/design/sheets-v2.tsx` | Visibility-bound library reads, revision-bound mapping saves and explicit setup of missing worksheet bindings through `state/spreadsheet-wiring-adapter.ts`; the mock library lives in `tests/support/fixtures/dashboard/spreadsheet-mock-model.ts` |
 | Records | `surfaces/spreadsheets/design/daily-records.tsx` | Read-only workflow records, search and exports through `client/queries/daily-records-queries.ts`; the search text stays in memory and never enters the route |
-| Analytics | `surfaces/activity/activity.tsx`, `surfaces/activity/activity-view.tsx` | AP1 population and selected browse through `state/activity-wiring-adapter.ts`; the harness supplies `useActivitySampleReport` |
+| Analytics | `surfaces/activity/activity.tsx`, `surfaces/activity/activity-view.tsx` | Runs and Workflows populations, Assistant usage and selected browse through `state/activity-wiring-adapter.ts`; the harness supplies `useActivitySampleReport` |
 | Explorer | `surfaces/explorer/explorer.tsx`, `surfaces/explorer/explorer-spec-view.tsx` | The served review spec, options and source drawer |
 | Design-system specimen | `kit/main.tsx`, `kit/kit-page.tsx` | Real `ds/` primitives, no service data |
 
@@ -108,14 +108,16 @@ A catalog label is presentation; backend admission still requires registered cap
 ## Search, dates, and navigation
 
 [`state/search-wiring-adapter.ts`](../../src/dashboard/state/search-wiring-adapter.ts) pages
-`searchRuns` across the served search corpus and checks snapshot consistency and result count
-before displaying results. Each result carries workflow, subject, status, and an exact run/day
+`searchRuns` across the served search corpus on demand and checks each later page for the same
+snapshot, result count and order before adding its rows. Each result carries workflow, subject, status, and an exact run/day
 destination. Missing destinations refuse with a message.
 
 Search shows run loading and paging only under All and Runs. Each filter shows failures for
 its own sources. All reports both run and spreadsheet failures when both reads fail. A failed
 read does not count as No matches. While results are listed, a failure or refusal takes its own row above
 them. Without a message that row takes no space.
+When a later page of runs fails, the loaded runs stay and the row says Could not load more runs, with Retry.
+Retry asks for the same page once and returns focus to the search field. Scrolling never retries a failed page.
 Enter on a filter selects it and returns focus to the search field.
 A refused run also returns focus there. Escape clears a query first, then closes Search and restores
 focus to its opener. In the search field, Enter opens the selected result. A spreadsheet result opens that exact sheet after the Settings leave check.
@@ -405,6 +407,9 @@ latest unanswered failure with screenshots when no such decision exists. This in
 and refreshes and list remounts do not repeat the initial scroll. No selection shows Select a run, or No run open when the queue is empty. A run missing from the
 loaded day shows Run unavailable. The served branch mounts `LogSample`, which reads exact run detail, immutable log pages and capture
 sections through the dashboard client. Failed served reads retain their unavailable or refused state.
+
+A new note on its own leaves keyboard focus in place. Decision cards and required screenshot
+failures stay rendered when their log blocks scroll out of view.
 
 `LogPanel` receives selected-run header data, ordered `LogStep[]`, timeline stages, status,
 and decision callbacks. The header shows the row’s status, navigation, search, the view button and More.
@@ -852,7 +857,9 @@ counts unread priority notifications and open Assistant proposals.
 The launcher floats over the queue, Logs and Spreadsheets in the same place. Drag it, or move it with
 the arrow keys while it has focus; press Home or drop it near its corner to return it.
 `shell/assistant-launcher-place.ts` keeps a place for each profile in the browser's local storage,
-outside the served preferences. The panel opens in the same place wherever the launcher is.
+outside the served preferences. The panel opens at the lower right wherever the launcher is.
+While the panel is visible, the shell measures the top edge of the first Logs card. It measures
+again when the Logs column, its cards or the window resize. The panel stays at or below that edge.
 
 The HUB shell mounts the assistant with a controller per chat and the selected profile's served history. Account or profile authority changes invalidate in-flight work. Replies use structured parts for actions, run links and server-owned results.
 
@@ -946,6 +953,10 @@ proposals use their separate action checks.
 The operator writes free text. When a served Queue run is selected, the assistant receives it as an opaque run reference and can read it with the read tools. Answers show real names and IDs in place of references; the model never receives them.
 
 ## Settings
+
+The Settings scroll pane ends above the runtime profile label. A failed environment read gives
+the taller Retry notice extra room. The spreadsheet list keeps its existing clearance above the
+Assistant launcher when the profile is visible.
 
 Settings is a full-height takeover with its own navigation rail, search, a guarded Back to app
 control and body content. Back to app closes Settings and has the accessible name
@@ -1043,6 +1054,11 @@ Account and person preferences without day rows share the editable Settings docu
 the same initial read, refresh or retry. Either can finish a pending read after the other leaves.
 The last reader leaving cancels it. Preferences with day rows receive updates from the stream
 and the editor, but their subscription alone cannot keep a read open.
+
+When preferences receive the current Settings row before the editor’s read finishes, the
+open editor can save against that row. This also applies after a reset or while reconnecting.
+A late reply cannot replace the row. A refresh keeps the current fields editable and waits
+for a loaded document before sending a save.
 
 A day-stream reset clears the document. An open editor or preferences connection without day rows
 reads again immediately while visible. Hidden resets share one read on return while a reader remains.
@@ -1353,7 +1369,7 @@ returns to the run list with its search, order and page. Long names truncate and
 reachable. A cut name shows in full on hover, and on keyboard focus for a parent, without covering
 Logs.
 
-The displayed label is Analytics. Its source folder and route IDs are `activity`. The default report
+The displayed label is Analytics. Its source folder and route IDs are `activity`. Each section using default dates
 waits for the served date after a clock gap. It can then open even while the Queue reconnects.
 Analytics keeps the active search in memory while the date is checked. An explicit range can
 still load and search during the check. While the window is hidden, overlapping day changes can invalidate the report. Analytics
@@ -1373,6 +1389,11 @@ Runs heading or the visible Logs region. Both targets show the keyboard focus ri
 When a population retry first reveals a retained Runs selection, focus stays on any control that
 remains mounted. If breadcrumbs replace the toolbar while focus is on one of its controls or in its
 workflow menu, focus moves to Analytics results. Tab can reach Search runs once the browse settles.
+When the server rejects a stale Runs or Logs selection, Analytics reads the same dates once.
+It resumes the current request only if the newer snapshot comes from the same source and matches
+the report contents and run population. A changed selection or a second refusal leaves Retry visible.
+If the refreshed selection has unavailable Logs, Analytics shows the reason and keeps the verified
+snapshot for Retry and CSV export.
 A cold link to a Runs selection reveals the Analytics failure and Retry when its population read
 fails. The dependent browse waits for a population snapshot and the selection remains in the route.
 If a reset interrupts the first selected Runs or Logs read and the population refresh fails,
@@ -1387,8 +1408,29 @@ Start or End calendar moves the focus to the days of the new month; a keyboard p
 arrow. Search runs keeps typed text in page memory across Logs and Back. Navigation drops the search
 from incoming links and never writes it into history.
 
-The page provides period/range selection, status/workflow filtering, outcome/duration/volume/transaction/
-coverage/performance sections, and snapshot-bound browse. The server filters and sorts before
+Runs history, Workflows and Assistant start on the last seven Pacific calendar days. Each section
+has 7d and 30d controls and a dates menu for those periods, Last 90 days and Custom date.
+Start and End belong to that section. Its displayed dates identify the results during a change.
+Invalid drafts leave the applied dates in place. A future section range shows the dates for
+correction and sends no read for those dates. A direct filtered report link without a section
+origin keeps its explicit valid interval even when it extends beyond the served day.
+The clock check holds only sections following the served day.
+Those sections share one notice and a single Retry if the check fails.
+
+An `activity=from..to` link sets all three periods. After an edit, `activity` sets Runs and
+`view.activityPeriods` sets Workflows and Assistant. Empty values follow the served day.
+`view.activityFilters` keeps the two workflow choices. A drilldown records its source section
+and concrete dates in `view.activityOrigin`. Correcting a linked drilldown changes its source.
+The run list and run detail show the source dates below the breadcrumbs.
+Dates that span New Year show both years in section headings, chart ranges and the export caption.
+Back and Forward restore the overview choices. Opening Analytics from Settings or an Assistant
+target starts a fresh overview.
+
+Runs filters its chart and figures. Workflows filters its table separately. Export downloads
+all workflows in the displayed Runs snapshot, including Assistant totals for the Runs dates.
+Each section shows its own empty result or refusal. Sections sharing a failed read share one Retry.
+
+The server filters and sorts before
 20-row paging; the view consumes its authoritative rows and counts once. Interrupted runs count toward Needs attention
 and appear in its drilldown. Screen readers announce each summary label once. The colored dots
 are decorative. Pending filter reads retain
@@ -1408,6 +1450,8 @@ mock workflow detail is explicitly unavailable; served detail requires exact day
 the existing run-detail/log reader. AS1 retains summary/summary CSV/XLSX exports through the same
 nested report authority. Export CSV downloads the snapshot-bound AP1 full population. The control stays
 pending until the download settles and reports refusal without starting another request.
+Analytics checks the current selection before sending the request and before offering the file.
+If a refresh replaces the snapshot during export, Analytics discards the download.
 Retrying the export clears the previous refusal.
 
 ## Explorer
@@ -1620,7 +1664,11 @@ live message then reads "Finishing the save first", and a pending pause otherwis
 this step on Resume".
 
 Queue footers expose Pause and Resume from served `pauseControl`, preserving their timing, attempt,
-trace and other actions. A recorded pause uses the Queued style with a Paused label; requests
+trace and other actions. While Pause is pending, an early Resume waits for confirmation and the
+updated row. Relay discards the queued press if the dashboard becomes read-only, the command scope
+changes or a date check hides the Queue. Press Resume again when the Queue is visible and the
+button is enabled. The same rule applies to an early Pause.
+A recorded pause uses the Queued style with a Paused label; requests
 remain Pausing until recorded. Logs marks the corresponding timeline boundary. The queue toolbar
 pauses every run in the application lifecycle snapshot, including runs outside the selected day.
 The served pause record identifies its origin as `operator`, `shutdown`, or `sign-out`. Operator
@@ -1640,7 +1688,8 @@ member's sign-in failed and no worker was left). Command-Q opens
 current workspace can enable Quit. Press Command-Q again to retry a failed check. Reopening the dialog,
 dismissing it or leaving the workspace cancels any pending check. If a Mark as failed record is damaged,
 the dialog names the run, says that Relay cannot open the workspace again until the record is repaired, and
-offers Keep working and Quit anyway. Keep working has the focus, and Escape keeps Relay open. The app window
+offers Keep working and Quit anyway. Both warning sentences describe Quit anyway for assistive technology.
+Keep working has the focus, and Escape keeps Relay open. The app window
 asks the same when the operator closes it. Quit anyway stops Relay without a clean close. In the app window the
 next Quit exits. A pending quit shows a
 banner until the runtime settles; no submit is interrupted. Unavailable authority disables controls,

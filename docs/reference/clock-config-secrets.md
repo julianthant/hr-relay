@@ -1436,8 +1436,14 @@ logout, withdraws and opens the workspace. Startup records the decision only whe
 operation is readable, belongs to the intent, has no settlement or a `prepared` one, and no registry
 publication is pending. Otherwise it records nothing and the logout runs again.
 
-A logout that reached `commit-intent` cannot prove that nothing was committed. While the cause of
-that failure lasts, every startup refuses. When it ends, the next startup finishes the deletion.
+At `commit-intent`, the next startup can withdraw the deletion if the stopped database matches
+the logout’s `before` fingerprint and differs from its `after` fingerprint. Relay verifies the
+database owner, source file, registry, session and stopped-store witness before withdrawal.
+An idle logout can have identical fingerprints. In that case Relay records withdrawal only if
+SQLite still has the original transaction open after the failure and Relay rolls it back.
+The next startup checks the notice and the stopped database against the logout before opening.
+A lost commit acknowledgement or a rollback on a later retry cannot prove the original outcome.
+Relay stays closed while settlement fails. A logout marked `done` must finish publication.
 
 Startup settles the deletion before it makes up a noted quit-time backup, so a deleted person leaves
 that note and a withdrawn deletion gets its backup.
