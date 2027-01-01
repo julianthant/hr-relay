@@ -12,9 +12,10 @@ export const processEidRowWorkflow = defineWorkflow({
   role: defineWorkflowRole({ kind: "composition" }), capabilities: { review: false, editData: false },
   scenarios: ["process-eid/match", "process-eid/mismatch", "process-eid/transaction", "process-eid/duplicate"],
   identity: { matchKey: row => JSON.stringify([row.sourceDigest, row.sheetId, row.rowId, row.transactionNumber]) },
-  presentation: { title: row => row.livedName, subtitle: row => `${row.sheet}, captured position ${String(row.sourceOrder)}` },
+  presentation: { title: row => `Roster row ${String(row.sourceOrder)}`, subtitle: row => row.sheet },
   outcomeProjection: { fieldPath: "state", cases: [
     { value: "found", label: "Found", tone: "success" }, { value: "pending", label: "Pending", tone: "warning" },
+    { value: "unresolved", label: "Check name", tone: "warning" },
     { value: "not-found", label: "Not found", tone: "neutral" },
   ] },
   details: [

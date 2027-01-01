@@ -103,14 +103,16 @@ it("executes captured roster children and publishes a separate workbook without 
   assert.equal(f.database.authority.workbooks.read(f.sheet.libraryId)?.version, f.sheet.expectedVersion);
 });
 
-it("settles a name mismatch as a failed child without assigning its ID", async () => {
+it("reports an unresolved name without assigning its ID", async () => {
   const f = await fixture("Unrelated Differentperson");
   const run = f.start({ source: "roster" }, [f.sheet]);
   await f.execute(run);
   await f.execute(run);
   assert.deepEqual(f.database.authority.failures.listByRun(run.envelope.runId).map(failure => failure.summary), []);
   const result = ProcessEidResult.parse(f.database.authority.runResults.get(run.envelope.runId)?.result.value);
-  assert.equal(result.members[0].state, "failed");
+  assert.equal(result.members[0].state, "done");
+  assert.equal(result.members[0].output.state, "unresolved");
+  assert.equal(result.members[0].output.emplId, null);
   assert.ok(result.workbook);
   assert.equal(f.reads(), 1);
 });
@@ -121,7 +123,9 @@ it("withholds the published ID when the hire name proves only one token", async 
   await f.execute(run);
   await f.execute(run);
   const result = ProcessEidResult.parse(f.database.authority.runResults.get(run.envelope.runId)?.result.value);
-  assert.equal(result.members[0].state, "failed");
+  assert.equal(result.members[0].state, "done");
+  assert.equal(result.members[0].output.state, "unresolved");
+  assert.equal(result.members[0].output.emplId, null);
   assert.ok(result.workbook && "libraryId" in result.workbook);
   const row = f.database.authority.workbooks.read(result.workbook.libraryId)?.workbook.sheets[0].rows[1];
   assert.equal(row?.cells[12].value, "");

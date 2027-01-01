@@ -36,7 +36,7 @@ it.each(["found", "pending", "not-found"] as const)("retains exact row identity 
 
 it("process-eid/mismatch — withholds mismatched names and rejects duplicate rows before UCPath", async () => {
   const input = matchEmployeeTask.contract.input.parse({ row: processEidRow, lookup: { ...processEidLookup, ucpathName: "Unrelated Differentperson" } });
-  await expect(matchEmployeeTask.impl.run({ input, ctx: processEidContext() })).rejects.toThrow(/PROCESS_EID_NAME_MISMATCH/u);
+  expect(await matchEmployeeTask.impl.run({ input, ctx: processEidContext() })).toMatchObject({ state: "unresolved", nameMatch: "different", emplId: null });
   await expect(verifyRowTask.impl.run({ input: { ...processEidRow, conflictRows: [8] }, ctx: processEidContext() })).rejects.toThrow(/PROCESS_EID_ROSTER_CONFLICT/u);
 });
 
@@ -80,4 +80,28 @@ it("publishes a separate result workbook with no ID for failed rows and preserve
   if ("kind" in withheld) throw new Error("Source roster must never be patched");
   expect(withheld.table.rows[1].values).not.toContain("10000001");
   expect(withheld.table.rows[1].values).toContain("failed");
+});
+
+it.each([
+  ["Ann Lee", "Amy Lim", "similar"],
+  ["Maria Garcia", "Mario Garza", "similar"],
+  ["Al Li", "Jo Wu", "similar"],
+  ["Ann Lee", "David Amy Lim Smith", "similar"],
+  ["Jose Garcia", "José Garcia", "similar"],
+  ["Jo Lee", "Jordan Lee", "different"],
+  ["Jordan Lee Jr", "Jordan Lee Sr", "similar"],
+  ["O'Brien", "O'Brien", "different"],
+  ["Anne-Marie", "Anne-Marie", "different"],
+  ["Anne-Marie Lee", "Marie Lee", "different"],
+  ["Jo O'Brien", "Jo Brien", "similar"],
+])("withholds the ID for %s against %s", async (livedName, ucpathName, nameMatch) => {
+  const input = matchEmployeeTask.contract.input.parse({ row: { ...processEidRow, livedName }, lookup: { ...processEidLookup, ucpathName } });
+  const result = await matchEmployeeTask.impl.run({ input, ctx: processEidContext() });
+  expect(result).toMatchObject({ state: "unresolved", nameMatch, emplId: null });
+  expect(ProcessEidRowResult.safeParse({ ...result, state: "found", emplId: "10000001", matchedAgainst: "lived" }).success).toBe(false);
+});
+
+it.each(["Lee, Jordan Jr.", "Jordan Rae Lee", "Lee Jordan"])("accepts an exact subset of %s", async ucpathName => {
+  const input = matchEmployeeTask.contract.input.parse({ row: { ...processEidRow, livedName: "Jordan Lee" }, lookup: { ...processEidLookup, ucpathName } });
+  expect(await matchEmployeeTask.impl.run({ input, ctx: processEidContext() })).toMatchObject({ state: "found", nameMatch: "same", emplId: "10000001" });
 });

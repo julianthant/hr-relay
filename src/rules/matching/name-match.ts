@@ -48,11 +48,13 @@ export function scoreNameMatch(a: string, b: string): NameMatchResult {
 const TOKEN_VARIANT_MAX = 2;
 
 export const NameSimilarityTierSchema = z.enum(["same", "similar", "different"]);
-export type NameSimilarityTier = z.infer<typeof NameSimilarityTierSchema>;
+type NameSimilarityTier = z.infer<typeof NameSimilarityTierSchema>;
 
 export function classifyNameSimilarity(a: string, b: string, minimumTokens: 1 | 2 = 1): NameSimilarityTier {
-  const at = tokenizeName(a);
-  const bt = tokenizeName(b);
+  const tokens = (value: string) => minimumTokens === 1 ? tokenizeName(value)
+    : normalizeName(value).match(/\p{L}[\p{L}\p{M}]*(?:['’\p{Pd}]\p{L}[\p{L}\p{M}]*)*/gu) ?? [];
+  const at = tokens(a);
+  const bt = tokens(b);
   if (at.length < minimumTokens || bt.length < minimumTokens) return "different";
 
   const [small, large] = at.length <= bt.length ? [at, bt] : [bt, at];

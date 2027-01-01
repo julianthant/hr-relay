@@ -1,5 +1,7 @@
 import { describe, expect, it } from "vitest";
-import { processEidNameMatch, processEidNameTier } from "../../../src/rules/process-eid/name-match.js";
+import { processEidNameMatch } from "../../../src/rules/process-eid/name-match.js";
+const processEidNameTier = (left: string, livedName: string) => processEidNameMatch(left, { livedName }).tier;
+
 describe("Process EID source name matching", () => {
   it.each([
     ["Sampleworker, Jordan", "Jordan Sampleworker", "same"],

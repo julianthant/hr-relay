@@ -5,15 +5,20 @@ import { defineTaskContract } from "../../task/task-contract.js";
 import { TransactionEmployeeResult } from "../../systems/ucpath/read-transaction-employee.js";
 import { ProcessEidRowInput, PROCESS_EID_ROW_EXAMPLE } from "./input.js";
 
-export const ProcessEidRowResult = z.strictObject({
-  row: ProcessEidRowInput, state: z.enum(["found", "pending", "not-found"]), emplId: EidSchema.nullable(),
-  ucpathName: z.string(), nameMatch: NameSimilarityTierSchema, matchedAgainst: z.enum(["lived", "legal", "none"]),
-  approvalStatus: z.string(), effectiveDate: z.string(),
-}).refine(result => result.state === "found" ? result.emplId !== null && result.nameMatch !== "different" : result.emplId === null);
+const observation = z.strictObject({
+  row: ProcessEidRowInput, ucpathName: z.string(), approvalStatus: z.string(), effectiveDate: z.string(),
+});
+const exact = observation.extend({ nameMatch: z.literal("same"), matchedAgainst: z.enum(["lived", "legal"]) });
+export const ProcessEidRowResult = z.discriminatedUnion("state", [
+  exact.extend({ state: z.literal("found"), emplId: EidSchema }),
+  exact.extend({ state: z.literal("pending"), emplId: z.null() }),
+  observation.extend({ state: z.literal("not-found"), emplId: z.null(), nameMatch: z.literal("different"), matchedAgainst: z.literal("none") }),
+  observation.extend({ state: z.literal("unresolved"), emplId: z.null(), nameMatch: NameSimilarityTierSchema.exclude(["same"]), matchedAgainst: z.literal("none") }),
+]);
 export const MatchProcessEidEmployee = defineTaskContract({
   id: taskId("workflow:process-eid-row/match-employee"), title: "Match both roster names", effect: "read",
   input: z.strictObject({ row: ProcessEidRowInput, lookup: TransactionEmployeeResult }), output: ProcessEidRowResult,
-  errorCodes: ["PROCESS_EID_NAME_MISMATCH", "PROCESS_EID_TRANSACTION_UNREADABLE"],
+  errorCodes: ["PROCESS_EID_TRANSACTION_UNREADABLE"],
   subject: { kind: "none", reason: "Derives a read-only employee ID result with roster name proof; grants no write authority" },
   freshness: { defaultMaxAgeMs: Number.POSITIVE_INFINITY, defaultOverride: "forbidden" }, provenance: { default: "derived" },
   scenarios: ["process-eid/match", "process-eid/mismatch"], example: { row: PROCESS_EID_ROW_EXAMPLE,

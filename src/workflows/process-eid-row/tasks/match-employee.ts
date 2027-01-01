@@ -7,19 +7,13 @@ export const matchEmployeeTask = defineTask(MatchProcessEidEmployee, {
   async run({ input: { row, lookup }, ctx }) {
     ctx.signal.throwIfAborted();
     if (lookup.transactionNumber !== row.transactionNumber) return ctx.fail("PROCESS_EID_TRANSACTION_UNREADABLE", "UCPath returned a different transaction. No employee ID was assigned.");
-    if (lookup.state === "not-found") {
-      const result = ProcessEidRowResult.parse({ row, state: "not-found", emplId: null, ucpathName: "", nameMatch: "different", matchedAgainst: "none", approvalStatus: "", effectiveDate: "" });
-      ctx.recordData(Object.entries(result).map(([field, value]) => ({ direction: "read" as const, field, value })));
-      return result;
-    }
-    const match = processEidNameMatch(lookup.ucpathName, row);
-    if (match.tier === "different") {
-      ctx.recordData([{ direction: "read", field: "ucpathName", value: lookup.ucpathName }, { direction: "read", field: "nameMatch", value: match.tier }]);
-      return ctx.fail("PROCESS_EID_NAME_MISMATCH", "The UCPath transaction name matches neither roster spelling. No employee ID was assigned.");
-    }
-    const result = ProcessEidRowResult.parse({ row, state: lookup.emplId === null ? "pending" : "found", emplId: lookup.emplId,
-      ucpathName: lookup.ucpathName, nameMatch: match.tier, matchedAgainst: match.matchedAgainst,
-      approvalStatus: lookup.approvalStatus, effectiveDate: lookup.effectiveDate });
+    const match = lookup.state === "found" ? processEidNameMatch(lookup.ucpathName, row) : undefined;
+    const result = ProcessEidRowResult.parse(lookup.state === "not-found"
+      ? { row, state: "not-found", emplId: null, ucpathName: "", nameMatch: "different", matchedAgainst: "none", approvalStatus: "", effectiveDate: "" }
+      : { row, ucpathName: lookup.ucpathName, approvalStatus: lookup.approvalStatus, effectiveDate: lookup.effectiveDate,
+        ...(match?.tier === "same"
+          ? { state: lookup.emplId === null ? "pending" : "found", emplId: lookup.emplId, nameMatch: "same", matchedAgainst: match.matchedAgainst }
+          : { state: "unresolved", emplId: null, nameMatch: match?.tier, matchedAgainst: "none" }) });
     ctx.recordData(Object.entries(result).map(([field, value]) => ({ direction: "read" as const, field, value })));
     return result;
   },
