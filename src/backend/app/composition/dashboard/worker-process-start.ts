@@ -88,7 +88,7 @@ export function trackWorkerStarts(pool: WorkerPool, active: (workflowId: string)
     return pool.snapshot().every(view => {
       if (view.member.workflowId !== workflowId) return true;
       if (view.state !== "exited" || view.exit?.settlement !== "settled") return false;
-      return !roster.has(view.member.workerId) || view.exit.outcome !== "stopped" || view.exit.reason === "fault";
+      return !roster.has(view.member.workerId) || view.exit.outcome !== "stopped" || view.exit.reason === "fault" || view.exit.reason === "idle";
     });
   }
   return { ...pool, start, recordExit, startMembers, custodySettled };
