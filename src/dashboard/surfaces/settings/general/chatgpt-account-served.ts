@@ -42,13 +42,6 @@ export function isCurrent(m: ServedAccount, request: number): boolean {
   return !m.disposed && request === m.epoch;
 }
 
-export function begin(m: ServedAccount): number {
-  m.busy = true;
-  const request = ++m.epoch;
-  notifyAccount(m);
-  return request;
-}
-
 export function finish(m: ServedAccount, request: number): void {
   if (isCurrent(m, request)) {
     m.busy = false;
