@@ -274,7 +274,7 @@ for (const failure of ["hung", "rejected"] as const)
       await vi.advanceTimersByTimeAsync(0);
       assert.equal(f.port.getChecking(), true); assert.notEqual(f.port.getSnapshot().state, "signing-in");
       await vi.advanceTimersByTimeAsync(10 * 60_000); await signing;
-      assert.deepEqual(f.port.getResource(), { state: "failed", code: "CHATGPT_AUTH_UNAVAILABLE" });
+      assert.deepEqual(f.port.getResource(), { state: "failed", code: "CHATGPT_AUTH_UNAVAILABLE", account });
       assert.equal(f.port.getChecking(), false);
       await f.port.refresh();
       assert.deepEqual(f.port.getSnapshot(), account); assert.equal(f.calls.filter(call => call === "start").length, 1);

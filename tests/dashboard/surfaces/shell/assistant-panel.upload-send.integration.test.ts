@@ -308,7 +308,7 @@ it.each([
     refuse = false;
     disappear();
     throw expired;
-  }, active, [first, second]);
+  }, active, { files: [first, second] });
   expect(read).not.toHaveBeenCalled();
   await panel.press('Send message');
   await vi.waitFor(() => expect(panel.toast.mock.calls).toEqual([[NOT_SENT]]));
@@ -529,7 +529,7 @@ it.each(['first', 'queued', 'edited back'])('settles a held PDF read with a late
   assert.ok(file.stage?.state === 'ready');
   const read = Promise.withResolvers<ArrayBuffer>();
   vi.spyOn(file.stage.source, 'arrayBuffer').mockReturnValue(read.promise);
-  const panel = await mountPanel(stagedUpload, async () => undefined, mode === 'queued' ? ACTIVE : null, [file]);
+  const panel = await mountPanel(stagedUpload, async () => undefined, mode === 'queued' ? ACTIVE : null, { files: [file] });
   await panel.press('Send message');
   await pick(panel.host, 'later.zip');
   expect(panel.queued).not.toHaveBeenCalled();

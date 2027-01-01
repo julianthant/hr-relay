@@ -131,16 +131,21 @@ type AssistantControllerOptions = Readonly<Pick<Binding, "subjectRef" | "view" |
 const opensChat = ({ readModels = true, panelOpen = true }: AssistantControllerOptions) => readModels && panelOpen;
 const servedRows = (commands: DashboardCommandBinding | undefined) => commands?.authority.dayState.rows;
 
+function commandScope(commands: DashboardCommandBinding | undefined) {
+  const { actorId, client: commandClient, authority: commandAuthority, readOnlyReason: commandReadOnly } = commands?.scope ?? {};
+  return { actorId, commandClient, commandAuthority, commandReadOnly, executor: commands?.executor, feedback: commands?.feedback };
+}
+
 export function useAssistantController(client: AssistantQueries, authority: unknown, options: AssistantControllerOptions = {}) {
   const { subjectRef, view, runLabel, shellMounted = true, chatId = "default", commands, history, preferenceChanged, toast, onNavigation } = options;
   const access = useAccountAccess(options.accountOpen ?? opensChat(options));
   const { accountBinding, accountPort, readOnlyReason } = access;
   const writable = readOnlyReason === undefined;
   const liveHistory = writable ? history : undefined;
-  const { actorId, client: commandClient, authority: commandAuthority, readOnlyReason: commandReadOnly } = commands?.scope ?? {};
+  const { actorId, commandClient, commandAuthority, commandReadOnly, executor, feedback } = commandScope(commands);
   const authorityKey = useMemo(() => ({
-    authority, account: accountBinding, shellMounted, actorId, commandClient, commandAuthority, commandReadOnly, executor: commands?.executor, feedback: commands?.feedback,
-  }), [authority, accountBinding, shellMounted, actorId, commandClient, commandAuthority, commandReadOnly, commands?.executor, commands?.feedback]);
+    authority, account: accountBinding, shellMounted, actorId, commandClient, commandAuthority, commandReadOnly, executor, feedback,
+  }), [authority, accountBinding, shellMounted, actorId, commandClient, commandAuthority, commandReadOnly, executor, feedback]);
   const binding = useMemo<Binding>(() => ({ authority: authorityKey, subjectRef, view, runLabel, commands, preferenceChanged, toast, onNavigation }),
     [authorityKey, subjectRef, view, runLabel, commands, preferenceChanged, toast, onNavigation]);
   const currentOrigin = useMemo(() => originFor(view, subjectRef, runLabel), [view, subjectRef, runLabel]);

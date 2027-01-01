@@ -553,7 +553,7 @@ it('shows a failed activity read as one notice, not "No activity today", and Ret
 });
 it('retires an admitted reply when renewal replaces the served Assistant authority', async () => {
   vi.useFakeTimers();
-  using visibility = vi.spyOn(document, 'visibilityState', 'get').mockReturnValue('visible');
+  using _visibility = vi.spyOn(document, 'visibilityState', 'get').mockReturnValue('visible');
   let now = Date.parse('2026-10-12T12:59:59.000Z'), requests = 0, current!: ReturnType<typeof useAssistantController>;
   const account = delayedAccount(() => now);
   const reply = Promise.withResolvers<ScriptedReply>();

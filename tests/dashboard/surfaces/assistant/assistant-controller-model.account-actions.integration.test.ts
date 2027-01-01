@@ -106,6 +106,8 @@ it.each(['send', 'retry'] as const)('refuses retained %s at the served deadline 
     assert.equal(current.state.turn.state, type === 'retry' ? 'failed' : 'idle');
     assert.equal(current.canCompose, true);
 
+    await act(async () => root.render(createElement(ChatGptAccountContext.Provider, { value: port }, createElement(Harness))));
+    assert.equal(current.state.draft, 'Held draft');
     now = deadline;
     assert.equal(port.getSnapshot().state, 'connected');
     await act(async () => { retained({ type }); });

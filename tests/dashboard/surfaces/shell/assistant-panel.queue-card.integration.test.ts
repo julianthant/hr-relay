@@ -5,7 +5,7 @@ import { createRoot, type Root } from 'react-dom/client';
 import { afterEach, beforeEach, it, vi } from 'vitest';
 import { TooltipProvider } from '../../../../src/dashboard/ds/ui.js';
 import { useAssistantController } from '../../../../src/dashboard/surfaces/assistant/assistant-controller-model.js';
-import { ChatGptAccountContext } from '../../../../src/dashboard/surfaces/settings/general/chatgpt-account-model.js';
+import { ChatGptAccountContext, createPreviewChatGptAccountPort } from '../../../../src/dashboard/surfaces/settings/general/chatgpt-account-model.js';
 import { createSessionDraft } from '../../../../src/dashboard/surfaces/shell/composer-model.js';
 import { PersonPreferencesContext } from '../../../../src/dashboard/lib/person-preferences.js';
 import { createPersonPreferences } from '../../../../src/dashboard/state/person-preferences-model.js';
@@ -33,7 +33,7 @@ afterEach(async () => {
   document.body.replaceChildren();
 });
 
-async function mountQueue(historyNotice?: string) {
+async function mountQueue(historyNotice?: string, account = assistantConnectedAccount) {
   const editQueued = vi.fn(async (_messageId: string, _message: string, _revision: number) => {});
   const removeQueued = vi.fn(async (_messageId: string) => {});
   const steerQueued = vi.fn(async (_messageId: string) => {});
@@ -53,7 +53,7 @@ async function mountQueue(historyNotice?: string) {
   const mounted = createRoot(host);
   root = mounted;
   const show = (items: AssistantTurnQueue['items'], canCompose = true) => act(async () => {
-    mounted.render(createElement(ChatGptAccountContext.Provider, { value: assistantConnectedAccount },
+    mounted.render(createElement(ChatGptAccountContext.Provider, { value: account },
       createElement(PersonPreferencesContext.Provider, { value: preferences }, createElement(TooltipProvider, null, createElement(Harness, { items, canCompose })))));
   });
   await show([FIRST, SECOND]);
@@ -239,7 +239,7 @@ it('keeps each unfinished queued edit separate from the composer and other messa
 });
 
 it.each(['open', 'parked'])('preserves the %s edit until a second save against the same refreshed message', async state => {
-  const panel = await mountQueue();
+  const panel = await mountQueue(undefined, createPreviewChatGptAccountPort());
   await panel.press('Edit');
   await panel.type('My revision');
   if (state === 'parked') await panel.press('Edit');

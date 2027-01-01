@@ -1,13 +1,13 @@
 import assert from "node:assert/strict";
 import { createDashboardClient } from "../../../../src/dashboard/client/index.js";
 import {
-  createServedChatGptAccountPort, PREVIEW_CHATGPT_ACCOUNT, type ChatGptAccountPort, type ChatGptAccountSnapshot,
+  createServedChatGptAccountPort, createPreviewChatGptAccountPort, type ChatGptAccountPort, type ChatGptAccountSnapshot,
 } from "../../../../src/dashboard/surfaces/settings/general/chatgpt-account-model.js";
 import { chatGptStatusFixture } from "../../helpers/chatgpt-status-fixture.js";
 
 const connected: ChatGptAccountSnapshot = { state: "connected", name: "Synthetic", email: "synthetic@example.com", planUsage: "enabled" };
 export const assistantConnectedAccount: ChatGptAccountPort = {
-  ...PREVIEW_CHATGPT_ACCOUNT, mode: "live", getSnapshot: () => connected,
+  ...createPreviewChatGptAccountPort(), mode: "live", getSnapshot: () => connected,
 };
 
 export async function assistantSavedKeyFixture() {
@@ -16,7 +16,8 @@ export async function assistantSavedKeyFixture() {
     const path = new URL(url).pathname;
     if (path === "/api/v1/settings/chatgpt-account/assistant-key") {
       assert.equal(init?.method, "POST");
-      assert.deepEqual(JSON.parse(String(init?.body)), { action: "save", key: "synthetic-replacement" });
+      assert.ok(typeof init?.body === "string");
+      assert.deepEqual(JSON.parse(init.body), { action: "save", key: "synthetic-replacement" });
       return Response.json(assistantAccess);
     }
     assert.equal(path, "/api/v1/settings/chatgpt-account");

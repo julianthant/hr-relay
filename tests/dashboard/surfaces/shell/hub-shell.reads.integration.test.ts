@@ -8,7 +8,9 @@ import type { DashboardCommandBinding } from "../../../../src/dashboard/app/dash
 import { createDashboardClient, createRowStore } from "../../../../src/dashboard/client/index.js";
 import { ToastProvider, TooltipProvider } from "../../../../src/dashboard/ds/ui.js";
 import { DashboardClientProvider } from "../../../../src/dashboard/state/client-context.js";
-import { ChatGptAccountContext, PREVIEW_CHATGPT_ACCOUNT, type ChatGptAccountPort, type ChatGptAccountSnapshot } from "../../../../src/dashboard/surfaces/settings/general/chatgpt-account-model.js";
+import {
+  ChatGptAccountContext, createPreviewChatGptAccountPort, type ChatGptAccountPort, type ChatGptAccountSnapshot,
+} from "../../../../src/dashboard/surfaces/settings/general/chatgpt-account-model.js";
 import { assistantOpen } from "../../../../src/dashboard/surfaces/shell/assistant-launcher-model.js";
 import { HubShell } from "../../../../src/dashboard/surfaces/shell/hub-shell.js";
 import { ASSISTANT_DEFAULT_EFFORT, ASSISTANT_DEFAULT_MODEL, AssistantHistoryOperationSchema } from "../../../../src/models/dashboard/assistant.js";
@@ -84,7 +86,7 @@ async function shell(openAtOnce: boolean, commands?: DashboardCommandBinding, op
   } });
   const host = document.body.appendChild(document.createElement("div")), root = createRoot(host);
   const children = createElement(TooltipProvider, null, createElement(ToastProvider, null, createElement(HubShell, { settingsOpen: false, commands })));
-  const account = createElement(ChatGptAccountContext.Provider, { value: options.account ?? PREVIEW_CHATGPT_ACCOUNT }, children);
+  const account = createElement(ChatGptAccountContext.Provider, { value: options.account ?? createPreviewChatGptAccountPort() }, children);
   await act(async () => root.render(createElement(DashboardClientProvider, { client, children: account })));
   if (openAtOnce) await act(async () => assistantOpen.set(true));
   opened.resolve();
@@ -141,7 +143,7 @@ it("reads the chat list and the open chat once when the panel opens before the f
 
 it("leases account refresh for a visible New chat panel with no saved selection", async () => {
   let consumers = 0;
-  const account: ChatGptAccountPort = { ...PREVIEW_CHATGPT_ACCOUNT, mode: "live",
+  const account: ChatGptAccountPort = { ...createPreviewChatGptAccountPort(), mode: "live",
     subscribeForeground: () => {
       consumers++;
       return () => { consumers--; };
@@ -150,7 +152,7 @@ it("leases account refresh for a visible New chat panel with no saved selection"
   const view = await shell(false, undefined, { empty: true, account });
   try {
     assert.equal(consumers, 0);
-    assert.deepEqual(view.reads(), ["history"]);
+    assert.deepEqual(view.reads(), [`conversations/${view.created()}`, "history", "history"]);
     await act(async () => assistantOpen.set(true));
     await view.settle();
     assert.match(document.querySelector('#hub-panel-assistant .hub-chat-title')?.textContent ?? "", /New chat/u);
@@ -170,7 +172,7 @@ it("pauses conversation polling in Chat History and keeps the visible history li
     state: "connected", name: "Synthetic", email: "synthetic@example.com", planUsage: "enabled", expiresAt: "2026-10-12T13:00:00.000Z",
   };
   const listeners = new Set<() => void>();
-  const account: ChatGptAccountPort = { ...PREVIEW_CHATGPT_ACCOUNT, mode: "live", getSnapshot: () => snapshot, subscribe: listener => {
+  const account: ChatGptAccountPort = { ...createPreviewChatGptAccountPort(), mode: "live", getSnapshot: () => snapshot, subscribe: listener => {
     listeners.add(listener);
     return () => { listeners.delete(listener); };
   } };
