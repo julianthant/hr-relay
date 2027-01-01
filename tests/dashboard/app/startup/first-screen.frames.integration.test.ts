@@ -19,6 +19,8 @@ import { active, dashboardServer, delayed, never, READ_DELAY_MS, start } from ".
 afterEach(disposeHttpRouteHarness);
 
 const servedAnalytics: typeof MOCK_WORKFLOW_COMPOSITION = workflows => ({ ...MOCK_WORKFLOW_COMPOSITION(workflows), useActivityReport: undefined });
+const reportPath = "/api/v1/reports/activity";
+const populationPath = `${reportPath}/population`;
 
 async function focusWorkflowMenu(app: ParentNode, toolbar: HTMLElement): Promise<HTMLElement> {
   const trigger = [...app.querySelectorAll<HTMLButtonElement>('[aria-label="Runs history"] button')].find(button => button.textContent === "All workflows");
@@ -47,7 +49,6 @@ it.each([
   const at = `/?settings=activity&activity=${selected.report.from}..${selected.report.to}&view=${encodeURIComponent(JSON.stringify({ activityBrowse: browse }))}`;
   const server = dashboardServer();
   const retryResponse = Promise.withResolvers<Response>();
-  const populationPath = "/api/v1/reports/activity/population";
   const browsePath = `${populationPath}/selected`;
   const firstResponse = status === 503
     ? Response.json({ state: "error", code: "DASHBOARD_READ_FAILED", message: "Synthetic read failure", retryable: true }, { status })
@@ -120,14 +121,19 @@ it.each([
   } finally { await app.stop(); }
 }, 30_000);
 
-async function delayedStart(at: string) {
+async function startupReports() {
   const backend = await harness();
   backend.database.authority.runs.enqueue(runRecordOf({ seed: 12, enqueuedAt: `${DAY}T12:00:00.000Z`, displayName: "Startup person" }));
   const server = dashboardServer();
-  return start({}, delayed((url, init) => {
+  return (url: string, init?: RequestInit) => {
     const path = new URL(url).pathname;
-    return path === "/api/v1/profile/state" ? Response.json(active) : path.startsWith("/api/v1/reports/activity") ? backend.app.request(url, init) : server(url, init);
-  }), at, servedAnalytics);
+    if (path === "/api/v1/profile/state") return Response.json(active);
+    return path.startsWith(reportPath) ? backend.app.request(url, init) : server(url, init);
+  };
+}
+
+async function delayedStart(at: string) {
+  return start({}, delayed(await startupReports()), at, servedAnalytics);
 }
 
 for (const [page, at, loaded] of [["the queue", "/", "Person Lookup queue"], ["a Settings URL", "/?settings=general", "Prevent sleep while running"],
@@ -141,9 +147,48 @@ for (const [page, at, loaded] of [["the queue", "/", "Person Lookup queue"], ["a
       assert.deepEqual(app.frames, ["loading", "dashboard"]);
       assert.ok(app.firstDashboard().includes(loaded), `the first revealed frame lacks "${loaded}": ${app.firstDashboard().slice(0, 600)}`);
       assert.doesNotMatch(app.firstDashboard(), /Could(?:n't| not) load/u);
+      if (page === "an Analytics URL") {
+        assert.match(app.firstDashboard(), /No finished runs in this period/u);
+        assert.match(app.firstDashboard(), /No assistant use/u);
+        assert.deepEqual(app.paths.filter(path => path.startsWith(reportPath)), [populationPath]);
+      }
     } finally { await app.stop(); }
   }, 60_000);
 }
+
+it.each([
+  ["Runs history", DAY, "2026-08-02", "2026-08-01"],
+  ["Workflows", "2026-08-01", DAY, "2026-08-02"],
+  ["Assistant", "2026-08-01", "2026-08-02", DAY],
+] as const)("waits for the opening day comparison only in the overlapping %s period", async (_section, runs, workflows, assistant) => {
+  assert.equal(FIXTURE_DAY_WIRE.day, DAY);
+  const server = await startupReports();
+  const day = Promise.withResolvers<void>();
+  const range = (date: string) => `${date}..${date}`;
+  const view = encodeURIComponent(JSON.stringify({ activityPeriods: { workflows: range(workflows), assistant: range(assistant) } }));
+  const reads: string[] = [];
+  const expected = [`${populationPath} ${runs} ${runs}`, `${populationPath} ${workflows} ${workflows}`, `${reportPath} ${assistant} ${assistant}`];
+  const app = await start({}, async (url, init) => {
+    const { pathname, searchParams } = new URL(url);
+    if (pathname.startsWith(reportPath)) reads.push(`${pathname} ${searchParams.get("from")} ${searchParams.get("to")}`);
+    if (pathname === "/events/v1") await day.promise;
+    return server(url, init);
+  }, `/?activity=${range(runs)}&view=${view}`, servedAnalytics);
+  try {
+    await vi.waitFor(() => assert.ok(reads.length >= 2), { timeout: 10_000, interval: 50 });
+    assert.deepEqual([...reads].sort(), expected.filter(read => !read.endsWith(DAY)).sort());
+    await act(async () => day.resolve());
+    await vi.waitFor(() => assert.equal(app.frames.at(-1), "dashboard"), { timeout: 10_000, interval: 50 });
+    assert.deepEqual(app.frames, ["loading", "dashboard"]);
+    assert.deepEqual([...reads].sort(), expected.sort());
+    assert.match(app.firstDashboard(), /No finished runs in this period/u);
+    assert.match(app.firstDashboard(), /No assistant use/u);
+    assert.doesNotMatch(app.firstDashboard(), /Could(?:n't| not) load/u);
+  } finally {
+    day.resolve();
+    await app.stop();
+  }
+}, 30_000);
 
 it("fails reads still pending at the startup deadline into their notices, then shows the dashboard with no skeleton", async () => {
   const server = dashboardServer();

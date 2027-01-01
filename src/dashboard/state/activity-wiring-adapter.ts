@@ -8,7 +8,8 @@ import type { ActivityBrowse, ActivityDrilldownData } from "../surfaces/activity
 import type { ActivityDateRange } from "../surfaces/activity/activity-model.js";
 import { activityFailureText, browseFailure, projectActivityBrowse, refused } from "./activity-browse.js";
 import { rememberRefusal, retainedBrowse, sameBrowseSelection, type BrowseRequest, type SettledBrowse } from "./activity-browse-view-model.js";
-import { freshPopulation, usePopulationRead, useActivityRead, useSlots, useAssistantUsage, useReportData, type Slot, type ActivityClient, type PeriodRequest } from "./activity-periods.js";
+import { awaitsOpeningDay, freshPopulation, usePopulationRead, useActivityRead, useSlots, useAssistantUsage, useReportData,
+  type Slot, type ActivityClient, type PeriodRequest } from "./activity-periods.js";
 import { systemClock } from "../../rules/time/clock.js";
 import { useDashboardCommandBinding } from "./client-context-model.js";
 import { dashboardVisible, subscribeDashboardVisibility } from "./served-clock.js";
@@ -22,7 +23,7 @@ function useActivityOwner(client: ActivityClient | undefined) {
   const actor = binding?.scope.actorId;
   return useMemo(() => [authority, actor, client], [authority, actor, client]);
 }
-function useActivityRange(client: ActivityClient | undefined, range: Slot) {
+function useActivityRange(client: ActivityClient | undefined, range: Slot, openingDay?: string) {
   const { enabled, attempt } = range;
   const request = useMemo(() => ({ client, from: range.from, to: range.to, enabled }), [client, range.from, range.to, enabled]);
   const activeClient = enabled ? client : undefined;
@@ -34,6 +35,7 @@ function useActivityRange(client: ActivityClient | undefined, range: Slot) {
   }), [activeClient, resource, revision]);
   const version = useSyncExternalStore(subscribe, () => revision.version, () => revision.version);
   const shown = useSyncExternalStore(subscribeDashboardVisibility, dashboardVisible, dashboardVisible);
+  const ready = shown && !awaitsOpeningDay(request, openingDay);
   const refusal = base.state === "failed" ? base : base.state === "loading" ? base.refusal : undefined;
   useEffect(() => {
     if (activeClient === undefined) return;
@@ -45,7 +47,7 @@ function useActivityRange(client: ActivityClient | undefined, range: Slot) {
     }
     const { state } = snapshot;
     if (state === "loaded" || state === "failed") return resource.invalidate();
-    if (!shown) return;
+    if (!ready) return;
     const controller = new AbortController();
     const current = () => !controller.signal.aborted && dashboardVisible() && revision.version === version && resource.stale() === reset;
     queueMicrotask(() => {
@@ -58,7 +60,7 @@ function useActivityRange(client: ActivityClient | undefined, range: Slot) {
       }, () => resource.snapshot());
     });
     return () => controller.abort();
-  }, [activeClient, request, resource, revision, version, owner, rangeKey, attempt, reset, shown]);
+  }, [activeClient, request, resource, revision, version, owner, rangeKey, attempt, reset, ready]);
   return { request, resource, base, selection, withheld, owner, rangeKey, reset, refusal, shown };
 }
 export type ActivityRange = ReturnType<typeof useActivityRange>;
@@ -172,16 +174,19 @@ function activityNotice(range: ActivityRange, view: ActivityBrowseState, state: 
   return state.pending && (state.retain || history !== undefined) ? "Refreshing Analytics selection…" : "";
 }
 export function useActivityWiring(client: ActivityClient | undefined, range: ActivityDateRange, browse: ActivityBrowse | null,
-  { sources, enabled, attempt = 0, periods }: { sources: WorkflowSourcePolicy; enabled: boolean; attempt?: number; periods?: { workflows: PeriodRequest; assistant: PeriodRequest } }) {
+  { sources, enabled, attempt = 0, periods, openingDay }: {
+    sources: WorkflowSourcePolicy; enabled: boolean; attempt?: number; openingDay?: string;
+    periods?: { workflows: PeriodRequest; assistant: PeriodRequest };
+  }) {
   const primary = { ...range, attempt, enabled };
   const secondary = browse || !periods ? undefined : periods;
   const slots = useSlots(primary, secondary);
-  const first = useActivityRange(client, slots.first);
-  const second = useActivityRange(client, slots.second);
+  const first = useActivityRange(client, slots.first, openingDay);
+  const second = useActivityRange(client, slots.second, openingDay);
   const reads = [first, second];
   const activityRange = reads[slots.primary];
   const workflows = useReportData(reads[slots.workflows], undefined, browse === null);
-  const assistant = useAssistantUsage(client, secondary?.assistant, reads[slots.assistant]);
+  const assistant = useAssistantUsage(client, secondary?.assistant, reads[slots.assistant], openingDay);
   const view = useActivityBrowse(activityRange, browse, sources, attempt);
   const state = useBrowseView(activityRange, view, browse);
   const { pairForRange, shown } = usePairHistory(activityRange, state.completed, browse, sources);

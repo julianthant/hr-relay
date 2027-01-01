@@ -264,8 +264,9 @@ refreshes it when Analytics reopens. Runs and Logs drilldowns keep only the orig
 population and its selected browse active. On reopen, Analytics shows retained totals only
 when the owner, run revision, invalidation counter and snapshot lifetime still match.
 A cancelled refresh or a failed replacement keeps stale figures and actions hidden.
-Date checks,
-visibility and run changes apply to each requested interval. A refused interval clears its
+An interval covering a day whose first stream frame is pending starts its report read after
+the day comparison is established or the stream stops. Other intervals can read immediately.
+Date checks, visibility and run changes apply to each requested interval. A refused interval clears its
 own results. Retry refreshes the affected interval. CSV uses the Runs population token and
 its exact bounds.
 

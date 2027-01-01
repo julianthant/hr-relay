@@ -62,7 +62,8 @@ it('resets the workflow filter to All when the selected workflow leaves the peri
   const [first, second] = data.report.analytics.workflows;
   assert(first && second);
   await render(data);
-  const trigger = [...document.querySelectorAll<HTMLButtonElement>('[aria-label="Runs history"] button')].find(item => item.textContent === 'All workflows'); assert(trigger);
+  const trigger = [...document.querySelectorAll<HTMLButtonElement>('[aria-label="Runs history"] button')].find(item => item.textContent === 'All workflows');
+  assert(trigger);
   await act(async () => { trigger.dispatchEvent(new KeyboardEvent('keydown', { bubbles: true, key: 'ArrowDown' })); });
   const option = [...document.querySelectorAll('[role="menuitemradio"]')].find(item => item.textContent === first.label) as HTMLElement | undefined; assert(option);
   await act(async () => option.click());

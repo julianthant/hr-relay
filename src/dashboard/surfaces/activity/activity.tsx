@@ -19,7 +19,13 @@ function exportFailureText(error: unknown): string {
 }
 
 export interface ActivityReportWiring {
-  readonly screenData?: ActivityViewState; readonly data: ActivityViewState; readonly browse?: ActivityDrilldownData; readonly pending: boolean; readonly reading?: boolean; readonly exportReady: boolean; readonly notice: string;
+  readonly screenData?: ActivityViewState;
+  readonly data: ActivityViewState;
+  readonly browse?: ActivityDrilldownData;
+  readonly pending: boolean;
+  readonly reading?: boolean;
+  readonly exportReady: boolean;
+  readonly notice: string;
   readonly owner?: object;
   readonly workflows?: Omit<ReturnType<typeof useActivityWiring>["workflows"], "owner" | "screenData"> & { owner?: object };
   readonly assistant?: ReturnType<typeof useActivityWiring>["assistant"] | ActivityReportWiring["workflows"];
@@ -41,8 +47,9 @@ function allWaiting(periods: ReturnType<typeof usePeriods>, drilling: boolean) {
   return drilling || periods.workflows.waiting && periods.assistant.waiting;
 }
 
-export function ActivityReport({ range, onRange, routed = false, hold, client, today = "", useReport = useActivityWiring, workflowSources = WORKFLOW_SOURCES }: {
-  range: string; onRange: ChangeRange; routed?: boolean; hold?: ReactNode; client?: ActivityClient; today?: string; useReport?: ActivityReportHook; workflowSources?: WorkflowSourcePolicy
+export function ActivityReport({ range, onRange, routed = false, hold, client, today = "", useReport = useActivityWiring, workflowSources = WORKFLOW_SOURCES, openingDay }: {
+  range: string; onRange: ChangeRange; routed?: boolean; hold?: ReactNode; client?: ActivityClient; today?: string;
+  useReport?: ActivityReportHook; workflowSources?: WorkflowSourcePolicy; openingDay?: string;
 }) {
   const periods = usePeriods(range, today, onRange, { routed, checking: hold !== undefined });
   const [notice, setNotice] = useState<{ scope: object; text: string }>();
@@ -50,7 +57,7 @@ export function ActivityReport({ range, onRange, routed = false, hold, client, t
   const navigation = useViewNavigation();
   const { source: origin, request, enabled } = periods.primary(!!selection);
   const resolved = useMemo(() => ({ from: request.from, to: request.to, refusal: request.refusal }), [request.from, request.to, request.refusal]);
-  const wire = useReport(client, resolved, selection, { sources: workflowSources, enabled, attempt: request.attempt, periods });
+  const wire = useReport(client, resolved, selection, { sources: workflowSources, enabled, attempt: request.attempt, periods, openingDay });
   const scope = useMemo(() => ({ client, owner: wire.owner, from: resolved.from, to: resolved.to }), [client, wire.owner, resolved.from, resolved.to]);
   const select = (section: "Runs" | "Workflows"): ActivitySelectionHandler => (next, mode = "push") => {
     const ready = section === "Workflows" && wire.workflows ? !wire.workflows.blocked : wire.exportReady;

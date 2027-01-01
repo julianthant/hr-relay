@@ -17,6 +17,10 @@ export type Slot = PeriodRequest & { enabled: boolean };
 const key = (range: ActivityDateRange) => range.from + ":" + range.to;
 const inactive = { from: "", to: "", enabled: false, attempt: 0 };
 
+export function awaitsOpeningDay(range: ActivityDateRange, day?: string): boolean {
+  return day !== undefined && range.from <= day && day <= range.to;
+}
+
 function activeKey(range?: PeriodRequest) {
   return range && !range.waiting && !range.refusal ? key(range) : "";
 }
@@ -39,7 +43,8 @@ export function useSlots(primary: Slot, periods?: { workflows: PeriodRequest; as
   return { first: slot(0), second: slot(1), primary: index(primary), workflows: index(workflows), assistant: keys.indexOf(assistant) };
 }
 
-export type ActivityClient = Partial<Pick<DashboardClient, "activityReport">> & Pick<DashboardClient, "activityPopulation" | "readActivityPopulation" | "exportActivityPopulationCsv" | "dashboardDay" | "runDetail" | "runSection" | "artifactUrl">;
+export type ActivityClient = Partial<Pick<DashboardClient, "activityReport">> & Pick<DashboardClient,
+  "activityPopulation" | "readActivityPopulation" | "exportActivityPopulationCsv" | "dashboardDay" | "runDetail" | "runSection" | "artifactUrl">;
 const unavailableActivityClient = {};
 export function useActivityRead<Value>(client: ActivityClient | undefined, name: string, invalidation: SettingsReadInvalidation) {
   const resource = useSettingsRead<Value>(client ?? unavailableActivityClient, name, { invalidation });
@@ -73,7 +78,7 @@ function isRefused(read: RetainedRead<unknown>) {
   return read.state === "failed" || read.state === "loading" && !!read.refusal;
 }
 
-function useSummary(client: ActivityClient | undefined, range: PeriodRequest | undefined) {
+function useSummary(client: ActivityClient | undefined, range: PeriodRequest | undefined, openingDay?: string) {
   const { from, to, attempt } = range ?? inactive;
   const active = range ? client : undefined;
   const resource = useSettingsRead<ReturnType<typeof projectAssistantUsage>>(client ?? unavailableActivityClient, "activity-usage:" + key(range ?? inactive), { invalidation: "retain-deferred" });
@@ -87,6 +92,7 @@ function useSummary(client: ActivityClient | undefined, range: PeriodRequest | u
   const reset = resource.stale();
   const shown = useSyncExternalStore(subscribeDashboardVisibility, dashboardVisible, dashboardVisible);
   const revision = useMemo(() => ({ from, to, version: 0, attempt }), [from, to, attempt]);
+  const ready = shown && !awaitsOpeningDay(revision, openingDay);
   const listen = useCallback((notify: () => void) => {
     if (!active?.activityReport) return () => undefined;
     const stop = subscribeRunData(active, revision, () => {
@@ -95,7 +101,7 @@ function useSummary(client: ActivityClient | undefined, range: PeriodRequest | u
     });
     const controller = new AbortController();
     const current = () => !controller.signal.aborted && dashboardVisible() && resource.stale() === reset;
-    if (shown && resource.snapshot().state !== "loaded") queueMicrotask(() => {
+    if (ready && resource.snapshot().state !== "loaded") queueMicrotask(() => {
       if (!current() || !active.activityReport) return;
       const report = active.activityReport;
       void resource.read(async signal => projectAssistantUsage(await report(revision.from, revision.to, signal)),
@@ -105,17 +111,17 @@ function useSummary(client: ActivityClient | undefined, range: PeriodRequest | u
       controller.abort();
       stop();
     };
-  }, [active, resource, revision, reset, shown]);
+  }, [active, resource, revision, reset, ready]);
   const read = useSyncExternalStore(subscribe, resource.snapshot, resource.snapshot);
   useSyncExternalStore(listen, resource.stale, resource.stale);
   const failed = !active?.activityReport || isRefused(read);
   return { failed, reading: !failed && read.state !== "loaded", owner: resource, assistant: failed ? undefined : read.value };
 }
 
-export function useAssistantUsage(client: ActivityClient | undefined, range?: PeriodRequest, population?: ActivityRange) {
+export function useAssistantUsage(client: ActivityClient | undefined, range?: PeriodRequest, population?: ActivityRange, openingDay?: string) {
   const shared = population?.request.enabled ? population : undefined;
   const separate = !shared && activeKey(range) ? range : undefined;
-  const summary = useSummary(client, separate);
+  const summary = useSummary(client, separate, openingDay);
   const result = shared ? {
     failed: !client || !!shared.refusal, reading: populationReading(shared), owner: shared.resource,
     assistant: shared.selection && !shared.withheld && !shared.refusal ? projectAssistantUsage(shared.selection.report) : undefined,
@@ -131,7 +137,7 @@ function canHold(range: ActivityRange, owner?: ActivityRange["owner"]) {
   return range.request.enabled && !range.refusal && owner?.every((part, index) => part === range.owner[index]);
 }
 
-export function useReportData(range: ActivityRange, history?: ActivityPopulationSelection, summary = true, hideHistory = false) {
+export function useReportData(range: ActivityRange, history: ActivityPopulationSelection | undefined, summary: boolean, hideHistory?: boolean) {
   const [last, setLast] = useState<{ owner: ActivityRange["owner"]; selection: ActivityPopulationSelection }>();
   const current = history ?? range.selection;
   const held = summary && canHold(range, last?.owner) ? last : undefined;
