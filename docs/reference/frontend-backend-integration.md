@@ -394,6 +394,22 @@ journaled yet, because another Start of its workflow is still being prepared, is
 returns `unavailable` when Relay does not have such a Start for the local operator: the command never
 arrived, it ended before it was journaled, or it belongs to another operator, another command family or a
 workflow that is no longer registered.
+The read pairs every audit, including a refusal, with the exact outcome on its settled command.
+An applied audit must also agree with the consumed plan and the native receipts for that command.
+The lookup checks the exact root IDs, recorded dry-run mode, superseded runs and recovered delegated
+members. It checks each version against creation, supersession or a recorded parent hold in the
+same Start. Each recovery names its continuation owner's issuance revision. The retained delegation
+invocation must be from that owner's continuation sources. Each retry claims a distinct dependency
+slot whose retained creation receipt names the original child run, even after earlier retries.
+The invocation determines whether a parent hold was required. An exemption reserved for an operator
+Retry cannot satisfy a Start receipt. The journal reads are batched by command identity and fetch
+child creation receipts only for retried slots. A contradiction fails the read and never authorizes
+a replay. A later rename, retry, supersession or run deletion leaves the original
+receipt readable. Isolated history imports keep the consumed plan linked from a retained Start
+session, including when every run in the session was deleted before import. If an earlier archive
+omitted the plan, another import from the verified source restores the read-only historical receipt.
+The Dashboard command result route uses the execution database. Archive-only commands remain
+unavailable through that route, and the history reader grants no execution or replay authority.
 
 The Start dialog reads it when the answer to Start run or Rerun is lost, and goes on through the
 current client after a backend restart. A recorded start closes the dialog as an answered one does, and
