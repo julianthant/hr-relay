@@ -1,16 +1,19 @@
 import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
 import { rmSync } from "node:fs";
+import { join } from "node:path";
 import { DatabaseSync, StatementSync } from "node:sqlite";
 import { afterAll, afterEach, describe, it, vi } from "vitest";
 import { createStartCommandResultQuery } from "../../../../src/backend/runs/queries/start-command-result.js";
 import { CommandAuditRecordSchema, CommandRequestSchema, StartCommandRequestSchema, type CommandAuditRecord } from "../../../../src/rules/commands/commands.js";
+import { importIsolatedProfileData } from "../../../../src/backend/storage/maintenance/isolated-library-import.js";
 import type { AuthorityDatabase } from "../../../../src/backend/storage/sqlite/authority-database.js";
 import { lifecycleCommandId } from "../../../../src/rules/identity/identifiers.js";
 import { singleAppliedRunId } from "../../../support/fixtures/operator-command-fixtures.js";
 import { NOW } from "../../../support/fixtures/phase1c-contract-fixtures.js";
 import { createProfileFixtureSet } from "../../../support/helpers/admission-fixture.js";
 import { createCommandKernelTestWorld } from "../../../support/helpers/backend/command-kernel-harness.js";
+import { createBackupFixtures } from "../../../support/helpers/storage/backup-fixtures.js";
 
 const profileFixtures = createProfileFixtureSet();
 afterAll(() => profileFixtures.close());
@@ -274,4 +277,42 @@ it("keeps the exact recorded replies after supersession and deletion, without re
   const before = database.getMeta().authorityGeneration;
   for (const { request, result } of [original, replacement]) assert.deepEqual(query(request.commandId), { state: "recorded", request, result });
   assert.equal(database.getMeta().authorityGeneration, before);
+});
+
+it("reads an exact Start receipt from isolated history after every run in its session was deleted", async () => {
+  const { database, kernel, harness, request, audit, runId } = await recordedStart();
+  const profile = world.profiles.at(-1);
+  const run = database.authority.runs.get(runId);
+  assert.ok(profile && run?.sessionId);
+  const { sessionId } = run;
+  const unused = createPlan(harness, rejectActiveDescriptor, ["10800003"]);
+  assert.equal(kernel.execute(runCommand("cancel", runId, run.version)).state, "applied");
+  const cancelled = database.authority.runs.get(runId);
+  assert.ok(cancelled?.lifecycle.state === "terminal" && cancelled.lifecycle.outcome === "cancelled");
+  assert.equal(kernel.execute(runCommand("delete", runId, cancelled.version)).state, "applied");
+  assert.deepEqual(database.authority.runs.listByWorkflow(request.target.workflowId), []);
+  const session = database.authority.runSessions.get(sessionId);
+  const plan = database.authority.startPlans.get(request.target.startPlanId);
+  assert.ok(session && plan?.consumedBy?.commandId === request.commandId);
+  const expected = { state: "recorded", request, result: audit.result };
+  assert.deepEqual(createStartCommandResultQuery(database, REGISTERED, NOT_HELD)(request.commandId), expected);
+
+  const cleanups: (() => void | Promise<void>)[] = [];
+  try {
+    const { openCurrentWorld, takeBackup } = createBackupFixtures(cleanups, harness.clock);
+    const copy = await openCurrentWorld();
+    const backup = await takeBackup({ admission: profile.admission, database, backupDirectory: join(profile.stateRoot, "backups", "authority") });
+    await importIsolatedProfileData(copy.admission, copy.database, { source: { manifestPath: backup.manifestPath,
+      binding: profile.admission.profileBinding }, destination: copy.admission.profileBinding }, harness.clock);
+    assert.equal(copy.database.authority.startPlans.get(plan.startPlanId), undefined);
+    const history = copy.database.history.dashboardHistory();
+    assert.equal(history.authority.runs.get(runId), undefined);
+    assert.ok(history.authority.deletedRuns.get(runId));
+    assert.deepEqual(history.authority.runSessions.get(sessionId), session);
+    assert.deepEqual(createStartCommandResultQuery(history, REGISTERED, NOT_HELD)(request.commandId), expected);
+    assert.deepEqual(history.authority.startPlans.get(plan.startPlanId), plan);
+    assert.equal(history.authority.startPlans.get(unused.startPlanId), undefined);
+  } finally {
+    for (const release of cleanups.reverse()) await release();
+  }
 });

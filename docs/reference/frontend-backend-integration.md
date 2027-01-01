@@ -383,7 +383,8 @@ same Start. The retained delegation invocation binds the retry to a source of it
 owner and determines whether a parent hold was required. An exemption reserved for an operator
 Retry cannot satisfy a Start receipt. The journal reads are batched by command identity. A contradiction fails the read and
 never authorizes a replay. A later rename, retry, supersession or run deletion leaves the original
-receipt readable.
+receipt readable. Isolated history imports keep the consumed plan linked from a retained Start
+session, including when every run in the session was deleted before import.
 
 The Start dialog reads it when the answer to Start run or Rerun is lost, and goes on through the
 current client after a backend restart. A recorded start closes the dialog as an answered one does, and
