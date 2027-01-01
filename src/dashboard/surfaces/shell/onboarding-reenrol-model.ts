@@ -19,6 +19,7 @@ function useReenrolPoll(scope: ReenrolScope, current: () => boolean, finish: Fin
     const { client, operationId } = scope;
     if (operationId === undefined || scope.cancelOnly) return;
     const refused = (error: unknown) => {
+      scope.passive = false;
       if (waitError(error)) {
         const counts = error instanceof DashboardClientError ? error.busyCounts : undefined;
         if (scope.pending === undefined || counts === undefined) return;
@@ -55,10 +56,7 @@ function useReenrolPoll(scope: ReenrolScope, current: () => boolean, finish: Fin
         setUnavailable(false);
         if (scope.pending === "duo-switch" && next.step === "ready") await finish("complete").catch(() => {});
       } catch (error) {
-        if (!stale()) {
-          scope.passive = false;
-          refused(error);
-        }
+        if (!stale()) refused(error);
       }
     });
   }, [scope, current, finish, setDraft, setUnavailable, setSwitchState]);

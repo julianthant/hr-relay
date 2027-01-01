@@ -353,8 +353,9 @@ it("refreshes an unopened replacement draft once when setup returns after a hidd
     assert.equal(reads(), 3);
     const entry: unknown = window.history.state;
     await act(async () => {
-      window.history.pushState({ hrDashboardRouteCursor: 1 }, "", "/?settings=account&view=unreadable");
-      window.dispatchEvent(new PopStateEvent("popstate", { state: window.history.state }));
+      const invalid = { hrDashboardRouteCursor: 1 };
+      window.history.pushState(invalid, "", "/?settings=account&view=unreadable");
+      window.dispatchEvent(new PopStateEvent("popstate", { state: invalid }));
     });
     assert.match(app.host.textContent ?? "", /Invalid navigation link/u);
     await tick();
