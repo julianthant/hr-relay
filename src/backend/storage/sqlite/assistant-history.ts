@@ -11,7 +11,7 @@ import {
 import type { AssistantModelPreference } from "../../../models/config/assistant-model-preference.js";
 import { canonicalJsonStringify } from "../../../rules/validation/canonical-json.js";
 import { createAssistantAttachmentStore } from "./assistant-attachments.js";
-import { ConversationPayloadSchema, readConversationRow, SelectionTimestampSchema } from "./assistant-conversation-row.js";
+import { ConversationPayloadSchema, conversationHistoryView, editableConversationFromRow, matchesEditToken, readConversationRow, SelectionTimestampSchema } from "./assistant-conversation-row.js";
 import { changeQueuedTurn, hasQueuedAttachment, queuedRequest, QueuedTurnSchema, queueTarget, withoutFullAccess,
   type AssistantQueuedTurn, type QueueOperation, type TurnQueuePayload } from "./assistant-queued-turns.js";
 export const ASSISTANT_HISTORY_MIGRATION = Object.freeze({ version: 26, statements: Object.freeze([
@@ -61,10 +61,6 @@ function nextSelection(database: DatabaseSync, profileId: string, now: string): 
     latest = Math.max(latest, Date.parse(SelectionRowSchema.parse(row).selected_at));
   }
   return current > latest ? now : SelectionTimestampSchema.parse(new Date(latest + 1).toISOString());
-}
-
-function selectionMillis(chat: AssistantConversationRecord): number {
-  return chat.selectedAt === null ? Number.MIN_SAFE_INTEGER : Date.parse(chat.selectedAt);
 }
 
 export function assistantConversationFromRow(input: unknown): AssistantConversationRecord {
@@ -153,9 +149,7 @@ export function createAssistantM1HistoryRepository(ports: Ports & Readonly<{ epo
     .all(conversationId).map(row => z.strictObject({ messageId: z.uuid(), id: z.uuid(), name: z.string() }).parse(row)), file => file.messageId);
   const conversationRow = (id: string) => {
     const row = database.prepare("SELECT * FROM assistant_conversations WHERE id=?").get(id);
-    if (row === undefined) return undefined;
-    const { record, payload } = readConversationRow(row);
-    return { ...record, turnQueue: payload.turnQueue ?? { revision: 0, items: [] } };
+    return row === undefined ? undefined : editableConversationFromRow(row);
   };
   const owned = (id: string, now: string) => {
     const record = conversationRow(id);
@@ -165,6 +159,11 @@ export function createAssistantM1HistoryRepository(ports: Ports & Readonly<{ epo
   const requireRevision = (id: string, expected: number, now: string) => {
     const record = requireOwned(id, now);
     if (record.revision !== expected) refuse("ASSISTANT_CONVERSATION_STALE");
+    return record;
+  };
+  const requireEdit = (operation: Extract<AssistantHistoryOperation, { operation: "rename" | "clear" }>, now: string) => {
+    const record = requireRevision(operation.conversationId, operation.expectedRevision, now);
+    if (!matchesEditToken(record, operation.expectedEditToken)) refuse("ASSISTANT_CONVERSATION_STALE");
     return record;
   };
   const messageRow = (id: string) => {
@@ -282,7 +281,7 @@ export function createAssistantM1HistoryRepository(ports: Ports & Readonly<{ epo
         return withinBudget(now, { result: saved(operation.conversationId, 1), changes: 1 });
       });
       case "rename": return ports.mutate("assistant_conversations", () => {
-        const record = requireRevision(operation.conversationId, operation.expectedRevision, now);
+        const record = requireEdit(operation, now);
         writeConversationPayload(record.id, operation.title, record.turnQueue);
         return withinBudget(now, { result: saved(operation.conversationId, bump(operation.conversationId)), changes: 1 });
       });
@@ -292,7 +291,7 @@ export function createAssistantM1HistoryRepository(ports: Ports & Readonly<{ epo
         return { result: saved(operation.conversationId, bump(operation.conversationId)), changes: 1 };
       });
       case "clear": return ports.mutate("assistant_conversations", () => {
-        requireRevision(operation.conversationId, operation.expectedRevision, now);
+        requireEdit(operation, now);
         const sending = database.prepare("SELECT 1 FROM assistant_messages WHERE conversation_id=? AND delivery='sending'").get(operation.conversationId) !== undefined;
         database.prepare("DELETE FROM assistant_conversations WHERE id=?").run(operation.conversationId);
         ports.afterCommit(() => {
@@ -407,13 +406,8 @@ export function createAssistantM1HistoryRepository(ports: Ports & Readonly<{ epo
         .all(profileId, Iso.parse(now), ...page?.after ?? [], ...page === undefined ? [] : [page.limit]).map(row => ActivityMetadataSchema.parse(row)));
     },
     list(now: string): AssistantHistoryView {
-      return ports.read(() => {
-        const chats = database.prepare("SELECT * FROM assistant_conversations WHERE profile_id=? AND expires_at>? ORDER BY created_at DESC, rowid DESC")
-          .all(profileId, now).map(assistantConversationFromRow);
-        const selected = [...chats].sort((left, right) => selectionMillis(right) - selectionMillis(left))[0];
-        return { chats: chats.map(chat => ({ id: chat.id, title: chat.title, revision: chat.revision, createdAt: chat.createdAt, expiresAt: chat.expiresAt })),
-          selectedId: selected?.selectedAt === null || selected === undefined ? null : selected.id };
-      });
+      return ports.read(() => conversationHistoryView(database.prepare("SELECT * FROM assistant_conversations WHERE profile_id=? AND expires_at>? ORDER BY created_at DESC, rowid DESC")
+        .all(profileId, now).map(editableConversationFromRow)));
     },
     conversation(id: string, now: string): AssistantM1ConversationView | undefined {
       return ports.read(() => {

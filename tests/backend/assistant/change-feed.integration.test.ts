@@ -1,3 +1,4 @@
+import { historyEditToken } from "../../support/helpers/assistant-m1-history-fixture.js";
 import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
 import { afterEach, expect, it, vi } from "vitest";
@@ -54,12 +55,18 @@ it("reports a created, renamed and deleted chat and stays quiet for a draft", ()
     const created = history.apply({ operation: "create", conversationId, title: "New chat" }, server.now());
     assert.equal(created.state, "saved");
     expect(changed.mock.calls).toEqual([[conversationId]]);
-    history.apply({ operation: "draft", conversationId, draft: "unsent", composer: "unsent" }, server.now());
+    const initialToken = historyEditToken(history, conversationId, server.now());
+    history.apply({ operation: "draft", conversationId, draft: "unsent", composer: "" }, server.now());
+    const draftToken = historyEditToken(history, conversationId, server.now());
+    expect(draftToken).not.toBe(initialToken);
+    history.apply({ operation: "draft", conversationId, draft: "unsent", composer: "typing" }, server.now());
+    const expectedEditToken = historyEditToken(history, conversationId, server.now());
+    expect(expectedEditToken).not.toBe(draftToken);
     expect(changed).toHaveBeenCalledTimes(1);
-    const renamed = history.apply({ operation: "rename", conversationId, expectedRevision: created.revision, title: "Renamed" }, server.now());
+    const renamed = history.apply({ operation: "rename", conversationId, expectedRevision: created.revision, expectedEditToken, title: "Renamed" }, server.now());
     assert.equal(renamed.state, "saved");
     expect(changed).toHaveBeenCalledTimes(2);
-    assert.equal(history.apply({ operation: "clear", conversationId, expectedRevision: renamed.revision }, server.now()).state, "cleared");
+    assert.equal(history.apply({ operation: "clear", conversationId, expectedRevision: renamed.revision, expectedEditToken: historyEditToken(history, conversationId, server.now()) }, server.now()).state, "cleared");
     expect(changed.mock.calls).toEqual([[conversationId], [conversationId], [conversationId]]);
   } finally { server.close(); }
 });

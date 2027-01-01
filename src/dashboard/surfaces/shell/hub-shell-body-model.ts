@@ -4,7 +4,7 @@ import { useDashboardClient } from "../../state/client-context-model.js";
 import { useToasts } from "../../ds/primitives/toast-model.js";
 import { publishAssistantModelChoice } from "./assistant-approval-model.js";
 import { assistantOpen, focusAssistantLauncher, useAssistantOpen } from "./assistant-launcher-model.js";
-import { createLocalHubChatsPort, useHubChats, useHubPanelPosition, useLogsTop, type HubChatsPort } from "./hub-shell-model.js";
+import { createLocalHubChatsPort, useHubChats, useHubPanelPosition, useLogsTop, type AssistantEditPrecondition, type HubChat, type HubChatsPort } from "./hub-shell-model.js";
 import { useHubAssistant } from "./hub-assistant-model.js";
 import { FirstScreenRevealedContext } from "../../app/startup/first-screen.js";
 import { useAssistantHistory, type AssistantHistory } from "../assistant/assistant-history-model.js";
@@ -16,7 +16,7 @@ export type ShellHistory = ReturnType<typeof useAssistantHistory>;
 export type ChatModel = ReturnType<typeof useHubChats>;
 export type HubRunAside = Readonly<{ active: boolean; open: () => void; resume: () => void }>;
 type EditKind = "rename" | "delete";
-export type EditChat = (kind: EditKind, id: string) => void;
+export type EditChat = (kind: EditKind, chat: HubChat) => void;
 export type ChatEditor = ReturnType<typeof useChatEditing>[0];
 export type HistoryFilter = ReturnType<typeof useHistoryList>[4];
 type PanelRef = ReturnType<typeof useHubPanelPosition>["element"];
@@ -87,17 +87,15 @@ export function useShellChats(chatsPort: HubChatsPort | undefined, history: Assi
   return [model, assistant] as const;
 }
 
-export function useChatEditing(model: ChatModel) {
-  const [editing, setEditing] = useState<readonly [kind: EditKind, id: string, revision: number | undefined]>();
+export function useChatEditing() {
+  const [editing, setEditing] = useState<readonly [kind: EditKind, id: string, precondition: AssistantEditPrecondition | null]>();
   const [title, setTitle] = useState("");
   const [announcement, setAnnouncement] = useState("");
   const returnFocus = useRef<HTMLElement | null>(null);
-  const edit: EditChat = (kind, id) => {
-    const chat = model.chats.find(chat => chat.id === id);
-    if (!chat) throw new Error("HUB_CHAT_UNAVAILABLE");
+  const edit: EditChat = (kind, chat) => {
     returnFocus.current = document.activeElement instanceof HTMLElement ? document.activeElement : null;
     setTitle(chat.title);
-    setEditing([kind, id, chat.revision]);
+    setEditing([kind, chat.id, chat.edit ?? null]);
   };
   return [[editing, setEditing, title, setTitle, returnFocus] as const, edit, announcement, setAnnouncement] as const;
 }

@@ -18,7 +18,7 @@ import { openLogDatabases } from "../../../../src/backend/storage/sqlite/profile
 import { manualClock } from "../../../../src/rules/time/clock.js";
 import { LOCAL_OPERATOR_ACTOR_ID } from "../../../../src/rules/identity/ids.js";
 import { sequentialIdFactory } from "../../../support/fixtures/phase1f-run-fixtures.js";
-import { seedAssistantPhaseOne } from "../../../support/helpers/assistant-m1-history-fixture.js";
+import { historyEditToken, seedAssistantPhaseOne } from "../../../support/helpers/assistant-m1-history-fixture.js";
 import { captureLogs } from "../../../support/helpers/storage/captured-logs.js";
 
 {
@@ -165,7 +165,11 @@ describe("assistant history through backup and restore", () => {
       const backup = await new AuthorityBackupService(admission, backupDb.backup, { directory: join(root, "backups", "authority") }, clock)
         .request({ trigger: "schema-migration", requiredGeneration: backupDb.getMeta().authorityGeneration });
       backupDb.close();
-      db = open(); assert.equal(db.authority.assistantHistory.apply({ operation: "clear", conversationId: id, expectedRevision: expected.conversation?.revision ?? 0 }, now).state, "cleared"); db.close();
+      db = open();
+      const clearHistory = db.authority.assistantHistory;
+      assert.equal(clearHistory.apply({ operation: "clear", conversationId: id, expectedRevision: expected.conversation?.revision ?? 0,
+        expectedEditToken: historyEditToken(clearHistory, id, now) }, now).state, "cleared");
+      db.close();
       {
         using raw = new DatabaseSync(profile.path);
         raw.prepare("DELETE FROM assistant_conversations WHERE id=?").run(phaseOneChat);

@@ -89,6 +89,12 @@ establishes live model or operator acceptance.
 
 `src/backend/app/composition/dashboard/assistant.ts` installs the selected-profile service with native conversation history, proposal and session claims, applied edits, ordered chains and run watches. Acceptance records the operator message and can bind a typed answer to the latest rendered proposal. Settlement records structured reply parts and actual call usage. Duplicate messages authenticate their original content and return recorded delivery. Unknown delivery grants no automatic resubmission.
 
+Each chat summary carries an opaque edit token. Rename and Delete require the revision and token
+from one summary. In the mutation transaction, SQLite checks ownership and expiry, compares the
+revision and verifies the token against the conversation row and complete stored waiting queue.
+A server-only key gives tokens the lifetime of the server process. A restart requires a fresh
+summary. Draft saves and queue changes keep their existing revision rules.
+
 `src/models/dashboard/assistant-usage.ts` owns token accounting and aggregation. Missing call measurements remain unavailable. Assistant command attribution joins the accepted turn and its exact proposal-row or session claim to canonical command and audit evidence.
 
 The assistant's selected subject reference is the visible served run. The service checks its current revision and issues an opaque, version-pinned run reference with a server-only label. Read tools resolve it through the admitted run owners.

@@ -3,7 +3,7 @@ import { randomUUID } from "node:crypto";
 import { DatabaseSync, StatementSync } from "node:sqlite";
 import { afterEach, it, vi } from "vitest";
 import { ASSISTANT_HISTORY_METADATA_MAX_UNITS } from "../../../../src/models/dashboard/assistant.js";
-import { assistantM1HistoryFixture } from "../../../support/helpers/assistant-m1-history-fixture.js";
+import { historyEditToken, assistantM1HistoryFixture } from "../../../support/helpers/assistant-m1-history-fixture.js";
 
 const NOW = "2026-11-08T12:00:00.000Z", LATER = "2026-11-08T12:05:00.000Z";
 const databases: DatabaseSync[] = [];
@@ -63,18 +63,26 @@ it("reopens the last chat selected in the same millisecond without changing list
   const reopened = w.restart();
   const selected = reopened.list(NOW);
   assert.deepEqual(selected, {
-    chats: before.chats.map(chat => chat.id === first ? { ...chat, revision: 2 } : chat),
+    chats: before.chats.map(chat => chat.id === first ? { ...chat, revision: 2, editToken: historyEditToken(reopened, first, NOW) } : chat),
     selectedId: first,
   });
 
+  const oldToken = before.chats.find(chat => chat.id === first)?.editToken;
+  assert.ok(oldToken);
+  const freshToken = historyEditToken(reopened, first, NOW);
+  assert.notEqual(freshToken, oldToken);
+
   const generation = w.generation();
+  const clear = { operation: "clear" as const, conversationId: first };
+  assert.throws(() => reopened.apply({ ...clear, expectedRevision: 2, expectedEditToken: oldToken }, NOW), /ASSISTANT_CONVERSATION_STALE/u);
+  assert.throws(() => reopened.apply({ ...clear, expectedRevision: 1, expectedEditToken: freshToken }, NOW), /ASSISTANT_CONVERSATION_STALE/u);
   assert.throws(() => reopened.apply({ operation: "select", conversationId: second, expectedRevision: 2 }, NOW), /ASSISTANT_CONVERSATION_STALE/u);
   assert.deepEqual(reopened.apply({ operation: "create", conversationId: second, title: "Chat" }, NOW),
     { state: "saved", conversationId: second, revision: 1 });
   assert.equal(w.generation(), generation);
   assert.deepEqual(reopened.list(NOW), selected);
 
-  reopened.apply({ operation: "clear", conversationId: first, expectedRevision: 2 }, NOW);
+  reopened.apply({ ...clear, expectedRevision: 2, expectedEditToken: freshToken }, NOW);
   assert.equal(w.restart().list(NOW).selectedId, second);
 });
 

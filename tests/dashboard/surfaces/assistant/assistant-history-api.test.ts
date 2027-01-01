@@ -31,7 +31,7 @@ it('shows chats created, renamed and deleted in a second window and keeps its ow
   expect(heard).toHaveBeenCalled();
   expect(titles(first)).toEqual(['From the second window', 'New chat']);
   expect(first.chats.selectedId?.()).toBe(own);
-  await second.chats.remove(created.id);
+  await second.chats.remove(created.id, second.chats.read().find(chat => chat.id === created.id)?.edit);
   await first.poll();
   expect(titles(first)).toEqual(['New chat']);
 });
@@ -42,11 +42,24 @@ it('opens a loaded chat when the open one was deleted in a second window', async
   assert.ok(own);
   const second = await openWindow();
   const created = await second.chats.create();
-  await second.chats.remove(own);
+  await second.chats.remove(own, second.chats.read().find(chat => chat.id === own)?.edit);
   await first.poll();
   expect(first.chats.selectedId?.()).toBe(created.id);
   expect(first.has(created.id)).toBe(true);
   expect(first.has(own)).toBe(false);
+});
+
+it.each([undefined, null])('refreshes history without submitting a confirmation with %s evidence', async missing => {
+  const assistantHistory = vi.fn(server.client.assistantHistory.bind(server.client));
+  const history = await openWindow({ ...server.client, assistantHistory });
+  const own = history.chats.selectedId?.();
+  assert.ok(own);
+  const start = server.writes.length;
+  assistantHistory.mockClear();
+  await expect(history.chats.remove(own, missing)).rejects.toThrow(ASSISTANT_FAILURES.ASSISTANT_CONVERSATION_STALE);
+  expect(assistantHistory).toHaveBeenCalledTimes(1);
+  expect(server.writes.slice(start)).toEqual([]);
+  expect(history.has(own)).toBe(true);
 });
 
 it('drops an expired chat from the list without a read', async () => {
@@ -104,7 +117,7 @@ it('selects, renames and deletes a loaded chat that changed while another one wa
   await first.chats.rename(own, 'Renamed here');
   expect(titles(first)).toContain('Renamed here');
   await changeElsewhere('Changed again');
-  await first.chats.remove(own);
+  await first.chats.remove(own, first.chats.read().find(chat => chat.id === own)?.edit);
   expect(first.has(own)).toBe(false);
 });
 

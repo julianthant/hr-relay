@@ -4,7 +4,7 @@ import { randomUUID } from "node:crypto";
 import { DatabaseSync } from "node:sqlite";
 import { afterEach, it } from "vitest";
 import { assistantMessageFromRow, assistantM1MessageFromRow } from "../../../../src/backend/storage/sqlite/assistant-history.js";
-import { assistantM1HistoryFixture } from "../../../support/helpers/assistant-m1-history-fixture.js";
+import { historyEditToken, assistantM1HistoryFixture } from "../../../support/helpers/assistant-m1-history-fixture.js";
 import { ASSISTANT_CHATS_MAX, AssistantM1MessagePayloadSchema } from "../../../../src/models/dashboard/assistant.js";
 import { canonicalJsonStringify } from "../../../../src/rules/validation/canonical-json.js";
 
@@ -204,7 +204,7 @@ it("holds clear, live epoch changes and interrupted sends without inventing acco
       acceptedAt: LATER, profileId: w.profileId(), epoch: 7, proposalAnswer: null }, usage: { state: "pending" } });
   assert.equal(w.history.settleInterrupted(LATER), 0);
   const next = w.input(id), nextAttempt = w.history.accept(next);
-  w.history.apply({ operation: "clear", conversationId: id, expectedRevision: w.revision(id) }, LATER);
+  w.history.apply({ operation: "clear", conversationId: id, expectedRevision: w.revision(id), expectedEditToken: historyEditToken(w.history, id, LATER) }, LATER);
   assert.equal(w.history.settle(nextAttempt, { delivery: "delivery-unknown", usage: aggregateAssistantUsage([undefined]) }, LATER), undefined);
   assert.equal(w.history.conversation(id, LATER), undefined);
   const foreign = world().create();
@@ -221,11 +221,11 @@ it("imports literal/empty inert rows once and keeps CAS, drafts, selection, limi
   assert.deepEqual(view.messages.map(row => row.payload.parts), [[], parts(rows[1].text)]);
   assert.ok(view.messages.every(row => row.payload.recording.kind === "unrecorded")); assert.deepEqual(w.history.replay(id, 9, NOW), []);
   w.history.apply({ operation: "draft", conversationId: id, draft: "new", composer: "composer" }, NOW); assert.equal(w.revision(id), 2);
-  w.history.apply({ operation: "rename", conversationId: id, expectedRevision: 2, title: "Renamed" }, NOW);
+  w.history.apply({ operation: "rename", conversationId: id, expectedRevision: 2, expectedEditToken: historyEditToken(w.history, id, NOW), title: "Renamed" }, NOW);
   assert.throws(() => w.history.apply({ operation: "select", conversationId: id, expectedRevision: 2 }, NOW));
   w.history.apply({ operation: "select", conversationId: id, expectedRevision: 3 }, NOW); assert.equal(w.history.list(NOW).selectedId, id);
   const a = randomUUID(), b = randomUUID(), base = { operation: "import" as const, draft: "", composer: "", notice: null };
-  w.history.apply({ operation: "clear", conversationId: id, expectedRevision: 4 }, NOW);
+  w.history.apply({ operation: "clear", conversationId: id, expectedRevision: 4, expectedEditToken: historyEditToken(w.history, id, NOW) }, NOW);
   const full = (count: number) => Array.from({ length: count }, () => ({ messageId: randomUUID(), role: "assistant" as const, text: "x".repeat(8000) }));
   w.history.apply({ ...base, conversationId: a, title: "A", total: 200, start: 1, messages: full(200) }, NOW);
   w.history.apply({ ...base, conversationId: b, title: "B", total: 49, start: 1, messages: full(49) }, NOW);
@@ -296,7 +296,7 @@ it("reserves the pending reply slot, expires chats, and refuses foreign attachme
 
 it("refuses an old actual attempt after Clear and same-ID recreation", () => {
   const w = world(), id = w.create(), input = w.input(id), old = w.history.accept(input);
-  w.history.apply({ operation: "clear", conversationId: id, expectedRevision: w.revision(id) }, LATER);
+  w.history.apply({ operation: "clear", conversationId: id, expectedRevision: w.revision(id), expectedEditToken: historyEditToken(w.history, id, LATER) }, LATER);
   w.history.apply({ operation: "create", conversationId: id, title: "Recreated" }, LATER);
   const current = w.history.accept({ ...input, expectedRevision: 1 });
   const before = w.history.conversation(id, LATER), generation = w.generation();
@@ -331,7 +331,7 @@ it("separates same-ID same-clock attempts privately and never gives repeats a fr
   assert.equal(w.history.settle(repeated, { delivery: "answered", usage: aggregateAssistantUsage([]) }, NOW), undefined);
   assert.equal(w.generation(), repeatGeneration);
   assert.equal(w.history.sending(old, NOW), true, "repeat readback does not replace the original live attempt");
-  w.history.apply({ operation: "clear", conversationId: id, expectedRevision: w.revision(id) }, NOW);
+  w.history.apply({ operation: "clear", conversationId: id, expectedRevision: w.revision(id), expectedEditToken: historyEditToken(w.history, id, NOW) }, NOW);
   w.history.apply({ operation: "create", conversationId: id, title: "Chat" }, NOW);
   const current = w.history.accept(input);
   assert.deepEqual(current.acceptedTurn, old.acceptedTurn, "every persisted accepted field is identical");
@@ -364,7 +364,7 @@ for (const operation of ["clear", "settle", "interrupt", "expire"] as const) it(
   const w = world(), id = w.create(), attempt = w.history.accept(w.input(id));
   const before = w.history.conversation(id, LATER), generation = w.generation();
   assert.throws(() => w.outer(() => {
-    if (operation === "clear") w.history.apply({ operation: "clear", conversationId: id, expectedRevision: w.revision(id) }, LATER);
+    if (operation === "clear") w.history.apply({ operation: "clear", conversationId: id, expectedRevision: w.revision(id), expectedEditToken: historyEditToken(w.history, id, LATER) }, LATER);
     if (operation === "settle") w.history.settle(attempt, { delivery: "answered", usage: aggregateAssistantUsage([]) }, LATER);
     if (operation === "interrupt") w.history.settleInterrupted(LATER);
     if (operation === "expire") {

@@ -1,8 +1,11 @@
+import { createHmac, randomBytes, timingSafeEqual } from "node:crypto";
 import { z } from "zod";
-import { ASSISTANT_CHAT_TTL_MS, AssistantConversationRecordSchema } from "../../../models/dashboard/assistant.js";
+import { ASSISTANT_CHAT_TTL_MS, AssistantConversationRecordSchema, type AssistantHistoryView } from "../../../models/dashboard/assistant.js";
+import { canonicalJsonStringify } from "../../../rules/validation/canonical-json.js";
 import { TurnQueuePayloadSchema } from "./assistant-queued-turns.js";
 
 const Iso = z.iso.datetime();
+const editKey = randomBytes(32);
 export const SelectionTimestampSchema = Iso.refine(value => Number.isFinite(Date.parse(value)));
 export const ConversationPayloadSchema = z.strictObject({ title: z.string(), turnQueue: TurnQueuePayloadSchema.optional() });
 const ConversationRowSchema = z.strictObject({ id: z.uuid(), profile_id: z.uuid(), revision: z.number().int().positive(),
@@ -21,4 +24,29 @@ export function readConversationRow(input: unknown) {
     throw new Error("assistant-turn-queue-membership-invalid");
   }
   return { record, payload };
+}
+
+export function editableConversationFromRow(input: unknown) {
+  const { record, payload } = readConversationRow(input);
+  return { ...record, turnQueue: payload.turnQueue ?? { revision: 0, items: [] } };
+}
+
+type EditableConversation = ReturnType<typeof editableConversationFromRow>;
+
+function editDigest(chat: EditableConversation): Buffer {
+  return createHmac("sha256", editKey).update(canonicalJsonStringify(chat)).digest();
+}
+
+export function matchesEditToken(chat: EditableConversation, token: string): boolean {
+  return timingSafeEqual(editDigest(chat), Buffer.from(token, "hex"));
+}
+
+export function conversationHistoryView(chats: readonly EditableConversation[]): AssistantHistoryView {
+  const selected = chats.reduce<EditableConversation | undefined>((latest, chat) => chat.selectedAt !== null
+    && (latest?.selectedAt == null || Date.parse(chat.selectedAt) > Date.parse(latest.selectedAt)) ? chat : latest, undefined);
+  return {
+    chats: chats.map(chat => ({ id: chat.id, title: chat.title, revision: chat.revision, editToken: editDigest(chat).toString("hex"),
+      createdAt: chat.createdAt, expiresAt: chat.expiresAt })),
+    selectedId: selected?.id ?? null,
+  };
 }

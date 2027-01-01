@@ -46,7 +46,7 @@ function returnToRunOf(runAside: HubRunAside | undefined): (() => void) | undefi
   return runAside?.active ? runAside.resume : undefined;
 }
 
-function currentChatOf(model: { chats: readonly { id: string; title: string }[]; currentId: string | undefined }) {
+function currentChatOf(model: ReturnType<typeof useShellChats>[0]) {
   return model.chats.find(chat => chat.id === model.currentId) ?? (model.chats.length === 0 ? EMPTY_CHAT : undefined);
 }
 
@@ -68,7 +68,7 @@ function HubShellBody({ shell, history, everOpened, listed, restoreFocus }: {
   const [opened, panel, resetPosition] = useShellPanel(settingsOpen, runAside);
   const [list, setList, listHeading, back, filter] = useHistoryList(listed);
   const [model, assistant] = useShellChats(shell.chatsPort, history.store);
-  const [editor, edit, announcement, setAnnouncement] = useChatEditing(model);
+  const [editor, edit, announcement, setAnnouncement] = useChatEditing();
   const hidden = assistantHidden(settingsOpen, opened, runAside);
   const conversationOpen = !hidden && !list;
   const controller = useShellAssistant(shell, history, { readModels: everOpened, panelOpen: !hidden, conversationOpen },
@@ -112,7 +112,8 @@ function HubShellBody({ shell, history, everOpened, listed, restoreFocus }: {
               history={{ loading: history.pending, notice: history.notice || model.error, onRetry: history.retry, modelPreference: history.preference }}
               controls={{ title: current.title, shown: conversationOpen, onOpenSettings, onOpenTarget,
                 onReturnToRun: returnToRunOf(runAside), onClose: closePanel, onChats: () => { setList(true); }, onNewChat: newChat,
-                onRename: historyPending ? undefined : () => edit("rename", current.id), onAutomaticTitle: title => { if (writable) currentSession.autoTitle(title); } }} /></Suspense></PanelBoundary>}
+                onRename: historyPending || current === EMPTY_CHAT ? undefined : () => edit("rename", current),
+                onAutomaticTitle: title => { if (writable) currentSession.autoTitle(title); } }} /></Suspense></PanelBoundary>}
         </div>
       </section>
     <span role="status" className="sr-only">{announcement}</span>

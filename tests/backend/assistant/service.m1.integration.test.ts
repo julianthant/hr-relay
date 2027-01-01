@@ -1,3 +1,4 @@
+import { historyEditToken } from "../../support/helpers/assistant-m1-history-fixture.js";
 import assert from "node:assert/strict";
 import { createHash, randomUUID } from "node:crypto";
 import { it, vi } from "vitest";
@@ -260,7 +261,10 @@ for (const fault of ["model", "owner", "epoch", "clear", "expiry"] as const) it(
   const w = await world(); try {
     const input = w.request(); w.onPost(() => {
       if (fault === "model") w.changeModel(); if (fault === "owner") w.changeOwner(); if (fault === "epoch") w.storage.changeEpoch();
-      if (fault === "clear") w.service().history({ operation: "clear", conversationId: input.conversationId, expectedRevision: 2 });
+      if (fault === "clear") {
+        const expectedEditToken = historyEditToken(w.storage.history, input.conversationId, w.account.clock.now().toISOString());
+        assert.equal(w.service().history({ operation: "clear", conversationId: input.conversationId, expectedRevision: 2, expectedEditToken }).state, "cleared");
+      }
       if (fault === "expiry") w.account.clock.advanceWall(31 * 24 * 60 * 60 * 1000);
     }); w.script.push(message("Late"));
     const envelope = await w.send(input); assert.equal(envelope.kind, "delivery"); if (envelope.kind !== "delivery") assert.fail();

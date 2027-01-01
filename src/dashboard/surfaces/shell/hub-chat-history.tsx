@@ -23,14 +23,15 @@ function moveChatFocus(event: ReactKeyboardEvent<HTMLDivElement>): void {
   buttons[next]?.focus();
 }
 
-function chatRow({ id, title, minutes }: ChatModel["chats"][number], current: boolean, onOpen: () => void, edit: EditChat | undefined) {
+function chatRow(chat: ChatModel["chats"][number], current: boolean, onOpen: () => void, edit: EditChat | undefined) {
+  const { id, title, minutes } = chat;
   return <div className="hub-chat-row" key={id} data-current={current} onKeyDown={event => {
     if (edit !== undefined && (event.key === "Delete" || event.key === "Backspace")) {
       event.preventDefault();
-      edit("delete", id);
+      edit("delete", chat);
     }
   }}><button tabIndex={0} className="hub-chat-open" type="button" aria-current={current ? "true" : undefined} onClick={onOpen}><strong>{title}</strong><small>{shortAge(minutes)}{current && " · Current"}</small></button>
-    {iconAction(`Rename chat ${title}`, <Pencil aria-hidden />, () => edit?.("rename", id), edit === undefined)}{iconAction(`Delete chat ${title}`, <Trash2 aria-hidden />, () => edit?.("delete", id), edit === undefined)}</div>;
+    {iconAction(`Rename chat ${title}`, <Pencil aria-hidden />, () => edit?.("rename", chat), edit === undefined)}{iconAction(`Delete chat ${title}`, <Trash2 aria-hidden />, () => edit?.("delete", chat), edit === undefined)}</div>;
 }
 
 function chatGroups(model: ChatModel, query: string, edit: EditChat | undefined, onLeave: () => void) {
@@ -88,9 +89,9 @@ export function EditChatDialog({ editor: [editing, setEditing, title, setTitle, 
   const close = () => setEditing(undefined);
   const submit = () => {
     if (!writable || !editing || saving) return;
-    const [, id, revision] = editing;
+    const [, id, precondition] = editing;
     setSaving(true);
-    void (rename ? model.rename(id, title, revision) : model.remove(id, revision)).then(saved => {
+    void (rename ? model.rename(id, title, precondition) : model.remove(id, precondition)).then(saved => {
       setSaving(false);
       close();
       if (saved) onSaved(id, rename);

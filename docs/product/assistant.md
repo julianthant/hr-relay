@@ -73,7 +73,8 @@ aside while keeping my run and opens the Assistant; closing the Assistant or cho
 restores the dialog and focus. Assistant turns continue when I close the panel or hide the window.
 
 If I confirm Rename or Delete after the chat changed in another window, Relay reloads Chat History
-and tells me the chat changed. I review the updated chat and open Rename or Delete again.
+and tells me the chat changed. This includes a saved draft or a changed waiting message. I review
+the updated chat and open Rename or Delete again.
 
 Relay follows pending replies while the conversation is visible. Opening Chat History pauses the
 conversation's progress checks and keeps the list current. Server updates still refresh the chat

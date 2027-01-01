@@ -36,7 +36,7 @@ it('creates one chat for an empty profile and keeps rename, select, drafts and c
   assert.equal(reopened.chats.selectedId?.(), first.id);
   assert.deepEqual(reopened.chats.read().map(chat => [chat.id, chat.title]).sort(), [[first.id, 'Useful chat'], [second.id, 'New chat']].sort());
   assert.equal(reopened.draft(first.id).read(), 'unsent composer');
-  await reopened.chats.remove(second.id);
+  await reopened.chats.remove(second.id, reopened.chats.read().find(chat => chat.id === second.id)?.edit);
   assert.equal(reopened.has(second.id), false);
   assert.equal(w.server.repository.conversation(second.id, w.server.now()), undefined);
   await reopened.chats.rename(first.id, 'Renamed elsewhere');

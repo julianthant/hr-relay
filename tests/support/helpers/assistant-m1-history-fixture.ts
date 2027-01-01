@@ -42,7 +42,6 @@ export function assistantM1HistoryFixture(config: Readonly<{ now: string; accept
     mutate: (_table, work) => transaction(() => { const value = work(); if (value.changes > 0) dirty = true; return value.result; }) };
   const history = createAssistantM1HistoryRepository(ports);
   let m2 = installedDatabase !== undefined;
-  /** Installs M2 in the in-memory fixture once and opens the prepared proposal owner over `accepted`. */
   const proposals = (accepted: Pick<typeof history, "sending"> = history) => {
     if (!m2) for (const statement of ASSISTANT_PROPOSAL_STATEMENTS) database.exec(statement);
     m2 = true;
@@ -56,6 +55,12 @@ export function assistantM1HistoryFixture(config: Readonly<{ now: string; accept
     modelText: `masked ${text}`, subjectRef: null, attachments: [], proposalAnswer: null, now: config.acceptedAt });
   return { database, history, proposals, create, revision, input, outer: transaction, restart: () => createAssistantM1HistoryRepository(ports), generation: () => generation, epoch: () => epoch, profileId: () => profileId,
     changeEpoch: () => epoch++ };
+}
+
+export function historyEditToken(history: Pick<ReturnType<typeof createAssistantM1HistoryRepository>, "list">, id: string, now: string): string {
+  const chat = history.list(now).chats.find(row => row.id === id);
+  assert.ok(chat);
+  return chat.editToken;
 }
 
 export function seedAssistantPhaseOne(database: DatabaseSync, profileId: string, now: string) {

@@ -11,7 +11,7 @@ import { DashboardClientProvider } from "../../../../src/dashboard/state/client-
 import { createAssistantHistory } from "../../../../src/dashboard/surfaces/assistant/assistant-history-model.js";
 import { assistantOpen } from "../../../../src/dashboard/surfaces/shell/assistant-launcher-model.js";
 import { HubShell } from "../../../../src/dashboard/surfaces/shell/hub-shell.js";
-import { ASSISTANT_DEFAULT_EFFORT, ASSISTANT_DEFAULT_MODEL, ASSISTANT_FAILURES, AssistantHistoryOperationSchema } from "../../../../src/models/dashboard/assistant.js";
+import { ASSISTANT_DEFAULT_EFFORT, ASSISTANT_DEFAULT_MODEL, ASSISTANT_FAILURES, AssistantHistoryOperationSchema, AssistantTurnOperationSchema } from "../../../../src/models/dashboard/assistant.js";
 import { assistantHistoryServer } from "../../../support/helpers/dashboard/assistant-history-server.js";
 import { createFixtureBff } from "../../../support/helpers/dashboard/fixture-bff.js";
 import { commandBindingFixture } from "../../../support/helpers/dashboard/run-wiring-logs-harness.js";
@@ -49,7 +49,7 @@ async function settleShell(): Promise<void> {
   });
 }
 
-async function shell(openAtOnce: boolean, commands?: DashboardCommandBinding, waiting = false) {
+async function shell(openAtOnce: boolean, commands?: DashboardCommandBinding, waiting?: string) {
   const server = assistantHistoryServer(), { app } = createFixtureBff();
   for (const [conversationId, title] of [[OTHER, "Other chat"], [CHAT, "Saved chat"]] as const) {
     await server.client.assistantHistoryWrite({ operation: "create", conversationId, title });
@@ -57,15 +57,22 @@ async function shell(openAtOnce: boolean, commands?: DashboardCommandBinding, wa
   const list = await server.client.assistantHistory();
   const revision = list.chats.find(chat => chat.id === CHAT)?.revision ?? assert.fail();
   await server.client.assistantHistoryWrite({ operation: "select", conversationId: CHAT, expectedRevision: revision });
-  if (waiting) seedWaiting(server);
+  if (waiting !== undefined) seedWaiting(server, waiting);
   let paths: string[] = [];
   const opened = Promise.withResolvers<void>();
   if (!openAtOnce) opened.resolve();
-  const client = createDashboardClient({ baseUrl: "http://fixture.test", fetchImpl: async (url, init) => {
+  const connect = () => createDashboardClient({ baseUrl: "http://fixture.test", fetchImpl: async (url, init) => {
     const path = new URL(String(url)).pathname.replace("/api/v1/assistant/", "");
     if (path === "history" && init?.method === "POST") {
       assert.ok(typeof init.body === "string");
       return Response.json(await server.client.assistantHistoryWrite(AssistantHistoryOperationSchema.parse(JSON.parse(init.body))));
+    }
+    if (path === "turns" && init?.method === "POST") {
+      assert.ok(typeof init.body === "string");
+      const operation = AssistantTurnOperationSchema.parse(JSON.parse(init.body));
+      assert.ok(operation.operation === "edit");
+      assert.equal(server.repository.changeQueue(operation, server.now()), true);
+      return Response.json({ state: "updated" });
     }
     if ((init?.method ?? "GET") !== "GET" || path.startsWith("/")) return app.request(url, init);
     paths.push(path);
@@ -75,6 +82,7 @@ async function shell(openAtOnce: boolean, commands?: DashboardCommandBinding, wa
     if (id === undefined) return app.request(url, init);
     return Response.json({ ...await server.client.assistantConversation(id), turnQueue: server.repository.queueView(id, server.now()) });
   } });
+  const client = connect();
   const host = document.body.appendChild(document.createElement("div")), root = createRoot(host);
   const children = createElement(TooltipProvider, null, createElement(ToastProvider, null, createElement(HubShell, { settingsOpen: false, commands })));
   await act(async () => root.render(createElement(DashboardClientProvider, { client, children })));
@@ -87,7 +95,7 @@ async function shell(openAtOnce: boolean, commands?: DashboardCommandBinding, wa
     return read;
   };
   const created = () => server.repository.list(server.now()).selectedId ?? assert.fail();
-  return { reads, created, server, all: () => [...paths], settle: settleShell, close: async () => {
+  return { reads, created, server, connect, all: () => [...paths], settle: settleShell, close: async () => {
     await act(async () => root.unmount());
     host.remove();
     server.close();
@@ -149,7 +157,7 @@ it("pauses conversation polling in Chat History and keeps the visible history li
   vi.useFakeTimers();
   const { commands, report } = historyFeed();
   try {
-    const view = await shell(true, commands, true);
+    const view = await shell(true, commands, CHAT);
     try {
       view.reads();
       await act(async () => { await vi.advanceTimersByTimeAsync(2_000); });
@@ -164,7 +172,7 @@ it("pauses conversation polling in Chat History and keeps the visible history li
       const now = view.server.now(), other = view.server.repository.conversation(OTHER, now);
       assert.ok(other);
       await view.server.client.assistantHistoryWrite({
-        operation: "rename", conversationId: OTHER, expectedRevision: other.revision, title: "Updated chat",
+        operation: "rename", conversationId: OTHER, ...await editEvidence(view.server.client), title: "Updated chat",
       });
       await act(async () => report(2));
       await view.settle();
@@ -199,13 +207,19 @@ async function confirmEdit(action: "Rename" | "Delete", original: string, title:
   await settleShell();
 }
 
+async function editEvidence(client: Pick<ReturnType<typeof assistantHistoryServer>["client"], "assistantHistory">) {
+  const row = (await client.assistantHistory()).chats.find(chat => chat.id === OTHER);
+  assert.ok(row);
+  return { expectedRevision: row.revision, expectedEditToken: row.editToken };
+}
+
 it.each(["Rename", "Delete"] as const)("pins the other chat's revision when %s opens and requires fresh confirmation after a refresh", async action => {
   const { commands, report } = historyFeed();
   const view = await shell(true, commands);
   const { client, repository, profileId, writes, now } = view.server;
   try {
     const peer = await createAssistantHistory(client, { getItem: () => null, removeItem() {} }, profileId, new AbortController().signal);
-    const original = await client.assistantConversation(OTHER);
+    const original = await editEvidence(client);
     await click('[aria-label="History"]');
     await click(`[aria-label="${action} chat Other chat"]`);
     await peer.chats.rename(OTHER, "Updated chat");
@@ -222,16 +236,18 @@ it.each(["Rename", "Delete"] as const)("pins the other chat's revision when %s o
     const request = action === "Rename" ? { operation: "rename", title: "Reviewed chat" } : { operation: "clear" };
     const start = writes.length;
     await confirmEdit(action, "Other chat", "Reviewed chat");
-    expect(writes.slice(start)).toEqual([{ ...request, conversationId: OTHER, expectedRevision: original.revision }]);
+    expect(writes.slice(start)).toEqual([{ ...request, conversationId: OTHER, ...original }]);
     expect(document.querySelector(".hub-history [role=alert]")?.textContent).toContain(ASSISTANT_FAILURES.ASSISTANT_CONVERSATION_STALE);
     assert.equal(document.querySelector('[role="dialog"]'), null);
     expect(await client.assistantConversation(OTHER)).toEqual(updated);
     expect(repository.queueView(OTHER, now())).toEqual(queue);
     expect(view.created()).toBe(CHAT);
 
+    const fresh = await editEvidence(client);
+    expect(fresh.expectedRevision).toBe(updated.revision);
     await click(`[aria-label="${action} chat Updated chat"]`);
     await confirmEdit(action, "Updated chat", "Reviewed chat");
-    expect(writes.slice(start + 1)).toEqual([{ ...request, conversationId: OTHER, expectedRevision: updated.revision }]);
+    expect(writes.slice(start + 1)).toEqual([{ ...request, conversationId: OTHER, ...fresh }]);
     assert.equal(document.querySelector(".hub-history [role=alert]"), null);
     const saved = repository.conversation(OTHER, now());
     if (action === "Rename") {
@@ -241,6 +257,54 @@ it.each(["Rename", "Delete"] as const)("pins the other chat's revision when %s o
     } else {
       expect(saved).toBeUndefined();
       expect(document.querySelector(".hub-history")?.textContent).not.toContain("Updated chat");
+    }
+  } finally { await view.close(); }
+});
+
+it.each([
+  ["Rename", "draft"], ["Delete", "draft"], ["Rename", "queue"], ["Delete", "queue"],
+] as const)("refuses %s after a peer changes only the %s and accepts fresh confirmation", async (action, changed) => {
+  const { commands } = historyFeed();
+  const view = await shell(true, commands, changed === "queue" ? OTHER : undefined);
+  const { client, repository, writes, now } = view.server;
+  const peer = view.connect();
+  try {
+    const original = await editEvidence(client);
+    await click('[aria-label="History"]');
+    await click(`[aria-label="${action} chat Other chat"]`);
+    if (changed === "draft") {
+      expect(await peer.assistantHistoryWrite?.({ operation: "draft", conversationId: OTHER,
+        draft: "Peer draft", composer: "Peer composer" })).toEqual({ state: "saved", conversationId: OTHER, revision: original.expectedRevision });
+    } else {
+      const queue = (await peer.assistantConversation?.(OTHER))?.turnQueue, waiting = queue?.items[0];
+      assert.ok(queue && waiting);
+      expect(await peer.assistantChangeTurn?.({ operation: "edit", conversationId: OTHER, expectedQueueRevision: queue.revision,
+        messageId: waiting.messageId, message: "Peer waiting message" })).toEqual({ state: "updated" });
+    }
+    const updated = await client.assistantConversation(OTHER), queue = repository.queueView(OTHER, now());
+    const fresh = await editEvidence(client);
+    expect(fresh.expectedRevision).toBe(original.expectedRevision);
+    expect(fresh.expectedEditToken).not.toBe(original.expectedEditToken);
+    const request = action === "Rename" ? { operation: "rename", title: "Reviewed chat" } : { operation: "clear" };
+    const start = writes.length;
+    await confirmEdit(action, "Other chat", "Reviewed chat");
+    expect(writes.slice(start)).toEqual([{ ...request, conversationId: OTHER, ...original }]);
+    expect(document.querySelector(".hub-history [role=alert]")?.textContent).toContain(ASSISTANT_FAILURES.ASSISTANT_CONVERSATION_STALE);
+    expect(await client.assistantConversation(OTHER)).toEqual(updated);
+    expect(repository.queueView(OTHER, now())).toEqual(queue);
+    expect(view.created()).toBe(CHAT);
+    assert.equal(document.querySelector('[role="dialog"]'), null);
+
+    await click(`[aria-label="${action} chat Other chat"]`);
+    await confirmEdit(action, "Other chat", "Reviewed chat");
+    expect(writes.slice(start + 1)).toEqual([{ ...request, conversationId: OTHER, ...fresh }]);
+    assert.equal(document.querySelector(".hub-history [role=alert]"), null);
+    if (action === "Rename") {
+      expect(await client.assistantConversation(OTHER)).toEqual({ ...updated, title: "Reviewed chat", revision: updated.revision + 1 });
+      expect(repository.queueView(OTHER, now())).toEqual(queue);
+    } else {
+      expect(repository.conversation(OTHER, now())).toBeUndefined();
+      expect(repository.queueView(OTHER, now())).toBeUndefined();
     }
   } finally { await view.close(); }
 });

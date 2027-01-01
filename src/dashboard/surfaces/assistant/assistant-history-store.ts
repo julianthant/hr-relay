@@ -70,15 +70,12 @@ export async function write(store: HistoryStore, operation: AssistantHistoryOper
 }
 
 export function observe(store: HistoryStore, conversation: AssistantM1ConversationWire): boolean {
-  const { conversations, view } = store;
-  const { id, title, revision } = conversation;
+  const { conversations } = store;
+  const { id, revision } = conversation;
   const known = conversations.get(id);
   if (known !== undefined && (known.revision > revision || (known.turnQueue?.revision ?? 0) > (conversation.turnQueue?.revision ?? 0))) return false;
   conversations.set(id, known !== undefined && store.drafts.get(id)?.inFlight === true
     ? { ...conversation, draft: known.draft, composer: known.composer } : conversation);
-  if (view.chats.some(chat => chat.id === id && (chat.title !== title || chat.revision !== revision))) {
-    store.view = { ...view, chats: view.chats.map(chat => chat.id === id ? { ...chat, title, revision } : chat) };
-  }
   return true;
 }
 
@@ -126,6 +123,9 @@ async function readServed(store: HistoryStore): Promise<void> {
   const list = await readServedList(store);
   store.signal.throwIfAborted();
   reportServed(store, list);
+  const { selectedId } = store.view;
+  store.view = { ...list, selectedId: list.chats.some(chat => chat.id === selectedId) ? selectedId : list.selectedId };
+  changed(store);
 }
 
 export async function refresh(store: HistoryStore, id: string): Promise<void> {

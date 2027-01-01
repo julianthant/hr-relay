@@ -940,9 +940,11 @@ when the panel opens and when the window returns with the panel open or a change
 keeps its own open chat. If that chat was deleted, the window opens the last selected chat. The list
 leaves out a chat whose served expiry has passed. An expired open chat stays until the next list read.
 
-Rename and Delete use the ID and revision of the chat row that opened the dialog. A list refresh keeps
-that choice fixed. If the service refuses a stale revision, the dialog closes and History reloads
-with a conflict message. The operator must reopen the dialog to act on the updated chat.
+Rename and Delete use the chat ID, revision and opaque edit token from the row that opened the
+dialog. A list refresh keeps those values fixed. A change to the saved draft, composer or waiting
+messages can invalidate the token at the same conversation revision. If the service refuses the
+edit as stale, the dialog closes and History reloads with a conflict message. The operator must
+reopen the dialog to act on the updated chat.
 
 A typed yes uses the displayed conversation revision captured before spreadsheet registration.
 The help tool uses the screen identifier to disambiguate close matches. Navigation, sessions and
