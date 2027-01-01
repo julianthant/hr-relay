@@ -6,6 +6,7 @@ import { act, createElement } from 'react';
 import { createRoot } from 'react-dom/client';
 import { afterEach, it, vi } from 'vitest';
 import { useWorkbookSession } from '../../../../../src/dashboard/state/spreadsheet-wiring-adapter.js';
+import { WireErrorSchema } from '../../../../../src/models/dashboard/primitives.js';
 import { encodeEditableWorkbook } from '../../../../../src/models/dashboard/workbooks.js';
 import { initializeMissingColumnBindings } from '../../../../../src/rules/spreadsheets/column-mapping.js';
 import { disposeHttpRouteHarness, harness } from '../../../../support/helpers/backend/http-route-harness.js';
@@ -234,7 +235,7 @@ it('holds a mapping Save after a lost receipt failure response until explicit dr
     try {
       assert.equal(failures.length, 1);
       assert.equal(failures[0].status, 500);
-      assert.equal((await failures[0].json()).code, 'WORKBOOK_STORAGE_FAILED');
+      assert.equal(WireErrorSchema.parse(await failures[0].json()).code, 'WORKBOOK_STORAGE_FAILED');
       h.database.authority.workbooks.drain(pending.id);
       await confirmByRead(h, pending);
     } finally {
