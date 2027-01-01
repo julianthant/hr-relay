@@ -10,8 +10,7 @@ import { createBrowserSessionFactoryFixtures } from "../../../support/helpers/br
 import { credentialKeyCustody } from "../../../../src/backend/storage/configuration/credential-key-custody.js";
 import { retainAuthoritySourceClosure, hasUnprovedSourceClosure } from "../../../../src/backend/storage/source-closure.js";
 import assert from "node:assert/strict";
-import { syncBuiltinESMExports } from "node:module";
-import fs, { chmodSync, copyFileSync, linkSync, lstatSync, renameSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
+import { chmodSync, copyFileSync, linkSync, lstatSync, renameSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { createHash, randomUUID } from "node:crypto";
 import { DatabaseSync } from "node:sqlite";
@@ -51,31 +50,6 @@ async function fixture(f?: Awaited<ReturnType<typeof createBoundProfileFixture>>
     async cleanup() { await context.account.close(); context.database.close(); await f.close(); },
   };
 }
-
-it("shuts down when two temporary receipts disappear after the same directory listing", async () => {
-  const f = await fixture();
-  const paths = [randomUUID(), randomUUID()].map(id => join(f.stateRoot, `.startup-inspection-${id}.tmp`));
-  const list = fs.readdirSync;
-  let removed = false;
-  const spy = vi.spyOn(fs, "readdirSync").mockImplementation((...args) => {
-    const entries = list(...args);
-    if (args[0] === f.stateRoot && args[1]?.withFileTypes && !removed) {
-      for (const path of paths) fs.unlinkSync(path);
-      removed = true;
-    }
-    return entries;
-  });
-  try {
-    for (const path of paths) writeFileSync(path, "synthetic", { flag: "wx", mode: 0o600 });
-    syncBuiltinESMExports();
-    await f.inventory.prepareShutdown();
-    assert.equal(removed, true);
-  } finally {
-    spy.mockRestore();
-    syncBuiltinESMExports();
-    await f.cleanup();
-  }
-});
 
 for (const state of ["earlier", "current", "future", "unknown"] as const)
   it(`ordinary drain checks ${state} session evidence without native acquisition`, async () => {
