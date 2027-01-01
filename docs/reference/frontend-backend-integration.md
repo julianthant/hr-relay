@@ -748,6 +748,8 @@ Opening a notice owns one destination read through target lookup, day verificati
 required run detail. Closing the panel, replacing the click, or navigating elsewhere cancels its
 pending requests. While the window is hidden, the active click waits before sending a new read or
 retrying a busy day request. Relay marks the notice read only after the verified destination opens.
+If a sample notice opens Settings and its discard confirmation is answered while hidden, Relay
+keeps the draft and leaves the notice unread.
 
 The stream hands off the inbox in a separate actor-keyed `notification-list` row with the same
 list as `GET /api/v1/notifications`. Inbox refreshes carry that row independently of the queue

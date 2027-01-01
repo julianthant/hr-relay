@@ -146,7 +146,7 @@ it("cancels closed or superseded notification reads and resumes a visible run on
 function useSampleSettingsNotice(): InboxWiring {
   const [read, setRead] = useState(false);
   const sample = notificationsSample("centre");
-  assert.equal(sample.state, "ready");
+  assert(sample.state === "ready");
   const items = sample.items.filter(item => item.kind === "chatgpt" && !item.read).map(item => ({ ...item, read }));
   return {
     state: { state: "ready", items, pinned: [] },
@@ -188,7 +188,7 @@ it("keeps the dirty Settings draft and sample notice unread when discard is conf
     visibility.mockReturnValue(value);
     document.dispatchEvent(new Event("visibilitychange"));
   });
-  const confirm = () => [...document.querySelectorAll("button")].find(button => button.textContent === "Discard changes")?.closest('[role="dialog"]');
+  const confirm = () => [...document.querySelectorAll("button")].find(button => button.textContent === "Discard changes")?.closest('[role="dialog"]') ?? null;
   const openSample = () => relay.press(panel, /ChatGPT usage limit reached/u);
   const discard = () => relay.press(confirm, /^Discard changes$/u);
   const settingsTarget = () => new URLSearchParams(window.location.search).get("settingsTarget");
@@ -208,6 +208,7 @@ it("keeps the dirty Settings draft and sample notice unread when discard is conf
   await discard();
   await relay.waitFor(() => settingsTarget() === "chatgpt.account" || undefined, "the opened ChatGPT Settings destination");
   assert.equal(field()?.value, originalValue);
+  assert.ok(document.querySelector('button[aria-label="Notifications, 0 unread"]'));
   assert.equal(reads.commands(), 0);
   assert.equal(relay.stored.writeIntents(), 0);
 }, 180_000);

@@ -113,6 +113,19 @@ function useRunDestination(input: NotificationInput, context: ReturnType<typeof 
   }, [client, scope, currentScope, context, resolveRun, leaveSettings, routeRef, setRoute, setLaunchOpen, onFilter]);
 }
 
+function openSettingsNotice(
+  destination: Extract<NotificationDestination, { kind: "settings" }>,
+  { leaveSettings, routeRef, setRoute }: Pick<WorkspaceNavigation, "leaveSettings"> & Pick<NotificationInput, "routeRef" | "setRoute">,
+  { opened, current, cancel, signal }: Omit<OpenIntent, "refused">,
+): void {
+  const canOpen = () => current() && (signal === undefined || document.visibilityState !== "hidden");
+  leaveSettings(() => {
+    if (!canOpen()) return cancel?.();
+    setRoute({ ...routeWithoutTakeovers(routeRef.current), settings: destination.section, settingsTarget: destination.target });
+    opened();
+  }, cancel, canOpen);
+}
+
 export function useNotificationOpening(input: NotificationInput, review: ReturnType<typeof useBulkResults>["review"]) {
   const { commands: { commandResults, consumeResult }, navigation: { leaveSettings, popstateRevision }, routeRef, setRoute } = input;
   const context = useNavigationContext(input);
@@ -143,12 +156,7 @@ export function useNotificationOpening(input: NotificationInput, review: ReturnT
         opened();
         return;
       case "settings":
-        leaveSettings(() => {
-          if (!current()) return;
-          setRoute({ ...routeWithoutTakeovers(routeRef.current), settings: destination.section, settingsTarget: destination.target });
-          opened();
-        }, cancel, current);
-        return;
+        return openSettingsNotice(destination, { leaveSettings, routeRef, setRoute }, { opened, current, cancel, signal });
       case "none": return;
       case "preview-run": refused("This sample run is not available."); return;
       case "bulk-result": {
