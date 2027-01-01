@@ -188,6 +188,21 @@ it("resumes only the latest Records search across hide, re-hide and close", () =
       await show("visible");
       await advanceSearchPause(1_000);
       expect(exchanges).toHaveLength(readCount + 4);
+
+      const releaseClosed = hold();
+      await type("person 7");
+      await advanceSearchPause(250);
+      const closed = exchanges.at(-1);
+      expect(exchanges).toHaveLength(readCount + 5);
+      await leave();
+      expect(closed?.signal?.aborted).toBe(true);
+      await releaseClosed();
+      await advanceSearchPause(1_000);
+      expect(exchanges).toHaveLength(readCount + 5);
+      await open();
+      await vi.waitFor(() => expect(text(host)).toContain("19 records · 19 people"));
+      expect(exchanges).toHaveLength(readCount + 6);
+      expect(JSON.parse(exchanges.at(-1)?.body ?? "{}")).toMatchObject({ search: "person 7" });
     } finally {
       vi.useRealTimers();
     }
