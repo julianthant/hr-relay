@@ -1,7 +1,5 @@
 import fs from "node:fs";
-import { syncBuiltinESMExports } from "node:module";
-import { vi } from "vitest";
-import { initializeRegisteredPersonStores, upgradeRegisteredPersonStores } from "../../../../src/backend/app/composition/startup-person-stores.js";
+import { upgradeRegisteredPersonStores } from "../../../../src/backend/app/composition/startup-person-stores.js";
 import { acquireEntrypointAdmission } from "../../../../src/backend/storage/admission/bootstrap-admission.js";
 import type { RuntimeLifetimeLock } from "../../../../src/backend/storage/admission/lifetime-lock.js";
 import { AuthorityDatabase } from "../../../../src/backend/storage/sqlite/authority-database.js";
@@ -21,6 +19,8 @@ import { createHmac, randomUUID } from "node:crypto";
 import { join } from "node:path";
 import { existsSync, readFileSync, renameSync, writeFileSync } from "node:fs";
 import { fixedLayoutEntries, readFixedLayoutIntent } from "../../../../src/backend/storage/maintenance/fixed-layout.js";
+import { checkLaterRestore } from "./fixed-layout-restore.js";
+
 export function legacyLayoutFiles(workspace: string, profileId: string, open: typeof DatabaseSync) {
   const tracker = join(workspace, ".tracker"), control = join(tracker, "control"), stateRoot = join(tracker, "data");
   const machine = join(stateRoot, "machine"), name = "stopped-store-" + profileId;
@@ -212,42 +212,13 @@ async function backupConverted(target: string, run: Restart, profileId: string) 
   } finally { machine.release(); }
 }
 
-async function checkLaterRestore(point: string, target: string, run: Restart, files: ReturnType<typeof legacyLayoutFiles>) {
-  const journal = join(files.control, "journal.json");
-  const repair = () => initializeRegisteredPersonStores(target, run.lifetime(), { primaryDisplay: null });
-  if (point === "restore interrupted") {
-    const unlink = fs.unlinkSync;
-    const interrupt = vi.spyOn(fs, "unlinkSync").mockImplementation(path => {
-      if (String(path) === journal) throw new Error("hold restore journal");
-      unlink(path);
-    });
-    syncBuiltinESMExports();
-    try {
-      await repair().catch(error => {
-        if (!existsSync(journal)) throw error;
-      });
-    } finally {
-      interrupt.mockRestore();
-      syncBuiltinESMExports();
-    }
-    assert.ok(existsSync(journal));
-    await run.renew();
-    const before = run.evidence();
-    await run.start();
-    assert.deepEqual(run.evidence(), before);
-  }
-  await repair();
-  assert.equal(existsSync(journal), false);
-  assert.ok(existsSync(files.path));
-}
-
 export async function checkCompletedRestart(point: string, target: string, run: Restart, open: typeof DatabaseSync) {
   const intent = readFixedLayoutIntent(target);
   const first = intent?.profiles[0], last = intent?.profiles[1];
   assert.ok(intent && first && last);
   const files = legacyLayoutFiles(target, first.profileId, open);
   const binding = { installationId: intent.installationId, profileId: first.profileId };
-  const loss = ["missing database", "unusable database", "restore interrupted"].includes(point);
+  const loss = ["missing database", "unusable database", "restore interrupted", "restore lock interrupted"].includes(point);
   if (loss) {
     await backupConverted(target, run, first.profileId);
     if (point === "unusable database") writeFileSync(files.path, "unusable");

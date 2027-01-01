@@ -1,6 +1,6 @@
 import { deletionCases, logoutCases, changeLayoutLogout, checkPublication, refuseUnsyncedJournal, seedLayoutLogout, movePrefixes, seedMovePrefix, seedBystander } from "./storage-compose.layout-restart.js";
 import { once } from "node:events";
-import { checkSettledWitnessLock } from "./storage-compose.layout-witness.js";
+import { assertPendingLayoutLockOwner, checkSettledWitnessLock } from "./storage-compose.layout-witness.js";
 import { startOwnedChild } from "../../../support/helpers/owned-child.js";
 import { collideActivation, checkCompletedRestart, damageMovingPlan, damageActivatedLayout, damageLayoutPeer, assertInterruptedLayout,
   legacyLayoutFiles, seedLayoutPredecessor, corruptPrestate, seedInterruptedPin, seedCompletePrefix } from "../../../support/fixtures/storage/fixed-layout-predecessor.js";
@@ -309,6 +309,7 @@ it("moves an unfinished sign-up with no settings activation, preserving its oper
     seedLayoutPredecessor(target, operation.profileId, DatabaseSync);
     await prepareApplicationDataWorkspace(profile.workspace, target, lifetime, { hostFacts });
     assert.equal(observedLayoutOwner, true);
+    await assertPendingLayoutLockOwner(target, operation.profileId, () => prepareApplicationDataWorkspace(profile.workspace, target, lifetime, { hostFacts }));
     await upgradeRegisteredPersonStores(target, lifetime, hostFacts);
     const stateRoot = join(target, ".tracker", "data", "profiles", operation.profileId);
     assert.deepEqual(fixedLayoutEntries(join(stateRoot, "credentials")), credentials);
@@ -335,7 +336,6 @@ it("moves an unfinished sign-up with no settings activation, preserving its oper
     assert.deepEqual(layoutEvidence(profile.workspace, target), settled);
   } finally { layout.mockRestore(); await runtime?.logout.close(); machine?.release(); await profile.close(); await lifetime.close(); rmSync(target, { recursive: true, force: true }); }
 });
-
 it.each(["moving", "configuring", "settled", "complete stage", "durable complete", "pin inode", "stale lock", "extra stage", "bad fences",
   "before commit", "after commit", "close", "reader disposal", "dual disposal", "witness disposal", "lost lock", "WAL failure", "rollback pending", "committed pending", "published pending", "old marker", "new marker", "new witness"] as const)(
   "resumes only proved stopped predecessor layout prefixes across lifetimes (%s)", async point => {
@@ -438,7 +438,7 @@ function layoutEvidence(workspace: string, target: string) {
 }
 const later = [...deletionCases, "later registry", "later session", "later operation", "later removal", "later continuity", "later conflict"];
 const refusedComplete = ["wrong snapshot", "complete logout", "complete bystander", "complete new peer", "complete backup"];
-it.each([...logoutCases, ...movePrefixes, ...later, ...refusedComplete, "resync moving", "resync configuring", "configuring logout", "committed first", "two legacy", "mixed complete", "missing database", "unusable database", "restore interrupted", "prior lock", "pending lock", "settled lock", "unknown pin",
+it.each([...logoutCases, ...movePrefixes, ...later, ...refusedComplete, "resync moving", "resync configuring", "configuring logout", "committed first", "two legacy", "mixed complete", "missing database", "unusable database", "restore interrupted", "restore lock interrupted", "prior lock", "pending lock", "settled lock", "unknown pin",
   "normal pending", "altered enrollment", "missing enrollment", "stale v2", "old enrollment", "sync fault", "omitted plan", "moving duplicate", "moving fingerprint", "moving provenance", "moving logout", "moving snapshot", "moving command", "moving audit", "moving foreign", "moving invalid",
   "late journal", "snapshot collision", "command collision", "protected collision", "audit collision", "changed backup", "changed last image", "substituted stage"] as const)(
   "proves every layout member before resuming mixed witnesses (%s)", async point => {
@@ -518,7 +518,7 @@ it.each([...logoutCases, ...movePrefixes, ...later, ...refusedComplete, "resync 
         }
         assert.equal(publish.mock.calls.length, 2);
       };
-      if ([...logoutCases, ...movePrefixes, ...later, ...refusedComplete, "two legacy", "mixed complete", "missing database", "unusable database", "restore interrupted", "prior lock", "pending lock", "settled lock", "unknown pin",
+      if ([...logoutCases, ...movePrefixes, ...later, ...refusedComplete, "two legacy", "mixed complete", "missing database", "unusable database", "restore interrupted", "restore lock interrupted", "prior lock", "pending lock", "settled lock", "unknown pin",
         "normal pending", "altered enrollment", "missing enrollment", "stale v2", "old enrollment", "sync fault"].includes(point)) return await complete();
       publish.mockImplementationOnce(admission => {
         if (point === "committed first") activate(admission);

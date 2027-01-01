@@ -18,7 +18,7 @@ import type { ExclusiveInstallationLease, InstallationLease, InstallationLeaseId
 import { adoptInstallation, prepareInstallationControl, type AuthorityVerifier, type FreshInitializer } from "./installation/installation-adoption.js";
 import { createStoppedProfileUpgrade, movingProfileIds } from "./installation/stopped-profile-upgrade.js";
 import { createFlatStartClean } from "./installation/flat-start-clean.js";
-import { initializeInstallationWorkspace, settleLoginControl } from "./installation/startup-control-recovery.js";
+import { initializeInstallationWorkspace, layoutWitnessLockOwners, settleLoginControl } from "./installation/startup-control-recovery.js";
 import { openStoppedProfileControlUpgrade, type StoppedProfileControlUpgradeAdmission } from "./installation/stopped-control-upgrade.js";
 import { assertIssuedInstallationLease, assertLoginUpgradeCustody, assertRestoreHeld, hasLocalAdmission, issueInstallationLease, openLeaseCustody, withInstallationControl } from "./installation/lease-custody.js";
 import { CONTROL, equalLocator, fail, fixedLockRoot, readLocator, type RuntimePair } from "./installation-locator.js";
@@ -31,7 +31,8 @@ export type { StoppedProfileControlUpgradeAdmission } from "./installation/stopp
 export type { PredecessorRestoreClaim } from "./installation/predecessor-restore.js";
 export type { ExistingAuthorityEvidence, FreshInitializationWitness } from "./installation/installation-adoption.js";
 export const recoverFixedLayoutPublication = (workspace: string, lifetime: RuntimeLifetimeLock) => recoverLayout(movingProfileIds, workspace, lifetime);
-export const layoutProfileIds = (intent: FixedLayoutIntent, mode: "original" | "later") => mode === "original" ? assertLayoutMembers(movingProfileIds, intent)
+export const layoutProfileIds = (intent: FixedLayoutIntent, mode: "original" | "later" | "lock-owners", restoreSource?: InstallationLocator) =>
+  mode === "lock-owners" ? layoutWitnessLockOwners(intent, restoreSource) : mode === "original" ? assertLayoutMembers(movingProfileIds, intent)
   : movingProfileIds(join(intent.targetWorkspace, ".tracker", "data"), join(intent.targetWorkspace, CONTROL), intent.installationId, layoutRegistry);
 export type { FixedLayoutPublication };
 export function fixedLayoutBindings(lease: InstallationLease, targetWorkspace: string): FixedLayoutIntent["bindings"] {

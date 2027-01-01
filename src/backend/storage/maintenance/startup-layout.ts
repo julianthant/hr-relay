@@ -143,8 +143,11 @@ async function migrateSource(context: LayoutContext, prepareStores: PrepareStore
 
 function inspectLayoutCompletion(intent: FixedLayoutIntent) {
   const restore = readAuthorityRestoreJournal(intent.targetWorkspace, "stopped");
-  return needsLayoutConversion(intent, () => restore?.invalidation?.priorDocument.profiles.map(row => row.profileId)
-    ?? layoutProfileIds(intent, "later"), restore);
+  return needsLayoutConversion(intent, {
+    members: () => restore?.invalidation?.priorDocument.profiles.map(row => row.profileId) ?? layoutProfileIds(intent, "later"),
+    lockOwners: () => layoutProfileIds(intent, "lock-owners", restore?.source),
+    restore,
+  });
 }
 
 async function resumeLayoutTarget(context: StartupContext, intent: FixedLayoutIntent) {

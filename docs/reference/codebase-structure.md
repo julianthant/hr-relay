@@ -217,6 +217,7 @@ checks the finite predecessor backup admission and records browser closure again
 The startup-repair integration test owns the native SQLite factory and forced close used by `tests/support/fixtures/storage/projection-witness.ts`.
 `tests/support/fixtures/storage/authority-witness-settlement.ts` shares the protected save read counts and full digest checks across restore and restart cases.
 `tests/backend/app/composition/storage-compose.layout-witness.ts` checks the handoff of a settled witness lock from layout preflight to ordinary startup.
+`tests/support/fixtures/storage/fixed-layout-restore.ts` checks restart after interrupted restore lock or journal release.
 `storage/maintenance/fixed-layout-claims.ts` issues stopped layout claims. `fixed-layout-witness.ts` binds each original publication to its recorded files.
 `storage/maintenance/startup-layout-activation.ts` compares every planned database with its backup before stopped admission and checks both trees again under custody.
 `layout-conversion.ts` authenticates completed witness conversions.
