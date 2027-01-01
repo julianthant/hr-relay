@@ -1605,8 +1605,9 @@ this step on Resume".
 
 Queue footers expose Pause and Resume from served `pauseControl`, preserving their timing, attempt,
 trace and other actions. While Pause is pending, an early Resume waits for confirmation and the
-updated row. If the dashboard becomes read-only or the command scope changes, Relay discards
-the queued press. Press Resume again when access returns. The same rule applies to an early Pause.
+updated row. Relay discards the queued press if the dashboard becomes read-only, the command scope
+changes or a date check hides the Queue. Press Resume again when the Queue is visible and the
+button is enabled. The same rule applies to an early Pause.
 A recorded pause uses the Queued style with a Paused label; requests
 remain Pausing until recorded. Logs marks the corresponding timeline boundary. The queue toolbar
 pauses every run in the application lifecycle snapshot, including runs outside the selected day.
