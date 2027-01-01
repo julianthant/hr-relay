@@ -80,6 +80,20 @@ for (const rerun of [false, true]) {
     assert.equal(window.sessionStorage.length, 0);
     assert.equal(h.queueRoots.length, rerun ? 1 : 0);
     assert.equal(h.finalCommands.length, 1);
+    if (!rerun) {
+      await press("1 Input");
+      const box = document.querySelector("textarea");
+      assert.ok(box);
+      assert.equal(box.value, "10812345");
+      assert.ok(text().includes(ERROR_CATALOG.RUN_START_READINESS_BLOCKED.text));
+      for (const value of ["10812346", "10812345"]) {
+        await fill(box, value);
+        assert.equal(box.value, value);
+        assert.equal(text().includes(ERROR_CATALOG.RUN_START_READINESS_BLOCKED.text), false);
+        assert.equal(h.queueRoots.length, 0);
+        assert.equal(h.finalCommands.length, 1);
+      }
+    }
     await closeAndCheckFocus(rerun);
   });
   it(`${rerun ? "Rerun" : "Run"} keeps the dialog open with a safe reason if expiry re-preview fails`, async () => {

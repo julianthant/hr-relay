@@ -572,6 +572,10 @@ unavailable access. It wraps and scrolls in place when it is long. A command err
 input refusal and a plan refusal that names no entry are cut to one line and open their full text when
 pressed. A plan refusal that names an entry cuts only the name and shows it whole in a tooltip.
 
+When the effective request fingerprint changes, Start and Rerun clear the displayed plan and request
+error during render. Restoring the earlier input leaves both cleared. A submission or expiry re-preview
+holds the fingerprint until it settles.
+
 While dashboard access or the command binding is read-only, the PDF input in Start run opens no file picker and
 reads or uploads no chosen or dropped file. A sample says “Sample dashboard is read-only.” once inside that input, where
 “Drop PDFs here” otherwise stands. Loading access shows no notice, and an unavailable environment keeps its footer notice.
