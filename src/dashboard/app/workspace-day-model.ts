@@ -1,4 +1,4 @@
-import { useMemo, useRef } from "react";
+import { useMemo, useRef, useSyncExternalStore } from "react";
 import type { DashboardDayWire } from "../../models/dashboard/projection.js";
 import { resolveErrorCatalogFailure } from "../../models/failures/error-catalog.js";
 import { createServedClock, useClockView } from "../state/served-clock.js";
@@ -49,21 +49,22 @@ export function useWorkspaceDay(epoch: WorkspaceEpoch, route: AppRouteState, cat
     const { serverClock } = await readWithDeadline(signal => client.bootstrap(signal), "DASHBOARD_READ_FAILED", STARTUP_READ_DEADLINE_MS);
     return serverClock.now;
   }), [boot.serverClock.now, client]);
-  const today = useClockView(clock, boot.serverClock.now, now => serverLocalDay({ ...boot.serverClock, now }));
+  const today = useClockView({ ...clock, current: clock.calendarInstant }, boot.serverClock.now, now => serverLocalDay({ ...boot.serverClock, now }));
+  const dateCheck = useSyncExternalStore(clock.subscribe, clock.checking, clock.checking);
   const selection = resolveDateSelection(route.day, today);
   const day = selection.state === "valid" ? selection.day : selection.requested;
   const requested = requestedDay(selection, catalog);
   const knownRows = useRef<readonly QueueSurfaceWire[] | undefined>(undefined);
   const priorRows = knownRows.current ?? (requested === undefined ? undefined : keptDayFrame(client, epoch, actorId, requested)?.queueSurfaces);
-  const state = useDashboardDay(requested, epoch, actorId, servedPanelRun(route.run, harness, priorRows));
+  const state = useDashboardDay(requested, epoch, actorId, { run: servedPanelRun(route.run, harness, priorRows), onLive: clock.retry });
   const inboxDay = requested === undefined && harness?.useInbox === undefined ? today : undefined;
-  const inboxState = useDashboardDay(inboxDay, epoch, actorId);
+  const inboxState = useDashboardDay(inboxDay, epoch, actorId, { onLive: clock.retry });
   const resource = state.day;
   const failureText = useMemo(() => dayFailureText(resource), [resource]);
   const { served, kept } = dayFrames(resource, day);
   const shown = served ?? kept;
   knownRows.current = shown?.queueSurfaces;
-  return { clock, today, day, valid: selection.state === "valid", problem: dateProblem(selection, today), requested, state, inboxDay, inboxState,
+  return { clock, today, day, dateCheck, checking: route.day === undefined && dateCheck !== "idle", valid: selection.state === "valid", problem: dateProblem(selection, today), requested, state, inboxDay, inboxState,
     loading: resource.state === "loading", failed: resource.state === "failed", failureText, served, kept, shown,
     streamDown: state.connection.state === "stopped" || state.connection.state === "reconnecting" };
 }

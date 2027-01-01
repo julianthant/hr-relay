@@ -45,7 +45,7 @@ export async function projectActivityBrowse(client: ActivityBrowseClient, { sele
   let run: ActivityRunRecord | undefined;
   if (selected !== null) {
     if (readWorkflowSource(selected.workflowId, sources) === "hidden") return { state: "unavailable", reason: ERROR_CATALOG.LOGS_UNAVAILABLE_TITLE.text };
-    const day = await client.dashboardDay(selected.day);
+    const day = await client.dashboardDay(selected.day, signal);
     signal.throwIfAborted();
     const row = day.queueSurfaces.find(row => row.runId === selected.runId);
     if (row === undefined || row.workflowId !== selected.workflowId || row.attempt !== selected.attempt) throw refused();

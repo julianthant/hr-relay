@@ -7,6 +7,7 @@ import { preloadable } from "../lib/preloadable.js";
 import { AppearanceSettings } from "../surfaces/settings/general/appearance-settings.js";
 import { SETTINGS_DATA_SECTION_IDS, SETTINGS_GEAR_ID } from "../surfaces/settings/settings-model.js";
 import { PanelBoundary } from "../surfaces/shared/panel-boundary.js";
+import { DateCheckNotice } from "./connection-notices.js";
 import type { SettingsExitGuard } from "./navigation/navigation-model.js";
 import { routeWithoutTakeovers, type AppRouteState } from "./navigation/url-state.js";
 import { STARTUP_READ_DEADLINE_MS } from "./startup/first-screen.js";
@@ -45,9 +46,16 @@ function dataSectionOf({ takeover, route }: Workspace): string | undefined {
 }
 
 function dataContentOf(workspace: Workspace, section: string | undefined): ReactNode {
-  const { catalog: { composition, workflowCatalog }, commandScope: { client }, dayView: { today }, route, setRoute, navigation: { selectRun } } = workspace;
+  const { catalog: { composition, workflowCatalog }, commandScope: { client }, dayView, route, setRoute, navigation: { selectRun } } = workspace;
   if (section === "records") return <DailyRecords onOpenRun={selectRun} />;
   if (section === "activity") {
+    const { today, dateCheck, clock, state, inboxState } = dayView;
+    if ((route.activity ?? "") === "" && dateCheck !== "idle") {
+      return <div className="grid min-h-32 place-items-center"><DateCheckNotice failed={dateCheck === "failed"} retry={clock.retry} /></div>;
+    }
+    if (workspace.revealed && (route.activity ?? "") === "" && (state.openingDay ?? inboxState.openingDay) === today) {
+      return <LoadingRegion label="Loading Analytics"><SettingsRowsSkeleton rows={4} /></LoadingRegion>;
+    }
     return <ActivityReport client={client} today={today} useReport={composition.useActivityReport} workflowSources={composition.sources} range={route.activity ?? ""}
       onRange={next => setRoute(current => ({ ...current, settings: "activity", activity: next }))} />;
   }

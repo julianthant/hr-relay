@@ -780,7 +780,12 @@ and monotonic browser time. Terminal durations stop at `endedAt`. Missing timing
 ### Recurring dashboard checks
 
 - The clock, eligible five-minute idle refresh deadlines and pending pause, update or recovery
-  checks run once a second while visible and immediately on return. Idle refresh waits for acknowledgment.
+  checks run once a second while visible and immediately on return. A clock read is due after a
+  measured gap between elapsed and wall time. A failed read can retry on visible return, on visible
+  day-stream recovery, or from the date failure notice. Idle refresh waits for acknowledgment.
+- While Analytics is hidden, day pushes can invalidate its active report. The visible report reads
+  the latest population and its selected drilldown. Superseded requests close through the selected
+  day and Logs reads.
 - Assistant chats follow revision changes even when closed. Failed reads retry every two seconds
   while open or following outstanding work. Otherwise they wait for opening or a new revision.
   Missing runs get up to three checks. Hidden windows catch up on return. Pending replies check every 500 ms.

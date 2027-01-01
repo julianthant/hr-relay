@@ -21,8 +21,7 @@ function calendarDay(day: string, today: string) {
   try { return parseDate(day); } catch { return parseDate(today); }
 }
 
-function dayLabel(day: string, today: string): string {
-  if (day === today) return "Today";
+function dayLabel(day: string): string {
   return /^\d{4}-\d{2}-\d{2}$/u.test(day) ? formatMonthDay(`${day}T00:00:00Z`, "UTC", "short") : day;
 }
 
@@ -35,9 +34,10 @@ function OptionsTrigger({ changed }: Readonly<{ changed: number }>) {
   </Tooltip>;
 }
 
-function DateMenu({ day, today, onDay }: Readonly<{ day: string; today: string; onDay: (day: string) => void }>) {
+function DateMenu({ day, today, onDay, held }: QueueHeaderDays) {
+  const isToday = day === today && !held;
   return <DropdownMenuSub>
-    <DropdownMenuSubTrigger><CalendarDays aria-hidden />Date<span className="queue-options-value">{day !== today && <span aria-hidden className="queue-options-dot" />}{dayLabel(day, today)}</span></DropdownMenuSubTrigger>
+    <DropdownMenuSubTrigger><CalendarDays aria-hidden />Date<span className="queue-options-value">{!isToday && <span aria-hidden className="queue-options-dot" />}{isToday ? "Today" : dayLabel(day)}</span></DropdownMenuSubTrigger>
     <QueueCalendarContent>
       <div onKeyDown={event => { if (event.key !== "Escape") event.stopPropagation(); }}>
         <Calendar autoFocus label="Dashboard date" value={calendarDay(day, today)} maxValue={parseDate(today)} onChange={date => onDay(date.toString())} />
@@ -97,7 +97,7 @@ function AttentionToggle({ sort, order, onSort }: SortProps) {
   </DropdownMenuCheckboxItem>;
 }
 
-export type QueueHeaderDays = Readonly<{ day: string; today: string; onDay: (day: string) => void }>;
+export type QueueHeaderDays = Readonly<{ held?: boolean; day: string; today: string; onDay: (day: string) => void }>;
 
 export type QueueHeaderOptions = Readonly<{
   sort: QueueSortKey; order: QueueOrder; onSort: (next: QueueSortKey, order: QueueOrder) => void;
@@ -105,7 +105,7 @@ export type QueueHeaderOptions = Readonly<{
   active: readonly StatusBucket[]; counts: ReadonlyMap<StatusBucket, number>; hidden?: number; onFilter: (next: readonly StatusBucket[]) => void;
 }>;
 
-export function QueueHeader({ title, startId, onStartRun, dayMark, days: { day, today, onDay },
+export function QueueHeader({ title, startId, onStartRun, dayMark, days: { day, today, onDay, held },
   options: { sort, order: chosen, onSort, group, groups, onGroup, active, counts, hidden = 0, onFilter } }: Readonly<{
   title: string; startId: string; onStartRun: () => void; dayMark?: ReactNode;
   days: QueueHeaderDays; options: QueueHeaderOptions;
@@ -113,14 +113,14 @@ export function QueueHeader({ title, startId, onStartRun, dayMark, days: { day, 
   const order = sort === "attention" ? chosen : sort;
   const changed = nonDefaultOptionCount({ day, today, sort, order, group, active });
   const reset = () => {
-    if (day !== today) onDay(today);
+    if (day !== today && !held) onDay(today);
     onFilter(["all"]);
     onGroup("status");
     onSort("attention", "newest");
   };
   return <header aria-label="Queue header" className="queue-header">
     <Tooltip content={title} whenCut variant="wrap"><h2 className="queue-header-title">{title}</h2></Tooltip>
-    {day !== today && <span className="queue-header-day">{dayLabel(day, today)}</span>}
+    {(held || day !== today) && <span className="queue-header-day">{dayLabel(day)}</span>}
     <div className="queue-header-actions" data-filtered={active.length > 0 && !active.includes("all") || undefined}>
       {dayMark}
       {hidden > 0 && <Tooltip content="Show Needs you or failed" side="bottom">
@@ -131,7 +131,7 @@ export function QueueHeader({ title, startId, onStartRun, dayMark, days: { day, 
       <DropdownMenu>
         <OptionsTrigger changed={changed} />
         <DropdownMenuContent aria-label="Queue options" align="end" className="queue-options-menu">
-          <DateMenu day={day} today={today} onDay={onDay} />
+          <DateMenu day={day} today={today} onDay={onDay} {...(held === undefined ? {} : { held })} />
           <GroupMenu group={group} groups={groups} onGroup={onGroup} />
           <SortMenu sort={sort} order={order} onSort={onSort} />
           <StatusMenu active={active} counts={counts} onFilter={onFilter} />
