@@ -50,13 +50,16 @@ function dataContentOf(workspace: Workspace, section: string | undefined): React
   if (section === "records") return <DailyRecords onOpenRun={selectRun} />;
   if (section === "activity") {
     const { today, dateCheck, clock, state, inboxState } = dayView;
-    if ((route.activity ?? "") === "" && dateCheck !== "idle") {
-      return <div className="grid min-h-32 place-items-center"><DateCheckNotice failed={dateCheck === "failed"} retry={clock.retry} /></div>;
+    const range = route.activity ?? "";
+    let hold: ReactNode = undefined;
+    if (range === "") {
+      if (dateCheck !== "idle") {
+        hold = <div className="grid min-h-32 place-items-center"><DateCheckNotice failed={dateCheck === "failed"} retry={clock.retry} /></div>;
+      } else if (workspace.revealed && (state.openingDay ?? inboxState.openingDay) === today) {
+        hold = <LoadingRegion label="Loading Analytics"><SettingsRowsSkeleton rows={4} /></LoadingRegion>;
+      }
     }
-    if (workspace.revealed && (route.activity ?? "") === "" && (state.openingDay ?? inboxState.openingDay) === today) {
-      return <LoadingRegion label="Loading Analytics"><SettingsRowsSkeleton rows={4} /></LoadingRegion>;
-    }
-    return <ActivityReport client={client} today={today} useReport={composition.useActivityReport} workflowSources={composition.sources} range={route.activity ?? ""}
+    return <ActivityReport client={client} today={today} useReport={composition.useActivityReport} workflowSources={composition.sources} range={range} hold={hold}
       onRange={next => setRoute(current => ({ ...current, settings: "activity", activity: next }))} />;
   }
   return section === "explorer" ? <div className="codex-text"><WorkflowExplorer catalog={workflowCatalog} client={client} startingWorkflow={route.explore} /></div> : undefined;

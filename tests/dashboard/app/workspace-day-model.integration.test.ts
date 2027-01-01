@@ -207,3 +207,95 @@ it("coalesces terminal day updates into one visible Analytics population and bro
   assert.equal(relay.stored.writeIntents(), 0);
   assert.deepEqual(relay.stored.writeAttempts(), []);
 }, 180_000);
+
+it.each(["default", "explicit"] as const)("keeps the active Analytics search when the date check holds the %s range", async range => {
+  const relay = await world.open(undefined, "2026-12-22T18:30:00.000Z");
+  const { serverClock } = await relay.client.bootstrap();
+  const day = serverLocalDay(serverClock);
+  const show = visibility();
+  const pendingDate = Promise.withResolvers<"refuse" | "continue">();
+  const population: (string | null)[] = [], queries: (string | undefined)[] = [];
+  const terminal = new Set<string>();
+  let dayOpened = false, sleep = false, dateReads = 0;
+  const observed = observedClient(relay.origin, async ({ pathname, searchParams }, forward) => {
+    if (pathname === activityPath) population.push(searchParams.get("to"));
+    if (pathname !== "/api/v1/bootstrap" || !sleep || ++dateReads !== 1) return forward();
+    if (await pendingDate.promise === "continue") return forward();
+    return Response.json({ state: "error", code: "DASHBOARD_READ_FAILED", message: "Synthetic clock refusal", retryable: true }, { status: 503 });
+  });
+  const client: DashboardClient = {
+    ...observed,
+    readActivityPopulation(selection, browse, signal) {
+      queries.push(browse?.query);
+      return observed.readActivityPopulation(selection, browse, signal);
+    },
+    subscribeDay(input) {
+      return observed.subscribeDay({ ...input, onDay(frame, cursor, counts) {
+        input.onDay(frame, cursor, counts);
+        dayOpened = true;
+        for (const row of frame.queueSurfaces) if (row.status === "done") terminal.add(row.runId);
+      } });
+    },
+  };
+  const start = async (emplId: string) => {
+    const [runId] = await relay.startBatch("person-lookup", [
+      { mode: "search", crmCheck: false, keepNonHdh: false, includeCrmDates: false, emplId },
+    ]);
+    assert.ok(runId);
+    await relay.ends(runId, "done");
+    return runId;
+  };
+  const first = await start("10800001");
+  await screen.mountSurface(client, createElement(DashboardApp));
+  await relay.waitFor(() => dayOpened || undefined, "the opening day");
+  const selection = encodeURIComponent(JSON.stringify({ activityBrowse: { metric: "completed", page: 0 } }));
+  const date = range === "default" ? "" : `&activity=${day}..${day}`;
+  await openAnalytics(`?settings=activity${date}&view=${selection}`);
+  await loadLazyPages();
+  const region = () => document.querySelector<HTMLElement>('[aria-label="Analytics results"]');
+  const search = () => region()?.querySelector<HTMLInputElement>('input[aria-label="Search runs"]');
+  await relay.type(() => region() ?? null, "Search runs", first);
+  await relay.waitFor(() => queries.at(-1) === first && region()?.getAttribute("aria-busy") === null || undefined, "the filtered browse");
+  assert.ok(region()?.textContent?.includes("1 of 1"));
+  assert.equal(decodeURIComponent(window.location.search).includes(first), false);
+  const populationBefore = population.length, browsesBefore = queries.length;
+
+  await show("hidden");
+  const second = await start("10800002");
+  await relay.waitFor(() => terminal.has(second) || undefined, "the second run's terminal frame");
+  assert.equal(population.length, populationBefore);
+  assert.equal(queries.length, browsesBefore);
+  sleep = true;
+  const wall = Date.now.bind(Date);
+  vi.spyOn(Date, "now").mockImplementation(() => wall() + 86_400_000);
+  await show("visible");
+  await relay.waitFor(() => dateReads === 1 || undefined, "the held date read");
+
+  if (range === "default") {
+    assert.equal(search(), undefined);
+    assert.equal(population.length, populationBefore);
+    assert.equal(queries.length, browsesBefore);
+    pendingDate.resolve("refuse");
+    const action = await relay.waitFor(retry, "visible Retry for the refused date");
+    assert.equal(queries.length, browsesBefore);
+    await act(async () => action.click());
+    assert.equal(dateReads, 2);
+  } else {
+    assert.equal(search()?.value, first);
+    assert.equal(retry(), undefined);
+    await relay.waitFor(() => queries.length > browsesBefore && region()?.getAttribute("aria-busy") === null || undefined,
+      "the explicit range to finish while the date is held");
+    assert.equal(dateReads, 1);
+    pendingDate.resolve("continue");
+  }
+
+  await relay.waitFor(() => search()?.value === first && queries.length > browsesBefore
+    && region()?.getAttribute("aria-busy") === null || undefined, "the retained Analytics search");
+  assert.deepEqual(queries.slice(browsesBefore), [first]);
+  assert.deepEqual(population.slice(populationBefore), [day]);
+  assert.match(region()?.textContent ?? "", /1 of 2/u);
+  assert.equal(decodeURIComponent(window.location.search).includes(first), false);
+  assert.deepEqual(new Set(relay.stored.runs().map(run => run.runId)), new Set([first, second]));
+  assert.equal(relay.stored.writeIntents(), 0);
+  assert.deepEqual(relay.stored.writeAttempts(), []);
+}, 180_000);
