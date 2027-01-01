@@ -14,13 +14,7 @@ const openWindow = (client = server.client, signal = new AbortController().signa
   createAssistantHistory(client, { getItem: () => null, removeItem() {} }, server.profileId, signal);
 const titles = (history: Awaited<ReturnType<typeof openWindow>>) => history.chats.read().map(({ title }) => title).sort();
 
-beforeEach(() => {
-  let reads = 0;
-  server = assistantHistoryServer(undefined, () => {
-    reads += 1;
-    return new Date(Date.now() + reads).toISOString();
-  });
-});
+beforeEach(() => { server = assistantHistoryServer(); });
 afterEach(() => {
   vi.useRealTimers();
   server.close();
