@@ -1,5 +1,5 @@
 import { toastSentence } from "../ds/primitives/toast-model.js";
-import { useCallback, useEffect, useLayoutEffect, useMemo, useRef } from "react";
+import { useCallback, useEffect, useLayoutEffect, useMemo, useReducer, useRef } from "react";
 import { usePersonPreferences } from "../lib/person-preferences.js";
 import { useDashboardCommandExecutor, useDashboardReadOnlyReason } from "../state/client-context-model.js";
 import type { PersonPreferencesOwner } from "../state/person-preferences-model.js";
@@ -60,16 +60,17 @@ export function useWorkspaceScope({ authority: { epoch, catalog, profileTarget, 
   const authority: DashboardAuthority = useMemo(() => Object.freeze({ epoch, profileTarget, catalog, now: clock.now, today, day, dayState: state,
     selection: Object.freeze({ route, workflowId }) }), [epoch, profileTarget, catalog, clock, today, day, state, route, workflowId]);
   const executor = useDashboardCommandExecutor();
+  const [, refreshRecovery] = useReducer((revision: number) => revision + 1, 0);
   const readOnlyReason = useDashboardReadOnlyReason();
   const scope = useMemo(() => Object.freeze({ actorId, client, authority: epoch, dayRequest: state.request, readOnlyReason,
     settingsOwner: profileTarget && Object.freeze({ ...profileTarget, descriptorHash: epoch.bootstrap.descriptorHash }) }),
   [actorId, client, epoch, state.request, readOnlyReason, profileTarget]);
   const currentScope = useCurrentScope(scope);
   const feedback = useCommandFeedback(executor, toast, epoch);
-  const binding: DashboardCommandBinding = useMemo(() => Object.freeze({ authority, executor, scope, feedback }), [authority, executor, scope, feedback]);
+  const binding: DashboardCommandBinding = useMemo(() => Object.freeze({ authority, executor, scope, feedback, refreshRecovery }), [authority, executor, scope, feedback]);
   const inboxBinding = useMemo(() => inboxDay === undefined ? binding : Object.freeze({ ...binding,
     authority: Object.freeze({ ...authority, day: inboxDay, dayState: inboxState }) }), [inboxDay, binding, authority, inboxState]);
-  return { epoch, client, executor, scope, currentScope, feedback, binding, inboxBinding };
+  return { epoch, client, executor, scope, currentScope, feedback, refreshRecovery, binding, inboxBinding };
 }
 
 export function usePreferenceConnection(preferences: PersonPreferencesOwner, { client, epoch, scope, binding }: WorkspaceScope, { state }: WorkspaceDay, toast: ShowToast) {

@@ -5,6 +5,7 @@ import { canonicalJsonStringify } from "../../../../rules/validation/canonical-j
 import { waitForVisibleOutcome } from "../../../lib/visible-read.js";
 import { readWithDeadline } from "../../../client/read-deadline.js";
 import { dashboardVisible } from "../../../state/served-clock.js";
+import type { DashboardDayState } from "../../../state/use-dashboard-day.js";
 import { SettingsReadSuperseded, useSettingsRead, type SettingsRead } from "../../../state/settings-read-model.js";
 import type { useSettingsClient } from "./settings-client.js";
 import { settingsLeaves } from "./settings-draft-model.js";
@@ -81,7 +82,19 @@ function refreshEditor(
 }
 
 type EditorRefresh = (publish: boolean, signal?: AbortSignal, reset?: number) => Promise<EditableSettingsWire>;
-export type EditorVisit = { refresh: EditorRefresh; stale: number };
+export type EditorVisit = { refresh: EditorRefresh; stale: number; stream: { readonly current: DashboardDayState | undefined };
+  isLive: () => boolean; show: (document: EditableSettingsWire) => void };
+
+function observeStreamRead(resource: Resource, { stale, stream, isLive, show }: EditorVisit): () => void {
+  return resource.subscribe(() => {
+    const snapshot = resource.snapshot();
+    if (snapshot.state !== "loaded" || snapshot.source === undefined || resource.stale() !== stale || !isLive()) return;
+    const active = stream.current;
+    if (active === undefined || active.connection.state === "stopped") return;
+    const row = active.rows.settings();
+    if (row?.unavailable === false && row === snapshot.source) show(snapshot.value);
+  });
+}
 
 export function startEditorRead(resource: Resource, visit: EditorVisit,
   previous: { current: EditorVisit | undefined }, setEditor: (editor: EditableSettingsState) => void,
@@ -90,7 +103,12 @@ export function startEditorRead(resource: Resource, visit: EditorVisit,
   const last = previous.current;
   const reset = stale > 0 && (last?.refresh === refresh && last.stale !== stale || resource.snapshot().state === "loading");
   previous.current = visit;
-  return refreshEditor(resource, stale, () => refresh(true, undefined, reset ? stale : undefined), setEditor);
+  const unsubscribe = observeStreamRead(resource, visit);
+  const stop = refreshEditor(resource, stale, () => refresh(true, undefined, reset ? stale : undefined), setEditor);
+  return () => {
+    unsubscribe();
+    stop();
+  };
 }
 
 export function useEditorObservation(client: Client, input: Readonly<{ actorId: string; descriptorFingerprint: string }>, request: object, isLive: () => boolean) {

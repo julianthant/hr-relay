@@ -394,6 +394,11 @@ Data separates key facts Relay cannot serve from key facts that are absent. When
 
 Logs opens instead when a dry-run preview is all the run has, and for a linked step, a timeline step, a log search or an unresolved decision, including a parked write and a decision that arrives while Data shows. An operator's own pause does not count. The chosen view then stays through updates and answered decisions until another run is selected. While Data shows, the feed stays mounted and hidden, so drafts, scroll and streaming continue. While Logs shows, Data keeps its scroll position and loaded screenshots. It releases a screenshot when the run no longer lists it, and all of them when another run is selected or the panel closes. View logs, in the header or in More, returns to the same place in Logs. While a decision waits, it brings the newest waiting step into view and moves focus there. A failed refresh covers both views.
 
+When the day stream resets, the selected run's region stays mounted and shows the loading skeleton.
+The old row, log content and actions disappear. When the same run returns, the panel restores the
+chosen view. A new decision can still open Logs. A different day, run, attempt, failure link or
+workspace session starts a fresh panel. A failed day read or a missing run shows its own message.
+
 Selecting a run opens its panel beside Queue. An explicit step link takes priority. Otherwise, Logs
 opens at the latest unanswered decision with available choices in the first fresh snapshot, or the
 latest unanswered failure with screenshots when no such decision exists. This initial scroll leaves focus alone. Scrolling, jumping, or searching the retained logs takes priority,
@@ -505,7 +510,10 @@ and its proof. Match `runId`, `commandId`, the original `writeAttemptId`, `reque
 (`local-operator`) and `optionId` (`saved` or `not-saved`) to the submitted answer.
 The run version can stay the same. A pending answer can appear in the parked question
 before the worker finishes checking the save. Until the settlement matches, confirmation
-remains unresolved.
+remains unresolved. When the matching settlement reaches the open Logs panel in the original
+session and day, Relay clears “Answer not confirmed yet”, “Send the same answer again”
+and the recovery notice for that answer in place. Saved and Not saved leave the answer visible
+in Logs, with View data in the header. Other unresolved commands keep their notices.
 
 Mark as failed is the last choice while the run is open and is never recommended. It sends
 `fail-read-back`, and its confirmation says that Relay cannot save the record again and names the system
@@ -1035,6 +1043,11 @@ Account and person preferences without day rows share the editable Settings docu
 the same initial read, refresh or retry. Either can finish a pending read after the other leaves.
 The last reader leaving cancels it. Preferences with day rows receive updates from the stream
 and the editor, but their subscription alone cannot keep a read open.
+
+When preferences receive the current Settings row before the editor’s read finishes, the
+open editor can save against that row. This also applies after a reset or while reconnecting.
+A late reply cannot replace the row. A refresh keeps the current fields editable and waits
+for a loaded document before sending a save.
 
 A day-stream reset clears the document. An open editor or preferences connection without day rows
 reads again immediately while visible. Hidden resets share one read on return while a reader remains.

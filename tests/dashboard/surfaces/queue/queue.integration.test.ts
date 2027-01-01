@@ -11,7 +11,7 @@ import { queueRowAccessibleName, queueRowTitle, rowInfoFacts } from "../../../..
 import { visibleQueueKeys, queueKeyboardEntries } from "../../../../src/dashboard/surfaces/queue/queue-keyboard-model.js";
 import { QueuePanel } from "../../../../src/dashboard/surfaces/queue/queue.js";
 import { QueueRow } from "../../../../src/dashboard/surfaces/queue/queue-row.js";
-import { QueueSkeleton, RunPanelSkeleton } from "../../../../src/dashboard/surfaces/shared/loading/loading.js";
+import { QueueSkeleton, RunPanelRegion } from "../../../../src/dashboard/surfaces/shared/loading/loading.js";
 import { RunStateChips } from "../../../../src/dashboard/surfaces/run-detail/run-state-chips.js";
 import {
 QueueSurfaceWireSchema,
@@ -529,7 +529,7 @@ describe("queue and run panel loading and status", () => {
   });
 
   it("draws the run panel skeleton with a header and the padded feed", () => {
-    const html = renderToStaticMarkup(createElement(RunPanelSkeleton));
+    const html = renderToStaticMarkup(createElement(RunPanelRegion));
     assert.match(html, /<header/);
     assert.match(html, /aria-label="Selected run logs"/);
     assert.match(html, /px-4 pb-6 pt-5/);
