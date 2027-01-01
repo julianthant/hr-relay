@@ -86,14 +86,6 @@ export function useUnreadableRun({ runId, workflow: id }: Extract<NonNullable<Sn
   return { run: runDisplayId(runId, workflow?.code ?? ""), label: workflow?.label ?? (served === UNAVAILABLE_WORKFLOW_LABEL ? undefined : served) };
 }
 
-export function recordIdentityLabel({ person, identityRestricted, unavailableReason }: DailyRecord): string {
-  if (identityRestricted) return "Identity restricted";
-  if (unavailableReason === "older-evidence-format") return "Not identified, older evidence";
-  if (unavailableReason === "identity-not-verified") return "Identity not verified";
-  if (!person) return "Unidentified";
-  return person.label ?? "Identified, name unavailable";
-}
-
 export function recordJobLabel({ job, identityRestricted }: DailyRecord): string | undefined {
   if (!job || identityRestricted) return undefined;
   const kind = job.kind === "position-number" ? "Position" : "Employment record";

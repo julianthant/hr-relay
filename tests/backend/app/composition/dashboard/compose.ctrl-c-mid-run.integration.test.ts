@@ -5,11 +5,13 @@ import { copyFileSync, existsSync, mkdtempSync, readFileSync, readdirSync, rmSyn
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
-import { afterEach, it } from "vitest";
+import { afterEach, describe, it } from "vitest";
+import { rebuildRuntimeIsolation } from "../../../../../src/backend/app/config/runtime-isolation.js";
 import { resolveConfigWithProvenance } from "../../../../../src/backend/app/config/resolve.js";
 import { executeSettingsCommand } from "../../../../../src/backend/runs/commands/settings-command.js";
 import { createSettingsApplicationExecutor } from "../../../../../src/backend/runs/commands/settings-service.js";
 import { RuntimeLifetimeLock } from "../../../../../src/backend/storage/admission/lifetime-lock.js";
+import { readLocalDebugLog } from "../../../../../src/backend/storage/events/local-debug-log.js";
 import { StoppedAuthorityBackupManifestSchema } from "../../../../../src/backend/storage/sqlite/recovery-contracts.js";
 import { subscribeDashboardDay } from "../../../../../src/dashboard/client/subscriptions/subscription.js";
 import { createDashboardTransport } from "../../../../../src/dashboard/client/transport.js";
@@ -28,6 +30,7 @@ import { AuthorityDatabase } from "../../../../support/helpers/synthetic-storage
 import { seedInitialSettingsRuntimeConfig } from "../../../../support/fixtures/operator-command-fixtures.js";
 import { EXECUTOR_EID } from "../../../../support/helpers/phase1f-executor-harness.js";
 import { scaledMs } from "../../../../support/time-scale.js";
+import { installWitnessTraceLoader, readWitnessAdmissionTrace } from "../../../../support/helpers/backend/witness-admission-trace.js";
 
 const CHILD = join(process.cwd(), "tests", "support", "processes", "dashboard-signal-child.ts");
 const cleanups: (() => Promise<void> | void)[] = [];
@@ -51,7 +54,11 @@ function pidAlive(pid: number): boolean {
   catch (error) { if (error instanceof Error && "code" in error && error.code === "ESRCH") return false; throw error; }
 }
 
-type DashboardFixtureMode = "stream-close" | "stream-close-unproved" | "stream-handoff" | "transport-close" | "worker-stop" | "unclaimed-worker" | "read-lane-stuck" | "queue-day-get-overtaken";
+type WitnessFixtureMode = "witness-admission-cancel" | "witness-admission-silent";
+
+type DashboardFixtureMode = WitnessFixtureMode
+  | "stream-close" | "stream-close-unproved" | "stream-handoff" | "transport-close"
+  | "worker-stop" | "unclaimed-worker" | "read-lane-stuck" | "queue-day-get-overtaken";
 
 async function startDashboard(expectedExit: 0 | 1 | "SIGKILL" = 0, fault?: DashboardFixtureMode, maxWorkers?: number, capturedAt?: string) {
   const f = await createBoundProfileFixture();
@@ -87,8 +94,10 @@ async function launchDashboard(f: Awaited<ReturnType<typeof createBoundProfileFi
     if (!confirmed) throw new Error("Dashboard closure unconfirmed");
     rmSync(barrier, { recursive: true, force: true });
   });
+  const loader = fault === "witness-admission-cancel" || fault === "witness-admission-silent"
+    ? installWitnessTraceLoader(barrier, fault === "witness-admission-silent", CHILD) : testProcessImport();
   const { child, stop } = await startOwnedChild({
-    command: process.execPath, args: ["--conditions=development", "--import", testProcessImport(), CHILD, f.workspace, barrier,
+    command: process.execPath, args: ["--conditions=development", "--import", loader, CHILD, f.workspace, barrier,
       fault ?? "normal", ...(capturedAt === undefined ? [] : [capturedAt])],
     env: credentialKeychainTestEnvironment(process.env), readyMs: scaledMs(60_000), stopMs: 5_000, skipTerm: true, expectedExit,
     async ready(processChild) {
@@ -518,4 +527,65 @@ it("Ctrl+C refuses store release and backup when the stream close rejects before
   assert.match(output(), /Stream close refused with admission and lifetime held/u);
   const backups = join(f.stateRoot, "backups", "authority");
   assert.ok(!existsSync(backups) || !readdirSync(backups).some(name => name.endsWith(".shutdown.sqlite.manifest.json")));
+});
+
+describe.skipIf(process.platform === "win32")("witness admission", () => {
+  it.each<WitnessFixtureMode>(["witness-admission-cancel", "witness-admission-silent"])(
+    "orders SIGINT and worker admission when the synthetic witness helper ends with %s", async fault => {
+      const silent = fault === "witness-admission-silent";
+      const { f, barrier, child, exited, output } = await startDashboard(silent ? 1 : 0, fault);
+      const trace = () => readWitnessAdmissionTrace(barrier);
+      const diagnostics = () => JSON.stringify(trace());
+      const release = join(barrier, "release-witness");
+      try {
+        await until(() => trace().includes("helper-witness-unlinked") || undefined, "witness helper held before Ready", diagnostics);
+        assert.ok(!trace().includes("health-abort"), diagnostics());
+        assert.equal(child.kill("SIGINT"), true);
+        await until(() => trace().includes("health-abort") || undefined, "notification abort during witness admission", diagnostics);
+        assert.ok(!trace().includes("parent-ready-received"), diagnostics());
+      } finally { writeFileSync(release, "", { mode: 0o600 }); }
+      let exit: Awaited<typeof exited> | undefined;
+      void exited.then(result => { exit = result; });
+      assert.deepEqual(await until(() => exit, "dashboard exit after witness admission stop", diagnostics, 30_000),
+        { code: silent ? 1 : 0, signal: null }, diagnostics());
+
+      const events = trace();
+      assert.ok(events.includes("parent-grant-send-ok"), diagnostics());
+      assert.deepEqual(events.filter(event => event === "parent-request-received" || event === "parent-grant-send"
+        || event === "helper-grant-received" || event === "helper-witness-unlinked" || event === "health-abort"),
+      ["parent-request-received", "parent-grant-send", "helper-grant-received", "helper-witness-unlinked", "health-abort"], diagnostics());
+      assert.ok(events.includes("parent-disconnected"), diagnostics());
+      assert.ok(events.includes(silent ? "parent-close-1" : "parent-close-0"), diagnostics());
+      assert.ok(events.includes("parent-closure-proved"), diagnostics());
+      assert.ok(!events.some(event => event.startsWith("parent-records-send") || event.startsWith("helper-failed-send")
+        || event === "parent-failed-received" || event === "parent-closure-unproved" || event === "helper-barrier-expired"), diagnostics());
+      assert.equal(events.at(-1), "parent-lifetime-closed", diagnostics());
+      assert.doesNotMatch(output(), /unhandled-rejection|UnhandledPromiseRejection|uncaught-exception|shutdown diagnostic unavailable/iu);
+      const boot = readLocalDebugLog(join(f.workspace, rebuildRuntimeIsolation.stateRoot));
+      const failedStages = (boot.state === "present" ? boot.records : []).flatMap(({ payload: { event } }) =>
+        event.phase === "failed" && (event.area === "dashboard-shutdown" || event.area === "dashboard-process")
+          ? [{ area: event.area, reason: event.reason }] : []);
+      assert.deepEqual(failedStages, [], diagnostics());
+
+      if (silent) {
+        assert.ok(events.includes("helper-fixture-exit"), diagnostics());
+        assert.ok(!events.some(event => event.startsWith("helper-ready") || event.startsWith("parent-cancel") || event === "parent-ready-received"), diagnostics());
+        assert.ok(events.includes("parent-stop-refused"), diagnostics());
+        for (const cause of ["witness-write-admission-release-unproved", "witness-write-exit-code-1", "health-observation-stopped"] as const) {
+          assert.ok(events.includes(cause), diagnostics());
+        }
+        assert.doesNotMatch(output(), /"phase":"(?:closing store|backing up|done)"/u, diagnostics());
+        const backups = join(f.stateRoot, "backups", "authority");
+        assert.ok(!existsSync(backups) || !readdirSync(backups).some(name => name.endsWith(".shutdown.sqlite.manifest.json")));
+      } else {
+        assert.deepEqual(events.filter(event => event === "helper-ready-send" || event === "parent-ready-received"
+          || event === "parent-cancel-send" || event === "helper-cancel-received"),
+        ["helper-ready-send", "parent-ready-received", "parent-cancel-send", "helper-cancel-received"], diagnostics());
+        assert.ok(events.includes("helper-ready-send-ok"), diagnostics());
+        assert.ok(events.includes("parent-cancel-send-ok"), diagnostics());
+        assert.ok(!events.includes("parent-stop-refused"), diagnostics());
+        verifiedShutdownBackup(f.stateRoot);
+      }
+    }, 180_000,
+  );
 });

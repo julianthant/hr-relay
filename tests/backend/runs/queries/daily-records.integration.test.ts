@@ -9,7 +9,7 @@ import { registerDailyRecordsRoute } from "../../../../src/backend/transports/ht
 import { failureStatus } from "../../../../src/backend/transports/http/routes/failure-status.js";
 import { DailyRecordsExportRequestSchema, DailyRecordsWireSchema } from "../../../../src/models/dashboard/daily-records.js";
 import { RunRecordSchema } from "../../../../src/models/run/record.js";
-import { FingerprintSchema, WorkflowIdSchema } from "../../../../src/rules/identity/ids.js";
+import { FingerprintSchema, ItemIdSchema, RunIdSchema, WorkflowIdSchema } from "../../../../src/rules/identity/ids.js";
 import { id } from "../../../support/helpers/database-foundation/fixtures.js";
 import { summaryFixture } from "../../../support/helpers/backend/served-database-surfaces-fixtures.js";
 
@@ -78,6 +78,40 @@ it("opens a selected Pacific day despite 5,001 retained runs on another day of t
     });
     expect(() => reader.read({ month: "2026-08", from: selectedDay, to: selectedDay, workflow })).not.toThrow();
     expect(runs.mock.calls.every(([from, to]) => from === selectedDay && to === selectedDay)).toBe(true);
+  } finally { await f.dispose(); }
+});
+
+it("counts all 5,000 same-day sources before filtering to two workflows and refuses one more", async () => {
+  const f = await summaryFixture();
+  try {
+    const day = "2026-07-31";
+    const { dashboard } = f.db;
+    const { workflow, runId } = f.run.envelope;
+    const other = WorkflowIdSchema.parse("unselected-workflow");
+    const query = { month: "2026-07", from: day, to: day, workflowIds: [workflow, WorkflowIdSchema.parse("separations")] };
+    const original = dashboard.readActivityRuns;
+    let otherCount = 4_999;
+    vi.spyOn(dashboard, "activityRunWorkflows").mockReturnValue([workflow, other]);
+    vi.spyOn(dashboard, "readActivityRuns").mockImplementation((from, to, page) => {
+      if (page?.workflow !== other) return original(from, to, page);
+      const start = page.after === undefined ? 0 : Number(page.after[1].slice(-12));
+      return Array.from({ length: Math.min(page.limit, otherCount - start) }, (_, index) => {
+        const key = id(start + index + 1);
+        const envelope = { ...f.run.envelope, workflow: other, runId: RunIdSchema.parse(key), itemId: ItemIdSchema.parse(key) };
+        return { run: { ...f.run, envelope }, localDay: day, topLevel: true, delegationWait: null };
+      });
+    });
+    const empty = dashboard.readActivityEvidence({ terminal: [], people: [], failures: [], untitled: [] });
+    const evidence = vi.spyOn(dashboard, "readActivityEvidence").mockReturnValue(empty);
+    const reader = createDailyRecordsReader({
+      database: f.db, records: WORKFLOW_RECORDS, sourceIdentity: "synthetic-profile", clock: f.clock, personKey: "f".repeat(64), labels: {},
+    });
+    expect(reader.read(query)).toMatchObject({ totals: { records: 1 }, rows: [{ runId, workflowId: workflow, day }] });
+    expect(evidence).toHaveBeenCalledTimes(5_000);
+    evidence.mockClear();
+    otherCount += 1;
+    expect(() => reader.read(query)).toThrow("Select a shorter daily records range.");
+    expect(evidence.mock.calls.length).toBeLessThan(5_001);
   } finally { await f.dispose(); }
 });
 
