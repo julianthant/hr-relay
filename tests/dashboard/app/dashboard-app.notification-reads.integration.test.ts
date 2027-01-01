@@ -60,8 +60,10 @@ function controlledReads(origin: string) {
     hold.request = { ...init };
     const json = delayed.json.bind(delayed);
     vi.spyOn(delayed, "json").mockImplementation(async () => {
-      try { return await json(); }
-      finally { hold.decoded.resolve(); }
+      try {
+        const value: unknown = await json();
+        return value;
+      } finally { hold.decoded.resolve(); }
     });
     await hold.release.promise;
     return delayed;
@@ -83,6 +85,7 @@ it("cancels closed or superseded notification reads and resumes a visible run on
   const { prepare, notificationId, runId, day } = notificationJourney();
   const relay = await world.open(undefined, undefined, prepare);
   const reads = controlledReads(relay.origin);
+  assert.equal((await relay.client.readProfileSession()).state, "active");
   const { header } = await relay.client.runDetail(runId);
   const bell = () => relay.press(() => document, /^Notifications,/u);
   const notice = () => relay.press(panel, /Run failed/u);
@@ -106,7 +109,7 @@ it("cancels closed or superseded notification reads and resumes a visible run on
   const closedRequest = await relay.waitFor(() => closed.request, "the real target response");
   assert.equal(reads.count(target), 1);
   await act(async () => document.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true })));
-  assert.equal(panel(), null);
+  assert.equal(panel() === null, true);
   assert.equal(closedRequest.signal?.aborted, true);
   await act(async () => {
     closed.release.resolve();
@@ -132,7 +135,7 @@ it("cancels closed or superseded notification reads and resumes a visible run on
   const earlierRequest = await relay.waitFor(() => earlier.request, "the resumed real run detail");
   const view = encodeURIComponent(JSON.stringify({ workflow: "separations" }));
   await act(async () => {
-    const state = window.history.state;
+    const state: unknown = window.history.state;
     window.history.replaceState(state, "", `/?day=${systemClock.todayLocal()}&view=${view}`);
     window.dispatchEvent(new PopStateEvent("popstate", { state }));
   });
@@ -180,7 +183,7 @@ it("cancels closed or superseded notification reads and resumes a visible run on
   const cancelledRetry = await pauseBusyDay();
   await act(async () => document.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true })));
   assert.equal(cancelledRetry.aborted, true);
-  assert.equal(panel(), null);
+  assert.equal(panel() === null, true);
   await show("visible");
   assert.equal(reads.count(historical), 2);
   unread();
@@ -195,7 +198,7 @@ it("cancels closed or superseded notification reads and resumes a visible run on
     return logs?.querySelector('[aria-label="Run logs"]') && logs.textContent?.includes(header.title) ? logs : undefined;
   }, "the selected run in visible Logs");
   assert.equal(new URLSearchParams(window.location.search).get("day"), day);
-  assert.equal(panel(), null);
+  assert.equal(panel() === null, true);
   await relay.waitFor(() => relay.stored.notificationStatus(notificationId) === "read" || undefined, "the one acknowledged notice");
   assert.equal(reads.count(target), 5);
   assert.equal(reads.count(historical), 4);
@@ -243,7 +246,7 @@ it("keeps the sample failure destination behind the notification click's visibil
 
   await act(async () => document.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true })));
   assert.equal(request.signal.aborted, true);
-  assert.equal(panel(), null);
+  assert.equal(panel() === null, true);
   await show("visible");
   assert.equal(reads.count(historical), 1);
   assert.equal(reads.count(detail), 0);
@@ -267,6 +270,7 @@ const sampleComposition = () => ({
 });
 
 async function seedJobEndDate(client: DashboardClient) {
+  assert.equal((await client.readProfileSession()).state, "active");
   const { currentFiscalYear, revision } = await client.editableSettings();
   const path = `annualDates.FY${String(currentFiscalYear)}.jobEndDate`;
   const date = `06/29/${String(currentFiscalYear)}`;

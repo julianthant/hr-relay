@@ -96,15 +96,20 @@ function assistantCatalogControls(controls: string, enabled: boolean) {
 
 export type PrepareJourney = (profile: Awaited<ReturnType<typeof createBoundProfileFixture>>) => void;
 
+async function prepareJourneyProfile(cleanups: (() => Promise<void> | void)[], prepare: PrepareJourney | undefined) {
+  const profile = await createBoundProfileFixture();
+  cleanups.push(() => profile.close());
+  prepare?.(profile);
+  for (const name of ["package.json", "package-lock.json"]) copyFileSync(name, join(profile.workspace, name));
+  await profile.closeController();
+  return profile;
+}
+
 export async function startDashboardJourneyProcess(cleanups: (() => Promise<void> | void)[],
   fault: "journey" | "fail-run-insert" | "refuse-retry" | "assistant-models" = "journey", capturedAt?: string,
   fixtures?: Readonly<{ workflow: "synthetic-onboarding" | undefined; prepare: PrepareJourney | undefined }>) {
   const workflowFixture = fixtures?.workflow;
-  const profile = await createBoundProfileFixture();
-  cleanups.push(() => profile.close());
-  fixtures?.prepare?.(profile);
-  for (const name of ["package.json", "package-lock.json"]) copyFileSync(name, join(profile.workspace, name));
-  await profile.closeController();
+  const profile = await prepareJourneyProfile(cleanups, fixtures?.prepare);
   const controls = mkdtempSync(join(tmpdir(), "relay-journey-"));
   cleanups.push(() => { rmSync(controls, { recursive: true, force: true }); });
   const loader = journeyLoader(controls, workflowFixture);
