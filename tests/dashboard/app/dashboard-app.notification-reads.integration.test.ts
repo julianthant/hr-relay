@@ -31,8 +31,12 @@ afterEach(async () => {
 
 type FetchImpl = NonNullable<Parameters<typeof createDashboardClient>[0]["fetchImpl"]>;
 
+function busyReadResponse() {
+  return Response.json({ state: "error", code: "DASHBOARD_READ_FAILED", message: "Synthetic notification read refusal", retryable: true }, { status: 503 });
+}
+
 function controlledReads(origin: string) {
-  type Hold = { path: string; release: PromiseWithResolvers<void>; decoded: PromiseWithResolvers<void>; request?: RequestInit };
+  type Hold = { path: string; reply: "busy" | undefined; release: PromiseWithResolvers<void>; decoded: PromiseWithResolvers<void>; request?: RequestInit };
   let next: Hold | undefined, busy: string | undefined;
   const paths: string[] = [];
   let commands = 0;
@@ -43,13 +47,13 @@ function controlledReads(origin: string) {
     if (pathname === "/api/v1/commands") commands++;
     if (busy === path) {
       busy = undefined;
-      return Response.json({ state: "error", code: "DASHBOARD_READ_FAILED", message: "Synthetic notification read refusal", retryable: true }, { status: 503 });
+      return busyReadResponse();
     }
     const hold = next?.path === path ? next : undefined;
     if (hold !== undefined) next = undefined;
     const headers = new Headers(init?.headers);
     headers.set("origin", origin);
-    const response = await fetch(url, { ...init, headers });
+    const response = hold?.reply === "busy" ? busyReadResponse() : await fetch(url, { ...init, headers });
     if (hold === undefined) return response;
     const body = await response.text();
     const delayed = new Response(body, { status: response.status, headers: response.headers });
@@ -64,8 +68,8 @@ function controlledReads(origin: string) {
   };
   return {
     client: createDashboardClient({ baseUrl: origin, fetchImpl }),
-    hold(path: string) {
-      const held: Hold = { path, release: Promise.withResolvers<void>(), decoded: Promise.withResolvers<void>() };
+    hold(path: string, reply?: "busy") {
+      const held: Hold = { path, reply, release: Promise.withResolvers<void>(), decoded: Promise.withResolvers<void>() };
       next = held;
       return held;
     },
@@ -152,8 +156,39 @@ it("cancels closed or superseded notification reads and resumes a visible run on
   assert.equal(reads.count(historical), 1);
   unread();
 
-  reads.refuseOnce(historical);
-  await notice();
+  const pauseBusyDay = async () => {
+    const beforeDay = reads.count(historical), beforeDetail = reads.count(detail);
+    const busy = reads.hold(historical, "busy");
+    await notice();
+    const issued = await relay.waitFor(() => busy.request?.signal, "the busy historical day request");
+    assert.ok(issued);
+    await show("hidden");
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+    try {
+      await act(async () => {
+        busy.release.resolve();
+        await busy.decoded.promise;
+      });
+      await act(async () => { await vi.advanceTimersByTimeAsync(250); });
+      assert.equal(reads.count(historical), beforeDay + 1);
+      assert.equal(reads.count(detail), beforeDetail);
+      unread();
+    } finally { vi.useRealTimers(); }
+    return issued;
+  };
+
+  const cancelledRetry = await pauseBusyDay();
+  await act(async () => document.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true })));
+  assert.equal(cancelledRetry.aborted, true);
+  assert.equal(panel(), null);
+  await show("visible");
+  assert.equal(reads.count(historical), 2);
+  unread();
+
+  await bell();
+  const resumedRetry = await pauseBusyDay();
+  assert.equal(resumedRetry.aborted, false);
+  await show("visible");
   await relay.waitFor(() => selected() === runId || undefined, "the verified run route after retry");
   await relay.waitFor(() => {
     const logs = document.querySelector('[aria-label="Selected run logs"]');
@@ -162,8 +197,8 @@ it("cancels closed or superseded notification reads and resumes a visible run on
   assert.equal(new URLSearchParams(window.location.search).get("day"), day);
   assert.equal(panel(), null);
   await relay.waitFor(() => relay.stored.notificationStatus(notificationId) === "read" || undefined, "the one acknowledged notice");
-  assert.equal(reads.count(target), 4);
-  assert.equal(reads.count(historical), 3);
+  assert.equal(reads.count(target), 5);
+  assert.equal(reads.count(historical), 4);
   assert.equal(reads.commands(), 1);
   assert.equal(relay.stored.writeIntents(), 0);
   assert.deepEqual(relay.stored.writeAttempts(), []);

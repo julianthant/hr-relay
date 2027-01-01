@@ -95,19 +95,18 @@ export function useNotificationRailModel(input: NotificationRailInput): Notifica
   const mounted = useRef(false);
   useLayoutEffect(() => {
     mounted.current = true;
-    return () => {
-      mounted.current = false;
-      discardAttempt(pending);
-    };
-  }, []);
-  useLayoutEffect(() => {
     const attempt = pending.current;
     if (attempt && (!open || !served.canAct(attempt.item.id) || !visibleAttempt(served, input.scope, attempt))) discardAttempt(pending);
+    const unsubscribe = served.onPublication(({ item }) => {
+      if (live.current.open || !alertSwitch(item, live.current.switches)) return;
+      alert.current?.(item, live.current.switches.sound !== "none");
+    });
+    return () => {
+      mounted.current = false;
+      unsubscribe();
+      queueMicrotask(() => { if (!mounted.current) discardAttempt(pending); });
+    };
   }, [open, served, input.scope]);
-  useLayoutEffect(() => served.onPublication(({ item }) => {
-    if (live.current.open || !alertSwitch(item, live.current.switches)) return;
-    alert.current?.(item, live.current.switches.sound !== "none");
-  }), [served]);
   const intent = useNotificationIntent(input, pending, mounted);
   return {
     state: served.state, unread: unreadCount(served.state),
