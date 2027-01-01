@@ -106,7 +106,9 @@ it.each([
   const input = matchEmployeeTask.contract.input.parse({ row: { ...processEidRow, livedName }, lookup: { ...processEidLookup, ucpathName } });
   const result = await matchEmployeeTask.impl.run({ input, ctx: processEidContext() });
   expect(result).toMatchObject({ state: "unresolved", nameMatch, emplId: null });
-  expect(ProcessEidRowResult.safeParse({ ...result, state: "found", emplId: "10000001", matchedAgainst: "lived" }).success).toBe(false);
+  const forged = { ...result, state: "found", emplId: "10000001", matchedAgainst: "lived" };
+  expect(ProcessEidRowResult.safeParse(forged).success).toBe(false);
+  expect(ProcessEidRowResult.safeParse({ ...forged, nameMatch: "same" }).success).toBe(false);
 });
 
 it.each(["Lee, Jordan Jr.", "Jordan Rae Lee", "Lee Jordan"])("accepts an exact subset of %s", async ucpathName => {

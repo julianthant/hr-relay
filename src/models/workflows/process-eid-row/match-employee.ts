@@ -1,4 +1,5 @@
 import { z } from "zod";
+import { processEidNameMatch } from "../../../rules/process-eid/name-match.js";
 import { NameSimilarityTierSchema } from "../../../rules/matching/name-match.js";
 import { taskId, EidSchema } from "../../../rules/identity/ids.js";
 import { defineTaskContract } from "../../task/task-contract.js";
@@ -14,7 +15,11 @@ export const ProcessEidRowResult = z.discriminatedUnion("state", [
   exact.extend({ state: z.literal("pending"), emplId: z.null() }),
   observation.extend({ state: z.literal("not-found"), emplId: z.null(), nameMatch: z.literal("different"), matchedAgainst: z.literal("none") }),
   observation.extend({ state: z.literal("unresolved"), emplId: z.null(), nameMatch: NameSimilarityTierSchema.exclude(["same"]), matchedAgainst: z.literal("none") }),
-]);
+]).refine(result => {
+  if (result.state !== "found") return true;
+  const match = processEidNameMatch(result.ucpathName, result.row);
+  return result.row.conflictRows.length === 0 && match.tier === "same" && match.matchedAgainst === result.matchedAgainst;
+});
 export const MatchProcessEidEmployee = defineTaskContract({
   id: taskId("workflow:process-eid-row/match-employee"), title: "Match both roster names", effect: "read",
   input: z.strictObject({ row: ProcessEidRowInput, lookup: TransactionEmployeeResult }), output: ProcessEidRowResult,
