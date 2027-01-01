@@ -167,15 +167,18 @@ it("offers Retry in Queue and Logs when a worker never starts and keeps the firs
   assert.equal(history.row.querySelector('button[aria-label="Retry"]'), null);
   await act(async () => { history.open.click(); });
   assert.equal(new URLSearchParams(location.search).get("run"), id);
-  await relay.waitFor(() => logs()?.textContent?.includes("This run never began.") || undefined, "the original failure still open");
+  const retainedReason = () => [...(logs()?.querySelectorAll("p") ?? [])].find(node =>
+    node.textContent === "The worker could not start. This run never began." && !node.closest(".invisible, .sr-only, [hidden], [aria-hidden=true]"));
+  await relay.waitFor(retainedReason, "the original failure still open");
   await relay.show(id);
   await relay.waitFor(() => logs()?.querySelector('button[aria-label="View data"]'), "Logs on the reopened interrupted attempt");
-  await relay.waitFor(() => logs()?.textContent?.includes("This run never began.") || undefined, "the retained reason after reopening");
+  await relay.waitFor(retainedReason, "the retained reason after reopening");
   assert.equal(logs()?.querySelector('button[aria-label="Retry"]'), null);
   await relay.press(logs, /^View data$/u);
   await relay.waitFor(() => logs()?.querySelector('button[aria-label="View logs"]'), "the explicit Data selection");
+  assert.equal(retainedReason(), undefined);
   await relay.press(logs, /^View logs$/u);
-  assert.match(logs()?.textContent ?? "", /This run never began\./u);
+  await relay.waitFor(retainedReason, "the retained reason after returning to Logs");
   assert.equal((await relay.client.readProfileSession()).state, "active");
   assert.equal((await relay.client.runDetail(next.runId)).header.retryOf, id);
   const replacement = await relay.queueRow(next.runId);

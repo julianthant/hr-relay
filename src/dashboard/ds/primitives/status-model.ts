@@ -122,7 +122,7 @@ export const DS_STATUS: Record<DsStatus, DsStatusSpec> = {
     soloTone: "text-[color:var(--ds-status-parked-fg)]",
     dot: "bg-[var(--ds-status-parked-mark)]",
     dotBorder: "border-[color:var(--ds-status-parked-mark)]",
-    meaning: "Stopped from outside Relay before it finished.",
+    meaning: "The run could not start or finish.",
   },
   cancelled: {
     label: DISPLAY_STATUS_LABELS.cancelled,
