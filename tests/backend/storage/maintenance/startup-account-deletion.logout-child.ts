@@ -99,7 +99,10 @@ export const failingStart = `
   let result = "opened";
   try { await initializeRegisteredPersonStores(root, lifetime, { primaryDisplay: null }); }
   catch (error) { result = String(error.code); }
-  if (fault === "intent" && result === "opened") {
+  if (fault === "rollback" && result === "opened" && (existsSync(logout) || existsSync(join(root, ".tracker", "control", "account-deletion.json")))) {
+    throw new Error("withdrawal incomplete");
+  }
+  if ((fault === "intent" || fault === "rollback") && result === "opened") {
     const notice = readAccountDeletionNotice(join(root, ".tracker", "control"));
     const machine = acquireEntrypointAdmission(root, "exclusive", lifetime);
     try { machine.profiles.admitProfile(notice.profileId).release(); }

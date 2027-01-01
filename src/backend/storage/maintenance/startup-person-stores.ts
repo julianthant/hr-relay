@@ -11,8 +11,8 @@ import type { RuntimeLifetimeLock } from "../admission/lifetime-lock.js";
 import { hasUnprovedSourceClosure, retainAuthoritySourceClosure } from "../source-closure.js";
 import { AuthorityDatabase } from "../sqlite/authority-database.js";
 import { withReusableReadonlyAuthoritySnapshots } from "../sqlite/readonly-authority-snapshot.js";
-import { permitAccountDeletionRecovery, takeInterruptedAccountDeletion } from "./interrupted-account-deletion.js";
-import { accountDeletionWithdrawalDecided, isAccountDeletionRefusal, refuseUnsettledAccountDeletion, settleInterruptedAccountDeletion } from "./startup-account-deletion.js";
+import { permitAccountDeletionRecovery, takeInterruptedAccountDeletion, type InterruptedAccountDeletion } from "./interrupted-account-deletion.js";
+import { accountDeletionWithdrawalDecided, deletionLogoutRolledBack, isAccountDeletionRefusal, refuseUnsettledAccountDeletion, settleInterruptedAccountDeletion } from "./startup-account-deletion.js";
 import { recoverRegisteredPersonCrash } from "./startup-person-crash-recovery.js";
 import {
   AutomaticPersonRepairRefusedError, RegisteredPersonUpgradeRefusedError, buildVersion,
@@ -37,14 +37,19 @@ export { isAccountDeletionRefusal } from "./startup-account-deletion.js";
 export { AutomaticPersonRepairRefusedError, RegisteredPersonUpgradeRefusedError, buildVersion, isStartupProfileHeld, startupStandingForProfile };
 export { StartupProjectionRepairError } from "./startup-store-restore.js";
 
-async function resumeLogouts({ dependencies: { composeProfileRuntime }, workspace, lifetime, clock, hostFacts, standings }: StartupRun) {
+async function resumeLogouts({ dependencies: { composeProfileRuntime }, workspace, lifetime, clock, hostFacts, standings }: StartupRun, interrupted: InterruptedAccountDeletion | undefined) {
   const logoutMachine = acquireEntrypointAdmission(workspace, "exclusive", lifetime);
   let logoutRuntime: ReturnType<typeof composeProfileRuntime> | undefined;
+  let withdrawal: { error: Error } | undefined;
   let logoutFailure: { error: unknown } | undefined;
   try {
     logoutRuntime = composeProfileRuntime({ admission: logoutMachine, hostFacts, clock });
     for (const operation of logoutRuntime.storage.settlement.logoutOperations()) {
       if (operation.phase === "complete" || isStartupHeld(standings, operation.profileId)) continue;
+      if (interrupted?.intent.operationId === operation.operationId && deletionLogoutRolledBack(logoutMachine, interrupted)) {
+        withdrawal = { error: new Error("account-deletion-logout-rolled-back") };
+        continue;
+      }
       logoutRuntime.storage.settlement.resumeLogout(operation.operationId);
       await logoutRuntime.logout.awaitClosurePreparation(operation.profileId);
       logoutRuntime.storage.settlement.resumeLogout(operation.operationId);
@@ -54,6 +59,7 @@ async function resumeLogouts({ dependencies: { composeProfileRuntime }, workspac
   try { await logoutRuntime?.logout.close(); logoutMachine.release(); }
   catch (error) { throw retainAuthoritySourceClosure(logoutFailure === undefined ? [error] : [logoutFailure.error, error], { admission: { logoutMachine, logoutRuntime } }); }
   if (logoutFailure !== undefined) throw logoutFailure.error;
+  return withdrawal;
 }
 
 async function recoverOnboarding({ dependencies: { createProfileSession }, workspace, lifetime, clock }: StartupContext,
@@ -148,7 +154,7 @@ async function settleLogouts(run: StartupRun, pending: boolean): Promise<void> {
   const { workspace, lifetime, clock } = run, interrupted = takeInterruptedAccountDeletion(lifetime);
   let failure: Readonly<{ error: unknown }> | undefined;
   if (pending && (interrupted === undefined || !accountDeletionWithdrawalDecided(interrupted))) {
-    try { await resumeLogouts(run); }
+    try { failure = await resumeLogouts(run, interrupted); }
     catch (error) {
       if (interrupted === undefined) throw error;
       if (hasUnprovedSourceClosure(error)) refuseUnsettledAccountDeletion({ workspace, lifetime, clock, interrupted }, error);
