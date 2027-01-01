@@ -43,11 +43,12 @@ function runChanges(request: Start, applied: Applied, changes: CommandAuditRecor
   if (targets.size !== applied.affectedTargets.length || changes.length !== targets.size) throw new Error("start-command-result-target-mismatch");
   const members = new Map<string, Version>();
   const anchor = canonicalJsonStringify({ family: "start", ...request.target });
+  const nextPlanVersion = request.target.expectedVersion + 1;
   for (const { target, before, after } of changes) {
     const identity = canonicalJsonStringify(target);
     if (!targets.delete(identity)) throw new Error("start-command-result-target-mismatch");
     if (target.family === "run") members.set(target.runId, { before, after });
-    else if (identity !== anchor || before !== request.target.expectedVersion || after !== before + 1) {
+    else if (identity !== anchor || before !== request.target.expectedVersion || after !== nextPlanVersion) {
       throw new Error("start-command-result-target-mismatch");
     }
   }
@@ -71,10 +72,11 @@ function assertStartSession(sessions: AuthorityRepositories["runSessions"], id: 
 }
 
 function confirmCreatedRun(created: Creation, result: RunReceipt, plan: StartPlanRecord, index: number) {
+  const continuation = result.continuation ?? null;
   if (created.sessionId === undefined || created.parent !== undefined || result.terminal !== undefined
     || created.matchKey !== plan.planned[index]?.matchKey || created.workflow !== plan.workflowId || created.dryRun !== plan.dryRun
-    || result.appliedVersion !== 1 || !same(created.continuation ?? null, result.continuation ?? null)
-    || !same(plan.rerun?.continuation ?? null, result.continuation ?? null)) {
+    || result.appliedVersion !== 1
+    || !same([created.continuation ?? null, plan.rerun?.continuation ?? null], [continuation, continuation])) {
     throw new Error("start-command-result-created-run-mismatch");
   }
   return created.sessionId;
