@@ -54,6 +54,26 @@ function refreshes() {
   return attempts;
 }
 
+function holdRefreshReply() {
+  const send = globalThis.fetch;
+  const release = Promise.withResolvers<void>();
+  const posts: string[] = [];
+  let heldId: string | undefined;
+  vi.spyOn(globalThis, "fetch").mockImplementation(async (url, init) => {
+    const path = new URL(url instanceof Request ? url.url : url).pathname;
+    if (path !== "/api/v1/commands" || init?.method !== "POST") return send(url, init);
+    assert.ok(typeof init.body === "string");
+    const command = CommandRequestSchema.parse(JSON.parse(init.body));
+    if (command.family !== "worker-browser" || command.type !== "refresh-browser") return send(url, init);
+    posts.push(command.commandId);
+    const reply = await send(url, init);
+    heldId = command.commandId;
+    await release.promise;
+    return reply;
+  });
+  return { posts, held: () => heldId, release: release.resolve };
+}
+
 async function confirmedRefresh(relay: Awaited<ReturnType<typeof world.open>>, attempts: ReturnType<typeof refreshes>, index: number, serverBefore: string) {
   const attempt = await relay.waitFor(() => {
     const entry = attempts()[index];
@@ -61,6 +81,7 @@ async function confirmedRefresh(relay: Awaited<ReturnType<typeof world.open>>, a
   }, "the idle refresh to settle");
   assert.ok(attempt.settlement?.type === "fulfilled");
   assert.equal(attempt.settlement.value.kind, "confirmed");
+  assert.equal(attempt.settlement.value.commandId, attempt.command.commandId);
   const recorded = await relay.client.workerCommandResult(attempt.command.commandId);
   assert.ok(recorded.state === "recorded" && recorded.result.state === "applied");
   const serverAfter = (await relay.client.bootstrap()).serverClock.now;
@@ -111,8 +132,24 @@ it("defers idle refresh through closing, collapsing and hiding Sessions, then re
   assert.ok(sessions());
   assert.equal(attempts().length, 1);
   const beforeReveal = (await relay.client.bootstrap()).serverClock.now;
-  await time.setVisibility("visible");
+  const reply = holdRefreshReply();
+  try {
+    await time.setVisibility("visible");
+    const heldId = await relay.waitFor(reply.held, "the second idle refresh response");
+    await act(async () => { collapse.click(); });
+    assert.ok(sessions() === null);
+    assert.equal(attempts()[1]?.command.commandId, heldId);
+    assert.equal(attempts()[1]?.settlement?.type, "incomplete");
+    assert.deepEqual(reply.posts, [heldId]);
+  } finally {
+    reply.release();
+  }
   const second = await confirmedRefresh(relay, attempts, 1, beforeReveal);
+  assert.ok(sessions() === null);
+  await act(async () => { collapse.click(); });
+  await relay.waitFor(idleRing, "the idle ring rearmed after confirmation while collapsed");
+  await act(async () => { await vi.advanceTimersByTimeAsync(1000); });
+  assert.deepEqual(reply.posts, [second.commandId]);
   assert.equal(attempts().length, 2);
   assert.notEqual(first.commandId, second.commandId);
   assert.equal(first.target.browserSessionId, second.target.browserSessionId);
