@@ -5,7 +5,12 @@ import { privatePathRejects } from "../private-path.js";
 import { closeSync, constants, openSync, readFileSync, readSync, type Stats, type BigIntStats } from "node:fs";
 
 export class PrivateFileReadTransitionError extends Error {
-  constructor(message: string) { super(message); this.name = "PrivateFileReadTransitionError"; }
+  readonly nonce: boolean;
+  constructor(message: string, nonce: boolean) {
+    super(message);
+    this.name = "PrivateFileReadTransitionError";
+    this.nonce = nonce;
+  }
 }
 
 function equalByteCount(byteLength: number, size: number | bigint): boolean {
@@ -88,7 +93,7 @@ function checkReadIdentity(path: string, policy: ReturnType<typeof readPolicy>, 
     && !privatePathRejects(path, live, rule) && live.size <= maxBytes;
   const liveMetadataStable = !record || sameMetadata(before, live);
   if (identityChanged && descriptorStable && completeRead && liveSafe && liveMetadataStable) {
-    throw new PrivateFileReadTransitionError(moved);
+    throw new PrivateFileReadTransitionError(moved, nonce);
   }
   checkReadTransition({ nonce, maxBytes, moved, identityChanged, completeRead, liveSafe, liveMetadataStable, byteLength }, before, after, live);
 }
@@ -99,7 +104,7 @@ function checkReadTransition(check: { nonce: boolean; maxBytes: number; moved: s
   const contentChanged = contentDiffers(before, after);
   const sameFile = sameFileMetadata(before, after);
   if (nonce && contentChanged && !identityChanged && sameFile && liveSafe && liveMetadataStable && after.size <= maxBytes && byteLength <= maxBytes) {
-    throw new PrivateFileReadTransitionError(moved);
+    throw new PrivateFileReadTransitionError(moved, nonce);
   }
   if (!sameFile || contentChanged || !sameNode(live, before) || !completeRead || !liveMetadataStable) throw new Error(moved);
 }

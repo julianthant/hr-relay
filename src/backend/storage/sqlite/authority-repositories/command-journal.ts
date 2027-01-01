@@ -10,6 +10,7 @@ import {
 import { parseCommand } from "../../../../rules/commands/parse-command.js";
 import { CommandIdSchema, RunIdSchema, WriteAttemptIdSchema } from "../../../../rules/identity/ids.js";
 import { canonicalJsonStringify } from "../../../../rules/validation/canonical-json.js";
+import { readSettledCredential } from "../../configuration/credential-store.js";
 import { sqliteChanges } from "../authority-connection.js";
 import type { AuthorityRepositories } from "../authority-repositories.js";
 import { JsonRowSchema } from "../authority-run-evidence.js";
@@ -110,7 +111,9 @@ export function assertCommandIdentity(connection: IdentityConnection, record: St
   assertReservedChildHasParent(connection, record, parentCommandId);
   assertParentReservesNewIdentities(connection, record);
   const protectedCommand = "family" in record && record.family === "settings" && record.type === "apply-protected-settings";
-  if (!protectedCommand && connection.ownsCredentialCommandId(record.commandId)) throw new CommandIdentityConflictError();
+  const ownsId = () => connection.ownsCredentialCommandId(record.commandId);
+  const lifecycle = "kind" in record && record.kind === "run-lifecycle";
+  if (!protectedCommand && (lifecycle ? readSettledCredential(ownsId) : ownsId())) throw new CommandIdentityConflictError();
   assertStoredRequestMatches(connection, record);
 }
 

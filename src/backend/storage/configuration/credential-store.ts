@@ -7,6 +7,8 @@ import { CredentialStoreCommitUncertainError } from "../../../models/config/cred
 import { PROTECTED_SETTINGS_SCHEMA_HASH, ProtectedSettingsApplyInputSchema, ProtectedSettingsNameSchema,
   type ProtectedSettingsApplyInput, type ProtectedSettingsName, type ProtectedStoreRecord } from "../../../models/config/protected-settings.js";
 import { SettingsApplyRefusalSchema, type SettingsApplyRejectionCode } from "../../../models/config/settings.js";
+import { systemClock } from "../../../rules/time/clock.js";
+import { PrivateFileReadTransitionError } from "./credential-safe-file.js";
 import { deepFreeze } from "../../../rules/validation/immutability.js";
 import type { RuntimeAdmission } from "../admission/admission.js";
 import { requireRuntimeAdmission } from "../admission/admission-identity.js";
@@ -22,6 +24,22 @@ class CredentialRecordInvalidError extends Error {
   constructor(cause: unknown) {
     super(cause instanceof Error ? cause.message : "credential store protected.json is malformed", { cause });
     this.name = "CredentialRecordInvalidError";
+  }
+}
+
+const CREDENTIAL_SETTLE_MS = 400;
+const CREDENTIAL_REREAD_MS = 25;
+
+export function readSettledCredential<T>(read: () => T): T {
+  const deadline = systemClock.monotonicMs() + CREDENTIAL_SETTLE_MS;
+  for (;;) {
+    try { return read(); }
+    catch (error) {
+      if (!(error instanceof CanonicalCredentialError) || error.code !== "CREDENTIAL_BUSY") throw error;
+      if (error.cause instanceof PrivateFileReadTransitionError && !error.cause.nonce) throw error;
+      if (systemClock.monotonicMs() >= deadline) throw error;
+    }
+    Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, CREDENTIAL_REREAD_MS);
   }
 }
 
