@@ -226,7 +226,7 @@ it("keeps reading back a dispatched idle refresh after collapse and defers the n
   function Harness({ shown }: { shown: boolean }) {
     commands = useSessionPreviewCommands(initial, [], port, { idleRefreshActive: shown }); return null;
   }
-  const show = (shown: boolean) => act(async () => root?.render(createElement(Harness, { shown })));
+  const show = (shown: boolean) => act(async () => root?.render(createElement(TooltipProvider, null, createElement(Harness, { shown }))));
   await mount(createElement(Harness, { shown: true }));
   await advance(IDLE_REFRESH_MS);
   assert.equal(requests.length, 1);
