@@ -137,7 +137,7 @@ async function checkListedFiles(scenario: string, ...expected: number[]) {
   const { f, inventory, close } = await shutdownFixture();
   const logs = join(f.stateRoot, "logs"), path = join(logs, "boot.jsonl");
   const receipt = () => join(f.stateRoot, `.startup-inspection-${randomUUID()}.tmp`);
-  const receipts = ["receipts", "staggered"].includes(scenario) ? [receipt(), receipt()] : [], late = scenario === "staggered" ? receipts.pop() : undefined;
+  const receipts = ["receipts", "staggered"].includes(scenario) ? [receipt(), receipt()] : [], late = scenario === "staggered" ? receipts.sort().pop() : undefined;
   const targets = [{ directory: receipts.length ? f.stateRoot : logs, files: receipts.length ? receipts : [path], listings: 0 }];
   if (scenario === "nested") targets.push({ directory: f.stateRoot, files: [receipt()], listings: 0 });
   const create = (file: string) => writeFileSync(file, "synthetic", { flag: "wx", mode: 0o600 });
