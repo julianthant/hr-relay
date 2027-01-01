@@ -170,13 +170,7 @@ it("refreshes worker facts at the same committed sequence on a resumed day witho
     first.close();
     reads.mockClear();
     revision += 1;
-    const day = world.projection.buildLaneDay(DAY);
-    const { id: workflowId } = personLookupDescriptor;
-    const workerId = workflowId + "-worker-1";
-    day.d.workerCards = [WorkerCardWireSchema.parse({
-      workerId, workflowId, member: { workerId, workflowId, ordinal: 1, poolIndex: 1 }, state: "idle", directive: "pause",
-      startedAt: world.clock.now().toISOString(), currentRun: { state: "absent", reason: "idle" }, browsers: [], revision,
-    })];
+    const { day, workerId } = changedWorkerDay(world, revision);
     const frame = { ...live, seq: before.position, views: [{ key: `queue-day:${DAY}` as const, body: JSON.stringify(day), pinned: true, processRevision: revision }] };
     emit(frame);
     const resumed = await hub.connect({ day: DAY, lastEventId: before.cursor, lastProjectionGeneration: before.payload.projectionGeneration });
@@ -199,6 +193,79 @@ it("refreshes worker facts at the same committed sequence on a resumed day witho
     await world.dispose();
   }
 });
+
+function changedWorkerDay(world: Awaited<ReturnType<typeof makeWorld>>, revision: number) {
+  const day = world.projection.buildLaneDay(DAY);
+  const { id: workflowId } = personLookupDescriptor;
+  const workerId = workflowId + "-worker-1";
+  day.d.workerCards = [WorkerCardWireSchema.parse({
+    workerId, workflowId, member: { workerId, workflowId, ordinal: 1, poolIndex: 1 }, state: "idle", directive: "pause",
+    startedAt: world.clock.now().toISOString(), currentRun: { state: "absent", reason: "idle" }, browsers: [], revision,
+  })];
+  return { day, workerId };
+}
+
+it.each(["when framed", "while the day read is held", "unchanged"] as const)(
+  "compares the first model body with the exact opening worker revision (%s)", async change => {
+    const world = await makeWorld();
+    const { projection } = world;
+    const { emit, live, stream } = syntheticModel(projection.position());
+    emit(live);
+    let revision = 1;
+    const opening = { ...await projection.requestDashboardDay(DAY), processRevision: revision };
+    const waiting = Promise.withResolvers<typeof opening>();
+    const reads = vi.spyOn(projection, "requestDashboardDay").mockReturnValue(
+      change === "while the day read is held" ? waiting.promise : opening,
+    );
+    const publish = (body: ReturnType<typeof projection.buildLaneDay>) => emit({
+      ...live, seq: opening.facts.position,
+      views: [{ key: `queue-day:${DAY}`, pinned: true, processRevision: revision, body: JSON.stringify(body) }],
+    });
+    const changed = () => {
+      revision += 1;
+      publish(changedWorkerDay(world, revision).day);
+    };
+    if (change === "when framed") {
+      const stamp = projection.stampDay.bind(projection);
+      vi.spyOn(projection, "stampDay").mockImplementationOnce((...args) => {
+        const body = stamp(...args);
+        changed();
+        return body;
+      });
+    }
+    const hub = createDashboardStreamHub({ projection, backfillGaps: { detected: () => assert.fail("unexpected gap") },
+      modelStream: { ...stream, queueFacts: () => ({ revision, facts: {} }) } });
+    try {
+      const openingConnection = hub.connect({ day: DAY });
+      if (change === "while the day read is held") {
+        assert.equal(reads.mock.calls.length, 1);
+        changed();
+        waiting.resolve(opening);
+      }
+      const connection = await openingConnection;
+      const before = connection.initial.find(message => message.type === "snapshot");
+      assert.ok(before?.type === "snapshot");
+      assert.deepEqual(before.payload.workerCards, []);
+      if (change === "unchanged") {
+        publish(projection.buildLaneDay(DAY));
+        assert.equal(connection.pending, 0);
+      } else {
+        const { day, workerId } = changedWorkerDay(world, revision);
+        publish(day);
+        assert.equal(connection.pending, 1);
+        const latest = await connection.next();
+        assert.ok(latest?.type === "snapshot" && latest.position === before.position);
+        assert.equal(latest.payload.workerCards[0]?.workerId, workerId);
+        publish(day);
+        assert.equal(connection.pending, 0);
+      }
+      assert.equal(reads.mock.calls.length, 1);
+    } finally {
+      hub.close();
+      await world.dispose();
+    }
+  },
+);
 
 it("delivers healthy topics in the same frame that refuses another pinned day", async () => {
   const world = await makeWorld();
