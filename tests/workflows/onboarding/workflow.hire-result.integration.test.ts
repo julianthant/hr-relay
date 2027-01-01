@@ -248,14 +248,28 @@ it("holds the exact already-attempted concurrent hire UNKNOWN without a probe wh
   assert.deepEqual(h.repository.runOperations(root.envelope.runId), []);
   assert.deepEqual(h.library.read(h.id), before);
   const hireEvents = h.hire.events.slice();
-  const recheck =h.rawExecution.kernel.execute(CommandRequestSchema.parse({ commandId: randomUUID(), requestedAt: h.clock.now().toISOString(),
+  const recheck = h.rawExecution.kernel.execute(CommandRequestSchema.parse({ commandId: randomUUID(), requestedAt: h.clock.now().toISOString(),
     requestedBy: "local-operator", source: "dashboard", family: "run", type: "recheck-write", target: {
       runId: run.envelope.runId, expectedVersion: run.version, writeIntentId: intent.writeIntentId, intentGeneration: intent.generation,
       writeAttemptId: intent.currentAttemptId, bindingProofDigest: intent.bindingProofDigest,
     }, payload: { occurrenceKeyDigest: intent.idempotencyKeyDigest } }));
   assert.equal(recheck.state, "applied");
   const queued = h.database.authority.runs.get(root.envelope.runId); assert.ok(queued);
-  const outcome = await h.rawExecution.execute(queued, signal);
+  const authorityTransaction = h.database.withAuthorityTransaction;
+  const readAuthority = authorityTransaction.bind(h.database);
+  let missingWritePlanRead = false;
+  h.database.withAuthorityTransaction = work => readAuthority(repositories => work({
+    ...repositories,
+    runCheckpoints: { ...repositories.runCheckpoints, get: key => {
+      if (key.nodeId !== "write-plan" || key.itemId !== root.envelope.itemId) return repositories.runCheckpoints.get(key);
+      missingWritePlanRead = true;
+      return undefined;
+    } },
+  }));
+  let outcome;
+  try { outcome = await h.rawExecution.execute(queued, signal); }
+  finally { h.database.withAuthorityTransaction = authorityTransaction; }
+  assert.equal(missingWritePlanRead, true);
   assert.ok(outcome.run?.lifecycle.state === "parked-write");
   const retained = writeIntents.get(intent.writeIntentId);
   assert.ok(retained?.status === "parked");
