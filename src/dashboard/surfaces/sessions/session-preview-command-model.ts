@@ -74,7 +74,8 @@ function useOperationStore(port: SessionPreviewCommandPort, scopeChanged: boolea
   return { operations, operationsRef, retain, drop };
 }
 
-export function useSessionPreviewCommands(initial: SessionsViewState, catalog: readonly WorkflowCatalogEntry[], port: SessionPreviewCommandPort, source?: Source) {
+export function useSessionPreviewCommands(initial: SessionsViewState, catalog: readonly WorkflowCatalogEntry[], port: SessionPreviewCommandPort,
+  { source, idleRefreshActive = true }: Readonly<{ source?: Source; idleRefreshActive?: boolean }> = {}) {
   const { data, latestSource, acceptReadback } = useReadbackData(initial, source?.snapshot ?? port);
   const { epoch, scopeChanged } = useScopeEpoch(source?.scope ?? port);
   const { operations, operationsRef, retain, drop } = useOperationStore(port, scopeChanged);
@@ -96,7 +97,7 @@ export function useSessionPreviewCommands(initial: SessionsViewState, catalog: r
     }
   }, [deps]);
   const perform = useCallback((request: SessionPreviewRequest) => performRequest(deps, request), [deps]);
-  const keepAlive = useIdleSessionRefresh(data, operations, perform);
+  const keepAlive = useIdleSessionRefresh(data, operations, perform, { active: idleRefreshActive });
   idle.current = keepAlive.confirmed;
   return { data, operations, idleCountdowns: keepAlive.countdowns,
     control: (target: string, action: SessionControl) => requestControl(data, perform, target, action),

@@ -15,7 +15,7 @@ then imports `app/boot.tsx`. Boot mounts `DashboardApp` from `app/dashboard-app.
 | `surfaces/run-detail/` | Logs, timeline, decisions, image workspace, run headers, and identity models |
 | `surfaces/run-start/` | Launcher, plan, options, steps, rerun, and recovery |
 | `surfaces/workflows/` | Shared served workflow catalog and category grouping |
-| `surfaces/sessions/` | Worker strip, cards, local command port, idle refresh, and samples |
+| `surfaces/sessions/` | Worker strip, cards, local command port, idle refresh while the Sessions body is open and visible, and samples |
 | `surfaces/notifications/` | Bell, inbox, destination models, and local preview producer |
 | `surfaces/settings/` | Settings composition and local styles |
 | `surfaces/settings/editor/` | Served fields, drafts, autosave, protected authority, and command attempts |

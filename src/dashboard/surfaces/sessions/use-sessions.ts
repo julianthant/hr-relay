@@ -32,6 +32,7 @@ function namedSessions(data: SessionsViewState, catalog: readonly WorkflowCatalo
 export function useSessions({ catalog, harness, binding }: { catalog: readonly WorkflowCatalogEntry[]; harness?: SessionsHarness; binding?: SessionCommandBinding }) {
   const { toast } = useToasts();
   const access = useContext(DashboardAccessContext);
+  const [body, bodyRef] = useState<HTMLDivElement | null>(null);
   const harnessed = useMemo(() => harness?.(catalog), [harness, catalog]);
   const { day, shownDay, stale } = useHeldDay(binding);
   const initial = useMemo((): SessionsViewState => {
@@ -49,11 +50,13 @@ export function useSessions({ catalog, harness, binding }: { catalog: readonly W
   const currentRef = useRef(current); currentRef.current = current;
   const servedPort = useMemo(() => createSessionPreviewPort(() => currentRef.current), []);
   const scope = useMemo(() => ({ scope: binding?.scope, workflowId: binding?.workflowId, access }), [binding?.scope, binding?.workflowId, access]);
-  const commands = useSessionPreviewCommands(initial, catalog, harnessed ? harnessed.port : servedPort, binding === undefined || harnessed ? undefined : { snapshot: binding.dayState.day, scope, actorId: binding.scope.actorId,
-    onRefused: problem => toast({ tone: "danger", title: toastSentence(problem, "Could not change this worker"), duration: 6000 }) });
+  const source = binding === undefined || harnessed ? undefined : { snapshot: binding.dayState.day, scope, actorId: binding.scope.actorId,
+    onRefused: (problem: string) => toast({ tone: "danger", title: toastSentence(problem, "Could not change this worker"), duration: 6000 }) };
+  const commands = useSessionPreviewCommands(initial, catalog, harnessed ? harnessed.port : servedPort, { idleRefreshActive: body !== null,
+    ...(source === undefined ? {} : { source }) });
   const data = commands.data;
   const addable = useMemo(() => catalog.filter(entry => entry.served !== undefined && entry.launch.state === "served"), [catalog]);
   const display = useMemo(() => namedSessions(data, catalog), [data, catalog]);
-  return { data: display, addable, commands };
+  return { data: display, addable, commands, bodyRef };
 }
 export type Sessions = ReturnType<typeof useSessions>;

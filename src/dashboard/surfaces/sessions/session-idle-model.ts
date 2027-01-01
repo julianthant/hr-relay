@@ -102,10 +102,13 @@ function refreshBlocked(operations: Operations, target: string): boolean {
   return operation !== undefined && ['pending', 'refused'].includes(operation.state);
 }
 
-export function useIdleSessionRefresh(data: SessionsViewState, operations: Operations, send: (request: SessionPreviewRequest) => Promise<void>, clock: Clock = systemClock) {
+type IdleRefreshOptions = Readonly<{ active?: boolean; clock?: Clock }>;
+
+export function useIdleSessionRefresh(data: SessionsViewState, operations: Operations, send: (request: SessionPreviewRequest) => Promise<void>,
+  { active = true, clock = systemClock }: IdleRefreshOptions = {}) {
   const schedule = useRef(new IdleSessionSchedule());
-  const latest = useRef({ data, operations, send });
-  latest.current = { data, operations, send };
+  const latest = useRef({ active, data, operations, send });
+  latest.current = { active, data, operations, send };
   const [countdowns, setCountdowns] = useState<Readonly<Record<string, IdleSessionCountdown>>>({});
   const shown = useRef(countdowns);
   const publish = () => {
@@ -116,12 +119,15 @@ export function useIdleSessionRefresh(data: SessionsViewState, operations: Opera
   useEffect(() => { schedule.current.sync(data, clock.nowMs(), latest.current.operations); publish(); }, [data, operationKey, clock]);
   const counting = Object.values(countdowns).some(countdown => !countdown.waiting);
   useEffect(() => {
-    if (!counting) return;
-    return visibleInterval(1000, () => {
+    if (!active || !counting) return;
+    const advance = () => {
+      if (!latest.current.active || document.visibilityState !== "visible") return;
       for (const request of schedule.current.due(clock.nowMs(), target => refreshBlocked(latest.current.operations, target))) void latest.current.send(request);
       publish();
-    });
-  }, [clock, counting]);
+    };
+    advance();
+    return visibleInterval(1000, advance);
+  }, [active, clock, counting]);
   const confirmed = (request: SessionPreviewRequest, readback?: SessionsViewState) => {
     schedule.current.confirm(request, clock.nowMs(), readback ?? latest.current.data);
     publish();

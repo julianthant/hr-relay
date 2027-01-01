@@ -33,7 +33,7 @@ const advance = async (ms: number) => { for (let step = 0; step < ms; step += 25
 const paused = (port: SessionPreviewCommandPort, problems: string[] = [], initial = sessionsSample("active")) => {
   const source = { snapshot: initial, scope: {}, actorId: "local-operator", onRefused: (problem: string) => { problems.push(problem); } };
   function Harness() {
-    const commands = useSessionPreviewCommands(initial, SERVED_CATALOG, port, source);
+    const commands = useSessionPreviewCommands(initial, SERVED_CATALOG, port, { source });
     return createElement(SessionsView, { data: commands.data, open: true, onOpenChange: () => undefined, workflows: SERVED_CATALOG.map(flow => ({ id: flow.id, label: flow.label })), onControl: commands.control, operations: commands.operations });
   }
   return createElement(Harness);
@@ -170,7 +170,10 @@ describe("worker controls", () => {
     const target = initial.workers[0].id;
     let scope = {}; let commands: ReturnType<typeof useSessionPreviewCommands> | undefined;
     const port: SessionPreviewCommandPort = { send: async request => ({ id: request.id, state: "uncertain", message: "Lost" }), check: async request => confirmedPause(request) };
-    function Harness() { commands = useSessionPreviewCommands(initial, SERVED_CATALOG, port, { snapshot: initial, scope, actorId: "local-operator" }); return null; }
+    function Harness() {
+      commands = useSessionPreviewCommands(initial, SERVED_CATALOG, port, { source: { snapshot: initial, scope, actorId: "local-operator" } });
+      return null;
+    }
     await mount(createElement(Harness));
     await act(async () => commands!.control(target, "pause"));
     assert.equal(commands!.operations[target]?.state, "pending");
@@ -186,7 +189,12 @@ describe("worker controls", () => {
     const target = initial.workers[0].id;
     let scope = {}; let commands: ReturnType<typeof useSessionPreviewCommands> | undefined; const problems: string[] = [];
     const port: SessionPreviewCommandPort = { send: () => new Promise<SessionPreviewResult>(() => undefined), check: async request => confirmedPause(request) };
-    function Harness() { commands = useSessionPreviewCommands(initial, SERVED_CATALOG, port, { snapshot: initial, scope, actorId: "local-operator", onRefused: problem => { problems.push(problem); } }); return null; }
+    function Harness() {
+      commands = useSessionPreviewCommands(initial, SERVED_CATALOG, port, {
+        source: { snapshot: initial, scope, actorId: "local-operator", onRefused: problem => { problems.push(problem); } },
+      });
+      return null;
+    }
     await mount(createElement(Harness));
     await act(async () => commands!.control(target, "pause"));
     assert.equal(commands!.operations[target]?.state, "pending");
@@ -201,7 +209,10 @@ describe("worker controls", () => {
     let commands: ReturnType<typeof useSessionPreviewCommands> | undefined;
     const never = () => new Promise<SessionPreviewResult>(() => undefined);
     const port: SessionPreviewCommandPort = { send: never, check: never };
-    function Harness() { commands = useSessionPreviewCommands(initial, SERVED_CATALOG, port, { snapshot, scope: {}, actorId: "local-operator" }); return null; }
+    function Harness() {
+      commands = useSessionPreviewCommands(initial, SERVED_CATALOG, port, { source: { snapshot, scope: {}, actorId: "local-operator" } });
+      return null;
+    }
     await mount(createElement(Harness));
     const rerender = () => act(async () => root?.render(createElement(TooltipProvider, null, createElement(Harness))));
     snapshot = loadedSnapshot; initial = sessionsSample("active"); await rerender();
@@ -217,19 +228,45 @@ describe("worker controls", () => {
   });
 });
 
-it("runs idle refresh with the panel collapsed, reads a lost acknowledgment back, and stops on unmount", async () => {
+it("keeps reading back a dispatched idle refresh after collapse and defers the next refresh until reopen", async () => {
   vi.useFakeTimers();
   const requests: SessionPreviewRequest[] = [], checks: SessionPreviewRequest[] = [];
-  const port: SessionPreviewCommandPort = { send: async request => { requests.push(request); return { id: request.id, state: "uncertain", message: "Lost acknowledgment" }; }, check: async request => { checks.push(request); return { id: request.id, state: "confirmed" }; } };
+  const release = Promise.withResolvers<void>();
+  const port: SessionPreviewCommandPort = {
+    async send(request) {
+      requests.push(request);
+      await release.promise;
+      return { id: request.id, state: "uncertain", message: "Lost acknowledgment" };
+    },
+    async check(request) {
+      checks.push(request);
+      return { id: request.id, state: "confirmed" };
+    },
+  };
   let commands: ReturnType<typeof useSessionPreviewCommands> | undefined;
-  function Harness() { commands = useSessionPreviewCommands(sessionsSample("active"), [], port); return null; }
-  await mount(createElement(Harness));
+  const initial = sessionsSample("active");
+  function Harness({ shown }: { shown: boolean }) {
+    commands = useSessionPreviewCommands(initial, [], port, { idleRefreshActive: shown });
+    return null;
+  }
+  const show = (shown: boolean) => act(async () => root?.render(createElement(TooltipProvider, null, createElement(Harness, { shown }))));
+  await mount(createElement(Harness, { shown: true }));
   await advance(IDLE_REFRESH_MS);
   assert.equal(requests.length, 1);
+  const worker = requests[0].target;
+  assert.equal(commands?.operations[worker]?.state, "pending");
+  await show(false);
+  assert.equal(commands?.operations[worker]?.state, "pending");
+  assert.equal(checks.length, 0);
+  await act(async () => release.resolve());
   await advance(READBACK_MS);
   assert.deepEqual(checks, requests, "the lost acknowledgment is read back, not resent");
-  assert.notEqual(commands?.operations["sample-worker-4"]?.state, "pending");
-  await advance(IDLE_REFRESH_MS); assert.equal(requests.length, 2);
+  assert.equal(worker, "sample-worker-4");
+  assert.notEqual(commands?.operations[worker]?.state, "pending");
+  await advance(IDLE_REFRESH_MS);
+  assert.equal(requests.length, 1);
+  await show(true);
+  assert.equal(requests.length, 2);
   await act(async () => root?.unmount()); root = undefined;
   await vi.advanceTimersByTimeAsync(IDLE_REFRESH_MS); assert.equal(requests.length, 2);
 });
