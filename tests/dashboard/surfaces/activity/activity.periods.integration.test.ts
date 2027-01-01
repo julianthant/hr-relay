@@ -181,6 +181,8 @@ it("exports all Runs while a filtered workflow opens its own month and returns t
     await relay.waitFor(() => downloads.length || undefined, "complete CSV");
     assert.deepEqual(exports, [shiftDate(today, -6)]);
     assert.deepEqual(downloads, [`activity-${shiftDate(today, -6)}_${today}.csv`]);
+    const monthLabel = workflows.querySelector("[data-analytics-period]")?.textContent;
+    assert.ok(monthLabel);
     const expand = workflows.querySelector<HTMLButtonElement>("tbody button");
     assert.ok(expand);
     await act(async () => expand.click());
@@ -189,6 +191,18 @@ it("exports all Runs while a filtered workflow opens its own month and returns t
     await act(async () => open.click());
     await relay.waitFor(() => document.querySelector('[aria-label="Analytics runs"] tbody tr'), "matching runs");
     assert.deepEqual(selections, [shiftDate(today, -29)]);
+    const period = () => section("Analytics report").querySelector("[data-analytics-period]")?.textContent;
+    assert.equal(period(), monthLabel);
+    const run = document.querySelector<HTMLAnchorElement>('a[aria-label^="Open run for"]');
+    assert.ok(run);
+    await act(async () => run.click());
+    await relay.waitFor(() => document.querySelector('[aria-label="Selected run logs"]'), "run detail");
+    assert.equal(period(), monthLabel);
+    const list = buttonsIn(document).find(button => button.textContent?.includes("Person Lookup"));
+    assert.ok(list);
+    await act(async () => list.click());
+    await relay.waitFor(() => document.querySelector('[aria-label="Analytics runs"] tbody tr'), "restored runs");
+    assert.equal(period(), monthLabel);
     const back = buttonsIn(document).find(button => button.textContent === "Analytics");
     assert.ok(back);
     await act(async () => back.click());
@@ -306,6 +320,10 @@ it("keeps future section bounds off the wire and a manual invalid Runs draft ove
     assert.match(section("Analytics report").textContent ?? "", /Full report · All workflows · Mar 3 – 9, 2026/);
     assert.match(section("Assistant").textContent ?? "", /No assistant use/);
     assert.deepEqual(reads, [weekRead, monthRead]);
+    await chooseRecordDates(runs, "Last 90 days");
+    await relay.waitFor(() => runs.textContent?.includes("Dec 10, 2025 – Mar 9, 2026") || undefined, "cross-year report");
+    assert.equal(runs.querySelector("[data-analytics-period]")?.textContent, "Dec 10, 2025 – Mar 9, 2026");
+    assert.match(section("Analytics report").textContent ?? "", /Full report · All workflows · Dec 10, 2025 – Mar 9, 2026/);
     assert.deepEqual(relay.stored.runs(), []);
     assert.equal(relay.stored.writeIntents(), 0);
   } finally {
