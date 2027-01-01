@@ -1,0 +1,135 @@
+// @vitest-environment jsdom
+import assert from "node:assert/strict";
+import { act, createElement } from "react";
+import { afterEach, it, vi } from "vitest";
+import { DashboardApp } from "../../../src/dashboard/app/dashboard-app.js";
+import { createDashboardClient } from "../../../src/dashboard/client/index.js";
+import { systemClock } from "../../../src/rules/time/clock.js";
+import { notificationJourney } from "../../support/fixtures/dashboard/notification-journey.js";
+import { createDashboardAppMount } from "../../support/helpers/dashboard/dashboard-app-mount.js";
+import { createRunJourneyWorld } from "../../support/helpers/dashboard/run-journey-world.js";
+
+const world = createRunJourneyWorld();
+const screen = createDashboardAppMount();
+const panel = () => document.querySelector('[role="dialog"][aria-label="Notifications"]');
+const selected = () => new URLSearchParams(window.location.search).get("run");
+
+afterEach(async () => {
+  vi.restoreAllMocks();
+  await screen.dispose();
+  await world.cleanup();
+  window.history.replaceState(null, "", "/");
+}, 60_000);
+
+type FetchImpl = NonNullable<Parameters<typeof createDashboardClient>[0]["fetchImpl"]>;
+
+function controlledReads(origin: string) {
+  type Hold = { path: string; release: PromiseWithResolvers<void>; decoded: PromiseWithResolvers<void>; request?: RequestInit };
+  let next: Hold | undefined;
+  const paths: string[] = [];
+  let commands = 0;
+  const fetchImpl: FetchImpl = async (url, init) => {
+    const { pathname, search } = new URL(url);
+    const path = pathname + search;
+    paths.push(path);
+    if (pathname === "/api/v1/commands") commands++;
+    const hold = next?.path === path ? next : undefined;
+    if (hold !== undefined) next = undefined;
+    const headers = new Headers(init?.headers);
+    headers.set("origin", origin);
+    const response = await fetch(url, { ...init, headers });
+    if (hold === undefined) return response;
+    const body = await response.text();
+    const delayed = new Response(body, { status: response.status, headers: response.headers });
+    hold.request = { ...init };
+    const json = delayed.json.bind(delayed);
+    vi.spyOn(delayed, "json").mockImplementation(async () => {
+      try { return await json(); }
+      finally { hold.decoded.resolve(); }
+    });
+    await hold.release.promise;
+    return delayed;
+  };
+  return {
+    client: createDashboardClient({ baseUrl: origin, fetchImpl }),
+    hold(path: string) {
+      const held: Hold = { path, release: Promise.withResolvers<void>(), decoded: Promise.withResolvers<void>() };
+      next = held;
+      return held;
+    },
+    count: (path: string) => paths.filter(candidate => candidate === path).length,
+    commands: () => commands,
+  };
+}
+
+it("cancels closed or superseded notification reads and resumes a visible run only once", async () => {
+  const { prepare, notificationId, runId, day } = notificationJourney();
+  const relay = await world.open(undefined, undefined, prepare);
+  const reads = controlledReads(relay.origin);
+  const bell = () => relay.press(() => document, /^Notifications,/u);
+  const notice = () => relay.press(panel, /Journey notice/u);
+  const target = `/api/v1/notifications/${notificationId}/target`;
+  const historical = `/api/v1/dashboard?day=${day}`;
+  const detail = `/api/v1/runs/${runId}`;
+  const unread = () => {
+    assert.equal(relay.stored.notificationStatus(notificationId), "unread");
+    assert.equal(selected(), null);
+    assert.equal(reads.commands(), 0);
+  };
+  const visibility = vi.spyOn(document, "visibilityState", "get").mockReturnValue("visible");
+  const show = (value: DocumentVisibilityState) => act(async () => {
+    visibility.mockReturnValue(value);
+    document.dispatchEvent(new Event("visibilitychange"));
+  });
+  await screen.mountSurface(reads.client, createElement(DashboardApp));
+  await bell();
+  const closed = reads.hold(target);
+  await notice();
+  const closedRequest = await relay.waitFor(() => closed.request, "the real target response");
+  await bell();
+  assert.equal(closedRequest.signal?.aborted, true);
+  await act(async () => {
+    closed.release.resolve();
+    await closed.decoded.promise;
+  });
+  assert.equal(reads.count(historical), 0);
+  unread();
+
+  await bell();
+  const page = reads.hold(historical);
+  await notice();
+  await relay.waitFor(() => page.request, "the historical day response");
+  await show("hidden");
+  await act(async () => {
+    page.release.resolve();
+    await page.decoded.promise;
+  });
+  assert.equal(reads.count(detail), 0);
+  unread();
+
+  const earlier = reads.hold(detail);
+  await show("visible");
+  const earlierRequest = await relay.waitFor(() => earlier.request, "the resumed real run detail");
+  const view = encodeURIComponent(JSON.stringify({ workflow: "separations" }));
+  await act(async () => {
+    window.history.replaceState(null, "", `/?day=${systemClock.todayLocal()}&view=${view}`);
+    window.dispatchEvent(new PopStateEvent("popstate"));
+  });
+  assert.equal(earlierRequest.signal?.aborted, true);
+  await act(async () => {
+    earlier.release.resolve();
+    await earlier.decoded.promise;
+  });
+  assert.equal(reads.count(detail), 1);
+  unread();
+
+  if (!panel()) await bell();
+  await notice();
+  await relay.waitFor(() => selected() === runId || undefined, "the verified run route");
+  await relay.waitFor(() => relay.stored.notificationStatus(notificationId) === "read" || undefined, "the one acknowledged notice");
+  assert.equal(reads.count(target), 3);
+  assert.equal(reads.count(historical), 2);
+  assert.equal(reads.commands(), 1);
+  assert.equal(relay.stored.writeIntents(), 0);
+  assert.deepEqual(relay.stored.writeAttempts(), []);
+}, 180_000);
