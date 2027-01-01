@@ -231,7 +231,7 @@ it("refuses a native Start creation receipt reporting terminal evidence", async 
 it("requires the native Start supersession transition to request supersession", async () => {
   const harness = await createHarness();
   const { database, kernel } = harness;
-  const start = () => StartCommandRequestSchema.parse(startCommand(createPlan(harness, supersedeDescriptor, ["10800010"])));
+  const start = () => StartCommandRequestSchema.parse(startCommand(createPlan(harness, supersedeDescriptor, ["10800004"])));
   const prior = singleAppliedRunId(kernel.execute(start()));
   const request = start();
   assert.equal(kernel.execute(request).state, "applied");
