@@ -6,6 +6,17 @@ import { dirname, join } from "node:path";
 import { afterEach, expect, it, vi } from "vitest";
 import { importProfileLibrary } from "../../../scripts/profiles/profile-copy.js";
 import { runBranchCopy } from "../../../scripts/profiles/branch-copy.js";
+import { assertProfileBrowserRoot } from "../../../src/backend/app/composition/profile-credential-inventory.js";
+import { resolveConfigWithProvenance } from "../../../src/backend/app/config/resolve.js";
+import { activeSettingsConfig } from "../../../src/backend/runtime/settings/settings-runtime.js";
+import type { RuntimeAdmission } from "../../../src/backend/storage/admission/admission.js";
+import { acquireEntrypointAdmission } from "../../../src/backend/storage/admission/bootstrap-admission.js";
+import { createCredentialStore } from "../../../src/backend/storage/configuration/credential-store.js";
+import { AuthorityDatabase } from "../../../src/backend/storage/sqlite/authority-database.js";
+import { systemClock } from "../../../src/rules/time/clock.js";
+import { CONFIG_SNAPSHOT } from "../../support/fixtures/phase1c-contract-fixtures.js";
+import { QUEUED_RUN } from "../../support/fixtures/phase1f-run-fixtures.js";
+import { createBoundProfileFixture } from "../../support/helpers/admission-fixture.js";
 import { rehearsalControlFiles } from "../../../scripts/verify/prelogin-rehearsal.js";
 import { branchProfilesRoot, currentApplicationDataHostFacts, installedApplicationDataWorkspace, validateSeededStoreDirectory as validatePreviewStoreDirectory } from "../../../src/backend/app/config/launch-workspace.js";
 import { acquireRuntimeLifetimeLock } from "../../../src/backend/storage/admission/lifetime-lock.js";
@@ -26,24 +37,88 @@ function fixture() {
     ? { platform: "win32", localAppData: homeDirectory } as const
     : { platform: "darwin", homeDirectory } as const;
   const source = installedApplicationDataWorkspace(host, "development");
-  for (const file of rehearsalControlFiles) {
-    mkdirSync(dirname(join(source, file)), { recursive: true });
-    writeFileSync(join(source, file), JSON.stringify({ workspace: source }));
-  }
+  mkdirSync(source, { recursive: true, mode: 0o700 });
   const root = join(dirname(source), "Relay-branches");
   const registry = join(root, "registry.json");
   const options = { host, branch: "task/one", remove: false, acquire: () => acquireRuntimeLifetimeLock(0) };
   return { source, root, registry, options };
 }
 
+function openProfile(person: RuntimeAdmission) {
+  const credentials = createCredentialStore({ admission: person, stateRoot: person.stateRoot });
+  return AuthorityDatabase.open(person, { path: join(person.stateRoot, "state.db"), busyTimeoutMs: 5000, migrationOwner: "branch-copy-test" },
+    { clock: systemClock, credentials });
+}
+
+async function stoppedSource(reason: "shutdown" | "update" = "shutdown") {
+  const setup = fixture();
+  const profile = await createBoundProfileFixture({ workspace: setup.source });
+  try {
+    const { stateRoot, artifactRoot } = profile.admission;
+    const database = openProfile(profile.admission);
+    try {
+      const resolved = resolveConfigWithProvenance({}, { primaryDisplay: null }, systemClock, { stateRoot, artifactRoot });
+      const active = database.authority.runtimeConfig.initialize({ ...CONFIG_SNAPSHOT, ...resolved });
+      database.authority.runs.enqueue({ ...QUEUED_RUN, envelope: { ...QUEUED_RUN.envelope, configFingerprint: active.configFingerprint } });
+      database.authority.runs.holdAdmission({ commandId: randomUUID(), runtimeGeneration: active.generation, reason });
+      expect(activeSettingsConfig(database.authority).paths.browserProfileRoot).toBe(join(stateRoot, "browsers"));
+      return { ...setup, profileId: profile.admission.profileBinding.profileId, path: profile.path };
+    } finally { database.close(); }
+  } finally { await profile.closeController(); }
+}
+
+function checkBranchSettings(person: RuntimeAdmission, workspace: string) {
+  const database = openProfile(person);
+  try {
+    const paths = activeSettingsConfig(database.authority).paths;
+    assertProfileBrowserRoot(person, paths.browserProfileRoot);
+    expect(paths.browserProfileRoot).toBe(join(person.stateRoot, "browsers"));
+    expect(paths.downloadsDir.startsWith(workspace)).toBe(true);
+    expect(paths.duoExtensionDir).toBe(resolveConfigWithProvenance({}, { primaryDisplay: null }).config.paths.duoExtensionDir);
+    expect(database.authority.runs.get(QUEUED_RUN.envelope.runId)?.lifecycle.state).toBe("queued");
+  } finally { database.close(); }
+}
+
+it("opens a branch with its own browser root and preserves the stopped source and queued run", async () => {
+  const { root, options, profileId, path } = await stoppedSource();
+  const before = readFileSync(path);
+  await runBranchCopy(options);
+  expect(readFileSync(path).equals(before)).toBe(true);
+  const workspace = join(root, "branch-task-one");
+  const lock = await acquireRuntimeLifetimeLock(0);
+  try {
+    const machine = acquireEntrypointAdmission(workspace, "exclusive", lock);
+    try {
+      expect(machine.readProfileRegistry().activeProfileId).toBe(profileId);
+      const person = machine.profiles.admitProfile(profileId);
+      try {
+        checkBranchSettings(person, workspace);
+      } finally { person.release(); }
+    } finally { machine.release(); }
+  } finally { await lock.close(); }
+});
+
+it("removes the unpublished branch and preserves the registry when settings admission is held", async () => {
+  const { root, registry, options, path } = await stoppedSource("update");
+  const before = readFileSync(path);
+  mkdirSync(root);
+  const bytes = '{"schemaVersion":1,"profiles":[]}';
+  writeFileSync(registry, bytes);
+  await expect(runBranchCopy(options)).rejects.toThrow("branch-copy-admission-held");
+  expect(existsSync(join(root, "branch-task-one"))).toBe(false);
+  expect(readFileSync(registry, "utf8")).toBe(bytes);
+  expect(readFileSync(path).equals(before)).toBe(true);
+});
+
 it("rebinds only the clone, preserves repeat data and frees a stopped branch's block", async () => {
-  const { source, root, registry, options } = fixture();
+  const { source, root, registry, options } = await stoppedSource();
+  const controls = rehearsalControlFiles.map(file => ({ file, bytes: readFileSync(join(source, file), "utf8") }));
   const first = await runBranchCopy(options);
   const folder = join(root, "branch-task-one");
   expect(first).toContain(folder);
-  for (const file of rehearsalControlFiles) {
-    expect(readFileSync(join(source, file), "utf8")).toBe(JSON.stringify({ workspace: source }));
-    expect(JSON.parse(readFileSync(join(folder, file), "utf8"))).toEqual({ workspace: folder });
+  for (const { file, bytes } of controls) {
+    expect(readFileSync(join(source, file), "utf8")).toBe(bytes);
+    expect(JSON.parse(readFileSync(join(folder, file), "utf8"))).toEqual({ ...JSON.parse(bytes), workspace: folder });
   }
   const bytes = readFileSync(registry);
   writeFileSync(join(folder, "local"), "saved");
@@ -63,7 +138,7 @@ it("rebinds only the clone, preserves repeat data and frees a stopped branch's b
 });
 
 it("refuses a running source or branch before changing its data", async () => {
-  const { options, registry } = fixture();
+  const { options, registry } = await stoppedSource();
   const held = await acquireRuntimeLifetimeLock(0);
   const ports: number[] = [];
   const acquire = (port: number) => { ports.push(port); return acquireRuntimeLifetimeLock(held.port); };
@@ -93,7 +168,7 @@ it.each(["{", '{"schemaVersion":2,"profiles":[]}', '{"schemaVersion":1,"profiles
 });
 
 it("keeps a substituted folder and its registration intact", async () => {
-  const { root, registry, options } = fixture();
+  const { root, registry, options } = await stoppedSource();
   await runBranchCopy(options);
   const bytes = readFileSync(registry);
   const marker = join(root, "branch-task-one", ".relay-branch");
@@ -154,7 +229,7 @@ it("refuses branch library imports before reading source backups or opening the 
 });
 
 it.each(["ports", "branch"])("rejects a structurally valid %s substitution on reuse and removal", async field => {
-  const { root, registry, options } = fixture();
+  const { root, registry, options } = await stoppedSource();
   await runBranchCopy(options);
   const original = readFileSync(registry, "utf8");
   const branch = field === "branch" ? "task-one" : options.branch;
@@ -172,7 +247,7 @@ it.each(["ports", "branch"])("rejects a structurally valid %s substitution on re
 });
 
 it.each(["missing", "stale"])("preserves an orphaned branch when the registry is %s", async kind => {
-  const { options, registry, root } = fixture();
+  const { options, registry, root } = await stoppedSource();
   await runBranchCopy(options);
   const stale = '{"schemaVersion":1,"profiles":[]}';
   if (kind === "missing") rmSync(registry);
@@ -185,7 +260,7 @@ it.each(["missing", "stale"])("preserves an orphaned branch when the registry is
 });
 
 it("retains the owner and ports through a failed deletion until removal succeeds on retry", async () => {
-  const { options, root, registry } = fixture();
+  const { options, root, registry } = await stoppedSource();
   await runBranchCopy(options);
   const folder = join(root, "branch-task-one");
   const marker = join(folder, ".relay-branch");
