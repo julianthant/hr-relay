@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
 import { rmSync } from "node:fs";
-import { DatabaseSync } from "node:sqlite";
+import { DatabaseSync, StatementSync } from "node:sqlite";
 import { afterAll, afterEach, describe, it, vi } from "vitest";
 import { createStartCommandResultQuery } from "../../../../src/backend/runs/queries/start-command-result.js";
 import { CommandAuditRecordSchema, CommandRequestSchema, StartCommandRequestSchema, type CommandAuditRecord } from "../../../../src/rules/commands/commands.js";
@@ -149,6 +149,30 @@ it("keeps native receipt statements constant across a multi-entry Start", async 
   const singleStatements = queryStatements(single);
   assert.ok(singleStatements > 0);
   assert.equal(queryStatements(multiple), singleStatements);
+});
+
+it("executes three indexed journal statements for a scoped receipt batch", async () => {
+  const { database, request } = await recordedStart();
+  const id = lifecycleCommandId("operator-create", { commandId: request.commandId, entry: 0 });
+  using prepare = vi.spyOn(DatabaseSync.prototype, "prepare");
+  using all = vi.spyOn(StatementSync.prototype, "all");
+  const receipts = database.withAuthorityReadSnapshot(() => database.authority.lifecycleJournal.readRunReceipts([id], request.commandId));
+  assert.equal(receipts.get(id)?.request.operation, "create");
+  const executed = all.mock.contexts.filter(statement => statement instanceof StatementSync)
+    .filter(statement => /SELECT \* FROM (?:commands|command_audits)\b/u.test(statement.sourceSQL));
+  assert.equal(executed.length, 3);
+  for (const statement of executed) {
+    const sql = statement.sourceSQL.trim(), found = prepare.mock.calls.findIndex(([input]) => input === sql);
+    const connection = prepare.mock.contexts[found];
+    assert.ok(connection instanceof DatabaseSync);
+    const values = sql.includes("sourceCommandId") ? [request.commandId] : [JSON.stringify([id])];
+    const plan = connection.prepare(`EXPLAIN QUERY PLAN ${sql}`).all(...values).map(row => String(row.detail));
+    const key = sql.includes("sourceCommandId") ? /SEARCH commands USING INDEX commands_source_command_idx/u
+      : sql.includes("command_audits") ? /SEARCH command_audits USING INDEX command_audits_command_idx/u
+      : /SEARCH commands USING INDEX .*\(id=\?\)/u;
+    assert.ok(plan.some(detail => key.test(detail)), plan.join("\n"));
+    assert.ok(plan.every(detail => !/^SCAN (?:commands|command_audits)\b/u.test(detail)), plan.join("\n"));
+  }
 });
 
 it("refuses an unrelated older run presented as a Start supersession", async () => {

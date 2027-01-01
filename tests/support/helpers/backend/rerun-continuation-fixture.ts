@@ -13,6 +13,14 @@ import { WRITE_FIXTURE_EID } from "../../fixtures/write-sequencer-contracts.js";
 import type { sourceBoundHarness } from "../../fixtures/integration/source-bound-fixtures.js";
 import type { RunRecord } from "../../../../src/models/run/record.js";
 
+import { createStartCommandResultQuery } from "../../../../src/backend/runs/queries/start-command-result.js";
+import { CanonicalPauseRequestSchema, CanonicalRecoverRunRequestSchema } from "../../../../src/backend/storage/sqlite/run-store-contracts.js";
+import { runLifecycleRequestFingerprint } from "../../../../src/backend/storage/sqlite/native-lifecycle-request.js";
+import { DelegationRetryRequestSchema } from "../../../../src/backend/storage/sqlite/delegation-contracts.js";
+import type { AuthorityDatabase } from "../../../../src/backend/storage/sqlite/authority-database.js";
+import { CommandAuditRecordSchema, RunLifecycleCommandAuditRecordSchema, type CommandAuditRecord } from "../../../../src/rules/commands/commands.js";
+import { lifecycleCommandId } from "../../../../src/rules/identity/identifiers.js";
+
 export const ContinuationInput = z.strictObject({ eid: EidSchema, memo: z.string().optional() });
 const prior = writeFixtureMemoDescriptor;
 export const continuationMetadata = { id: prior.id, version: prior.version, contractFingerprint: prior.contractFingerprint,
@@ -58,4 +66,107 @@ export function operatorRecover(h: RecoveryFixture, run = h.failed, replay = fal
   assert.equal(result.state, "applied"); assert.ok(result.state === "applied");
   const target = result.affectedTargets[0]; assert.ok(target?.family === "run");
   const next = h.database.authority.runs.get(target.runId); assert.ok(next); return next;
+}
+
+type ReceiptWorld = Pick<Awaited<ReturnType<typeof sourceBoundHarness>>, "database" | "descriptors">;
+type ReceiptAudit = CommandAuditRecord & { result: Extract<CommandAuditRecord["result"], { state: "applied" | "already-applied" }> };
+type Journal = AuthorityDatabase["authority"]["lifecycleJournal"];
+type ReceiptEdit = (journal: ReturnType<Journal["readRunReceipts"]>) => ReturnType<Journal["readRunReceipts"]>;
+
+function recordedQuery({ database, descriptors }: ReceiptWorld, audit: CommandAuditRecord, edit?: ReceiptEdit) {
+  const authority = database.authority;
+  const lifecycleJournal = edit === undefined ? authority.lifecycleJournal : { ...authority.lifecycleJournal,
+    readRunReceipts: (ids: readonly string[], source?: string) => edit(authority.lifecycleJournal.readRunReceipts(ids, source)) };
+  const commandAudits = { ...authority.commandAudits, findByCommand: () => audit };
+  return createStartCommandResultQuery({ authority: { ...authority, commandAudits, lifecycleJournal },
+    withAuthorityReadSnapshot: read => database.withAuthorityReadSnapshot(read) }, descriptors, () => undefined)(audit.request.commandId);
+}
+
+function omitMember(audit: ReceiptAudit, id: string) {
+  const retain = (target: CommandAuditRecord["versionChanges"][number]["target"]) => target.family !== "run" || target.runId !== id;
+  return CommandAuditRecordSchema.parse({ ...audit, result: { ...audit.result, affectedTargets: audit.result.affectedTargets.filter(retain) },
+    versionChanges: audit.versionChanges.filter(change => retain(change.target)) });
+}
+
+function assertManualHold(world: ReceiptWorld, audit: ReceiptAudit, parentId: string) {
+  const journal = world.database.authority.lifecycleJournal;
+  const source = journal.readRunReceipts([], audit.request.commandId);
+  const holds = [...source.values()].filter(row => row.request.operation === "delegation-retry")
+    .map(row => lifecycleCommandId("delegation-manual-pause", row.request.commandId));
+  assert.equal(holds.length, 2);
+  const revisions = [...journal.readRunReceipts(holds).values()].map(row => CanonicalPauseRequestSchema.parse(row.request.request).expectedVersion);
+  assert.deepEqual(revisions.sort(), [1, 2]);
+  const earlier = CommandAuditRecordSchema.parse({ ...audit, versionChanges: audit.versionChanges.map(change =>
+    change.target.family === "run" && change.target.runId === parentId ? { ...change, after: 1 } : change) });
+  assert.throws(() => recordedQuery(world, earlier, receipts => new Map([...receipts].filter(([id]) => !holds.includes(id)))),
+    /start-command-result-lifecycle-receipt-mismatch/u);
+}
+
+type LifecycleAudit = z.infer<typeof RunLifecycleCommandAuditRecordSchema>;
+
+function withLifecycleRequest(audit: LifecycleAudit, id: string, request: LifecycleAudit["request"]["request"]) {
+  const { operation } = audit.request;
+  return RunLifecycleCommandAuditRecordSchema.parse({ ...audit, auditId: id, request: { ...audit.request, commandId: id, request,
+    requestFingerprint: runLifecycleRequestFingerprint(operation, request) } });
+}
+
+function alterOwnerAttempt(receipts: ReturnType<Journal["readRunReceipts"]>) {
+  const altered = new Map(receipts);
+  for (const [id, audit] of receipts) {
+    if (audit.request.operation !== "delegation-retry") continue;
+    const retry = DelegationRetryRequestSchema.parse(audit.request.request);
+    const owner = retry.continuationOwner;
+    assert.ok(owner);
+    altered.set(id, withLifecycleRequest(audit, id, { ...retry, continuationOwner: { ...owner, attempt: owner.attempt + 1 } }));
+    break;
+  }
+  return altered;
+}
+
+function moveRecoveredMember(receipts: ReturnType<Journal["readRunReceipts"]>, delegated: readonly [RunRecord, RunRecord]) {
+  const [parent, child] = delegated, next = new Map(receipts);
+  const owner = { runId: parent.envelope.runId, attempt: parent.envelope.attempt, version: 1 };
+  for (const [id, audit] of receipts) {
+    if (audit.result.kind !== "run" || audit.result.runId !== child.envelope.runId) continue;
+    if (audit.request.operation === "delegation-retry") {
+      const retry = DelegationRetryRequestSchema.parse(audit.request.request);
+      next.set(id, withLifecycleRequest(audit, id, { ...retry, continuationOwner: owner }));
+    } else if (audit.request.operation === "recover") {
+      const recovery = CanonicalRecoverRunRequestSchema.parse(audit.request.request);
+      const moved = lifecycleCommandId("continuation-child-retry", { ownerRunId: owner.runId, previousRunId: recovery.runId });
+      next.delete(id);
+      next.set(moved, withLifecycleRequest(audit, moved, { ...recovery, commandId: moved, continuationOwner: owner }));
+    }
+  }
+  return next;
+}
+
+export function assertRecordedDelegationReceipt(world: ReceiptWorld & { commandId: string; replacements: readonly RunRecord[]; expected: number }) {
+  const { database, commandId, replacements, expected } = world, ids = new Set(replacements.map(run => run.envelope.runId));
+  const audit = database.authority.commandAudits.findByCommand(commandId);
+  assert.ok(audit?.result.state === "applied");
+  const applied = { ...audit, result: audit.result };
+  for (const child of replacements) {
+    assert.equal(child.lifecycle.state, "queued");
+    const id = child.envelope.runId;
+    assert.ok(audit.result.affectedTargets.some(target => target.family === "run" && target.runId === id));
+    assert.ok(audit.versionChanges.some(change => change.target.family === "run" && change.target.runId === id
+      && change.before === 0 && change.after === child.version));
+    assert.throws(() => recordedQuery(world, omitMember(applied, id)), /start-command-result-/u);
+  }
+  const parent = audit.versionChanges.find(change => change.target.family === "run" && !ids.has(change.target.runId));
+  assert.ok(parent?.target.family === "run" && parent.before === 0);
+  assert.equal(parent.after, expected);
+  assert.equal(database.authority.runs.get(parent.target.runId)?.version, expected);
+  const result = { state: "recorded", request: applied.request, result: applied.result };
+  assert.deepEqual(recordedQuery(world, applied), result);
+  assert.throws(() => recordedQuery(world, applied, alterOwnerAttempt), /start-command-result-continuation-mismatch/u);
+  if (expected === 2) assertManualHold(world, applied, parent.target.runId);
+  else {
+    const [first, second] = replacements;
+    assert.ok(first && second);
+    const nested: ReceiptEdit = receipts => moveRecoveredMember(receipts, [first, second]);
+    assert.deepEqual(recordedQuery(world, applied, nested), result);
+    assert.throws(() => recordedQuery(world, omitMember(applied, second.envelope.runId), nested), /start-command-result-/u);
+  }
 }

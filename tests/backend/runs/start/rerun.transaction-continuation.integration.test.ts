@@ -14,7 +14,6 @@ import { defineServiceStore, defineTaskStoreRegistry } from "../../../../src/wor
 import { defineTask } from "../../../../src/workflow-kit/task.js";
 import { DelegationEdgeIdSchema, EidSchema, RunIdSchema } from "../../../../src/rules/identity/ids.js";
 import { requireLifecycleApplied } from "../../../../src/backend/runs/lifecycle/run-record-service.js";
-import { CommandAuditRecordSchema, type CommandAuditRecord } from "../../../../src/rules/commands/commands.js";
 import { createStartCommandResultQuery } from "../../../../src/backend/runs/queries/start-command-result.js";
 import { readRerunValues } from "../../../../src/backend/runs/start/rerun-values.js";
 import { selectRunRuntime } from "../../../../src/backend/runs/settings/run-settings.js";
@@ -30,7 +29,7 @@ import {
   WRITE_FIXTURE_KEY_DIGEST, WRITE_FIXTURE_NODE_ID,
 } from "../../../support/fixtures/write-sequencer-contracts.js";
 import { buildWriteFixtureRegistry } from "../../../support/fixtures/write-sequencer-fixtures.js";
-import { ContinuationInput as Input, continuationMetadata as metadata, operatorRecover, runOwnedTransactionEffects, staleChildDescriptor, staleRead } from "../../../support/helpers/backend/rerun-continuation-fixture.js";
+import { assertRecordedDelegationReceipt, ContinuationInput as Input, continuationMetadata as metadata, operatorRecover, runOwnedTransactionEffects, staleChildDescriptor, staleRead } from "../../../support/helpers/backend/rerun-continuation-fixture.js";
 
 const transactionFlow = () => flow(Input).step("before", sourceBoundReadContract, { dependsOn: [], replay: "checkpoint", bind: ({ input }) => ({ eid: input.eid }) })
     .transaction(WRITE_FIXTURE_NODE_ID, { dependsOn: [], prepare: { uses: WriteFixturePrepare, bind: ({ input }) => ({ eid: EidSchema.parse(input.memo ?? input.eid) }) },
@@ -68,12 +67,12 @@ const childReceiptDescriptor = defineWorkflowDescriptor({ ...metadata, flow: flo
   .step("finish", sourceBoundReadContract, { dependsOn: ["receipt"], replay: "checkpoint", bind: ({ input }) => input })
   .build({ schema: WriteFixtureCommit.output, dependsOn: [WRITE_FIXTURE_NODE_ID], derive: ({ outputs }) => outputs[WRITE_FIXTURE_NODE_ID].output }) });
 
-function partialChildDescriptor(mapFailedMember: boolean, afterChildRetry: "resume-parent" | "manual-parent-resume" = "resume-parent") {
+function partialChildDescriptor(mapFailedMember: boolean, afterChildRetry: "resume-parent" | "manual-parent-resume" = "resume-parent", thirdMember = false) {
   return defineWorkflowDescriptor({ ...metadata, flow: flow(Input)
     .childRun("child", { id: sourceBoundReadDescriptor.id, input: Input, result: sourceBoundReadContract.output }, {
       dependsOn: [], edgeId: DelegationEdgeIdSchema.parse("child"), cardinality: "many", await: "terminal", join: "all-settled",
       policy: { onChildFailed: "allow-partial", cascadeCancel: "cascade", afterChildRetry, visibility: "inline" },
-      bind: ({ input }) => [{ eid: input.eid }, { eid: EidSchema.parse("10899999") }],
+      bind: ({ input }) => [{ eid: input.eid }, { eid: EidSchema.parse("10899999") }, ...(thirdMember ? [{ eid: EidSchema.parse("10899998") }] : [])],
       deriveChildItemId: (_input, identity) => identity.canonicalItemId })
     .transaction(WRITE_FIXTURE_NODE_ID, { dependsOn: ["child"],
       prepare: { uses: WriteFixturePrepare, bind: ({ outputs }) => {
@@ -193,44 +192,26 @@ it("reuses a completed delegated result and its dependent write through interrup
   assert.deepEqual(query(commandId), { state: "recorded", request: originalAudit.request, result: originalAudit.result });
 });
 it.each(["resume-parent", "manual-parent-resume"] as const)("requires the recorded Start to include its recovered delegated member under %s", async policy => {
-  const descriptor = partialChildDescriptor(false, policy);
-  const h = await fixture([2], descriptor, [sourceBoundReadDescriptor], true);
+  const descriptor = partialChildDescriptor(false, policy, true);
+  const h = await fixture([2, 3], descriptor, [sourceBoundReadDescriptor], true);
   const source = interruptPaused(h), before = effects(h);
   const originals = h.database.authority.runs.listChildren(source.runId);
-  const failed = originals.find(child => child.lifecycle.state === "terminal" && child.lifecycle.outcome === "failed");
-  assert.ok(failed);
+  const failed = originals.filter(child => child.lifecycle.state === "terminal" && child.lifecycle.outcome === "failed");
+  assert.equal(failed.length, 2);
   const values = readRerunValues({ database: h.database, reader: h.lifecycle, descriptors: h.descriptors }, source);
   assert.ok(values.state === "available", JSON.stringify(values));
   const selectedStepKeys = descriptor.timeline.map(step => step.key)
     .filter(key => !values.snapshot.retainedSteps?.some(step => step.key === key));
   const plan = h.planner.plan({ workflowId: descriptor.id, dryRun: false, submissions: [], selectedStepKeys,
     rerunSource: { ...source, intent: "rerun", selectedStepKeys } });
-  const { database } = h;
   const command = h.command(plan), result = h.kernel.execute(command);
   assert.ok(result.state === "applied", JSON.stringify(result));
-  const replacement = database.authority.runs.listChildren(source.runId).find(child => child.envelope.retryOf === failed.envelope.runId);
-  assert.ok(replacement?.lifecycle.state === "queued");
-  const commandId = database.authority.startPlans.get(plan.startPlanId)?.consumedBy?.commandId;
-  assert.ok(commandId);
-  const audit = database.authority.commandAudits.findByCommand(commandId);
-  assert.ok(audit?.result.state === "applied");
-  const runId = replacement.envelope.runId;
-  const isMember = (target: CommandAuditRecord["versionChanges"][number]["target"]) => target.family === "run" && target.runId === runId;
-  assert.ok(audit.result.affectedTargets.some(isMember));
-  assert.ok(audit.versionChanges.some(change => isMember(change.target) && change.before === 0 && change.after === replacement.version));
-  const parent = audit.versionChanges.find(change => change.target.family === "run" && change.target.runId !== runId);
-  assert.ok(parent?.target.family === "run" && parent.before === 0);
-  const expected = policy === "manual-parent-resume" ? 2 : 1;
-  assert.equal(parent.after, expected);
-  assert.equal(database.authority.runs.get(parent.target.runId)?.version, expected);
-  assert.deepEqual(createStartCommandResultQuery(database, h.descriptors, () => undefined)(commandId),
-    { state: "recorded", request: audit.request, result: audit.result });
-  const altered = CommandAuditRecordSchema.parse({ ...audit, result: { ...audit.result, affectedTargets: audit.result.affectedTargets.filter(target => !isMember(target)) },
-    versionChanges: audit.versionChanges.filter(change => !isMember(change.target)) });
-  const commandAudits = { ...database.authority.commandAudits, findByCommand: () => altered };
-  const query = createStartCommandResultQuery({ authority: { ...database.authority, commandAudits },
-    withAuthorityReadSnapshot: read => database.withAuthorityReadSnapshot(read) }, h.descriptors, () => undefined);
-  assert.throws(() => query(commandId), /start-command-result-/u);
+  const replacements = h.database.authority.runs.listChildren(source.runId)
+    .filter(child => failed.some(original => child.envelope.retryOf === original.envelope.runId));
+  assert.equal(replacements.length, 2);
+  const commandId = h.database.authority.startPlans.get(plan.startPlanId)?.consumedBy?.commandId;
+  assert.ok(commandId); assert.equal(commandId, command.commandId);
+  assertRecordedDelegationReceipt({ ...h, commandId, replacements, expected: policy === "manual-parent-resume" ? 2 : 1 });
   assert.deepEqual(effects(h), before);
 });
 function correctedContinuation(h: Fixture, raw: z.input<typeof Input>) {
