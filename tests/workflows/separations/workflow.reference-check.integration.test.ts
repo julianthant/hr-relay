@@ -6,7 +6,7 @@ import { buildRunGate } from "../../../src/backend/runs/queries/run-detail/gate-
 import { projectObservedOperatorFields } from "../../../src/backend/runs/queries/run-logs.js";
 import { readRerunValues } from "../../../src/backend/runs/start/rerun-values.js";
 import { readRunCheckpoint } from "../../../src/backend/storage/sqlite/run-continuation.js";
-import { previewRerunWarnings } from "../../../src/backend/runs/start/rerun.js";
+import { previewRerunWarnings, RerunRefusedError } from "../../../src/backend/runs/start/rerun.js";
 import { MatchIdentityOutputSchema } from "../../../src/models/workflows/separations/match-identity.js";
 import { GateDecisionWireSchema } from "../../../src/models/dashboard/run-detail.js";
 import { runClaim, type RunRecord } from "../../../src/models/run/record.js";
@@ -20,7 +20,10 @@ import { sessionFactoryHarness } from "../../support/helpers/phase1f-executor-ha
 import { registeredModule, separationsDescriptor } from "../../support/helpers/registered-workflows.js";
 import { createDeterministicUcpathPersonOrgDriver } from "../../../src/backend/systems/ucpath/driver/fake.js";
 import { parsePersonOrgGridRows, searchPersonOrgWithPagePort, type PersonOrgSearchPageOutcome } from "../../../src/backend/systems/ucpath/driver/person-org-operation.js";
-import { UCPATH_SMART_HR_DELETE_SELECTED_BUTTON, UCPATH_SMART_HR_SAVE_AND_SUBMIT_BUTTON } from "../../../src/models/ui/ucpath-smart-hr-termination.js";
+import { UCPATH_SMART_HR_DELETE_SELECTED_BUTTON, UCPATH_SMART_HR_SAVE_AND_SUBMIT_BUTTON, UcpathPendingTransactionSetSchema } from "../../../src/models/ui/ucpath-smart-hr-termination.js";
+import { UcpathDeletePendingTerminations, ucpathPendingSweepIdempotencyKey } from "../../../src/models/systems/ucpath/delete-pending-terminations.js";
+import { deriveSchemaHash } from "../../../src/models/validation/schema-bound-value.js";
+import { deriveIdempotencyKeyDigest, WriteIntentRecordSchema } from "../../../src/rules/write-safety/write-safety.js";
 import { manualClock } from "../../../src/rules/time/clock.js";
 import { COMPOSITION_DOCUMENT, COMPOSITION_EFFECTIVE_DATE, COMPOSITION_EID, COMPOSITION_NOW, COMPOSITION_RECEIPT, COMPOSITION_UCPATH_NAME } from "../../support/helpers/separations-composition-fixtures.js";
 
@@ -334,6 +337,44 @@ describe("Separations composition with a reference spreadsheet", () => {
       assert.deepEqual(c.database.authority.failures.listByRun(refused.envelope.runId).map(({ nodeId }) => nodeId), ["file-termination"]);
       assert.deepEqual(c.commits(), []);
     });
+
+  it.each([{ dryRun: true }, { dryRun: false }])("refuses a retained empty proof attached to pending rows on rerun (dry run: $dryRun)", async ({ dryRun }) => {
+    const c = await composition({ failStaging: () => true });
+    const row = { transactionId: "T009000777", emplId: COMPOSITION_EID, action: "TER", approvalStatus: "Pending",
+      startDate: "06/15/2026", displayedName: COMPOSITION_UCPATH_NAME };
+    c.ucpath.rows.push(row);
+    c.ucpath.employmentRecords.push({ transactionId: row.transactionId, emplRecord: "0" });
+    const source = await c.execute(c.begin([], true));
+    assert.ok(source.lifecycle.state === "terminal" && source.lifecycle.outcome === "failed", JSON.stringify(source.lifecycle));
+    const { authority } = c.database;
+    const set = authority.runCheckpoints.listByItem(separationsDescriptor.id, source.envelope.itemId)
+      .find(checkpoint => checkpoint.runId === source.envelope.runId && checkpoint.nodeId === "pending-set");
+    const observedSet = UcpathPendingTransactionSetSchema.parse(set?.output.value);
+    assert.deepEqual(observedSet.eligible.map(({ transactionId }) => transactionId), [row.transactionId]);
+    const rerunSource = { runId: source.envelope.runId, expectedVersion: source.version, intent: "rerun" as const,
+      selectedStepKeys: separationsDescriptor.timeline.map(step => step.key).filter(key => key !== "kronos-timecard") };
+    const queued = c.start({ documentNumber: COMPOSITION_DOCUMENT }, [], dryRun, { stepOmissions: OMIT_KRONOS,
+      selectedStepKeys: rerunSource.selectedStepKeys, rerunSource });
+    const { id, writeSafety: { completion } } = UcpathDeletePendingTerminations;
+    const key = ucpathPendingSweepIdempotencyKey({ emplId: COMPOSITION_EID, expectedName: COMPOSITION_UCPATH_NAME, observedSet });
+    const { observedAt } = observedSet;
+    const observedProof = { schemaHash: deriveSchemaHash(completion.proofSchema, "output"), value: completion.proofSchema.parse({
+      ...UcpathDeletePendingTerminations.example.cleared, observedAt, emplId: COMPOSITION_EID, selectedTransactionIds: "none", protectedTransactionIds: "none",
+    }) };
+    const intent = WriteIntentRecordSchema.parse({ writeIntentId: "d0000000-0000-4000-8000-000000000001", workflowId: separationsDescriptor.id,
+      itemId: source.envelope.itemId, system: "ucpath", taskId: id, idempotencyKey: key, idempotencyKeyDigest: deriveIdempotencyKeyDigest("ucpath", key),
+      status: "observed-present", generation: 1, version: 1, observedProof, observedAt, createdAt: observedAt, updatedAt: observedAt });
+    assert.equal(authority.writeIntents.recordObservedPresent(intent).state, "recorded-observed-present");
+    assert.throws(() => previewRerunWarnings(authority, separationsDescriptor, rerunSource),
+      error => error instanceof RerunRefusedError && error.code === "schema-mismatch");
+    const refused = await c.execute(queued);
+    assert.ok(refused.lifecycle.state === "terminal" && refused.lifecycle.outcome === "failed");
+    assert.deepEqual(authority.failures.listByRun(refused.envelope.runId).map(({ nodeId }) => nodeId), ["clear-pending"]);
+    assert.deepEqual(authority.writeIntents.get(intent.writeIntentId), intent);
+    assert.deepEqual(authority.writeAttempts.listByIntent(intent.writeIntentId), []);
+    assert.deepEqual(c.ucpath.rows.map(({ transactionId }) => transactionId), [row.transactionId]);
+    assert.deepEqual(c.commits(), []);
+  });
 
   it("settles a saved Kuali finalization behind a committed UCPath termination", async () => {
     const c = await composition({ beforeKualiFinalization: () => {
