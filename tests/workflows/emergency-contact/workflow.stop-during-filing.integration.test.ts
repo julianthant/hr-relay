@@ -1,9 +1,14 @@
 import assert from "node:assert/strict";
-import { randomUUID } from "node:crypto";
-import { afterAll, afterEach, beforeEach, it } from "vitest";
+import { PDFDocument } from "@cantoo/pdf-lib";
+import { createHash, randomUUID } from "node:crypto";
+import { readFileSync, rmSync, writeFileSync } from "node:fs";
+import { join } from "node:path";
+import { afterAll, afterEach, beforeEach, it, vi } from "vitest";
 import { availableSections } from "../../../src/backend/runs/queries/run-detail/availability.js";
 import { readDelegationEvidence } from "../../../src/backend/storage/sqlite/delegation-authority.js";
 import type { AuthorityRepositories } from "../../../src/backend/storage/sqlite/authority-repositories.js";
+import { extractOnbasePage } from "../../../src/backend/systems/onbase/tasks/read-source-page.js";
+import { OnbaseTargetSchema, type OnbaseTarget } from "../../../src/models/systems/onbase/import-document.js";
 import type { RunRecord } from "../../../src/models/run/record.js";
 import { NodeIdSchema, type RunId } from "../../../src/rules/identity/ids.js";
 import { TransactionOutcomeSchema } from "../../../src/rules/write-safety/write-safety-primitives.js";
@@ -258,6 +263,113 @@ it.each([["without a Stop", false], ["under a stopped batch", true]] as const)(
     await finish(stepped, stopped);
     assertFiledOnce(runId);
   });
+
+async function retryAfterLookupFailure(offset: number) {
+  f.filing.next.page = { noMatch: true };
+  const failed = await f.raw.step(f.parentRun, signal());
+  assert.equal(failed.outcome.state, "failed");
+  const { workflow, itemId, runId, attempt } = failed.run.envelope;
+  const { runCheckpoints, writeIntents } = f.database.authority;
+  const [source] = runCheckpoints.listByAttempt(workflow, itemId, "source-page", attempt);
+  assert.ok(source && source.runId === runId);
+  assert.ok(f.filing.pages[0]?.actions.includes("upload"));
+  assert.deepEqual(writeIntents.listByRun(runId), []);
+  assert.equal(f.filing.imports(), 0);
+  f.filing.next.page = {};
+  f.clock.setWall(new Date(Date.parse(source.writtenAt) + offset));
+  assert.equal(f.canonical.kernel.execute(f.runCommand("retry", f.current(runId))).state, "applied");
+  const { filing } = people(f);
+  assert.equal(filing.envelope.retryOf, runId);
+  assert.equal(filing.envelope.continuation?.checkpoints.find(row => row.nodeId === "source-page")?.runId, runId);
+  return { source, filing };
+}
+
+it.each([0, -1000])("held Retry reloads the approved page at a clock offset of %i ms", async offset => {
+  const contact = confirmedContact(f);
+  const { source, filing } = await retryAfterLookupFailure(offset);
+  const target = OnbaseTargetSchema.parse(source.output.value);
+  const stepped = await f.raw.step(f.parentRun, signal());
+  assert.deepEqual(stepped.outcome, { state: "done", runId: filing.envelope.runId });
+  assert.equal(f.filing.pages.length, 2);
+  const [saved] = f.filing.saved();
+  assert.ok(saved);
+  assert.equal(saved.eid, target.ucpathId);
+  assert.equal(createHash("sha256").update(saved.bytes).digest("hex"), target.pageSha256);
+  await finish(stepped, false);
+  assertFiledOnce(filing.envelope.runId);
+  assert.deepEqual(confirmedContact(f), contact);
+});
+
+async function stepWithPageFault(condition: "changed" | "unreadable", target: OnbaseTarget) {
+  const otherPage = await extractOnbasePage(f.filing.bytes, target.sourcePage === 1 ? 2 : 1);
+  assert.notEqual(createHash("sha256").update(otherPage).digest("hex"), target.pageSha256);
+  const extraction = vi.spyOn(PDFDocument.prototype, "save");
+  try {
+    if (condition === "changed") extraction.mockResolvedValueOnce(Uint8Array.from(otherPage));
+    else extraction.mockRejectedValueOnce(new Error("fixture-page-unreadable"));
+    const { outcome } = await f.raw.step(f.parentRun, signal());
+    assert.equal(extraction.mock.calls.length, 1);
+    return outcome;
+  } finally {
+    extraction.mockRestore();
+  }
+}
+
+it.each(["changed", "unreadable"] as const)("held Retry refuses a %s page before replacing retained evidence", async condition => {
+  const { source, filing } = await retryAfterLookupFailure(0);
+  const { runId, workflow, itemId } = filing.envelope;
+  const { runCheckpoints, writeIntents, failures } = f.database.authority;
+  const outcome = await stepWithPageFault(condition, OnbaseTargetSchema.parse(source.output.value));
+  assert.equal(outcome.state, "failed");
+  assert.match(failures.listByRun(runId)[0]?.summary ?? "", /page|PDF/iu);
+  assert.deepEqual(runCheckpoints.listByItem(workflow, itemId).filter(row => row.nodeId === "source-page"), [source]);
+  assert.deepEqual(writeIntents.listByRun(runId), []);
+  assert.equal(f.filing.imports(), 0);
+  assert.deepEqual(saves(f), [1, 1]);
+});
+
+it.each(["missing", "altered at the same length"] as const)("held Retry refuses when the original PDF file is %s", async problem => {
+  const { source, filing } = await retryAfterLookupFailure(0);
+  const { runId, workflow, itemId } = filing.envelope;
+  const { runCheckpoints, writeIntents, failures } = f.database.authority;
+  const target = OnbaseTargetSchema.parse(source.output.value);
+  const file = join(f.admission.artifactRoot, `${target.document.sha256}.artifact`);
+  const original = readFileSync(file);
+  const altered = Buffer.from(original);
+  const last = altered.length - 1;
+  assert.ok(last >= 0);
+  altered.writeUInt8(altered.readUInt8(last) ^ 1, last);
+  assert.equal(altered.length, original.length);
+  const actions = () => f.filing.pages.flatMap(page => page.actions);
+  const before = actions();
+  if (problem === "missing") rmSync(file);
+  else writeFileSync(file, altered);
+  try {
+    using load = vi.spyOn(PDFDocument, "load");
+    const { outcome } = await f.raw.step(f.parentRun, signal());
+    assert.equal(outcome.state, "failed");
+    assert.equal(load.mock.calls.length, 0);
+    const failure = failures.listByRun(runId).find(row => row.nodeId === "source-page");
+    assert.equal(failure?.code, "ONBASE_IMPORT_UNPROVED");
+    assert.match(failure.summary, /restore access to the original PDF/iu);
+    assert.deepEqual(runCheckpoints.listByItem(workflow, itemId).filter(row => row.nodeId === "source-page"), [source]);
+    assert.deepEqual(writeIntents.listByRun(runId), []);
+    assert.deepEqual(actions(), before);
+    assert.equal(f.filing.imports(), 0);
+    assert.deepEqual(saves(f), [1, 1]);
+  } finally {
+    writeFileSync(file, original, { mode: 0o600 });
+  }
+  assert.equal(f.canonical.kernel.execute(f.runCommand("retry", f.current(runId))).state, "applied");
+  const recovered = await f.raw.step(f.parentRun, signal());
+  assert.equal(recovered.outcome.state, "done");
+  const { runId: recoveredId, attempt } = recovered.run.envelope;
+  const [reloaded] = runCheckpoints.listByRunNodeAttempt({ workflowId: workflow, itemId, runId: recoveredId, attempt, nodeId: "source-page" });
+  assert.deepEqual(reloaded?.output.value, target);
+  await finish(recovered, false);
+  assertFiledOnce(recoveredId);
+  assert.deepEqual(f.filing.saved().map(page => page.bytes), [Buffer.from(await extractOnbasePage(f.filing.bytes, target.sourcePage))]);
+});
 
 it("Not saved on a held Retry replacement without a Stop keeps the filing waiting while its new Import cannot start", async () => {
   const runId = await parkedFiling(false);
