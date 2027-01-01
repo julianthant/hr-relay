@@ -1,4 +1,6 @@
-import type { ActivityPopulationBrowseResult, ActivityPopulationSelection } from "../../models/dashboard/activity.js";
+import { canonicalJsonStringify } from "../../rules/validation/canonical-json.js";
+import type { ActivityClient } from "./activity-periods.js";
+import type { ActivityPopulationBrowse, ActivityPopulationBrowseResult, ActivityPopulationSelection } from "../../models/dashboard/activity.js";
 import { activityWorkflowLabel } from "../../rules/activity/activity-stats.js";
 import { isTerminalQueueStatus, UNAVAILABLE_WORKFLOW_LABEL, type QueueSurfaceWire } from "../../models/dashboard/projection.js";
 import { ERROR_CATALOG, ErrorCatalogCodeSchema } from "../../models/failures/error-catalog.js";
@@ -46,6 +48,7 @@ function requireSelection(current: ActivityBrowseRead["current"]): void {
 
 function selectedLogReads(client: ActivityBrowseClient, current: ActivityBrowseRead["current"]): Pick<ActivityBrowseClient, "runSection" | "runDetail"> {
   const owned = () => {
+    signal.throwIfAborted();
     requireSelection(current);
     return client;
   };
@@ -76,4 +79,46 @@ export async function projectActivityBrowse(client: ActivityBrowseClient, { sele
   const registration = selection.report.workflows.find(row => row.workflowId === workflowId)?.registration;
   return { state: "loaded", total: result.total, totalMatches: result.totalMatches, start: result.start, rows, run,
     workflowLabel: workflowId === undefined ? undefined : activityWorkflowLabel(registration) };
+}
+
+function reportContents({ report }: ActivityPopulationSelection) {
+  return canonicalJsonStringify({ ...report, generatedAt: null, snapshot: null });
+}
+
+function equivalentPopulation(previous: ActivityPopulationSelection, next: ActivityPopulationSelection) {
+  const before = previous.snapshot;
+  const after = next.snapshot;
+  return before.sourceIdentity === after.sourceIdentity && before.from === after.from && before.to === after.to
+    && after.authorityGeneration > before.authorityGeneration && after.token !== before.token
+    && before.populationDigest === after.populationDigest && reportContents(previous) === reportContents(next);
+}
+
+async function selectPopulation(client: ActivityClient, selection: ActivityPopulationSelection, browse: ActivityPopulationBrowse,
+  { signal, current }: { signal: AbortSignal; current: () => boolean }) {
+  try {
+    const { browse: result } = await client.readActivityPopulation(selection, browse, signal);
+    return { selection, browse: result };
+  } catch (error) {
+    if (!(error instanceof DashboardClientError) || error.kind !== "http" || error.status !== 409
+      || error.code !== "ACTIVITY_SNAPSHOT_STALE_OR_SELECTION_MISMATCH") throw error;
+    signal.throwIfAborted();
+    requireSelection(current);
+    const { from, to } = selection.snapshot;
+    const fresh = await client.activityPopulation(from, to, signal);
+    signal.throwIfAborted();
+    requireSelection(current);
+    if (!equivalentPopulation(selection, fresh)) throw error;
+    const { browse: result } = await client.readActivityPopulation(fresh, browse, signal);
+    return { selection: fresh, browse: result };
+  }
+}
+
+export async function readSelectedBrowse(client: ActivityClient, selection: ActivityPopulationSelection, browse: ActivityPopulationBrowse,
+  input: { signal: AbortSignal; current: () => boolean; sources: WorkflowSourcePolicy }) {
+  const read = await selectPopulation(client, selection, browse, input);
+  input.signal.throwIfAborted();
+  requireSelection(input.current);
+  if (read.browse === null) throw refused();
+  const data = await projectActivityBrowse(client, { ...input, selection: read.selection, result: read.browse }, input.signal);
+  return { selection: read.selection, data };
 }

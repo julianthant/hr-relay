@@ -1366,6 +1366,9 @@ Runs heading or the visible Logs region. Both targets show the keyboard focus ri
 When a population retry first reveals a retained Runs selection, focus stays on any control that
 remains mounted. If breadcrumbs replace the toolbar while focus is on one of its controls or in its
 workflow menu, focus moves to Analytics results. Tab can reach Search runs once the browse settles.
+When the server rejects a stale Runs or Logs selection, Analytics reads the same dates once.
+It resumes the current request only if the newer snapshot comes from the same source and matches
+the report contents and run population. A changed selection or a second refusal leaves Retry visible.
 A cold link to a Runs selection reveals the Analytics failure and Retry when its population read
 fails. The dependent browse waits for a population snapshot and the selection remains in the route.
 If a reset interrupts the first selected Runs or Logs read and the population refresh fails,

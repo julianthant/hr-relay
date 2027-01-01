@@ -6,9 +6,9 @@ import { canonicalJsonStringify } from "../../rules/validation/canonical-json.js
 import type { WorkflowSourcePolicy } from "../app/workflow-sources.js";
 import type { ActivityBrowse, ActivityDrilldownData } from "../surfaces/activity/activity-drilldown-model.js";
 import type { ActivityDateRange } from "../surfaces/activity/activity-model.js";
-import { activityFailureText, browseFailure, projectActivityBrowse, refused } from "./activity-browse.js";
+import { activityFailureText, browseFailure, readSelectedBrowse, refused } from "./activity-browse.js";
 import { rememberRefusal, retainedBrowse, sameBrowseSelection, type BrowseRequest, type SettledBrowse } from "./activity-browse-view-model.js";
-import { awaitsOpeningDay, freshPopulation, usePopulationRead, useActivityRead, useSlots, useAssistantUsage, useReportData,
+import { browseToken, retainPopulation, awaitsOpeningDay, freshPopulation, usePopulationRead, useActivityRead, useSlots, useAssistantUsage, useReportData,
   type Slot, type ActivityClient, type PeriodRequest } from "./activity-periods.js";
 import { systemClock } from "../../rules/time/clock.js";
 import { useDashboardCommandBinding } from "./client-context-model.js";
@@ -65,25 +65,17 @@ function useActivityRange(client: ActivityClient | undefined, range: Slot, openi
 }
 export type ActivityRange = ReturnType<typeof useActivityRange>;
 type Completed = { resource: SettingsRead<ActivityPopulationSelection>; selection: ActivityPopulationSelection; browse: Extract<ActivityDrilldownData, { state: "loaded" }> };
-type BrowseResult = { selection: ActivityPopulationSelection; data: ActivityDrilldownData };
-function expirePopulation(client: ActivityClient, owner: ActivityRange["owner"], rangeKey: string, selection: ActivityPopulationSelection): void {
-  const entry = keptActivityRanges.get(client, owner, rangeKey);
-  if (entry !== undefined && entry.value.selection === selection) {
-    keptActivityRanges.keep(client, owner, rangeKey, { ...entry, value: { ...entry.value, readAt: -Infinity } });
-  }
-}
 function useActivityBrowse(range: ActivityRange, browse: ActivityBrowse | null, sources: WorkflowSourcePolicy, attempt: number) {
   const { request, resource, base, selection, owner, rangeKey, reset, shown } = range;
   const { client, enabled } = request;
   const browseKey = canonicalJsonStringify(browse === null ? null : JSON.parse(JSON.stringify(browse)));
   const browseInput = useMemo(() => enabled && browseKey !== "null" ? ActivityPopulationBrowseSchema.safeParse(JSON.parse(browseKey)) : undefined, [enabled, browseKey]);
-  const { resource: browseResource, read: cachedBrowse } = useActivityRead<BrowseResult>(client,
-    `activity-browse:${reset}:${attempt}:${selection?.snapshot.token ?? "none"}:${sha256Hex(browseKey)}:${canonicalJsonStringify(sources)}`, "defer");
+  const token = browseToken(range);
+  const { resource: browseResource, read: cachedBrowse } = useActivityRead<Awaited<ReturnType<typeof readSelectedBrowse>>>(client,
+    `activity-browse:${reset}:${attempt}:${token ?? "none"}:${sha256Hex(browseKey)}:${canonicalJsonStringify(sources)}`, "defer");
   const browseRequest = useMemo<BrowseRequest>(() => ({ request, resource, selection, browse: browseKey, sources }), [request, resource, selection, browseKey, sources]);
   const [observed, setObserved] = useState<SettledBrowse>();
   const [refusal, setRefusal] = useState<SettledBrowse>();
-  const loaded = base.state === "loaded" && cachedBrowse.state === "loaded" && cachedBrowse.value.selection === selection;
-  const settled = loaded ? { request: browseRequest, result: cachedBrowse.value.data } : observed;
   useEffect(() => {
     if (!shown || base.state !== "loaded" || client === undefined || selection === undefined || browseInput?.success !== true) return;
     if (browseResource.snapshot().value?.selection === selection || browseResource.snapshot().state === "failed") return;
@@ -97,21 +89,25 @@ function useActivityBrowse(range: ActivityRange, browse: ActivityBrowse | null, 
     };
     const fail = (error: unknown) => {
       if (!current() || error instanceof SettingsReadSuperseded) return;
-      expirePopulation(client, owner, rangeKey, selection);
+      retainPopulation(client, { owner, rangeKey }, selection);
       settle(browseFailure(error));
     };
     queueMicrotask(() => {
       if (!current()) return;
-      void browseResource.read(async signal => {
-        const read = await client.readActivityPopulation(selection, browseInput.data, signal);
-        if (!current()) throw new SettingsReadSuperseded();
-        if (read.browse === null) throw refused();
-        const data = await projectActivityBrowse(client, { selection, result: read.browse, sources, current }, signal);
-        return { selection, data };
-      }, "DASHBOARD_READ_FAILED", undefined, { signal: controller.signal, current }).then(value => settle(value.data), fail);
+      const read = (signal: AbortSignal) => readSelectedBrowse(client, selection, browseInput.data, { signal, current, sources });
+      void browseResource.read(read, "DASHBOARD_READ_FAILED", undefined, { signal: controller.signal, current }).then(value => {
+        if (!current()) return;
+        settle(value.data);
+        if (value.selection !== selection && value.data.state === "loaded") {
+          retainPopulation(client, { owner, rangeKey }, selection, value.selection);
+          resource.accept(value.selection, { browseToken: token });
+        }
+      }, fail);
     });
     return () => controller.abort();
-  }, [base, client, selection, browseInput, browseRequest, sources, browseResource, owner, rangeKey, resource, reset, shown]);
+  }, [base, client, selection, browseInput, browseRequest, sources, browseResource, owner, rangeKey, resource, reset, shown, token]);
+  const loaded = base.state === "loaded" && cachedBrowse.state === "loaded" && cachedBrowse.value.selection === selection;
+  const settled = loaded ? { request: browseRequest, result: cachedBrowse.value.data } : observed;
   const retainedRefusal = refusal !== undefined && sameBrowseSelection(refusal.request, browseRequest) ? refusal.result : undefined;
   const currentFailure = useMemo(() => base.state === "loaded" && cachedBrowse.state === "failed"
     ? browseFailure(cachedBrowse.error) : undefined, [base.state, cachedBrowse]);
