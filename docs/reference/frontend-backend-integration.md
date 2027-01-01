@@ -792,9 +792,10 @@ and monotonic browser time. Terminal durations stop at `endedAt`. Missing timing
 
 - The clock, eligible five-minute idle refresh deadlines and pending pause, update or recovery
   checks run once a second while visible and immediately on return. Idle refresh waits for acknowledgment.
-- Assistant chats follow revision changes even when closed. Failed reads retry every two seconds
-  while open or following outstanding work. Otherwise they wait for opening or a new revision.
-  Missing runs get up to three checks. Hidden windows catch up on return. Pending replies check every 500 ms.
+- Assistant follows server revisions even with the panel closed. A visible conversation follows
+  queued replies every two seconds and direct progress every 500 ms. Opening Chat History or closing
+  the panel stops both timers. Failed reads retry after two seconds while the view is open.
+  Missing run links get up to three checks. Hidden windows catch up on return.
 - Sign-in keeps its own deadlines and one-second onboarding checks. Live streams reconnect on loss.
   Uncertain commands read back at 0, 250, 750 and 1,500 ms without repeating the write.
 - Other timers handle request limits, bounded retries, delayed edits and temporary UI states.

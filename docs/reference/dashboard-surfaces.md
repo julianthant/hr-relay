@@ -897,10 +897,12 @@ It clears the text unless the operator edited it or changed the ordered attachme
 the operator then reversed the edit. Refusals, reads in progress and file status changes do not
 count as edits. Each text edit saves the same text for the controller and the message box.
 Clearing the box after confirmation leaves the controller prompt intact.
-The open chat is read when the server reports a change to it, when the panel opens and when the window
-returns. While a reply waits, it is also read two seconds after the last read, even when the panel is
-closed. A started run whose link is not served yet is read up to three times that way. An idle chat has
-no timer, and a hidden window reads nothing.
+The selected conversation refreshes when it opens. While the conversation is visible, Relay checks
+a waiting queued reply two seconds after the last read and checks direct reply progress every half
+second. Closing the panel, opening Chat History or hiding the window stops those periodic checks.
+Chat History still receives updates to the list. A server change can refresh the selected chat even
+with the panel closed. Relay also checks up to three times for a started run whose link is missing.
+A hidden window defers those reads until it returns. An idle chat has no timer.
 The chat list, run notices and attention count are read when the server reports a change to any chat,
 when the panel opens and when the window returns with the panel open or a change waiting. Each window
 keeps its own open chat. If that chat was deleted, the window opens the last selected chat. The list
