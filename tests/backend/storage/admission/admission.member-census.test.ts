@@ -84,7 +84,7 @@ const STATICS = [
 const EXPORTS = [
   "ProfileFlatStoreMigrationError", "ReadLaneWriteRefusedError", "RuntimeAdmission",
   "acquireExclusiveRuntimeAdmission", "acquireInitialRuntimeAdmission", "acquireRecoveryRuntimeRestore",
-  "acquireSharedRuntimeAdmission",
+  "acquireSharedRuntimeAdmission", "acquireStoppedProfileControlUpgrade",
 ];
 
 function membersOf(kind: "accessor" | "method"): string[] {

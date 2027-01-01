@@ -407,7 +407,7 @@
     {
       "folder": "src/backend/storage/admission",
       "interfaces": ["src/backend/storage/admission/installation.ts"],
-      "private": ["src/backend/storage/admission/installation/{*/**,!(account-deletion-intent.ts|authority-restore-evidence.ts|authority-restore-lease.ts|control-files.ts|control-upgrade-archive.ts|control-upgrade-browser-json.ts|control-upgrade-files.ts|control-upgrade-receipt.ts|control-upgrade-source.ts|lease-custody.ts|locator-records.ts|profile-control-formats.ts|profile-login-journal.ts|profile-registry-evidence.ts|registry-file-witness.ts|root-ownership.ts)}"],
+      "private": ["src/backend/storage/admission/installation/{*/**,!(account-deletion-intent.ts|authority-restore-evidence.ts|authority-restore-lease.ts|control-files.ts|control-upgrade-archive.ts|control-upgrade-browser-json.ts|control-upgrade-files.ts|control-upgrade-receipt.ts|control-upgrade-source.ts|lease-custody.ts|locator-records.ts|profile-control-formats.ts|profile-login-journal.ts|profile-registry-evidence.ts|registry-file-witness.ts|root-ownership.ts|stopped-control-upgrade.ts)}"],
       "privateImporters": [
         "src/backend/storage/admission/flat-worker-custody.ts",
         "src/backend/storage/admission/installation-locator.ts",

@@ -15,7 +15,11 @@ import { createUpgrade, type AdmissionUpgrade } from "./admission/ready-upgrade.
 import { createStopped, type AdmissionStopped } from "./admission/derived-admissions.js";
 import { createCopies, verifiedCopy, type AdmissionCopies } from "./admission/verified-copy.js";
 import { acquireRecoveryRestore, createIssuers, type AdmissionIssuers } from "./admission/acquisition.js";
-import { acquireInstallation, assertInstallationLease, prepareStoppedProfileControlUpgrade, type AuthorityRestoreInput, type ExistingAuthorityEvidence, type InstallationLease, type ProfilePublicationRead, type RuntimeLocator, type RuntimePair } from "./installation.js";
+import {
+  acquireInstallation, assertInstallationLease, prepareStoppedProfileControlUpgrade,
+  type AuthorityRestoreInput, type ExistingAuthorityEvidence, type InstallationLease,
+  type ProfilePublicationRead, type RuntimeLocator, type RuntimePair,
+} from "./installation.js";
 import { openStoppedProfileControlUpgrade, type StoppedProfileControlUpgradeAdmission } from "./installation/stopped-control-upgrade.js";
 import type { OfflineMaintenanceOperation, RuntimeLifetimeLock, WorkerRuntimeLifetimeLock } from "./lifetime-lock.js";
 
