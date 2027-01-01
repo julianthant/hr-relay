@@ -50,7 +50,6 @@ export type LogEntry = Readonly<{
   captureFailure?: "pre-submit-failed" | "post-submit-unknown" | "post-submit-proved";
   tone?: "info" | "danger" | "positive";
   state?: "done" | "active" | "failed";
-  announce?: boolean;
 }> | Readonly<{
   kind: "decision";
   id: string;

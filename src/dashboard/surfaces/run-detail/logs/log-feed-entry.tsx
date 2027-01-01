@@ -29,7 +29,7 @@ function TimedRow({ time, children }: { time: string; children: ReactNode }) {
 
 function logNote(entry: EntryOf<"note">) {
   const Icon = entry.state === undefined ? undefined : STEP_STATE_ICON[entry.state];
-  return <NoteLine message={entry.message} tone={entry.tone} announce={entry.announce} announceKey={entry.id}
+  return <NoteLine message={entry.message} tone={entry.tone}
     icon={Icon === undefined ? undefined : <Icon aria-hidden className="size-3.5 self-start translate-y-0.5" />} />;
 }
 
