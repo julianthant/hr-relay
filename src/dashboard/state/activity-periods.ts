@@ -46,8 +46,8 @@ export function useActivityRead<Value>(client: ActivityClient | undefined, name:
   return { resource, read: useSyncExternalStore(resource.subscribe, resource.snapshot, resource.snapshot), reset: resource.stale() };
 }
 type KeptPopulation = NonNullable<ReturnType<typeof keptActivityRanges.get>>["value"];
-export function freshPopulation(kept: KeptPopulation | undefined, version: number): kept is KeptPopulation {
-  return kept !== undefined && kept.readVersion === version && systemClock.monotonicMs() - kept.readAt < kept.lifetimeMs;
+export function freshPopulation(kept: KeptPopulation | undefined, version: number, reset: number): kept is KeptPopulation {
+  return kept !== undefined && kept.reset === reset && kept.readVersion === version && systemClock.monotonicMs() - kept.readAt < kept.lifetimeMs;
 }
 
 type PopulationRequest = ActivityDateRange & { enabled: boolean; client: ActivityClient | undefined };
@@ -60,13 +60,13 @@ export function usePopulationRead(request: PopulationRequest, owner: readonly un
     const kept = enabled && client ? keptActivityRanges.get(client, owner, rangeKey)?.value : undefined;
     const revision = kept?.revision ?? { from, to, version: 0 };
     const retained = resource.snapshot();
-    const ready = freshPopulation(kept, revision.version) && kept.selection === retained.value;
+    const ready = retained.state === "loaded" && freshPopulation(kept, revision.version, resource.stale()) && kept.selection === retained.value;
     return { revision, stale: ready ? undefined : retained };
   }, [client, enabled, owner, rangeKey, from, to, resource]);
   const withheld = stale?.value && (stale === read || read.state !== "loaded" && read.value === stale.value);
   const base = withheld && read.state !== "failed"
     ? { state: "loading" as const, value: undefined, refusal: read.state === "loading" ? read.refusal : undefined } : read;
-  return { resource, base, reset, rangeKey, revision, selection: enabled && !withheld ? read.value : undefined };
+  return { resource, base, reset, rangeKey, revision, withheld: !!withheld, selection: enabled ? read.value : undefined };
 }
 
 function isRefused(read: RetainedRead<unknown>) {
@@ -118,7 +118,7 @@ export function useAssistantUsage(client: ActivityClient | undefined, range?: Pe
   const summary = useSummary(client, separate);
   const result = shared ? {
     failed: !client || !!shared.refusal, reading: populationReading(shared), owner: shared.resource,
-    assistant: shared.selection && !shared.refusal ? projectAssistantUsage(shared.selection.report) : undefined,
+    assistant: shared.selection && !shared.withheld && !shared.refusal ? projectAssistantUsage(shared.selection.report) : undefined,
   } : summary;
   return { ...result, usage: range && result.assistant ? { range, assistant: result.assistant } : undefined };
 }
@@ -140,7 +140,9 @@ export function useReportData(range: ActivityRange, history?: ActivityPopulation
   if (next !== last) setLast(next);
   const displayed = current ?? held?.selection;
   const projected = useMemo(() => displayed && projectActivityPopulation(displayed), [displayed]);
-  return { data: activityData(range, projected, summary), owner: range.resource, reading: populationReading(range), blocked: range.base.state !== "loaded" };
+  const data = activityData(range, projected, summary);
+  const screenData = range.withheld ? activityData(range, undefined, summary) : data;
+  return { data, screenData, owner: range.resource, reading: populationReading(range), blocked: range.base.state !== "loaded" };
 }
 function activityData(range: ActivityRange, projected: ReturnType<typeof projectActivityPopulation> | undefined, summary: boolean): ActivityViewState {
   const { refusal, request: { client, enabled } } = range;

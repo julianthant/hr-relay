@@ -224,7 +224,7 @@ it.each(["pending", "failed"] as const)("holds only the default dates while the 
   }
 }, 180_000);
 
-async function routedAnalytics(view: ViewRoute, refuseMonth = false, initialCheck?: "pending" | "failed", pending?: Promise<void>) {
+async function routedAnalytics(view: ViewRoute, refuseMonth = false, initialCheck?: "pending" | "failed", pending?: () => Promise<Response | void>) {
   const relay = await world.open(undefined, "2026-03-10T06:59:00.000Z");
   const reads: string[] = [];
   const client = createDashboardClient({ baseUrl: relay.origin, fetchImpl: async (url, init) => {
@@ -232,7 +232,10 @@ async function routedAnalytics(view: ViewRoute, refuseMonth = false, initialChec
     if (pathname.startsWith("/api/v1/reports/activity")) {
       const from = searchParams.get("from");
       reads.push([pathname.split("/").at(-1), from, searchParams.get("to")].join(" "));
-      if (pending && reads.length > 1) await pending;
+      if (pending && reads.length > 1) {
+        const response = await pending();
+        if (response) return response;
+      }
       if (refuseMonth && from === "2026-02-08") {
         refuseMonth = false;
         return Response.json({}, { status: 503 });
@@ -385,7 +388,7 @@ it("retries a distinct Assistant summary without reading either population again
 it("withholds the shared week on the first commit after runs change while Analytics is closed", async () => {
   const release = Promise.withResolvers<void>();
   try {
-    const { relay, reads, client, mount } = await routedAnalytics({}, false, undefined, release.promise);
+    const { relay, reads, client, mount } = await routedAnalytics({}, false, undefined, () => release.promise);
     await relay.waitFor(() => section("Assistant").textContent?.includes("No assistant use") || undefined, "initial week");
     await screen.dispose();
     await act(async () => changeRunData(client, "2026-03-09"));
@@ -403,6 +406,42 @@ it("withholds the shared week on the first commit after runs change while Analyt
     release.resolve();
     await relay.waitFor(() => section("Assistant").textContent?.includes("No assistant use") || undefined, "fresh week");
     assert.deepEqual(reads, [weekRead, weekRead]);
+    assert.equal(relay.stored.writeIntents(), 0);
+  } finally {
+    release.resolve();
+    await screen.dispose();
+  }
+}, 180_000);
+
+it("hides a cancelled reset on reopen through refusal until a new read confirms the week", async () => {
+  const release = Promise.withResolvers<void>();
+  try {
+    const { relay, reads, client, mount } = await routedAnalytics({}, false, undefined, async () => {
+      await release.promise;
+      return reads.length === 3 ? Response.json({}, { status: 503 }) : undefined;
+    });
+    const loaded = () => section("Assistant").textContent?.includes("No assistant use") || undefined;
+    await relay.waitFor(loaded, "initial week");
+    await act(async () => dropKeptResults(client));
+    await relay.waitFor(() => reads.length === 2 || undefined, "reset read");
+    await screen.dispose();
+    const frames: string[] = [];
+    let confirmed = false;
+    await mount(() => {
+      if (confirmed) return;
+      frames.push(document.body.textContent ?? "");
+      assert.ok(!buttonsIn(document).some(button => button.textContent === "Export" && button.getAttribute("aria-disabled") === null));
+    });
+    await relay.waitFor(() => reads.length === 3 || undefined, "replacement after cancellation");
+    release.resolve();
+    const retry = await relay.waitFor(() => buttonsIn(section("Runs history")).find(button => button.textContent === "Retry"), "week refusal");
+    assert.ok(frames.length);
+    for (const frame of frames) assert.doesNotMatch(frame, /No runs in this period|No finished runs|No assistant use/u);
+    confirmed = true;
+    assert.ok(retry);
+    await act(async () => retry.click());
+    await relay.waitFor(loaded, "confirmed week");
+    assert.deepEqual(reads, [weekRead, weekRead, weekRead, weekRead]);
     assert.equal(relay.stored.writeIntents(), 0);
   } finally {
     release.resolve();

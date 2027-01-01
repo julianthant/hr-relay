@@ -27,7 +27,7 @@ function useActivityRange(client: ActivityClient | undefined, range: Slot) {
   const request = useMemo(() => ({ client, from: range.from, to: range.to, enabled }), [client, range.from, range.to, enabled]);
   const activeClient = enabled ? client : undefined;
   const owner = useActivityOwner(client);
-  const { resource, base, reset, rangeKey, revision, selection } = usePopulationRead(request, owner);
+  const { resource, base, reset, rangeKey, revision, selection, withheld } = usePopulationRead(request, owner);
   const subscribe = useCallback((listener: () => void) => activeClient === undefined ? () => undefined : subscribeRunData(activeClient, revision, () => {
     resource.invalidate();
     listener();
@@ -38,11 +38,12 @@ function useActivityRange(client: ActivityClient | undefined, range: Slot) {
   useEffect(() => {
     if (activeClient === undefined) return;
     const kept = keptActivityRanges.get(activeClient, owner, rangeKey)?.value;
-    if (freshPopulation(kept, version)) {
-      if (resource.snapshot().value !== kept.selection) resource.accept(kept.selection);
+    const snapshot = resource.snapshot();
+    if (freshPopulation(kept, version, reset) && (snapshot.state === "idle" || snapshot.state === "loaded")) {
+      if (snapshot.value !== kept.selection) resource.accept(kept.selection);
       return;
     }
-    const state = resource.snapshot().state;
+    const { state } = snapshot;
     if (state === "loaded" || state === "failed") return resource.invalidate();
     if (!shown) return;
     const controller = new AbortController();
@@ -52,13 +53,13 @@ function useActivityRange(client: ActivityClient | undefined, range: Slot) {
       const readAt = systemClock.monotonicMs();
       void resource.read(signal => activeClient.activityPopulation(request.from, request.to, signal), "DASHBOARD_READ_FAILED", undefined, { signal: controller.signal, current }).then(next => {
         if (!current()) return;
-        keptActivityRanges.keep(activeClient, owner, rangeKey, { value: { selection: next, revision, readVersion: version, readAt,
+        keptActivityRanges.keep(activeClient, owner, rangeKey, { value: { selection: next, revision, reset, readVersion: version, readAt,
           lifetimeMs: Date.parse(next.snapshot.expiresAt) - Date.parse(next.snapshot.generatedAt) }, at: version });
       }, () => resource.snapshot());
     });
     return () => controller.abort();
   }, [activeClient, request, resource, revision, version, owner, rangeKey, attempt, reset, shown]);
-  return { request, resource, base, selection, owner, rangeKey, reset, refusal, shown };
+  return { request, resource, base, selection, withheld, owner, rangeKey, reset, refusal, shown };
 }
 export type ActivityRange = ReturnType<typeof useActivityRange>;
 
@@ -184,6 +185,6 @@ export function useActivityWiring(client: ActivityClient | undefined, range: Act
   const history = !state.invalidBrowse && !view.loaded ? pairHistory : undefined;
   const exportCsv = useActivityExport(activityRange, state.blocked);
   const report = useReportData(activityRange, history?.selection, browse === null);
-  return { ...report, workflows, assistant, browse: browseData(view, state, history), authoritativeBrowse: true, pending: state.pending,
+  return { ...report, workflows: { ...workflows, data: workflows.screenData }, assistant, browse: browseData(view, state, history), authoritativeBrowse: true, pending: state.pending,
     exportReady: !state.blocked && enabled, notice: activityNotice(activityRange, view, state, history), exportCsv };
 }

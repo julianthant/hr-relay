@@ -19,9 +19,9 @@ function exportFailureText(error: unknown): string {
 }
 
 export interface ActivityReportWiring {
-  readonly data: ActivityViewState; readonly browse?: ActivityDrilldownData; readonly pending: boolean; readonly reading?: boolean; readonly exportReady: boolean; readonly notice: string;
+  readonly screenData?: ActivityViewState; readonly data: ActivityViewState; readonly browse?: ActivityDrilldownData; readonly pending: boolean; readonly reading?: boolean; readonly exportReady: boolean; readonly notice: string;
   readonly owner?: object;
-  readonly workflows?: Omit<ReturnType<typeof useActivityWiring>["workflows"], "owner"> & { owner?: object };
+  readonly workflows?: Omit<ReturnType<typeof useActivityWiring>["workflows"], "owner" | "screenData"> & { owner?: object };
   readonly assistant?: ReturnType<typeof useActivityWiring>["assistant"] | ActivityReportWiring["workflows"];
   readonly authoritativeBrowse?: boolean;
   readonly exportCsv: (signal?: AbortSignal) => ReturnType<ActivityClient["exportActivityPopulationCsv"]>;
@@ -100,7 +100,7 @@ export function ActivityReport({ range, onRange, routed = false, hold, client, t
     workflows: { ...periodFor("Workflows", periods.workflows), result: wire.workflows, onSelection: select("Workflows") },
     assistant: { ...periodFor("Assistant", periods.assistant), result: wire.assistant },
   };
-  return <ActivityView data={resolved.refusal ? badRange : wire.data} onRetry={period.onRetry} period={period}
+  return <ActivityView data={resolved.refusal ? badRange : wire.screenData ?? wire.data} onRetry={period.onRetry} period={period}
     browsing={{ selection, onSelection: select("Runs"), browse: currentBrowse(wire), owner: scope }}
     pending={wire.pending} reading={wire.reading} blocked={!wire.exportReady}
     onExport={wire.exportReady ? onExport : undefined}

@@ -261,7 +261,10 @@ backend paths are connected to that preview.
 Runs and Workflows each keep one population active and share it for equal dates. Assistant
 reuses a matching population. For distinct dates, Assistant reads only the summary and
 refreshes it when Analytics reopens. Runs and Logs drilldowns keep only the originating
-population and its selected browse active. Date checks,
+population and its selected browse active. On reopen, Analytics shows retained totals only
+when the owner, run revision, invalidation counter and snapshot lifetime still match.
+A cancelled refresh or a failed replacement keeps stale figures and actions hidden.
+Date checks,
 visibility and run changes apply to each requested interval. A refused interval clears its
 own results. Retry refreshes the affected interval. CSV uses the Runs population token and
 its exact bounds.
