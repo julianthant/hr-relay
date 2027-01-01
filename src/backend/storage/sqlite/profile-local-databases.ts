@@ -1,6 +1,6 @@
 import { TimelinePageRequestSchema, timelineAppendContent, type TimelineEventRecord } from "../../../models/events/timeline.js";
 import { canonicalJsonStringify } from "../../../rules/validation/canonical-json.js";
-import { assertSameClientDebugReport, LogAppendRefusalSchema, DebugTimelineAppendSchema, isLiveRunNote, LOG_BATCH_SIZE, type LogAppendResult, type DebugTimelineAppend, type LogMutation } from "../events/log-mutations.js";
+import { assertSameClientDebugReport, DebugTimelineAppendSchema, isLiveRunNote, LOG_BATCH_SIZE, type LogAppendResult, type DebugTimelineAppend, type LogMutation } from "../events/log-mutations.js";
 import { debugEventFromRow, timelineEventColumns, timelineEventFromRow } from "./timeline-repository.js";
 import { existingDatabaseLocation, readIntPragma } from "./authority-connection.js";
 import { requireTimelineRunOwner, runRecordFromRow } from "./run-record-row.js";
@@ -17,7 +17,7 @@ import { workerBootstrapEnvironment } from "../../../models/config/secrets.js";
 import { DatabaseSync } from "node:sqlite";
 import { z } from "zod";
 import { ProfileDatabaseBindingSchema, type ProfileDatabaseBinding } from "../../../models/profiles/profile.js";
-import { appendNext, inTransaction, LogPositionSchema, LogStateSchema, pruneDebug, pruneTimeline, purgeDeletedRuns,
+import { appendNext, appendOutcome, inTransaction, LogPositionSchema, LogStateSchema, pruneDebug, pruneTimeline, purgeDeletedRuns,
   loggedRunEvidence, purgeLogRuns, reconcileHistory, replayRunEvidence, rowKeySchema, writeLogBatch } from "./log-database-reconcile.js";
 import { requireDatabaseSourcePath } from "./recovery-admission.js";
 import { outermostOperationProof } from "../configuration/credential-safe-file.js";
@@ -632,28 +632,27 @@ function unpinnedDebugBytes(db: DatabaseSync): number {
   return bytes;
 }
 
-function requireLogStateSchema(state: DatabaseSync, stoppedUpgrade: boolean): void {
+function requireLogStateBinding(state: DatabaseSync, stoppedUpgrade: boolean, expected?: z.infer<typeof bindingSchema>) {
   const version = pragmaInteger(state, "user_version");
   const predecessor = stoppedUpgrade && isUpgradeableAuthoritySchemaVersion(version) && version >= LOG_DATABASE_CUTOVER_AUTHORITY_SCHEMA_VERSION;
   if (pragmaInteger(state, "application_id") !== AUTHORITY_APPLICATION_ID
     || (version !== CURRENT_AUTHORITY_SCHEMA_VERSION && !predecessor)
     || state.prepare("SELECT schema_version FROM database_states WHERE id=1").get()?.schema_version !== version) throw new Error("log-database-state-schema-mismatch");
+  const binding = bindingSchema.parse(state.prepare("SELECT installation_id,profile_id FROM database_states WHERE id=1").get());
+  if (expected && (journalMode(state) !== "wal" || binding.installation_id !== expected.installation_id
+    || binding.profile_id !== expected.profile_id)) throw new Error("log-prune-authority-mismatch");
+  return binding;
 }
 
-function appendOutcome(append: () => LogAppendResult): LogAppendResult {
-  try { return append(); }
-  catch (error) {
-    const refusal = LogAppendRefusalSchema.safeParse(error instanceof Error ? error.message : undefined);
-    if (refusal.success) return refusal.data;
-    throw error;
-  }
-}
+const writeBatch = (db: DatabaseSync, write: () => void, protect?: (commit: () => void) => void) =>
+  inTransaction(db, "BEGIN IMMEDIATE", write, protect);
 
 export function openLogDatabases(statePath: string, root: string, mode: "existing" | "initialize" | "live" | "stopped-upgrade" = "existing") {
   if (mode === "live" && isMainThread) throw new Error("debug-log-writer-thread-required");
   const directory = fileStatus(root);
   if (!directory.isDirectory() || privatePathRejects(root, directory, "owner")) throw new Error("log-database-root-unsafe");
   validateFile(statePath, true);
+  const identity = fileStatus(statePath);
   const state = openReadOnlyDatabase(statePath, 5000);
   const opened: Sidecar[] = [];
   const close = () => {
@@ -664,8 +663,9 @@ export function openLogDatabases(statePath: string, root: string, mode: "existin
     if (errors.length) throw new AggregateError(errors, "log-database-close-failed");
   };
   try {
-    requireLogStateSchema(state, mode === "stopped-upgrade");
-    const binding = bindingSchema.parse(state.prepare("SELECT installation_id,profile_id FROM database_states WHERE id=1").get());
+    const binding = requireLogStateBinding(state, mode === "stopped-upgrade");
+    const authority = { path: statePath, identity, validateFile, writeBatch,
+      verify: (locked: DatabaseSync) => requireLogStateBinding(locked, mode === "stopped-upgrade", binding) };
     const archivePath = historyArchivePath(root);
     const archive = fileStatus(archivePath, true);
     const archiveIdentity = archive === undefined ? "" : `${archive.dev}:${archive.ino}:${fileModified(archive)}:${archive.size}`;
@@ -722,11 +722,11 @@ export function openLogDatabases(statePath: string, root: string, mode: "existin
         const timelineEntries = [...mutations.entries()].filter(([, mutation]) => mutation.kind !== "append" || mutation.record.payload.kind !== "debug");
         const debugEntries = [...mutations.entries()].filter(([, mutation]) => mutation.kind !== "append" || mutation.record.payload.kind === "debug");
         let pruneDeferred = false;
-        const writeBatch = (sidecar: Sidecar, write: () => void) => {
-          if (writeLogBatch(mutations, () => inTransaction(sidecar.db, "BEGIN IMMEDIATE", write)) === "deferred") pruneDeferred = true;
+        const applyBatch = (sidecar: Sidecar, write: (owners: Set<string>) => void) => {
+          if (writeLogBatch(mutations, sidecar.db, authority, write) === "deferred") pruneDeferred = true;
         };
         const writeLogs = () => {
-          if (timelineEntries.length > 0) writeBatch(timelineLog, () => {
+          if (timelineEntries.length > 0) applyBatch(timelineLog, owners => {
             for (const [index, mutation] of timelineEntries) {
               if (mutation.kind === "append") results[index] = appendOutcome(() => {
                 const { scope } = mutation.record;
@@ -739,18 +739,18 @@ export function openLogDatabases(statePath: string, root: string, mode: "existin
                 return appended.state;
               });
               else if (mutation.kind === "prune") {
-                if (mutation.timelineBefore !== undefined) pruneTimeline(state, timelineLog, mutation.timelineBefore);
+                if (mutation.timelineBefore !== undefined) pruneTimeline(state, timelineLog, mutation.timelineBefore).forEach(id => owners.add(id));
               } else purgeLogRuns(timelineLog, mutation.runIds);
             }
           });
-          if (debugEntries.length > 0) writeBatch(dashboardLog, () => {
+          if (debugEntries.length > 0) applyBatch(dashboardLog, owners => {
             for (const [index, mutation] of debugEntries) {
               if (mutation.kind === "append") results[index] = appendOutcome(() => {
                 const appended = appendDebug(DebugTimelineAppendSchema.parse(mutation.record));
                 return appended === "budget-full" ? appended : appended.state;
               });
               else if (mutation.kind === "prune") {
-                if (mutation.debugBefore !== undefined) pruneDebug(state, dashboardLog, mutation.debugBefore);
+                if (mutation.debugBefore !== undefined) pruneDebug(state, dashboardLog, mutation.debugBefore).forEach(id => owners.add(id));
               } else for (const runId of mutation.runIds) dashboardLog.removeRun.run(runId);
             }
           });

@@ -384,6 +384,30 @@ it("admits stopped profile reads, backup, repair, and protected settings only fr
   } finally { await fixture.close(); }
 });
 
+it("refuses a changed flat schema and releases stopped custody before backup census", async () => {
+  const workspace = realpathSync(mkdtempSync(join(tmpdir(), "stopped-flat-schema-")));
+  const lifetime = await RuntimeLifetimeLock.acquire(0);
+  try {
+    adoptFlatStore(workspace, lifetime).release();
+    const machine = RuntimeAdmission.issue.acquireStoppedMachineControlMaintenance(workspace, lifetime);
+    try {
+      const path = join(machine.stateRoot, "state.db");
+      const db = new DatabaseSync(path);
+      try { db.exec("PRAGMA user_version=7"); }
+      finally { db.close(); }
+      const before = readFileSync(path);
+      await assert.rejects(machine.stopped.forStoppedFlatBackup(), { message: "flat-backup-schema-refused" });
+      assert.deepEqual(readFileSync(path), before);
+      assert.equal(existsSync(join(workspace, ".tracker", "control", "storage-backups")), false);
+      assert.throws(() => machine.assertLive(), { message: releasedAdmission });
+      RuntimeAdmission.issue.acquireStoppedMachineControlMaintenance(workspace, lifetime).release();
+    } finally { machine.release(); }
+  } finally {
+    await lifetime.close();
+    rmSync(workspace, { recursive: true, force: true });
+  }
+});
+
 it("grants the flat archive and clean-start calls only to stopped machine custody", async () => {
   const workspace = realpathSync(mkdtempSync(join(tmpdir(), "stopped-flat-scope-")));
   const lifetime = await RuntimeLifetimeLock.acquire(0);

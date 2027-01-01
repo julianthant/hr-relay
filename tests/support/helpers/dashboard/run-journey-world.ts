@@ -101,19 +101,19 @@ function clientForWindow(origin: string) {
   } });
 }
 
-export function createRunJourneyWorld() {
+export function createRunJourneyWorld(workflowFixture?: "synthetic-onboarding") {
   const cleanups: (() => Promise<void> | void)[] = [];
   const screen = createDashboardAppMount();
   runFilesInTurn();
   Element.prototype.scrollTo = () => undefined;
   Element.prototype.scrollIntoView = () => undefined;
 
-  async function open(fault?: "fail-run-insert" | "refuse-retry", capturedAt?: string) {
+  async function open(fault?: "fail-run-insert" | "refuse-retry" | "assistant-models", capturedAt?: string) {
     vi.stubGlobal("IntersectionObserver", class {
       observe() {}
       disconnect() {}
     });
-    const dashboard = await startDashboardJourneyProcess(cleanups, fault, capturedAt);
+    const dashboard = await startDashboardJourneyProcess(cleanups, fault, capturedAt, workflowFixture);
     const { origin } = dashboard;
     let shown: Readonly<{ client: DashboardClient; runId: string }> | undefined;
     const diagnostics = () => JSON.stringify({ screen: document.body.textContent, runs: dashboard.stored.runs(), failures: dashboard.stored.failures(), parkedWrites: dashboard.stored.parkedWrites(),

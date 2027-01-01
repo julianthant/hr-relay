@@ -1,11 +1,12 @@
 import { TimelineEventRecordSchema, timelineAppendContent, type TimelineAppend, type TimelineEventRecord } from "../../../models/events/timeline.js";
 import { canonicalJsonStringify } from "../../../rules/validation/canonical-json.js";
 import { deriveStableUuid } from "../../../rules/identity/stable-uuid.js";
-import type { DatabaseSync } from "node:sqlite";
+import { DatabaseSync } from "node:sqlite";
 import { z } from "zod";
 import { RUN_EVIDENCE_SQL, timelineEventFromRow } from "./timeline-repository.js";
-import type { LogMutation } from "../events/log-mutations.js";
-import { readIntPragma } from "./authority-connection.js";
+import { LogAppendRefusalSchema, type LogAppendResult, type LogMutation } from "../events/log-mutations.js";
+import { fileStatus } from "../file-identity.js";
+import { existingDatabaseLocation, readIntPragma } from "./authority-connection.js";
 import type { Sidecar } from "./profile-local-databases.js";
 
 export const LogPositionSchema = z.strictObject({ cursor: z.number().int().nonnegative() });
@@ -14,13 +15,20 @@ const HistoryThroughSchema = z.strictObject({ history_through: z.number().int().
 const OwnerIdSchema = z.string();
 export const rowKeySchema = z.strictObject({ cursor: z.number().int().positive(), id: z.uuid(), payload_json: z.string() });
 
-export function inTransaction<T>(db: DatabaseSync, begin: "BEGIN" | "BEGIN IMMEDIATE", work: () => T): T {
+export function inTransaction<T>(db: DatabaseSync, begin: "BEGIN" | "BEGIN IMMEDIATE", work: () => T, protect?: (commit: () => void) => void): T {
   db.exec(begin);
+  let committed = false;
+  const commit = () => {
+    db.exec("COMMIT");
+    committed = true;
+  };
   try {
     const result = work();
-    db.exec("COMMIT");
+    if (protect) protect(commit);
+    else commit();
     return result;
   } catch (error) {
+    if (committed) throw error;
     try { db.exec("ROLLBACK"); }
     catch (rollback) { throw new AggregateError([error, rollback], "log-database-rollback-failed", { cause: rollback }); }
     throw error;
@@ -109,12 +117,69 @@ export function purgeLogRuns(sidecar: Sidecar, runIds: readonly string[]): void 
   }
 }
 
-class PruneOwnerChanged extends Error {}
-
-export function writeLogBatch(mutations: readonly LogMutation[], commit: () => void) {
-  try { commit(); }
+export function appendOutcome(append: () => LogAppendResult): LogAppendResult {
+  try { return append(); }
   catch (error) {
-    if (!(error instanceof PruneOwnerChanged) || mutations.some(mutation => mutation.kind !== "prune")) throw error;
+    const refusal = LogAppendRefusalSchema.safeParse(error instanceof Error ? error.message : undefined);
+    if (refusal.success) return refusal.data;
+    throw error;
+  }
+}
+
+class PruneDeferred extends Error {}
+
+type PruneAuthority = Readonly<{
+  path: string;
+  identity: Readonly<{ dev: number | bigint; ino: number | bigint }>;
+  validateFile: (path: string, required: boolean) => boolean;
+  verify: (state: DatabaseSync) => void;
+  writeBatch: (db: DatabaseSync, write: () => void, protect?: (commit: () => void) => void) => void;
+}>;
+
+function assertPrunePath({ path, identity, validateFile }: PruneAuthority) {
+  validateFile(path, true);
+  for (const suffix of ["-wal", "-shm", "-journal"]) validateFile(path + suffix, false);
+  const current = fileStatus(path);
+  if (current.dev !== identity.dev || current.ino !== identity.ino) throw new Error("log-prune-authority-mismatch");
+}
+
+const terminalOwners = (state: DatabaseSync) => state.prepare(`SELECT runs.id FROM json_each(?) ids CROSS JOIN main.runs
+  WHERE runs.id=ids.value AND runs.state='terminal' AND json_extract(runs.lifecycle_json,'$.lifecycle.state')='terminal'`);
+
+function confirmOwners(terminal: ReturnType<typeof terminalOwners>, owners: readonly string[]) {
+  const confirmed = terminal.all(JSON.stringify(owners));
+  if (confirmed.length !== owners.length) throw new PruneDeferred("log-prune-owner-changed");
+}
+
+function commitPrune(authority: PruneAuthority, owners: Set<string>, commit: () => void, pruneOnly: boolean) {
+  if (!owners.size) return commit();
+  assertPrunePath(authority);
+  using state = new DatabaseSync(existingDatabaseLocation(authority.path), {
+    timeout: 0, enableDoubleQuotedStringLiterals: false, allowExtension: false, defensive: true,
+  });
+  let acquired = false;
+  try {
+    authority.writeBatch(state, () => {
+      acquired = true;
+      assertPrunePath(authority);
+      authority.verify(state);
+      confirmOwners(terminalOwners(state), [...owners]);
+      commit();
+    });
+  } catch (error) {
+    if (!acquired && pruneOnly && error instanceof Error && "errcode" in error && error.errcode === 5) {
+      throw new PruneDeferred("log-prune-authority-busy", { cause: error });
+    }
+    throw error;
+  }
+}
+
+export function writeLogBatch(mutations: readonly LogMutation[], db: DatabaseSync, authority: PruneAuthority, write: (owners: Set<string>) => void) {
+  const owners = new Set<string>();
+  const pruneOnly = mutations.every(mutation => mutation.kind === "prune");
+  try { authority.writeBatch(db, () => write(owners), commit => commitPrune(authority, owners, commit, pruneOnly)); }
+  catch (error) {
+    if (!(error instanceof PruneDeferred) || !pruneOnly) throw error;
     return "deferred";
   }
   return "committed";
@@ -122,11 +187,7 @@ export function writeLogBatch(mutations: readonly LogMutation[], commit: () => v
 
 function pruneTerminalRuns(state: DatabaseSync, db: DatabaseSync, remove: () => void) {
   const owners = new Map<string, boolean>();
-  const lookup = () => ({
-    version: readIntPragma(state, "data_version"),
-    terminal: state.prepare(`SELECT runs.id FROM json_each(?) ids CROSS JOIN main.runs
-      WHERE runs.id=ids.value AND runs.state='terminal' AND json_extract(runs.lifecycle_json,'$.lifecycle.state')='terminal'`),
-  });
+  const lookup = () => ({ version: readIntPragma(state, "data_version"), terminal: terminalOwners(state) });
   let check: ReturnType<typeof lookup> | undefined;
   db.function("terminal_owner", { directOnly: true }, value => {
     if (value === null) return 1;
@@ -139,10 +200,9 @@ function pruneTerminalRuns(state: DatabaseSync, db: DatabaseSync, remove: () => 
   });
   try {
     remove();
-    if (check === undefined || check.version === readIntPragma(state, "data_version")) return;
     const deleted = [...owners].filter(([, terminal]) => terminal).map(([id]) => id);
-    const confirmed = check.terminal.all(JSON.stringify(deleted));
-    if (confirmed.length !== deleted.length) throw new PruneOwnerChanged("log-prune-owner-changed");
+    if (check && check.version !== readIntPragma(state, "data_version")) confirmOwners(check.terminal, deleted);
+    return deleted;
   } finally {
     owners.clear();
     check = undefined;
@@ -150,7 +210,7 @@ function pruneTerminalRuns(state: DatabaseSync, db: DatabaseSync, remove: () => 
 }
 
 export const pruneTimeline = (state: DatabaseSync, timelineLog: Sidecar, before: string) => {
-  pruneTerminalRuns(state, timelineLog.db, () => {
+  return pruneTerminalRuns(state, timelineLog.db, () => {
     const { history_through: through } = HistoryThroughSchema.parse(timelineLog.db.prepare("SELECT history_through FROM log_position WHERE id=1").get());
     timelineLog.db.exec(`CREATE TEMP TRIGGER remember_expired_run_evidence AFTER DELETE ON main.timeline_events
       WHEN (SELECT ${RUN_EVIDENCE_SQL} FROM (SELECT OLD.kind AS kind, OLD.payload_json AS payload_json))
@@ -184,7 +244,7 @@ export const pruneTimeline = (state: DatabaseSync, timelineLog: Sidecar, before:
   });
 };
 export const pruneDebug = (state: DatabaseSync, dashboardLog: Sidecar, before: string) => {
-  pruneTerminalRuns(state, dashboardLog.db, () => {
+  return pruneTerminalRuns(state, dashboardLog.db, () => {
     dashboardLog.db.prepare(`WITH sse_expiry AS MATERIALIZED (
         SELECT cursor, min(pinned = 0) OVER stream AND max(retention_date) OVER stream < ?1 AS expires
         FROM debug_events WHERE json_extract(payload_json,'$.payload.event.category') = 'sse'

@@ -8,7 +8,7 @@ import { JOURNEY_HIRE_EMAIL, JOURNEY_NAMESAKE } from "../../../../support/helper
 const TRANSACTION = "T009000001";
 const HIRE_ROW = [JOURNEY_HIRE_EMAIL, "Fixture Marie Hire", "Fix Hire", null, null];
 const SECOND_ROW = [JOURNEY_HIRE_EMAIL, "Second Hire", null, null, null];
-const world = createRunJourneyWorld();
+const world = createRunJourneyWorld("synthetic-onboarding");
 afterEach(world.cleanup, 60_000);
 
 const card = (title: string) => () => document.querySelector<HTMLFormElement>(`[data-decision-state="review"] form[aria-label="${title}"]`);

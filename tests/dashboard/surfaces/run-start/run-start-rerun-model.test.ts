@@ -1,6 +1,7 @@
 import { DESCRIPTORS } from "../../../../src/backend/app/registries/workflow-registry.js";
 import assert from "node:assert/strict";
 import { describe, it } from "vitest";
+import { launchHoldFor } from "../../../../src/dashboard/surfaces/run-start/run-start-model.js";
 import { defaultRerunSteps, rerunsInOneClick, initialRerunValueDrafts, plainRerunInputText, partialRerunTypedInput } from "../../../../src/dashboard/surfaces/run-start/run-start-rerun-model.js";
 import { RerunValuesSnapshotSchema } from "../../../../src/models/dashboard/rerun-values.js";
 import { WORK_STUDY_TYPED_INPUT } from "../../../../src/models/workflows/work-study/input.js";
@@ -89,4 +90,20 @@ it("reruns in one click only when the run is done, nothing failed, children incl
   assert.equal(rerunsInOneClick(variant({ children: [{ workflow: "rerun-proof", steps: [snapshot.steps[1]] }] })), false);
   assert.equal(rerunsInOneClick(variant({ failedMembers: ["10000000-0000-4000-8000-000000000002"] })), false);
   assert.equal(rerunsInOneClick(variant({ spreadsheets: [{ typeId: "roster", libraryId: "lib", sheetId: "s1" }] })), false);
+});
+
+it.each([
+  { name: "available", sourceInput: { state: "available", value: { mode: "rehire" } }, retained: true, replacement: "new-hire", live: true },
+  { name: "partial", sourceInput: { state: "partial", value: { mode: "rehire" }, identityCopied: true }, retained: true, replacement: "new-hire", live: true },
+  { name: "protected", sourceInput: { state: "unavailable", reason: "protected" }, retained: true, replacement: "rehire", live: false },
+  { name: "missing mode", sourceInput: { state: "partial", value: {}, identityCopied: false }, retained: true, replacement: "rehire", live: false },
+  { name: "new hire", sourceInput: { state: "available", value: { mode: "new-hire" } }, retained: true, replacement: "rehire", live: false },
+  { name: "replaced", sourceInput: { state: "available", value: { mode: "rehire" } }, retained: false, replacement: "new-hire", live: false },
+  { name: "replaced with rehire", sourceInput: { state: "available", value: { mode: "new-hire" } }, retained: false, replacement: "rehire", live: true },
+])("checks the input the Rerun will actually use when its source is $name", ({ sourceInput, retained, replacement, live }) => {
+  const hold = { state: "preview-only", supportsDryRun: true, reason: "Review required", stopPoint: "Before Save", liveInputMode: "rehire" } as const;
+  const source = RerunValuesSnapshotSchema.parse({ ...snapshot, sourceInput, ...(retained ? {
+    source: { ...snapshot.source, outcome: "interrupted" }, retainedSteps: [{ key: "read", repeatable: true }],
+  } : {}) });
+  assert.equal(launchHoldFor(hold, [{ mode: replacement }], source), live ? undefined : hold);
 });
