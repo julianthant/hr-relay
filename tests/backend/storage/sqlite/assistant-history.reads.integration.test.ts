@@ -53,6 +53,64 @@ it("lists the newest chat first and opens it when several are created in one mil
   assert.equal(listed.selectedId, ids[2]);
 });
 
+it("reopens the last chat selected in the same millisecond without changing list order", () => {
+  const w = world(), first = w.create(), second = w.create();
+  const before = w.history.list(NOW);
+  assert.equal(before.selectedId, second);
+
+  assert.deepEqual(w.history.apply({ operation: "select", conversationId: first, expectedRevision: 1 }, NOW),
+    { state: "saved", conversationId: first, revision: 2 });
+  const reopened = w.restart();
+  const selected = reopened.list(NOW);
+  assert.deepEqual(selected, {
+    chats: before.chats.map(chat => chat.id === first ? { ...chat, revision: 2 } : chat),
+    selectedId: first,
+  });
+
+  const generation = w.generation();
+  assert.throws(() => reopened.apply({ operation: "select", conversationId: second, expectedRevision: 2 }, NOW), /ASSISTANT_CONVERSATION_STALE/u);
+  assert.deepEqual(reopened.apply({ operation: "create", conversationId: second, title: "Chat" }, NOW),
+    { state: "saved", conversationId: second, revision: 1 });
+  assert.equal(w.generation(), generation);
+  assert.deepEqual(reopened.list(NOW), selected);
+
+  reopened.apply({ operation: "clear", conversationId: first, expectedRevision: 2 }, NOW);
+  assert.equal(w.restart().list(NOW).selectedId, second);
+});
+
+it("orders selections after a clock regression and includes expired retained selections", () => {
+  const w = world(), first = w.create(), second = randomUUID();
+  w.history.apply({ operation: "create", conversationId: second, title: "Chat" }, LATER);
+  w.history.apply({ operation: "select", conversationId: first, expectedRevision: 1 }, NOW);
+  assert.equal(w.restart().list(LATER).selectedId, first);
+
+  const expiry = w.history.list(LATER).chats.find(chat => chat.id === first)?.expiresAt;
+  assert.ok(expiry);
+  const lastVisible = new Date(Date.parse(expiry) - 1).toISOString();
+  w.history.apply({ operation: "select", conversationId: first, expectedRevision: 2 }, lastVisible);
+  w.history.apply({ operation: "select", conversationId: first, expectedRevision: 3 }, lastVisible);
+  assert.equal(w.restart().list(expiry).selectedId, second);
+
+  w.history.apply({ operation: "select", conversationId: second, expectedRevision: 1 }, expiry);
+  const row = w.database.prepare("SELECT selected_at FROM assistant_conversations WHERE id=?").get(second);
+  assert.equal(row?.selected_at, new Date(Date.parse(expiry) + 1).toISOString());
+  assert.equal(w.restart().list(lastVisible).selectedId, second);
+});
+
+it("refuses a new selection when a retained selection in its profile has an invalid timestamp", () => {
+  const w = world(), first = w.create(), second = w.create();
+  const other = assistantM1HistoryFixture({ now: NOW, acceptedAt: LATER }, w.database);
+  w.database.prepare("UPDATE assistant_conversations SET selected_at=? WHERE id=?").run("", first);
+  const foreign = other.create();
+  assert.equal(other.history.list(NOW).selectedId, foreign);
+
+  const generation = w.generation();
+  assert.throws(() => w.history.apply({ operation: "select", conversationId: second, expectedRevision: 1 }, NOW), /selected_at/u);
+  assert.throws(() => w.create(), /selected_at/u);
+  assert.equal(w.revision(second), 1);
+  assert.equal(w.generation(), generation);
+});
+
 it("opens a chat of 100 answered turns with as many reads as a chat of one", () => {
   const w = world(), short = w.create(), long = w.create();
   ask(w, short);
