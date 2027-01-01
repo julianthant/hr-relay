@@ -43,7 +43,13 @@ function checkStartingPair({ database, run, hire }: Hire, { paused }: Interrupte
   const { runId, traceId } = run.envelope;
   const ports = database.authority;
   const rows = ports.runStateFacts.list(runId);
-  assert.equal(rows.at(-2 * count - 1)?.fact.kind, "claimed");
+  const claim = rows.at(-2 * count - 1)?.fact;
+  assert.ok(claim);
+  assert.equal(claim.kind, "claimed");
+  for (const { fact } of rows.slice(-2 * count)) {
+    assert.ok(fact.kind === "step-started" || fact.kind === "step-finished");
+    assert.equal(fact.at, claim.at);
+  }
   assert.equal(queuedCheckControl(ports, paused, hire), "resume");
   assert.equal(queuedCheckControl(ports, { ...paused, envelope: { ...paused.envelope, stepOmissions: [] } }, hire), "held");
   const damagePorts: AuthorityRepositories = { ...ports, runStateFacts: { ...ports.runStateFacts, list: id => id === runId ? rows : ports.runStateFacts.list(id) } };
@@ -55,7 +61,7 @@ function checkStartingPair({ database, run, hire }: Hire, { paused }: Interrupte
 const hireStages = ["crm-source", "hire-plan", "ucpath-source", "hire-subject", "write-plan"];
 it.each(hireCases)("restores hire Check on $release at every ordered boundary with asserted CRM $asserted", async ({ release, asserted }) => {
   const f = await parkedHire(asserted);
-  const starting = prerequisites.slice(0, 2).map(({ nodeId }, index) => ({ target: nodeId, count: index + 1 }));
+  const starting = prerequisites.slice(0, 2).map(({ nodeId }, index) => ({ target: nodeId, count: index + 1, sameInstant: true }));
   const boundaries = hireStages.flatMap(stage => ["reference-fields", "reference-field-review"].map(kind => ({
     stage, target: `${kind}-${stage}`, entered: stage === "write-plan" ? "i9-lookup-child" : asserted ? "crm-source" : undefined,
   })));

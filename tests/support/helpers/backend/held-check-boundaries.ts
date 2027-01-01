@@ -20,10 +20,10 @@ type Options = {
   tick?: boolean;
   resume?: Parameters<typeof resumeCheck>[3];
 };
-type Boundary = { target: string; entered?: string | undefined };
+type Boundary = { target: string; sameInstant?: boolean; entered?: string | undefined };
 export type InterruptedCheck = { parked: RunRecord; paused: RunRecord; originalVersion: number; enteredAt: string };
 
-function interrupt({ execution, clock }: Fixture, run: RunRecord, release: Options["release"], copied: boolean) {
+function interrupt({ database, execution, clock }: Fixture, run: RunRecord, release: Options["release"], copied: boolean) {
   assert.ok(run.lifecycle.state === "running");
   const { runId } = run.envelope;
   const claim = { workerId: run.lifecycle.workerId, claimGeneration: run.claimGeneration };
@@ -38,7 +38,10 @@ function interrupt({ execution, clock }: Fixture, run: RunRecord, release: Optio
     requestedAt: clock.now().toISOString(), target: { runId, expectedVersion: run.version } });
   assert.equal(pause.state, "applied");
   if (!copied) return;
-  const id = lifecycleCommandId("executor-pause", { runId, generation: run.claimGeneration, commandId });
+  const pending = database.authority.runs.get(runId)?.pause;
+  assert.ok(pending?.state === "requested");
+  assert.equal(pending.commandId, lifecycleCommandId("operator-pause", commandId));
+  const id = lifecycleCommandId("executor-pause", { runId, generation: run.claimGeneration, commandId: pending.commandId });
   assert.equal(execution.lifecycle.acknowledgePause({ commandId: id, runId, claim }).state, "applied");
 }
 
@@ -70,22 +73,30 @@ function startCheck({ database, execution, clock, run }: Fixture, { choice, resu
   };
 }
 
-function advanceOnRead(clock: Fixture["clock"], now: () => Date) {
+function advanceOnRead(clock: Fixture["clock"], now: () => Date, remaining: readonly Boundary[]) {
   return vi.spyOn(clock, "now").mockImplementation(() => {
-    clock.advanceWall(1);
+    if (!remaining[0]?.sameInstant) clock.advanceWall(1);
     return now();
   });
 }
 
+function finishedBoundary({ database, clock }: Fixture, run: RunRecord, boundary: Boundary, stepped: boolean) {
+  const { runId, traceId } = run.envelope;
+  const last = database.authority.runStateFacts.list(runId).at(-1)?.fact;
+  if (last?.kind !== "step-finished") return false;
+  if (stepped) clock.advanceWall(2);
+  return last.execution === `${traceId}/${boundary.target}#${run.claimGeneration}.1`;
+}
+
 export async function walkCheck<T extends Boundary>(f: Fixture, options: Options, boundaries: readonly T[],
   check: (boundary: T, result: InterruptedCheck) => void) {
-  const { database, execution, clock } = f;
-  const { runId, traceId } = f.run.envelope;
+  const { database, clock } = f;
+  const { runId } = f.run.envelope;
   const settle = startCheck(f, options);
   const transact = database.withAuthorityTransaction.bind(database);
   const now = clock.now.bind(clock);
-  const tick = options.tick ? advanceOnRead(clock, now) : undefined;
   const remaining = [...boundaries];
+  const tick = options.tick ? advanceOnRead(clock, now, remaining) : undefined;
   let final: { boundary: T; at: string } | undefined;
   let checking = false;
   const spy = vi.spyOn(database, "withAuthorityTransaction").mockImplementation(<Result>(work: (ports: AuthorityRepositories) => Result) => {
@@ -93,17 +104,14 @@ export async function walkCheck<T extends Boundary>(f: Fixture, options: Options
     if (checking || final || database.hasOpenTransaction()) return result;
     const run = database.authority.runs.get(runId);
     if (run?.lifecycle.state !== "running") return result;
-    const last = database.authority.runStateFacts.list(runId).at(-1)?.fact;
-    if (last?.kind !== "step-finished") return result;
-    if (options.stepped) clock.advanceWall(2);
     const boundary = remaining[0];
-    if (!boundary || last.execution !== `${traceId}/${boundary.target}#${run.claimGeneration}.1`) return result;
+    const stepped = options.stepped && !boundary?.sameInstant;
+    if (!boundary || !finishedBoundary(f, run, boundary, stepped)) return result;
     assert.equal(run.lifecycle.currentNodeId, boundary.entered);
-    remaining.shift();
     const at = run.lifecycle.heartbeatAt;
     const wall = now();
-    if (!options.stepped) clock.advanceWall(2);
-    if (remaining.length === 0) {
+    if (!stepped) clock.advanceWall(2);
+    if (remaining.length === 1) {
       final = { boundary, at };
       interrupt(f, run, options.release, false);
     } else {
@@ -114,17 +122,18 @@ export async function walkCheck<T extends Boundary>(f: Fixture, options: Options
       });
       clock.setWall(wall);
       assert.deepEqual(database.authority.runs.get(runId), run);
+      remaining.shift();
       checking = false;
     }
     return result;
   });
   try {
-    await execution.execute(f.run, new AbortController().signal);
+    await f.execution.execute(f.run, new AbortController().signal);
   } finally {
     tick?.mockRestore();
     spy.mockRestore();
   }
-  assert.ok(final);
+  assert.ok(final, `Check stopped before reaching ${remaining.map(row => row.target).join(", ")}`);
   check(final.boundary, settle(final.at));
 }
 
