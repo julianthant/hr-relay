@@ -157,7 +157,8 @@ function dashboardStop(lock: RuntimeLifetimeLock, controller: AbortController, e
     if (retired) return;
     lock.assertHeld();
     retired = true;
-    clearMarker?.();
+    try { clearMarker?.(); }
+    catch (error) { lock.retainSourceClosure(error); throw error; }
   };
   lock.onBeforeListenerClose(retire);
   const begin = () => {

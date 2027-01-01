@@ -4,11 +4,11 @@ import { ERROR_CATALOG } from "../../../models/failures/error-catalog.js";
 import { assertSourceClosuresProved, rememberUnprovedSourceClosure } from "../source-closure.js";
 import { RuntimeLifetimeLockReleasedError } from "./worker-lifetime-lock.js";
 
-function closeListener(server: Server, state: LifetimeState): Promise<void> {
+async function closeListener(server: Server, state: LifetimeState): Promise<void> {
   const beforeClose = state.beforeListenerClose;
   state.beforeListenerClose = undefined;
   beforeClose?.();
-  return new Promise<void>((resolve, reject) => server.close(error => {
+  await new Promise<void>((resolve, reject) => server.close(error => {
     if (error !== undefined) reject(error);
     else resolve();
   }));

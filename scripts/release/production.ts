@@ -7,7 +7,7 @@ import { setTimeout as sleep } from "node:timers/promises";
 import { productionOrigin as origin, quitIdleDashboard } from "./production-session.js";
 import { assertNoOutstandingShutdownQuit, ProductionQuitHoldError, verifyStoppedShutdown } from "./production-backup.js";
 import { SHUTDOWN_BACKUP_WAIT_MS } from "../../src/backend/app/bootstrap/secure-env-bootstrap.js";
-import { shutdownBackupPendingBeforeLock } from "../../src/backend/storage/maintenance/shutdown-markers.js";
+import { shutdownBackupDispositionBeforeLock, shutdownBackupPendingWithLock } from "../../src/backend/storage/maintenance/shutdown-markers.js";
 import { applicationDataWorkspace, rebuildRuntimeIsolation, runtimeProfile } from "../../src/backend/app/config/runtime-isolation.js";
 import type { TestDataCommandOutcome } from "../../src/backend/app/test-data/compose.js";
 import { acquireRuntimeLifetimeLock, RuntimeAlreadyRunningError, type RuntimeLifetimeLock } from "../../src/backend/storage/admission/lifetime-lock.js";
@@ -19,7 +19,6 @@ import { acquireProductionLauncherLock, captureQuitProcesses } from "./productio
 import { remote, type PublishedReleaseTarget } from "./github.js";
 import { probeProductionDashboard, probeProductionPersonLookup, ProductionSmokeError } from "./production-smoke.js";
 import { cleanCheckoutTree, gitInCheckout } from "./tooling-tree.js";
-
 const { lockPort } = rebuildRuntimeIsolation;
 const pollMs = 1000;
 const startupTimeoutMs = 60_000;
@@ -32,7 +31,6 @@ interface Control {
 
 const git = (checkout: string, ...args: string[]) => gitInCheckout(checkout, args);
 const npm = (checkout: string, ...args: string[]) => execFileSync("npm", args, { cwd: checkout, stdio: "inherit" });
-
 function cleanCheckout(checkout: string): string {
   try {
     if (realpathSync(checkout) !== checkout || git(checkout, "rev-parse", "--show-toplevel") !== checkout || git(checkout, "remote", "get-url", "origin") !== remote) {
@@ -53,12 +51,10 @@ function verifyTargetCheckout(checkout: string, target: PublishedReleaseTarget):
     throw new Error("Production checkout differs from the verified release target.");
   }
 }
-
 async function close(control: Control) {
   await control.lock?.close();
   control.lock = undefined;
 }
-
 async function closeLauncher(control: Control) {
   if (control.launcherLock === undefined) return;
   await control.launcherLock.close();
@@ -119,45 +115,50 @@ async function prepareCheckout({ lock, checkout, launcherLock }: Control, target
   if (!launcherLock.isHeld()) throw new Error(custodyRequired);
   return checkout;
 }
-
+async function acquireLifetimeBeforeDeadline(workspace: string, backup: "publishing" | "settled", deadline: number) {
+  try { return await acquireRuntimeLifetimeLock(lockPort); }
+  catch (error) {
+    if (!(error instanceof RuntimeAlreadyRunningError)) throw error;
+    if (backup === "settled") {
+      if (shutdownBackupDispositionBeforeLock(workspace) !== "settled") return;
+      if (systemClock.monotonicMs() >= deadline) throw error;
+    }
+    await sleep(pollMs);
+  }
+}
 async function hold(control: Control, claimLauncher?: (deadline: number) => Promise<boolean>) {
   const workspace = applicationDataWorkspace();
-  if (control.lock !== undefined && shutdownBackupPendingBeforeLock(workspace)) await close(control);
+  if (control.lock !== undefined && shutdownBackupPendingWithLock(workspace, control.lock)) await close(control);
   let deadline = systemClock.monotonicMs() + startupTimeoutMs;
   let backupDeadline: number | undefined;
   while (control.lock === undefined) {
     const now = systemClock.monotonicMs();
     if (backupDeadline !== undefined && now >= backupDeadline) throw new Error("Shutdown backup is unfinished. Keep production stopped for recovery.");
-    if (shutdownBackupPendingBeforeLock(workspace)) {
-      backupDeadline ??= now + SHUTDOWN_BACKUP_WAIT_MS;
+    const backup = shutdownBackupDispositionBeforeLock(workspace);
+    if (backup !== "settled") backupDeadline ??= now + SHUTDOWN_BACKUP_WAIT_MS;
+    if (backup === "pending") {
       await sleep(pollMs);
       deadline += systemClock.monotonicMs() - now;
       continue;
     }
-    if (claimLauncher !== undefined && !await claimLauncher(deadline)) {
+    if (backup !== "publishing" && claimLauncher !== undefined && !await claimLauncher(deadline)) {
       await sleep(pollMs);
       continue;
     }
-    try { control.lock = await acquireRuntimeLifetimeLock(lockPort); }
-    catch (error) {
-      if (!(error instanceof RuntimeAlreadyRunningError)) throw error;
-      if (shutdownBackupPendingBeforeLock(workspace)) continue;
-      if (systemClock.monotonicMs() >= deadline) throw error;
-      await sleep(pollMs);
+    control.lock = await acquireLifetimeBeforeDeadline(workspace, backup, deadline);
+    if (control.lock === undefined) {
+      if (backup === "publishing") deadline += systemClock.monotonicMs() - now;
       continue;
     }
-    if (shutdownBackupPendingBeforeLock(workspace)) await close(control);
+    if (shutdownBackupPendingWithLock(workspace, control.lock) || backup === "publishing") await close(control);
   }
   return control.lock;
 }
-
 function assertNoProductionListener(checkout: Control["checkout"]) {
   if (productionListener(checkout) !== undefined) throw new Error("The production dashboard still owns its HTTP listener.");
 }
-
 type CheckSubject = (lock: RuntimeLifetimeLock, checkout: string) => Promise<TestDataCommandOutcome>;
 type QuitProcesses = ReturnType<typeof captureQuitProcesses>;
-
 async function recoverDeployment(control: Control, target: PublishedReleaseTarget, startup: ReturnType<typeof releaseLaunch>) {
   const { report } = control;
   await startup.stop();
@@ -231,7 +232,6 @@ async function verifyLookup(startup: ReturnType<typeof releaseLaunch>) {
     throw new Error("Production release lookup failed.", { cause: error });
   }
 }
-
 async function claimStoppedLauncher(control: Control, processes: QuitProcesses | undefined, deadline: number) {
   if (control.launcherLock !== undefined) return true;
   if (processes !== undefined) {
@@ -279,7 +279,7 @@ async function stopIdleDashboard(control: Control) {
     lock.assertHeld();
     if (control.launcherLock?.isHeld() !== true
       || quit?.processes.exited() === false || productionListener(checkout) !== undefined
-      || shutdownBackupPendingBeforeLock(applicationDataWorkspace())) {
+      || shutdownBackupPendingWithLock(applicationDataWorkspace(), lock)) {
       throw new ProductionQuitHoldError("Stopped dashboard and backup custody could not be confirmed.");
     }
   }, quit?.complete);

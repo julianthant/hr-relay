@@ -2,6 +2,7 @@ import { lstatSync } from "node:fs";
 import { join } from "node:path";
 import { rebuildRuntimeIsolation } from "../config/runtime-isolation.js";
 import { fixedLayoutUnfinished, readFixedLayoutIntent } from "../../storage/maintenance/fixed-layout.js";
+import { hasUnprovedSourceClosure } from "../../storage/source-closure.js";
 import { openShutdownMarkers } from "../../storage/maintenance/shutdown-markers.js";
 import { INCOMPLETE_STOP_NOTICE, STOP_CHECK_FAILURE, STOP_NOTICE_FAILURE, STOP_RECORD_FAILURE } from "./stop-limit.js";
 
@@ -19,7 +20,10 @@ export function noteWorkspaceStop(workspace: string, write: (message: string) =>
     if (!markers.noteStop()) return;
     return () => {
       try { markers.consumeStop(); }
-      catch { write(STOP_NOTICE_FAILURE); }
+      catch (error) {
+        if (hasUnprovedSourceClosure(error)) throw error;
+        write(STOP_NOTICE_FAILURE);
+      }
     };
   } catch {
     write(STOP_RECORD_FAILURE);

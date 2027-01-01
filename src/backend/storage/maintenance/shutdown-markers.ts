@@ -4,7 +4,7 @@ import { z } from "zod";
 import { rebuildRuntimeIsolation } from "../../app/config/runtime-isolation.js";
 import { readOfflineMaintenanceArtifactRoot } from "../admission/installation.js";
 import { CONTROL } from "../admission/installation-recovery.js";
-import { offlineMaintenanceWorkspace, type OfflineMaintenanceOperation } from "../admission/lifetime-lock.js";
+import { offlineMaintenanceWorkspace, type OfflineMaintenanceOperation, type RuntimeLifetimeLock } from "../admission/lifetime-lock.js";
 import { noSymlinkAncestry, PrivateFileReadTransitionError, readPrivateFile, removeExactPath, statDirectory } from "../configuration/credential-safe-file.js";
 import { fileChanged, fileModified, sameDirectory, type DirectoryIdentity } from "../file-identity.js";
 import { fsyncPath, privatePathRejects, replacePrivateFile, writePrivateStage } from "../private-path.js";
@@ -50,9 +50,10 @@ function capture(workspace: string) {
 
 type Context = ReturnType<typeof capture>;
 
-function read(context: Context, path: string, kind: "pending" | "stop"): MarkerFile | undefined {
+function read(context: Context, path: string, kind: "pending" | "stop", observePublication = false): MarkerFile | undefined {
   context.assertHeld();
-  const file = readPrivateFile(path, { label: "lock", maxBytes: 1_048_576 });
+  const publication = observePublication && kind === "pending" ? { publication: "pending-shutdown-marker" } as const : undefined;
+  const file = readPrivateFile(path, { label: "lock", maxBytes: 1_048_576, ...publication });
   context.assertHeld();
   if (file !== undefined) {
     if (kind === "pending") PendingSchema.parse(JSON.parse(new TextDecoder("utf-8", { fatal: true }).decode(file.bytes)));
@@ -175,14 +176,14 @@ function stagePresent(context: Context): boolean {
   return [context.oldStage, context.stage].some(path => lstatSync(path, { throwIfNoEntry: false }) !== undefined);
 }
 
-function publishedRecords(context: Context) {
+function publishedRecords(context: Context, observePublication = false) {
   return [
     { kind: "pending", source: context.oldPending, target: context.pending },
     { kind: "stop", source: context.oldStop, target: context.stop },
   ].map(({ kind, source, target }) => {
     const format: "pending" | "stop" = kind === "pending" ? "pending" : "stop";
-    const before = read(context, source, format);
-    const current = read(context, target, format);
+    const before = read(context, source, format, observePublication);
+    const current = read(context, target, format, observePublication);
     if (before !== undefined && current !== undefined) throw new Error("shutdown-marker-upgrade-conflict");
     return { kind: format, source, target, before, current };
   });
@@ -243,13 +244,31 @@ export function upgradeShutdownMarkers({ operation, assertPublishersClosed }: Re
   }
 }
 
+export function shutdownBackupPendingWithLock(workspace: string, lock: RuntimeLifetimeLock): boolean {
+  lock.assertSourceCustody();
+  assertShutdownMarkersCurrent(workspace);
+  const { pending } = paths(workspace);
+  if (lstatSync(pending, { throwIfNoEntry: false }) === undefined) return false;
+  try {
+    const debt = openShutdownMarkers(workspace).readPending();
+    return debt !== undefined && debt.stopping === undefined;
+  } catch (error) {
+    lock.retainSourceClosure(error);
+    throw error;
+  }
+}
+
 export function shutdownBackupPendingBeforeLock(workspace: string): boolean {
+  return shutdownBackupDispositionBeforeLock(workspace) !== "settled";
+}
+
+export function shutdownBackupDispositionBeforeLock(workspace: string): "publishing" | "pending" | "settled" {
   if (resolve(workspace) !== workspace || (lstatSync(workspace, { throwIfNoEntry: false }) !== undefined && realpathSync(workspace) !== workspace)) {
     throw new Error("shutdown-marker-workspace-invalid");
   }
   const locations = paths(workspace);
   const candidates = [locations.oldPending, locations.pending, locations.oldStage, locations.stage];
-  if (candidates.every(path => lstatSync(path, { throwIfNoEntry: false }) === undefined)) return false;
+  if (candidates.every(path => lstatSync(path, { throwIfNoEntry: false }) === undefined)) return "settled";
   const context = capture(workspace);
   try { return pendingUnderPublication(context); }
   catch (error) {
@@ -258,9 +277,10 @@ export function shutdownBackupPendingBeforeLock(workspace: string): boolean {
   }
 }
 
-function pendingUnderPublication(context: Context): boolean {
-  if (stagePresent(context)) return true;
-  const record = publishedRecords(context).find(entry => entry.kind === "pending");
+function pendingUnderPublication(context: Context): "publishing" | "pending" | "settled" {
+  if (stagePresent(context)) return "publishing";
+  const record = publishedRecords(context, true).find(entry => entry.kind === "pending");
   const file = record?.before ?? record?.current;
-  return file !== undefined && PendingSchema.parse(JSON.parse(new TextDecoder("utf-8", { fatal: true }).decode(file.bytes))).stopping === undefined;
+  return file !== undefined && PendingSchema.parse(JSON.parse(new TextDecoder("utf-8", { fatal: true }).decode(file.bytes))).stopping === undefined
+    ? "pending" : "settled";
 }
