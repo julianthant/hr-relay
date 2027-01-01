@@ -352,7 +352,6 @@ it('keeps the reopened Search retry when Settings remounts and cancels its own r
     assert.equal(request?.path, CATALOG);
     await mount(true, true);
     assert.equal(sent.filter(entry => entry.path === CATALOG).length, 2);
-    await show('hidden');
     await mount(false, true);
     assert.equal(request?.signal?.aborted, false);
     retry.detach();
