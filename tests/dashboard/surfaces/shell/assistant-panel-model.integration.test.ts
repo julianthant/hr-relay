@@ -134,7 +134,7 @@ describe('assistant attachments', () => {
     toast.mockClear();
     await act(async () => { expect(await model.send(sendValue('Check these files', [...kept, gone]))).toBe('stopped'); });
     expect(model.error).toBeNull();
-    expect(staged).toEqual([]);
+    expect(staged.map(({ name }) => name)).toEqual([]);
     expect(requests).toEqual([]);
     expect(controller().state.messages.find(({ role }) => role === 'operator')).toBeUndefined();
     expect(model.unsentFile).toMatchObject({ id: gone.id, words: 'File not found', retry: false });
@@ -151,7 +151,7 @@ describe('assistant attachments', () => {
       expect(model.unsentFile).toEqual({ id: value.files[1].id, words: 'Could not read the file', retry: false });
       expect(toast.mock.calls).toEqual([[NOT_SENT]]);
     }
-    expect(staged).toEqual([]);
+    expect(staged.map(({ name }) => name)).toEqual([]);
     expect(requests).toEqual([]);
   });
   it('sends no mark when every file is present', async () => {
