@@ -43,7 +43,7 @@ export async function readQueueDay(model: ReadModel, day: string, options: Optio
     ready = await openQueueBody(model, key, options, { revision: input.revision, facts: JSON.stringify(input.facts) });
   }
   const snapshot = ready;
-  return { body: snapshot.body, processRevision: snapshot.processRevision ?? null, current: () => {
+  return { body: snapshot.body, processRevision: snapshot.processRevision ?? null, validUntil: snapshot.validUntil, current: () => {
     const position = model.position();
     return position.state === "live" && position.generation === snapshot.generation && validNow(snapshot);
   } };

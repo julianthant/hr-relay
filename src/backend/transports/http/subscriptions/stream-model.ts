@@ -117,22 +117,12 @@ type OpeningHandoff = Pick<OpeningBaseline, "resumed" | "panel">;
 
 function openingBaseline(owner: StreamOutbox, opening: OpeningHandoff, projection: Sources["projection"]): OpeningBaseline {
   const frame = owner.entries?.find(entry => entry.kind === "snapshot")?.frame;
-  return { position: frame?.position ?? projection.position(), processRevision: frame?.processRevision, ...opening };
+  return { position: frame?.position ?? projection.position(), processRevision: frame?.processRevision, validUntil: frame?.validUntil, ...opening };
 }
 
-export function subscribeModelStream(stream: ModelStream, sources: Sources, close: (owner: StreamOutbox) => void) {
-  const { model, onModelFrame } = stream;
-  if (model === undefined || onModelFrame === undefined) throw new DashboardReadModelError();
-  const owners = new Map<StreamOutbox, Topic>();
-  const failures = new WeakMap<StreamOutbox, DashboardReadModelError>();
+function modelUpdates(model: NonNullable<ModelStream["model"]>, stream: ModelStream, sources: Sources, { owners, fail }: TopicOwners) {
   let { generation, seq, state } = model.position();
-  const fail = (owner: StreamOutbox, cause?: unknown) => {
-    const error = new DashboardReadModelError(cause);
-    failures.set(owner, error);
-    owner.framed?.reject(error);
-    close(owner);
-  };
-  const unsubscribe = onModelFrame(frame => {
+  return (frame: ModelFrame) => {
     if (frame.state === "rebuilding") {
       state = "rebuilding";
       for (const owner of sources.subscribers) owner.rebuilding = true;
@@ -156,7 +146,21 @@ export function subscribeModelStream(stream: ModelStream, sources: Sources, clos
     if (seq !== frame.seq && !frame.views.some(view => view.key.startsWith("queue-day:") && view.pinned)) boundary(sources, false);
     seq = frame.seq;
     deliverFrame(sources, stream, frame, { owners, fail });
-  });
+  };
+}
+
+export function subscribeModelStream(stream: ModelStream, sources: Sources, close: (owner: StreamOutbox) => void) {
+  const { model, onModelFrame } = stream;
+  if (model === undefined || onModelFrame === undefined) throw new DashboardReadModelError();
+  const owners = new Map<StreamOutbox, Topic>();
+  const failures = new WeakMap<StreamOutbox, DashboardReadModelError>();
+  const fail = (owner: StreamOutbox, cause?: unknown) => {
+    const error = new DashboardReadModelError(cause);
+    failures.set(owner, error);
+    owner.framed?.reject(error);
+    close(owner);
+  };
+  const unsubscribe = onModelFrame(modelUpdates(model, stream, sources, { owners, fail }));
   const hold = modelHold(model, close);
   return {
     unsubscribe, panelFence: (run: RunId) => panelFence(owners, run), refreshWorkers: watchWorkerFacts(stream, owners, fail), hold,

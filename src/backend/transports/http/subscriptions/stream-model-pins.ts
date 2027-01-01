@@ -1,3 +1,4 @@
+import { systemClock } from "../../../../rules/time/clock.js";
 import { setRunViewFacts, type ReadModel } from "../../../storage/sqlite/read-model/read-model.js";
 import type { ModelFrame, QueueInput, ViewKey, ViewRefusal } from "../../../storage/sqlite/read-model/model-protocol.js";
 import { DashboardReadModelError } from "../../../storage/sqlite/authority-errors.js";
@@ -13,6 +14,7 @@ interface Pinned {
   value?: string | number;
   needsBaseline?: true;
   processRevision?: number;
+  validUntil?: number | undefined;
   openingPosition?: number;
   openRequest?: number;
   factsRequest?: number;
@@ -57,7 +59,11 @@ export function changed(frame: Live, pin: Pinned | undefined) {
   if (!reachedPosition(pin, seq, view.body)) return undefined;
   const day = pin.key.startsWith("queue-day:");
   if (day && (view.processRevision ?? -1) < (pin.processRevision ?? -1)) return undefined;
-  if (day && view.processRevision !== undefined) pin.processRevision = view.processRevision;
+  if (day) {
+    if (view.processRevision !== undefined) pin.processRevision = view.processRevision;
+    if (pin.validUntil !== undefined && pin.validUntil !== view.validUntil) pin.needsBaseline = true;
+    pin.validUntil = view.validUntil;
+  }
   return takeValue(pin, seq, day ? view.processRevision : view.body) ? view : undefined;
 }
 
@@ -90,13 +96,14 @@ export type OpeningBaseline = {
   position: number;
   resumed: boolean;
   processRevision: number | undefined;
+  validUntil: number | undefined;
   panel: { position: number; revision: number | undefined } | undefined;
 };
 
-function dayPin(owner: StreamOutbox, { position, resumed, processRevision }: OpeningBaseline, revision: number | undefined): Pinned {
+function dayPin(owner: StreamOutbox, { position, resumed, processRevision, validUntil }: OpeningBaseline, revision: number | undefined): Pinned {
   const minimumRevision = Math.max(processRevision ?? -1, revision ?? -1);
   const needsBaseline = resumed || (processRevision === undefined && revision !== undefined);
-  return { key: `queue-day:${owner.day}`, seq: position,
+  return { key: `queue-day:${owner.day}`, seq: position, validUntil,
     ...(needsBaseline ? { needsBaseline: true } : {}),
     ...(processRevision === undefined ? {} : { value: processRevision }),
     ...(minimumRevision < 0 ? {} : { processRevision: minimumRevision }) };
@@ -155,6 +162,19 @@ function refreshPanelFacts(model: ReadModel, runFacts: ModelStream["runFacts"], 
   } });
 }
 
+function refreshExpiredDays(model: ReadModel, { owners, fail }: TopicOwners) {
+  const now = systemClock.nowMs();
+  const requested = new Set<ViewKey>();
+  for (const [owner, { day }] of owners) {
+    const { key, validUntil } = day;
+    if (validUntil === undefined || validUntil > now || requested.has(key)) continue;
+    requested.add(key);
+    refreshView(model, key, owner, { fail, onIssued(request) {
+      for (const topic of owners.values()) if (topic.day.key === key) topic.day.factsRequest = request;
+    } });
+  }
+}
+
 export function watchWorkerFacts(stream: ModelStream, owners: Map<StreamOutbox, Topic>, fail: TopicOwners["fail"]) {
   const { model, queueFacts } = stream;
   if (model === undefined || queueFacts === undefined) return;
@@ -163,7 +183,7 @@ export function watchWorkerFacts(stream: ModelStream, owners: Map<StreamOutbox, 
     const first = owners.entries().next().value;
     if (first === undefined || model.position().state !== "live") return;
     const current = queueFacts();
-    if (revision === current.revision) return;
+    if (revision === current.revision) return refreshExpiredDays(model, { owners, fail });
     revision = current.revision;
     for (const { day } of owners.values()) day.processRevision = Math.max(day.processRevision ?? revision, revision);
     const [owner, topic] = first;
