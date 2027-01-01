@@ -1,4 +1,4 @@
-import { modelPanelRecovery, subscribeModelStream, type ModelStream } from "./stream-model.js";
+import { bindModelStream, type ModelStream } from "./stream-model.js";
 import { onProjectionChange, replayHandoff, subscribePublications, unstampedChange } from "./stream-changes.js";
 import { z } from "zod";
 import { DashboardStreamEnvelopeSchema, type DashboardStreamEnvelope, type NotificationArrival, type NotificationPublicationWire } from "../../../../models/dashboard/subscription.js";
@@ -10,12 +10,8 @@ import type { NotificationWire } from "../../../../models/dashboard/notification
 import type { BackfillGapNotifier } from "../../../runs/notifications/backfill-gap.js";
 import { systemClock, type Clock } from "../../../../rules/time/clock.js";
 import {
-  cursorNumber,
-  StreamOutbox as Subscriber,
-  StreamReplay,
-  type ChangeEnvelope,
-  type ProjectionCursor,
-  type RetainedEntry,
+  cursorNumber, StreamOutbox as Subscriber, StreamReplay,
+  type ChangeEnvelope, type ProjectionCursor, type RetainedEntry,
 } from "./stream-outbox.js";
 import { StreamSnapshots, type SnapshotProjection } from "./stream-snapshot.js";
 import { StreamRunPanels, type DashboardStreamRunPanels, type StreamRowContext } from "./stream-run-panel.js";
@@ -55,6 +51,8 @@ export interface DashboardStreamHubDeps extends StreamSyncRowSources {
   readonly clock?: Pick<Clock, "monotonicMs">;
   readonly onFirstSnapshotSent?: () => void;
 }
+type BoundModel = ReturnType<typeof bindModelStream>;
+type HubSources = Omit<DashboardStreamHubDeps, "modelStream"> & { modelStream?: never };
 type ResumeDecision =
   | { readonly state: "resumable"; readonly presentedCursor: ProjectionCursor; readonly replay: readonly RetainedEntry[] }
   | { readonly state: "gap"; readonly reason: "cursor-expired" | "snapshot-boundary" }
@@ -75,11 +73,11 @@ export class DashboardStreamHub {
   #disposeProjection: () => void;
   readonly #disposeNotes?: () => void;
   #disposePublications?: () => void;
-  readonly #model?: ReturnType<typeof subscribeModelStream>;
+  readonly #model?: ReturnType<BoundModel["subscribe"]>;
   #sourcesDisposed = false;
   #onFirstSnapshotSent: DashboardStreamHubDeps["onFirstSnapshotSent"];
 
-  constructor(deps: DashboardStreamHubDeps) {
+  constructor(deps: HubSources, model?: BoundModel) {
     this.#projection = deps.projection;
     this.#replay = new StreamReplay(z.number().int().positive().parse(deps.retention ?? 256));
     this.#maxPending = z.number().int().positive().parse(deps.maxPending ?? 64);
@@ -91,7 +89,7 @@ export class DashboardStreamHub {
       schedule: deps.schedule,
       readDiagnostics: deps.readDiagnostics,
       clock: deps.clock ?? systemClock,
-      ...(deps.modelStream === undefined ? {} : { recoverPanel: modelPanelRecovery(deps.modelStream, run => this.#model?.panelFence(run)) }),
+      ...(model === undefined ? {} : { recoverPanel: model.recoverPanel(run => this.#model?.panelFence(run)) }),
       change: position => unstampedChange({ cursor: this.#projection.takeCursor(), position: position ?? this.#projection.position() }),
     };
     this.#runPanels = new StreamRunPanels(deps.runPanels, this.#projection, rows);
@@ -104,7 +102,7 @@ export class DashboardStreamHub {
     });
     const sources = { projection: this.#projection, subscribers: this.#subscribers, replay: this.#replay,
       snapshots: this.#snapshots, runPanels: this.#runPanels };
-    if (deps.modelStream !== undefined) this.#model = subscribeModelStream(deps.modelStream, sources, owner => this.#closeSubscriber(owner));
+    if (model !== undefined) this.#model = model.subscribe(sources, owner => this.#closeSubscriber(owner));
     this.#disposeProjection = deps.projection.onChange(change => {
       if (this.#model === undefined || change.kind === "generation") onProjectionChange(sources, change);
       else if (change.kind === "snapshot") this.#model.refreshWorkers?.();
@@ -245,6 +243,6 @@ export class DashboardStreamHub {
   }
 }
 
-export function createDashboardStreamHub(deps: DashboardStreamHubDeps): DashboardStreamHub {
-  return new DashboardStreamHub(deps);
+export function createDashboardStreamHub({ modelStream, ...sources }: DashboardStreamHubDeps): DashboardStreamHub {
+  return new DashboardStreamHub(sources, modelStream === undefined ? undefined : bindModelStream(modelStream));
 }

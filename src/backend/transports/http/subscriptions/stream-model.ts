@@ -19,7 +19,14 @@ export interface ModelStream extends Pick<DashboardReadLanes, "model" | "onModel
 
 type PanelFence = ReturnType<typeof panelFence>;
 
-export function modelPanelRecovery({ model, panel, runFacts }: ModelStream,
+export function bindModelStream(stream: ModelStream) {
+  return {
+    recoverPanel: modelPanelRecovery.bind(undefined, stream),
+    subscribe: subscribeModelStream.bind(undefined, stream),
+  };
+}
+
+function modelPanelRecovery({ model, panel, runFacts }: ModelStream,
   fenceFor: (run: RunId) => PanelFence): DashboardStreamRunPanels["read"] {
   return async (id, signal) => {
     if (model === undefined || panel === undefined || model.position().state === "degraded") throw new DashboardReadModelError();
@@ -149,7 +156,7 @@ function modelUpdates(model: NonNullable<ModelStream["model"]>, stream: ModelStr
   };
 }
 
-export function subscribeModelStream(stream: ModelStream, sources: Sources, close: (owner: StreamOutbox) => void) {
+function subscribeModelStream(stream: ModelStream, sources: Sources, close: (owner: StreamOutbox) => void) {
   const { model, onModelFrame } = stream;
   if (model === undefined || onModelFrame === undefined) throw new DashboardReadModelError();
   const owners = new Map<StreamOutbox, Topic>();
@@ -168,7 +175,7 @@ export function subscribeModelStream(stream: ModelStream, sources: Sources, clos
       position: model.body(`run-panel:${run}`)?.seq ?? model.position().seq,
       revision: stream.queueFacts?.().revision,
     },
-    connect(owner: StreamOutbox, opening: OpeningHandoff) {
+    connect: (owner: StreamOutbox, opening: OpeningHandoff) => {
       if (!hold(owner)) pinTopics(owner, openingBaseline(owner, opening, sources.projection), stream, { owners, fail });
       return () => {
         const failure = failures.get(owner);
