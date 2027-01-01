@@ -549,6 +549,7 @@ it("keeps the lifetime listener after unproved closure publishing the stop notic
           sync(path, mode);
         });
         stop("SIGTERM");
+        assert.equal(flush.mock.calls.filter(([path]) => path === dirname(marker)).length, 1);
         assert.equal(lifetime.parentSignal.aborted, true);
         assert.equal(readFileSync(marker, "utf8"), "");
       },
