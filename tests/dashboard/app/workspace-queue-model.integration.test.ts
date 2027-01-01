@@ -146,7 +146,10 @@ it("offers Retry in Queue and Logs when a worker never starts and keeps the firs
   assert.deepEqual(relay.stored.writeAttempts(), []);
 }, 180_000);
 
-it("keeps Retry available after the first sidebar launch fails before a worker starts", async () => {
+it.each([
+  { reply: "delivered", toast: "The worker could not start" },
+  { reply: "lost", toast: "Start recorded" },
+])("keeps Retry available after a failed first sidebar launch with a $reply reply", async ({ reply, toast }) => {
   vi.stubGlobal("crypto", webcrypto);
   const relay = await world.open();
   relay.breakWorkerLaunch();
@@ -156,12 +159,34 @@ it("keeps Retry available after the first sidebar launch fails before a worker s
   await relay.waitFor(() => dialog()?.querySelector("textarea"), "the Person Lookup input");
   await dialogControls(settle).type("Fixture, Example");
   await relay.press(dialog, /^Next$/u);
-  await relay.press(dialog, /^Start run$/u);
-  const messages = () => [...document.querySelectorAll('[data-slot="toast"]')].map(toast => toast.textContent ?? "");
-  await relay.waitFor(() => messages().find(message => message.includes("The worker could not start")), "the interrupted launch notification");
-  assert.equal(messages().some(message => message.includes("Run started")), false);
-  const source = await relay.waitFor(() => relay.stored.runs()[0], "the first submitted run");
-  await relay.ends(source.runId, "interrupted");
+  const transport = globalThis.fetch;
+  const release = Promise.withResolvers<void>();
+  const sent = vi.spyOn(globalThis, "fetch").mockImplementation(async (url, init) => {
+    const response = await transport(url, init);
+    if (init?.method === "POST" && new URL(url instanceof Request ? url.url : url).pathname === "/api/v1/commands") {
+      await release.promise;
+      if (reply === "lost") throw new TypeError("synthetic lost Start response");
+    }
+    return response;
+  });
+  const messages = () => [...document.querySelectorAll('[data-slot="toast"]')].map(message => message.textContent ?? "");
+  try {
+    await relay.press(dialog, /^Start run$/u);
+    const run = await relay.waitFor(() => relay.stored.runs()[0], "the first submitted run");
+    await relay.ends(run.runId, "interrupted");
+    await relay.waitFor(() => document.querySelector(`[data-demo-row-id="${run.runId}"]`)?.textContent?.includes("The worker could not start") || undefined,
+      "the interrupted run from the day stream");
+    release.resolve();
+    await relay.waitFor(() => messages().find(message => message.includes(toast)), "the first launch notification");
+    assert.equal(messages().some(message => message.includes("Run started")), false);
+    const commands = sent.mock.calls.filter(([url, init]) => init?.method === "POST" && new URL(url instanceof Request ? url.url : url).pathname === "/api/v1/commands");
+    assert.equal(commands.length, 1);
+  } finally {
+    release.resolve();
+    sent.mockRestore();
+  }
+  const [source] = relay.stored.runs();
+  assert.ok(source);
   const row = () => document.querySelector(`[data-demo-row-id="${source.runId}"]`);
   await relay.waitFor(() => row()?.querySelector('button[aria-label="Retry"]:enabled'), "Retry in Queue");
   const open = await relay.waitFor(() => row()?.querySelector<HTMLButtonElement>("[data-queue-open]"), "the interrupted row");
