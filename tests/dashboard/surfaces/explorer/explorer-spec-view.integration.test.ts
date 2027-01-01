@@ -16,12 +16,11 @@ let root: Root | undefined;
 afterEach(async () => { await act(async () => root?.unmount()); root = undefined; document.body.replaceChildren(); });
 
 const spec = FIXTURE_EXPLORER_WIRE.workflows.find(workflow => workflow.id === "person-lookup")!.reviewSpec;
-const workflows = [{ id: "person-lookup", title: "Person Lookup" }];
-async function mount(reviewSpec = spec) {
+async function mount(reviewSpec = spec, workflow = { id: "person-lookup", title: "Person Lookup" }) {
   const host = document.body.appendChild(document.createElement("div"));
   root = createRoot(host);
   await act(async () => root?.render(createElement(TooltipProvider, null, createElement(ExplorerPage, {
-    workflowId: "person-lookup", workflows, onWorkflow: () => undefined,
+    workflowId: workflow.id, workflows: [workflow], onWorkflow: () => undefined,
     children: createElement(ExplorerSpecView, { spec: reviewSpec, onWorkflow: () => undefined }),
   }))));
   return host;
@@ -152,10 +151,21 @@ it("opens a fill value's source and returns focus to its arrow when Escape close
 it("colours only the cell that warns in an example table", async () => {
   const onboarding = FIXTURE_EXPLORER_WIRE.workflows.find(workflow => workflow.id === "onboarding");
   assert.ok(onboarding);
-  const { steps, ...rest } = onboarding.reviewSpec;
-  const shown = steps.map(step => ({ ...step, blocks: step.blocks.filter(block => block.kind === "pick").map(block => ({ ...block, when: undefined })) }));
-  const host = await mount({ ...rest, steps: shown });
-  const table = host.querySelector('[role="radiogroup"][aria-label="UCPath matches"]');
+  const host = await mount(onboarding.reviewSpec, { id: "onboarding", title: "Onboarding" });
+  const tableSelector = '[role="radiogroup"][aria-label="UCPath matches"]';
+  const dryRun = '[aria-labelledby="option-dry-run"]';
+  assert.equal(host.querySelector(dryRun)?.getAttribute("data-value"), "false");
+  assert.match(host.textContent ?? "", /Live new hires cannot be verified/u);
+  assert.deepEqual(titles(host), []);
+  await choose(host, dryRun, "true");
+  assert.equal(titles(host)[0], "Open browser sessions");
+  assert.equal(host.querySelector(tableSelector), null);
+  const lookup = () => [...host.querySelectorAll("button")].find(button => button.textContent === "I-9 Lookup");
+  assert.ok(lookup());
+  await choose(host, '[aria-label="UCPath identity"]', "existing-person");
+  assert.equal(lookup(), undefined);
+  assert.equal(host.querySelector('[aria-label="Approve the hire path"]')?.getAttribute("data-value"), "existing-person");
+  const table = host.querySelector(tableSelector);
   assert.ok(table);
   assert.deepEqual([...table.querySelectorAll('td[data-tone="attention"]')].map(cell => cell.textContent), ["Name needs your confirmation"]);
 });

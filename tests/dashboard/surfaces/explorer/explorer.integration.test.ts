@@ -51,6 +51,14 @@ it("lists the main workflows only; sub-workflows and mock workflows are absent",
 it("a step's starts line naming a sub-workflow shows a main workflow that starts it", async () => {
   const host = await mount();
   await choose('[aria-label="Explorer workflow"]', "onboarding");
+  const dryRun = '[aria-labelledby="option-dry-run"]';
+  assert.equal(host.querySelector(dryRun)?.getAttribute("data-value"), "false");
+  assert.match(host.textContent ?? "", /Live new hires cannot be verified\. Stops before saving an I-9 profile or submitting a hire\./u);
+  const steps = host.querySelector('[aria-label="Workflow steps"]');
+  assert.ok(steps);
+  assert.equal(steps.childElementCount, 0);
+  await choose(dryRun, "true");
+  assert.doesNotMatch(host.textContent ?? "", /Live new hires cannot be verified/u);
   const start = [...host.querySelectorAll("button")].find(button => button.textContent === "I-9 Lookup");
   assert.ok(start, "the starts line names the child");
   await click(start);
