@@ -71,8 +71,9 @@ function HubShellBody({ shell, history, everOpened, listed, restoreFocus }: {
   const [editor, edit, announcement, setAnnouncement] = useChatEditing(model);
   const hidden = assistantHidden(settingsOpen, opened, runAside);
   const current = currentChatOf(model);
-  const accountOpen = !hidden && !list && current !== undefined;
-  const controller = useShellAssistant(shell, history, { readModels: everOpened, panelOpen: !hidden, accountOpen },
+  const conversationOpen = !hidden && !list;
+  const accountOpen = conversationOpen && current !== undefined;
+  const controller = useShellAssistant(shell, history, { readModels: everOpened, panelOpen: !hidden, conversationOpen, accountOpen },
     [panel, model.currentId, list, restoreFocus]);
   const writable = history.readOnlyReason === undefined;
   const historyPending = !writable || history.pending || history.blocked || history.store === undefined;
@@ -110,7 +111,7 @@ function HubShellBody({ shell, history, everOpened, listed, restoreFocus }: {
             <Suspense fallback={<CodeLoading deadlineMs={STARTUP_READ_DEADLINE_MS} />}>
             <AssistantPanel key={current.id} served={served} conversationPort={currentSession.conversationPort} draft={currentSession.draft} {...assistant.ports(current.id)}
               history={{ loading: history.pending, notice: history.notice || model.error, onRetry: history.retry, modelPreference: history.preference }}
-              controls={{ title: current.title, shown: !hidden && !list, onOpenSettings, onOpenTarget,
+              controls={{ title: current.title, shown: conversationOpen, onOpenSettings, onOpenTarget,
                 onReturnToRun: returnToRunOf(runAside), onClose: closePanel, onChats: () => { setList(true); }, onNewChat: newChat,
                 onRename: historyPending ? undefined : () => edit("rename", current.id), onAutomaticTitle: title => { if (writable) currentSession.autoTitle(title); } }} /></Suspense></PanelBoundary>}
         </div>
