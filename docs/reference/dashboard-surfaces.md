@@ -1134,10 +1134,11 @@ it reads the latest selection once if a read was deferred. An unchanged, loaded 
 An explicit download can finish while the window is hidden.
 From the first edit of the search or a date, and during every filter change, sort, page change, refresh and Retry,
 the loading rows replace the earlier rows and counts until the current read answers. Sorting, paging, export and row
-actions wait with them, and an edited search or date drops a pending download. A page change keeps its locked
-buttons and their focus. If it fails, the buttons go away and focus still on them moves to the Records section
-without scrolling. Focus the operator has moved elsewhere stays there. Finished dates that cannot be
-read show no rows, only the line that says why.
+actions wait with them, and an edited search or date drops a pending download. Pager buttons stay
+mounted during a page change, and sort headings stay mounted during a sort. If the read fails while
+focus is still on a heading or pager button, it moves to the Records section without scrolling.
+Focus the operator has moved elsewhere stays there. Finished dates that cannot be read show no rows,
+only the line that says why.
 An export sends the search text in its request body, never in the address. A pending download disables paging.
 Changing Records filters or order invalidates paging and downloads. Settings search leaves them intact. A failed read or
 a stale digest hides the previous results and disables exports until the operator reads again. A failed

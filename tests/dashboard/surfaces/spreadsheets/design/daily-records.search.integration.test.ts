@@ -516,29 +516,30 @@ const FOCUS_OUTCOMES = [
   { outcome: "leaves focus where the operator moved it", moved: true },
 ];
 
-type FailedPageChange = {
+type FailedRecordsRead = {
   host: HTMLElement; moved: boolean; hold: () => () => Promise<void>; answered?: () => Promise<void>;
-  sentence: RegExp; action: string; recovered: string; recover?: () => void;
+  sentence: RegExp; action: string; recovered: string; recover?: () => void; control?: string;
 };
 
-async function expectFocusAfterFailedPage({ host, moved, hold, answered, sentence, action, recovered, recover }: FailedPageChange) {
+async function expectFocusAfterFailedRead({ host, moved, hold, answered, sentence, action, recovered, recover, control = "Next" }: FailedRecordsRead) {
   const section = host.querySelector<HTMLElement>('section[aria-label="Daily records"]');
   const search = host.querySelector<HTMLElement>('input[aria-label="Search records"]');
   if (!section || !search) throw new Error("the Records page has no section or search field");
+  const trigger = [...section.querySelectorAll("button")].find(button => button.textContent?.trim() === control);
+  if (!trigger) throw new Error(`Missing Records control ${control}`);
   const focus = vi.spyOn(section, "focus");
   const release = hold();
-  const next = [...host.querySelectorAll("button")].find(button => button.textContent === "Next");
-  await act(async () => next?.focus());
-  await act(async () => next?.click());
+  await act(async () => trigger.focus());
+  await act(async () => trigger.click());
   expectLoading(host);
-  expect(document.activeElement === next).toBe(true);
+  expect(document.activeElement === trigger).toBe(true);
   if (moved) await act(async () => search.focus());
-  expect(document.activeElement === (moved ? search : next)).toBe(true);
+  expect(document.activeElement === (moved ? search : trigger)).toBe(true);
   expect(focus.mock.calls).toEqual([]);
   await release();
   await answered?.();
   await vi.waitFor(() => expect(alertText(host)).toMatch(sentence));
-  expect(next?.isConnected).toBe(false);
+  expect(trigger.isConnected).toBe(false);
   expect(names(host)).toEqual([]);
   expect(document.activeElement === (moved ? search : section)).toBe(true);
   expect(focus.mock.calls).toEqual(moved ? [] : [[{ preventScroll: true }]]);
@@ -554,7 +555,7 @@ it.each(FOCUS_OUTCOMES)("$outcome when a record arrives before a page change, an
     await vi.waitFor(() => expect(text(host)).toContain(`1–100 of ${RECORDS_ON_FILE}`));
     const reads = exchanges.length;
     arrive();
-    await expectFocusAfterFailedPage({
+    await expectFocusAfterFailedRead({
       host, moved, hold, sentence: /^Records changed/u, action: "Refresh", recovered: `1–100 of ${RECORDS_ON_FILE + 1}`,
       answered: async () => {
         await vi.waitFor(() => expect(exchanges.length).toBeGreaterThanOrEqual(reads + 2));
@@ -575,8 +576,22 @@ it.each(FOCUS_OUTCOMES)("$outcome when a page change cannot load, and Retry show
   withServerDay("2026-12-21", "2026-12-21", async ({ host, server, hold }) => {
     await vi.waitFor(() => expect(text(host)).toContain("1–100 of 101"));
     server("2026-12-21", true);
-    await expectFocusAfterFailedPage({
+    await expectFocusAfterFailedRead({
       host, moved, hold, sentence: /^Could not load records/u, action: "Retry", recovered: "1–100 of 101",
       recover: () => server("2026-12-21"),
     });
+  }));
+
+it.each([
+  { outcome: "moves focus from the lost heading to Records", moved: false },
+  { outcome: "keeps focus in Search records", moved: true },
+])("$outcome when a Person sort cannot load", ({ moved }) =>
+  withServerDay("2026-12-21", "2026-12-21", async ({ host, server, hold }) => {
+    await vi.waitFor(() => expect(text(host)).toContain("1–100 of 101"));
+    server("2026-12-21", true);
+    await expectFocusAfterFailedRead({
+      host, moved, hold, control: "Person", sentence: /^Could not load records/u, action: "Retry", recovered: "1–100 of 101",
+      recover: () => server("2026-12-21"),
+    });
+    expect(host.querySelector('thead th[aria-sort="descending"]')?.textContent).toBe("Person");
   }));

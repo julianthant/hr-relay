@@ -39,8 +39,10 @@ function useRecordsSort(owner: object, query: DailyRecordsQuery, change: ReturnT
 }
 
 function settlePage(section: HTMLElement | null, result: Snapshot, paged: boolean, sorted: boolean) {
-  const pager = section?.querySelector('nav[aria-label="Record pages"]');
-  if (result.failure && pager?.contains(document.activeElement)) section?.focus({ preventScroll: true });
+  const focused = document.activeElement;
+  if (result.failure && section?.contains(focused) && focused?.closest('thead, nav[aria-label="Record pages"]')) {
+    section.focus({ preventScroll: true });
+  }
   if (result.value && (sorted || paged)) {
     const frame = section?.querySelector(".records-frame");
     if (frame) {
