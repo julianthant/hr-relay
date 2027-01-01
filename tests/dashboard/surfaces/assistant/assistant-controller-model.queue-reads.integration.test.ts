@@ -447,7 +447,10 @@ it('retires a held restoration before direct progress and ignores its chain afte
     await show('hidden');
     await show('visible');
     expect(reads).toBe(settledReads);
-    await act(async () => { restoration.resolve(); progress.resolve(); });
+    await act(async () => {
+      restoration.resolve();
+      progress.resolve();
+    });
     expect(transcript()).toEqual(['Earlier reply', 'Check this', 'Original reply']);
     expect(await readsDuring(4_000)).toBe(0);
   } finally {
