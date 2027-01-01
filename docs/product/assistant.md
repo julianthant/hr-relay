@@ -71,8 +71,9 @@ Queue, Spreadsheets, Explorer or Analytics surface can resolve a close match. Fr
 dialog, pressing the Open assistant shortcut sets the dialog
 aside while keeping my run and opens the Assistant; closing the Assistant or choosing Back to run
 restores the dialog and focus. Assistant turns continue when I close the panel or hide the window.
-When the panel is visible, Relay follows pending replies and their progress. Server updates still
-refresh the chat when the panel is closed and the window is visible. Changes received while the
+Relay follows pending replies while the conversation is visible. Opening Chat History pauses the
+conversation's progress checks and keeps the list current. Server updates still refresh the chat
+when the panel is closed and the window is visible. Changes received while the
 window is hidden are read when I return. Each question and its answer show a local origin label (such as Asked from Logs, including the
 run reference when another run is now selected) whenever it differs from the current view. A view
 outside the six above can show Records, the Run dialog or another local label. Intake is an

@@ -124,7 +124,7 @@ function hasServedQueue(client: AssistantQueries, state: ReturnType<Controller["
   return writable && state.turnQueue !== undefined && client.assistantChangeTurn !== undefined;
 }
 type AssistantControllerOptions = Readonly<Pick<Binding, "subjectRef" | "view" | "runLabel" | "preferenceChanged" | "toast" | "onNavigation"> & {
-  shellMounted?: boolean; chatId?: string; commands?: DashboardCommandBinding; history?: AssistantHistory; readModels?: boolean; panelOpen?: boolean;
+  shellMounted?: boolean; chatId?: string; commands?: DashboardCommandBinding; history?: AssistantHistory; readModels?: boolean; panelOpen?: boolean; conversationOpen?: boolean;
 }>;
 
 const opensChat = ({ readModels = true, panelOpen = true }: AssistantControllerOptions) => readModels && panelOpen;
@@ -144,15 +144,15 @@ export function useAssistantController(client: AssistantQueries, authority: unkn
     [authorityKey, subjectRef, view, runLabel, commands, preferenceChanged, toast, onNavigation]);
   const currentOrigin = useMemo(() => originFor(view, subjectRef, runLabel), [view, subjectRef, runLabel]);
   const { controller, controllers, servedClient } = useChatController(client, history, chatId);
-  const panelOpen = options.panelOpen ?? true;
-  useControllerBinding(controller, controllers, binding, { accountPort, panelOpen });
-  useControllerLifecycle(controller, controllers, { history: liveHistory, writable, panelOpen });
+  const conversationOpen = options.conversationOpen ?? options.panelOpen ?? true;
+  useControllerBinding(controller, controllers, binding, { accountPort, panelOpen: conversationOpen });
+  useControllerLifecycle(controller, controllers, { history: liveHistory, writable, panelOpen: conversationOpen });
   const open = opensChat(options);
   useListReads(liveHistory, toast, open, servedRows(commands));
   const state = useSyncExternalStore(controller.subscribe, controller.snapshot);
   const servedQueue = hasServedQueue(client, state, writable);
   useChatReads(controller, chatId, { history: liveHistory, reads: servedQueue && liveHistory !== undefined && client.assistantConversation !== undefined,
-    open, rows: servedRows(commands) });
+    open: open && conversationOpen, rows: servedRows(commands) });
   const queue: Omit<ReturnType<typeof createTurnQueue>, 'refreshQueue' | 'followQueue'> | undefined = servedQueue ? controller : undefined;
   const account = accountPresentation(access);
   const models = useModelCatalog(servedClient, open, account.accountAvailable, access);

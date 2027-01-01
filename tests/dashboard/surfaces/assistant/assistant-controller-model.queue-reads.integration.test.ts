@@ -12,7 +12,7 @@ import { historyFor } from '../../../../src/dashboard/surfaces/assistant/assista
 import { createAssistantHistory, type AssistantHistory } from '../../../../src/dashboard/surfaces/assistant/assistant-history-model.js';
 import {
   ASSISTANT_DEFAULT_EFFORT, ASSISTANT_DEFAULT_MODEL, ASSISTANT_MODEL_COMMAND,
-  type AssistantM1ConversationWire, type AssistantM1Request, type AssistantTurnOperation,
+  type AssistantDataTarget, type AssistantM1ConversationWire, type AssistantM1Request, type AssistantTurnOperation,
 } from '../../../../src/models/dashboard/assistant.js';
 import { assistantHistoryServer } from '../../../support/helpers/dashboard/assistant-history-server.js';
 import { resultClient, type ScriptedReply } from '../../../support/helpers/dashboard/assistant-served-client.js';
@@ -26,6 +26,8 @@ let chatId: string;
 let servedChat: { client: AssistantQueries; history: AssistantHistory };
 let reads = 0;
 let listReads = 0;
+let enqueues = 0;
+let navigations: AssistantDataTarget[];
 let steerId: string | undefined;
 let preference: PromiseWithResolvers<never>;
 let reply: PromiseWithResolvers<ScriptedReply> | undefined;
@@ -68,6 +70,7 @@ beforeEach(async () => {
   heldRead = undefined;
   readSignal = undefined;
   readSignals = [];
+  navigations = [];
   restoredChain = undefined;
   const client = resultClient({
     ...server.client,
@@ -93,6 +96,7 @@ beforeEach(async () => {
         return { state: 'updated' as const };
       }
       assert.ok(operation.operation === 'enqueue');
+      enqueues += 1;
       server.repository.changeQueue(operation, server.now(), { slug: ASSISTANT_DEFAULT_MODEL, effort: ASSISTANT_DEFAULT_EFFORT });
       return { state: 'updated' as const };
     },
@@ -114,9 +118,10 @@ beforeEach(async () => {
   const selected = history.chats.selectedId?.();
   if (selected === undefined) throw new Error('missing chat');
   chatId = selected;
+  const onNavigation = (target: AssistantDataTarget) => navigations.push(target);
   function Harness({ panelOpen, commands, direct }: { panelOpen: boolean; commands?: DashboardCommandBinding; direct?: true | undefined }) {
     current = useAssistantController(direct ? directClient : client, server.profileId, {
-      history: direct ? directHistory : history, chatId, panelOpen, commands, shellMounted: false,
+      history: direct ? directHistory : history, chatId, panelOpen, commands, shellMounted: false, onNavigation,
     });
     return null;
   }
@@ -134,6 +139,7 @@ beforeEach(async () => {
   };
   reads = 0;
   listReads = 0;
+  enqueues = 0;
   steerId = undefined;
 });
 afterEach(async () => {
@@ -182,7 +188,7 @@ it('follows a visible waiting reply every two seconds, pauses away and resumes o
   expect(current.state.turnQueue?.items).toHaveLength(1);
 });
 
-function settleQueuedReply(replyText: string): void {
+function settleQueuedReply(replyText: string, navigation?: AssistantDataTarget): void {
   const now = server.now(), head = server.repository.queueHead(chatId, now);
   assert.ok(head);
   const { message, messageId, expectedRevision } = head.request;
@@ -191,7 +197,8 @@ function settleQueuedReply(replyText: string): void {
   assert.ok(accepted.state === 'accepted');
   server.repository.settle(accepted, {
     delivery: 'answered', usage: { state: 'measured', callCount: 1, inputTokens: 1, outputTokens: 1, totalTokens: 2 },
-    reply: { id: randomUUID(), kind: 'answer', parts: [{ kind: 'text', runs: [{ kind: 'plain', text: replyText }] }], modelText: replyText },
+    reply: { id: randomUUID(), kind: 'answer', parts: [{ kind: 'text', runs: [{ kind: 'plain', text: replyText }] }],
+      modelText: replyText, ...(navigation === undefined ? {} : { navigation }) },
   }, now);
 }
 
@@ -214,6 +221,45 @@ it('follows a closed queued reply only when the server reports its update', asyn
   expect(current.state.messages.at(-1)?.text).toBe(replyText);
   expect(current.state.turnQueue?.items).toEqual([]);
   expect(await readsDuring(8_000)).toBe(0);
+});
+
+it.each([
+  { order: 'hide listener first', responseFirst: false },
+  { order: 'reply before the hide listener', responseFirst: true },
+])('keeps a held queued reply and navigation hidden with $order', async ({ responseFirst }) => {
+  await render(true);
+  await act(async () => { await current.queue?.enqueue('Check this', 'ask', []); });
+  const target = { kind: 'page', page: 'analytics' } as const;
+  settleQueuedReply('Settled queued reply', target);
+  const held = heldRead = Promise.withResolvers<void>();
+  try {
+    expect(await readsDuring(2_000)).toBe(1);
+    const reading = readSignal;
+    assert.ok(reading);
+    if (responseFirst) {
+      visibility = 'hidden';
+      await act(async () => { held.resolve(); });
+    }
+    await show('hidden');
+    expect(reading.aborted).toBe(!responseFirst);
+    heldRead = undefined;
+    await act(async () => { held.resolve(); });
+    expect(current.state.messages.some(message => message.text === 'Settled queued reply')).toBe(false);
+    expect(navigations).toEqual([]);
+    expect(await readsDuring(4_000)).toBe(0);
+
+    const before = reads;
+    await show('visible');
+    expect(reads - before).toBe(1);
+    expect(current.state.messages.at(-1)?.text).toBe('Settled queued reply');
+    expect(navigations).toEqual([target]);
+    expect(current.state.turnQueue?.items).toEqual([]);
+    expect(enqueues).toBe(1);
+    expect(await readsDuring(4_000)).toBe(0);
+    expect(navigations).toEqual([target]);
+  } finally {
+    held.resolve();
+  }
 });
 
 it('catches up on reopen when a closed queue update was lost and ignores an old read', async () => {

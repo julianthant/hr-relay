@@ -67,15 +67,17 @@ type ServedReads = ReadPorts & Readonly<{
   version: (changes: AssistantChanges | undefined) => string | undefined;
   subscribe?: ChatReadPorts['subscribe'];
   responsePending?: ChatReadPorts['responsePending'];
+  cancelOnHide?: true;
 }>;
 
-function createReader({ read, timer, runs, responsePending }: ServedReads, memory: Memory, open: boolean) {
-  const closed = new AbortController();
+type PendingRead = { controller: AbortController; pushed: boolean };
+
+function createReader({ read, timer, runs, responsePending, cancelOnHide }: ServedReads, memory: Memory, open: boolean) {
+  let closed = false;
   let handle: ReturnType<typeof setTimeout> | undefined;
-  let reading = false;
-  let readingPush = false;
+  let reading: PendingRead | undefined;
   let requested = false;
-  const blocked = () => closed.signal.aborted || reading || isHidden();
+  const blocked = () => closed || reading !== undefined || isHidden();
   function rest(): void {
     clearTimeout(handle);
     handle = undefined;
@@ -86,9 +88,9 @@ function createReader({ read, timer, runs, responsePending }: ServedReads, memor
     else if (runs.follows(open) || open && memory.failed) handle ??= timer(readNow);
     else rest();
   }
-  function settle(view: unknown): void {
-    reading = false;
-    if (closed.signal.aborted) return;
+  function settle(request: PendingRead, view: unknown): void {
+    if (reading !== request) return;
+    reading = undefined;
     runs.countRead();
     memory.failed = view === undefined;
     memory.deferred = view === 'deferred';
@@ -102,18 +104,22 @@ function createReader({ read, timer, runs, responsePending }: ServedReads, memor
       return;
     }
     requested = false;
-    reading = true;
-    readingPush = memory.behind || memory.deferred;
+    const request = { controller: new AbortController(), pushed: memory.behind || memory.deferred };
+    reading = request;
     memory.behind = false;
     memory.deferred = false;
-    void read(closed.signal).then(settle, () => settle(undefined));
+    void read(request.controller.signal).then(view => settle(request, view), () => settle(request, undefined));
   }
-  function close(): void {
-    memory.behind ||= reading && readingPush;
-    closed.abort();
+  function cancel(closing = false): void {
+    if (closing) closed = true;
     rest();
+    if (reading === undefined) return;
+    const request = reading;
+    reading = undefined;
+    memory.behind ||= request.pushed;
+    request.controller.abort();
   }
-  return { follow, readNow, close };
+  return { follow, readNow, hide: cancelOnHide ? cancel : rest, close: () => cancel(true) };
 }
 
 function createServedReads(ports: ServedReads) {
@@ -122,7 +128,7 @@ function createServedReads(ports: ServedReads) {
   return (open: boolean, rows: RowStore | undefined): () => void => {
     const fresh = ports.takeFresh?.();
     if (fresh !== undefined) memory.version = version(fresh.changes);
-    const { follow, readNow, close } = createReader(ports, memory, open);
+    const { follow, readNow, hide, close } = createReader(ports, memory, open);
     const rowsChanged = () => {
       const next = version(rows?.assistantChanges());
       if (next === undefined || next === memory.version) return;
@@ -131,7 +137,8 @@ function createServedReads(ports: ServedReads) {
       readNow();
     };
     const visibilityChanged = () => {
-      if (open || memory.behind || memory.deferred || runs.follows(open)) readNow();
+      if (isHidden()) hide();
+      else if (open || memory.behind || memory.deferred || runs.follows(open)) readNow();
       else follow();
     };
     const stops = [ports.subscribe?.(follow), rows?.subscribe(rowsChanged)];
@@ -148,7 +155,7 @@ function createServedReads(ports: ServedReads) {
 }
 
 export function createChatReads({ chatId, snapshot, ...ports }: ChatReadPorts) {
-  return createServedReads({ ...ports, runs: createRunFollow(snapshot), version: changes => chatVersion(changes, chatId) });
+  return createServedReads({ ...ports, cancelOnHide: true, runs: createRunFollow(snapshot), version: changes => chatVersion(changes, chatId) });
 }
 
 export function createListReads(ports: ReadPorts) {
