@@ -1200,8 +1200,10 @@ to the same workbook starts a new visit. A save already sent can finish its read
 edits stay in the draft with an unsaved notice until the operator edits again or discards them.
 Field pickers stay unavailable while a sent copy is pending, including on return to its workbook.
 Each sent save or copy can show one refusal while the same write access and dashboard authority
-apply. After a switch or when the workbook is no longer visible, the toast names the action and
-the workbook as displayed at dispatch. A queued edit keeps an earlier save refusal on the draft
+apply. After leaving Spreadsheets, switching workbooks or losing sight of the workbook, the toast
+names the action and the workbook as displayed at dispatch. Returning never repeats the toast.
+Losing installed access or changing authority retires the notice even if access returns.
+A queued edit keeps an earlier save refusal on the draft
 without repeating the toast or resending the write. If a catalog refresh removes the workbook
 before dispatch, Relay keeps the edit unsaved and reports the refusal using the name shown when
 the operator edited it. Retired edits and copies that never went out stay silent. If Relay confirms

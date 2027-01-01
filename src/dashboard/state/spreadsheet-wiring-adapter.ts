@@ -37,6 +37,7 @@ function libraryReads(library: SpreadsheetLibrary) {
     },
 
     snapshot: () => library.snapshot,
+    readAuthority: () => library.readAuthority,
     key: (id: string) => draftKey(library, id),
     pendingChange: (id: string) => library.libraryIntents.get(id)?.change.kind,
     draft: (id: string | null) => id === null ? undefined : library.drafts.get(draftKey(library, id)),

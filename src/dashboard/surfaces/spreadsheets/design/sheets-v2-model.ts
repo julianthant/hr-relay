@@ -101,20 +101,23 @@ function reportReload(result: Exclude<ReconcileSaveResult, DiscardOffer>, { adde
   else if (result.state === 'reloaded') added(`Opened library version ${result.version}`, { key });
 }
 
-export function mappingDispatch(adapter: Adapter, id: string, { canMap, canEdit }: SheetAccess, failed: SheetToasts['failed']) {
+export function mappingDispatch(adapter: Adapter, id: string, { canMap, reportScope }: SheetAccess, failed: SheetToasts['failed']) {
+  const canReport = reportScope();
+  const authority = adapter.readAuthority();
   const visibleName = () => adapter.snapshot().catalog.find(entry => entry.libraryId === id && visibleWorkbook(entry))?.name;
   let name = visibleName();
   return {
     ready: () => {
-      if (!canMap()) return false;
+      if (!canMap() || !canReport() || adapter.readAuthority() !== authority) return false;
       const current = visibleName();
       if (current === undefined) return false;
       name = current;
       return true;
     },
     refused: (action: 'Save' | 'Copy', reason: string, failure: string, sent?: true) => {
+      if (adapter.readAuthority() !== authority || !canReport()) return;
       const active = canMap();
-      if (name !== undefined && (active ? visibleName() === undefined : sent && canEdit())) {
+      if (name !== undefined && (active ? visibleName() === undefined : sent)) {
         const outcome = reason === ERROR_CATALOG.WORKBOOK_VERSION_CONFLICT.text ? 'conflict' : 'refused';
         failed(`${action} ${outcome} for ${name}, reopen it`, { name });
       } else if (active) {

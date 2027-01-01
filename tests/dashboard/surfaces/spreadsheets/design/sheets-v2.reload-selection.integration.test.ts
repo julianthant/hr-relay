@@ -16,9 +16,7 @@ import { sheetsStoryServer } from '../../../../support/fixtures/dashboard/spread
 import { FixtureCommandBinding } from '../../../../support/helpers/dashboard/command-binding.js';
 import { createDashboardAppMount } from '../../../../support/helpers/dashboard/dashboard-app-mount.js';
 import { createRunJourneyWorld } from '../../../../support/helpers/dashboard/run-journey-world.js';
-
 type Opened = Awaited<ReturnType<DashboardClient['workbookOpen']>>;
-
 function previewRead(opened: Opened, windowed: boolean): Opened {
   if (!windowed) return opened;
   return { ...opened, workbook: { ...opened.workbook, sheets: opened.workbook.sheets.map(sheet => ({
@@ -26,18 +24,15 @@ function previewRead(opened: Opened, windowed: boolean): Opened {
     rows: [sheet.rows[0], ...Array.from({ length: 48 }, (_, row) => ({ ...sheet.rows[1 + row % 4], id: `synthetic-row-${row}` }))],
   })) } };
 }
-
 function replacementRead(opened: Opened, reorder: boolean): Opened {
   const copy = structuredClone(opened);
   const sheets = copy.workbook.sheets.map(sheet => reorder ? { ...sheet, rows: [sheet.rows[0], ...sheet.rows.slice(1).reverse()] } : sheet);
   return { ...copy, version: copy.version + 2, workbook: { ...copy.workbook, sheets } };
 }
-
 const click = (element: Element | null | undefined) => {
   assert.ok(element);
   return act(async () => { (element as HTMLElement).click(); });
 };
-
 it.each([
   { mode: 'small', windowed: false, reorder: true },
   { mode: 'windowed', windowed: true, reorder: false },
@@ -73,7 +68,6 @@ it.each([
     await click(field());
     await click([...document.body.querySelectorAll('[role="menuitemradio"]')].find(node => node.textContent?.trim() === 'None'));
     await vi.waitFor(() => assert.equal(save.mock.calls.length, 1));
-
     const preview = viewport(), picked = cell();
     assert.ok(preview && picked);
     await act(async () => {
@@ -95,7 +89,6 @@ it.each([
     await click(button('Reload columns'));
     assert.ok(button('Reload columns'));
     assert.equal(picked.getAttribute('data-selected'), 'true');
-
     const reload = Promise.withResolvers<Opened>();
     open.mockReturnValueOnce(reload.promise);
     await click(button('Reload columns'));
@@ -133,7 +126,6 @@ it.each([
     vi.unstubAllGlobals();
   }
 });
-
 async function withOnboarding(client: DashboardClient, exercise: (view: {
   host: HTMLElement; row: () => Element | null; button: (name: string) => HTMLButtonElement | undefined;
 }) => Promise<void>) {
@@ -158,11 +150,9 @@ async function withOnboarding(client: DashboardClient, exercise: (view: {
     vi.unstubAllGlobals();
   }
 }
-
 const pageText = () => document.body.textContent ?? '';
 const menuChoice = (label: string) => [...document.body.querySelectorAll('[role="menuitemradio"]')]
   .find(node => node.textContent?.trim().startsWith(label));
-
 it('keeps a later in-flight edit unsaved when Reload confirms only the first mapping save', async () => {
   const { client } = sheetsStoryServer({ seed: 'few' }), served = { ...client };
   const original = await client.workbookOpen('plain');
@@ -224,7 +214,6 @@ it('keeps a later in-flight edit unsaved when Reload confirms only the first map
     assert.deepEqual(await client.workbookOpen('plain'), committed);
   });
 });
-
 it('keeps later mapping edits until the operator discards them and opens a newer saved revision', async () => {
   const posts: string[] = [];
   const { client } = sheetsStoryServer({ seed: 'few', beforeRequest: (url, init) => {
@@ -256,7 +245,6 @@ it('keeps later mapping edits until the operator discards them and opens a newer
     await click(menuChoice('Notes'));
     await act(async () => finish.resolve());
     await vi.waitFor(() => assert.ok(reload()));
-
     const [preview, ...readbacks] = open.mock.calls;
     assert.ok(preview);
     assert.equal(preview.length, 2);
@@ -270,7 +258,6 @@ it('keeps later mapping edits until the operator discards them and opens a newer
     assert.equal(discard() === undefined, true, 'The original revision offers no discard action');
     assert.match(host.querySelector('[data-column-save]')?.textContent ?? '', /Save not confirmed, your edits are kept/u);
     assert.match(panel(), /Employee IDNotes/u);
-
     const conflicting = await client.workbookSave('plain', original.version, original.workbook);
     assert.equal(conflicting.version, original.version + 1);
     await click(reload());
@@ -392,7 +379,6 @@ it('keeps later mapping edits until the operator discards them and opens a newer
     assert.deepEqual(await client.workbookOpen('plain'), latest);
   });
 });
-
 it('holds a queued worksheet copy across duplicate activation, Back, reopen and Reload', async () => {
   const { client } = sheetsStoryServer({ seed: 'mixed' }), served = { ...client };
   const initial = await client.workbookOpen('plain');
@@ -451,56 +437,53 @@ it('holds a queued worksheet copy across duplicate activation, Back, reopen and 
     assert.deepEqual(await client.workbookOpen('plain'), completed);
   });
 });
-
 async function mountVisit(screen: ReturnType<typeof createDashboardAppMount>, client: DashboardClient, spreadsheet: string) {
-  let change: ((id: string, replaceAuthority: boolean) => void) | undefined;
+  let change: ((id: string | undefined, replaceAuthority: boolean, access: 'installed' | 'sample') => void) | undefined;
   function Library() {
     const [view, setView] = useState<ViewRoute>({ spreadsheet });
     const [nowIso, setNowIso] = useState<string>();
-    change = (id, replaceAuthority) => {
+    const [access, setAccess] = useState<'installed' | 'sample'>('installed');
+    change = (id, replaceAuthority, nextAccess) => {
+      setAccess(nextAccess);
       if (replaceAuthority) setNowIso('2026-08-03T10:06:00.000-07:00');
       setView(current => ({ ...current, spreadsheet: id }));
     };
     const adapter = useWorkbookSession(client);
     const navigation = { view, start: false, setStart: () => undefined,
       update: (patch: Partial<ViewRoute>) => setView(current => ({ ...current, ...patch })) };
-    return createElement(FixtureCommandBinding, { actorId: 'local-operator', nowIso, children:
-      createElement(ViewNavigationContext.Provider, { value: navigation }, createElement(SheetsV2),
-        createElement('button', { onClick: () => void adapter.list() }, 'Refresh list')) });
+    return createElement(DashboardAccessContext.Provider, { value: access },
+      createElement(FixtureCommandBinding, { actorId: 'local-operator', nowIso, children:
+      createElement(ViewNavigationContext.Provider, { value: navigation }, view.spreadsheet !== undefined ? createElement(SheetsV2) : null,
+        createElement('button', { onClick: () => void adapter.list() }, 'Refresh list')) }));
   }
   await screen.mountSurface(client, createElement(ToastProvider, { hold: true, children: createElement(TooltipProvider, null, createElement(Library)) }));
-  return (id: string, replaceAuthority = false) => act(async () => {
+  return (id?: string, replaceAuthority = false, access: 'installed' | 'sample' = 'installed') => act(async () => {
     assert.ok(change);
-    change(id, replaceAuthority);
+    change(id, replaceAuthority, access);
   });
 }
-
 const named = (name: string) => [...document.querySelectorAll('button')].find(node => node.textContent?.trim() === name);
 const field = (name: string) => document.querySelector(`button[aria-label="${name}"]`);
 const alerts = () => [...document.querySelectorAll('[data-slot="toast"][role="alert"]:not([data-ending-style])')]
   .map(node => node.querySelector('[data-slot="toast-title"]')?.textContent);
-
 type World = ReturnType<typeof createRunJourneyWorld>;
 async function clearId({ waitFor }: Awaited<ReturnType<World['open']>>) {
   await click(await waitFor(() => field('Employee ID column, Employee ID'), 'the Employee ID mapping'));
   await click(await waitFor(() => menuChoice('None'), 'the clear option'));
 }
-
 function twoSheets() {
   const document = newEditableWorkbook(), first = document.sheets[0];
   const second = { ...first, id: 'sheet-2', name: 'Sheet 2',
     columnBindings: first.columnBindings?.map(binding => ({ ...binding, id: `second-${binding.id}`, fieldId: null, basis: 'unmapped' as const })) };
   return { ...document, sheets: [first, second] };
 }
-
 describe('reopening after a mapping conflict', () => {
   const world = createRunJourneyWorld(), screen = createDashboardAppMount();
   afterEach(async () => {
     await screen.dispose();
     await world.cleanup();
   }, 60_000);
-
-  async function holdConflict(command: 'save' | 'copy', change: 'current' | 'switch' | 'authority') {
+  async function holdConflict(command: 'save' | 'copy', change: 'current' | 'switch' | 'authority' | 'away' | 'awayAuthority' | 'awayAccess') {
     const relay = await world.open(), { client } = relay;
     await client.readProfileSession();
     const original = await client.workbookCreate({ ...twoSheets(), name: 'First.xlsx' });
@@ -533,6 +516,15 @@ describe('reopening after a mapping conflict', () => {
     } else if (change === 'authority') {
       await select(original.libraryId, true);
       await relay.waitFor(() => list.mock.calls[1], 'the replacement authority list');
+    } else if (change === 'away' || change === 'awayAuthority' || change === 'awayAccess') {
+      await select();
+      assert.ok(document.querySelector('[data-sheet]') === null);
+      assert.ok(named('Refresh list'));
+      if (change === 'awayAccess') {
+        await select(undefined, false, 'sample');
+        await select();
+      }
+      if (change === 'awayAuthority') await select(undefined, true);
     }
     const sent = (command === 'save' ? save : copy).mock.results[0];
     assert.ok(sent.type === 'return');
@@ -546,7 +538,20 @@ describe('reopening after a mapping conflict', () => {
     assert.deepEqual(await client.workbookOpen(other.libraryId), other);
     return { relay, client, original, newer, list, save, copy, select };
   }
-
+  it.each([
+    { command: 'save', change: 'away', expected: ['Save conflict for First.xlsx, reopen it'] },
+    { command: 'copy', change: 'away', expected: ['Copy conflict for First.xlsx, reopen it'] },
+    { command: 'save', change: 'awayAuthority', expected: [] },
+    { command: 'copy', change: 'awayAuthority', expected: [] },
+    { command: 'save', change: 'awayAccess', expected: [] },
+    { command: 'copy', change: 'awayAccess', expected: [] },
+  ] as const)('reports a sent $command conflict after $change only with uninterrupted installed authority', async ({ command, change, expected }) => {
+    const { relay, original, select } = await holdConflict(command, change);
+    assert.deepEqual(alerts(), expected);
+    await select(original.libraryId);
+    await relay.waitFor(() => document.querySelector('[role="group"][aria-label="First.xlsx"] [aria-label="Preview"]'), 'the reopened workbook');
+    assert.deepEqual(alerts(), expected);
+  }, 180_000);
   it.each(['save', 'copy'] as const)('holds a sent %s without feedback when the authority changes before a conflict arrives', async command => {
     const { list } = await holdConflict(command, 'authority');
     assert.deepEqual(alerts(), []);
@@ -554,7 +559,6 @@ describe('reopening after a mapping conflict', () => {
     assert.ok(document.querySelector('[data-mapping-field]') === null);
     assert.equal(list.mock.calls.length, 2);
   }, 180_000);
-
   it.each([
     { command: 'save', change: 'current', alert: 'Changed elsewhere, reopen this spreadsheet' },
     { command: 'copy', change: 'current', alert: 'Changed elsewhere, reopen this spreadsheet' },
