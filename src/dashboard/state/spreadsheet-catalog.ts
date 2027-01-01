@@ -12,17 +12,24 @@ function assertCatalogCompatibility(catalog: readonly WorkbookLibraryEntry[], co
     throw new Error('WORKBOOK_COMPATIBILITY_CATALOG_MISMATCH');
 }
 
+async function fetchCatalog(library: SpreadsheetLibrary, signal?: AbortSignal): Promise<CatalogRead> {
+  const { client } = library;
+  try {
+    const catalog = await (signal ? client.workbookCatalog(signal) : client.workbookCatalog());
+    return { state: 'ready', catalog };
+  } catch (error) { return { state: 'failed', error }; }
+}
+
+function retainCatalog(library: SpreadsheetLibrary, read: Promise<CatalogRead>, result: CatalogRead) {
+  library.catalogRead = result.state === 'ready' ? read : undefined;
+  publishLibrary(library, result.state === 'ready' ? { catalog: result.catalog, catalogReadFailed: false } : { catalogReadFailed: true });
+}
+
 export function readCatalog(library: SpreadsheetLibrary, force = false): Promise<CatalogRead> {
   if (!force && library.catalogRead !== undefined) return library.catalogRead;
-  const read: Promise<CatalogRead> = (async () => library.client.workbookCatalog())().then(catalog => {
-    if (library.catalogRead === read) publishLibrary(library, { catalog, catalogReadFailed: false });
-    return { state: 'ready' as const, catalog };
-  }, (error: unknown) => {
-    if (library.catalogRead === read) {
-      library.catalogRead = undefined;
-      publishLibrary(library, { catalogReadFailed: true });
-    }
-    return { state: 'failed' as const, error };
+  const read = fetchCatalog(library).then(result => {
+    if (library.catalogRead === read) retainCatalog(library, read, result);
+    return result;
   });
   library.catalogRead = read;
   if (library.snapshot.catalogReadFailed) publishLibrary(library, { catalogReadFailed: false });
@@ -43,6 +50,7 @@ function settleCatalog(library: SpreadsheetLibrary, reads: CatalogReads, types: 
   const settled = { ...typesPatch, catalogLoading: false, catalogRefreshing: false };
   try {
     const { catalog, compatibility } = checkedCatalog(reads);
+    if (catalog !== library.snapshot.catalog) assertCatalogCompatibility(library.snapshot.catalog, compatibility);
     const mappingFieldIds = compatibility.workflows.flatMap(workflow => workflow.requiredWorkbookFields);
     publishLibrary(library, { compatibility, mappingFieldIds, ...settled });
     return { state: 'ready', catalog, types };
@@ -52,23 +60,39 @@ function settleCatalog(library: SpreadsheetLibrary, reads: CatalogReads, types: 
   }
 }
 
-async function requestCatalog(library: SpreadsheetLibrary, force: boolean): Promise<CatalogRefresh | undefined> {
-  const { client } = library, request = ++library.catalogRequest;
+function passiveCatalog(library: SpreadsheetLibrary, force: boolean, signal: AbortSignal) {
+  return (!force && library.catalogRead) || fetchCatalog(library, signal);
+}
+
+async function requestCatalog(library: SpreadsheetLibrary, force: boolean, signal?: AbortSignal): Promise<CatalogRefresh | undefined> {
+  const { client, catalogRead: previous } = library, request = ++library.catalogRequest;
   publishLibrary(library, { catalogRefreshing: true, catalogError: '', compatibility: undefined });
+  const read = signal ? passiveCatalog(library, force, signal) : readCatalog(library, force);
   const [catalogRead, compatibilityRead, typesRead] = await Promise.allSettled([
-    readCatalog(library, force), (async () => client.workbookCompatibility())(), (async () => client.workbookTypes())(),
+    read, (async () => signal ? client.workbookCompatibility(signal) : client.workbookCompatibility())(),
+    (async () => signal ? client.workbookTypes(signal) : client.workbookTypes())(),
   ]);
-  if (request !== library.catalogRequest) return undefined;
+  if (signal?.aborted || request !== library.catalogRequest) return undefined;
+  if (signal && previous === library.catalogRead && catalogRead.status === 'fulfilled') retainCatalog(library, read, catalogRead.value);
   return settleCatalog(library, [catalogRead, compatibilityRead], typesRead.status === 'fulfilled' ? typesRead.value : undefined);
 }
 
-export function refreshCatalog(library: SpreadsheetLibrary, force = true): Promise<CatalogRefresh | undefined> {
-  const refresh: Promise<CatalogRefresh | undefined> = requestCatalog(library, force).finally(() => { if (library.pendingCatalog === refresh) library.pendingCatalog = undefined; });
-  library.pendingCatalog = refresh;
-  return refresh;
+function startCatalog(library: SpreadsheetLibrary, force: boolean, view?: AbortController): Promise<CatalogRefresh | undefined> {
+  library.pendingCatalog?.view?.abort();
+  const result = requestCatalog(library, force, view?.signal).finally(() => {
+    if (library.pendingCatalog?.result === result) library.pendingCatalog = undefined;
+  });
+  library.pendingCatalog = { result, view };
+  return result;
 }
 
-export function loadCatalog(library: SpreadsheetLibrary): Promise<CatalogRefresh | undefined> | undefined {
-  const { pendingCatalog, snapshot } = library;
-  return pendingCatalog ?? (snapshot.compatibility === undefined || snapshot.typesError ? refreshCatalog(library, Boolean(snapshot.catalogError)) : undefined);
+export function refreshCatalog(library: SpreadsheetLibrary, force = true): Promise<CatalogRefresh | undefined> {
+  return startCatalog(library, force);
+}
+
+export function loadCatalog(library: SpreadsheetLibrary, view?: AbortController): Promise<CatalogRefresh | undefined> | undefined {
+  const { pendingCatalog: held, snapshot } = library;
+  if (held && !held.view?.signal.aborted && (view || !held.view)) return held.result;
+  if (snapshot.compatibility === undefined || snapshot.typesError) return startCatalog(library, Boolean(snapshot.catalogError), view);
+  return undefined;
 }

@@ -21,6 +21,8 @@ export type CatalogRead = { state: 'ready'; catalog: readonly WorkbookLibraryEnt
 export type CatalogRefresh = CatalogRead & { readonly types: readonly WorkbookType[] | undefined };
 export type OriginStatus = 'Attached' | 'Generated' | 'Updated';
 
+export type WorkbookRead<Result> = { result: Promise<Result>; view?: AbortController };
+
 export interface SpreadsheetLibrary {
   readonly client: WorkbookLibraryQueries;
   readonly listeners: Set<() => void>;
@@ -33,11 +35,13 @@ export interface SpreadsheetLibrary {
   readAuthority: object;
   readReady: boolean;
   listing: number;
+  listSettled: number;
   listed: boolean;
-  pendingList?: Promise<void>;
+  pendingList?: WorkbookRead<void>;
   opening: number;
+  pendingOpen?: WorkbookRead<void> & { id: string | null };
   catalogRequest: number;
-  pendingCatalog?: Promise<CatalogRefresh | undefined>;
+  pendingCatalog?: WorkbookRead<CatalogRefresh | undefined>;
   catalogRead?: Promise<CatalogRead>;
 }
 
@@ -46,7 +50,7 @@ const UNREAD: LibrarySnapshot = { files: [], loading: true, refreshing: false, o
 
 export function createSpreadsheetLibrary(client: WorkbookLibraryQueries): SpreadsheetLibrary {
   return { client, listeners: new Set(), drafts: new Map(), aliases: new Map(), origins: new Map(), libraryIntents: new Map(), typeIntents: new Map(),
-    snapshot: UNREAD, readAuthority: client, readReady: true, listing: 0, listed: false, opening: 0, catalogRequest: 0 };
+    snapshot: UNREAD, readAuthority: client, readReady: true, listing: 0, listSettled: 0, listed: false, opening: 0, catalogRequest: 0 };
 }
 
 function operatorReason(error: unknown): string | undefined {
@@ -134,8 +138,12 @@ export function resetLibraryReads(library: SpreadsheetLibrary, authority: object
   library.listed = false;
   library.listing++;
   library.opening++;
+  library.pendingList?.view?.abort();
   library.pendingList = undefined;
+  library.pendingOpen?.view?.abort();
+  library.pendingOpen = undefined;
   library.catalogRequest++;
+  library.pendingCatalog?.view?.abort();
   library.pendingCatalog = undefined;
   library.catalogRead = undefined;
 

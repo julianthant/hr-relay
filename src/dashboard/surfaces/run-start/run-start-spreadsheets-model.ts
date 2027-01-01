@@ -70,7 +70,7 @@ export function useRunStartSpreadsheets(
   { referenceDrafts, checkPicks }: launchDraft.LaunchDraft,
 ) {
   const selectedWorkflow = workflowById(workflows, workflowId);
-  const library = useSpreadsheetWiringAdapter(open && selectedWorkflow !== undefined && usesWorkbook(selectedWorkflow), null, true, false);
+  const library = useSpreadsheetWiringAdapter(open && selectedWorkflow !== undefined && usesWorkbook(selectedWorkflow), null, { showCatalog: true, loadList: false });
   const workbookReference = selectedWorkflow?.workbookReference;
   const requiredTypes = useMemo(() => workbookReference === undefined ? [] : [workbookReference.id], [workbookReference]);
   const referenceId = workbookReference?.id;
