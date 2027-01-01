@@ -14,6 +14,11 @@ export function requireLifecycleApplied(outcome: RunMutationOutcome | RunExisten
   throw new RunLifecycleRefusedError(outcome);
 }
 
+export function refuseStoppedRun(current: Pick<RunRecord, "cancelRequested"> | undefined): void {
+  if (current === undefined) throw new RunLifecycleRefusedError({ state: "refused", refusal: { reason: "lost" } });
+  if (current.cancelRequested === true) throw new RunLifecycleRefusedError({ state: "refused", refusal: { reason: "invalid-state" } });
+}
+
 export function refused(refusal: RunRecordRefusal): Readonly<{ state: "refused"; refusal: RunRecordRefusal }> {
   return { state: "refused", refusal };
 }

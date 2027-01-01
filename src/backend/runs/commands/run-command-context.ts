@@ -1,3 +1,4 @@
+import { launchRefusal } from "../start/launch-modes.js";
 import { stopPauseCommandId } from "../../../rules/commands/lifecycle-command-id.js";
 import { ERROR_CATALOG } from "../../../models/failures/error-catalog.js";
 import { OcrReviewRefusedError } from "../../processing/ocr/review-authority.js";
@@ -5,14 +6,19 @@ import { runTarget, type VersionChange } from "../lifecycle/run-fan-out.js";
 import { applied } from "./command-application.js";
 import type { RunExistence, RunRecordRefusal } from "../../../models/config/authority.js";
 import { UNAVAILABLE_WORKFLOW_LABEL } from "../../../models/dashboard/projection.js";
-import type { RunRecord } from "../../../models/run/record.js";
+import { isTerminalRunState, type RunRecord } from "../../../models/run/record.js";
+import type { StartPlanRecord } from "../../../models/run/start-plan.js";
+import { unreadableSaveMessage } from "../../../models/runtime/dashboard-control.js";
 import type { CommandRequest } from "../../../rules/commands/commands.js";
 import type { AnyWorkflowDescriptor } from "../../../workflow-kit/workflow.js";
 import type { AuthorityRepositories } from "../../storage/sqlite/authority-repositories.js";
+import { hasUnreadableEnding } from "../../storage/sqlite/write-answer-authority.js";
 import { readOcrSnapshotsAuthority, readOcrReviewAuthority, ocrReviewDescriptor } from "../lifecycle/ocr-review-authority.js";
 import { lifecycleCommandId, type RelatedRunChange, type RunMutationOutcome } from "../lifecycle/run-record-service.js";
+import { isSupersededOnboardingLookupFailure } from "../start/rerun.js";
 import type { CommandKernelDependencies } from "./command-kernel.js";
 import { conflict, reject } from "./command-refusal.js";
+import { matchesRegisteredWorkflow } from "../workbook-sources.js";
 
 export interface WorkflowDescriptorResolver {
   resolve(workflowId: string): AnyWorkflowDescriptor | undefined;
@@ -33,8 +39,13 @@ export function resolveDescriptorOrReject(dependencies: CommandKernelDependencie
   return requireWorkflowDescriptor(resolver, request, workflowId);
 }
 
-export function requireStoredRunWorkflow(dependencies: CommandKernelDependencies, request: CommandRequest, run: RunRecord): void {
-  requireWorkflowDescriptor(dependencies.readableDescriptors ?? dependencies.descriptors, request, run.envelope.workflow);
+export function requireLaunchMode(request: CommandRequest, descriptor: AnyWorkflowDescriptor, plan: StartPlanRecord, reader: CommandKernelDependencies["inquiryReceipt"]): void {
+  const reason = launchRefusal(descriptor, plan.dryRun, { reader, inputs: () => plan.planned.map(entry => entry.input.value) });
+  if (reason !== undefined) reject(request, "policy-refused", reason);
+}
+
+export function requireStoredRunWorkflow(dependencies: CommandKernelDependencies, request: CommandRequest, run: RunRecord): AnyWorkflowDescriptor {
+  return requireWorkflowDescriptor(dependencies.readableDescriptors ?? dependencies.descriptors, request, run.envelope.workflow);
 }
 
 export function requireOcrReviewDescriptor(dependencies: CommandKernelDependencies, repositories: AuthorityRepositories,
@@ -62,6 +73,22 @@ export function requireDescriptorMatchesEnvelope(
   }
 }
 
+export function requireStoredRunContract(dependencies: CommandKernelDependencies, request: CommandRequest, run: RunRecord): void {
+  const descriptor = requireStoredRunWorkflow(dependencies, request, run);
+  if (!matchesRegisteredWorkflow(run, descriptor)) reject(request, "schema-mismatch", ERROR_CATALOG.WORKBOOK_RUN_OUTDATED.text);
+}
+
+export function requireReadableEnding(repositories: AuthorityRepositories, request: CommandRequest, run: RunRecord): void {
+  const { runId } = run.envelope;
+  if (hasUnreadableEnding(repositories, run)) reject(request, "invalid-state", unreadableSaveMessage("resume the run", runId));
+}
+
+export function refuseSupersededLookupRetry(repositories: AuthorityRepositories, request: RunCommand, run: RunRecord): void {
+  if (run.version === request.target.expectedVersion && isSupersededOnboardingLookupFailure(repositories, run)) {
+    reject(request, "invalid-state", "A newer attempt replaced this failure. Open the latest attempt before retrying.");
+  }
+}
+
 export function requireRun(
   repositories: AuthorityRepositories,
   request: CommandRequest,
@@ -73,14 +100,21 @@ export function requireRun(
   return run;
 }
 
+export function refuseRunAfterPlan(repositories: AuthorityRepositories, request: CommandRequest, plan: StartPlanRecord): void {
+  const plannedAt = Date.parse(plan.plannedAt);
+  const ranSince = plan.planned.some(entry => repositories.runs.listByItem({ workflow: plan.workflowId, itemId: entry.itemId })
+    .some(run => isTerminalRunState(run.lifecycle) && Date.parse(run.createdAt) > plannedAt));
+  if (ranSince) reject(request, "RUN_START_ITEM_RAN_AGAIN", ERROR_CATALOG.RUN_START_ITEM_RAN_AGAIN.text);
+}
+
 export function lifecycleRefusal(request: CommandRequest, refusal: RunRecordRefusal): never {
   switch (refusal.reason) {
     case "conflict": return conflict(request, refusal.currentVersion, "run version changed");
     case "schema-mismatch": return reject(request, "schema-mismatch", "run schema changed");
     case "source-deleted": case "tombstoned": return reject(request, "target-deleted", "run was deleted");
-    case "policy-refused": return reject(request, "policy-refused", "run policy refuses this operation");
+    case "policy-refused": return reject(request, "policy-refused", refusal.message ?? "run policy refuses this operation");
     case "shared-checkpoint": return reject(request, "policy-refused", "This run owns a checkpoint still referenced by retained evidence.");
-    case "unresolved-write": return reject(request, "policy-refused", "This run has an unresolved external write.");
+    case "unresolved-write": return reject(request, "RUN_DELETE_SAVE_UNRESOLVED", ERROR_CATALOG.RUN_DELETE_SAVE_UNRESOLVED.text);
     case "runtime-stale": return reject(request, "schema-mismatch", "runtime configuration changed");
     case "workflow-unregistered": return reject(request, "target-not-found", "workflow is not registered");
     case "illegal-transition": return reject(request, "invalid-state", refusal.message);

@@ -44,7 +44,7 @@ it("rebuilds Queue, worker cards, summaries, run search and notification display
     const descriptors = { resolve: () => descriptor };
     const notUsed = (): never => { throw new Error("unexpected read in state-only test"); };
     const notices = () => composeNotificationRoutes({ database, clock, lifecycle: service, descriptors,
-      assertCurrent: () => undefined, notificationObserver: { status: notUsed, healthDueAt: notUsed, observe: notUsed, observeSources: notUsed, onStatusChange: notUsed, stop: notUsed },
+      notificationObserver: { status: notUsed, healthDueAt: notUsed, observe: notUsed, observeSources: notUsed, onStatusChange: notUsed, stop: notUsed },
       notificationTarget: notUsed }).snapshot("local-operator");
     const binding = database.getMeta();
     assert.ok(binding.installationId && binding.profileId);

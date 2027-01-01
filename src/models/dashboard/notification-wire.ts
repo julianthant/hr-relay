@@ -12,12 +12,13 @@ type NotificationWireOptions = {
   sourceEvent?: z.infer<typeof NotificationSourceEventWireSchema>;
   readOnlyHistory?: true;
   standing?: true;
+  personKey?: string | undefined;
 };
 
 export function notificationWireOf(
   record: z.infer<typeof NotificationRecordSchema>,
   nowMs: number,
-  { context, sourceEvent, readOnlyHistory, standing }: NotificationWireOptions = {},
+  { context, sourceEvent, readOnlyHistory, standing, personKey }: NotificationWireOptions = {},
 ): z.infer<typeof NotificationWireSchema> {
   const publication = notificationPublication(record, readOnlyHistory, sourceEvent);
   if (record.trigger === "backfill-gap") {
@@ -56,19 +57,24 @@ export function notificationWireOf(
     summary: record.trigger === "failed" ? shortFailureText(record.summary) : record.summary,
     channel: record.channel,
     trigger: record.trigger,
+    ...(personKey === undefined ? {} : { personKey }),
     ...(link === undefined ? {} : { link: link.kind === "storage" ? { kind: "storage" } : link }),
   });
 }
 
 export function notificationTitle(trigger: z.infer<typeof NotificationTriggerSchema>): string {
-  const titles: Record<typeof trigger, string> = { failed: "Run failed", "gate-waiting": "Run waiting", "write-parked": "Write parked", repeating: "Repeating failure", storage: "Storage needs attention", "verified-done": "Verified completion", "backfill-gap": "Notification history is incomplete", command: "Command needs attention" };
+  const titles: Record<typeof trigger, string> = {
+    "operator-confirmed": "Write confirmed by the operator",
+    failed: "Run failed", "gate-waiting": "Run waiting", "write-parked": "Write parked",
+    repeating: "Repeating failure", storage: "Storage needs attention", "verified-done": "Verified completion",
+    "backfill-gap": "Notification history is incomplete", command: "Command needs attention" };
   return titles[trigger];
 }
 
 function notificationSeverity(trigger: z.infer<typeof NotificationTriggerSchema>) {
   return trigger === "failed" || trigger === "write-parked"
     ? "error"
-    : trigger === "verified-done"
+    : trigger === "verified-done" || trigger === "operator-confirmed"
       ? "info"
       : "warning";
 }

@@ -11,7 +11,7 @@ import { CommandRequestSchema } from "../../../../src/rules/commands/commands.js
 import { deriveWriteAuthorityReason } from "../../../../src/rules/write-safety/write-authority-reason.js";
 import { TaskError } from "../../../../src/workflow-kit/errors.js";
 import { descriptorRuntimeNodes, type AnyWorkflowDescriptor } from "../../../../src/workflow-kit/workflow.js";
-import { NO_INTAKE_PROJECTIONS, UNWIRED_INTAKE_PARSER } from "../../../support/fixtures/intake-kernel-seams.js";
+
 import { CONFIG_SNAPSHOT } from "../../../support/fixtures/phase1c-contract-fixtures.js";
 import {
   absentProbeEvidence, WRITE_FIXTURE_NODE_ID, WRITE_FIXTURE_NOW, WRITE_FIXTURE_RUN_ID, WRITE_FIXTURE_WORKFLOW_ID,
@@ -41,7 +41,9 @@ describe("write sequencer — a write is approved under one build", () => {
     build.id = BUILD_X;
     const { run, claim } = claimRunning(h.database, h.clock, writeFixtureQueuedRun());
     assert.equal(run.envelope.buildId, BUILD_X);
+    const fingerprint = run.envelope.contractFingerprint;
     build.id = BUILD_Y;
+    assert.equal(h.database.authority.runs.get(run.envelope.runId)?.envelope.contractFingerprint, fingerprint);
     await assert.rejects(h.execute(contextFor(run, claim)),
       (error: unknown) => error instanceof TaskError && error.code === "WRITE_BUILD_CHANGED");
     assert.deepEqual(effects(h.world.events), []);
@@ -99,7 +101,9 @@ describe("write sequencer — a write is approved under one build", () => {
     build.id = BUILD_Y;
     await assert.rejects(h.execute(contextFor(run, claim)), (error: unknown) => error instanceof TaskError && error.code === "WRITE_BUILD_CHANGED");
     assert.deepEqual(effects(h.world.events), []);
-    const service = new RunRecordService({ database: h.database, clock: h.clock, ids: h.ids, publishQueued: () => undefined });
+    const service = new RunRecordService({
+      resolveDescriptor: id => id === writeFixtureDescriptor.id ? writeFixtureDescriptor : undefined,
+      database: h.database, clock: h.clock, ids: h.ids, publishQueued: () => undefined });
     const endedAt = h.clock.now().toISOString();
     const requested = service.transition({
       commandId: randomUUID(), runId: run.envelope.runId, expectedVersion: run.version,
@@ -137,7 +141,9 @@ describe("write sequencer — a write is approved under one build", () => {
     assert.ok(parent);
     assert.equal(parent.envelope.buildId, BUILD_X);
     build.id = BUILD_Y;
-    const service = new RunRecordService({ database: h.database, clock: h.clock, ids: h.ids, publishQueued: () => undefined });
+    const service = new RunRecordService({
+      resolveDescriptor: id => id === writeFixtureDescriptor.id ? writeFixtureDescriptor : undefined,
+      database: h.database, clock: h.clock, ids: h.ids, publishQueued: () => undefined });
     const created = service.create({
       commandId: randomUUID(), code: "wf", matchKey: "child-member", workflow: parent.envelope.workflow,
       descriptorVersion: parent.envelope.descriptorVersion, contractFingerprint: parent.envelope.contractFingerprint,
@@ -188,7 +194,7 @@ function resolutionKernel(h: WriteHarness, descriptor: AnyWorkflowDescriptor) {
   return createCommandKernel({
     authority: h.database, lifecycle, clock: h.clock, ids: h.ids, appVersion: "1.0.0", descriptors,
     configIdentity: { configSnapshotId: CONFIG_SNAPSHOT.configSnapshotId, configFingerprint: CONFIG_SNAPSHOT.fingerprint },
-    intakeParser: UNWIRED_INTAKE_PARSER, intakeProjections: NO_INTAKE_PROJECTIONS,
+
     workerRuntime: { pool: unusedWorkerPool(unused) },
     writeResolution: createWriteResolutionExecutor({ continuation: runContinuationPort(lifecycle), descriptors, ids: h.ids }),
   });
@@ -264,6 +270,11 @@ describe("parked write resolution under another build", () => {
       WriteParkedError,
     );
     assert.deepEqual(effects(h.world.events), ["probe"]);
-    assert.equal(h.database.authority.writeIntents.get(intent.writeIntentId)?.status, "parked");
+    const held = h.database.authority.writeIntents.get(intent.writeIntentId);
+    assert.ok(held?.status === "parked");
+    assert.match(held.message, /Relay was updated since this save and cannot save it again/u);
+    assert.match(held.message, /Finish this record in .+?, then choose Mark as failed\./u);
+    assert.equal(held.currentAttemptId, intent.currentAttemptId);
+    assert.equal(h.database.authority.writeAttempts.listByIntent(intent.writeIntentId).length, 1);
   });
 });

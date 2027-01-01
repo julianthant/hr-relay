@@ -30,6 +30,17 @@ const detail = () => RunDetailWireSchema.parse({ runId: RUN, rowRevision: row.ro
 describe("recorded step rows", () => {
   const { steps } = projectRunLogs({ detail: detail(), logs, sections: [], unavailableEvidence: [] }, { artifactUrl: i => i });
   const notes = steps.flatMap(step => step.entries.flatMap(entry => entry.kind === "note" ? [entry] : []));
+  it.each([
+    ["Read Exact Pending Set", "Check pending terminations"],
+    ["Bind the selected roster rows", "Match selected roster rows"],
+  ])("shows %s in plain words without changing the event", (label, expected) => {
+    const run = detail();
+    const timeline = { ...run.timeline, events: [{ ...run.timeline.events[0], label }] };
+    const result = projectRunLogs({ detail: { ...run, timeline }, logs, sections: [], unavailableEvidence: [] }, { artifactUrl: i => i });
+    const entry = result.steps[0].entries[0];
+    assert.equal(entry.kind === "note" && entry.message, `${expected} · Done`);
+    assert.equal(timeline.events[0].label, label);
+  });
   it("names a failed step and its state, with its own state mark and danger tone", () => {
     const failed = notes.find(note => note.state === "failed");
     assert.equal(failed?.message, "Read dates · Failed");

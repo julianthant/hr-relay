@@ -16,7 +16,7 @@ const prepareGate = mountedGateHarness();
 
 describe("served Logs wiring", () => {
   it("settles supported candidate approval only after matching readback and replays the same command", async () => {
-    const { gate, selected, open, bind, mount } = prepareGate("CHOOSE");
+    const { gate, selected, open, bind, mount } = prepareGate("NAME_MISMATCH");
     let matched = false;
     const sent: DashboardCommandRequest[] = [];
     const feedback: CommandOutcome[] = [];
@@ -34,13 +34,13 @@ describe("served Logs wiring", () => {
     await serve();
     await mount(createElement(Probe));
     const approve = gate.decision!.options[0]; assert.ok(approve); assert.ok(state?.onDecision);
-    await act(async () => state?.onDecision?.(gate.gateRef, approve, { candidate: gate.options[1].ref }));
+    await act(async () => state?.onDecision?.(gate.gateRef, approve, {}));
     assert.equal(sent.length, 1); assert.equal(state?.command?.state, "uncertain"); assert.equal(refreshed, 0);
     assert.equal(feedback[0]?.kind, "uncertain"); assert.equal(state?.onDecision, undefined);
     const envelope = sent[0]; assert.equal(envelope.family, "gate");
     if (envelope.family === "gate") {
       assert.deepEqual(envelope.target, { runId: RUN, gateId: GATE_NODE, expectedVersion: 3 });
-      assert.deepEqual(envelope.payload, { decision: "approved", gateRef: gate.gateRef, optionRef: gate.options[1].ref });
+      assert.deepEqual(envelope.payload, { decision: "approved", gateRef: gate.gateRef, optionRef: gate.options[0].ref });
     }
     matched = true; assert.ok(state?.replay);
     vi.useFakeTimers();
@@ -82,7 +82,8 @@ describe("served Logs wiring", () => {
     const envelope = sent[0]; assert.equal(envelope.family, "gate");
     if (envelope.family === "gate") assert.deepEqual(envelope.payload, { decision: "approved", gateRef: gate.gateRef, optionRef: gate.options[0].ref });
     matched = true;
-    const replay = [...document.querySelectorAll<HTMLButtonElement>("button")].find(button => button.textContent === "Replay exact decision"); assert.ok(replay);
+    const replay = [...document.querySelectorAll<HTMLButtonElement>("button")].find(button => button.getAttribute("aria-label") === "Send the same answer again");
+    assert.ok(replay);
     vi.useFakeTimers();
     try {
       await act(async () => replay.click());
@@ -94,7 +95,7 @@ describe("served Logs wiring", () => {
     } finally { vi.useRealTimers(); }
   });
   it("keeps refusal feedback and permits only an explicit corrected approval in the mounted Logs panel", async () => {
-    const { gate, selected, bind, mount } = prepareGate("CHOOSE");
+    const { gate, selected, bind, mount } = prepareGate("NAME_MISMATCH");
     const sent: DashboardCommandRequest[] = [];
     const { serve, panel } = bind({
       executeCommand: async raw => { const envelope = DashboardCommandRequestSchema.parse(raw); sent.push(envelope);
@@ -104,18 +105,17 @@ describe("served Logs wiring", () => {
     await serve();
     await mount(panel(selected));
     const approve = () => { const node = [...document.querySelectorAll<HTMLButtonElement>("button")].find(button => button.textContent === gate.decision!.options[0].label); assert.ok(node); return node; };
-    async function choose(index: number) {
-      const radio = document.querySelectorAll<HTMLButtonElement>('[role="radio"]')[index]; assert.ok(radio); await act(async () => radio.click());
+    async function answer() {
       assert.equal(approve().disabled, false); await act(async () => approve().click());
     }
-    await choose(0);
+    await answer();
     assert.equal(sent.length, 1); assert.match(document.body.textContent ?? "", /That was refused/); assert.equal(approve().disabled, false);
     await act(async () => {}); assert.equal(sent.length, 1);
-    await choose(1);
+    await answer();
     assert.equal(sent.length, 2); assert.notEqual(sent[0].commandId, sent[1].commandId);
-    for (const [index, envelope] of sent.entries()) {
+    for (const envelope of sent) {
       assert.equal(envelope.family, "gate");
-      if (envelope.family === "gate") assert.deepEqual(envelope.payload, { decision: "approved", gateRef: gate.gateRef, optionRef: gate.options[index].ref });
+      if (envelope.family === "gate") assert.deepEqual(envelope.payload, { decision: "approved", gateRef: gate.gateRef, optionRef: gate.options[0].ref });
     }
   });
   it("releases a confirmed gate lock when the same run reaches its next authoritative gate", async () => {
@@ -143,7 +143,9 @@ describe("served Logs wiring", () => {
     gateIndex = 1; resolved = false;
     await serve();
     await act(async () => root.render(panel({ ...selected, row: { ...selected.row, rowRevision: RowRevisionSchema.parse(5) } })));
-    assert.equal(approve().disabled, false); assert.equal(sent.length, 1); assert.doesNotMatch(document.body.textContent ?? "", /Decision confirmed/);
+    assert.equal(approve().disabled, false);
+    assert.equal(sent.length, 1);
+    assert.doesNotMatch(document.body.textContent ?? "", /Answer sent\./);
     await act(async () => approve().click());
     assert.equal(sent.length, 2); assert.equal(outcomes[1].kind, "confirmed"); assert.equal(refreshed, 0); assert.notEqual(sent[0].commandId, sent[1].commandId);
     for (const [index, envelope] of sent.entries()) { assert.equal(envelope.family, "gate"); if (envelope.family === "gate") assert.deepEqual(envelope.target,

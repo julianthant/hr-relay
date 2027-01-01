@@ -1,3 +1,6 @@
+import { parallelReferenceOrderFixture } from "../../../support/helpers/search-workflow-definition-fixtures.js";
+import { runRecordOf, uuidOf } from "../../../support/helpers/backend/dashboard-run-seeds.js";
+import { RunRecordSchema } from "../../../../src/models/run/record.js";
 import { afterAll } from "vitest";
 import { createProfileFixtureSet } from "../../../support/helpers/admission-fixture.js";
 import { testAdmittedWorker } from "../../../support/fixtures/run-lifecycle-fixtures.js";
@@ -40,4 +43,15 @@ describe("terminal identity binding", () => {
       /the worker is miswired/,
     );
   });
+});
+
+it("refuses a retained continuation bound to the previous reference execution order", async () => {
+  const { descriptor, legacy } = parallelReferenceOrderFixture();
+  const { deps, authority: { clock } } = await executorHarness({ descriptor });
+  const at = clock.now().toISOString();
+  const run = runRecordOf({ seed: 1, attempt: 2, workflow: descriptor.id, descriptor, claimGeneration: 1, enqueuedAt: at, version: 2,
+    lifecycle: { state: "claimed", workerId: "fixture-worker", claimedAt: at, heartbeatAt: at } });
+  const retained = RunRecordSchema.parse({ ...run, envelope: { ...run.envelope, contractFingerprint: legacy,
+    continuation: { sources: [{ runId: uuidOf(2), version: 3, attempt: 1, identityDigest: legacy }], checkpoints: [], gates: [] } } });
+  await assert.rejects(executeClaimedRun(deps, { run: retained, claim: { workerId: "fixture-worker", claimGeneration: 1 }, signal: SIGNAL }), /the worker is miswired/u);
 });

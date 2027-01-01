@@ -743,9 +743,9 @@
     }
   },
   "src/backend/storage/sqlite/run-checkpoint-reads.ts": {
-    "reason": "Reads checkpoints by key, owner run, and the owner's history source.",
+    "reason": "Reads checkpoints by key, owner run, history source and prior observation bounds.",
     "tables": {
-      "run_checkpoints": 3
+      "run_checkpoints": 2
     },
     "dynamic": "c636ca6c71994be94acbb986f554bd6db0c0225f2a9c3b5697c2de8131994992"
   },

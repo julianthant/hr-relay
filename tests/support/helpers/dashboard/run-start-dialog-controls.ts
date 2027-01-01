@@ -99,8 +99,8 @@ const press = async (name: string): Promise<void> => {
       + `[${buttons().map((button) => JSON.stringify(buttonName(button))).join(", ")}]`,
     );
   }
-  only.focus();
   await act(async () => {
+    only.focus();
     only.click();
   });
   await settle();

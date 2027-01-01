@@ -85,6 +85,14 @@ export function draftError(leaf: EditableSettingsLeafWire, operation: SettingsDr
 export function settingsLeaves(document: EditableSettingsWire): readonly EditableSettingsLeafWire[] {
   return document.sections.flatMap(section => section.leaves);
 }
+function baseValue(leaf: EditableSettingsLeafWire | undefined) {
+  return JSON.stringify([leaf?.effectiveValue, leaf?.settingsValue]);
+}
+export function settingsChanged(before: readonly EditableSettingsLeafWire[], after: EditableSettingsWire, paths: object) {
+  if (!Object.keys(paths).length) return false;
+  const current = settingsLeaves(after);
+  return Object.keys(paths).some(path => baseValue(before.find(item => item.path === path)) !== baseValue(current.find(item => item.path === path)));
+}
 export function coupledSettingsLeaves(leaf: EditableSettingsLeafWire, leaves: readonly EditableSettingsLeafWire[]): readonly EditableSettingsLeafWire[] {
   const prefix = leaf.path.startsWith("display.") ? "display." : undefined;
   return prefix === undefined ? [leaf] : leaves.filter(candidate => candidate.path.startsWith(prefix));

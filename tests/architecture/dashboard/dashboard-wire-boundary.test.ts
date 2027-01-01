@@ -210,6 +210,18 @@ describe("dashboard wire boundary (ref frontend-backend-integration)", () => {
       violation.includes("src/backend/app/config/runtime-paths.ts") && violation.includes('"node:path"'))).toBe(true);
   });
 
+  it("loads reference identities and receipt schemas without workbook tasks or workflow gate rows", () => {
+    const closure = bundleClosure("src/dashboard/app/main.tsx");
+    expect(closure).toContain("src/models/processing/workbooks/reference-identity.ts");
+    expect(closure).toContain("src/models/trust/evidence.ts");
+    expect(closure).toContain("src/models/trust/receipt-vocabulary.ts");
+    for (const owner of ["reference-fields", "read-result", "read-reference"]) {
+      expect(closure).not.toContain(`src/models/processing/workbooks/${owner}.ts`);
+    }
+    expect(closure).not.toContain("src/models/trust/gate-decisions.ts");
+    expect(closure).not.toContain("src/models/trust/gate-decision-entries.ts");
+  });
+
   it("keeps executable preflight registry composition out of the bootstrap wire closure", () => {
     const closure = bundleClosure("src/models/dashboard/bootstrap.ts");
     expect(closure).toContain("src/models/preflight/preflight-contract.ts");

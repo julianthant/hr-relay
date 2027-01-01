@@ -156,12 +156,17 @@ describe("Onboarding reference spreadsheet check", () => {
     const crm = steps.find(step => step.key === "crm-data");
     assert.ok(crm);
     assert.equal(crm.state, "blocked");
-    assert.deepEqual(crm.members.filter(member => member.label === "Check reference spreadsheets")
-      .map(member => [member.nodeId, member.additionalNodeIds, member.state]), [
-      ["reference-fields-start", ["reference-fields-crm-source", "reference-fields-hire-plan"], "pending"],
+    assert.deepEqual(crm.members.filter(member => member.nodeId?.startsWith("reference-fields-"))
+      .map(member => [member.nodeId, member.label, member.additionalNodeIds, member.state]), [
+      ["reference-fields-start", "Check reference spreadsheets: Read and validate hire data", undefined, "done"],
+      ["reference-fields-crm-source", "Check reference spreadsheets: Read CRM hire data", undefined, "done"],
+      ["reference-fields-hire-plan", "Check reference spreadsheets: Validate hire data", undefined, "pending"],
     ]);
     assert.deepEqual(steps.flatMap(step => step.members.filter(member => member.nodeId?.startsWith("reference-field-review-"))
-      .map(member => [step.key, member.nodeId, member.state])), [["crm-data", "reference-field-review-crm-source", "blocked"]]);
+      .map(member => [step.key, member.nodeId, member.state])), [
+      ["crm-data", "reference-field-review-start", "skipped"],
+      ["crm-data", "reference-field-review-crm-source", "blocked"],
+    ]);
     assert.equal(detail.timeline.events.find(event => event.native?.nodeId === "reference-field-review-crm-source")?.categoryKey, "crm-data");
     const pipeline = projection.queueSurface(root.envelope.runId)?.pipeline;
     assert.ok(pipeline);
@@ -170,11 +175,11 @@ describe("Onboarding reference spreadsheet check", () => {
     assert.equal(f.commits(), 0);
     const decision = f.card(root);
     assert.deepEqual(decision.options.map(option => [option.id, option.label, option.send.via]), [["continue", "Continue anyway", "gate-arm"], ["cancel-run", "Cancel run", "row-action"]]);
-    const { title, context, strip } = decision;
+    const { title, spreadsheetDifferences } = decision;
     assert.deepEqual(
-      { title, context, strip },
-      { title: "Legal name differs from the spreadsheet", context: "Fall roster › Hires, row 2",
-        strip: { label: "Legal name", value: "Fixture Hire", outcome: `Spreadsheet: ${ROW_ONLY_NAME}` } },
+      { title, spreadsheetDifferences },
+      { title: "Legal name differs from the spreadsheet",
+        spreadsheetDifferences: [{ source: "Fall roster › Hires, row 2", rows: [{ label: "Legal name", run: "Fixture Hire", spreadsheet: ROW_ONLY_NAME }] }] },
     );
     assert.equal(JSON.stringify(f.events(root)).includes(ROW_ONLY_NAME), false);
 
@@ -204,11 +209,11 @@ describe("Onboarding reference spreadsheet check", () => {
     assert.equal(parked.lifecycle.gateId, "reference-field-review-ucpath-source");
     assert.ok(f.checkLines(root).includes("Hires, row 2: Date of Birth matches"));
     assert.equal(f.commits(), 0);
-    const { title, context, strip } = f.card(root);
+    const { title, spreadsheetDifferences } = f.card(root);
     assert.deepEqual(
-      { title, context, strip },
-      { title: "Employee ID differs from the spreadsheet", context: "Reference roster › Hires, row 2",
-        strip: { label: "Employee ID", value: PERSON.emplId, outcome: "Spreadsheet: 10000009" } },
+      { title, spreadsheetDifferences },
+      { title: "Employee ID differs from the spreadsheet",
+        spreadsheetDifferences: [{ source: "Reference roster › Hires, row 2", rows: [{ label: "Employee ID", run: PERSON.emplId, spreadsheet: "10000009" }] }] },
     );
     assert.equal(f.continueReference(root).state, "applied");
     const done = await f.reviewThenRun(f.current(root));
@@ -300,11 +305,11 @@ describe("Onboarding reference spreadsheet check", () => {
       lifecycle: parked.lifecycle, failures: f.database.authority.failures.listByRun(root.envelope.runId), checks: f.checkLines(root),
     }));
     assert.equal(parked.lifecycle.gateId, "reference-field-review-hire-receipt");
-    const { title, context, strip } = f.card(root);
+    const { title, spreadsheetDifferences } = f.card(root);
     assert.deepEqual(
-      { title, context, strip },
-      { title: "Employee ID differs from the spreadsheet", context: "Reference roster › Hires, row 2",
-        strip: { label: "Employee ID", value: PERSON.emplId, outcome: "Spreadsheet: 10000009" } },
+      { title, spreadsheetDifferences },
+      { title: "Employee ID differs from the spreadsheet",
+        spreadsheetDifferences: [{ source: "Reference roster › Hires, row 2", rows: [{ label: "Employee ID", run: PERSON.emplId, spreadsheet: "10000009" }] }] },
     );
     assert.deepEqual(f.repository.runOperations(root.envelope.runId), []);
     assert.equal(f.hire.events.filter(event => event === "commit:hire").length, 1);

@@ -1,5 +1,5 @@
 import { randomUUID } from "node:crypto";
-import { ApplicationLifecycleSchema } from "../../src/models/dashboard/application-lifecycle.js";
+import { QuitCheckSchema } from "../../src/models/dashboard/application-lifecycle.js";
 import { CommandResultSchema } from "../../src/rules/commands/command-records.js";
 import { ApplicationCommandRequestSchema } from "../../src/rules/commands/families/application.js";
 import { LOCAL_OPERATOR_ACTOR_ID } from "../../src/rules/identity/ids.js";
@@ -14,12 +14,12 @@ export async function requestIdleMacQuit({ origin, credential, fetchLocal = fetc
 }): Promise<boolean> {
   const signal = AbortSignal.timeout(5_000);
   const headers = { "x-relay-session": credential };
-  const response = await fetchLocal(`${origin}/api/v1/application-lifecycle`, { headers, signal, redirect: "error" });
+  const response = await fetchLocal(`${origin}/api/v1/application-lifecycle?quit=1`, { headers, signal, redirect: "error" });
   if (!response.ok) return false;
-  const lifecycle = ApplicationLifecycleSchema.parse(await response.json());
+  const lifecycle = QuitCheckSchema.parse(await response.json());
+  if ("unreadableWriteRunId" in lifecycle) return false;
   if (lifecycle.targets.length !== 0 || lifecycle.state !== "ready") return false;
 
-  // The quit command checks exact run membership and closes admission in the same transaction.
   const command = ApplicationCommandRequestSchema.parse({ commandId: randomUUID(), requestedAt: systemClock.now().toISOString(),
     requestedBy: LOCAL_OPERATOR_ACTOR_ID, source: "dashboard", family: "application", type: "pause-all-and-quit",
     target: { runtimeGeneration: lifecycle.runtimeGeneration }, payload: { targets: [], confirmed: true } });

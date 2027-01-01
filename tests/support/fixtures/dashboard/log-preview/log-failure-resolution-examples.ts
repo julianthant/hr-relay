@@ -17,7 +17,7 @@ export const logFailureResolutionExamples = [
         "screenshots": failureBrowserScreenshots,
         "footer": "No write attempted",
         "served": {
-          "type": "pick-person",
+          "type": "pick-row",
           "title": "Which Alex Morgan is this run about?",
           "context": "UCPath found 3 people with this name.",
           "options": [

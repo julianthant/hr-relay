@@ -5,6 +5,7 @@ import { searchPartitionDay } from "../../../../models/dashboard/search-calendar
 import type { ReadModel } from "../../../storage/sqlite/read-model/read-model.js";
 import type { QueueInput } from "../../../storage/sqlite/read-model/model-protocol.js";
 import type { ModelEntities } from "../../../storage/sqlite/read-model/model-entities.js";
+import { hasUnresolvedWrite } from "../queue-row-actions.js";
 import type { DashboardDayLane, createRunQueueProjection } from "../run-queue-projection.js";
 
 type Projection = Parameters<typeof createRunQueueProjection>[0];
@@ -108,6 +109,7 @@ export function queueModelInputs(model: ModelEntities, reader: Projection["reade
     dayRuns: day => dayRuns(model, reader, day),
   };
   const storedIntent = authority.writeInFlight?.bind(authority);
+  const storedUnresolved = authority.writeUnresolved?.bind(authority);
   const projected: Projection["authority"] = {
     ...authority,
     listWorkerSlots: () => globals.slots,
@@ -119,6 +121,20 @@ export function queueModelInputs(model: ModelEntities, reader: Projection["reade
     ...(storedIntent === undefined ? {} : {
       writeInFlight: (id: string) => runs.get(id)?.intents.some(intent => intent.status === "attempting") ?? storedIntent(id),
     }),
+    ...(storedUnresolved === undefined ? {} : {
+      writeUnresolved(id: string) {
+        const entity = runs.get(id);
+        return entity === undefined ? storedUnresolved(id) : hasUnresolvedWrite(entity.intents);
+      },
+    }),
+    readRunResult(id) {
+      const entity = runs.get(id);
+      return entity === undefined ? authority.readRunResult?.(id) : entity.result;
+    },
+    readReplayEvent(eventId, runId) {
+      const entity = runs.get(runId);
+      return entity === undefined ? authority.readReplayEvent?.(eventId, runId) : entity.replayEvents.get(eventId);
+    },
     listCheckpoints(workflow, item, id) {
       const entity = id === undefined ? undefined : runs.get(id);
       if (entity?.run.envelope.workflow === workflow && entity.run.envelope.itemId === item) return entity.checkpoints;

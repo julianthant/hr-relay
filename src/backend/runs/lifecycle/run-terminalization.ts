@@ -25,7 +25,7 @@ type TerminalizationPort = Pick<RunRecordOperationPort, "ownerLostRefusal" | "re
 export function terminalize(
   dependencies: TerminalizationDependencies,
   port: TerminalizationPort,
-  { input, descriptor, factoryAuthorization }: { input: unknown; descriptor: AnyWorkflowDescriptor; factoryAuthorization?: object },
+  { input, descriptor, factoryAuthorization }: { input: unknown; descriptor: AnyWorkflowDescriptor | undefined; factoryAuthorization?: object },
 ): RunMutationOutcome {
   const request = CanonicalTerminalizeRequestSchema.parse(input);
   if (request.kind === "cancelled") return terminalizeCancellation(dependencies, port, request);
@@ -66,6 +66,7 @@ export function cancelClaim(
   if (run.version !== request.expectedVersion) return refused({ reason: "lost" });
   if (run.cancelRequested !== true
     || !["claimed", "validating", "running"].includes(run.lifecycle.state)
+    || repositories.writeIntents.listByRun(request.runId).some(intent => intent.status === "parked")
     || repositories.writeIntents.listAttemptingByItem({ workflowId: run.envelope.workflow,
       itemId: run.envelope.itemId }).length > 0) {
     return refused({ reason: "illegal-transition", from: run.lifecycle.state, to: "terminal",
@@ -85,7 +86,7 @@ function terminalizeFailure(
   dependencies: TerminalizationDependencies,
   port: TerminalizationPort,
   request: z.infer<typeof CanonicalFailureTerminalizeRequestSchema>,
-  descriptor: AnyWorkflowDescriptor,
+  descriptor: AnyWorkflowDescriptor | undefined,
 ): RunMutationOutcome {
   const { authorization } = request.terminal;
   return dependencies.database.withAuthorityTransaction((repositories): RunMutationOutcome => {

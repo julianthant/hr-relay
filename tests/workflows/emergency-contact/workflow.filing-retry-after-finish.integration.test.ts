@@ -1,26 +1,30 @@
 import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
 import { DatabaseSync } from "node:sqlite";
-import { afterAll, afterEach, beforeAll, beforeEach, describe, it } from "vitest";
+import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 import { delegatedCandidateEligible } from "../../../src/backend/runs/lifecycle/run-claim-admission.js";
 import { createReceiptService } from "../../../src/backend/runs/trust/receipt-service.js";
 import { aggregateMemberRetryAvailable } from "../../../src/backend/runs/queries/run-retry.js";
 import { createNoteTimelineWriter } from "../../../src/backend/storage/events/note-timeline-writer.js";
 import { DelegationRetryRequestSchema } from "../../../src/backend/storage/sqlite/delegation-contracts.js";
+import { authorizeFinishedEmergencyContactFilingRetry } from "../../../src/backend/storage/sqlite/emergency-contact-filing-retry.js";
 import { proveRetainedContactSave } from "../../../src/backend/storage/sqlite/emergency-contact-filing-retry-writes.js";
 import { runLifecycleRequestFingerprint } from "../../../src/backend/storage/sqlite/native-lifecycle-request.js";
 import { parseCurrentRunWorkbookReference } from "../../../src/models/dashboard/workbooks.js";
 import type { RunRecord } from "../../../src/models/run/record.js";
 import { DelegationPolicySchema } from "../../../src/models/workflow/delegation-policy.js";
+import { terminalEvidenceResult } from "../../../src/models/run/result.js";
 import { EmergencyContactInputSchema } from "../../../src/models/workflows/emergency-contact/input.js";
 import { EmergencyContactMemberInputSchema } from "../../../src/models/workflows/emergency-contact-member/input.js";
 import { lifecycleCommandId } from "../../../src/rules/identity/identifiers.js";
+import * as contactRules from "../../../src/rules/ucpath/emergency-contact.js";
 import { approvedEmergencyContact } from "../../../src/rules/ucpath/emergency-contact.js";
 import { canonicalJsonStringify } from "../../../src/rules/validation/canonical-json.js";
 import { sha256Hex } from "../../../src/rules/validation/sha256.js";
 import { emergencyContactMemberWorkflow } from "../../../src/workflows/emergency-contact-member/workflow.js";
 import { compileWorkflow } from "../../../src/workflow-kit/workflow-definition.js";
 import { createEmergencyContactRetryWorld } from "../../support/helpers/backend/emergency-contact-retry-world.js";
+import * as reviewInput from "../../support/helpers/backend/ocr-review-input.js";
 import { bindFixtureLogFiles } from "../../support/helpers/storage/captured-logs.js";
 
 const world = createEmergencyContactRetryWorld();
@@ -128,6 +132,7 @@ describe("Stop while a joined filing is held", () => {
     const { root, member, filing } = stoppedAncestors();
     for (const run of [root, member]) assert.ok(run.lifecycle.state === "terminal" && run.lifecycle.outcome === "cancelled");
     const before = ancestorEvidence([root, member]);
+    assert.doesNotThrow(() => authorizeFinishedEmergencyContactFilingRetry(f.database.authority, filing));
     assert.equal(available(filing), true);
     const retry = command(filing);
     assert.equal(f.canonical.kernel.execute(retry).state, "applied");
@@ -145,6 +150,7 @@ describe("Stop while a joined filing is held", () => {
     assert.equal(stepped.run.envelope.retryOf, filing.envelope.runId);
     assert.equal(stepped.outcome.state, "done");
     assert.equal(f.filing.imports(), 1);
+    assert.equal(f.sessionOpens("ucpath"), 0);
     assert.deepEqual([...f.persistence.values()].map(value => value.submissions.length), [1, 1]);
     assert.equal(ancestorEvidence([root, member]), before);
   });
@@ -222,13 +228,33 @@ describe("Stop while a joined filing is held", () => {
     const contact = approvedEmergencyContact(EmergencyContactMemberInputSchema.parse(member.input.parsed.value).record);
     const { address } = contact.contact;
     assert.ok(address.kind === "explicit");
-    assert.equal(address.fields.country, null);
+    assert.equal(address.fields.country, "United States");
     assert.doesNotThrow(() => proveRetainedContactSave(repositories, { run: member, result }, contact));
     const changed = field === "country"
       ? { ...contact.contact, address: { ...address, fields: { ...address.fields, country: "Canada" } } }
       : { ...contact.contact, cellPhone: "2025550198" };
     assert.throws(() => proveRetainedContactSave(repositories, { run: member, result }, { ...contact, contact: changed }),
       /finished-emergency-contact-filing-save-binding-mismatch/u);
+    assert.equal(f.filing.imports(), 0);
+  });
+
+  it("holds retained Save evidence when the approval has no country, changes address choice or identifies another employee", () => {
+    const { member } = stoppedAncestors();
+    const repositories = f.database.authority;
+    const result = repositories.runResults.get(member.envelope.runId);
+    assert.ok(result);
+    const approved = approvedEmergencyContact(EmergencyContactMemberInputSchema.parse(member.input.parsed.value).record);
+    const { address } = approved.contact;
+    assert.ok(address.kind === "explicit");
+    const alternatives: (typeof approved)[] = [
+      { ...approved, contact: { ...approved.contact, address: { ...address, fields: { ...address.fields, country: null } } } },
+      { ...approved, contact: { ...approved.contact, address: { ...address, kind: "same-as-employee" } } },
+      { ...approved, emplId: approvedEmergencyContact(EmergencyContactMemberInputSchema.parse(f.children()[1]?.input.parsed.value).record).emplId },
+    ];
+    for (const alternative of alternatives) {
+      assert.throws(() => proveRetainedContactSave(repositories, { run: member, result }, alternative),
+        /finished-emergency-contact-filing-save-binding-mismatch/u);
+    }
     assert.equal(f.filing.imports(), 0);
   });
 
@@ -288,7 +314,7 @@ describe("Stop while a joined filing is held", () => {
     assert.equal(f.filing.imports(), 0);
   });
 
-  it("holds an UNKNOWN Import on the scoped attempt and refuses a second Retry or Stop", async () => {
+  it("holds an UNKNOWN Import on the scoped attempt, refuses a second Retry, and keeps the question after Cancel", async () => {
     const { root, member, filing } = stoppedAncestors();
     const before = ancestorEvidence([root, member]);
     assert.equal(f.canonical.kernel.execute(command(filing)).state, "applied");
@@ -297,9 +323,46 @@ describe("Stop while a joined filing is held", () => {
     const current = f.current(stepped.run.envelope.runId);
     assert.equal(current.lifecycle.state, "parked-write");
     assert.equal(current.envelope.retryOf, filing.envelope.runId);
+    assert.equal(current.envelope.workflow, "onbase");
+    const intents = f.database.authority.writeIntents.listByRun(current.envelope.runId);
+    assert.equal(intents.length, 1);
+    const original = intents[0];
+    assert.ok(original?.status === "parked");
+    assert.equal(original.runId, current.envelope.runId);
+    assert.equal(f.database.authority.runResults.get(current.envelope.runId), undefined);
+    assert.deepEqual(f.database.authority.writeIntents.listByRun(member.envelope.runId).filter(intent => intent.status === "parked"), []);
+    assert.deepEqual(f.database.authority.writeIntents.listByRun(root.envelope.runId).filter(intent => intent.status === "parked"), []);
     assert.equal(available(current), false);
     assert.equal(f.canonical.kernel.execute(command(current)).state, "rejected");
-    assert.equal(f.canonical.kernel.execute({ ...command(current), type: "cancel" }).state, "rejected");
+    assert.equal(f.canonical.kernel.execute({ ...command(current), type: "cancel" }).state, "applied");
+    const cancelled = f.current(current.envelope.runId);
+    assert.ok(cancelled.lifecycle.state === "terminal" && cancelled.lifecycle.outcome === "cancelled");
+    const filingResult = f.database.authority.runResults.get(cancelled.envelope.runId);
+    assert.ok(filingResult);
+    const filingEvidence = terminalEvidenceResult(filingResult);
+    assert.ok(filingEvidence?.kind === "lifecycle-evidence");
+    assert.equal(filingEvidence.outcome, "cancelled");
+    assert.equal(f.filing.imports(), 1);
+    assert.equal(ancestorEvidence([root, member]), before);
+    assert.deepEqual(f.database.authority.writeIntents.get(original.writeIntentId), original);
+    await assert.rejects(f.raw.step(f.parentRun, signal()), (error: unknown) => {
+      assert.ok(error instanceof Error && error.cause instanceof Error);
+      assert.match(error.cause.message, /"reason":"none-eligible"/u);
+      return true;
+    });
+    const endedRoot = f.current(root.envelope.runId);
+    const endedMember = f.current(member.envelope.runId);
+    const endedFiling = f.current(cancelled.envelope.runId);
+    assert.ok(endedRoot.lifecycle.state === "terminal" && endedRoot.lifecycle.outcome === "cancelled");
+    assert.ok(endedMember.lifecycle.state === "terminal" && endedMember.lifecycle.outcome === "cancelled");
+    assert.ok(endedFiling.lifecycle.state === "terminal" && endedFiling.lifecycle.outcome === "cancelled");
+    assert.equal(f.filing.imports(), 1);
+    const parked = f.database.authority.writeIntents.get(original.writeIntentId);
+    assert.ok(parked?.status === "parked");
+    assert.equal(f.canonical.kernel.execute({ commandId: randomUUID(), family: "run", source: "run-detail", type: "resolve-write-absent",
+      requestedBy: "local-operator", requestedAt: f.clock.now().toISOString(), payload: { occurrenceKeyDigest: parked.idempotencyKeyDigest },
+      target: { runId: cancelled.envelope.runId, expectedVersion: cancelled.version, writeIntentId: parked.writeIntentId,
+        writeAttemptId: parked.currentAttemptId, intentGeneration: parked.generation, bindingProofDigest: parked.bindingProofDigest } }).state, "applied");
     assert.equal(f.filing.imports(), 1);
     assert.equal(ancestorEvidence([root, member]), before);
   });
@@ -320,6 +383,109 @@ describe("Stop while a joined filing is held", () => {
     assert.equal(f.canonical.kernel.execute(command(replacement)).state, fenced ? "rejected" : "applied");
     assert.deepEqual([...f.persistence.values()].map(value => value.submissions.length), [1, 1]);
     assert.equal(ancestorEvidence([root, member]), before);
+  });
+});
+
+describe("historical filing without a reviewed address choice", () => {
+  const historical = createEmergencyContactRetryWorld();
+  let historicalTemplate: Awaited<ReturnType<typeof historical.prepareTemplate>>;
+  afterEach(historical.cleanup);
+  afterAll(() => historical.releaseSources());
+
+  function emulateHistoricalAddressDefault() {
+    const currentApprovedContact = contactRules.approvedEmergencyContact;
+    return vi.spyOn(contactRules, "approvedEmergencyContact").mockImplementation(record => currentApprovedContact({
+      ...record, contactAddress: { kind: "explicit",
+        fields: { address1: null, address2: null, city: null, state: null, postalCode: null, country: "United States" } },
+    }));
+  }
+
+  beforeAll(async () => {
+    const currentReviewCommands = reviewInput.reviewCommands;
+    const review = vi.spyOn(reviewInput, "reviewCommands").mockImplementation((...args) => {
+      const commands = currentReviewCommands(...args);
+      return { ...commands, command: (...commandArgs) => {
+        const request = commands.command(...commandArgs);
+        if (!("contactAddress" in request.payload)) return request;
+        const { contactAddress: _choice, ...payload } = request.payload;
+        return { ...request, payload };
+      } };
+    });
+    const oldContact = emulateHistoricalAddressDefault();
+    try {
+      historicalTemplate = await historical.prepareTemplate(options);
+    } finally {
+      oldContact.mockRestore();
+      review.mockRestore();
+      await historical.cleanup();
+    }
+  });
+
+  async function reopenHistoricalFiling() {
+    f = await historical.reopenTemplate(historicalTemplate, options);
+    const { root, member, filing } = stoppedAncestors();
+    const { record, approval } = EmergencyContactMemberInputSchema.parse(member.input.parsed.value);
+    assert.equal(record.contactAddress, undefined);
+    const snapshot = f.database.authority.ocrReviews.snapshot(approval.snapshotId);
+    assert.ok(snapshot);
+    assert.deepEqual(snapshot.records.find(row => row.recordId === record.recordId), record);
+    const saved = f.database.authority.writeIntents.listByRun(member.envelope.runId);
+    assert.deepEqual(saved.map(intent => intent.status), ["committed"]);
+    const runs = [root, member, filing];
+    const descriptors = runs.map(run => {
+      const descriptor = f.resolve(run.envelope.workflow);
+      assert.ok(descriptor);
+      return descriptor;
+    });
+    const receipts = createReceiptService({ database: f.database, runReader: f.canonical.lifecycle, descriptors });
+    for (const run of runs) receipts.ensureReceipt(run.envelope.runId);
+    return { member, filing, runs };
+  }
+
+  function assertNoFurtherWrites() {
+    assert.deepEqual([...f.persistence.values()].map(value => value.submissions.length), [1, 1]);
+    assert.equal(f.sessionOpens("ucpath"), 0);
+    assert.equal(f.sessionOpens("onbase"), 0);
+    assert.equal(f.filing.imports(), 0);
+  }
+
+  it("refuses immediate filing Retry while preserving the original receipts", async () => {
+    const { member, filing, runs } = await reopenHistoricalFiling();
+    const before = ancestorEvidence(runs);
+    expect.soft(() => assert.equal(available(filing), false)).not.toThrow();
+    expect.soft(() => {
+      const result = f.canonical.kernel.execute(command(filing));
+      assert.ok(result.state === "rejected");
+      assert.equal(result.code, "RUN_CONTINUATION_REFUSED");
+    }).not.toThrow();
+    assert.deepEqual(f.database.authority.runs.listChildren(member.envelope.runId), [filing]);
+    assert.equal(ancestorEvidence(runs), before);
+    assertNoFurtherWrites();
+  });
+
+  it("refuses cold claim of an already-queued filing Retry while preserving the original receipts", async () => {
+    const { member, filing, runs } = await reopenHistoricalFiling();
+    const before = ancestorEvidence(runs);
+    const oldContact = emulateHistoricalAddressDefault();
+    try {
+      assert.equal(f.canonical.kernel.execute(command(filing)).state, "applied");
+    } finally {
+      oldContact.mockRestore();
+    }
+    const successor = f.database.authority.runs.listChildren(member.envelope.runId)
+      .find(run => run.envelope.retryOf === filing.envelope.runId);
+    assert.ok(successor?.lifecycle.state === "queued");
+    const snapshot = await f.snapshot();
+    await historical.cleanup();
+    f = await historical.reopenTemplate(snapshot, options);
+    using logs = bindFixtureLogFiles(f.database, f.harness.authority.profile);
+    const claimFailure = await f.raw.step(f.parentRun, signal()).then(() => undefined,
+      (error: unknown) => error instanceof Error && error.cause instanceof Error ? error.cause.message : String(error));
+    expect.soft(claimFailure).toContain('"reason":"none-eligible"');
+    expect.soft(logs.reader.searchStepNotes("Filing Retry refused: address-choice-unresolved", successor.envelope.runId)).toHaveLength(1);
+    assert.deepEqual(f.current(successor.envelope.runId), successor);
+    assert.equal(ancestorEvidence(runs), before);
+    assertNoFurtherWrites();
   });
 });
 
@@ -376,6 +542,7 @@ describe("all-settled filing edge", () => {
       descriptors: [f.root.descriptor, accountingMember.descriptor] });
     const issued = [root, member].map(run => receipts.ensureReceipt(run.envelope.runId));
     const before = ancestorEvidence([root, member]);
+    assert.doesNotThrow(() => authorizeFinishedEmergencyContactFilingRetry(f.database.authority, filing));
     assert.equal(available(filing), true);
     assert.equal(f.canonical.kernel.execute(command(filing)).state, "applied");
     const stepped = await f.raw.step(f.parentRun, signal());

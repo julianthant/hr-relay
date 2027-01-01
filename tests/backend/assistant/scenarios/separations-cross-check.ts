@@ -13,7 +13,7 @@ const rows: CrossCheckRow[] = Array.from({ length: 45 }, (_, index) => ({ positi
 
 function startCrossCheck() {
   const records = new Map<string, RunRecord>(), results = new Map<string, CrossCheckResult>();
-  const listeners = new Map<string, () => void>(), waves: string[][] = [], cancelled: string[] = [], progress: number[] = [];
+  const listeners = new Map<string, () => void>(), waves: string[][] = [], cancelled: string[] = [];
   const controller = new AbortController(), stopReason = Symbol("operator-stop");
   let highWater = 0;
   const runs: CrossCheckPorts["runs"] = {
@@ -28,7 +28,7 @@ function startCrossCheck() {
     },
   };
   const batch = runSeparationsCrossCheck({ rows, runs, signal: controller.signal, operatorStopped: () => controller.signal.reason === stopReason,
-    assertOwner() {}, progress: completed => progress.push(completed),
+    assertOwner() {},
     async start(entries) {
       const admitted = entries.map(emplId => {
         const base = RunRecordSchema.parse(personLookupQueuedRun({ runId: randomUUID(), itemId: randomUUID(), dryRun: false }));
@@ -51,17 +51,17 @@ function startCrossCheck() {
     records.set(id, { ...run, version: PositiveIntSchema.parse(run.version + 1), lifecycle: { state: "terminal", outcome: "done", endedAt: run.updatedAt } });
     listeners.get(id)?.();
   }
-  return { records, listeners, waves, cancelled, progress, controller, stopReason, batch, complete, highWater: () => highWater };
+  return { records, listeners, waves, cancelled, controller, stopReason, batch, complete, highWater: () => highWater };
 }
 
 export async function assertCrossCheckScenario(stop: boolean) {
-  const { records, listeners, waves, cancelled, progress, controller, stopReason, batch, complete, highWater } = startCrossCheck();
+  const { records, listeners, waves, cancelled, controller, stopReason, batch, complete, highWater } = startCrossCheck();
   for (const [wave, size] of [20, 20, 5].entries()) {
     await vi.waitFor(() => assert.equal(listeners.size, size));
     const ids = waves[wave]; assert.equal(ids.length, size);
     if (stop) {
       ids.slice(0, 5).forEach(complete);
-      await vi.waitFor(() => assert.equal(progress.at(-1), 5));
+      await vi.waitFor(() => assert.equal(listeners.size, 15));
       controller.abort(stopReason);
       break;
     }

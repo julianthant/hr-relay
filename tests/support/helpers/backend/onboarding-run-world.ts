@@ -1,6 +1,9 @@
 import { RunCheckpointRecordSchema } from "../../../../src/models/workflow/checkpoint.js";
 import { createNoteTimelineWriter } from "../../../../src/backend/storage/events/note-timeline-writer.js";
 import { type Eid } from "../../../../src/rules/identity/ids.js";
+import { defineTaskStoreRegistry } from "../../../../src/workflow-kit/task-registry.js";
+import { syntheticI9Store } from "../../fixtures/onboarding-module.js";
+import { i9Store } from "../../../../src/backend/systems/i9/task-registry.js";
 import { taskStoreRegistry } from "../../../../src/backend/app/registries/task-registry.js";
 import { childWorkflowModuleOf } from "../../../../src/backend/app/registries/workflow-registry.js";
 import { createOperatorProjection, createOperatorRunDetail } from "../../../../src/backend/app/composition/dashboard/operator.js";
@@ -94,6 +97,7 @@ function onboardingSessions(f: Fixture, options: ExecutionOptions) {
 }
 
 async function executionFor(f: Fixture, { descriptor, managers }: World, options: ExecutionOptions, corruptAssertedSubject: boolean) {
+  const stores = defineTaskStoreRegistry(taskStoreRegistry.stores.map(store => store === i9Store ? syntheticI9Store : store), taskStoreRegistry.corpus);
   const drivers = onboardingSessions(f, options);
   const { sessions } = drivers;
   const manager = await sessionManagerFor(sessions, f.clock, undefined,
@@ -101,7 +105,7 @@ async function executionFor(f: Fixture, { descriptor, managers }: World, options
   managers.push(manager);
   const lifecycle = testRunLifecycle(f.database, f.clock), emitter = recordingTimelineEmitter(f.database, f.clock).emitter;
   const scheduler = new ManualScheduler(f.clock), ids = { uuid: randomUUID }, log = recordingLogger().log;
-  const writeSequencer = createWriteSequencer({ lifecycle, stores: taskStoreRegistry, authority: f.database,
+  const writeSequencer = createWriteSequencer({ lifecycle, stores, authority: f.database,
     sessions: manager, emitter, clock: f.clock, ids, scheduler, taskDeadlineMs: 60_000, operator: "local-operator", log });
   const workbooks = createRunWorkbookService({ database: f.database, clock: f.clock,
     resolveDescriptor: id => id === descriptor.id ? descriptor : undefined });
@@ -118,7 +122,7 @@ async function executionFor(f: Fixture, { descriptor, managers }: World, options
       references: { runId: run.envelope.runId, write: command => workbooks.write(run, command), writeCopies: command => workbooks.writeCopies(run, command),
         readFields: command => workbooks.readReferenceFields(run, command) } }).invoke(request, invocation);
   } };
-  const rawExecution = canonicalChildExecution({ descriptor, stores: taskStoreRegistry, authority: f.database,
+  const rawExecution = canonicalChildExecution({ descriptor, stores, authority: f.database,
     lifecycle, sessions: manager, emitter, writeSequencer,
     providers: { adapters: { "workbooks.library": adapter }, configSnapshots: f.database.authority.configSnapshots, idFactory: { next: randomUUID } },
     ...(corruptAssertedSubject ? { publishCheckpoint: () => {} } : {}),
@@ -232,7 +236,8 @@ export function createOnboardingRunWorld() {
     const drivers = await executionFor(f, state, options, corruptAssertedSubject);
     const review = reviewExecution(f, drivers.rawExecution);
     const faults = injectFaults(f, corruptAssertedSubject);
-    return { ...f, descriptor, ...drivers, ...review, ...faults };
+    const restart = () => executionFor(f, state, options, false);
+    return { ...f, descriptor, ...drivers, ...review, ...faults, restart };
   }
 
   return { fixture, executionFixture, nextCommandId: world.nextCommandId, close: () => fixtureProfiles.close(), cleanup: async () => {

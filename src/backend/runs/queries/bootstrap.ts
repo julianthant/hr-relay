@@ -1,5 +1,7 @@
+import type { InquiryReceiptReader } from "../../systems/servicenow/driver-declaration.js";
+import { launchModes } from "../start/launch-modes.js";
 import type { AnyWorkflowDescriptor } from "../../../workflow-kit/workflow.js";
-import { descriptorRuntimeNodes, workflowDryRunSupport } from "../../../workflow-kit/workflow.js";
+import { descriptorRuntimeNodes } from "../../../workflow-kit/workflow.js";
 import type { Clock } from "../../../rules/time/clock.js";
 import { PACIFIC_TIME_ZONE } from "../../../models/dashboard/search-calendar.js";
 import { PreflightReportSchema } from "../../../models/preflight/preflight.js";
@@ -21,8 +23,6 @@ import { defineLaneRead, type DashboardReadLanes } from "../../storage/sqlite/da
 interface BootstrapModuleView {
   readonly descriptor: AnyWorkflowDescriptor;
   readonly role: WorkflowModuleRole;
-
-  readonly intake?: unknown;
 }
 
 export interface BootstrapQueryDeps {
@@ -30,6 +30,7 @@ export interface BootstrapQueryDeps {
   readonly actorLabel: () => string;
   readonly clock: Clock;
 
+  readonly inquiryReceipt?: InquiryReceiptReader | undefined;
   readonly modules: readonly BootstrapModuleView[];
   readonly descriptorSetHash: Fingerprint;
   readonly settingsSchemaHash: Fingerprint;
@@ -108,35 +109,38 @@ export function projectWorkflowStartReadiness(workflow: WorkbookReferenceWorkflo
 }
 
 function bootstrapWorkflows(deps: BootstrapQueryDeps, workbookCompatibility: WorkbookCompatibility) {
-  return deps.modules.map(({ descriptor, role, intake }) => ({
-    id: descriptor.id,
-    code: descriptor.code,
-    label: descriptor.label,
-    icon: descriptor.icon,
-    categoryId: descriptor.category,
-    descriptorFingerprint: descriptor.contractFingerprint,
-    availability: { state: "available" },
-    role,
+  return deps.modules.map(({ descriptor, role }) => {
+    const modes = launchModes(descriptor, { reader: deps.inquiryReceipt });
+    return {
+      id: descriptor.id,
+      code: descriptor.code,
+      label: descriptor.label,
+      icon: descriptor.icon,
+      categoryId: descriptor.category,
+      descriptorFingerprint: descriptor.contractFingerprint,
+      availability: { state: "available" },
+      role,
 
-    start: {
-      readiness: projectWorkflowStartReadiness(descriptor, workbookCompatibility),
-      ...(descriptor.summary === undefined ? {} : { summary: descriptor.summary }),
-      enqueue: descriptor.enqueue,
+      start: {
+        launchModes: modes,
+        readiness: projectWorkflowStartReadiness(descriptor, workbookCompatibility),
+        ...(descriptor.summary === undefined ? {} : { summary: descriptor.summary }),
+        enqueue: descriptor.enqueue,
 
-      version: descriptor.version,
-      steps: projectWorkflowStartSteps(descriptor),
-      rows: projectStartRows(descriptor).map(startRowWire),
-      ...(descriptor.surfaces.inputRun === undefined
-        ? {}
-        : { inputRun: descriptor.surfaces.inputRun }),
-      ...(descriptor.surfaces.uploadRun === undefined ? {} : { uploadRun: { ...descriptor.surfaces.uploadRun, supportsDryRun: workflowDryRunSupport(descriptor).state === "supported" } }),
+        version: descriptor.version,
+        steps: projectWorkflowStartSteps(descriptor),
+        rows: projectStartRows(descriptor).map(startRowWire),
+        ...(descriptor.surfaces.inputRun === undefined
+          ? {}
+          : { inputRun: descriptor.surfaces.inputRun }),
+        ...(descriptor.surfaces.uploadRun === undefined ? {} : { uploadRun: { ...descriptor.surfaces.uploadRun, supportsDryRun: modes.supportsDryRun } }),
 
-      spreadsheetIntake: intake !== undefined,
-      requiredWorkbookFields: [...descriptor.requiredWorkbookFields],
-      ...(descriptor.workbookReference === undefined ? {} : { workbookReference: descriptor.workbookReference }),
-      ...(descriptor.workbookCheck === undefined ? {} : { workbookCheck: descriptor.workbookCheck }),
-    },
-  }));
+        requiredWorkbookFields: [...descriptor.requiredWorkbookFields],
+        ...(descriptor.workbookReference === undefined ? {} : { workbookReference: descriptor.workbookReference }),
+        ...(descriptor.workbookCheck === undefined ? {} : { workbookCheck: descriptor.workbookCheck }),
+      },
+    };
+  });
 }
 
 export async function buildBootstrap(deps: BootstrapQueryDeps): Promise<FrontendBootstrapWire> {

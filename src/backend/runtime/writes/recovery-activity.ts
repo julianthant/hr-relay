@@ -1,11 +1,12 @@
+import type { RuntimeFlowNode, RuntimeScope } from "../../../models/workflow/graph.js";
 import { FingerprintSchema } from "../../../rules/identity/ids.js";
 import { TaskError } from "../../../workflow-kit/errors.js";
 import { withBrowserActionNotes } from "../../systems/browser-shared/action-notes.js";
 import { WorkerSessionClosureUnprovedError } from "../workers/worker-sessions.js";
 import { BrowserSessionClosureUnprovedError } from "../../../workflow-kit/session.js";
 import { DuoCeremonyReleaseFailedError } from "../gates/duo-ceremony-gate.js";
-import { beginBoundedTask } from "./bounded-task.js";
-import { executeIdempotencyProbe, type ProbeReadDeps } from "./idempotency-probe.js";
+import { beginBoundedTask, RunnableTaskSchema, taskCtx, taskIndexOf } from "./bounded-task.js";
+import { executeIdempotencyProbe, type ProbeReadDeps, type RuntimeProbeVerdict } from "./idempotency-probe.js";
 import { UcpathReadTransactionFindings } from "../../../models/systems/ucpath/read-transaction-findings.js";
 import { UcpathTerminationTargetSchema } from "../../../models/ui/ucpath-smart-hr-termination.js";
 import { UcpathTransactionFindingsReadSchema } from "../../../models/ui/ucpath-transaction-findings.js";
@@ -14,6 +15,16 @@ import { RecoveryActivityError, openActivity } from "./recovery-timeline.js";
 import type { RecoveryReadInput } from "./recovery-timeline.js";
 
 export { RecoveryActivityError };
+export type { ProbeReadDeps, RecoveryReadInput, RuntimeProbeVerdict };
+
+export function readRecoveryProbe(input: RecoveryReadInput, options: { parkedRecheck: boolean; transactionId?: string },
+  prepare: (deps: ProbeReadDeps) => Promise<void>, settle: (activity: Activity["activity"], verdict: RuntimeProbeVerdict) => boolean) {
+  return executeRecoveryRead<RuntimeProbeVerdict>(input, async (deps, read) => {
+    await prepare(deps);
+    return executeIdempotencyProbe(deps, { ...read, ...options, commitContract: input.node.commit.uses, commitInput: input.commitInput });
+  }, settle);
+}
+
 function containsFailure(error: unknown, matches: (error: unknown) => boolean): boolean {
   if (matches(error)) return true;
   if (error instanceof AggregateError && error.errors.some(cause => containsFailure(cause, matches))) return true;
@@ -136,7 +147,8 @@ function requireResult(failure: Error | undefined, closureFailure: unknown, { no
 }
 
 async function executeRecoveryRead<Output>(input: RecoveryReadInput,
-  read: (deps: ProbeReadDeps, options: RecoveryReadOptions) => Promise<Output>) {
+  read: (deps: ProbeReadDeps, options: RecoveryReadOptions) => Promise<Output>,
+  settle?: (activity: Activity["activity"], output: Output) => boolean) {
   const timeline = openActivity(input);
   const state: ReadState = {};
   let outcome: Output | undefined;
@@ -151,6 +163,40 @@ async function executeRecoveryRead<Output>(input: RecoveryReadInput,
   } catch (error) {
     failure = error instanceof Error ? error : new Error("Recovery probe failed", { cause: error });
   }
+  if (failure === undefined && settle !== undefined && outcome !== undefined) {
+    try {
+      input.signal.throwIfAborted();
+      if (settle(timeline.activity, outcome)) return { output: outcome, activityId: timeline.activity.activityId };
+    } catch (error) {
+      failure = error instanceof Error ? error : new Error("Recovery settlement failed", { cause: error });
+    }
+  }
   requireResult(failure, state.closureFailure, timeline.close());
   return { output: outcome!, activityId: timeline.activity.activityId };
+}
+
+export function endCancelledSaveRead(input: RecoveryReadInput) {
+  const closed = openActivity(input).close();
+  if (closed.endFailure !== undefined) throw new RecoveryActivityError(closed.endFailure);
+}
+
+export async function refreshPrerequisite(input: Pick<RecoveryReadInput, "signal" | "run">,
+  node: Extract<RuntimeFlowNode, { kind: "task" }>, scope: RuntimeScope, deps: ProbeReadDeps) {
+  const task = taskIndexOf(deps.stores).get(node.uses.id);
+  if (node.dryRun !== undefined || task?.contract.effect !== "read" || task.impl.sessions.length > 1) throw new Error("cancelled-save-read-required");
+  const parsed = node.uses.input.parse(node.bind(scope));
+  const invoke = async (driver?: unknown) => {
+    const invocation = beginBoundedTask(deps, node.uses.id, input.signal, { run: (signal, record) => RunnableTaskSchema.parse(task.impl.run)({
+      input: parsed, ctx: { ...taskCtx(node.uses.id, signal, record, deps.log), driver },
+    }) });
+    deps.retainCallback?.(invocation.settlement);
+    const { raw } = await invocation.bounded;
+    await invocation.settlement;
+    return node.uses.output.parse(raw);
+  };
+  const need = task.impl.sessions[0];
+  if (need === undefined) return await invoke();
+  const instance = input.run.envelope.resolvedInstance[need.system];
+  if (need.access !== "read" || instance === undefined || task.driver?.system !== need.system) throw new Error("cancelled-save-read-session-required");
+  return await deps.sessions.withDriver(need, instance, input.signal, { operation: async driver => await invoke(driver) });
 }

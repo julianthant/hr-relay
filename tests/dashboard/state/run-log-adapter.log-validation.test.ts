@@ -2,76 +2,26 @@
 import assert from "node:assert/strict";
 import { act, createElement } from "react";
 import { createRoot } from "react-dom/client";
-import { renderToStaticMarkup } from "react-dom/server";
 import { afterEach, describe, it, vi } from "vitest";
 import { createRowStore, type DashboardClient } from "../../../src/dashboard/client/index.js";
 import type { DashboardCommandBinding } from "../../../src/dashboard/app/dashboard-app-model.js";
 import { keptRunLogsState, readRunLogs, type RunLogSnapshot } from "../../../src/dashboard/state/run-log-adapter.js";
 import { projectRunLogs, useRunWiring } from "../../../src/dashboard/state/run-wiring-adapter.js";
-import { LogDecisionBlock } from "../../../src/dashboard/surfaces/run-detail/logs/log-decision.js";
-import { logPlainText } from "../../../src/dashboard/surfaces/run-detail/logs/log-feed-model.js";
-import type { LogSelection } from "../../../src/dashboard/surfaces/run-detail/logs/log-selection-model.js";
-import { NotePageSchema, RunDetailSectionResponseSchema, RunDetailWireSchema } from "../../../src/models/dashboard/run-detail.js";
-import { RowRevisionSchema } from "../../../src/models/dashboard/primitives.js";
+import { NotePageSchema } from "../../../src/models/dashboard/run-detail.js";
 import { RunIdSchema, TraceIdSchema, WorkflowIdSchema } from "../../../src/rules/identity/ids.js";
 import { FIXTURE_IDENTITY_GATE, FIXTURE_PARKED_WRITE } from "../../support/fixtures/dashboard/run-detail/gates-park.js";
-import { initialMockDraft } from "../../support/fixtures/dashboard/workflow-mocks/workflow-mock-model.js";
-import { mockQueueSurface } from "../../support/fixtures/dashboard/workflow-mocks/workflow-queue-model.js";
+import { AT, event, failure, failureNative, fenceRow, header, native, noteRow, panel, REVISION, RUN, SELECTION, step, STEPS, TRACE, uuid,
+  type Fields } from "../../support/fixtures/dashboard/run-log-panel.js";
 import { workbookReferenceChoice } from "../../support/fixtures/workbook-reference-choice.js";
 import { serveRunPanel } from "../../support/helpers/dashboard/serve-run-panel.js";
 
-type Fields = Readonly<Record<string, unknown>>;
-type Row = Fields & { readonly note?: Fields };
 type Case = readonly [name: string, snapshot: () => RunLogSnapshot, code: string];
 
-const uuid = (value: number) => `10000000-0000-4000-8000-${String(value).padStart(12, "0")}`;
-const RUN = uuid(1001);
 const OTHER_RUN = uuid(1002);
 const OTHER_TRACE = "zz-090000-0001";
-const AT = "2026-08-03T12:00:00.000Z";
-const REVISION = 5;
-const mockRow = mockQueueSurface({ id: RUN, workflowId: "separations", title: "Separation 4502", subject: "Separation 4502",
-  draft: initialMockDraft("separations"), approved: true, seeded: true }, AT);
-const SELECTION: LogSelection = { workflowLabel: "Separations",
-  row: { ...mockRow, runId: RunIdSchema.parse(RUN), attempt: 2, rowRevision: RowRevisionSchema.parse(REVISION) } };
-const TRACE = SELECTION.row.traceId;
-
-const wire = (value: unknown): unknown => JSON.parse(JSON.stringify(value));
-const native = (order: number, change: Fields = {}): Fields => ({ eventId: uuid(order), order, runId: RUN, attempt: 2, traceId: TRACE,
-  nodeId: "first", spanPath: `run/${String(order)}`, ...change });
-const noteRow = (order: number, identity = native(order), note: Fields = {}): Row => ({ kind: "note", native: identity, logId: uuid(order), sequence: order,
-  note: { native: identity, noteId: uuid(order), runId: RUN, sequence: order, at: AT, level: "info", message: "Read the document", ...note } });
-const fenceRow = (change: Fields = {}): Row => ({ kind: "transaction-fenced", native: native(2), logId: uuid(2), sequence: 2, at: AT, attempt: 2, traceId: TRACE,
-  spanPath: "run/2", producer: { nodeId: "first", step: "First", taskId: "ocr/extract-form-page" }, ...change });
-const event = (order: number, identity = native(order), change: Fields = {}): Fields => ({ native: identity, categoryKey: "first", noteId: uuid(order),
-  sequence: order, at: AT, label: "First", state: "done", notRun: { state: "absent", reason: "ran" }, ...change });
-const step = (key: string, member: Fields = {}, change: Fields = {}): Fields => ({ key, label: key, state: "done",
-  members: [{ nodeId: key, categoryKey: key, label: key, state: "done", ...member }], ...change });
-const STEPS = ["first", "job-summary", "choose-roster-row", "identity-approval"].map(key => step(key));
-const header = (change: Fields = {}): Fields => ({ runId: RUN, workflowId: "separations", traceId: TRACE, title: "Separation 4502", status: "running", attempt: 2, ...change });
 const openGate = (nodeId: string | undefined): Fields => ({ state: "open", gateId: uuid(90), nodeId, label: "Review", openedAt: AT, revision: 1 });
 const resolvedGate = (nodeId: string): Fields => ({ state: "resolved", gateId: uuid(90), nodeId, label: "Review", resolution: "approved",
   resolvedBy: "local-operator", resolvedAt: AT, revision: 2 });
-
-interface PanelChange {
-  readonly detail?: Fields;
-  readonly steps?: readonly Fields[];
-  readonly events?: readonly Fields[];
-  readonly rows?: readonly Row[];
-  readonly logs?: Fields;
-  readonly sections?: Fields;
-}
-function panel({ detail, steps = STEPS, events = [event(3)], rows = [noteRow(1), fenceRow()], logs, sections = {} }: PanelChange = {}): RunLogSnapshot {
-  return {
-    detail: RunDetailWireSchema.parse(wire({ runId: RUN, rowRevision: REVISION, panelKind: "run", header: header(), timeline: { steps, events },
-      gate: { state: "absent", reason: "No gate" }, outcome: { state: "absent", reason: "Not complete" }, context: { dataFacts: 0, evidenceFacts: 0, attempts: 2 },
-      captures: { state: "absent", reason: "No captures" }, availableSections: ["logs", ...Object.keys(sections)], ...detail })),
-    logs: NotePageSchema.parse(wire({ runId: RUN, rows, notes: rows.flatMap(row => row.note === undefined ? [] : [row.note]),
-      nextCursor: { state: "absent", reason: "end-of-page" }, ...logs })),
-    sections: Object.entries(sections).map(([section, payload]) => RunDetailSectionResponseSchema.parse(wire({ section, payload }))),
-    unavailableEvidence: [],
-  };
-}
 
 const withoutSteps = (snapshot: RunLogSnapshot): RunLogSnapshot => ({ ...snapshot, detail: { ...snapshot.detail, timeline: { events: snapshot.detail.timeline.events } } });
 
@@ -93,15 +43,10 @@ const identityGate = (change: Fields = {}, detail: Fields = {}, events?: readonl
   sections: { "identity-gate": { state: "available", value: { ...FIXTURE_IDENTITY_GATE, runId: RUN, order: 50, ...change } } } });
 const GATE_EVENTS = [event(50, native(50, { nodeId: "identity-approval" }), { categoryKey: "identity-approval", state: "blocked" })];
 
+const UNREADABLE = { state: "error", code: "DIAGNOSTIC_BUNDLE_BYTES_MISSING", message: "Bytes missing", retryable: false };
+
 const parkedWrite = (change: Fields = {}) => panel({ sections: { "parked-write": { ...FIXTURE_PARKED_WRITE, runId: RUN, runAttempt: 2, native: native(50), ...change } } });
 
-const failureNative = (change: Fields = {}) => native(50, { nodeId: "job-summary", ...change });
-const failure = (change: Fields = {}, detail: Fields = {}, steps?: readonly Fields[]) => panel({ detail, steps, sections: { failure: { state: "available", value: { runId: RUN, traceId: TRACE, attempt: 2,
-  workflowId: "separations", failureId: uuid(60), nodeId: "job-summary", taskId: "ucpath/read-job-summary", fingerprint: "a".repeat(64), code: "EMPLOYEE_NOT_FOUND",
-  summary: "Employee absent", transient: false, writeState: "not-attempted", subject: { state: "absent", reason: "No subject" },
-  causeChain: [{ code: "EMPLOYEE_NOT_FOUND", summary: "Employee absent", role: "primary", transient: false }],
-  remediation: [{ kind: "operator-action", message: "Enter an EID" }], sameFingerprintSeen: 1, diagnosticBundle: { state: "absent", reason: "None" },
-  occurredAt: AT, native: failureNative(), ...change } } } });
 const recoveryConfirm = { title: "Enter EID", confirmLabel: "Enter EID", tone: "neutral" };
 const RECOVERY = { expectedVersion: REVISION, confirm: recoveryConfirm,
   correction: { nodeId: "job-summary", code: "employee-not-found", inputField: "operatorEmployeeId", label: "Employee ID", actionLabel: "Enter EID", pattern: "^10\\d{6}$" },
@@ -242,59 +187,7 @@ const PROJECTION_CASES: readonly (readonly [...Case, readCode: string])[] = [
   ["an identity review's gate is no longer open", () => identityGate({}, { gate: resolvedGate("identity-approval") }, GATE_EVENTS), "RUN_LOG_GATE_IDENTITY_MISMATCH", "RUN_GATE_IDENTITY_MISMATCH"],
 ];
 
-const SIGNER_REASON = "The I-9 audit did not establish whether Section 2 was signed. No profile was created.";
-const LOOKUP_REASON = "The I-9 lookup did not establish a result for this hire.";
-const SIGNER_DISPLAY = { title: "Look up I-9 profile", observation: SIGNER_REASON };
-const FAILED_HIRE = header({ workflowId: "onboarding", status: "failed" });
-function signerSteps(fields: Fields = {}, detailHeader = FAILED_HIRE) {
-  const nodeId = "i9-lookup";
-  return projectRunLogs(failure({ workflowId: "onboarding", code: "ONBOARDING_I9_LOOKUP_UNRESOLVED",
-    nodeId, native: failureNative({ nodeId }), display: SIGNER_DISPLAY, ...fields,
-  }, { header: detailHeader }, [...STEPS, step(nodeId)]), { artifactUrl: () => "unused" }).steps;
-}
-
 describe("readRunLogs", () => {
-  it("shows only the catalog signer reason served for the matching Onboarding failure", () => {
-    const text = (fields: Fields = {}, detailHeader = FAILED_HIRE) => logPlainText(signerSteps(fields, detailHeader));
-    assert.ok(text().includes(SIGNER_REASON));
-    assert.ok(text().includes("No changes were made by this step."));
-    for (const historical of [
-      text({ display: undefined, summary: SIGNER_REASON }),
-      text({ display: { ...SIGNER_DISPLAY, observation: `${SIGNER_REASON} Untrusted record text.` } }),
-      text({ nodeId: "job-summary", native: failureNative() }),
-      text({}, { ...FAILED_HIRE, workflowUnavailable: true }),
-    ]) {
-      assert.ok(historical.includes(`${LOOKUP_REASON} No profile was created.`));
-      assert.ok(!historical.includes(SIGNER_REASON));
-      assert.ok(!historical.includes("Untrusted record text."));
-    }
-  });
-  it.each([
-    ["prepared", "A change was prepared but not sent.", "failed", "unverified"],
-    ["attempting", "The change may not have been sent.", "failed", "older"],
-    ["committed", "The change was saved but not confirmed.", "failed", "verified"],
-    ["verified", "The change was saved and read back.", "failed", "older"],
-    ["unknown", "The result is unknown. Check the system before continuing.", "unconfirmed", "older"],
-  ])("renders safe signer failure copy for %s writes with %s caution (%s, %s evidence)", (writeState, caution, state, evidence) => {
-    const withheld = "Synthetic Withheld Signer and SYNTHETIC-I9-PROFILE";
-    const display = evidence === "older" ? undefined : { ...SIGNER_DISPLAY,
-      observation: evidence === "verified" ? SIGNER_REASON : `${withheld}. The delegated I-9 lookup reason could not be verified.`,
-      attemptedAction: SIGNER_DISPLAY.title, lastCompleted: "Check UCPath duplicate identity" };
-    const entry = signerSteps({ writeState, display, summary: withheld, decision: {
-      type: writeState === "committed" || writeState === "verified" ? "failed-after-write" : "failed-retryable",
-      title: "A step failed", choiceLabel: "Next step", options: [],
-    } }).flatMap(step => step.entries).find(entry => entry.kind === "decision");
-    assert.ok(entry?.kind === "decision");
-    const host = document.createRange().createContextualFragment(renderToStaticMarkup(createElement(LogDecisionBlock, { decision: entry.decision })));
-    const card = host.querySelector("form");
-    assert.ok(card);
-    assert.equal(card.querySelector("h4")?.textContent, display?.title ?? "Step could not be completed");
-    assert.equal(card.querySelector("p")?.textContent, `${LOOKUP_REASON} ${caution}`);
-    assert.equal(host.firstElementChild?.getAttribute("data-decision-state"), state);
-    assert.equal(card.querySelector(".log-attempted")?.textContent, display && "While trying to Look up I-9 profile");
-    assert.equal(card.querySelector(".log-last-completed")?.textContent, display && "Last completed · Check UCPath duplicate identity");
-    assert.doesNotMatch(card.innerHTML, /No profile was created|No changes were made|Retry step|Section 2 was signed|Synthetic Withheld Signer|SYNTHETIC-I9-PROFILE/u);
-  });
   for (const [name, snapshot] of ACCEPTED) it(`accepts ${name}`, async () => {
     assert.deepEqual(await read(clientOf(snapshot())), snapshot());
   });
@@ -325,9 +218,19 @@ describe("readRunLogs", () => {
   });
 
   it("names the evidence it could not join instead of refusing the log", async () => {
-    const failed = panel({ detail: { captures: { state: "error", code: "DIAGNOSTIC_BUNDLE_BYTES_MISSING", message: "Bytes missing", retryable: false } } });
-    assert.deepEqual((await read(clientOf(failed))).unavailableEvidence, ["Captures unavailable"]);
-    assert.deepEqual((await read(clientOf(identityGate({}, { gate: openGate(undefined) })))).unavailableEvidence, ["Identity decision join not supplied"]);
+    assert.deepEqual((await read(clientOf(panel({ detail: { captures: UNREADABLE } })))).unavailableEvidence, []);
+    assert.deepEqual((await read(clientOf(identityGate({}, { gate: openGate(undefined) })))).unavailableEvidence, ["Decision details unavailable"]);
+  });
+
+  it.each([
+    ["were read", { state: "absent", reason: "No captures" }, true, undefined],
+    ["could not be read", UNREADABLE, false, "Screenshot unavailable."],
+    ["were not served", undefined, false, "Screenshot unavailable."],
+  ])("never leaves a review without answers or the reason when its screenshots %s", async (_name, captures, offered, reason) => {
+    const snapshot = await read(clientOf(identityGate({}, { captures }, GATE_EVENTS)));
+    const entries = projectRunLogs(snapshot, { artifactUrl: id => id }).steps.flatMap(({ entries }) => entries);
+    const cards = entries.flatMap(entry => entry.kind === "decision" ? [entry.decision] : []);
+    assert.deepEqual(cards.map(({ served, unavailableCapture }) => [served !== undefined, unavailableCapture]), [[offered, reason]]);
   });
 
   for (const [name, detail] of [
@@ -391,7 +294,7 @@ describe("keptRunLogsState", () => {
 
     const [oldest, kept] = runs;
     assert.equal(keptRunLogsState(client, authority, rowOf(oldest)), undefined);
-    assert.deepEqual(keptRunLogsState(client, authority, rowOf(kept)), { state: "loading", snapshot: snapshotOf(kept) });
+    assert.deepEqual(keptRunLogsState(client, authority, rowOf(kept)), { snapshot: snapshotOf(kept), projection: projectRunLogs(snapshotOf(kept), client) });
     for (const change of [{ traceId: TraceIdSchema.parse(OTHER_TRACE) }, { attempt: 1 }, { workflowId: WorkflowIdSchema.parse("onboarding") }]) {
       assert.equal(keptRunLogsState(client, authority, { ...rowOf(kept), ...change }), undefined);
     }

@@ -4,7 +4,7 @@ import { resolveWriteCommandTarget } from "../../../../../src/backend/runs/comma
 import { readRunPanel } from "../../../../../src/backend/runs/queries/run-detail.js";
 import { UNOBSERVED_BACKFILL_GAP_NOTIFIER } from "../../../fixtures/dashboard-stream-seams.js";
 import { registeredExplorerQueryDeps } from "../../../fixtures/explorer-seams.js";
-import { UNWIRED_INTAKE_SERVICE } from "../../../fixtures/intake-kernel-seams.js";
+
 import { sequentialIdFactory } from "../../../fixtures/phase1f-run-fixtures.js";
 import { healthyDashboardPreflightExecutor } from "../../../fixtures/preflight-seams.js";
 import { healthyDashboardPreflightReport } from "../../../fixtures/preflight-seams.js";
@@ -22,6 +22,8 @@ import { composeActivity } from "../../../../../src/backend/app/composition/dash
 import { projectWorkbookCompatibilityFromRepository } from "../../../../../src/backend/workbooks/workbook-library-service.js";
 import { descriptorSetHash, READABLE_WORKFLOW_MODULES, WORKFLOW_MODULES } from "../../../../../src/backend/app/registries/workflow-registry.js";
 import { createApplicationLifecycle } from "../../../../../src/backend/runs/lifecycle/application-lifecycle.js";
+import { WORKFLOW_RECORDS } from "../../../../../src/backend/app/registries/workflow-descriptors.js";
+import { createDailyRecordsReader } from "../../../../../src/backend/runs/queries/daily-records.js";
 import { createCalendarQuery } from "../../../../../src/backend/runs/queries/calendar.js";
 import { createCrossDateSearchService } from "../../../../../src/backend/runs/queries/search.js";
 import { createProtectedSettingsRuntimeReader, readSettings } from "../../../../../src/backend/runtime/settings/settings-runtime.js";
@@ -64,7 +66,7 @@ function productServices({ database, clock, descriptors, productWorkflows }: Ser
       history: input => database.authority.assistantHistory.apply(AssistantHistoryOperationSchema.parse(input), clock.now().toISOString()),
     };
     return {
-      notifications: composeNotificationRoutes({ database, clock, lifecycle, descriptors: strictDescriptors, assertCurrent: () => undefined, notificationObserver: observer, notificationTarget }),
+      notifications: composeNotificationRoutes({ database, clock, lifecycle, descriptors: strictDescriptors, notificationObserver: observer, notificationTarget }),
       workbooks: { library, workflows: modules.map(module => module.descriptor) },
       assistant,
     };
@@ -115,7 +117,7 @@ function appRoutes(input: ServiceInput, product: Product): Omit<DashboardAppDeps
       id: "local-operator",
       label: "Local operator",
     }),
-    intake: UNWIRED_INTAKE_SERVICE,
+
     resolveWriteCommand: request => resolveWriteCommandTarget(request, database.authority),
     commandJournal: database.authority.commands,
     protectedCommandAcceptedAt: () => { throw new Error("seeded BFF has no credential command authority"); },
@@ -176,12 +178,14 @@ export function createSeededServicesSetup({ createFixtureDashboardApp }: Setup) 
     const product = productServices(input, services);
     const { trustNotifications } = product;
     const { settingsEditor, hub } = streamServices(input, services, product, runDetailDeps);
+    const sourceIdentity = database.backup.getSourceDatabaseIdentity();
     const app = createFixtureDashboardApp({
       ...appRoutes(input, product),
       calendar: createCalendarQuery(database.dashboard, clock),
+      dailyRecords: createDailyRecordsReader({ database, clock, sourceIdentity, personKey: "f".repeat(64), labels: {}, records: WORKFLOW_RECORDS }),
       search: createCrossDateSearchService({
         clock,
-        sourceIdentity: database.backup.getSourceDatabaseIdentity(),
+        sourceIdentity,
         cursorSigningKey: new Uint8Array(32).fill(0x50),
         descriptors,
         authority: {
@@ -197,6 +201,7 @@ export function createSeededServicesSetup({ createFixtureDashboardApp }: Setup) 
       commands,
       startPlans,
       hub,
+      ...(scripted === undefined ? {} : { ocr: scripted.ocrSources }),
     }, storageRoutes(input, settingsEditor));
     return { app, hub, scripted, lifecycle, notificationInbox: trustNotifications?.inbox };
   }

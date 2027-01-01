@@ -7,7 +7,7 @@ import { createNoteTimelineWriter } from "../../../../src/backend/storage/events
 import { inspectNativeAuthority } from "../../../../src/backend/storage/sqlite/authority-inspection.js";
 import { CURRENT_AUTHORITY_SCHEMA_VERSION, SQLITE_MIGRATIONS, auditMigrationTableCoverage, migrationTableNames } from "../../../../src/backend/storage/sqlite/migrations.js";
 import { openDashboardLogReader } from "../../../../src/backend/storage/sqlite/profile-local-databases.js";
-import { DEBUG_EVENTS_MIGRATION, timelineEventColumns } from "../../../../src/backend/storage/sqlite/timeline-repository.js";
+import { DEBUG_EVENTS_MIGRATION, predecessorTimelineEventFromRow, timelineEventColumns } from "../../../../src/backend/storage/sqlite/timeline-repository.js";
 import { TimelineEventRecordSchema, type TimelineAppend, type TimelineRepository } from "../../../../src/models/events/timeline.js";
 import { WorkerIdSchema } from "../../../../src/rules/identity/ids.js";
 import { manualClock } from "../../../../src/rules/time/clock.js";
@@ -84,6 +84,8 @@ describe("debug event migration 39", () => {
     const debug = timeline.filter(record => record.payload.kind === "debug");
     const others = timeline.filter(record => record.payload.kind !== "debug");
     assert.deepEqual([debug.length, others.length], [6, 6]);
+    assert.deepEqual(database.prepare("SELECT * FROM timeline_events WHERE kind='debug' ORDER BY cursor").all()
+      .map(predecessorTimelineEventFromRow), debug);
     const changes = { entries: count(database, "authority_changes"), high: sequence(database, "authority_changes") };
     const timelineHigh = sequence(database, "timeline_events");
 
@@ -117,6 +119,7 @@ describe("debug event migration 39", () => {
     const next = z.object({ cursor: z.number() }).parse(database.prepare(`INSERT INTO debug_events(id,workflow,run_id,worker_id,occurred_at,recorded_at,retention_date,pinned,payload_json)
       SELECT id||'-next',workflow,run_id,worker_id,occurred_at,recorded_at,retention_date,0,payload_json FROM debug_events LIMIT 1 RETURNING cursor`).get());
     assert.equal(next.cursor, issued + 1);
+    assert.equal(sequence(database, "debug_events"), next.cursor);
   });
 
   it("upgrades a stopped schema-38 store holding debug rows through the store upgrade into the dashboard log", async () => {

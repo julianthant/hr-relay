@@ -3,10 +3,10 @@ import type { StartPlanResponse } from "../../client/commands/start-commands.js"
 import type { TypedInputSurface } from "../../../models/workflow/ingress.js";
 import { failedCheckSentence, type RunChecksState } from "./run-checks-model.js";
 import type { AuthorityCheck, LaunchGates, RunDialogEvent, RunDialogState } from "./run-dialog-model.js";
-import type { LaunchFinalCommand } from "./run-launch-recovery.js";
+import type { LaunchFinalCommand } from "./run-launch-readback.js";
 import { continueRefusal, startRefusal } from "./run-dialog-refusals.js";
-import { shownRepeatWarning } from "./run-dialog-state.js";
-import { planRefusalNotice, type BrowserMode, type StartPriority } from "./run-start-model.js";
+import { shownRepeatWarning, startUnanswered } from "./run-dialog-state.js";
+import { planRefusalNotice, submittedPreviewEntries, type BrowserMode, type StartPriority } from "./run-start-model.js";
 import type { RunStartInputView } from "./run-start-input.js";
 import type { runStartGates } from "./run-start-gates.js";
 import type { RunStartStepsView } from "./run-start-steps.js";
@@ -37,22 +37,20 @@ type RunDialogViewInput = Readonly<{
   input: RunStartInputView;
   stepsView: RunStartStepsView;
   isRerun: boolean;
-  workflows: readonly RunStartWorkflow[];
+  installed: boolean;
   steps: RunStartWorkflow["steps"];
   customizeSteps: boolean;
   defaultStepKeys: readonly string[];
   priority: StartPriority;
   typedOcr: boolean;
   browserMode: BrowserMode;
+  launchHold?: RunStartWorkflow["launchHold"];
   supportsDryRun: boolean;
-  dryRunDescription: string;
   dryRun: boolean;
   launchFields: ReturnType<typeof runStartGates>["launchFields"];
   checks: RunChecksState;
   typedDeclaration: TypedInputSurface | undefined;
   sourceError: string | null;
-  recoveryError: string | null;
-  readback: boolean;
   error: string | null;
   sentOmittedSteps: readonly string[];
   planOmittedSteps: readonly string[];
@@ -63,12 +61,20 @@ type RunDialogViewInput = Readonly<{
 
 export type RunDialogView = ReturnType<typeof runDialogView>;
 
-type Reasons = readonly [blocked: string | null, steps: string | null, options: string | null, plan: string | null];
+type Reasons = readonly [blocked: string | null, steps: string | null, options: string | null];
 
-function stageHint(stage: RunDialogState["stage"], onLastStage: boolean, [blocked, steps, options, plan]: Reasons, hideInput: boolean): string | null {
+function stageHint(stage: RunDialogState["stage"], onLastStage: boolean, [blocked, steps, options]: Reasons, { hideInput, rowFailure }: { hideInput: boolean; rowFailure: boolean }): string | null {
   if (stage === "Input") return hideInput ? null : blocked;
-  if (stage === "Steps") return steps ?? (onLastStage ? plan : null);
-  return options ?? (onLastStage ? steps ?? plan : null);
+  if (stage === "Steps") return steps !== null && rowFailure ? "Finish the marked step." : steps;
+  return options ?? (onLastStage ? steps : null);
+}
+
+function launchHint(display: RunDialogViewInput, stage: RunDialogState["stage"], onLastStage: boolean, expiredPlan: boolean) {
+  const { installed, launchHold, supportsDryRun, dryRun, isRerun, stepsView } = display;
+  if (onLastStage && expiredPlan) return null;
+  if (!installed || launchHold?.state !== "preview-only" || !supportsDryRun || dryRun) return null;
+  if (isRerun) return stepsView.snapshot?.source.dryRun === false ? "Use Start run for a dry run" : null;
+  return stage === "Start" ? "Turn on Dry run to start" : null;
 }
 
 function visibleStages(stage: RunDialogState["stage"], display: Pick<RunDialogViewInput, "input" | "isRerun" | "customizeSteps" | "stepsView">) {
@@ -78,8 +84,8 @@ function visibleStages(stage: RunDialogState["stage"], display: Pick<RunDialogVi
   return { showSteps, showInput, showChecks: stage === "Start" };
 }
 
-const nothingEntered = ({ preview, pdfInput }: RunDialogViewInput["input"]): boolean =>
-  preview.entries.length === 0 && preview.problem === null && !pdfInput.loading;
+const hideInputHint = ({ preview, pdfInput }: RunDialogViewInput["input"]): boolean =>
+  preview.problem !== null ? preview.rowProblems === undefined : preview.entries.length === 0 && !pdfInput.loading;
 
 function footerView(hint: string | null, inFooter: boolean, checks: RunChecksState, sending: boolean) {
   return {
@@ -88,22 +94,27 @@ function footerView(hint: string | null, inFooter: boolean, checks: RunChecksSta
   };
 }
 
-export function runDialogView(view: RunDialogState, gates: LaunchGates, fingerprint: string, {
-  blockedReason, stepsBlockedReason, optionsBlockedReason, ...display
-}: RunDialogViewInput) {
+export function runDialogView(view: RunDialogState, gates: LaunchGates, fingerprint: string, fields: RunDialogViewInput) {
+  const { blockedReason, stepsBlockedReason, optionsBlockedReason, ...display } = fields;
   const { input, isRerun, checks } = display;
   const currentStage = view.stage;
   const onLastStage = gates.next === null;
   const stages = visibleStages(currentStage, display);
   const plan = view.shown?.plan ?? null;
-  const planRefusal = onLastStage && plan !== null ? planRefusalNotice(plan.refused, input.preview.entries, isRerun) : null;
-  const reasons: Reasons = [blockedReason, stepsBlockedReason, optionsBlockedReason, planRefusal?.sentence.replace(/\. .*$/u, ".") ?? null];
-  const hint = stageHint(currentStage, onLastStage, reasons, input.spreadsheets.compatibilityMissing || nothingEntered(input));
+  const planRefusal = typeof view.problem === "object"
+    ? { name: `Entry ${view.problem.activeEntry}`, sentence: "is already running, so nothing started", queue: true, prefix: false }
+    : onLastStage && plan !== null ? planRefusalNotice(plan.refused, submittedPreviewEntries(input.preview), isRerun, failedCheckSentence(checks) !== undefined) : null;
+  const reasons: Reasons = [blockedReason, stepsBlockedReason, optionsBlockedReason];
+  const expiredPlan = view.shown?.expired ?? false;
+  const hint = stageHint(currentStage, onLastStage, reasons, {
+    hideInput: input.spreadsheets.compatibilityMissing || input.savedRows.workbookRows.state === "error" || hideInputHint(input),
+    rowFailure: (display.stepsView.stepsFailure?.rowKey ?? "") !== "",
+  }) ?? launchHint(fields, currentStage, onLastStage, expiredPlan);
   const { primary } = runDialogControls(view, gates, fingerprint);
   return {
     ...display, currentStage, onLastStage, ...stages, plan, planRefusal,
-    warning: shownRepeatWarning(view, fingerprint) ?? null, expiredPlan: view.shown?.expired ?? false,
-    omissionMismatch: gates.omissionMismatch, primary,
+    warning: shownRepeatWarning(view, fingerprint) ?? null, expiredPlan,
+    omissionMismatch: gates.omissionMismatch, unanswered: startUnanswered(view), primary,
     footer: footerView(hint, onLastStage || stages.showChecks, checks, primary.loading),
   };
 }

@@ -4,7 +4,7 @@
   "label": "Onboarding",
   "icon": "UserPlus",
   "categoryId": "onboarding",
-  "descriptorFingerprint": "9c6f04d9f8cd6f36b8bad0fbc3d601d021ee51e5971ed1ed75d3f29d515a4d9b",
+  "descriptorFingerprint": "72060b566e0768a5fe1b22d9ef4ddef56df65d588206ea74ecfb14fedc676a06",
   "availability": {
     "state": "available"
   },
@@ -21,6 +21,13 @@
         "kind": "import-workbook",
         "workflowId": "onboarding"
       }
+    },
+    "launchModes": {
+      "state": "preview-only",
+      "supportsDryRun": true,
+      "reason": "Live new hires cannot be verified",
+      "stopPoint": "Stops before saving an I-9 profile or submitting a hire",
+      "liveInputMode": "rehire"
     },
     "summary": "Review CRM hire data, independently confirmed UCPath identities and complete transaction findings. Create or reuse the I-9 record, verify the filed hire and fill result cells through the captured master reference.",
     "enqueue": "reject-active",
@@ -122,7 +129,6 @@
       },
       "supportsDryRun": true
     },
-    "spreadsheetIntake": false,
     "requiredWorkbookFields": [
       "email",
       "fullName",

@@ -1,6 +1,6 @@
 import { ProtectedSettingsReadbackSchema } from "../../../models/config/protected-settings.js";
 import { type CommandRequest, type CommandResult, CommandResultSchema, deriveSettingsCommandFingerprint } from "../../../rules/commands/commands.js";
-import { FingerprintSchema } from "../../../rules/identity/ids.js";
+import { FingerprintSchema, LOCAL_OPERATOR_ACTOR_ID } from "../../../rules/identity/ids.js";
 import { canonicalJsonStringify } from "../../../rules/validation/canonical-json.js";
 import { OcrReviewRefusedError } from "../../processing/ocr/review-authority.js";
 import type { AuthorityRepositories } from "../../storage/sqlite/authority-repositories.js";
@@ -16,13 +16,41 @@ const OrdinarySettingsReplayVerificationSchema = z.strictObject({
 
 const ProtectedSettingsReplayVerificationSchema = ProtectedSettingsReadbackSchema;
 
+export function commandAudit(repositories: AuthorityRepositories, request: CommandRequest) {
+  return repositories.commandAudits.findByCommand(request.commandId);
+}
+
+export function parkedCheckSnapshot(repositories: AuthorityRepositories, source: CommandRequest) {
+  if (source.family !== "run" || (source.type !== "recheck-write" && source.type !== "resolve-write-absent")) return undefined;
+  const audit = commandAudit(repositories, source);
+  const intent = audit?.writeResolution;
+  if (audit?.result.state !== "applied" || audit.cancelledSave !== undefined || intent?.status !== "parked" || intent.recheck === undefined
+    || intent.recheck.commandId !== source.commandId || intent.recheck.auditId !== audit.auditId
+    || canonicalJsonStringify(audit.request) !== canonicalJsonStringify(source)) return undefined;
+  return { ...intent, recheck: intent.recheck };
+}
+
+export function authenticatedRunEdit(repositories: AuthorityRepositories, source: CommandRequest, runId: string,
+  version: number): source is CommandRequest & { family: "run"; type: "rename" | "bump" | "resume" | "pause" } {
+  const expectedVersion = version - 1;
+  const target = { family: "run", runId };
+  if (source.family !== "run" || (source.type !== "rename" && source.type !== "bump" && source.type !== "resume" && source.type !== "pause")
+    || source.requestedBy !== LOCAL_OPERATOR_ACTOR_ID || source.target.runId !== runId
+    || source.target.expectedVersion !== expectedVersion) return false;
+  const audit = commandAudit(repositories, source);
+  return audit?.result.state === "applied" && audit.result.commandId === source.commandId
+    && canonicalJsonStringify(audit.request) === canonicalJsonStringify(source)
+    && canonicalJsonStringify(audit.result.affectedTargets) === canonicalJsonStringify([target])
+    && canonicalJsonStringify(audit.versionChanges) === canonicalJsonStringify([{ target, before: expectedVersion, after: version }]);
+}
+
 export function replay(
   dependencies: Pick<CommandKernelDependencies, "settings"> & Partial<Pick<CommandKernelDependencies, "lifecycle">>,
   repositories: AuthorityRepositories,
   request: CommandRequest,
   now: string,
 ): CommandResult {
-  const audit = repositories.commandAudits.findByCommand(request.commandId);
+  const audit = commandAudit(repositories, request);
   if (audit === undefined) {
     throw new Error(
       `command ${request.commandId} is journaled but has no recorded outcome; refusing to guess what it did`,

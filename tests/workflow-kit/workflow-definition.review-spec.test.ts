@@ -182,3 +182,12 @@ it("validates run input rows, task input rows, click lines and declared decision
   assert.throws(() => compileReview(candidate([], [{ ...decision, outcomes: [found, { value: "not-found", label: "Nobody found", stops: true as const }] }])), /without saying what the run does/u);
   assert.throws(() => compileReview(candidate([], [{ ...decision, nodeIds: ["active-status"] }])), /unknown or outside node/u);
 });
+
+it("takes only outcomes the decision's output can hold and asks what the run does where it stops", () => {
+  const decide = (outcomes: NonNullable<WorkflowStepReview["decisions"]>[number]["outcomes"]) => compileReview({ ...review,
+    decisions: [{ id: "search-result", label: "Search result", reads: { nodeId: "search-identity", fieldPath: "state" }, nodeIds: ["searching"], initial: "resolved", outcomes }] });
+  const continues = { value: "resolved", label: "One person found" };
+  assert.doesNotThrow(() => decide([continues, { value: "not-found", label: "Nobody found", then: "The run ends as Not found.", stops: true }]));
+  assert.throws(() => decide([continues, { value: "sideways", label: "Sideways" }]), /never holds/u);
+  assert.throws(() => decide([continues, { value: "not-found", label: "Nobody found", stops: true }]), /without saying what the run does/u);
+});

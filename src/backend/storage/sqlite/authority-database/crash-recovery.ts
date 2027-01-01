@@ -11,11 +11,15 @@ import { RunIdSchema, WorkerIdSchema } from "../../../../rules/identity/ids.js";
 import { lifecycleCommandId } from "../../../../rules/identity/identifiers.js";
 import { DuoCeremonyLeaseRecordSchema, type DuoCeremonyLeaseRecord } from "../../../../rules/sessions/duo-ceremony-lease.js";
 import { sha256Hex } from "../../../../rules/validation/sha256.js";
+import { deriveWriteAuthorityReason } from "../../../../rules/write-safety/write-authority-reason.js";
 import { RuntimeLifetimeLock } from "../../admission/lifetime-lock.js";
 import type { AuthorityRepositories, AuthorityTerminalizationHooks } from "../authority-repositories.js";
 
 type RecoveryRepository = {
   listIntents: AuthorityRepositories["writeIntents"]["listByRun"];
+  parkRecheck: AuthorityRepositories["writeIntents"]["parkRecheck"];
+  withdrawAbsence: AuthorityRepositories["writeIntents"]["withdrawAbsence"];
+  getWriteAttempt: AuthorityRepositories["writeAttempts"]["get"];
   authenticateRetry(run: RunRecord): void;
   writeRunIds(envelope: RunRecord["envelope"]): readonly string[];
   exclusiveLeases: Pick<AuthorityRepositories["exclusiveSessionLeases"], "held" | "heldByWorker" | "release">;
@@ -84,17 +88,43 @@ export function releaseHeldSessionLeases(connection: LeaseReleaseConnection, loc
 
 type RecoveryRequest = z.infer<typeof CanonicalCrashRecoveryRequestSchema>;
 
+const crashMessage = (code: "RUN_CRASH_WRITE_UNRESOLVED" | "RUN_CRASH_BEFORE_SAVE") => `${code}: ${ERROR_CATALOG[code].text}`;
+
+type OpenIntent = ReturnType<RecoveryRepository["listIntents"]>[number];
+
+function onlyOpenIntent(intents: readonly OpenIntent[]): OpenIntent | undefined {
+  const open = intents.filter(intent => intent.status !== "committed" && intent.status !== "observed-present");
+  if (open.length > 1) throw new Error("crash-recovery-write-outcome-unproved");
+  return open[0];
+}
+
+function withdrawUnusedAbsence(
+  repositories: Pick<RecoveryRepository, "withdrawAbsence" | "getWriteAttempt">,
+  intent: Extract<OpenIntent, { status: "retryable" }>, now: string, lock: RuntimeLifetimeLock,
+): OpenIntent | undefined {
+  if (repositories.getWriteAttempt(intent.currentAttemptId)?.outcome.state !== "parked") return undefined;
+  return repositories.withdrawAbsence({ writeIntentId: intent.writeIntentId, generation: intent.generation,
+    expectedVersion: intent.version, code: "unknown", message: crashMessage("RUN_CRASH_BEFORE_SAVE"), now,
+    authorityReason: deriveWriteAuthorityReason("recovery-probe-unknown", "authority-row", "absence-unused-before-crash") }, lock);
+}
+
 function parkInterruptedWrite(
-  connection: Pick<CrashRecoveryConnection, "writeRun">, current: RunRecord, now: string,
-  unfinishedIntents: ReturnType<RecoveryRepository["listIntents"]>,
+  port: Pick<CrashRecoveryConnection, "writeRun"> & Pick<RecoveryRepository, "parkRecheck">, current: RunRecord, now: string,
+  { unfinished, message }: Readonly<{ unfinished: OpenIntent | undefined; message: string }>,
 ): RunRecord | undefined {
-  const unfinished = unfinishedIntents[0];
   if (unfinished === undefined) return undefined;
-  if (unfinishedIntents.length !== 1 || unfinished.status !== "attempting" && unfinished.status !== "parked") throw new Error("crash-recovery-write-outcome-unproved");
+  if (unfinished.status !== "attempting" && unfinished.status !== "parked") throw new Error("crash-recovery-write-outcome-unproved");
+  if (unfinished.status === "parked" && unfinished.recheck !== undefined) {
+    port.parkRecheck({ writeIntentId: unfinished.writeIntentId, generation: unfinished.generation,
+      expectedVersion: unfinished.version, commandId: unfinished.recheck.commandId, code: "unknown", message, now,
+      authorityReason: deriveWriteAuthorityReason("recovery-probe-unknown", "authority-row", "recheck-worker-crashed") });
+  }
+  const interruptedPause = unfinished.status === "parked" && unfinished.recheck && current.pause?.state === "requested";
   const parked = RunRecordSchema.parse({ ...current, version: current.version + 1, updatedAt: now,
+    ...(interruptedPause ? { pause: { ...current.pause, state: "paused", pausedAt: now } } : {}),
     lifecycle: { state: "parked-write", writeIntentId: unfinished.writeIntentId, intentGeneration: unfinished.generation,
-      parkedAt: now, code: "unknown", message: `RUN_CRASH_WRITE_UNRESOLVED: ${ERROR_CATALOG.RUN_CRASH_WRITE_UNRESOLVED.text}` } });
-  connection.writeRun(parked);
+      parkedAt: now, code: "unknown", message } });
+  port.writeRun(parked);
   return parked;
 }
 
@@ -141,8 +171,12 @@ export function recoverCrashedRun(connection: CrashRecoveryConnection, input: un
       || claim.claimGeneration !== request.claim.claimGeneration || Date.parse(request.now) < Date.parse(current.envelope.enqueuedAt)) throw new Error("crash-recovery-claim-changed");
     assertRecoveryLock(lock);
     repositories.authenticateRetry(current);
-    const intents = repositories.listIntents(request.runId);
-    const unfinishedIntents = intents.filter(intent => intent.status !== "committed" && intent.status !== "observed-present");
-    return parkInterruptedWrite(connection, current, request.now, unfinishedIntents) ?? settleCrashedRun(connection, repositories, current, request);
+    const open = onlyOpenIntent(repositories.listIntents(request.runId));
+    const interrupted = open?.status === "retryable"
+      ? { unfinished: withdrawUnusedAbsence(repositories, open, request.now, lock), message: crashMessage("RUN_CRASH_BEFORE_SAVE") }
+      : { unfinished: open, message: crashMessage(open?.status === "parked" && open.recheck !== undefined
+        ? "RUN_CRASH_BEFORE_SAVE" : "RUN_CRASH_WRITE_UNRESOLVED") };
+    const parked = parkInterruptedWrite({ writeRun: connection.writeRun, parkRecheck: repositories.parkRecheck }, current, request.now, interrupted);
+    return parked ?? settleCrashedRun(connection, repositories, current, request);
   });
 }

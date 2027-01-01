@@ -16,7 +16,6 @@ const row = QueueSurfaceWireSchema.parse({
   runId: RunIdSchema.parse(RUN), status: "cancelled", endedAt: { state: "present", value: AT } });
 const logs = NotePageSchema.parse({ runId: RUN, rows: [], notes: [], nextCursor: { state: "absent", reason: "end-of-page" } });
 
-// A run cancelled before its first action: every planned step is served cancelled, nothing else is recorded.
 const detail = (cancellation?: unknown) => RunDetailWireSchema.parse({ runId: RUN, rowRevision: row.rowRevision, panelKind: "run",
   header: { runId: RUN, workflowId: row.workflowId, traceId: row.traceId, title: row.title, status: "cancelled", attempt: row.attempt },
   timeline: { steps: [{ key: "crm-source", label: "Read hire data", state: "cancelled", system: "crm",
@@ -43,6 +42,15 @@ describe("a cancelled run's Logs ending", () => {
   it("draws as before without the cancellation field", () => {
     assert.equal(project().steps.some(step => step.title === "Run cancelled"), false);
   });
+  it("serves every planned step cancelled and records nothing else", () => {
+    const served = detail();
+    assert.deepEqual(served.timeline.events, []);
+    assert.equal(served.timeline.steps?.every(step => step.state === "cancelled"
+      && step.members.every(member => member.state === "cancelled")), true);
+    const { timeline } = project();
+    assert.equal(timeline.every(stage => stage.state === "cancelled"), true);
+    assert.deepEqual(timeline.flatMap(stage => stage.substeps.map(step => step.id)), ["crm-source"]);
+  });
 });
 
 describe("a run paused before its first claim", () => {
@@ -54,4 +62,17 @@ describe("a run paused before its first claim", () => {
     assert.deepEqual(steps.map(step => step.title), ["Queued", "Paused", "Run paused"]);
     assert.ok(steps.every(step => step.time !== "—"));
   });
+});
+
+it("labels only unreached members after the last observed member of a failed category", () => {
+  const original = detail();
+  const served = RunDetailWireSchema.parse({ ...original, header: { ...original.header, status: "failed" },
+    outcome: { state: "terminal", result: "failed", completedAt: AT },
+    timeline: { events: [], steps: [{ key: "crm-source", label: "Read hire data", state: "failed", system: "crm", members: [
+      { nodeId: "earlier", categoryKey: "crm-source", label: "Earlier", state: "pending" },
+      { nodeId: "crm-source", categoryKey: "crm-source", label: "Read hire data", state: "failed" },
+      { nodeId: "later", categoryKey: "crm-source", label: "Later", state: "pending" },
+    ] }] } });
+  const { timeline } = projectRunLogs({ detail: served, logs, sections: [], unavailableEvidence: [] }, { artifactUrl: id => id });
+  assert.deepEqual(timeline[0]?.substeps.map(step => [step.id, step.statusLabel]), [["earlier", undefined], ["crm-source", undefined], ["later", "Not reached"]]);
 });

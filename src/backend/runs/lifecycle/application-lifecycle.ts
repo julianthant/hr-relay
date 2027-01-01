@@ -1,5 +1,6 @@
 import { randomUUID } from "node:crypto";
-import { ApplicationLifecycleSchema } from "../../../models/dashboard/application-lifecycle.js";
+import { ApplicationLifecycleSchema, type ApplicationLifecycle, type QuitCheck } from "../../../models/dashboard/application-lifecycle.js";
+import { RunIdSchema } from "../../../rules/identity/ids.js";
 import { applicationStateOf } from "../../../rules/runs/run-interrupt.js";
 import { ApplicationAdmissionRefusedError } from "../../storage/sqlite/run-store-contracts.js";
 import type { AuthorityDatabase } from "../../storage/sqlite/authority-database.js";
@@ -58,6 +59,11 @@ function lifecycleReader(input: Readonly<LifecycleInput>) {
   return { read, current };
 }
 
+async function checkQuit(database: AuthorityDatabase, snapshot: () => Promise<ApplicationLifecycle>): Promise<QuitCheck> {
+  const runId = database.custody.readProfileResourceCustody().unreadableWriteRunIds?.[0];
+  return runId === undefined ? await snapshot() : { unreadableWriteRunId: RunIdSchema.parse(runId) };
+}
+
 export function createApplicationLifecycle(input: Readonly<LifecycleInput>) {
   const { read, current } = lifecycleReader(input);
   const { database } = input;
@@ -82,11 +88,13 @@ export function createApplicationLifecycle(input: Readonly<LifecycleInput>) {
       if (!lifetime.signal.aborted) input.onFailure(error);
     });
   };
+  const snapshot = async (signal?: AbortSignal) => {
+    const view = await read(readDeadline(signal), input.workflowRegistered ?? (() => true));
+    return snapshotOf(input, view.facts, quitting);
+  };
   return Object.freeze({
-    async snapshot(signal?: AbortSignal) {
-      const view = await read(readDeadline(signal), input.workflowRegistered ?? (() => true));
-      return snapshotOf(input, view.facts, quitting);
-    },
+    snapshot,
+    quitCheck: (signal?: AbortSignal) => checkQuit(database, () => snapshot(signal)),
     quitAccepted() { if (!quitting && scheduled === undefined) scheduled = setTimeout(observeQuit, 0); },
     async installIdleUpdate() {
       if (input.updateHost === undefined) throw new ApplicationAdmissionRefusedError("application-update-installer-unavailable");

@@ -14,6 +14,7 @@ import { seedInitialSettingsRuntimeConfig } from "../../../support/fixtures/oper
 import { settingsSetOperations } from "../../../support/fixtures/settings-operation-fixtures.js";
 import { createSyntheticProfileSession,openBoundDatabaseFixture } from "../../../support/helpers/admission-fixture.js";
 import { createCredentialStore } from "../../../support/helpers/synthetic-storage-admission.js";
+import { createCredentialStore as createAdmittedCredentialStore } from "../../../../src/backend/storage/configuration/credential-store.js";
 const cleanups: (() => void | Promise<void>)[] = [];
 afterEach(async () => { for (const cleanup of cleanups.splice(0).reverse()) await cleanup(); });
 async function fixture() {
@@ -69,8 +70,8 @@ describe("native settings domain invariants", () => {
     }
   });
 
-  it("accepts the replacement login after the account password change", async () => {
-    const { profile } = await fixture();
+  it("opens the same workspace without changing university credentials", async () => {
+    const { profile, store } = await fixture();
     const { machine } = profile;
     const openSession = () => {
       const session = createSyntheticProfileSession({ admission: machine, machineRoot: machine.stateRoot,
@@ -79,19 +80,17 @@ describe("native settings domain invariants", () => {
       return session;
     };
     const session = openSession();
-    const active = session.resumeSignedInProfile({ at: "2026-10-01T12:02:00.000Z" });
+    const before = store.read();
+    const active = session.openInstallationPerson({ at: "2026-10-01T12:02:00.000Z" });
     assert.equal(active.state, "active");
-    const newPassword = "replacement-fixture-password";
-    const changed = session.changePassword(active.token, { currentPassword: "disposable-fixture-password", newPassword, at: "2026-10-01T12:03:00.000Z" });
-    assert.equal(changed.state, "changed");
-
-    const freshSession = openSession();
-    const refused = freshSession.signIn({ email: "fixture@ucsd.edu", password: "disposable-fixture-password", at: "2026-10-01T12:04:00.000Z" });
-    assert.equal(refused.state, "refused");
-    assert.equal(refused.code, "PROFILE_SIGN_IN_REFUSED");
-    const signedIn = freshSession.signIn({ email: "fixture@ucsd.edu", password: newPassword, at: "2026-10-01T12:05:00.000Z" });
-    assert.equal(signedIn.state, "active");
-    assert.equal(signedIn.profileId, active.profileId);
+    const reopened = openSession().openInstallationPerson({ at: "2026-10-01T12:05:00.000Z" });
+    assert.equal(reopened.state, "active");
+    assert.equal(reopened.profileId, active.profileId);
+    assert.throws(() => store.read(), { code: "CREDENTIAL_UNAVAILABLE" });
+    const owner = machine.profiles.admitProfile(reopened.profileId);
+    try {
+      assert.deepEqual(createAdmittedCredentialStore({ admission: owner, stateRoot: owner.stateRoot }).read(), before);
+    } finally { owner.release(); }
   });
 
   it("still applies protected Settings writes for the SharePoint roster URL", async () => {
@@ -204,4 +203,22 @@ describe("native settings domain invariants", () => {
     assert.equal(stale.state, "conflict"); if (stale.state === "conflict") assert.equal(stale.currentVersion, 2);
     assert.deepEqual(service.read(), before); assert.equal(service.database.getMeta().authorityGeneration, generation);
   });
+});
+
+it("withdraws Full access from a waiting message for good, also when it is edited in another window before Full access is back", async () => {
+  const service = await fixture(), now = "2026-08-30T12:00:00.000Z", conversationId = randomUUID(), messageId = randomUUID();
+  const save = (enabled: boolean) => assert.equal(apply(service, service.read().revision, { preferences: { assistantFullAccess: enabled } }).state, "applied");
+  save(true);
+  service.database.withAuthorityTransaction(({ assistantHistory }) => {
+    assert.equal(assistantHistory.apply({ operation: "create", conversationId, title: "Chat" }, now).state, "saved");
+    assistantHistory.changeQueue({ operation: "enqueue", expectedQueueRevision: 0, request: { conversationId, messageId, expectedRevision: 1,
+      message: "Preview the separation", approvalMode: "full-access" } }, now, { slug: "gpt-6.1-sol", effort: "medium" });
+  });
+  save(false);
+  service.database.withAuthorityTransaction(({ assistantHistory }) => {
+    assistantHistory.changeQueue({ operation: "edit", conversationId, messageId, expectedQueueRevision: 1, message: "Preview both separations" }, now);
+  });
+  save(true);
+  const head = service.database.withAuthorityTransaction(({ assistantHistory }) => assistantHistory.queueHead(conversationId, now));
+  assert.deepEqual([head?.request.message, head?.request.approvalMode], ["Preview both separations", "ask"]);
 });

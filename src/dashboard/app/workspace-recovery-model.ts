@@ -3,6 +3,8 @@ import type { QueueSurfaceWire } from "../surfaces/queue/queue-model.js";
 import type { CommandExecutionScope, RetainedCommandAttempt } from "./commands/command-executor.js";
 import { attemptUnresolved } from "./commands/command-outcome.js";
 
+const NOTHING_TO_RECOVER: readonly CommandRecoveryEntry[] = Object.freeze([]);
+
 type RecoveryContext = Readonly<{ scope: CommandExecutionScope; labels: ReadonlyMap<string, string>; rows: readonly QueueSurfaceWire[] | undefined }>;
 
 function inFlightHere({ state, scope }: RetainedCommandAttempt, current: CommandExecutionScope): boolean {
@@ -26,9 +28,10 @@ function unrecoveredEntry({ request }: RetainedCommandAttempt, { labels, rows }:
 }
 
 export function commandRecoveryEntries(attempts: readonly RetainedCommandAttempt[], context: RecoveryContext): readonly CommandRecoveryEntry[] {
-  return attempts.flatMap(attempt => {
+  const entries = attempts.flatMap(attempt => {
     if (inFlightHere(attempt, context.scope) || attempt.scope.actorId !== context.scope.actorId || !attemptUnresolved(attempt)) return [];
     const entry = unrecoveredEntry(attempt, context);
     return entry === undefined ? [] : [entry];
   });
+  return entries.length === 0 ? NOTHING_TO_RECOVER : entries;
 }

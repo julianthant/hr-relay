@@ -22,11 +22,12 @@ interface ReadFailure {
 
 async function appendReadFailure(writer: DebugEventEmitter, failure: ReadFailure, correlationId: string): Promise<void> {
   const code = ReadLaneReadError.causeCode(failure.error, failure.fallback);
+  const message = [failure.phases, ReadLaneReadError.causeDetail(failure.error)].filter(part => part !== undefined).join("; ");
   const context = { category: "sse", phase: "failed", area: failure.area, correlationId };
   const emit = async (input: unknown) => { await writer.emit(input); };
   await Promise.all([
     emit({ ...context, code: failure.outcome ?? "DASHBOARD_READ_FAILED", reason: "row-read-refused" }),
-    emit({ ...context, code, reason: "row-read-cause", ...(failure.phases === undefined ? {} : { message: failure.phases }) }),
+    emit({ ...context, code, reason: "row-read-cause", ...(message === "" ? {} : { message }) }),
   ]);
 }
 

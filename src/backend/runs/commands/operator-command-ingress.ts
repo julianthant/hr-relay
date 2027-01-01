@@ -2,6 +2,7 @@ import { z } from "zod";
 import type { Clock } from "../../../rules/time/clock.js";
 import { deriveBulkChildCommandId } from "../../../rules/commands/command-groups.js";
 import { CommandAdmissionRequestSchema, CommandIdentityConflictError, BulkRunCommandRequestSchema, CommandResultSchema, GateArmAnswerRequestSchema, type GateArmAnswerRequest, IdentityGateAnswerRequestSchema, type IdentityGateAnswerRequest, ProtectedSettingsCommandRequestSchema, SettingsCommandRequestSchema, deriveBulkRunCommandFingerprint, type BulkRunCommandAcceptanceRecord, type BulkRunCommandRequest, type BulkRunCommandResponse, type CommandResult, type CommandRequest } from "../../../rules/commands/commands.js";
+import { SavedWriteAnswerRequestSchema, type SavedWriteAnswerRequest } from "../../../rules/commands/commands.js";
 import { parseCommand } from "../../../rules/commands/parse-command.js";
 import { SETTINGS_SCHEMA_HASH, deriveRawSettingsPatchFingerprint } from "../../../models/config/settings.js";
 import { PROTECTED_SETTINGS_SCHEMA_HASH } from "../../../models/config/protected-settings.js";
@@ -255,6 +256,7 @@ type IngressDependencies = Readonly<{
   protectedCommandAcceptedAt: (commandId: string) => string | undefined;
   bulkAcceptances: BulkCommandAcceptanceAuthority;
   resolveIdentityGateAnswer: (answer: IdentityGateAnswerRequest, journaled: CommandRequest | undefined) => IdentityGateAnswerResolution;
+  resolveSavedWriteAnswer?: (answer: SavedWriteAnswerRequest, journaled: CommandRequest | undefined) => IdentityGateAnswerResolution;
   resolveGateArmAnswer: (answer: GateArmAnswerRequest, journaled: CommandRequest | undefined) => IdentityGateAnswerResolution;
 }>;
 
@@ -283,6 +285,17 @@ function createSerializer() {
   return serialize;
 }
 
+function decisionAnswer(input: IngressDependencies, provenanced: unknown) {
+  const identity = IdentityGateAnswerRequestSchema.safeParse(provenanced);
+  const arm = GateArmAnswerRequestSchema.safeParse(provenanced);
+  const saved = SavedWriteAnswerRequestSchema.safeParse(provenanced);
+  return identity.success ? { commandId: identity.data.commandId, resolve: (journaled: CommandRequest | undefined) => input.resolveIdentityGateAnswer(identity.data, journaled) }
+    : arm.success ? { commandId: arm.data.commandId, resolve: (journaled: CommandRequest | undefined) => input.resolveGateArmAnswer(arm.data, journaled) }
+    : saved.success ? { commandId: saved.data.commandId, resolve: (journaled: CommandRequest | undefined) =>
+      input.resolveSavedWriteAnswer?.(saved.data, journaled) ?? { state: "refused", code: "invalid-state", message: "The Saved choice is unavailable." } }
+    : undefined;
+}
+
 function singleCommand(input: IngressDependencies, serialize: ReturnType<typeof createSerializer>): OperatorCommandIngress["submit"] {
   return function submit(command, execute) {
     const run = async (request: CommandRequest): Promise<CommandResult> => {
@@ -294,9 +307,7 @@ function singleCommand(input: IngressDependencies, serialize: ReturnType<typeof 
       }
     };
     const provenanced = withOperatorProvenance(command, input.clock);
-    const identity = IdentityGateAnswerRequestSchema.safeParse(provenanced), arm = GateArmAnswerRequestSchema.safeParse(provenanced);
-    const answer = identity.success ? { commandId: identity.data.commandId, resolve: (journaled: CommandRequest | undefined) => input.resolveIdentityGateAnswer(identity.data, journaled) }
-      : arm.success ? { commandId: arm.data.commandId, resolve: (journaled: CommandRequest | undefined) => input.resolveGateArmAnswer(arm.data, journaled) } : undefined;
+    const answer = decisionAnswer(input, provenanced);
     if (answer !== undefined) {
       const { commandId } = answer;
       return serialize([`command:${commandId}`], async () => {

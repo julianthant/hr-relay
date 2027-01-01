@@ -1,5 +1,6 @@
-import { randomUUID } from 'node:crypto';
+import { createStartCommandResultQuery } from '../../../runs/queries/start-command-result.js';
 import { AssistantAuthorizationError, createAssistantSessionAuthorization } from '../../../assistant/authorization.js';
+import { createAssistantChangeFeed, reportChainChanges, reportHistoryChanges } from '../../../assistant/change-feed.js';
 import type { AssistantPlugin } from '../../../assistant/plugins/plugin.js';
 import { sessionsPlugin } from '../../../assistant/plugins/sessions/index.js';
 import { createAssistantM1Service, type AssistantM1ServiceOptions } from '../../../assistant/service.js';
@@ -10,7 +11,6 @@ import type { AssistantReferenceTable } from '../../../assistant/references.js';
 import { type ServerReplyBinding } from '../../../assistant/replies.js';
 import { selectActiveRunSettings } from '../../../runs/settings/run-settings.js';
 import type { CommandRequest, CommandResult } from '../../../../rules/commands/commands.js';
-import { parseCommand } from '../../../../rules/commands/parse-command.js';
 import { readSettings } from '../../../runtime/settings/settings-runtime.js';
 import type { AuthorityDatabase } from '../../../storage/sqlite/authority-database.js';
 import { createAssistantEditApply, type LocalEditCommand } from '../../../assistant/applied-edits.js';
@@ -18,11 +18,10 @@ import { canonicalJsonStringify } from '../../../../rules/validation/canonical-j
 import type { WorkbookLibraryService } from '../../../workbooks/workbook-library-service.js';
 import { ucpathCheckWorkflow } from '../../../../workflows/ucpath-check/workflow.js';
 import { AssistantToolRefusal } from '../../../assistant/plugins/plugin.js';
-import { readCrossCheckResult } from '../../../assistant/ucpath-check-evidence.js';
 import { compareSaveDecision, readSaveDecisionBinding } from '../../../assistant/save-decision-evidence.js';
-import type { CrossCheckPorts } from '../../../assistant/separations-cross-check.js';
 
-import { liveAssistantRun, versionedAssistantRun, assistantRunLabel } from "./assistant-reads.js";
+import { crossCheckFor, type AssistantCrossCheck } from "./assistant-checks.js";
+import { liveAssistantRun, assistantRunLabel } from "./assistant-reads.js";
 export { createAssistantPluginDeps } from "./assistant-reads.js";
 
 export function assistantSurfaceCoverage(routes: readonly Readonly<{ method: string; path: string }>[]) {
@@ -74,7 +73,7 @@ type AssistantOptions = Readonly<{
   database: Pick<AuthorityDatabase, 'authority' | 'withAuthorityReadSnapshot' | 'withAuthorityTransaction'>;
   starts: Pick<AssistantTypedProposalPorts, 'descriptors' | 'served' | 'plans' | 'runs' | 'guard' | 'rerunValues' | 'attachment' | 'ocrSources' | 'submit'>;
   workbooks?: () => Pick<WorkbookLibraryService, 'compatibility' | 'catalog'>;
-  crossCheck?: Readonly<{ workbooks: CrossCheckPorts['workbooks']; cancel(command: CommandRequest): Promise<CommandResult> }>;
+  crossCheck?: AssistantCrossCheck;
   readPlugins: () => readonly AssistantPlugin[];
   executeEditCommand?(command: LocalEditCommand): CommandResult;
 }>;
@@ -93,6 +92,8 @@ function proposalPorts(options: AssistantOptions) {
 function composeProposals(options: AssistantOptions, common: ReturnType<typeof proposalPorts>) {
   const { database, service } = options, store = database.authority.assistantProposals;
   return createAssistantTypedProposals({ ...common, store, chainAnswerTurn: store.answerTurn, chainStore: options.chainStore,
+    readStart: createStartCommandResultQuery(database, options.starts.descriptors, () => undefined),
+    chainHistory: database.authority.assistantHistory,
     saveDecision: (runId, checkId) => database.withAuthorityReadSnapshot(() => {
       service.owner();
       const run = liveAssistantRun(options.starts.runs, runId);
@@ -130,33 +131,6 @@ function composeProposals(options: AssistantOptions, common: ReturnType<typeof p
   });
 }
 
-function crossCheckFor(options: AssistantOptions) {
-  const { database, service } = options;
-  const crossCheck = options.crossCheck, observe = options.onRunChange;
-  const crossCheckPorts: CrossCheckPorts | undefined = crossCheck === undefined || observe === undefined ? undefined : {
-    clock: service.clock, workbooks: crossCheck.workbooks, runs: {
-      observe,
-      read(runId) { service.owner(); return liveAssistantRun(options.starts.runs, runId); },
-      result: (runId, version) => database.withAuthorityReadSnapshot(() => {
-        service.owner();
-        return readCrossCheckResult(database.authority, versionedAssistantRun(options.starts.runs, runId, version), ucpathCheckWorkflow);
-      }),
-      async cancel(run) {
-        service.owner();
-        const runId = run.envelope.runId, current = liveAssistantRun(options.starts.runs, runId);
-        if (current === undefined || current.envelope.workflow !== ucpathCheckWorkflow.id || current.envelope.attempt !== run.envelope.attempt) return false;
-        if (current.lifecycle.state === 'terminal' || current.cancelRequested === true) return true;
-        const result = await crossCheck.cancel(parseCommand({ commandId: randomUUID(), requestedAt: service.clock.now().toISOString(), requestedBy: service.actorId,
-          source: 'dashboard', family: 'run', type: 'cancel', target: { runId, expectedVersion: current.version } }));
-        service.owner();
-        const after = liveAssistantRun(options.starts.runs, runId);
-        return result.state === 'applied' || after?.lifecycle.state === 'terminal' || after?.cancelRequested === true;
-      },
-    },
-  };
-  return crossCheckPorts;
-}
-
 function editCommands(options: AssistantOptions) {
   const { database, service } = options;
   let activeEdit: LocalEditCommand | undefined;
@@ -181,30 +155,38 @@ function editCommands(options: AssistantOptions) {
 export function composeAssistant(options: AssistantOptions) {
   const { database, service } = options, store = database.authority.assistantProposals;
   const common = proposalPorts(options);
+  const changes = createAssistantChangeFeed();
+  const history = () => reportHistoryChanges(database.authority.assistantHistory, changes.changed);
   const proposals = composeProposals(options, common);
   const sessions = createAssistantSessionAuthorization({ ...common, claims: store.sessions,
-    fullAccessAllowed: () => database.withAuthorityReadSnapshot(() => readSettings(database.authority).settings.preferences?.assistantFullAccess === true) });
+    fullAccessRevision: () => database.withAuthorityReadSnapshot(() => {
+      const { revision, settings } = readSettings(database.authority);
+      return settings.preferences?.assistantFullAccess === true ? revision : undefined;
+    }) });
   const crossCheckPorts = crossCheckFor(options);
   const atomic = <T>(work: () => T) => database.withAuthorityTransaction(() => work());
   const plugins = () => [...options.readPlugins(), proposals.plugin, sessionsPlugin(), ...(options.chainStore === undefined ? [] : [assistantChainPlugin()])];
-  const chains = options.chainStore === undefined ? undefined : createAssistantChains({ store: options.chainStore, proposals, session: sessions,
+  const chains = options.chainStore === undefined ? undefined : createAssistantChains({ store: reportChainChanges(options.chainStore, changes.changed), proposals, session: sessions,
     runs: options.starts.runs, readClaim: id => store.sessions.byAction(id), attachment: options.starts.attachment, plugins, atomic, clock: service.clock, onRunChange: options.onRunChange,
     label: id => options.starts.descriptors.resolve(id)?.label ?? "workflow" });
-  const watcher = options.watchStore === undefined ? undefined : createAssistantRunWatcher({ store: options.watchStore, atomic, clock: service.clock,
+  const watcher = options.watchStore === undefined ? undefined : createAssistantRunWatcher({ store: options.watchStore, atomic, clock: service.clock, changed: changes.changed,
     assertCurrent: () => { service.owner(); },
     run: id => { const read = options.starts.runs.read(id); return read.state === 'present' && read.disposition === 'live' ? read.run : undefined; },
     batch: id => database.withAuthorityReadSnapshot(() => database.authority.runs.listBySession(id)),
     label: id => options.starts.descriptors.resolve(id)?.label ?? id,
-    append: (event, part, now) => database.authority.assistantHistory.appendRunWatch(event, part, now),
+    append: (event, part, now) => history().appendRunWatch(event, part, now),
   });
   const { applyEdit, currentEdit } = editCommands(options);
-  const assistant = createAssistantM1Service({ ...service, proposals, chains, atomic, watchView: watcher?.view,
+  const assistant = createAssistantM1Service({ ...service, proposals, chains, atomic, changed: changes.changed, watchView: watcher?.view,
     ...(crossCheckPorts === undefined ? {} : { crossCheck: crossCheckPorts }),
     startedRunLabel: row => assistantRunLabel(row, () => options.starts.descriptors.resolve(row.envelope.workflow)?.label ?? row.envelope.workflow),
-    history: () => { service.assertComposition?.(); return database.authority.assistantHistory; },
-    tools: () => ({ plugins: plugins(), sessions,
+    history: () => {
+      service.assertComposition?.();
+      return history();
+    },
+    tools: approvalMode => ({ plugins: plugins(), sessions: sessions.forTurn(approvalMode),
       bindings: assistantValueBindings }) });
-  return Object.freeze({ assistant, applyEdit, chains, watcher,
+  return Object.freeze({ assistant, applyEdit, chains, watcher, changes,
     assertEffect(commandId: string, command?: CommandRequest): void {
       proposals.assertEffect(commandId, command);
       sessions.assertEffect(commandId, command);

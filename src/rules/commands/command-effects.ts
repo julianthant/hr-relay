@@ -9,7 +9,6 @@ export const CommandEffectClassSchema = z.enum([
 ]);
 export type CommandEffectClass = z.infer<typeof CommandEffectClassSchema>;
 
-// destructive and external-submit both ask before submits, so neither is a weaker label.
 const COMMAND_EFFECT_STRENGTH = {
   read: 0,
   "local-write": 1,
@@ -67,6 +66,7 @@ export const COMMAND_EFFECT_BY_ACTION = {
   "notification-unsnooze": "local-write",
   "notification-read-all": "local-write", "notification-unread-all": "local-write", "notification-snooze-all": "local-write", "notification-unsnooze-all": "local-write",
   "notification-clear": "local-write",
+  "notification-read-listed": "local-write",
 } as const satisfies Record<z.infer<typeof CommandActionSchema>, CommandEffectClass>;
 
 export const COMMAND_ASSISTANT_METADATA = {
@@ -105,7 +105,7 @@ export const COMMAND_ASSISTANT_METADATA = {
   delete: "Delete a terminal run",
   "recheck-write": "Check a parked write again",
   "resolve-write-absent": "Resolve a write with verified absence",
-  "fail-read-back": "End a run after its read-back failed",
+  "fail-read-back": "Mark a run with a waiting save as failed",
   "resolve-workbook-row": "Choose a live row for a held workbook change",
   "resolve-workbook-reference-row": "Choose a live reference row for a held run",
   "resolve-gate": "Resolve an operator gate",
@@ -118,8 +118,8 @@ export const COMMAND_ASSISTANT_METADATA = {
   "notification-snooze-all": "Snooze current notifications",
   "notification-unsnooze-all": "Unsnooze current notifications",
   "notification-clear": "Clear notifications",
+  "notification-read-listed": "Mark listed notifications read",
 } as const satisfies Record<z.infer<typeof CommandActionSchema>, string>;
-// A dry enqueue still journals local runs.
 export function commandEffectClass(command: CommandRequest): CommandEffectClass {
   const declared = COMMAND_EFFECT_BY_ACTION[command.type];
   if (command.type === "enqueue-intake-manifest" && command.payload.dryRun && commandEffectIsWeaker("local-write", declared)) {

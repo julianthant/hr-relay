@@ -1,3 +1,6 @@
+import { registeredDescriptors } from "../helpers/registered-workflows.js";
+import { fixtureChildDescriptor, fixtureDescriptor } from "./descriptor-fixtures.js";
+import { writeFixtureDescriptor } from "./write-sequencer-descriptors.js";
 import { retainAuthoritySourceClosure } from '../../../src/backend/storage/source-closure.js';
 import assert from "node:assert/strict";
 import { workflowProjections, type AnyWorkflowDescriptor } from "../../../src/workflow-kit/workflow.js";
@@ -9,8 +12,11 @@ import { CONFIG_SNAPSHOT } from "./phase1c-contract-fixtures.js";
 import { sequentialIdFactory } from "./phase1f-run-fixtures.js";
 import { boundFixtureWorker, boundProfileAdmission, registerBoundFixtureWorker } from "../helpers/synthetic-database-admission.js";
 
-export function testRunService(database: AuthorityDatabase, clock: Clock) {
-  return new RunRecordService({ database, clock, ids: sequentialIdFactory("e"),
+export function testRunService(database: AuthorityDatabase, clock: Clock, descriptor?: AnyWorkflowDescriptor) {
+  const fixtures = [descriptor, writeFixtureDescriptor, fixtureDescriptor, fixtureChildDescriptor];
+  return new RunRecordService({ database, clock,
+    resolveDescriptor: id => fixtures.find(candidate => candidate?.id === id) ?? registeredDescriptors.resolve(id),
+    ids: sequentialIdFactory("e"),
     publishQueued: () => { throw new Error("fixture lifecycle ports do not create runs"); },
   });
 }
@@ -23,7 +29,6 @@ export function testRunContinuation(database: AuthorityDatabase, clock: Clock) {
   return runContinuationPort(testRunService(database, clock));
 }
 
-/** The admitted slot that claims for a pool index; claims are fenced by the run's claim generation, not a worker lifetime. */
 export function testWorkerLifetime(database: AuthorityDatabase, workflow: string, poolIndex: number) {
   const member = database.authority.workerSlots.active(workflow).find(slot => slot.poolIndex === poolIndex);
   assert.ok(member, "claim fixture requires its actual admitted member");
@@ -63,7 +68,7 @@ export function testWorkerPorts(database: AuthorityDatabase, clock: Clock, input
   const runtimeConfig = database.authority.runtimeConfig.get() ?? database.authority.runtimeConfig.initialize(CONFIG_SNAPSHOT);
   const { member: slot } = testAdmittedWorker(database, clock, { path: input.path, workflow: input.descriptor.id,
     poolIndex: input.poolIndex, browserSystems: workflowProjections(input.descriptor).systems });
-  const lifecycle = testRunLifecycle(database, clock);
+  const lifecycle = workerRunLifecyclePort(testRunService(database, clock, input.descriptor));
   return { lifecycle, browserScreenshotCapture: { capture: async () => undefined }, claimNext: (request: { commandId: string; workflow: string; workerId: string }) => {
     assert.equal(request.workflow, slot.workflow);
     assert.equal(request.workerId, slot.workerId);
@@ -75,7 +80,6 @@ export function testWorkerPorts(database: AuthorityDatabase, clock: Clock, input
   } };
 }
 
-/** Plans the pool up to `poolIndex` and allocates that slot inside the caller's authority transaction. */
 export function admitFixtureSlot(repositories: AuthorityRepositories, workflow: string, poolIndex: number, now: string) {
   const pool = repositories.workerPools.get(workflow);
   if ((pool?.desiredWorkers ?? 0) < poolIndex) repositories.workerPools.plan({ workflow, expectedVersion: pool?.version ?? 0,

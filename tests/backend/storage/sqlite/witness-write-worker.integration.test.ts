@@ -1,5 +1,8 @@
 import assert from "node:assert/strict";
+import { DatabaseSync } from "node:sqlite";
+import { setTimeout as delay } from "node:timers/promises";
 import { it, vi } from "vitest";
+import { serializeErrorCauses } from "../../../../src/models/failures/error-origins.js";
 import { requireStoreWitness, storeOwner } from "../../../../src/backend/storage/admission/stopped-store-witness.js";
 import { createBoundProfileFixture, openBoundDatabaseFixture } from "../../../support/helpers/admission-fixture.js";
 import { systemClock } from "../../../../src/rules/time/clock.js";
@@ -59,4 +62,65 @@ it("closes a worker refused by exclusive custody before submitting any health re
     ]), /runtime-lifetime-exclusive-lease-held/u);
     assert.deepEqual(f.database.changeKey(), key);
   } finally { await f.close(); }
+});
+
+it("writes a health record while checkpoints keep rewriting the live database files", async () => {
+  const f = await openBoundDatabaseFixture("health-checkpoint", systemClock, {
+    profileFixture: () => createBoundProfileFixture({ sharedMachine: true }),
+  });
+  const peer = new DatabaseSync(f.path, { timeout: 5000 });
+  try {
+    const { database, profile: { admission } } = f;
+    const at = systemClock.now().toISOString();
+    const record = { concern: "disk-space" as const, active: true, occurrence: 1, observedAt: at, createdAt: at, samples: [] };
+    const generation = database.changeKey().authorityGeneration;
+    let settled = false;
+    const checkpointUntilSettled = async () => {
+      while (!settled) {
+        peer.exec("UPDATE database_states SET updated_at=updated_at WHERE id=1; PRAGMA wal_checkpoint(TRUNCATE)");
+        await delay(5);
+      }
+    };
+    const [write] = await Promise.all([
+      database.dashboard.writeNotificationHealth([record]).finally(() => { settled = true; }), checkpointUntilSettled(),
+    ]);
+    assert.equal(write.generation, generation + 1);
+    assert.deepEqual(database.authority.notificationHealth.get("disk-space"), record);
+    assert.equal(requireStoreWitness(storeOwner(admission, admission.profileBinding.profileId), f.path).generation, generation + 1);
+  } finally {
+    peer.close();
+    await f.close();
+  }
+});
+
+it("refuses a store whose generation left its witness and names the refusal with the exit code", async () => {
+  const f = await openBoundDatabaseFixture("health-generation", systemClock, {
+    profileFixture: () => createBoundProfileFixture({ sharedMachine: true }),
+  });
+  const peer = new DatabaseSync(f.path, { timeout: 5000 });
+  const advance = (step: number) => {
+    peer.prepare("UPDATE database_states SET authority_generation=authority_generation+?,search_generation=search_generation+? WHERE id=1").run(step, step);
+  };
+  try {
+    const at = systemClock.now().toISOString();
+    advance(1);
+    await assert.rejects(f.database.dashboard.writeNotificationHealth([
+      { concern: "disk-space", active: true, occurrence: 1, observedAt: at, createdAt: at, samples: [] },
+    ]), (error: unknown) => {
+      assert.ok(error instanceof AggregateError);
+      assert.equal(error.message, "authority-source-closure-unproved");
+      const failures: readonly unknown[] = error.errors;
+      assert.deepEqual(failures.map(failure => failure instanceof Error ? failure.message : undefined),
+        ["witness-write-admission-release-unproved", "witness-write-admission-exited"]);
+      const codes = serializeErrorCauses(failures[1]).map(cause => cause.code);
+      assert.equal(codes[1], "WITNESS_WRITE_EXIT_CODE_1");
+      assert.ok(codes.includes("STOPPED_STORE_WITNESS_GENERATION"), codes.join());
+      return true;
+    });
+    assert.equal(f.database.authority.notificationHealth.get("disk-space"), undefined);
+  } finally {
+    advance(-1);
+    peer.close();
+    await f.close();
+  }
 });

@@ -1,33 +1,41 @@
 import type { z } from "zod";
 import { ITEM_ATTEMPT_HISTORY_MAX_LIMIT, type ItemAttemptHistoryRun } from "../../../models/dashboard/item-attempt-history.js";
 import type { QueueSurfaceWire } from "../../../models/dashboard/projection.js";
+import type { StartPlanWire } from "../../../models/dashboard/start-plan.js";
 import type { CommandResult, StartCommandRequestSchema } from "../../../rules/commands/commands.js";
 import { canonicalJsonStringify } from "../../../rules/validation/canonical-json.js";
 import type { CommandReadbackVerification } from "../../app/commands/command-executor.js";
 import type { DashboardClient } from "../../client/index.js";
-import type { LaunchVerificationPlan } from "./run-launch-recovery.js";
 
 type ReadbackClient = Pick<DashboardClient, "dashboardDay" | "itemAttemptHistory">;
-type StartCommand = z.infer<typeof StartCommandRequestSchema>;
+export type LaunchFinalCommand = z.infer<typeof StartCommandRequestSchema>;
+export type LaunchVerificationPlan = Readonly<Pick<StartPlanWire, "startPlanId" | "workflowId" | "expectedVersion" | "plannedBy" | "dryRun" | "fingerprints">
+  & { planned: readonly Pick<StartPlanWire["planned"][number], "supersedeTargets">[] }>;
 type LiveRun = Extract<ItemAttemptHistoryRun, { disposition: "live" }>;
 type Mismatch = Readonly<{ state: "mismatch"; evidence: unknown }>;
 type ReplyTargets = Extract<CommandResult, { affectedTargets: unknown }>["affectedTargets"];
 type SupersedeTarget = NonNullable<LaunchVerificationPlan["planned"][number]["supersedeTargets"]>[number];
 type DaySnapshot = Awaited<ReturnType<ReadbackClient["dashboardDay"]>>;
-type RunReadback = Readonly<{ command: StartCommand; plan: LaunchVerificationPlan | undefined; runs: readonly string[]; liveRuns: ReadonlyMap<string, LiveRun>; snapshots: readonly DaySnapshot[] }>;
+type RunReadback = Readonly<{
+  command: LaunchFinalCommand;
+  plan: LaunchVerificationPlan | undefined;
+  runs: readonly string[];
+  liveRuns: ReadonlyMap<string, LiveRun>;
+  snapshots: readonly DaySnapshot[];
+}>;
 
 function mismatch(evidence: unknown): Mismatch {
   return { state: "mismatch", evidence };
 }
 
-function startTargetMatches(command: StartCommand, targets: ReplyTargets): boolean {
+function startTargetMatches(command: LaunchFinalCommand, targets: ReplyTargets): boolean {
   const starts = targets.filter(target => target.family === "start");
   const target = starts[0];
   return starts.length === 1 && target?.workflowId === command.target.workflowId && target.startPlanId === command.target.startPlanId
     && target.expectedVersion === command.target.expectedVersion && targets.every(entry => entry.family === "start" || entry.family === "run");
 }
 
-function planMatchesCommand(plan: LaunchVerificationPlan | undefined, command: StartCommand): boolean {
+function planMatchesCommand(plan: LaunchVerificationPlan | undefined, command: LaunchFinalCommand): boolean {
   if (plan === undefined) return true;
   return plan.startPlanId === command.target.startPlanId && plan.workflowId === command.target.workflowId
     && plan.plannedBy === command.requestedBy && plan.expectedVersion === command.target.expectedVersion
@@ -36,7 +44,7 @@ function planMatchesCommand(plan: LaunchVerificationPlan | undefined, command: S
 
 type HistoryPage = Awaited<ReturnType<ReadbackClient["itemAttemptHistory"]>>;
 
-function historySelected(history: HistoryPage, runId: string, command: StartCommand, offset: number) {
+function historySelected(history: HistoryPage, runId: string, command: LaunchFinalCommand, offset: number) {
   if (history.state !== "available" || history.selected.state !== "present" || history.selected.runId !== runId
     || history.selected.workflowId !== command.target.workflowId || history.page.offset !== offset) return undefined;
   return history.selected;
@@ -51,7 +59,7 @@ function liveEntryOf(history: Extract<HistoryPage, { state: "available" }>, runI
   return entry;
 }
 
-async function readLiveRun(client: ReadbackClient, runId: string, command: StartCommand): Promise<LiveRun | Mismatch> {
+async function readLiveRun(client: ReadbackClient, runId: string, command: LaunchFinalCommand): Promise<LiveRun | Mismatch> {
   let cursor: string | undefined;
   let offset = 0;
   do {
@@ -67,7 +75,7 @@ async function readLiveRun(client: ReadbackClient, runId: string, command: Start
   return mismatch({ runId });
 }
 
-function originMatches(row: QueueSurfaceWire, command: StartCommand): boolean {
+function originMatches(row: QueueSurfaceWire, command: LaunchFinalCommand): boolean {
   return row.session.state === "present" && row.session.origin?.kind === "start-plan" && row.session.origin.startPlanId === command.target.startPlanId
     && row.session.origin.actorId === command.requestedBy;
 }
@@ -104,7 +112,7 @@ function queueReadback(readback: RunReadback, reply: CommandResult): CommandRead
   return { state: "matched", evidence: { ...evidence, createdRuns: roots.map(row => row.runId) } };
 }
 
-export async function verifyRunLaunchReadback(client: ReadbackClient, command: StartCommand, reply: CommandResult, plan?: LaunchVerificationPlan): Promise<CommandReadbackVerification> {
+export async function verifyRunLaunchReadback(client: ReadbackClient, command: LaunchFinalCommand, reply: CommandResult, plan?: LaunchVerificationPlan): Promise<CommandReadbackVerification> {
   if (reply.state !== "applied" && reply.state !== "already-applied") return mismatch(reply);
   const targets = reply.affectedTargets;
   if (!startTargetMatches(command, targets)) return mismatch(reply);

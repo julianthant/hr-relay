@@ -8,7 +8,7 @@ import { causeChainToken, serializeErrorCauses, type ErrorCause } from "../../..
 import { personStartupTransition, PersonStartupStandingRefusedError, UNCHECKED_STARTUP_STANDING, type HeldStartupStanding, type PersonStartupEvent, type PersonStartupStanding } from "../../../rules/storage/person-startup-standing.js";
 import type { Clock } from "../../../rules/time/clock.js";
 import { rebuildRuntimeIsolation } from "../../app/config/runtime-isolation.js";
-import type { RuntimeAdmission, StartupRegistrationProof } from "../admission/admission.js";
+import type { RuntimeAdmission, StartupPredecessorRepair, StartupRegistrationProof } from "../admission/admission.js";
 import type { OfflineMaintenanceOperation, RuntimeLifetimeLock } from "../admission/lifetime-lock.js";
 import { hasUnprovedSourceClosure } from "../source-closure.js";
 import type { AuthorityDatabase } from "../sqlite/authority-database.js";
@@ -90,7 +90,8 @@ export class AutomaticPersonRepairRefusedError extends Error {
 export interface StartupPersonStoreDependencies {
   readonly startupBuild: () => string;
   readonly withStoppedMachineStorage: <Result>(workspace: string, lifetime: RuntimeLifetimeLock,
-    work: (machine: RuntimeAdmission, owned: RuntimeAdmission[]) => Promise<Result>) => Promise<Result>;
+    work: (machine: RuntimeAdmission, owned: RuntimeAdmission[]) => Promise<Result>,
+    repairAtStartup?: StartupPredecessorRepair) => Promise<Result>;
   readonly profileBrowserClosure: ProfileBrowserClosure;
   readonly appendEmergencyFault: (input: { stateRoot: string; build: string; code: string; now: Date; area: string; reason: string;
     cause?: Pick<ErrorCause, "name" | "stack"> }) => unknown;
@@ -102,7 +103,7 @@ export interface StartupPersonStoreDependencies {
   readonly StartupCrashRecoveryRefusedError: new (cause: unknown) => Error;
   readonly composeProfileRuntime: (input: { admission: RuntimeAdmission; hostFacts: HostConfigFacts; clock: Clock }) => {
     readonly storage: {
-      readonly session: {
+      readonly settlement: {
         logoutOperations(): readonly { readonly operationId: string; readonly profileId: string; readonly phase: string }[];
         resumeLogout(operationId: string): unknown;
       };

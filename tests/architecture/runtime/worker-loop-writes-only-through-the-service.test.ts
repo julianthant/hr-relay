@@ -104,10 +104,10 @@ describe("worker-loop-writes-only-through-the-service", () => {
     assert.ok(violations.some((entry) => entry.includes("database.runLifecycle.terminalizeSuccess")));
   });
 
-  it("keeps the worker capability closed to seven mutations and two execution reads", () => {
+  it("keeps the worker capability closed to eight mutations and two execution reads", () => {
     const source = readFileSync(resolve(REPO_ROOT, "src/backend/runs/lifecycle/run-record-service.ts"), "utf8");
     const port = source.slice(source.indexOf("export type WorkerRunLifecyclePort"), source.indexOf("export interface RunContinuationPort"));
     assert.deepEqual([...port.matchAll(/"([a-zA-Z]+)"/gu)].map((match) => match[1]).sort(),
-      ["claimNext", "renewClaim", "workerTransition", "acknowledgePause", "terminalize", "requeue", "admitDelegation", "assertCurrentExecution", "delegationRetryExecution"].sort());
+      ["claimNext", "renewClaim", "workerTransition", "acknowledgePause", "terminalize", "requeue", "admitDelegation", "stopBeforeWrite", "assertCurrentExecution", "delegationRetryExecution"].sort());
   });
 });

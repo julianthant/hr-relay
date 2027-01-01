@@ -15,9 +15,10 @@ const { open, roots } = masterWorkbookFixture();
 
 function fixture(path?: string) {
   const f = open(path);
+  const headers = ['EID', 'Legal name', 'Notes'];
   const saved = f.service.create({ name: 'Roster.xlsx', themes: [], hasFormulas: false, sheets: [{ id: 'people', name: 'People', width: 3, hidden: [], headerRow: 1,
-    columnBindings: ['eid', 'fullName', 'roster.notes'].map((fieldId, i) => ({ id: `col${i}`, sourceColumn: i, sourceHeader: fieldId, fieldId, basis: 'manual' })),
-    rows: [{ id: 'header', cells: ['EID', 'Legal name', 'Notes'].map(value => ({ value })) },
+    columnBindings: ['eid', 'fullName', 'roster.notes'].map((fieldId, i) => ({ id: `col${i}`, sourceColumn: i, sourceHeader: headers[i], fieldId, basis: 'manual' })),
+    rows: [{ id: 'header', cells: headers.map(value => ({ value })) },
       { id: 'alice', cells: [{ value: '001' }, { value: new Date('2000-01-01T00:00:00.000Z') }, { value: null }] },
       { id: 'bob', cells: [{ value: '002' }, { value: 'Bob' }, { value: '' }] }] }] });
   f.repository.putType({ id: 'roster', name: 'Roster', keyFieldId: 'eid', fields: ['eid', 'fullName', 'roster.notes'], defaultWorkbookId: null });
@@ -44,9 +45,14 @@ it('carries a historical keyed owner through legacy Sync before a captured patch
       expectedVersion: afterLegacy.version, selection: { sheetId: 'people', rowId: 'alice', expectedVersion: afterLegacy.version } } };
   expect(f.repository.operation(f.id, captured)).toMatchObject({ state: 'applied' });
   const before = f.service.read(f.id), incoming = encodeSavedWorkbook(before).workbook;
-  incoming.sheets[0].rows[1].id = 'new-alice'; incoming.sheets[0].rows[2].id = 'new-bob';
-  incoming.sheets[0].rows[0].cells = ['eid', 'fullName', 'roster.notes'].map(value => ({ value }));
-  delete incoming.sheets[0].columnBindings;
+  const sheet = incoming.sheets[0];
+  expect(sheet.rows[0].cells.map(cell => cell.value)).toEqual(['EID', 'Legal name', 'Notes']);
+  expect(sheet.columnBindings?.map(binding => binding.sourceHeader)).toEqual(['EID', 'Legal name', 'Notes']);
+  sheet.rows[1].id = 'new-alice';
+  sheet.rows[2].id = 'new-bob';
+  sheet.rows[1].cells[2].value = 'remote-alice';
+  sheet.rows[2].cells[2].value = 'remote-bob';
+  delete sheet.columnBindings;
   expect(f.repository.operation(f.id, { operationId: 'scoped-sync', source: { kind: 'sync', syncId: 'scoped-sync' }, at,
     change: { kind: 'sync', expectedVersion: before.version, workbook: incoming } })).toMatchObject({ state: 'applied' });
   const after = f.service.read(f.id);

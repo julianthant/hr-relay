@@ -37,3 +37,34 @@ it('full screen hides the record column, the first Escape leaves it and the seco
     assert.deepEqual(onOpenChange.mock.calls[0], [false]);
   } finally { act(() => root.unmount()); host.remove(); }
 });
+
+it('is named Review records and described by the workflow', () => {
+  const host = document.body.appendChild(document.createElement('div'));
+  const root = createRoot(host);
+  try {
+    act(() => root.render(createElement(TooltipProvider, null, createElement(ReviewDialog, { open: true, onOpenChange: () => {}, subject: 'Emergency Contact', children: null }))));
+    const dialog = document.querySelector('[role="dialog"]');
+    assert.ok(dialog);
+    const text = (attribute: string) => document.getElementById(dialog.getAttribute(attribute) ?? '')?.textContent;
+    assert.equal(text('aria-labelledby'), 'Review records');
+    assert.equal(text('aria-describedby'), 'Emergency Contact');
+  } finally {
+    act(() => root.unmount());
+    host.remove();
+  }
+});
+
+it('shows an icon with the empty review message and no editable fields', () => {
+  const host = document.body.appendChild(document.createElement('div'));
+  const root = createRoot(host);
+  try {
+    act(() => root.render(createElement(RecordReview, { ...props, cards: [], approval: { selectedCount: 0 } })));
+    const status = host.querySelector('[role="status"]');
+    assert.equal(status?.textContent, 'No records extracted');
+    assert.ok(status?.querySelector('svg'));
+    assert.ok(host.querySelector('input') === null);
+  } finally {
+    act(() => root.unmount());
+    host.remove();
+  }
+});

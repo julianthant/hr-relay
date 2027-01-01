@@ -5,13 +5,13 @@ import {
   WRITE_FIXTURE_RUN_ID, WRITE_FIXTURE_ITEM_ID, WRITE_FIXTURE_KEY, WRITE_FIXTURE_KEY_DIGEST,
 } from "../../fixtures/write-sequencer-contracts.js";
 
-function foreignBindingProof(runId: string, leaseId: string) {
+function foreignBindingProof(runId: string, runAttempt: number, leaseId: string) {
   return {
     kind: "subject-match",
     version: 1,
     proofId: UUID_7,
     runId,
-    attempt: 1,
+    attempt: runAttempt,
     leaseId,
     taskId: "ucpath/submit-write-fixture",
     observationId: WRITE_FIXTURE_OBSERVATION,
@@ -35,8 +35,9 @@ function foreignBindingProof(runId: string, leaseId: string) {
 }
 
 
-export function attemptingIntentFixture(runId: string, options: Readonly<{ intentId?: string }> = {}) {
-  const bindingProof = foreignBindingProof(runId, UUID_6);
+export function attemptingIntentFixture(runId: string, options: Readonly<{ intentId?: string; runAttempt?: number }> = {}) {
+  const runAttempt = options.runAttempt ?? 1;
+  const bindingProof = foreignBindingProof(runId, runAttempt, UUID_6);
   const bindingProofDigest = deriveWriteBindingProofDigest(bindingProof);
   const intent = {
     writeIntentId: options.intentId ?? UUID_8,
@@ -49,7 +50,7 @@ export function attemptingIntentFixture(runId: string, options: Readonly<{ inten
     currentAttemptId: UUID_5,
     generation: 1,
     runId,
-    runAttempt: 1,
+    runAttempt,
     bindingProof,
     bindingProofDigest,
     fencedAt: WRITE_FIXTURE_NOW,
@@ -63,7 +64,7 @@ export function attemptingIntentFixture(runId: string, options: Readonly<{ inten
     writeIntentId: intent.writeIntentId,
     generation: 1,
     runId,
-    runAttempt: 1,
+    runAttempt,
     leaseId: UUID_6,
     bindingProof,
     bindingProofDigest,

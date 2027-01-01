@@ -1,7 +1,7 @@
+// @vitest-environment jsdom
 import { testWorkerLifetime } from "../../../support/fixtures/run-lifecycle-fixtures.js";
 import { buildWorkflowCatalog } from "../../../../src/dashboard/surfaces/workflows/workflow-catalog-model.js";
 import { servedFixtureSources } from "../../../support/helpers/dashboard/mock-world/workflow-composition.js";
-// @vitest-environment jsdom
 import assert from "node:assert/strict";
 import { act,createElement } from "react";
 import { createRoot,type Root } from "react-dom/client";
@@ -38,9 +38,14 @@ function checkbox(label: string): HTMLInputElement {
 }
 async function mount(h: Harness, source: RunRecord, client: DashboardClient = h.client) {
   const workflows = [h.workflow]; const sourceRef = { runId: source.envelope.runId, expectedVersion: source.version };
-  function Launcher() { const controller = useRunLaunch(false, "launch-main"); return createElement("main", { id: "launch-main", tabIndex: -1 },
-    createElement("button", { onClick: () => controller.openRerun(sourceRef) }, "Rerun source"),
-    createElement(ToastProvider, { children: createElement(RunLaunchHost, { controller, catalog: buildWorkflowCatalog(workflows, servedFixtureSources(workflows)), panelWorkflowId: h.descriptor.id, actorId: "local-operator", onOpenIntake: () => { throw new Error("unexpected intake"); } }) })); }
+  function Launcher() {
+    const controller = useRunLaunch(false, "launch-main");
+    return createElement("main", { id: "launch-main", tabIndex: -1 },
+      createElement("button", { onClick: () => controller.openRerun(sourceRef) }, "Rerun source"),
+      createElement(ToastProvider, { children: createElement(RunLaunchHost, {
+        controller, catalog: buildWorkflowCatalog(workflows, servedFixtureSources(workflows)), panelWorkflowId: h.descriptor.id, actorId: "local-operator",
+      }) }));
+  }
   const host = document.createElement("div"); document.body.append(host); root = createRoot(host);
   await act(async () => root?.render(createElement(DashboardClientProvider, { client, children: createElement(Launcher) })));
   button("Rerun source").focus(); await press("Rerun source");
@@ -70,9 +75,8 @@ describe("mounted Rerun uses source authority and the ordinary launch host", () 
     }
     await mount(h, h.fresh(source)); assert.equal(checkbox("Read employee").checked, true);
     assert.equal(checkbox("File transaction").checked, true);
-    // The failed run's finished step stays off with its recorded value; the interrupted run recorded nothing to keep.
     assert.equal(checkbox("Check employee").checked, outcome === "interrupted");
-    if (outcome === "failed") assert.match(text(), /CompletedInclude Check employee.*From the earlier run.*File transactionAutomaticFailed/u);
+    if (outcome === "failed") assert.match(text(), /DoneInclude Check employee.*From the earlier run.*File transactionAutomaticFailed/u);
     else { assert.equal((text().match(/Not started/gu) ?? []).length, 3); assert.doesNotMatch(text(), /From the earlier run/u); }
   });
 

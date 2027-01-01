@@ -90,11 +90,11 @@ describe("classified log screenshot viewer", () => {
     const image = document.querySelector("img");
     assert.ok(image);
     await act(async () => image.dispatchEvent(new Event("error")));
-    assert.match(document.querySelector('[role="alert"]')?.textContent ?? "", /Screenshot could not be loaded/);
+    assert.match(document.querySelector('[role="alert"]')?.textContent ?? "", /Could not load screenshot/);
     assert.equal(document.querySelector(".log-capture-header")?.textContent, "UCPathFull form");
     assert.match(document.querySelector("figcaption")?.textContent ?? "", /Termination/u);
     assert.equal(document.querySelector("img") === null, true);
-    await click("Retry screenshot");
+    await click("Retry");
     assert.ok(document.querySelector("img"));
     assert.equal(document.querySelector('[role="alert"]') === null, true);
   });
@@ -126,7 +126,7 @@ describe("classified log screenshot viewer", () => {
     assert.ok(image);
     Object.defineProperties(image, { naturalWidth: { value: 850 }, naturalHeight: { value: 1050 } });
     await act(async () => image.dispatchEvent(new Event("load")));
-    assert.match(document.querySelector('[role="alert"]')?.textContent ?? "", /Screenshot could not be loaded/u);
+    assert.match(document.querySelector('[role="alert"]')?.textContent ?? "", /Could not load screenshot/u);
     assert.equal(document.querySelectorAll("img").length, 1);
   });
   it("has no capture controls for an empty group", async () => {
@@ -151,9 +151,9 @@ describe("classified log screenshot viewer", () => {
     document.body.append(host);
     root = createRoot(host);
     await act(async () => root?.render(createElement(DashboardClientProvider, { client, children: createElement(LogScreenshots, { screenshots: [{ ...captures[0], src: "/artifacts/v1/capture" }] }) })));
-    assert.match(document.querySelector('[role="alert"]')?.textContent ?? "", /Screenshot could not be loaded/);
+    assert.match(document.querySelector('[role="alert"]')?.textContent ?? "", /Could not load screenshot/);
   });
-  it("refetches when Retry screenshot follows a refused authenticated fetch", async () => {
+  it("refetches when Retry follows a refused authenticated fetch", async () => {
     const fetchAuthenticatedResource = vi.fn().mockRejectedValueOnce(new Error("refused")).mockResolvedValueOnce({ url: "blob:retried", release: vi.fn() });
     const client = { fetchAuthenticatedResource } as unknown as DashboardClient;
     const host = document.createElement("div");
@@ -161,7 +161,7 @@ describe("classified log screenshot viewer", () => {
     root = createRoot(host);
     await act(async () => root?.render(createElement(DashboardClientProvider, { client, children: createElement(LogScreenshots, { screenshots: [{ ...captures[0], src: "/artifacts/v1/capture" }] }) })));
     assert.ok(document.querySelector('[role="alert"]'));
-    await act(async () => { [...document.querySelectorAll("button")].find(node => node.textContent === "Retry screenshot")?.click(); });
+    await act(async () => { [...document.querySelectorAll("button")].find(node => node.textContent === "Retry")?.click(); });
     assert.equal(fetchAuthenticatedResource.mock.calls.length, 2);
     assert.equal(document.querySelector("img")?.getAttribute("src"), "blob:retried");
   });

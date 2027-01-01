@@ -1,59 +1,70 @@
 import "./onboarding.css";
-import type { OnboardingStep, ServedOnboardingPort } from "./onboarding-model.js";
-import { useCancellation, useCredentialForm, useDuoWindow, useOnboardingFocus, useResume, useSignInMessages, useSubmission, type DuoWindow } from "./onboarding-page-model.js";
-import { credentialActions, sessionActions } from "./onboarding-actions.js";
-import { CancelSignupDialog, CredentialsStep, DuoStep, InaccessibleOnboarding, OnboardingFrame, ReadyStep, RefusedOnboarding } from "./onboarding-steps.js";
+import { operatorFailureSentence } from "../../../models/failures/error-catalog.js";
+import { duoNextStep, type OnboardingStep, type ServedOnboardingPort } from "./onboarding-model.js";
+import { useCancellation, useDuoWindow, useOnboardingFocus, useSignInMessages, useSubmission } from "./onboarding-page-model.js";
+import { sessionActions } from "./onboarding-actions.js";
+import { OnboardingSetup } from "./onboarding-setup.js";
+import { CancelSignupDialog, DuoStep, InaccessibleOnboarding, OnboardingFrame, ReadyStep, RefusedOnboarding } from "./onboarding-steps.js";
 
-function stepTitle(step: OnboardingStep, ucpathStep: boolean, keyAdded: boolean): string {
-  if (step === "login") return "Log in to Relay";
-  if (ucpathStep) return "UCPath login";
-  if (step === "signup") return "Create your profile";
+function stepTitle(step: OnboardingStep, keyAdded: boolean): string {
   if (step === "ready") return "You’re all set";
-  return keyAdded ? "Duo setup is complete" : "Set up Duo";
+  return keyAdded ? "Security key added" : "Set up Duo";
 }
 
-function duoDescription(port: ServedOnboardingPort, { browser }: DuoWindow): string {
-  const keyState = port.onboarding?.methods.key.state;
-  if (keyState === "complete") return "Your security key is confirmed";
-  if (keyState === "unknown") return "Relay could not confirm your security key. In Duo, remove any device you do not recognize, then start over.";
-  if (keyState === "pending") return "Finish adding your security key in the setup browser.";
-  if (keyState === "unavailable") return "Relay cannot verify your security key. Open the setup browser.";
-  return browser.status === "error" ? "Could not show the setup browser. Reopen it." : "Add your security key";
+type SignIn = Readonly<{ step: OnboardingStep; onDashboard: () => void; problem?: string; signInProblem?: string }>;
+
+function instruction(port: ServedOnboardingPort, duo: ReturnType<typeof useDuoWindow>, submission: ReturnType<typeof useSubmission>) {
+  if (duo.setupWindow?.state === "failed") return operatorFailureSentence(duo.setupWindow.code);
+  if (port.unavailable) return "Could not read the setup status, retrying";
+  if (submission.submitting) return "Waiting for Relay…";
+  if (duo.stillOpening) return "Still opening setup window…";
+  if (duo.opening) return duo.setupWindow?.state === "reopening" ? "Reopening setup window…" : "Opening setup window…";
+  if (duo.waiting && duo.setupWindow?.state === "open" && duo.browser.status !== "error") {
+    return duo.stillWaiting ? "Still waiting for Duo to add Security key" : "Waiting for Duo to add Security key";
+  }
+  return nextAction(port, duo);
 }
 
-export function Onboarding({ step, onStep, onDashboard, port, authenticated = false, problem, signInProblem, resumable = false }: {
-  step: OnboardingStep; onStep: (step: OnboardingStep) => void; onDashboard: () => void; port: ServedOnboardingPort; authenticated?: boolean; problem?: string; signInProblem?: string;
-  resumable?: boolean;
-}) {
+function nextAction(port: ServedOnboardingPort, duo: ReturnType<typeof useDuoWindow>) {
+  const state = port.onboarding?.methods.key.state;
+  if (state === "complete") return "Finish setup in Relay";
+  if (duo.setupWindow?.state !== "open") return "Select Reopen to continue setup";
+  if (duo.browser.status === "error") return "Select Show window to try again";
+  return state && duoNextStep[state];
+}
+
+function Instruction({ page: { submission, messages, port }, duo, cancellation }: Pick<Parameters<typeof DuoStep>[0], "page" | "duo" | "cancellation">) {
+  const error = submission.completionUnknown || !port.unavailable ? messages.error : undefined;
+  const failed = error || port.unavailable || duo.browser.status === "error" || duo.setupWindow?.state === "failed" || port.onboarding?.methods.key.state === "unknown";
+  const next = error || instruction(port, duo, submission);
+  return <p role={failed ? "alert" : "status"} className={failed ? "form-error" : undefined}>
+    {submission.completionUnknown ? <span ref={cancellation.recovery} tabIndex={-1}>{next}</span> : next}
+  </p>;
+}
+
+export function SetupScreen({ port, signIn }: { port: ServedOnboardingPort; signIn?: SignIn }) {
+  return signIn === undefined ? <OnboardingSetup page="fast" port={port} /> : <Onboarding {...signIn} port={port} />;
+}
+
+export function Onboarding({ step, onDashboard, port, problem, signInProblem }: SignIn & { port: ServedOnboardingPort }) {
   const draft = port.onboarding;
   const keyAdded = draft?.methods.key.state === "complete";
-  const detailsDone = draft !== undefined || authenticated;
   const messages = useSignInMessages(problem, signInProblem);
   const submission = useSubmission(draft?.operationId, messages);
   const cancellation = useCancellation(port);
-  const resuming = useResume(resumable, port, onStep, messages);
-  const focus = useOnboardingFocus(step, submission.submitting);
-  const form = useCredentialForm(step, signInProblem, submission, messages);
+  const focus = useOnboardingFocus(step, submission, cancellation);
   const duo = useDuoWindow(step, port);
-  if ((step === "duo" || step === "ready") && !detailsDone || step === "ready" && !keyAdded) return <InaccessibleOnboarding onStart={() => onStep("signup")} />;
+  if (draft === undefined || step === "ready" && !keyAdded) return <InaccessibleOnboarding />;
   if (port.refusal !== undefined) return <RefusedOnboarding refusal={port.refusal} />;
-  const page = { port, onStep, onDashboard, messages, submission };
-  const { navigate, finish } = sessionActions(page, cancellation);
-  const ucpathStep = step === "signup" && form.ucpath;
-  const stepView = () => {
-    if (step === "login" || step === "signup") return <CredentialsStep page={page} form={form} actions={credentialActions(page, form, focus)} formRef={focus.form} problem={problem} onSwitch={navigate} />;
-    const StepView = step === "duo" ? DuoStep : ReadyStep;
-    return <StepView duo={duo} page={page} keyAdded={keyAdded} cancellation={cancellation} onFinish={() => void finish()} />;
-  };
-  const description = () => {
-    if (step === "login") return resuming ? "Opening your workspace…" : "Open your workspace";
-    if (step === "signup") return ucpathStep ? "Add your UCPath credentials" : "Add your details";
-    return step === "ready" ? "Your profile is ready" : duoDescription(port, duo);
-  };
+  const page = { port, onDashboard, messages, submission };
+  const { cancel, finish } = sessionActions(page, cancellation);
+  const StepView = step === "duo" ? DuoStep : ReadyStep;
   return <OnboardingFrame><div className="auth-layout">
-    <div className="stack"><header className="heading"><h1 ref={focus.heading} tabIndex={-1} className="outline-none">{stepTitle(step, ucpathStep, keyAdded)}</h1><p>{description()}</p></header>
-      {stepView()}
+    <div className="stack"><header className="heading"><h1 ref={focus.heading} tabIndex={-1} className="outline-none">{stepTitle(step, keyAdded)}</h1>
+      {step === "duo" && <Instruction page={page} duo={duo} cancellation={cancellation} />}
+    </header>
+      <StepView duo={duo} page={page} keyAdded={keyAdded} cancellation={cancellation} onFinish={() => void finish()} />
     </div></div>
-    <CancelSignupDialog cancellation={cancellation} heading={focus.heading} onConfirm={next => void navigate(next, true)} />
+    <CancelSignupDialog cancellation={cancellation} heading={focus.heading} onConfirm={() => void cancel()} />
   </OnboardingFrame>;
 }

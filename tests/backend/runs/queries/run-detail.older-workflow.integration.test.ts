@@ -8,8 +8,9 @@ import { buildRunLogsSection, searchRunStepNotes } from "../../../../src/backend
 import { readStoredRunWorkflow } from "../../../../src/backend/runs/queries/stored-run-read.js";
 import { dataOriginViewsOf } from "../../../../src/backend/app/composition/dashboard/run-detail-descriptors.js";
 import { readRunLogs } from "../../../../src/dashboard/state/run-log-adapter.js";
+import { snapshotOfPanel } from "../../../support/helpers/dashboard/serve-run-panel.js";
 import { projectRunLogs } from "../../../../src/dashboard/state/run-wiring-adapter.js";
-import { TimelineAppendSchema, TimelineEventRecordSchema } from "../../../../src/models/events/timeline.js";
+import { timelineCheckpointReference, TimelineAppendSchema, TimelineEventRecordSchema } from "../../../../src/models/events/timeline.js";
 import { assertRunTimelineCompatible } from "../../../../src/backend/runs/queries/run-timeline-compatibility.js";
 import { RunCheckpointRecordSchema } from "../../../../src/models/workflow/checkpoint.js";
 import { FailureRecordSchema } from "../../../../src/models/trust/failure.js";
@@ -20,6 +21,7 @@ import { createNoteTimelineWriter } from "../../../../src/backend/storage/events
 import { openLogDatabases, openTimelineLogReader } from "../../../../src/backend/storage/sqlite/profile-local-databases.js";
 import { createDashboardStreamHub } from "../../../../src/backend/transports/http/subscriptions/dashboard-stream.js";
 import { FingerprintSchema } from "../../../../src/rules/identity/ids.js";
+import { lifecycleCommandId } from "../../../../src/rules/identity/identifiers.js";
 import { redactDiagnosticFields } from "../../../../src/rules/redaction/redaction.js";
 import { HASH_B } from "../../../support/fixtures/phase1c-contract-fixtures.js";
 import { createLogFoldedProjectionWorld } from "../../../support/helpers/backend/log-folded-world.js";
@@ -105,8 +107,20 @@ it("opens a historical run's timeline from the log database when an earlier scre
   w.writer.emit({ ...firstTask, t: "span.ended", outcome: "done" });
   w.writer.emit({ ...identity, t: "run.requeued", ts: at, spanPath: traceId, attempt: 1, nextAttempt: 2, cause: "recovery" });
   taskEventsOf(w, 81, "active-status", "done");
-  w.authority.put(runRecordOf({ seed: 81, enqueuedAt, attempt: 2, descriptor: personLookupModule.descriptor,
-    lifecycle: { state: "terminal", outcome: "done", endedAt: at } }));
+  const recovered = runRecordOf({ seed: 81, enqueuedAt, attempt: 2, descriptor: personLookupModule.descriptor,
+    lifecycle: { state: "terminal", outcome: "done", endedAt: at } });
+  w.authority.put(recovered);
+  const { claimGeneration } = recovered;
+  const checkpoint = RunCheckpointRecordSchema.parse({ workflowId: workflow, itemId: run.envelope.itemId,
+    nodeId: "searching", attempt: 1, claimGeneration: 1, runId, output: { schemaHash: HASH_B, value: {} },
+    descriptorVersion: recovered.envelope.descriptorVersion, contractFingerprint: recovered.envelope.contractFingerprint,
+    implFingerprint: HASH_B, provenance: [], writtenAt: at });
+  w.authority.putCheckpoint(checkpoint);
+  const replay = TimelineEventRecordSchema.parse({ schemaVersion: 1, cursor: 1, workflow, scope: { kind: "run", runId },
+    eventId: lifecycleCommandId("timeline-checkpoint-replayed", { runId, nodeId: "searching", claimGeneration }),
+    occurredAt: at, recordedAt: at, retentionDate: at.slice(0, 10), source: { kind: "native" },
+    payload: { kind: "checkpoint-replayed", runId, workflow, attempt: 2, claimGeneration, checkpoint: timelineCheckpointReference(checkpoint) } });
+  const authority = { ...w.authority, readReplayEvent: (id: string) => id === replay.eventId ? replay : undefined };
   const content = {
     runId, origin: { kind: "operator-request", requestedBy: "local-operator" },
     configFingerprint: run.envelope.configFingerprint, descriptorFingerprint: run.envelope.contractFingerprint,
@@ -124,7 +138,7 @@ it("opens a historical run's timeline from the log database when an earlier scre
   assert.ok(installationId && profileId);
   const logReader = openTimelineLogReader(w.stateRoot, { installationId, profileId }, 250);
   const { page, highWaterMark, withReadSnapshot, close } = logReader;
-  const { panel, search } = await readRunPanel({ ...deps, timeline: { ...deps.timeline, page, highWaterMark, withReadSnapshot }, captures: {
+  const { panel, search } = await readRunPanel({ ...deps, authority, timeline: { ...deps.timeline, page, highWaterMark, withReadSnapshot }, captures: {
     authority: { listByRun: () => [bundle], get: () => bundle,
       listAttachments: () => bundle.attachments.map(attachment => ({ bundleId: bundle.bundleId, attachment, createdAt: bundle.createdAt })) },
     artifactReader: { verify: async () => { throw new VerifiedArtifactSourceMissingError(); },
@@ -135,7 +149,7 @@ it("opens a historical run's timeline from the log database when an earlier scre
   assert.equal(panel.detail.captures.code, "DIAGNOSTIC_BUNDLE_BYTES_MISSING");
   assert.deepEqual(panel.detail.timeline.events.map(event => event.native?.attempt), [1, 2]);
   assert.ok(panel.logs.rows?.some(row => row.kind === "note" && row.native?.attempt === 1 && row.note.screenshot !== undefined));
-  const projected = projectRunLogs({ ...panel, unavailableEvidence: [] }, { artifactUrl: () => assert.fail("unavailable screenshot has no URL") });
+  const projected = projectRunLogs(snapshotOfPanel(panel), { artifactUrl: () => assert.fail("unavailable screenshot has no URL") });
   const completed = projected.timeline.flatMap(stage => stage.substeps).filter(step => step.state === "completed");
   assert.deepEqual(completed.map(step => step.id), ["searching", "active-status"]);
   const placeholder = projected.steps.flatMap(step => step.entries).find(entry => entry.kind === "note" && entry.message === "Screenshot unavailable.");
@@ -278,7 +292,7 @@ it.each([false, true])("adds an unmapped action-only node to open Logs (declared
     assert.ok(panel?.state === "available");
     assert.equal(panel.detail.timeline.steps?.find(step => step.label === "Historical steps")?.members[0]?.nodeId, "removed-node");
     assert.deepEqual(panel.detail.timeline.events, []);
-    assert.ok(panel.logs.notes.some(note => note.native?.eventId === action.eventId && note.native.nodeId === "removed-node"));
+    assert.ok(panel.logs.rows.some(row => row.kind === "note" && row.note.native?.eventId === action.eventId && row.note.native.nodeId === "removed-node"));
   } finally { hub.close(); }
 });
 
@@ -435,7 +449,7 @@ it("opens the run panel for a retained run whose workflow this build does not de
   assert.match(logs, /Unavailable for this historical run/u);
   assert.match(logs, /transaction-fenced/u);
   assert.doesNotMatch(JSON.stringify(panel), /retired-result/u);
-  const projected = projectRunLogs({ ...panel, unavailableEvidence: [] }, { artifactUrl: () => assert.fail("no artifacts were recorded") });
+  const projected = projectRunLogs(snapshotOfPanel(panel), { artifactUrl: () => assert.fail("no artifacts were recorded") });
   assert.match(JSON.stringify(projected.steps), /Unavailable for this historical run/u);
   assert.deepEqual(buildRunSection(unavailable, run.envelope.runId, "context-data"), {
     section: "context-data", payload: { runId: run.envelope.runId, state: "unavailable",
@@ -459,9 +473,10 @@ it("shows only neutral note metadata for an undeclared workflow in the Logs pane
   const logs = async (runId: string) => (await readRunPanel(mixed, runId, new AbortController().signal)).logs;
   const registered = await logs(run.envelope.runId);
   const unavailable = await logs(retained.envelope.runId);
-  assert.deepEqual(registered.notes.map(({ message, fields }) => ({ message, fields })),
+  const visible = (logs: typeof registered) => logs.rows.flatMap(row => row.kind === "note" ? [{ message: row.note.message, fields: row.note.fields }] : []);
+  assert.deepEqual(visible(registered),
     [{ message, fields: [{ key: "department", kind: "text", value: "Synthetic research department" }] }]);
-  assert.deepEqual(unavailable.notes.map(({ message, fields }) => ({ message, fields })), [{ message: "Unavailable workflow", fields: undefined }]);
+  assert.deepEqual(visible(unavailable), [{ message: "Unavailable workflow", fields: undefined }]);
   assert.doesNotMatch(JSON.stringify(unavailable.rows), /Synthetic employee status note|Synthetic research department/u);
 });
 

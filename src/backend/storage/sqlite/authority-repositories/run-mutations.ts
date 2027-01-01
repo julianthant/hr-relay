@@ -13,6 +13,7 @@ import type { AuthorityConnection, AuthorityDelegationOperations, RunMutationTar
 
 type RunMutationConnection = Readonly<{
   delegation: Pick<AuthorityDelegationOperations, "authenticateCancellationSource" | "authenticateDependencyGroup" | "parentRunManifests">;
+  writeRows: Pick<AuthorityConnection["writeRows"], "readWrite">;
   runRows: Pick<AuthorityConnection["runRows"], "mutate">;
 }>;
 type Runs = AuthorityRepositories["runs"];
@@ -33,7 +34,21 @@ function transition(connection: RunMutationConnection, input: unknown): Mutation
       `run ${request.runId} outcome ${request.lifecycle.outcome} requires atomic terminal authority`,
     );
   }
-  return connection.runRows.mutate(target(request, request.claim), current => RunRecordSchema.parse({ ...current, lifecycle: request.lifecycle }));
+  return connection.runRows.mutate(target(request, request.claim), current => {
+    const { lifecycle, claim, now } = request;
+    if (claim && current.pause?.state === "requested" && lifecycle.state === "parked-write" && current.envelope.startAt
+      && renewedPark(connection, current, lifecycle)) {
+      return RunRecordSchema.parse({ ...current, lifecycle, pause: { ...current.pause, state: "paused", pausedAt: now } });
+    }
+    return RunRecordSchema.parse({ ...current, lifecycle });
+  });
+}
+
+function renewedPark(connection: RunMutationConnection, run: RunRecord, park: Extract<RunRecord["lifecycle"], { state: "parked-write" }>) {
+  const { intent, attempt } = connection.writeRows.readWrite(park.writeIntentId, { generation: park.intentGeneration });
+  return intent.status === "parked" && !intent.recheck && intent.runId === run.envelope.runId && attempt?.outcome.state === "parked"
+    && intent.runAttempt === run.envelope.attempt && intent.bindingProof.afterPrepareSpanPath === `${run.envelope.traceId}/${run.envelope.startAt}/prepare`
+    && attempt.recordedAt !== park.parkedAt;
 }
 
 function requeue(connection: RunMutationConnection, input: unknown): Mutation {
@@ -54,8 +69,9 @@ function resume(connection: RunMutationConnection, input: unknown): Mutation {
     if (current.lifecycle.state !== "parked-gate" && current.lifecycle.state !== "parked-write") {
       throw new Error(`run ${request.runId} is ${current.lifecycle.state}; only a parked run resumes`);
     }
+    const { cancelRequested: _stop, cancelSummary: _summary, ...resumingWrite } = current;
     return RunRecordSchema.parse({
-      ...current,
+      ...(current.lifecycle.state === "parked-write" ? resumingWrite : current),
       envelope: { ...current.envelope, startAt: request.startAt },
       lifecycle: { state: "queued" },
     });
@@ -161,9 +177,7 @@ function injectCheckpointPatches(connection: RunMutationConnection, input: unkno
   });
 }
 
-/** The guarded run mutations: lifecycle moves, cancellation, pause and the envelope edits a resting run accepts. */
 export function createRunMutationRepository(connection: RunMutationConnection): RunMutationRepository {
-  // Typed before freezing so each arrow takes its parameter types from the contract.
   const repository: RunMutationRepository = {
     transition: input => transition(connection, input),
     requeue: input => requeue(connection, input),

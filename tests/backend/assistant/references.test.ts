@@ -56,6 +56,7 @@ it("masks EIDs as references and other identifiers as fixed markers", () => {
   const table = createAssistantReferenceTable(5);
   const cases: readonly (readonly [string, string])[] = [
     ["EID 10812345 twice 10812345", "EID [[E1.g5]] twice [[E1.g5]]"],
+    ["transactions T1234567 and P123456789", "transactions [[X1.g5]] and [[X2.g5]]"],
     ["SSN 123-45-6789 or 123456789", "SSN [redacted SSN] or [redacted SSN]"],
     ["mail jane.doe+hr@ucsd.edu now", "mail [redacted email] now"],
     ["(858) 534-1234, 858-534-1234, 858.534.1234, +1 858 534 1234", "[redacted phone], [redacted phone], [redacted phone], [redacted phone]"],

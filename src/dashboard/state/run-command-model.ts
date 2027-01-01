@@ -20,6 +20,7 @@ export interface RunCommandAttempt {
   readonly owner: RunCommandOwner;
   readonly envelope: DashboardCommandRequest;
   readonly state: RunCommandState;
+  readonly replaying?: boolean;
   readonly feedback?: string;
 }
 

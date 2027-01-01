@@ -1,0 +1,26 @@
+import type { SESSION_ERRORS } from "./error-catalog-session.js";
+
+export const SESSION_FAILURE_LABELS: Readonly<Partial<Record<keyof typeof SESSION_ERRORS, string>>> = {
+  AUTHENTICATED_LANDING_MISSING: "Sign-in did not finish",
+  BROWSER_SESSION_ACQUISITION_TIMEOUT: "Sign-in took too long",
+  CAPABILITY_UNAVAILABLE: "Something it needs is unavailable",
+  CRM_SIGN_IN_FAILED: "CRM sign-in failed",
+  I9_AUDIT_INCONCLUSIVE: "I-9 audit inconclusive",
+  I9_LOOKUP_AMBIGUOUS: "No single I-9 profile",
+  I9_LOOKUP_FAILED: "I-9 record not read",
+  I9_SEARCH_INCOMPLETE_RECORD: "I-9 sections incomplete",
+  I9_SIGN_IN_FAILED: "I-9 sign-in failed",
+  KUALI_SIGN_IN_FAILED: "Kuali sign-in failed",
+  LANDING_PROBE_UNAVAILABLE: "Sign-in did not finish",
+  NEW_KRONOS_SIGN_IN_FAILED: "New Kronos sign-in failed",
+  OLD_KRONOS_SIGN_IN_FAILED: "Old Kronos sign-in failed",
+  ONBASE_IMPORT_UNPROVED: "Import not verified",
+  ONBASE_SESSION_HELD: "OnBase open in another session",
+  ONBASE_SIGN_IN_FAILED: "OnBase sign-in failed",
+  SERVICENOW_SIGN_IN_FAILED: "ServiceNow sign-in failed",
+  SHAREPOINT_SIGN_IN_FAILED: "SharePoint sign-in failed",
+  SHIBBOLETH_STALE_REQUEST: "Sign-in expired partway",
+  SSO_FIRST_FACTOR_REJECTED: "UCSD sign-in rejected the password",
+  UCPATH_MAINTENANCE: "UCPath down for maintenance",
+  UCPATH_SIGN_IN_FAILED: "UCPath sign-in failed",
+};

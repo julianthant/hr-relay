@@ -356,11 +356,12 @@ describe("typed input controls", () => {
   it.each([
     ["08/03/2026", "2026-08-03"],
     ["02/29/2028", "2028-02-29"],
+    ["01/01/1000", "1000-01-01"],
   ])("reads the typed date %s as %s", (text, iso) => {
     assert.equal(parseTypedDate(text), iso);
   });
 
-  it.each(["", "8/3/2026", "2026-08-03", "02/30/2026", "02/29/2026", "04/31/2028", "13/01/2026", " 08/03/2026"])("refuses the typed date %j", (text) => {
+  it.each(["", "8/3/2026", "2026-08-03", "02/30/2026", "02/29/2026", "04/31/2028", "13/01/2026", " 08/03/2026", "08/03/0020", "12/31/0999"])("refuses the typed date %j", (text) => {
     assert.equal(parseTypedDate(text), undefined);
   });
 });

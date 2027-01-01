@@ -1,9 +1,13 @@
 import { formatCalendarDate } from "../../../lib/date-format.js";
 import type { NotificationDestination } from "../../notifications/notifications-view-model.js";
+import type { ProposedStatus } from "../../shared/status/status-model.js";
 import type { PaletteSheet } from "./search-palette-model.js";
 import { formatMonthYear } from "../../../lib/date-format.js";
 
-export type NavbarSearchResult = Readonly<{ id: string; subject: string; workflow: string; day: string; state: string; unopenable?: boolean; publicId?: string; destination?: NotificationDestination }>;
+export type NavbarSearchResult = Readonly<{
+  id: string; subject: string; workflow: string; day: string; state: string; status: ProposedStatus;
+  paused?: boolean; unopenable?: boolean; publicId?: string; destination?: NotificationDestination;
+}>;
 export type NavbarData = Readonly<{ today: string; counts: Readonly<Record<string, number>>; results: readonly NavbarSearchResult[]; totalMatches?: number; more?: () => void; unavailable?: string; loading?: boolean; sheets?: readonly PaletteSheet[]; sheetsUnavailable?: string }>;
 
 function dateValue(day: string): Date {

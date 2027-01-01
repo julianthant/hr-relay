@@ -18,7 +18,7 @@ export interface AssistantProposalGuard {
   receipt(runId: string): RunEvidenceReceipt | undefined;
   preflight(descriptor: AnyWorkflowDescriptor, signal: AbortSignal): Promise<ProposalCheckFailure | undefined>;
 }
-export type ProposalDuplicate = Readonly<{ run: RunRecord; status: "filed" | "completed" | "waiting" | "queued" | "running" }>;
+export type ProposalDuplicate = Readonly<{ run: RunRecord; status: "filed" | "operator-confirmed" | "completed" | "waiting" | "queued" | "running" }>;
 
 export function guardsStart(descriptor: AnyWorkflowDescriptor, dryRun: boolean): boolean {
   if (dryRun) return false;
@@ -63,7 +63,6 @@ export function proposalDuplicates(guard: AssistantProposalGuard, descriptor: An
   return bySubject;
 }
 
-/** A start planner refusal can also come from an active dry run. */
 export function activeProposalConflict(guard: AssistantProposalGuard, descriptor: AnyWorkflowDescriptor, subject: string, conflict: ActiveStartConflict): ProposalDuplicate | undefined {
   const run = guard.runs(descriptor.id).find(run => run.envelope.itemId === conflict.itemId && run.envelope.runId === conflict.runId
     && (run.lifecycle.state !== "terminal" || isRealDuplicate(run)) && runSubject(descriptor, run) === subject);
@@ -74,6 +73,7 @@ function duplicateStatus(run: RunRecord, guard: AssistantProposalGuard): Proposa
   if (run.lifecycle.state === "terminal") {
     const receipt = guard.receipt(run.envelope.runId);
     if (receipt !== undefined) assertTrustEvidenceIdentity(run, receipt, "receipt");
+    if (receipt?.actions.some(action => action.proved?.proofSource === "operator-attestation")) return "operator-confirmed";
     return receipt?.result === "verified-done" && receipt.confidence === "verified" ? "filed" : "completed";
   }
   if (run.lifecycle.state === "parked-gate" || run.lifecycle.state === "parked-write" || run.pause?.state === "paused") return "waiting";
@@ -83,7 +83,8 @@ function duplicateStatus(run: RunRecord, guard: AssistantProposalGuard): Proposa
 export function duplicateReason({ run, status }: ProposalDuplicate): string {
   if (run.lifecycle.state === "terminal") {
     const [, month, day] = searchPartitionDay(new Date(run.lifecycle.endedAt)).split("-");
-    return `already ${status} ${String(Number(month))}/${String(Number(day))}`;
+    const description = status === "operator-confirmed" ? "confirmed by the operator" : status;
+    return `already ${description} ${String(Number(month))}/${String(Number(day))}`;
   }
   return `already ${status}${run.envelope.dryRun ? " (dry run)" : ""}`;
 }

@@ -1,8 +1,8 @@
 import { useCallback, useRef, useState, type RefObject } from "react";
 import type { DashboardCommandRequest } from "../../rules/commands/commands.js";
 import { safeParseCommand } from "../../rules/commands/parse-command.js";
-import { createErrorCatalogFailure, formatErrorCatalogFailure } from "../../models/failures/error-catalog.js";
 import { formatTime } from "../lib/date-format.js";
+import { createPause, ROW_REVISION_WAIT_MS } from "../state/row-wait.js";
 import { commandResultFeedEntry, type CommandResultFeedEntry } from "../surfaces/shared/actions/actions-model.js";
 import type { ActionTarget } from "../surfaces/shared/actions/actions.js";
 import { composeCommandRequest, verifyShellCommandEffect, type CommandAction } from "./commands/command-dispatch.js";
@@ -23,10 +23,10 @@ type ShellCommandInput = Readonly<{ commandScope: WorkspaceScope; dayView: Works
 type DispatchAnswers = Readonly<{ renameAnswer?: string; source?: "queue" | "run-detail"; commandId?: string; requestedAt?: string }>;
 export type WorkspaceCommands = ReturnType<typeof useWorkspaceCommands>;
 
-export const STILL_UNCONFIRMED = Object.freeze({ tone: "warning", key: "command-unconfirmed", title: "Still unconfirmed", description: "The earlier request has no result yet." } as const);
+export const STILL_UNCONFIRMED = Object.freeze({ tone: "warning", key: "command-unconfirmed", title: "The earlier request has no result yet" } as const);
 
 export function commandRefusedToast(code: "COMMAND_REFUSED" | "COMMAND_DISPATCH_FAILED") {
-  return { tone: "danger" as const, title: "Command refused", description: formatErrorCatalogFailure(createErrorCatalogFailure(code, {})).text };
+  return { tone: "danger" as const, title: code === "COMMAND_REFUSED" ? "Relay refused this action" : "Could not send this action" };
 }
 
 export function unresolvedRunCommand(attempts: readonly RetainedCommandAttempt[], actorId: string, runId: string, type: string): RetainedCommandAttempt | undefined {
@@ -58,8 +58,35 @@ function closesDeletedRun(request: DashboardCommandRequest, outcome: CommandOutc
   return outcome.reply.affectedTargets.some(target => target.family === "run" && target.runId === runId);
 }
 
+function useCancelRefresh({ commandScope, dayView }: ShellCommandInput) {
+  const { scope, currentScope } = commandScope;
+  const { queueRowRevision, subscribeQueueRows, refresh } = dayView.state;
+  return useCallback((request: DashboardCommandRequest) => {
+    if (request.family !== "run" || request.type !== "cancel") return;
+    const { runId, expectedVersion } = request.target;
+    const behind = () => {
+      const revision = queueRowRevision(runId);
+      return currentScope.current === scope && revision !== undefined && revision <= expectedVersion;
+    };
+    if (!behind()) return;
+    const wait = createPause(ROW_REVISION_WAIT_MS);
+    wait.start(() => {
+      unsubscribe();
+      if (behind()) refresh();
+    });
+    const unsubscribe = subscribeQueueRows(signal => {
+      if (signal === "retired") wait.stop();
+      else if (!behind()) {
+        wait.stop();
+        unsubscribe();
+      }
+    });
+  }, [scope, currentScope, queueRowRevision, subscribeQueueRows, refresh]);
+}
+
 function useShellExecution(input: ShellCommandInput, recordRefusal: ReturnType<typeof useRefusalFeed>["recordRefusal"]) {
   const { routeRef, setRoute } = input, { client, executor, scope, feedback } = input.commandScope;
+  const refreshAfterCancel = useCancelRefresh(input);
   const labels = useRef(new Map<string, string>());
   const [, refresh] = useState(0);
   const execute = useCallback(async (request: DashboardCommandRequest, label: string): Promise<boolean> => {
@@ -83,8 +110,9 @@ function useShellExecution(input: ShellCommandInput, recordRefusal: ReturnType<t
     const execution = executor.execute(request, options);
     refresh(value => value + 1);
     await execution;
+    if (confirmed) refreshAfterCancel(request);
     return confirmed;
-  }, [scope, feedback, executor, client, recordRefusal, routeRef, setRoute]);
+  }, [scope, feedback, executor, client, recordRefusal, routeRef, setRoute, refreshAfterCancel]);
   return { execute, labels: labels.current };
 }
 

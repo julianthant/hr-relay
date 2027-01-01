@@ -65,7 +65,9 @@ function publishSignUp(context: RegistryContext, operation: SignUpOperation, pro
   }, ".profile-registry.lock");
 }
 
-function updateProfile(context: RegistryContext, profileId: string, patch: Partial<Pick<ProfileRegistryRow, "lastSignedInAt" | "lifecycle" | "relayEmail">> & ProfileDetailsPatch): ProfileRegistryRow {
+type RegistryPatch = Partial<Pick<ProfileRegistryRow, "duoState" | "lifecycle">> & ProfileDetailsPatch;
+
+function updateProfile(context: RegistryContext, profileId: string, patch: RegistryPatch): ProfileRegistryRow {
   const { root, read, write } = context;
   return withProfileLock(root, () => {
     const id = z.uuid().parse(profileId);
@@ -105,7 +107,7 @@ export function createProfileRegistry(admission: RuntimeAdmission) {
     read,
     publishSignUp: (operation: SignUpOperation, profile: RuntimeAdmission, proof?: StartupRegistrationProof) => publishSignUp(context, operation, profile, proof),
     ensureRoot: (profileId: string): string => ensureProfileRoot(root, z.uuid().parse(profileId)),
-    update: (profileId: string, patch: Partial<Pick<ProfileRegistryRow, "lastSignedInAt" | "lifecycle" | "relayEmail">> & ProfileDetailsPatch) => updateProfile(context, profileId, patch),
+    update: (profileId: string, patch: RegistryPatch) => updateProfile(context, profileId, patch),
     advanceSession: (profileId: string | null, reason?: ProfileSelectionChangeReason) => advanceSession(context, profileId, reason),
     profileRoot: (profileId: string): string => join(root, "profiles", z.uuid().parse(profileId)),
   });

@@ -21,7 +21,7 @@ import { stoppedBrowserFacts, stoppedBrowserProfiles, registryMembership, restor
 import { enumerateProfileCredentialMembership } from "./profile-credential-membership.js";
 import { StorageBackupClosureUnprovedError, flatBackupBrowserCensus } from "./flat-browser-inventory.js";
 
-export * from "./flat-browser-inventory.js";
+export { StorageBackupClosureUnprovedError, flatBackupBrowserCensus, probeFlatBrowserInventoryClosed } from "./flat-browser-inventory.js";
 export * from "./profile-credential-membership.js";
 export { type ProfileBrowserClosure, type RetainedBrowserProfile, probeRetainedBrowsersClosed, probeStoppedProfileBrowsersClosed,
   assertSetupRootDraft, probeRestoreProfileBrowsersClosed, ProfileRestoreBrowserCustodyUnprovedError,

@@ -6,11 +6,13 @@ import { composeQueueSummaries } from "../../../../../src/backend/app/compositio
 import { RunRecordService } from "../../../../../src/backend/runs/lifecycle/run-record-service.js";
 import { createTransactionHistory } from "../../../../../src/backend/storage/sqlite/transaction-history.js";
 import type { DashboardApp } from "../../../../../src/backend/transports/http/routes/api-types.js";
+import { failureStatus } from "../../../../../src/backend/transports/http/routes/failure-status.js";
 import { registerShellEventRoute } from "../../../../../src/backend/transports/http/routes/shell-reads.js";
 import { createDashboardStreamHub } from "../../../../../src/backend/transports/http/subscriptions/dashboard-stream.js";
 import { DashboardStreamEnvelopeSchema } from "../../../../../src/models/dashboard/subscription.js";
 import { searchPartitionDay } from "../../../../../src/models/dashboard/search-calendar.js";
 import { composedQueueLane } from "../../../../support/helpers/backend/composed-queue-lane.js";
+import { heldReader } from "./dashboard-stream.panel-reader.js";
 import { APP_VERSION, DAY, DESCRIPTOR_SET_HASH, makeWorld, queuedEventOf } from "../../../../support/helpers/backend/dashboard-harness.js";
 
 const cleanups: (() => unknown)[] = [];
@@ -47,11 +49,14 @@ async function openDayStream(refuseCounts = false) {
     },
   });
   projection.rebuildFromAuthority();
-  const hub = createDashboardStreamHub({ projection, backfillGaps: { detected: () => assert.fail("unexpected backfill gap") } });
+  const panels = heldReader();
+  const hub = createDashboardStreamHub({ projection, backfillGaps: { detected: () => assert.fail("unexpected backfill gap") },
+    runPanels: { read: (runId, signal) => panels.read(runId, signal), describeRefusal: failureStatus } });
   cleanups.push(() => hub.close());
   const app: DashboardApp = new Hono();
   registerShellEventRoute(app, { hub });
-  return { selected, monthReads, queueReads: () => queueReads, open: (options?: RequestInit) => readSseDay(app, DAY, options) };
+  return { selected, monthReads, panelReads: panels.reads, queueReads: () => queueReads,
+    open: (options?: RequestInit, run?: string) => readSseDay(app, run === undefined ? DAY : `${DAY},run:${run}`, options) };
 }
 
 async function readSseDay(app: DashboardApp, day: string, options?: RequestInit) {
@@ -132,6 +137,38 @@ it("delivers counts on a resumed connection that closed after its pending snapsh
   const counts = await resumed();
   assert.ok(counts.type === "change");
   assert.equal(counts.after, handoff.cursor);
+  assert.deepEqual(counts, { ...counts, monthCountResult: { state: "available", value: [
+    { day: DAY, count: 1 }, { day: "2026-08-04", count: 1 },
+  ] } });
+  assert.deepEqual(monthReads, [["2026-08-01", "2026-08-31"]]);
+});
+
+it("sends an opened run's logs before it reads the month counts the day still owes", async () => {
+  const { open, monthReads, panelReads, selected } = await openDayStream();
+  const { next, close } = await open();
+  assert.equal((await next()).type, "hello");
+  const snapshot = await next();
+  assert.ok(snapshot.type === "snapshot");
+  await close();
+
+  const { next: resumed } = await open({ headers: {
+    "Last-Event-ID": snapshot.cursor,
+    "Dashboard-Projection-Generation": String(snapshot.payload.projectionGeneration),
+  } }, selected.runId);
+  assert.equal((await resumed()).type, "hello");
+  assert.equal((await resumed()).type, "health");
+  const logs = resumed();
+  await new Promise(resolve => setImmediate(resolve));
+  assert.deepEqual(panelReads.map(read => read.runId), [selected.runId]);
+  assert.deepEqual(monthReads, [], "the count read waits for the logs");
+
+  panelReads[0]?.resolve(1);
+  const opened = await logs;
+  assert.ok(opened.type === "change");
+  assert.deepEqual(opened.rows.map(row => row.model), ["run-panel"]);
+  assert.deepEqual(monthReads, [], "the finished logs leave before the count read");
+  const counts = await resumed();
+  assert.ok(counts.type === "change");
   assert.deepEqual(counts, { ...counts, monthCountResult: { state: "available", value: [
     { day: DAY, count: 1 }, { day: "2026-08-04", count: 1 },
   ] } });

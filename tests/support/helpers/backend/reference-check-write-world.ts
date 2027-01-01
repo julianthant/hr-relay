@@ -1,3 +1,4 @@
+import { searchPartitionDay } from "../../../../src/models/dashboard/search-calendar.js";
 import assert from "node:assert/strict";
 import { referenceCheckLines, referenceGateId } from "./reference-check-lines.js";
 import { REFERENCE_CHECK_ID } from "../../../../src/models/processing/workbooks/reference-fields.js";
@@ -37,6 +38,17 @@ import { bindFixtureLogFiles } from "../storage/captured-logs.js";
 export const CANCEL_ROW_ACTION = { kind: "command", key: "cancel", label: "Cancel run", command: "cancel", expectedVersion: 1,
   intent: "neutral", icon: "cancel", placement: ["row"] } as unknown as ActionDescriptorWire;
 
+function parkedWriteAnswer(database: Awaited<ReturnType<typeof prepareWrite>>["database"], parked: RunRecord, saved: boolean, transactionId?: string) {
+  assert.ok(parked.lifecycle.state === "parked-write");
+  const intent = database.authority.writeIntents.get(parked.lifecycle.writeIntentId);
+  assert.ok(intent?.status === "parked");
+  return { source: "dashboard", family: "run", type: saved ? "recheck-write" : "resolve-write-absent",
+    target: { runId: parked.envelope.runId, expectedVersion: parked.version, writeIntentId: intent.writeIntentId,
+      intentGeneration: intent.generation, writeAttemptId: intent.currentAttemptId, bindingProofDigest: intent.bindingProofDigest },
+    payload: { occurrenceKeyDigest: intent.idempotencyKeyDigest, ...(saved ? { operatorConfirmedSaved: true } : {}),
+      ...(transactionId === undefined ? {} : { transactionId }) } };
+}
+
 function reviewActions({ database, clock, execution, h, descriptor, resolve }: Awaited<ReturnType<typeof prepareWrite>>) {
   const current = (run: RunRecord) => { const stored = database.authority.runs.get(run.envelope.runId); assert.ok(stored); return stored; };
   const command = (run: RunRecord, request: Readonly<Record<string, unknown>>) => execution.kernel.execute(CommandRequestSchema.parse({ commandId: randomUUID(),
@@ -50,15 +62,18 @@ function reviewActions({ database, clock, execution, h, descriptor, resolve }: A
     return execution.kernel.execute(resolution.request);
   };
 
-  const approveIdentity = (run: RunRecord, eid: string, chosenFrom: "checked" | "name-search" | "manual") => {
+  const answerIdentity = (run: RunRecord, answer: Readonly<{ decision: "approved"; eid: string; chosenFrom: "checked" | "name-search" | "manual" }>
+    | Readonly<{ decision: "rejected"; reason: string }>) => {
     const comparison = database.authority.runCheckpoints.latest(descriptor.id, current(run).envelope.itemId, "comparison");
     assert.ok(comparison);
-    const approval = IdentityApprovalResultSchema.parse({ decision: "approved", eid, chosenFrom, evidenceDigest: MatchIdentityOutputSchema.parse(comparison.output.value).evidenceDigest });
+    const approval = IdentityApprovalResultSchema.parse({ ...answer, evidenceDigest: MatchIdentityOutputSchema.parse(comparison.output.value).evidenceDigest });
     return command(run, { source: "dashboard", family: "gate", type: "resolve-gate", target: { runId: run.envelope.runId, gateId: "identity-approval", expectedVersion: current(run).version },
       payload: { result: { schemaHash: deriveSchemaHash(IdentityApprovalResultSchema, "output"), value: approval } } });
   };
   const cancel = (run: RunRecord) => command(run, { source: "queue-row", family: "run", type: "cancel", target: { runId: run.envelope.runId, expectedVersion: current(run).version } });
   const retry = (run: RunRecord) => command(run, { source: "queue-row", family: "run", type: "retry", target: { runId: run.envelope.runId, expectedVersion: current(run).version } });
+  const answerSaved = (run: RunRecord, transactionId?: string) => command(run, parkedWriteAnswer(database, current(run), true, transactionId));
+  const answerNotSaved = (run: RunRecord) => command(run, parkedWriteAnswer(database, current(run), false));
   const events = (run: RunRecord) => {
     using logs = bindFixtureLogFiles(database, h.authority.profile, true);
     return logs.reader.page({ runId: run.envelope.runId });
@@ -71,7 +86,7 @@ function reviewActions({ database, clock, execution, h, descriptor, resolve }: A
   const gateDeps = { runReader: reader, authority: { listGateResults: (runId: string) => database.authority.gateResults.listByRun(runId) },
     projection: { queueSurface: () => ({ actions: [CANCEL_ROW_ACTION] }) },
     canonical: { reader, database, descriptors: { resolve } } } as unknown as RunDetailQueryDeps;
-  return { current, continueAnyway, approveIdentity, cancel, retry, events, checkLines, nodeSpans, gateDeps };
+  return { current, continueAnyway, answerIdentity, cancel, retry, answerSaved, answerNotSaved, events, checkLines, nodeSpans, gateDeps };
 }
 
 async function prepareWrite(world: ReturnType<typeof createRunExecutorTestWorld>, descriptor: AnyWorkflowDescriptor,
@@ -98,6 +113,10 @@ async function prepareWrite(world: ReturnType<typeof createRunExecutorTestWorld>
   const execution = canonicalChildExecution(deps, database, path, { resolve, options: { workbooks: library, protectedSecrets: protectedSecretSource({ profileName: "Synthetic Timekeeper", profileInitials: "TQ" }),
     resources: (_reader, run) => ({ providers: { configSnapshots: database.authority.configSnapshots, idFactory: { next: randomUUID },
       adapters: { "workbooks.library": createWorkbookLibraryAdapter({ repository: database.authority.workbooks, runId: run.envelope.runId, clock,
+        publicationSource: () => {
+          const source = resolve(run.envelope.workflow);
+          assert.ok(source);
+          return { workflowId: source.id, workflowLabel: source.label, partitionDay: searchPartitionDay(new Date(run.envelope.enqueuedAt)) }; },
         references: { runId: run.envelope.runId, write: () => { throw new Error("the reference check must not write a reference"); },
           readFields: command => runWorkbooks.readReferenceFields(run, command) } }) } } }) } });
   return { database, clock, execution, h, descriptor, resolve, stateRoot, library };
@@ -124,6 +143,6 @@ export function createReferenceCheckWriteWorld() {
       assert.ok(settled);
       return settled;
     };
-    return { database, clock, stateRoot, start, execute, spreadsheet, ...reviewActions(prepared) };
+    return { database, clock, stateRoot, library, kernel: execution.kernel, start, execute, step: execution.step, spreadsheet, ...reviewActions(prepared) };
   } };
 }

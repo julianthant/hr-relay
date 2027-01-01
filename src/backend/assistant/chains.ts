@@ -68,6 +68,16 @@ function chainProposal(state: ChainState) {
 function chainControls(state: ChainState) {
   const { ports, get, progress, runIds, live } = state;
   return {
+    originalProposalSource(conversationId: string, retryId: string) {
+      const chain = ports.store.latest(conversationId);
+      for (const step of chain?.steps ?? []) {
+        const proposals = step.events.flatMap(event => event.phase === "proposal" ? [event.proposalId] : []);
+        const first = proposals[0];
+        if (first !== undefined && proposals.some(id => ports.proposals.readChainProposal(id)?.snapshot.sourceMessageId === retryId))
+          return ports.proposals.readChainProposal(first)?.snapshot.sourceMessageId;
+      }
+      return undefined;
+    },
     refusePreview(id: string, stepId: string, reason: string) {
       const chain = get(id), step = chain.steps.find(step => step.id === stepId);
       if (step?.kind !== "saving") throw refused();

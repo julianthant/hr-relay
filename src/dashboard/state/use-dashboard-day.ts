@@ -61,6 +61,14 @@ export function keptDayFrame(client: object, authorityEpoch: object | undefined,
   return keptDays.get(client, [authorityEpoch, actorId], day)?.value;
 }
 
+const runMarks = new WeakMap<object, readonly [unconfirmed: Set<string>, refused: Set<string>]>();
+
+function runMarksOf(client: object) {
+  const marks = runMarks.get(client) ?? [new Set<string>(), new Set<string>()] as const;
+  runMarks.set(client, marks);
+  return marks;
+}
+
 interface DayRequest extends Pick<DashboardDayState, "subscribePublications"> {
   readonly rows: RowStoreWriter;
   readonly client: DashboardClient;
@@ -77,7 +85,7 @@ interface DayRequest extends Pick<DashboardDayState, "subscribePublications"> {
 function createDayRequest(input: Pick<DayRequest, "client" | "day" | "revision" | "authorityEpoch" | "actorId" | "refresh">): DayRequest {
   const { client, day, authorityEpoch, actorId } = input;
   const listeners = new Set<(arrival: NotificationArrival) => void>();
-  return { ...input, rows: createRowStore(), queueRows: createQueueRowRevisions(),
+  return { ...input, rows: createRowStore(...runMarksOf(client)), queueRows: createQueueRowRevisions(),
     kept: day === undefined ? undefined : keptDays.get(client, [authorityEpoch, actorId], day),
     subscribePublications: listener => { listeners.add(listener); return () => { listeners.delete(listener); }; },
     publishPublication: arrival => { for (const listener of listeners) listener(arrival); } };

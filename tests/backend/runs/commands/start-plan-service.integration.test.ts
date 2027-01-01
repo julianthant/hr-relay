@@ -29,7 +29,7 @@ import { emergencyContactWorkflow } from "../../../../src/workflows/emergency-co
 import { unexpectedWorkbookSync } from "../../../support/helpers/backend/workbook-sync.js";
 import { ERROR_CATALOG } from "../../../../src/models/failures/error-catalog.js";
 import { parseRunWorkbookReference } from "../../../../src/models/dashboard/workbooks.js";
-import { NO_INTAKE_PROJECTIONS, UNWIRED_INTAKE_PARSER } from "../../../support/fixtures/intake-kernel-seams.js";
+
 import { testRunService } from "../../../support/fixtures/run-lifecycle-fixtures.js";
 import { chatGptFixture } from "../../../support/helpers/chatgpt-account-fixtures.js";
 import { unusedWorkerPool } from "../../../support/helpers/backend/unused-worker-pool.js";
@@ -138,7 +138,6 @@ describe("start plan step omissions", () => {
       stepOmissions: [{ step: "reading", facts: READING_FACTS }],
     }));
 
-
     assert.deepEqual(wire.omittedSteps, ["reading"]);
     assert.equal(JSON.stringify(wire).includes(READING_FACTS.eid), false);
     assert.equal(JSON.stringify(wire).includes(READING_FACTS.effectiveDate), false);
@@ -229,7 +228,6 @@ describe("start plan step omissions", () => {
   });
 });
 
-
 it("plan service selects the active snapshot inside its write boundary after boot", async () => {
  const h = await harnessFor(omissionAssertingDescriptor);
  const nextId = "83000000-0000-4000-8000-000000000097";
@@ -247,7 +245,6 @@ it("plan service selects the active snapshot inside its write boundary after boo
  assert.equal(h.database.authority.configSnapshots.get(UUID_4)?.fingerprint, CONFIG_SNAPSHOT.fingerprint);
 });
 
-
 describe("start plans have no worker choice", () => {
   it("omits workers from the stored plan and response", async () => {
     const h = await harnessFor(omissionAssertingDescriptor);
@@ -263,7 +260,6 @@ describe("start plans have no worker choice", () => {
     assert.deepEqual(h.ids.minted(), []);
   });
 });
-
 
 it("refuses a genuinely never-initialized Settings snapshot before any plan or lifecycle identity is persisted", async () => {
   const h = await harnessFor(omissionAssertingDescriptor, { initialize: false });
@@ -333,7 +329,7 @@ it.each(["revoked session", "missing OCR model"] as const)("checks Emergency Con
     const kernel = createCommandKernel({ ...ocrReadiness, authority: h.database, lifecycle: testRunService(h.database, CLOCK), clock: CLOCK,
       ids: { uuid: randomUUID }, appVersion: "0.1.0", descriptors: { resolve: () => descriptor },
       configIdentity: { configFingerprint: CONFIG_SNAPSHOT.fingerprint, configSnapshotId: UUID_4 },
-      intakeParser: UNWIRED_INTAKE_PARSER, intakeProjections: NO_INTAKE_PROJECTIONS, writeResolution: { recheck: unexpected, resolveAbsent: unexpected },
+      writeResolution: { recheck: unexpected, resolveAbsent: unexpected },
       workerRuntime: { pool: unusedWorkerPool(unexpected) } });
     const refused = await kernel.executeStart({ commandId: randomUUID(), family: "start", type: "start-run", source: "dashboard",
       requestedBy: "local-operator", requestedAt: CLOCK.now().toISOString(), target: { workflowId: descriptor.id, startPlanId: wire.startPlanId,

@@ -1,12 +1,16 @@
 import { DashboardAccessContext } from "../../../state/client-context-model.js";
 import { Form } from "@heroui/react";
+import { RotateCw, Trash2 } from "lucide-react";
+import { dsIcon } from "../../../ds/theme/tokens.js";
 import { SavingMark } from "../editor/settings-controls.js";
-import { useContext,useRef,useState,type ReactNode } from "react";
+import { useContext, useId, useRef, useState, type ReactNode } from "react";
 import type { NativePathField } from "../../../../models/dashboard/native-path-picker.js";
 import type { EditableSettingsLeafWire } from "../../../../models/dashboard/settings-editor.js";
-import {BodySection,Button,DateInput,Dialog,DialogContent,DialogFooter,Field,FormGroup,Input,PageHeading,Select,Switch, Notice, ResultRow, FailureNotice } from "../../../ds/ui.js";
+import {
+  Banner, BodySection, Button, DateInput, Dialog, DialogBody, DialogContent, DialogFooter, FailureNotice, Field, FormGroup, IconButton, Input, PageHeading, ResultRow, Select, Switch,
+} from "../../../ds/ui.js";
 import { useSettingsFormFocus } from "../editor/settings-autosave-model.js";
-import { settingInput,type SettingsDraftOperation } from "../editor/settings-draft-model.js";
+import { draftError,settingInput,type SettingsDraftOperation } from "../editor/settings-draft-model.js";
 import type { useEditableSettings } from "../editor/settings-editor-model.js";
 import { settingTitle } from "../settings-presentation.js";
 import { SettingsSectionSkeleton } from "../settings-loading.js";
@@ -34,18 +38,28 @@ function ScalarRow({ editor, leaf, wide = false, note }: { editor: Editor; leaf:
   const error = editor.errors[leaf.path];
   const title = settingTitle(leaf);
   const description = note ?? undefined;
+  const erasing = useRef(false);
+  const noteErasing = ({ key }: { key: string }) => { erasing.current = key === "Backspace" || key === "Delete"; };
+  const finishDate = (value: string) => {
+    if (draftError(leaf, { kind: "set", raw: value }) !== undefined) editor.reset(leaf.path);
+    else if (value === raw) {
+      editor.fieldLeft();
+      editor.submit();
+    } else editor.update(leaf.path, value, true);
+  };
   if (leaf.input === "boolean") return <div data-settings-path={leaf.path} className="settings-compact-row">
     <Switch name={leaf.path} label={title} description={description} checked={raw === "true"} disabled={editor.locked} onCheckedChange={value => editor.update(leaf.path, String(value), true)} /><SavingMark editor={editor} path={leaf.path} />
   </div>;
-  return <div data-settings-path={leaf.path} className="settings-compact-row" onKeyDown={event => {
+  return <div data-settings-path={leaf.path} className="settings-compact-row" onKeyDownCapture={noteErasing} onKeyDown={event => {
     if (leaf.input !== "date" || editor.draft[leaf.path] === undefined || event.defaultPrevented || event.repeat
       || event.altKey || event.shiftKey || !(event.ctrlKey || event.metaKey) || event.key.toLowerCase() !== "z"
       || (event.target instanceof HTMLElement && event.target.closest('[role="dialog"]'))) return;
     event.preventDefault(); editor.reset(leaf.path);
   }}>
-    <Field orientation="horizontal" controlWidth={wide ? "wide" : "standard"} label={title} description={description} error={error} disabled={editor.locked}>
+    <Field orientation="horizontal" controlWidth={wide ? "wide" : "standard"} label={title} description={description} error={leaf.input === "date" ? undefined : error} disabled={editor.locked}>
       <div className="settings-compact-control">{leaf.input === "date"
-        ? <DateInput name={leaf.path} label={{ text: title, hidden: true }} value={raw} onChange={value => editor.update(leaf.path, value)} text={{ valueFormat: "us" }} disabled={editor.locked} />
+        ? <DateInput name={leaf.path} label={{ text: title, hidden: true }} value={raw} onChange={value => editor.update(leaf.path, value, erasing.current && "when-left")} disabled={editor.locked}
+          text={{ valueFormat: "us", onCommit: finishDate }} />
         : <Input type="text" name={leaf.path} autoComplete="off" value={raw} disabled={editor.locked} onChange={event => editor.update(leaf.path, event.target.value)} />}
       </div>
     </Field>
@@ -85,7 +99,7 @@ function PathRow({ editor, field }: { editor: Editor; field: NativePathField }) 
 
 function GeneralContent({ editor, year, appearance }: { editor: Editor; year: number; appearance?: ReactNode }) {
   const date = servedLeaf(editor, `annualDates.FY${String(year)}.jobEndDate`);
-  return <BodySection title="App" description="Download folder, employment end date, and appearance."><FormGroup label="App">
+  return <BodySection title="App"><FormGroup label="App">
     <PathRow editor={editor} field="paths.downloadsDir" />
     <ScalarRow editor={editor} leaf={date} />
     {appearance}
@@ -93,7 +107,7 @@ function GeneralContent({ editor, year, appearance }: { editor: Editor; year: nu
 }
 
 function RunGroups({ editor }: { editor: Editor }) {
-  return <>{GENERAL_RUN_GROUPS.map(group => <BodySection key={group.title} title={group.title} description={group.description}><FormGroup label={group.title}>
+  return <>{GENERAL_RUN_GROUPS.map(group => <BodySection key={group.title} title={group.title}><FormGroup label={group.title}>
     {group.rows.map(row => { const leaf = servedLeaf(editor, row.path); return row.choices === undefined
       ? <ScalarRow key={row.path} editor={editor} leaf={leaf} note={row.note} /> : <ChoiceRow key={row.path} editor={editor} leaf={leaf} choices={row.choices} note={row.note} />; })}
   </FormGroup></BodySection>)}</>;
@@ -101,9 +115,9 @@ function RunGroups({ editor }: { editor: Editor }) {
 
 export function CompactSettingsSection({ editor, appearance }: { editor: Editor; appearance?: ReactNode }) {
   return <section className="settings-compact-page">
-    <PageHeading title="General" description="Assistant, app, run, and notification preferences." />
+    <PageHeading title="General" />
     <AssistantSettings />
-    {editor.editor.state === "failed" && <FailureNotice sentence="Settings unavailable; reopen Settings to try again." />}
+    {editor.editor.state === "failed" && <FailureNotice empty sentence="Could not load settings" detail="Reopen Settings to try again." />}
     {editor.editor.state === "loaded" ? <CompactSettingsForm editor={editor} appearance={appearance} />
       : editor.editor.state === "loading" && <SettingsSectionSkeleton section="general" contentOnly />}
   </section>;
@@ -114,8 +128,7 @@ function CompactSettingsForm({ editor, appearance }: { editor: Editor; appearanc
   if (editor.editor.state !== "loaded") throw new Error("settings-form-document-unavailable");
   const document = editor.editor.document;
   return <Form validationBehavior="aria" className="settings-compact-form" ref={settingsFocus} onSubmit={event => { event.preventDefault(); editor.submit(); }}>
-      {document.runtimeStatus.state === "restart-required" && <Notice sticky tone="warning" title="Restart required" description="Saved settings apply after Relay restarts." />}
-      {editor.readProblem !== undefined && <Notice sticky tone="warning" title="Current settings unavailable" description="Reopen Settings to refresh." />}
+      {document.runtimeStatus.state === "restart-required" && <Banner form="row" tone="warning" title="Restart Relay to apply saved settings." />}
       <div className="ds-body-stack"><GeneralContent editor={editor} year={document.currentFiscalYear} appearance={appearance} /><RunGroups editor={editor} /></div>
     </Form>;
 }
@@ -124,16 +137,41 @@ export function DeleteAccountControl({ presentation }: { presentation: DeleteAcc
   const [confirming, setConfirming] = useState(false);
   const readOnly = useContext(DashboardAccessContext) !== "installed";
   if (readOnly && confirming) setConfirming(false);
+  const labelId = useId();
   const trigger = useRef<HTMLButtonElement>(null);
+  const cancel = useRef<HTMLButtonElement>(null);
+  const feedback = useRef<HTMLSpanElement>(null);
   const deleting = presentation.state === "deleting";
   const failed = presentation.state === "refused" || presentation.state === "uncertain";
-  const note = failed ? presentation.message : deleting ? "Deleting your account…" : presentation.state === "unavailable" ? "Not available right now." : undefined;
-  return <BodySection title="Delete Account" description="Permanently erase your runs, history, and settings."><FormGroup label="Account">
-    <ResultRow label="Delete account" description={note === undefined ? undefined : <span role={failed ? "alert" : deleting ? "status" : undefined}>{note}</span>}
-      value={<Button ref={trigger} variant="danger" disabled={readOnly || presentation.state !== "ready"} onClick={() => setConfirming(true)}>{deleting ? "Deleting…" : "Delete"}</Button>} />
+  const note = failed ? presentation.message : deleting ? "Erasing Relay data…" : undefined;
+  return <BodySection title="Local data"><FormGroup label="Account">
+    <ResultRow label={<span id={labelId}>Runs, history and settings</span>}
+      description={note === undefined ? undefined : <span role={failed ? "alert" : deleting ? "status" : undefined} aria-atomic="true"><span ref={feedback} tabIndex={-1}>{note}</span></span>}
+      value={<span className="inline-flex items-center gap-2">
+        {failed && <IconButton label="Reload" variant="ghost" size="sm" icon={<RotateCw aria-hidden className={dsIcon.sm} />} onClick={() => window.location.reload()} />}
+        <IconButton ref={trigger} aria-describedby={labelId} label={deleting ? "Erasing Relay data" : "Erase"} variant="ghost" size="sm" loading={deleting}
+          disabled={readOnly || presentation.state !== "ready"} icon={<Trash2 aria-hidden className={dsIcon.sm} />} onClick={() => setConfirming(true)} />
+      </span>} />
     <Dialog open={!readOnly && confirming && presentation.state === "ready"} onOpenChange={setConfirming}>
-      <DialogContent onCloseAutoFocus={event => { event.preventDefault(); trigger.current?.focus(); }} title="Delete Account" description="This erases your runs, history and settings. It can’t be undone." size="sm">
-        <DialogFooter><Button variant="secondary" autoFocus onClick={() => setConfirming(false)}>Cancel</Button><Button variant="danger" onClick={() => { if (presentation.state === "ready") { setConfirming(false); presentation.onConfirm(); } }}>Delete account</Button></DialogFooter>
+      <DialogContent title="Erase Relay data" size="sm"
+        description="This permanently erases your local runs, history, settings, saved UCSD credentials and Duo keys. You cannot undo this."
+        onOpenAutoFocus={event => {
+          event.preventDefault();
+          cancel.current?.focus();
+        }}
+        onCloseAutoFocus={event => {
+          event.preventDefault();
+          if (document.activeElement === document.body) (feedback.current ?? trigger.current)?.focus();
+        }}>
+        <DialogBody><p>Devices stay registered in Duo.</p></DialogBody>
+        <DialogFooter>
+          <Button ref={cancel} variant="secondary" onClick={() => setConfirming(false)}>Cancel</Button>
+          <Button variant="danger" onClick={() => {
+            if (readOnly || presentation.state !== "ready") return;
+            setConfirming(false);
+            presentation.onConfirm();
+          }}>Erase</Button>
+        </DialogFooter>
       </DialogContent>
     </Dialog>
   </FormGroup></BodySection>;

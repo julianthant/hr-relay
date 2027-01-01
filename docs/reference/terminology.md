@@ -5,7 +5,8 @@
 | Profile | The checkout’s runtime environment, with its own data and ports. The branch selects it. A detached copy records its branch. Production runs from a release tag on `main` in a dedicated checkout. |
 | Branch profile | A development-class profile for a task or other working branch. It starts with a copy of the stopped development store and gets four registered ports. |
 | Seeded | A tag on any non-production profile. The dashboard serves read-only sample data on free ports without sign-in, credentials, browser automation or workers. |
-| Onboarding (sign-up) | Creating a Relay account and signing in with Duo, owned by `src/backend/profiles/`. |
+| Workspace | The installation’s local data for one operator. It opens directly, including when empty. |
+| University setup | Saving UCSD credentials and enrolling a Duo security key in Settings → Account for workflows that require them. Owned by `src/backend/profiles/`. |
 | Onboarding workflow | Hiring a person through CRM, UCPath and I-9, owned by `src/workflows/onboarding/`. |
 | Operator | The one HR person using the dashboard. |
 | Served / mock | Dashboard workflow data from the backend or fixtures. The static source policy also declares hidden and Assistant-only workflows. [Source selection](../../src/dashboard/app/workflow-sources.ts), [source policy](../../config/dashboard-workflow-sources.json). |
@@ -18,4 +19,6 @@
 | Parent / delegated rows / member list | A parent delegates work to child runs. The Queue displays children as delegated rows. The member list contains approved records in source order. Children are not independent operator-started runs. |
 | Settled parent | A parent whose members have all finished. An eligible member failure can still admit Retry. A finished Emergency Contact batch can also admit Retry for a failed OnBase filing when the original Save is proved and Import has not been issued. [Dashboard contract](dashboard-surfaces.md#emergency-contact-filing) |
 | SharePoint Download | Sync of one SharePoint `.xlsx` or `.csv` into the Spreadsheets library, rather than a workflow. |
+| Records (Spreadsheets) | Read-only workflow history organized into Pacific daily worksheets, with selection-bound counts, evidence and exports. |
+| References (Spreadsheets) | The existing workbook library and its editable worksheets. |
 | Spreadsheets library | The typed workbook store, with one current content revision per spreadsheet. [Backend instructions](../../src/backend/AGENTS.md#product-boundaries) own workflow-output placement. |

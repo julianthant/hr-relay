@@ -7,7 +7,7 @@ import { privatePathRejects } from "../private-path.js";
 import { AuthoritySourceClosureUnprovedError, retainAuthoritySourceClosure } from "../source-closure.js";
 import { createHash, randomUUID } from "node:crypto";
 import {
-  chmodSync, constants, readSync,
+  chmodSync,
   closeSync,
   createReadStream,
   existsSync,
@@ -23,17 +23,21 @@ import {
   writeFileSync,
 } from "node:fs";
 import { noSymlinkAncestry, readPrivateFile, removeExactPath, statDirectory } from "../configuration/credential-safe-file.js";
-import { createReadonlyAuthoritySnapshot, openReadOnlyDatabase, withAuthorityDatabaseReadOnly, withReadonlyAuthoritySnapshot } from "./readonly-authority-snapshot.js";
+import { openReadOnlyDatabase, withAuthorityDatabaseReadOnly, withReadonlyAuthoritySnapshot } from "./readonly-authority-snapshot.js";
 import { pipeline } from "node:stream/promises";
 import { basename, dirname, join, resolve } from "node:path";
 import { z } from "zod";
 import { AuthorityUpgradeRecordSchema, type AuthorityUpgradeRecord } from "../../../models/config/authority.js";
 import { canonicalJsonStringify } from "../../../rules/validation/canonical-json.js";
 import { type Clock, systemClock } from "../../../rules/time/clock.js";
-import { assertBackupLogFiles, assertSnapshotBytes, inspectOpenDatabase, inspectVerifiedBackupCopyReadOnly, inspectWhileSealing, withVerifiedBackupTimeline, type AuthorityBackupSourceReadOnly, type BackupCopyInspection } from "./backup-inspection.js";
+import {
+  assertSnapshotBytes, inspectOpenDatabase, inspectVerifiedBackupCopyReadOnly, inspectWhileSealing, withVerifiedBackupTimeline,
+  type AuthorityBackupSourceReadOnly, type BackupCopyInspection,
+} from "./backup-inspection.js";
 import { backupThreadIdle, copyLiveLogsOffThread, inspectAuthorityBackupOffThread, sealBackupLogsOffThread } from "./backup-inspection-worker.js";
 import { validateFile as validateLogFile } from "./profile-local-databases.js";
-import { assertExpectedBackupSource, expectedBackupLogs, parseCurrentBackupManifest, sqliteCompanions } from "./backup-manifests.js";
+import { verifyStoppedBackupManifestAtPath, type VerifiedBackup } from "./stopped-backup-verification.js";
+import { assertBackupInspection, assertExpectedBackupSource, backupLogPaths, expectedBackupLogs, parseCurrentBackupManifest, sqliteCompanions } from "./backup-manifests.js";
 import { activeLogWriter } from "../events/log-writer.js";
 import { LOG_DATABASE_NAMES, PROFILE_LOG_FILES } from "../events/log-mutations.js";
 import { LOG_DATABASE_CUTOVER_VERSION } from "./migrations.js";
@@ -44,7 +48,6 @@ import type { OfflineMaintenanceOperation } from "../admission/lifetime-lock.js"
 import {
   StoppedAuthorityBackupManifestSchema,
   AuthorityBackupManifestSchema,
-  UnboundPredecessorBackupManifestSchema,
   AuthorityBackupRequestSchema,
   AuthorityBackupRunReportSchema,
   type AuthorityBackupManifest,
@@ -78,11 +81,7 @@ function removeReadOnlyInspectionCompanions(backupPath: string): void {
   if (existsSync(shmPath)) rmSync(shmPath);
 }
 
-export type VerifiedBackup = Readonly<{
-  manifestPath: string;
-  backupPath: string;
-  manifest: StoppedAuthorityBackupManifest;
-}>;
+export { backupLogPaths, verifyStoppedBackupManifestAtPath, type VerifiedBackup };
 
 function fsyncPath(path: string): void {
   const descriptor = openSync(path, "r");
@@ -119,7 +118,6 @@ export async function verifyBackupBytesAtPath(
   }
 }
 
-export const backupLogPaths = (backupPath: string) => LOG_DATABASE_NAMES.map(name => `${backupPath}.${name}.db`);
 export function verifiedBackupLogs({ backupPath, manifest }: VerifiedBackup) {
   const files = manifest.manifestVersion === 4 ? expectedBackupLogs(manifest) : undefined;
   return files === undefined ? [] : LOG_DATABASE_NAMES.map(name => ({
@@ -213,85 +211,6 @@ export async function verifyBackupManifestAtPath(
   removeReadOnlyInspectionCompanions(backupPath);
   assertBackupInspection(manifest, inspection, expected);
   return Object.freeze({ manifestPath, backupPath, manifest });
-}
-
-function assertBackupInspection(manifest: StoppedAuthorityBackupManifest, inspection: BackupCopyInspection,
-  expected: AuthorityBackupExpectedSource): void {
-  assertExpectedBackupSource(expected, manifest);
-  assertExpectedBackupSource(expected, inspection);
-  for (const field of ["applicationId", "schemaVersion", "installationId", "profileId", "pageCount", "authorityGeneration", "authorityContentFingerprint"] as const) {
-    if (inspection[field] !== manifest[field]) {
-      throw new Error(`backup-manifest-field-mismatch: ${manifest.backupFileName} ${field}`);
-    }
-  }
-}
-
-export function verifyStoppedBackupManifestAtPath(admissionInput: RuntimeAdmission, manifestPathInput: string): VerifiedBackup {
-  const admission = requireRuntimeAdmission(admissionInput), manifestPath = resolve(manifestPathInput);
-  admission.checks.assertReadOnlyAuthorityDatabase(join(admission.stateRoot, "state.db"));
-  admission.checks.assertStateRoot(manifestPath);
-  return verifyStoppedManifest(manifestPath, admission.upgrade.authorityBackupExpectedSource(), path => admission.checks.assertStateRoot(path), (backupPath, manifest) => {
-    const copy = admission.copies.verifiedReadOnlyCopy(backupPath, manifest.sha256);
-    try { return inspectVerifiedBackupCopyReadOnly(copy, backupPath, manifest.schemaVersion); }
-    finally { copy.release(); }
-  });
-}
-
-function verifyStoppedManifest(manifestPath: string, expected: AuthorityBackupExpectedSource, assertPath: (path: string) => void,
-  inspect: (path: string, manifest: StoppedAuthorityBackupManifest) => BackupCopyInspection): VerifiedBackup {
-  const file = readPrivateFile(manifestPath, { label: "lock", maxBytes: 64_000 });
-  if (file === undefined) throw new Error("profile-maintenance-backup-manifest-required");
-  const value: unknown = JSON.parse(new TextDecoder("utf-8", { fatal: true }).decode(file.bytes));
-  const manifest = expected.kind === "profile" ? parseCurrentBackupManifest(value) : UnboundPredecessorBackupManifestSchema.parse(value);
-  assertExpectedBackupSource(expected, manifest);
-  if (expected.kind === "profile" && manifest.sourceDatabaseIdentity !== authoritySourceDatabaseIdentity(expected)) throw new Error("profile-maintenance-backup-source-mismatch");
-  const backupPath = join(dirname(manifestPath), manifest.backupFileName);
-  assertPath(backupPath);
-  if (manifest.manifestVersion === 4) {
-    if (manifest.logFiles !== undefined) backupLogPaths(backupPath).forEach(assertPath);
-    assertBackupLogFiles(backupPath, expectedBackupLogs(manifest));
-  }
-  const snapshot = createReadonlyAuthoritySnapshot(backupPath);
-  let result: VerifiedBackup | undefined;
-  const failures: unknown[] = [];
-  try {
-    const before = fileStatus(backupPath);
-    if (!before.isFile() || before.isSymbolicLink() || privateFileNumber(before.nlink) !== 1 || privatePathRejects(backupPath, before, "private") || privateFileNumber(before.size) !== manifest.byteSize) throw new Error("profile-maintenance-backup-identity-invalid");
-    const descriptor = openSync(backupPath, constants.O_RDONLY | constants.O_NOFOLLOW), hash = createHash("sha256");
-    let descriptorIdentity = before;
-    let descriptorFailure: { error: unknown } | undefined;
-    try {
-      const opened = descriptorStatus(descriptor); descriptorIdentity = opened;
-      if (opened.dev !== before.dev || opened.ino !== before.ino) throw new Error("profile-maintenance-backup-changed");
-      const chunk = Buffer.alloc(64 * 1024); let count = 0;
-      for (;;) {
-        const size = readSync(descriptor, chunk, 0, chunk.length, null);
-        if (size === 0) break;
-        count += size;
-        if (count > manifest.byteSize) throw new Error("profile-maintenance-backup-size-invalid");
-        hash.update(chunk.subarray(0, size));
-      }
-      if (count !== manifest.byteSize || hash.digest("hex") !== manifest.sha256) throw new Error("profile-maintenance-backup-digest-mismatch");
-    } catch (error) { descriptorFailure = { error }; }
-    try { closeSync(descriptor); }
-    catch (error) { throw retainAuthoritySourceClosure(descriptorFailure === undefined ? [error] : [descriptorFailure.error, error],
-      { snapshot, descriptor: { descriptor, identity: descriptorIdentity } }); }
-    if (descriptorFailure !== undefined) throw descriptorFailure.error;
-    snapshot.assertUnchanged();
-    assertBackupInspection(manifest, inspect(backupPath, manifest), expected);
-    snapshot.assertUnchanged();
-    const after = readPrivateFile(manifestPath, { label: "lock", maxBytes: 64_000 });
-    if (after === undefined || after.identity.device !== file.identity.device || after.identity.inode !== file.identity.inode || !after.bytes.equals(file.bytes)) throw new Error("profile-maintenance-backup-manifest-changed");
-    result = Object.freeze({ manifestPath, backupPath, manifest });
-  } catch (error) { failures.push(error); }
-  if (failures.some(error => error instanceof AuthoritySourceClosureUnprovedError)) throw retainAuthoritySourceClosure(failures, { snapshot });
-  try { snapshot.assertUnchanged(); } catch (error) { failures.push(error); }
-  try { snapshot.dispose(); }
-  catch (error) { throw retainAuthoritySourceClosure([...failures, error], { snapshot }); }
-  if (failures.length === 1) throw failures[0];
-  if (failures.length > 1) throw new AggregateError(failures, "authority-backup-validation-failed", { cause: failures[0] });
-  if (result === undefined) throw new Error("authority-backup-result-missing");
-  return result;
 }
 
 function backupSuffix(purpose: "clean-shutdown" | "in-session" | undefined): string {

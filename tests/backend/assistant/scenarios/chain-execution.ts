@@ -45,7 +45,7 @@ export const chainExecutionScenarios: readonly AssistantScenario[] = [{
     failLookup: first,
     check(observation) {
       assert.deepEqual(states(observation), ["done", "failed", "skipped"]);
-      assert.match(JSON.stringify(reply(observation)), /Step 2 Look up people/u);
+      assert.match(JSON.stringify(reply(observation)), /"kind":"text","runs":\[\{"kind":"plain","text":"Run details are unavailable\. Check the run in Logs\."/u);
       assert.equal(observation.proposalStarts, 1);
     },
   }, {
@@ -103,6 +103,24 @@ export const chainExecutionScenarios: readonly AssistantScenario[] = [{
     check(observation) {
       assert.deepEqual(states(observation), ["done", "done", "done"]);
       assert.match(JSON.stringify(reply(observation)), /Every row was skipped/u);
+      assert.equal(observation.proposalStarts, 1);
+    },
+  }],
+}, {
+  name: "Retry sent with a file that was left out repeats no earlier step",
+  chain: true,
+  budget: { largestRequest: 2800, total: 5600 },
+  turns: [{
+    message: "Start a dry run for 4502, look up a person, then start a dry run for 4503.",
+    provider: [plan(separation("4502"), lookup(first), separation("4503"))],
+    check(observation) { assert.deepEqual(states(observation), ["waiting-for-yes", "pending", "waiting-for-yes"]); },
+  }, {
+    message: "yes", provider: [], failLookup: first,
+    check(observation) { assert.deepEqual(states(observation), ["done", "failed", "skipped"]); },
+  }, {
+    message: "Retry", attachmentsLeftOut: true, provider: ["What should I repeat?"],
+    check(observation) {
+      assert.deepEqual(observation.chainLookups, [first]);
       assert.equal(observation.proposalStarts, 1);
     },
   }],

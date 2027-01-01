@@ -7,7 +7,6 @@ export function useSourcePreview(recordId: string, pages: readonly ReviewSourceP
   const [reviewPages, setReviewPages] = useViewState("reviewPages", {});
   const sourceIndex = reviewPages[recordId] ?? Math.max(0, pages.findIndex(page => page.page === recordPage));
   const [zoom, setZoom] = useState(100);
-  const [aspectRatio, setAspectRatio] = useState(612 / 792);
   const [failedImage, setFailedImage] = useState<string>();
   const [loadedImage, setLoadedImage] = useState<string>();
   const viewport = useRef<HTMLDivElement>(null);
@@ -17,7 +16,7 @@ export function useSourcePreview(recordId: string, pages: readonly ReviewSourceP
   const available = Boolean(source && !imageError);
   const loading = available && (image.src === undefined || loadedImage !== source.imageUrl);
   return {
-    source, sourceIndex, image, imageError, available, loading, zoom, aspectRatio, viewport,
+    source, sourceIndex, image, imageError, available, loading, zoom, viewport,
     selectPage: (index: number, notify?: (page: number) => void) => {
       setReviewPages(current => ({ ...current, [recordId]: index }));
       notify?.(pages[index].page);
@@ -27,10 +26,7 @@ export function useSourcePreview(recordId: string, pages: readonly ReviewSourceP
     },
     zoomOut: () => setZoom(Math.max(50, zoom - 25)),
     zoomIn: () => setZoom(Math.min(200, zoom + 25)),
-    imageLoaded: (element: HTMLImageElement) => {
-      setAspectRatio(element.naturalWidth / element.naturalHeight);
-      setLoadedImage(source.imageUrl);
-    },
+    imageLoaded: () => setLoadedImage(source.imageUrl),
     imageFailed: () => setFailedImage(source.imageUrl),
   };
 }

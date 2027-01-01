@@ -33,7 +33,11 @@ export const CommandRejectionCodeSchema = z.enum([
   "OCR_REVIEW_REFUSED",
   "RUN_CONTINUATION_REFUSED", "RUN_RESUME_AWAITS_RETRIED_MEMBERS",
   "SAMPLE_RUN_REFUSED",
+  "RUN_CANCEL_SAVE_UNRESOLVED",
+  "RUN_DELETE_SAVE_UNRESOLVED",
+  "RUN_START_FAILED",
   "RUN_START_PLAN_EXPIRED",
+  "RUN_START_ITEM_RAN_AGAIN",
   "RUN_START_RESTART_REQUIRED",
   "RUN_START_READINESS_BLOCKED",
   "RUN_START_READINESS_UNAVAILABLE",
@@ -158,7 +162,8 @@ export const CommandResultSchema = z.discriminatedUnion("state", [
   z.strictObject({ state: z.literal("pending"), commandId: CommandIdSchema }),
   z.strictObject({ state: z.literal("confirmation-required"), commandId: CommandIdSchema, warningDigest: FingerprintSchema, message: z.string().min(1) }),
   z.strictObject({ state: z.literal("conflict"), commandId: CommandIdSchema, currentVersion: NonNegativeIntSchema, message: z.string().min(1) }),
-  z.strictObject({ state: z.literal("rejected"), commandId: CommandIdSchema, code: CommandRejectionCodeSchema, message: z.string().min(1) }),
+  z.strictObject({ state: z.literal("rejected"), commandId: CommandIdSchema, code: CommandRejectionCodeSchema, message: z.string().min(1),
+    activeEntry: PositiveIntSchema.optional() }),
 ]).superRefine((result, context) => {
   if (result.state !== "applied" && result.state !== "already-applied") return;
   const affectsSettings = result.affectedTargets.some((target) => target.family === "settings");

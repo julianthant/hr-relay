@@ -77,7 +77,8 @@ it("filters the served rows by the search text and states when nothing matches",
     await view.search("notification");
     assert.equal(view.rows().length, 1); assert.ok(view.rows()[0]?.includes("Marked notification read"));
     await view.search("zzz");
-    assert.equal(view.rows().length, 0); assert.ok(view.text().includes("No matching activity."));
+    assert.equal(view.rows().length, 0);
+    assert.ok(view.text().includes("No matching activity"));
     assert.equal(view.assistantActivity.mock.calls.length, 1, "typing does not read again");
   } finally { await view.cleanup(); }
 });
@@ -113,7 +114,7 @@ it("shows one plain notice with Retry when the read fails, never an empty day", 
   const view = await mount(async () => { throw new Error("down"); });
   try {
     await view.openActivity();
-    assert.ok(view.text().includes("Couldn't load activity."));
+    assert.ok(view.text().includes("Could not load activity"));
     assert.equal(view.text().includes("No activity today"), false);
     assert.equal(view.text().includes("down"), false);
     const reads = view.assistantActivity.mock.calls.length;

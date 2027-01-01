@@ -96,7 +96,7 @@ describe("Duo re-enrolment session authority", () => {
     restoreRegistry();
     assert.equal(await session.closeDuoReenrol(active.profileId), undefined);
 
-    const resumed = session.resumeSignedInProfile({ at });
+    const resumed = session.openInstallationPerson({ at });
     assert.ok(resumed.state === "active");
     assert.deepEqual(session.readDuoKeys(resumed.token), savedKeys);
     await assertDraftRefused(session, resumed.token, draft.operationId, "PROFILE_SESSION_STALE");
@@ -158,7 +158,7 @@ describe("Duo re-enrolment session authority", () => {
 
     await assert.rejects(session.recoverOnboarding(), refusal("PROFILE_SESSION_STALE"));
     restoreRegistry();
-    const resumed = session.resumeSignedInProfile({ at });
+    const resumed = session.openInstallationPerson({ at });
     assert.ok(resumed.state === "active");
     assert.deepEqual(session.readDuoReenrol(resumed.token, draft.operationId), draft);
   });
@@ -181,16 +181,16 @@ describe("Duo re-enrolment session authority", () => {
     const world = await createWorld();
     const session = world.open({ activity: { hasUnquiescedWork: () => true } });
     const active = await world.signUp(session, fields);
-    const pending = session.logOut(active.token, { at });
+    const pending = session.settlement.beginErasure(active.token, { at });
     assert.ok(pending.state === "cancelling" && pending.operationId !== undefined);
     const { operationId } = pending;
     const logout = [{ operationId, profileId: active.profileId, phase: "cancelling" }];
-    assert.deepEqual(session.logoutOperations(), logout);
+    assert.deepEqual(session.settlement.logoutOperations(), logout);
 
     assert.throws(() => session.beginDuoReenrol(active.token), refusal("PROFILE_SESSION_STALE"));
     await assertDraftRefused(session, active.token, operationId, "PROFILE_SESSION_STALE");
     assert.equal(await session.closeDuoReenrol(active.profileId), undefined);
-    assert.deepEqual(session.logoutOperations(), logout);
+    assert.deepEqual(session.settlement.logoutOperations(), logout);
     assert.throws(() => session.reconcileDuoReenrolCommits(), { message: "runtime-admission: exclusive offline admission required" });
   });
 

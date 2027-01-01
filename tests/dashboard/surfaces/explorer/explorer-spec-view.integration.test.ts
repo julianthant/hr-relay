@@ -4,8 +4,9 @@ import { act, createElement } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, it } from "vitest";
 import { TooltipProvider } from "../../../../src/dashboard/ds/ui.js";
-import { resolveExplorer } from "../../../../src/dashboard/surfaces/explorer/explorer-spec.js";
+import { resolveExplorer, visible } from "../../../../src/dashboard/surfaces/explorer/explorer-spec.js";
 import { ExplorerPage, ExplorerSpecView } from "../../../../src/dashboard/surfaces/explorer/explorer-spec-view.js";
+import { ExplorerReviewSpecSchema } from "../../../../src/models/dashboard/explorer-review-spec.js";
 import { FIXTURE_EXPLORER_WIRE } from "../../../support/helpers/dashboard/mock-world/fixture-explorer.js";
 
 Reflect.set(globalThis, "IS_REACT_ACT_ENVIRONMENT", true);
@@ -16,10 +17,13 @@ afterEach(async () => { await act(async () => root?.unmount()); root = undefined
 
 const spec = FIXTURE_EXPLORER_WIRE.workflows.find(workflow => workflow.id === "person-lookup")!.reviewSpec;
 const workflows = [{ id: "person-lookup", title: "Person Lookup" }];
-async function mount() {
+async function mount(reviewSpec = spec) {
   const host = document.body.appendChild(document.createElement("div"));
   root = createRoot(host);
-  await act(async () => root?.render(createElement(TooltipProvider, null, createElement(ExplorerPage, { workflowId: "person-lookup", workflows, onWorkflow: () => undefined, children: createElement(ExplorerSpecView, { spec, onWorkflow: () => undefined }) }))));
+  await act(async () => root?.render(createElement(TooltipProvider, null, createElement(ExplorerPage, {
+    workflowId: "person-lookup", workflows, onWorkflow: () => undefined,
+    children: createElement(ExplorerSpecView, { spec: reviewSpec, onWorkflow: () => undefined }),
+  }))));
   return host;
 }
 const click = async (node: Element | null) => { assert.ok(node instanceof HTMLElement); await act(async () => { node.focus(); node.click(); }); };
@@ -29,17 +33,59 @@ async function choose(host: HTMLElement, trigger: string, value: string) {
   await click(document.querySelector(`[role="option"][data-value="${value}"]`));
 }
 
-it("shows the served spec: heading, run options, the unlisted-failure line once, the sessions step and numbered steps", async () => {
+it("shows the served spec: heading, run options, no explaining sentence, the sessions step and numbered steps", async () => {
   const host = await mount();
-  assert.match(host.textContent ?? "", /ExplorerBrowse workflows, their steps and field sources\./u);
+  assert.equal(host.querySelector(".ds-page-heading-copy")?.textContent, "Explorer");
   assert.ok(host.querySelector('[aria-label="Explorer workflow"]'));
   assert.ok(host.querySelector("#run-options"));
-  assert.equal((host.textContent ?? "").split(spec.unlistedFailure).length - 1, 1);
+  const { steps, values } = resolveExplorer(spec, {}, {});
+  const notes = steps.flatMap(step => [...visible(step.description, values), ...visible(step.checks, values)].map(line => line.text));
+  for (const sentence of [spec.unlistedFailure, ...notes]) assert.equal(host.textContent?.includes(sentence), false, sentence);
+  assert.ok(host.querySelector(`button[aria-label="About ${steps[0].title}"]`));
   assert.equal(titles(host)[0], "Open browser sessions");
   assert.deepEqual(titles(host).slice(1), resolveExplorer(spec, {}, {}).steps.map(step => step.title));
   assert.match(host.textContent ?? "", /Open browser sessions.*UCPath.*CRM/su);
   assert.deepEqual([...host.querySelectorAll("time")].map(time => time.textContent), titles(host).map((_, index) => String(index + 1)));
   assert.doesNotMatch(host.textContent ?? "", /Anything else/u);
+});
+
+it("names the Run options group for screen readers without a visible title", async () => {
+  const host = await mount();
+  const group = host.querySelector('section[aria-labelledby="run-options"]');
+  const title = group?.querySelector("h2#run-options");
+  assert.equal(title?.textContent, "Run options");
+  assert.equal(title?.className, "sr-only");
+  assert.equal(group?.querySelectorAll('[id^="option-"]').length, resolveExplorer(spec, {}, {}).options.length);
+});
+
+it("shows browser sessions as Step 1 only when the chosen run signs in", async () => {
+  const signIn = [{ signIn: ["true"] }];
+  const host = await mount(ExplorerReviewSpecSchema.parse({
+    unlistedFailure: spec.unlistedFailure,
+    options: [{
+      id: "signIn", label: "Sign in", initial: "true",
+      choices: [{ value: "true", label: "Sign in" }, { value: "false", label: "Skip sign-in" }],
+    }],
+    sessions: [{ system: "ucpath", when: signIn }, { system: "crm", when: signIn }],
+    steps: [{ id: "review", title: "Review results", description: [], checks: [], blocks: [] }],
+    sources: {},
+  }));
+  const timeline = host.querySelector('ol[aria-label="Workflow steps"]');
+  assert.ok(timeline instanceof HTMLOListElement);
+  const steps = () => [...timeline.children].map(step => ({
+    title: step.querySelector("h3")?.textContent,
+    numbers: [...step.querySelectorAll("time")].map(time => time.textContent),
+  }));
+  assert.deepEqual(steps(), [
+    { title: "Open browser sessions", numbers: ["1"] },
+    { title: "Review results", numbers: ["2"] },
+  ]);
+  const sessionsStep = timeline.firstElementChild;
+  assert.ok(sessionsStep);
+  assert.deepEqual([...sessionsStep.querySelectorAll("span")].map(system => system.textContent), ["UCPath", "CRM"]);
+
+  await choose(host, '[aria-labelledby="option-signIn"]', "false");
+  assert.deepEqual(steps(), [{ title: "Review results", numbers: ["1"] }]);
 });
 
 it("tells a step toggle from a run option of the same label and words its values for staff", async () => {
@@ -59,10 +105,11 @@ it("changes and renumbers the steps when a run option changes", async () => {
   const after = titles(host);
   assert.deepEqual(after.slice(1), resolveExplorer(spec, { crmCheck: "false" }, {}).steps.map(step => step.title));
   assert.ok(after.length < before.length);
-  // 1c31dde673: Read CRM dates is on by default and requires the CRM check, so turning the check off drops both CRM steps.
   assert.deepEqual(before.filter(title => !after.includes(title)), ["Cross-check identity", "Read CRM dates"]);
   assert.equal(after.length, before.length - 2);
   assert.deepEqual([...host.querySelectorAll("time")].map(time => time.textContent), after.map((_, index) => String(index + 1)));
+  await choose(host, '[aria-labelledby="option-crmCheck"]', "true");
+  assert.deepEqual(titles(host), before);
 });
 
 it("hides the later steps and states the stop once when an outcome stops the run", async () => {
@@ -74,6 +121,18 @@ it("hides the later steps and states the stop once when an outcome stops the run
   await choose(host, '[aria-label="Search result"]', failing.value);
   assert.ok(titles(host).length < before);
   assert.equal((host.textContent ?? "").split(failing.then).length - 1, 1);
+});
+
+it("describes a decision with what happens next, also after another choice", async () => {
+  const host = await mount();
+  const decision = spec.steps.flatMap(step => step.blocks).find(block => block.kind === "decision" && block.id === "search-result");
+  assert.ok(decision?.kind === "decision");
+  const described = () => host.querySelector('[aria-label="Search result"]')?.getAttribute("aria-description");
+  const failing = decision.outcomes.find(outcome => outcome.stops)!;
+  assert.equal(described(), decision.outcomes[0].then);
+  assert.notEqual(failing.then, decision.outcomes[0].then);
+  await choose(host, '[aria-label="Search result"]', failing.value);
+  assert.equal(described(), failing.then);
 });
 
 it("opens a fill value's source and returns focus to its arrow when Escape closes it", async () => {
@@ -88,4 +147,15 @@ it("opens a fill value's source and returns focus to its arrow when Escape close
   await act(async () => { close?.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true })); });
   assert.equal(document.querySelector('[role="dialog"]') === null, true);
   assert.equal(document.activeElement === arrow, true);
+});
+
+it("colours only the cell that warns in an example table", async () => {
+  const onboarding = FIXTURE_EXPLORER_WIRE.workflows.find(workflow => workflow.id === "onboarding");
+  assert.ok(onboarding);
+  const { steps, ...rest } = onboarding.reviewSpec;
+  const shown = steps.map(step => ({ ...step, blocks: step.blocks.filter(block => block.kind === "pick").map(block => ({ ...block, when: undefined })) }));
+  const host = await mount({ ...rest, steps: shown });
+  const table = host.querySelector('[role="radiogroup"][aria-label="UCPath matches"]');
+  assert.ok(table);
+  assert.deepEqual([...table.querySelectorAll('td[data-tone="attention"]')].map(cell => cell.textContent), ["Name needs your confirmation"]);
 });

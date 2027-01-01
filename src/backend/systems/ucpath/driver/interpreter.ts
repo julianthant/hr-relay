@@ -1,4 +1,5 @@
 import { createUcpathHireOperations } from "./hire-operation.js";
+import { createUcpathOathOperations } from "./oath-operation.js";
 import { createUcpathPayPathOperations } from "./paypath-operation.js";
 import { searchPersonMatchOnPage } from "./person-match-operation.js";
 import { createUcpathContactOperations } from "./contact-page.js";
@@ -25,6 +26,7 @@ import type { Clock } from "../../../../rules/time/clock.js";
 import { systemClock } from "../../../../rules/time/clock.js";
 import type { UcpathJobSummaryRead } from "../../../../models/ui/ucpath-job-summary.js";
 import { searchPersonOrgOnPage } from "./person-org-operation.js";
+import { readTransactionEmployeeOnPage } from "./transaction-employee-operation.js";
 import { readExactTransactionOnPage } from "./transaction-findings-operation.js";
 import { readWorkforceJobSummaryOnPage } from "./workforce-job-summary-operation.js";
 import {
@@ -58,8 +60,9 @@ const ucpathPersonOrgOperations: UcpathPersonOrgOperations = Object.freeze({
 
 function transactionOperations(assertCurrent: () => void, page: Page, clock: Clock,
   { smartHr, sweep }: { smartHr: UcpathSmartHrOperations; sweep: { emplId?: Eid } }):
-  Pick<UcpathStoreDriver, "readTransactionFindings" | "readExactTransaction" | "scanTerminationTransactions" | "stageTermination" | "stagePendingTerminationSweep" | "commit"> {
+  Pick<UcpathStoreDriver, "readTransactionEmployee" | "readTransactionFindings" | "readExactTransaction" | "scanTerminationTransactions" | "stageTermination" | "stagePendingTerminationSweep" | "commit"> {
   return {
+    readTransactionEmployee: input => readTransactionEmployeeOnPage(assertCurrent, page, input),
     async readTransactionFindings(input) {
       assertCurrent();
       const result = await smartHr.readTransactionFindings(assertCurrent, page, input, nowIso(clock));
@@ -147,6 +150,7 @@ export function createUcpathPersonOrgDriver(
   const paypath = createUcpathPayPathOperations(assertCurrent, page, clock);
   return {
     ...hire,
+    ...createUcpathOathOperations({ assertCurrent, page, clock }),
     ...paypath,
     ...createUcpathContactOperations(assertCurrent, page, clock),
     system: "ucpath",

@@ -48,6 +48,90 @@ it("keeps queued turns and their attachment stages across repository restart, pr
   assert.equal(restarted.repeat(nowSending)?.state, "repeat");
 });
 
+it("keeps the left-out mark from the queue to the stored message and hides the files sent before it", () => {
+  const w = world(), conversationId = w.create();
+  const file = (name: string) => {
+    const id = randomUUID();
+    w.history.stage({ id, conversationId, mediaType: "application/pdf", name, bytes: new TextEncoder().encode(name), now: LATER });
+    return id;
+  };
+  const answer = (attempt: ReturnType<typeof w.history.accept>) => {
+    assert.ok(attempt.state === "accepted");
+    w.history.settle(attempt, { delivery: "answered", usage: { state: "measured", callCount: 1, inputTokens: 4, outputTokens: 2, totalTokens: 6 } }, LATER);
+  };
+  const older = { ...w.input(conversationId), attachments: [file("older.pdf")] };
+  answer(w.history.accept(older));
+  assert.equal(w.history.attachment(conversationId, older.attachments[0], LATER)?.name, "older.pdf");
+
+  const kept = file("kept.pdf"), messageId = randomUUID();
+  const request = { conversationId, expectedRevision: w.revision(conversationId), messageId, message: "File these", attachments: [kept], attachmentsLeftOut: true as const };
+  const enqueue = { operation: "enqueue" as const, expectedQueueRevision: 0, request };
+  assert.equal(w.history.changeQueue(enqueue, LATER, { slug: "gpt-6.1-sol", effort: "medium" }), true);
+  assert.equal(w.history.changeQueue(enqueue, LATER, { slug: "gpt-6.1-sol", effort: "medium" }), false);
+  const { attachmentsLeftOut: _mark, ...unmarked } = request;
+  assert.throws(() => w.history.changeQueue({ ...enqueue, request: unmarked }, LATER), /ASSISTANT_CONVERSATION_STALE/u);
+  w.history.changeQueue({ operation: "edit", conversationId, messageId, expectedQueueRevision: 1, message: "File them" }, LATER);
+
+  const restarted = w.restart();
+  assert.equal(restarted.queueHead(conversationId, LATER)?.request.attachmentsLeftOut, true);
+  const plain = { ...w.input(conversationId, "File them"), messageId, attachments: [kept], queued: true as const };
+  assert.throws(() => restarted.accept(plain), /ASSISTANT_CONVERSATION_STALE/u);
+  const marked = { ...plain, attachmentsLeftOut: true as const };
+  const attempt = restarted.accept(marked);
+  assert.ok(attempt.state === "accepted");
+  assert.equal(attempt.acceptedTurn.attachmentsLeftOut, true);
+  assert.equal(restarted.repeat(marked)?.state, "repeat");
+  assert.throws(() => restarted.repeat(plain), /ASSISTANT_CONVERSATION_STALE/u);
+
+  const reopened = w.restart();
+  assert.equal(reopened.attachment(conversationId, older.attachments[0], LATER), undefined);
+  assert.deepEqual(reopened.turnAttachments(older.messageId, LATER), []);
+  assert.equal(reopened.attachment(conversationId, kept, LATER)?.name, "kept.pdf");
+  assert.deepEqual(reopened.turnAttachments(messageId, LATER).map(({ name }) => name), ["kept.pdf"]);
+  assert.equal(reopened.settleInterrupted(LATER), 1);
+  const later = { ...w.input(conversationId), attachments: [file("later.pdf")] };
+  assert.equal(reopened.accept(later).state, "accepted");
+  assert.equal(reopened.attachment(conversationId, later.attachments[0], LATER)?.name, "later.pdf");
+});
+
+it("replays only answered turns in order, returns files in send order, repeats stored facts and never resumes an interrupted send", () => {
+  const w = world(), conversationId = w.create();
+  const usage = aggregateAssistantUsage([undefined]);
+  const [second, first] = ["second.pdf", "first.pdf"].map(name => {
+    const id = randomUUID();
+    w.history.stage({ id, conversationId, mediaType: "application/pdf", name, bytes: new TextEncoder().encode(name), now: LATER });
+    return id;
+  });
+  assert.ok(first !== undefined && second !== undefined);
+  const attachments = [first, second];
+  const send = (text: string, files: readonly string[] = []) => {
+    const input = { ...w.input(conversationId, text), attachments: files };
+    const attempt = w.history.accept(input);
+    assert.ok(attempt.state === "accepted");
+    return { input, attempt };
+  };
+  const answered = send("Answered", attachments);
+  w.history.settle(answered.attempt, { delivery: "answered", usage }, LATER);
+  w.history.settle(send("Refused").attempt, { delivery: "refused", code: "ASSISTANT_UNAVAILABLE", usage }, LATER);
+  w.history.settle(send("Unknown").attempt, { delivery: "delivery-unknown", usage }, LATER);
+  const last = send("Answered later");
+  w.history.settle(last.attempt, { delivery: "answered", usage }, LATER);
+  const interrupted = send("Interrupted");
+  const replayed = () => w.history.replay(conversationId, w.history.nextOrdinal(conversationId, LATER), LATER).map(row => row.messageId);
+  assert.deepEqual(replayed(), [answered.input.messageId, last.input.messageId]);
+  assert.deepEqual(w.history.turnAttachments(answered.input.messageId, LATER).map(({ id, bytes }) => [id, new TextDecoder().decode(bytes)]),
+    [[first, "first.pdf"], [second, "second.pdf"]]);
+
+  const repeat = w.history.accept(interrupted.input);
+  assert.equal(repeat.state, "repeat");
+  assert.deepEqual(repeat.acceptedTurn, interrupted.attempt.acceptedTurn);
+  const restarted = w.restart();
+  assert.equal(restarted.settleInterrupted(LATER), 1);
+  assert.equal(restarted.sending(interrupted.attempt, LATER), false);
+  assert.equal(restarted.conversation(conversationId, LATER)?.messages.at(-1)?.delivery, "delivery-unknown");
+  assert.deepEqual(replayed(), [answered.input.messageId, last.input.messageId]);
+});
+
 it("prepares real accepted metadata, pending usage and one atomic structured reply settlement", () => {
   const w = world(), id = w.create(), input = w.input(id), accepted = w.history.accept(input);
   assert.equal(accepted.state, "accepted"); if (accepted.state !== "accepted") assert.fail();

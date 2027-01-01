@@ -3,21 +3,22 @@ import assert from "node:assert/strict";
 import { act } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, it, vi } from "vitest";
+import * as search from "../../../src/dashboard/state/search-wiring-adapter.js";
 import { RowRevisionSchema } from "../../../src/models/dashboard/primitives.js";
 import { RunIdSchema } from "../../../src/rules/identity/ids.js";
-import { NotificationCommandRequestSchema } from "../../../src/rules/commands/commands.js";
+import { DashboardCommandRequestSchema, NotificationCommandRequestSchema } from "../../../src/rules/commands/commands.js";
 import { notificationTargetRow } from "../../support/fixtures/dashboard/notification-target-row.js";
 import { FIXTURE_IDS } from "../../support/fixtures/dashboard/fixture-queue.js";
 import { FIXTURE_DAY_WIRE } from "../../support/helpers/dashboard/mock-world/fixture-queue.js";
 import { notificationMounts } from "../../support/helpers/dashboard/notification-mounts.js";
-
 let root: Root | undefined;
-const { requested, mountInbox } = notificationMounts(() => {
+function createHost() {
   const host = document.createElement("div");
   document.body.append(host);
   root = createRoot(host);
   return { host, root };
-});
+}
+const { requested, mountInbox } = notificationMounts(createHost);
 Reflect.set(globalThis, "IS_REACT_ACT_ENVIRONMENT", true);
 Reflect.set(globalThis, "ResizeObserver", class { observe() {} unobserve() {} disconnect() {} });
 Reflect.set(globalThis, "requestAnimationFrame", (callback: FrameRequestCallback) => setTimeout(() => callback(performance.now()), 0));
@@ -28,16 +29,27 @@ afterEach(async () => {
   root = undefined;
   document.body.replaceChildren();
   localStorage.clear();
+  vi.useRealTimers();
   vi.restoreAllMocks();
   window.history.replaceState(null, "", "/");
 });
-
 it("retries a notification after browser Back replaces its dirty Settings confirmation and Keep editing", async () => {
+  const inbox = notificationMounts(createHost, () => {
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+  });
   const runId = RunIdSchema.parse(FIXTURE_IDS.failedRun);
-  requested.target = { kind: "run", runId, day: FIXTURE_DAY_WIRE.day };
+  inbox.requested.target = { kind: "run", runId, day: FIXTURE_DAY_WIRE.day };
+  const held = Promise.withResolvers<void>();
+  const commands: string[] = [];
+  let reads = 0;
   let writes = 0;
-  const { targetButton, draft } = await mountInbox(false, false, "settings", (path, respond) => {
-    if (path === "/api/v1/commands") writes++;
+  const { targetButton, draft } = await inbox.mountInbox(false, false, "settings", async (path, respond, init) => {
+    if (path === "/api/v1/commands") {
+      writes++;
+      assert(typeof init?.body === "string");
+      commands.push(DashboardCommandRequestSchema.parse(JSON.parse(init.body)).type);
+    }
+    if (path === `/api/v1/runs/${runId}` && ++reads === 3) await held.promise;
     return respond();
   });
   const panel = document.querySelector('[role="dialog"][aria-label="Notifications"]');
@@ -64,6 +76,7 @@ it("retries a notification after browser Back replaces its dirty Settings confir
   assert.equal(button === initialKeep, true);
   assert(button);
   await act(async () => button.click());
+  await act(async () => { await vi.advanceTimersByTimeAsync(0); });
   await vi.waitFor(() => assert.equal(document.activeElement === targetButton, true));
   assert.equal(keep() === undefined, true);
   assert.equal(location.search, settingsRoute);
@@ -73,15 +86,25 @@ it("retries a notification after browser Back replaces its dirty Settings confir
   assert.equal(writes, 0);
   await act(async () => targetButton.click());
   assert(keep());
+  assert.equal(reads, 2);
   const discard = [...document.querySelectorAll("button")].find(candidate => candidate.textContent === "Discard changes");
   assert(discard);
   await act(async () => discard.click());
+  assert.equal(reads, 3);
+  assert.equal(location.search, settingsRoute);
+  assert.equal(draft.input.value, draft.value);
+  assert.deepEqual(commands, []);
+  await act(async () => { await vi.advanceTimersByTimeAsync(700); });
+  const commandsWhilePending = [...commands];
+  assert.equal(location.search, settingsRoute);
+  await act(async () => held.resolve());
+  assert.deepEqual(commandsWhilePending, []);
   assert.equal(new URLSearchParams(location.search).get("run"), runId);
   assert.equal(document.querySelector('[role="dialog"][aria-label="Notifications"]') === null, true);
   assert.equal(writes, 1);
+  assert.deepEqual(commands, ["notification-read"]);
   assert.deepEqual(go.mock.calls, [[1]]);
 });
-
 it.each(["Keep editing", "Discard changes"])("honors browser Back during the second notification read: %s", async choice => {
   const runId = RunIdSchema.parse(FIXTURE_IDS.failedRun);
   requested.target = { kind: "run", runId, day: FIXTURE_DAY_WIRE.day };
@@ -155,7 +178,6 @@ it.each(["Keep editing", "Discard changes"])("honors browser Back during the sec
     assert.equal(writes, 1);
   }
 });
-
 function changeSection(section: string, cursor: number) {
   const state = { hrDashboardRouteCursor: cursor };
   window.history.replaceState(state, "", `/?day=2026-08-02&settings=${section}`);
@@ -228,7 +250,7 @@ async function pendingRun() {
   return { ...mounted, panel, route, commands, held, clear };
 }
 
-it.each(["Clear notification", "Clear all"])("ignores a pending run read after %s hides the row", async label => {
+it.each(["Erase", "Clear all"])("ignores a pending run read after %s hides the row", async label => {
   const { panel, route, commands, held, clear, targetButton } = await pendingRun();
   const button = panel.querySelector<HTMLButtonElement>(`button[aria-label="${label}"]`);
   assert(button);
@@ -323,7 +345,7 @@ it.each(["refusal", "abort", "row removal", "route change", "Keep editing", "suc
       assert.equal(discard.isConnected, false);
       assert.equal(panel.isConnected, true);
       assert.equal(writes, 0);
-      if (outcome === "refusal" || outcome === "abort") assert.match(panel.textContent ?? "", /Couldn't open this run/);
+      if (outcome === "refusal" || outcome === "abort") assert.match(panel.textContent ?? "", /Could not open this run/);
       if (outcome === "route change") await act(async () => changeSection("general", 1));
       const input = document.querySelector<HTMLInputElement>('[data-settings-path="annualDates.FY2027.jobEndDate"] input[type="date"]');
       assert(input);
@@ -348,4 +370,30 @@ it("returns focus to Notifications when Keep editing closes over a disabled row"
   await act(async () => keep.click());
   await vi.waitFor(() => assert.equal(document.activeElement === panel, true));
   assert.equal(draft.input.value, draft.value);
+});
+
+it.each(["East roster", "Spreadsheets"])("keeps Search and the edited Settings date when leaving for %s is cancelled", async destination => {
+  vi.spyOn(search, "useLibrarySheets").mockReturnValue({ sheets: [{ id: "east", name: "East roster", detail: "July" }] });
+  requested.target = { kind: "run", runId: RunIdSchema.parse(FIXTURE_IDS.failedRun), day: FIXTURE_DAY_WIRE.day };
+  const { draft, bell } = await mountInbox(false, false, "settings");
+  assert(draft);
+  await act(async () => bell.click());
+  const origin = document.querySelector<HTMLButtonElement>('[aria-label="Back to app, Close settings"]');
+  assert(origin);
+  origin.focus();
+  await act(async () => { origin.dispatchEvent(new KeyboardEvent("keydown", { key: "/", code: "Slash", bubbles: true })); });
+  const sheet = [...document.querySelectorAll<HTMLElement>('[role="option"]')].find(el => el.textContent?.includes(destination));
+  assert(sheet);
+  const input = document.activeElement;
+  assert.ok(input && input.matches('[aria-label="Search Relay"]'));
+  await act(async () => sheet.click());
+  const keep = [...document.querySelectorAll("button")].find(el => el.textContent === "Keep editing");
+  assert(keep);
+  await act(async () => keep.click());
+  await vi.waitFor(() => assert.ok(document.activeElement === input));
+  assert.ok(sheet.isConnected && draft.input.isConnected);
+  assert.equal(draft.input.value, draft.value);
+  assert.equal(new URLSearchParams(location.search).get("settings"), "general");
+  await act(async () => { input.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true, cancelable: true })); });
+  await vi.waitFor(() => assert.ok(document.activeElement === origin));
 });

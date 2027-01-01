@@ -3,7 +3,10 @@ import { it } from "vitest";
 import { createWorkerExecution } from "../../../../../src/backend/app/composition/worker/execution-registry.js";
 import { childWorkflowModuleOf, WORKFLOW_MODULES } from "../../../../../src/backend/app/registries/workflow-registry.js";
 import type { WorkflowModule } from "../../../../../src/workflow-kit/workflow-definition.js";
-import { descriptorRuntimeNodes } from "../../../../../src/workflow-kit/workflow.js";
+import { launchModes } from "../../../../../src/backend/runs/start/launch-modes.js";
+import { compileWorkflow, composeWorkflowModule } from "../../../../../src/workflow-kit/workflow-definition.js";
+import { plan1Child, plan1Leaf, plan1Parent, plan1Stores, plan1Workflows } from "../../../../support/fixtures/plan1-operation-workflows.js";
+import { descriptorRuntimeNodes, workflowDelegatedDescriptor } from "../../../../../src/workflow-kit/workflow.js";
 
 it.each(WORKFLOW_MODULES.map(module => [String(module.descriptor.id), module] as const))(
   "prepares the registered stores for %s and its admitted descendants",
@@ -28,3 +31,18 @@ it.each(WORKFLOW_MODULES.map(module => [String(module.descriptor.id), module] as
     await check(root);
   },
 );
+
+it("binds exact compiled child definitions for worker launch coverage", () => {
+  const modules = plan1Workflows.map(({ definition }) => composeWorkflowModule(compileWorkflow({ ...definition }), plan1Stores.stores));
+  const worker = createWorkerExecution(plan1Parent.descriptor.id, {
+    resolve: id => modules.find(module => module.descriptor.id === id),
+    stores: plan1Stores,
+  });
+  const child = worker.resolveDescriptor(plan1Child.descriptor.id);
+  const leaf = worker.resolveDescriptor(plan1Leaf.descriptor.id);
+  assert.ok(child && leaf);
+  assert.notEqual(child, plan1Child.descriptor);
+  assert.equal(workflowDelegatedDescriptor(worker.descriptor, child.id), child);
+  assert.equal(workflowDelegatedDescriptor(child, leaf.id), leaf);
+  assert.deepEqual(launchModes(worker.descriptor), { state: "live", supportsDryRun: false });
+});

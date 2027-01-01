@@ -1,6 +1,6 @@
 import { EvidenceSchemaConversionSchema } from "../storage/evidence-schema-admission.js";
 import { z } from "zod";
-import { EVIDENCE_SCHEMA_UPGRADE_VERSIONS, RECOGNIZED_AUTHORITY_SCHEMA_VERSIONS } from "./authority-schema-versions.js";
+import { AuthorityUpgradePhaseSchema, EVIDENCE_SCHEMA_UPGRADE_VERSIONS, RECOGNIZED_AUTHORITY_SCHEMA_VERSIONS } from "./authority-schema-versions.js";
 import { RunRecordSchema, RunStateSchema } from "../run/record.js";
 import { DeletedRunRecordSchema } from "../run/deleted-run.js";
 import { LogoutOperationSchema } from "../profiles/profile.js";
@@ -8,8 +8,6 @@ import {
   FingerprintSchema, IsoInstantSchema, LOCAL_OPERATOR_ACTOR_ID,
   NonNegativeIntSchema, PositiveIntSchema, RunIdSchema,
 } from "../../rules/identity/ids.js";
-
-export const AuthorityUpgradePhaseSchema = z.enum(["baseline", "settled"]);
 
 const AuthorityUpgradeRecordBaseSchema = z.strictObject({
   recordKey: z.uuid(),
@@ -70,13 +68,14 @@ export const RunRecordRefusalSchema = z.discriminatedUnion("reason", [
   z.strictObject({ reason: z.literal("illegal-transition"), from: RunStateSchema, to: RunStateSchema, message: z.string().min(1) }),
   z.strictObject({ reason: z.literal("worker-busy"), runId: RunIdSchema }),
   z.strictObject({ reason: z.literal("none-eligible"), notBefore: IsoInstantSchema.optional(), cancellationSettled: z.literal(true).optional() }),
+  z.strictObject({ reason: z.literal("policy-refused"), message: z.string().min(1).optional() }),
   z.strictObject({ reason: z.literal("tree-non-terminal"), runId: RunIdSchema }),
   z.strictObject({ reason: z.literal("schema-mismatch"), digest: FingerprintSchema }),
   z.strictObject({ reason: z.enum([
     "parent-missing", "retry-of-missing", "tombstoned", "runtime-stale", "cursor-stale",
     "owned-by-worker", "lost", "replay-divergent", "invalid-state",
     "source-deleted", "not-terminal", "already-archived", "workflow-unregistered",
-    "is-member", "use-archive-door", "retention-not-due", "policy-refused", "shared-checkpoint", "unresolved-write",
+    "is-member", "use-archive-door", "retention-not-due", "shared-checkpoint", "unresolved-write",
   ]) }),
 ]);
 export type RunRecordRefusal = z.infer<typeof RunRecordRefusalSchema>;

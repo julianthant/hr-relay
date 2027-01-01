@@ -28,6 +28,13 @@ Chrome dependency is required. Both manifests require Chromium 140 or later.
 
 ## Credentials and enrollment
 
+The installed provider cannot supply vendor-authenticated proof that the UCSD account matches
+the first-key registration challenge. Relay refuses first-key enrollment before it can stage or
+publish a key. The operator leaves first-key setup on hold until account verification is supported.
+[Sign-in and Duo](../product/sign-in-and-duo.md#open-relay) covers interrupted setup, and the
+[integration reference](frontend-backend-integration.md#launch-time-person-storage-upgrade)
+describes the provider guard.
+
 The backend owns durable credentials, signing and the advancing signature counter
 shared across sessions. Enrollment's Chromium `storage.session` is restricted to
 `TRUSTED_CONTEXTS`; it keeps public descriptors and one-shot capture state, never

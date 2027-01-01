@@ -4,14 +4,14 @@ import type { ActionDescriptorWire } from "../../../../src/models/dashboard/acti
 import { IdentityGateDetailWireSchema, type IdentityGateDetailWire } from "../../../../src/models/dashboard/run-detail.js";
 import type { IdentityEvidencePacket } from "../../../../src/rules/separations/index.js";
 
-export const IDENTITY_GATE_REF = "00000000-0000-4000-8000-0000000000a1";
-export const identityOptionRef = (index: number): string => `00000000-0000-4000-8000-0000000000b${String(index)}`;
+const IDENTITY_GATE_REF = "00000000-0000-4000-8000-0000000000a1";
+const IDENTITY_OPTION_REF = "00000000-0000-4000-8000-0000000000b0";
 const masked = (eid: string): string => `••••${eid.slice(-4)}`;
 
 export function identityReviewReason(packet: IdentityEvidencePacket): string {
   const { reason } = IDENTITY_REVIEW_TEXT;
   const first = packet.comparisons.find(({ agrees }) => !agrees);
-  return packet.approvableEids.length > 1 ? reason["several-people"] : first === undefined ? reason.agreed : reason[first.field];
+  return first === undefined ? reason.agreed : reason[first.field];
 }
 
 export function identityReviewWire(packet: IdentityEvidencePacket, input: Readonly<{
@@ -25,14 +25,7 @@ export function identityReviewWire(packet: IdentityEvidencePacket, input: Readon
   overrides?: Record<string, unknown>;
 }>): IdentityGateDetailWire {
   const { origin, label, value } = IDENTITY_REVIEW_TEXT;
-  const nameSearchEid = packet.nameSearch.status === "resolved" ? packet.nameSearch.candidate.eid : undefined;
-  const options = packet.approvableEids.map((eid, index) => ({
-    ref: identityOptionRef(index),
-    displayName: String(eid) === String(packet.emplId) ? packet.ucpathName : value.unnamed,
-    maskedEid: masked(String(eid)),
-    origin: String(eid) === String(packet.emplId) ? origin["name-resolved"]
-      : String(eid) === String(nameSearchEid) ? origin["name-search"] : origin.manual,
-  }));
+  const options = [{ ref: IDENTITY_OPTION_REF, displayName: packet.ucpathName, maskedEid: masked(String(packet.emplId)), origin: origin["name-resolved"] }];
   const comparisons = packet.comparisons.map(({ field, agrees }) => ({
     label: label[field],
     request: field === "eid" ? value.noFormEid : packet.documentName,
@@ -49,9 +42,8 @@ export function identityReviewWire(packet: IdentityEvidencePacket, input: Readon
     reason: identityReviewReason(packet),
     comparisons,
     options,
-    approvalShape: options.length > 1 ? "choose-a-candidate" : "one-click",
     actions: input.actions,
-    decision: identityGateDecision(options, input.actions, [], { rowActions: undefined, subject: { documentName: packet.documentName } }),
+    decision: identityGateDecision(input.actions, []),
     ...input.overrides,
   });
 }

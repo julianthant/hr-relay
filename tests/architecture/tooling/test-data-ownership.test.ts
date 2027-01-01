@@ -22,6 +22,7 @@ const SHARED_RESOURCE_HARNESSES = new Set([
   "tests/support/helpers/backend/storage-restore-world.ts",
   "tests/support/helpers/backend/emergency-contact-retry-world.ts",
   'tests/support/helpers/backend/dashboard-port-world.ts',
+  "tests/support/helpers/backend/dashboard-journey-process.ts",
   "tests/support/helpers/credential-persistence-fixtures.ts",
   "tests/support/helpers/credential-source-retention.ts",
   "tests/support/helpers/synthetic-database-admission.ts",
@@ -89,7 +90,8 @@ const PROCESS_ENTRYPOINTS = [
   { file: "profile-onboarding-abort-worker.ts", consumers: ["tests/backend/profiles/profile-session.onboarding-native-recovery.integration.test.ts"] },
   { file: "worker-stub-cli.ts", consumers: ["tests/support/helpers/backend/dashboard-child-world.ts"] },
   { file: "fixture-pool-worker.ts", consumers: ["tests/support/helpers/backend/dashboard-child-world.ts"] },
-  { file: "dashboard-signal-child.ts", consumers: ["tests/backend/app/composition/dashboard/compose.ctrl-c-mid-run.integration.test.ts", "tests/scripts/test/affected-tests.test.ts"] },
+  { file: "dashboard-signal-child.ts", consumers: ["tests/backend/app/composition/dashboard/compose.ctrl-c-mid-run.integration.test.ts", "tests/scripts/test/affected-tests.test.ts",
+    "tests/support/helpers/backend/dashboard-journey-process.ts"] },
   { file: "write-fence-owner.ts", consumers: ["tests/support/helpers/backend/worker-lifetime-world.ts"] },
   { file: "run-record-race-worker.ts", consumers: ["tests/support/helpers/backend/run-record-service-world.ts"] },
   { file: "workbook-queue-peer.ts", consumers: ["tests/backend/workbooks/workbook-library-service.master.integration.test.ts"] },
@@ -252,15 +254,29 @@ describe("test-data ownership", () => {
   });
 
   it("capability checks reject eager calls, aliases, namespaces, unlisted symbols and IIFEs", () => {
-    const path = "tests/support/helpers/admission-fixture.ts";
-    const prefix = 'import { createCredentialStore as factory } from "../../../src/backend/storage/configuration/credential-store.js";';
-    assert.deepEqual(capabilityViolations(path, `${prefix} export function fixture() { return factory({}); }`), []);
-    for (const suffix of ['factory({});', 'new factory({});', 'const alias = factory;', '(() => factory({}))();',
-      'function fixture() { return factory({}); } fixture();', '[1].map(() => factory({}));',
-      'const fixture = () => factory({}); fixture();',
-      'function inner() { return factory({}); } function outer() { return inner(); } outer();']) {
-      assert.ok(capabilityViolations(path, `${prefix} ${suffix}`).length > 0, suffix);
+    const store = "../../../src/backend/storage/configuration/credential-store.js";
+    const current = "../../../src/backend/storage/configuration/current-credential-document.js";
+    for (const [path, modulePath, symbol] of [
+      ["tests/support/helpers/admission-fixture.ts", store, "createCredentialStore"],
+      ["tests/support/helpers/predecessor-profile-credentials.ts", current, "authenticateDocument"],
+      ["tests/support/fixtures/storage/historical-incomplete-profile-fixture.ts", "../" + current, "authenticateDocument"],
+    ] as const) {
+      const prefix = `import { ${symbol} as factory } from "${modulePath}";`;
+      assert.deepEqual(capabilityViolations(path, `${prefix} export function fixture() { return factory({}); }`), []);
+      for (const suffix of [
+        `import { authenticateDocument } from "${modulePath.replace("current-credential-document", "credential-store")}";`,
+        `export * from "${modulePath}";`,
+        `import * as credential from "${modulePath}";`,
+        `import { unlisted } from "${modulePath}";`,
+        `import("${modulePath}");`,
+        'factory({});', 'new factory({});', 'const alias = factory;', '(() => factory({}))();',
+        'function fixture() { return factory({}); } fixture();', '[1].map(() => factory({}));',
+        'const fixture = () => factory({}); fixture();',
+        'function inner() { return factory({}); } function outer() { return inner(); } outer();']) {
+        assert.ok(capabilityViolations(path, `${prefix} ${suffix}`).length > 0, suffix);
+      }
     }
+    const path = "tests/support/helpers/admission-fixture.ts";
     assert.ok(capabilityViolations(path, 'import * as credential from "../../../src/backend/storage/configuration/credential-store.js";').length > 0);
     assert.ok(capabilityViolations(path, 'import { unlisted } from "../../../src/backend/storage/configuration/credential-store.js";').length > 0);
     assert.ok(capabilityViolations(path, 'import("../../../src/backend/storage/configuration/credential-store.js");').length > 0);

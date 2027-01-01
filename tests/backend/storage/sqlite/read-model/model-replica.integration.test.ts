@@ -26,6 +26,37 @@ async function databaseFor(name: string) {
 
 const unavailable = { code: "DASHBOARD_READ_MODEL_UNAVAILABLE" };
 
+it("walks native runs once across startup pages and stops on a full final page", async () => {
+  const database = await databaseFor("model-startup-pages");
+  database.withAuthorityTransaction(({ runs }) => {
+    for (let seed = 1; seed <= 50; seed++) runs.enqueue(runRecordOf({ seed }));
+  });
+  const expected = database.authority.runs.listPage({ offset: 0, limit: 50 });
+  expect(expected).toHaveLength(50);
+  const scans = vi.fn();
+  const { host: { readModel }, settle } = lane(database, { queueView: ({ entities }) => {
+    const values = entities.runs.values.bind(entities.runs);
+    vi.spyOn(entities.runs, "values").mockImplementation(() => {
+      scans();
+      return values();
+    });
+    return { value: [] };
+  } });
+  const owner = new AbortController();
+  settle();
+  const queue = readModel.open("queue-day:2026-09-09", owner.signal);
+  settle();
+  await queue;
+  const first = readModel.open("startup:0", owner.signal);
+  settle();
+  expect(JSON.parse(await first)).toEqual({ runs: expected.slice(0, 25), next: 25 });
+  const second = readModel.open("startup:25", owner.signal);
+  settle();
+  expect(JSON.parse(await second)).toEqual({ runs: expected.slice(25), next: null });
+  expect(scans).toHaveBeenCalledTimes(1);
+  owner.abort();
+});
+
 it("keeps the second partial open pinned across a delayed refusal, stale release and worker reattach", async () => {
   const database = await databaseFor("model-delayed-refusal");
   const key = "queue-day:2026-09-09";
@@ -52,7 +83,8 @@ it("keeps the second partial open pinned across a delayed refusal, stale release
   const second = host.readModel.open(key, b.signal);
   a.abort();
   await first;
-  expect(deliver().failed).toContainEqual({ key, state: "refused", ...unavailable });
+  const detail: unknown = expect.stringMatching(/^Error/u);
+  expect(deliver().failed).toContainEqual({ key, state: "refused", ...unavailable, cause: { detail } });
   expect(replica.step()).toBe(false);
   expect(deliver().views).toContainEqual(expect.objectContaining({ key, pinned: true, partial: true }));
   await expect(second).resolves.toBe('"recovered"');

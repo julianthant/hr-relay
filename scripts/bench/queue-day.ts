@@ -77,7 +77,7 @@ async function measure(workspace: string, lockPort: number, requestedDay: string
     const machine = benchAdmission(workspace, "exclusive", lock);
     try {
       const { activeProfileId } = machine.readProfileRegistry();
-      if (activeProfileId === null) throw new Error("queue-day-bench-sign-in-required: sign in to the copy and quit without signing out");
+      if (activeProfileId === null) throw new Error("queue-day-bench-workspace-required: open the copy dashboard and stop it");
       const admission = machine.profiles.admitProfile(activeProfileId);
       return await measureProfile(admission);
     } finally { machine.release(); }

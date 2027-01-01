@@ -21,13 +21,15 @@ import { verifyEmergencyContactTask } from "../../../../src/backend/systems/ucpa
 import { createWorkbookLibraryService } from "../../../../src/backend/workbooks/workbook-library-service.js";
 import { OcrApprovalReadResultSchema, OcrApprovalReadRequestSchema } from "../../../../src/models/processing/ocr/approved-snapshot.js";
 import { REFERENCE_CHECK_ID } from "../../../../src/models/processing/workbooks/reference-fields.js";
+import { UcpathProbeEmergencyContact } from "../../../../src/models/systems/ucpath/match-emergency-contact-plan.js";
 import type { UcpathContactPageSnapshot } from "../../../../src/models/ui/ucpath-emergency-contact.js";
 import { UcpathContactPageSnapshotSchema } from "../../../../src/models/ui/ucpath-emergency-contact.js";
 import { deriveSchemaHash, schemaBoundValueSchema } from "../../../../src/models/validation/schema-bound-value.js";
 import type { StepOmissions } from "../../../../src/models/workflow/step-omission.js";
 import { EMERGENCY_CONTACT_MEMBER_EXAMPLE } from "../../../../src/models/workflows/emergency-contact-member/input.js";
 import { EidSchema, IsoInstantSchema } from "../../../../src/rules/identity/ids.js";
-import { approvedEmergencyContact,contactEffect,defaultEmergencyContactCountry,planEmergencyContact } from "../../../../src/rules/ucpath/emergency-contact.js";
+import { approvedEmergencyContact,contactEffect,planEmergencyContact } from "../../../../src/rules/ucpath/emergency-contact.js";
+import { defineTask } from "../../../../src/workflow-kit/task.js";
 import { defineBrowserStore,defineServiceStore,defineTaskStoreRegistry,type RegisteredTaskStore } from "../../../../src/workflow-kit/task-registry.js";
 import { emergencyContactMemberStore } from "../../../../src/workflows/emergency-contact-member/task-registry.js";
 import { emergencyContactMemberWorkflow } from "../../../../src/workflows/emergency-contact-member/workflow.js";
@@ -48,12 +50,30 @@ const contact = approvedEmergencyContact(approved.record);
 const desired = contactEffect(contact);
 
 type FailurePoint = "pending" | "save-before" | "save-after" | "partial" | "primary-conflict" | "unreadable" | "mismatch" | "staged-readback" | "stale-readback" | "verifier" | "prepare" | "identity" | "drift" | "capture-before" | "capture-after" | "read" | "probe" | "capture-prepare" | "staged-page-drift" | "timeout" | "lost-page" | "unknown-response" | "foreign-eid" | "foreign-name" | "identity-before-click";
-type SaveOptions = { sequencerAuthority?: (database: WriteSequencerAuthority) => WriteSequencerAuthority; beforeSequencerSpanDelivery?: (event: ExecutorSpanEvent, database: WriteSequencerAuthority) => void; rows?: UcpathContactPageSnapshot["rows"]; failure?: FailurePoint; priorWrite?: "attempting" | "parked"; interrupt?: boolean; dryRun?: boolean; sourcePage?: number | null; onbaseUnavailable?: true; onbaseFiling?: "file" | "skip"; stepOmissions?: StepOmissions; reference?: "missing" | "name-mismatch" };
-function contactState(options: SaveOptions) {
+type SaveOptions = {
+  useRunClock?: boolean;
+  nextRecord?: typeof approved.record;
+  contactRead?: (verdict: unknown) => unknown;
+  contactCaptured?: () => void;
+  sequencerAuthority?: (database: WriteSequencerAuthority) => WriteSequencerAuthority;
+  beforeSequencerSpanDelivery?: (event: ExecutorSpanEvent, database: WriteSequencerAuthority) => void;
+  rows?: UcpathContactPageSnapshot["rows"];
+  failure?: FailurePoint;
+  priorWrite?: "attempting" | "parked";
+  interrupt?: boolean;
+  stopDuringFiling?: true;
+  dryRun?: boolean;
+  sourcePage?: number | null;
+  onbaseUnavailable?: true;
+  onbaseFiling?: "file" | "skip";
+  stepOmissions?: StepOmissions;
+  reference?: "missing" | "name-mismatch";
+};
+function contactState(options: SaveOptions, now: () => string) {
   const page = UcpathContactPageSnapshotSchema.parse({ ...fixture.page, rows: options.rows ?? fixture.page.rows, totalRows: (options.rows ?? fixture.page.rows).length });
   const ports: UcpathContactPagePort[] = [], captures: UcpathContactPageSnapshot[] = [];
   let ticks = Date.parse(page.observedAt);
-  const persistence = createDeterministicContactPersistence(page, () => new Date(++ticks).toISOString());
+  const persistence = createDeterministicContactPersistence(page, options.useRunClock ? now : () => new Date(++ticks).toISOString());
   let entered = (): void => undefined, release = (): void => undefined;
   const inFlight = new Promise<void>(resolve => { entered = resolve; });
   const maySettle = new Promise<void>(resolve => { release = resolve; });
@@ -119,14 +139,25 @@ function contactDriver(state: ContactState, options: SaveOptions): ReturnType<ty
   };
 }
 
+function contactProbe({ contactRead }: SaveOptions) {
+  if (contactRead === undefined) return probeEmergencyContactTask;
+  return defineTask(ucpathDriver, UcpathProbeEmergencyContact, { sessions: probeEmergencyContactTask.impl.sessions,
+    async run(args) {
+      return UcpathProbeEmergencyContact.output.parse(contactRead(await probeEmergencyContactTask.impl.run(args)));
+    } });
+}
+
 async function openMember(world: ReturnType<typeof createRunExecutorTestWorld>, options: SaveOptions) {
   const browser = defineBrowserStore("ucpath", ucpathDriver, ucpathSession, { readContacts: readEmergencyContactsTask,
-    stageContact: stageEmergencyContactTask, probeContact: probeEmergencyContactTask, verifyContact: verifyEmergencyContactTask, saveContact: saveEmergencyContactTask });
+    stageContact: stageEmergencyContactTask, probeContact: contactProbe(options), verifyContact: verifyEmergencyContactTask, saveContact: saveEmergencyContactTask });
   const service = defineServiceStore("ocr", { readRecord: readApprovedOcrRecordTask });
   const entries: readonly RegisteredTaskStore[] = [...taskStoreRegistry.stores.filter(store => !["ucpath", "ocr", "workflow:emergency-contact-member"].includes(store.namespace)), browser, service, emergencyContactMemberStore];
   const tasks = entries.flatMap(store => Object.values(store.tasks));
   const stores = defineTaskStoreRegistry(entries, { scenarioIds: [...new Set(tasks.flatMap(task => task.contract.scenarios))], tasks: tasks.map(task => ({ id: task.contract.id, effect: task.contract.effect })) });
-  const state = contactState(options);
+  const state = contactState(options, () => {
+    h.authority.clock.advanceWall(1);
+    return h.authority.clock.now().toISOString();
+  });
   const { ports, captures } = state;
   const filing = await onbaseFilingFixture();
   const sessions = sessionFactoryHarness({ onbase: options.onbaseUnavailable === true ? () => { throw new Error("fixture-onbase-unavailable"); } : filing.session(() => h.authority.clock), ucpath: () => contactDriver(state, options) });
@@ -135,9 +166,10 @@ async function openMember(world: ReturnType<typeof createRunExecutorTestWorld>, 
     const port = ports.at(-1); assert.ok(port);
     const snapshot = await port.snapshot(); captures.push(snapshot);
     if (context.trigger.kind !== "task-point") return;
+    options.contactCaptured?.();
     if (options.failure === "identity-before-click" && context.trigger.boundary === "before-submit") state.wrongPerson = true;
     if (options.failure === "staged-page-drift" && context.trigger.boundary === "before-submit") {
-      await port.demotePrimary(1, defaultEmergencyContactCountry(desired));
+      await port.demotePrimary(1, desired);
     }
     if (options.failure === "capture-prepare" && snapshot.observation === "staged" && context.trigger.boundary === "step") throw new Error("fixture-prepare-capture-failed");
     if (options.failure === "capture-before" && context.trigger.boundary === "before-submit") throw new Error("fixture-before-capture-failed");
@@ -148,6 +180,7 @@ async function openMember(world: ReturnType<typeof createRunExecutorTestWorld>, 
 
 function memberExecution({ h, stores, state, filing }: Awaited<ReturnType<typeof openMember>>, options: SaveOptions) {
   const { database, clock, path } = h.authority;
+  const recordFor = (recordId: typeof approved.record.recordId) => options.nextRecord?.recordId === recordId ? options.nextRecord : { ...approved.record, recordId };
   const workbooks = createWorkbookLibraryService({ repository: database.authority.workbooks, clock, sync: unexpectedWorkbookSync });
   const runWorkbooks = createRunWorkbookService({ database, clock });
   const reference = options.reference === undefined ? undefined : workbooks.create({ name: "Badge list", themes: [], hasFormulas: false, sheets: [{
@@ -176,7 +209,7 @@ function memberExecution({ h, stores, state, filing }: Awaited<ReturnType<typeof
           state.providerCalls++;
           const request = schemaBoundValueSchema(OcrApprovalReadRequestSchema, deriveSchemaHash(OcrApprovalReadRequestSchema, "output")).parse(_request.payload).value;
           assert.equal(request.kind, "record");
-          const record = { ...approved.record, recordId: request.kind === "record" ? request.recordId : approved.record.recordId };
+          const record = recordFor(request.recordId);
           return { response: { state: "produced", value: { schemaHash: deriveSchemaHash(OcrApprovalReadResultSchema, "output"), value: { state: "record", record } } },
             evidence: { summary: "Synthetic isolated approved member", capturedAt: IsoInstantSchema.parse(clock.now().toISOString()), providerRequestId: options.requestId } };
         } },
@@ -186,6 +219,21 @@ function memberExecution({ h, stores, state, filing }: Awaited<ReturnType<typeof
       },
     } }) } });
   return { execution, workbooks, reference };
+}
+
+function stopDuringImport({ h: { authority: { database, clock } }, filing }: Awaited<ReturnType<typeof openMember>>,
+  { kernel }: ReturnType<typeof memberExecution>["execution"], runId: string) {
+  let stopped = false;
+  filing.next.page = { get lostClick() {
+    if (!stopped) {
+      stopped = true;
+      const run = database.authority.runs.get(runId);
+      assert.ok(run);
+      assert.equal(kernel.execute({ commandId: randomUUID(), family: "run", type: "cancel", source: "run-detail", requestedBy: "local-operator",
+        requestedAt: clock.now().toISOString(), target: { runId, expectedVersion: run.version } }).state, "applied");
+    }
+    return true;
+  } };
 }
 
 async function memberFixture(world: ReturnType<typeof createRunExecutorTestWorld>, options: SaveOptions = {}) {
@@ -202,6 +250,7 @@ async function memberFixture(world: ReturnType<typeof createRunExecutorTestWorld
     ...(options.stepOmissions === undefined ? {} : { stepOmissions: options.stepOmissions,
       selectedStepKeys: contactSaveMember.descriptor.timeline.map(step => step.key)
         .filter(key => !options.stepOmissions?.some(omission => omission.step === key)) }) });
+  if (options.stopDuringFiling === true) stopDuringImport(opened, execution, run.envelope.runId);
   const signal = new AbortController();
   let settled = false;
   const running = execution.execute(run, signal.signal).finally(() => { settled = true; });

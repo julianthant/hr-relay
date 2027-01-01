@@ -1,9 +1,11 @@
 import { z } from "zod";
 import { DryRunWriteSafetyCountsSchema } from "../../../../models/trust/dry-run-scenario.js";
-import { BrowserSystemIdSchema, ItemIdSchema, RunIdSchema, WorkflowIdSchema, WriteIntentIdSchema } from "../../../../rules/identity/ids.js";
+import { BrowserSystemIdSchema, ItemIdSchema, RunIdSchema, TaskIdSchema, WorkflowIdSchema, WriteIntentIdSchema } from "../../../../rules/identity/ids.js";
 import { canonicalJsonStringify } from "../../../../rules/validation/canonical-json.js";
 import { authenticateParkedWriteRecheck } from "../../../../rules/write-safety/parked-resolution.js";
 import { IdempotencyKeySchema, WriteAttemptRecordSchema, WriteIntentRecordSchema, type WriteIntentRecord } from "../../../../rules/write-safety/write-safety.js";
+import { RuntimeLifetimeLock } from "../../admission/lifetime-lock.js";
+import { readListedWrite } from "../subject-writes.js";
 import { CountRowSchema } from "../authority-connection.js";
 import type { AuthorityRepositories } from "../authority-repositories.js";
 import {
@@ -53,7 +55,6 @@ function fenceAttempt(connection: WriteIntentConnection, input: unknown) {
   });
 }
 
-/** The re-fence's permanent fields, generation, version and binding proof against the stored intent. */
 function assertRefenceAdvance(current: ReturnType<typeof applyWriteTransition>["intent"], intent: AttemptingIntent): void {
   if (intent.generation !== current.generation + 1) {
     throw new Error(`re-fence of ${intent.writeIntentId} must advance generation ${String(current.generation)} by exactly one, not to ${String(intent.generation)}`);
@@ -138,6 +139,22 @@ function parkRecheck(connection: WriteIntentConnection, input: unknown) {
   });
 }
 
+function withdrawAbsence(connection: WriteIntentConnection, input: unknown, lock: RuntimeLifetimeLock) {
+  if (!(lock instanceof RuntimeLifetimeLock)) throw new Error("crash-recovery-lock-required");
+  lock.assertHeld();
+  const request = WriteIntentParkRequestSchema.parse(input);
+  return connection.withAuthorityTransaction(() => {
+    const next = connection.writeRows.transitionWrite(request.writeIntentId, { generation: request.generation, version: request.expectedVersion },
+      { type: "withdraw-absence" });
+    if (next.intent.status !== "retryable") throw new Error("write-absence-withdrawal-retryable-intent-required");
+    const { settlement: _settlement, resolvedAt: _resolvedAt, resolution: _resolution, ...base } = next.intent;
+    const intent = WriteIntentRecordSchema.parse({ ...base, status: next.status, parkedCode: request.code, message: request.message,
+      authorityReason: request.authorityReason, version: base.version + 1, updatedAt: request.now });
+    connection.writeRows.replaceIntent(intent);
+    return intent;
+  });
+}
+
 function parkAttempt(connection: WriteIntentConnection, input: unknown) {
   const request = WriteIntentParkRequestSchema.parse(input);
   return connection.withAuthorityTransaction(() => {
@@ -199,13 +216,17 @@ function listAttemptingByItem(connection: WriteIntentConnection, input: unknown)
   }));
 }
 
-function listByRun(connection: WriteIntentConnection, runId: string) {
-  const rows = connection.prepare(`
-            SELECT * FROM write_intents
-            WHERE json_extract(payload_json, '$.runId') = ?
-            ORDER BY created_at, id
-          `).all(RunIdSchema.parse(runId));
-  return Object.freeze(rows.map((row) => connection.parseNativeRow("write_intents",row,WriteIntentRecordSchema)));
+function listWriteIntents(connection: WriteIntentConnection, where: string, values: readonly string[], options?: { protectRead: boolean; useStatusIndex?: boolean }) {
+  const index = options?.useStatusIndex ? " INDEXED BY write_intents_status_idx" : "";
+  const rows = connection.prepare(`SELECT * FROM write_intents${index} WHERE ${where} ORDER BY created_at, id`).all(...values);
+  return Object.freeze(rows.map(row => readListedWrite(row, options?.protectRead === true, () => connection.parseNativeRow("write_intents", row, WriteIntentRecordSchema))));
+}
+
+function listUnresolved(connection: WriteIntentConnection) {
+  return listWriteIntents(connection, "status IN ('attempting', ?)", ["parked"], { protectRead: true }).map(intent => {
+    if (intent.status !== "attempting" && intent.status !== "parked") throw new Error("unresolved intent index disagrees with its record");
+    return intent;
+  });
 }
 
 function countDryRunEvidenceByRun(connection: WriteIntentConnection, runId: string) {
@@ -247,6 +268,7 @@ function createWriteIntentRepository(connection: WriteIntentConnection): WriteRe
     refenceRetryable: (input: unknown) => refenceRetryable(connection, input),
     requestRecheck: (input: unknown) => requestRecheck(connection, input),
     parkRecheck: (input: unknown) => parkRecheck(connection, input),
+    withdrawAbsence: (input: unknown, lock: RuntimeLifetimeLock) => withdrawAbsence(connection, input, lock),
     parkAttempt: (input: unknown) => parkAttempt(connection, input),
     settleRetryable: (input: unknown) => settleRetryable(connection, input),
     get: (writeIntentId: string) => connection.readRecord("write_intents", writeIntentId, WriteIntentRecordSchema),
@@ -255,7 +277,14 @@ function createWriteIntentRepository(connection: WriteIntentConnection): WriteRe
       IdempotencyKeySchema.parse(idempotencyKey),
     ),
     listAttemptingByItem: (input: unknown) => listAttemptingByItem(connection, input),
-    listByRun: (runId: string) => listByRun(connection, runId),
+    listBySystem: (system: string, settlement: "settled" | "unresolved" | "recorded", taskId?: string) => listWriteIntents(connection, {
+      settled: "system = ? AND status IN ('committed', 'observed-present')", unresolved: "system = ? AND status IN ('attempting', 'parked')",
+      recorded: "system = ?",
+    }[settlement] + (taskId === undefined ? "" : " AND json_extract(payload_json, '$.taskId') = ?"),
+    [BrowserSystemIdSchema.parse(system), ...(taskId === undefined ? [] : [TaskIdSchema.parse(taskId)])],
+    { protectRead: settlement !== "settled", useStatusIndex: settlement === "unresolved" && taskId !== undefined }),
+    listByRun: (runId: string) => listWriteIntents(connection, "json_extract(payload_json, '$.runId') = ?", [RunIdSchema.parse(runId)]),
+    listUnresolved: () => listUnresolved(connection),
     countDryRunEvidenceByRun: (runId: string) => countDryRunEvidenceByRun(connection, runId),
   });
 }

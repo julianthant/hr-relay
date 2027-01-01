@@ -1,9 +1,10 @@
 import type { ActivityPopulationBrowseResult, ActivityPopulationSelection } from "../../models/dashboard/activity.js";
 import { activityWorkflowLabel } from "../../rules/activity/activity-stats.js";
-import { UNAVAILABLE_WORKFLOW_LABEL } from "../../models/dashboard/projection.js";
-import { ERROR_CATALOG } from "../../models/failures/error-catalog.js";
+import { isTerminalQueueStatus, UNAVAILABLE_WORKFLOW_LABEL, type QueueSurfaceWire } from "../../models/dashboard/projection.js";
+import { ERROR_CATALOG, ErrorCatalogCodeSchema } from "../../models/failures/error-catalog.js";
 import { DashboardClientError } from "../client/errors.js";
 import type { ActivityDrilldownData, ActivityRunRecord } from "../surfaces/activity/activity-drilldown-model.js";
+import type { RunSummary } from "../surfaces/run-detail/data/run-data-model.js";
 import { readWorkflowSource, storedRunWorkflowSource, type WorkflowSourcePolicy } from "../app/workflow-sources.js";
 import { readRunLogs } from "./run-log-adapter.js";
 import { projectRunLogs } from "./run-wiring-adapter.js";
@@ -16,10 +17,25 @@ export function refused(): DashboardClientError {
   return new DashboardClientError({ kind: "protocol", code: "ACTIVITY_SNAPSHOT_STALE_OR_SELECTION_MISMATCH", message: ERROR_CATALOG.ACTIVITY_SNAPSHOT_STALE_OR_SELECTION_MISMATCH.text });
 }
 
+export function activityFailureText(error: unknown): string {
+  const code = ErrorCatalogCodeSchema.safeParse(error instanceof DashboardClientError ? error.code : undefined);
+  return ERROR_CATALOG[code.success ? code.data : "DASHBOARD_READ_FAILED"].text;
+}
+
+export function browseFailure(error: unknown): ActivityDrilldownData {
+  const outsideResult = error instanceof DashboardClientError && error.code === "ACTIVITY_POPULATION_PAGE_UNAVAILABLE";
+  return { state: "unavailable", reason: activityFailureText(error), ...(outsideResult ? { outsideResult } : {}) };
+}
+
 interface ActivityBrowseRead {
   readonly selection: ActivityPopulationSelection;
   readonly result: ActivityPopulationBrowseResult;
   readonly sources: WorkflowSourcePolicy;
+}
+
+function browseSummary({ facts, status }: QueueSurfaceWire, workflowUnavailable: boolean): RunSummary {
+  const ended = isTerminalQueueStatus(status);
+  return facts.state === "present" ? { facts: facts.value, ended } : { facts: [], factsUnavailable: workflowUnavailable, ended };
 }
 
 export async function projectActivityBrowse(client: ActivityBrowseClient, { selection, result, sources }: ActivityBrowseRead, signal: AbortSignal): Promise<ActivityDrilldownData> {
@@ -37,7 +53,7 @@ export async function projectActivityBrowse(client: ActivityBrowseClient, { sele
     const metadata = { ...runRecord(selected, selection),
       ...(source === "unavailable" ? { workflowLabel: UNAVAILABLE_WORKFLOW_LABEL } : {}) };
     const logs = await readRunLogs(client, { row, workflowLabel: metadata.workflowLabel }, signal);
-    run = { ...metadata, ...projectRunLogs(logs, client) };
+    run = { ...metadata, summary: browseSummary(row, source === "unavailable"), ...projectRunLogs(logs, client) };
   }
   const workflowId = result.identity.browse.workflow;
   const registration = selection.report.workflows.find(row => row.workflowId === workflowId)?.registration;

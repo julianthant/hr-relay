@@ -14,22 +14,14 @@ export const SCENARIO_READY_PREFIX = "scenario-host-ready ";
 
 export type PreviewScenario = keyof typeof seedScenarios;
 
-const ReadySchema = z.strictObject({ port: z.number().int().positive(), proof: z.string().min(1) });
+const ReadySchema = z.strictObject({ port: z.number().int().positive() });
 const HOST = fileURLToPath(new URL("./scenario-host.ts", import.meta.url));
 const READY_MS = 90_000;
-
-/** The resume proof each scenario server issued; the browser stores it so the page opens signed in. */
-const resumeProofs = new WeakMap<SeededServer, string>();
-
-export function scenarioResumeProof(server: SeededServer): string | undefined {
-  return resumeProofs.get(server);
-}
 
 function noLifecycle(scenario: string): never {
   throw new Error(`scenario ${scenario} holds archive rows only; live runs need the live-lifecycle scenario`);
 }
 
-/** Starts the real backend over one seeded preview scenario and serves the built dashboard from it. */
 export async function startScenarioServer(scenario: PreviewScenario): Promise<SeededServer> {
   const directory = realpathSync(mkdtempSync(join(tmpdir(), "relay-smoke-scenario-")));
   const host = spawn(process.execPath, ["--conditions=development", "--import", "tsx", HOST, scenario, directory], {
@@ -58,7 +50,6 @@ export async function startScenarioServer(scenario: PreviewScenario): Promise<Se
       get drive(): never { return noLifecycle(scenario); },
       close: stop,
     });
-    resumeProofs.set(server, ready.proof);
     return server;
   } catch (error) {
     await stop();

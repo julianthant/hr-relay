@@ -51,6 +51,7 @@ import { singleAppliedRunId } from "../../support/fixtures/operator-command-fixt
 import { testRunLifecycle, testRunService, testWorkerPorts } from "../../support/fixtures/run-lifecycle-fixtures.js";
 import { sequentialIdFactory } from "../../support/fixtures/phase1f-run-fixtures.js";
 import { duoCeremonyGatesOver } from "../../support/helpers/duo-ceremony-fixtures.js";
+import { assertMismatchedRunRefusesRowChoices } from "../../support/helpers/backend/mismatched-row-choice.js";
 import { unexpectedWorkbookSync } from "../../support/helpers/backend/workbook-sync.js";
 import { importWorkbook } from "../../../src/rules/spreadsheets/workbook-io.js";
 import { CRM_DOCUMENT_RECORDS_FIXTURE, crmDocumentWorkbookFixture } from "../../support/fixtures/crm-doc-download.js";
@@ -383,13 +384,11 @@ async function runCrm(mode: "complete" | "ambiguous" | "stale-choice" | "missing
       assert.equal(result.state, "parked-gate"); assert.equal(downloads, 0);
       const parked = f.db.authority.runs.get(runId); assert.ok(parked);
       const choices = buildRunWorkbookSection(f.db.authority, parked).referenceChoices; assert.equal(choices?.length, 2); assert.ok(choices);
-      const assertChoiceTables = () => {
-        for (const choice of choices) {
-          const table = choice.resolution.state === "available" ? choice.resolution.decision?.options[0]?.input : undefined;
-          assert.ok(table?.kind === "candidate" && table.table.typed?.label === "Enter row number" && table.table.rows.every(row => row.rowNumber !== undefined), "each ambiguous pick serves a typed row number");
-        }
-      };
-      assertChoiceTables();
+      choices.forEach(choice => {
+        const table = choice.resolution.state === "available" ? choice.resolution.decision?.options[0]?.input : undefined;
+        assert.ok(table?.kind === "candidate" && table.table.typed?.label === "Enter row number" && table.table.rows.every(row => row.rowNumber !== undefined), "each ambiguous pick serves a typed row number");
+      });
+      assertMismatchedRunRefusesRowChoices({ database: h.database, kernel: h.kernel, clock: f.clock }, descriptor, parked);
       const checkpoint = f.db.authority.runCheckpoints.latest(descriptor.id, entry.itemId, "document-rows"); assert.ok(checkpoint);
       const rows = ReadCrmDocumentRows.output.parse(checkpoint.output.value);
       const attempted = CrmDocumentRowChoiceSchema.parse({ ...rows, decision: "selected", state: "resolved", people: rows.people.map(person => {

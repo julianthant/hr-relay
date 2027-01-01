@@ -239,7 +239,8 @@ it("reports degraded when the host cannot hold the first publication admitted by
   const opened = host.readModel.open("lifecycle", AbortSignal.timeout(5_000));
   let steps = 0;
   while (replica.step() && steps < 50) steps += 1;
-  expect(frames.at(-1)).toEqual({ state: "degraded" });
+  const detail: unknown = expect.stringMatching(/^Error/u);
+  expect(frames.at(-1)).toEqual({ state: "degraded", cause: { detail } });
   expect(frames.filter(({ state }) => state === "rebuilding")).toHaveLength(0);
   await expect(opened).rejects.toMatchObject({ code: "DASHBOARD_READ_MODEL_UNAVAILABLE" });
 });
@@ -263,7 +264,7 @@ it("degrades a rebuild whose source stays more than a page ahead past the deadli
   }
   now = 120_000;
   expect(replica.step()).toBe(false);
-  expect(frames).toEqual([{ state: "degraded" }]);
+  expect(frames).toEqual([{ state: "degraded", cause: { detail: "rebuild-deadline-exceeded" } }]);
   await expect(opened).rejects.toMatchObject({ name: "DashboardReadModelError", code: "DASHBOARD_READ_MODEL_UNAVAILABLE" });
 });
 

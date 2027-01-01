@@ -1,5 +1,5 @@
 import type { RunRecord } from "../../../models/run/record.js";
-import type { RerunPlanRefusalCode } from "../../../models/run/rerun.js";
+import type { RerunPlanRefusalCode, RerunSource } from "../../../models/run/rerun.js";
 import { onboardingI9LookupClassification, OnboardingReadI9Lookup } from "../../../models/workflows/onboarding/read-i9-lookup.js";
 import type { AuthorityRepositories } from "../../storage/sqlite/authority-repositories.js";
 import { validateNativeLifecycleRequest } from "../../storage/sqlite/native-lifecycle-request.js";
@@ -52,6 +52,13 @@ export function isSupersededOnboardingLookupFailure(repositories: AuthorityRepos
   const { workflow, runId } = run.envelope;
   return repositories.runs.listByWorkflow(workflow).some(({ envelope }) => namesSource(envelope, runId))
     || deletedSuccessor(repositories, run);
+}
+
+export function requireRerunSource(repositories: AuthorityRepositories, { runId }: RerunSource): RunRecord {
+  if (repositories.deletedRuns.get(runId) !== undefined) throw new RerunRefusedError("target-deleted", "Rerun source was deleted");
+  const run = repositories.runs.get(runId);
+  if (run === undefined) throw new RerunRefusedError("target-not-found", "Rerun source does not exist");
+  return run;
 }
 
 export function validateRerunSourcePlan(repositories: AuthorityRepositories, run: RunRecord) {

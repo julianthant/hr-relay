@@ -4,6 +4,7 @@ import { z } from "zod";
 import { isDirectExecution } from "./scope-files.js";
 
 export const NATIVE_FILES: readonly string[] = [
+  "tests/electron/forced-stop.integration.test.ts",
   "tests/electron/main.integration.test.ts",
   "tests/workflows/emergency-contact/workflow.member-retry.crash.integration.test.ts",
   "tests/backend/app/composition/dashboard/profile-session-routes.duo-reenrol.macos-native.integration.test.ts",
@@ -19,6 +20,7 @@ export const NATIVE_FILES: readonly string[] = [
   "tests/backend/storage/windows-private-path.windows-native.integration.test.ts",
   "tests/backend/storage/sqlite/profile-local-databases.windows-native.integration.test.ts",
   "tests/backend/storage/maintenance/account-deletion.integration.test.ts",
+  "tests/backend/storage/maintenance/account-deletion.login-free.integration.test.ts",
   "tests/backend/app/composition/storage-compose.clean-shutdown.integration.test.ts",
   "tests/backend/app/composition/storage-compose.startup-repair.integration.test.ts",
   "tests/backend/app/composition/worker/artifact-output.integration.test.ts",
@@ -84,7 +86,7 @@ export const SERIAL_STORAGE_FILES: readonly string[] = [
   "tests/scripts/profiles/seed-copy.integration.test.ts",
 ];
 
-export const LINUX_NATIVE_FILES: readonly string[] = [
+const linuxNativeBackendFiles: readonly string[] = [
   "tests/backend/app/composition/storage-compose.predecessor-logout.integration.test.ts",
   "tests/backend/storage/maintenance/protected-settings-upgrade.integration.test.ts",
   "tests/backend/app/composition/storage-compose.clean-shutdown.integration.test.ts",
@@ -113,6 +115,8 @@ export const LINUX_NATIVE_FILES: readonly string[] = [
   "tests/backend/storage/sqlite/readonly-authority-snapshot.integration.test.ts",
   "tests/backend/storage/maintenance/fixed-layout.test.ts",
 ];
+
+export const LINUX_NATIVE_FILES: readonly string[] = [...linuxNativeBackendFiles, "tests/electron/forced-stop.integration.test.ts"];
 
 const ciProjectSchema = z.enum(["unit", "integration", "architecture"]);
 const ciRunnerSchema = z.enum(["ubuntu", "native", "serial", "storage", "windows"]);
@@ -170,7 +174,7 @@ export function selectCiFiles(listing: readonly string[], project: CiProject, ru
   return bin.filter(file => projectOf(file) === project && selected.includes(file));
 }
 
-export function readVitestListing(listing: string, root: string): string[] {
+function readVitestListing(listing: string, root: string): string[] {
   try {
     return vitestListingSchema.parse(JSON.parse(readFileSync(listing, "utf8"))).map(({ file }) => {
       const path = relative(root, file).replaceAll("\\", "/");
@@ -198,6 +202,17 @@ export function durationsFromReports(reports: readonly unknown[]): Record<string
   return Object.fromEntries([...slowest].sort(([a], [b]) => a.localeCompare(b)));
 }
 
+function readDurations(path: string) {
+  return ciDurationsSchema.parse(JSON.parse(readFileSync(path, "utf8")));
+}
+
+function mergeDurations(times: CiDurations, output: string) {
+  const merged = { ...readDurations(DURATIONS_PATH), ...times };
+  writeFileSync(output, JSON.stringify(Object.fromEntries(Object.entries(merged)
+    .filter(([file]) => statSync(file, { throwIfNoEntry: false })?.isFile())
+    .sort(([a], [b]) => a.localeCompare(b))), null, 2) + "\n");
+}
+
 if (isDirectExecution(import.meta.url)) {
   const [command, ...args] = process.argv.slice(2);
   if (command === "compact-report") {
@@ -206,21 +221,21 @@ if (isDirectExecution(import.meta.url)) {
     const temp = `${file}.tmp`;
     writeFileSync(temp, JSON.stringify(timings) + "\n");
     renameSync(temp, file);
+  } else if (command === "merge-times") {
+    const [input, output] = z.tuple([z.string().min(1), z.string().min(1)]).parse(args);
+    mergeDurations(readDurations(input), output);
   } else if (command === "durations") {
     const dir = args[0] ?? ".";
     const reports = readdirSync(dir, { recursive: true, encoding: "utf8" }).filter(file => file.endsWith(".json"))
       .map(file => JSON.parse(readFileSync(join(dir, file), "utf8")) as unknown);
-    const merged = { ...ciDurationsSchema.parse(JSON.parse(readFileSync(DURATIONS_PATH, "utf8"))), ...durationsFromReports(reports) };
-    writeFileSync(DURATIONS_PATH, JSON.stringify(Object.fromEntries(Object.entries(merged)
-      .filter(([file]) => statSync(file, { throwIfNoEntry: false })?.isFile())
-      .sort(([a], [b]) => a.localeCompare(b))), null, 2) + "\n");
+    mergeDurations(durationsFromReports(reports), DURATIONS_PATH);
   } else if (command === "select") {
     const [project, runner, listing, slice, ...checked] = z.tuple([ciProjectSchema, ciRunnerSchema, z.string().min(1), z.string()])
       .rest(z.string().startsWith("tests/architecture/").endsWith(".test.ts")).parse(args);
     if (!/^\d+\/\d+$/u.test(slice)) throw new Error(`Invalid CI slice: ${slice}`);
     const [job, jobs] = slice.split("/").map(Number);
     const listed = readVitestListing(listing, process.cwd());
-    const durations = ciDurationsSchema.parse(JSON.parse(readFileSync(DURATIONS_PATH, "utf8")));
+    const durations = readDurations(DURATIONS_PATH);
     const missing = checked.find(file => !listed.includes(file));
     if (missing) throw new Error(`Checked guard missing from architecture listing: ${missing}`);
     const remaining = listed.filter(file => !checked.includes(file));

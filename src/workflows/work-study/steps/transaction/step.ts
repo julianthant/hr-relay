@@ -56,12 +56,11 @@ export const TRANSACTION_STEP = Object.freeze({
   } as const,
 });
 
-const TransactionResultSchema = z.union([
+export const TransactionResultSchema = z.union([
   WorkStudyResultSchema,
   OmittedStepResultArmSchema.extend({ step: z.literal(TRANSACTION_STEP.key), plan: WorkStudyResultSchema.shape.plan.optional() }),
 ]);
 
-/** What the operator is told per person: filed by this run, or already filed for this date and not filed again. */
 const WORK_STUDY_DISPOSITION_STATE = { committed: "saved", "already-present": "already-filed" } as const;
 
 const saveEntry = defineStepEntries(TRANSACTION_STEP).transaction(SAVE_NODE, {

@@ -1,3 +1,4 @@
+import { WriteFixturePrepare, WriteFixtureCommit, WRITE_FIXTURE_EID } from "../../../support/fixtures/write-sequencer-contracts.js";
 import { plan1Contract } from "../../../support/fixtures/plan1-operation-workflows.js";
 import { z } from "zod";
 import { defineCanonicalInput } from "../../../../src/models/workflow/canonical-input.js";
@@ -40,24 +41,27 @@ export function descriptorMeta(id: string, code: string) {
   } as const;
 }
 
-const gateBranchFlow = flow(ControlInput)
-  .branch("route", {
-    dependsOn: [],
-    choose: ({ input }) => input.route,
-    cases: { left: ["left-gate"], right: ["right-gate"] },
-  })
-  .gate("left-gate", {
-    dependsOn: ["route"],
-    label: "Left approval",
-    resolvedBy: "operator",
-    result: GateResultSchema,
-  })
-  .gate("right-gate", {
-    dependsOn: ["route"],
-    label: "Right approval",
-    resolvedBy: "operator",
-    result: GateResultSchema,
-  })
+function gateBranch(right: readonly string[]) {
+  return flow(ControlInput)
+    .branch("route", {
+      dependsOn: [],
+      choose: ({ input }) => input.route,
+      cases: { left: ["left-gate"], right },
+    })
+    .gate("left-gate", {
+      dependsOn: ["route"],
+      label: "Left approval",
+      resolvedBy: "operator",
+      result: GateResultSchema,
+    })
+    .gate("right-gate", {
+      dependsOn: ["route"],
+      label: "Right approval",
+      resolvedBy: "operator",
+      result: GateResultSchema,
+    });
+}
+const gateBranchFlow = gateBranch(["right-gate"])
   .build({
     schema: z.strictObject({ route: z.enum(["left", "right"]) }),
     dependsOn: [],
@@ -67,6 +71,24 @@ const gateBranchFlow = flow(ControlInput)
 export const gateBranchDescriptor = defineWorkflowDescriptor({
   ...descriptorMeta("control-gate-branch", "cg"),
   flow: gateBranchFlow,
+});
+
+export const transactionGateBranchDescriptor = defineWorkflowDescriptor({
+  ...descriptorMeta("control-transaction-gate-branch", "ctg"),
+  flow: gateBranch(["right-gate", "right-transaction"])
+    .transaction("right-transaction", {
+      dependsOn: ["right-gate"],
+      prepare: { uses: WriteFixturePrepare, bind: () => ({ eid: WRITE_FIXTURE_EID }) },
+      commit: { uses: WriteFixtureCommit, bind: () => ({ eid: WRITE_FIXTURE_EID }) },
+      dryRun: "stop-after-prepare",
+      probePolicy: "always",
+      probeToFenceMaxMs: 45_000,
+    })
+    .build({
+      schema: z.strictObject({ route: z.enum(["left", "right"]) }),
+      dependsOn: [],
+      derive: ({ input }) => ({ route: input.route }),
+    }),
 });
 
 const settledParallelFlow = flow(ControlInput)

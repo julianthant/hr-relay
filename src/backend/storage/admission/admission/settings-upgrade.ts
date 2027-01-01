@@ -26,14 +26,14 @@ async function qualifyStoppedProtectedSettingsUpgrade(self: RuntimeAdmission, in
   assertStoppedProtectedSettingsUpgrade(self);
   const { closure, backupManifestPath, operation, clock, processLockRoot } = input;
   const { assertStoppedBackupClosure } = await import("../../maintenance/profile-inventory.js");
-  const { verifyStoppedBackupManifestAtPath } = await import("../../sqlite/backup-service.js");
-  const { AuthorityDatabase } = await import("../../sqlite/authority-database.js");
+  const { verifyStoppedBackupManifestAtPath } = await import("../../sqlite/stopped-backup-verification.js");
+  const { stoppedUpgradeInspection } = await import("../../sqlite/authority-database/stopped-upgrade-inspection.js");
   const assertCurrent = (): Qualified => {
     assertStoppedProtectedSettingsUpgrade(self);
     self.machine.assertOfflineMaintenance(operation);
     assertStoppedBackupClosure(closure, self, operation);
     const backup = verifyStoppedBackupManifestAtPath(self, backupManifestPath).manifest;
-    const source = AuthorityDatabase.stopped.inspectStoppedUpgrade({ admission: self, path: join(recordOf(self).stateRoot, "state.db"), processLockRoot, clock });
+    const source = stoppedUpgradeInspection.inspectStoppedUpgrade({ admission: self, path: join(recordOf(self).stateRoot, "state.db"), processLockRoot, clock });
     if (backup.schemaVersion !== source.schemaVersion || backup.authorityGeneration !== source.authorityGeneration
       || backup.authorityContentFingerprint !== source.authorityContentFingerprint) throw new Error("protected-settings-upgrade-backup-mismatch");
     return { sourceFingerprint: source.authorityContentFingerprint, backupSha256: backup.sha256 };
@@ -59,7 +59,7 @@ function evidenceSchemaMac(self: RuntimeAdmission, statement: Omit<z.infer<typeo
   if (root === undefined) throw new Error("evidence-schema-conversion-installation-required");
   for (let parent = recordOf(root).profileParent; parent !== undefined; parent = recordOf(root).profileParent) root = parent;
   if (recordOf(root).scope !== "installation") throw new Error("evidence-schema-conversion-machine-required");
-  const pepper = readPrivateFile(join(recordOf(root).stateRoot, "machine", "profile-pepper"), { label: "lock", maxBytes: 32 });
+  const pepper = readPrivateFile(join(recordOf(root).stateRoot, "machine", "authority-seal-key"), { label: "lock", maxBytes: 32 });
   if (pepper === undefined || pepper.bytes.length !== 32) throw new Error("evidence-schema-conversion-key-required");
   return createHmac("sha256", pepper.bytes).update(`relay:evidence-schema-conversion-seal:v1\0${canonicalJsonStringify(statement)}`).digest();
 }

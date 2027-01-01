@@ -34,3 +34,10 @@ it("selects the dashboard checkpoint test when a module its started script impor
 
   expect(plan.shards.flat()).toContain(checkpointTest);
 });
+
+it("keeps the completed-recheck cases in a coder push that changes the write input rebuild", () => {
+  const { base, head } = commitChanging("src/backend/runtime/writes/write-input-rebuild.ts");
+  const plan = createAffectedTestsPlanner(process.cwd(), new Set())(base, head, 2);
+
+  expect(plan.shards.flat()).toContain("tests/backend/runtime/execution/run-executor.completed-recheck.integration.test.ts");
+});

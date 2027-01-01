@@ -11,6 +11,7 @@ import { serveNotificationList, streamingRunPanel } from "./serve-run-panel.js";
 import { createFixtureBff } from "./fixture-bff.js";
 import { ActorIdSchema, ErrorCodeSchema, RunIdSchema } from "../../../../src/rules/identity/ids.js";
 import { LocalDateSchema } from "../../../../src/rules/identity/ids.js";
+import type { PersonPreferencesOwner } from "../../../../src/dashboard/state/person-preferences-model.js";
 import type { NotificationDestination } from "../../../../src/dashboard/surfaces/notifications/notifications-view-model.js";
 import { WorkflowBootstrapPrimitiveSchema } from "../../../../src/models/dashboard/bootstrap.js";
 import { RunDetailWireSchema } from "../../../../src/models/dashboard/run-detail.js";
@@ -18,21 +19,14 @@ import { QueueSurfaceWireSchema } from "../../../../src/models/dashboard/project
 import { notificationTargetRow } from "../../fixtures/dashboard/notification-target-row.js";
 import { loadLazyPages } from "./lazy-pages.js";
 
-export function rowAction(title: string, label: string): HTMLButtonElement {
-  const row = [...document.querySelectorAll<HTMLElement>("li.notice-row")].find(item => item.querySelector(".notice-title")?.textContent === title);
-  assert(row, title);
-  const found = row.querySelector<HTMLButtonElement>(`button[aria-label="${label}"]`);
-  assert(found, label);
-  return found;
-}
-
 type Intercept = (path: string, respond: () => Promise<Response>, init?: RequestInit) => Promise<Response>;
 
-async function editSettings() {
+async function editSettings(beforeEdit?: () => void) {
   await loadLazyPages();
   const input = document.querySelector<HTMLInputElement>('[data-settings-path="annualDates.FY2027.jobEndDate"] input[type="date"]');
   assert(input);
   const value = input.value === "2027-06-29" ? "2027-06-28" : "2027-06-29";
+  beforeEdit?.();
   await act(async () => {
     Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")?.set?.call(input, value);
     input.dispatchEvent(new Event("input", { bubbles: true }));
@@ -89,7 +83,7 @@ function inboxClient(requested: RequestTarget, missing: boolean, mixed: boolean,
   return { client, reads, refreshInbox, refuseInboxStatus };
 }
 
-export function notificationMounts(createHost: () => { host: HTMLElement; root: Root }) {
+export function notificationMounts(createHost: () => { host: HTMLElement; root: Root }, beforeSettingsEdit?: () => void, previewPreferences?: PersonPreferencesOwner) {
   const requested: RequestTarget = {};
   async function mountInbox(missing: boolean, mixed: boolean, view?: Readonly<Record<string, string>> | "settings", intercept?: Intercept) {
     const sources: WorkflowSourcePolicy = PRODUCT_WORKFLOW_COMPOSITION.sources;
@@ -101,8 +95,9 @@ export function notificationMounts(createHost: () => { host: HTMLElement; root: 
       window.history.pushState({ hrDashboardRouteCursor: 1 }, "", `/?day=2026-08-02${query}`);
     }
     const { host, root } = createHost();
-    await act(async () => root.render(createElement(DashboardClientProvider, { client, children: createElement(DashboardApp, { workflowComposition: () => workflowComposition(sources) }) })));
-    const draft = view === "settings" ? await editSettings() : undefined;
+    const dashboard = { workflowComposition: () => workflowComposition(sources), ...(previewPreferences === undefined ? {} : { previewPreferences }) };
+    await act(async () => root.render(createElement(DashboardClientProvider, { client, children: createElement(DashboardApp, dashboard) })));
+    const draft = view === "settings" ? await editSettings(beforeSettingsEdit) : undefined;
     const bell = document.querySelector<HTMLButtonElement>('button[aria-label^="Notifications,"]');
     assert(bell);
     await act(async () => bell.click());

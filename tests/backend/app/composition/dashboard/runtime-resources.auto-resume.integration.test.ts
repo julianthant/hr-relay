@@ -10,18 +10,18 @@ import { requireLifecycleApplied, RunRecordService } from "../../../../../src/ba
 import { RunRecordSchema } from "../../../../../src/models/run/record.js";
 import { manualClock } from "../../../../../src/rules/time/clock.js";
 import { healthyRuntimePreflightRunners } from "../../../../support/fixtures/preflight-seams.js";
-import { BOUND_FIXTURE_SIGN_IN, createBoundProfileFixture } from "../../../../support/helpers/admission-fixture.js";
+import { createBoundProfileFixture } from "../../../../support/helpers/admission-fixture.js";
 import { runRecordOf } from "../../../../support/helpers/backend/dashboard-harness.js";
 import { personLookupDescriptor } from "../../../../support/helpers/registered-workflows.js";
 
-it("resumes shutdown and sign-out pauses when the signed-in dashboard starts", async () => {
+it("resumes only shutdown pauses when the signed-in dashboard starts", async () => {
   const f = await createBoundProfileFixture();
   const clock = manualClock(new Date("2026-10-21T12:00:00.000Z"));
   const runtime = composeProfileRuntime({ admission: f.machine, clock, hostFacts: { primaryDisplay: null } });
   let dashboard: Awaited<ReturnType<typeof composeDashboardRuntime>> | undefined;
   try {
     for (const name of ["package.json", "package-lock.json"]) copyFileSync(name, join(f.workspace, name));
-    const active = runtime.storage.session.signIn({ ...BOUND_FIXTURE_SIGN_IN, at: clock.now().toISOString() });
+    const active = runtime.storage.session.openInstallationPerson({ at: clock.now().toISOString() });
     assert.ok(active.state === "active");
     const { database } = runtime.storage.selectedContext(active.token);
     const config = database.authority.runtimeConfig.get(); assert.ok(config);
@@ -44,7 +44,7 @@ it("resumes shutdown and sign-out pauses when the signed-in dashboard starts", a
     for (const previous of paused) {
       const { runId } = previous.envelope;
       const current = database.authority.runs.get(runId); assert.ok(current);
-      if (previous.pause?.origin === "operator") {
+      if (previous.pause?.origin !== "shutdown") {
         assert.deepEqual(current, previous);
         assert.equal(database.authority.lifecycleJournal.findRunResume(runId), undefined);
       } else {

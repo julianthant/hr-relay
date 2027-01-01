@@ -21,7 +21,7 @@ import { manualClock } from "../../../../../src/rules/time/clock.js";
 import { healthyRuntimePreflightRunners } from "../../../../support/fixtures/preflight-seams.js";
 import { CONFIG_SNAPSHOT, HASH_A, NOW } from "../../../../support/fixtures/phase1c-contract-fixtures.js";
 import { QUEUED_RUN, sequentialIdFactory } from "../../../../support/fixtures/phase1f-run-fixtures.js";
-import { createBoundProfileFixture, createSyntheticProfileSession, finishProfileOnboarding, syntheticOnboardingDuo, releaseAdmissionFixtures, withFixtureUcpath } from "../../../../support/helpers/admission-fixture.js";
+import { createBoundProfileFixture, syntheticOnboardingDuo, releaseAdmissionFixtures } from "../../../../support/helpers/admission-fixture.js";
 import { createDashboardPortTestWorld } from "../../../../support/helpers/backend/dashboard-port-world.js";
 import { personLookupDescriptor } from "../../../../support/helpers/registered-workflows.js";
 
@@ -93,30 +93,23 @@ it("binds Clear and result to the confirmed person and epoch despite a shared cr
   const clock = manualClock(new Date(NOW));
   world.copyRuntimePackageFixture(fixture.workspace);
   let app: Awaited<ReturnType<typeof composeDashboardApplication>> | undefined;
-  const password = "disposable-fixture-password";
-  const seedPerson = async (email: string) => {
-    const owner = composeProfileRuntime({ admission: fixture.machine, clock, hostFacts: { primaryDisplay: null } });
+  const peer = await createBoundProfileFixture();
+  const seedPerson = async (source: typeof fixture) => {
+    const owner = composeProfileRuntime({ admission: source.machine, clock, hostFacts: { primaryDisplay: null } });
     try {
-      const active = owner.storage.session.signIn({ email, password, at: NOW });
+      const active = owner.storage.session.openInstallationPerson({ at: NOW });
       assert.equal(active.state, "active"); if (active.state !== "active") throw new Error("synthetic seed sign-in refused");
       const { database, admission } = owner.storage.selectedContext(active.token);
       const history = await seedHistory(database, admission);
       const lifecycle = new RunRecordService({ database, clock, ids: sequentialIdFactory(), publishQueued() {} });
       assert.equal(lifecycle.transition({ commandId: randomUUID(), runId: history.runId, expectedVersion: history.run.version,
         lifecycle: { state: "terminal", outcome: "discarded", endedAt: NOW } }).state, "applied");
-      return { ...history, databasePath: join(admission.stateRoot, "state.db") };
+      return { ...history, profileId: active.profileId, epoch: active.epoch, databasePath: join(admission.stateRoot, "state.db") };
     } finally { await owner.logout.close(); }
   };
   try {
-    const aHistory = await seedPerson("fixture@ucsd.edu");
-    createProfileRegistry(fixture.machine).advanceSession(null);
-    const setup = createSyntheticProfileSession({ admission: fixture.machine, machineRoot: fixture.machine.stateRoot, clock });
-    try {
-      const draft = setup.signUp(withFixtureUcpath({ firstName: "Synthetic", lastName: "Second", email: "second@ucsd.edu", password, createdAt: NOW }));
-      const active = await finishProfileOnboarding(setup, draft);
-      assert.equal(active.state, "active");
-    } finally { await setup.close(); }
-    const bHistory = await seedPerson("second@ucsd.edu");
+    const aHistory = await seedPerson(peer);
+    const bHistory = await seedPerson(fixture);
     createProfileRegistry(fixture.machine).advanceSession(null);
     app = await composeDashboardApplication({ admission: fixture.machine, lifetimeLock: fixture.lifetime, repoRoot: fixture.workspace,
       isolation: rebuildRuntimeIsolation, backendPortOverride: 0, frontendPortOverride: 0, clock, env: {},
@@ -132,14 +125,11 @@ it("binds Clear and result to the confirmed person and epoch despite a shared cr
     };
     const tab = () => createDashboardClient({ baseUrl: origin, fetchImpl: (url, init) => request(new URL(url).pathname, init) });
     const aTab = tab(), bTab = tab();
-    const a = await aTab.signInProfile({ email: "fixture@ucsd.edu", password });
-    assert.equal(a.state, "active"); if (a.state !== "active") throw new Error("A sign-in refused");
-    const confirmedA = ClearRunHistoryRequestSchema.parse({ commandId: randomUUID(), target: { profileId: a.profileId, epoch: a.epoch } });
-    const aCredential = sharedCredential;
-    assert.equal((await bTab.logOutProfile()).state, "signed-out");
-    const b = await bTab.signInProfile({ email: "second@ucsd.edu", password });
-    assert.equal(b.state, "active"); if (b.state !== "active") throw new Error("B sign-in refused");
-    assert.notEqual(a.profileId, b.profileId); assert.notEqual(sharedCredential, aCredential);
+    const confirmedA = ClearRunHistoryRequestSchema.parse({ commandId: randomUUID(), target: { profileId: aHistory.profileId, epoch: aHistory.epoch } });
+    const b = await bTab.readProfileSession();
+    assert.ok(b.state === "active");
+    assert.notEqual(aHistory.profileId, b.profileId);
+    assert.ok(sharedCredential);
     const snapshot = () => [aHistory, bHistory].map(history => {
       using raw = new DatabaseSync(history.databasePath, { readOnly: true });
       return { rows: ["runs", "diagnostic_snapshots", "diagnostic_files", "deleted_runs", "commands", "command_audits"].map(table => raw.prepare(`SELECT * FROM ${table} ORDER BY rowid`).all()),
@@ -158,11 +148,11 @@ it("binds Clear and result to the confirmed person and epoch despite a shared cr
     };
     await refuseWithoutEffects(confirmedA, "PROFILE_SESSION_STALE", 409);
     await refuseWithoutEffects({ commandId: randomUUID() }, "SCHEMA_INVALID", 400);
-    const confirmedB = ClearRunHistoryRequestSchema.parse({ commandId: randomUUID(), target: { profileId: b.profileId, epoch: b.epoch } });
-    assert.equal((await bTab.logOutProfile()).state, "signed-out");
-    const newerB = await bTab.signInProfile({ email: "second@ucsd.edu", password });
-    assert.equal(newerB.state, "active"); if (newerB.state !== "active") throw new Error("new B sign-in refused");
-    assert.equal(newerB.profileId, b.profileId); assert.ok(newerB.epoch > b.epoch);
+    const confirmedB = ClearRunHistoryRequestSchema.parse({ commandId: randomUUID(), target: { profileId: bHistory.profileId, epoch: bHistory.epoch } });
+    const newerB = await aTab.readProfileSession();
+    assert.ok(newerB.state === "active");
+    assert.equal(newerB.profileId, bHistory.profileId);
+    assert.ok(newerB.epoch > bHistory.epoch);
     await refuseWithoutEffects(confirmedB, "PROFILE_SESSION_STALE", 409);
     const bound = ClearRunHistoryRequestSchema.parse({ commandId: randomUUID(), target: { profileId: newerB.profileId, epoch: newerB.epoch } });
     const beforeA = snapshot()[0];
@@ -177,5 +167,9 @@ it("binds Clear and result to the confirmed person and epoch despite a shared cr
     assert.equal(bDb.prepare("SELECT count(*) AS n FROM runs WHERE id=?").get(bHistory.runId)?.n, 0);
     assert.equal(bDb.prepare("SELECT count(*) AS n FROM run_evidence WHERE id=?").get(bHistory.eventId)?.n, 0);
     assert.equal(bDb.prepare("SELECT count(*) AS n FROM diagnostic_snapshots WHERE id=?").get(bHistory.bundleId)?.n, 0);
-  } finally { await app?.stop(); await fixture.close(); }
+  } finally {
+    await app?.stop();
+    await peer.close();
+    await fixture.close();
+  }
 });

@@ -35,9 +35,9 @@ describe("workspace search wiring", () => {
     const data = buildWorkspaceSearchData(searchInput);
     assert.deepEqual(data.results, [
       { id: String(queued.runId), publicId: runDisplayId(queued.runId, queued.traceId), subject: queued.title, workflow: "Person Lookup", day: searchInput.day,
-        state: statusAccessibleName(dsStatusOf(queued.status)), destination: { kind: "run", runId: String(queued.runId), day: searchInput.day } },
+        state: statusAccessibleName(dsStatusOf(queued.status)), status: dsStatusOf(queued.status), destination: { kind: "run", runId: String(queued.runId), day: searchInput.day } },
       { id: String(running.runId), publicId: runDisplayId(running.runId, running.traceId), subject: running.title, workflow: "Person Lookup", day: searchInput.day,
-        state: statusAccessibleName(dsStatusOf(running.status)), destination: { kind: "run", runId: String(running.runId), day: searchInput.day } },
+        state: statusAccessibleName(dsStatusOf(running.status)), status: dsStatusOf(running.status), destination: { kind: "run", runId: String(running.runId), day: searchInput.day } },
     ]);
   });
 

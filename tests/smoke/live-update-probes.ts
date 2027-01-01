@@ -42,7 +42,7 @@ const seededRun = (key: string) => (server: SeededServer): string => {
 export const EVENTS: Record<RunEvent, { shows?: string; run(server: SeededServer): string; fire(server: SeededServer): string }> = {
   "run starting": { run: seededRun("queuedRun"), fire: server => server.drive.startQueuedRun() },
   "run starting, its row not yet reconciled": { run: seededRun("queuedRun"), fire: server => server.drive.startQueuedRunAheadOfItsRow() },
-  "step finishing": { run: seededRun("runningRun"), fire: server => server.drive.finishRunningStep() },
+  "step finishing": { shows: "2 of 4", run: seededRun("runningRun"), fire: server => server.drive.finishRunningStep() },
   "gate parking": { shows: PARKED, run: seededRun("runningRun"), fire: server => server.drive.parkRunningRunAtGate() },
 };
 

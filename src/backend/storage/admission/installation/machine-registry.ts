@@ -5,6 +5,7 @@ import type { ProfileRegistryDocument } from "../../../../models/profiles/profil
 import { canonicalJsonStringify } from "../../../../rules/validation/canonical-json.js";
 import type { PrivateFileLock } from "../../configuration/credential-safe-file.js";
 import { lstatMaybe } from "../process-root.js";
+import { readAccountDeletionIntent } from "./account-deletion-intent.js";
 import { fail, privateFile, readProfileEvidence } from "./control-files.js";
 import type { InstallationLocator } from "./locator-records.js";
 import { ProfilePublicationSchema, profileRegistryWitness, readProfilePublicationSource } from "./profile-registry-evidence.js";
@@ -79,7 +80,6 @@ function assertDraftAbort(document: ProfileRegistryDocument, intent: Extract<Pub
 
 function assertProtectedPublication(source: PublicationSource, locator: InstallationLocator, intent: Exclude<PublicationIntent, { kind: "profile" }>): void {
   const { document, path, witness } = source;
-  // Credential publication settles only through its captured owner, never a registry read.
   if (intent.installationId !== locator.installationId) fail("profile-publication-installation-mismatch");
   const prior = intent.kind === "draft-abort" ? undefined : intent.priorDocument;
   const next = intent.kind === "draft-abort" ? undefined : intent.document;
@@ -92,7 +92,8 @@ function assertProtectedPublication(source: PublicationSource, locator: Installa
 
 function readMachineRegistry(replay: RegistryReplay, control: string, locator: InstallationLocator,
   { recoverPublication = true, publicationOperationId }: Readonly<{ recoverPublication?: boolean; publicationOperationId?: string }>): ProfileRegistryDocument {
-  if (lstatMaybe(join(control, "account-deletion.json"))) fail("account-deletion-pending");
+  const deletion = join(control, "account-deletion.json");
+  if (lstatMaybe(deletion) && readAccountDeletionIntent(deletion)?.installationId !== locator.installationId) fail("account-deletion-pending");
   const source = readProfilePublicationSource(control, locator), { path, document, witness, witnessPath } = source;
   const intentPath = join(control, "profile-publication.json");
   if (lstatMaybe(intentPath)) {

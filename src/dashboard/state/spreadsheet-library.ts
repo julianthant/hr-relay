@@ -9,10 +9,12 @@ import { NOT_MAPPED, spreadsheetEditorField, type RegisteredSpreadsheet } from '
 import { draftTransition, isDraftRefusal, type DraftEvent, type SpreadsheetDraft } from './spreadsheet-draft.js';
 
 export type WorkbookLibraryQueries = Pick<DashboardClient, 'workbookList' | 'workbookOpen' | 'workbookCreate' | 'workbookSave' | 'workbookCopyMapping'
-  | 'workbookCatalog' | 'workbookCompatibility' | 'workbookLibraryAction' | 'workbookLibraryActionStatus' | 'workbookTypes' | 'workbookPutType' | 'workbookClone' | 'workbookImport'>;
+  | 'workbookCatalog' | 'workbookCompatibility' | 'workbookLibraryAction' | 'workbookLibraryActionStatus' | 'workbookTypes' | 'workbookPutType' | 'workbookClone' | 'workbookImport'>
+  & Partial<Pick<DashboardClient, 'workbookSaveState'>>;
 type LibrarySnapshot = { files: readonly RegisteredSpreadsheet[]; loading: boolean; refreshing: boolean; opening?: string; openError: string;
   openFailure?: { id: string; cause: unknown }; error: string;
   catalog: readonly WorkbookLibraryEntry[]; compatibility?: WorkbookCompatibility; types: readonly WorkbookType[]; typesError: string;
+  mappingFieldIds?: readonly WorkbookCompatibility['workflows'][number]['requiredWorkbookFields'][number][];
   catalogLoading: boolean; catalogRefreshing: boolean; catalogError: string; catalogReadFailed: boolean;
   pendingLibraries: readonly string[]; pendingTypes: readonly WorkbookType[] };
 export type CatalogRead = { state: 'ready'; catalog: readonly WorkbookLibraryEntry[] } | { state: 'failed'; error: unknown };
@@ -52,6 +54,11 @@ function operatorReason(error: unknown): string | undefined {
   const code = ErrorCatalogCodeSchema.safeParse(error.code);
   if (!code.success) return undefined;
   return ERROR_CATALOG[code.data].text;
+}
+
+export function refusedResult(error: unknown) {
+  const code = error instanceof DashboardClientError ? ErrorCatalogCodeSchema.safeParse(error.code) : undefined;
+  return { state: 'refused' as const, message: errorMessage(error), ...(code?.success ? { code: code.data } : {}) };
 }
 
 export const errorMessage = (error: unknown): string => operatorReason(error) ?? ERROR_CATALOG.INTERNAL_FAILURE.text;

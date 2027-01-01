@@ -65,7 +65,7 @@ function checkValueReferences(values: [ExplorerSpecValue | undefined, Path][], k
 }
 
 const ReviewSpec = z.strictObject({
-  unlistedFailure: z.literal("Anything not listed stops the run with a failure card."),
+  unlistedFailure: z.literal("If a run meets anything not listed here, it stops and shows a failure card."),
   options: z.array(z.strictObject({ id: IdSchema, label: TextSchema, ...Gate,
     choices: z.array(z.strictObject({ value: TextSchema, label: TextSchema })).min(2), initial: ReviewValueSchema })),
 

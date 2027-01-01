@@ -1,14 +1,9 @@
-/** Explorer surface stories: the page's read, every kind of block a step shows, a decision that continues and one that stops, the run
- * options and what they hide, and the field-source drawer. The real page runs on an in-page server that answers the Explorer read.
- * The page's "refused with a held spec" state needs a second read to fail after a first one landed; nothing re-reads once it has
- * loaded, so no person can reach it. */
 import type { Page } from "@playwright/test";
 import type { ExplorerWiringState } from "../../../../../../src/dashboard/state/explorer-wiring-adapter.js";
 import { WorkflowExplorer } from "../../../../../../src/dashboard/surfaces/explorer/explorer.js";
 import type { SpecBlock } from "../../../../../../src/dashboard/surfaces/explorer/explorer-spec.js";
 import { DashboardClientProvider } from "../../../../../../src/dashboard/state/client-context.js";
 import { EXPLORER_STORY_CATALOG, explorerStoryClient, type ExplorerStoryServerOptions } from "../../../../fixtures/dashboard/explorer-story-fixtures.js";
-import { withKnownBreaks } from "../known-breaks.js";
 import { defineSurface, type Story } from "../story-catalogue.js";
 import { StoryFrame } from "./story-frame.js";
 
@@ -18,9 +13,7 @@ type SourceView = "with-reads" | "single-read" | "jumped";
 
 interface Scene {
   readonly server?: ExplorerStoryServerOptions;
-  /** Mount with no workflows registered. */
   readonly empty?: true;
-  /** Mount with no client: the dashboard is not connected. */
   readonly offline?: true;
   readonly play?: (page: Page) => Promise<void>;
   readonly story?: Partial<Story>;
@@ -48,17 +41,17 @@ const DRAWER = '[role="dialog"][aria-label$="source"]';
 const PICK = "Saved onboarding roster rows";
 
 const LOAD = {
-  idle: scene("No workflow registered to inspect", { empty: true, story: { ready: 'text="Workflow unavailable"' } }),
-  loading: scene("Workflow definition being read", { server: { read: "never" }, story: { ready: 'text="Browse workflows, their steps and field sources."', slowFetch: { region: '[aria-label="Loading workflow definition"]' } } }),
+  idle: scene("No workflow registered to inspect", { empty: true, story: { ready: 'text="No workflows to show"' } }),
+  loading: scene("Workflow definition being read", { server: { read: "never" }, story: { ready: 'h1:text-is("Explorer")', slowFetch: { region: '[aria-label="Loading workflow definition"]' } } }),
   ready: scene("The workflow's options and steps"),
-  unavailable: scene("The dashboard is not connected", { offline: true, story: { ready: 'text="Registered workflow data is unavailable because the dashboard client is not connected."' } }),
+  unavailable: scene("The dashboard is not connected", { offline: true, story: { ready: 'text="Relay is not connected"' } }),
   refused: scene("The workflow definition could not be read", { server: { read: "fail" },
     story: { ready: 'button:has-text("Retry")', expects: [{ pattern: /500|Failed to load resource|DASHBOARD_READ_FAILED/i, reason: "The read answers 500 on purpose." }] } }),
 } satisfies Record<ExplorerWiringState["state"], Story>;
 
-/** Combinations a person meets on the read: the workflow left out of the served list. */
-type LoadCombo = "workflow-missing";
+type LoadCombo = "workflow-missing" | "picker";
 const LOAD_COMBO = {
+  picker: scene("Workflow picker", { play: async page => page.getByRole("combobox", { name: "Explorer workflow" }).press("Enter"), story: { ready: "role=listbox" } }),
   "workflow-missing": scene("The served list no longer holds the workflow", { server: { read: "empty" }, story: { ready: 'text="Workflow unavailable"' } }),
 } satisfies Record<LoadCombo, Story>;
 
@@ -76,11 +69,11 @@ const CARD = {
 } satisfies Record<CardMode, Story>;
 
 const DECISION = {
-  continues: scene("A decision that lets the run go on", { play: reveal("Read and validate hire data"), story: { ready: 'text="Waits for you to resolve it in Logs, then continues."' } }),
+  continues: scene("A decision that lets the run go on", { play: reveal("Read and validate hire data"),
+    story: { ready: '[role="combobox"][aria-description="Waits for you to resolve it in Logs, then continues."]' } }),
   stops: scene("A decision that ends the run", { play: choose("Choose roster row", "Cancel run"), story: { ready: 'text="Cancels this run before the next step."' } }),
 } satisfies Record<DecisionResult, Story>;
 
-/** Combinations a person meets: a changed option that rewrites later decisions, and one that adds a branch. */
 type OptionCombo = "rehire" | "dry-run-on";
 const OPTION = {
   rehire: scene("A rehire: the UCPath identity decision changes", { play: choose("Hire mode", "Rehire"), story: { ready: '[role="combobox"][aria-labelledby="option-mode"]:has-text("Rehire")' } }),
@@ -93,16 +86,4 @@ const SOURCE = {
   jumped: scene("The page after Go to source step", { play: then(reveal("Smart HR person search"), openSource("First name"), async page => { await page.getByRole("link", { name: "Go to source step" }).first().click(); }), story: { ready: READY } }),
 } satisfies Record<SourceView, Story>;
 
-const AUDIT_FIXES = "#532";
-/** The Onboarding steps show raw workflow codes (UC_FULL_HIRE, UC_CONC_HIRE). */
-const PAGE = ["no-banned-text"] as const;
-const KNOWN_BREAKS = {
-  "load/ready": PAGE, "block/card": PAGE, "block/click": PAGE, "block/starts": PAGE, "block/pick": PAGE, "block/decision": PAGE,
-  "card/fill": PAGE, "card/read": PAGE, "decision/continues": PAGE,
-  "option/rehire": PAGE, "option/dry-run-on": PAGE,
-  "source/with-reads": PAGE, "source/single-read": PAGE, "source/jumped": PAGE,
-} as const;
-
-export const EXPLORER_STORIES = withKnownBreaks(
-  defineSurface("explorer", { load: LOAD, "load-combo": LOAD_COMBO, block: BLOCK, card: CARD, decision: DECISION, option: OPTION, source: SOURCE }),
-  "explorer", AUDIT_FIXES, KNOWN_BREAKS);
+export const EXPLORER_STORIES = defineSurface("explorer", { load: LOAD, "load-combo": LOAD_COMBO, block: BLOCK, card: CARD, decision: DECISION, option: OPTION, source: SOURCE });

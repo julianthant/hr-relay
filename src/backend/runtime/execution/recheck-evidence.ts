@@ -1,7 +1,7 @@
-import { findGateDecision } from "../../../models/trust/gate-decisions.js";
-import { authenticateWorkbookReferenceExecution } from "../../runs/workbooks.js";
+import { behindSettledWork } from "../../../rules/workflow/read-replay.js";
+import { matchesApproval, matchesGateBinding } from "../../runs/lifecycle/held-check-gates.js";
 import type { GateSourceRuntime } from "../gates/gate-source-runtime.js";
-import { deriveGateResultCheckpointFingerprint, type GateResultRecord, type OperatorGateResultRecord, type SourceGateResultRecord } from "../../../models/workflow/gates.js";
+import { deriveGateResultCheckpointFingerprint, type GateResultRecord, type SourceGateResultRecord } from "../../../models/workflow/gates.js";
 import { authenticateStoredParkedWriteRecheck } from "../../storage/sqlite/authority-run-evidence.js";
 import type { AuthorityRepositories } from "../../storage/sqlite/authority-repositories.js";
 import { timelineCheckpointReference, type TimelineEventRecord } from "../../../models/events/timeline.js";
@@ -12,26 +12,18 @@ import { requestedParkedWriteRecheck } from "./run-execution-write.js";
 import { checkpointLookupKey, type RunCheckpointRecord } from "../../../models/workflow/checkpoint.js";
 import type { RuntimeFlowNode, RuntimeScope } from "../../../models/workflow/graph.js";
 import { canonicalJsonStringify } from "../../../rules/validation/canonical-json.js";
-import { IdempotencyKeySchema } from "../../../rules/write-safety/write-safety.js";
-import { TransactionOutcomeSchema } from "../../../rules/write-safety/write-safety-primitives.js";
+import { priorWriteIntent } from "../../runs/lifecycle/held-check-replays.js";
 import { matchesGateSettlement, RunContinuationRefusedError } from "../../storage/sqlite/run-continuation.js";
-import { matchesFencedKey } from "../writes/write-resolution-binding.js";
 import type { RunExecutionContext } from "./run-execution-contract.js";
 
-export function authenticatePriorWrite(context: RunExecutionContext, node: Extract<RuntimeFlowNode, { kind: "transaction" }>,
+export function authenticatePriorWrite(context: Pick<RunExecutionContext, "runId" | "envelope"> & {
+  deps: Pick<RunExecutionContext["deps"], "authority">;
+}, node: Extract<RuntimeFlowNode, { kind: "transaction" }>,
   record: RunCheckpointRecord, { scope, attemptId }: { scope: RuntimeScope; attemptId?: string }) {
   const { deps, runId, envelope } = context;
-  const commit = node.commit.uses;
-  const input = commit.input.parse(node.commit.bind(scope));
-  const key = IdempotencyKeySchema.parse(Reflect.apply(commit.writeSafety.idempotency.key, undefined, [input]));
-  const outcome = TransactionOutcomeSchema.parse(record.output.value);
-  const matches = deps.authority.withAuthorityTransaction?.(repositories => repositories.writeIntents.listByRun(runId).filter(intent => intent.status === "committed"
-    && intent.runAttempt === envelope.attempt && intent.taskId === commit.id
-    && intent.bindingProof.afterPrepareSpanPath === `${envelope.traceId}/${node.id}/prepare`
-    && matchesFencedKey(key, node, intent) && outcome.disposition === "committed"
-    && intent.confirmedAt === outcome.confirmedAt && canonicalJsonStringify(intent.completionProof) === canonicalJsonStringify(outcome.proof)));
-  if (record.runId !== runId || record.attempt !== envelope.attempt || matches?.length !== 1
-    || attemptId !== undefined && !matches.some(intent => intent.status === "committed" && intent.currentAttemptId === attemptId)) {
+  const matched = deps.authority.withAuthorityTransaction?.(repositories => priorWriteIntent(repositories, envelope, node, { scope, record }));
+  if (runId !== envelope.runId || record.runId !== runId || record.attempt !== envelope.attempt || !matched
+    || attemptId !== undefined && matched.currentAttemptId !== attemptId) {
     throw new RunContinuationRefusedError("recheck-prior-write-unproved");
   }
 }
@@ -47,22 +39,12 @@ function retainedRecord(record: RunCheckpointRecord | undefined, initial: RunExe
 
 function authenticateSource(authority: RunExecutionContext["deps"]["authority"], run: RunExecutionContext["initial"],
   gate: SourceGateResultRecord, binding: ReturnType<GateSourceRuntime["bind"]>) {
-  const { source } = gate;
-  if (source.attempt !== binding.attempt || source.kind !== binding.kind || source.sourceId !== binding.sourceId
-    || source.correlationKey !== binding.correlationKey || source.correlationDigest !== binding.correlationDigest) {
+  if (!matchesGateBinding(gate, binding)) {
     throw new RunContinuationRefusedError("recheck-gate-source-mismatch");
   }
   if (!authority.withAuthorityTransaction?.(repositories => matchesGateSettlement(repositories, run, gate))) {
     throw new RunContinuationRefusedError("recheck-gate-source-unproved");
   }
-}
-
-function matchesApproval(repositories: AuthorityRepositories, initial: RunExecutionContext["initial"], gate: OperatorGateResultRecord) {
-  if (findGateDecision(initial.envelope.workflow, gate.gateId)?.resolution.source !== "workbook-reference") {
-    return repositories.commands.matchesGateApproval(gate);
-  }
-  const choice = authenticateWorkbookReferenceExecution(repositories, initial, "recheck");
-  return choice !== undefined && canonicalJsonStringify(choice.gate) === canonicalJsonStringify(gate);
 }
 
 export function authenticateRecheckGate(
@@ -88,7 +70,7 @@ export function authenticateRecheckGate(
 }
 
 type ConfirmedWrite = { nodeId: string; writeIntentId: string; attemptId: string; generation: number; fencedAt: number; parkCursor?: number };
-type Boundary = { confirmed?: readonly ConfirmedWrite[]; fencedAt: number; stop: (id: string, payload: TimelineEventRecord["payload"]) => boolean };
+type Boundary = { confirmed?: readonly ConfirmedWrite[]; refresh?: true; fencedAt: number; stop: (id: string, payload: TimelineEventRecord["payload"]) => boolean };
 
 function approvalBoundary(context: RunExecutionContext, repositories: AuthorityRepositories, gate: GateResultRecord,
   startNode: RuntimeFlowNode): Boundary | undefined {
@@ -120,11 +102,13 @@ function checkBoundary(context: RunExecutionContext, repositories: AuthorityRepo
   const { initial, envelope, descriptor, runId } = context;
   const request = startNode.kind === "transaction" ? requestedParkedWriteRecheck(repositories, initial, startNode) : undefined;
   if (request === undefined && gate !== undefined) return approvalBoundary(context, repositories, gate, startNode);
-  if (request?.command.type !== "recheck-write") return;
+  const refresh = request?.command.type === "resolve-write-absent" && envelope.continuation === undefined
+    && behindSettledWork(context.nodes, context.nodes.indexOf(startNode));
+  if (request === undefined || request.command.type !== "recheck-write" && !refresh) return;
   const { intent } = request;
   if (intent.bindingProof.afterPrepareSpanPath !== `${envelope.traceId}/${startNode.id}/prepare`
     || intent.workflowId !== descriptor.id || intent.itemId !== envelope.itemId) throw new RunContinuationRefusedError("recheck-node-owner-mismatch");
-  return { fencedAt: Date.parse(intent.fencedAt), stop: (_, payload) => payload.kind === "write-parked"
+  return { ...(refresh ? { refresh } : {}), fencedAt: Date.parse(intent.fencedAt), stop: (_, payload) => payload.kind === "write-parked"
     && payload.writeIntentId === intent.writeIntentId && payload.generation === intent.generation && payload.nodeId === startNode.id
     && payload.traceId === envelope.traceId && payload.runId === runId && payload.attempt === envelope.attempt && payload.workflow === descriptor.id };
 }
@@ -162,18 +146,18 @@ export function recheckInputs(context: RunExecutionContext, startIndex: number |
     const checkpoints = new Map<string, RunCheckpointRecord>();
     const { fencedAt } = boundary;
     const { observePark, recorded, verifyRead } = approvalHistory(context, boundary);
-    const matches = (payload: { runId: string; workflow: string; attempt: number }, writtenAt: string, occurredAt: string) =>
+    const matches = (payload: { runId: string; workflow: string; attempt: number }, writtenAt: string, times: Pick<TimelineEventRecord, "occurredAt" | "recordedAt">) =>
       payload.runId === runId && payload.workflow === descriptor.id && payload.attempt === envelope.attempt
-        && !(Date.parse(occurredAt) > fencedAt || Date.parse(writtenAt) > fencedAt);
+        && ![writtenAt, times.occurredAt, times.recordedAt].some(at => Date.parse(at) > fencedAt);
     const collect = (page: ReturnType<typeof repositories.timelineEvents.page>) => {
       for (const event of page) {
-        const { eventId, source, payload, occurredAt } = event;
+        const { eventId, source, payload } = event;
         if (source.kind !== "native") continue;
         if (boundary.stop(eventId, payload)) return true;
         observePark(event);
         if (payload.kind !== "checkpoint-recorded" && payload.kind !== "checkpoint-replayed") continue;
         const reference = payload.checkpoint;
-        if (!matches(payload, reference.writtenAt, occurredAt)
+        if (!matches(payload, reference.writtenAt, event)
           || payload.claimGeneration >= claim.claimGeneration
           || !ancestors.has(reference.nodeId)) continue;
         const expected = payload.kind === "checkpoint-recorded" ? deriveStableUuid("timeline-checkpoint-recorded", checkpointLookupKey(reference))
@@ -190,7 +174,8 @@ export function recheckInputs(context: RunExecutionContext, startIndex: number |
     };
     for (let after = 0; ;) {
       const page = repositories.timelineEvents.page({ runId, after, limit: 1000 });
-      if (collect(page)) return { checkpoints, fencedAt, verifyRead, confirmedNodes: boundary.confirmed?.map(row => row.nodeId), active: boundary.confirmed === undefined };
+      if (collect(page)) return { checkpoints, fencedAt, verifyRead, confirmedNodes: boundary.confirmed?.map(row => row.nodeId), active: boundary.confirmed === undefined,
+        refresh: boundary.refresh === true };
       const last = page.at(-1);
       if (last === undefined || page.length < 1000) throw new RunContinuationRefusedError("recheck-park-unavailable");
       after = last.cursor;

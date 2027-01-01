@@ -1,5 +1,5 @@
 import { CANONICAL_FIELDS, CANONICAL_FIELD_IDS } from '../../../models/fields/registry.js';
-import { SPREADSHEET_FIELDS, fieldForSpreadsheetHeader, spreadsheetField } from '../../../models/fields/workbook-fields.js';
+import { SPREADSHEET_FIELDS, spreadsheetField } from '../../../models/fields/workbook-fields.js';
 import { CustomRosterFieldIdSchema } from '../../../models/dashboard/workbooks.js';
 import { isCellCoercionError } from '../../../models/fields/cell-coercion.js';
 import { systemClock } from '../../../rules/time/clock.js';
@@ -30,16 +30,6 @@ export function spreadsheetEditorField(fieldId: string, label: string) {
   }
   return spreadsheetField(fieldId);
 }
-export function suggestSpreadsheetField(header: string, samples: readonly string[]): { fieldId: string | null; basis: 'header' | 'values' | 'unmapped' } {
-  const field = fieldForSpreadsheetHeader(header);
-  if (field) return { fieldId: field.id, basis: 'header' };
-  // Numeric profile IDs, names and email ownership cannot be inferred from shape alone.
-  const values = samples.map(value => value.trim()).filter(Boolean);
-  if (values.length && values.every(value => /^10\d{6}$/u.test(value))) return { fieldId: 'eid', basis: 'values' };
-  if (values.length && values.every(value => /^T\d+$/u.test(value))) return { fieldId: 'transactionNumber', basis: 'values' };
-  return { fieldId: null, basis: 'unmapped' };
-}
-
 export interface SpreadsheetSheet { readonly name: string; readonly headerRow: number; readonly columns: readonly string[]; readonly mapping: readonly string[]; readonly bindings?: readonly SpreadsheetColumnBinding[] }
 export interface RegisteredSpreadsheet { readonly id: string; readonly name: string; readonly typeId: string; readonly sheets: readonly SpreadsheetSheet[]; readonly addedAt?: string; readonly rowCount?: number; readonly version?: number; readonly status?: "Attached" | "Generated" | "Updated" }
 export const NOT_MAPPED = "Not used";

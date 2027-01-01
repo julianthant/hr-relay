@@ -7,9 +7,13 @@ import type { TransactionSessionHost, WriteSequencerDependencies } from "./write
 import { requireCurrentPermanentKey } from "./write-sequencer/transaction-admission.js";
 import { recoverOwnIntent } from "./write-sequencer/inline-write-recovery.js";
 import { createSettledWriteReuse } from "./write-sequencer/settled-write-reuse.js";
-import { createWriteSettlement } from "./write-sequencer/write-settlement.js";
-import { createTransactionProbe } from "./write-sequencer/transaction-probe.js";
+import { buildCancelledProof, createWriteSettlement } from "./write-sequencer/write-settlement.js";
+import { createTransactionProbe, proofFromPresentProbe } from "./write-sequencer/transaction-probe.js";
 import { createTransactionTaskSteps } from "./write-sequencer/transaction-task-steps.js";
+
+export function cancelledProofServices() {
+  return Object.freeze({ parse: proofFromPresentProbe, build: buildCancelledProof });
+}
 
 export function systemOf(taskId: string) {
   return BrowserSystemIdSchema.parse(taskId.slice(0, taskId.lastIndexOf("/")));

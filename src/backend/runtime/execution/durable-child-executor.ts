@@ -5,6 +5,7 @@ import { z } from "zod";
 import { RunRecordSchema, runClaim, type RunRecord } from "../../../models/run/record.js";
 import { resolveDelegationEvidenceOutput, readRunPreviewResult, DelegationOutcomePolicyUnsatisfiedError, DelegationTerminalEvidenceSchema, RunResultRecordSchema, type DelegationTerminalEvidence } from "../../../models/run/result.js";
 import { ERROR_CATALOG } from "../../../models/failures/error-catalog.js";
+import { DelegationPendingSchema, RunCancellationRequestedError } from "./run-execution-outcome.js";
 import { deriveSchemaHash } from "../../../models/validation/schema-bound-value.js";
 import { parseCanonicalInputSnapshot } from "../../../models/workflow/canonical-input.js";
 import { assertDelegationReplayMatches, type DelegationPlan } from "../../../models/workflow/delegation.js";
@@ -13,7 +14,6 @@ import { OcrPageOutcomeSchema } from "../../../models/workflows/ocr/page-account
 import { isOcrSignerLookupDelegation } from "../../../models/workflows/ocr/lookup.js";
 import { I9_LOOKUP_WORKFLOW_ID, isOnboardingI9LookupDelegation } from "../../../models/workflows/i9-lookup/input.js";
 import { RunContinuationRefusedError } from "../../storage/sqlite/run-continuation.js";
-import { CommandIdSchema, DelegationManifestIdSchema, RunIdSchema } from "../../../rules/identity/ids.js";
 import { canonicalJsonStringify } from "../../../rules/validation/canonical-json.js";
 import { DelegationManifestSchema, type DelegationManifest } from "../../../rules/workflow/dependencies.js";
 import type { AuthorityRepositories } from "../../storage/sqlite/authority-repositories.js";
@@ -23,17 +23,10 @@ import { planCanonicalDelegation } from "../../runs/lifecycle/delegation-plannin
 import { signerEvidenceMatchesCurrentDescriptor } from "../../runs/lifecycle/ocr-review-checkpoints.js";
 import { resolveInstances } from "../../runs/start/plan.js";
 
-export const DelegationPendingSchema = z.strictObject({
-  state: z.literal("delegation-pending"),
-  runId: RunIdSchema,
-  manifestId: DelegationManifestIdSchema,
-  admissionCommandId: CommandIdSchema,
-});
-
 export interface DelegationAdmission {
   admitAndRelease(context: ChildRunBatchContext, plans: readonly DelegationPlan<AnyWorkflowRef>[]): Readonly<{
     entries: readonly (Readonly<{ state: "admitted"; manifest: DelegationManifest; plan: DelegationPlan<AnyWorkflowRef> }> | Readonly<{ state: "reused"; evidence: DelegationTerminalEvidence }>)[];
-  } & ({ state: "ready" } | { state: "released"; admissionCommandId: string })>;
+  } & ({ state: "ready" } | { state: "released"; admissionCommandId: string })> | Readonly<{ state: "stop-requested" }>;
 }
 
 export interface DelegationAuthority {
@@ -121,7 +114,7 @@ function assertChildBinding(parent: RunRecord, child: RunRecord, context: ChildR
 
 type Dependencies = Parameters<typeof createDurableChildRunExecutor>[0];
 
-type Admission = ReturnType<DelegationAdmission["admitAndRelease"]>;
+type Admission = Exclude<ReturnType<DelegationAdmission["admitAndRelease"]>, { state: "stop-requested" }>;
 type Admitted = Extract<Admission["entries"][number], { state: "admitted" }>;
 type Planned = ReturnType<typeof planChildren>[number];
 
@@ -305,6 +298,7 @@ export function createDurableChildRunExecutor(dependencies: Readonly<{
       const planned = planChildren(dependencies, batch);
       batch.signal.throwIfAborted();
       const admitted = admission.admitAndRelease(batch, planned.map(({ plan }) => plan));
+      if (admitted.state === "stop-requested") throw new RunCancellationRequestedError("cancelled");
       if (dependencies.diagnostics !== undefined) await flushSettlementDiagnostics(dependencies.diagnostics.flush, dependencies.diagnostics.log);
       return authority.withAuthorityReadSnapshot(() => resolveBatch(dependencies, batch, planned, admitted));
     },

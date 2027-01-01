@@ -10,6 +10,7 @@ const SECTIONS = [
   ["actions", "Actions"],
   ["display", "Display"],
   ["containers", "Containers"],
+  ["tables", "Tables"],
   ["forms", "Forms"],
   ["overlays", "Overlays"],
   ["foundations", "Foundations"],

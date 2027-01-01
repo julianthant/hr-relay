@@ -19,20 +19,24 @@ import { WorkspaceAssistant, WorkspaceNavigationRail, WorkspaceSkipLinks } from 
 
 function WorkspaceFrame({ workspace, input }: { workspace: Workspace; input: WorkspaceInput }) {
   const Host = workspace.catalog.harness?.Host;
+  const { duoSetup } = input.profile;
+
   return (
     <div
       data-mock-ready={workspace.ready ? "true" : "loading"}
       className="dashboard-shell relative flex min-h-0 min-w-0 flex-1 flex-col"
       data-settings-takeover={workspace.pageCovered}
     >
-      <WorkspaceSkipLinks workspace={workspace} />
-      <div className="dashboard-workspace relative flex min-h-0 min-w-0 flex-1 flex-col">
-        <WorkspaceNavigationRail workspace={workspace} />
-        <WorkspaceMain workspace={workspace} input={input} />
-      </div>
-      <WorkspaceAssistant workspace={workspace} />
-      {Host && <Host />}
-      <WorkspaceDialogs workspace={workspace} />
+      {duoSetup ?? <>
+        <WorkspaceSkipLinks workspace={workspace} />
+        <div className="dashboard-workspace relative flex min-h-0 min-w-0 flex-1 flex-col">
+          <WorkspaceNavigationRail workspace={workspace} />
+          <WorkspaceMain workspace={workspace} input={input} />
+        </div>
+        <WorkspaceAssistant workspace={workspace} />
+        {Host && <Host />}
+      </>}
+      <WorkspaceDialogs workspace={workspace} duoNotSetUp={input.profile.accountPage?.duoNotSetUp} duoKeys={input.profile.accountPage?.duoKeys} />
     </div>
   );
 }

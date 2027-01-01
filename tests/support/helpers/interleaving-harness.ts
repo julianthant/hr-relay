@@ -1,3 +1,4 @@
+import assert from "node:assert/strict";
 import { setImmediate } from "node:timers/promises";
 
 export type HoldDependency = <Args extends unknown[], Result>(
@@ -67,4 +68,46 @@ async function closeAtStep<Result>(create: CreateScenario<Result>, index: number
 export async function runCloseInterleavings<Result>(create: CreateScenario<Result>): Promise<void> {
   const names = await discoverSteps(create);
   for (const [index, name] of names.entries()) await closeAtStep(create, index + 1, name);
+}
+
+export async function walkFinishSteps(steps: readonly string[], start: (hold: HoldDependency) => () => Promise<void>) {
+  const pauses = steps.map(name => ({ name, reached: Promise.withResolvers<string>(), release: Promise.withResolvers<void>() }));
+  const observed: string[] = [];
+  const hold: HoldDependency = (name, dependency) => {
+    if (!steps.includes(name)) return dependency;
+    return async (...args) => {
+      const pause = pauses[observed.push(name) - 1];
+      try { return await dependency(...args); }
+      finally {
+        pause?.reached.resolve(name);
+        await pause?.release.promise;
+      }
+    };
+  };
+  const finish = start(hold);
+  assert.ok(finish);
+  const finished = finish();
+  const finishes = [finished];
+  let settled = false;
+  const markSettled = () => { settled = true; };
+  const done = finished.then(markSettled, markSettled);
+  try {
+    for (const [index, pause] of pauses.entries()) {
+      const actual = await Promise.race([pause.reached.promise, done]);
+      assert.ok(actual, `finish settled before ${pause.name}`);
+      assert.equal(actual, pause.name, `expected ${pause.name}, reached ${actual}`);
+      const closing = finish();
+      finishes.push(closing);
+      void closing.then(markSettled, markSettled);
+      await setImmediate();
+      assert.equal(settled, false, `finish settled during ${pause.name}`);
+      assert.equal(observed.length, index + 1, `overlapping calls during ${pause.name}`);
+      pause.release.resolve();
+    }
+    await Promise.all(finishes);
+    assert.deepEqual(observed, steps);
+  } finally {
+    for (const pause of pauses) pause.release.resolve();
+    await finished;
+  }
 }

@@ -18,6 +18,7 @@ import { createTimeoutDeadlineScheduler } from "../../runtime/scheduling/timeout
 import { openWorker, type WorkerComposeInput, type WorkerContext } from "./worker-startup.js";
 import { bindWorkerResources, listenForStop, prepareRun, workerServices, type WorkerCustody, type WorkerRuntime } from "./worker-services.js";
 import { workerChannel } from "./worker-channel.js";
+import { readClaimedCancelledAnswer } from "./worker-cancelled-save.js";
 import { finishWorker } from "./worker-closure.js";
 import type { WorkerLoopDependencies } from "../../runtime/workers/worker-loop.js";
 
@@ -180,7 +181,9 @@ function loopDependencies(runtime: WorkerRuntime, connection: Connection): Worke
 function composeOwnedWorkerRuntime(runtime: WorkerRuntime, connection: Connection): Pick<WorkerLoopDependencies, "claimNext"> {
   const { assertCurrent, runtimePreflight, stopController, logChannel, log, debugEvents, workerId, database, input, lifecycle } = runtime;
   return {
-    claimNext: (request, sessions) => {
+    claimNext: async (request, sessions) => {
+      assertCurrent();
+      await readClaimedCancelledAnswer(runtime, sessions, request, connection.control.stopRequested);
       assertCurrent();
       return claimWithPreflight({
         preflight: runtimePreflight, signal: stopController.signal,

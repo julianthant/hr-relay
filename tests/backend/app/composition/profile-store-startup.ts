@@ -48,7 +48,6 @@ async function measurementDependencies(workspace: string) {
   const { profileBrowserClosure } = await import("../../../../src/backend/runtime/browser/profile-browser-closure.js");
   const { acquireDashboardEntrypointAdmission } = await import("../../../../src/backend/storage/admission/bootstrap-admission.js");
   const { RuntimeLifetimeLock } = await import("../../../../src/backend/storage/admission/lifetime-lock.js");
-  const { createProfileVerifiers } = await import("../../../../src/backend/storage/configuration/verifier-store.js");
   const { AuthorityDatabase } = await import("../../../../src/backend/storage/sqlite/authority-database.js");
   const { composeDashboardApplication } = await import("../../../../src/backend/app/composition/dashboard/compose.js");
   const { StartupObservationSchema, startupObservations } = await import("../../../../src/backend/app/composition/dashboard/startup-observation.js");
@@ -59,7 +58,7 @@ async function measurementDependencies(workspace: string) {
     await import("../../../../src/backend/storage/maintenance/shutdown-backup-launch.js");
   const { systemClock } = await import("../../../../src/rules/time/clock.js");
   return { fixtureKeys, rebuildRuntimeIsolation, localhostFetch, hostConfigFacts, PublicProfileStateSchema, profileBrowserClosure,
-    acquireDashboardEntrypointAdmission, RuntimeLifetimeLock, createProfileVerifiers, AuthorityDatabase, composeDashboardApplication,
+    acquireDashboardEntrypointAdmission, RuntimeLifetimeLock, AuthorityDatabase, composeDashboardApplication,
     StartupObservationSchema, startupObservations, completePendingShutdownBackup, storage, backupRegisteredPeopleAtCleanShutdown,
     readPendingShutdownBackup, removePendingShutdownBackup, writePendingShutdownBackup, systemClock };
 }
@@ -99,39 +98,51 @@ function observeStartup({ AuthorityDatabase, profileBrowserClosure, StartupObser
   return { firstPasses, observe, recoveryOpens: () => recoveryOpens };
 }
 
+function assertStartupSelection(check:
+  | { phase: "before-boot"; fixtureKeys: boolean; profileId: string | null }
+  | { phase: "before-state" | "after-state"; expected: number; observed: number }
+): void {
+  if (check.phase === "before-boot") {
+    if (check.fixtureKeys && check.profileId === null) throw new Error("profile-startup-fixture-selection-lost");
+    return;
+  }
+  if (check.observed !== check.expected) throw new Error(check.phase === "before-state"
+    ? "profile-startup-opened-before-state-read" : "profile-startup-session-generation-unproved");
+}
+
 async function measureShell(deps: Measurement, workspace: string, bootOnly: boolean, context: {
   lifetime: Awaited<ReturnType<Measurement["RuntimeLifetimeLock"]["acquire"]>>; firstPasses: Map<string, string>;
 }) {
   const { lifetime, firstPasses } = context;
   const { acquireDashboardEntrypointAdmission, profileBrowserClosure, composeDashboardApplication, fixtureKeys,
-    rebuildRuntimeIsolation, localhostFetch, PublicProfileStateSchema, createProfileVerifiers } = deps;
+    rebuildRuntimeIsolation, localhostFetch, PublicProfileStateSchema } = deps;
   const admission = await acquireDashboardEntrypointAdmission(profileBrowserClosure, workspace, "shared", lifetime);
   let app: Awaited<ReturnType<typeof composeDashboardApplication>> | undefined;
-  let authorityReady = false;
+  let readingState = false, authorityReady = false;
   try {
-    if (fixtureKeys && admission.readProfileRegistry().activeProfileId === null) throw new Error("profile-startup-fixture-selection-lost");
+    const beforeBoot = admission.readProfileRegistry();
+    assertStartupSelection({ phase: "before-boot", fixtureKeys, profileId: beforeBoot.activeProfileId });
     app = await composeDashboardApplication({ admission, isolation: rebuildRuntimeIsolation, repoRoot, lifetimeLock: lifetime,
-      backendPortOverride: 0, frontendPortOverride: 0, loopDelay: false, env: {}, shutdownBackup: async () => {},
-      onInitialPreflight: report => { authorityReady = report.results.some(result => result.check === "authority.health" && result.status === "pass"); },
+      backendPortOverride: 0, frontendPortOverride: 0, loopDelay: false, env: {},
+      onInitialPreflight: report => {
+        if (!readingState) throw new Error("profile-startup-opened-before-state-read");
+        authorityReady = report.results.some(result => result.check === "authority.health" && result.status === "pass");
+      },
       workerProcess: { spawn: () => { throw new Error("profile-startup-workflow-worker-refused"); } },
     });
     const origin = `http://127.0.0.1:${String(app.port)}`;
     const registry = admission.readProfileRegistry(), profileId = registry.activeProfileId;
     if (profileId === null) throw new Error("profile-startup-resumable-selection-required");
-    const proof = createProfileVerifiers(admission.stateRoot).issueResumeProof({ installationId: registry.installationId,
-      profileId, epoch: registry.sessionGeneration, origin });
-    const stateResponse = await localhostFetch(origin + "/api/v1/profile/state", { headers: { "x-relay-resume": proof } });
+    assertStartupSelection({ phase: "before-state", expected: beforeBoot.sessionGeneration, observed: registry.sessionGeneration });
+    readingState = true;
+    const stateResponse = await localhostFetch(origin + "/api/v1/profile/state");
     const state = PublicProfileStateSchema.parse(await stateResponse.json());
-    if (!stateResponse.ok || state.state !== "signed-out" || state.resumable !== true) throw new Error("profile-startup-shell-not-ready");
+    if (!stateResponse.ok || state.state !== "active" || state.profileId !== profileId) throw new Error("profile-startup-shell-not-ready");
+    assertStartupSelection({ phase: "after-state", expected: beforeBoot.sessionGeneration + 1, observed: state.epoch });
+    if (!stateResponse.headers.has("x-relay-session")) throw new Error("profile-startup-credential-not-issued");
+    if (!authorityReady) throw new Error("profile-startup-authority-preflight-unproved");
     record("launch to shell ready", performance.now());
     if (bootOnly) return;
-    await timedAsync("resume to profile ready", async () => {
-      const response = await localhostFetch(origin + "/api/v1/profile/resume", { method: "POST",
-        headers: { origin, "content-type": "application/json", "x-relay-resume": proof }, body: "{}" });
-      const active = PublicProfileStateSchema.parse(await response.json());
-      if (!response.ok || active.state !== "active") throw new Error(`profile-startup-resume-${active.state}${"code" in active ? `-${active.code}` : ""}`);
-      if (!authorityReady) throw new Error("profile-startup-authority-preflight-unproved");
-    });
     const deadline = performance.now() + 60_000;
     while (firstPasses.size < 3 && performance.now() < deadline) await delay(10);
     if (firstPasses.size !== 3 || [...firstPasses.values()].includes("failed")) throw new Error("profile-startup-observer-first-pass-unproved");

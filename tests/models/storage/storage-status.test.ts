@@ -79,6 +79,13 @@ describe("one storage status definition", () => {
   });
 });
 
+it("refuses a deleted run as a span problem", () => {
+  const report = { state: "degraded", streamRunCount: 1, liveRunCount: 0, deleted: [] };
+  const accepts = (state: string) => SpanAuthorityReconciliationSchema.safeParse({ ...report, problems: [{ state, runId: RUN_ID }] }).success;
+  expect(accepts("missing")).toBe(true);
+  expect(accepts("deleted")).toBe(false);
+});
+
 type Arm = readonly [name: string, schema: z.ZodType, value: unknown];
 
 describe("every arm parses and every never-produced or contradictory arm is refused", () => {

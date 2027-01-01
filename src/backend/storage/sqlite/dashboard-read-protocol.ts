@@ -1,3 +1,4 @@
+import { storedRunFailure } from "./authority-errors.js";
 import { CatalogedError } from "../../../models/failures/cataloged-error.js";
 import { channel } from "node:diagnostics_channel";
 import { z } from "zod";
@@ -5,6 +6,7 @@ import type { AuthorityTableName } from "../../../models/config/authority.js";
 import { ErrorCatalogCodeSchema } from "../../../models/failures/error-catalog.js";
 import { serializeErrorCauses } from "../../../models/failures/error-origins.js";
 import { ModelFrameSchema } from "./read-model/model-protocol.js";
+import { ModelRefusalError, refusalDetailOf } from "./read-model/refusal-cause.js";
 import type { AuthorityDatabase } from "./authority-database.js";
 import { ReadLaneNameSchema, type ReadLaneName, type ReadLaneStart, type readLaneLogSources } from "./read-lane-admission.js";
 
@@ -69,6 +71,7 @@ export type LaneReadDefinition<Args, Result> = LaneReadExecution<Args, Result> &
   readonly warm: ((context: LaneWarmContext) => void) | undefined;
   readonly prebuild: ((context: LaneWarmContext) => void) | undefined;
   readonly sourceProof: "per-statement" | "per-read";
+  readonly nameRunFailures: boolean;
 };
 
 export const definitions = new Map<string, LaneReadDefinition<unknown, unknown>>();
@@ -78,6 +81,7 @@ type LaneReadOptions<Args> = Readonly<{
   lane: ReadLaneName; args: z.ZodType<Args>; tables?: readonly AuthorityTableName[]; cache?: boolean; ignoreSettingsCommands?: boolean;
   timeline?: boolean; processFacts?: boolean; cacheMs?: number;
   warm?(context: LaneWarmContext): void; prebuild?(context: LaneWarmContext): void; sourceProof?: "per-statement" | "per-read";
+  nameRunFailures?: boolean;
 }>;
 
 export function defineLaneRead<Args, Result>(module: string, name: string, spec: LaneReadOptions<Args> & AtomicLaneRead<Args, Result>): LaneReadDefinition<Args, Result> & AtomicLaneRead<Args, Result>;
@@ -92,7 +96,7 @@ export function defineLaneRead<Args, Result>(module: string, name: string, spec:
     tables: Object.freeze([...spec.tables ?? []]), cache: spec.cache !== false && (spec.tables?.length ?? 0) > 0,
     ignoreSettingsCommands: spec.ignoreSettingsCommands ?? false, timeline: spec.timeline ?? false, processFacts: spec.processFacts ?? false,
     cacheMs: spec.cacheMs, args: spec.args, warm: spec.warm, prebuild: spec.prebuild,
-    sourceProof: spec.sourceProof ?? "per-statement" });
+    sourceProof: spec.sourceProof ?? "per-statement", nameRunFailures: spec.nameRunFailures === true });
   definitions.set(id, definition);
   return definition;
 }
@@ -167,12 +171,25 @@ function approvedReadCause(code: unknown): ReadCauseCode | undefined {
 }
 
 function cataloguedReadCause(error: Error): ReadCauseCode | undefined {
+  if (error instanceof ModelRefusalError) return error.refusal.code;
   const own = approvedReadCause("code" in error ? error.code : undefined);
   return own ?? approvedReadCause(serializeErrorCauses(error)[0]?.code);
 }
 
 export class ReadLaneReadError extends Error {
   constructor(message: string, readonly code?: ReadCauseCode) { super(message); this.name = "ReadLaneReadError"; }
+
+  static failure(error: unknown, nameRunFailures: boolean, workflowOf?: (runId: string) => string | undefined): { causeCode: ReadCauseCode; message: string } {
+    const detail = nameRunFailures ? storedRunFailure(error, workflowOf) : undefined;
+    if (detail !== undefined) {
+      const { workflow } = detail;
+      return { causeCode: "DAILY_RECORDS_RUN_UNREADABLE",
+        message: `Daily records could not read run ${detail.runId}${workflow === undefined ? "" : ` (${workflow})`}. Open that run's Logs.` };
+    }
+    return { causeCode: ReadLaneReadError.causeCode(error), message: error instanceof Error && error.message !== "" ? error.message : "read-lane-read-failed" };
+  }
+
+  static causeDetail(error: unknown): string | undefined { return refusalDetailOf(error); }
 
   static causeCode(error: unknown, fallback: ReadCauseCode = "ROW_REFUSAL_UNDESCRIBED"): ReadCauseCode {
     if (fallback === "SCHEMA_INVALID") return fallback;
@@ -184,7 +201,7 @@ export class ReadLaneReadError extends Error {
       if (!(cause instanceof Error) || seen.has(cause)) continue;
       seen.add(cause);
       const code = cataloguedReadCause(cause);
-      if (code === "SCHEMA_INVALID") return code;
+      if (code === "SCHEMA_INVALID" || code === "DAILY_RECORDS_RUN_UNREADABLE") return code;
       first ??= code;
       pending.push(cause.cause);
       if (cause instanceof AggregateError) pending.push(...(cause.errors as readonly unknown[]));

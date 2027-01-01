@@ -6,6 +6,9 @@ import { EditableWorkbookWireSchema } from '../../../../src/models/dashboard/wor
 import { launchWorkbookReferences } from '../../../../src/dashboard/surfaces/run-start/run-start-references.js';
 import { WorkbookLibraryEntrySchema } from '../../../../src/models/dashboard/workbook-library.js';
 import { ERROR_CATALOG } from '../../../../src/models/failures/error-catalog.js';
+import { workflowModuleOf } from '../../../../src/backend/app/registries/workflow-registry.js';
+import { previewRunInput } from '../../../../src/dashboard/surfaces/run-start/run-start-input-preview.js';
+
 const entry = WorkbookLibraryEntrySchema.parse({ libraryId: 'roster', version: 3, name: 'Roster.xlsx', updatedAt: '2026-11-01T00:00:00Z', rowCount: 1,
   worksheets: [{ id: 'people', name: 'People' }], metadata: { typeId: 'roster-type', sharePoint: null },
   type: { id: 'roster-type', name: 'Roster', keyFieldId: 'email', fields: ['email', 'fullName'], defaultWorkbookId: 'roster' },
@@ -36,6 +39,32 @@ it('sends each check pick with its declaration beside the required reference, fo
   expect(() => launchWorkbookReferences({ requiredTypes: [], catalog: [entry], selections: {}, submissionCount: 1, eligibleSources: [], selectedRows: undefined, checks: check })).toThrow();
   expect(() => launchWorkbookReferences({ requiredTypes: [], catalog: [], selections: {}, submissionCount: 1, eligibleSources: sources, selectedRows: undefined, checks: check })).toThrow();
 });
+it('sends one OnBase lookup with the selected roster worksheet and its exact version', () => {
+  const { descriptor } = workflowModuleOf('onbase-lookup');
+  const { workbookCheck, surfaces: { inputRun } } = descriptor;
+  if (workbookCheck === undefined || inputRun === undefined) throw new Error('OnBase lookup entry is unavailable');
+  const { submissions } = previewRunInput(inputRun, '10000001', {});
+  const roster = WorkbookLibraryEntrySchema.parse({ ...entry, type: { ...entry.type, keyFieldId: 'eid', fields: ['eid'] } });
+  const workbookReferences = launchWorkbookReferences({ requiredTypes: [], catalog: [roster], selections: {},
+    submissionCount: submissions.length, eligibleSources: sources, checks: { typeId: workbookCheck.id, picks: sources } });
+  const request = StartPlanRequestSchema.parse({ workflowId: descriptor.id, submissions, dryRun: false,
+    browserMode: 'headless', captureBrowserScreenshots: false, workbookReferences });
+  expect(request.submissions).toEqual([{ emplId: '10000001' }]);
+  expect(request.workbookReferences).toEqual([{ typeId: 'reference-check', entry: 1, libraryId: 'roster', sheetId: 'people', expectedVersion: 3 }]);
+});
+
+it('attaches an optional check row to its own lookup submission', () => {
+  const { descriptor } = workflowModuleOf('onbase-lookup');
+  const capability = descriptor.surfaces.inputRun?.workbookRows;
+  expect(capability).toEqual({ typeId: 'reference-check', inputField: 'emplId' });
+  const selectedRow = { sheetId: 'people', rowId: 'first' };
+  expect(launchWorkbookReferences({ requiredTypes: [], catalog: [entry], selections: {}, submissionCount: 1,
+    eligibleSources: sources, selectedRows: { typeId: 'reference-check', rows: [selectedRow] },
+    checks: { typeId: 'reference-check', picks: sources } })).toEqual([
+    { typeId: 'reference-check', entry: 1, libraryId: 'roster', sheetId: 'people', expectedVersion: 3, selectedRow },
+  ]);
+});
+
 it('names the missing required reference when only a check spreadsheet is picked', () => {
   const check = { typeId: 'reference-check', picks: [{ libraryId: 'roster', version: 3, sheetId: 'people' }] };
   expect(() => launchWorkbookReferences({ requiredTypes: ['roster-type'], catalog: [entry], selections: {}, submissionCount: 1,

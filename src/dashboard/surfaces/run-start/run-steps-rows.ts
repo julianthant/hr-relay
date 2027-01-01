@@ -1,6 +1,7 @@
 import type { WorkflowStartWire } from "../../../models/dashboard/bootstrap.js";
 import type { StartRowLockReason } from "../../../models/workflow/step-omission.js";
-import { SYSTEM_NAME, type BrowserSystemId } from "../shared/status/system-chip-model.js";
+import { SYSTEM_NAME } from "../../../models/dashboard/status-vocabulary.js";
+import type { BrowserSystemId } from "../shared/status/system-chip-model.js";
 import type { StepRow, StepRowSource } from "./run-steps-model.js";
 
 type ServedRow = NonNullable<WorkflowStartWire["rows"]>[number];
@@ -17,8 +18,13 @@ type ServedRowFacts = Readonly<{
 const LOCK_NOTE: Readonly<Record<StartRowLockReason, string>> = {
   "form-action": "Form action · required",
   approval: "Approval required",
-  "bound-read": "Required read · a later step uses what it finds",
-  "guard-read": "Required read · it guards a live step",
+  "bound-read": "Required",
+  "guard-read": "Required",
+};
+
+export const LOCK_REASON: Partial<Record<StartRowLockReason, string>> = {
+  "bound-read": "A later step uses what it finds",
+  "guard-read": "It guards a live step",
 };
 
 function systemNote(systems: readonly BrowserSystemId[] | undefined): string | undefined {

@@ -2,12 +2,12 @@ import { parseRunWorkbookReference } from "../../../models/dashboard/workbooks.j
 import { z } from "zod";
 import { sourceBrowserMode } from "../start/rerun-values.js";
 import { hasProtectedWorkbookReference } from "../start/protected-input.js";
-import { failureCorrectionSubmission, gateCorrectionSubmission } from "../start/failure-correction.js";
+import { failureCorrectionSubmission } from "../start/failure-correction.js";
 import { canonicalJsonStringify, JsonValueSchema } from "../../../rules/validation/canonical-json.js";
 import type { RunRecord } from "../../../models/run/record.js";
 import { type StartPlanIngress } from "../../../models/dashboard/start-plan.js";
 import { type AnyWorkflowDescriptor } from "../../../workflow-kit/workflow.js";
-import { validateRerunSourcePlan, RerunRefusedError } from "../start/rerun-source.js";
+import { requireRerunSource, validateRerunSourcePlan, RerunRefusedError } from "../start/rerun-source.js";
 import { type PlannedRun, type StartPlanRecord } from "../../../models/run/start-plan.js";
 import { StartStepOmissionRefusedError, resolveStartStepOmissions } from "../start/step-selection.js";
 import { isInterruptedRerunSource } from "../start/recovery-plan.js";
@@ -20,7 +20,6 @@ interface RerunInput {
   readonly interruptedRun?: RunRecord;
   readonly canaryRun?: RunRecord;
   readonly stepOmissions?: StartPlanRecord["stepOmissions"];
-  readonly supersedeRunId?: string;
 }
 
 export function assertRetainedCanaryInputs(descriptor: AnyWorkflowDescriptor, source: RunRecord, planned: PlannedRun): void {
@@ -56,9 +55,7 @@ function assertInterruptedSource(run: RunRecord, rerunSource: NonNullable<StartP
 function rerunInput(deps: StartPlanServiceDeps, ingress: StartPlanIngress, descriptor: AnyWorkflowDescriptor) {
   const rerunSource = ingress.rerunSource;
   return rerunSource === undefined ? undefined : deps.authority.withAuthorityTransaction((repositories): RerunInput => {
-    if (repositories.deletedRuns.get(rerunSource.runId) !== undefined) throw new RerunRefusedError("target-deleted", "Rerun source was deleted");
-    const run = repositories.runs.get(rerunSource.runId);
-    if (run === undefined) throw new RerunRefusedError("target-not-found", "Rerun source does not exist");
+    const run = requireRerunSource(repositories, rerunSource);
     const testSubject = validateRerunSourcePlan(repositories, run)?.testSubject;
     if (testSubject !== undefined && !ingress.dryRun)
       throw new RerunRefusedError("invalid-value", "A test subject can only be rerun as a dry run.");
@@ -69,10 +66,6 @@ function rerunInput(deps: StartPlanServiceDeps, ingress: StartPlanIngress, descr
     }
     if (ingress.submissions.length === 0) throw new RerunRefusedError("invalid-value", "Provide the input for this rerun.");
     const correction = rerunSource.failureCorrection;
-    if (rerunSource.gateCorrection !== undefined) {
-      return { ...retained, submissions: [gateCorrectionSubmission(descriptor, run, ingress, sourceBrowserMode(repositories, run))],
-        stepOmissions: run.envelope.stepOmissions, supersedeRunId: run.envelope.runId };
-    }
     if (correction === undefined) return retained;
     const submission = failureCorrectionSubmission(descriptor, run, repositories.failures.get(correction.failureId), { request: ingress, sourceBrowserMode: sourceBrowserMode(repositories, run) });
     return { ...retained, submissions: [submission], stepOmissions: run.envelope.stepOmissions };
@@ -80,7 +73,7 @@ function rerunInput(deps: StartPlanServiceDeps, ingress: StartPlanIngress, descr
 }
 
 function assertCorrectionInputs(ingress: StartPlanIngress, descriptor: AnyWorkflowDescriptor, source: RerunInput | undefined) {
-  for (const submission of ingress.submissions) for (const correction of [...descriptor.failureCorrections ?? [], ...descriptor.gateCorrections ?? []]) {
+  for (const submission of ingress.submissions) for (const correction of descriptor.failureCorrections ?? []) {
     if (descriptor.surfaces?.inputRun?.parser.rules.some(rule => rule.emit === correction.inputField)) continue;
     const object = z.record(z.string(), JsonValueSchema).safeParse(submission);
     const prior = source === undefined ? undefined : z.record(z.string(), JsonValueSchema).parse(source.input.value);
@@ -99,7 +92,7 @@ export function startSelection(deps: StartPlanServiceDeps, ingress: StartPlanIng
   const stepOmissions = source?.interruptedRun !== undefined ? source.stepOmissions : resolveStartStepOmissions(descriptor, ingress.selectedStepKeys,
     source?.stepOmissions ?? ingress.stepOmissions, submissions.length === 1 ? submissions[0] : undefined);
   assertSelection(ingress, descriptor, stepOmissions);
-  if (rerunSource?.failureCorrection === undefined && rerunSource?.gateCorrection === undefined) {
+  if (rerunSource?.failureCorrection === undefined) {
     assertCorrectionInputs(ingress, descriptor, source);
   }
   return { source, submissions, stepOmissions };

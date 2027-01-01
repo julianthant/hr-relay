@@ -7,7 +7,9 @@ import { afterEach, it } from "vitest";
 import { requireLifecycleApplied } from "../../../../src/backend/runs/lifecycle/run-record-service.js";
 import { deriveEvidenceReceiptId } from "../../../../src/models/trust/evidence-identity.js";
 import { inspectNativeAuthority } from "../../../../src/backend/storage/sqlite/authority-inspection.js";
+import { commandFromRow } from "../../../../src/backend/storage/sqlite/command-record-row.js";
 import { WORKER_CUSTODY_SCHEMA_VERSION } from "../../../../src/backend/storage/sqlite/migrations.js";
+import { predecessorCommandFromRow } from "../../../../src/backend/storage/sqlite/worker-custody-predecessor.js";
 import { canonicalJsonStringify } from "../../../../src/rules/validation/canonical-json.js";
 import { sha256Hex } from "../../../../src/rules/validation/sha256.js";
 import { restoreSchema20CompletionFixture, restoreSchema22WorkerCustodyFixture, restoreSchema23WorkerCustodyFixture } from "../../../support/fixtures/storage/historical-run-schema.js";
@@ -38,10 +40,6 @@ function keptRows(raw: DatabaseSync, runId: string) {
     commands: rows(raw, "SELECT * FROM commands WHERE target_id=? OR json_extract(outcome_json,'$.result.runId')=? ORDER BY id", runId, runId) };
 }
 
-/**
- * A stopped store as schemas 20-22 left it: a claimed run cancelled through crash recovery with its claim, worker transitions,
- * recover-crash journal, lifecycle-evidence result and receipt all carrying the worker lifetime, beside a kept cancelled run.
- */
 async function predecessorStore(version: SourceVersion, write?: "attempting") {
   const f = await world.interruptedFixture();
   const now = f.clock.now().toISOString(), runId = f.run.envelope.runId;
@@ -77,6 +75,9 @@ it.each([20, 21, 22, 23] as const)("admits schema %s worker-lifetime journals an
     assert.equal(s.raw.prepare("SELECT count(*) AS count FROM run_results WHERE run_id=? AND json_extract(payload_json,'$.result.value.kind')='lifecycle-evidence'").get(s.runId)?.count, 1);
     assert.equal(s.raw.prepare("SELECT count(*) AS count FROM run_receipts WHERE run_id=?").get(s.runId)?.count, 1);
     assert.equal(inspectNativeAuthority(s.raw, version).schemaVersion, version);
+    const journal = s.raw.prepare("SELECT * FROM commands WHERE id=?").get(s.recoverId);
+    assert.equal(predecessorCommandFromRow(journal).commandId, s.recoverId);
+    assert.throws(() => commandFromRow(journal));
     assert.equal(s.raw.prepare("SELECT count(*) AS count FROM sqlite_schema WHERE name='timeline_worker_claim_idx'").get()?.count, version === 23 ? 1 : 0);
   } finally { s.raw.close(); }
   const variants: [string, (raw: DatabaseSync) => void][] = [

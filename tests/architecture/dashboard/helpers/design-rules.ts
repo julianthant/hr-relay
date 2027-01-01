@@ -8,9 +8,8 @@ export const TYPE_SCALE_PX: readonly number[] = [10, 11, 12, 13, 14, 16, 20, 27]
 export const FONT_WEIGHTS: readonly number[] = [400, 500, 600];
 export const THEME_DIR = "src/dashboard/ds/theme/";
 export const DATE_FORMAT_FILE = "src/dashboard/lib/date-format.ts";
-export const TIME_AND_ID_ROOTS = ["src/dashboard/surfaces/run-detail/logs", "src/dashboard/surfaces/queue"] as const;
+export const TIME_AND_ID_ROOTS = [DASHBOARD_ALL] as const;
 
-/** One exception that stays: the file, the exact text matched and why it must. */
 export interface KeptException {
   readonly file: string;
   readonly match: string;
@@ -79,9 +78,8 @@ export const bespokeControlViolations: RuleScan = (path, text) =>
   isCss(path) ? matches(path, text, /\.(btn|hub-btn|hub-modal|hub-field)(?![\w-])/g, (found) => `.${found[1]} rule; use the ds Button, Dialog or Input primitive instead of a bespoke control`) : [];
 
 export const monoTimeAndIdViolations: RuleScan = (path, text) =>
-  matches(path, text, /\bfont-(?:mono|data)\b|--(?:ds-)?font-(?:mono|data)\b/g, () => "monospace on a time or id; times and ids use the body face with dsText nums");
+  matches(path, text, /\bfont-(?:mono|data)\b|--(?:ds-)?font-(?:mono|data)\b/g, () => "a fixed-width font; the dashboard has one font, with dsText nums for aligned figures");
 
-/** Class names a stylesheet selects, with the line of each. */
 export function cssClassSelectors(text: string): readonly { readonly name: string; readonly line: number }[] {
   const source = stripCssComments(text);
   const found: { name: string; line: number }[] = [];
@@ -98,7 +96,6 @@ export function cssClassSelectors(text: string): readonly { readonly name: strin
   return found;
 }
 
-/** Selectors in `css` whose class no script or markup in `references` mentions as a whole token. */
 export function unreferencedClasses(path: string, css: string, references: string): readonly string[] {
   const tokens = new Set(references.match(/-?[_a-zA-Z][\w-]*/g));
   const seen = new Set<string>();
@@ -113,7 +110,6 @@ export function unreferencedClasses(path: string, css: string, references: strin
 
 const CLICKABLE_NATIVE = new Set(["button", "a", "input", "select", "textarea", "summary", "label", "option", "form"]);
 
-/** An onClick on a lowercase non-interactive element with no role and no key handler is unreachable by keyboard. */
 export function keyboardUnreachableClicks(path: string, text: string): readonly string[] {
   const source = ts.createSourceFile(path, text, ts.ScriptTarget.Latest, true, ts.ScriptKind.TSX);
   const out: string[] = [];
@@ -137,7 +133,6 @@ export function dashboardFiles(roots: readonly string[], extensions: readonly st
 
 export const readRepoFile = (path: string): string => readFileSync(`${REPO_ROOT}/${path}`, "utf8");
 
-/** Violations minus the kept exceptions; a kept exception that matches nothing is stale and fails. */
 export function applyExceptions(violations: readonly string[], kept: readonly KeptException[]): readonly string[] {
   const used = new Set<KeptException>();
   const remaining = violations.filter((violation) => {

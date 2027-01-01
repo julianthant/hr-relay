@@ -91,7 +91,8 @@ export function retainedWriteProof(input: RetainedProof): ActionWriteProof {
   const published = recordedTransactionOutcome(checkpoint);
   verifyLedger(intent, envelope, ledger);
   verifyPublishedCheckpoint(input, publication, published);
-  return writeProofFromOutcome(intent.taskId, ledger.completionKind, outcome, intent);
+  const proved = writeProofFromOutcome(intent.taskId, ledger.completionKind, outcome, intent);
+  return ledger.proofSource === "operator-attestation" ? { ...proved, proofSource: ledger.proofSource } : proved;
 }
 
 type Publication = NonNullable<ReturnType<ReadConfirmedWrite>>;
@@ -129,13 +130,17 @@ function verifyPublishedCheckpoint({ outcome, record }: RetainedProof, { ledger,
       : Date.parse(ledger.confirmedAt) > Date.parse(outcome.observedAt))) throw new Error("receipt-write-publication-conflict");
 }
 
-export function transactionDecisions(entryId: GateEvidenceInput["entryId"], nodeId: string, { actionId, outcome, intent }:
-  { actionId: string; outcome: TransactionOutcome; intent?: WriteIntentRecord }): Decision[] {
+export function transactionDecisions(entryId: GateEvidenceInput["entryId"], nodeId: string, { actionId, outcome, intent, operatorConfirmed }:
+  { actionId: string; outcome: TransactionOutcome; intent?: WriteIntentRecord; operatorConfirmed: boolean }): Decision[] {
   const evidence = [evidenceEntryRef(actionId)];
   const decisions: Decision[] = [{
     id: entryId("decision", `dedupe.${nodeId}`),
     kind: "dedupe", outcome: outcome.disposition === "committed" ? "taken" : "not-taken",
-    reason: outcome.disposition === "committed"
+    reason: operatorConfirmed
+      ? outcome.disposition === "committed"
+        ? "The operator confirmed this write saved. Relay read one matching record."
+        : "This run reused an earlier operator confirmation and submitted nothing."
+      : outcome.disposition === "committed"
       ? `the permanent key was not already satisfied, so this run fenced and committed once (proof source: ${outcome.proofSource})`
       : `the permanent key was ALREADY satisfied (proof source: ${outcome.proofSource}); this run performed no second write`,
     evidence,
@@ -229,7 +234,7 @@ function subjectReason(intent: WriteIntentRecord): string {
 }
 
 export function transactionAction(context: TaskRow, node: Extract<RuntimeFlowNode, { kind: "transaction" }>) {
-  const { record, input, contract, writes, envelope, id, actions, entryId, descriptor, retained, bindingInput, result, composition, decisions } = context;
+  const { record, input, contract, writes, envelope, id, actions, entryId, decisions } = context;
   const occurredAt = record.writtenAt;
   const outcome = recordedTransactionOutcome(record);
   const reused = readReusedReceiptWrite(input.readReusedWrite, record, contract.id);
@@ -241,27 +246,37 @@ export function transactionAction(context: TaskRow, node: Extract<RuntimeFlowNod
     writeState: "prepared",
     occurredAt,
   });
+  const actionId = entryId("action", `${id}.commit`);
   const commitAction = commitActionOf({
-    id: entryId("action", `${id}.commit`), taskId: contract.id, occurredAt, intent: write?.intent,
+    id: actionId, taskId: contract.id, occurredAt, intent: write?.intent,
   });
+  commitAction.proved = transactionActionProof(context, node, outcome, { intent: write?.intent, reusedPublication: reused?.publication });
+  const operatorConfirmed = commitAction.proved.proofSource === "operator-attestation";
+  if (operatorConfirmed) commitAction.writeState = "operator-confirmed";
+  actions.push(commitAction);
+  decisions.push(...transactionDecisions(entryId, id, { actionId: commitAction.id, outcome, intent: write?.intent, operatorConfirmed }));
+  return operatorConfirmed ? actionId : undefined;
+}
+
+function transactionActionProof(context: TaskRow, node: Extract<RuntimeFlowNode, { kind: "transaction" }>, outcome: TransactionOutcome,
+  { intent, reusedPublication }: { intent: WriteIntentRecord | undefined; reusedPublication: Publication | undefined }) {
+  const { record, input, envelope, descriptor, retained, bindingInput, result, composition } = context;
   const descriptorDrifted = descriptor.contractFingerprint !== envelope.contractFingerprint;
-  if (write !== undefined && needsRetainedProof(write.intent, reused !== undefined, retained !== undefined)) {
+  if (intent !== undefined && needsRetainedProof(intent, reusedPublication !== undefined, retained !== undefined)) {
     const rule = node.commit.uses.writeSafety.completion;
     const sameRule = !descriptorDrifted && outcome.proof.schemaHash === deriveSchemaHash(rule.proofSchema, "output");
-    if (!sameRule || reused !== undefined) assertRetainedReceiptDependencies(bindingInput, result);
-    commitAction.proved = retainedWriteProof({ intent: write.intent, outcome, record, envelope,
-      readConfirmedWrite: input.readConfirmedWrite, reusedPublication: reused?.publication,
+    if (!sameRule || reusedPublication !== undefined) assertRetainedReceiptDependencies(bindingInput, result);
+    return retainedWriteProof({ intent, outcome, record, envelope,
+      readConfirmedWrite: input.readConfirmedWrite, reusedPublication,
       ...(sameRule ? { declaredCompletion: rule.kind } : {}) });
-  } else if (retained !== undefined && outcome.disposition === "already-present") {
-    throw new ReceiptWriteCompletionAuthorityUnavailableError();
-  } else {
-    commitAction.proved = deriveActionWriteProof({
-      ...(input.schemaReader === undefined ? {} : { schemaReader: input.schemaReader }),
-      composition, commitContract: node.commit.uses, record, intent: write?.intent,
-    });
   }
-  actions.push(commitAction);
-  decisions.push(...transactionDecisions(entryId, id, { actionId: commitAction.id, outcome, intent: write?.intent }));
+  if (retained !== undefined && outcome.disposition === "already-present") {
+    throw new ReceiptWriteCompletionAuthorityUnavailableError();
+  }
+  return deriveActionWriteProof({
+    ...(input.schemaReader === undefined ? {} : { schemaReader: input.schemaReader }),
+    composition, commitContract: node.commit.uses, record, intent,
+  });
 }
 
 function needsRetainedProof(intent: WriteIntentRecord, reused: boolean, retained: boolean) {

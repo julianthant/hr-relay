@@ -17,7 +17,11 @@ import { inspectNativeAuthority, type NativeInspection } from "../authority-insp
 import type { AuthorityRepositories, PendingLogoutServices } from "../authority-repositories.js";
 import { CURRENT_AUTHORITY_SCHEMA_VERSION } from "../migrations.js";
 import { withAuthorityDatabaseReadOnly } from "../readonly-authority-snapshot.js";
-import { createLogoutContext, publishPendingLogout, type LogoutContext, type LogoutCustody, type LogoutInspection, assertPendingLogoutCompletion, assertPendingLogoutPublication, capturePendingLogoutSource } from "./pending-logout-custody.js";
+import {
+  createLogoutContext, probeLogoutCopyBrowsers, publishPendingLogout,
+  type LogoutContext, type LogoutCustody, type LogoutInspection,
+  assertPendingLogoutCompletion, assertPendingLogoutPublication, capturePendingLogoutSource,
+} from "./pending-logout-custody.js";
 import type { SessionReader } from "./session.js";
 
 type OpenLogoutInspection = (admission: RuntimeAdmission, path: string, clock: Clock) => {
@@ -245,8 +249,7 @@ async function settlePendingLogout(source: LogoutSource, request: LogoutRequest)
   const resources: LogoutResources = {};
   try {
     const copy = openLogoutCopy(source, machine, admitted, resources);
-    const { probeStoppedProfileBrowsersClosed } = await import("../../maintenance/profile-inventory.js");
-    await probeStoppedProfileBrowsersClosed(copy.admission, source.clock, profileBrowserClosure);
+    await probeLogoutCopyBrowsers(copy.admission, source.clock, profileBrowserClosure);
     closeLogoutCopy(source, admitted, copy, resources);
     return finishLogoutSettlement(source, { admitted, services, profileBrowserClosure }, copy, resources);
   } catch (error) {

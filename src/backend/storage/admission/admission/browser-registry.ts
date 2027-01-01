@@ -67,9 +67,10 @@ function captureBrowserRegistryContext(self: RuntimeAdmission): BrowserRegistryC
   let machine: RuntimeAdmission = r.profileParent ?? self;
   for (let parent = recordOf(machine).profileParent; parent !== undefined; parent = recordOf(machine).profileParent) machine = parent;
   if (recordOf(machine).scope !== "installation") throw new Error("browser-registry-installation-required");
-  const registry = r.automaticRestore === undefined ? machine.readProfileRegistry() : undefined;
+  if (r.predecessorRestore !== undefined && r.automaticRestore === undefined) r.predecessorRestore.assertCurrent();
+  const generation = r.automaticRestore?.profile.continuity.generation ?? r.predecessorRestore?.generation ?? machine.readProfileRegistry().sessionGeneration;
   return Object.freeze({ machineRoot: recordOf(machine).stateRoot, installationId: machine.locator.installationId,
-    sessionGeneration: registry?.sessionGeneration ?? r.automaticRestore?.profile.continuity.generation ?? (() => { throw new Error("profile-restore-epoch-unavailable"); })(),
+    sessionGeneration: generation,
     profileId: r.profileBinding?.profileId ?? null });
 }
 
@@ -100,8 +101,10 @@ function browserRegistrySignup(self: RuntimeAdmission, profileId: string, signup
 function assertAutomaticRestoreBrowserRegistry(self: RuntimeAdmission): void {
   self.assertLive();
   const r = recordOf(self);
-  if ((r.scope !== "profile-restore" && r.scope !== "profile-maintenance") || r.automaticRestore === undefined) throw new Error("profile-restore-browser-custody-required");
+  if ((r.scope !== "profile-restore" && r.scope !== "profile-maintenance")
+    || (r.automaticRestore === undefined && r.predecessorRestore === undefined)) throw new Error("profile-restore-browser-custody-required");
   const operation = self.machine.maintenanceOperation();
   self.machine.assertOfflineMaintenance(operation);
-  self.restore.assertAuthorityRestoreCurrent(r.automaticRestore, operation);
+  if (r.automaticRestore !== undefined) self.restore.assertAuthorityRestoreCurrent(r.automaticRestore, operation);
+  else r.predecessorRestore?.assertCurrent();
 }

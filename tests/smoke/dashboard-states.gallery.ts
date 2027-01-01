@@ -1,5 +1,3 @@
-/** The state check loop: every catalogue story, at both desktop sizes, against every state rule.
- * Run one surface alone with `--grep @<surface>`, for example `--grep @queue`. */
 import { DESKTOP_VIEWPORTS } from "../support/helpers/dashboard/smoke/dashboard-page.js";
 import { expect, saveStateFrame, test } from "../support/helpers/dashboard/smoke/gallery-fixtures.js";
 import { usesIndependentDialogReferences } from "../support/helpers/dashboard/smoke/gallery-shards.js";
@@ -41,14 +39,13 @@ test("opens the check run's Logs from the assistant's answered decision", { tag:
 });
 
 const cancellingStory = "sign-in/action/cancelling";
-test("the keyboard walk reaches controls before the restored sign-up focus", { tag: galleryTags(cancellingStory, "sign-in") }, async ({ mount, page, diagnostics }) => {
+test("the keyboard walk reaches controls before the restored Duo setup focus", { tag: galleryTags(cancellingStory, "sign-in") }, async ({ mount, page, diagnostics }) => {
   const storyId = cancellingStory;
   const story = storyOf(CATALOGUE, storyId);
   const context: StateRuleContext = { page, storyId, story, diagnostics, dialogShapes };
   await mount(storyId);
   await story.play?.(page);
   await expect(page.getByRole("button", { name: "Cancelling…" })).toBeVisible();
-  // Reproduce the closing dialog restoring focus after the story's reset.
   await page.getByRole("heading", { name: "Set up Duo", exact: true }).focus();
 
   await checkRule("named-and-focusable", context);
@@ -66,7 +63,6 @@ test("the keyboard walk reaches controls before the restored sign-up focus", { t
   ]);
 });
 
-// The toggle boards and the Spreadsheets import, tags, pin and mapping states are also reviewed at 1600; these save frames only, the rules run at the desktop sizes below.
 test.describe("toggle frames at 1600", () => {
   const viewport = { width: 1600, height: 900 };
   test.use({ viewport });
@@ -91,7 +87,6 @@ for (const viewport of DESKTOP_VIEWPORTS) {
         if (story.clock === true) await page.clock.install();
         await mount(id);
         await story.play?.(page);
-        // The story's own ready point: the state it is for is on screen, whatever its requests are still doing.
         await expect(page.locator(story.ready ?? "[data-app-root]").first()).toBeVisible();
         await page.evaluate(() => document.fonts.ready);
         await saveStateFrame(page, id, viewport.width);
@@ -103,7 +98,6 @@ for (const viewport of DESKTOP_VIEWPORTS) {
       });
     }
 
-    // Recorded breaks run after every story has passed, so a rule that compares stories has its reference by then.
     for (const { id, surface, story } of CATALOGUE) {
       const known = STATE_RULE_NAMES.flatMap(name => {
         const ticket = story.knownFailures?.[name];

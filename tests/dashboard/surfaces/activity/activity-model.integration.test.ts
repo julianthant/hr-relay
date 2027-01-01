@@ -132,7 +132,7 @@ describe("Activity consumes the served summary boundary", () => {
       to: "2026-09-10",
     });
     for (const input of ["2026-09-10..2026-09-08", "2026-02-30..2026-03-01", "2026-09-08..", "2026-09-08..2026-09-09..extra"]) {
-      assert.match(parseActivityRange(input, "2026-09-10").refusal ?? "", /requested range was not replaced/u);
+      assert.match(parseActivityRange(input, "2026-09-10").refusal ?? "", /^Choose a valid date range\.$/u);
     }
   });
 

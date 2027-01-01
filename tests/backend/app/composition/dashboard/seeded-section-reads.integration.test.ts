@@ -7,19 +7,22 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { it } from "vitest";
 import { z } from "zod";
+import { demoPeople } from "../../../../../scripts/seeds/everyday-runs.js";
 import { reserveSeededFolders, validateSeededStoreDirectory } from "../../../../../src/backend/app/config/launch-workspace.js";
 import { RuntimeAlreadyRunningError, RuntimeLifetimeLock } from "../../../../../src/backend/storage/admission/lifetime-lock.js";
 import { ApplicationLifecycleSchema } from "../../../../../src/models/dashboard/application-lifecycle.js";
 import { AssistantActivityWireSchema, AssistantHistoryWireSchema, AssistantM1ConversationWireSchema, AssistantModelPreferenceViewSchema } from "../../../../../src/models/dashboard/assistant.js";
 import { ChatGptAccountStatusSchema } from "../../../../../src/models/dashboard/chatgpt-account.js";
 import { DashboardEnvironmentSchema } from "../../../../../src/models/dashboard/environment.js";
+import { DailyRecordsWireSchema } from "../../../../../src/models/dashboard/daily-records.js";
 import { WorkflowExplorerWireSchema } from "../../../../../src/models/dashboard/explorer.js";
 import { DashboardDayWireSchema } from "../../../../../src/models/dashboard/projection.js";
 import { RerunValuesResponseSchema } from "../../../../../src/models/dashboard/rerun-values.js";
 import { searchPartitionDay } from "../../../../../src/models/dashboard/search-calendar.js";
-import { EditableSettingsWireSchema } from "../../../../../src/models/dashboard/settings-editor.js";
+import { EditableSettingsWireSchema, LaunchSettingsWireSchema } from "../../../../../src/models/dashboard/settings-editor.js";
 import { DashboardStreamEnvelopeSchema } from "../../../../../src/models/dashboard/subscription.js";
-import { WorkbookLibraryCatalogSchema } from "../../../../../src/models/dashboard/workbook-library.js";
+import { WorkbookCompatibilitySchema, WorkbookLibraryCatalogSchema } from "../../../../../src/models/dashboard/workbook-library.js";
+import { decodeSavedWorkbook } from "../../../../../src/models/dashboard/workbooks.js";
 import { DASHBOARD_UNHANDLED_ERROR } from "../../../../../src/models/events/debug-report.js";
 import { ProfileDuoKeysReadSchema, PublicProfileStateSchema } from "../../../../../src/models/profiles/public-profile.js";
 import { DISPOSABLE_PROFILE_WORKSPACE_ENV, RUNTIME_PROFILE_ENV, windowsLocalApplicationData, workerBootstrapEnvironment } from "../../../../../src/models/config/secrets.js";
@@ -336,6 +339,40 @@ it("reports reservation release failure after both refused and successful spawn"
   await assert.rejects(run(seededEntry), { errors: [release] });
 });
 
+async function assertOnboardingTracker(read: (path: string) => Promise<unknown>) {
+  const catalog = WorkbookLibraryCatalogSchema.parse(await read("/api/v1/workbooks/catalog"));
+  const workStudy = catalog.find(entry => entry.name === "Sample Work Study Roster.xlsx");
+  assert.ok(workStudy);
+  const tracker = catalog.find(entry => entry.name === "Sample Onboarding Tracker.xlsx");
+  assert.ok(tracker);
+  const saved = decodeSavedWorkbook(await read(`/api/v1/workbooks/${tracker.libraryId}`));
+  assert.equal(saved.libraryId, tracker.libraryId);
+  assert.equal(saved.version, tracker.version);
+  const [sheet] = saved.workbook.sheets;
+  assert.deepEqual(sheet.columnBindings?.map(binding => binding.fieldId), [
+    "livedName", "transactionNumber", "eid", "fullName", "email", "firstName", "lastName", "middleName",
+    "roster.livedFirstName", "roster.livedLastName", "roster.livedMiddleName", "roster.notes",
+  ]);
+  const [header, ...people] = sheet.rows;
+  assert.deepEqual(sheet.columnBindings?.map(binding => binding.sourceHeader), header.cells.map(cell => cell.value));
+  assert.equal(header.cells.at(-1)?.value, "Next step");
+  assert.equal(people.length, demoPeople.length);
+  assert.deepEqual(people[0].cells.map(cell => cell.value), [
+    "Sammy Synthetic", "T009000001", "", "Sam Synthetic", "sam.synthetic@example.test", "Sam", "Synthetic", "", "Sammy", "Synthetic", "", "Review complete",
+  ]);
+  assert.deepEqual(people.slice(1).map(row => row.cells[2].value), demoPeople.slice(1).map(person => person[1]));
+  const report = WorkbookCompatibilitySchema.parse(await read("/api/v1/workbooks/compatibility"));
+  const processEid = report.workflows.find(workflow => workflow.workflowId === "process-eid");
+  assert.deepEqual(processEid?.requiredWorkbookFields, ["livedName", "transactionNumber", "eid"]);
+  assert.deepEqual(processEid?.workbookReference?.optionalFields, ["fullName"]);
+  assert.deepEqual(processEid?.sources, [{ libraryId: tracker.libraryId, version: tracker.version, sheetId: "roster", sheetName: "Roster" }]);
+  const onboarding = report.workflows.find(workflow => workflow.workflowId === "onboarding");
+  assert.deepEqual(onboarding?.requiredWorkbookFields, ["email", "fullName", "livedName", "eid", "transactionNumber"]);
+  assert.deepEqual(onboarding?.sources, [{ libraryId: tracker.libraryId, version: tracker.version, sheetId: "roster", sheetName: "Roster" }]);
+  const roster = report.libraries.find(entry => entry.libraryId === workStudy.libraryId)?.sheets.find(entry => entry.sheetId === "roster");
+  assert.equal(roster?.workflows.find(workflow => workflow.workflowId === "onboarding")?.status, "missing-fields");
+}
+
 it("serves everyday settings, library, explorer, assistant, notices and rerun without writing", () =>
   withSeeded(async (start, directory, seed) => {
     await seed("everyday");
@@ -348,6 +385,7 @@ it("serves everyday settings, library, explorer, assistant, notices and rerun wi
     assert.deepEqual(await read("/api/v1/preflight"), sample);
     const preflightPath = (workflowId: string) => `/api/v1/preflight?selection=${encodeURIComponent(JSON.stringify({ workflowId }))}`;
     assert.deepEqual(await read(preflightPath("person-lookup")), sample);
+    assert.deepEqual(await read(preflightPath("process-eid")), sample);
     assert.deepEqual(await read(preflightPath("unknown-workflow")), { state: "unavailable", code: "PREFLIGHT_READ_FAILED",
       reason: "Preflight workflow is not registered." });
     const lifecycle = ApplicationLifecycleSchema.parse(await read("/api/v1/application-lifecycle"));
@@ -363,6 +401,13 @@ it("serves everyday settings, library, explorer, assistant, notices and rerun wi
       assert.equal(settings.protectedSettings.entries.ucpathUserId, undefined);
       assert.equal(settings.protectedSettings.entries.ucpathPassword, undefined);
     }
+    const launch = LaunchSettingsWireSchema.parse(await read("/api/v1/settings/editable?view=launch"));
+    assert.equal(launch.runtimeStatus.state, "current");
+    assert.deepEqual(launch.protectedSettings, { state: "available", entries: [
+      { name: "ucpathUserId", present: false },
+      { name: "ucpathPassword", present: false },
+      { name: "sharepointOnboardingRosterUrl", present: false },
+    ] });
     const duo = ProfileDuoKeysReadSchema.parse(await read("/api/v1/profile/account/duo-keys"));
     assert.deepEqual(duo.snapshot.keys, []);
     const account = ChatGptAccountStatusSchema.parse(await read("/api/v1/settings/chatgpt-account"));
@@ -378,8 +423,7 @@ it("serves everyday settings, library, explorer, assistant, notices and rerun wi
     const activity = AssistantActivityWireSchema.parse(await read("/api/v1/assistant/activity"));
     assert.equal(activity.day, searchPartitionDay(new Date()));
     assert.ok(activity.rows.some(row => row.label.includes("Proposed")));
-    const catalog = WorkbookLibraryCatalogSchema.parse(await read("/api/v1/workbooks/catalog"));
-    assert.ok(catalog.some(entry => entry.name === "Sample Work Study Roster.xlsx"));
+    await assertOnboardingTracker(read);
     for (const body of [
       JSON.stringify({ source: "sharepoint", url: "https://relay-audit-fixture-one-1.sharepoint.com/sites/hr/roster.xlsx", name: "Refused sync" }),
       "{",
@@ -418,6 +462,54 @@ it("serves everyday settings, library, explorer, assistant, notices and rerun wi
     assert.equal(status.value.value.state, "ready");
     assert.equal((await fetch(`${base}/api/v1/commands`, { method: "POST" })).status, 404);
     assert.deepEqual(storeFiles(directory), before);
+    assert.equal(await seeded.stop(), 0);
+    assert.deepEqual(storeFiles(directory), before);
+  }), 120_000);
+
+async function readDailyRecordPages(read: (path: string) => Promise<unknown>, day: string) {
+  const view = { month: day.slice(0, 7), from: day, to: day };
+  const page = async (paging: Record<string, string>) =>
+    DailyRecordsWireSchema.parse(await read(`/api/v1/records/daily?${String(new URLSearchParams({ ...view, ...paging }))}`));
+  let last = await page({});
+  const rows = [...last.rows];
+  while (last.nextOffset !== null) {
+    assert.equal(last.nextOffset, rows.length);
+    last = await page({ offset: String(last.nextOffset), selectionDigest: last.selectionDigest });
+    assert.ok(last.rows.length > 0);
+    rows.push(...last.rows);
+  }
+  return { ...last, rows };
+}
+
+it("serves a day of sample Records with its workflows, rows and totals and no export", () =>
+  withSeeded(async (start, directory, seed) => {
+    await seed("everyday");
+    const seeded = await start();
+    const before = storeFiles(directory);
+    const { base, read } = seeded;
+    const day = searchPartitionDay(new Date());
+    const queue = DashboardDayWireSchema.parse(await read(`/api/v1/dashboard?day=${day}`));
+    const source = queue.queueSurfaces.find(row => row.status === "done" && row.workflowId === "person-lookup" && row.session.state === "absent");
+    assert.ok(source, "everyday seeded must have a completed standalone Person Lookup run");
+    const records = await readDailyRecordPages(read, day);
+    assert.deepEqual(records.selection, { from: day, to: day });
+    const workbook = records.workflows.find(workflow => workflow.workflowId === "person-lookup");
+    assert.equal(workbook?.label, "Person Lookup");
+    assert.ok(workbook.days.some(sheet => sheet.day === day));
+    assert.ok(records.rows.every(row => row.day === day));
+    assert.equal(records.rows.find(row => row.runId === source.runId)?.outcome, "completed");
+    const { totals } = records;
+    assert.equal(records.nextOffset, null);
+    assert.equal(totals.records, records.rows.length);
+    assert.equal(totals.identified + totals.unidentified + totals.restricted + totals.olderFormat + totals.notVerified, totals.records);
+    assert.equal(totals.distinctPeople, new Set(records.rows.flatMap(row => row.person?.key ?? [])).size);
+    const refused = await fetch(`${base}/api/v1/records/daily/export`, { method: "POST", headers: { "content-type": "application/json" }, body: "{}" });
+    assert.equal(refused.status, 404);
+    assert.equal(await refusalCode(refused), "ROUTE_NOT_FOUND");
+    const next = searchPartitionDay(new Date(Date.now() + 2 * 86_400_000));
+    const future = await fetch(`${base}/api/v1/records/daily?${String(new URLSearchParams({ month: next.slice(0, 7), from: next, to: next }))}`);
+    assert.equal(future.status, 409);
+    assert.equal(await refusalCode(future), "SECTION_UNAVAILABLE");
     assert.equal(await seeded.stop(), 0);
     assert.deepEqual(storeFiles(directory), before);
   }), 120_000);

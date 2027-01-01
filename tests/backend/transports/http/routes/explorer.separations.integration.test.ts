@@ -194,7 +194,7 @@ it("serves the default run and every Start run step choice with matching labels 
 it("lists every declared task failure explicitly; the unlisted rule is reserved for failures outside those declarations", async () => {
   const workflow = await served();
   const spec = workflow.reviewSpec;
-  assert.equal(spec.unlistedFailure, "Anything not listed stops the run with a failure card.");
+  assert.equal(spec.unlistedFailure, "If a run meets anything not listed here, it stops and shows a failure card.");
   const dry = walk(spec, { "dry-run": "true" }).values;
   for (const group of workflow.timeline) {
     const decisions = blocks(spec, group.key, "decision");

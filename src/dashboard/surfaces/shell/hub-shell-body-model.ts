@@ -3,17 +3,18 @@ import { useAssistantController } from "../assistant/assistant-controller-model.
 import { useDashboardClient } from "../../state/client-context-model.js";
 import { useToasts } from "../../ds/primitives/toast-model.js";
 import { publishAssistantModelChoice } from "./assistant-approval-model.js";
-import { assistantOpen, useAssistantOpen } from "./assistant-launcher-model.js";
+import { assistantOpen, focusAssistantLauncher, useAssistantOpen } from "./assistant-launcher-model.js";
 import { createLocalHubChatsPort, useHubChats, useHubPanelPosition, useLogsTop, type HubChatsPort } from "./hub-shell-model.js";
 import { useHubAssistant } from "./hub-assistant-model.js";
 import { FirstScreenRevealedContext } from "../../app/startup/first-screen.js";
-import type { AssistantHistory, useAssistantHistory } from "../assistant/assistant-history-model.js";
+import { useAssistantHistory, type AssistantHistory } from "../assistant/assistant-history-model.js";
 import type { AssistantDataTarget } from "../../../models/dashboard/assistant.js";
 import { shortcutActionForEvent, useShortcutPreferences } from "../settings/navigation/keyboard-preferences-model.js";
 import type { HubShellProps } from "./hub-shell.js";
 
 export type ShellHistory = ReturnType<typeof useAssistantHistory>;
 export type ChatModel = ReturnType<typeof useHubChats>;
+export type HubRunAside = Readonly<{ active: boolean; open: () => void; resume: () => void }>;
 type EditKind = "rename" | "delete";
 export type EditChat = (kind: EditKind, id: string) => void;
 export type ChatEditor = ReturnType<typeof useChatEditing>[0];
@@ -27,11 +28,17 @@ function keepsNativeKey(event: KeyboardEvent): boolean {
     && target.closest('input, textarea, select, button, [contenteditable]:not([contenteditable="false"])') !== null;
 }
 
-export function useShellPanel(settingsOpen: boolean) {
+function toggleFromKeyboard(panel: HTMLElement | null): void {
+  const closesUnderFocus = panel?.contains(document.activeElement) ?? false;
+  assistantOpen.toggle();
+  if (closesUnderFocus) focusAssistantLauncher();
+}
+
+export function useShellPanel(settingsOpen: boolean, runAside?: HubRunAside) {
   const panelPosition = useHubPanelPosition(4);
   const { element, reset } = panelPosition;
   const opened = useAssistantOpen();
-  useLogsTop(opened && !settingsOpen);
+  useLogsTop(opened && !settingsOpen && (runAside === undefined || runAside.active));
   const revealed = useContext(FirstScreenRevealedContext);
   const preferences = useShortcutPreferences();
   useEffect(() => {
@@ -40,23 +47,30 @@ export function useShellPanel(settingsOpen: boolean) {
       if (shortcutActionForEvent(event, preferences) !== "assistant") return;
       event.preventDefault();
       panelPosition.reset();
-      assistantOpen.toggle();
+      if (runAside === undefined) toggleFromKeyboard(panelPosition.element.current);
+      else if (runAside.active) runAside.resume();
+      else runAside.open();
     };
     document.addEventListener("keydown", toggle);
     return () => document.removeEventListener("keydown", toggle);
-  }, [settingsOpen, panelPosition, revealed, preferences]);
+  }, [settingsOpen, panelPosition, revealed, preferences, runAside]);
   return [opened, element, reset] as const;
 }
 
-export function useHistoryList() {
-  const [list, setList] = useState(false);
+export function useShellHistory(client: Parameters<typeof useAssistantHistory>[0], authority: unknown, rows: Parameters<typeof useAssistantHistory>[3]) {
+  return [useAssistantHistory(client, true, authority, rows), useState(false)] as const;
+}
+
+export function useHistoryList([listed, keepListed]: readonly [boolean, (listed: boolean) => void]) {
+  const [list, setList] = useState(listed);
   const listHeading = useRef<HTMLDivElement>(null);
   const leavingToTrigger = useRef(false);
   useLayoutEffect(() => {
     if (list) listHeading.current?.focus();
     else if (leavingToTrigger.current) document.querySelector<HTMLElement>('#hub-shell-assistant .hub-panel-header [aria-label="History"]')?.focus();
     leavingToTrigger.current = false;
-  }, [list]);
+    if (!list) keepListed(false);
+  }, [list, keepListed]);
   const [tab, setTab] = useState<"chats" | "activity">("chats");
   const [query, setQuery] = useState("");
   const back = () => {
@@ -69,7 +83,7 @@ export function useHistoryList() {
 export function useShellChats(chatsPort: HubChatsPort | undefined, history: AssistantHistory | undefined) {
   const localChats = useMemo(() => history?.chats ?? createLocalHubChatsPort(), [history]);
   const model = useHubChats(chatsPort ?? localChats);
-  const assistant = useHubAssistant((id, title) => { if (model.chats.some(chat => chat.id === id)) void model.rename(id, title); }, history);
+  const assistant = useHubAssistant((id, title) => { if (model.chats.some(chat => chat.id === id)) void model.nameAutomatically(id, title); }, history);
   return [model, assistant] as const;
 }
 
@@ -133,14 +147,17 @@ function useComposerFocus(onOpenTarget: HubShellProps["onOpenTarget"], [panel, c
   return onNavigation;
 }
 
-export function useShellAssistant(shell: HubShellProps, history: ShellHistory, readModels: boolean, focus: readonly [PanelRef, string | undefined, boolean, () => void]) {
+type AssistantReads = Readonly<{ readModels: boolean; panelOpen: boolean }>;
+
+export function useShellAssistant(shell: HubShellProps, history: ShellHistory, { readModels, panelOpen }: AssistantReads,
+  focus: readonly [PanelRef, string | undefined, boolean, () => void]) {
   const { toast } = useToasts();
   const onNavigation = useComposerFocus(shell.onOpenTarget, focus);
   const [, conversationId] = focus;
   const { preference } = history;
   const served = useAssistantController(useDashboardClient(), shell.authority, {
-    subjectRef: shell.subjectRef, shellMounted: false, chatId: conversationId, commands: shell.commands,
-    history: history.store, preferenceChanged: history.preferenceChanged, readModels, toast, onNavigation,
+    subjectRef: shell.subjectRef, view: shell.view, runLabel: shell.runLabel, shellMounted: false, chatId: conversationId, commands: shell.commands,
+    history: history.store, preferenceChanged: history.preferenceChanged, readModels, panelOpen, toast, onNavigation,
   });
   const { models, chooseModel } = served;
   const choose = useRef(chooseModel);

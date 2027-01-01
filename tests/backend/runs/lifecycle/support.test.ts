@@ -34,6 +34,10 @@ describe("task span node identity", () => {
     assert.equal(nodeIdOfTaskSpanPath(`${trace}/searching#1`), "searching");
     assert.equal(nodeIdOfTaskSpanPath(`${trace}/finalize-kuali/finalize#1.1`), "finalize");
   });
+  it("resolves the transaction reuse-probe role with or without an attempt", () => {
+    assert.equal(nodeIdOfTaskSpanPath(`${trace}/submit-write/reuse-probe`), "submit-write");
+    assert.equal(nodeIdOfTaskSpanPath(`${trace}/submit-write/reuse-probe#2`), "submit-write");
+  });
   it.each(["probe", "prepare", "commit", "verify"])("resolves the transaction %s role", role => {
     assert.equal(nodeIdOfTaskSpanPath(`${trace}/submit-write/${role}`), "submit-write");
     assert.equal(nodeIdOfTaskSpanPath(`${trace}/submit-write/${role}#2`), "submit-write");

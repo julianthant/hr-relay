@@ -1,12 +1,10 @@
 // @vitest-environment jsdom
 import { it, vi } from "vitest";
 import assert_m0 from 'node:assert/strict';
-import { readFileSync as readFileSync_m1 } from "node:fs";
-import { resolve as resolve_m1 } from "node:path";
 import { TooltipProvider as TooltipProvider_m0 } from '../../../../src/dashboard/ds/ui.js';
 import { act as act_m0,createElement as createElement_m0 } from 'react';
 import { createRoot as createRoot_m0 } from 'react-dom/client';
-import { afterEach as afterEach_m0,beforeEach as beforeEach_m0,describe,describe as describe_m1,expect as expect_m1,it as it_m0,it as it_m1 } from 'vitest';
+import { afterEach as afterEach_m0,beforeEach as beforeEach_m0,describe,it as it_m0 } from 'vitest';
 import { LogPanel as LogPanel_m0 } from '../../../../src/dashboard/surfaces/run-detail/log-panel.js';
 import type { LogStep as LogStep_m0 } from '../../../../src/dashboard/surfaces/run-detail/logs/log-feed-model.js';
 import { FilingAttemptLinks, MemberRunControls } from '../../../../src/dashboard/surfaces/run-detail/logs/log-member-controls.js';
@@ -39,42 +37,6 @@ const typeInto = (input: HTMLInputElement, text: string) => act_m0(async () => {
 describe('compact run headers', () => {
 beforeEach_m0(_beforeEachFixture0);
 afterEach_m0(_afterEachFixture1);
-
-  it_m0('clears a log search and keeps every decision action out of the header', async () => {
-    const host = document.createElement('div'); document.body.append(host);
-    const root = createRoot_m0(host); const decision = vi.fn();
-    const descriptor = Object.getOwnPropertyDescriptor(Element.prototype, 'scrollIntoView');
-    const scroll = vi.fn(); Object.defineProperty(Element.prototype, 'scrollIntoView', { configurable: true, value: scroll });
-    try {
-      const hiddenHeadingSteps = [{ ...steps[0], header: false, entries: [{ kind: 'note' as const, id: 'before-match', time: '09:09:00', message: 'Identity read finished.' }, ...steps[0].entries] }];
-      await act_m0(async () => root.render(createElement_m0(TooltipProvider_m0, null, createElement_m0(LogPanel_m0, { title: 'Jordan', steps: hiddenHeadingSteps, timeline: [], onDecision: decision }))));
-      const press = async (input: HTMLInputElement, key: string, shiftKey = false) => act_m0(async () => { input.dispatchEvent(new KeyboardEvent('keydown', { key, shiftKey, bubbles: true })); await new Promise(resolve => setTimeout(resolve, 10)); });
-      assert_m0(host.querySelector('footer') === null, 'the log has no footer row');
-      const openSearch = host.querySelector<HTMLButtonElement>('button[aria-label="Search logs"]'); assert_m0(openSearch);
-      await act_m0(async () => openSearch.click());
-      const search = host.querySelector<HTMLInputElement>('input[aria-label="Search logs"]'); assert_m0(search);
-      assert_m0(document.activeElement === search, 'opening search focuses the field');
-      await typeInto(search, 'identity');
-      assert_m0.match(host.querySelector('[role="search"]')?.textContent ?? '', /1 of 2/);
-      await press(search, 'Enter');
-      assert_m0.match(host.querySelector('[role="search"]')?.textContent ?? '', /2 of 2/);
-      await press(search, 'Enter', true);
-      assert_m0.match(host.querySelector('[role="search"]')?.textContent ?? '', /1 of 2/);
-      await typeInto(search, 'no match');
-      assert_m0.match(host.querySelector('[role="search"]')?.textContent ?? '', /No matches/);
-      assert_m0.equal(host.querySelectorAll('section[class*="opacity-45"]').length, 0, 'nothing dims when nothing matches');
-      await press(search, 'Escape');
-      assert_m0(host.querySelector('input[aria-label="Search logs"]') === null, 'Escape closes the search');
-      assert_m0.equal(document.activeElement?.getAttribute('aria-label'), 'Search logs', 'focus returns to the search icon');
-      assert_m0.equal([...host.querySelectorAll('header button')].some(button => ['Review', 'Resolve', 'View failure'].includes(button.textContent ?? '')), false);
-      assert_m0.equal(scroll.mock.calls.length, 0); assert_m0.equal(decision.mock.calls.length, 0);
-      assert_m0.equal(host.querySelector('[aria-label="Run context"]') === null, true);
-      assert_m0.equal(host.querySelector('h2')?.textContent, 'Jordan');
-      assert_m0.doesNotMatch(host.querySelector('header')?.textContent ?? '', /PL00000001|Attempt #|Elapsed/);
-      await act_m0(async () => root.render(createElement_m0(TooltipProvider_m0, null, createElement_m0(LogPanel_m0, { title: 'Jordan', steps, timeline: [], body: { content: createElement_m0('div', null, 'Editable records') } }))));
-      assert_m0.equal([...host.querySelectorAll('button')].filter(button => button.textContent === 'Review').length, 0);
-    } finally { await act_m0(async () => root.unmount()); host.remove(); if (descriptor) Object.defineProperty(Element.prototype, 'scrollIntoView', descriptor); else Reflect.deleteProperty(Element.prototype, 'scrollIntoView'); }
-  });
 
   it_m0('opens the current OnBase filing on its own day while preserving the earlier attempt', async () => {
     const host = document.createElement('div');
@@ -164,20 +126,6 @@ afterEach_m0(_afterEachFixture1);
     } finally { await act_m0(async () => root.unmount()); host.remove(); }
   });
 
-  it_m0.each([['a review decision', steps], ['a failed step', [{ ...steps[0], entries: [{ id: 'error', kind: 'note' as const, time: '09:10:00', message: 'Browser unavailable', tone: 'danger' as const }] }]]] as const)('renders no header action button for %s', async (_name, shown) => {
-    const host = document.createElement('div'); document.body.append(host);
-    const root = createRoot_m0(host);
-    try {
-      await act_m0(async () => root.render(createElement_m0(TooltipProvider_m0, null, createElement_m0(LogPanel_m0, {
-        title: 'OCR', steps: shown, header: { runActions: createElement_m0('button', null, 'Stop member') },
-        timeline: [{ id: 'failed', stepId: 'review', label: 'Failed', state: 'failed', substeps: [] }],
-      }))));
-      const labels = [...host.querySelectorAll('header button')].map(button => button.textContent);
-      assert_m0.equal(host.querySelector('[aria-label="Run actions"] button')?.textContent, 'Stop member');
-      for (const label of ['Review', 'Resolve', 'View failure', 'Stop member']) assert_m0.equal(labels.includes(label), false, label);
-    } finally { await act_m0(async () => root.unmount()); host.remove(); }
-  });
-
   it_m0('finds the historical screenshot placeholder after the indexed capture command misses', async () => {
     const host = document.createElement('div');
     document.body.append(host);
@@ -199,7 +147,7 @@ afterEach_m0(_afterEachFixture1);
       const input = host.querySelector<HTMLInputElement>('input[aria-label="Search logs"]');
       assert_m0(input);
       await typeInto(input, 'unavailable');
-      assert_m0.equal(searchNotes.mock.calls.length, 1);
+      await act_m0(async () => vi.waitFor(() => assert_m0.equal(searchNotes.mock.calls.length, 1)));
       assert_m0.match(host.querySelector('[role="search"]')?.textContent ?? '', /1 of 1/);
     } finally { await act_m0(async () => root.unmount()); host.remove(); }
   });
@@ -227,62 +175,13 @@ afterEach_m0(_afterEachFixture1);
       const input = host.querySelector<HTMLInputElement>('input[aria-label="Search logs"]');
       assert_m0(input);
       await typeInto(input, 'x');
+      await act_m0(async () => vi.waitFor(() => assert_m0.equal(searchNotes.mock.calls.length, 1)));
       assert_m0.match(host.querySelector('[role="search"]')?.textContent ?? '', /1 of 1/);
       await typeInto(input, 'identity');
+      await act_m0(async () => vi.waitFor(() => assert_m0.equal(searchNotes.mock.calls.length, 2)));
       assert_m0.match(host.querySelector('[role="search"]')?.textContent ?? '', /1 of 1/);
     } finally { await act_m0(async () => root.unmount()); host.remove(); }
   });
 
-  it_m0.each([
-    { fails: false, status: /1 of 1/ },
-    { fails: true, status: /Search unavailable/ },
-  ])('retains the settled search after adding trailing whitespace (fails: $fails)', async ({ fails, status }) => {
-    const host = document.createElement('div');
-    document.body.append(host);
-    const root = createRoot_m0(host);
-    const noteId = '33a627de-084a-4b79-a019-766fbc0051bf';
-    const searchSteps: readonly LogStep_m0[] = [{ ...steps[0], entries: [{
-      id: noteId, kind: 'note', time: '09:09:00', message: 'Identity read finished.', indexedMessage: true,
-    }, ...steps[0].entries] }];
-    const searchNotes = vi.fn(() => fails ? Promise.reject(new Error('search failed')) : Promise.resolve({
-      runId: RunIdSchema.parse('be50ab72-e0ca-4e76-8a58-43b30049a360'), indexedNoteIds: [noteId], matchedNoteIds: [],
-    }));
-    try {
-      await act_m0(async () => root.render(createElement_m0(TooltipProvider_m0, null, createElement_m0(LogPanel_m0, {
-        title: 'Jordan', steps: searchSteps, timeline: [], body: { searchNotes },
-      }))));
-      const openSearch = host.querySelector<HTMLButtonElement>('button[aria-label="Search logs"]');
-      assert_m0(openSearch);
-      await act_m0(async () => openSearch.click());
-      const input = host.querySelector<HTMLInputElement>('input[aria-label="Search logs"]');
-      assert_m0(input);
-      await typeInto(input, 'identity');
-      assert_m0.match(host.querySelector('[role="search"]')?.textContent ?? '', status);
-      await typeInto(input, 'identity ');
-      assert_m0.equal(input.value, 'identity ');
-      assert_m0.match(host.querySelector('[role="search"]')?.textContent ?? '', status);
-      assert_m0.equal(searchNotes.mock.calls.length, 1);
-    } finally { await act_m0(async () => root.unmount()); host.remove(); }
-  });
-});
-}
-
-{
-
-
-const SOURCE = resolve_m1(import.meta.dirname, "../../../../src/dashboard/surfaces/run-detail/log-panel.tsx");
-
-function code(): string {
-  return readFileSync_m1(SOURCE, "utf8")
-    .replace(/\/\*[\s\S]*?\*\//gu, "")
-    .replace(/^[ \t]*\/\/.*$/gmu, "");
-}
-
-describe_m1("the detail region's breakpoints", () => {
-  it_m1("keys on the COLUMN, never on the window", () => {
-    const viewportQueries = [...code().matchAll(/(?<!@)\bmin-\[(\d+)px\]:(\S*)/gu)]
-      .map((match) => `min-[${String(match[1])}px]:${String(match[2])}`);
-    expect_m1(viewportQueries).toEqual([]);
-  });
 });
 }

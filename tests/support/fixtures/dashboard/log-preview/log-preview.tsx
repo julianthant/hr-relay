@@ -9,7 +9,7 @@ import { queueRowTitle } from "../../../../../src/dashboard/surfaces/queue/queue
 import { LogHeaderButton } from "../../../../../src/dashboard/surfaces/run-detail/logs/log-action-button.js";
 import { rerunAction } from "../../../../../src/dashboard/surfaces/run-detail/logs/log-selection-model.js";
 import { answeredRow, type LogDecision } from "../../../../../src/dashboard/surfaces/run-detail/logs/log-decision-model.js";
-import type { LogDecisionHandler } from "../../../../../src/dashboard/surfaces/run-detail/logs/log-feed.js";
+import type { LogDecisionHandler } from "../../../../../src/dashboard/surfaces/run-detail/logs/log-feed-entry.js";
 import type { LogStep } from "../../../../../src/dashboard/surfaces/run-detail/logs/log-feed-model.js";
 import type { LogSelection } from "../../../../../src/dashboard/surfaces/run-detail/logs/log-selection-model.js";
 import type { LogTimelineStage } from "../../../../../src/dashboard/surfaces/run-detail/logs/log-timeline-model.js";
@@ -89,7 +89,7 @@ function scenarioTitle(id: string, selected: ReturnType<typeof selectedLogPresen
 function previewControls(id: string, selection?: LogSelection, onAction?: DashboardActionHandler) {
   const controls = id === "preview" || id === "selected";
   return {
-    runActions: controls ? selection && <PreviewMemberControls selection={selection} onAction={onAction} /> : undefined,
+    toolbar: controls ? selection && <PreviewMemberControls selection={selection} onAction={onAction} /> : undefined,
     rerun: controls ? rerunAction(selection, onAction) : undefined,
   };
 }

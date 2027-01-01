@@ -10,7 +10,7 @@ import { createDeterministicUcpathPersonOrgDriver } from "../../../../src/backen
 import { GateDecisionWireSchema } from "../../../../src/models/dashboard/run-detail.js";
 import type { RunRecord } from "../../../../src/models/run/record.js";
 import { UCPATH_CONTACT_DISPLAYED_NAME, UcpathContactPageSnapshotSchema } from "../../../../src/models/ui/ucpath-emergency-contact.js";
-import { CommandRequestSchema, GateArmAnswerRequestSchema } from "../../../../src/rules/commands/commands.js";
+import { CommandRequestSchema, GateArmAnswerRequestSchema, OcrReviewCommandRequestSchema } from "../../../../src/rules/commands/commands.js";
 import fixture from "../../fixtures/ui/ucpath/emergency-contact.fixture.json" with { type: "json" };
 import { correctOcrField } from "../../fixtures/ocr/source-pages.js";
 import { testRunService } from "../../fixtures/run-lifecycle-fixtures.js";
@@ -46,7 +46,20 @@ function contactDriver(now: () => string, persistence: Map<string, ReturnType<ty
   };
 }
 
-function referenceActions(f: Awaited<ReturnType<ReturnType<typeof createOcrReviewWorld>["fixture"]>>, persistence: Map<string, ReturnType<typeof createDeterministicContactPersistence>>) {
+type OcrFixture = Awaited<ReturnType<ReturnType<typeof createOcrReviewWorld>["fixture"]>>;
+
+function correctReleasedContact(f: OcrFixture, person: (typeof EMERGENCY_CONTACT_PEOPLE)[number], index: number) {
+  const command = f.command("correct-ocr-record", index + 1, index);
+  const request = OcrReviewCommandRequestSchema.parse({ ...command, payload: { ...command.payload, assertedEid: person.emplId } });
+  assert.ok(request.type === "correct-ocr-record");
+  assert.ok(request.payload.fields);
+  const extraction = { ...f.reading.extraction, record: request.payload.fields };
+  const named = { ...extraction, record: correctOcrField(extraction, "employee.name", person.employeeName) };
+  const fields = correctOcrField(named, "contact.name", person.correctedContactName);
+  assert.equal(f.canonical.kernel.execute({ ...request, payload: { ...request.payload, fields } }).state, "applied");
+}
+
+function referenceActions(f: OcrFixture, persistence: Map<string, ReturnType<typeof createDeterministicContactPersistence>>) {
   const signal = () => new AbortController().signal;
   const current = (run: RunRecord) => { const stored = f.database.authority.runs.get(run.envelope.runId); assert.ok(stored); return stored; };
   const members = () => new Map(f.database.authority.runs.listChildren(f.parentRun.envelope.runId).filter(child => child.envelope.workflow === "emergency-contact-member")
@@ -96,14 +109,7 @@ export function createEmergencyContactReferenceWorld() {
       ...(filing === undefined ? { onbaseFiling: "skip" } : { onbaseFiling: "file", documentBytes: filing.bytes }),
       sessions, ...(options.dryRun === undefined ? {} : { dryRun: options.dryRun }), ...(options.checks === undefined ? {} : { checks: options.checks }),
       screenshotCapture: { capture: async context => { assert.equal(context.screenshot.state, "available"); } } });
-    for (const [index, person] of EMERGENCY_CONTACT_PEOPLE.entries()) {
-      const command = f.command("correct-ocr-record", index + 1, index);
-      assert.ok(command.payload.fields);
-      const extraction = { ...f.reading.extraction, record: command.payload.fields };
-      const named = { ...extraction, record: correctOcrField(extraction, "employee.name", person.employeeName) };
-      const fields = correctOcrField(named, "contact.name", person.correctedContactName);
-      assert.equal(f.canonical.kernel.execute({ ...command, payload: { ...command.payload, fields, assertedEid: person.emplId } }).state, "applied");
-    }
+    for (const [index, person] of EMERGENCY_CONTACT_PEOPLE.entries()) correctReleasedContact(f, person, index);
     assert.equal(f.canonical.kernel.execute(f.approval()).state, "applied");
     return referenceActions(f, persistence);
   } };

@@ -157,6 +157,15 @@ describe("UCPath transaction findings", () => {
     assert.equal(result.state, "unreadable");
   });
 
+  it("reports an unsupported approval status without widening the shared status list", async () => {
+    const result = await read(grid([ID], { detailFacts: { [ID]: {
+      approvalStatus: "Withdrawn", startDate: "06/11/2026", action: "TER", displayedName: "Person, Deterministic",
+    } } }));
+    assert.equal(result.state, "unreadable");
+    if (result.state !== "unreadable") throw new Error("unreadable findings required");
+    assert.match(result.reason, /unsupported approval status/u);
+  });
+
   it("returns only core operational row fields after the complete finding read", async () => {
     const result = await scanTerminationTransactionsOnPage(() => undefined, grid([ID]), { emplId: EID }, OBSERVED);
     assert.equal(result.state, "read");

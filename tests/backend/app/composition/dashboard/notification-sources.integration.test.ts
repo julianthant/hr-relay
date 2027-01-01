@@ -574,11 +574,15 @@ it("reuses inbox projections across a pool change and refreshes them after a not
     const unchanged = render();
     expect(unchanged.list).toBe(first.list);
     expect(unchanged.targets).toBe(first.targets);
-    expect(unchanged.collections).toBe(first.collections);
-    f.inbox.markRead(f.inbox.list("local-operator")[0].notificationId, 1);
+    expect(unchanged.listed).toBe(first.listed);
+    const { notificationId } = f.inbox.list("local-operator")[0];
+    expect(unchanged.listed.get(notificationId)).toMatchObject({ notificationId, readState: "unread", revision: 1 });
+    f.inbox.markRead(notificationId, 1);
     refresh();
     const changed = render();
     expect(changed.list).not.toEqual(first.list);
     expect(changed.targets).not.toBe(first.targets);
+    expect(changed.listed).not.toBe(first.listed);
+    expect(changed.listed.get(notificationId)).toMatchObject({ notificationId, readState: "read", revision: 2 });
   } finally { await f.close(); }
 });

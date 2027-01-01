@@ -1,18 +1,30 @@
+import { launchRefusal } from "../start/launch-modes.js";
 import type { z } from "zod";
-import { RunRecordSchema } from "../../../models/run/record.js";
+import type { RunExistence } from "../../../models/config/authority.js";
+import { RunRecordSchema, type RunRecord } from "../../../models/run/record.js";
 import type { DelegationPlan } from "../../../models/workflow/delegation.js";
 import type { AnyWorkflowRef } from "../../../models/workflow/graph.js";
-import { deriveItemId, deriveTraceId } from "../../../rules/identity/identifiers.js";
+import { deriveItemId, deriveTraceId, lifecycleCommandId } from "../../../rules/identity/identifiers.js";
 import { RunIdSchema } from "../../../rules/identity/ids.js";
 import type { ChildRunBatchContext } from "../../runtime/execution/run-execution-contract.js";
 import type { AuthorityRepositories } from "../../storage/sqlite/authority-repositories.js";
 import { CanonicalCreateRunRequestSchema } from "../../storage/sqlite/run-store-contracts.js";
 import { runSettingsAvailable, selectNewRunIdentity } from "../settings/run-settings.js";
 import { admitDelegation } from "./delegation-admission.js";
-import { journalRun, refused, requireLifecycleApplied } from "./run-lifecycle-outcome.js";
+import { hasStoppedCascadeAncestor } from "./run-claim-admission.js";
+import { journalRun, refused, refuseStoppedRun, requireLifecycleApplied } from "./run-lifecycle-outcome.js";
 import { approvalBuildId, recordAdmission } from "./run-recovery.js";
 import { RunInterrupts } from "./run-interrupts.js";
 import type { CreateRunRequest, RunMutationOutcome, RunRecordOperationPort, RunQueuedPublication, RunRecoveryOutcome } from "./run-record-service.js";
+
+function creationMetadata(
+  { sessionId, appVersion }: Pick<z.infer<typeof CanonicalCreateRunRequestSchema>, "sessionId" | "appVersion">,
+) {
+  return {
+    ...(sessionId === undefined ? {} : { sessionId }),
+    ...(appVersion === undefined ? {} : { appVersion }),
+  };
+}
 
 export abstract class RunAdmission extends RunInterrupts {
   readonly #enqueue: RunRecordOperationPort["enqueue"];
@@ -23,6 +35,7 @@ export abstract class RunAdmission extends RunInterrupts {
   }
 
   abstract requeue(input: unknown): RunRecoveryOutcome;
+  abstract transition(input: unknown): RunMutationOutcome | RunExistence;
 
   create(input: CreateRunRequest, publication?: RunQueuedPublication): RunMutationOutcome {
     const request = CanonicalCreateRunRequestSchema.parse(input);
@@ -39,8 +52,12 @@ export abstract class RunAdmission extends RunInterrupts {
   }
 
   admitDelegation(context: ChildRunBatchContext, plans: readonly DelegationPlan<AnyWorkflowRef>[]) {
-    return this.dependencies.database.withAuthorityTransaction(() => {
+    return this.dependencies.database.withAuthorityTransaction(repositories => {
       this.assertCurrentExecution({ runId: context.run.envelope.runId, claim: context.claim });
+      if (hasStoppedCascadeAncestor(repositories, context.run)) {
+        this.#requestStop("stop-before-delegation", context.run);
+        return { state: "stop-requested" as const };
+      }
       return admitDelegation(this.dependencies, context, plans, {
         create: (request, publication) => requireLifecycleApplied(this.createCanonical(request, publication, "retained")),
         inspectJournal: (repositories, operation, request, fence) => this.inspectJournal(repositories, operation, request, fence),
@@ -50,6 +67,27 @@ export abstract class RunAdmission extends RunInterrupts {
     });
   }
 
+  stopBeforeWrite({ runId, claim, beforeStop }: Readonly<{ runId: string; claim: ChildRunBatchContext["claim"]; beforeStop?: () => void }>): boolean {
+    return this.dependencies.database.withAuthorityTransaction(repositories => {
+      const run = repositories.runs.get(runId);
+      if (run === undefined) return false;
+      refuseStoppedRun(run);
+      if (!hasStoppedCascadeAncestor(repositories, run)) return false;
+      this.assertCurrentExecution({ runId, claim });
+      beforeStop?.();
+      this.#requestStop("stop-before-write", run);
+      return true;
+    });
+  }
+
+  #requestStop(command: "stop-before-delegation" | "stop-before-write", run: RunRecord): void {
+    const { envelope: { runId }, version: expectedVersion } = run;
+    requireLifecycleApplied(this.transition({
+      commandId: lifecycleCommandId(command, { runId, expectedVersion }), runId, expectedVersion,
+      lifecycle: { state: "terminal", outcome: "cancelled", endedAt: this.dependencies.clock.now().toISOString() },
+    }));
+  }
+
   private createCanonical(input: CreateRunRequest, publication?: RunQueuedPublication, configSelection: "active" | "retained" = "active"): RunMutationOutcome {
     const request = CanonicalCreateRunRequestSchema.parse(input);
     const outcome = this.dependencies.database.withAuthorityTransaction((repositories): RunMutationOutcome => {
@@ -57,6 +95,8 @@ export abstract class RunAdmission extends RunInterrupts {
       if (journal.state === "divergent") return refused({ reason: "replay-divergent" });
       if (journal.state === "replay") return this.replayRun(journal.result);
       if (repositories.runs.admission().state !== "open") return refused({ reason: "policy-refused" });
+      const refusal = this.#launchRefusal(request);
+      if (refusal !== undefined) return refused({ reason: "policy-refused" });
       if (!this.runtimeMatches(request.runtimeConfig)) return refused({ reason: "runtime-stale" });
       if (!runSettingsAvailable(repositories, request)) return refused({ reason: "runtime-stale" });
       const runId = RunIdSchema.parse(this.dependencies.ids.uuid());
@@ -67,7 +107,9 @@ export abstract class RunAdmission extends RunInterrupts {
       const { itemId, buildId } = identity;
       const now = this.dependencies.clock.now().toISOString();
       const { commandId, code, matchKey, runtimeConfig, input: storedInput, sessionId, appVersion, ...envelope } = request;
-      void commandId; void matchKey; void runtimeConfig;
+      void commandId;
+      void matchKey;
+      void runtimeConfig;
       const run = RunRecordSchema.parse({
         envelope: {
           ...(configSelection === "retained" ? envelope : selectNewRunIdentity(repositories, envelope)),
@@ -78,8 +120,7 @@ export abstract class RunAdmission extends RunInterrupts {
         },
         input: storedInput, lifecycle: { state: "queued" }, claimGeneration: 0,
         runNumber: repositories.runs.nextWorkflowRunNumber(request.workflow),
-        ...(sessionId === undefined ? {} : { sessionId }),
-        ...(appVersion === undefined ? {} : { appVersion }),
+        ...creationMetadata({ sessionId, appVersion }),
         version: 1, createdAt: now, updatedAt: now,
       });
       this.hooks?.afterCreateReservation?.();
@@ -91,6 +132,12 @@ export abstract class RunAdmission extends RunInterrupts {
       return { state: "applied", run };
     });
     return outcome;
+  }
+
+  #launchRefusal(request: z.infer<typeof CanonicalCreateRunRequestSchema>) {
+    const descriptor = this.dependencies.resolveDescriptor?.(request.workflow);
+    if (descriptor === undefined) return "Cannot verify how this workflow can start";
+    return launchRefusal(descriptor, request.dryRun, { reader: this.dependencies.inquiryReceipt, edgeId: request.parent?.edgeId, inputs: [request.input.parsed.value] });
   }
 
   #creationIdentity(repositories: AuthorityRepositories, request: z.infer<typeof CanonicalCreateRunRequestSchema>) {

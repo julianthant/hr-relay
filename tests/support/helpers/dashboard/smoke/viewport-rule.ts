@@ -24,6 +24,7 @@ function textMeasurements() {
       if ((holder.getAttribute("title") ?? "").includes(text)) return true;
       const trigger = tooltipStates.includes(holder.getAttribute("data-state") ?? "") && !holder.hasAttribute("aria-expanded") && holder.getAttribute("role") !== "tab";
       if (trigger && (holder.getAttribute("aria-label") ?? "").includes(text)) return true;
+      if (trigger && (holder.getAttribute("data-hover-label") ?? "").includes(text)) return true;
     }
     return false;
   };

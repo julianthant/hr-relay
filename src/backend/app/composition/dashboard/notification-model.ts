@@ -5,7 +5,6 @@ import { notificationCandidates, prepareNotificationSources, updateNotificationI
 import { systemClock } from "../../../../rules/time/clock.js";
 import { createRunReadLaneReader } from "../../../runs/queries/item-attempt-history.js";
 import { NotificationTargetSchema } from "../../../../models/notifications/notification-target.js";
-import { NotificationCollectionOperationSchema, notificationCollectionTarget } from "../../../../models/notifications/notifications.js";
 import type { NotificationWire } from "../../../../models/dashboard/notification-wire.js";
 import { LOCAL_OPERATOR_ACTOR_ID } from "../../../../rules/identity/ids.js";
 import type { AuthorityDatabase } from "../../../storage/sqlite/authority-database.js";
@@ -35,11 +34,6 @@ function renderNotifications(native: AuthorityDatabase, history: AuthorityDataba
     read?.checkClosing();
     return [notificationId, NotificationTargetSchema.parse(target(notificationId, actor))] as const;
   }));
-  const collections = new Map(NotificationCollectionOperationSchema.options.map(op => {
-    read?.phase(`collections ${op}`);
-    read?.checkClosing();
-    return [op, notificationCollectionTarget(notices, actor, op)] as const;
-  }));
   read?.phase("snooze expiry");
   read?.checkClosing();
   const until = nextSnoozeExpiry(notices, now);
@@ -64,7 +58,7 @@ function renderNotifications(native: AuthorityDatabase, history: AuthorityDataba
       listed.set(member.notificationId, row);
     }
   }
-  return { from: now, until, view: { list, listed, standing, targets, collections } };
+  return { from: now, until, view: { list, listed, standing, targets } };
 }
 
 const modelLists = new WeakMap<object, { value: ReturnType<typeof renderNotifications>; reads: ViewReads }>();
@@ -98,9 +92,6 @@ export const notificationView = {
     }
     if (key.startsWith("notification-target:")) return view.targets.get(key.slice("notification-target:".length))
       ?? NotificationTargetSchema.parse({ kind: "refused", reason: "notification-unavailable" });
-    const operation = NotificationCollectionOperationSchema.parse(key.slice("notification-collection:".length));
-    const collection = view.collections.get(operation);
-    if (collection === undefined) throw new Error("notification-model-collection-missing");
-    return collection;
+    throw new Error("notification-model-key-invalid");
   },
 } satisfies NotificationView;

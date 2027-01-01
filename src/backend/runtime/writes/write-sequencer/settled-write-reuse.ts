@@ -9,15 +9,16 @@ import { idempotencyKeyDigestReference } from "../../../../rules/redaction/redac
 import { canonicalJsonStringify, JsonValueSchema } from "../../../../rules/validation/canonical-json.js";
 import { TransactionOutcomeSchema, type TransactionOutcome, type WriteIntentRecord } from "../../../../rules/write-safety/write-safety.js";
 import { taskImplFingerprint } from "../../../../workflow-kit/fingerprints.js";
-import type { WriteSequencerContext } from "../../execution/run-execution-write.js";
-import { parseMatchingProof, requiresI9ReuseProof, type createTransactionProbe } from "./transaction-probe.js";
+import { refuseStoppedRun } from "../../../runs/lifecycle/run-record-service.js";
+import { readEarlierSave, type WriteSequencerContext } from "../../execution/run-execution-write.js";
+import { parseMatchingProof, type createTransactionProbe } from "./transaction-probe.js";
 import { TRANSACTION_OUTCOME_SCHEMA_HASH } from "./write-commit.js";
 import type { WriteSequencerDependencies } from "./write-sequencer-ports.js";
 import type { createWriteSettlement } from "./write-settlement.js";
 
 type ReuseDeps = { readonly authority: Pick<WriteSequencerDependencies["authority"], "authority" | "runLifecycle"> };
 type ReuseServices = Readonly<{
-  probe: Pick<ReturnType<typeof createTransactionProbe>, "requireFreshI9ReuseProof" | "requireHistoricalContactPresent">;
+  probe: Pick<ReturnType<typeof createTransactionProbe>, "requireCurrentPresence">;
   settlement: Pick<ReturnType<typeof createWriteSettlement>, "settleAlreadyPresent">;
 }>;
 
@@ -27,7 +28,8 @@ type ReuseInput = Readonly<{
   commitInput: unknown;
 }>;
 
-type RetainedEffectInput = ReuseInput & Readonly<{ durable: WriteIntentRecord }>;
+type SettledIntent = Extract<WriteIntentRecord, { status: "committed" | "observed-present" }>;
+type RetainedEffectInput = ReuseInput & Readonly<{ durable: SettledIntent }>;
 type CheckpointReplayInput = ReuseInput & Readonly<{
   stored: RunCheckpointRecord;
   envelope: RunRecord["envelope"];
@@ -40,14 +42,7 @@ async function reuseDurableIntent(deps: ReuseDeps, services: ReuseServices, inpu
   const { context, commitContract, commitInput, durable } = input;
   const completion = commitContract.writeSafety.completion;
   const proofSchemaHash = deriveSchemaHash(completion.proofSchema, "output");
-  const stored = durable.status === "committed"
-    ? durable.completionProof
-    : durable.status === "observed-present"
-      ? durable.observedProof
-      : undefined;
-  if (stored === undefined) {
-    throw new Error(`write intent ${durable.writeIntentId} is ${durable.status}; there is no proof to reuse`);
-  }
+  const stored = durable.status === "committed" ? durable.completionProof : durable.observedProof;
   if ((deps.authority.runLifecycle?.evidenceSchemaHash({ kind: "write-proof", id: durable.writeIntentId, generation: durable.generation }, durable, stored.schemaHash, proofSchemaHash) ?? stored.schemaHash) !== proofSchemaHash) {
     throw new Error(
       `write intent ${durable.writeIntentId} retains proof bound to schema ${stored.schemaHash.slice(0, 12)}…, `
@@ -57,8 +52,7 @@ async function reuseDurableIntent(deps: ReuseDeps, services: ReuseServices, inpu
   const proof = parseMatchingProof(input, stored.value, durable);
   const outputRaw: unknown = Reflect.apply(completion.outputFromProof, undefined, [proof]);
   const outputValue = JsonValueSchema.parse(commitContract.output.parse(outputRaw));
-  if (requiresI9ReuseProof(commitContract.id)) await services.probe.requireFreshI9ReuseProof({ context, commitContract, commitInput, durable });
-  await services.probe.requireHistoricalContactPresent({ context, commitContract, commitInput, durable });
+  await services.probe.requireCurrentPresence({ context, commitContract, commitInput, durable });
   return services.settlement.settleAlreadyPresent({
     context,
     commitContract,
@@ -83,7 +77,8 @@ function checkPublication(deps: ReuseDeps, stored: RunCheckpointRecord, intent: 
     if (disposition !== "already-present" || link !== undefined) throw new Error("Missing committed write publication");
     return;
   }
-  const publication = validateConfirmationPublication(intent, deps.authority.authority.writeIntents.getPublication(intent.writeIntentId));
+  const storedPublication = readEarlierSave(intent.taskId, () => deps.authority.authority.writeIntents.getPublication(intent.writeIntentId));
+  const publication = validateConfirmationPublication(intent, storedPublication);
   if (disposition === "committed") {
     if (canonicalJsonStringify(publication.checkpoint) !== canonicalJsonStringify(stored)) {
       throw new Error("Transaction checkpoint disagrees with its confirmation publication");
@@ -94,11 +89,16 @@ function checkPublication(deps: ReuseDeps, stored: RunCheckpointRecord, intent: 
   }
 }
 
-function intentMatchingCheckpoint(deps: ReuseDeps, input: CheckpointReplayInput): WriteIntentRecord {
+function ownsCheckpoint({ stored, envelope }: CheckpointReplayInput) {
+  return stored.runId === envelope.runId || envelope.continuation?.checkpoints.some(reference =>
+    reference.runId === stored.runId && reference.nodeId === stored.nodeId
+    && reference.attempt === stored.attempt && reference.claimGeneration === stored.claimGeneration) === true;
+}
+
+function intentMatchingCheckpoint(deps: ReuseDeps, input: CheckpointReplayInput) {
   const { context, commitContract, stored, system, key, keyDigest } = input;
   assertNoCheckpointDrift(context, commitContract, stored);
-  const outcome = TransactionOutcomeSchema.parse(stored.output.value);
-  const durable = deps.authority.authority.writeIntents.findByPermanentKey(system, key);
+  const durable = readEarlierSave(commitContract.id, () => deps.authority.authority.writeIntents.findByPermanentKey(system, key));
   const reference = idempotencyKeyDigestReference(keyDigest, hasProtectedTransactionInput(context.run));
   if (durable === undefined) {
     throw new Error(
@@ -107,18 +107,17 @@ function intentMatchingCheckpoint(deps: ReuseDeps, input: CheckpointReplayInput)
       + "of new facts",
     );
   }
-  const durableProof = durable.status === "committed"
-    ? durable.completionProof
-    : durable.status === "observed-present"
-      ? durable.observedProof
-      : undefined;
-  if (durableProof === undefined) {
+  if (durable.status !== "committed" && durable.status !== "observed-present") {
     throw new Error(
       `transaction node "${context.node.id}" holds a completed settlement, but the fresh facts derive ${reference}, `
       + `whose permanent intent ${durable.writeIntentId} is ${durable.status}; an unfinished write follows the `
       + "recovery-probe path under its own run and is never reused as this node's settlement",
     );
   }
+  const owned = ownsCheckpoint(input);
+  const decode = () => TransactionOutcomeSchema.parse(stored.output.value);
+  const outcome = owned ? decode() : readEarlierSave(commitContract.id, decode, durable.writeIntentId);
+  const durableProof = durable.status === "committed" ? durable.completionProof : durable.observedProof;
   const expectedProofHash = deriveSchemaHash(commitContract.writeSafety.completion.proofSchema, "output");
   const durableHash = deps.authority.runLifecycle?.evidenceSchemaHash({ kind: "write-proof", id: durable.writeIntentId, generation: durable.generation }, durable, durableProof.schemaHash, expectedProofHash) ?? durableProof.schemaHash;
   const outcomeHash = deps.authority.runLifecycle?.evidenceSchemaHash({ kind: "checkpoint-proof", id: checkpointRecordKey(stored) }, stored, outcome.proof.schemaHash, expectedProofHash) ?? outcome.proof.schemaHash;
@@ -131,7 +130,7 @@ function intentMatchingCheckpoint(deps: ReuseDeps, input: CheckpointReplayInput)
     );
   }
   assertSettlementIdentity(input, durable);
-  return durable;
+  return { intent: durable, outcome, owned };
 }
 
 function assertNoCheckpointDrift(
@@ -153,11 +152,10 @@ function assertNoCheckpointDrift(
 function replayCheckpoint(
   deps: ReuseDeps,
   input: CheckpointReplayInput,
-  intent: WriteIntentRecord,
+  { intent, outcome, owned }: ReturnType<typeof intentMatchingCheckpoint>,
 ): unknown {
   const { context, commitContract, stored } = input;
   assertNoCheckpointDrift(context, commitContract, stored);
-  const outcome = TransactionOutcomeSchema.parse(stored.output.value);
   const completion = commitContract.writeSafety.completion;
   const proofSchemaHash = deriveSchemaHash(completion.proofSchema, "output");
   if ((deps.authority.runLifecycle?.evidenceSchemaHash({ kind: "checkpoint-proof", id: checkpointRecordKey(stored) }, stored, outcome.proof.schemaHash, proofSchemaHash) ?? outcome.proof.schemaHash) !== proofSchemaHash) {
@@ -168,8 +166,9 @@ function replayCheckpoint(
   if ((deps.authority.runLifecycle?.evidenceSchemaHash({ kind: "checkpoint-output", id: checkpointRecordKey(stored) }, stored, outcome.output.schemaHash, deriveSchemaHash(commitContract.output, "output")) ?? outcome.output.schemaHash) !== deriveSchemaHash(commitContract.output, "output")) {
     throw new Error(`transaction node "${context.node.id}" stored output is bound to a different output schema; refusing to replay`);
   }
-  const proof = parseMatchingProof(input, outcome.proof.value, intent);
-  const output = commitContract.output.parse(outcome.output.value);
+  const proof = parseMatchingProof(input, outcome.proof.value, owned ? undefined : intent);
+  const decode = () => commitContract.output.parse(outcome.output.value);
+  const output = owned ? decode() : readEarlierSave(commitContract.id, decode, intent.writeIntentId);
   checkPublication(deps, stored, intent, outcome.disposition);
   if (canonicalJsonStringify(output) !== canonicalJsonStringify(commitContract.output.parse(Reflect.apply(completion.outputFromProof, undefined, [proof])))) {
     throw new Error(`${commitContract.id} checkpoint output disagrees with the retained proof`);
@@ -191,15 +190,11 @@ export function validateSettledCheckpoint(deps: ReuseDeps, input: CheckpointRepl
 }
 
 async function replaySettledCheckpoint(deps: ReuseDeps, services: ReuseServices, input: CheckpointReplayInput): Promise<unknown> {
-  const { context, commitContract, commitInput, envelope, stored } = input;
-  const intent = intentMatchingCheckpoint(deps, input);
-  const replay = replayCheckpoint(deps, input, intent);
-  if (stored.runId !== envelope.runId && requiresI9ReuseProof(commitContract.id)) {
-    await services.probe.requireFreshI9ReuseProof({ context, commitContract, commitInput, durable: intent });
-  }
-  if (stored.runId !== envelope.runId && envelope.continuation === undefined && envelope.retryOf === undefined) {
-    await services.probe.requireHistoricalContactPresent({ context, commitContract, commitInput, durable: intent });
-  }
+  const { context, commitContract, commitInput } = input;
+  const settlement = intentMatchingCheckpoint(deps, input);
+  const replay = replayCheckpoint(deps, input, settlement);
+  await services.probe.requireCurrentPresence({ context, commitContract, commitInput, durable: settlement.intent });
+  refuseStoppedRun(deps.authority.authority.runs.get(context.run.envelope.runId));
   return replay;
 }
 

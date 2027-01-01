@@ -11,6 +11,7 @@ import { HttpTransfers, asError, primaryFirstAggregate, type Mount } from "./htt
 export const SLOW_REQUEST_THRESHOLD_MS = 500;
 
 export interface DashboardHttpObservation {
+  readonly onResponseFinished?: () => void;
   readonly clock: Clock;
   readonly debugEvents: { emit(input: unknown): unknown };
 }
@@ -63,6 +64,7 @@ function observeResponse(observation: DashboardHttpObservation, transfer: Transf
   const onFinish = (): void => {
     try {
       if (transfer.isEventStream) return;
+      observation.onResponseFinished?.();
       const durationMs = observation.clock.monotonicMs() - startedAt;
       const status = outgoing.statusCode;
       if (durationMs <= SLOW_REQUEST_THRESHOLD_MS && status < 500) return;

@@ -14,7 +14,7 @@ import { mockQueueSurface } from '../../../support/fixtures/dashboard/workflow-m
 const run = seedMockRuns().find(candidate => candidate.workflowId === 'person-lookup'); assert(run);
 const base = mockQueueSurface(run, '2026-08-03T16:10:00.000Z');
 const row = (surface: typeof base) => renderToStaticMarkup(createElement(OperatorLabelContext.Provider, { value: 'Ada' },
-  createElement(QueueRow, { surface, state: { nowIso: '2026-08-03T20:00:00.000Z', openWells: new Set<string>() }, handlers: { onSelect() {} }, workflowLabelOf: () => 'Person Lookup' })));
+  createElement(QueueRow, { surface, state: { nowIso: '2026-08-03T20:00:00.000Z', openWells: new Set<string>(), selectedRunId: surface.runId }, handlers: { onSelect() {} }, workflowLabelOf: () => 'Person Lookup' })));
 const line = (surface: typeof base) => renderToStaticMarkup(createElement(OperatorLabelContext.Provider, { value: 'Ada' }, createElement(StartedByLine, { surface })));
 
 it('names the assistant and the operator on Queue and Logs, with read only when served', () => {
@@ -38,11 +38,11 @@ it('draws a batch attribution from the exact visible member attempt, across a da
   const original = mk(1, 1, 1, true), other = mk(2, 2, 1, true), retry = mk(3, 1, 2, false);
   const batch = queueBatches([original, other, retry])[0]; assert(batch);
   const batchRow = (selectedRunId?: string) => renderToStaticMarkup(createElement(OperatorLabelContext.Provider, { value: 'Ada' }, createElement(QueueRow, { surface: batch.representative, batch,
-    state: { nowIso: '2026-08-03T20:00:00.000Z', openWells: new Set<string>(), ...(selectedRunId === undefined ? {} : { selectedRunId }) }, handlers: { onSelect() {} }, workflowLabelOf: () => 'Person Lookup' })));
+    state: { nowIso: '2026-08-03T20:00:00.000Z', openWells: new Set([batch.key]), ...(selectedRunId === undefined ? {} : { selectedRunId }) }, handlers: { onSelect() {} }, workflowLabelOf: () => 'Person Lookup' })));
   const lines = (html: string) => html.match(/>Started by the assistant for Ada · read only</g)?.length ?? 0;
   assert.equal(lines(batchRow()), 1);
   assert.equal(lines(batchRow(retry.runId)), 1);
   const unretried = queueBatches([original, other])[0]; assert(unretried);
   assert.equal(lines(renderToStaticMarkup(createElement(OperatorLabelContext.Provider, { value: 'Ada' }, createElement(QueueRow, { surface: unretried.representative, batch: unretried,
-    state: { nowIso: '2026-08-03T20:00:00.000Z', openWells: new Set<string>() }, handlers: { onSelect() {} }, workflowLabelOf: () => 'Person Lookup' })))), 2);
+    state: { nowIso: '2026-08-03T20:00:00.000Z', openWells: new Set([unretried.key]) }, handlers: { onSelect() {} }, workflowLabelOf: () => 'Person Lookup' })))), 2);
 });
