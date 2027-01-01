@@ -132,7 +132,7 @@ export class StreamRunPanels {
     const reads = new Map([...owners].map(([key, list]) => [key, this.#startRead(key, list, pushed)]));
     return subscriber => {
       const read = subscriber.run === undefined ? undefined : reads.get(subscriber.run);
-      return read === undefined ? [] : [read];
+      return read === undefined || !read.owners.has(subscriber) ? [] : [read];
     };
   }
 
