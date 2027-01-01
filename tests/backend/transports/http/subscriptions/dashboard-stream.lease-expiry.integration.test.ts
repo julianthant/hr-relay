@@ -69,6 +69,7 @@ it.each([false, true])("releases the open Queue's Duo wait without a commit or w
     assert.equal(opens.length, 2);
     wall.mockReturnValue(validUntil);
     reconcile();
+    reconcile();
     assert.equal(opens.length, 3);
     send(original, pending);
     assert.equal(a.pending + b.pending, 0);

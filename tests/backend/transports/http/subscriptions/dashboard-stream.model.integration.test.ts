@@ -456,7 +456,7 @@ async function verifyPanelOpening(refresh: boolean, cachedBehindQueue = false) {
     assert.equal(read.mock.calls.length, 1);
     const expectedReads = Number(refresh || cachedBehindQueue) + Number(recovery);
     assert.equal(panel.mock.calls.length, expectedReads);
-    for (let offset = 1; offset <= 3; offset++) emit({ ...frame, seq: frame.seq + offset });
+    for (let offset = 1; offset <= 3; offset++) emit({ ...frame, seq: frame.seq + offset, views: [{ ...frame.views[0], bodySeq: frame.seq + offset }] });
     assert.equal(connection.pending, 0);
     assert.equal(panel.mock.calls.length, expectedReads);
     emit({ ...frame, seq: frame.seq + 3, views: [{ ...view, body: "99", bodySeq: frame.seq + 2 }] });
