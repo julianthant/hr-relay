@@ -233,7 +233,7 @@ function parkAndDelete(fixture: Awaited<ReturnType<typeof createBoundProfileFixt
   return deleted;
 }
 
-async function interruptJournalRemoval(fixture: BoundFixture) {
+async function interruptJournalRemoval(fixture: BoundFixture, verify: (journal: string) => Promise<void>) {
   const journal = join(fixture.workspace, ".tracker", "control", "journal.json"), unlink = fs.unlinkSync;
   let interrupted = false;
   const fault = vi.spyOn(fs, "unlinkSync").mockImplementation(path => {
@@ -245,9 +245,8 @@ async function interruptJournalRemoval(fixture: BoundFixture) {
   });
   syncBuiltinESMExports();
   try {
-    await expect(bootAndCountRestores(fixture)).rejects.toThrow();
+    await verify(journal);
     expect(interrupted).toBe(true);
-    expect(existsSync(journal)).toBe(true);
     return journal;
   } finally {
     fault.mockRestore();
@@ -258,11 +257,16 @@ async function interruptJournalRemoval(fixture: BoundFixture) {
 function expectParkedAndDeleted(path: string, deleted: string) {
   using restored = new DatabaseSync(path, { readOnly: true });
   const { runId, writeIntentId } = WRITE_INTENT_ATTEMPTING;
-  expect(restored.prepare("SELECT status FROM write_intents WHERE id=?").get(writeIntentId)).toMatchObject({ status: "parked" });
-  expect(restored.prepare("SELECT id FROM write_attempts WHERE intent_id=?").all(writeIntentId)).toEqual([{ id: WRITE_ATTEMPT.writeAttemptId }]);
-  expect(restored.prepare("SELECT state FROM runs WHERE id=?").get(runId)).toMatchObject({ state: "parked-write" });
-  expect(restored.prepare("SELECT run_id FROM deleted_runs WHERE run_id=?").get(deleted)).toBeDefined();
-  expect(restored.prepare("SELECT id FROM runs WHERE id=?").get(deleted)).toBeUndefined();
+  expect({
+    intent: restored.prepare("SELECT status FROM write_intents WHERE id=?").get(writeIntentId),
+    attempts: restored.prepare("SELECT id FROM write_attempts WHERE intent_id=?").all(writeIntentId),
+    run: restored.prepare("SELECT state FROM runs WHERE id=?").get(runId),
+    tombstone: restored.prepare("SELECT run_id, cleanup_state FROM deleted_runs WHERE run_id=?").get(deleted),
+    deletedRun: restored.prepare("SELECT id FROM runs WHERE id=?").all(deleted),
+  }).toEqual({
+    intent: { status: "parked" }, attempts: [{ id: WRITE_ATTEMPT.writeAttemptId }], run: { state: "parked-write" },
+    tombstone: { run_id: deleted, cleanup_state: "complete" }, deletedRun: [],
+  });
 }
 
 it.each(["missing", "unopenable", "older-backup", "interrupted-restore"] as const)("checks the last committed UNKNOWN and tombstone after loss (%s)", async kind => {
@@ -281,7 +285,10 @@ it.each(["missing", "unopenable", "older-backup", "interrupted-restore"] as cons
     if (kind === "unopenable") writeFileSync(fixture.path, Buffer.alloc(8_192, 0x5a));
     else rmSync(fixture.path);
     if (kind === "interrupted-restore") {
-      const journal = await interruptJournalRemoval(fixture);
+      const journal = await interruptJournalRemoval(fixture, async journal => {
+        await expect(bootAndCountRestores(fixture)).rejects.toThrow();
+        expect(existsSync(journal)).toBe(true);
+      });
       expect(await bootAndCountRestores(fixture)).toBe(0);
       expect(existsSync(journal)).toBe(false);
     } else expect(await bootAndCountRestores(fixture)).toBe(1);
@@ -292,7 +299,13 @@ it.each(["missing", "unopenable", "older-backup", "interrupted-restore"] as cons
       return;
     }
     expect(standing?.standing).toBe("open");
-    expectParkedAndDeleted(fixture.path, deleted);
+    using restored = new DatabaseSync(fixture.path, { readOnly: true });
+    const { runId, writeIntentId } = WRITE_INTENT_ATTEMPTING;
+    expect(restored.prepare("SELECT status FROM write_intents WHERE id=?").get(writeIntentId)).toMatchObject({ status: "parked" });
+    expect(restored.prepare("SELECT id FROM write_attempts WHERE intent_id=?").all(writeIntentId)).toEqual([{ id: WRITE_ATTEMPT.writeAttemptId }]);
+    expect(restored.prepare("SELECT state FROM runs WHERE id=?").get(runId)).toMatchObject({ state: "parked-write" });
+    expect(restored.prepare("SELECT run_id FROM deleted_runs WHERE run_id=?").get(deleted)).toBeDefined();
+    expect(restored.prepare("SELECT id FROM runs WHERE id=?").get(deleted)).toBeUndefined();
   } finally { census.mockRestore(); await fixture.close(); }
 });
 
@@ -339,6 +352,7 @@ async function backupParkedStore(fixture: BoundFixture) {
   earlier.advanceWall(-1);
   using writer = FixtureAuthorityDatabase.open({ ...OPEN, path: fixture.path }, { clock });
   const deleted = parkAndDelete(fixture, writer);
+  expect(writer.runLifecycle.resumeRunDeletionFiles()).toBe(1);
   return { deleted, original: await backup(fixture, writer, earlier) };
 }
 
@@ -368,7 +382,11 @@ it("resumes the second checkpointed loss from the recovered backup without repla
     expect(next.authorityGeneration).toBe(first.generation);
     expect(requireStoreWitness(store)).toEqual(first);
     removeCheckpointedStore(fixture.path);
-    const journal = await interruptJournalRemoval(fixture);
+    const journal = await interruptJournalRemoval(fixture, async pending => {
+      await expect(bootAndCountRestores(fixture)).rejects.toThrow();
+      expect(readAuthorityRestoreJournal(fixture.workspace)?.restore).toBeDefined();
+      expect(existsSync(pending)).toBe(true);
+    });
     const second = requireStoreWitness(store), inode = statSync(fixture.path).ino;
     expect(second.epoch).not.toBe(first.epoch);
     expect(second).toMatchObject({ generation: next.authorityGeneration, fences: first.fences });

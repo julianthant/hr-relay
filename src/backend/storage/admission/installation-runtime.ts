@@ -21,7 +21,7 @@ import { createFlatStartClean } from "./installation/flat-start-clean.js";
 import { initializeInstallationWorkspace, layoutWitnessLockOwners, settleLoginControl } from "./installation/startup-control-recovery.js";
 import { openStoppedProfileControlUpgrade, type StoppedProfileControlUpgradeAdmission } from "./installation/stopped-control-upgrade.js";
 import { assertLoginUpgradeCustody, assertRestoreHeld, hasLocalAdmission, issueInstallationLease, openLeaseCustody, withInstallationControl } from "./installation/lease-custody.js";
-import { CONTROL, equalLocator, fail, fixedLockRoot, readLocator, type RuntimePair } from "./installation-locator.js";
+import { CONTROL, equalLocator, fail, fixedLockRoot, readLocator, type InstallationLocator, type RuntimePair } from "./installation-locator.js";
 import { convertStoppedLogin, layoutRegistry, readMachineRegistry, prepareLeaseMethods, observeColdLogoutLifetime,
   preflightProfileFormats, prepareRegistryWrite, hasPublishedWorkspace, settlePublishedWorkspace } from "./installation-registry.js";
 import { bindWorkspaceRegistration } from "./workspace-registration-custody.js";
