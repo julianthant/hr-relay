@@ -4,7 +4,7 @@ import { ArrowDownToLine, ClipboardList } from "lucide-react";
 import { Button, EmptyState } from "../../../ds/ui.js";
 import { cn } from "../../../lib/class-names.js";
 import { keepUnchanged, logPlainText, openingStep, visualLogSteps, type DecisionArrival, type FeedOpening, type KeptLog, type LogStep } from "./log-feed-model.js";
-import { LogsHiddenContext } from "./log-capture-viewer-model.js";
+import { CapturePreviewsWithheldContext } from "./log-capture-viewer-model.js";
 import { ServedDraftsContext } from "./log-decision-model.js";
 import { BLOCK_ENTRIES, screenshotBlocks } from "./log-feed-text.js";
 import { EVERY_BLOCK, type Near } from "./log-feed-window.js";
@@ -122,7 +122,7 @@ export function LogFeed({ onCancelRun, steps, afterStep, timeNote, area = NO_ARE
       long: visual.reduce((count, step) => count + step.entries.length, 0) > LOG_WINDOW_FROM };
   }, [steps, kept]);
   const needle = query.trim();
-  const { covered, data, arrival } = area;
+  const { covered = false, data, arrival } = area;
   const windowed = visual.length > LOG_WINDOW_FROM && !needle;
   const scroll = useLogScroll(visual, windowed ? "listed" : long ? "near" : "every", stops,
     feedOpening(visual, arrival, initialStepId ?? opening, openingReady));
@@ -146,15 +146,15 @@ export function LogFeed({ onCancelRun, steps, afterStep, timeNote, area = NO_ARE
     covered ? "grid grid-cols-1 grid-rows-[auto_auto_auto_minmax(0,1fr)]" : "flex flex-col")}>
     {navigation?.(scroll.jump, tools)}
     <div className={cn("relative flex min-h-0 min-w-0 flex-1 flex-col", covered && "invisible col-start-1 row-start-4", data !== undefined && "invisible")}>
-    {data}
+    <CapturePreviewsWithheldContext.Provider value={covered}>{data}</CapturePreviewsWithheldContext.Provider>
     {feedJump(scroll, visual.length === 0)}
     <div className="@container min-w-0 flex-1 px-4 pb-16 pt-5 overflow-y-auto focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-ui-info"
       onScroll={scroll.onScroll} onKeyDown={scroll.onKeyDown}
       onFocus={scroll.onFocus} ref={scroll.attachScroller} role="region" aria-label="Run logs" tabIndex={0}>
-      <LogsHiddenContext.Provider value={data !== undefined}>
+      <CapturePreviewsWithheldContext.Provider value={covered || data !== undefined}>
         {feedSteps(visual, windowed, scroll, ctx)}
         {feedEnd(area, visual.length === 0)}
-      </LogsHiddenContext.Provider>
+      </CapturePreviewsWithheldContext.Provider>
       <div />
     </div>
     </div>

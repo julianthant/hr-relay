@@ -6,7 +6,7 @@ import { useAuthenticatedImage } from "../../shared/authenticated-image.js";
 import { DASHBOARD_LOGS_REGION_ID } from "../../settings/settings-model.js";
 import type { LogScreenshot } from "./log-feed-model.js";
 import { captureGeometry, captureKindLabel, captureLoadProblem, captureSourceDimensions, FULL_FORM_HINT } from "./log-screenshots-model.js";
-import { canTakeFocus, CaptureReadsSuspendedContext, LogsHiddenContext, useCaptureViewer, useNearView, type CaptureViewer } from "./log-capture-viewer-model.js";
+import { canTakeFocus, CapturePreviewsWithheldContext, CaptureReadsSuspendedContext, useCaptureViewer, useNearView, type CaptureViewer } from "./log-capture-viewer-model.js";
 import "./log-presentation.css";
 
 const LOAD_FAILED = "Could not load screenshot";
@@ -55,7 +55,7 @@ function CaptureThumb({ src }: { src: string }) {
 type CapturePreviewProps = Readonly<{ screenshot: LogScreenshot; near: boolean; timed: boolean; submit?: boolean; onChoose: (button: HTMLButtonElement) => void }>;
 
 function CapturePreview({ screenshot, onChoose, near, timed, submit = false }: CapturePreviewProps) {
-  const withheld = useContext(LogsHiddenContext);
+  const withheld = useContext(CapturePreviewsWithheldContext);
   const [failed, setFailed] = useState(false);
   const [attempt, setAttempt] = useState(0);
   const onFailure = useCallback(() => setFailed(true), []);
