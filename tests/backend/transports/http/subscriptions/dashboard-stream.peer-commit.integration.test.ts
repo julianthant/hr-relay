@@ -53,7 +53,10 @@ it("pushes a peer commit at its model sequence without a projection fold or anot
       read.mockClear();
       terminalizeFixtureFailure({ ...f, db: peer }, f.run, failure());
       const position = peer.changes.capturedChangeKey().changeLogSeq;
-      await vi.waitFor(() => assert.ok(connection.pending > 0));
+      await vi.waitFor(() => {
+        assert.ok(model.position().seq >= position);
+        assert.ok(connection.pending > 0);
+      });
       const update = await connection.next();
       assert.ok(update?.type === "snapshot");
       assert.equal(typeof lanes.onModelFrame, "function");

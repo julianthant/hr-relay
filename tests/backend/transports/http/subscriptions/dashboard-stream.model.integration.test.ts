@@ -8,16 +8,18 @@ import { DashboardReadModelError } from "../../../../../src/backend/storage/sqli
 import type { ModelFrame, ModelRequest } from "../../../../../src/backend/storage/sqlite/read-model/model-protocol.js";
 import assert from "node:assert/strict";
 import { it, vi } from "vitest";
-import { createDashboardStreamHub } from "../../../../../src/backend/transports/http/subscriptions/dashboard-stream.js";
+import { createDashboardStreamHub, type DashboardStreamConnection } from "../../../../../src/backend/transports/http/subscriptions/dashboard-stream.js";
 import { failureStatus } from "../../../../../src/backend/transports/http/routes/failure-status.js";
 import { WorkerCardWireSchema } from "../../../../../src/models/dashboard/worker-card.js";
 import { personLookupDescriptor } from "../../../../support/helpers/registered-workflows.js";
 import { createReadModel } from "../../../../../src/backend/storage/sqlite/read-model/read-model.js";
 
 function syntheticModel(seq: number, send: Parameters<typeof createReadModel>[0] = () => {}) {
+  const requests: ModelRequest[] = [];
   let issued = 0;
   const { readModel, publish } = createReadModel(request => {
     if ("request" in request) issued = request.request;
+    requests.push(request);
     send(request);
   });
   const listeners = new Set<(frame: ModelFrame) => void>();
@@ -34,7 +36,7 @@ function syntheticModel(seq: number, send: Parameters<typeof createReadModel>[0]
       return () => { listeners.delete(listener); };
     },
   };
-  return { emit, live, stream, listeners };
+  return { emit, live, stream, listeners, requests };
 }
 
 it("holds a rebuild until live, resets the generation and fails pending demand on degradation", async () => {
@@ -89,8 +91,6 @@ it("holds a rebuild until live, resets the generation and fails pending demand o
   }
   assert.equal(listeners.size, 0);
 });
-
-
 
 it("refreshes worker facts at the same committed sequence on a resumed day without another lane read", async () => {
   const world = await makeWorld();
@@ -267,8 +267,7 @@ it("holds every pinned Queue to the newest worker facts observed while a reply i
 
 it("delivers healthy topics in the same frame that refuses another pinned day", async () => {
   const world = await makeWorld();
-  const requests: ModelRequest[] = [];
-  const { emit, live, stream, listeners } = syntheticModel(world.projection.position(), request => requests.push(request));
+  const { emit, live, stream, listeners, requests } = syntheticModel(world.projection.position());
   emit(live);
   const hub = createDashboardStreamHub({ projection: world.projection, backfillGaps: { detected: () => assert.fail("unexpected gap") }, modelStream: stream });
   try {
@@ -296,8 +295,7 @@ it("delivers healthy topics in the same frame that refuses another pinned day", 
 
 it("leaves a newer pin alive when a delayed refusal acknowledges only the older subscription", async () => {
   const world = await makeWorld();
-  const requests: ModelRequest[] = [];
-  const { emit, live, stream, listeners } = syntheticModel(world.projection.position(), request => requests.push(request));
+  const { emit, live, stream, listeners, requests } = syntheticModel(world.projection.position());
   emit(live);
   const hub = createDashboardStreamHub({ projection: world.projection, modelStream: stream,
     backfillGaps: { detected: () => assert.fail("unexpected gap") } });
@@ -326,12 +324,19 @@ it("leaves a newer pin alive when a delayed refusal acknowledges only the older 
   }
 });
 
+async function openingSnapshot(connection: DashboardStreamConnection, recovery = false) {
+  const snapshot = connection.initial.find(message => message.type === "snapshot") ?? await connection.next();
+  assert.ok(snapshot?.type === "snapshot");
+  assert.deepEqual(panelRevisions(snapshot.rows), [recovery ? "DASHBOARD_READ_MODEL_UNAVAILABLE" : 1]);
+  if (!connection.initial.some(message => message.type === "health")) assert.equal((await connection.next())?.type, "health");
+  return snapshot;
+}
+
 it("refreshes the open run panel's worker facts at the same authority sequence", async () => {
   const world = await makeWorld();
   const run = RunIdSchema.parse(uuidOf(1));
   const { projection } = world;
-  const requests: ModelRequest[] = [];
-  const { emit, live, stream, listeners } = syntheticModel(projection.position(), request => requests.push(request));
+  const { emit, live, stream, listeners, requests } = syntheticModel(projection.position());
   emit(live);
   let revision = 1;
   const changes = vi.spyOn(projection, "onChange");
@@ -344,10 +349,7 @@ it("refreshes the open run panel's worker facts at the same authority sequence",
   try {
     assert.equal(listeners.size, 1);
     const connection = await hub.connect({ day: DAY, run });
-    const snapshot = connection.initial.find(message => message.type === "snapshot") ?? await connection.next();
-    assert.ok(snapshot?.type === "snapshot");
-    assert.deepEqual(panelRevisions(snapshot.rows), [1]);
-    if (!connection.initial.some(message => message.type === "health")) assert.equal((await connection.next())?.type, "health");
+    const snapshot = await openingSnapshot(connection);
     const initialPanel = requests.find(request => request.kind === "model-open" && request.key === `run-panel:${run}`);
     assert.ok(initialPanel?.kind === "model-open" && initialPanel.facts === runFacts());
     read.mockClear();
@@ -373,9 +375,7 @@ it("refreshes the open run panel's worker facts at the same authority sequence",
     assert.equal(read.mock.calls.length, 0);
 
     const next = await hub.connect({ day: DAY, run });
-    const initial = next.initial.find(message => message.type === "snapshot") ?? await next.next();
-    assert.ok(initial?.type === "snapshot");
-    if (!next.initial.some(message => message.type === "health")) assert.equal((await next.next())?.type, "health");
+    await openingSnapshot(next);
     const [queue, details] = requests.filter(item => item.kind === "model-open").slice(-2);
     assert.ok(queue?.key === `queue-day:${DAY}` && details?.key === `run-panel:${run}` && queue.request < details.request);
     const day = projection.buildLaneDay(DAY);
@@ -400,31 +400,28 @@ it("refreshes the open run panel's worker facts at the same authority sequence",
 });
 
 async function verifyPanelOpening(refresh: boolean, cachedBehindQueue = false) {
-  const world = await makeWorld();
+  const world = await makeWorld(), timers = manualTimers(), recovery = refresh && cachedBehindQueue;
   if (cachedBehindQueue) queuedEventOf(world, { seed: 1 });
   const run = RunIdSchema.parse(uuidOf(1));
   const { projection } = world;
-  const requests: ModelRequest[] = [];
-  const { emit, live, stream, listeners } = syntheticModel(projection.position(), request => requests.push(request));
+  const { emit, live, stream, listeners, requests } = syntheticModel(projection.position());
   emit(live);
   let revision = 1;
   const read = vi.fn(async () => {
     const opening = panelOf(run, revision);
     assert.equal(requests.some(request => request.kind === "model-open" && request.key === `run-panel:${run}`), false);
     if (refresh) revision += 1;
+    if (recovery) throw new DashboardReadModelError();
     return opening;
   });
   const panel = vi.fn(async (id: RunId, body: string) => panelOf(id, Number(body)));
   const modelStream = { ...stream, panel, queueFacts: () => ({ revision, facts: {} }), runFacts: () => String(revision) };
-  const hub = createDashboardStreamHub({ projection, modelStream, backfillGaps: { detected: () => assert.fail("unexpected gap") },
+  const hub = createDashboardStreamHub({ projection, modelStream, schedule: timers.schedule, backfillGaps: { detected: () => assert.fail("unexpected gap") },
     runPanels: { read, describeRefusal: failureStatus } });
   try {
     assert.equal(listeners.size, 1);
     const connection = await hub.connect({ day: DAY, run });
-    const snapshot = connection.initial.find(message => message.type === "snapshot") ?? await connection.next();
-    assert.ok(snapshot?.type === "snapshot");
-    assert.deepEqual(panelRevisions(snapshot.rows), [1]);
-    if (!connection.initial.some(message => message.type === "health")) assert.equal((await connection.next())?.type, "health");
+    const snapshot = await openingSnapshot(connection, recovery);
     const opened = requests.find(request => request.kind === "model-open" && request.key === `run-panel:${run}`);
     assert.ok(opened?.kind === "model-open" && opened.facts === String(revision));
     const view = { key: `run-panel:${run}` as const, body: String(revision), pinned: true };
@@ -434,9 +431,20 @@ async function verifyPanelOpening(refresh: boolean, cachedBehindQueue = false) {
       emit({ ...frame, views: [{ ...view, bodySeq: snapshot.position - 1 }] });
       assert.equal(connection.pending, 0);
       assert.equal(panel.mock.calls.length, 0);
+      if (recovery) {
+        timers.fireOldest();
+        await Promise.resolve();
+        const retry = requests.findLast(item => item.kind === "model-open" && item.key === view.key);
+        assert.ok(retry?.kind === "model-open" && retry.request > opened.request);
+        frame.acknowledged = retry.request;
+        emit({ ...frame, views: [{ ...view, bodySeq: snapshot.position - 1 }] });
+        await Promise.resolve();
+        assert.equal(panel.mock.calls.length, 0);
+      }
       frame.views = [{ ...view, body: "2" }];
     }
     emit(frame);
+    if (recovery) assert.deepEqual(panelRevisions(changeOf(await connection.next()).rows), [2]);
     if (refresh || cachedBehindQueue) {
       assert.equal(connection.pending, 1);
       const updated = changeOf(await connection.next());
@@ -446,7 +454,7 @@ async function verifyPanelOpening(refresh: boolean, cachedBehindQueue = false) {
     emit(frame);
     assert.equal(connection.pending, 0);
     assert.equal(read.mock.calls.length, 1);
-    const expectedReads = Number(refresh || cachedBehindQueue);
+    const expectedReads = Number(refresh || cachedBehindQueue) + Number(recovery);
     assert.equal(panel.mock.calls.length, expectedReads);
     for (let offset = 1; offset <= 3; offset++) emit({ ...frame, seq: frame.seq + offset });
     assert.equal(connection.pending, 0);
@@ -462,8 +470,8 @@ async function verifyPanelOpening(refresh: boolean, cachedBehindQueue = false) {
 it.each([true, false])("reconciles the first same-sequence panel when worker facts change before pinning (%s)", refresh =>
   verifyPanelOpening(refresh));
 
-it("keeps an older acknowledged panel as the baseline for a subsequent panel at the Queue sequence", () =>
-  verifyPanelOpening(false, true));
+it.each([false, true])("keeps an older acknowledged panel as the baseline for a subsequent panel at the Queue sequence (recovering %s)", refresh =>
+  verifyPanelOpening(refresh, true));
 
 it.each([false, true])("won't release an overflow reset during rebuild (overflow already pending %s)", async pendingBeforeRebuild => {
   const world = await makeWorld();
@@ -506,8 +514,7 @@ it.each([false, true])("recovers a pushed panel and a missing note through the m
   queuedEventOf(world, { seed: 1 });
   claimRunOf(world, 1);
   const run = RunIdSchema.parse(uuidOf(1));
-  const requests: ModelRequest[] = [];
-  const { emit, live, stream, listeners } = syntheticModel(world.projection.position(), request => requests.push(request));
+  const { emit, live, stream, listeners, requests } = syntheticModel(world.projection.position());
   const changes = vi.spyOn(world.projection, "onChange");
   let revision = 1;
   const timers = manualTimers();
@@ -528,10 +535,7 @@ it.each([false, true])("recovers a pushed panel and a missing note through the m
   try {
     assert.equal(listeners.size, 1);
     const connection = await hub.connect({ day: DAY, run });
-    const snapshot = connection.initial.find(message => message.type === "snapshot") ?? await connection.next();
-    assert.ok(snapshot?.type === "snapshot");
-    assert.deepEqual(panelRevisions(snapshot.rows), [1]);
-    if (!connection.initial.some(message => message.type === "health")) assert.equal((await connection.next())?.type, "health");
+    const snapshot = await openingSnapshot(connection);
     read.mockClear();
     const original = requests.find(request => request.kind === "model-open" && request.key === `run-panel:${run}`);
     assert.ok(original?.kind === "model-open");
