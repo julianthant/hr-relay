@@ -36,6 +36,9 @@ function frameQueries(page: Page) {
       const { x, y, width, height } = bounds;
       return { x: x - (origin?.x ?? 0), y: y - (origin?.y ?? 0), width, height };
     };
+    const rowBounds = (rows: Scene["rows"]) => rows?.map(row => ({
+      name: row.name, pending: rect(find(row.pending)), settled: rect(find(row.settled)),
+    }));
     const analyticsBoxes = (link: Element | undefined) => {
       const origin = find(report)?.getBoundingClientRect();
       return { runs: rect(find(runs), origin), details: rect(link?.closest("tr"), origin), action: rect(link, origin) };
@@ -50,7 +53,7 @@ function frameQueries(page: Page) {
       const finish = () => resolve();
       requestAnimationFrame(() => requestAnimationFrame(finish));
     });
-    return { waitForPaint, visible, find, findTarget, rect, analyticsBoxes, sessionState };
+    return { waitForPaint, visible, find, findTarget, rect, rowBounds, analyticsBoxes, sessionState };
   }, { report: REPORT, runs: RUNS_SECTION });
 }
 
@@ -80,9 +83,7 @@ async function startFrames(page: Page, trigger: Awaited<ReturnType<Locator["elem
         at, skeletons: skeletons.length, outside: outside.length,
         outsideRegions: [...new Set(outside.map(element => element.closest('[data-loading-layout], section[aria-label], aside[aria-label]')?.getAttribute('aria-label') ?? 'unnamed'))],
         pendingBounds: rect(find(scene.bounds?.pending)), settledBounds: rect(find(scene.bounds?.settled)),
-        rows: scene.rows?.map(row => ({
-          name: row.name, pending: rect(find(row.pending)), settled: rect(find(row.settled)),
-        })),
+        rows: queries.rowBounds(scene.rows),
         kept: currentFixedElement !== undefined && currentFixedElement === fixedElement,
         focused: scene.focus !== undefined && document.activeElement?.matches(scene.focus) === true,
         sessionText,
