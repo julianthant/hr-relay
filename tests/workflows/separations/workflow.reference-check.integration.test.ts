@@ -488,7 +488,7 @@ describe("Separations composition with a reference spreadsheet", () => {
     const clicks = sweptId === undefined ? [UCPATH_SMART_HR_SAVE_AND_SUBMIT_BUTTON]
       : [UCPATH_SMART_HR_DELETE_SELECTED_BUTTON, UCPATH_SMART_HR_SAVE_AND_SUBMIT_BUTTON];
     assert.deepEqual(filed, clicks.map(button => `commit:${button}`));
-    assert.deepEqual(c.ucpath.rows, []);
+    assert.deepEqual([...c.ucpath.rows], []);
     c.ucpath.rows.push({ transactionId: COMPOSITION_RECEIPT, emplId: COMPOSITION_EID, action: "TER", approvalStatus: "Pending",
       startDate: COMPOSITION_EFFECTIVE_DATE, displayedName: COMPOSITION_UCPATH_NAME });
     c.ucpath.employmentRecords.push({ transactionId: COMPOSITION_RECEIPT, emplRecord: "0", positionNumber: "40012345", comments: operatorComments, initiatorComments: operatorComments, });

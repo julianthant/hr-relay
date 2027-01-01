@@ -48,6 +48,17 @@ async function runWithLostSubmit(lost: LostSubmit) {
   return { ...relay, runId, termination: () => relay.stored.writes().find(write => write.task === "ucpath/create-termination") };
 }
 
+async function waitForCancelledCheck(relay: Awaited<ReturnType<typeof runWithLostSubmit>>, read: () => unknown, what: string) {
+  try {
+    await relay.waitFor(read, what);
+  } catch (cause) {
+    const commands = ["recheck-write", "resolve-write-absent"].map(type => ({
+      type, states: relay.stored.runCommands(relay.runId, type).map(command => command.state),
+    }));
+    throw new Error(`Cancelled save answer audits ${JSON.stringify(commands)}`, { cause });
+  }
+}
+
 async function openStatuses(scope: ParentNode = document) {
   const options = scope.querySelector('header[aria-label="Queue header"] button[aria-label^="Options"]');
   assert.ok(options);
@@ -172,7 +183,7 @@ describe("a termination whose Submit did not confirm", () => {
     await relay.type(saveCard, "Transaction number", COMPOSITION_RECEIPT);
     await relay.press(saveCard, new RegExp(`^Saved as ${COMPOSITION_RECEIPT}$`, "u"));
     await relay.press(confirmDialog, /^It saved$/u);
-    await relay.waitFor(() => relay.termination()?.status === "committed" || undefined, "the original save to settle");
+    await waitForCancelledCheck(relay, () => relay.termination()?.status === "committed" || undefined, "the original save to settle");
     const empty = `No ${separationsDescriptor.label} runs need your attention`;
     await relay.waitFor(() => document.querySelector('[aria-label="Queue"]')?.textContent?.includes(empty) || undefined,
       "the Separations Queue to finish filtering the answered run");
@@ -199,7 +210,7 @@ describe("a termination whose Submit did not confirm", () => {
     let scope: Element;
     try {
       await relay.press(confirmDialog, /^It saved$/u);
-      await relay.waitFor(() => relay.worker.searchHeld() || undefined, "the transaction check to stall");
+      await waitForCancelledCheck(relay, () => relay.worker.searchHeld() || undefined, "the transaction check to stall");
       other = await relay.secondWindow();
       scope = await relay.waitFor(() => document.querySelectorAll("[data-app-root]")[1], "a second window");
       await checkCancelledQueue(scope, relay);
@@ -243,7 +254,7 @@ describe("a termination whose Submit did not confirm", () => {
     await relay.waitFor(confirmDialog, "the answer to be confirmed");
     await relay.press(confirmDialog, lost === "landed" ? /^It saved$/u : /^It is not there$/u);
     const status = lost === "landed" ? "committed" : "retryable";
-    await relay.waitFor(() => relay.termination()?.status === status ? status : undefined, "the original attempt to settle");
+    await waitForCancelledCheck(relay, () => relay.termination()?.status === status ? status : undefined, "the original attempt to settle");
     await relay.ends(relay.runId, "cancelled");
     assert.deepEqual(relay.termination(), { task: "ucpath/create-termination", status, tries: 1 });
     assert.deepEqual(relay.ucpath.clicks(), FILED_ONCE);
