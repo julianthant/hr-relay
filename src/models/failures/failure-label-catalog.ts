@@ -1,6 +1,6 @@
 import type { ErrorCatalogCode } from "./error-catalog.js";
 
-export const FAILURE_LABELS: Readonly<Partial<Record<ErrorCatalogCode, string>>> = Object.freeze({
+export const FAILURE_LABELS = Object.freeze<Partial<Record<ErrorCatalogCode, string>>>({
   ADDRESS_CHOICE_UNRESOLVED: "Contact address not chosen",
   AMBIGUOUS_ACTION_LIST_MATCH: "Several Action List matches",
   AUTHENTICATED_LANDING_MISSING: "Sign-in did not finish",
