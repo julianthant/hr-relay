@@ -88,8 +88,10 @@ it.each([
       lifetime.assertHeld();
       published = true;
       if (next.startsWith("removed")) rmSync(path);
-      else if (next === "invalid early") { rmSync(path); mkdirSync(path); }
-      else {
+      else if (next === "invalid early") {
+        rmSync(path);
+        mkdirSync(path);
+      } else {
         privatePaths.writePrivateStage(stage, Buffer.from(bytes));
         privatePaths.replacePrivateFile(stage, path);
       }

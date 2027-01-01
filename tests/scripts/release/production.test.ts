@@ -1,14 +1,14 @@
 import { ChildProcess, execFileSync, fork, spawn, spawnSync } from "node:child_process";
-import { mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
+import { mkdtempSync, readFileSync, realpathSync, rmSync } from "node:fs";
 import { homedir, tmpdir } from "node:os";
 import { dirname, join, resolve } from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { applicationDataWorkspace, rebuildRuntimeIsolation } from "../../../src/backend/app/config/runtime-isolation.js";
+import { applicationDataWorkspace } from "../../../src/backend/app/config/runtime-isolation.js";
 import { backendBundle } from "../../../scripts/dev/relay-start.js";
 import { activeProductionWorkspace as active, captureCheckoutLauncher, installCheckout, mockProductionLaunch,
   productionFetch, productionProofCommands, releaseRepository, syntheticProductionQuit } from "../../support/fixtures/release/production.js";
 import { syntheticBoundBuild, syntheticLauncherLock } from "../../support/fixtures/release/launcher-build.js";
-import { holdSyntheticShutdown, syntheticAbandonedShutdownStage } from "../../support/fixtures/release/stopped-control.js";
+import { holdSyntheticShutdown, syntheticShutdownMarkerRefusal } from "../../support/fixtures/release/stopped-control.js";
 import * as sessions from "../../../scripts/release/production-session.js";
 import { productionRelease } from "../../../scripts/release/production.js";
 import * as quitProcesses from "../../../scripts/release/production-processes.js";
@@ -382,9 +382,7 @@ it.each(["publication", "recovery", "held recovery", "abandoned stage"])("refuse
     ...(phase === "held recovery" ? { failedBuilds: ["attempted"] as const } : {}),
   });
   const stage = phase === "abandoned stage", workspace = stage ? releaseWorkspace : join(checkout, "synthetic-workspace");
-  const root = join(workspace, rebuildRuntimeIsolation.stateRoot);
-  const retained = stage ? syntheticAbandonedShutdownStage(workspace) : undefined;
-  if (!stage) { mkdirSync(dirname(root), { recursive: true }); writeFileSync(root, "invalid parent"); }
+  const retained = syntheticShutdownMarkerRefusal(workspace, stage ? "abandoned-stage" : "invalid-parent");
   const actual = await vi.importActual<typeof import("../../../src/backend/storage/maintenance/shutdown-markers.js")>("../../../src/backend/storage/maintenance/shutdown-markers.js");
   pending.mockImplementation(() => (stage || phase === "publication" || operations.some(command => command.startsWith("git switch"))) && actual.shutdownBackupPendingBeforeLock(workspace));
   if (stage) pause.mockRejectedValue(new Error("Unexpected wait with abandoned shutdown marker"));

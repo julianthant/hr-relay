@@ -1,6 +1,6 @@
 import { createHash, randomUUID } from "node:crypto";
 import { existsSync, lstatSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
-import { join } from "node:path";
+import { dirname, join } from "node:path";
 import { expect, onTestFinished, vi, type Mock } from "vitest";
 import { acquireEntrypointAdmission } from "../../../../src/backend/storage/admission/bootstrap-admission.js";
 import { rebuildRuntimeIsolation } from "../../../../src/backend/app/config/runtime-isolation.js";
@@ -54,10 +54,16 @@ export async function pendingShutdownFixture(workspace: string) {
   };
 }
 
-export function syntheticAbandonedShutdownStage(workspace: string): string {
+export function syntheticShutdownMarkerRefusal(workspace: string, cause: "abandoned-stage" | "invalid-parent"): string | undefined {
+  const root = join(workspace, rebuildRuntimeIsolation.stateRoot);
+  if (cause === "invalid-parent") {
+    mkdirSync(dirname(root), { recursive: true });
+    writeFileSync(root, "invalid parent");
+    return;
+  }
   const control = join(workspace, ".tracker", "control");
   mkdirSync(control, { recursive: true, mode: 0o700 });
-  mkdirSync(join(workspace, rebuildRuntimeIsolation.stateRoot), { recursive: true, mode: 0o700 });
+  mkdirSync(root, { recursive: true, mode: 0o700 });
   const retained = join(control, "shutdown-backup.pending.json.stage");
   writeFileSync(retained, "synthetic interrupted publication", { mode: 0o600 });
   return retained;

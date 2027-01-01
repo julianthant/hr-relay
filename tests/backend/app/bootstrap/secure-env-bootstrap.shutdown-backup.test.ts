@@ -114,7 +114,10 @@ it("takes the real lifetime lock when an observed finisher settles after a faile
     acquired.assertHeld();
     assert.equal(binds, 3);
     assert.deepEqual(f.calls.sleeps, [1000]);
-  } finally { await acquired?.close(); await fixture.close(); }
+  } finally {
+    await acquired?.close();
+    await fixture.close();
+  }
 });
 it("refuses once the wait limit passes", async () => {
   const f = waiting(Infinity);
