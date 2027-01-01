@@ -103,7 +103,8 @@ function assertManualHold(world: ReceiptWorld, audit: ReceiptAudit, parentId: st
   assert.deepEqual(revisions.sort(), [1, 2]);
   const earlier = CommandAuditRecordSchema.parse({ ...audit, versionChanges: audit.versionChanges.map(change =>
     change.target.family === "run" && change.target.runId === parentId ? { ...change, after: 1 } : change) });
-  const withoutPause: ReceiptEdit = receipts => new Map([...receipts].filter(([id]) => !holds.includes(id)));
+  const holdIds = new Set<string>(holds);
+  const withoutPause: ReceiptEdit = receipts => new Map([...receipts].filter(([id]) => !holdIds.has(id)));
   assert.throws(() => recordedQuery(world, earlier, withoutPause), /start-command-result-lifecycle-receipt-mismatch/u);
   assert.throws(() => recordedQuery(world, earlier, receipts => scopedStartRetries(world.database, withoutPause(receipts))),
     /start-command-result-retry-scope-mismatch/u);

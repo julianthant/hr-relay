@@ -43,12 +43,12 @@ function runChanges(request: Start, applied: Applied, changes: CommandAuditRecor
   if (targets.size !== applied.affectedTargets.length || changes.length !== targets.size) throw new Error("start-command-result-target-mismatch");
   const members = new Map<string, Version>();
   const anchor = canonicalJsonStringify({ family: "start", ...request.target });
-  const nextPlanVersion = request.target.expectedVersion + 1;
+  const planVersion: number = request.target.expectedVersion;
   for (const { target, before, after } of changes) {
     const identity = canonicalJsonStringify(target);
     if (!targets.delete(identity)) throw new Error("start-command-result-target-mismatch");
     if (target.family === "run") members.set(target.runId, { before, after });
-    else if (identity !== anchor || before !== request.target.expectedVersion || after !== nextPlanVersion) {
+    else if (identity !== anchor || before !== planVersion || after !== planVersion + 1) {
       throw new Error("start-command-result-target-mismatch");
     }
   }
