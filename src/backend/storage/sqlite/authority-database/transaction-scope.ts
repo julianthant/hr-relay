@@ -168,6 +168,12 @@ function commitWrite<Result>(connection: TransactionConnection, input: WriteAtte
   return result;
 }
 
+function rollbackWrite(database: DatabaseSync, idleLogout: string | undefined): string | undefined {
+  if (!database.isTransaction) return undefined;
+  database.exec("ROLLBACK");
+  return idleLogout !== undefined && !database.isTransaction ? idleLogout : undefined;
+}
+
 function finishWrite<Result>(connection: TransactionConnection, slow: SlowOperation, input: WriteAttempt<Result>): Result {
   const { state, readState } = connection;
   const database = connection.database();
@@ -176,12 +182,8 @@ function finishWrite<Result>(connection: TransactionConnection, slow: SlowOperat
     result = commitWrite(connection, input);
   } catch (error) {
     let rolledBack: string | undefined;
-    try {
-      if (database.isTransaction) {
-        database.exec("ROLLBACK");
-        if (input.idleLogout !== undefined && !database.isTransaction) rolledBack = input.idleLogout;
-      }
-    } catch (rollback) { connection.failNativeClosure([error, rollback]); }
+    try { rolledBack = rollbackWrite(database, input.idleLogout); }
+    catch (rollback) { connection.failNativeClosure([error, rollback]); }
     state.commitCallbacks.splice(0);
     if (rolledBack !== undefined) throw new IdleLogoutRolledBackError(rolledBack, error);
     throw error;

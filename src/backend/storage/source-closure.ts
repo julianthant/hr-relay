@@ -71,7 +71,6 @@ function sourceClosures(error: unknown, all = false): Set<AuthoritySourceClosure
   return closures;
 }
 
-/** True when a closure failure retained this snapshot, so its files must outlive the code that made it. */
 export function isRetainedSnapshot(snapshot: object): boolean { return retainedSnapshots.has(snapshot); }
 
 export function hasUnprovedSourceClosure(error: unknown): boolean { return sourceClosures(error).size !== 0; }
