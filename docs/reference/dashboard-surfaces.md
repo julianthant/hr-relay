@@ -408,6 +408,9 @@ and refreshes and list remounts do not repeat the initial scroll. No selection s
 loaded day shows Run unavailable. The served branch mounts `LogSample`, which reads exact run detail, immutable log pages and capture
 sections through the dashboard client. Failed served reads retain their unavailable or refused state.
 
+A new note on its own leaves keyboard focus in place. Decision cards and required screenshot
+failures stay rendered when their log blocks scroll out of view.
+
 `LogPanel` receives selected-run header data, ordered `LogStep[]`, timeline stages, status,
 and decision callbacks. The header shows the row’s status, navigation, search, the view button and More.
 More offers the other view, log exports and, when available, opens Rerun or Records. Opening either dialog leaves the run unchanged.
@@ -967,6 +970,10 @@ The operator writes free text. When a served Queue run is selected, the assistan
 
 ## Settings
 
+The Settings scroll pane ends above the runtime profile label. A failed environment read gives
+the taller Retry notice extra room. The spreadsheet list keeps its existing clearance above the
+Assistant launcher when the profile is visible.
+
 Settings is a full-height takeover with its own navigation rail, search, a guarded Back to app
 control and body content. Back to app closes Settings and has the accessible name
 `Back to app, Close settings`. It looks the same under the pointer and shows a focus ring for the
@@ -1409,6 +1416,8 @@ An `activity=from..to` link sets all three periods. After an edit, `activity` se
 `view.activityPeriods` sets Workflows and Assistant. Empty values follow the served day.
 `view.activityFilters` keeps the two workflow choices. A drilldown records its source section
 and concrete dates in `view.activityOrigin`. Correcting a linked drilldown changes its source.
+The run list and run detail show the source dates below the breadcrumbs.
+Dates that span New Year show both years in section headings, chart ranges and the export caption.
 Back and Forward restore the overview choices. Opening Analytics from Settings or an Assistant
 target starts a fresh overview.
 

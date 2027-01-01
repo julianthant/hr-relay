@@ -111,6 +111,7 @@ async function readFrom18(page: AnalyticsPage) {
 
 it("restores each section separately through Back, Forward and a fresh open", () => withAnalytics(async page => {
   const picked = (name: string) => page.host.querySelector<HTMLInputElement>(`[aria-label="${name}"] input:checked`)?.value;
+  const shownPeriod = (name: string) => page.host.querySelector(`[aria-label="${name}"] [data-analytics-period]`)?.textContent;
   const workflows = page.host.querySelector<HTMLInputElement>('[aria-label="Workflows"] input[value="Last 30 days"]');
   if (!workflows) throw new Error("Missing Workflows month");
   await act(async () => workflows.click());
@@ -122,8 +123,12 @@ it("restores each section separately through Back, Forward and a fresh open", ()
   expect(picked("Workflows")).toBe("Last 30 days");
   await page.travel("back");
   await vi.waitFor(() => expect(picked("Workflows")).toBe("Last 7 days"));
+  await vi.waitFor(() => expect(shownPeriod("Workflows")).toBe("Dec 15 – 21, 2026"));
   await page.travel("forward");
   await vi.waitFor(() => expect(picked("Workflows")).toBe("Last 30 days"));
+  await vi.waitFor(() => expect(shownPeriod("Workflows")).toBe("Nov 22 – Dec 21, 2026"));
+  expect(shownPeriod("Assistant")).toBe("Dec 15 – 21, 2026");
+  expect(page.shown()).toEqual(lastSevenDays());
   await page.open("spreadsheets");
   await vi.waitFor(() => expect(page.shown().menu).toBeUndefined());
   await page.open("activity");
