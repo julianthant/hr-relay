@@ -60,12 +60,7 @@ it("returns a changed observation before browser preparation or claim once every
         return runner.run(context);
       },
     }));
-    await h.plans.prepare?.(h.ingress, signal()); const plan = h.plans.plan(h.ingress);
-    assert.equal(h.kernel.execute(h.command(plan)).state, "applied");
-    const original = h.database.authority.runs.listByWorkflow(plan.workflowId)[0]; assert.ok(original);
-    const { workerId } = testAdmittedWorker(h.database, h.clock, { path: join(h.stateRoot, "state.db"),
-      workflow: plan.workflowId, poolIndex: 1, browserSystems: ["ucpath", "crm"] });
-    const request = { commandId: randomUUID(), workflow: plan.workflowId, workerId, runtimeConfig: selectRunRuntime(h.database.authority) };
+    const { original, request } = await queuedClaim(h);
     changed = true;
     const result = await claimWithPreflight({ candidateCurrent: () => true, preflight: h.preflight, signal: signal(),
       onObservationChanged: attempt => { seen.push(attempt); },
@@ -89,12 +84,7 @@ it("names only the timed-out check before browser preparation or claim", async (
         return runner.run(context);
       },
     }));
-    await h.plans.prepare?.(h.ingress, signal()); const plan = h.plans.plan(h.ingress);
-    assert.equal(h.kernel.execute(h.command(plan)).state, "applied");
-    const original = h.database.authority.runs.listByWorkflow(plan.workflowId)[0]; assert.ok(original);
-    const { workerId } = testAdmittedWorker(h.database, h.clock, { path: join(h.stateRoot, "state.db"),
-      workflow: plan.workflowId, poolIndex: 1, browserSystems: ["ucpath", "crm"] });
-    const request = { commandId: randomUUID(), workflow: plan.workflowId, workerId, runtimeConfig: selectRunRuntime(h.database.authority) };
+    const { original, request } = await queuedClaim(h);
     armed = true;
     const result = await claimWithPreflight({ candidateCurrent: () => true, preflight: h.preflight, signal: signal(),
       claim: admit => h.lifecycle.claimNext(request, admit), prepareRun: async () => { preparations++; } });
@@ -290,12 +280,29 @@ function readAcrossPeerDuoCheck<T>(admission: RuntimeAdmission, read: () => T): 
     return heldListing;
   });
   syncBuiltinESMExports();
-  try { return read(); }
-  finally {
+  try {
+    const result = read();
+    assert.ok(heldListing);
+    return result;
+  } finally {
     vi.restoreAllMocks();
     syncBuiltinESMExports();
   }
 }
+
+it("journals a worker claim renewal when a peer releases the Duo writer lock during command identity lookup", async () => {
+  try {
+    const h = await harness();
+    const { request } = await queuedClaim(h);
+    const claimed = h.lifecycle.claimNext(request);
+    assert.ok(claimed.state === "applied");
+    const claim = { workerId: request.workerId, claimGeneration: claimed.run.claimGeneration };
+    const renewal = { commandId: randomUUID(), runId: claimed.run.envelope.runId, claim };
+    const result = readAcrossPeerDuoCheck(h.admission, () => h.lifecycle.renewClaim(renewal));
+    assert.equal(result.state, "applied");
+    assert.ok(h.database.authority.lifecycleJournal.getCommand(renewal.commandId));
+  } finally { await dispose(); }
+});
 
 it("claims the run when a peer's Duo readiness check releases the credential lock during the protected read", async () => {
   const refusals: unknown[] = [], events: unknown[] = [];
