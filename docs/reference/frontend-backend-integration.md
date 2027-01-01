@@ -423,6 +423,10 @@ command ID. Before a changed plan for one of the same items is sent, the dialog 
 again: if that start ran, the dialog closes with its result and sends nothing. The browser keeps nothing
 of a start after the dialog closes or the page reloads. The Queue shows each recorded run.
 
+After a reload, the operator can plan Rehire again in a fresh session. If the first run is still
+queued, the planner returns `active-run-exists` for the same canonical email. The dialog shows
+that the item already has a run in progress and offers **Go to queue**.
+
 In a workflow that allows one active run per item, a Start is refused with `RUN_START_ITEM_RAN_AGAIN`
 when a run of its item was created after the plan and has ended. An active run of the item refuses the
 Start as before. A start request that arrives late therefore cannot add a second run. Workflows that
