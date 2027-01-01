@@ -39,8 +39,7 @@ async function shutdownFixture() {
     context.database.close();
     stopped = true;
   };
-  const close = async () => { await stop(); await f.close(); };
-  return { f, context, inventory, stop, close };
+  return { f, context, inventory, stop, close: async () => { await stop(); await f.close(); } };
 }
 
 it("shutdown waits for evidence publication to remove its temporary hard link and refuses a lasting second link", async () => {
@@ -117,19 +116,9 @@ it("shuts down after a committed screenshot fails readback while its staging lin
   }
 });
 
-async function checkListedFiles(scenario: string, ...expected: number[]) {
-  const { f, inventory, close } = await shutdownFixture();
-  const logs = join(f.stateRoot, "logs"), path = join(logs, "boot.jsonl");
-  const receipt = () => join(f.stateRoot, `.startup-inspection-${randomUUID()}.tmp`);
-  const receipts = ["receipts", "staggered"].includes(scenario) ? [receipt(), receipt()].sort() : [];
-  const late = scenario === "staggered" ? receipts.pop() : undefined;
-  const targets = receipts.length ? [{ directory: f.stateRoot, files: receipts, listings: 0 }]
-    : [{ directory: logs, files: [path], listings: 0 }];
-  if (scenario === "nested") targets.push({ directory: f.stateRoot, files: [receipt()], listings: 0 });
-  const create = (file: string) => writeFileSync(file, "synthetic", { flag: "wx", mode: 0o600 });
+function observeRemoval(path: string, late: string | undefined, replace: ((file: string) => void) | undefined) {
   let original: unknown;
-  const stat = fs.lstatSync;
-  const observed = vi.spyOn(fs, "lstatSync").mockImplementation((file, options) => {
+  const stat = fs.lstatSync, observed = vi.spyOn(fs, "lstatSync").mockImplementation((file, options) => {
     try {
       const info = stat(file, options);
       if (file === late && info) unlinkSync(file);
@@ -137,10 +126,22 @@ async function checkListedFiles(scenario: string, ...expected: number[]) {
     } catch (error) {
       if (file !== path) throw error;
       original ??= error;
-      if (scenario === "replaced") create(path);
+      replace?.(path);
       throw error;
     }
   });
+  return { restore: () => observed.mockRestore(), original: () => original };
+}
+
+async function checkListedFiles(scenario: string, ...expected: number[]) {
+  const { f, inventory, close } = await shutdownFixture();
+  const logs = join(f.stateRoot, "logs"), path = join(logs, "boot.jsonl");
+  const receipt = () => join(f.stateRoot, `.startup-inspection-${randomUUID()}.tmp`);
+  const receipts = ["receipts", "staggered"].includes(scenario) ? [receipt(), receipt()] : [], late = scenario === "staggered" ? receipts.pop() : undefined;
+  const targets = [{ directory: receipts.length ? f.stateRoot : logs, files: receipts.length ? receipts : [path], listings: 0 }];
+  if (scenario === "nested") targets.push({ directory: f.stateRoot, files: [receipt()], listings: 0 });
+  const create = (file: string) => writeFileSync(file, "synthetic", { flag: "wx", mode: 0o600 });
+  const observed = observeRemoval(path, late, scenario === "replaced" ? create : undefined);
   const list = fs.readdirSync, spy = vi.spyOn(fs, "readdirSync").mockImplementation((...args) => {
     const target = targets.find(({ directory }) => directory === args[0]);
     if (!target) return list(...args);
@@ -161,11 +162,10 @@ async function checkListedFiles(scenario: string, ...expected: number[]) {
     else if (scenario === "logout") await assert.rejects(inventory.prepare(), { code: "ENOENT" });
     else if (scenario === "hard-linked") await assert.rejects(inventory.prepareShutdown(), /profile-inventory-path-unsafe/u);
     else if (scenario === "replaced") await assert.rejects(inventory.prepareShutdown(), /profile-inventory-directory-changed/u);
-    else await assert.rejects(inventory.prepareShutdown(), error => error === original && error instanceof Error && "code" in error && error.code === "ENOENT");
+    else await assert.rejects(inventory.prepareShutdown(), error => error === observed.original() && error instanceof Error && "code" in error && error.code === "ENOENT");
     assert.deepEqual(targets.map(target => target.listings), expected);
   } finally {
-    observed.mockRestore();
-    spy.mockRestore();
+    observed.restore(); spy.mockRestore();
     syncBuiltinESMExports();
     await close();
   }
