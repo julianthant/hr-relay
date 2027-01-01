@@ -613,6 +613,8 @@ the day. Each `snapshot` and `change` carries a cursor and a storage position.
 A `change` names the previous cursor on the connection in `after`.
 
 The dashboard pins the subscribed Queue day and optional run panel in the read model.
+If the opening handoff fails, the hub closes the subscriber and releases any pins it acquired
+before returning the error to the caller.
 After the opening handoff, the stream takes the day and panel directly from each committed
 model frame. A changed day arrives as a snapshot at the model sequence. A panel from the
 same frame travels with it. A panel-only update arrives as a rows-only change.
