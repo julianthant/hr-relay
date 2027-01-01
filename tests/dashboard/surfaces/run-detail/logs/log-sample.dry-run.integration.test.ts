@@ -111,6 +111,8 @@ describe("the logs of a separations dry run", () => {
 
   it("waits for visible Run Detail before fetching captures and aborts unfinished reads on hide", async () => {
     const relay = await world.open();
+    relay.ucpath.startWithNoTransactions();
+    assert.deepEqual(relay.ucpath.transactions(), []);
     const runId = await dryRunSeparation(relay);
     await relay.ends(runId, "done");
     const stored = relay.stored.runs(), transactions = relay.ucpath.transactions();
