@@ -1,4 +1,4 @@
-import children from "node:child_process";
+import { subscribe } from "node:diagnostics_channel";
 import fs from "node:fs";
 import { syncBuiltinESMExports } from "node:module";
 import { basename, join } from "node:path";
@@ -29,25 +29,24 @@ function dashboardTrace(write) {
     abort.call(this, reason);
     if (active && reason instanceof Error && reason.message === "health-observation-stopped") write("health-abort");
   };
-  const fork = children.fork;
-  children.fork = function (...args) {
-    const child = fork(...args);
-    if (!child.spawnargs.some(arg => basename(arg) === witnessEntry)) return child;
-    observeSender(child, message => {
-      if (message?.kind === "admit") return "parent-grant-send";
-      if (message?.kind === "cancel") return "parent-cancel-send";
-      if (Array.isArray(message)) return "parent-records-send";
-    }, write);
-    child.on("message", message => {
-      if (message?.kind === "request-admission") write("parent-request-received");
-      if (message?.kind === "ready") write("parent-ready-received");
-      if (message?.kind === "failed") write("parent-failed-received");
-    });
-    child.on("disconnect", () => write("parent-disconnected"));
-    child.on("close", code => write(code === 0 ? "parent-close-0" : code === 1 ? "parent-close-1" : "parent-close-other"));
-    return child;
-  };
-  syncBuiltinESMExports();
+  subscribe("tracing:child_process.spawn:end", ({ process: child }) => {
+    if (child.spawnargs.some(arg => basename(arg) === witnessEntry)) child.once("spawn", () => traceWitnessChild(child, write));
+  });
+}
+
+function traceWitnessChild(child, write) {
+  observeSender(child, message => {
+    if (message?.kind === "admit") return "parent-grant-send";
+    if (message?.kind === "cancel") return "parent-cancel-send";
+    if (Array.isArray(message)) return "parent-records-send";
+  }, write);
+  child.prependListener("message", message => {
+    if (message?.kind === "request-admission") write("parent-request-received");
+    if (message?.kind === "ready") write("parent-ready-received");
+    if (message?.kind === "failed") write("parent-failed-received");
+  });
+  child.on("disconnect", () => write("parent-disconnected"));
+  child.on("close", code => write(code === 0 ? "parent-close-0" : code === 1 ? "parent-close-1" : "parent-close-other"));
 }
 
 function admissionBarrier(directory, exitBeforeReady, write) {
