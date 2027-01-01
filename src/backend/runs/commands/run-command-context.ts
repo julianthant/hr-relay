@@ -15,10 +15,12 @@ import { unreadableSaveMessage } from "../../../models/runtime/dashboard-control
 import type { CommandRequest } from "../../../rules/commands/commands.js";
 import type { AnyWorkflowDescriptor } from "../../../workflow-kit/workflow.js";
 import type { AuthorityRepositories } from "../../storage/sqlite/authority-repositories.js";
+import { withCanonicalRunCommandScope } from "../../storage/sqlite/command-record-row.js";
 import { hasUnreadableEnding } from "../../storage/sqlite/write-answer-authority.js";
 import { readOcrSnapshotsAuthority, readOcrReviewAuthority, ocrReviewDescriptor } from "../lifecycle/ocr-review-authority.js";
 import { lifecycleCommandId, type RelatedRunChange, type RunMutationOutcome } from "../lifecycle/run-record-service.js";
 import type { CommandKernelDependencies } from "./command-kernel.js";
+import type { RunBasicCommand } from "./run-lifecycle-commands.js";
 import { conflict, reject } from "./command-refusal.js";
 import { matchesRegisteredWorkflow } from "../workbook-sources.js";
 
@@ -46,7 +48,12 @@ export function requireLaunchMode(request: CommandRequest, descriptor: AnyWorkfl
   if (reason !== undefined) reject(request, "policy-refused", reason);
 }
 
-export function failedLaunchRetryScope(dependencies: CommandKernelDependencies, repositories: AuthorityRepositories, request: Extract<RunCommand, { type: "retry" | "cancel" | "pause" | "resume" | "bump" }>) {
+export function launchRetryPreparation(dependencies: CommandKernelDependencies, repositories: AuthorityRepositories, request: RunBasicCommand) {
+  return withCanonicalRunCommandScope(repositories, request,
+    () => ({ scope: failedLaunchRetryScope(dependencies, repositories, request), needsOcr: false }));
+}
+
+function failedLaunchRetryScope(dependencies: CommandKernelDependencies, repositories: AuthorityRepositories, request: RunBasicCommand) {
   const run = requireRun(repositories, request, request.target.runId);
   if (run.lifecycle.state !== "terminal" || run.lifecycle.launchFailure === undefined) return undefined;
   if (run.version !== request.target.expectedVersion) conflict(request, run.version, "run version changed");

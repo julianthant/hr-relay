@@ -7,7 +7,6 @@ import { type CommandRequest, CommandResultSchema } from "../../../rules/command
 import { canonicalJsonStringify } from "../../../rules/validation/canonical-json.js";
 import { runtimeBuildIsCurrent } from "../../runtime/build-id.js";
 import type { AuthorityRepositories } from "../../storage/sqlite/authority-repositories.js";
-import { withCanonicalRunCommandScope } from "../../storage/sqlite/command-record-row.js";
 import type { RunBasicCommand } from "./run-lifecycle-commands.js";
 import { fanOutQueuedRuns, type TargetReference, type VersionChange } from "../lifecycle/run-fan-out.js";
 import { assertOcrRecoverySnapshotCurrent } from "../lifecycle/ocr-review-authority.js";
@@ -19,7 +18,7 @@ import { buildRerunPlan, RerunRefusedError } from "../start/rerun.js";
 import { applied, type CommandApplication } from "./command-application.js";
 import type { CommandKernelDependencies } from "./command-kernel.js";
 import { CommandRefusal, conflict, reject } from "./command-refusal.js";
-import { failedLaunchRetryScope, lifecycleRefusal, requireLaunchMode, refuseRunAfterPlan, requireRun, resolveDescriptorOrReject } from "./run-command-context.js";
+import { launchRetryPreparation, lifecycleRefusal, requireLaunchMode, refuseRunAfterPlan, requireRun, resolveDescriptorOrReject } from "./run-command-context.js";
 import { PreflightAdmissionRefusal } from "../../../rules/preflight/preflight-admission.js";
 import { selectedWorkbooks } from "./start-workbooks.js";
 import type { AnyWorkflowDescriptor } from "../../../workflow-kit/workflow.js";
@@ -45,8 +44,7 @@ function startPreparation(dependencies: CommandKernelDependencies, repositories:
 export async function prepareCommandReadiness(dependencies: CommandKernelDependencies, request: StartRequest | RunBasicCommand) {
   const { scope, needsOcr } = dependencies.authority.withAuthorityTransaction(repositories => request.family === "start"
     ? startPreparation(dependencies, repositories, request)
-    : withCanonicalRunCommandScope(repositories, request,
-      () => ({ scope: failedLaunchRetryScope(dependencies, repositories, request), needsOcr: false })));
+    : launchRetryPreparation(dependencies, repositories, request));
   if (scope !== undefined) {
     const { preflight } = dependencies;
     if (preflight !== undefined) {
