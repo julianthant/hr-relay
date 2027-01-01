@@ -39,6 +39,13 @@ export function validateRerunWriteProof(commit: AnyCommitTaskContract, intent: W
   return proof;
 }
 
+export function boundRerunProof(commit: AnyCommitTaskContract, intent: WriteIntentRecord, commitInput: unknown, schemaReader?: EvidenceSchemaReader) {
+  const proof = validateRerunWriteProof(commit, intent, schemaReader);
+  const effect = writeProofEffect(commit, commitInput, proof.value, intent);
+  if (effect === "mismatch") throw new RerunRefusedError("schema-mismatch", "Rerun transaction proof does not match the bound input");
+  return { proof, observedWithoutWrite: intent.status === "observed-present" && effect === "no-write" };
+}
+
 export function isRetiredRunInput(descriptor: AnyWorkflowDescriptor, run: RunRecord, schemaReader?: EvidenceSchemaReader): boolean {
   const stored = run.input.parsed.schemaHash, current = deriveSchemaHash(descriptor.canonicalInput, "output");
   return stored !== current && RETIRED_INPUT_GENERATIONS[descriptor.id]?.includes(stored) === true && schemaReader !== undefined
@@ -169,10 +176,7 @@ export function validateRerunTransactionEvidence(input: TransactionEvidence) {
       || !matchesKey(intent, { system, key, digest }) || intent.status !== "committed" && intent.status !== "observed-present") return false;
     if (outcome.disposition === "committed" && (intent.status !== "committed" || intent.runId !== run.envelope.runId
       || intent.bindingProof.afterPrepareSpanPath !== `${run.envelope.traceId}/${node.id}/prepare`)) return false;
-    const proof = validateRerunWriteProof(node.commit.uses, intent, schemaReader);
-    if (writeProofEffect(node.commit.uses, commitInput, proof.value, intent) === "mismatch") {
-      throw new RerunRefusedError("schema-mismatch", "Rerun transaction proof does not match the bound input");
-    }
+    const { proof } = boundRerunProof(node.commit.uses, intent, commitInput, schemaReader);
     return canonicalJsonStringify(proof) === canonicalJsonStringify(outcome.proof);
   });
   if (intents.length === 0) throw new RerunRefusedError("schema-mismatch", "Rerun transaction permanent proof link is invalid");

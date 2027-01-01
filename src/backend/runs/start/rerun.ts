@@ -11,7 +11,7 @@ import { projectTransactionOutcome } from "../../../models/workflow/graph.js";
 import { orderOnlyOmission, type StepOmissions } from "../../../models/workflow/step-omission.js";
 import { descriptorRuntimeNodes, type AnyWorkflowDescriptor } from "../../../workflow-kit/workflow.js";
 import { canonicalJsonStringify, JsonValueSchema, type JsonValue } from "../../../rules/validation/canonical-json.js";
-import { writeProofEffect, RerunPlanSchema, RepeatWarningSchema, repeatEvidenceDigest, type RerunPlan, type RerunSource, type RepeatWarning } from "../../../models/run/rerun.js";
+import { RerunPlanSchema, RepeatWarningSchema, repeatEvidenceDigest, type RerunPlan, type RerunSource, type RepeatWarning } from "../../../models/run/rerun.js";
 import type { PlannedRun } from "../../../models/run/start-plan.js";
 import { sha256Hex } from "../../../rules/validation/sha256.js";
 import type { AuthorityRepositories } from "../../storage/sqlite/authority-repositories.js";
@@ -19,7 +19,7 @@ import { projectStartSteps } from "./step-selection.js";
 import { isInterruptedRerunSource, planInterruptedRerun } from "./recovery-plan.js";
 import { RunContinuationSchema } from "../../../models/run/continuation.js";
 import { requireRerunSource, RerunRefusedError } from "./rerun-source.js";
-import { isRetiredRunInput, boundNaturalKey, recordedGateSkipLookup, rerunDelegationOutput, matchesKey, validateRerunWriteProof, validateRerunTransactionEvidence, rerunEvidenceReader } from "./rerun-evidence.js";
+import { isRetiredRunInput, boundNaturalKey, recordedGateSkipLookup, rerunDelegationOutput, matchesKey, boundRerunProof, validateRerunTransactionEvidence, rerunEvidenceReader } from "./rerun-evidence.js";
 
 export { RerunRefusedError } from "./rerun-source.js";
 
@@ -300,10 +300,7 @@ function collectWarnings(context: WarningEvidence, continuation: RerunPlan["cont
     for (const intent of repositories.writeIntents.listByBusinessKey(system, digest)) {
       if (intent.status !== "committed" && intent.status !== "observed-present") continue;
       if (intent.taskId !== node.commit.uses.id || !matchesKey(intent, { system, key, digest })) throw new RerunRefusedError("schema-mismatch", "Rerun warning natural key is invalid");
-      const proof = validateRerunWriteProof(node.commit.uses, intent, schemaReader);
-      const effect = writeProofEffect(node.commit.uses, commitInput, proof.value, intent);
-      if (effect === "mismatch") throw new RerunRefusedError("schema-mismatch", "Rerun transaction proof does not match the bound input");
-      if (intent.status === "observed-present" && effect === "no-write") continue;
+      if (boundRerunProof(node.commit.uses, intent, commitInput, schemaReader).observedWithoutWrite) continue;
       if (node.commit.uses.writeSafety.idempotency.repeat === "forbidden") {
         throw new RerunRefusedError("invalid-state", "This one-time transaction is already recorded. Check its receipt before starting another run.");
       }

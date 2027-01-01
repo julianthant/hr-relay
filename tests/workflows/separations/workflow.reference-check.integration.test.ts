@@ -340,7 +340,7 @@ describe("Separations composition with a reference spreadsheet", () => {
 
   it.each([{ dryRun: true }, { dryRun: false }])("refuses a retained empty proof attached to pending rows on rerun (dry run: $dryRun)", async ({ dryRun }) => {
     const c = await composition({ failStaging: () => true });
-    const row = { transactionId: "T009000777", emplId: COMPOSITION_EID, action: "TER", approvalStatus: "Pending",
+    const row = { transactionId: "T009000777", emplId: COMPOSITION_EID, action: "TER", approvalStatus: "Pending" as const,
       startDate: "06/15/2026", displayedName: COMPOSITION_UCPATH_NAME };
     c.ucpath.rows.push(row);
     c.ucpath.employmentRecords.push({ transactionId: row.transactionId, emplRecord: "0" });
