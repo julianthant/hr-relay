@@ -656,7 +656,8 @@ keys are not automatically backend DTOs.
 Checks show the exact accepted input/options/step plan and number of runs. Start requires the
 matching token and fingerprints. Raw-draft changes clear a settled plan; late settlements are
 ignored when their request identity moved. Omissions use the declaration's schema and parsed
-output, not copied validators. A server omission set mismatch disables Start and names both sets.
+output, not copied validators. A server omission set mismatch disables Start and names both sets
+using the Steps row label or the current workflow’s step label. An unknown key appears as “an unavailable step”.
 Catalog, named-version, client or profile identity changes invalidate unissued row plans. Stale rows stay
 visible and disabled. Cancellation creates no new run. An UNKNOWN dispatch retains its issued command
 envelope and checks that original attempt before any exact replay.
