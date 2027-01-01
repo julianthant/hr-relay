@@ -556,7 +556,19 @@ it('retires an admitted reply when renewal replaces the served Assistant authori
     assert.equal(replySignal.aborted, false);
     assert.equal(current.canCompose, false);
 
-    await account.resolve(1, { ...connected, expiresAt: '2026-10-12T14:00:00.000Z' });
+    const failure = 'CHATGPT_AUTH_UNAVAILABLE';
+    const unavailable = chatGptStatusFixture({ state: 'unavailable', code: failure, message: ERROR_CATALOG[failure].text });
+    await account.resolveStatus(1, ChatGptAccountStatusSchema.parse({ ...unavailable,
+      connection: { ...unavailable.connection, state: 'refused', failureCode: failure } }));
+    assert.equal(current.canCompose, false);
+    assert.equal(current.accountAction, 'retry');
+    assert.equal(replySignal.aborted, false);
+    assert.deepEqual(account.port.getResource(), { state: 'failed', code: failure, account: { state: 'expired' } });
+
+    await act(async () => { current.accountRetry(); });
+    await account.settle();
+    assert.equal(account.checks.length, 3);
+    await account.resolve(2, { ...connected, expiresAt: '2026-10-12T14:00:00.000Z' });
     assert.equal(current.canCompose, true);
     assert.equal(replySignal.aborted, true);
     await act(async () => { reply.resolve({ state: 'answered', text: 'Late old-grant reply' }); });

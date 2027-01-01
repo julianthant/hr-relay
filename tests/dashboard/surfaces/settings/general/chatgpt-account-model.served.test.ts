@@ -321,14 +321,15 @@ it("retains one visible renewal after an earlier connected check arrives past ex
 });
 
 it.each([
-  { reason: "a refusal delivered after expiry", failEarly: false, reject: false },
-  { reason: "a rejection delivered after expiry", failEarly: false, reject: true },
-  { reason: "a rejection delivered before expiry", failEarly: true, reject: true },
-])("keeps one guarded recovery after $reason", async ({ failEarly, reject }) => {
+  { reason: "a usage refusal delivered after expiry", failEarly: false, failure: "CHATGPT_USAGE_UNAVAILABLE" },
+  { reason: "an auth refusal delivered after expiry", failEarly: false, failure: "CHATGPT_AUTH_UNAVAILABLE" },
+  { reason: "an auth refusal delivered before expiry", failEarly: true, failure: "CHATGPT_AUTH_UNAVAILABLE" },
+  { reason: "a rejection delivered after expiry", failEarly: false, failure: undefined },
+  { reason: "a rejection delivered before expiry", failEarly: true, failure: undefined },
+] as const)("keeps one guarded recovery after $reason", async ({ failEarly, failure }) => {
   vi.useFakeTimers();
   using visibility = vi.spyOn(document, "visibilityState", "get").mockReturnValue("visible");
   const held = Promise.withResolvers<ReturnType<typeof chatGptStatusFixture>>();
-  const unavailable = { state: "unavailable", code: "CHATGPT_USAGE_UNAVAILABLE", message: ERROR_CATALOG.CHATGPT_USAGE_UNAVAILABLE.text };
   let checks = 0;
   const f = setup({ chatGptAccount: async () => chatGptStatusFixture(account),
     checkChatGptAccount: async () => {
@@ -341,8 +342,8 @@ it.each([
   const port: ChatGptAccountPort = f.port;
   const stop = (port.subscribeForeground ?? port.subscribe)(() => undefined);
   const fail = () => {
-    if (reject) held.reject(new Error("Synthetic status rejection"));
-    else held.resolve(chatGptStatusFixture(unavailable));
+    if (failure === undefined) held.reject(new Error("Synthetic status rejection"));
+    else held.resolve(chatGptStatusFixture({ state: "unavailable", code: failure, message: ERROR_CATALOG[failure].text }));
   };
   try {
     await f.port.refresh();

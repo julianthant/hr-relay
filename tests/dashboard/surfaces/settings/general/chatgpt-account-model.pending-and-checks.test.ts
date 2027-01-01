@@ -363,19 +363,20 @@ it("keeps an uncertain sign-in held through the known session deadline", async (
   }
 });
 
-it("keeps the cold status deadline when the first guarded check omits the connected account", async () => {
+it.each(["CHATGPT_USAGE_UNAVAILABLE", "CHATGPT_AUTH_UNAVAILABLE"] as const)(
+  "keeps the cold status deadline when the first guarded check returns %s", async code => {
   vi.useFakeTimers();
   using visibility = vi.spyOn(document, "visibilityState", "get").mockReturnValue("hidden");
   let checks = 0;
   const f = setup({ chatGptAccount: async () => chatGptStatusFixture(account), checkChatGptAccount: async () =>
     chatGptStatusFixture(++checks === 1
-      ? { state: "unavailable", code: "CHATGPT_USAGE_UNAVAILABLE", message: ERROR_CATALOG.CHATGPT_USAGE_UNAVAILABLE.text }
+      ? { state: "unavailable", code, message: ERROR_CATALOG[code].text }
       : { ...account, expiresAt: "2026-10-12T14:00:00.000Z" }) });
   const port: ChatGptAccountPort = f.port;
   const stop = (port.subscribeForeground ?? port.subscribe)(() => undefined);
   try {
     await f.port.refresh();
-    assert.deepEqual(f.port.getResource(), { state: "failed", code: "CHATGPT_USAGE_UNAVAILABLE", account });
+    assert.deepEqual(f.port.getResource(), { state: "failed", code, account });
     await vi.advanceTimersByTimeAsync(3_600_000);
     assert.deepEqual(f.port.getSnapshot(), { state: "expired" });
     assert.equal(checks, 1);

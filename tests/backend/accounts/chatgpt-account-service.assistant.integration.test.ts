@@ -254,6 +254,26 @@ it("keeps catalog authority privately issued and refreshes before capturing its 
   } finally { await second.cleanup(); await first.cleanup(); }
 });
 
+it("rejects the earlier Assistant grant after a successful check rotates the same account", async () => {
+  const f = await chatGptFixture(undefined, profiles.create);
+  try {
+    await f.connected();
+    const before = await f.service.listAssistantModels();
+    f.clock.advanceWall(3_540_000);
+    assert.equal(f.service.revalidateAuthority(before.authority), true);
+    const status = await f.service.checkStatus();
+    assert.equal(status.connection.state, "completed");
+    assert.equal(status.account.state, "connected");
+    const after = await f.service.listAssistantModels();
+    assert.ok(before.authority.revision !== null);
+    assert.equal(after.authority.revision, before.authority.revision + 1);
+    assert.equal(after.authority.attemptGeneration, before.authority.attemptGeneration);
+    assert.equal(f.service.revalidateAuthority(before.authority), false);
+    assert.equal(f.service.revalidateAuthority(after.authority), true);
+    assert.equal(f.calls.filter(call => call.url.endsWith("/oauth/token")).length, 2);
+  } finally { await f.cleanup(); }
+});
+
 const capabilityPreference = { slug: ASSISTANT_DEFAULT_MODEL, effort: ASSISTANT_DEFAULT_EFFORT } as const;
 
 it('prepares a catalog choice without issuing assistant authority', async () => {
