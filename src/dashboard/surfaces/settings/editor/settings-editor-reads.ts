@@ -105,7 +105,10 @@ export function startEditorRead(resource: Resource, visit: EditorVisit,
   previous.current = visit;
   const unsubscribe = observeStreamRead(resource, visit);
   const stop = refreshEditor(resource, stale, () => refresh(true, undefined, reset ? stale : undefined), setEditor);
-  return () => { unsubscribe(); stop(); };
+  return () => {
+    unsubscribe();
+    stop();
+  };
 }
 
 export function useEditorObservation(client: Client, input: Readonly<{ actorId: string; descriptorFingerprint: string }>, request: object, isLive: () => boolean) {

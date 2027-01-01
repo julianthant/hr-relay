@@ -57,7 +57,7 @@ function holdSettingsRows(store: RowStoreWriter) {
     assert.deepEqual(latest.value.value, document);
     if (document === read.document) {
       assert.equal(store.settings(), undefined);
-      assert.equal(toggle(), null);
+      assert.ok(toggle() === null);
     } else {
       assert.deepEqual(store.settings()?.document, read.document);
       assert.equal(document.revision, read.document.revision + 1);
