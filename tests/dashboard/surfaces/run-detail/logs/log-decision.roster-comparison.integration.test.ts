@@ -13,7 +13,7 @@ const row = (email: string, fullName: string) => [email, fullName, null, null, n
 const others = (count: number, list: string) => Array.from({ length: count }, (_, index) => row(`${list}${String(index)}@example.test`, "Another Hire"));
 const ROSTER_A = [...others(10, "a"), row(JOURNEY_HIRE_EMAIL, "Fixture Marie Hire"), row(NEXT_EMAIL, "Next Hire")];
 const ROSTER_B = [...others(6, "b"), row(JOURNEY_HIRE_EMAIL, "Fixture Maria Hire"), row(NEXT_EMAIL, "Nest Hire")];
-const world = createRunJourneyWorld();
+const world = createRunJourneyWorld("synthetic-onboarding");
 afterEach(world.cleanup, 60_000);
 
 const card = () => document.querySelector<HTMLFormElement>('[data-decision-state="review"] form[aria-label="Which row should Relay use?"]');

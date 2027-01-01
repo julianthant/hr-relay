@@ -5,7 +5,6 @@ import { WorkbookLibraryError } from '../../../src/backend/workbooks/workbook-li
 import { decodeEditableWorkbook, EditableWorkbookWireSchema, encodeEditableWorkbook, WorkbookOperationSchema } from '../../../src/models/dashboard/workbooks.js';
 import { ERROR_CATALOG } from '../../../src/models/failures/error-catalog.js';
 import { initializeMissingColumnBindings } from '../../../src/rules/spreadsheets/column-mapping.js';
-
 function syncInput(ownership: WorkbookOwnership = {}) {
   const workbook = EditableWorkbookWireSchema.parse({
     libraryId: 'synthetic-library', name: 'Synthetic.xlsx', themes: [], hasFormulas: false,
@@ -34,7 +33,6 @@ function syncInput(ownership: WorkbookOwnership = {}) {
     context: { captured: true, witnesses: [{ sheetId: 'people', rowId: 'first', keyFieldId: 'eid', key: 'synthetic-a' }] },
   };
 }
-
 function corruption(input: ReturnType<typeof syncInput>) {
   const before = structuredClone(input);
   try {
@@ -49,13 +47,11 @@ function corruption(input: ReturnType<typeof syncInput>) {
   }
   throw new Error('Expected stored ownership corruption to throw');
 }
-
 it('throws structured corruption with the JSON parser cause for malformed stored ownership addresses without mutation', () => {
   const error = corruption(syncInput({ 'invalid-json-ownership': { owner: 'operator' } }));
   expect(error.cause).toBeInstanceOf(SyntaxError);
   expect(error.message).not.toContain('invalid-json-ownership');
 });
-
 it('throws structured corruption with the tuple validation cause for invalid stored ownership addresses without mutation', () => {
   const error = corruption(syncInput({ '["people","first",42]': { owner: 'operator' } }));
   expect(error.cause).toBeInstanceOf(z.ZodError);
@@ -63,7 +59,6 @@ it('throws structured corruption with the tuple validation cause for invalid sto
   expect(error.cause.issues).toEqual([{ expected: 'string', code: 'invalid_type', path: [2],
     message: 'Invalid input: expected string, received number' }]);
 });
-
 it('syncs valid empty ownership and retains captured key witnesses without mutating inputs', () => {
   const input = syncInput(), before = structuredClone(input);
   const result = applyMasterChange(input);
@@ -76,7 +71,6 @@ it('syncs valid empty ownership and retains captured key witnesses without mutat
   expect(input.context).toEqual({ captured: true,
     witnesses: [{ sheetId: 'people', rowId: 'incoming-1', keyFieldId: 'eid', key: 'synthetic-a' }] });
 });
-
 it('preserves exact blank-header bindings only without a key or an owner', () => {
   const input = syncInput(), sheet = input.workbook.sheets[0];
   sheet.rows[0].cells = [{ value: '' }, { value: '' }];
@@ -102,7 +96,6 @@ it('preserves exact blank-header bindings only without a key or an owner', () =>
     expect(refused.ownership).toEqual(attempt.ownership);
   }
 });
-
 it.each(['missing', 'duplicate'])('retains resolve-required Sync semantics for a %s captured key', kind => {
   const input = syncInput({ '["people","first","roster.notes"]': { owner: 'operator' } });
   if (input.operation.change.kind !== 'sync') throw new Error('Expected synthetic Sync operation');
@@ -114,7 +107,6 @@ it.each(['missing', 'duplicate'])('retains resolve-required Sync semantics for a
   expect(result.ownership).toEqual(before.ownership);
   expect(input).toEqual(before);
 });
-
 it('keeps a genuine operator edit when an exact duplicate-header layout proves the chosen key column', () => {
   const owner = { owner: 'operator' } as const;
   const input = syncInput({ '["people","first","roster.notes"]': owner });
@@ -134,14 +126,12 @@ it('keeps a genuine operator edit when an exact duplicate-header layout proves t
   expect(result.ownership).toEqual({ '["people","incoming-1","roster.notes"]': owner });
   expect(input.context.witnesses).toEqual([{ sheetId: 'people', rowId: 'incoming-1', keyFieldId: 'eid', key: 'synthetic-a' }]);
 });
-
 function largeWorkbook(rows: number) {
   const workbook = syncInput().workbook;
   workbook.name = 'Large.xlsx';
   workbook.sheets[0].rows = [workbook.sheets[0].rows[0], ...Array.from({ length: rows }, (_, index) => ({ id: `row-${index}`, cells: [{ value: `synthetic-${index}` }, { value: `note-${index}` }] }))];
   return workbook;
 }
-
 it('saves a large workbook without searching the incoming rows for every cell', () => {
   const rows = 2000, workbook = largeWorkbook(rows), edited = structuredClone(workbook);
   edited.sheets[0].rows[rows].cells[1].value = 'operator-edit';
@@ -159,7 +149,6 @@ it('saves a large workbook without searching the incoming rows for every cell', 
   expect(result.receipt.changes).toEqual([expect.objectContaining({ rowId: `row-${rows - 1}`, oldValue: `note-${rows - 1}`, newValue: 'operator-edit' })]);
   expect(idReads).toBeLessThanOrEqual(4 * (rows + 1));
 });
-
 it('refuses clearing an owned binding and retains previously cleared ownership during Sync and remap refusal', () => {
   const { workbook, libraryId } = syncInput();
   const edited = structuredClone(workbook);
@@ -221,6 +210,17 @@ it('refuses clearing an owned binding and retains previously cleared ownership d
   expect(restored.ownership).toEqual(realEdit.ownership);
 });
 
+it.each(['owner', 'witness'])('keeps a data row with only a %s in range across header changes', protection => {
+  const input = syncInput(protection === 'owner' ? { '["people","first","roster.notes"]': { owner: 'operator' } } : {});
+  if (protection === 'owner') input.context.witnesses = [];
+  const workbook = structuredClone(input.workbook), sheet = workbook.sheets[0];
+  const save = () => applyMasterChange({ ...input, preserveUnmappedPositions: true, operation: WorkbookOperationSchema.parse({
+    ...input.operation, source: { kind: 'operator' }, change: { kind: 'save', expectedVersion: 1, workbook } }) });
+  sheet.headerRow = 2;
+  expect(save().receipt).toMatchObject({ state: 'refused', reason: 'invalid', version: 1, changes: [] });
+  sheet.rows.unshift({ id: 'title', cells: [{ value: null }, { value: null }] });
+  expect(save().receipt.state).toBe('applied');
+});
 it('refuses an exact-version clear of a captured key binding before its witness can be lost', () => {
   const input = syncInput(), workbook = structuredClone(input.workbook);
   const key = workbook.sheets[0].columnBindings?.[0];
