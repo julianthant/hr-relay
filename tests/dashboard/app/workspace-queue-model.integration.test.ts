@@ -123,8 +123,9 @@ function historicalQueueRow(runId: string, latest: "running" | "done") {
   assert.equal(row.getAttribute("aria-label"), label);
   assert.equal(open.getAttribute("aria-label"), label);
   assert.equal(open.getAttribute("aria-pressed"), "true");
-  assert.ok(line?.startsWith(`Latest #2 ${latest} · Viewing #1 (interrupted) · `), line);
-  assert.ok(line?.includes("The worker could not start"), line);
+  assert.ok(line, "The selected Queue row must show its status line");
+  assert.ok(line.startsWith(`Latest #2 ${latest} · Viewing #1 (interrupted) · `), line);
+  assert.ok(line.includes("The worker could not start"), line);
   assert.match(row.querySelector("[data-queue-time]")?.getAttribute("data-hover-label") ?? "", /^Added [0-9]/u);
   assert.equal(row.parentElement?.previousElementSibling?.getAttribute("data-queue-band"), latest === "done" ? "finished" : "active");
   assert.equal(document.querySelectorAll("[data-demo-row-id]").length, 1);
