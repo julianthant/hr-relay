@@ -2,10 +2,10 @@ import { randomUUID } from "node:crypto";
 import { realpathSync } from "node:fs";
 import { join, resolve } from "node:path";
 import { z } from "zod";
-import type { ProfileRegistryDocument } from "../../../../models/profiles/profile.js";
+import type { RuntimeAdmission } from "../admission.js";
 import { assertMaintenanceCustodyAvailable } from "../../maintenance/custody-availability.js";
 import { hasUnprovedSourceClosure, retainAuthoritySourceClosure, retainUnprovedSourceOwners } from "../../source-closure.js";
-import { RuntimeLifetimeLock, type OfflineMaintenanceOperation } from "../lifetime-lock.js";
+import { RuntimeLifetimeLock } from "../lifetime-lock.js";
 import type { BrowserProfileProbeFactory } from "../../browser-roots.js";
 import { lstatMaybe } from "../process-root.js";
 import { fail, readProfileEvidence } from "./control-files.js";
@@ -15,9 +15,9 @@ import { createControlUpgradeInventory, type StoppedControlProfileInventory } fr
 import { readControlUpgradeReceipt, type StoppedControlUpgradeReceipt } from "./control-upgrade-receipt.js";
 import { runControlUpgrade } from "./control-upgrade-run.js";
 import { priorControlUpgradeEvidence, validateStoppedControlUpgrade } from "./control-upgrade-source.js";
-import type { InstallationLease } from "./installation-types.js";
+import { requireStoppedUpgradeInput, type OpenStoppedControlUpgrade, type StoppedUpgradeInput } from "../stopped-upgrade-input.js";
 import { assertIssuedInstallationLease, assertRestoreHeld } from "../stopped-lease-checks.js";
-import { equalLocator, type InstallationLocator } from "./locator-records.js";
+import { equalLocator } from "./locator-records.js";
 import { StoppedProfileRegistryDocumentSchema } from "./profile-control-formats.js";
 import { CONTROL } from "./root-ownership.js";
 
@@ -34,14 +34,6 @@ export interface StoppedProfileControlUpgradeAdmission {
   release(): void;
 }
 
-type UpgradeLease = Pick<InstallationLease, "locator" | "lifetime" | "mode" | "assertHeld" | "readInstallationContext" | "retainSourceClosure" | "release">;
-type OpenStoppedControlUpgrade = Readonly<{
-  workspacePath: string; restore: OfflineMaintenanceOperation; lifetime: RuntimeLifetimeLock; heldLease: UpgradeLease | undefined;
-  inspection?: true;
-  acquireLease(workspace: string): InstallationLease;
-  readLocator(control: string, workspace: string): InstallationLocator;
-  readMachineRegistry(control: string, locator: InstallationLocator, lease: UpgradeLease): ProfileRegistryDocument;
-}>;
 type HeldUpgrade = ReturnType<typeof holdUpgrade>;
 
 function assertUpgradeWorkspace({ workspacePath, restore, lifetime, heldLease, inspection }: OpenStoppedControlUpgrade): string {
@@ -127,7 +119,9 @@ function upgradeEvidence({ backupDirectory, resolvedLocator: locator, control }:
   return { controlEvidence, retainedEvidence, readRetained, validateControl };
 }
 
-export function openStoppedProfileControlUpgrade(source: OpenStoppedControlUpgrade): StoppedProfileControlUpgradeAdmission {
+export function openStoppedProfileControlUpgrade(request: StoppedUpgradeInput,
+  issueInventory: (claim: StoppedControlProfileInventory) => RuntimeAdmission): StoppedProfileControlUpgradeAdmission {
+  const source = requireStoppedUpgradeInput(request);
   const upgrade = holdUpgrade(source);
   const { lease, resolvedLocator: locator, control, markerPath, intentPath, registryPath, held } = upgrade;
   const inventory = createControlUpgradeInventory(held);
@@ -141,7 +135,7 @@ export function openStoppedProfileControlUpgrade(source: OpenStoppedControlUpgra
   const admission: StoppedProfileControlUpgradeAdmission = Object.freeze({
     installationId: locator.installationId,
     prepareBrowserInventory(plan: boolean, createProbe: BrowserProfileProbeFactory) {
-      return prepareControlUpgradeBrowserInventory({ ...ports, readRetained }, this, plan, createProbe);
+      return prepareControlUpgradeBrowserInventory({ ...ports, readRetained, issueInventory }, this, plan, createProbe);
     },
     machineControlCurrent(): boolean {
       held();

@@ -15,7 +15,8 @@ import { createUpgrade, type AdmissionUpgrade } from "./admission/ready-upgrade.
 import { createStopped, type AdmissionStopped } from "./admission/derived-admissions.js";
 import { createCopies, verifiedCopy, type AdmissionCopies } from "./admission/verified-copy.js";
 import { acquireRecoveryRestore, createIssuers, type AdmissionIssuers } from "./admission/acquisition.js";
-import { acquireInstallation, assertInstallationLease, type AuthorityRestoreInput, type ExistingAuthorityEvidence, type InstallationLease, type ProfilePublicationRead, type RuntimeLocator, type RuntimePair } from "./installation.js";
+import { acquireInstallation, assertInstallationLease, prepareStoppedProfileControlUpgrade, type AuthorityRestoreInput, type ExistingAuthorityEvidence, type InstallationLease, type ProfilePublicationRead, type RuntimeLocator, type RuntimePair } from "./installation.js";
+import { openStoppedProfileControlUpgrade, type StoppedProfileControlUpgradeAdmission } from "./installation/stopped-control-upgrade.js";
 import type { OfflineMaintenanceOperation, RuntimeLifetimeLock, WorkerRuntimeLifetimeLock } from "./lifetime-lock.js";
 
 export { ReadLaneWriteRefusedError } from "./admission/liveness-scope.js";
@@ -56,7 +57,7 @@ function inspectionMachine(self: RuntimeAdmission, inspection: NonNullable<Issue
     },
     beginStoppedMachineControlUpgrade(operation) {
       self.assertLive();
-      return inspection.beginUpgrade(operation);
+      return openStoppedProfileControlUpgrade(inspection.prepareUpgrade(operation), issueStoppedControlInventory);
     },
   };
 }
@@ -66,7 +67,7 @@ function bindFacets(self: RuntimeAdmission, issue: IssueAdmission, inspection: I
     Object.defineProperty(self, name, { value: inspection === undefined ? facet : inspectionFacet(facet, allowed) });
   };
   bind("checks", createChecks(self), { assertExclusive: () => self.assertLive() });
-  bind("machine", createMachine(self), inspection && inspectionMachine(self, inspection));
+  bind("machine", createMachine(self, acquireStoppedProfileControlUpgrade), inspection && inspectionMachine(self, inspection));
   bind("browserRegistry", createBrowserRegistry(self));
   bind("profiles", createProfiles(self, issue));
   bind("restore", createRestore(self, issue));
@@ -214,6 +215,14 @@ export class RuntimeAdmission {
   }
 }
 Object.freeze(RuntimeAdmission.prototype);
+
+export type { StoppedProfileControlUpgradeAdmission };
+
+const issueStoppedControlInventory = RuntimeAdmission.issue.forStoppedControlInventory;
+
+export function acquireStoppedProfileControlUpgrade(workspacePath: string, restore: OfflineMaintenanceOperation, lifetime: RuntimeLifetimeLock, heldLease?: InstallationLease): StoppedProfileControlUpgradeAdmission {
+  return openStoppedProfileControlUpgrade(prepareStoppedProfileControlUpgrade(workspacePath, restore, lifetime, heldLease), issueStoppedControlInventory);
+}
 
 function restrictAdmission(admission: RuntimeAdmission, allowed: ReadonlySet<string>, refuse: (member: string) => never): void {
   for (const [member, descriptor] of Object.entries(Object.getOwnPropertyDescriptors(RuntimeAdmission.prototype))) {

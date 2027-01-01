@@ -919,9 +919,19 @@
     },
     {
       "folder": "src/backend/storage/admission",
-      "interfaces": ["src/backend/storage/admission/installation.ts"],
+      "interfaces": ["src/backend/storage/admission/admission.ts"],
       "private": ["src/backend/storage/admission/installation/stopped-control-upgrade.ts"],
-      "privateImporters": ["src/backend/storage/admission/installation-runtime.ts"],
+      "privateImporters": ["src/backend/storage/admission/admission.ts"],
+      "frozenImports": []
+    },
+    {
+      "folder": "src/backend/storage/admission",
+      "interfaces": ["src/backend/storage/admission/installation.ts"],
+      "private": ["src/backend/storage/admission/stopped-upgrade-input.ts"],
+      "privateImporters": [
+        "src/backend/storage/admission/installation-runtime.ts",
+        "src/backend/storage/admission/installation/stopped-control-upgrade.ts"
+      ],
       "frozenImports": []
     },
     {
