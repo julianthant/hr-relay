@@ -23,7 +23,7 @@ import { queueReview, type QueueRowRead } from "./projection-row-reads.js";
 import type { QueueProjectionReadDeps } from "./projection-types.js";
 import { RunReplayResultError } from "../run-state-presentation.js";
 
-type RowAuthority = Pick<QueueProjectionReadDeps["authority"], "aggregateMemberRetryAvailable" | "batchMemberRetryAvailable" | "resumeAwaitsRetriedMembers"
+type RowAuthority = Pick<QueueProjectionReadDeps["authority"], "aggregateMemberRetryAvailable" | "batchMemberRetryAvailable" | "failedLaunchRetryAvailable" | "resumeAwaitsRetriedMembers"
   | "delegationWait" | "earlierSave" | "getFailure" | "getRunBatch" | "listCheckpoints" | "listGateResults" | "readReplayEvent" | "readRunResult" | "listWorkerSlots" | "recordMembers"
   | "needsSaveAnswer" | "startedByAssistant" | "workerMembers" | "workerStartupPending" | "queuedCheckControl" | "unreadableEnding" | "writeInFlight" | "writeUnresolved">;
 
@@ -259,6 +259,7 @@ function rowMessage(input: QueueRowInput, row: PreparedRow): QueueSurfaceWire["l
 }
 
 function cardLine({ lifecycle }: RunRecord, { failure, pauseControl, unresolvedWrite }: PreparedRow): string | undefined {
+  if (lifecycle.state === "terminal" && lifecycle.launchFailure !== undefined) return "The worker could not start";
   if (lifecycle.state === "terminal" && lifecycle.outcome === "cancelled" && unresolvedWrite) return "Save unclear";
   if (pauseControl.state === "paused") return undefined;
   if (lifecycle.state === "parked-write") return "Confirm the save";
@@ -307,6 +308,7 @@ function rowPresentation(input: QueueRowInput, row: PreparedRow) {
     outcome: filingException ? { label: "Done with a filing exception", tone: "warning" } : projectResultOutcome(run, receipt, descriptor?.outcomeProjection),
     facts: projectQueueFacts({ run, descriptor, stored: row.state.queueFacts, lookup: id => read.findRun(id) }),
     status: row.displayStatus,
+    ...(run.lifecycle.state === "terminal" && run.lifecycle.launchFailure !== undefined ? { failedLaunch: true } : {}),
     operatorWait,
     ...(row.notStarting === undefined ? {} : { notStarting: row.notStarting }),
     ...cancellationFields(input, row),
@@ -342,7 +344,9 @@ function actionsOf(input: QueueRowInput, { descriptor, pauseControl, claim, stat
     ? { enabled: claim === undefined ? ["rename", "delete", "cancel"] : ["rename", "delete"] }
     : descriptor.actions, {
     pauseControl,
-    interrupted: run.lifecycle.state === "terminal" && run.lifecycle.outcome === "interrupted",
+    interrupted: run.lifecycle.state === "terminal" && run.lifecycle.outcome === "interrupted" && run.lifecycle.launchFailure === undefined,
+    launchRetry: run.lifecycle.state === "terminal" && run.lifecycle.launchFailure !== undefined && !retryBlocked
+      && deps.authority.failedLaunchRetryAvailable?.(run) === true,
     status,
     cancelled: run.lifecycle.state === "terminal" && run.lifecycle.outcome === "cancelled",
     rowRevision: run.version,

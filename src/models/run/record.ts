@@ -72,6 +72,12 @@ function refineRunRecord(record: RefinedRunRecord, context: z.RefinementCtx): vo
     });
   }
   refineRunCompletion(record, context);
+  if (record.lifecycle.state === "terminal" && record.lifecycle.launchFailure !== undefined
+    && (record.version <= record.lifecycle.launchFailure.queuedVersion || record.claimGeneration !== 0
+      || record.pause !== undefined || record.cancelRequested !== undefined || record.delegationRefresh !== undefined
+      || (record.version === 2 && record.updatedAt !== record.lifecycle.endedAt))) {
+    context.addIssue({ code: "custom", path: ["lifecycle", "launchFailure"], message: "failed launch must bind an unclaimed attempt" });
+  }
   if (!isClaimedRunState(record.lifecycle.state) || !("heartbeatAt" in record.lifecycle)) return;
   if (record.claimGeneration === 0) {
     context.addIssue({

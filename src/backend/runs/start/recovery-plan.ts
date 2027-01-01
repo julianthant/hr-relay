@@ -36,7 +36,7 @@ export function planRunRecovery(repositories: AuthorityRepositories, descriptor:
 
 export function isInterruptedRerunSource(repositories: Pick<AuthorityRepositories, "failures" | "writeIntents">, run: RunRecord): boolean {
   const state = run.lifecycle;
-  return state.state === "terminal" && (state.outcome === "interrupted" || state.outcome === "failed"
+  return state.state === "terminal" && state.launchFailure === undefined && (state.outcome === "interrupted" || state.outcome === "failed"
     && state.failureId !== undefined && repositories.failures.get(state.failureId)?.code === "RUN_INTERRUPTED_BY_CRASH")
     && !repositories.writeIntents.listByRun(run.envelope.runId).some(intent => intent.status === "parked");
 }
@@ -99,7 +99,7 @@ function requireRecoverySource(repositories: AuthorityRepositories, descriptor: 
   if (current === undefined || repositories.deletedRuns.get(run.envelope.runId) !== undefined
     || canonicalJsonStringify(current) !== canonicalJsonStringify(run))
     throw new RerunRefusedError("source-stale", "Checkpoint recovery source authority changed.");
-  if (run.lifecycle.state !== "terminal" || !["failed", "interrupted", ...(intent === "delegated-retry" ? ["cancelled"] : [])].includes(run.lifecycle.outcome))
+  if (run.lifecycle.state !== "terminal" || run.lifecycle.launchFailure !== undefined || !["failed", "interrupted", ...(intent === "delegated-retry" ? ["cancelled"] : [])].includes(run.lifecycle.outcome))
     throw new RerunRefusedError("invalid-state", "Checkpoint recovery requires a failed or interrupted source.");
   if (run.envelope.workflow !== descriptor.id || run.envelope.descriptorVersion !== descriptor.version
     || run.envelope.contractFingerprint !== descriptor.contractFingerprint)

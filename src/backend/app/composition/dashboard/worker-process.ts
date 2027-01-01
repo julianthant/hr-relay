@@ -207,7 +207,7 @@ export function composeWorkerPool(input: WorkerPoolCompositionInput): Readonly<{
   setupRefusal(workflowId: string): WorkerSetupRefusalCode | undefined;
   queuedWorkflows(workflowIds: readonly string[]): readonly string[];
   nextRosterSize(workflowId: string): number;
-  ensureRunning(workflowId: string): Promise<void>;
+  ensureRunning: Demand["ensureRunning"];
   own(work: Promise<void>): void;
 }> {
   const state = poolState(input), { starts, owned, ownedFailures, waiting, own, lifecycle } = state;

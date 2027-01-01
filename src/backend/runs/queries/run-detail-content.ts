@@ -34,6 +34,9 @@ function confirmedDetailResult({ authority, deps, readCheckpoints }: Pick<Detail
 export function detailOutcome({ authority, displayStatus, deps, readCheckpoints }: DetailFacts, omittedSteps: readonly string[]) {
   const { lifecycle } = authority;
 
+  if (lifecycle.state === "terminal" && lifecycle.launchFailure !== undefined) {
+    return { state: "absent", reason: "The worker could not start. This run never began." };
+  }
   const rehearsed = lifecycle.state === "terminal"
     && lifecycle.outcome === "done"
     && authority.envelope.dryRun;
@@ -200,10 +203,15 @@ export function detailContext({ row, authority, readCheckpoints }: DetailFacts) 
   };
 }
 
-export function runLevelDecision(facts: Readonly<{ status: string; childRetryKey?: string; paused: boolean; stalled: boolean; rowActions?: readonly ActionDescriptorWire[] }>): RunDecisionWire | undefined {
+export function runLevelDecision(facts: Readonly<{ status: string; childRetryKey?: string; paused: boolean; stalled: boolean; failedLaunch?: boolean; rowActions?: readonly ActionDescriptorWire[] }>): RunDecisionWire | undefined {
   if (facts.childRetryKey !== undefined) return projectDecision("member-failed", [{ id: "retry", send: { via: "action", actionKey: facts.childRetryKey } }]);
   if (facts.status === "cancelling") return projectDecision("cancelling", []);
   if (facts.paused) return projectDecision("paused", [...rowActionOption("resume", "resume", facts.rowActions), ...rowActionOption("cancel-run", "cancel", facts.rowActions)]);
+  if (facts.failedLaunch) {
+    const retry = facts.rowActions?.filter(action => action.key === "retry-launch");
+    return projectDecision("failed-retryable", rowActionOption("retry", "retry", retry),
+      { title: "The worker could not start", context: "This run never began." });
+  }
   if (facts.stalled) return projectDecision("stalled", []);
   return undefined;
 }

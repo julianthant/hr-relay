@@ -78,6 +78,11 @@ export const RunLifecycleSchema = z.discriminatedUnion("state", [
   z.strictObject({
     state: z.literal("terminal"),
     outcome: RunOutcomeSchema,
+    launchFailure: z.strictObject({
+      commandId: CommandIdSchema,
+      queuedVersion: z.literal(1),
+      reason: z.enum(["spawn-failed", "ready-timeout", "setup-refused", "exited-before-ready", "preflight-refused"]),
+    }).optional(),
     endedAt: IsoInstantSchema,
     failureId: FailureIdSchema.optional(),
     errorSummary: z.string().min(1).optional(),
@@ -87,6 +92,10 @@ export const RunLifecycleSchema = z.discriminatedUnion("state", [
   }),
 ]).superRefine((lifecycle, context) => {
   if (lifecycle.state !== "terminal") return;
+  if (lifecycle.launchFailure !== undefined && (lifecycle.outcome !== "interrupted" || lifecycle.evidenceReceiptId !== undefined
+    || lifecycle.verdict !== undefined || lifecycle.errorSummary !== undefined || lifecycle.diagnosticSafetyVersion !== undefined)) {
+    context.addIssue({ code: "custom", path: ["launchFailure"], message: "a failed launch cannot carry worker evidence" });
+  }
   if (lifecycle.outcome === "failed" && lifecycle.failureId === undefined) {
     context.addIssue({
       code: "custom",
@@ -138,7 +147,11 @@ export function runTransitionViolation(from: RunLifecycle, to: RunLifecycle,
   if (!allowed.includes(to.state)) {
     return `${from.state} cannot transition to ${to.state}; legal next states are ${allowed.join(", ")}`;
   }
+  if (to.state === "terminal" && to.launchFailure !== undefined) {
+    return from.state === "queued" ? undefined : "only a queued run can fail before launch";
+  }
   if (from.state === "terminal") {
+    if (from.launchFailure !== undefined) return "a failed launch requires a new attempt";
     const requeues: Readonly<Record<keyof typeof TERMINAL_RUN_REQUEUES, readonly RunOutcome[]>> = TERMINAL_RUN_REQUEUES;
     if (requeues["delegation-refresh-reopen"].includes(from.outcome)) {
       if (target?.delegationRefresh?.phase !== "waiting") {

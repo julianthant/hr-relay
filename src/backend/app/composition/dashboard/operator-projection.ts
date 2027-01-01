@@ -3,6 +3,7 @@ import { cancelledSave } from "../../../storage/sqlite/cancelled-save.js";
 import { searchPartitionDay } from "../../../../models/dashboard/search-calendar.js";
 import { hasUnreadableEnding } from "../../../storage/sqlite/write-answer-authority.js";
 import { queueEarlierSave } from "../../../runs/queries/run-detail/failure-retry.js";
+import { failedLaunchRetryAvailable } from "../../../runs/lifecycle/failed-launch.js";
 import { aggregateMemberRetryAvailable, batchMemberRetryAvailable, resumeAwaitsRetriedMembers } from "../../../runs/queries/run-retry.js";
 import type { WorkerMemberView } from "../../../runtime/workers/worker-pool.js";
 import type { RunRecordService } from "../../../runs/lifecycle/run-record-service.js";
@@ -33,7 +34,7 @@ function assistantRunLookup(database: AuthorityDatabase) {
 }
 
 function writeFacts(input: Parameters<typeof operatorAuthority>[0]): Pick<ProjectionAuthority,
-  "needsSaveAnswer" | "queuedCheckControl" | "unreadableEnding" | "writeInFlight" | "writeUnresolved" | "requiresDaySnapshot" | "earlierSave" | "batchMemberRetryAvailable" | "aggregateMemberRetryAvailable"> {
+  "needsSaveAnswer" | "queuedCheckControl" | "unreadableEnding" | "writeInFlight" | "writeUnresolved" | "requiresDaySnapshot" | "earlierSave" | "failedLaunchRetryAvailable" | "batchMemberRetryAvailable" | "aggregateMemberRetryAvailable"> {
   const { database, descriptors } = input;
   return {
     needsSaveAnswer: run => cancelledSave(database.authority, run) !== undefined,
@@ -43,6 +44,7 @@ function writeFacts(input: Parameters<typeof operatorAuthority>[0]): Pick<Projec
     writeUnresolved: runId => hasUnresolvedWrite(database.authority.writeIntents.listByRun(runId)),
     requiresDaySnapshot: queueDaySnapshotRun,
     earlierSave: failure => queueEarlierSave(input, failure),
+    failedLaunchRetryAvailable: run => failedLaunchRetryAvailable(database.authority, run, descriptors.resolve(run.envelope.workflow)),
     batchMemberRetryAvailable: run => batchMemberRetryAvailable(database.authority, run, descriptors.resolve(run.envelope.workflow), workflowQueueCapabilities(run.envelope.workflow)),
     aggregateMemberRetryAvailable: run => aggregateMemberRetryAvailable(database.authority, input.reader, run, id => descriptors.resolve(id)),
   };

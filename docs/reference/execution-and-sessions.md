@@ -926,9 +926,21 @@ reuses a free worker before starting a new one.
 items request no capacity.
 
 Start replies once its enqueue commits; its capacity step runs after the reply, so the response
-never waits for preflight or a member's ready handshake. A startup that then fails leaves the
-workflow with failed worker cards or no worker, which the dashboard's sticky queued-run notice reports,
-and reaches the supervisor fault log through the capacity's detached-failure report. While any capacity
+never waits for preflight or a member's ready handshake. The supervisor reports a detached startup
+failure even after Start replies.
+
+When Preflight blocks launch or every attempted worker fails before readiness, Relay checks
+that the roster has settled and no worker can poll the workflow. It records a failed launch
+only for an unchanged, never-claimed root created by that Start. The session, consumed plan,
+command and applied audit must match. A source-bound continuation, a held save, a changed
+run, uncertain worker custody or deferred capacity leaves the existing recovery path in charge.
+
+The interrupted run stores the Start command ID, queued version and failure reason. It has
+no worker completion or receipt. Start replay returns the same targets. Only an explicit
+Retry can create the successor after Relay verifies the original command, lifecycle evidence,
+workflow and configuration. Retry keeps the original session.
+
+While any capacity
 step for a workflow is unsettled, that workflow's members that are not live are served as starting and
 its queued rows carry no no-worker flag, so the notice appears only once startup has settled as failed.
 The worker pool owns the detached step: stopping the pool for shutdown or logout closes starts, aborting a
