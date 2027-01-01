@@ -244,6 +244,7 @@ it("lists main workflows in the picker and serves delegated workflows on the ste
       { id: "person-lookup", title: "Person Lookup", depth: 0 },
       { id: "ucpath-transaction-lookup", title: "Search Smart HR Transactions", depth: 0 },
       { id: "onbase-lookup", title: "OnBase Document Lookup", depth: 0 },
+      { id: "process-eid", title: "Process EID", depth: 0 },
       { id: "separations", title: "Separations", depth: 0 },
       { id: "i9-check-start", title: "I-9 Check", depth: 0 },
       { id: "onboarding", title: "Onboarding", depth: 0 },
