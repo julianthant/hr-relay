@@ -413,6 +413,37 @@ it("withholds the shared week on the first commit after runs change while Analyt
   }
 }, 180_000);
 
+it("revalidates a tokenless week on reopen once the guaranteed half-life elapses", async () => {
+  const now = performance.now.bind(performance);
+  let offset = 0;
+  const elapsed = vi.spyOn(performance, "now").mockImplementation(() => now() + offset);
+  const release = Promise.withResolvers<void>();
+  try {
+    const { relay, reads, mount } = await routedAnalytics({}, false, undefined, async () => release.promise);
+    const loaded = () => section("Assistant").textContent?.includes("No assistant use") || undefined;
+    await relay.waitFor(loaded, "initial week");
+    await screen.dispose();
+    offset = 6 * 60_000;
+    await mount();
+    assert.ok(loaded());
+    assert.deepEqual(reads, [weekRead]);
+    await screen.dispose();
+    offset = 8 * 60_000;
+    await mount();
+    assert.equal(loaded(), undefined);
+    assert.ok(!buttonsIn(document).some(button => button.textContent === "Export" && button.getAttribute("aria-disabled") === null));
+    await relay.waitFor(() => reads.length === 2 || undefined, "replacement population");
+    release.resolve();
+    await relay.waitFor(loaded, "revalidated week");
+    assert.deepEqual(reads, [weekRead, weekRead]);
+    assert.equal(relay.stored.writeIntents(), 0);
+  } finally {
+    elapsed.mockRestore();
+    release.resolve();
+    await screen.dispose();
+  }
+}, 180_000);
+
 it("hides a cancelled reset on reopen through refusal until a new read confirms the week", async () => {
   const release = Promise.withResolvers<void>();
   try {

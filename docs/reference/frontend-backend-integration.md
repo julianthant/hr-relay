@@ -263,6 +263,9 @@ reuses a matching population. For distinct dates, Assistant reads only the summa
 refreshes it when Analytics reopens. Runs and Logs drilldowns keep only the originating
 population and its selected browse active. On reopen, Analytics shows retained totals only
 when the owner, run revision, invalidation counter and snapshot lifetime still match.
+The server serves a cached tokenless population only with more than half its lifetime left.
+The dashboard counts half the signed lifetime from the monotonic request start to allow for
+cache age and clock skew. Gallery and sample reports follow each section’s selected dates.
 A cancelled refresh or a failed replacement keeps stale figures and actions hidden.
 During startup, an interval covering the requested day or the inbox fallback day waits for
 the first day comparison when there is no kept frame. Other intervals can read immediately.

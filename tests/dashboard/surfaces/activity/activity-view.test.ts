@@ -1,4 +1,5 @@
 // @vitest-environment jsdom
+import { analyticsStoryReport } from "../../../support/fixtures/dashboard/analytics-story-fixtures.js";
 import { dsStatusAccessibleName } from '../../../../src/dashboard/ds/primitives/status-model.js';
 import assert from 'node:assert/strict';
 import { act, createElement } from 'react';
@@ -49,6 +50,29 @@ it('supports the existing synchronous export callback', async () => {
   const onExport = vi.fn(); await render(data, onExport); await act(async () => button().click()); assert.deepEqual(onExport.mock.calls, [['csv']]);
   assert.equal(button().hasAttribute('aria-disabled'), false);
 });
+it.each([["sample", useActivitySampleReport], ["gallery", analyticsStoryReport()]] as const)(
+  "settles independent Workflows and Assistant dates in the %s report", async (_, useReport) => {
+    await render();
+    await act(async () => root?.render(createElement(ActivityReport, {
+      useReport, today: ACTIVITY_SAMPLE_TODAY, range: activityRangeValue(ACTIVITY_SAMPLE_RANGE), onRange() {},
+    })));
+    for (const name of ["Workflows", "Assistant"]) {
+      const radio = document.querySelector<HTMLInputElement>(`section[aria-label="${name}"] input[value="Last 30 days"]`);
+      assert(radio);
+      await act(async () => radio.click());
+      assert(radio.checked);
+      const results = document.querySelector(`[aria-label="${name} results"]`);
+      assert(results);
+      assert.equal(results.getAttribute("aria-busy"), null);
+    }
+    const details = document.querySelector<HTMLButtonElement>('button[aria-label="Show Separations details"]');
+    assert(details);
+    await act(async () => details.click());
+    const open = [...document.querySelectorAll("button")].find(button => button.textContent === "Open runs");
+    assert(open && !open.disabled && open.getAttribute("aria-disabled") !== "true");
+  },
+);
+
 it('the mock report refuses export visibly without starting a download', async () => {
   await render();
   await act(async () => root?.render(createElement(ActivityReport, { useReport: useActivitySampleReport, today: ACTIVITY_SAMPLE_TODAY, range: activityRangeValue(ACTIVITY_SAMPLE_RANGE), onRange() {} })));
