@@ -23,7 +23,7 @@ interface ChangeSources {
   runPanels: StreamRunPanels;
 }
 
-export function publicationFor(publication: UnstampedPublication, day: string): PublicationEnvelope {
+function publicationFor(publication: UnstampedPublication, day: string): PublicationEnvelope {
   const envelope = DashboardStreamEnvelopeSchema.parse({ ...publication, day });
   if (envelope.type !== "notification-publication") throw new Error("dashboard stream publication parsed as another envelope");
   return envelope;
