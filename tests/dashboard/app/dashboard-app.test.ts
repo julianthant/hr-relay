@@ -201,7 +201,7 @@ describe("the two remaining takeovers use the shared focus boundary (UF-FU-1)", 
     assert.doesNotMatch(frame.textContent ?? "", /UI catalog|No such settings section/u);
     assert.match(frame.textContent ?? "", /General/u);
     assert.equal([...frame.querySelectorAll("a")].some(link => link.textContent?.trim() === "UI catalog"), false);
-    assert.equal(takeFirstTab(frame).getAttribute("aria-label"), "Close settings");
+    assert.equal(takeFirstTab(frame).getAttribute("aria-label"), "Back to app, Close settings");
     assert.equal(
       document.querySelector('[aria-label="Close the UI catalog"]') === null, true,
       "a section may not carry a second exit from the page that contains it",
@@ -292,7 +292,7 @@ describe("Settings exits share the page-owned draft guard", () => {
     assert.match(window.location.search, /settings=general/u);
     assert.equal(document.activeElement?.isSameNode(keyboard), true);
     assert.equal(document.querySelectorAll('section[aria-label="Settings"]').length, 1);
-    const dashboard = buttonNamed("Close settings");
+    const dashboard = buttonNamed("Back to app, Close settings");
     await press(dashboard);
     await press(buttonNamed("Keep editing"));
     assert.equal(document.activeElement === dashboard, true, "cancelling the shell exit restores focus to its persistent navigation control");
@@ -307,7 +307,7 @@ describe("Settings exits share the page-owned draft guard", () => {
     const restored = document.querySelector<HTMLInputElement>(JOB_END_DATE);
     assert.ok(restored instanceof HTMLInputElement);
     assert.equal(restored.value, value);
-    await press(buttonNamed("Close settings"));
+    await press(buttonNamed("Back to app, Close settings"));
     await press(buttonNamed("Discard changes"));
     assert.equal(document.querySelector('section[aria-label="Settings"]') === null, true);
     assert.equal(window.location.search.includes("catalog"), false);
@@ -318,7 +318,7 @@ describe("Settings exits share the page-owned draft guard", () => {
     await mountDashboard("?settings=display");
     await dirtyBrowserSettings();
 
-    await press(buttonNamed("Close settings"));
+    await press(buttonNamed("Back to app, Close settings"));
     assert.ok(frameOf("Settings"), "a dirty rail navigation must leave Settings mounted for confirmation");
     assert.match(document.body.textContent ?? "", /Discard changes\?/u);
     const discard = buttonNamed("Discard changes");
@@ -330,7 +330,7 @@ describe("Settings exits share the page-owned draft guard", () => {
   it("keeps the focus in the open discard dialog and returns it to the Settings button after the page closes", async () => {
     await mountDashboard("?settings=display");
     await dirtyBrowserSettings();
-    await press(buttonNamed("Close settings"));
+    await press(buttonNamed("Back to app, Close settings"));
     const dialog = document.querySelector('[role="dialog"]');
     assert.equal(dialog?.contains(document.activeElement), true);
     await press(buttonNamed("Discard changes"));
@@ -340,7 +340,7 @@ describe("Settings exits share the page-owned draft guard", () => {
 
   it("allows persistent rail navigation immediately when the Settings draft is clean", async () => {
     await mountDashboard("?settings=display");
-    await press(buttonNamed("Close settings"));
+    await press(buttonNamed("Back to app, Close settings"));
     assert.equal(document.querySelector('section[aria-label="Settings"]') === null, true);
     assert.equal(document.body.textContent?.includes("Discard changes?"), false);
     assert.ok(document.getElementById("dashboard-main-region"));

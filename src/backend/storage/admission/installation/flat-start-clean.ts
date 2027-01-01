@@ -2,6 +2,7 @@ import { randomBytes } from "node:crypto";
 import { renameSync, rmdirSync, unlinkSync } from "node:fs";
 import { dirname, join } from "node:path";
 import type { ProfileRegistryDocument } from "../../../../models/profiles/profile.js";
+import { systemClock } from "../../../../rules/time/clock.js";
 import { canonicalJsonStringify } from "../../../../rules/validation/canonical-json.js";
 import { readPrivateFile } from "../../configuration/credential-safe-file.js";
 import { SourceRecordSchema, file as backupFile, hash as backupHash, retainedStorageBackup } from "../../maintenance/existing-data-backup-files.js";
@@ -57,46 +58,61 @@ export function createFlatStartClean(ports: FlatStartCleanPorts) {
       flatStartCleanPepper(control, locator, intent);
       return intent;
     },
-    prepareFlatStartClean(this: FlatLease, restore: OfflineMaintenanceOperation, timing: FlatStartCleanIntent["timing"]) {
-      prepareFlatStartClean(ports, this, restore, timing);
+    prepareFlatStartClean(this: FlatLease, restore: OfflineMaintenanceOperation, backup: RuntimeAdmission, closure: StoppedBackupClosure) {
+      return runFlatStartClean(ports, this, { restore, backup, closure }, "prepare");
     },
     startCleanFlatStore(this: FlatLease, restore: OfflineMaintenanceOperation, backup: RuntimeAdmission, closure: StoppedBackupClosure) {
-      return startCleanFlatStore(ports, this, { restore, backup, closure });
+      return runFlatStartClean(ports, this, { restore, backup, closure }, "execute");
     },
   };
 }
 
-function prepareFlatStartClean({ control, workspace, resolvedLocator: locator, assertStoppedMachineMaintenance, mutate }: FlatStartCleanPorts,
-  owner: FlatLease, restore: OfflineMaintenanceOperation, timing: FlatStartCleanIntent["timing"]): void {
-  return mutate(() => {
-    assertStoppedMachineMaintenance(owner, restore);
-    if (!owner.requiresFlatStoreMigration() || owner.flatStoreMigrationPending()) fail("flat-start-clean-source-required");
-    const reference = retainedStorageBackup(workspace, locator.installationId);
-    if (reference === undefined) fail("flat-start-clean-backup-required");
-    const bytes = backupFile(join(dirname(reference.backupPath), "source.json")).bytes;
-    const source = SourceRecordSchema.parse(JSON.parse(bytes.toString("utf8")));
-    const pepper = randomBytes(32);
-    const intent = FlatStartCleanIntentSchema.parse({ schemaVersion: 2, kind: "flat-start-clean", installationId: locator.installationId,
-      operationId: source.operationId, sourceDigest: backupHash(bytes), backup: reference, credentialLayout: "flat-plaintext",
-      pepperDigest: backupHash(pepper), timing, phase: "erasing", cursor: 0, pending: false });
-    readFlatStartCleanSource(workspace, locator.installationId, intent);
-    assertFlatStartCleanFiles(source, intent); assertFlatStartCleanCredentials(source);
-    const stage = join(control, `.flat-start-clean-${intent.operationId}.pepper`);
-    if (lstatMaybe(stage)) fail("flat-start-clean-pepper-stage-exists");
-    atomicJson(join(control, "flat-start-clean.json"), intent);
-    writePrivateStage(stage, pepper); fsyncPath(control);
-  });
+function publishFlatStartCleanIntent({ control, workspace, resolvedLocator: locator }: FlatStartCleanPorts,
+  timing: FlatStartCleanIntent["timing"], assertClosed: () => void): void {
+  const reference = retainedStorageBackup(workspace, locator.installationId);
+  if (reference === undefined) fail("flat-start-clean-backup-required");
+  const bytes = backupFile(join(dirname(reference.backupPath), "source.json")).bytes;
+  const source = SourceRecordSchema.parse(JSON.parse(bytes.toString("utf8")));
+  const pepper = randomBytes(32);
+  const intent = FlatStartCleanIntentSchema.parse({ schemaVersion: 2, kind: "flat-start-clean", installationId: locator.installationId,
+    operationId: source.operationId, sourceDigest: backupHash(bytes), backup: reference, credentialLayout: "flat-plaintext",
+    pepperDigest: backupHash(pepper), timing, phase: "erasing", cursor: 0, pending: false });
+  readFlatStartCleanSource(workspace, locator.installationId, intent);
+  assertFlatStartCleanFiles(source, intent);
+  assertFlatStartCleanCredentials(source);
+  const stage = join(control, `.flat-start-clean-${intent.operationId}.pepper`);
+  if (lstatMaybe(stage)) fail("flat-start-clean-pepper-stage-exists");
+  assertClosed();
+  atomicJson(join(control, "flat-start-clean.json"), intent);
+  writePrivateStage(stage, pepper);
+  fsyncPath(control);
 }
 
-async function startCleanFlatStore({ control, workspace, resolvedLocator: locator, assertStoppedMachineMaintenance, mutate, readRegistry, convertLogin }: FlatStartCleanPorts,
-  owner: FlatLease, { restore, backup, closure }: Readonly<{ restore: OfflineMaintenanceOperation; backup: RuntimeAdmission; closure: StoppedBackupClosure }>): Promise<void> {
-  const { assertStoppedBackupClosure } = await import("../../maintenance/profile-inventory.js");
+type FlatStartCleanProof = Readonly<{ restore: OfflineMaintenanceOperation; backup: RuntimeAdmission; closure: StoppedBackupClosure }>;
+
+function assertFlatOwner({ assertStoppedMachineMaintenance, resolvedLocator: locator }: FlatStartCleanPorts,
+  owner: FlatLease, { restore, backup }: FlatStartCleanProof): void {
+  assertStoppedMachineMaintenance(owner, restore);
+  if (!backup.checks.isFlatBackup() || backup.stateRoot !== locator.stateRoot || backup.artifactRoot !== locator.artifactRoot) fail("flat-start-clean-source-refused");
+}
+
+async function runFlatStartClean(ports: FlatStartCleanPorts, owner: FlatLease, proof: FlatStartCleanProof,
+  phase: "prepare" | "execute"): Promise<void> {
+  const { assertStoppedBackupClosure, flatBackupBrowserCensus } = await import("../../maintenance/profile-inventory.js");
+  const { control, workspace, resolvedLocator: locator, assertStoppedMachineMaintenance, mutate, readRegistry, convertLogin } = ports;
+  const { restore, backup, closure } = proof;
+  const assertClosed = () => {
+    assertFlatOwner(ports, owner, proof);
+    assertStoppedBackupClosure(closure, backup, restore);
+  };
   return mutate(() => {
-    const assertClosed = () => {
-      assertStoppedMachineMaintenance(owner, restore);
-      if (!backup.checks.isFlatBackup() || backup.stateRoot !== locator.stateRoot || backup.artifactRoot !== locator.artifactRoot) fail("flat-start-clean-source-refused");
-      assertStoppedBackupClosure(closure, backup, restore);
-    };
+    if (phase === "prepare") {
+      assertFlatOwner(ports, owner, proof);
+      if (!owner.requiresFlatStoreMigration() || owner.flatStoreMigrationPending()) fail("flat-start-clean-source-required");
+      const { timing } = flatBackupBrowserCensus(backup.stateRoot, restore, systemClock);
+      assertClosed();
+      return publishFlatStartCleanIntent(ports, timing, assertClosed);
+    }
     assertClosed();
     const intentPath = join(control, "flat-start-clean.json");
     const pending = owner.readFlatStartCleanIntent();
@@ -126,14 +142,20 @@ async function startCleanFlatStore({ control, workspace, resolvedLocator: locato
     const publishedRegistry = initializeMachineRegistry(control, locator, intent);
     current();
     const document = publishedRegistry.schemaVersion === 5 ? publishedRegistry : readRegistry(false);
-    const registryDigest = backupHash(Buffer.from(canonicalJsonStringify(document)));
-    intent = flatStartCleanAfter(intent, { type: "published", registryDigest }, plan.length);
-    atomicJson(intentPath, intent);
-    const completed = join(control, "flat-start-clean-complete.json");
-    if (lstatMaybe(completed)) fail("flat-start-clean-completion-exists");
-    renameSync(intentPath, completed); fsyncPath(control);
+    completeFlatStartClean(control, intent, plan.length, document);
     if (document.schemaVersion === 5) convertLogin(owner, restore);
   });
+}
+
+function completeFlatStartClean(control: string, intent: FlatStartCleanIntent, count: number, document: ReturnType<typeof initializeMachineRegistry>): void {
+  const intentPath = join(control, "flat-start-clean.json");
+  const registryDigest = backupHash(Buffer.from(canonicalJsonStringify(document)));
+  const receipt = flatStartCleanAfter(intent, { type: "published", registryDigest }, count);
+  atomicJson(intentPath, receipt);
+  const completed = join(control, "flat-start-clean-complete.json");
+  if (lstatMaybe(completed)) fail("flat-start-clean-completion-exists");
+  renameSync(intentPath, completed);
+  fsyncPath(control);
 }
 
 function removeFlatMember(path: string, kind: ReturnType<typeof flatStartCleanPlan>[number]["kind"]): void {

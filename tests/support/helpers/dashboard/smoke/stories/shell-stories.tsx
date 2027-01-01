@@ -144,7 +144,7 @@ const HEADER = {
   decisions: { title: "A filter hides a mixed batch and one blocked run", render: () => <DecisionQueue />, ready: ".queue-decisions" },
   "sort-open": header("Sort choices", false, submenu("Sort by"), { ready: '[aria-label="Sort by"]' }),
   "group-open": header("Grouping choices", false, submenu("Group by"), { ready: '[aria-label="Group by"]' }),
-  "date-open": header("Date choices", false, submenu("Date"), { ready: ".queue-date-today" }),
+  "date-open": header("Date choices", false, submenu("Date"), { ready: '[aria-label="Pick a date"]' }),
   "status-open": header("Status choices", false, submenu("Status"), { ready: '[aria-label="Filter by status"]' }),
   "kept-day": header("The queue header over a kept day, the spinner beside Options once the read is slow", false, undefined, { ready: '[data-queue-stale] [role="status"]', dayMark: <KeptDayMark /> }),
   closed: header("The queue header with Options closed", false),

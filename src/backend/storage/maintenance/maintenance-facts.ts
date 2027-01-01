@@ -2,9 +2,9 @@ import { join } from "node:path";
 import { canonicalJsonStringify } from "../../../rules/validation/canonical-json.js";
 import type { RuntimeAdmission } from "../admission/admission.js";
 import { fileChanged, fileModified, fileStatus } from "../file-identity.js";
-import { AuthorityDatabase } from "../sqlite/authority-database.js";
+import { stoppedReadProfileMaintenanceInventory } from "../sqlite/authority-database/stopped-inventory-reads.js";
 
-type MaintenanceFacts = ReturnType<typeof AuthorityDatabase.stopped.readProfileMaintenanceInventory>;
+type MaintenanceFacts = ReturnType<typeof stoppedReadProfileMaintenanceInventory>;
 
 const probedFacts = new WeakMap<RuntimeAdmission, Readonly<{ store: string; facts: MaintenanceFacts }>>();
 
@@ -17,7 +17,7 @@ function observeStore(admission: RuntimeAdmission): string {
 
 export function readProbedMaintenanceFacts(admission: RuntimeAdmission): MaintenanceFacts {
   const store = observeStore(admission);
-  const facts = AuthorityDatabase.stopped.readProfileMaintenanceInventory(admission);
+  const facts = stoppedReadProfileMaintenanceInventory(admission);
   probedFacts.set(admission, { store, facts });
   return facts;
 }
@@ -25,5 +25,5 @@ export function readProbedMaintenanceFacts(admission: RuntimeAdmission): Mainten
 export function takeMaintenanceFacts(admission: RuntimeAdmission): MaintenanceFacts {
   const probed = probedFacts.get(admission);
   probedFacts.delete(admission);
-  return probed !== undefined && probed.store === observeStore(admission) ? probed.facts : AuthorityDatabase.stopped.readProfileMaintenanceInventory(admission);
+  return probed !== undefined && probed.store === observeStore(admission) ? probed.facts : stoppedReadProfileMaintenanceInventory(admission);
 }

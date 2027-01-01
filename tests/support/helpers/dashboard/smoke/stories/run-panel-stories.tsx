@@ -1,5 +1,5 @@
 import type { Page } from "@playwright/test";
-import { ArrowLeft, Pause, Square } from "lucide-react";
+import { ArrowLeft } from "lucide-react";
 import type { z } from "zod";
 import { WriteStateSchema } from "../../../../../../src/models/trust/failure.js";
 import { projectFailureDisplay } from "../../../../../../src/models/dashboard/failure-display.js";
@@ -8,7 +8,7 @@ import { QueueMemberTargetSchema, type QueueStatusSchema } from "../../../../../
 import { ERROR_CATALOG } from "../../../../../../src/models/failures/error-catalog.js";
 import { ErrorCodeSchema, IsoInstantSchema, StableRecordIdSchema } from "../../../../../../src/rules/identity/ids.js";
 import { useState } from "react";
-import { LogActionButton, LogHeaderButton } from "../../../../../../src/dashboard/surfaces/run-detail/logs/log-action-button.js";
+import { LogActionButton } from "../../../../../../src/dashboard/surfaces/run-detail/logs/log-action-button.js";
 import { RunStateChips, StartedByLine } from "../../../../../../src/dashboard/surfaces/run-detail/run-state-chips.js";
 import { LogFeedPadding, LogSkeleton } from "../../../../../../src/dashboard/surfaces/shared/loading/loading.js";
 import { FullDryRunPreview } from "../../../../../../src/dashboard/surfaces/run-detail/logs/full-dry-run-preview.js";
@@ -31,9 +31,10 @@ import {
   COMPARISONS, HIRE_REVIEW, LONG_PICK, ONE_PICK, REVIEW_CARDS, INTERRUPTED_STEPS, RUN_DECISIONS, captureImage, captureOf, captureStep, decisionSteps, exampleDecision, exampleScenario,
 } from "../../../../fixtures/dashboard/run-panel-story-fixtures.js";
 import { defineSurface, type Story } from "../story-catalogue.js";
-import { DECISION_READY, noop, panel, READY } from "./run-panel-host.js";
+import { DECISION_READY, noop, panel, READY, ROSTER_PICKS } from "./run-panel-host.js";
 import { FOUND } from "./run-found-stories.js";
-import { MEMBER } from "./run-member-stories.js";
+import { childRunActions, MEMBER } from "./run-member-stories.js";
+import { TIMELINE } from "./run-timeline-stories.js";
 import { StoryFrame } from "./story-frame.js";
 type QueueStatus = z.infer<typeof QueueStatusSchema>;
 type WriteState = z.infer<typeof WriteStateSchema>;
@@ -72,7 +73,7 @@ const LOG_HEADER = {
   "search-none": headerRun("Search with no matches", search("badge"), "text=\"No matches\""),
   "search-child": { ...panel("Search on a running dry-run child run", { steps: readingSteps, timeline: reading, status: <RunStateChips row={queueStoryRow("running", 41, { dryRun: true })} />,
     toolbar: <LogActionButton variant="ghost" label="Back to Emergency Contact batch" aria-label="Back to Emergency Contact batch" className="max-w-48" icon={<ArrowLeft aria-hidden className="size-4 shrink-0" />} text={<span className="min-w-0 truncate">Emergency Contact batch</span>} />,
-    headerActions: <><LogHeaderButton label="Pause Alex Morgan" icon={<Pause aria-hidden className="size-4" />} onClick={noop} /><LogHeaderButton label="Stop Alex Morgan" icon={<Square aria-hidden className="size-4" />} onClick={noop} /></>,
+    headerActions: childRunActions("Alex Morgan"),
     linkedRuns: [{ relation: "Parent", name: "Emergency Contact batch", workflow: "Emergency Contact", status: "Running", target: QueueMemberTargetSchema.parse({ section: "logs", runId: "00000000-0000-4000-8000-000000000001", partitionDay: "2026-08-03", workflowId: "emergency-contact", label: "Emergency Contact", panelKind: "run", status: "running" }) }] }),
     play: search("employment"), ready: "text=/\\d+ of \\d+/" },
   "assistant-started": panel("The run header of a run the assistant started", { steps: readingSteps, timeline: reading,
@@ -82,7 +83,7 @@ const LOG_HEADER = {
     status: <RunStateChips row={queueStoryRow("running", 43, { dryRun: true, resolvedInstances: [{ system: "ucpath", instance: "test" }], startedBy: { kind: "assistant", readOnly: true } })} />,
     subtitle: <StartedByLine surface={{ startedBy: { kind: "assistant", readOnly: true } }} className="mt-0.5 block" />,
     toolbar: <LogActionButton variant="ghost" label="Back to Emergency Contact batch" aria-label="Back to Emergency Contact batch" className="max-w-48" icon={<ArrowLeft aria-hidden className="size-4 shrink-0" />} text={<span className="min-w-0 truncate">Emergency Contact batch</span>} />,
-    headerActions: <><LogHeaderButton label="Pause Alex Morgan" icon={<Pause aria-hidden className="size-4" />} onClick={noop} /><LogHeaderButton label="Stop Alex Morgan" icon={<Square aria-hidden className="size-4" />} onClick={noop} /></>,
+    headerActions: childRunActions("Alex Morgan"),
     rerun: { label: "Rerun", run: noop }, operator: "Alexandria Montgomery-Rivera of the Office of Academic Personnel Operations" }) },
   "menu-open": headerRun("The ⋯ menu open", async page => { await page.getByRole("button", { name: "More actions" }).press("Enter"); }, "[role='menu']"),
 } satisfies Record<string, Story>;
@@ -106,14 +107,14 @@ const DECISION: Record<RunDecisionType, Story> = {
   "workbook-row": decisionStory("Pick the row to write", RUN_DECISIONS["workbook-row"]),
   "sign-in": decisionStory("The worker browser signed out", RUN_DECISIONS["sign-in"]),
   paused: decisionStory("A paused run offers Resume", RUN_DECISIONS.paused),
-  stalled: panel("An interrupted run", { steps: INTERRUPTED_STEPS, timeline: runStatusTimeline(reading, "interrupted", undefined), status: <RunStateChips row={queueStoryRow("interrupted", 39)} />,
+  stalled: panel("An interrupted run", { steps: INTERRUPTED_STEPS, timeline: runStatusTimeline(reading, "interrupted"), status: <RunStateChips row={queueStoryRow("interrupted", 39)} />,
     rerun: { label: "Rerun", run: noop } }),
   refused: decisionStory("A command the server refused", RUN_DECISIONS.refused),
   cancelling: decisionStory("A run being cancelled", RUN_DECISIONS.cancelling),
 };
 const PICK = {
-  "long-values": decisionStory("Several people with long names to pick from", LONG_PICK),
-  "one-candidate": decisionStory("One person to pick", ONE_PICK),
+  "long-values": decisionStory("Several people with long names to pick from", LONG_PICK), "one-candidate": decisionStory("One person to pick", ONE_PICK),
+  ...ROSTER_PICKS,
   "hire-review": decisionStory("Unconfirmed matches to pick from before a hire", HIRE_REVIEW),
 } satisfies Record<string, Story>;
 const COMPARE = {
@@ -288,11 +289,6 @@ const REVIEW_NOTICE = {
     },
   },
 } satisfies Record<"second" | "conflict-stale" | "conflict" | "refreshing" | "unlisted" | "fullscreen" | "refresh-failed" | "check-result" | "loading" | "unavailable" | "record-unavailable", Story>;
-const stageNames = ["Kuali extraction", "Identity check", "Kronos timecard", "Identity approval", "Pending terminations", "UCPath transaction", "Kuali finalization"];
-const TIMELINE = {
-  "seven-steps": panel("Seven steps including two identity stages", { steps: [], timeline: stageNames.map(label => ({ id: label, label, state: "pending", substeps: [] })) }),
-  "hover-card": panel("A running step with substeps, and a step with none", { steps: readingSteps, timeline: reading.map((stage, index) => index === 4 ? { ...stage, substeps: [] } : stage) }),
-} satisfies Record<"hover-card" | "seven-steps", Story>;
 export const RUN_PANEL_STORIES = defineSurface("run-panel", {
   timeline: TIMELINE, header: HEADER, "log-header": LOG_HEADER, pause: PAUSE, logs: LOGS, decision: DECISION, pick: PICK, found: FOUND, compare: COMPARE, card: CARD,
   command: COMMAND, member: MEMBER, answered: ANSWERED,

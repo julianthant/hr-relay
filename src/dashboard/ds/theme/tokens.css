@@ -6,6 +6,7 @@
 
 :root {
   --ds-sidebar-width: 232px;
+  --ds-settings-sidebar-width: 280px;
   --ds-layer-assistant: 25;
   --ds-layer-rail: 28;
   --ds-layer-launcher: 29;
@@ -403,7 +404,8 @@ body { cursor: default; }
 .ds-tooltip { display: inline-flex; align-items: center; gap: 8px; box-sizing: border-box; min-height: 28px; max-width: min(280px, calc(100vw - 16px)); padding: 4px 5px 4px 12px; border-radius: 8px; font-size: 14px; line-height: 20px; color: var(--ui-primary);
   background: var(--ui-raised); box-shadow: 0 0 0 1px var(--ui-stroke), var(--ds-elev-2); }
 .ds-tooltip, [data-radix-popper-content-wrapper]:has(> .ds-tooltip) { pointer-events: none !important; }
-.ds-tooltip.ds-tooltip--wrap { overflow-wrap: anywhere; }
+.ds-tooltip:is(.ds-tooltip--wrap, .ds-tooltip--breadcrumb) { overflow-wrap: anywhere; }
+.ds-tooltip.ds-tooltip--breadcrumb { max-width: calc(100vw - 16px); padding-block: 2px; line-height: 16px; }
 .ds-tooltip:not(:has(.ds-tooltip-key)) { padding-right: 12px; }
 .ds-tooltip.ds-tooltip--card { display: block; height: auto; width: 256px; max-width: calc(100vw - 16px); padding: 0; border-radius: 12px; white-space: normal; }
 .ds-tooltip[data-state="delayed-open"] { animation: ds-tooltip-in var(--ds-dur-2) ease-out; }
@@ -1184,12 +1186,14 @@ body { cursor: default; }
 }
 
 .ds-date-picker .date-input-group {
+  position: relative;
+  isolation: isolate;
   height: var(--ds-h-md);
   background: var(--field);
   color: var(--field-foreground);
   border-width: var(--field-border-width);
   border-radius: 8px;
-  --tw-shadow: 0 0 #0000;
+  box-shadow: none;
 }
 
 @media (hover: hover) {
@@ -1198,8 +1202,9 @@ body { cursor: default; }
   }
 }
 
-.ds-date-picker .date-picker__trigger { border-radius: 6px; }
-.ds-date-picker .date-picker__trigger:hover { background: var(--ui-selected); }
+.ds-date-picker .date-picker__trigger { --ds-focus-ring-offset: -3px; border-radius: 6px; box-shadow: none; }
+.ds-date-picker .date-picker__trigger::after { content: ""; position: absolute; inset: 0; }
+.ds-date-picker :is(.date-input-group__segment:not([data-type="literal"]), .ds-date-text-input) { position: relative; z-index: 1; cursor: text; }
 
 .ds-calendar {
   --accent: var(--ui-info);
@@ -1321,6 +1326,7 @@ body { cursor: default; }
 .ds-layer-toast-viewport { z-index: var(--ds-layer-toast-viewport); }
 .ds-layer-toast-card { z-index: calc(var(--ds-layer-toast-card) - var(--toast-index)); }
 
+@media (max-width: 1199px) { :root { --ds-settings-sidebar-width: var(--ds-sidebar-width); } }
 @media (max-width: 1099px) { :root { --ds-w-queue-column: 336px; } }
 
 [role="dialog"] .ds-dialog-close:not(:hover) { background: transparent; }

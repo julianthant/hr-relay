@@ -1,10 +1,18 @@
-import { randomUUID } from "node:crypto";
+import { syncBuiltinESMExports } from "node:module";
+import { resolveConfigWithProvenance } from "../../../../src/backend/app/config/resolve.js";
+import { hostConfigFacts } from "../../../../src/models/config/host-display.js";
+import { browserSignInFingerprint } from "../../../../src/backend/runtime/browser/browser-session-factory.js";
+import { withPrivateFileLock } from "../../../../src/backend/storage/configuration/credential-safe-file.js";
+import { createDuoCredentialStore } from "../../../../src/backend/storage/configuration/duo-credential-store.js";
+import { createChatGptCredentialRepository } from "../../../../src/backend/storage/configuration/chatgpt-credential-repository.js";
+import crypto, { randomUUID } from "node:crypto";
+import { manualClock } from "../../../../src/rules/time/clock.js";
 import { z } from "zod";
 import { rewriteAuthenticatedCredentialFixture } from "../../../support/helpers/admission-fixture.js";
 import assert from "node:assert/strict";
-import { chmodSync, readFileSync, rmSync, unlinkSync, writeFileSync } from "node:fs";
+import fs, { chmodSync, readFileSync, rmSync, unlinkSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
-import { afterEach, it } from "vitest";
+import { afterEach, it, vi } from "vitest";
 import { credentialKeyCustody } from "../../../../src/backend/storage/configuration/credential-key-custody.js";
 import { initialProtectedStoreRecord } from "../../../../src/models/config/protected-settings.js";
 import { createCanonicalCredentials, CanonicalCredentialHeadSchema } from "../../../../src/backend/storage/configuration/canonical-credential-store.js";
@@ -208,4 +216,137 @@ it("keeps retired credential command identities deny-only and owned after their 
   assert.equal(f.store.ownsCommandId(commandId), true); assert.equal(f.store.acceptedAt(commandId), undefined);
   assert.equal(f.store.ownsCommandId(randomUUID()), false);
   assert.deepEqual(readFileSync(f.path), before);
+});
+
+type Profile = Awaited<ReturnType<typeof fixture>>;
+
+function acrossWriterRelease<T>(f: Profile, read: () => T): T {
+  const directory = join(f.machine.stateRoot, "machine", "credential-keys");
+  const name = `.${f.admission.profileBinding.profileId}.writer.lock`;
+  const list = fs.readdirSync;
+  let released = false;
+  const listingSpy = vi.spyOn(fs, "readdirSync").mockImplementation((...args: Parameters<typeof list>) => {
+    if (released || String(args[0]) !== directory) return list(...args);
+    const listing = withPrivateFileLock(directory, name, () => list(...args));
+    assert.equal(fs.existsSync(join(directory, name)), false);
+    released = true;
+    return listing;
+  });
+  syncBuiltinESMExports();
+  try {
+    const result = read();
+    assert.ok(released);
+    return result;
+  } finally {
+    listingSpy.mockRestore();
+    syncBuiltinESMExports();
+  }
+}
+
+it("keeps the worker sign-in fingerprint when the writer releases its lock during the protected read", async () => {
+  const f = await fixture();
+  const config = resolveConfigWithProvenance({}, hostConfigFacts({})).config;
+  const duo = createDuoCredentialStore(f.admission);
+  const fingerprint = () => browserSignInFingerprint(config, f.store, { system: "ucpath", instance: "prod", duo });
+  const expected = fingerprint();
+  assert.equal(acrossWriterRelease(f, fingerprint), expected);
+});
+
+it("keeps the worker Duo identity when the writer releases its lock during sign-in", async () => {
+  const f = await fixture();
+  const duo = createDuoCredentialStore(f.admission);
+  const expected = duo.identity();
+  assert.equal(acrossWriterRelease(f, () => duo.identity()), expected);
+});
+
+it("signs once and advances the Duo counter once across a writer release", async () => {
+  const f = await fixture();
+  const duo = createDuoCredentialStore(f.admission, manualClock(new Date(NOW)));
+  const [key] = duo.credentials();
+  assert.ok(key);
+  const request = { credentialId: key.credentialId, rpId: key.rpId, origin: "https://test.duosecurity.com", challenge: "AQID" };
+  const first = await duo.sign({ ...request, requestId: randomUUID() });
+  const requestId = randomUUID();
+  const directory = join(f.machine.stateRoot, "machine", "credential-keys");
+  const profileId = f.admission.profileBinding.profileId;
+  const sign = vi.spyOn(crypto, "sign");
+  const wait = vi.spyOn(Atomics, "wait").mockImplementation(() => {
+    assert.equal(fs.existsSync(join(directory, `.${profileId}.writer.lock`)), false);
+    return "ok";
+  });
+  try {
+    const signed = await acrossWriterRelease(f, () => duo.sign({ ...request, requestId }));
+    assert.equal(wait.mock.calls.length, 1);
+    assert.equal(sign.mock.calls.length, 1);
+    assert.equal(signed.signCount, first.signCount + 1);
+    const head = CanonicalCredentialHeadSchema.parse(JSON.parse(readFileSync(join(directory, `${profileId}.json`), "utf8")));
+    assert.ok(head.state === "active");
+    const counter = head.counters.find(row => row.credentialId === key.credentialId);
+    assert.equal(counter?.count, signed.signCount);
+    assert.equal(counter?.requests.filter(row => row.requestId === requestId).length, 1);
+  } finally {
+    wait.mockRestore();
+    sign.mockRestore();
+    syncBuiltinESMExports();
+  }
+});
+
+it("reads the OCR account when the writer releases its lock during observation", async () => {
+  const f = await fixture();
+  const repository = createChatGptCredentialRepository({ admission: f.admission, stateRoot: f.stateRoot });
+  await repository.withLock(async transaction => {
+    transaction.replace({ schemaVersion: 1, revision: 1, hostId: `urn:uuid:${randomUUID()}`,
+      clientId: null, registration: null, session: null }, null);
+  });
+  assert.equal(acrossWriterRelease(f, () => repository.read())?.revision, 1);
+  await repository.withLock(async transaction => {
+    assert.equal(acrossWriterRelease(f, () => transaction.read())?.revision, 1);
+  });
+});
+
+it("reports persistent contention by name when the protected read exhausts its wait", async () => {
+  const f = await fixture();
+  const lock = join(f.machine.stateRoot, "machine", "credential-keys", `.${f.admission.profileBinding.profileId}.writer.lock`);
+  writeFileSync(lock, "", { flag: "wx", mode: 0o600 });
+  const wait = vi.spyOn(Atomics, "wait");
+  try {
+    assert.throws(() => f.store.read(), { code: "CREDENTIAL_BUSY" });
+    assert.ok(wait.mock.calls.length > 0);
+    assert.equal(fs.statSync(lock).size, 0);
+  } finally {
+    wait.mockRestore();
+    unlinkSync(lock);
+  }
+});
+
+it.each(["valid", "damaged"] as const)("authenticates a %s atomic replacement during a protected read", async kind => {
+  const f = await fixture();
+  const revision = f.store.read().revision;
+  const original = readFileSync(f.path);
+  const lstat = fs.lstatSync;
+  let replaced = false;
+  vi.spyOn(fs, "lstatSync").mockImplementation((source, options) => {
+    const status = lstat(source, options);
+    if (source !== f.path || replaced) return status;
+    replaced = true;
+    if (kind === "valid") {
+      const change = request({ commandId: COMMAND_1, writeId: WRITE_1, expectedRevision: revision, entries: { ucpathPassword: { clear: true } } });
+      assert.equal(f.store.apply(change).state, "applied");
+    } else {
+      const stage = join(f.stateRoot, "replacement");
+      writeFileSync(stage, "{}", { flag: "wx", mode: 0o600 });
+      fs.renameSync(stage, f.path);
+    }
+    return status;
+  });
+  syncBuiltinESMExports();
+  try {
+    if (kind === "valid") assert.equal(f.store.read().revision, revision + 1);
+    else assert.throws(() => f.store.read(), { code: "CREDENTIAL_UNAVAILABLE" });
+    assert.ok(replaced);
+  } finally {
+    vi.restoreAllMocks();
+    syncBuiltinESMExports();
+    if (kind === "damaged") writeFileSync(f.path, original);
+  }
 });

@@ -1,3 +1,5 @@
+import { ProcessEidCanonicalInput, ProcessEidInput, ProcessEidCanonicalValue } from "../../models/workflows/process-eid/input.js";
+import { bindProcessEidRoster, ProcessEidRosterLimitError } from "../../rules/process-eid/roster.js";
 import type { z } from "zod";
 import type { SchemaBoundCanonicalValue } from "../../models/validation/schema-bound-value.js";
 import { WorkbookLibraryError } from "../workbooks/workbook-library-error.js";
@@ -42,13 +44,30 @@ const rosterInputBinding = Object.freeze({
     return { ...input, roster, rosterChoice: conflicts.size === 0 ? "not-required" : "required" };
   },
 });
+const processEidInputBinding = Object.freeze({
+  refusalError: ProcessEidRosterLimitError,
+  sourceToIngress(source: unknown) {
+    const { roster: _roster, ...input } = ProcessEidCanonicalValue.parse(source);
+    return ProcessEidInput.parse(input);
+  },
+  assertSubmission(input: unknown) {
+    if (input !== null && typeof input === "object" && Object.hasOwn(input, "roster")) throw new Error("Process EID roster values are captured by Relay");
+  },
+  bind(input: unknown, references: readonly SchemaBoundCanonicalValue[] | undefined) {
+    const parsed = ProcessEidInput.parse(input);
+    if (references === undefined) throw new WorkbookLibraryError("WORKBOOK_INVALID");
+    return { ...parsed, roster: bindProcessEidRoster(references) };
+  },
+});
 interface WorkbookInputBinding {
+  readonly refusalError?: new () => Error;
   sourceToIngress?(this: void, source: unknown): unknown;
   assertSubmission(input: unknown): void;
   bind(input: unknown, references: readonly SchemaBoundCanonicalValue[] | undefined, capturedAt: string): unknown;
 }
 
 export function workbookInputBinding(canonicalInput: z.ZodType): WorkbookInputBinding | undefined {
+  if (canonicalInput === ProcessEidCanonicalInput) return processEidInputBinding;
   if (canonicalInput === OnboardingCanonicalInput) return onboardingInputBinding;
   return readsRosterSelection(canonicalInput) ? rosterInputBinding : undefined;
 }

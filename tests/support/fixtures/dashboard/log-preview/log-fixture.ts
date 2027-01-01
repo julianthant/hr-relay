@@ -1,7 +1,7 @@
 import { LOG_DECISION_STATUS } from "../../../../../src/dashboard/surfaces/run-detail/logs/log-decision-model.js";
 import { logDecisionExamples } from "./log-decision-fixture.js";
 import type { LogEntry, LogField, LogScreenshot, LogStep } from "../../../../../src/dashboard/surfaces/run-detail/logs/log-feed-model.js";
-import type { LogTimelineStage } from "../../../../../src/dashboard/surfaces/run-detail/logs/log-timeline-model.js";
+import type { LogTimelineStage, LogTimelineSubstep } from "../../../../../src/dashboard/surfaces/run-detail/logs/log-timeline-model.js";
 
 type FieldInput = readonly [time: string, label: string, value: string, kind?: LogField["kind"]];
 const fields = (id: string, title: string | undefined, rows: readonly FieldInput[], { result, screenshot }: { result?: string; screenshot?: LogScreenshot } = {}): LogEntry => ({
@@ -120,6 +120,52 @@ export function logTimelineSample(scenario: string): readonly LogTimelineStage[]
     return state === "pending" ? { id: stage.id, label: stage.label, state, substeps } : { ...stage, substeps, durationLabel: state === "completed" ? stage.durationLabel : undefined, state };
   });
 }
+
+const recorded = (id: string, label: string, durationLabel: string): LogTimelineSubstep => ({ id, label, state: "completed", durationLabel });
+const upcoming = (id: string, label: string): LogTimelineSubstep => ({ id, label, state: "pending" });
+
+export const passedApprovalTimeline: readonly LogTimelineStage[] = [
+  { id: "kuali-extraction", label: "Kuali extraction", state: "completed", system: "Kuali", stepId: "kuali-extraction", time: "9:31:00 AM", durationLabel: "15s", substeps: [
+    recorded("reference-fields-start", "Check reference spreadsheets: Kuali extraction", "<1s"),
+    recorded("resolve-action", "Kuali Action", "6s"),
+    recorded("document", "Separation Document", "5s"),
+    recorded("reference-fields-document", "Check reference spreadsheets: Separation Document", "<1s"),
+    recorded("plan", "Separation Plan", "3s"),
+    recorded("termination-type", "Termination Type", "1s"),
+  ] },
+  { id: "identity-check", label: "Identity check", state: "completed", system: "UCPath", stepId: "identity-check", time: "9:31:15 AM", durationLabel: "13s", substeps: [
+    recorded("name-search", "Employee ID Search", "5s"),
+    recorded("subject", "Separation Subject", "<1s"),
+    recorded("reference-fields-subject", "Check reference spreadsheets: Separation Subject", "<1s"),
+    recorded("job-summary", "Job Summary", "6s"),
+    recorded("reference-fields-job-summary", "Check reference spreadsheets: Job Summary", "<1s"),
+    recorded("employment", "Employment", "1s"),
+    recorded("department-option", "Department Option", "1s"),
+  ] },
+  { id: "kronos-timecard", label: "Kronos timecard", state: "completed", system: "Kronos", stepId: "kronos-timecard", time: "9:31:28 AM", durationLabel: "44s", substeps: [
+    recorded("timecard-search", "Timecard Search", "16s"),
+    recorded("timecard", "Timecard", "26s"),
+    recorded("dates", "Reconciled Dates", "2s"),
+  ] },
+  { id: "identity-review", label: "Identity approval", state: "unrecorded", statusLabel: "Partly recorded", stepId: "identity-review", time: "9:32:12 AM", durationLabel: "2s", substeps: [
+    recorded("comparison", "Identity Comparison", "1s"),
+    { id: "identity-approval", label: "Identity Approval", state: "unrecorded", statusLabel: "Not recorded" },
+    recorded("approval", "Approval Check", "1s"),
+    recorded("reference-fields-approval", "Check reference spreadsheets: Approval Check", "<1s"),
+  ] },
+  { id: "pending-termination", label: "Pending terminations", state: "completed", system: "UCPath", stepId: "pending-termination", time: "9:32:14 AM", durationLabel: "8s", substeps: [
+    recorded("pending-set", "Check pending terminations", "4s"),
+    recorded("clear-pending", "Clear Pending Terminations", "4s"),
+  ] },
+  { id: "ucpath-transaction", label: "UCPath transaction", state: "active", system: "UCPath", stepId: "ucpath-transaction", time: "9:32:22 AM", substeps: [
+    { id: "file-termination", label: "File Termination", state: "active" },
+    upcoming("receipt", "Termination Receipt"),
+  ] },
+  { id: "kuali-finalization", label: "Kuali finalization", state: "pending", system: "Kuali", substeps: [
+    upcoming("filing-presence", "Verify Current UCPath Filing"),
+    upcoming("finalize-kuali", "Finalize Kuali Document"),
+  ] },
+];
 
 export const previewScenarios = [
   { id: "separation", label: "Full separation", subject: "Alex Morgan", status: "Completed", steps: separationLogs },

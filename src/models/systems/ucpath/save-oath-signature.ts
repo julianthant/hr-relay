@@ -12,7 +12,7 @@ function identifyOathDate(emplId: string, signatureDate: string): SavedRecordIde
   return ["ucpath", "oath-signature", emplId, signatureDate];
 }
 
-export const UcpathSaveOathSignature = defineTaskContract({ id: taskId("ucpath/save-oath-signature"), title: "Save Oath Signature date", effect: "commit",
+export const UcpathSaveOathSignature = defineTaskContract({ id: taskId("ucpath/save-oath-signature"), title: "Save Oath Signature date", effect: "commit", launch: { state: "live" },
   errorCodes: ["saved-effect-mismatch", ...OATH_REFUSAL_CODES],
   input: OathTargetSchema, output: z.strictObject({ proof: OathProofSchema }),
   subject: { ...subject, requiredAt: "after-prepare-before-fence" }, scenarios: OATH_SCENARIOS,

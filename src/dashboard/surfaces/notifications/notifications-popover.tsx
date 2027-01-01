@@ -1,6 +1,7 @@
 import { Bell, CheckCheck, Icon, Trash2, TriangleAlert, type IconNode } from "lucide-react";
 import { useId, useLayoutEffect, useRef, useState, type ReactNode } from "react";
 import { EmptyState, IconButton, Popover, PopoverContent, PopoverTrigger, SegmentedChoice, Skeleton, Tooltip } from "../../ds/ui.js";
+import { useRegisterModal } from "../../ds/primitives/overlay-model.js";
 import { dsFocus, dsIcon } from "../../ds/theme/tokens.js";
 import { cn } from "../../lib/class-names.js";
 import { useDashboardReadOnlyReason } from "../../state/client-context-model.js";
@@ -118,6 +119,11 @@ function BellIcon({ unread }: Readonly<{ unread: number }>) {
 type NotificationsView = Readonly<{ open: boolean; onOpenChange: (open: boolean) => void; show: NotificationsShow; onShow: (show: NotificationsShow) => void }>;
 type NotificationsActions = Omit<RowHandlers, "onErase"> & Readonly<{ onClear: (...ids: readonly string[]) => void; onReadAll: () => void; onClearAll: () => void }>;
 
+function InboxModalPresence() {
+  useRegisterModal();
+  return null;
+}
+
 export function NotificationsPopover({ state, view: { open, onOpenChange, show, onShow }, actions: { onReadAll, onClearAll, onClear, ...handlers }, notice = "", openError }: Readonly<{
   state: NotificationsState; view: NotificationsView; actions: NotificationsActions; notice?: string; openError?: NotificationOpenError | undefined;
 }>) {
@@ -150,6 +156,7 @@ export function NotificationsPopover({ state, view: { open, onOpenChange, show, 
     </PopoverTrigger></Tooltip>
     <PopoverContent title="Notifications" hideTitle side="bottom" align="start" sideOffset={8} className="notice-popover font-ui outline-none"
       onOpenAutoFocus={event => { event.preventDefault(); (event.currentTarget as HTMLElement).focus(); }}>
+      <InboxModalPresence />
       <header ref={headRef} tabIndex={-1} className={cn("notice-popover-head", dsFocus)}>
         <p className="notice-popover-title">Notifications</p>
         <SegmentedChoice label="Show" hideLabel value={show} options={SHOW_OPTIONS} onChange={onShow} />

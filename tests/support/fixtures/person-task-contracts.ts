@@ -75,7 +75,7 @@ export function commitDefinition() {
   return {
     id: TaskIdSchema.parse("ucpath/submit-person-org"),
     title: "Submit Person Organizational Summary",
-    effect: "commit" as const,
+    effect: "commit" as const, launch: { state: "live" as const },
     input: INPUT,
     output: COMMIT_OUTPUT,
     errorCodes: ["submit-failed", "wrong-subject"] as const,

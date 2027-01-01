@@ -3,7 +3,7 @@ import type { DashboardCommandBinding } from "../../app/dashboard-app-model.js";
 import { useViewNavigation, useViewState } from "../../app/navigation/view-route-model.js";
 import { useToasts } from "../../ds/primitives/toast-model.js";
 import type { DashboardClient } from "../../client/index.js";
-import { DashboardAccessContext, useDashboardCommandBinding, useDashboardClient } from "../../state/client-context-model.js";
+import { DashboardAccessContext, useDashboardCommandBinding, useDashboardClient, useDashboardReadOnlyReason } from "../../state/client-context-model.js";
 import type { TypedInputDraft, TypedInputSurface } from "../../../models/workflow/ingress.js";
 import { servedLaunchWorkflows, type WorkflowCatalogEntry } from "../workflows/workflow-catalog-model.js";
 import * as launchDraft from "./run-launch-draft-model.js";
@@ -132,7 +132,8 @@ function inputFacts(workflow: RunStartWorkflow | undefined, draft: LaunchDraft) 
   const inputRun = workflow?.inputRun ?? NO_WORKFLOW_SELECTED;
   const pdfSurface = draft.interruptedRerun || workflow?.uploadRun?.pdfInput === undefined ? undefined : workflow.uploadRun;
   const typedDeclaration = inputRun.state === "present" ? inputRun.surface.typedInput : undefined;
-  const supportsDryRun = (inputRun.state === "present" && inputRun.surface.supportsDryRun === true) || workflow?.uploadRun?.supportsDryRun === true;
+  const supportsDryRun = workflow?.launchHold?.state !== "unverified"
+    && (inputRun.state === "present" && inputRun.surface.supportsDryRun === true || workflow?.uploadRun?.supportsDryRun === true);
   return { inputRun, pdfSurface, typedDeclaration, declaredInput: typedDeclaration !== undefined, supportsDryRun };
 }
 
@@ -146,12 +147,14 @@ function useStageReconcile(isRerun: boolean, customizeSteps: boolean, setCurrent
 
 export function useRunStartDraft({ open, catalog, panelWorkflowId, actorId, rerunSource }: RunStartLifecycleOptions) {
   const workflows = useMemo(() => servedLaunchWorkflows(catalog), [catalog]);
+  const workflowsRef = useRef(workflows);
+  workflowsRef.current = workflows;
   const routed = useViewNavigation() !== undefined;
   const [pickerQuery, setPickerQuery] = useState("");
   const client = useDashboardClient();
   const commandBinding = useDashboardCommandBinding();
   const today = commandBinding?.authority.today;
-  const pdfInput = usePdfRunInput(client, commandBinding);
+  const pdfInput = usePdfRunInput(client, commandBinding, useDashboardReadOnlyReason() ?? commandBinding?.scope.readOnlyReason);
   const service = useLaunchService(client, actorId, commandBinding);
   const { toast } = useToasts();
   const isRerun = rerunSource !== undefined;
@@ -176,7 +179,7 @@ export function useRunStartDraft({ open, catalog, panelWorkflowId, actorId, reru
   const form = {
     ...base, ...service, ...selection, ...useLaunchSteps(base, typedValues, chosenStepKeys ?? defaultStepKeys),
     savedRows: useRunStartWorkbookRows(base, open, actorId), dryRun: input.supportsDryRun && draft.dryRunRequested, captureBrowserScreenshots: true,
-    workflows, routed, pickerQuery, setPickerQuery, pdfInput, toast, setWorkflowId, currentStage, setCurrentStage, setCustomizeSteps,
+    workflows, workflowsRef, routed, pickerQuery, setPickerQuery, pdfInput, toast, setWorkflowId, currentStage, setCurrentStage, setCustomizeSteps,
     typedValues, defaultStepKeys, launchStages,
   };
   return { ...form, requestFingerprint: runStartRequestFingerprint(form, rerunSource) };

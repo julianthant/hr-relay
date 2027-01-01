@@ -1,6 +1,7 @@
 import { rowPickDecision } from '../../../src/backend/runs/workbooks.js';
 import { ActionDescriptorWireSchema } from '../../../src/models/dashboard/actions.js';
 import { RunDetailWireSchema, RunDetailSectionResponseSchema, RunWorkbookWritesWireSchema, type RunWorkbookWritesWire } from '../../../src/models/dashboard/run-detail.js';
+import { rosterConflictChoice } from './dashboard/roster-conflict-choice.js';
 import { HASH_A, NOW, UUID_1, UUID_2, UUID_3 } from './phase1c-contract-fixtures.js';
 export function workbookReferenceChoice(version = 4, runId = UUID_1, traceId = 'onb-120000-0001') {
   const target = { runId, expectedVersion: version, libraryId: UUID_2, typeId: 'roster', referenceDigest: HASH_A,
@@ -59,3 +60,6 @@ export function workbookReferenceLogs(state: 'unavailable' | 'available' | 'reso
   const workbooks = RunDetailSectionResponseSchema.parse({ section: 'workbook-writes', payload: { runId: choice.native.runId, operations: [], referenceChoices: [choice] } });
   return { ...f, choice, detail, logs, workbooks };
 }
+
+export const onboardingRosterChoice = (rows?: Parameters<typeof rosterConflictChoice>[1], typeId?: string) =>
+  rosterConflictChoice((title, action, picks) => rowPickDecision('pick-row', title, action, picks), rows, typeId);

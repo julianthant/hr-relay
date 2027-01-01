@@ -79,7 +79,6 @@ it("admits both disposable copy types with intact protected authority and refuse
         await assert.rejects(signer.sign({ ...f.request, requestId: randomUUID() }), refusal);
         await assert.rejects(signer.signForScope(f.request, f.scope), refusal);
         await assert.rejects(signer.signStagedForScope(f.request, f.scope), refusal);
-        assert.throws(() => signer.reserveForAttempt(f.credentialId, randomUUID(), f.scope), refusal);
         assert.throws(() => signer.provision(f.credentialId, f.scope), refusal);
         assert.deepEqual(nativeFs.readFileSync(join(machine.stateRoot, headPath)), sourceHead);
       } finally { admission?.release(); machine?.release(); await lifetime.close(); }

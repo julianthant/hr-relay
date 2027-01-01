@@ -67,6 +67,26 @@ it("retries one failed person of a batch from the header and leaves the other al
   assert.equal(relay.stored.writeIntents(), 0);
 }, 180_000);
 
+it("shows the served launch reason when Queue Retry is refused without starting or writing", async () => {
+  const relay = await world.open("refuse-retry");
+  relay.breakUcpath();
+  const ids = await relay.startBatch("person-lookup",
+    [EXECUTOR_EID, "10800001"].map(emplId => ({ ...START_DIALOG_DEFAULTS, emplId })));
+  for (const id of ids) await relay.ends(id, "failed");
+  const runs = relay.stored.runs();
+  const starts = relay.stored.startOutcomes();
+  await relay.show(ids[0]);
+  await relay.press(runActions, /^Retry$/u);
+  const refusals = () => [...document.querySelectorAll('[data-slot="toast-title"]')].filter(title => title.textContent === "Oath Upload requires a dry run");
+  await relay.waitFor(() => refusals()[0], "the Retry refusal");
+  assert.equal(refusals().length, 1);
+  assert.deepEqual(relay.stored.runCommands(ids[0], "retry").map(command => command.state), ["rejected"]);
+  assert.deepEqual(relay.stored.runs(), runs);
+  assert.deepEqual(relay.stored.startOutcomes(), starts);
+  assert.equal(relay.stored.writeIntents(), 0);
+  assert.deepEqual(relay.stored.writeAttempts(), []);
+}, 180_000);
+
 it("withdraws batch Retry while the failed member stays open when the earlier save ends unresolved", async () => {
   const relay = await world.open();
   relay.ucpath.loseNextSubmit("not-landed");

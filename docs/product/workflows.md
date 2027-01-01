@@ -7,6 +7,7 @@ What a workflow is, which ones exist and how bigger workflows hand work to small
 | Workflow | What it does | Systems | Status |
 | --- | --- | --- | --- |
 | Person Lookup | Finds an employee by name or employee ID and reports whether they are active | UCPath, CRM | Running |
+| Process EID | Reads saved onboarding worksheets and reports missing employee IDs from exact transactions | UCPath | In review |
 | Search Smart HR Transactions | Reads one employee’s Smart HR transactions by exact T-number, status, action or start-date range | UCPath | In review |
 | Separations | Processes a separation request end to end: reads the request, checks timecards, files the termination, completes the request | Kuali, Kronos, UCPath | Running |
 | OnBase Document Lookup | Checks for Emergency Contact documents of that type by employee ID and reports whether retrieval proves an outcome | OnBase | In review |
@@ -39,6 +40,29 @@ automating.
 which workflows the dashboard offers. One more, Check in UCPath, is reachable only through the
 Assistant.
 
+## Process EID
+
+Choose onboarding worksheets saved in Spreadsheets, with Lived Name, Transaction Number and
+Employee ID mapped. Legal Name is optional. Relay supplies `roster` automatically and captures every
+data row in the selected worksheet order and retains its workbook version and stable row ID.
+
+Rows with an existing numeric employee ID or an invalid transaction number are skipped. Repeated
+transaction numbers fail their affected rows before UCPath opens. Each eligible row reads the exact
+UCPath transaction and compares its sole hire name against the lived and optional legal spelling.
+Each spelling needs at least two words containing letters. Spaces, tabs, line breaks and commas
+separate words. Hidden formatting characters do not split a word. Relay accepts initials such
+as J. but rejects a spelling with a digit or period inside a word. Apostrophe variants match,
+as do dashes, minus signs and hyphens.
+Anne-Marie Lee matches Anne Marie Lee when the full name agrees in order. Anne-Marie alone
+still counts as one word. A similar name or an ambiguous page leaves the ID blank. Pending IDs
+remain pending.
+
+Start reports the selected row count when it exceeds 6,249. The separate results workbook
+retains source row identities and explains blank IDs in the Reason column. For a failed lookup,
+open the row in Run details to see the cause. A recovered child produces a new results workbook
+and leaves the earlier one available. Retry keeps successful reads. Restart the batch to read a
+changed transaction again. Relay leaves UCPath and the source worksheets unchanged.
+
 ## A workflow is a declaration
 
 A workflow names its inputs, the graph of steps, the task each step calls and the outcomes it can
@@ -68,6 +92,7 @@ Queue as rows under it. A child never starts on its own. A parent must declare t
 
 | Parent | Delegates to |
 | --- | --- |
+| Process EID | one `process-eid-row` per eligible captured roster row |
 | Emergency Contact | `ocr`, then one `emergency-contact-member` per approved person |
 | `emergency-contact-member` | `onbase`, which files the page |
 | I-9 Check | `ocr`, then one `i9-check` per approved person |

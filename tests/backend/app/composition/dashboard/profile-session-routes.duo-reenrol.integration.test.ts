@@ -7,6 +7,8 @@ import { it, vi } from "vitest";
 import { z } from "zod";
 import { rebuildRuntimeIsolation } from "../../../../../src/backend/app/config/runtime-isolation.js";
 import * as storageCompose from "../../../../../src/backend/app/composition/profile-runtime.js";
+import { ProfileSessionRefusedError } from "../../../../../src/backend/profiles/profile-errors.js";
+import { profileProcessQuery } from "../../../../../src/backend/storage/maintenance/process-closure.js";
 import * as profileSession from "../../../../../src/backend/profiles/profile-session.js";
 import { createProfileRegistry } from "../../../../../src/backend/profiles/registry.js";
 import { RuntimeAdmission } from "../../../../../src/backend/storage/admission/admission.js";
@@ -171,7 +173,13 @@ it("refuses every Duo re-enrolment route without the session credential or the m
   } finally { await started.stop(); }
 });
 
-it("closes an open Duo re-enrolment on cancellation and before a non-macOS account deletion refusal", async () => {
+it("closes an open Duo re-enrolment on cancellation and before a supported deletion reaches a busy drain", async () => {
+  const drain = vi.fn<ReturnType<typeof storageCompose.composeProfileRuntime>["logout"]["drainForLogout"]>();
+  const compose = storageCompose.composeProfileRuntime;
+  using _profileFactory = vi.spyOn(storageCompose, "composeProfileRuntime").mockImplementation(input => {
+    const profile = compose(input);
+    return { ...profile, logout: { ...profile.logout, drainForLogout: drain } };
+  });
   const started = await boot();
   try {
     const { post, credential, state } = await signedIn(started.base);
@@ -189,19 +197,72 @@ it("closes an open Duo re-enrolment on cancellation and before a non-macOS accou
     assert.equal(again.profileId, state.profileId);
     const session = login.headers.get("x-relay-session") ?? undefined;
     assert.ok(session);
-    if (process.platform !== "darwin") {
-      const reopened = DuoReenrolStateSchema.parse(await (await post("/api/v1/profile/duo/reenrol/begin", {}, session)).json());
-      assert.equal((await post("/api/v1/profile/duo/reenrol/start", { operationId: reopened.operationId, method: "key" }, session)).status, 200);
-      const deletedResponse = await post("/api/v1/profile/delete-account", {
-        confirmed: true, expectedProfileId: again.profileId, expectedEpoch: again.epoch }, session);
-      const deleted = PublicProfileStateSchema.parse(await deletedResponse.json());
-      assert.equal(existsSync(join(started.f.machine.stateRoot, "machine", "operations", `${reopened.operationId}.json`)), false);
-      assert.deepEqual(deleted, { state: "refused", code: "PROFILE_ACCOUNT_DELETION_REFUSED" });
-      assert.deepEqual(erasureRecords(started.f.root), []);
-      const kept = started.f.machine.readProfileRegistry();
-      assert.deepEqual([kept.activeProfileId, kept.sessionGeneration], [again.profileId, again.epoch]);
-      assert.equal((await fetch(`${started.base}/api/v1/profile/state`, { headers: { "x-relay-session": session } })).status, 200);
-    }
+    const reopened = DuoReenrolStateSchema.parse(await (await post("/api/v1/profile/duo/reenrol/begin", {}, session)).json());
+    assert.equal((await post("/api/v1/profile/duo/reenrol/start", { operationId: reopened.operationId, method: "key" }, session)).status, 200);
+    const path = join(started.f.machine.stateRoot, "machine", "operations", `${reopened.operationId}.json`);
+    assert.equal(existsSync(path), true);
+    drain.mockImplementation(async () => {
+      assert.equal(existsSync(path), false);
+      throw new ProfileSessionRefusedError("PROFILE_LOGOUT_BLOCKED");
+    });
+    let openAtCheck = false;
+    using support = vi.spyOn(profileProcessQuery, "supported").mockImplementation(() => {
+      openAtCheck = existsSync(path);
+      return true;
+    });
+    const refused = await post("/api/v1/profile/delete-account", {
+      confirmed: true, expectedProfileId: again.profileId, expectedEpoch: again.epoch }, session);
+    assert.equal(support.mock.calls.length, 1);
+    assert.equal(openAtCheck, true);
+    assert.equal(drain.mock.calls.length, 1);
+    assert.equal(existsSync(path), false);
+    assert.deepEqual([refused.status, await refused.json()], [409, { state: "refused", code: "PROFILE_LOGOUT_BLOCKED" }]);
+    assert.deepEqual(erasureRecords(started.f.root), []);
+    const kept = started.f.machine.readProfileRegistry();
+    assert.deepEqual([kept.activeProfileId, kept.sessionGeneration], [again.profileId, again.epoch]);
+    assert.equal((await fetch(`${started.base}/api/v1/profile/state`, { headers: { "x-relay-session": session } })).status, 200);
+  } finally { await started.stop(); }
+});
+
+const refusalModes = process.platform === "darwin" ? ["simulated"] : ["current platform", "simulated"];
+
+it.each(refusalModes)("keeps the pending Duo attempt, browser and session intact when account deletion is unsupported (%s)", async mode => {
+  const provider = syntheticOnboardingDuo();
+  provider.browserState = () => ({ state: "open", generation: 1 });
+  const started = await boot(provider);
+  try {
+    const { post, credential, state } = await signedIn(started.base);
+    const opened = DuoReenrolStateSchema.parse(await (await post("/api/v1/profile/duo/reenrol/begin", {}, credential)).json());
+    const target = { operationId: opened.operationId };
+    const key = await post("/api/v1/profile/duo/reenrol/start", { ...target, method: "key" }, credential);
+    assert.equal(key.status, 200);
+    const pending = DuoReenrolStateSchema.parse(await key.json());
+    assert.equal(pending.methods.key.state, "pending");
+    assert.equal(pending.browser.state, "open");
+    const path = join(started.f.machine.stateRoot, "machine", "operations", `${opened.operationId}.json`);
+    const before = readFileSync(path);
+    const registry = started.f.machine.readProfileRegistry();
+    const readSession = () => fetch(`${started.base}/api/v1/profile/state`, { headers: { "x-relay-session": credential } });
+    const active = PublicProfileStateSchema.parse(await (await readSession()).json());
+    assert.equal(active.state, "active");
+    using cancel = vi.spyOn(provider, "cancel");
+    using close = vi.spyOn(provider, "closeBrowser");
+    if (mode === "current platform") assert.equal(profileProcessQuery.supported(), false);
+    using support = vi.spyOn(profileProcessQuery, "supported");
+    if (mode === "simulated") support.mockReturnValue(false);
+    const refused = await post("/api/v1/profile/delete-account", {
+      confirmed: true, expectedProfileId: state.profileId, expectedEpoch: state.epoch }, credential);
+    assert.deepEqual([refused.status, await refused.json()], [409, { state: "refused", code: "PROFILE_ACCOUNT_DELETION_REFUSED" }]);
+    assert.equal(support.mock.calls.length, process.platform === "win32" ? 0 : 1);
+    assert.deepEqual([cancel.mock.calls.length, close.mock.calls.length], [0, 0]);
+    assert.deepEqual(erasureRecords(started.f.root), []);
+    assert.deepEqual(readFileSync(path), before);
+    assert.deepEqual(started.f.machine.readProfileRegistry(), registry);
+    const read = await post("/api/v1/profile/duo/reenrol/read", target, credential);
+    assert.deepEqual(DuoReenrolStateSchema.parse(await read.json()), pending);
+    const kept = await readSession();
+    assert.equal(kept.status, 200);
+    assert.deepEqual(PublicProfileStateSchema.parse(await kept.json()), active);
   } finally { await started.stop(); }
 });
 
@@ -264,6 +325,7 @@ it("keeps the workspace open when closing a re-enrolment for erasure cannot prov
       assert.deepEqual(readFileSync(operation), held);
       assert.deepEqual(started.f.machine.readProfileRegistry(), registry);
     };
+    using support = vi.spyOn(profileProcessQuery, "supported").mockReturnValue(true);
     uncertain = true;
     const confirmation = { confirmed: true, expectedProfileId: state.profileId, expectedEpoch: state.epoch };
     for (const request of ["first", "repeat"]) {
@@ -274,6 +336,7 @@ it("keeps the workspace open when closing a re-enrolment for erasure cannot prov
       assert.ok(kept.state === "active");
       assert.deepEqual([kept.profileId, kept.epoch], [state.profileId, state.epoch]);
     }
+    assert.equal(support.mock.calls.length, 2);
     const reopened = await post("/api/v1/profile/duo/reenrol/reopen", { operationId: opened.operationId, generation: 0 }, credential);
     assert.equal(reopened.status, 200);
     const cancelled = await post("/api/v1/profile/duo/reenrol/cancel", { operationId: opened.operationId }, credential);
@@ -295,12 +358,14 @@ it("publishes no erase intent when the confirmed session changes while the re-en
     const { post, credential, state } = await signedIn(started.base);
     const opened = DuoReenrolStateSchema.parse(await (await post("/api/v1/profile/duo/reenrol/begin", {}, credential)).json());
     assert.equal((await post("/api/v1/profile/duo/reenrol/browser", { operationId: opened.operationId }, credential)).status, 200);
+    using support = vi.spyOn(profileProcessQuery, "supported").mockReturnValue(true);
     changeSession = () => {
       changeSession = () => {};
       createProfileRegistry(started.f.machine).advanceSession(state.profileId);
     };
     const refused = await post("/api/v1/profile/delete-account", { confirmed: true, expectedProfileId: state.profileId, expectedEpoch: state.epoch }, credential);
     assert.deepEqual([refused.status, await refused.json()], [409, { state: "refused", code: "PROFILE_SESSION_STALE" }]);
+    assert.equal(support.mock.calls.length, 1);
     const { activeProfileId, sessionGeneration } = started.f.machine.readProfileRegistry();
     assert.deepEqual([activeProfileId, sessionGeneration], [state.profileId, state.epoch + 1]);
     assert.deepEqual(erasureRecords(started.f.root), []);

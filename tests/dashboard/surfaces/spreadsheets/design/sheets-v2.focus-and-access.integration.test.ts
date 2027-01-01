@@ -88,6 +88,27 @@ it('consumes workbook-row Enter while leaving a nested button Enter alone', asyn
   assert.equal(document.activeElement === button('Spreadsheets'), true);
 });
 
+it('names the opening workbook beside the one Spreadsheets link and returns to its row', async () => {
+  const { client } = sheetsStoryServer();
+  const pending = Promise.withResolvers<Awaited<ReturnType<typeof client.workbookOpen>>>();
+  await render({ ...client, workbookOpen: () => pending.promise }, 'sample');
+  await enterRow();
+  const trail = host.querySelector('nav[aria-label="Breadcrumb"]');
+  assert.ok(trail);
+  assert.equal(trail.querySelector('[aria-current="page"]')?.textContent, 'Onboarding list.xlsx');
+  assert.equal(trail.querySelectorAll('button, a, [tabindex]').length, 1);
+  assert.equal(trail.querySelectorAll('svg').length, 1);
+  assert.ok(trail.querySelector('[data-slot="breadcrumb-separator"] svg'));
+  const link = trail.querySelector<HTMLButtonElement>('button');
+  assert.equal(link?.textContent, 'Spreadsheets');
+  assertElementIdentity(document.activeElement, link);
+  const repeat = new KeyboardEvent('keydown', { key: 'Enter', repeat: true, bubbles: true, cancelable: true });
+  await act(async () => { link?.dispatchEvent(repeat); });
+  assert.equal(repeat.defaultPrevented, true);
+  await click(link);
+  assertElementIdentity(document.activeElement, storyRow());
+});
+
 it('announces a safe open error, focuses Retry and returns to the row after recovery', async () => {
   const { client } = sheetsStoryServer();
   const cause = new DashboardClientError({ kind: 'http', status: 503, message: '/private/synthetic-workbook read failed' });
@@ -152,7 +173,7 @@ it('keeps worksheet selection and reads across access changes without dispatchin
   });
   assert.equal(button('Copy') === undefined, true);
   const copy = new KeyboardEvent('keydown', { key: 'c', ctrlKey: true, bubbles: true, cancelable: true });
-  await act(async () => { preview.dispatchEvent(copy); });
+  await act(async () => { cell.dispatchEvent(copy); });
   assert.equal(copy.defaultPrevented, false);
   await click(button('Spreadsheets'));
   assert.equal(host.querySelector('input[type="file"], button[aria-label^="Pin "], button[aria-label^="Unpin "], button[aria-label^="Add a tag"], a[href]') === null, true);
@@ -444,7 +465,7 @@ it('keeps a sample library readable from the start without sending writes', asyn
   });
   assert.equal(button('Copy') === undefined, true);
   const copy = new KeyboardEvent('keydown', { key: 'c', ctrlKey: true, bubbles: true, cancelable: true });
-  await act(async () => { preview.dispatchEvent(copy); });
+  await act(async () => { cell.dispatchEvent(copy); });
   assert.equal(copy.defaultPrevented, false);
   await click(button('Spreadsheets'));
   assert.equal(document.activeElement === storyRow(), true);

@@ -6,12 +6,11 @@ import { WorkbookReferenceWriteSchema } from "../../../src/models/processing/wor
 import { OnboardingCanonicalValueSchema } from "../../../src/models/workflows/onboarding/input.js";
 import { ONBOARDING_ROSTER_GATE_ID } from "../../../src/models/workflows/onboarding/roster.js";
 import { OnboardingResultSchema } from "../../../src/models/workflows/onboarding/result.js";
-import { compileWorkflow } from "../../../src/workflow-kit/workflow-definition.js";
-import { onboardingWorkflow } from "../../../src/workflows/onboarding/workflow.js";
+import { syntheticOnboarding } from "../../support/fixtures/onboarding-module.js";
 import { testRunService, testWorkerPorts } from "../../support/fixtures/run-lifecycle-fixtures.js";
 import { createOnboardingRunWorld } from "../../support/helpers/backend/onboarding-run-world.js";
 
-const descriptor = compileWorkflow(onboardingWorkflow).descriptor;
+const { descriptor } = syntheticOnboarding;
 const runWorld = createOnboardingRunWorld();
 const { fixture, executionFixture } = runWorld;
 afterAll(runWorld.close);
@@ -74,7 +73,7 @@ it("chooses one of two complete sources with the same row identity and never rep
   const worker = f.database.authority.workerSlots.list(descriptor.id).find(slot => slot.poolIndex === 1); assert.ok(worker);
   const claimed = ports.claimNext({ commandId: randomUUID(), workflow: descriptor.id, workerId: worker.workerId });
   assert.equal(claimed.state, "applied"); if (claimed.state !== "applied") throw new Error("claim refused");
-  const lifecycle = testRunService(f.database, f.clock), claim = { workerId: worker.workerId,
+  const lifecycle = testRunService(f.database, f.clock, descriptor), claim = { workerId: worker.workerId,
     claimGeneration: claimed.run.claimGeneration }, now = f.clock.now().toISOString();
   for (const state of ["validating", "running"] as const) {
     assert.equal(lifecycle.workerTransition({ commandId: randomUUID(), runId: queued.envelope.runId, claim,
@@ -119,7 +118,7 @@ it("resolves a person found in one of several sources and keeps a dry run from w
   const worker = dry.database.authority.workerSlots.list(descriptor.id).find(slot => slot.poolIndex === 1); assert.ok(worker);
   const claimed = ports.claimNext({ commandId: randomUUID(), workflow: descriptor.id, workerId: worker.workerId });
   assert.equal(claimed.state, "applied"); if (claimed.state !== "applied") throw new Error("claim refused");
-  const lifecycle = testRunService(dry.database, dry.clock), claim = { workerId: worker.workerId, claimGeneration: claimed.run.claimGeneration };
+  const lifecycle = testRunService(dry.database, dry.clock, descriptor), claim = { workerId: worker.workerId, claimGeneration: claimed.run.claimGeneration };
   const now = dry.clock.now().toISOString();
   for (const state of ["validating", "running"] as const) {
     assert.equal(lifecycle.workerTransition({ commandId: randomUUID(), runId: queued.envelope.runId, claim,

@@ -54,6 +54,8 @@ type StepInput = {
   runTerminal: boolean;
   runCancelled: boolean;
   replaySource: (nodeId: string) => { attempt: number; claimGeneration?: number } | undefined;
+  childWait: StepInput["timeline"][number] | undefined;
+  cancelling: boolean;
   wait: DelegationWaitState | null | undefined;
   typed: ReadonlyMap<string, TypedStepView>;
   referenceReviews: ReadonlySet<string>;
@@ -173,12 +175,19 @@ function stepMembers(category: StepInput["timeline"][number], members: Member[])
 
 export function buildTimelineSteps(input: StepInput): TimelineStepWire[] {
   const { runTerminal, runCancelled, wait, typed, referenceReviews } = input;
+  const owner = input.childWait;
+  const cancelling = input.cancelling && wait != null ? input.timeline.filter(category =>
+    category.key === wait.nodeId || category.nodes.some(node => node.id === wait.nodeId)) : [];
   const memberOf = memberReader(input);
+  let needsCancellationFallback = runCancelled;
   const steps = input.timeline.flatMap((category) => {
     const members = category.nodes.map(memberOf).filter(member =>
       referenceComparisonForGate(member.nodeId) === undefined
       || referenceReviews.has(member.nodeId) || member.state === "skipped");
     if (members.length === 0) return [];
+    if (needsCancellationFallback && members.some(member => member.state === "cancelled")) {
+      needsCancellationFallback = false;
+    }
     const measured = members.filter((member) => member.durationMs !== undefined);
     const totalMs = measured.reduce((sum, member) => sum + (member.durationMs ?? 0), 0);
     const maxExecutions = Math.max(...members.map((member) => member.executions));
@@ -186,7 +195,8 @@ export function buildTimelineSteps(input: StepInput): TimelineStepWire[] {
       key: category.key,
       label: category.label,
       ...(category.system === undefined ? {} : { system: category.system }),
-      state: wait != null && (category.key === wait.nodeId || category.nodes.some(node => node.id === wait.nodeId))
+      ...(category === owner ? { childWait: true } : {}),
+      state: wait != null && (category === owner || cancelling.includes(category))
         ? wait.state === "blocked" ? "blocked" : "active" : foldCategoryState(members.map((member) => member.state), runTerminal),
       ...(measured.length > 0 ? { durationSec: Math.round(totalMs / 1000) } : {}),
       ...(maxExecutions >= 2 ? { executions: maxExecutions } : {}),
@@ -194,8 +204,8 @@ export function buildTimelineSteps(input: StepInput): TimelineStepWire[] {
       ...(category.key === undefined || members.every(member => member.notRunReason === "required-evidence-unavailable") ? {} : typed.get(category.key)),
     })];
   });
-  if (runCancelled) {
-    const unfinished = steps.find(step => ["pending", "active", "blocked", "cancelled"].includes(step.state));
+  if (needsCancellationFallback && !steps.some(step => step.state === "cancelled")) {
+    const unfinished = steps.find(step => ["pending", "active", "blocked"].includes(step.state));
     if (unfinished !== undefined) unfinished.state = "cancelled";
   }
   return steps;

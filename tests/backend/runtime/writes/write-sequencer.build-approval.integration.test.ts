@@ -101,7 +101,9 @@ describe("write sequencer — a write is approved under one build", () => {
     build.id = BUILD_Y;
     await assert.rejects(h.execute(contextFor(run, claim)), (error: unknown) => error instanceof TaskError && error.code === "WRITE_BUILD_CHANGED");
     assert.deepEqual(effects(h.world.events), []);
-    const service = new RunRecordService({ database: h.database, clock: h.clock, ids: h.ids, publishQueued: () => undefined });
+    const service = new RunRecordService({
+      resolveDescriptor: id => id === writeFixtureDescriptor.id ? writeFixtureDescriptor : undefined,
+      database: h.database, clock: h.clock, ids: h.ids, publishQueued: () => undefined });
     const endedAt = h.clock.now().toISOString();
     const requested = service.transition({
       commandId: randomUUID(), runId: run.envelope.runId, expectedVersion: run.version,
@@ -139,7 +141,9 @@ describe("write sequencer — a write is approved under one build", () => {
     assert.ok(parent);
     assert.equal(parent.envelope.buildId, BUILD_X);
     build.id = BUILD_Y;
-    const service = new RunRecordService({ database: h.database, clock: h.clock, ids: h.ids, publishQueued: () => undefined });
+    const service = new RunRecordService({
+      resolveDescriptor: id => id === writeFixtureDescriptor.id ? writeFixtureDescriptor : undefined,
+      database: h.database, clock: h.clock, ids: h.ids, publishQueued: () => undefined });
     const created = service.create({
       commandId: randomUUID(), code: "wf", matchKey: "child-member", workflow: parent.envelope.workflow,
       descriptorVersion: parent.envelope.descriptorVersion, contractFingerprint: parent.envelope.contractFingerprint,

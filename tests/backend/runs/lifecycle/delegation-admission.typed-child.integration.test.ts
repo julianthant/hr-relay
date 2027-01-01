@@ -14,7 +14,7 @@ import type { StepManualDeclaration } from "../../../../src/models/workflow/step
 import { EidSchema, WorkflowIdSchema } from "../../../../src/rules/identity/ids.js";
 import { defineWorkflowRole } from "../../../../src/workflow-kit/validation/module-role.js";
 import { compileWorkflow, composeWorkflowModule, defineWorkflow } from "../../../../src/workflow-kit/workflow-definition.js";
-import { bindWorkflowDelegationTargets } from "../../../../src/workflow-kit/workflow.js";
+import { bindWorkflowDelegationTargets, workflowDelegatedDescriptor } from "../../../../src/workflow-kit/workflow.js";
 import { Plan1CanonicalInput, Plan1Input, Plan1Output, plan1Contract, plan1Stores } from "../../../support/fixtures/plan1-operation-workflows.js";
 import { canonicalChildExecution } from "../../../support/helpers/backend/canonical-child-execution.js";
 import { createRunExecutorTestWorld } from "../../../support/helpers/backend/run-executor-world.js";
@@ -35,8 +35,6 @@ const READ_TYPED: StepManualDeclaration = {
 };
 const FINISH_MANUALLY = { off: "manual", form: { fields: [] }, produces: {}, skips: ["finish"] } satisfies StepManualDeclaration;
 
-/** The child reads then finishes; the parent releases one member, two for mode "repeat", and an ok and a failing one for "confirmed". */
-/** `evolved` is version 2 of the child and parent: the child's result gains an optional field. */
 function workflows(nested = false, evolved = false, finishManual?: StepManualDeclaration, exposeChild = true) {
   const version = evolved ? 2 : 1, Result = evolved ? Plan1Output.extend({ note: z.string().optional() }) : Plan1Output;
   const leaf = compileWorkflow(defineWorkflow({ ...common, id: "fixture-typed-child-leaf", code: "ftl", steps: ({ task, result }) => {
@@ -104,11 +102,11 @@ async function harness(nested = false, finishManual?: StepManualDeclaration) {
     return response.snapshot;
   };
   return { database, path, execution, parent: parent.descriptor, child: modules[0]?.descriptor, rerun,
+    resolveDescriptor: (id: string) => resolve(id),
     useAdmissionDescriptors: (manual: StepManualDeclaration, exposeChild: boolean) => {
       const updated = workflows(nested, false, manual, exposeChild);
       assert.equal(updated.parent.descriptor.contractFingerprint, parent.descriptor.contractFingerprint);
-      resolve = id => id === parent.descriptor.id && exposeChild ? parent.descriptor
-        : updated.modules.find(module => module.descriptor.id === id)?.descriptor;
+      resolve = id => updated.modules.find(module => module.descriptor.id === id)?.descriptor;
     },
   };
 }
@@ -151,11 +149,15 @@ const admissionRefusals: readonly { reason: string; stepOmissions?: typeof TYPED
   { reason: "unexposed child step", manual: FINISH_MANUALLY, exposeChild: false },
 ];
 it.each(admissionRefusals)("refuses admission before creating any of several children when the omission has $reason", async ({ stepOmissions, manual, exposeChild }) => {
-  const { database, execution, parent, useAdmissionDescriptors } = await harness(false, FINISH_MANUALLY);
+  const { database, execution, parent, useAdmissionDescriptors, resolveDescriptor } = await harness(false, FINISH_MANUALLY);
   const root = execution.start(parent, { emplId: "10800000", text: "same", mode: "repeat" },
     { dryRun: false, selectedStepKeys: ["members"], stepOmissions: stepOmissions ?? [{ workflow: CHILD, step: "finish", facts: {} }] });
-  // Start validates the authored rows. Exercise admission's own checks against the retained selection.
   if (manual !== undefined) useAdmissionDescriptors(manual, exposeChild ?? true);
+  const admissionParent = resolveDescriptor(parent.id);
+  const admissionChild = resolveDescriptor(CHILD);
+  assert.ok(admissionParent);
+  assert.ok(admissionChild);
+  assert.equal(workflowDelegatedDescriptor(admissionParent, CHILD) === admissionChild, true);
   const { run } = await execution.execute(root, world.SIGNAL);
   assert.partialDeepStrictEqual(run?.lifecycle, { state: "terminal", outcome: "failed" });
   const [failure] = database.authority.failures.listByRun(root.envelope.runId);

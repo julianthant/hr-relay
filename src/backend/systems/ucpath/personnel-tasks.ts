@@ -1,3 +1,4 @@
+import { readJobSummaryTask } from "./tasks/read-job-summary.js";
 import { readEmergencyContactsTask } from "./tasks/read-emergency-contacts.js";
 import { readContactsWithOtherPhonesTask } from "./tasks/read-contacts-with-other-phones.js";
 import { stageEmergencyContactTask } from "./tasks/stage-emergency-contact.js";
@@ -18,6 +19,7 @@ import { matchPayPathWorkStudyTask } from "./tasks/match-paypath-work-study.js";
 import { verifyPayPathWorkStudyTask } from "./tasks/verify-paypath-work-study.js";
 
 export const personnelTasks = Object.freeze({
+  readJobSummary: readJobSummaryTask,
   readContactsWithOtherPhones: readContactsWithOtherPhonesTask,
   readEmergencyContacts: readEmergencyContactsTask, stageEmergencyContact: stageEmergencyContactTask,
   probeEmergencyContact: probeEmergencyContactTask, verifyEmergencyContact: verifyEmergencyContactTask, saveEmergencyContact: saveEmergencyContactTask,

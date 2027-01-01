@@ -14,7 +14,6 @@ import { type OfflineMaintenanceOperation } from "../../admission/lifetime-lock.
 import type { FixedLayoutActivation } from "../../maintenance/fixed-layout.js";
 import { applyStoppedLogAppends, initializeLogDatabases } from "../log-database-maintenance.js";
 import { systemClock, type Clock } from "../../../../rules/time/clock.js";
-import type { VerifiedBackup } from "../backup-service.js";
 import { CURRENT_AUTHORITY_SCHEMA_VERSION } from "../migrations.js";
 import { AuthorityDatabaseOptionsSchema } from "../authority-connection.js";
 import { inspectNativeAuthority } from "../authority-inspection.js";
@@ -101,8 +100,8 @@ function stoppedWithProfileOnboardingTimeline(access: StoppedOpenAccess, admissi
   applyStoppedLogAppends(path, admission.stateRoot, mutations);
 }
 
-function stoppedConvertStartupUpgradeLogout(access: StoppedOpenAccess, admission: RuntimeAdmission, operation: LogoutOperation, verifyBackup: (admission: RuntimeAdmission, path: string) => VerifiedBackup): LogoutOperation | undefined {
-  return convertStartupUpgradeLogout(admission, operation, verifyBackup, (path, clock) => {
+function stoppedConvertStartupUpgradeLogout(access: StoppedOpenAccess, admission: RuntimeAdmission, operation: LogoutOperation): LogoutOperation | undefined {
+  return convertStartupUpgradeLogout(admission, operation, (path, clock) => {
     const resource = access.open(admission, { path, busyTimeoutMs: 250,
       migrationOwner: "startup-layout-continuation", openMode: "storage-doctor-read-only-no-migrate" }, { clock, purpose: "stopped-layout-source" });
     return {

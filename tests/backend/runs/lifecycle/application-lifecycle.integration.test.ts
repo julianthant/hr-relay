@@ -1,3 +1,4 @@
+import { seedHistoricalRun } from "../../../support/fixtures/historical-run.js";
 import { closeParkedWriteFixtures, closeParkedWriteProfiles, fixture as parkedFixture, positive } from "./run-record-service.parked-write-fixture.js";
 import { AuthorityDatabase } from "../../../support/helpers/synthetic-storage-admission.js";
 import { createReadModel } from "../../../../src/backend/storage/sqlite/read-model/read-model.js";
@@ -363,7 +364,7 @@ it("withdraws every pending pause and ends the quit when the operator resumes al
 it("withholds Pause all and quit while an active run's workflow is missing from this build", async () => {
   const f = await settingsFixture(); cleanups.push(f.close);
   const current = f.create({ matchKey: "current" });
-  const retired = f.create({ matchKey: "retired", workflow: "retired-workflow" });
+  const retired = seedHistoricalRun(f.database, f.clock, f.request({ matchKey: "retired", workflow: "retired-workflow" }));
   const lifecycle = (registered: (workflowId: string) => boolean) => {
     const read = createApplicationLifecycle({ database: f.database, model: lifecycleModel(f.database), workflowRegistered: registered, requestQuit() {}, onFailure: error => { throw error; } });
     cleanups.push(read.dispose);

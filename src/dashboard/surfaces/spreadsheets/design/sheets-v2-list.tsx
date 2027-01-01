@@ -39,7 +39,7 @@ export function SheetRow({ sheet, actions }: { sheet: Sheet; actions: RowActions
     className={`${COLS} sv2-row cursor-pointer ds-text-ui`}>
     <div className="min-w-0">
       <Tooltip content={sheet.name} whenCut variant="wrap"><div className="sv2-row-title truncate font-medium">{sheet.run
-        ? <button type="button" className="max-w-full truncate bg-transparent p-0 text-left hover:underline" aria-label={`${sheet.name}, open run logs`}
+        ? <button type="button" className="max-w-full truncate bg-transparent p-0 text-left hover:underline" aria-label={`Open run for ${sheet.name}`}
           onClick={event => { stop(event); actions.logs(sheet); }}>{sheet.name}</button> : sheet.name}</div></Tooltip>
       <div className="sv2-row-desc truncate tabular-nums text-ui-muted"><span>Updated {stamp(sheet.updatedAt)}</span></div>
     </div>

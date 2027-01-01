@@ -1,5 +1,17 @@
 import { expect, it } from "vitest";
-import { speedOptions, speedReport, speedRow, speedTargets } from "../../../scripts/bench/speed-profile-report.js";
+import { requireOperatorTerminal, speedOptions, speedReport, speedRow, speedTargets } from "../../../scripts/bench/speed-profile-report.js";
+
+it.each([
+  ["linux", undefined, true, "speed-profile-macos-required"],
+  ["darwin", "true", true, "speed-profile-operator-required"],
+  ["darwin", undefined, undefined, "speed-profile-operator-required"],
+] as const)("refuses a speed profile on %s with CI=%s and terminal=%s", (platform, ci, interactive, reason) => {
+  expect(() => requireOperatorTerminal(platform, ci, interactive)).toThrow(reason);
+});
+
+it("allows an interactive Mac operator outside CI", () => {
+  expect(() => requireOperatorTerminal("darwin", undefined, true)).not.toThrow();
+});
 
 it("defaults to the bundle and a private Development clone", () => {
   expect(speedOptions([])).toMatchObject({ packaged: false, mode: { kind: "copy", profile: "development" } });

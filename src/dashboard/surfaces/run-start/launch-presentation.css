@@ -30,7 +30,13 @@ div.launch-dialog[data-size="lg"][data-band] > footer { @apply items-start borde
 .launch-dialog > footer > span { @apply flex h-8 items-center; }
 .launch-dialog > footer > span:first-child { @apply whitespace-normal; }
 .launch-dialog > footer > span:first-child,
-.launch-dialog > footer > span:first-child span:not(.text-ui-danger) { @apply font-ui text-[12px] leading-4 text-ui-muted; }
+.launch-dialog > footer > span:first-child > span:not(.text-ui-danger) { @apply font-ui text-[12px] leading-4 text-ui-muted; }
+
+.launch-dialog > footer > span:first-child:has([data-notice]) { @apply h-10 -mt-1 overflow-visible; }
+.launch-dialog footer [data-notice] { @apply w-full px-2 py-0 leading-4; }
+.launch-dialog footer [data-notice] > div { @apply min-h-8 items-center; }
+.launch-dialog footer [data-notice] > div > div:nth-child(2):not(:has(.ds-focus)) { @apply max-h-9 overflow-y-auto; }
+.launch-dialog footer [id]:has(> [data-notice]) { @apply w-full; }
 
 .launch-design .launch-stagebar {
   @apply flex h-12 shrink-0 items-center gap-1 border-b border-ui-stroke px-3;
@@ -51,7 +57,6 @@ div.launch-dialog[data-size="lg"][data-band] > footer { @apply items-start borde
 .launch-dialog .launch-section-head > div { @apply flex items-baseline justify-between gap-3; }
 .launch-dialog .launch-section-head :is(h3, h4) { @apply m-0 text-[14px] font-medium leading-5 text-ui-primary; }
 .launch-dialog .launch-section-head > div > span { @apply text-[13px] text-ui-muted; }
-.launch-dialog .launch-content > section { @apply gap-1; }
 .launch-dialog .launch-form-sections { gap: var(--ds-space-body-section-gap); }
 .launch-dialog .launch-content .ds-body-scope { max-width: none; flex-shrink: 0; }
 .launch-dialog .launch-content > * { flex-shrink: 0; }

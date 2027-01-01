@@ -145,6 +145,7 @@ function refusedPreview(surface: InputRunSurface, text: string, draft: TypedInpu
 }
 
 export function previewRunInput(surface: InputRunSurface, text: string, draft: TypedInputDraft = {}, sourceInput?: JsonValue): RunInputPreview {
+  if (surface.worksheetInput !== undefined) return previewRecordInput(surface, surface.worksheetInput);
   const { entryParser } = inputParser(surface, draft);
   const input = sourceInput === undefined && entryParser?.split.kind === "delimited" && entryParser.rules.some(rule => rule.emit === "name")
     ? searchList(text, entryParser.split.delimiters[0]) : text;

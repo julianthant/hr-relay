@@ -1,5 +1,6 @@
 import { deliverSettlementDiagnostic, flushSettlementDiagnostics } from "./settlement-diagnostics.js";
 import { authenticateDelegationRetryPause, delegationAccountingExecution } from "../../storage/sqlite/delegation-retry-authority.js";
+import { WorkerLogChannelError } from "../../storage/events/log-mutations.js";
 import { RunContinuationRefusedError } from "../../storage/sqlite/run-continuation.js";
 import { canonicalJsonStringify } from "../../../rules/validation/canonical-json.js";
 import { pendingInterruptOf } from "../../../rules/runs/run-interrupt.js";
@@ -174,16 +175,17 @@ export async function executeClaimedRun(
   const base = executionBase(deps, input);
   const { getRun, instant } = base;
   const hold = prerequisiteHold(base);
+  const holdStopped = hold && (() => hold(undefined, true));
   const terminalizeAsFailure: RunExecutionContext["terminalizeAsFailure"] = failure => hold?.(failure) ?? terminalize(base, failure);
-  const context: RunExecutionContext = { ...base, terminalizeAsFailure, boundInputIdentity, labelOf };
+  const context: RunExecutionContext = { ...base, transitionTo: base.transitionFor(hold !== undefined), terminalizeAsFailure, boundInputIdentity, labelOf };
   try {
     return await interpret(context, base);
   } catch (error) {
-    const interrupted = await handleInterruption(base, error, () => hold?.(undefined, true));
+    const interrupted = await handleInterruption(base, error, holdStopped);
     if (interrupted.state === "handled") return interrupted.outcome;
     const failure = interrupted.failure;
     if (!(failure instanceof RunContinuationRefusedError)) {
-      const restored = hold?.();
+      const restored = failure instanceof WorkerLogChannelError ? undefined : hold?.();
       if (restored !== undefined) return restored;
       throw failure;
     }
@@ -192,7 +194,7 @@ export async function executeClaimedRun(
         run: getRun(), failureId: deps.ids.uuid(), code: failure.code, problems: [failure.message], occurredAt: instant(),
       }));
     } catch (terminalFailure) {
-      const terminal = await handleInterruption(base, terminalFailure, () => hold?.(undefined, true));
+      const terminal = await handleInterruption(base, terminalFailure, holdStopped);
       if (terminal.state === "handled") return terminal.outcome;
       throw terminal.failure;
     }

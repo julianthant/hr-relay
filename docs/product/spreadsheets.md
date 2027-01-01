@@ -24,26 +24,30 @@ Choose dates, a workflow and a result. The dates dropdown offers today, yesterda
 the last 30 days, this month, last month and Custom date. Custom date shows a Start and an End field
 on the line under the toolbar: type a date or pick one day from the field's calendar. Choose up to
 31 days through today in Pacific time. Records reads when a date is finished: on leaving the field,
-on Enter or on picking a day. A day the month does not have empties the field and is not read. A
-date Relay cannot use leaves the last result in place and says why.
+on Enter or on picking a day. A day the month does not have empties the field and is not read. Rows
+from the earlier dates are hidden as soon as a date is edited. A date Relay cannot use shows no rows and
+says why.
 
 The same line shows, at its right end, the number of records and the number of distinct identified
 people. When some records are not fully identified, select that count to see how many are
 unidentified, restricted, from older evidence or not verified. Each row says why a person's name is
 unavailable.
 
+Any change to the search, dates, workflow, result or page shows loading until its records arrive. Earlier
+records never stand in for them.
+
 Search finds records by any words of the person's name, in any order, without regard to accents or
 capitals. A whole employee ID finds the records Relay has proven for that ID. Search covers every record of the
 chosen dates, not only the page on screen; the counts, the pages and Export follow it. Select x or press Escape to
-clear it. Relay keeps the text in memory only, so it is there again when you come back from Logs and
+clear it. Relay keeps the text in memory only, so it is there again when you come back from a run and
 gone after a reload.
 
 Records of all workflows stand in one list, newest first, and every row names its person. Time is
 when the record started, with the date when several days are chosen. Select a row for its evidence, to open the
-run in Logs or to copy the run ID. The evidence of a Separations record names the employment record
+run or to copy the run ID. The evidence of a Separations record names the employment record
 number and that of a Work-Study record the position number, with leading zeros; other workflows have no job. Back returns to the same Records filters, even if the Pacific date has changed. Opening
 Records from Settings or Search starts from today again. An
-unreadable-run alert gives the short run ID and the workflow label when available, and Open Logs opens
+unreadable-run alert gives the short run ID and the workflow label when available, and Open run opens
 that run. If Records changes while you page or export, choose Refresh before trying again.
 
 Export offers Excel or CSV for the chosen dates or for the workbook. If no workflow is chosen, the

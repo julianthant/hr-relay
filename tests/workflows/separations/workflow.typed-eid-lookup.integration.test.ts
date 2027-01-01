@@ -30,7 +30,7 @@ import { separationsDescriptor } from "../../support/helpers/registered-workflow
 
 const CHECKED = "10833507";
 const NAME_SEARCH = "10800001";
-const TYPED = "10800002";
+const TYPED = "10873698";
 
 const disposers: (() => Promise<void>)[] = [];
 afterEach(async () => { for (const dispose of disposers.splice(0).reverse()) await dispose(); });
@@ -91,6 +91,8 @@ async function failRun(h: Harness, queued: RunRecord, eid: string, outcome: Outc
       : { state: "subject-mismatch", observedEid: CHECKED, expectedEid: emplId } } };
   const error = await (task.impl as { run: (input: unknown) => Promise<unknown> }).run({ input, ctx }).then(() => undefined, (thrown: unknown) => thrown);
   assert.ok(error instanceof Error && error.message.includes(`••••${eid.slice(-4)}`) && !error.message.includes(eid), String(error));
+  assert.doesNotMatch(error.message, /\b10\d{6}\b/u);
+  if (outcome === "other-person-opened") assert.match(error.message, /EID ••••3507 while the run asked for/u);
   const failure = buildNodeFailureRecord({ run, failureId: h.ids.uuid(), nodeId: NodeIdSchema.parse(nodeId), taskId: task.contract.id,
     error, occurredAt: now, writes: [] });
   const terminal = h.lifecycle.terminalize({ kind: "failure", commandId: h.ids.uuid(),
@@ -148,6 +150,9 @@ it.each<Readonly<{ outcome: Outcome; code: string; prefilled: boolean }>>([
   assert.ok(replacement);
   assert.equal((replacement.input.parsed.value as Record<string, unknown>).operatorEmployeeId, TYPED);
   const failure = await failRun(h, replacement, TYPED, outcome);
+  assert.match(failure.summary, /••••3698/u);
+  assert.doesNotMatch(failure.summary, /\b10\d{6}\b/u);
+  if (outcome === "other-person-opened") assert.match(failure.summary, /EID ••••3507 while the run asked for/u);
 
   const sourceServed = servedRun(served(), source.envelope.runId);
   const replacementServed = servedRun(served(), replacement.envelope.runId);

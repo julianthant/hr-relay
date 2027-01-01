@@ -1,3 +1,5 @@
+import { hasHeldWriteRecheckEvidence, launchHeld, queuedWriteRecheck } from "./held-write-recheck.js";
+import type { RunRecordServiceDependencies } from "./run-record-service.js";
 import { runClaim, type RunRecord } from "../../../models/run/record.js";
 import { descriptorRuntimeNodes, type AnyWorkflowDescriptor } from "../../../workflow-kit/workflow.js";
 import { canonicalJsonStringify } from "../../../rules/validation/canonical-json.js";
@@ -31,6 +33,17 @@ function assertDispatchEdge(node: Extract<ReturnType<typeof descriptorRuntimeNod
     || node.join !== manifest.join || canonicalJsonStringify(node.policy) !== canonicalJsonStringify(manifest.policy)
     || deriveSchemaHash(node.target.input, "input") !== invocation.target.inputSchemaHash
     || deriveSchemaHash(node.target.result, "output") !== invocation.target.resultSchemaHash) throw new Error("delegation-dispatch-definition-mismatch");
+}
+
+export function claimCandidateEligible(repositories: AuthorityRepositories, run: RunRecord, home: string, dependencies: RunRecordServiceDependencies): boolean {
+  if (!delegatedCandidateEligible(repositories, run, home, dependencies.resolveDescriptor)) return false;
+  if (run.cancelRequested === true || recordedFailure(repositories, run) !== undefined) return true;
+  if (launchHeld(run, dependencies)) return hasHeldWriteRecheckEvidence(repositories, run, dependencies.resolveDescriptor?.(run.envelope.workflow));
+  if (!queuedWriteRecheck(repositories, run)) return true;
+  const interrupted = run.lifecycle.state === "queued" && run.lifecycle.requeuedFrom === "recovery"
+    || repositories.writeIntents.listByRun(run.envelope.runId).some(intent =>
+      intent.status === "parked" && intent.recheck !== undefined && intent.recheck.expectedRunVersion + 1 !== run.version);
+  return !interrupted || hasHeldWriteRecheckEvidence(repositories, run, dependencies.resolveDescriptor?.(run.envelope.workflow));
 }
 
 export function delegatedCandidateEligible(repositories: AuthorityRepositories, candidate: RunRecord, homeWorkflow: string,

@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import { afterEach, describe, it } from "vitest";
 import type { z } from "zod";
 import { buildRunDetail, buildRunSection, type RunDetailQueryDeps } from "../../../../src/backend/runs/queries/run-detail.js";
+import { TimelineStepWireSchema } from "../../../../src/models/dashboard/run-detail.js";
 import { RunRecordSchema, type RunRecord } from "../../../../src/models/run/record.js";
 import type { RerunSourceSchema } from "../../../../src/models/run/rerun.js";
 import type { StepOmissionEntry } from "../../../../src/models/workflow/step-omission.js";
@@ -195,6 +196,11 @@ describe("run detail of a run started with typed values", () => {
     ]);
     const typed = JSON.stringify(detail.timeline.steps?.map((step) => [step.typedValues, step.usesTyped]));
     assert.equal(typed.includes(PROTECTED_EID), false);
+    const step = detail.timeline.steps?.find(entry => entry.key === TIMECARD);
+    assert.ok(step?.typedValues);
+    const fields = step.typedValues.fields.map(field =>
+      "withheld" in field ? { ...field, value: PROTECTED_EID } : field);
+    assert.equal(TimelineStepWireSchema.safeParse({ ...step, typedValues: { ...step.typedValues, fields } }).success, false);
   });
 
   it("serves a run with nothing typed exactly as it does without the typed projection", async () => {

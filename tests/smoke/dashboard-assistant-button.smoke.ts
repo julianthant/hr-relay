@@ -139,6 +139,24 @@ test("the assistant button keeps its place on Spreadsheets, clear of the last ro
   await expect(page.locator(LAUNCHER)).toHaveCount(0);
 });
 
+for (const width of [1024, 1120]) {
+  test(`the last spreadsheet row stops just above the assistant button in a ${String(width)}px window`, async ({ dashboard, page, seeded }) => {
+    await page.setViewportSize({ width, height: 720 });
+    const names = Array.from({ length: SHEETS }, (_, index) => `Clearance roster ${String(index)}`);
+    for (const name of names) await seedWorkbook(page, seeded.baseUrl, { name, csv: "Employee ID,Name\nS0,Sample 0" });
+    await dashboard.open();
+    await dashboard.openDataPage("Spreadsheets");
+    await expect(page.locator(".sv2-row")).toHaveCount(SHEETS);
+    const content = page.locator(".settings-content");
+    await content.evaluate(element => { element.scrollTop = element.scrollHeight; });
+    expect(await content.evaluate(element => element.scrollTop), "the list is longer than the window").toBeGreaterThan(0);
+    const row = await boxOf(page, ".sv2-row >> nth=-1");
+    const gap = (await boxOf(page, LAUNCHER)).y - row.y - row.height;
+    expect(gap, "the button covers no part of the row").toBeGreaterThanOrEqual(0);
+    expect(gap, "the list ends without a blank band").toBeLessThanOrEqual(16);
+  });
+}
+
 async function checkSheet(page: Page, panel: Awaited<ReturnType<typeof boxOf>>, formulas: boolean) {
   const grid = page.getByRole("region", { name: "Worksheet cells" });
   await expect(grid).toBeVisible();

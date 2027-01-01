@@ -1,5 +1,5 @@
 import type { GateSourceRuntime } from "../../../../src/backend/runtime/gates/gate-source-runtime.js";
-import { eligibilityRead, sourceBoundReadStores } from "../../fixtures/source-bound-read-fixtures.js";
+import { eligibilityRead, retryingRead, sourceBoundReadStores } from "../../fixtures/source-bound-read-fixtures.js";
 import { defineTaskStoreRegistry } from "../../../../src/workflow-kit/task-registry.js";
 import { unusedWorkerPool } from "./unused-worker-pool.js";
 import { resolveConfigWithProvenance } from "../../../../src/backend/app/config/resolve.js";
@@ -39,6 +39,7 @@ import { OfflineAuthorityRestoreService } from "../../../../src/backend/storage/
 import { registerBoundFixtureWorker } from "../synthetic-database-admission.js";
 
 interface RoundTrip {
+  readonly stores: ReturnType<typeof defineTaskStoreRegistry>;
   readonly profile: Awaited<ReturnType<typeof createBoundProfileFixture>>;
   readonly database: AuthorityDatabase;
   readonly clock: TestClock;
@@ -47,7 +48,7 @@ interface RoundTrip {
   readonly scheduler: ManualScheduler;
   readonly enqueue: (runId?: string, attempt?: number, stepOmissions?: StepOmissions, dryRun?: boolean) => void;
   readonly park: (failCommit?: boolean, sessionId?: string) => Promise<WorkerLoopReport>;
-  readonly resume: (gateSources?: GateSourceRuntime, flushDiagnostics?: () => Promise<void>, beforeFence?: () => Promise<void>) => Promise<WorkerLoopReport>;
+  readonly resume: (gateSources?: GateSourceRuntime, flushDiagnostics?: () => Promise<void>, beforeFence?: () => Promise<void>, stopSignal?: AbortSignal) => Promise<WorkerLoopReport>;
   readonly restart: (updated?: typeof writeFixtureDescriptor) => { database: AuthorityDatabase; resume: (gateSources?: GateSourceRuntime) => Promise<WorkerLoopReport> };
   readonly restoreBackup: () => Promise<{ database: AuthorityDatabase; resume: () => Promise<WorkerLoopReport> }>;
   readonly logs: ReturnType<typeof recordingLogger>["entries"];
@@ -181,8 +182,9 @@ function prepareWorker({ database, clock, profile, active }: Awaited<ReturnType<
   resolutionDescriptor: AnyWorkflowDescriptor, resolutionHooks?: WriteSequencerHooks, commit?: Parameters<typeof buildWriteFixtureRegistry>[1]) {
   const world = createWriteFixtureWorld();
   const writes = buildWriteFixtureRegistry(world, commit);
-  const reads = sourceBoundReadStores(world, undefined, undefined, eligibilityRead);
-  const stores = descriptorRuntimeNodes(resolutionDescriptor).some(node => node.kind === "task" && node.uses === eligibilityRead)
+  const contract = descriptorRuntimeNodes(resolutionDescriptor).some(node => node.kind === "task" && node.uses === retryingRead) ? retryingRead : eligibilityRead;
+  const reads = sourceBoundReadStores(world, undefined, undefined, contract);
+  const stores = descriptorRuntimeNodes(resolutionDescriptor).some(node => node.kind === "task" && node.uses === contract)
     ? defineTaskStoreRegistry([...reads.stores, ...writes.stores], {
       scenarioIds: [...reads.corpus.scenarioIds, ...writes.corpus.scenarioIds], tasks: [...reads.corpus.tasks, ...writes.corpus.tasks],
     }) : writes;
@@ -192,23 +194,21 @@ function prepareWorker({ database, clock, profile, active }: Awaited<ReturnType<
   const { log, entries: logs } = recordingLogger();
   const recorded = recordingEmitter(), emitter = recorded.emitter;
 
+  const resolve = (workflowId: string) => workflowId === resolutionDescriptor.id ? resolutionDescriptor : undefined;
   const kernel = createCommandKernel({
-    lifecycle: new RunRecordService({ database: database, clock: clock, ids: sequentialIdFactory("e"), publishQueued: () => {} }),
+    applicationQuitAvailable: true,
+    lifecycle: new RunRecordService({ database, clock, resolveDescriptor: resolve, ids: sequentialIdFactory("e"), publishQueued: () => {} }),
     appVersion: "0.1.0",
     configIdentity: { configFingerprint: active.configFingerprint, configSnapshotId: active.configSnapshotId },
 
     authority: { withAuthorityTransaction: (work) => database.withAuthorityTransaction(work) },
     clock,
     ids: sequentialIdFactory("d"),
-    descriptors: {
-      resolve: (workflowId) => (workflowId === resolutionDescriptor.id ? resolutionDescriptor : undefined),
-    },
+    descriptors: { resolve },
     writeResolution: createWriteResolutionExecutor({
       hooks: resolutionHooks,
       continuation: testRunContinuation(database, clock),
-      descriptors: {
-        resolve: (workflowId) => (workflowId === resolutionDescriptor.id ? resolutionDescriptor : undefined),
-      },
+      descriptors: { resolve },
       ids
     }),
     workerRuntime: { pool: unusedWorkerPool() },
@@ -218,7 +218,7 @@ function prepareWorker({ database, clock, profile, active }: Awaited<ReturnType<
 
 function workerResume({ database, clock, profile, stores, sessions, scheduler, ids, log, emitter }: ReturnType<typeof prepareWorker>,
   executionDescriptor: typeof writeFixtureDescriptor) {
-  return (gateSources?: GateSourceRuntime, flushDiagnostics?: () => Promise<void>, beforeFence?: () => Promise<void>) => runWorkerLoop({
+  return (gateSources?: GateSourceRuntime, flushDiagnostics?: () => Promise<void>, beforeFence?: () => Promise<void>, stopSignal = new AbortController().signal) => runWorkerLoop({
       ...(gateSources && { gateSources }),
       ...(flushDiagnostics === undefined ? {} : { flushDiagnostics }),
       ...testWorkerPorts(database, clock, { path: profile.path, descriptor: executionDescriptor, poolIndex: 1 }),
@@ -238,7 +238,7 @@ function workerResume({ database, clock, profile, stores, sessions, scheduler, i
       heartbeatIntervalMs: 600_000,
       idleRepollMs: 1_000,
       log,
-      stopSignal: new AbortController().signal,
+      stopSignal,
       exitWhenIdle: true,
       writeSequencerFor: (manager) => createWriteSequencer({
         ...(beforeFence === undefined ? {} : { flushDiagnostics: beforeFence }),
@@ -283,15 +283,16 @@ export function createParkedWriteRoundTripTestWorld(queuedRun = writeFixtureQueu
       return resume();
     };
     const resume = workerResume(prepared, executionDescriptor);
+    let current = database;
     const restart = (updated = executionDescriptor) => {
-      const successor = reopen(database, clock);
-      return { database: successor, resume: workerResume({ ...prepared, database: successor }, updated) };
+      current = reopen(current, clock);
+      return { database: current, resume: workerResume({ ...prepared, database: current }, updated) };
     };
     const restoreBackup = async () => {
       const successor = await reopenFromBackup(database, clock);
       return { database: successor, resume: workerResume({ ...prepared, database: successor }, executionDescriptor) };
     };
-    return { profile, database, clock, world, kernel, scheduler, enqueue, park, resume, restart, restoreBackup, logs: prepared.logs, spans: recorded.events };
+    return { profile, database, clock, world, kernel, scheduler, enqueue, park, resume, restart, restoreBackup, stores: prepared.stores, logs: prepared.logs, spans: recorded.events };
   }
 
   return { roots, openDatabases, cleanup, roundTrip, parkedIntent, ...resolutionCommands(openDatabases) };

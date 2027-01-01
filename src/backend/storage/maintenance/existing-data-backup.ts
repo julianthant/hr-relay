@@ -2,29 +2,23 @@ import { randomUUID } from "node:crypto";
 import { lstatSync, mkdirSync, readdirSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { writePrivateStage, fsyncPath } from "../private-path.js";
-import { assertStoppedBackupClosure, type StoppedBackupClosure } from "./profile-inventory.js";
+import { assertStoppedBackupClosure, prepareStoppedBackupClosure, type ProfileBrowserClosure, type StoppedBackupClosure } from "./profile-inventory.js";
 import { SourceRecordSchema, StorageBackupSchema, StorageBackupSourceChangedError, captureFlatArchiveSource,
   flatArchiveFiles, writeFlatArchiveCopies, hash, file, retainedStorageBackup } from "./existing-data-backup-files.js";
 import type { RuntimeAdmission } from "../admission/admission.js";
 import { noSymlinkAncestry, statDirectory, type DirectoryIdentity } from "../configuration/credential-safe-file.js";
 import { canonicalJsonStringify } from "../../../rules/validation/canonical-json.js";
-import { AuthorityDatabase } from "../sqlite/authority-database.js";
-import { UnboundPredecessorBackupManifestSchema } from "../sqlite/recovery-contracts.js";
-import type { Clock } from "../../../rules/time/clock.js";
+import { verifyAuthorityPairs } from "./flat-browser-inventory.js";
+import type { OfflineMaintenanceOperation } from "../admission/lifetime-lock.js";
+import { systemClock, type Clock } from "../../../rules/time/clock.js";
 
-function verifyAuthorityPairs(admission: RuntimeAdmission, source: ReturnType<typeof captureFlatArchiveSource>) {
-  const authorityFiles = source.document.members.filter(member => member.kind === "file" && member.path.startsWith("profile/backups/authority/"));
-  for (const entry of authorityFiles) {
-    const databasePath = entry.path.endsWith(".manifest.json") ? entry.path.slice(0, -".manifest.json".length) : entry.path;
-    if (!authorityFiles.some(member => member.path === databasePath) || !authorityFiles.some(member => member.path === `${databasePath}.manifest.json`)) throw new Error("flat-archive-authority-pair-required");
-    if (entry.path !== databasePath) continue;
-    const physicalPath = join(admission.stateRoot, databasePath.slice("profile/".length));
-    const manifest = UnboundPredecessorBackupManifestSchema.parse(JSON.parse(file(`${physicalPath}.manifest.json`).bytes.toString("utf8")));
-    const bytes = file(physicalPath, "authority database").bytes;
-    if (manifest.schemaVersion !== 6 || manifest.backupFileName !== databasePath.split("/").at(-1)
-      || manifest.sha256 !== hash(bytes) || manifest.byteSize !== bytes.byteLength) throw new Error("flat-archive-authority-pair-refused");
-    AuthorityDatabase.stopped.readFlatArchiveInventory(physicalPath, admission.machine.maintenanceOperation());
-  }
+export async function prepareFlatStartCleanBackup(browserClosure: ProfileBrowserClosure, backup: RuntimeAdmission,
+  restore: OfflineMaintenanceOperation, processLockRoot: string) {
+  if (!backup.checks.isFlatBackup()) throw new Error("flat-backup-authority-required");
+  const closure = await prepareStoppedBackupClosure(browserClosure, backup, restore, { clock: systemClock, processLockRoot });
+  if (backup.upgrade.flatBackupTiming() !== undefined) return { closure, archived: false };
+  await backupFlatStorage(closure, backup, systemClock);
+  return { closure, archived: true };
 }
 
 export async function backupFlatStorage(closure: StoppedBackupClosure, admission: RuntimeAdmission, _clock: Clock) {

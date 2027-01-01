@@ -657,6 +657,10 @@ launcher. The `host-programs` channel permits only those non-secret keys and the
 in `secrets.ts`. The launcher validates provided roots before locating Edge; neither key is copied
 into worker bootstrap inheritance.
 
+The environment registry limits reads of `INTEGRATION_RUN` and `RUNNER_TEMP` in TypeScript
+outside tests to `scripts/test/affected-tests.ts`. Both keys are test-only inputs to
+[CI scheduling](guards-and-tests.md#2-vitest-selection-and-commands).
+
 `config/test-data.json` owns public subject declarations and safe fixtures.
 Ignored `config/test-data.local.json` owns private canary values and private document paths.
 `src/models/config/test-data.ts`, `src/backend/app/registries/test-data.ts`, and
@@ -693,8 +697,14 @@ and disposable markers, and refuse pending removal. The runtime class stays `dev
 Each branch has its own frontend ownership file and browser session.
 
 Creation holds the development lifetime lock while copying its tracker and rebinding the
-installation and owner records. The disposable clone marker stays in place. The copy retains
-the source keychain references and the restrictions on keychain writes and Duo signing.
+installation and owner records. Before registration, the command takes the branch lifetime
+lock and checks for unfinished profile operations, account deletion and legacy credential
+conversion. Finish recovery in development before copying. The command upgrades the copied
+stores if needed, admits the copied workspace exclusively and rebases its active settings.
+The copy retains the source keychain references. During preparation the command blocks
+keychain writes and deletes, even when running as development. An attempted write prevents
+registration even if startup catches the error. A refusal removes the unpublished copy.
+The disposable clone marker continues to block Duo signing and re-enrolment.
 Preview stores, disposable workspaces and library import targets cannot overlap the branch
 directory. Repeating the command leaves the copy intact. `--remove` requires the registered
 folder's ownership marker and both branch locks. Each marker records the original ID and
@@ -1367,14 +1377,16 @@ The confirmed `POST /api/v1/profile/delete-account` command requires the confirm
 `expectedProfileId` and `expectedEpoch`. The server compares both against the session-authenticated
 selection before acquiring its transition lock, with no intervening await. A mismatch refuses before
 draining work, detaching or erasing data. The command stops work and awaits native settlement.
-The route checks for retained upgrade archives before closing any open Duo re-enrolment.
-It rechecks the session and drains work. The Assistant disconnect proves its resource closure,
+The route checks maintenance custody, retained upgrade archives and native process support
+before closing any open Duo re-enrolment. If any of these checks fails, Relay
+leaves the pending re-enrolment and its browser open. After closing re-enrolment, the route
+rechecks the session and drains work. The Assistant disconnect proves its resource closure,
 then holds credential custody while stopping the log writer and preparing any provider revocation,
 including discovery. It then rechecks native custody, session owner, confirmed epoch, protected
-registry and retained upgrade archives. A refusal before intent publication leaves the Assistant
-connection and session epoch intact. The existing `account-deletion.json` intent binds the
-installation, operation, person and confirmed epoch. Relay publishes it and starts revocation or
-local credential clearing without yielding. The workspace epoch advances after successful
+registry and retained upgrade archives. A refusal before intent publication leaves an active
+Assistant connection and the session epoch intact. The `account-deletion.json` intent binds the
+installation, operation, person and confirmed epoch. Relay publishes it and starts any required
+revocation or local credential clearing without yielding. The workspace epoch advances after successful
 disconnect and account closure.
 The same checks and intent publication run when no Assistant session exists. Only that live attempt can replace the
 intent with a full erasure plan after native settlement at the next epoch. The plan captures exact
@@ -1429,6 +1441,12 @@ that note and a withdrawn deletion gets its backup.
 
 The intent records the Assistant disconnect as `not-needed`, `local`, `unconfirmed` or `confirmed`.
 `local` means that Relay cleared a stored sign-in that had nothing to revoke.
+Relay can clear a lapsed Assistant sign-in before a late busy check refuses deletion. It keeps
+only the resulting credential revision for retries of the held command in the same profile and
+epoch. If that revision still matches, the retry records `local` in the intent. If startup then
+withdraws the deletion, the notice asks the operator to sign back in to the Assistant.
+A replacement account changes the revision, so Relay discards the earlier reminder and records
+the replacement account's own disconnect result.
 Relay writes `unconfirmed` before it sends a revocation. The workspace shows the notice until the
 operator dismisses it with `POST /api/v1/profile/account/deletion-notice/dismiss`. A new deletion
 uses a new operation and removes the earlier notice.

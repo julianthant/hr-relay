@@ -107,7 +107,14 @@ export function authenticateDelegationRefresh(repositories: RefreshEvidenceRepos
       if (retry.replacementRunId !== child.runId || retry.replacementAttempt !== child.attempt
         || terminal?.result.resultDigest !== child.resultDigest) throw new Error("delegation-refresh-child-settlement-mismatch");
     }
+    return root.request.claimGeneration;
   }
+}
+
+export function readDelegationRefreshHandoff(repositories: RefreshEvidenceRepositories, run: PredecessorRunRecord) {
+  const generation = authenticateDelegationRefresh(repositories, run), refresh = run.delegationRefresh;
+  if (refresh === undefined) return { nodeId: undefined, generation: 0 };
+  return { nodeId: run.lifecycle.state === "queued" ? refresh.nodeId : undefined, generation };
 }
 
 export function authenticateDelegationRevisionRefresh(repositories: RefreshEvidenceRepositories, parent: PredecessorRunRecord,
