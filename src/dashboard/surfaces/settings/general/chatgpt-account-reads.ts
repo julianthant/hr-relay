@@ -1,7 +1,7 @@
 import { CHATGPT_ACCOUNT_READ_DEADLINE_MS, CHATGPT_COMPLETION_READ_DEADLINE_MS, readWithDeadline } from "../../../client/read-deadline.js";
 import type { ChatGptAccountState, ChatGptAccountStatus } from "../../../../models/dashboard/chatgpt-account.js";
 import {
-  accept, expireSignIn, finish, isCurrent, msUntil, notifyAccount, problem, reconcileProblem, refreshExpiredAccount,
+  accept, expireSignIn, finish, isCurrent, msUntil, notifyAccount, problem, reconcileProblem, refreshExpiredAccount, retainsCheckedDeadline,
   scheduleSignInExpiry, signingIn, UNAVAILABLE, type ServedAccount,
 } from "./chatgpt-account-served.js";
 
@@ -12,7 +12,7 @@ type Settled = (status: ChatGptAccountStatus, observed?: Connected) => Promise<v
 
 function acceptChecked(m: ServedAccount, account: ChatGptAccountState, { connection: { failureCode } }: ChatGptAccountStatus, observed?: Connected): void {
   if (account.state === "unavailable") {
-    const held = account.code === "CHATGPT_USAGE_UNAVAILABLE" ? observed ?? account : account;
+    const held = retainsCheckedDeadline(account.code) ? observed ?? account : account;
     problem(m, "check-failed", account.code, held);
   } else if (account.state === "expired" && m.expiryBinding !== undefined) {
     problem(m, "check-failed", failureCode ?? "CHATGPT_ACCOUNT_EXPIRED", account);

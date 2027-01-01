@@ -28,6 +28,7 @@ export type ServedAccount = {
 };
 
 export const UNAVAILABLE = "CHATGPT_AUTH_UNAVAILABLE";
+export const retainsCheckedDeadline = (code: ErrorCatalogCode): boolean => code === UNAVAILABLE || code === "CHATGPT_USAGE_UNAVAILABLE";
 
 export function msUntil(m: ServedAccount, instant: string, floorMs = 0): number {
   return Math.min(2_147_483_647, Math.max(floorMs, Date.parse(instant) - m.nowMs()));
@@ -69,20 +70,24 @@ function heldAccount(m: ServedAccount): ChatGptAccountView | undefined {
 function rejectedAccount(m: ServedAccount, code: ErrorCatalogCode, account: ChatGptAccountView | undefined): ChatGptAccountView | undefined {
   const prior = heldAccount(m);
   if (account?.state === "connected" && prior?.state === "expired") return prior;
-  if (account?.state === "unavailable" && code === "CHATGPT_USAGE_UNAVAILABLE" && (prior?.state === "expired" || prior?.state === "connected")) return prior;
+  if (account?.state === "unavailable" && retainsCheckedDeadline(code) && (prior?.state === "expired" || prior?.state === "connected")) return prior;
   return account;
 }
 
+function updateProblemExpiry(m: ServedAccount, { kind, code }: { kind: ProblemState; code: ErrorCatalogCode },
+  current: ChatGptAccountView | undefined, binding: ChatGptAccountSnapshot | undefined): void {
+  if (current?.state !== "expired") {
+    m.expiryBinding = code === UNAVAILABLE && current?.state === "connected" && binding?.state === "connected" ? binding : undefined;
+  }
+  if (m.expiryCheck === "checked" || kind === "check-failed" && m.expiryCheck === "owed") return;
+  m.expiryCheck = kind === "check-failed" && current?.state === "connected" ? "waiting" : undefined;
+}
 export function problem(m: ServedAccount, kind: ProblemState, code: ErrorCatalogCode = UNAVAILABLE, account = heldAccount(m)): void {
   const binding = kind === "check-failed" ? m.expiryBinding ?? m.snapshot : undefined;
   const state = kind === "check-failed" ? "failed" : kind;
   const current = kind === "check-failed" ? rejectedAccount(m, code, account) : account;
   const held = current === undefined ? {} : { account: current };
-  if (current?.state !== "expired") m.expiryBinding = undefined;
-  if (m.expiryCheck !== "checked") {
-    if (kind !== "check-failed") m.expiryCheck = undefined;
-    else if (m.expiryCheck !== "owed") m.expiryCheck = current?.state === "connected" ? "waiting" : undefined;
-  }
+  updateProblemExpiry(m, { kind, code }, current, binding);
   m.expiry();
   m.resource = { state, code, ...held };
   m.snapshot = { state: "unavailable", code, message: ERROR_CATALOG[code].text, ...held };

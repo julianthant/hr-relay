@@ -134,7 +134,7 @@ export function AssistantPanel({ served, conversationPort, draft, onAttachFile, 
   const sessions = useMemo(() => new Map(state.sessions?.map(view => [view.runId, view])), [state.sessions]);
   useEffect(() => { assistantActivity.report(phase); }, [phase]);
   const onSend: ComposerSend = async (value, onReceived) => {
-    if (served.readOnlyReason !== undefined || model.refuseAttachments(value)) return 'stopped';
+    if (!served.canCompose || served.readOnlyReason !== undefined || model.refuseAttachments(value)) return 'stopped';
     onSendMessage?.();
     return model.send(value, onReceived);
   };
@@ -169,7 +169,7 @@ export function AssistantPanel({ served, conversationPort, draft, onAttachFile, 
   </header>;
   const card = queueCard(served, model, queueEdit, panel);
   const editor = queueEdit.edit && <QueuedMessageEditor key={queueEdit.edit.item.messageId} edit={queueEdit.edit} disabled={busy}
-    onEdit={queueEdit.change} onSend={queueEdit.submit} onCancel={queueEdit.end}>{card()}</QueuedMessageEditor>;
+    sendDisabled={!queueEdit.edit.queued && !served.canCompose} onEdit={queueEdit.change} onSend={queueEdit.submit} onCancel={queueEdit.end}>{card()}</QueuedMessageEditor>;
   const composer = () => <ComposerInput key={conversation.id} autoFocus={queueEdit.returned} onSend={onSend} onAttachFile={onAttachFile && model.attachFile}
     model={{ loading, preference: modelPreference, accountNoticeShown: showsAccountNotice(served) }}
     draft={{ port, initialText, initialApproval: queueEdit.boxApproval, onEdit: value => served.onAction({ type: 'edit', value }) }}

@@ -845,7 +845,7 @@ The operator can edit, steer or remove a waiting message. Steer interrupts model
 tool finish and keeps the messages in order. A yes, a retry and an approved start finish separately.
 Switching between waiting messages keeps each unfinished edit separate from the composer draft.
 An open or parked edit retains the original text. If it changed elsewhere, the first Save acknowledges that version and the next Save uses the displayed queue revision.
-If the original leaves the queue during an edit, sending the new text uses Ask.
+If the original leaves the queue during an edit, sending the new text uses Ask. Account expiry pauses that Send and keeps the edit.
 
 The composer provides model, effort and approval controls. The model and effort picker reads its catalog
 while the Assistant panel is open and the window is visible. Hiding either cancels a pending read.
@@ -942,7 +942,8 @@ When the known ChatGPT session expires, Relay marks it expired locally. A visibl
 or an open Assistant panel using the connected account can request one account check. The check waits
 while the dashboard tab is hidden or neither surface is open. The New chat panel can request a check
 before a chat is saved. Chat History, the API-key editor and OCR availability observers do not request
-renewal. A check failure retains the deadline from a connected status already read. An earlier
+renewal. An unavailable authentication or usage check retains the deadline from a connected status already read.
+An unavailable authentication check pauses new sends until a connected result is served. An earlier
 check that fails around expiry leaves one visible recovery opportunity. A transport failure during
 that recovery keeps the existing Retry action. Local expiry stops new sends while an admitted reply
 can still settle. A renewal result with fresh account authority retires the previous binding. The
