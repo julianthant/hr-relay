@@ -59,17 +59,8 @@ function useControllerLifecycle(controller: Controller, controllers: Map<string,
   useEffect(() => {
     if (!panelOpen || history === undefined || !controller.snapshot().restored || controller.snapshot().turnQueue !== undefined) return;
     const request = new AbortController();
-    const read = () => {
-      if (document.visibilityState === 'hidden') return;
-      document.removeEventListener('visibilitychange', read);
-      void controller.restoreProgress(request.signal);
-    };
-    document.addEventListener('visibilitychange', read);
-    read();
-    return () => {
-      document.removeEventListener('visibilitychange', read);
-      request.abort();
-    };
+    controller.restoreProgress(request.signal);
+    return () => request.abort();
   }, [controller, history, panelOpen]);
   useEffect(() => () => { for (const current of controllers.values()) current.abort(); }, [controllers]);
 }

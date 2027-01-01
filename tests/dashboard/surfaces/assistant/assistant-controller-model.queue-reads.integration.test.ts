@@ -280,6 +280,49 @@ it('pauses direct progress while hidden or closed and lets the original reply fi
   expect(await readsDuring(4_000)).toBe(0);
 });
 
+it.each([
+  { order: 'hide listener first', responseFirst: false },
+  { order: 'response before the hide listener', responseFirst: true },
+])('restores direct progress once on reveal after $order', async ({ responseFirst }) => {
+  await render(false, undefined, true);
+  await show('hidden');
+  const before = reads;
+  await render(true, undefined, true);
+  expect(reads).toBe(before);
+  expect(await readsDuring(4_000)).toBe(0);
+
+  const stale = heldRead = Promise.withResolvers<void>();
+  restoredChain = { id: randomUUID(), state: 'running', parts: [{ kind: 'text', runs: [{ kind: 'plain', text: 'Old restored progress' }] }] };
+  try {
+    await show('visible');
+    expect(reads - before).toBe(1);
+    const original = readSignal;
+    assert.ok(original);
+    expect(original.aborted).toBe(false);
+    if (responseFirst) {
+      visibility = 'hidden';
+      await act(async () => { stale.resolve(); });
+    }
+    await show('hidden');
+    expect(original.aborted).toBe(!responseFirst);
+    await act(async () => { stale.resolve(); });
+    expect(current.state.messages.map(message => message.text)).toEqual(['Earlier reply']);
+    expect(await readsDuring(4_000)).toBe(0);
+
+    heldRead = undefined;
+    restoredChain = { id: randomUUID(), state: 'running', parts: [{ kind: 'text', runs: [{ kind: 'plain', text: 'Current restored progress' }] }] };
+    await show('visible');
+    expect(reads - before).toBe(2);
+    expect(current.state.messages.map(message => message.text)).toEqual(['Earlier reply', 'Current restored progress']);
+    await show('hidden');
+    await show('visible');
+    expect(reads - before).toBe(2);
+    expect(await readsDuring(4_000)).toBe(0);
+  } finally {
+    stale.resolve();
+  }
+});
+
 it('retires a held restoration before direct progress and ignores its chain after settlement', async () => {
   await render(false, undefined, true);
   expect(current.state.restored).toBe(true);
@@ -317,6 +360,10 @@ it('retires a held restoration before direct progress and ignores its chain afte
     expect(replySignals).toHaveLength(1);
     const transcript = () => current.state.messages.map(message => message.text);
     expect(transcript()).toEqual(['Earlier reply', 'Check this', 'Original reply']);
+    const settledReads = reads;
+    await show('hidden');
+    await show('visible');
+    expect(reads).toBe(settledReads);
     await act(async () => { restoration.resolve(); progress.resolve(); });
     expect(transcript()).toEqual(['Earlier reply', 'Check this', 'Original reply']);
     expect(await readsDuring(4_000)).toBe(0);
