@@ -14,6 +14,7 @@ import { defineServiceStore, defineTaskStoreRegistry } from "../../../../src/wor
 import { defineTask } from "../../../../src/workflow-kit/task.js";
 import { DelegationEdgeIdSchema, EidSchema, RunIdSchema } from "../../../../src/rules/identity/ids.js";
 import { requireLifecycleApplied } from "../../../../src/backend/runs/lifecycle/run-record-service.js";
+import { createStartCommandResultQuery } from "../../../../src/backend/runs/queries/start-command-result.js";
 import { readRerunValues } from "../../../../src/backend/runs/start/rerun-values.js";
 import { selectRunRuntime } from "../../../../src/backend/runs/settings/run-settings.js";
 import { RerunSourceSchema } from "../../../../src/models/run/rerun.js";
@@ -183,6 +184,12 @@ it("reuses a completed delegated result and its dependent write through interrup
   assert.equal((await h.execute(continued)).state, "done");
   assert.deepEqual(effects(h), before);
   assert.deepEqual(h.database.authority.runs.listByWorkflow(sourceBoundReadDescriptor.id), children);
+  const commandId = h.database.authority.startPlans.get(plan.startPlanId)?.consumedBy?.commandId;
+  assert.ok(commandId);
+  const originalAudit = h.database.authority.commandAudits.findByCommand(commandId);
+  assert.ok(originalAudit?.result.state === "applied");
+  const query = createStartCommandResultQuery(h.database, h.descriptors, () => undefined);
+  assert.deepEqual(query(commandId), { state: "recorded", request: originalAudit.request, result: originalAudit.result });
 });
 function correctedContinuation(h: Fixture, raw: z.input<typeof Input>) {
   const source = h.failed, descriptor = h.descriptor, corrected = Input.parse(raw);
