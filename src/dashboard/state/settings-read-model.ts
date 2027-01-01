@@ -139,7 +139,7 @@ function scopedSettingsRead<Value>(client: object, authority: object, coordinate
     scopes.set(client, scope);
   }
   let resource = scope.resources.get(name) as SettingsRead<Value> | undefined;
-  if (resource === undefined) resource = createSettingsRead<Value>(invalidation);
+  if (resource === undefined) resource = createSettingsRead<Value>(name === "editor" ? "defer" : invalidation);
   scope.resources.delete(name);
   scope.resources.set(name, resource);
   trimReads(scope.resources, name);

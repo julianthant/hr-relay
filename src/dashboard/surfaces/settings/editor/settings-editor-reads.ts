@@ -59,7 +59,7 @@ export function refreshEditor(
 }
 
 export function useEditorObservation(client: Client, input: Readonly<{ actorId: string; descriptorFingerprint: string }>, request: object) {
-  const resource = useSettingsRead<EditableSettingsWire>(client, "editor", { ...input, invalidation: "defer" });
+  const resource = useSettingsRead<EditableSettingsWire>(client, "editor", input);
   const previousRead = useRef([request, resource] as const);
   const [previousRequest, previousResource] = previousRead.current;
   if (previousRequest !== request) {

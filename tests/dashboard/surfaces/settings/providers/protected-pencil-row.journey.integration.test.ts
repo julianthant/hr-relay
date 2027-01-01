@@ -1,12 +1,13 @@
 // @vitest-environment jsdom
 import assert from "node:assert/strict";
-import { act, createElement, useMemo, type ReactNode } from "react";
+import { act, createElement, Fragment, useMemo, type ReactNode } from "react";
 import { createRoot } from "react-dom/client";
 import { afterEach, it, vi } from "vitest";
 import { ToastProvider } from "../../../../../src/dashboard/ds/ui.js";
 import { dropKeptResults } from "../../../../../src/dashboard/state/async-resource.js";
 import { DashboardClientProvider, DashboardCommandBindingProvider } from "../../../../../src/dashboard/state/client-context.js";
 import { DashboardAccessContext, useDashboardClient } from "../../../../../src/dashboard/state/client-context-model.js";
+import { createPersonPreferences, type PersonPreferencesOwner } from "../../../../../src/dashboard/state/person-preferences-model.js";
 import { protectedReadbackConfirms } from "../../../../../src/dashboard/surfaces/settings/editor/settings-attempt-model.js";
 import type { ProfileDetailsChangeResult } from "../../../../../src/dashboard/surfaces/settings/account/account-settings.js";
 import { SettingsPage } from "../../../../../src/dashboard/surfaces/settings/settings.js";
@@ -14,8 +15,8 @@ import { CommandResultSchema, ProtectedSettingsCommandRequestSchema } from "../.
 import { FixtureCommandBinding } from "../../../../support/helpers/dashboard/command-binding.js";
 import { createRunJourneyWorld } from "../../../../support/helpers/dashboard/run-journey-world.js";
 import { useWorkspaceCatalog } from "../../../../../src/dashboard/app/workspace-catalog-model.js";
-import { useWorkspaceScope } from "../../../../../src/dashboard/app/workspace-command-scope-model.js";
-import { useWorkspaceDay } from "../../../../../src/dashboard/app/workspace-day-model.js";
+import { usePreferenceConnection, useWorkspaceScope, type WorkspaceScope } from "../../../../../src/dashboard/app/workspace-command-scope-model.js";
+import { useWorkspaceDay, type WorkspaceDay } from "../../../../../src/dashboard/app/workspace-day-model.js";
 import { MOCK_WORKFLOW_COMPOSITION } from "../../../../support/helpers/dashboard/mock-world/workflow-composition.js";
 
 const world = createRunJourneyWorld();
@@ -64,20 +65,26 @@ function holdSave(origin: string) {
   return { refresh, reply, attempts: () => attempts, reads: () => reads, receipt: () => receipt };
 }
 
-function SettingsWorkspace({ boot, profileTarget, children }: {
-  boot: Awaited<ReturnType<typeof owner>>["boot"]; profileTarget: { profileId: string; epoch: number }; children: ReactNode;
+function ConnectPreferences({ preferences, scope, day }: { preferences: PersonPreferencesOwner; scope: WorkspaceScope; day: WorkspaceDay }) {
+  usePreferenceConnection(preferences, scope, day, () => "");
+  return null;
+}
+
+function SettingsWorkspace({ boot, profileId, profileEpoch, preferences, children }: {
+  boot: Awaited<ReturnType<typeof owner>>["boot"]; profileId: string; profileEpoch: number; preferences?: PersonPreferencesOwner; children: ReactNode;
 }) {
   const client = useDashboardClient();
-  const epoch = useMemo(() => Object.freeze({ client, bootstrap: boot, profileTarget }), [client, boot, profileTarget]);
+  const epoch = useMemo(() => Object.freeze({ client, bootstrap: boot, profileTarget: { profileId, epoch: profileEpoch } }), [client, boot, profileId, profileEpoch]);
   const route = { start: false };
   const catalog = useWorkspaceCatalog(boot, () => ({ ...MOCK_WORKFLOW_COMPOSITION([]), servedDay: false }));
   const dayView = useWorkspaceDay(epoch, route, catalog);
-  const { binding } = useWorkspaceScope({ actorId: boot.actor.id, dayView, toast: () => "",
-    authority: { epoch, catalog: catalog.workflowCatalog, profileTarget, route, workflowId: "" } });
-  return createElement(DashboardCommandBindingProvider, { binding, children });
+  const scope = useWorkspaceScope({ actorId: boot.actor.id, dayView, toast: () => "",
+    authority: { epoch, catalog: catalog.workflowCatalog, profileTarget: epoch.profileTarget, route, workflowId: "" } });
+  return createElement(DashboardCommandBindingProvider, { binding: scope.binding,
+    children: createElement(Fragment, null, preferences ? createElement(ConnectPreferences, { preferences, scope, day: dayView }) : null, children) });
 }
 
-function accountMount(workspace = false) {
+function accountMount(workspace = false, preferences?: PersonPreferencesOwner) {
   const host = document.createElement("div");
   document.body.append(host);
   const root = createRoot(host);
@@ -89,7 +96,7 @@ function accountMount(workspace = false) {
         accountPage: { values: {}, details: async () => ({ state: "refused", code: "PROFILE_INITIALS_REFUSED" } satisfies ProfileDetailsChangeResult) } },
     }) : null;
     const children = createElement(DashboardAccessContext, { value: access }, page);
-    const binding = workspace ? createElement(SettingsWorkspace, { boot, profileTarget: { profileId, epoch }, children })
+    const binding = workspace ? createElement(SettingsWorkspace, { boot, profileId, profileEpoch: epoch, preferences, children })
       : createElement(FixtureCommandBinding, { actorId, nowIso: boot.serverClock.now, children });
     await act(async () => root.render(createElement(ToastProvider, { children: createElement(DashboardClientProvider, { client, children: binding }) })));
   };
@@ -117,10 +124,11 @@ function assertPencilsLocked() {
   assert.ok(pencil("username")?.disabled && pencil("password")?.disabled);
 }
 
-it("defers hidden Account reset reads until return and drops the read when Account closes", async () => {
+it.each(["Account first", "preferences first"] as const)("defers hidden Account reset reads until return and drops the read when Account closes (%s)", async order => {
   const current = await owner();
   const held = holdSave(current.origin);
-  const screen = accountMount();
+  const preferences = order === "preferences first" ? createPersonPreferences("person") : undefined;
+  const screen = accountMount(preferences !== undefined, preferences);
   const visibility = vi.spyOn(document, "visibilityState", "get").mockReturnValue("visible");
   const show = (state: DocumentVisibilityState) => act(async () => {
     visibility.mockReturnValue(state);
@@ -133,8 +141,14 @@ it("defers hidden Account reset reads until return and drops the read when Accou
     assert.equal(pencil("password"), null);
   };
   try {
+    if (preferences) {
+      await screen.render(current, "installed", false);
+      assert.equal(held.reads(), 0);
+    }
     await screen.render(current, "installed");
     await ready();
+    const firstPreferences = preferences?.snapshot();
+    if (preferences) assert.equal(firstPreferences?.state, "ready");
     assert.equal(held.reads(), 1);
     await show("hidden");
     await reset();
@@ -146,6 +160,10 @@ it("defers hidden Account reset reads until return and drops the read when Accou
     loading();
     await act(async () => held.refresh.resolve());
     await ready();
+    if (preferences) {
+      assert.equal(preferences.snapshot().state, "ready");
+      assert.notEqual(preferences.snapshot(), firstPreferences);
+    }
 
     await show("hidden");
     await reset();
