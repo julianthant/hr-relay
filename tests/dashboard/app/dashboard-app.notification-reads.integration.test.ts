@@ -1,10 +1,13 @@
 // @vitest-environment jsdom
 import assert from "node:assert/strict";
-import { act, createElement } from "react";
+import { act, createElement, useState } from "react";
 import { afterEach, it, vi } from "vitest";
+import { PRODUCT_WORKFLOW_COMPOSITION } from "../../../src/dashboard/app/workflow-sources.js";
+import type { InboxWiring } from "../../../src/dashboard/state/inbox-wiring-adapter.js";
 import { DashboardApp } from "../../../src/dashboard/app/dashboard-app.js";
 import { createDashboardClient } from "../../../src/dashboard/client/index.js";
 import { systemClock } from "../../../src/rules/time/clock.js";
+import { notificationsSample } from "../../support/fixtures/dashboard/notifications-sample.js";
 import { notificationJourney } from "../../support/fixtures/dashboard/notification-journey.js";
 import { createDashboardAppMount } from "../../support/helpers/dashboard/dashboard-app-mount.js";
 import { createRunJourneyWorld } from "../../support/helpers/dashboard/run-journey-world.js";
@@ -67,7 +70,7 @@ it("cancels closed or superseded notification reads and resumes a visible run on
   const relay = await world.open(undefined, undefined, prepare);
   const reads = controlledReads(relay.origin);
   const bell = () => relay.press(() => document, /^Notifications,/u);
-  const notice = () => relay.press(panel, /Journey notice/u);
+  const notice = () => relay.press(panel, /Run failed/u);
   const target = `/api/v1/notifications/${notificationId}/target`;
   const historical = `/api/v1/dashboard?day=${day}`;
   const detail = `/api/v1/runs/${runId}`;
@@ -86,7 +89,9 @@ it("cancels closed or superseded notification reads and resumes a visible run on
   const closed = reads.hold(target);
   await notice();
   const closedRequest = await relay.waitFor(() => closed.request, "the real target response");
-  await bell();
+  assert.equal(reads.count(target), 1);
+  await act(async () => document.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true })));
+  assert.equal(panel(), null);
   assert.equal(closedRequest.signal?.aborted, true);
   await act(async () => {
     closed.release.resolve();
@@ -136,4 +141,73 @@ it("cancels closed or superseded notification reads and resumes a visible run on
   assert.equal(reads.commands(), 1);
   assert.equal(relay.stored.writeIntents(), 0);
   assert.deepEqual(relay.stored.writeAttempts(), []);
+}, 180_000);
+
+function useSampleSettingsNotice(): InboxWiring {
+  const [read, setRead] = useState(false);
+  const sample = notificationsSample("centre");
+  assert.equal(sample.state, "ready");
+  const items = sample.items.filter(item => item.kind === "chatgpt" && !item.read).map(item => ({ ...item, read }));
+  return {
+    state: { state: "ready", items, pinned: [] },
+    notice: "",
+    canAct: () => true,
+    canClear: () => false,
+    async readAll() {},
+    async clear() { return false; },
+    async clearAll() { return false; },
+    open: (item, navigation) => navigation.navigate(item.destination, () => {
+      navigation.opened();
+      setRead(true);
+    }, navigation.refused, navigation),
+    onPublication: () => () => {},
+  };
+}
+
+const sampleComposition = () => ({
+  ...PRODUCT_WORKFLOW_COMPOSITION, harness: { useInbox: useSampleSettingsNotice },
+});
+
+it("keeps the dirty Settings draft and sample notice unread when discard is confirmed while hidden", async () => {
+  const relay = await world.open();
+  const reads = controlledReads(relay.origin);
+  window.history.replaceState(null, "", `/?day=${systemClock.todayLocal()}&settings=general`);
+  await screen.mountSurface(reads.client, createElement(DashboardApp, { workflowComposition: sampleComposition }));
+  const field = () => document.querySelector<HTMLInputElement>('[data-settings-path^="annualDates."] input[type="date"]');
+  const date = await relay.waitFor(field, "the real Settings date field");
+  const originalValue = date.value;
+  const changedValue = originalValue === "2027-06-29" ? "2027-06-28" : "2027-06-29";
+  await act(async () => {
+    Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")?.set?.call(date, changedValue);
+    date.dispatchEvent(new Event("input", { bubbles: true }));
+  });
+  assert.equal(date.value, changedValue);
+
+  const visibility = vi.spyOn(document, "visibilityState", "get").mockReturnValue("visible");
+  const show = (value: DocumentVisibilityState) => act(async () => {
+    visibility.mockReturnValue(value);
+    document.dispatchEvent(new Event("visibilitychange"));
+  });
+  const confirm = () => [...document.querySelectorAll("button")].find(button => button.textContent === "Discard changes")?.closest('[role="dialog"]');
+  const openSample = () => relay.press(panel, /ChatGPT usage limit reached/u);
+  const discard = () => relay.press(confirm, /^Discard changes$/u);
+  const settingsTarget = () => new URLSearchParams(window.location.search).get("settingsTarget");
+
+  await relay.press(() => document, /^Notifications, 1 unread$/u);
+  await openSample();
+  await relay.waitFor(confirm, "the dirty Settings confirmation");
+  await show("hidden");
+  await discard();
+  assert.equal(settingsTarget(), null);
+  assert.equal(field()?.value, changedValue);
+  assert.ok(panel()?.querySelector('[data-unread="true"]'));
+  assert.equal(reads.commands(), 0);
+
+  await show("visible");
+  await openSample();
+  await discard();
+  await relay.waitFor(() => settingsTarget() === "chatgpt.account" || undefined, "the opened ChatGPT Settings destination");
+  assert.equal(field()?.value, originalValue);
+  assert.equal(reads.commands(), 0);
+  assert.equal(relay.stored.writeIntents(), 0);
 }, 180_000);
