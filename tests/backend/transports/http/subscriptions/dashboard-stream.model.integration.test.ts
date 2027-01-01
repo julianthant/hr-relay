@@ -182,6 +182,9 @@ it("refreshes worker facts at the same committed sequence on a resumed day witho
     const resumed = await hub.connect({ day: DAY, lastEventId: before.cursor, lastProjectionGeneration: before.payload.projectionGeneration });
     assert.ok(resumed.initial.some(message => message.type === "change"));
     assert.ok(resumed.initial.every(message => message.type !== "snapshot"));
+    const stale = world.projection.buildLaneDay(DAY);
+    emit({ ...frame, views: [{ ...frame.views[0], body: JSON.stringify(stale), processRevision: revision - 1 }] });
+    assert.equal(resumed.pending, 0);
     emit(frame);
     assert.equal(resumed.pending, 1);
     const latest = await resumed.next();
