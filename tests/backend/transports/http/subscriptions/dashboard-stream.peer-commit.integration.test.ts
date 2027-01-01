@@ -7,10 +7,11 @@ import { createOperatorRunDetail, runDetailLane } from "../../../../../src/backe
 import { createComposedDashboardReadHost } from "../../../../../src/backend/app/composition/dashboard/runtime-resources.js";
 import { DESCRIPTORS, descriptorSetHash } from "../../../../../src/backend/app/registries/workflow-registry.js";
 import { RunRecordService } from "../../../../../src/backend/runs/lifecycle/run-record-service.js";
-import { bindRunDetailReadLane } from "../../../../../src/backend/runs/queries/run-detail/read-lane.js";
+import { openRunBodies } from "../../../../../src/backend/runs/queries/run-detail/model-bodies.js";
+import { bindRunDetailReadLane, LanePanelSchema } from "../../../../../src/backend/runs/queries/run-detail/read-lane.js";
 import { readRunPanel } from "../../../../../src/backend/runs/queries/run-detail.js";
 import { createTransactionHistory } from "../../../../../src/backend/storage/sqlite/transaction-history.js";
-import { createDashboardStreamHub } from "../../../../../src/backend/transports/http/subscriptions/dashboard-stream.js";
+import { createDashboardStreamHub, type DashboardStreamConnection } from "../../../../../src/backend/transports/http/subscriptions/dashboard-stream.js";
 import { failureStatus } from "../../../../../src/backend/transports/http/routes/failure-status.js";
 import { searchPartitionDay } from "../../../../../src/models/dashboard/search-calendar.js";
 import { systemIdFactory } from "../../../../../src/rules/identity/identifiers.js";
@@ -19,8 +20,39 @@ import { personLookupDescriptor } from "../../../../support/helpers/registered-w
 import { AuthorityDatabase } from "../../../../support/helpers/synthetic-database-admission.js";
 import { DAY, makeWorld, runRecordOf } from "../../../../support/helpers/backend/dashboard-harness.js";
 import { lane } from "../../../../support/helpers/backend/model-replica.js";
+import { setRunViewFacts } from "../../../../../src/backend/storage/sqlite/read-model/read-model.js";
+import { RunRecordSchema } from "../../../../../src/models/run/record.js";
 import type { ModelFrame } from "../../../../../src/backend/storage/sqlite/read-model/model-protocol.js";
 import { panelOf, panelRevisions } from "./dashboard-stream.panel-reader.js";
+
+it("closes the subscriber and releases the day pin when run facts throw during handoff", async () => {
+  const world = await makeWorld();
+  const { database, projection } = world;
+  const { host, replica, settle } = lane(database);
+  settle();
+  const requests = vi.spyOn(replica, "request");
+  const run = runRecordOf({ seed: 83 }).envelope.runId;
+  const failure = new Error("run facts unavailable");
+  const handoff = Promise.withResolvers<number>();
+  const hub = createDashboardStreamHub({ projection, backfillGaps: { detected: () => assert.fail("unexpected gap") },
+    modelStream: { model: host.readModel, onModelFrame: () => vi.fn(), runFacts() {
+      queueMicrotask(() => handoff.resolve(requests.mock.calls.length));
+      throw failure;
+    } },
+    runPanels: { read: async () => panelOf(run, 1), describeRefusal: failureStatus } });
+  try {
+    await assert.rejects(hub.connect({ day: DAY, run }), (error: unknown) => error === failure);
+    assert.equal(await handoff.promise, 2);
+    assert.equal(hub.subscriberCount(), 0);
+    const [opened, released] = requests.mock.calls.map(([message]) => message);
+    assert.ok(opened?.kind === "model-open" && opened.key === `queue-day:${DAY}`);
+    assert.ok(released?.kind === "model-release" && released.key === opened.key && released.openId === opened.request);
+    assert.equal(requests.mock.calls.length, 2);
+  } finally {
+    hub.close();
+    await world.dispose();
+  }
+});
 
 it("acknowledges two cold stream pins at the opening position without another commit", async () => {
   const world = await makeWorld();
@@ -42,9 +74,21 @@ it("acknowledges two cold stream pins at the opening position without another co
       deliver = listener;
       return () => { deliver = undefined; };
     } },
-    runPanels: { read: async () => panelOf(run, 1), describeRefusal: failureStatus } });
+    runPanels: { async read(id, signal) {
+      const pending = openRunBodies(model, { kind: "panel", runId: id, captures: { state: "absent", reason: "no-captures" } },
+        "{}", { signal, unwrap: body => body, panel(input) {
+          assert.ok(input !== null && typeof input === "object" && "run" in input);
+          const opened = RunRecordSchema.parse(input.run);
+          assert.equal(opened.envelope.runId, id);
+          return panelOf(id, opened.version);
+        } });
+      settle();
+      return { state: "available", ...LanePanelSchema.parse(JSON.parse(await pending)) };
+    }, describeRefusal: failureStatus } });
   try {
     database.authority.runs.enqueue(record);
+    setRunViewFacts(model, "{}");
+    assert.equal(record.version, 1);
     const cached = model.open(key, seed.signal);
     settle();
     const body = await cached;
@@ -56,27 +100,35 @@ it("acknowledges two cold stream pins at the opening position without another co
     const position = model.position().seq;
     assert.ok(position > before);
     assert.equal(model.body(key)?.seq, before);
-    const latest = frames.at(-1);
-    assert.ok(latest?.state === "live");
-    host.publish({ ...latest, views: [], removed: [key] });
-    assert.equal(model.body(key), undefined);
-
     const requests = vi.spyOn(replica, "request");
-    const first = await hub.connect({ day: DAY, run });
-    const second = await hub.connect({ day: DAY, run });
-    for (const connection of [first, second]) {
+    const subscriptions: DashboardStreamConnection[] = [];
+    for (let index = 0; index < 2; index++) {
+      const latest = frames.at(-1);
+      assert.ok(latest?.state === "live");
+      host.publish({ ...latest, views: [], removed: [key] });
+      assert.equal(model.body(key), undefined);
+      const connection = await hub.connect({ day: DAY, run });
+      subscriptions.push(connection);
       const opening = connection.initial.find(item => item.type === "snapshot") ?? await connection.next();
       assert.ok(opening?.type === "snapshot");
       assert.deepEqual(panelRevisions(opening.rows), [1]);
       if (!connection.initial.some(item => item.type === "health")) assert.equal((await connection.next())?.type, "health");
+      if (index === 0) assert.equal(model.body(key)?.seq, before);
     }
+    const [first, second] = subscriptions;
+    assert.ok(first !== undefined && second !== undefined);
     const opens = requests.mock.calls.map(([message]) => message).filter(message => message.kind === "model-open" && message.key === key);
-    assert.equal(opens.length, 2);
-    const [firstOpen, secondOpen] = opens;
+    assert.equal(opens.length, 4);
+    const [firstRead, firstOpen, secondRead, secondOpen] = opens;
+    assert.ok(firstRead?.kind === "model-open" && secondRead?.kind === "model-open");
+    assert.equal(firstRead.minimumPosition, undefined);
+    assert.equal(secondRead.minimumPosition, undefined);
     assert.ok(firstOpen?.kind === "model-open" && secondOpen?.kind === "model-open");
     assert.equal(firstOpen.minimumPosition, position);
     assert.equal(secondOpen.minimumPosition, position);
-    assert.ok(firstOpen.request < secondOpen.request);
+    assert.ok(firstRead.request < firstOpen.request && firstOpen.request < secondRead.request && secondRead.request < secondOpen.request);
+    const releases = requests.mock.calls.flatMap(([item]) => item.kind === "model-release" && item.key === key ? [item.openId] : []);
+    assert.deepEqual(releases, [firstRead.request, secondRead.request]);
     settle();
     const frame = frames.at(-1);
     assert.ok(frame?.state === "live" && deliver !== undefined);
@@ -84,8 +136,10 @@ it("acknowledges two cold stream pins at the opening position without another co
     assert.equal(frame.acknowledged, secondOpen.request);
     assert.deepEqual(frame.views.find(view => view.key === key), { key, pinned: true, bodySeq: position, body });
     assert.equal(model.body(key, { request: secondOpen.request, position })?.seq, position);
-    deliver(frame);
-    for (const connection of [first, second]) {
+    for (const reply of frames) {
+      if (reply.state === "live" && reply.acknowledged >= firstRead.request) deliver(reply);
+    }
+    for (const connection of subscriptions) {
       assert.equal(connection.pending, 1);
       const update = await connection.next();
       assert.ok(update?.type === "snapshot" && update.position === position);
@@ -128,20 +182,43 @@ it("pushes a peer commit at its model sequence without a projection fold or anot
     bindRunDetailReadLane(detail, lanes, runDetailLane);
     const read = vi.fn((id: string, signal: AbortSignal) => readRunPanel(detail, id, signal));
     const dayRead = vi.spyOn(projection, "requestDashboardDay");
+    const { model } = lanes;
+    assert.ok(model);
+    const issued = new Map<string, number>();
     const hub = createDashboardStreamHub({ projection,
-      modelStream: { ...lanes, panel: (id, body, signal) => detailReads.pushedRunPanel(detail, id, body, signal) },
+      modelStream: { ...lanes, model: { ...model, open(key, signal, queue, options) {
+        return model.open(key, signal, queue, { ...options, onIssued(request) {
+          issued.set(key, request);
+          options?.onIssued?.(request);
+        } });
+      } }, panel: (id, body, signal) => detailReads.pushedRunPanel(detail, id, body, signal) },
       backfillGaps: { detected: () => assert.fail("unexpected gap") },
       runPanels: { read, describeRefusal: failureStatus } });
+    let stop: (() => void) | undefined;
     try {
-      const { model } = lanes;
-      assert.ok(model);
       await model.whenAt(projection.position(), AbortSignal.timeout(5_000));
       const day = searchPartitionDay(new Date(f.run.envelope.enqueuedAt));
       const connection = await hub.connect({ day, run: f.run.envelope.runId });
+      const pins = new Set<string>([`queue-day:${day}`, `run-panel:${f.run.envelope.runId}`]);
+      assert.deepEqual([...issued.keys()], [...pins]);
+      const ready = Promise.withResolvers<void>();
+      assert.ok(lanes.onModelFrame);
+      stop = lanes.onModelFrame(frame => {
+        if (frame.state !== "live") return;
+        for (const view of frame.views) {
+          const request = issued.get(view.key);
+          if (view.pinned && request !== undefined && frame.acknowledged >= request) pins.delete(view.key);
+        }
+        if (pins.size === 0) ready.resolve();
+      });
       const initial = connection.initial.find(item => item.type === "snapshot") ?? await connection.next();
       assert.ok(initial?.type === "snapshot");
       assert.equal(initial.payload.queueSurfaces[0]?.status, "running");
       if (!connection.initial.some(item => item.type === "health")) assert.equal((await connection.next())?.type, "health");
+      await ready.promise;
+      stop();
+      stop = undefined;
+      assert.equal(connection.pending, 0);
       dayRead.mockClear();
       read.mockClear();
       terminalizeFixtureFailure({ ...f, db: peer }, f.run, failure());
@@ -163,7 +240,10 @@ it("pushes a peer commit at its model sequence without a projection fold or anot
       assert.equal(dayRead.mock.calls.length, 0);
       assert.equal(read.mock.calls.length, 0);
       assert.equal(connection.pending, 0);
-    } finally { hub.close(); }
+    } finally {
+      stop?.();
+      hub.close();
+    }
   } finally {
     peer.close();
     await lanes.close();

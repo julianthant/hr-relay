@@ -402,76 +402,76 @@ it("refreshes the open run panel's worker facts at the same authority sequence",
 async function verifyPanelOpening(refresh: boolean, cachedBehindQueue = false) {
   const world = await makeWorld(), timers = manualTimers(), recovery = refresh && cachedBehindQueue;
   if (cachedBehindQueue) queuedEventOf(world, { seed: 1 });
-  const run = RunIdSchema.parse(uuidOf(1));
-  const { projection } = world;
-  const { emit, live, stream, listeners, requests } = syntheticModel(projection.position());
-  emit(live);
+  const run = RunIdSchema.parse(uuidOf(1)), key = `run-panel:${run}` as const;
+  const { emit, live, stream, listeners, requests } = syntheticModel(world.projection.position());
+  const prior = { key, body: "1", pinned: false, bodySeq: live.seq - 1 };
+  emit({ ...live, views: cachedBehindQueue && !recovery ? [prior] : [] });
   let revision = 1;
   const read = vi.fn(async () => {
-    const opening = panelOf(run, revision);
-    assert.equal(requests.some(request => request.kind === "model-open" && request.key === `run-panel:${run}`), false);
+    assert.equal(requests.some(request => request.kind === "model-open" && request.key === key), false);
     if (refresh) revision += 1;
-    if (recovery) throw new DashboardReadModelError();
-    return opening;
+    if (recovery) {
+      const owner = new AbortController();
+      const temporary = stream.model.open(key, owner.signal);
+      emit({ ...live, views: [{ ...prior, pinned: true }] });
+      await temporary;
+      owner.abort();
+      throw new DashboardReadModelError();
+    }
+    return panelOf(run, 1);
   });
   const panel = vi.fn(async (id: RunId, body: string) => panelOf(id, Number(body)));
   const modelStream = { ...stream, panel, queueFacts: () => ({ revision, facts: {} }), runFacts: () => String(revision) };
-  const hub = createDashboardStreamHub({ projection, modelStream, schedule: timers.schedule, backfillGaps: { detected: () => assert.fail("unexpected gap") },
+  const hub = createDashboardStreamHub({ projection: world.projection, modelStream, schedule: timers.schedule, backfillGaps: { detected: () => assert.fail("unexpected gap") },
     runPanels: { read, describeRefusal: failureStatus } });
   try {
     assert.equal(listeners.size, 1);
     const connection = await hub.connect({ day: DAY, run });
     const snapshot = await openingSnapshot(connection, recovery);
-    const opened = requests.find(request => request.kind === "model-open" && request.key === `run-panel:${run}`);
-    assert.ok(opened?.kind === "model-open" && opened.facts === String(revision));
-    const view = { key: `run-panel:${run}` as const, body: String(revision), pinned: true };
+    const opened = requests.findLast(request => request.kind === "model-open" && request.key === key);
+    assert.ok(opened?.kind === "model-open");
+    assert.equal(opened.facts, String(revision));
+    const view = { key, body: String(revision), pinned: true };
     const frame = { ...live, seq: snapshot.position, acknowledged: opened.request, views: [view] };
     if (cachedBehindQueue) {
-      assert.ok(snapshot.position > 0);
-      emit({ ...frame, views: [{ ...view, bodySeq: snapshot.position - 1 }] });
-      assert.equal(connection.pending, 0);
-      assert.equal(panel.mock.calls.length, 0);
-      if (recovery) {
-        timers.fireOldest();
-        await Promise.resolve();
-        const retry = requests.findLast(item => item.kind === "model-open" && item.key === view.key);
-        assert.ok(retry?.kind === "model-open" && retry.request > opened.request);
-        frame.acknowledged = retry.request;
-        emit({ ...frame, views: [{ ...view, bodySeq: snapshot.position - 1 }] });
-        await Promise.resolve();
-        assert.equal(panel.mock.calls.length, 0);
-      }
+      assert.ok(snapshot.position > 0 && opened.minimumPosition === (recovery ? snapshot.position : prior.bodySeq));
+      if (!recovery) emit({ ...frame, views: [{ ...prior, pinned: true }] });
+      assert.deepEqual([connection.pending, panel.mock.calls.length], [0, 0]);
       frame.views = [{ ...view, body: "2" }];
     }
+    if (recovery) {
+      timers.fireOldest();
+      await Promise.resolve();
+      const retry = requests.findLast(item => item.kind === "model-open" && item.key === key);
+      assert.ok(retry?.kind === "model-open" && retry.request > opened.request && retry.minimumPosition === snapshot.position);
+      emit({ ...frame, views: [] });
+      await Promise.resolve();
+      assert.equal(panel.mock.calls.length, 0);
+      frame.acknowledged = retry.request;
+    }
     emit(frame);
-    if (recovery) assert.deepEqual(panelRevisions(changeOf(await connection.next()).rows), [2]);
-    if (refresh || cachedBehindQueue) {
-      assert.equal(connection.pending, 1);
+    const expectedReads = Number(refresh || cachedBehindQueue) + Number(recovery);
+    for (let remaining = expectedReads; remaining > 0; remaining--) {
+      assert.equal(connection.pending, remaining);
       const updated = changeOf(await connection.next());
       assert.equal(updated.position, snapshot.position);
       assert.deepEqual(panelRevisions(updated.rows), [2]);
     }
     emit(frame);
-    assert.equal(connection.pending, 0);
-    assert.equal(read.mock.calls.length, 1);
-    const expectedReads = Number(refresh || cachedBehindQueue) + Number(recovery);
-    assert.equal(panel.mock.calls.length, expectedReads);
+    assert.deepEqual([connection.pending, read.mock.calls.length, panel.mock.calls.length], [0, 1, expectedReads]);
     for (let offset = 1; offset <= 3; offset++) emit({ ...frame, seq: frame.seq + offset, views: [{ ...frame.views[0], bodySeq: frame.seq + offset }] });
-    assert.equal(connection.pending, 0);
-    assert.equal(panel.mock.calls.length, expectedReads);
+    assert.deepEqual([connection.pending, panel.mock.calls.length], [0, expectedReads]);
     emit({ ...frame, seq: frame.seq + 3, views: [{ ...view, body: "99", bodySeq: frame.seq + 2 }] });
-    assert.equal(connection.pending, 0);
+    assert.deepEqual([connection.pending, panel.mock.calls.length], [0, expectedReads]);
   } finally {
     hub.close();
     await world.dispose();
   }
 }
 
-it.each([true, false])("reconciles the first same-sequence panel when worker facts change before pinning (%s)", refresh =>
-  verifyPanelOpening(refresh));
+it.each([true, false])("reconciles the first same-sequence panel when worker facts change before pinning (%s)", refresh => verifyPanelOpening(refresh));
 
-it.each([false, true])("keeps an older acknowledged panel as the baseline for a subsequent panel at the Queue sequence (recovering %s)", refresh =>
-  verifyPanelOpening(refresh, true));
+it.each([false, true])("keeps an older acknowledged panel as the baseline for a subsequent panel at the Queue sequence (recovering %s)", refresh => verifyPanelOpening(refresh, true));
 
 it.each([false, true])("won't release an overflow reset during rebuild (overflow already pending %s)", async pendingBeforeRebuild => {
   const world = await makeWorld();
