@@ -194,7 +194,7 @@ describe("a Start whose answer is lost", () => {
       assert.deepEqual(request.submissions, [{ email: JOURNEY_HIRE_EMAIL, mode: "rehire" }]);
       assert.deepEqual(request.workbookReferences, [{ ...f.selection, selectedRow: { sheetId: "people", rowId: "people-person" } }]);
       assert.deepEqual(request.selectedStepKeys, steps.filter(step => step.includedByDefault).map(step => step.key));
-      assert.deepEqual(reads, [command.commandId]);
+      assert.deepEqual([...reads], [command.commandId]);
       const audit = f.database.authority.commandAudits.findByCommand(command.commandId);
       assert.ok(audit);
       assert.equal(audit.result.state, "applied");
