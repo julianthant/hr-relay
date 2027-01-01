@@ -28,8 +28,9 @@ function LaunchDialog({ workspace, duoNotSetUp, duoKeys }: DialogsProps) {
       catalog={catalog.workflowCatalog}
       panelWorkflowId={aside.panelWorkflowId}
       actorId={boot.actor.id}
-      onApplied={workflowId => navigation.leaveSettings(() => {
-        if (!workflow.activate(workflowId)) return;
+      onApplied={(workflowId, _count, _runId, receipt) => navigation.leaveSettings(() => {
+        const activate = receipt === "confirmed" ? workflow.activate : workspace.rows.canSelectWorkflowId;
+        if (!activate(workflowId)) return;
         const next = routeForStartedRun(routeRef.current);
         setRoute({ ...next, view: { ...next.view, workflow: workflowId } });
       })}

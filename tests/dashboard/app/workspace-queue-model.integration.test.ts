@@ -1,5 +1,6 @@
 // @vitest-environment jsdom
 import assert from "node:assert/strict";
+import { webcrypto } from "node:crypto";
 import { act, createElement } from "react";
 import { afterEach, it, vi } from "vitest";
 import { DashboardApp } from "../../../src/dashboard/app/dashboard-app.js";
@@ -9,6 +10,7 @@ import { FIXTURE_DAY_WIRE, FIXTURE_IDS } from "../../support/helpers/dashboard/m
 import { createDashboardClient } from "../../../src/dashboard/client/index.js";
 import { createFixtureBff } from "../../support/helpers/dashboard/fixture-bff.js";
 import { servedLogsComposition } from "../../support/helpers/dashboard/mock-world/workflow-composition.js";
+import { dialogControls, settle } from "../../support/helpers/dashboard/run-start-dialog-controls.js";
 import { createRunJourneyWorld } from "../../support/helpers/dashboard/run-journey-world.js";
 import { EXECUTOR_EID } from "../../support/helpers/executor-sessions.js";
 
@@ -140,6 +142,36 @@ it("offers Retry in Queue and Logs when a worker never starts and keeps the firs
   assert.deepEqual(relay.stored.runs().map(run => run.outcome), ["interrupted", "done"]);
   assert.deepEqual(relay.stored.runCommands(id, "retry").map(command => command.state), ["applied"]);
   assert.equal((await relay.queueRow(id)).actions.some(action => action.kind === "command" && action.command === "retry"), false);
+  assert.equal(relay.stored.writeIntents(), 0);
+  assert.deepEqual(relay.stored.writeAttempts(), []);
+}, 180_000);
+
+it("keeps Retry available after the first sidebar launch fails before a worker starts", async () => {
+  vi.stubGlobal("crypto", webcrypto);
+  const relay = await world.open();
+  relay.breakWorkerLaunch();
+  await relay.show();
+  await relay.press(() => document.querySelector('nav[aria-label="Workflows"]'), /^Start run: Person Lookup$/u);
+  const dialog = () => document.querySelector('[role="dialog"]');
+  await relay.waitFor(() => dialog()?.querySelector("textarea"), "the Person Lookup input");
+  await dialogControls(settle).type("Fixture, Example");
+  await relay.press(dialog, /^Next$/u);
+  await relay.press(dialog, /^Start run$/u);
+  const messages = () => [...document.querySelectorAll('[data-slot="toast"]')].map(toast => toast.textContent ?? "");
+  await relay.waitFor(() => messages().find(message => message.includes("The worker could not start")), "the interrupted launch notification");
+  assert.equal(messages().some(message => message.includes("Run started")), false);
+  const source = await relay.waitFor(() => relay.stored.runs()[0], "the first submitted run");
+  await relay.ends(source.runId, "interrupted");
+  const row = () => document.querySelector(`[data-demo-row-id="${source.runId}"]`);
+  await relay.waitFor(() => row()?.querySelector('button[aria-label="Retry"]:enabled'), "Retry in Queue");
+  const open = await relay.waitFor(() => row()?.querySelector<HTMLButtonElement>("[data-queue-open]"), "the interrupted row");
+  await act(async () => { open.click(); });
+  const logs = () => document.querySelector('[aria-label="Selected run logs"]');
+  await relay.waitFor(() => logs()?.textContent?.includes("This run never began.") || undefined, "the failed launch reason");
+  await relay.waitFor(() => [...logs()?.querySelectorAll("button:enabled") ?? []].find(button => button.textContent === "Retry"), "Retry in Logs");
+  assert.deepEqual(relay.stored.startOutcomes(), [{ workflow: "person-lookup", state: "applied", code: null }]);
+  assert.deepEqual(relay.stored.runs(), [{ runId: source.runId, state: "terminal", outcome: "interrupted" }]);
+  assert.deepEqual(relay.stored.runCommands(source.runId, "retry"), []);
   assert.equal(relay.stored.writeIntents(), 0);
   assert.deepEqual(relay.stored.writeAttempts(), []);
 }, 180_000);

@@ -4,7 +4,7 @@ import type { QueueSurfaceWire } from "../../../models/dashboard/projection.js";
 import type { StartPlanWire } from "../../../models/dashboard/start-plan.js";
 import type { CommandResult, StartCommandRequestSchema } from "../../../rules/commands/commands.js";
 import { canonicalJsonStringify } from "../../../rules/validation/canonical-json.js";
-import type { CommandReadbackVerification } from "../../app/commands/command-executor.js";
+import type { CommandOutcome, CommandReadbackVerification } from "../../app/commands/command-executor.js";
 import type { DashboardClient } from "../../client/index.js";
 
 type ReadbackClient = Pick<DashboardClient, "dashboardDay" | "itemAttemptHistory">;
@@ -109,7 +109,14 @@ function queueReadback(readback: RunReadback, reply: CommandResult): CommandRead
   if (roots.length === 0 || roots.some(row => !runs.includes(row.runId)) || (plan !== undefined && roots.length !== plan.planned.length)) return mismatch(evidence);
   const superseded = plan?.planned.flatMap(entry => entry.supersedeTargets ?? []) ?? [];
   if (!runs.every(runId => runRowMatches(runId, readback, rootIds, superseded)) || superseded.some(target => !runs.includes(target.runId))) return mismatch(evidence);
-  return { state: "matched", evidence: { ...evidence, createdRuns: roots.map(row => row.runId) } };
+  const failedLaunch = roots.some(row => row.failedLaunch === true);
+  return { state: "matched", evidence: { ...evidence, createdRuns: roots.map(row => row.runId), failedLaunch } };
+}
+
+export function launchReceipt(outcome: CommandOutcome | undefined): "interrupted" | "recorded" | "confirmed" {
+  const evidence = outcome?.kind === "confirmed" ? outcome.readback : undefined;
+  if (typeof evidence !== "object" || evidence === null || !("failedLaunch" in evidence) || typeof evidence.failedLaunch !== "boolean") return "recorded";
+  return evidence.failedLaunch ? "interrupted" : "confirmed";
 }
 
 export async function verifyRunLaunchReadback(client: ReadbackClient, command: LaunchFinalCommand, reply: CommandResult, plan?: LaunchVerificationPlan): Promise<CommandReadbackVerification> {

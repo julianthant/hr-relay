@@ -1,3 +1,4 @@
+import type { RunDialogEffects } from "./run-dialog-model.js";
 import type { DuoKeysPort } from "../settings/account/duo-key-change-model.js";
 import { useEffect, useMemo, useRef, type RefObject } from "react";
 import type { WorkflowCatalogEntry } from "../workflows/workflow-catalog-model.js";
@@ -73,7 +74,7 @@ export type RunStartDialogProps = {
   catalog: readonly WorkflowCatalogEntry[];
   panelWorkflowId: string;
   actorId: string;
-  onApplied?: (workflowId: string, count: number, runId?: string) => void;
+  onApplied?: RunDialogEffects["applied"];
   onCloseAutoFocus?: (event: Event) => void;
   rerun?: RunStartRerun | undefined;
 };

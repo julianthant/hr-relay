@@ -99,7 +99,9 @@ const RUN_DECISION_STEP_ID = "run-decision";
 export function runDecisionStep(decision: RunDetailWire["decision"], lastTime: string | undefined): readonly LogStep[] {
   if (decision === undefined || decision.type === "member-failed") return [];
   const time = lastTime ?? "—";
-  const entry: LogEntry = decision.type === "cancelling" || decision.type === "stalled" ? { kind: "note", id: RUN_DECISION_STEP_ID, time, message: decision.title }
+  const launchEnded = decision.type === "failed-retryable" && decision.options.length === 0;
+  const entry: LogEntry = decision.type === "cancelling" || decision.type === "stalled" || launchEnded
+    ? { kind: "note", id: RUN_DECISION_STEP_ID, time, message: launchEnded ? decision.context ?? decision.title : decision.title }
     : { kind: "decision", id: RUN_DECISION_STEP_ID, time, decision: { title: decision.title, state: "held", served: decision } };
   return [{ id: RUN_DECISION_STEP_ID, time, title: decision.title, header: false, ...(decision.type === "stalled" ? { interrupted: true } : {}), entries: [entry] }];
 }

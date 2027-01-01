@@ -460,6 +460,11 @@ A run whose worker could not start has status `interrupted` and `failedLaunch: t
 Its row retains the reason and the original session after Retry. Run Detail offers the
 versioned `retry-launch` action while the original run is eligible. It never offers Rerun for
 a [failed launch](execution-and-sessions.md#113-capacity-for-a-submitted-start).
+When Start reads back an interrupted launch, it reports that the worker could not start.
+If Relay can confirm only the saved command, it reports that the request was recorded.
+In either case the dashboard opens the workflow without changing the saved selection.
+This keeps the reviewed settings current for Retry. Once Retry is unavailable, Logs
+shows the reason without a confirmation form.
 
 The read-only sample shows an unanswered parked question as a preview: its title, context, findings and
 earlier-run link, without an answer form or buttons.
