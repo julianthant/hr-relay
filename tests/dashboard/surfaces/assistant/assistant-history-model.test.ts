@@ -243,6 +243,24 @@ it.each(['New chat', 'a refused selection'])('publishes nothing from the reload 
   assert.equal(assistantNeeds.get(), needs);
 });
 
+it('rejects a transcript behind the served list before publishing a reload', async () => {
+  const { server } = world(), { client } = server, conversationId = randomUUID();
+  await client.assistantHistoryWrite({ operation: 'create', conversationId, title: 'New chat' });
+  const previous = await client.assistantConversation(conversationId);
+  await client.assistantHistoryWrite({ operation: 'rename', conversationId, expectedRevision: previous.revision, title: 'Updated chat' });
+  const assistantConversation = vi.fn(client.assistantConversation.bind(client)).mockResolvedValueOnce(previous);
+  const store = createHistoryStore({ ...client, assistantConversation }, server.profileId, new AbortController().signal);
+  const view = store.view, needs = assistantNeeds.get();
+  await assert.rejects(reload(store), { message: ASSISTANT_FAILURES.ASSISTANT_HISTORY_UNAVAILABLE });
+  assert.equal(store.view, view);
+  assert.equal(store.conversations.size, 0);
+  assert.equal(assistantNeeds.get(), needs);
+  await reload(store);
+  assert.equal(store.view.selectedId, conversationId);
+  assert.equal(store.view.chats[0].title, 'Updated chat');
+  assert.equal(store.conversations.get(conversationId)?.title, 'Updated chat');
+});
+
 it('keeps a newer title and choice that arrive while a reload waits for a conversation', async () => {
   const { server } = world(), { client } = server, other = randomUUID(), open = randomUUID();
   for (const conversationId of [other, open]) await client.assistantHistoryWrite({ operation: 'create', conversationId, title: 'New chat' });

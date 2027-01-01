@@ -119,6 +119,9 @@ async function readChats(store: HistoryStore, all: boolean, signal: AbortSignal)
   const wanted = chats.filter(({ id, revision }) => all || (id === open || conversations.has(id)) && conversations.get(id)?.revision !== revision);
   const loaded = await Promise.all(wanted.map(({ id }) => readServedChat(store, id, signal)));
   signal.throwIfAborted();
+  if (loaded.some(({ id, revision }, index) => id !== wanted[index].id || revision < wanted[index].revision)) {
+    throw Error(ASSISTANT_FAILURES.ASSISTANT_HISTORY_UNAVAILABLE);
+  }
   store.view = { ...list, chats: chats.map(chat => newestOf(store.view, chat)), selectedId: selectionAfter(store, list, before) };
   for (const id of conversations.keys()) if (!chats.some(chat => chat.id === id)) conversations.delete(id);
   for (const conversation of loaded) observe(store, conversation);
