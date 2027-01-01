@@ -618,8 +618,11 @@ model frame. A changed day arrives as a snapshot at the model sequence. A panel 
 same frame travels with it. A panel-only update arrives as a rows-only change.
 The stream holds delivery during model startup and rebuilds. Connections that open during
 either hold receive the hello and wait for `generation-changed` when the model goes live.
+The outbox stays bounded during the hold and waits for that reset even after overflow.
 A degraded model refuses new connections and closes open ones with `DASHBOARD_READ_MODEL_UNAVAILABLE`.
-A reconnect across a day snapshot starts with a fresh snapshot.
+A refusal for one pinned view closes its subscribers and leaves other topics live.
+A reconnect across a day snapshot starts with a fresh snapshot. A resumed Queue takes its first
+current pinned body, including worker facts that changed without a storage commit.
 
 A change at or below the held cursor is ignored. A change whose `after` is above the held cursor is
 a gap. Missing baseline, gaps, and invalid row application trigger a resnapshot. A reconnect is
@@ -697,7 +700,8 @@ note list from those rows when it builds the Logs snapshot. Paged sections retai
 list and `run-notes` still carries committed notes. Rows are never retained or replayed. The hub
 verifies captures for each pushed panel and shares the result across connections to that run.
 Each outbox hands envelopes out in cursor order once its
-own rows are in, so one connection's slow read holds no other connection. A read is cut off after
+own rows are in, so one connection's slow read holds no other connection. A pushed panel's retry
+or a missing committed-note target recovers through the pinned model view. A read is cut off after
 5 s and sent as a retryable refusal; a timed-out or failed read, or one refused with
 `READ_LANE_RESTARTED`, is read again every 5 s while a connection still has the run open. A cut-off read's cause row names the phase
 it was in and the time it spent preparing, waiting for pending timeline writes, on the read lane and finishing. A run read
