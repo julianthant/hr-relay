@@ -157,7 +157,7 @@ export function useShellAssistant(shell: HubShellProps, history: ShellHistory, {
   const { preference } = history;
   const served = useAssistantController(useDashboardClient(), shell.authority, {
     subjectRef: shell.subjectRef, view: shell.view, runLabel: shell.runLabel, shellMounted: false, chatId: conversationId, commands: shell.commands,
-    history: history.store, preferenceChanged: history.preferenceChanged, readModels, panelOpen, toast, onNavigation,
+    history: history.store, preferenceChanged: history.preferenceChanged, readModels: readModels && history.store !== undefined, panelOpen, toast, onNavigation,
   });
   const { models, chooseModel } = served;
   const choose = useRef(chooseModel);

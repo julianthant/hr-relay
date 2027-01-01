@@ -108,7 +108,7 @@ export function createRunJourneyWorld(workflowFixture?: "synthetic-onboarding") 
   Element.prototype.scrollTo = () => undefined;
   Element.prototype.scrollIntoView = () => undefined;
 
-  async function open(fault?: "fail-run-insert" | "refuse-retry", capturedAt?: string) {
+  async function open(fault?: "fail-run-insert" | "refuse-retry" | "assistant-models", capturedAt?: string) {
     vi.stubGlobal("IntersectionObserver", class {
       observe() {}
       disconnect() {}
