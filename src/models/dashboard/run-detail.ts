@@ -1,7 +1,7 @@
 import { OcrReviewChangeSchema } from "../ocr/review.js";
 import { DecisionAnswerWireSchema, RunDecisionWireSchema } from "./run-decision.js";
 import { z } from "zod";
-import { ActorIdSchema, IsoInstantSchema, NodeIdSchema, NoteIdSchema, RunIdSchema, TraceIdSchema, WorkflowIdSchema } from "../../rules/identity/ids.js";
+import { ActorIdSchema, CommandIdSchema, IsoInstantSchema, LOCAL_OPERATOR_ACTOR_ID, NodeIdSchema, NoteIdSchema, RunIdSchema, TraceIdSchema, WorkflowIdSchema, WriteAttemptIdSchema } from "../../rules/identity/ids.js";
 import { TimelineCategoryKeySchema } from "../workflow/presentation.js";
 import { PanelKindSchema, RecordRevisionSchema, RowRevisionSchema, RunDetailSectionSchema, wireResourceSchema } from "./primitives.js";
 import { QueueStatusSchema } from "./projection.js";
@@ -125,6 +125,10 @@ export const RunDetailWireSchema = z.strictObject({
   captures: RunCaptureAvailabilityWireSchema.optional(),
   omittedSteps: z.array(TimelineCategoryKeySchema).min(1).optional(),
   decision: RunDecisionWireSchema.optional(),
+  cancelledSaveSettlement: z.strictObject({
+    runId: RunIdSchema, commandId: CommandIdSchema, writeAttemptId: WriteAttemptIdSchema,
+    requestedBy: z.literal(LOCAL_OPERATOR_ACTOR_ID), optionId: z.enum(["saved", "not-saved"]),
+  }).optional(),
   settledSaveDecisions: z.array(z.strictObject({
     id: z.uuid(), order: z.number().int().positive(),
     decision: RunDecisionWireSchema.refine(decision =>
@@ -141,6 +145,9 @@ export const RunDetailWireSchema = z.strictObject({
     context.addIssue({ code: "custom", path: ["timeline", "steps"], message: "the child wait must match the live run status" });
   }
 }).superRefine((detail, context) => {
+  if (detail.cancelledSaveSettlement && (!detail.cancellation || detail.cancelledSaveSettlement.runId !== detail.runId)) {
+    context.addIssue({ code: "custom", path: ["cancelledSaveSettlement"], message: "settlement must name this cancelled run" });
+  }
   if (detail.cancellation !== undefined && (detail.header.status !== "cancelled"
     || detail.outcome.state !== "terminal" || detail.outcome.result !== "cancelled"
     || detail.outcome.completedAt !== detail.cancellation.at

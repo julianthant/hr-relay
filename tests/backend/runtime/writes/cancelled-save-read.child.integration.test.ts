@@ -2,6 +2,9 @@ import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
 import { afterAll, afterEach, it } from "vitest";
 import { nextCancelledAnswer, readCancelledAnswer } from "../../../../src/backend/runtime/writes/cancelled-save-read.js";
+import { cancelledAnswerAudit } from "../../../../src/backend/runs/commands/command-kernel.js";
+import { runDetailDecisions } from "../../../../src/backend/runs/decisions/decision-answer.js";
+import { createTrustRunReader } from "../../../../src/backend/runs/trust/canonical-reader.js";
 import { WorkerIdSchema } from "../../../../src/rules/identity/ids.js";
 import { systemIdFactory } from "../../../../src/rules/identity/identifiers.js";
 import { createProfileFixtureSet } from "../../../support/helpers/admission-fixture.js";
@@ -55,10 +58,12 @@ function answerChild(f: Fixture, cancelled: NonNullable<ReturnType<Fixture["data
   const payload = answer === "saved"
     ? { occurrenceKeyDigest: intent.idempotencyKeyDigest, operatorConfirmedSaved: true }
     : { occurrenceKeyDigest: intent.idempotencyKeyDigest };
-  const result = f.execution.kernel.execute({ commandId: randomUUID(), family: "run",
+  const commandId = randomUUID();
+  const result = f.execution.kernel.execute({ commandId, family: "run",
     type: answer === "saved" ? "recheck-write" : "resolve-write-absent", source: "dashboard",
     requestedBy: "local-operator", requestedAt: f.clock.now().toISOString(), target, payload });
   assert.equal(result.state, "applied");
+  return commandId;
 }
 
 function childDescriptor(workflow: string) {
@@ -102,8 +107,21 @@ it.each([
   const parentBefore = f.database.authority.runs.get(f.run.envelope.runId);
   assert.ok(parentBefore);
   const clicks = f.driver.events.filter(event => event.startsWith("commit-click:"));
-  answerChild(f, cancelled, held.intent, answer);
+  const commandId = answerChild(f, cancelled, held.intent, answer);
+  const deps = {
+    canonical: { database: f.database, reader: createTrustRunReader(f.database, f.clock), descriptors: { resolve: f.resolve } },
+    operatorName: () => "Operator", cancelledAnswerAudit,
+  };
+  assert.equal(runDetailDecisions(deps, cancelled, true, undefined).cancelledSaveSettlement, undefined);
   await settleOnParent(f, answer);
+  const detail = runDetailDecisions(deps, cancelled, true, undefined);
+  assert.deepEqual(detail.cancelledSaveSettlement, {
+    runId: cancelled.envelope.runId, commandId, requestedBy: "local-operator",
+    writeAttemptId: held.intent.currentAttemptId, optionId: answer,
+  });
+  assert.equal(detail.settledSaveDecisions?.[0]?.decision.answer?.optionId, answer);
+  assert.throws(() => runDetailDecisions({ ...deps, cancelledAnswerAudit: () => undefined }, cancelled, true, undefined),
+    /cancelled-save-receipt-mismatch/u);
   assert.equal(f.database.authority.writeIntents.get(held.intent.writeIntentId)?.status, status);
   assert.deepEqual(f.database.authority.runs.get(cancelled.envelope.runId)?.lifecycle, cancelled.lifecycle);
   const parent = f.database.authority.runs.get(f.run.envelope.runId);

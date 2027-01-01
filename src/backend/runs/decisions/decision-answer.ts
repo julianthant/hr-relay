@@ -78,8 +78,14 @@ function answeredSaves(repositories: AuthorityRepositories, run: RunRecord, oper
   auditFor: RunDetailQueryDeps["cancelledAnswerAudit"]) {
   const decisions = settledSaveDecisions(repositories, run, operatorName);
   const history = cancelledSaveHistory(repositories, run, auditFor);
-  if (history?.after.status !== "retryable") return decisions;
+  if (history === undefined) return { decisions, cancelledSaveSettlement: undefined };
   const { eventId, after, answer } = history;
+  const { commandId, requestedBy, target } = answer.command;
+  const cancelledSaveSettlement = {
+    runId: target.runId, commandId, requestedBy, writeAttemptId: answer.attempt.writeAttemptId,
+    optionId: answer.command.type === "resolve-write-absent" ? "not-saved" : "saved",
+  } as const;
+  if (after.status === "committed") return { decisions, cancelledSaveSettlement };
   const event = repositories.timelineEvents.get(eventId);
   if (event === undefined) throw new Error("SAVE_DECISION_ORDER_MISSING");
   const option = { id: "not-saved", label: "Not saved", send: { via: "command", family: "run", type: "resolve-write-absent" } } as const;
@@ -89,13 +95,18 @@ function answeredSaves(repositories: AuthorityRepositories, run: RunRecord, oper
     options: [option],
     answer: decisionAnswerer(repositories.commands, operatorName)(answer.command.commandId, option, after.resolvedAt),
   };
-  return [...decisions, { id: eventId, order: event.cursor, decision }];
+  return { decisions: [...decisions, { id: eventId, order: event.cursor, decision }], cancelledSaveSettlement };
 }
 
 export function runDetailDecisions({ canonical, operatorName, cancelledAnswerAudit }: Pick<RunDetailQueryDeps, "canonical" | "operatorName" | "cancelledAnswerAudit">,
   run: RunRecord, workflowAvailable: boolean, decision: RunDecisionWire | undefined) {
   const database = canonical?.database;
-  const settled = workflowAvailable && database !== undefined && operatorName !== undefined
-    ? database.withAuthorityReadSnapshot(() => answeredSaves(database.authority, run, operatorName, cancelledAnswerAudit)) : [];
-  return { ...(decision === undefined ? {} : { decision }), ...(settled.length === 0 ? {} : { settledSaveDecisions: settled }) };
+  const { decisions, cancelledSaveSettlement } = workflowAvailable && database !== undefined && operatorName !== undefined
+    ? database.withAuthorityReadSnapshot(() => answeredSaves(database.authority, run, operatorName, cancelledAnswerAudit))
+    : { decisions: [], cancelledSaveSettlement: undefined };
+  return {
+    ...(decision === undefined ? {} : { decision }),
+    ...(cancelledSaveSettlement === undefined ? {} : { cancelledSaveSettlement }),
+    ...(decisions.length === 0 ? {} : { settledSaveDecisions: decisions }),
+  };
 }

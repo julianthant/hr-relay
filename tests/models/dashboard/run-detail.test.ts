@@ -14,6 +14,22 @@ const { BOOTSTRAP, RUN_1, RUN_2, NOTE_1, RECORD_1, HASH_A, HASH_B, NOW, QUEUE, D
 
 const FAILURE_1 = "99999999-9999-4999-8999-999999999999";
 
+it("requires an exact local operator settlement on the cancelled run", () => {
+  const cancelled = { ...DETAIL, header: { ...DETAIL.header, status: "cancelled" },
+    outcome: { state: "terminal", result: "cancelled", completedAt: NOW },
+    cancellation: { title: "Run cancelled", at: NOW, requestedBy: "operator", outcome: "You cancelled this run." } };
+  const settlement = { runId: cancelled.runId, commandId: NOTE_1, requestedBy: "local-operator",
+    writeAttemptId: RECORD_1, optionId: "saved" };
+  assert.deepEqual(RunDetailWireSchema.parse({ ...cancelled, cancelledSaveSettlement: settlement }).cancelledSaveSettlement, settlement);
+  assert.equal(RunDetailWireSchema.safeParse({ ...DETAIL, cancelledSaveSettlement: settlement }).success, false);
+  for (const change of [
+    { runId: RUN_2 }, { requestedBy: "other-operator" }, { commandId: undefined }, { writeAttemptId: undefined },
+    { optionId: "pending" }, { extra: true },
+  ]) {
+    assert.equal(RunDetailWireSchema.safeParse({ ...cancelled, cancelledSaveSettlement: { ...settlement, ...change } }).success, false);
+  }
+});
+
 it("binds a cancellation ending to the cancelled run, recorded time and requester", () => {
   const cancellation = { title: "Run cancelled", at: NOW, requestedBy: "operator", outcome: "You cancelled this run." };
   const candidate = { ...DETAIL, header: { ...DETAIL.header, status: "cancelled" },
