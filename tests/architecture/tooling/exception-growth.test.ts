@@ -7,7 +7,7 @@ import { z } from "zod";
 import inventory from "../../../docs/guard-inventory.json" with { type: "json" };
 import { developmentRatchetBase, gitVisibleFiles, REPO_ROOT } from "../support/helpers/guard-files.js";
 import { developmentRatchetTarget, git } from "./helpers/development-ratchet.js";
-import { auditShapeChanges, catchError, catchTransfer, conditionDecisionErrors, fixedExceptionDelta, listDelta, sqlSource } from "./helpers/exception-delta-fixture.js";
+import { auditShapeChanges, catchError, catchTransfer, conditionDecisionErrors, fixedExceptionDelta, listDelta, nonGrowingListChanges, sqlSource } from "./helpers/exception-delta-fixture.js";
 import { exceptionDelta, survivingTargets } from "./helpers/exception-delta.js";
 import { auditCatchGrowth, auditGrowth, auditInventory, auditListGrowth, auditModuleGrowth, auditShapeDelta } from "./helpers/exception-growth.js";
 import { REVIEWED_CATCH_DEFAULTS } from "./helpers/reviewed-catch-defaults.js";
@@ -314,6 +314,7 @@ describe("exception growth", () => {
       accepted: [], addedMissing: [helpers + "added.ts: " + addedKey + " 0 -> 1 requires a ruling"],
       missing: [missing], wrong: [missing, unused(ruling)], reused: ["Changed ruling " + ruling + "1", missing],
       duplicate: [unused(ruling)], removal: [], unused: [unused(ruling + "2")],
+      bodyAccepted: [], bodyMissing: ["added.ts", "conditional.ts", "sample.ts"].map(file => helpers + file + " requires a Ruling: link in the PR body"),
     });
   });
   it.each([
@@ -327,6 +328,7 @@ describe("exception growth", () => {
     ['const list = [\n  "new",\n];', "list"],
     ['const list = [...["keep", "new"]];', "list", 'const list = [...["keep"]];'],
     ['const list = [...["keep", "new"].map(x => x)];', "list/<map>/x => x", 'const list = [...["keep"].map(x => x)];'],
+    ['const list = (flag ? ["new"] : []).map(x => "external");', 'list/<map>/x => "external"/<when flag>', 'const list = (flag ? ["new"] : []).map(x => "internal");'],
     ['const list = new Set([...(flag ? ["keep", "new"] : [])]);', "list/<when flag>", 'const list = new Set([...(flag ? ["keep"] : [])]);'],
   ])("checks list additions in %s even when a PR declaration is supplied", (source, owner, before = "") => {
     const path = helpers + "sample.tsx";
@@ -351,21 +353,15 @@ describe("exception growth", () => {
     assert.equal(auditListGrowth(change, [{ ...permit, path: path + "x" }]).length, 1);
     assert.equal(auditListGrowth({ path, before: 'const a = f(["x"], []);', after: 'const a = f([], ["x"]);' }, []).length, 1);
     assert.equal(auditListGrowth({ path, before: 'const a = [...other];', after: 'const a = [other];' }, []).length, 1);
+    const indexed = 'const a = ["drop", "keep"].map((x, i) => x + i);';
+    const shifted = indexed.replace('"drop", ', "");
+    assert.deepEqual(auditListGrowth({ path, before: indexed, after: shifted }, []), [
+      path + ": " + JSON.stringify(["list", "a", "<map>", "(x, i) => x + i", "<index 0>", '"keep"']) + " 0 -> 1 requires a ruling",
+    ]);
     const before = 'const a = ["one", "two"].map(field => field);';
     assert.equal(auditListGrowth({ path, before, after: before.replace("=> field", '=> "other." + field') }, []).length, 2);
   });
-  it.each([
-    ['const a = new Set(["a", "b"] as const);', 'const a = new Set(Object.freeze(["b"]));', helpers + "sample.ts"],
-    ['const a = new Set(flag ? ["a", "b"] : ["x", "y"]);', 'const a = new Set(Object.freeze((flag ? ["b"] : ["x"]) as string[]));', helpers + "sample.ts"],
-    ['const { a = ["a", "b"] } = options;', 'const { a = ["b"] } = options;', helpers + "sample.ts"],
-    ['const a = [...(flag ? ["a", "b"] : [])];', 'const a = [...Object.freeze(flag ? ["b"] : [])];', helpers + "sample.ts"],
-    ['const a = [...["a", "b"].map(x => x)];', 'const a = [...["b"].map(x => x)];', helpers + "sample.ts"],
-    ['const a = [...["a", "b"].map((x, i) => x + i)];', 'const a = [...["a"].map((x, i) => x + i)];', helpers + "sample.ts"],
-    ["", "function f() { return [1]; }", helpers + "sample.ts"],
-    ["", "class C { values = [1]; }", helpers + "sample.ts"],
-    ["const a = [];", "const a = [];\nconst b = 1;", helpers + "sample.ts"],
-    ["", "const a = [1];", "src/a.ts"],
-  ])("ignores out-of-scope changes and removals from %s to %s in %s", (before, after, path) => {
+  it.each(nonGrowingListChanges())("ignores out-of-scope changes and removals from %s to %s in %s", (before, after, path) => {
     assert.deepEqual(auditListGrowth({ path, before, after }, []), []);
   });
   it.each([

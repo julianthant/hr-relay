@@ -63,13 +63,31 @@ export function fixedExceptionDelta() {
     write("src/changed.ts", "keep(); existing();\n" + moved);
     write(helpers + "shape-baseline.json", '{"rule":{"file":2}}');
     commit();
-    return exceptionDelta("HEAD^", read, readGit);
+    return exceptionDelta("HEAD^", read, readGit, { body: undefined });
   });
 }
 
 function mergeTopic(readGit: typeof git, topic: string) {
   readGit(["checkout", "-q", "development"]);
   readGit([...identity(), "merge", "-q", "--no-ff", "--no-edit", topic]);
+}
+
+export function nonGrowingListChanges() {
+  return [
+    ['const a = new Set(["a", "b"] as const);', 'const a = new Set(Object.freeze(["b"]));', helpers + "sample.ts"],
+    ['const a = new Set(flag ? ["a", "b"] : ["x", "y"]);', 'const a = new Set(Object.freeze((flag ? ["b"] : ["x"]) as string[]));', helpers + "sample.ts"],
+    ['const { a = ["a", "b"] } = options;', 'const { a = ["b"] } = options;', helpers + "sample.ts"],
+    ['const a = [...(flag ? ["a", "b"] : [])];', 'const a = [...Object.freeze(flag ? ["b"] : [])];', helpers + "sample.ts"],
+    ['const a = [...["a", "b"].map(x => x)];', 'const a = [...["b"].map(x => x)];', helpers + "sample.ts"],
+    ['const a = [...["a", "b"].map((x, i) => x + i)];', 'const a = [...["a"].map((x, i) => x + i)];', helpers + "sample.ts"],
+    ["", "function f() { return [1]; }", helpers + "sample.ts"],
+    ["", "class C { values = [1]; }", helpers + "sample.ts"],
+    ["const a = [];", "const a = [];\nconst b = 1;", helpers + "sample.ts"],
+    ["", "const a = [1];", "src/a.ts"],
+    ['const a = ["drop", "keep"].map((value, _index) => value);', 'const a = ["keep"].map((value, _index) => value);', helpers + "sample.ts"],
+    ['const a = [...["drop", "keep"].map((value, index) => value.index)];', 'const a = [...["keep"].map((value, index) => value.index)];', helpers + "sample.ts"],
+    ['const a = new Set(["drop", "keep"].flatMap((value, _index) => [value]));', 'const a = new Set(["keep"].flatMap((value, _index) => [value]));', helpers + "sample.ts"],
+  ] as const;
 }
 
 export function conditionDecisionErrors() {
@@ -128,9 +146,12 @@ export function listDelta(landing: boolean, ruling: string) {
       commit();
       mergeTopic(readGit, "topic-add");
     }
-    const audit = (rows?: typeof permit[]) => exceptionDelta(developmentRatchetBase(readGit),
-      file => rows !== undefined && file === ledger ? JSON.stringify(rows) : read(file), readGit);
+    const audit = (rows?: typeof permit[], body?: string) => exceptionDelta(developmentRatchetBase(readGit),
+      file => rows !== undefined && file === ledger ? JSON.stringify(rows) : read(file), readGit, { body });
     const accepted = audit();
+    const declarations = [permit, added, ...conditions].map(row => row.path + " Ruling: " + row.ruling).join("\n");
+    const bodyAccepted = audit(undefined, declarations);
+    const bodyMissing = audit(undefined, "Unrelated PR text");
     const conditionMissing = audit([earlier, permit, added]);
     const addedMissing = audit([...priorDecisions, permit]);
     const missing = audit([...priorDecisions, added]);
@@ -143,7 +164,7 @@ export function listDelta(landing: boolean, ruling: string) {
     write(ledger, JSON.stringify([]));
     commit();
     if (landing) mergeTopic(readGit, "topic-remove");
-    return { accepted, conditionMissing, addedMissing, missing, wrong, reused, duplicate, removal: audit(),
+    return { accepted, conditionMissing, addedMissing, missing, wrong, reused, duplicate, bodyAccepted, bodyMissing, removal: audit(),
       unused: audit([{ ...permit, ruling: ruling + "2" }]) };
   });
 }

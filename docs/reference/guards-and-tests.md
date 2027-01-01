@@ -596,8 +596,11 @@ Remove spent rows.
 
 Each added entry or higher occurrence count in a top-level or default-exported array or
 `Set` under `tests/architecture/` requires an exact ledger row. Use the reported owner and
-entry in the key. Removals need no decision. A link recorded in the comparison base cannot
-authorize a new entry. Each new ledger row must correspond to an actual addition.
+entry in the key. The guard keeps the condition and mapper in the key for directly mapped
+literal lists and for mapped inputs to spreads or sets. Removals need no decision for unchanged
+members. A new position can change a member when the mapper reads its index. A link recorded
+in the comparison base cannot authorize a new entry. Each new ledger row must correspond to
+an actual addition.
 When `PR_BODY` is supplied, put the file path, `Ruling:` and the matching ledger link together
 on one line per link. The ledger is required even when the PR body is unavailable.
 

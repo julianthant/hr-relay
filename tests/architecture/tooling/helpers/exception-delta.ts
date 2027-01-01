@@ -53,7 +53,8 @@ function freshRulings({ ledger, base, read, before }: LedgerInput, readGit: type
   });
 }
 
-export function exceptionDelta(base: string, read: (path: string) => string, readGit = git) {
+export function exceptionDelta(base: string, read: (path: string) => string, readGit = git,
+  { body }: { body: string | undefined } = { body: process.env.PR_BODY }) {
   const helpers = "tests/architecture/tooling/helpers/";
   prefetchChangedBlobs(base, readGit);
   const changes = changedTypeScriptFiles(readGit, base);
@@ -71,7 +72,6 @@ export function exceptionDelta(base: string, read: (path: string) => string, rea
     delta.push({ path, before: old, after: source });
   }
   violations.push(...auditShapeDelta(delta));
-  const body = process.env.PR_BODY;
   for (const change of delta) {
     if (!change.path.startsWith("tests/architecture/") || !change.after) continue;
     audited.add(change.path);

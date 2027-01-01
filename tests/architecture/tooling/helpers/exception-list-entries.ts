@@ -44,6 +44,30 @@ function listMapping(node: ts.Node): ListMapping | undefined {
   return { method, source, mapper, call: node };
 }
 
+function hasLiteralListSource(node: ts.Expression): boolean {
+  const input = unwrapListInput(node);
+  return ts.isArrayLiteralExpression(input)
+    || (ts.isConditionalExpression(input) && (hasLiteralListSource(input.whenTrue) || hasLiteralListSource(input.whenFalse)));
+}
+
+function readsIndex(node: ts.Node, index: string): boolean {
+  if (ts.isTypeNode(node)) return false;
+  if (ts.isIdentifier(node) && (node.text === index || node.text === "eval")) {
+    const parent = node.parent;
+    if ((ts.isPropertyAccessExpression(parent) || ts.isPropertyAssignment(parent)) && parent.name === node) return false;
+    return true;
+  }
+  return ts.forEachChild(node, child => readsIndex(child, index)) === true;
+}
+
+function usesPosition(mapper: ts.ArrowFunction): boolean {
+  const [value, index] = mapper.parameters;
+  if (mapper.parameters.length > 2 || mapper.parameters.some(parameter => parameter.dotDotDotToken)) return true;
+  if (index === undefined) return false;
+  if (!ts.isIdentifier(index.name)) return true;
+  return readsIndex(mapper.body, index.name.text) || (value.initializer !== undefined && readsIndex(value.initializer, index.name.text));
+}
+
 function isArrayOutput(node: ts.Expression): boolean {
   const input = unwrapListInput(node);
   if (ts.isConditionalExpression(input)) return isArrayOutput(input.whenTrue) && isArrayOutput(input.whenFalse);
@@ -73,9 +97,7 @@ function visitPositionalMapping(mapping: ListMapping, owner: readonly string[], 
 
 function visitMapping(mapping: ListMapping, owner: readonly string[], entries: ListEntries) {
   const { source, mapper, call, method } = mapping;
-  if (mapper.parameters.length > 1 || mapper.parameters.some(parameter => parameter.dotDotDotToken)) {
-    return visitPositionalMapping(mapping, owner, entries);
-  }
+  if (usesPosition(mapper)) return visitPositionalMapping(mapping, owner, entries);
   const result = method === "flatMap" ? returnedArray(mapper) : undefined;
   if (result === undefined) return visitIterableInput(source, [...owner, "<" + method + ">", ...call.arguments.map(entries.print)], entries);
   const mapOwner = [...owner, "<flatMap>", JSON.stringify({
@@ -123,7 +145,7 @@ function visitList(node: ts.Node, owner: readonly string[], entries: ListEntries
   }
   if (ts.isCallExpression(node) && unwrapListInput(node) === node) {
     const mapping = listMapping(node);
-    if (mapping !== undefined && ts.isArrayLiteralExpression(mapping.source)) return visitMapping(mapping, owner, entries);
+    if (mapping !== undefined && hasLiteralListSource(mapping.source)) return visitMapping(mapping, owner, entries);
     visitList(node.expression, [...owner, "<callee>"], entries);
     node.arguments.forEach((arg, index) => visitList(arg, [...owner, "<argument " + (index + 1) + ">"], entries));
     return;
