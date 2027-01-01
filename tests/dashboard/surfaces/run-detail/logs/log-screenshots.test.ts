@@ -10,7 +10,7 @@ import { LogScreenshots } from "../../../../../src/dashboard/surfaces/run-detail
 
 Reflect.set(globalThis, "IS_REACT_ACT_ENVIRONMENT", true);
 Reflect.set(HTMLElement.prototype, "scrollTo", () => {});
-Reflect.set(globalThis, "ResizeObserver", class { observe() {} disconnect() {} });
+Reflect.set(globalThis, "ResizeObserver", class { observe() {} unobserve() {} disconnect() {} });
 let root: Root | undefined;
 afterEach(async () => {
   await act(async () => root?.unmount());
@@ -62,13 +62,10 @@ describe("classified log screenshot viewer", () => {
     assert.equal(dialogTitle(), title(2));
     assert.deepEqual(tabs(), [[title(1), "false"], [title(2), "true"], [title(3), "false"]]);
     await click("Compare captures");
-    const choices = dialog.querySelector<HTMLSelectElement>('[aria-label="Comparison capture"]');
-    assert.ok(choices);
-    assert.deepEqual([...choices.options].map(option => option.textContent), [title(1), title(3)]);
-    await act(async () => {
-      choices.value = choices.options[1].value;
-      choices.dispatchEvent(new Event("change", { bubbles: true }));
-    });
+    await click("Comparison capture");
+    const choices = [...document.querySelectorAll<HTMLElement>('[role="option"]')];
+    assert.deepEqual(choices.map(option => option.textContent), [title(1), title(3)]);
+    await act(async () => choices[1].click());
     assert.deepEqual(panes(), [title(2), title(3)].map(name => `${name}, screenshot image`));
     assert.deepEqual(images(), ["Second form", "First form"]);
 
@@ -81,19 +78,39 @@ describe("classified log screenshot viewer", () => {
     assert.deepEqual(panes(), [title(2), title(3)].map(name => `${name}, screenshot image`));
   });
 
+  it.each(["selected", "compared"])("shows the remaining image and a notice when the %s screenshot goes away", async missing => {
+    await mount();
+    await click("Enlarge screenshot captured at 09:32:38");
+    await click("Compare captures");
+    assert.equal(document.querySelectorAll(".log-image-viewport").length, 2);
+    const remaining = missing === "selected" ? captures[1] : captures[0];
+    await refresh([remaining]);
+    assert.equal(document.querySelector(".log-viewer-caption [role=status]")?.textContent, "Previous screenshot no longer available");
+    assert.equal(document.querySelectorAll(".log-image-viewport").length, 1);
+    assert.equal(document.querySelector(".log-viewer-image")?.getAttribute("alt"), remaining.alt);
+    assert.ok(document.querySelector('[aria-label="Comparison capture"]') === null);
+  });
+
   it("switches captures in order, bounds navigation and resets zoom for the selected form", async () => {
     await mount();
     await click("Enlarge screenshot captured at 09:32:38");
     assert.equal(button("Previous screenshot").disabled, true);
     assert.equal(button("Next screenshot").disabled, false);
     assert.equal(document.querySelector('[role="dialog"] .log-viewer-image')?.getAttribute("alt"), "First form");
+    const viewport = document.querySelector<HTMLElement>(".log-image-viewport");
+    assert.ok(viewport);
+    const scroll = vi.spyOn(viewport, "scrollTo");
     await pick("100%");
+    assert.deepEqual(scroll.mock.calls, [[{ top: 0, left: 0 }]]);
     assert.equal((document.querySelector('[role="dialog"] .log-viewer-image') as HTMLImageElement).style.width, "850px");
     await click("Next screenshot");
     assert.equal(document.querySelector('[role="dialog"] .log-viewer-image')?.getAttribute("alt"), "Second form");
     assert.equal(choice("Fit width").checked, true);
     assert.equal(button("Next screenshot").disabled, true);
+    scroll.mockClear();
     await click("Previous screenshot");
+    assert.deepEqual(scroll.mock.calls, [[{ top: 0, left: 0 }]]);
+    scroll.mockRestore();
     assert.equal(document.querySelector('[role="dialog"] .log-viewer-image')?.getAttribute("alt"), "First form");
     await pick("Whole image");
     assert.equal(choice("Whole image").checked, true);
