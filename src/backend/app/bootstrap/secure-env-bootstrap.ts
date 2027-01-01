@@ -290,6 +290,12 @@ function needsLayoutPreparation(repoRoot: string, workspace: string, dependencie
   return repoRoot !== workspace && dependencies.acquireAdmission === undefined && !(lifetime.lock instanceof WorkerRuntimeLifetimeLock);
 }
 
+async function cancelQueuedRuns(workspace: string, entrypointArgs: readonly string[], rootLifetime: ReturnType<typeof lifetimeReaders>["rootLifetime"]) {
+  const { runOfflineQueuedRunCancellation } = await import("../../storage/maintenance/cancel-queued-runs.js");
+  const { report, json } = await runOfflineQueuedRunCancellation(profileBrowserClosure, workspace, entrypointArgs.slice(2), { lifetime: rootLifetime() });
+  process.stdout.write(json ? `${JSON.stringify(report)}\n` : `storage queued runs: ${report.state}; ${String(report.runIds.length)} runs\n`);
+}
+
 async function runAdmittedEnvironmentBootstrap(
   args: readonly string[], dependencies: SecureEnvironmentBootstrapDependencies, lifetime: RuntimeLifetime,
   hostFacts: () => Promise<HostConfigFacts>,
@@ -297,6 +303,7 @@ async function runAdmittedEnvironmentBootstrap(
   lifetime.parentSignal.throwIfAborted();
   const [selector, ...entrypointArgs] = args;
   const entrypoint = secureEnvironmentEntrypoint(selector);
+  const dashboard = entrypoint === "cli" && entrypointArgs[0] === "dashboard";
   const repoRoot = resolve(fileURLToPath(new URL("../../../..", import.meta.url)));
   const workspace = lifetime.lock instanceof WorkerRuntimeLifetimeLock ? lifetime.lock.workspace : applicationDataWorkspace();
   const { workerLifetime, rootLifetime } = lifetimeReaders(lifetime);
@@ -304,7 +311,7 @@ async function runAdmittedEnvironmentBootstrap(
   if (isMachineControlUpgrade(args) && entrypointArgs.includes("--plan")) return upgradeControl(workspace, rootLifetime, entrypointArgs);
   const markerUpgrade = parseShutdownMarkerUpgrade(args);
   if (needsLayoutPreparation(repoRoot, workspace, dependencies, lifetime)) {
-    if (entrypoint === "cli" && entrypointArgs[0] === "dashboard") validateStartupShutdownMarkers(workspace);
+    if (dashboard) validateStartupShutdownMarkers(workspace);
     assertShutdownMarkerLayoutPreparation(runtimeProfile === "production" ? repoRoot : workspace, workspace, markerUpgrade);
     await prepareLayout(repoRoot, workspace, rootLifetime, hostFacts);
   }
@@ -314,16 +321,11 @@ async function runAdmittedEnvironmentBootstrap(
   }
   if (dependencies.acquireAdmission === undefined) {
     assertShutdownMarkersCurrent(workspace);
-    if (entrypoint === "cli" && entrypointArgs[0] === "dashboard") {
+    if (dashboard) {
       await initializeDashboard(workspace, rootLifetime, hostFacts, () => lifetime.parentSignal.aborted);
     }
   }
-  if (isStorage(args, "cancel-queued-runs")) {
-    const { runOfflineQueuedRunCancellation } = await import("../../storage/maintenance/cancel-queued-runs.js");
-    const { report, json } = await runOfflineQueuedRunCancellation(profileBrowserClosure, workspace, entrypointArgs.slice(2), { lifetime: rootLifetime() });
-    process.stdout.write(json ? `${JSON.stringify(report)}\n` : `storage queued runs: ${report.state}; ${String(report.runIds.length)} runs\n`);
-    return;
-  }
+  if (isStorage(args, "cancel-queued-runs")) return cancelQueuedRuns(workspace, entrypointArgs, rootLifetime);
   const bootDiagnostics = isBootDiagnostics(entrypoint, entrypointArgs);
   if (bootDiagnostics) {
     const { parseDiagnosticArgs } = await import("../composition/explain-compose.js");

@@ -20,8 +20,7 @@ import { remote, type PublishedReleaseTarget } from "./github.js";
 import { probeProductionDashboard, probeProductionPersonLookup, ProductionSmokeError } from "./production-smoke.js";
 import { cleanCheckoutTree, gitInCheckout } from "./tooling-tree.js";
 const { lockPort } = rebuildRuntimeIsolation;
-const pollMs = 1000;
-const startupTimeoutMs = 60_000;
+const pollMs = 1000, startupTimeoutMs = 60_000;
 interface Control {
   checkout: string | undefined;
   lock: RuntimeLifetimeLock | undefined;
@@ -115,7 +114,12 @@ async function prepareCheckout({ lock, checkout, launcherLock }: Control, target
   if (!launcherLock.isHeld()) throw new Error(custodyRequired);
   return checkout;
 }
-async function acquireLifetimeBeforeDeadline(workspace: string, backup: "publishing" | "settled", deadline: number) {
+async function acquireLifetimeBeforeDeadline(workspace: string, backup: "publishing" | "settled", deadline: number,
+  claimLauncher: ((deadline: number) => Promise<boolean>) | undefined) {
+  if (backup === "settled" && claimLauncher !== undefined && !await claimLauncher(deadline)) {
+    await sleep(pollMs);
+    return;
+  }
   try { return await acquireRuntimeLifetimeLock(lockPort); }
   catch (error) {
     if (!(error instanceof RuntimeAlreadyRunningError)) throw error;
@@ -141,11 +145,7 @@ async function hold(control: Control, claimLauncher?: (deadline: number) => Prom
       deadline += systemClock.monotonicMs() - now;
       continue;
     }
-    if (backup !== "publishing" && claimLauncher !== undefined && !await claimLauncher(deadline)) {
-      await sleep(pollMs);
-      continue;
-    }
-    control.lock = await acquireLifetimeBeforeDeadline(workspace, backup, deadline);
+    control.lock = await acquireLifetimeBeforeDeadline(workspace, backup, deadline, claimLauncher);
     if (control.lock === undefined) {
       if (backup === "publishing") deadline += systemClock.monotonicMs() - now;
       continue;
