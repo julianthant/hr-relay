@@ -127,7 +127,7 @@ async function expiryScreen() {
   const lockPort = vi.spyOn(f.admission.lifetime, "port", "get").mockReturnValue(runtimeProfiles.development.lockPort);
   const app: DashboardApp = new Hono(), requests: string[] = [];
   registerChatGptAccountRoutes(app, { clock: f.clock, chatGptAccount: f.service });
-  const client = createDashboardClient({ baseUrl: ORIGIN, fetchImpl: (url, init) => {
+  const client = createDashboardClient({ baseUrl: ORIGIN, fetchImpl: async (url, init) => {
     requests.push(new URL(String(url)).pathname.split("/").at(-1) ?? "");
     return app.request(url, { ...init, headers: { host: "127.0.0.1", origin: ORIGIN, "content-type": "application/json" } });
   } });
