@@ -14,6 +14,7 @@ import { defineServiceStore, defineTaskStoreRegistry } from "../../../../src/wor
 import { defineTask } from "../../../../src/workflow-kit/task.js";
 import { DelegationEdgeIdSchema, EidSchema, RunIdSchema } from "../../../../src/rules/identity/ids.js";
 import { requireLifecycleApplied } from "../../../../src/backend/runs/lifecycle/run-record-service.js";
+import { CommandAuditRecordSchema, type CommandAuditRecord } from "../../../../src/rules/commands/commands.js";
 import { createStartCommandResultQuery } from "../../../../src/backend/runs/queries/start-command-result.js";
 import { readRerunValues } from "../../../../src/backend/runs/start/rerun-values.js";
 import { selectRunRuntime } from "../../../../src/backend/runs/settings/run-settings.js";
@@ -190,6 +191,42 @@ it("reuses a completed delegated result and its dependent write through interrup
   assert.ok(originalAudit?.result.state === "applied");
   const query = createStartCommandResultQuery(h.database, h.descriptors, () => undefined);
   assert.deepEqual(query(commandId), { state: "recorded", request: originalAudit.request, result: originalAudit.result });
+});
+it("requires the recorded Start to include its newly recovered delegated member", async () => {
+  const descriptor = partialChildDescriptor(false);
+  const h = await fixture([2], descriptor, [sourceBoundReadDescriptor], true);
+  const source = interruptPaused(h), before = effects(h);
+  const originals = h.database.authority.runs.listChildren(source.runId);
+  const failed = originals.find(child => child.lifecycle.state === "terminal" && child.lifecycle.outcome === "failed");
+  assert.ok(failed);
+  const values = readRerunValues({ database: h.database, reader: h.lifecycle, descriptors: h.descriptors }, source);
+  assert.ok(values.state === "available", JSON.stringify(values));
+  const selectedStepKeys = descriptor.timeline.map(step => step.key)
+    .filter(key => !values.snapshot.retainedSteps?.some(step => step.key === key));
+  const plan = h.planner.plan({ workflowId: descriptor.id, dryRun: false, submissions: [], selectedStepKeys,
+    rerunSource: { ...source, intent: "rerun", selectedStepKeys } });
+  const continued = h.start(plan);
+  const { database } = h;
+  const replacement = database.authority.runs.listChildren(source.runId).find(child => child.envelope.retryOf === failed.envelope.runId);
+  assert.ok(replacement?.lifecycle.state === "queued");
+  const commandId = database.authority.startPlans.get(plan.startPlanId)?.consumedBy?.commandId;
+  assert.ok(commandId);
+  const audit = database.authority.commandAudits.findByCommand(commandId);
+  assert.ok(audit?.result.state === "applied");
+  const runId = replacement.envelope.runId;
+  const isMember = (target: CommandAuditRecord["versionChanges"][number]["target"]) => target.family === "run" && target.runId === runId;
+  assert.ok(audit.result.affectedTargets.some(isMember));
+  assert.ok(audit.versionChanges.some(change => isMember(change.target) && change.before === 0 && change.after === replacement.version));
+  assert.ok(audit.result.affectedTargets.some(target => target.family === "run" && target.runId === continued.envelope.runId));
+  assert.deepEqual(createStartCommandResultQuery(database, h.descriptors, () => undefined)(commandId),
+    { state: "recorded", request: audit.request, result: audit.result });
+  const altered = CommandAuditRecordSchema.parse({ ...audit, result: { ...audit.result, affectedTargets: audit.result.affectedTargets.filter(target => !isMember(target)) },
+    versionChanges: audit.versionChanges.filter(change => !isMember(change.target)) });
+  const commandAudits = { ...database.authority.commandAudits, findByCommand: () => altered };
+  const query = createStartCommandResultQuery({ authority: { ...database.authority, commandAudits },
+    withAuthorityReadSnapshot: read => database.withAuthorityReadSnapshot(read) }, h.descriptors, () => undefined);
+  assert.throws(() => query(commandId), /start-command-result-/u);
+  assert.deepEqual(effects(h), before);
 });
 function correctedContinuation(h: Fixture, raw: z.input<typeof Input>) {
   const source = h.failed, descriptor = h.descriptor, corrected = Input.parse(raw);

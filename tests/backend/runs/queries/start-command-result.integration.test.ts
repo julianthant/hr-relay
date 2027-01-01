@@ -1,7 +1,8 @@
 import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
 import { rmSync } from "node:fs";
-import { afterAll, afterEach, describe, it } from "vitest";
+import { DatabaseSync } from "node:sqlite";
+import { afterAll, afterEach, describe, it, vi } from "vitest";
 import { createStartCommandResultQuery } from "../../../../src/backend/runs/queries/start-command-result.js";
 import { CommandAuditRecordSchema, CommandRequestSchema, StartCommandRequestSchema, type CommandAuditRecord } from "../../../../src/rules/commands/commands.js";
 import type { AuthorityDatabase } from "../../../../src/backend/storage/sqlite/authority-database.js";
@@ -116,6 +117,36 @@ it.each(TARGET_MUTATIONS)("refuses an applied Start audit naming $case", async (
   const before = database.getMeta().authorityGeneration;
   assert.throws(() => queryWith(database, { commandAudits })(request.commandId), /start-command-result-/u);
   assert.equal(database.getMeta().authorityGeneration, before);
+});
+
+it("refuses a fabricated version for a newly created Start run", async () => {
+  const { database, request, audit, runId } = await recordedStart();
+  const altered = CommandAuditRecordSchema.parse({ ...audit, versionChanges: audit.versionChanges.map(change =>
+    change.target.family === "run" && change.target.runId === runId ? { ...change, after: 99 } : change) });
+  const commandAudits = { ...database.authority.commandAudits, findByCommand: () => altered };
+  assert.throws(() => queryWith(database, { commandAudits })(request.commandId), /start-command-result-/u);
+});
+
+it("keeps native receipt statements constant across a multi-entry Start", async () => {
+  const harness = await createHarness();
+  const { database, kernel } = harness;
+  const start = (entries: readonly string[]) => {
+    const request = StartCommandRequestSchema.parse(startCommand(createPlan(harness, rejectActiveDescriptor, [...entries])));
+    const result = kernel.execute(request);
+    assert.ok(result.state === "applied");
+    assert.equal(result.affectedTargets.filter(target => target.family === "run").length, entries.length);
+    return { request, result };
+  };
+  const single = start(["10800005"]);
+  const multiple = start(["10800006", "10800007", "10800008", "10800009"]);
+  const query = createStartCommandResultQuery(database, REGISTERED, NOT_HELD);
+  using prepare = vi.spyOn(DatabaseSync.prototype, "prepare");
+  const queryStatements = ({ request, result }: typeof single) => {
+    prepare.mockClear();
+    assert.deepEqual(query(request.commandId), { state: "recorded", request, result });
+    return prepare.mock.calls.filter(([sql]) => /FROM (?:command_audits|commands|json_each)\b/u.test(sql)).length;
+  };
+  assert.equal(queryStatements(single), queryStatements(multiple));
 });
 
 it("refuses an unrelated older run presented as a Start supersession", async () => {
