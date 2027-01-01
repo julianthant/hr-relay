@@ -56,6 +56,14 @@ describe("store query plans", () => {
     expect(unused).toEqual([]);
   });
 
+  it("plans the command repository's target-run lookup with its full record projection", () => {
+    const reads = audit.planned.filter(statement => statement.sources.includes("traced: commands.listRunBumpCommands"));
+    expect(reads).toHaveLength(1);
+    expect(reads[0]?.sql).toBe("SELECT * FROM commands WHERE family=? AND json_extract(request_json,'$.type')=? "
+      + "AND json_extract(request_json,'$.target.runId')=? AND (? IS NULL OR json_extract(request_json,'$.target.expectedVersion')=?) ORDER BY id");
+    expect(reads[0]?.plan.join("\n")).toMatch(/SEARCH commands USING INDEX commands_target_run_idx \(family=\? AND <expr>=\?\)/u);
+  });
+
   it("uses the status index for one bound unresolved contact lookup", async () => {
     const fixture = await trustWorld();
     try {

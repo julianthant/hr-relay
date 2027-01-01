@@ -50,7 +50,7 @@ function parkFixture({ database, stateRoot, clock }: Harness) {
   authority.workbooks.create(book);
   const envelope = { ...run.envelope, workflow: descriptor.id, descriptorVersion: descriptor.version,
     contractFingerprint: descriptor.contractFingerprint, configFingerprint: active.configFingerprint,
-    configSnapshotId: active.configSnapshotId, dryRun: true };
+    configSnapshotId: active.configSnapshotId, dryRun: false };
   const queued = RunRecordSchema.parse({ ...run, envelope, lifecycle: { state: "queued" }, input: { ...run.input,
     raw: run.input.parsed.value, ingressSchemaHash: deriveSchemaHash(RowReviewInputSchema, "input") } });
   assert.equal(authority.runs.enqueue(queued).state, "inserted");

@@ -1,7 +1,7 @@
 import { projectWorkbookCompatibilityFromRepository } from "../../src/backend/workbooks/workbook-library-service.js";
 import assert from "node:assert/strict";
 import { describe,expect,it } from "vitest";
-import { descriptorSetHash, READABLE_WORKFLOW_MODULES, WORKFLOW_MODULES } from "../../src/backend/app/registries/workflow-registry.js";
+import { descriptorSetHash, workflowModuleOf, READABLE_WORKFLOW_MODULES, WORKFLOW_MODULES } from "../../src/backend/app/registries/workflow-registry.js";
 import { taskStoreRegistry } from "../../src/backend/app/registries/task-registry.js";
 import { buildBootstrap } from "../../src/backend/runs/queries/bootstrap.js";
 import { buildRunDetail } from "../../src/backend/runs/queries/run-detail.js";
@@ -9,6 +9,7 @@ import { projectStartSteps } from "../../src/backend/runs/start/step-selection.j
 import { WorkflowBootstrapPrimitiveSchema } from "../../src/models/dashboard/bootstrap.js";
 import { FingerprintSchema } from "../../src/rules/identity/ids.js";
 import { manualClock } from "../../src/rules/time/clock.js";
+import { bindWorkflowDelegationTargets } from "../../src/workflow-kit/workflow.js";
 import { composeWorkflowModule,workflowEntryKinds } from "../../src/workflow-kit/workflow-definition.js";
 import { explorerQueryDeps, readFixtureExplorer } from "../support/fixtures/explorer-seams.js";
 import { healthyDashboardPreflightReport } from "../support/fixtures/preflight-seams.js";
@@ -20,6 +21,7 @@ const EXPLORER_HASH = FingerprintSchema.parse("c".repeat(64));
 describe("registry-wide conformance covers every explicit entry kind", () => {
   it("projects a definition using task, parallel, delegate, gate and transaction entries through bootstrap/start, Explorer and the detail timeline", async () => {
     const compiled = compileFixtureWorkflow(everyEntryKindWorkflow);
+    bindWorkflowDelegationTargets([compiled.descriptor, workflowModuleOf("person-lookup").descriptor]);
     const fixtureModule = composeWorkflowModule(compiled, taskStoreRegistry.stores);
     expect(workflowEntryKinds(everyEntryKindWorkflow).toSorted())
       .toEqual(["delegate", "gate", "parallel", "task", "transaction"]);

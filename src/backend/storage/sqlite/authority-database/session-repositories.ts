@@ -4,7 +4,7 @@ import { readProjectionRecord, validateExternalQuerySources, withReadSnapshot } 
 import { authorityWrite, publishLogAfterCommit } from "./transaction-scope.js";
 import { bindAuthorityConnection, buildAuthorityRepositories } from "./repository-binding.js";
 import type { AuthorityClaimOperations, AuthorityConnection, AuthorityWriteReads } from "../authority-repositories/connection.js";
-import { createLifecycleCommandLookups } from "../authority-repositories/lifecycle-command-lookups.js";
+import { createLifecycleCommandLookups, revisionRows, runRevisions } from "../authority-repositories/lifecycle-command-lookups.js";
 import { bindDelegationOperations } from "../authority-repositories/delegation-operations.js";
 import { createRunRows } from "../authority-repositories/run-rows.js";
 import { createWriteIntentRows } from "../authority-repositories/write-intent-rows.js";
@@ -92,6 +92,8 @@ export function finishRepositoryConnection(session: SessionReader<"admission" | 
       readProjectedSettlement: (key, read) => readProjectionRecord(session().readSnapshotConnection, session().readSnapshotState.projectionRowReads?.settlements, key, read),
       readProjectedCommand: (key, read) => readProjectionRecord(session().readSnapshotConnection, session().readSnapshotState.projectionRowReads?.commands, key, read),
       readProjectedAudit: (key, read) => readProjectionRecord(session().readSnapshotConnection, session().readSnapshotState.projectionRowReads?.audits, key, read),
+      revisionRows,
+      runRevisions,
       projectedLifecycleRows: (key, index) => session().lifecycleLookups.rows(key, index),
       readDelegationInvocations: (key, read) => session().delegationReads.invocations(key, read),
       readDelegationGroup: (manifest) => session().delegationReads.group(manifest),

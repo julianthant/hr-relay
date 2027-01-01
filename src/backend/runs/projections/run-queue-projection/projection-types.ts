@@ -56,6 +56,7 @@ export interface QueueProjectionReadDeps {
     workerMembers?(): readonly WorkerMemberView[];
     workerStartupPending?(workflowId: string): boolean;
     heldDuoLeases?(workerId: string): readonly { system: BrowserSystemId; since: IsoInstant }[];
+    queuedCheckControl?(run: RunRecord): "ending" | "resume" | "held";
     unreadableEnding?(run: RunRecord): boolean;
     writeInFlight?(runId: string): boolean;
     needsSaveAnswer?(run: RunRecord): boolean;

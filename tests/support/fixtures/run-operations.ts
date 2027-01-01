@@ -29,7 +29,7 @@ export function installRunOperationsRoutes(app: DashboardApp, setup: Awaited<Ret
   const descriptors = { resolve: (id: string) => id === personLookupDescriptor.id ? personLookupDescriptor : undefined };
   let publications = 0;
   const timeline = createTimelineEmitter({ repository: database.authority.timelineEvents, clock });
-  const lifecycle = new RunRecordService({ database, clock, ids: lifecycleIds,
+  const lifecycle = new RunRecordService({ database, clock, ids: lifecycleIds, resolveDescriptor: descriptors.resolve,
     publishQueued: (run, publication) => {
       if (publication === undefined) throw new Error("Run operations publication is missing presentation");
       timeline.emit(runQueuedSpanEvent({ run, ...publication, actorId: ActorIdSchema.parse(publication.actorId) }));

@@ -57,6 +57,12 @@ it (a delegated child carries its parent's); a transaction refuses to derive its
 under a different build, and a parked-write resolution treats equal contracts as identical code only
 under the same build.
 
+`requiredDelegation` on the OnBase definition retains its existing `onbase-filing` restriction and
+standalone refusal message. Launch admission reads that definition metadata in both modes; it
+adds no filing edge or workflow binding. The existing delegated dispatch authority still checks
+the parent and child contracts, target workflow, edge, schemas and retained manifest. The
+restriction stays out of descriptors and durable or wire schemas.
+
 `requiredWorkbookFields` declares the mapped Library fields a workflow directly needs.
 `workbookReference` declares the captured logical ID, lookup key, read mode and writable output
 subset. The factories validate known fields and subset membership, copy and recursively freeze
@@ -409,6 +415,16 @@ and its dependents are unavailable. A stored checkpoint, gate result or child re
 for them, on a fresh start, a resume, a retry or a recovery. `supportsDryRun` on the input-run and
 upload-run surfaces is derived and cannot be authored. A dry-run plan carries no planned outputs.
 
+`src/backend/runs/start/launch-modes.ts` checks the requested mode across the registered graph.
+Start and Rerun check submitted or retained inputs, then check the planned values at confirmation.
+Creation, recovery, worker admission and execution check the actual input again. A refused live
+request never becomes a dry run. Readiness, permissions and write verification still apply.
+
+New Hire stops before saving a new I-9 profile. Live Onboarding requires every input to select Rehire
+and the declared skip to match the exact remote creation node and commit. Without an inquiry
+receipt reader, Oath Upload stops before signer Save and inquiry submission. Standalone Oath
+Signature does not require that reader.
+
 A delegated child with no transaction inherits `dryRun: true` and executes its normal read-only
 graph, including its gates and nested delegation. It returns the normal typed observational result
 and receipt for its parent to consume. A child with an unsupported transaction still refuses; child
@@ -416,7 +432,9 @@ and parent dry-run flags must match. This exception does not offer standalone re
 
 An awaited delegate may follow a transaction in node order without depending on it: a refused,
 UNKNOWN or parked write stops the run before the delegate, and in a dry run the delegate still runs
-and the run stores a delegated preview. The Emergency Contact member files this way. After its Save
+and the run stores a delegated preview. The Emergency Contact member files this way only when the operator selects
+File and a source page remains. Skip or an already filed page binds no child. Only the
+`onbase-filing` edge can launch the import workflow. After its Save
 settles committed or already-present, `onbase-filing` starts one hidden OnBase child with the mapped
 Employee ID, the run's PDF and the record's first source page, so an Emergency Contact run needs an
 OnBase session. In a dry run the Save and the filing are both previewed and nothing is imported.

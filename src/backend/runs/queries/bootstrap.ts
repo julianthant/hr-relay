@@ -1,6 +1,6 @@
-import { inquiryHold } from "../start/preflight-scope.js";
+import { inquiryHold, launchModes } from "../start/launch-modes.js";
 import type { AnyWorkflowDescriptor } from "../../../workflow-kit/workflow.js";
-import { descriptorRuntimeNodes, workflowDryRunSupport } from "../../../workflow-kit/workflow.js";
+import { descriptorRuntimeNodes } from "../../../workflow-kit/workflow.js";
 import type { Clock } from "../../../rules/time/clock.js";
 import { PACIFIC_TIME_ZONE } from "../../../models/dashboard/search-calendar.js";
 import { PreflightReportSchema } from "../../../models/preflight/preflight.js";
@@ -109,6 +109,7 @@ export function projectWorkflowStartReadiness(workflow: WorkbookReferenceWorkflo
 
 function bootstrapWorkflows(deps: BootstrapQueryDeps, workbookCompatibility: WorkbookCompatibility) {
   return deps.modules.map(({ descriptor, role }) => {
+    const modes = launchModes(descriptor, { reader: deps.inquiryReceipt });
     const liveHold = inquiryHold(descriptor, false, deps.inquiryReceipt);
     return {
       id: descriptor.id,
@@ -121,6 +122,7 @@ function bootstrapWorkflows(deps: BootstrapQueryDeps, workbookCompatibility: Wor
       role,
 
       start: {
+        launchModes: modes,
         ...(liveHold === undefined ? {} : { liveHold }),
         readiness: projectWorkflowStartReadiness(descriptor, workbookCompatibility),
         ...(descriptor.summary === undefined ? {} : { summary: descriptor.summary }),
@@ -132,7 +134,7 @@ function bootstrapWorkflows(deps: BootstrapQueryDeps, workbookCompatibility: Wor
         ...(descriptor.surfaces.inputRun === undefined
           ? {}
           : { inputRun: descriptor.surfaces.inputRun }),
-        ...(descriptor.surfaces.uploadRun === undefined ? {} : { uploadRun: { ...descriptor.surfaces.uploadRun, supportsDryRun: workflowDryRunSupport(descriptor).state === "supported" } }),
+        ...(descriptor.surfaces.uploadRun === undefined ? {} : { uploadRun: { ...descriptor.surfaces.uploadRun, supportsDryRun: modes.supportsDryRun } }),
 
         requiredWorkbookFields: [...descriptor.requiredWorkbookFields],
         ...(descriptor.workbookReference === undefined ? {} : { workbookReference: descriptor.workbookReference }),

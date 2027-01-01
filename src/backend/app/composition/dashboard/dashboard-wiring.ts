@@ -1,14 +1,11 @@
-import { randomUUID } from "node:crypto";
 import { yieldToTimersAndRequests } from "./startup-turn.js";
-import { emitFaultWithCauses } from "../../../logs/debug-events.js";
 import { join } from "node:path";
 import type { ClearRunHistoryRequest } from "../../../../models/dashboard/run-history.js";
 import { parseDashboardWorkflowSources } from "../../../../models/config/dashboard-workflow-sources.js";
-import { WorkerSetupRefusedError, type WorkerMemberView } from "../../../runtime/workers/worker-pool.js";
-import { WorkerIdSchema } from "../../../../rules/identity/ids.js";
+import type { WorkerMemberView } from "../../../runtime/workers/worker-pool.js";
 import { createCopyAssistantAccess } from "../../../accounts/assistant-api-key-account.js";
 import { ProfileSessionRefusedError } from "../../../profiles/profile-errors.js";
-import { RunWorkerStartupError } from "../../../runs/commands/run-worker-capacity.js";
+import { emitFaultWithCauses } from "../../../logs/debug-events.js";
 import { RunRecordService } from "../../../runs/lifecycle/run-record-service.js";
 import { createRunHistoryService } from "../../../runs/commands/run-history-service.js";
 import { readAdmittedProfileIdentity } from "../../../runtime/settings/settings-runtime.js";
@@ -29,7 +26,7 @@ import { composeShell } from "./shell.js";
 import { composeDashboardShutdown } from "./shutdown-custody.js";
 import { composeDashboardTimeline } from "./timeline.js";
 import { foldOnlyTimeline, openMainThreadTimelineLog } from "./timeline-log-views.js";
-import { supervisorFaultMessage } from "./supervisor-fault.js";
+import { supervisorReporter } from "./supervisor-fault.js";
 import { composeWriteSafety } from "./write-safety.js";
 import { readCommittedRunNotes, readRunPanel } from "../../../runs/queries/run-detail.js";
 import { failureStatus } from "../../../transports/http/routes/failure-status.js";
@@ -81,19 +78,7 @@ function historyCommands(ctx: Reads) {
 
 function faultReports(ctx: Startup) {
   const { debugEvents, input } = ctx;
-  const reportSupervisorFault = (error: Error, origin?: Readonly<{ workerId: string; pid?: number }>): void => {
-    if (error instanceof RunWorkerStartupError && error.cause instanceof WorkerSetupRefusedError) return;
-    if (error instanceof WorkerSetupRefusedError) {
-      const event = { category: "worker", area: "supervisor", phase: "failed", correlationId: randomUUID(),
-        code: error.code, message: error.message, reason: "setup-refused" };
-      void debugEvents.emit(event, origin === undefined ? undefined : { kind: "worker", workerId: WorkerIdSchema.parse(origin.workerId) });
-      input.workerProcess?.faultSink?.(JSON.stringify(event));
-      return;
-    }
-    const message = supervisorFaultMessage(error, origin);
-    emitFaultWithCauses(debugEvents, input.workerProcess?.faultSink, error, { category: "worker", area: "supervisor", code: "WORKER_SUPERVISOR_FAILED",
-      reason: error instanceof RuntimeCustodyUncertainError ? "custody-unproved" : "supervisor-failed", ...(message === undefined ? {} : { message }) });
-  };
+  const reportSupervisorFault = supervisorReporter(debugEvents, input.workerProcess?.faultSink);
   const reportDashboardTransferFault = (error: Error): void => {
     emitFaultWithCauses(debugEvents, input.workerProcess?.faultSink, error, { category: "http", area: "response-transfer", code: "DASHBOARD_TRANSFER_FAILED",
       reason: error instanceof RuntimeCustodyUncertainError ? "custody-unproved" : "transfer-failed" });

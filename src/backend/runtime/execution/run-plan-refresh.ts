@@ -1,15 +1,7 @@
 import { RunContinuationRefusedError } from "../../storage/sqlite/run-continuation.js";
 import { auditCheckpointFreshness } from "../../../models/workflow/checkpoint.js";
+import { readsForNextSave, refreshDependency } from "../../../rules/workflow/read-replay.js";
 import type { Planning } from "./run-plan-context.js";
-
-function readsForNextSave({ context: { nodes }, startIndex, plan }: Planning) {
-  const needed = new Set<string>(nodes.slice(startIndex).flatMap(node => node.dependsOn));
-  for (const node of nodes.slice(0, startIndex).toReversed()) {
-    const settled = node.kind === "transaction" || node.kind === "child-run" || plan.get(node.id)?.mode === "asserted";
-    if (needed.has(node.id) && !settled) node.dependsOn.forEach(id => needed.add(id));
-  }
-  return needed;
-}
 
 export function writesConfirmedByRecheck({ context, recheck, retainedTransaction }: Planning) {
   return recheck?.active === true && !recheck.refresh ? context.nodes.filter(retainedTransaction).map(node => node.id) : [];
@@ -33,12 +25,12 @@ export function readsToRepeat(p: Planning) {
 export function refreshReads(p: Planning) {
   if (p.recheck?.refresh !== true) return;
   const { outputs, checkpointRecords } = p.state;
-  const needed = readsForNextSave(p);
+  const needed = readsForNextSave(p.context.nodes, p.startIndex, id => p.plan.get(id)?.mode === "asserted");
   const expired = expiredReads(p);
   const refreshed = new Set<string>();
   for (const node of p.context.nodes.slice(0, p.startIndex)) {
     if (node.kind !== "task" || !needed.has(node.id) || p.plan.get(node.id)?.mode !== "replay") continue;
-    if (node.replay !== "always-rerun" && !expired.has(node.id) && !node.dependsOn.some(id => refreshed.has(id))) continue;
+    if (!refreshDependency(node, expired.has(node.id), refreshed)) continue;
     if (node.dryRun === "stop-before-publish") throw new RunContinuationRefusedError("recheck-publication-not-repeatable");
     refreshed.add(node.id);
     p.plan.set(node.id, { mode: "execute" });
