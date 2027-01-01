@@ -99,7 +99,8 @@ export const DECISION_CATALOG: Readonly<Record<RunDecisionType, DecisionDeclarat
     { id: "not-saved", label: withdrawnFileAgainLabel("UCPath"), hint: "Relay checks the system before filing again.", send: { via: "action", command: "resolve-write-absent" } },
     MARK_READ_BACK_FAILED,
   ] },
-  "failed-retryable": { choiceLabel: "Next step", title: "A step failed", recommended: ["retry"], options: [
+  "failed-retryable": { choiceLabel: "Next step", title: "A step failed", recommended: ["retry", "retry-launch"], options: [
+    { id: "retry-launch", label: "Retry", send: { via: "row-action", command: "retry" } },
     { id: "retry", label: "Retry step", hint: "Nothing was written.", send: { via: "action", command: "retry" } },
   ] },
   "failed-after-write": { choiceLabel: "Next step", title: "A step failed after a write", recommended: ["mark-as-failed"], options: [

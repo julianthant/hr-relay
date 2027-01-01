@@ -209,7 +209,7 @@ export function runLevelDecision(facts: Readonly<{ status: string; childRetryKey
   if (facts.paused) return projectDecision("paused", [...rowActionOption("resume", "resume", facts.rowActions), ...rowActionOption("cancel-run", "cancel", facts.rowActions)]);
   if (facts.failedLaunch) {
     const retry = facts.rowActions?.filter(action => action.key === "retry-launch");
-    return projectDecision("failed-retryable", rowActionOption("retry", "retry", retry),
+    return projectDecision("failed-retryable", rowActionOption("retry-launch", "retry", retry),
       { title: "The worker could not start", context: "This run never began." });
   }
   if (facts.stalled) return projectDecision("stalled", []);

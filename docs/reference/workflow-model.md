@@ -616,7 +616,10 @@ execution evaluate the same condition; a skipped gate creates no operator decisi
 `src/models/run/run-lifecycle.ts` defines the durable states `queued`, `claimed`, `validating`, `running`,
 `parked-gate`, `parked-write`, and `terminal`. Terminal outcomes are `done`, `failed`, `cancelled`,
 `discarded`, `interrupted`, and `superseded`. `runTransitionViolation` checks legal edges.
-A terminal `interrupted` run may return to `queued`. An ordinary retry creates another run.
+An interrupted run can return to `queued` unless it carries a confirmed launch failure.
+That record keeps the original Start command and never-claimed queued version. Only Retry
+can create its successor. [Worker startup](execution-and-sessions.md#113-capacity-for-a-submitted-start)
+describes how Relay settles the original attempt.
 An authenticated read-only delegation refresh can also return an unapproved completed parent to
 `queued` on its existing row. A factory-proved aggregate with a read-only own graph can refresh
 its authenticated done or failed settlement after a failed writing member is replaced. It reuses
@@ -714,7 +717,8 @@ attempt. Verification checks bind checkpoints and screenshots to that persisted 
 rehearsal declaration cannot change recovery or authorize another submit.
 
 `src/backend/runs/start/rerun.ts` and `rerun-values.ts` own dashboard Rerun prefill and warning
-planning. Ordinary Rerun accepts compatible older source values without requiring the original
+planning. A confirmed launch failure cannot supply Rerun values.
+Ordinary Rerun accepts compatible older source values without requiring the original
 descriptor version or fingerprint. It validates the current input and retained warning evidence.
 The form keeps current input defaults and offers a source value only when the current descriptor's
 value mapping, canonical input, and omission schemas accept it. For typed input, the full source value
