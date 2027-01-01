@@ -182,6 +182,16 @@ function workersOf(deps: RunDetailQueryDeps) {
   return deps.workerMembers?.() ?? [];
 }
 
+function runReadFacts(deps: RunDetailQueryDeps, includeWorkers: boolean) {
+  if (deps.operatorName === undefined) throw new Error("run-read-lane-operator-name-missing");
+  const operatorName = deps.operatorName();
+  return { ...(operatorName === undefined ? {} : { operatorName }), workers: includeWorkers ? workersOf(deps) : [] };
+}
+
+export function serializedRunViewFacts(deps: RunDetailQueryDeps): string {
+  return JSON.stringify(runReadFacts(deps, true));
+}
+
 function needsWorkers(request: z.output<typeof RunReadRequestSchema>) {
   return request.kind === "panel" || request.kind === "panels" || request.kind === "detail"
     || (request.kind === "section" && request.section === "parked-write");
@@ -207,9 +217,7 @@ export async function requestRunRead(
   markRunReadPhase(signal, "log-batch");
   await binding.waitForRunLogs?.(runIds, signal);
   signal?.throwIfAborted();
-  if (deps.operatorName === undefined) throw new Error("run-read-lane-operator-name-missing");
-  const operatorName = deps.operatorName();
-  const facts = { ...(operatorName === undefined ? {} : { operatorName }), workers: needsWorkers(parsed) ? workersOf(deps) : [] };
+  const facts = runReadFacts(deps, needsWorkers(parsed));
   const key = JSON.stringify(facts);
   if (key !== binding.facts) {
     binding.facts = key;

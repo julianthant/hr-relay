@@ -620,11 +620,12 @@ The stream holds delivery during model startup and rebuilds. Connections that op
 either hold receive the hello and wait for `generation-changed` when the model goes live.
 The outbox stays bounded during the hold and waits for that reset even after overflow.
 A degraded model refuses new connections and closes open ones with `DASHBOARD_READ_MODEL_UNAVAILABLE`.
-A refusal for one pinned view closes its subscribers and leaves other topics live.
+A frame applies a body or refusal only to pins whose current open request it acknowledges.
+A refusal closes those subscribers and leaves other topics and later opens live.
 A reconnect across a day snapshot starts with a fresh snapshot. A resumed Queue takes its first
 current pinned body. A fresh Queue compares its opening snapshot's worker revision with the first
-pinned body. New worker facts can advance the view at the same storage sequence, and an unchanged
-body adds no envelope.
+pinned body. New worker facts can advance the Queue and open run panels at the same storage sequence.
+A panel update waits for the frame that acknowledges the refreshed facts. An unchanged body adds no envelope.
 
 A change at or below the held cursor is ignored. A change whose `after` is above the held cursor is
 a gap. Missing baseline, gaps, and invalid row application trigger a resnapshot. A reconnect is

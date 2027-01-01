@@ -29,6 +29,7 @@ import { foldOnlyTimeline, openMainThreadTimelineLog } from "./timeline-log-view
 import { supervisorReporter } from "./supervisor-fault.js";
 import { composeWriteSafety } from "./write-safety.js";
 import { pushedRunPanel } from "../../../runs/queries/run-detail-reads.js";
+import { serializedRunViewFacts } from "../../../runs/queries/run-detail/read-lane.js";
 import { readCommittedRunNotes, readRunPanel } from "../../../runs/queries/run-detail.js";
 import { failureStatus } from "../../../transports/http/routes/failure-status.js";
 import configuredWorkflowSources from "../../../../../config/dashboard-workflow-sources.json" with { type: 'json' };
@@ -121,7 +122,8 @@ function dashboardShell(ctx: DashboardServices) {
     notificationPublications: composeModelPublications({ notificationInbox, clock, readLanes }),
     notificationList: notifications.streamList,
     notificationStatus: { read: () => notifications.status(), onChange: listener => notificationObserver.onStatusChange(listener) },
-    modelStream: { ...readLanes, queueFacts: ctx.queueFacts, panel: (id, body, signal) => pushedRunPanel(runDetailDeps, id, body, signal) },
+    modelStream: { ...readLanes, queueFacts: ctx.queueFacts, runFacts: () => serializedRunViewFacts(runDetailDeps),
+      panel: (id, body, signal) => pushedRunPanel(runDetailDeps, id, body, signal) },
     runPanels: { read: (runId, signal) => readRunPanel(runDetailDeps, runId, signal), describeRefusal: failureStatus,
       committedNotes: {
         subscribe: listener => logWriter.onTimelineCommitted(notes => {

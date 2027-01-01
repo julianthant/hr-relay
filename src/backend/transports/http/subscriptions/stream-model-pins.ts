@@ -1,0 +1,122 @@
+import { setRunViewFacts, type ReadModel } from "../../../storage/sqlite/read-model/read-model.js";
+import type { ModelFrame, QueueInput, ViewKey, ViewRefusal } from "../../../storage/sqlite/read-model/model-protocol.js";
+import { DashboardReadModelError } from "../../../storage/sqlite/authority-errors.js";
+import type { ModelStream } from "./stream-model.js";
+import type { StreamOutbox } from "./stream-outbox.js";
+
+type Live = Extract<ModelFrame, { state: "live" }>;
+export type TopicOwners = { owners: Map<StreamOutbox, Topic>; fail: (owner: StreamOutbox, error: unknown) => void };
+
+interface Pinned {
+  readonly key: ViewKey;
+  seq: number;
+  value?: string | number;
+  needsBaseline?: true;
+  processRevision?: number;
+  openRequest?: number;
+  factsRequest?: number;
+}
+
+export interface Topic {
+  readonly day: Pinned;
+  readonly panel?: Pinned;
+}
+
+export function changed(frame: Live, pin: Pinned | undefined) {
+  if (pin?.openRequest === undefined || frame.acknowledged < Math.max(pin.openRequest, pin.factsRequest ?? 0)) return undefined;
+  const view = frame.views.find(item => item.key === pin.key);
+  if (view === undefined) return undefined;
+  const seq = view.bodySeq ?? frame.seq;
+  if (seq < pin.seq) return undefined;
+  const day = pin.key.startsWith("queue-day:");
+  if (day && pin.processRevision !== undefined && (view.processRevision ?? -1) < pin.processRevision) return undefined;
+  const value = day ? view.processRevision : view.body;
+  const updated = pin.needsBaseline === true || seq > pin.seq || (pin.value !== undefined && pin.value !== value);
+  if (day && view.processRevision !== undefined) pin.processRevision = view.processRevision;
+  delete pin.needsBaseline;
+  pin.value = value;
+  pin.seq = seq;
+  return updated ? view : undefined;
+}
+
+function refusalFor(pin: Pinned | undefined, refused: ReadonlyMap<ViewKey, ViewRefusal["cause"]>, acknowledged: number) {
+  return pin?.openRequest !== undefined && pin.openRequest <= acknowledged ? refused.get(pin.key) : undefined;
+}
+
+export function refusedTopic(topic: Topic, refused: ReadonlyMap<ViewKey, ViewRefusal["cause"]>, acknowledged: number) {
+  return refusalFor(topic.day, refused, acknowledged) ?? refusalFor(topic.panel, refused, acknowledged);
+}
+
+function openPin(model: ReadModel, pin: Pinned, signal: AbortSignal, queue?: QueueInput) {
+  return model.open(pin.key, signal, queue, request => { pin.openRequest = request; });
+}
+
+export type OpeningBaseline = { position: number; resumed: boolean; processRevision: number | undefined };
+
+export function pinTopics(owner: StreamOutbox, { position, resumed, processRevision }: OpeningBaseline, stream: ModelStream, context: TopicOwners) {
+  const signal = owner.monthCountRead.signal;
+  if (signal.aborted) return;
+  const { model } = stream;
+  if (model === undefined) throw new DashboardReadModelError();
+  const current = stream.queueFacts?.();
+  const minimumRevision = Math.max(processRevision ?? -1, current?.revision ?? -1);
+  const needsBaseline = resumed || (processRevision === undefined && current !== undefined);
+  const day: Pinned = { key: `queue-day:${owner.day}`, seq: position,
+    ...(needsBaseline ? { needsBaseline: true } : {}),
+    ...(processRevision === undefined ? {} : { value: processRevision }),
+    ...(minimumRevision < 0 ? {} : { processRevision: minimumRevision }) };
+  const topic: Topic = { day, ...(owner.run === undefined ? {} : { panel: { key: `run-panel:${owner.run}`, seq: position } }) };
+  context.owners.set(owner, topic);
+  signal.addEventListener("abort", () => { context.owners.delete(owner); }, { once: true });
+  const rejected = (error: unknown) => { if (!signal.aborted) context.fail(owner, error); };
+  const queue = current === undefined ? undefined : { revision: current.revision, facts: JSON.stringify(current.facts) };
+  void openPin(model, topic.day, signal, queue).catch(rejected);
+  const { panel } = topic;
+  if (panel !== undefined) {
+    if (stream.runFacts !== undefined) setRunViewFacts(model, stream.runFacts());
+    void openPin(model, panel, signal).catch(rejected);
+  }
+}
+
+function refreshView(model: ReadModel, key: ViewKey, owner: StreamOutbox, options: {
+  fail: TopicOwners["fail"]; queue?: QueueInput; onIssued?: (request: number) => void;
+}): void {
+  const controller = new AbortController();
+  const signal = AbortSignal.any([controller.signal, owner.monthCountRead.signal]);
+  void model.open(key, signal, options.queue, options.onIssued)
+    .catch((error: unknown) => { if (!signal.aborted) options.fail(owner, error); })
+    .finally(() => controller.abort());
+}
+
+function refreshPanelFacts(model: ReadModel, runFacts: ModelStream["runFacts"], { owners, fail }: TopicOwners): void {
+  if (runFacts === undefined) return;
+  const selected = [...owners].find(([, topic]) => topic.panel !== undefined);
+  const panel = selected?.[1].panel;
+  if (selected === undefined || panel === undefined) return;
+  const [owner] = selected;
+  setRunViewFacts(model, runFacts());
+  refreshView(model, panel.key, owner, { fail, onIssued(request) {
+    for (const { panel } of owners.values()) {
+      if (panel === undefined) continue;
+      panel.factsRequest = request;
+      if (panel.value === undefined) panel.needsBaseline = true;
+    }
+  } });
+}
+
+export function watchWorkerFacts(stream: ModelStream, owners: Map<StreamOutbox, Topic>, fail: TopicOwners["fail"]) {
+  const { model, queueFacts } = stream;
+  if (model === undefined || queueFacts === undefined) return;
+  let revision = queueFacts().revision;
+  return () => {
+    const first = owners.entries().next().value;
+    if (first === undefined || model.position().state !== "live") return;
+    const current = queueFacts();
+    if (revision === current.revision) return;
+    revision = current.revision;
+    for (const { day } of owners.values()) day.processRevision = Math.max(day.processRevision ?? revision, revision);
+    const [owner, topic] = first;
+    refreshView(model, topic.day.key, owner, { fail, queue: { revision, facts: JSON.stringify(current.facts) } });
+    refreshPanelFacts(model, stream.runFacts, { owners, fail });
+  };
+}
