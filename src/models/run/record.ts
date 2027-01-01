@@ -59,10 +59,16 @@ const RunRecordBaseSchema = z.strictObject({
   createdAt: IsoInstantSchema,
   updatedAt: IsoInstantSchema,
 });
-type RefinedRunRecord = Omit<z.infer<typeof RunRecordShapeSchema>, "envelope"> & { envelope: { enqueuedAt: string } };
+type RefinedRunRecord = Omit<z.infer<typeof RunRecordShapeSchema>, "envelope"> & { envelope: z.infer<typeof PredecessorRunEnvelopeSchema> };
+export function isLaunchRoot({ parent, startAt, continuation, sourceBound, recovery, retryOf, injected, freshnessOverride }: RefinedRunRecord["envelope"]) {
+  return parent === undefined && startAt === undefined && continuation === undefined && sourceBound === undefined
+    && recovery === undefined && retryOf === undefined && injected === undefined && freshnessOverride === undefined;
+}
+
 function refineLaunchFailure(record: RefinedRunRecord, context: z.RefinementCtx): void {
   if (record.lifecycle.state === "terminal" && record.lifecycle.launchFailure !== undefined
-    && (record.version <= record.lifecycle.launchFailure.queuedVersion || record.claimGeneration !== 0
+    && (!isLaunchRoot(record.envelope) || record.sessionId === undefined || record.cancelSummary !== undefined
+      || record.version <= record.lifecycle.launchFailure.queuedVersion || record.claimGeneration !== 0
       || record.pause !== undefined || record.cancelRequested !== undefined || record.delegationRefresh !== undefined
       || (record.version === 2 && record.updatedAt !== record.lifecycle.endedAt))) {
     context.addIssue({ code: "custom", path: ["lifecycle", "launchFailure"], message: "failed launch must bind an unclaimed attempt" });

@@ -1,3 +1,4 @@
+import { assertLaunchEvidence } from "../lifecycle/failed-launch.js";
 import { UNAVAILABLE_WORKFLOW_ID, UNAVAILABLE_WORKFLOW_LABEL } from "../../../models/dashboard/projection.js";
 import type { TimelineEventRecord } from "../../../models/events/timeline.js";
 import type { ObservedDataPointWire } from "../../../models/events/span-wire.js";
@@ -61,6 +62,9 @@ export function readStoredBulkChildOutcome(outcome: BulkRunCommandOutcome, retir
 }
 
 export function readStoredRunWorkflow(deps: Pick<RunDetailQueryDeps, "canonical" | "descriptors">, run: RunRecord) {
+  if (run.lifecycle.state === "terminal" && run.lifecycle.launchFailure !== undefined) {
+    assertLaunchEvidence(deps.canonical?.database.authority, run);
+  }
   const descriptors = deps.canonical?.descriptors ?? deps.descriptors;
   return storedWorkflowView<RunDetailDescriptorView>(id => descriptors.resolve(id), run.envelope.workflow);
 }

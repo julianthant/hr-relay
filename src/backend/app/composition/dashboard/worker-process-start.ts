@@ -49,7 +49,7 @@ function failedLaunchReason(result: PromiseSettledResult<unknown>): FailureReaso
   }
 }
 
-export function trackWorkerStarts(pool: WorkerPool) {
+export function trackWorkerStarts(pool: WorkerPool, active: (workflowId: string) => readonly { workerId: string }[]) {
   const pending = new Map<ReturnType<WorkerPool["start"]>, string>();
   function start(member: WorkerPoolMember) {
     const launch = pool.start(member);
@@ -84,9 +84,13 @@ export function trackWorkerStarts(pool: WorkerPool) {
     } finally { observers.delete(observer); }
   }
   function custodySettled(workflowId: string, signal: AbortSignal, deferred: boolean) {
-    return !signal.aborted && !deferred && startsFor(workflowId).length === 0 && pool.snapshot().every(view => view.member.workflowId !== workflowId
-      || view.state === "exited" && view.exit?.settlement === "settled"
-        && (view.exit.outcome !== "stopped" || view.exit.reason === "fault"));
+    if (signal.aborted || deferred || startsFor(workflowId).length > 0) return false;
+    const roster = new Set(active(workflowId).map(slot => slot.workerId));
+    return pool.snapshot().every(view => {
+      if (view.member.workflowId !== workflowId) return true;
+      if (view.state !== "exited" || view.exit?.settlement !== "settled") return false;
+      return !roster.has(view.member.workerId) || view.exit.outcome !== "stopped" || view.exit.reason === "fault";
+    });
   }
   return { ...pool, start, recordExit, startMembers, custodySettled };
 }

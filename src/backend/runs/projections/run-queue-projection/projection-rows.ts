@@ -132,11 +132,14 @@ function blocksRetry(code: string | undefined) {
 
 function failureFacts({ run, read, deps }: QueueRowInput) {
   const { lifecycle } = run;
+  const launchRetry = lifecycle.state === "terminal" && lifecycle.launchFailure !== undefined
+    ? deps.authority.failedLaunchRetryAvailable?.(run) : false;
+  if (launchRetry === undefined) throw new Error("launch-failure-authority-unavailable");
   const failure = lifecycle.state === "terminal" && lifecycle.outcome === "failed" && lifecycle.failureId !== undefined
     ? deps.authority.getFailure(lifecycle.failureId) : undefined;
   const earlier = failure?.earlierWriteIntentId === undefined ? undefined : deps.authority.earlierSave?.(failure);
   if (earlier?.runId !== undefined) read.earlierSaveRuns.set(run.envelope.runId, earlier.runId);
-  return { failure, retryBlocked: earlier?.blocksRetry === true || blocksRetry(failure?.code) };
+  return { failure, launchRetry, retryBlocked: earlier?.blocksRetry === true || blocksRetry(failure?.code) };
 }
 
 function resumeWaitsForRetries({ run, deps }: QueueRowInput): boolean {
@@ -338,15 +341,14 @@ function aggregateRetry({ run, deps }: QueueRowInput, blocked: boolean): boolean
   return !blocked && run.envelope.parent?.edgeId !== "onbase-filing" && deps.authority.aggregateMemberRetryAvailable?.(run) === true;
 }
 
-function actionsOf(input: QueueRowInput, { descriptor, pauseControl, claim, status, memberChildIds, retryBlocked, damaged, queuedCheck, recordMembers, unresolvedWrite }: PreparedRow) {
+function actionsOf(input: QueueRowInput, { descriptor, pauseControl, claim, status, memberChildIds, retryBlocked, launchRetry, damaged, queuedCheck, recordMembers, unresolvedWrite }: PreparedRow) {
   const { run, deps } = input;
   return queueRowActions(descriptor === undefined
     ? { enabled: claim === undefined ? ["rename", "delete", "cancel"] : ["rename", "delete"] }
     : descriptor.actions, {
     pauseControl,
     interrupted: run.lifecycle.state === "terminal" && run.lifecycle.outcome === "interrupted" && run.lifecycle.launchFailure === undefined,
-    launchRetry: run.lifecycle.state === "terminal" && run.lifecycle.launchFailure !== undefined && !retryBlocked
-      && deps.authority.failedLaunchRetryAvailable?.(run) === true,
+    launchRetry: launchRetry && !retryBlocked,
     status,
     cancelled: run.lifecycle.state === "terminal" && run.lifecycle.outcome === "cancelled",
     rowRevision: run.version,

@@ -930,13 +930,16 @@ never waits for preflight or a member's ready handshake. The supervisor reports 
 failure even after Start replies.
 
 When Preflight blocks launch or every attempted worker fails before readiness, Relay checks
-that the roster has settled and no worker can poll the workflow. It records a failed launch
+that the roster has settled and no worker can poll the workflow. A retired worker blocks
+settlement only while its custody is uncertain. Relay records a failed launch
 only for an unchanged, never-claimed root created by that Start. The session, consumed plan,
 command and applied audit must match. A source-bound continuation, a held save, a changed
 run, uncertain worker custody or deferred capacity leaves the existing recovery path in charge.
 
 The interrupted run stores the Start command ID, queued version and failure reason. It has
-no worker completion or receipt. Start replay returns the same targets. Only an explicit
+no worker completion or receipt. Queue and Logs verify both the original Start audit and
+the terminal transition before reporting a failed launch. Missing evidence refuses the read.
+Start replay returns the same targets. Only an explicit
 Retry can create the successor after Relay verifies the original command, lifecycle evidence,
 workflow and configuration. Retry keeps the original session. Any later attempt for the same
 workflow and item closes Retry on the original run, even in another session or after deletion.

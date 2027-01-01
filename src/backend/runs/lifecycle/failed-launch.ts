@@ -1,5 +1,5 @@
 import type { AnyWorkflowDescriptor } from "../../../workflow-kit/workflow.js";
-import type { RunRecord } from "../../../models/run/record.js";
+import { isLaunchRoot, type RunRecord } from "../../../models/run/record.js";
 import type { WorkerSlotRecord } from "../../../models/run/worker-slot.js";
 import { LOCAL_OPERATOR_ACTOR_ID } from "../../../rules/identity/ids.js";
 import { canonicalJsonStringify } from "../../../rules/validation/canonical-json.js";
@@ -34,15 +34,9 @@ function matchesSession(repositories: AuthorityRepositories, run: RunRecord, req
     && session.origin.startPlanId === request.target.startPlanId && session.origin.actorId === request.requestedBy;
 }
 
-function originalRoot(run: RunRecord, workflow: string) {
-  const { parent, startAt, continuation, sourceBound, recovery } = run.envelope;
-  return run.envelope.workflow === workflow && parent === undefined && startAt === undefined
-    && continuation === undefined && sourceBound === undefined && recovery === undefined;
-}
-
 function eligible(run: RunRecord, repositories: AuthorityRepositories, workflow: string): boolean {
   const { runId } = run.envelope;
-  return originalRoot(run, workflow)
+  return run.envelope.workflow === workflow && isLaunchRoot(run.envelope)
     && run.lifecycle.state === "queued" && run.version === 1 && run.claimGeneration === 0
     && run.pause === undefined && run.cancelRequested !== true && run.delegationRefresh === undefined
     && repositories.writeIntents.listByRun(runId).length === 0 && repositories.runs.listChildren(runId).length === 0
@@ -77,19 +71,25 @@ function launchEvidence(repositories: AuthorityRepositories, run: RunRecord) {
   const { commandId, queuedVersion } = run.lifecycle.launchFailure;
   const { runId } = run.envelope;
   const source = repositories.commands.get(commandId);
-  if (source?.family !== "start" || !originalRoot(run, source.target.workflowId) || !matchesSession(repositories, run, source)) return false;
+  if (source?.family !== "start" || run.envelope.workflow !== source.target.workflowId || !isLaunchRoot(run.envelope) || !matchesSession(repositories, run, source)) return false;
   const audit = commandAudit(repositories, source);
   if (audit?.result.state !== "applied" || !createdByStart(repositories, { request: source, result: audit.result }).includes(runId)) return false;
   const id = lifecycleCommandId("failed-launch", { commandId, runId });
   const entry = appliedLifecycleCommand(repositories, id);
-  return entry?.command.operation === "transition" && entry.applied.runId === runId && entry.applied.appliedVersion === queuedVersion + 1
+  return entry?.command.operation === "transition" && entry.command.fence.kind === "version" && entry.command.fence.expectedVersion === queuedVersion
+    && entry.applied.runId === runId && entry.applied.appliedVersion === queuedVersion + 1
     && canonicalJsonStringify(entry.command.request) === canonicalJsonStringify({ commandId: id, runId, expectedVersion: queuedVersion, lifecycle: run.lifecycle });
 }
 
+export function assertLaunchEvidence(repositories: AuthorityRepositories | undefined, run: RunRecord) {
+  if (repositories === undefined || !launchEvidence(repositories, run)) throw new Error("launch-failure-evidence-unavailable");
+}
+
 export function failedLaunchRetryAvailable(repositories: AuthorityRepositories, run: RunRecord, descriptor: AnyWorkflowDescriptor | undefined) {
+  assertLaunchEvidence(repositories, run);
   const { runId, workflow, itemId, contractFingerprint, descriptorVersion } = run.envelope;
   return descriptor?.id === workflow && descriptor.version === descriptorVersion && descriptor.contractFingerprint === contractFingerprint
-    && descriptor.actions.enabled.includes("retry") && repositories.runs.admission().state === "open" && launchEvidence(repositories, run)
+    && descriptor.actions.enabled.includes("retry") && repositories.runs.admission().state === "open"
     && reviewedRunSettingsCurrent(repositories, run.envelope)
     && repositories.writeIntents.listByRun(runId).length === 0 && repositories.writeIntents.listAttemptingByItem({ workflowId: workflow, itemId }).length === 0
     && repositories.runs.nextItemAttempt({ workflow, itemId }) === run.envelope.attempt + 1

@@ -1,4 +1,10 @@
 import assert from "node:assert/strict";
+import { DatabaseSync } from "node:sqlite";
+import { editOpenStore, editStoredProof } from "../../../support/helpers/backend/stored-proof-edit.js";
+import { syntheticDatabasePath } from "../../../support/helpers/synthetic-database-admission.js";
+import { lifecycleCommandId } from "../../../../src/rules/identity/identifiers.js";
+import { readStoredRunWorkflow } from "../../../../src/backend/runs/queries/stored-run-read.js";
+import { RunRecordSchema } from "../../../../src/models/run/record.js";
 import { afterEach, describe, it, vi } from "vitest";
 import { NOW as WRITE_TIME, LATER as COMMIT_TIME } from "../../../support/fixtures/phase1c-contract-fixtures.js";
 import { commitOwnedWrite } from "../../../support/helpers/backend/worker-lifetime-world.js";
@@ -11,7 +17,7 @@ import { stoppedWorkerToasts } from "../../../../src/dashboard/app/commands/work
 import { FingerprintSchema } from "../../../../src/rules/identity/ids.js";
 import type { ControlHarness } from "../../../support/helpers/backend/dashboard-pool-world.js";
 
-const { WORKFLOW, WORKER_1, openControlHarness, dashboardLaunch, launchCommands, planWorkers, nextCommandId, view, waitForWorkerExit, cleanup } = createDashboardPoolTestWorld();
+const { WORKFLOW, WORKER_1, openControlHarness, dashboardLaunch, envelope, memberTarget, launchCommands, planWorkers, nextCommandId, view, waitForWorkerExit, cleanup } = createDashboardPoolTestWorld();
 afterEach(cleanup);
 
 function waitForStartupSettled(h: ControlHarness, after = 0) {
@@ -189,6 +195,9 @@ describe("automatic Run capacity", () => {
     assert.equal(run.lifecycle.outcome, "interrupted");
     assert.deepEqual(run.lifecycle.launchFailure, { commandId: request.commandId, queuedVersion: 1, reason: "ready-timeout" });
     assert.equal(run.claimGeneration, 0);
+    for (const patch of [{ startAt: "search-identity" }, { parent: { runId: nextCommandId(), tracePrefix: run.envelope.traceId, edgeId: "member" } }]) {
+      assert.throws(() => RunRecordSchema.parse({ ...run, envelope: { ...run.envelope, ...patch } }), /failed launch must bind an unclaimed attempt/u);
+    }
     assert.equal(run.completion, undefined);
     assert.equal(run.version, 2);
     assert.equal(h.lifecycle.requeue({ commandId: nextCommandId(), runId: run.envelope.runId, expectedVersion: run.version,
@@ -216,6 +225,53 @@ describe("automatic Run capacity", () => {
     assert.deepEqual(runs.get(run.envelope.runId), run);
     assert.equal(h.kernel.execute({ ...retry, commandId: nextCommandId() }).state, "rejected");
     assert.equal(runs.listByWorkflow(WORKFLOW).length, 2);
+  });
+
+  it("records a later failed launch after a different member was removed and settled", async () => {
+    const h = await openControlHarness({ ready: false, reply: () => ({ state: "done", result: { closed: true } }) });
+    const planned = planWorkers(h, 2);
+    await vi.waitFor(() => assert.equal(h.children.length, 2));
+    for (const child of h.children) child.ready();
+    const [retired, survivor] = await planned;
+    const commands = launchCommands(h);
+    const removal = { ...envelope(h), type: "remove-worker", target: memberTarget(h, retired.workerId) };
+    assert.equal((await commands.submit(removal)).state, "applied");
+    assert.equal(view(h, retired.workerId).exit?.settlement, "settled");
+    assert.deepEqual(h.database.authority.workerSlots.active(WORKFLOW).map(slot => slot.workerId), [survivor.workerId]);
+    h.children.find(child => child.workerId === survivor.workerId)?.exit(null, "SIGKILL");
+    await waitForWorkerExit(h, survivor.workerId);
+    const { request } = dashboardLaunch(h);
+    assert.equal((await replyWhileStartupHeld(h, commands, request)).state, "applied");
+    await vi.waitFor(() => assert.equal(h.children.length, 3));
+    assert.equal(h.children[2]?.workerId, survivor.workerId);
+    h.clock.advanceMonotonic(60_000);
+    for (const entry of h.scheduler.pending()) entry.fire();
+    await waitForStartupSettled(h);
+    const [source] = h.database.authority.runs.listByWorkflow(WORKFLOW);
+    assert.ok(source?.lifecycle.state === "terminal");
+    assert.equal(source.lifecycle.launchFailure?.commandId, request.commandId);
+  });
+
+  it.each(["Start", "transition"] as const)("refuses an unproved Queue and Logs explanation with no %s audit", async missing => {
+    const h = await openControlHarness({ ready: false });
+    const commands = launchCommands(h);
+    const { request } = dashboardLaunch(h);
+    assert.equal((await replyWhileStartupHeld(h, commands, request)).state, "applied");
+    await vi.waitFor(() => assert.equal(h.children.length, 1));
+    h.clock.advanceMonotonic(60_000);
+    for (const entry of h.scheduler.pending()) entry.fire();
+    await waitForStartupSettled(h);
+    const [run] = h.database.authority.runs.listByWorkflow(WORKFLOW);
+    assert.ok(run?.lifecycle.state === "terminal" && run.lifecycle.launchFailure);
+    const descriptors = { resolve: (id: string) => DESCRIPTORS.find(descriptor => descriptor.id === id) };
+    const detail = () => readStoredRunWorkflow({ descriptors, canonical: { reader: h.lifecycle, database: h.database, descriptors } }, run);
+    assert.equal(detail().state, "registered");
+    const commandId = missing === "Start" ? request.commandId
+      : lifecycleCommandId("failed-launch", { commandId: request.commandId, runId: run.envelope.runId });
+    editOpenStore(DatabaseSync, { database: h.database, profile: { path: syntheticDatabasePath(h.database) } }, raw =>
+      editStoredProof(raw, "command_audits_retained", "DELETE FROM command_audits WHERE command_id=?", [commandId]));
+    assert.throws(detail, /launch-failure-evidence-unavailable/u);
+    assert.throws(() => servedDay(h, commands.startupPending), /launch-failure-evidence-unavailable/u);
   });
 
   it("refuses launch Retry after a fresh Start in another session commits a write for the same item", async () => {
