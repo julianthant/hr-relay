@@ -798,9 +798,12 @@ Add workers selects workflow and count with increment/decrement controls. The co
 from 1 to 20 in the dialog. The served command admits the requested pool membership and returns the exact worker-operation results.
 
 Idle workers with at least one browser and every browser ready have a white five-minute countdown
-ring. Due refresh targets the owned physical browser sessions. Activity, unavailability, removal,
-or unmount cancels eligibility. Only a matching acknowledgment rearms the timer; refused or
-uncertain requests do not automatically resubmit.
+ring. Sessions checks the deadline while its body is open and the window is visible. Closing
+or collapsing the panel or hiding the window preserves the deadline. Returning to the visible
+panel refreshes each overdue eligible worker once, targeting its owned physical browser sessions.
+Closing the panel after dispatch still lets the dashboard verify the original command.
+Activity, unavailability, removal or unmount cancels eligibility. Only a matching acknowledgment
+rearms the timer. A refusal or uncertain result never triggers automatic resubmission.
 
 Browser requirements describe stable declared slots independently of observed open sessions.
 An unopened requirement has no session ID, age, or health. Cards label it “Not opened” (“Opening”

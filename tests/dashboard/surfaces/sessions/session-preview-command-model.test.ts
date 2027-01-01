@@ -231,7 +231,18 @@ describe("worker controls", () => {
 it("keeps reading back a dispatched idle refresh after collapse and defers the next refresh until reopen", async () => {
   vi.useFakeTimers();
   const requests: SessionPreviewRequest[] = [], checks: SessionPreviewRequest[] = [];
-  const port: SessionPreviewCommandPort = { send: async request => { requests.push(request); return { id: request.id, state: "uncertain", message: "Lost acknowledgment" }; }, check: async request => { checks.push(request); return { id: request.id, state: "confirmed" }; } };
+  const release = Promise.withResolvers<void>();
+  const port: SessionPreviewCommandPort = {
+    async send(request) {
+      requests.push(request);
+      await release.promise;
+      return { id: request.id, state: "uncertain", message: "Lost acknowledgment" };
+    },
+    async check(request) {
+      checks.push(request);
+      return { id: request.id, state: "confirmed" };
+    },
+  };
   let commands: ReturnType<typeof useSessionPreviewCommands> | undefined;
   const initial = sessionsSample("active");
   function Harness({ shown }: { shown: boolean }) {
@@ -242,10 +253,16 @@ it("keeps reading back a dispatched idle refresh after collapse and defers the n
   await mount(createElement(Harness, { shown: true }));
   await advance(IDLE_REFRESH_MS);
   assert.equal(requests.length, 1);
+  const worker = requests[0].target;
+  assert.equal(commands?.operations[worker]?.state, "pending");
   await show(false);
+  assert.equal(commands?.operations[worker]?.state, "pending");
+  assert.equal(checks.length, 0);
+  await act(async () => release.resolve());
   await advance(READBACK_MS);
   assert.deepEqual(checks, requests, "the lost acknowledgment is read back, not resent");
-  assert.notEqual(commands?.operations["sample-worker-4"]?.state, "pending");
+  assert.equal(worker, "sample-worker-4");
+  assert.notEqual(commands?.operations[worker]?.state, "pending");
   await advance(IDLE_REFRESH_MS);
   assert.equal(requests.length, 1);
   await show(true);

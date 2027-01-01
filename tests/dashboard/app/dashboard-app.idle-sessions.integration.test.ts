@@ -9,6 +9,7 @@ import { createRunJourneyWorld } from "../../support/helpers/dashboard/run-journ
 import { EXECUTOR_EID } from "../../support/helpers/executor-sessions.js";
 
 const world = createRunJourneyWorld();
+const serverTime = "2026-12-22T18:30:00.000Z";
 afterEach(async () => {
   vi.restoreAllMocks();
   await world.cleanup();
@@ -56,13 +57,15 @@ async function confirmedRefresh(relay: Awaited<ReturnType<typeof world.open>>, a
   const serverAfter = (await relay.client.bootstrap()).serverClock.now;
   const { requestedAt } = recorded.request;
   assert.ok(Date.parse(serverBefore) <= Date.parse(requestedAt) && Date.parse(requestedAt) <= Date.parse(serverAfter), "the recorded request uses the server clock");
+  assert.equal(requestedAt, serverTime);
+  assert.notEqual(attempt.command.requestedAt, requestedAt);
   assert.equal(attempt.command.source, "dashboard-sessions");
   assert.deepEqual(recorded.request, { ...attempt.command, source: "dashboard", requestedAt });
   return attempt.command;
 }
 
 it("defers idle refresh through closing, collapsing and hiding Sessions, then refreshes once when visible and open", async () => {
-  const relay = await world.open();
+  const relay = await world.open(undefined, serverTime);
   const runId = await relay.start("person-lookup", { mode: "search", emplId: EXECUTOR_EID,
     crmCheck: false, keepNonHdh: false, includeCrmDates: false });
   await relay.ends(runId, "done");
