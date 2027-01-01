@@ -4,6 +4,7 @@ import { act, createElement } from "react";
 import { afterEach, it, vi } from "vitest";
 import { ActivityPopulationSelectedRequestSchema, type ActivityPopulationSelection } from "../../../src/models/dashboard/activity.js";
 import { FrontendBootstrapWireSchema } from "../../../src/models/dashboard/bootstrap.js";
+import type { DashboardDayWire } from "../../../src/models/dashboard/projection.js";
 import { DashboardCommandRequestSchema } from "../../../src/rules/commands/commands.js";
 import { DashboardApp } from "../../../src/dashboard/app/dashboard-app.js";
 import { createDashboardClient, type DashboardClient } from "../../../src/dashboard/client/index.js";
@@ -239,6 +240,14 @@ it("opens default Analytics while the confirmed Today stream reconnects before i
   assert.equal(relay.stored.writeIntents(), 0);
 }, 180_000);
 
+function settledBatch(frame: DashboardDayWire, runs: readonly string[]) {
+  const count = frame.monthCounts.find(row => row.day === frame.day)?.count;
+  if (count !== runs.length || !runs.every(run => frame.queueSurfaces.some(row => row.runId === run && row.status === "done"))) return false;
+  const workers = frame.workerCards.filter(card => card.workflowId === "person-lookup");
+  return workers.every(card => card.state === "idle" && card.currentRun.state === "absent")
+    && workers.some(card => card.lastRun?.state === "present" && card.lastRun.outcome === "done" && runs.includes(card.lastRun.runId));
+}
+
 it("coalesces terminal day updates into one visible Analytics population and browse refresh", async () => {
   const relay = await world.open();
   const serverClock = await readFixtureClock(relay.client);
@@ -246,21 +255,32 @@ it("coalesces terminal day updates into one visible Analytics population and bro
   const show = visibility();
   const population: { from: string | null; to: string | null; shown: DocumentVisibilityState }[] = [];
   const browse: DocumentVisibilityState[] = [];
-  const runStates = new Map<string, string>();
-  let frameReceived = false;
-  const observed = observedClient(relay.origin, ({ pathname, searchParams }, forward) => {
-    if (pathname === activityPath) population.push({ from: searchParams.get("from"), to: searchParams.get("to"), shown: document.visibilityState });
+  const dispatches: { live: boolean; cursor: string | undefined; signal: AbortSignal | null | undefined }[] = [];
+  let current: DashboardDayWire | undefined;
+  let live = false;
+  const observed = observedClient(relay.origin, ({ pathname, searchParams }, forward, init) => {
+    if (pathname === activityPath) {
+      population.push({ from: searchParams.get("from"), to: searchParams.get("to"), shown: document.visibilityState });
+      dispatches.push({ live, cursor: current?.snapshotCursor, signal: init?.signal });
+    }
     if (pathname === `${activityPath}/selected`) browse.push(document.visibilityState);
     return forward();
   });
-  const client: DashboardClient = { ...observed, subscribeDay: input => observed.subscribeDay({ ...input, onDay(frame, cursor, counts) {
-    input.onDay(frame, cursor, counts);
-    frameReceived = true;
-    for (const row of frame.queueSurfaces) runStates.set(row.runId, row.status);
-  } }) };
+  const client: DashboardClient = {
+    ...observed,
+    subscribeDay: input => observed.subscribeDay({ ...input, onState(state) {
+      input.onState(state);
+      if (input.day !== day) return;
+      live = state.state === "live";
+      if (state.state === "connecting") current = undefined;
+    }, onDay(frame, cursor, counts) {
+      input.onDay(frame, cursor, counts);
+      if (frame.day === day) current = counts === "ready" ? frame : undefined;
+    } }),
+  };
   const selection = encodeURIComponent(JSON.stringify({ activityBrowse: { metric: "completed", page: 0 } }));
   await screen.mountSurface(client, createElement(DashboardApp));
-  await relay.waitFor(() => frameReceived || undefined, "the settled opening day");
+  await relay.waitFor(() => live && current !== undefined || undefined, "the live opening day with month counts");
   await openAnalytics(`?settings=activity&activity=${day}..${day}&view=${selection}`);
   await loadLazyPages();
   const results = await relay.waitFor(() => document.querySelector<HTMLElement>('[aria-label="Analytics results"]'), "Analytics results");
@@ -273,15 +293,18 @@ it("coalesces terminal day updates into one visible Analytics population and bro
   }));
   const runs = await relay.startBatch("person-lookup", submissions);
   for (const run of runs) await relay.ends(run, "done");
-  await relay.waitFor(() => runs.every(run => runStates.get(run) === "done") || undefined, "both terminal rows over the real day stream");
+  await relay.waitFor(() => live && current !== undefined && settledBatch(current, runs) || undefined,
+    "both terminal rows, the matching day count and idle workers in one live frame");
   assert.deepEqual(population, [{ from: day, to: day, shown: "visible" }]);
   assert.deepEqual(browse, ["visible"]);
 
   await show("visible");
   await relay.waitFor(() => browse.length === 2 && results.getAttribute("aria-busy") === null || undefined, "refreshed Analytics browse");
-  assert.deepEqual(population, [{ from: day, to: day, shown: "visible" }, { from: day, to: day, shown: "visible" }]);
+  assert.deepEqual(population, [{ from: day, to: day, shown: "visible" }, { from: day, to: day, shown: "visible" }],
+    JSON.stringify(dispatches.map(({ live, cursor, signal }) => ({ live, cursor, aborted: signal?.aborted }))));
   assert.deepEqual(browse, ["visible", "visible"]);
   assert.ok(results.querySelector('[role="alert"]') === null);
+  assert.equal(results.querySelector('[role="status"]')?.textContent, "2 runs");
   assert.deepEqual(relay.stored.runs().map(run => run.runId), runs);
   assert.equal(relay.stored.writeIntents(), 0);
   assert.deepEqual(relay.stored.writeAttempts(), []);
