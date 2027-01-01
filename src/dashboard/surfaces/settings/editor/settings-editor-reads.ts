@@ -3,14 +3,20 @@ import { EditableSettingsWireSchema, type EditableSettingsWire } from "../../../
 import { createErrorCatalogFailure, formatErrorCatalogFailure } from "../../../../models/failures/error-catalog.js";
 import { canonicalJsonStringify } from "../../../../rules/validation/canonical-json.js";
 import { waitForVisibleOutcome } from "../../../lib/visible-read.js";
+import { readWithDeadline } from "../../../client/read-deadline.js";
 import { dashboardVisible } from "../../../state/served-clock.js";
-import { useSettingsRead, type SettingsRead } from "../../../state/settings-read-model.js";
+import { SettingsReadSuperseded, useSettingsRead, type SettingsRead } from "../../../state/settings-read-model.js";
 import type { useSettingsClient } from "./settings-client.js";
 import { settingsLeaves } from "./settings-draft-model.js";
 
 export type EditableSettingsState = { readonly state: "loading" } | { readonly state: "failed"; readonly message: string } | { readonly state: "loaded"; readonly document: EditableSettingsWire };
 type Client = ReturnType<typeof useSettingsClient>;
 type Resource = SettingsRead<EditableSettingsWire>;
+
+export function ownsEditorReset(resource: Resource, reset: number, document: EditableSettingsWire): boolean {
+  const current = resource.snapshot();
+  return resource.stale() === reset && current.state === "loaded" && current.value === document;
+}
 
 export const INITIAL_READ_UNAVAILABLE = "SETTINGS_INITIAL_READ_UNAVAILABLE";
 export const failureText = (code: typeof INITIAL_READ_UNAVAILABLE | "SETTINGS_REFRESH_UNAVAILABLE") => formatErrorCatalogFailure(createErrorCatalogFailure(code, {})).text;
@@ -30,7 +36,7 @@ function staleOrDivergent(previous: EditableSettingsWire, document: EditableSett
     || protectedDiverged(previous, document);
 }
 
-export async function currentDocument(client: Client, resource: Resource, signal: AbortSignal): Promise<EditableSettingsWire> {
+export async function currentDocument(client: Pick<Client, "editableSettings">, resource: Resource, signal: AbortSignal): Promise<EditableSettingsWire> {
   const document = EditableSettingsWireSchema.parse(await client.editableSettings({ signal }));
   const previous = resource.snapshot().value;
   if (previous !== undefined && staleOrDivergent(previous, document)) throw new Error("settings-readback-stale-or-divergent");
@@ -39,7 +45,18 @@ export async function currentDocument(client: Client, resource: Resource, signal
 
 export const editorShowing = (document: EditableSettingsWire | undefined): EditableSettingsState => document === undefined ? { state: "loading" } : { state: "loaded", document };
 
-export function refreshEditor(
+export async function readEditorDocument(client: Client, resource: Resource,
+  { publish, signal, reset }: { publish: boolean; signal?: AbortSignal; reset?: number },
+): Promise<EditableSettingsWire> {
+  const read = (requestSignal: AbortSignal) => currentDocument(client, resource, requestSignal);
+  if (!publish) return readWithDeadline(read, INITIAL_READ_UNAVAILABLE, undefined, signal);
+  if (reset !== undefined && resource.stale() !== reset) throw new SettingsReadSuperseded();
+  const snapshot = reset === undefined ? undefined : resource.snapshot();
+  if (snapshot?.state === "failed") throw snapshot.error;
+  return snapshot?.state === "loaded" ? snapshot.value : resource.read(read, INITIAL_READ_UNAVAILABLE, undefined, signal);
+}
+
+function refreshEditor(
   resource: Resource, stale: number, refresh: () => Promise<EditableSettingsWire>, setEditor: (editor: EditableSettingsState) => void,
 ): () => void {
   const visit = new AbortController();
@@ -52,10 +69,23 @@ export function refreshEditor(
   };
   if (stale > 0 && resource.snapshot().state === "loading" && !dashboardVisible()) {
     void waitForVisibleOutcome(visit.signal).then(() => {
-      if (!visit.signal.aborted && resource.stale() === stale && resource.snapshot().state !== "loaded") read();
+      if (!visit.signal.aborted && resource.stale() === stale) read();
     });
   } else read();
   return () => visit.abort();
+}
+
+type EditorRefresh = (publish: boolean, signal?: AbortSignal, reset?: number) => Promise<EditableSettingsWire>;
+export type EditorVisit = { refresh: EditorRefresh; stale: number };
+
+export function startEditorRead(resource: Resource, visit: EditorVisit,
+  previous: { current: EditorVisit | undefined }, setEditor: (editor: EditableSettingsState) => void,
+): () => void {
+  const { stale, refresh } = visit;
+  const last = previous.current;
+  const reset = stale > 0 && (last?.refresh === refresh && last.stale !== stale || resource.snapshot().state === "loading");
+  previous.current = visit;
+  return refreshEditor(resource, stale, () => refresh(true, undefined, reset ? stale : undefined), setEditor);
 }
 
 export function useEditorObservation(client: Client, input: Readonly<{ actorId: string; descriptorFingerprint: string }>, request: object) {

@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 import assert from "node:assert/strict";
-import { act, createElement, Fragment, useMemo, type ReactNode } from "react";
+import { act, createElement, Fragment, useEffect, useMemo, type ReactNode } from "react";
 import { createRoot } from "react-dom/client";
 import { afterEach, it, vi } from "vitest";
 import { ToastProvider } from "../../../../../src/dashboard/ds/ui.js";
@@ -70,8 +70,18 @@ function ConnectPreferences({ preferences, scope, day }: { preferences: PersonPr
   return null;
 }
 
-function SettingsWorkspace({ boot, profileId, profileEpoch, preferences, children }: {
-  boot: Awaited<ReturnType<typeof owner>>["boot"]; profileId: string; profileEpoch: number; preferences?: PersonPreferencesOwner; children: ReactNode;
+function ConnectFallbackPreferences({ preferences, scope }: { preferences: PersonPreferencesOwner; scope: WorkspaceScope }) {
+  const { client, epoch, scope: executionScope, executor } = scope;
+  const now = scope.binding.authority.now;
+  useEffect(() => {
+    const binding = { scope: executionScope, executor, authority: { epoch, now } };
+    return preferences.connect(client, binding, () => binding, () => undefined);
+  }, [preferences, client, epoch, executionScope, executor, now]);
+  return null;
+}
+
+function SettingsWorkspace({ boot, profileId, profileEpoch, preferences, fallback, children }: {
+  boot: Awaited<ReturnType<typeof owner>>["boot"]; profileId: string; profileEpoch: number; preferences?: PersonPreferencesOwner; fallback: boolean; children: ReactNode;
 }) {
   const client = useDashboardClient();
   const epoch = useMemo(() => Object.freeze({ client, bootstrap: boot, profileTarget: { profileId, epoch: profileEpoch } }), [client, boot, profileId, profileEpoch]);
@@ -80,15 +90,18 @@ function SettingsWorkspace({ boot, profileId, profileEpoch, preferences, childre
   const dayView = useWorkspaceDay(epoch, route, catalog);
   const scope = useWorkspaceScope({ actorId: boot.actor.id, dayView, toast: () => "",
     authority: { epoch, catalog: catalog.workflowCatalog, profileTarget: epoch.profileTarget, route, workflowId: "" } });
+  const connection = preferences === undefined ? null : fallback
+    ? createElement(ConnectFallbackPreferences, { preferences, scope })
+    : createElement(ConnectPreferences, { preferences, scope, day: dayView });
   return createElement(DashboardCommandBindingProvider, { binding: scope.binding,
-    children: createElement(Fragment, null, preferences ? createElement(ConnectPreferences, { preferences, scope, day: dayView }) : null, children) });
+    children: createElement(Fragment, null, connection, children) });
 }
 
-function accountMount(workspace = false, preferences?: PersonPreferencesOwner) {
+function accountMount(workspace?: "streamed" | "fallback") {
   const host = document.createElement("div");
   document.body.append(host);
   const root = createRoot(host);
-  const render = async ({ client, boot, profileId, epoch }: Awaited<ReturnType<typeof owner>>, access: "installed" | "unavailable", open = true) => {
+  const render = async ({ client, boot, profileId, epoch }: Awaited<ReturnType<typeof owner>>, access: "installed" | "unavailable", open = true, preferences?: PersonPreferencesOwner) => {
     const actorId = boot.actor.id;
     const page = open ? createElement(SettingsPage, {
       navigation: { section: "account", onClose: () => undefined, onSection: () => undefined },
@@ -96,7 +109,7 @@ function accountMount(workspace = false, preferences?: PersonPreferencesOwner) {
         accountPage: { values: {}, details: async () => ({ state: "refused", code: "PROFILE_INITIALS_REFUSED" } satisfies ProfileDetailsChangeResult) } },
     }) : null;
     const children = createElement(DashboardAccessContext, { value: access }, page);
-    const binding = workspace ? createElement(SettingsWorkspace, { boot, profileId, profileEpoch: epoch, preferences, children })
+    const binding = workspace ? createElement(SettingsWorkspace, { boot, profileId, profileEpoch: epoch, preferences, fallback: workspace === "fallback", children })
       : createElement(FixtureCommandBinding, { actorId, nowIso: boot.serverClock.now, children });
     await act(async () => root.render(createElement(ToastProvider, { children: createElement(DashboardClientProvider, { client, children: binding }) })));
   };
@@ -124,16 +137,21 @@ function assertPencilsLocked() {
   assert.ok(pencil("username")?.disabled && pencil("password")?.disabled);
 }
 
-it.each(["Account first", "preferences first"] as const)("defers hidden Account reset reads until return and drops the read when Account closes (%s)", async order => {
-  const current = await owner();
-  const held = holdSave(current.origin);
-  const preferences = order === "preferences first" ? createPersonPreferences("person") : undefined;
-  const screen = accountMount(preferences !== undefined, preferences);
+function windowVisibility() {
   const visibility = vi.spyOn(document, "visibilityState", "get").mockReturnValue("visible");
   const show = (state: DocumentVisibilityState) => act(async () => {
     visibility.mockReturnValue(state);
     document.dispatchEvent(new Event("visibilitychange"));
   });
+  return { show, restore: () => visibility.mockRestore() };
+}
+
+it.each(["Account first", "preferences first"] as const)("defers hidden Account reset reads until return and drops the read when Account closes (%s)", async order => {
+  const current = await owner();
+  const held = holdSave(current.origin);
+  const preferences = createPersonPreferences("person");
+  const screen = accountMount("streamed");
+  const { show, restore } = windowVisibility();
   const reset = () => act(async () => { dropKeptResults(current.client); });
   const loading = () => {
     assert.ok(document.querySelector('[data-settings-loading="credentials"]'));
@@ -141,14 +159,19 @@ it.each(["Account first", "preferences first"] as const)("defers hidden Account 
     assert.equal(pencil("password"), null);
   };
   try {
-    if (preferences) {
-      await screen.render(current, "installed", false);
+    if (order === "preferences first") {
+      await screen.render(current, "installed", false, preferences);
+      assert.equal(preferences.snapshot().state, "loading");
       assert.equal(held.reads(), 0);
+    } else {
+      await screen.render(current, "installed");
+      await ready();
+      assert.equal(held.reads(), 1);
     }
-    await screen.render(current, "installed");
+    await screen.render(current, "installed", true, preferences);
     await ready();
-    const firstPreferences = preferences?.snapshot();
-    if (preferences) assert.equal(firstPreferences?.state, "ready");
+    const firstPreferences = preferences.snapshot();
+    assert.equal(firstPreferences.state, "ready");
     assert.equal(held.reads(), 1);
     await show("hidden");
     await reset();
@@ -160,14 +183,55 @@ it.each(["Account first", "preferences first"] as const)("defers hidden Account 
     loading();
     await act(async () => held.refresh.resolve());
     await ready();
-    if (preferences) {
-      assert.equal(preferences.snapshot().state, "ready");
-      assert.notEqual(preferences.snapshot(), firstPreferences);
-    }
+    assert.equal(preferences.snapshot().state, "ready");
+    assert.notEqual(preferences.snapshot(), firstPreferences);
 
     await show("hidden");
     await reset();
     loading();
+    await screen.render(current, "installed", false, preferences);
+    await show("visible");
+    assert.equal(held.reads(), 2);
+    assert.equal(pencil("username"), null);
+    assert.equal(held.attempts(), 0);
+    assert.deepEqual((await current.client.editableSettings()).protectedSettings, current.before);
+    assert.equal(current.stored.writeIntents(), 0);
+    assert.deepEqual(current.stored.writeAttempts(), []);
+  } finally {
+    restore();
+    held.refresh.resolve();
+    await screen.dispose();
+  }
+}, 180_000);
+
+it.each(["visible", "hidden"] as const)("refreshes preferences without day rows or Account after a %s reset", async state => {
+  const current = await owner();
+  const held = holdSave(current.origin);
+  const preferences = createPersonPreferences("person");
+  const screen = accountMount("fallback");
+  const { show, restore } = windowVisibility();
+  try {
+    await screen.render(current, "installed", false, preferences);
+    await vi.waitFor(() => assert.equal(preferences.snapshot().state, "ready"), { timeout: 30_000 });
+    const initial = preferences.snapshot();
+    assert.equal(held.reads(), 1);
+    await show(state);
+    await act(async () => { dropKeptResults(current.client); });
+    assert.equal(preferences.snapshot().state, "loading");
+    assert.equal(held.reads(), state === "visible" ? 2 : 1);
+    assert.equal(await preferences.change({ "preferences.animations": { set: false } }), false);
+    if (state === "hidden") {
+      await act(async () => { dropKeptResults(current.client); });
+      assert.equal(held.reads(), 1);
+      await show("visible");
+    }
+    assert.equal(held.reads(), 2);
+    await act(async () => held.refresh.resolve());
+    await vi.waitFor(() => assert.equal(preferences.snapshot().state, "ready"), { timeout: 30_000 });
+    assert.notEqual(preferences.snapshot(), initial);
+
+    await show("hidden");
+    await act(async () => { dropKeptResults(current.client); });
     await screen.render(current, "installed", false);
     await show("visible");
     assert.equal(held.reads(), 2);
@@ -177,7 +241,40 @@ it.each(["Account first", "preferences first"] as const)("defers hidden Account 
     assert.equal(current.stored.writeIntents(), 0);
     assert.deepEqual(current.stored.writeAttempts(), []);
   } finally {
-    visibility.mockRestore();
+    restore();
+    held.refresh.resolve();
+    await screen.dispose();
+  }
+}, 180_000);
+
+it("shares the no-row reset read and lets preferences finish it after Account closes", async () => {
+  const current = await owner();
+  const held = holdSave(current.origin);
+  const preferences = createPersonPreferences("person");
+  const screen = accountMount("fallback");
+  const { show, restore } = windowVisibility();
+  try {
+    await screen.render(current, "installed");
+    await ready();
+    await screen.render(current, "installed", true, preferences);
+    assert.equal(preferences.snapshot().state, "ready");
+    assert.equal(held.reads(), 1);
+    await show("hidden");
+    await act(async () => { dropKeptResults(current.client); });
+    assert.equal(held.reads(), 1);
+    await show("visible");
+    assert.equal(held.reads(), 2);
+    assert.equal(preferences.snapshot().state, "loading");
+    assert.ok(document.querySelector('[data-settings-loading="credentials"]'));
+    await screen.render(current, "installed", false, preferences);
+    await act(async () => held.refresh.resolve());
+    await vi.waitFor(() => assert.equal(preferences.snapshot().state, "ready"), { timeout: 30_000 });
+    assert.equal(held.reads(), 2);
+    assert.equal(pencil("username"), null);
+    assert.equal(held.attempts(), 0);
+    assert.deepEqual(current.stored.writeAttempts(), []);
+  } finally {
+    restore();
     held.refresh.resolve();
     await screen.dispose();
   }

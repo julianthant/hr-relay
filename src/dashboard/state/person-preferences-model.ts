@@ -14,7 +14,7 @@ import { READ_ONLY_REASONS } from "./dashboard-access-model.js";
 import { settingsRowAt } from "../client/subscriptions/row-store.js";
 import { clearSettingsReads } from "./settings-read-model.js";
 import { dropKeptResults } from "./async-resource.js";
-import { editorResource, failInitialRead, patched, publishPreferences, recheckRows,
+import { editorResource, failInitialRead, observePreferenceReads, patched, publishPreferences, recheckRows,
   type PreferencesBinding, type PreferencesConnection, type PreferencesModel } from "./person-preferences-store.js";
 
 export function preferencesFromSettings(document: EditableSettingsWire) {
@@ -106,7 +106,7 @@ async function savePreferences(model: PreferencesModel, patch: SettingsPatch): P
 
 function connectPreferences(model: PreferencesModel, connection: PreferencesConnection): () => void {
   const { client, binding } = connection, started = ++model.generation;
-  const owns = () => started === model.generation;
+  const owns = () => started === model.generation && connection.current().scope === binding.scope;
   model.connection = connection;
   const resource = editorResource(client, binding);
   const accept = () => {
@@ -115,9 +115,9 @@ function connectPreferences(model: PreferencesModel, connection: PreferencesConn
     model.document = observed.value;
     publishPreferences(model, { value: preferencesFromSettings(observed.value), state: "ready" });
   };
-  const unsubscribe = resource.subscribe(accept);
-  accept();
   const rows = binding.authority.dayState?.rows;
+  const unsubscribe = rows === undefined ? observePreferenceReads(model, client, resource, { owns, accept }) : resource.subscribe(accept);
+  accept();
   const takeRow = () => {
     const held = rows?.settings();
     if (held?.unavailable === true && held.document === undefined && owns()) failInitialRead(model);
@@ -125,9 +125,7 @@ function connectPreferences(model: PreferencesModel, connection: PreferencesConn
     resource.accept(keepNewerProtected(held.document, resource.snapshot().value));
   };
   const unsubscribeRows = rows?.subscribe(takeRow);
-  if (rows === undefined) void resource.read(async () => EditableSettingsWireSchema.parse(await client.editableSettings()), "SETTINGS_INITIAL_READ_UNAVAILABLE")
-    .catch(() => { if (owns()) failInitialRead(model); });
-  else takeRow();
+  if (rows !== undefined) takeRow();
   return () => {
     unsubscribe();
     unsubscribeRows?.();

@@ -1,7 +1,6 @@
 import { useCallback, useContext, useEffect, useEffectEvent, useMemo, useRef, useState, useSyncExternalStore } from "react";
 import type { EditableSettingsWire } from "../../../../models/dashboard/settings-editor.js";
 import type { DashboardCommandBinding } from "../../../app/dashboard-app-model.js";
-import { readWithDeadline } from "../../../client/read-deadline.js";
 import { settingsRowAt } from "../../../client/subscriptions/row-store.js";
 import { DashboardAccessContext, useDashboardCommandBinding } from "../../../state/client-context-model.js";
 import { SettingsReadSuperseded } from "../../../state/settings-read-model.js";
@@ -13,7 +12,7 @@ import { blurredSettingsPath, type SettingsBlurEvent } from "./settings-autosave
 import { useSettingsClient } from "./settings-client.js";
 import { useSettingsDrafts } from "./settings-editor-drafts.js";
 import { ordinaryCommand, orderedSave, runOrdinarySave, type EditorPorts } from "./settings-editor-save.js";
-import { currentDocument, editorShowing, failureText, INITIAL_READ_UNAVAILABLE, refreshEditor, useEditorObservation, visibleEditor, type EditableSettingsState } from "./settings-editor-reads.js";
+import { editorShowing, failureText, INITIAL_READ_UNAVAILABLE, ownsEditorReset, readEditorDocument, startEditorRead, useEditorObservation, type EditorVisit, visibleEditor, type EditableSettingsState } from "./settings-editor-reads.js";
 export type { SettingsSaveState } from "./settings-attempt-model.js";
 export type { EditableSettingsState } from "./settings-editor-reads.js";
 
@@ -79,20 +78,21 @@ function useEditorReads(input: EditorInput, binding: Binding, setCredentialsUnce
     setEditor(editorShowing(document));
     if (clearProblem) setReadProblem(undefined);
   }, [generation, resource, setEditor]);
-  const refresh = useCallback(async (publish = true, signal?: AbortSignal): Promise<EditableSettingsWire> => {
-    const read = (requestSignal: AbortSignal) => currentDocument(client, resource, requestSignal);
+  const refresh = useCallback(async (publish = true, signal?: AbortSignal, reset?: number): Promise<EditableSettingsWire> => {
     try {
-      const document = await (publish ? resource.read(read, INITIAL_READ_UNAVAILABLE, undefined, visitRead.current?.signal) : readWithDeadline(read, INITIAL_READ_UNAVAILABLE, undefined, signal));
+      const document = await readEditorDocument(client, resource, { publish, signal: publish ? visitRead.current?.signal : signal, reset });
+      if (reset !== undefined && !ownsEditorReset(resource, reset, document)) throw new SettingsReadSuperseded();
       if (isLive() && document.protectedSettings.state === "available") setCredentialsUncertain(false);
       if (publish && isLive()) accept(document);
       return document;
     } catch (error) {
-      if (error instanceof SettingsReadSuperseded) throw error;
+      if (error instanceof SettingsReadSuperseded || reset !== undefined && resource.stale() !== reset) throw error;
       if (publish && isLive()) setReadProblem(failureText("SETTINGS_REFRESH_UNAVAILABLE"));
       throw new Error("settings-read-unavailable", { cause: error });
     }
   }, [client, resource, visitRead, isLive, accept, setCredentialsUncertain]);
-  useEffect(() => refreshEditor(resource, stale, refresh, setEditor), [refresh, resource, setEditor, stale]);
+  const previous = useRef<EditorVisit | undefined>(undefined);
+  useEffect(() => startEditorRead(resource, { refresh, stale }, previous, setEditor), [resource, stale, refresh, setEditor]);
   const keepProtected = useCallback((document: EditableSettingsWire) => keepNewerProtected(document, resource.snapshot().value), [resource]);
   useEffect(() => {
     const document = streamed?.document;

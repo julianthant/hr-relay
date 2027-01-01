@@ -1011,10 +1011,12 @@ Workflow configuration shows read-only Timekeeper name and Timekeeper initials f
 `actor.label`, with one initial per word and no removal action. Credentials has no historical
 pseudonym field. Storage credential checks list only the three current protected settings.
 
-A day-stream reset clears the editable Settings document shared by the editor and person preferences.
-The editor reads again immediately while the window is visible. While hidden, resets share one read
-on return if Settings stays open, including when preferences connected before the editor opened.
-Editing waits for fresh values. Explicit refresh and save readback can run while hidden.
+A day-stream reset clears the editable Settings document shared by Account and person preferences.
+An open editor or a preferences connection without day rows reads again immediately while the window
+is visible. While hidden, resets share one read on return while either consumer is still connected.
+Preferences with day rows continue to receive updates from the stream and share the editor's read.
+The editor and preferences without day rows wait for the fresh document before editing. Explicit
+refresh and save readback can run while hidden.
 
 Ordinary typing saves after 700 ms and credential typing after 1200 ms, or when focus leaves the
 whole field. A date saves only while its field shows it: an empty part, a year under
