@@ -8,7 +8,7 @@ const Output = z.strictObject({ receipt: I9RemoteProofSchema });
 export const I9CreateRemoteRecord = defineTaskContract({
   id: taskId("i9/create-remote-record"), title: "Create remote I-9 record", effect: "commit", launch: {
     state: "preview-only",
-    reason: "Cannot verify remote I-9 creation",
+    reason: "Live new hires cannot be verified",
     stopPoint: "Stops before saving an I-9 profile or submitting a hire",
   },
   input: I9RemoteTargetSchema, output: Output, errorCodes: ["I9_WRITE_REFUSED"],

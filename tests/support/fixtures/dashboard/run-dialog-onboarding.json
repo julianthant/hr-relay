@@ -25,7 +25,7 @@
     "launchModes": {
       "state": "preview-only",
       "supportsDryRun": true,
-      "reason": "Cannot verify remote I-9 creation",
+      "reason": "Live new hires cannot be verified",
       "stopPoint": "Stops before saving an I-9 profile or submitting a hire",
       "liveInputMode": "rehire"
     },

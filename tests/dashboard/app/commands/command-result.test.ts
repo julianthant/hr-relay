@@ -119,7 +119,7 @@ describe("settleCommandResult", () => {
 
 it("shows only a served launch reason for a Retry policy refusal", () => {
   const { workflows } = FIXTURE_START_PICKER_BOOTSTRAP;
-  const reason = "Cannot verify remote I-9 creation";
+  const reason = "Live new hires cannot be verified";
   const retry = (message: string) => CommandResultSchema.parse({ state: "rejected", code: "policy-refused", commandId: COMMAND_ID, message });
   assert.equal(retryLaunchReason(retry(reason), workflows), reason);
   assert.equal(retryLaunchReason(retry(reason), []), undefined);

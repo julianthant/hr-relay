@@ -69,7 +69,7 @@ function SourceNotices({ view, actions }: { view: RunDialogView; actions: Sectio
   </>;
 }
 
-function LiveHoldNotice({ view }: { view: RunDialogView }) {
+function LaunchHoldNotice({ view }: { view: RunDialogView }) {
   const { currentStage, isRerun, supportsDryRun, stepsView: { snapshot }, launchHold: hold } = view;
   const besideDryRun = currentStage === "Start" && !isRerun && supportsDryRun;
   if (hold === undefined || besideDryRun || (isRerun && snapshot === null)) return null;
@@ -155,7 +155,7 @@ export function RunStartSections({ view, actions, reportRef }: { view: RunDialog
   return (
     <DialogBody key={currentStage} ref={reportRef} className="launch-content @container">
       <SourceNotices view={view} actions={actions} />
-      <LiveHoldNotice view={view} />
+      <LaunchHoldNotice view={view} />
       <section className="launch-sections" {...(onLastStage && plan !== null ? { id: "run-start-plan", "aria-label": "Plan" } : {})}>
         {showInput && <RunStartInput view={input} referencesOnly={isRerun} update={update} />}
         {onLastStage && <RepeatWarning view={view} stepLabel={stepLabel} />}
