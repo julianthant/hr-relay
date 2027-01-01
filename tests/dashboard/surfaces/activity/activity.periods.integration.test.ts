@@ -41,10 +41,12 @@ it("shares one pending week across sections and reads only distinct Pacific peri
   const relay = await world.open(undefined, "2026-03-10T06:59:00.000Z");
   const reads: string[] = [];
   const release = Promise.withResolvers<void>();
+  let received = 0;
   let first: AbortSignal | null | undefined;
   const client = createDashboardClient({ baseUrl: relay.origin, fetchImpl: async (url, init) => {
     const { pathname, searchParams } = new URL(url);
-    if (pathname.startsWith("/api/v1/reports/activity")) {
+    const report = pathname.startsWith("/api/v1/reports/activity");
+    if (report) {
       reads.push([pathname.split("/").at(-1), searchParams.get("from"), searchParams.get("to")].join(" "));
       if (reads.length === 1) {
         first = init?.signal;
@@ -53,7 +55,9 @@ it("shares one pending week across sections and reads only distinct Pacific peri
     }
     const headers = new Headers(init?.headers);
     headers.set("origin", relay.origin);
-    return fetch(url, { ...init, headers });
+    const response = await fetch(url, { ...init, headers });
+    if (report && response.ok) received += 1;
+    return response;
   } });
   await client.readProfileSession();
   await client.bootstrap();
@@ -79,16 +83,16 @@ it("shares one pending week across sections and reads only distinct Pacific peri
     assert.match(section("Workflows").textContent ?? "", /No finished runs/);
     await choose("Workflows", 30);
     const weekSummary = weekRead.replace("population", "activity");
-    await relay.waitFor(() => reads.length === 3 && section("Assistant").textContent?.includes("No assistant use") || undefined, "separate week summary");
+    await relay.waitFor(() => reads.length === 3 && received === 3 && section("Assistant").textContent?.includes("No assistant use") || undefined, "separate week summary");
     await act(async () => changeRunData(client, "2026-02-07"));
     assert.deepEqual(reads, [weekRead, monthRead, weekSummary]);
     await act(async () => changeRunData(client, "2026-03-09"));
-    await relay.waitFor(() => reads.length === 5 && !document.querySelector('[aria-label="Analytics report"] [aria-busy="true"]') || undefined, "overlapping refresh");
+    await relay.waitFor(() => reads.length === 5 && received === 5 && !document.querySelector('[aria-label="Analytics report"] [aria-busy="true"]') || undefined, "overlapping refresh");
     assert.deepEqual(reads.slice(3).sort(), [weekSummary, monthRead]);
     await choose("Assistant", 30);
     assert.equal(reads.length, 5);
     await chooseRecordDates(section("Assistant"), "Last 90 days");
-    await relay.waitFor(() => reads.length === 6 && !section("Assistant").querySelector("[aria-busy=true]") || undefined, "usage");
+    await relay.waitFor(() => reads.length === 6 && received === 6 && !section("Assistant").querySelector("[aria-busy=true]") || undefined, "usage");
     assert.equal(reads[5], "activity 2025-12-10 2026-03-09");
     assert.equal(section("Assistant").querySelector("input:checked") === null, true);
     assert.equal(section("Runs history").querySelector<HTMLInputElement>("input:checked")?.value, "Last 30 days");

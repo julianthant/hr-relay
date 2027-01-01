@@ -24,6 +24,9 @@ export function analyticsStoryReport(options: AnalyticsStoryOptions = {}): Activ
     const browsed = useMemo(() => browse === null || data.state !== "loaded" || data.report.runs === undefined || browsePending ? undefined : activityDrilldown(data.report.runs, browse), [browse, data]);
     const exportCsv = useCallback((): ReturnType<ReturnType<ActivityReportHook>["exportCsv"]> =>
       options.export === "never" ? new Promise(() => undefined) : Promise.reject(new Error("The export did not complete.")), []);
-    return useMemo(() => ({ data, ...sections, ...(browsed === undefined ? {} : { browse: browsed }), pending: held || browsePending, reading: held, exportReady: !held && !browsePending, notice, exportCsv }), [data, sections, browsed, exportCsv]);
+    return useMemo(() => ({
+      data, ...sections, ...(browsed === undefined ? {} : { browse: browsed }),
+      pending: held || browsePending, reading: held, exportReady: !held && !browsePending, notice, exportCsv,
+    }), [data, sections, browsed, exportCsv]);
   };
 }

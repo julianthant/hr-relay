@@ -127,10 +127,11 @@ export function activitySample(range: ActivityDateRange, scenario: ActivitySampl
 
 export function useSampleSections(data: ActivityViewState, periods: Parameters<ActivityReportHook>[3]["periods"], scenario: ActivitySampleState, reading: boolean) {
   return useMemo(() => {
-    function section(range?: ActivityDateRange) {
+    function section(range?: NonNullable<typeof periods>["workflows"]) {
       const matches = range && data.state === "loaded" && data.report.range.from === range.from && data.report.range.to === range.to;
-      const result = reading || !range || matches ? data : activitySample(range, scenario);
-      return { data: result, reading, blocked: reading || result.state !== "loaded" };
+      const blocked = reading || !range || range.waiting || !!range.refusal;
+      const result = blocked || matches ? data : activitySample(range, scenario);
+      return { data: result, reading, blocked: blocked || result.state !== "loaded" };
     }
     return { workflows: section(periods?.workflows), assistant: section(periods?.assistant) };
   }, [data, periods, scenario, reading]);
