@@ -12,6 +12,8 @@ import { verifyAuthorityPairs } from "./flat-browser-inventory.js";
 import type { OfflineMaintenanceOperation } from "../admission/lifetime-lock.js";
 import { systemClock, type Clock } from "../../../rules/time/clock.js";
 
+export { assertFlatBackupSource } from "./flat-browser-inventory.js";
+
 export async function prepareFlatStartCleanBackup(browserClosure: ProfileBrowserClosure, backup: RuntimeAdmission,
   restore: OfflineMaintenanceOperation, processLockRoot: string) {
   if (!backup.checks.isFlatBackup()) throw new Error("flat-backup-authority-required");
