@@ -24,7 +24,6 @@ import { manualClock, type Clock } from "../../../../src/rules/time/clock.js";
 import { CONFIG_SNAPSHOT, NOW, UUID_1, WRITE_INTENT_ATTEMPTING, WRITE_ATTEMPT } from "../../fixtures/phase1c-contract-fixtures.js";
 import { QUEUED_RUN, WORKFLOW_ID } from "../../fixtures/phase1f-run-fixtures.js";
 import { testWorkerPorts, testRunService } from "../../fixtures/run-lifecycle-fixtures.js";
-import { writeFixtureDescriptor } from "../../fixtures/write-sequencer-descriptors.js";
 import { personLookupDescriptor } from "../registered-workflows.js";
 import { AuthorityDatabase } from "../synthetic-storage-admission.js";
 import type { AuthorityLifecycleHooks, AuthorityTerminalizationHooks } from "../../../../src/backend/storage/sqlite/authority-repositories.js";
@@ -75,7 +74,7 @@ function runService(database: AuthorityDatabase, clock: ReturnType<typeof manual
   const published: RunRecord[] = [];
   const emitter = createTimelineEmitter({ repository: database.authority.timelineEvents, clock, pid: 4242 });
   const service = new RunRecordService({
-    resolveDescriptor: id => [personLookupDescriptor, writeFixtureDescriptor].find(descriptor => descriptor.id === id),
+    resolveDescriptor: id => id === personLookupDescriptor.id ? personLookupDescriptor : undefined,
     database, clock,
     ids: { uuid: () => `10000000-0000-4000-8000-${String(next++).padStart(12, "0")}` },
     publishQueued: (run) => {
