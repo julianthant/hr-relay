@@ -7,7 +7,8 @@ import { followReviewBinding } from "./review-wiring-adapter.js";
 
 interface CommandOwner {
   readonly executor: CommandExecutor;
-  readonly activate: (client: DashboardClient, binding: DashboardCommandBinding) => () => void;
+  readonly installed: () => object | undefined;
+  readonly activate: (client: DashboardClient, binding: DashboardCommandBinding, installed: object | undefined) => () => void;
 }
 
 export const DashboardAccessContext = createContext<DashboardAccess>("installed");
@@ -25,13 +26,20 @@ export function useCommandOwner(client: DashboardClient): CommandOwner {
   const clientRef = useRef(client);
   clientRef.current = client;
   const scopeRef = useRef<CommandExecutionScope | undefined>(undefined);
+  const installed = useRef<object | undefined>(undefined);
   const [owner] = useState<CommandOwner>(() => Object.freeze({
+    installed: () => installed.current,
     executor: new CommandExecutor(() => scopeRef.current?.client === clientRef.current ? scopeRef.current : undefined),
-    activate: (boundClient: DashboardClient, binding: DashboardCommandBinding) => {
+    activate: (boundClient: DashboardClient, binding: DashboardCommandBinding, access: object | undefined) => {
       followReviewBinding(boundClient, binding);
       const { scope } = binding;
       scopeRef.current = scope;
-      return () => { if (scopeRef.current === scope) scopeRef.current = undefined; };
+      installed.current = access;
+      return () => {
+        if (scopeRef.current !== scope) return;
+        scopeRef.current = undefined;
+        installed.current = undefined;
+      };
     },
   }));
   return owner;

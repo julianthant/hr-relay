@@ -1229,6 +1229,22 @@ selection digest before saving. OCR Records remains in run review.
 
 A saved worksheet without column bindings keeps its preview and picker. Set up columns is
 available with write access. Field pickers return after readback confirms the saved setup.
+Switching workbooks retires queued column edits and copies from the previous visit. Returning
+to the same workbook starts a new visit. A save already sent can finish its readback. Later
+edits stay in the draft with an unsaved notice until the operator edits again or discards them.
+Field pickers stay unavailable while a sent copy is pending, including on return to its workbook.
+Each sent save or copy can show one refusal while the same write access and dashboard authority
+apply. After leaving Spreadsheets, switching workbooks or losing sight of the workbook, the toast
+names the action and the workbook as displayed at dispatch. Returning never repeats the toast.
+Losing installed access or changing authority retires the notice even if access returns.
+A queued edit keeps an earlier save refusal on the draft
+without repeating the toast or resending the write. If a catalog refresh removes the workbook
+before dispatch, Relay keeps the edit unsaved and reports the refusal using the name shown when
+the operator edited it. Retired edits and copies that never went out stay silent. If Relay confirms
+the first save after a lost reply, it keeps later edits unsaved and alerts the operator.
+If the library list disagrees with the open workbook, Relay holds edits and copies. A version
+conflict also holds them, even if the cached list still matches the open workbook. Closing
+that workbook requests a fresh list. Reopen it once to edit the current revision.
 When column edits did not save, the Spreadsheets link asks before it discards them.
 If a mapping save or copy remains unconfirmed, the Spreadsheets link returns to the
 library and restores focus to the workbook row. Other workbooks remain readable. Reopening the

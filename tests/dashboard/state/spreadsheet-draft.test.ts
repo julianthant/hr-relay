@@ -19,7 +19,7 @@ function step(draft: SpreadsheetDraft | undefined, event: DraftEvent): Spreadshe
 function arm(draft: SpreadsheetDraft | undefined, event: DraftEvent): SpreadsheetDraft {
   const next = step(draft, event); assert(next); return next;
 }
-const start = (document = edit): Extract<DraftEvent, { type: 'save-started' }> => ({ type: 'save-started', document, saving: pending, readReady: true, libraryPending: false });
+const start = (document = edit): Extract<DraftEvent, { type: 'save-started' }> => ({ type: 'save-started', document, saving: pending, listing: 1, readReady: true, libraryPending: false });
 const saved = () => arm(undefined, { type: 'opened', opened: v3 });
 const edited = () => arm(saved(), { type: 'changed', document: edit, dirty: true });
 const created = () => arm(undefined, { type: 'created', document: newEditableWorkbook() });
@@ -85,8 +85,9 @@ describe('spreadsheet draft transition table', () => {
   });
   it('unconfirmed: save-started recovers with the retained intent and ignores read readiness', () => {
     const from = unconfirmed(), held = from.intent;
-    const next = arm(from, { type: 'save-started', document: later, saving: pending, readReady: false, libraryPending: false });
+    const next = arm(from, { ...start(later), listing: 2, readReady: false });
     assert.equal(next.phase, 'saving'); assert.equal(next.intent, held); assert.equal(next.saving, pending);
+    assert.equal(next.intent?.listing, 1);
     assert.deepEqual(draftTransition(from, { ...start(), libraryPending: true }), { refusal: 'library-pending' });
   });
   it('saving: a second save joins the running save', () => {
@@ -149,7 +150,7 @@ describe('spreadsheet draft transition table', () => {
       switch (type) {
         case 'opened': return { type, opened: v3 };
         case 'created': case 'changed': return type === 'created' ? { type, document: edit } : { type, document: edit, dirty: true };
-        case 'save-started': return { type, document: edit, saving: pending, readReady: true, libraryPending: false };
+        case 'save-started': return start();
         case 'confirmed': return { type, opened: v4, refreshes: true };
         case 'reconciled': return { type, opened: v3 };
         default: return { type };

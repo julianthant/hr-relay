@@ -585,6 +585,18 @@ Catalogue actions check both the catalogue and content revisions. The immutable 
 supports a read-only result check after a lost response. Removing a spreadsheet preserves captured run evidence.
 
 Mapping Save and Use for all worksheets check the expected content version and share a held intent.
+The queue checks the originating workbook visit, write access and exact draft before dispatch.
+If a list refresh is pending, it waits for that read and checks the visit again. A list that
+omits the workbook or disagrees with its creation time, version or save time holds the write.
+Relay retains that evidence by library ID across delayed opens and save readbacks. A confirmed
+save advances a matching list revision only if no list request intervened. Reload columns
+and queued recovery use the list generation from the original dispatch. A later list must
+match the successor before another write can start. A typed version conflict invalidates
+the open revision for mapping saves and copies. Closing that workbook starts a fresh list
+read and supersedes any pending list. The next edit checks the reopened revision against
+that list. A successful save and ordinary close need no extra list read.
+After a lost reply, a queued edit can
+check the earlier intent by reading it back. Even an exact match leaves later edits unsaved.
 For an unconfirmed write, Reload columns
 reads the workbook and checks its library ID and creation timestamp. The expected next version
 with an exact pending-content match confirms the save. A version above the original expected
