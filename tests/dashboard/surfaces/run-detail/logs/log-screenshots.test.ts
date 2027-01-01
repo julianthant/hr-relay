@@ -97,6 +97,30 @@ describe("classified log screenshot viewer", () => {
     assert.equal(document.querySelector(".log-viewer-caption [role=status]")?.textContent, "Previous screenshot no longer available");
   });
 
+  it.each(["toggle", "change"])("keeps the visible replacement when the operator uses the comparison %s", async action => {
+    const [first, second] = captures;
+    const third = { ...first, src: "/third.svg", alt: "Third form", time: "09:34:29" };
+    const fourth = { ...second, src: "/fourth.svg", alt: "Fourth form", time: "09:35:29" };
+    await mount([first, second, third, fourth]);
+    await click("Enlarge screenshot captured at 09:33:29");
+    await click("Compare captures");
+    await refresh([first, third, fourth]);
+    const images = () => [...document.querySelectorAll<HTMLImageElement>(".log-viewer-image")].map(image => image.alt);
+    assert.deepEqual(images(), ["Third form", "First form"]);
+    if (action === "toggle") {
+      await click("Compare captures");
+      assert.deepEqual(images(), ["Third form"]);
+      await click("Compare captures");
+    } else {
+      await click("Comparison capture");
+      const choice = document.querySelector<HTMLElement>('[role="option"][data-value="2"]');
+      assert.ok(choice);
+      await act(async () => choice.click());
+    }
+    assert.deepEqual(images(), ["Third form", action === "toggle" ? "First form" : "Fourth form"]);
+    assert.ok(document.querySelector(".log-viewer-caption [role=status]") === null);
+  });
+
   it.each(["selected", "compared"])("shows the remaining image and a notice when the %s screenshot goes away", async missing => {
     await mount();
     await click("Enlarge screenshot captured at 09:32:38");

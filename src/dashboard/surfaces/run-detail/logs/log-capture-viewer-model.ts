@@ -102,7 +102,11 @@ export function useCaptureSelection(screenshots: readonly LogScreenshot[]) {
     setSelection(keys[index]);
     setOther(index === other ? alternate(index) : other);
   };
-  return { screenshots, keys, selected, openCapture, choose, compare, setCompare, other, setOther,
+  const selectPartner = (index: number) => {
+    setSelection(keys[selected]);
+    setOther(index);
+  };
+  return { screenshots, keys, selected, openCapture, choose, compare, setCompare, other, setOther: selectPartner,
     selectionMissing: primary === -1, partnerMissing: comparing && partner !== undefined && paired === -1 };
 }
 
