@@ -6,11 +6,11 @@ import { changed, refresh, reload, requireRevision, write, type HistoryStore } f
 
 const DAY_MS = 86_400_000;
 
-function chatOf({ id, title, createdAt }: AssistantHistoryView['chats'][number], now: number): HubChat {
+function chatOf({ id, title, revision, createdAt }: AssistantHistoryView['chats'][number], now: number): HubChat {
   const created = new Date(createdAt);
   const days = Math.floor((new Date(now).setHours(0, 0, 0, 0) - new Date(created).setHours(0, 0, 0, 0)) / DAY_MS);
   const minutes = Math.max(0, Math.floor((now - created.getTime()) / 60_000));
-  return { id, title, minutes, group: days <= 0 ? 'Today' : days === 1 ? 'Yesterday' : 'Earlier' };
+  return { id, title, revision, minutes, group: days <= 0 ? 'Today' : days === 1 ? 'Yesterday' : 'Earlier' };
 }
 
 type ServedChanges = () => AssistantChanges | undefined;
@@ -55,14 +55,14 @@ export function historyChats(store: HistoryStore, served?: ServedChanges): HubCh
       if (created === undefined) throw Error('HUB_CHAT_UNAVAILABLE');
       return chatOf(created, systemClock.nowMs());
     },
-    async rename(id, name) {
+    async rename(id, name, expectedRevision = target(id).expectedRevision) {
       const title = name.trim();
       if (!title || title.length > 200) throw Error('HUB_CHAT_TITLE_INVALID');
-      await write(store, { operation: 'rename', ...target(id), title });
+      await write(store, { operation: 'rename', conversationId: id, expectedRevision, title });
       await refresh(store, id);
     },
-    async remove(id) {
-      await write(store, { operation: 'clear', ...target(id) });
+    async remove(id, expectedRevision = target(id).expectedRevision) {
+      await write(store, { operation: 'clear', conversationId: id, expectedRevision });
       await reload(store);
     },
   };

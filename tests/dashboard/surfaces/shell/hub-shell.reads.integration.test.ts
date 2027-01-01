@@ -8,9 +8,10 @@ import type { DashboardCommandBinding } from "../../../../src/dashboard/app/dash
 import { createDashboardClient, createRowStore } from "../../../../src/dashboard/client/index.js";
 import { ToastProvider, TooltipProvider } from "../../../../src/dashboard/ds/ui.js";
 import { DashboardClientProvider } from "../../../../src/dashboard/state/client-context.js";
+import { createAssistantHistory } from "../../../../src/dashboard/surfaces/assistant/assistant-history-model.js";
 import { assistantOpen } from "../../../../src/dashboard/surfaces/shell/assistant-launcher-model.js";
 import { HubShell } from "../../../../src/dashboard/surfaces/shell/hub-shell.js";
-import { ASSISTANT_DEFAULT_EFFORT, ASSISTANT_DEFAULT_MODEL, AssistantHistoryOperationSchema } from "../../../../src/models/dashboard/assistant.js";
+import { ASSISTANT_DEFAULT_EFFORT, ASSISTANT_DEFAULT_MODEL, ASSISTANT_FAILURES, AssistantHistoryOperationSchema } from "../../../../src/models/dashboard/assistant.js";
 import { assistantHistoryServer } from "../../../support/helpers/dashboard/assistant-history-server.js";
 import { createFixtureBff } from "../../../support/helpers/dashboard/fixture-bff.js";
 import { commandBindingFixture } from "../../../support/helpers/dashboard/run-wiring-logs-harness.js";
@@ -33,11 +34,11 @@ function servedRows(): DashboardCommandBinding {
   return { ...binding, authority: { ...binding.authority, dayState: { ...binding.authority.dayState, rows } } };
 }
 
-function seedWaiting(server: ReturnType<typeof assistantHistoryServer>) {
-  const now = server.now(), conversation = server.repository.conversation(CHAT, now);
+function seedWaiting(server: ReturnType<typeof assistantHistoryServer>, conversationId = CHAT) {
+  const now = server.now(), conversation = server.repository.conversation(conversationId, now);
   assert.ok(conversation);
   server.repository.changeQueue({ operation: "enqueue", expectedQueueRevision: 0, request: {
-    conversationId: CHAT, expectedRevision: conversation.revision, messageId: randomUUID(), message: "Pending answer",
+    conversationId, expectedRevision: conversation.revision, messageId: randomUUID(), message: "Pending answer",
   } }, now, { slug: ASSISTANT_DEFAULT_MODEL, effort: ASSISTANT_DEFAULT_EFFORT });
 }
 
@@ -93,6 +94,12 @@ async function shell(openAtOnce: boolean, commands?: DashboardCommandBinding, wa
   } };
 }
 
+async function click(selector: string) {
+  const button = document.querySelector<HTMLButtonElement>(selector);
+  assert.ok(button, selector);
+  await act(async () => button.click());
+}
+
 async function readsClosedThenOpened(commands?: DashboardCommandBinding) {
   const view = await shell(false, commands);
   try {
@@ -129,18 +136,18 @@ it("reads the chat list and the open chat once when the panel opens before the f
   } finally { await view.close(); }
 });
 
-it("pauses conversation polling in Chat History and keeps the visible history list current", async () => {
-  vi.useFakeTimers();
+function historyFeed() {
   const rows = createRowStore(), { binding } = commandBindingFixture(), serverId = randomUUID();
   const commands: DashboardCommandBinding = { ...binding, authority: { ...binding.authority, dayState: { ...binding.authority.dayState, rows } } };
   const report = (other: number) => rows.apply([{ model: "assistant", key: "chats", value: { state: "available",
     value: { serverId, change: other, chats: [{ id: CHAT, change: 1 }, { id: OTHER, change: other }] } } }]);
-  const click = async (selector: string) => {
-    const button = document.querySelector<HTMLButtonElement>(selector);
-    assert.ok(button);
-    await act(async () => button.click());
-  };
   report(1);
+  return { commands, report };
+}
+
+it("pauses conversation polling in Chat History and keeps the visible history list current", async () => {
+  vi.useFakeTimers();
+  const { commands, report } = historyFeed();
   try {
     const view = await shell(true, commands, true);
     try {
@@ -174,4 +181,66 @@ it("pauses conversation polling in Chat History and keeps the visible history li
   } finally {
     vi.useRealTimers();
   }
+});
+
+async function confirmEdit(action: "Rename" | "Delete", original: string, title: string) {
+  if (action === "Rename") {
+    const field = document.querySelector<HTMLInputElement>('[aria-label="Chat title"]');
+    assert.ok(field);
+    assert.equal(field.value, original);
+    await act(async () => {
+      Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")?.set?.call(field, title);
+      field.dispatchEvent(new Event("input", { bubbles: true }));
+    });
+  } else {
+    expect(document.querySelector('[role="dialog"]')?.textContent).toContain(original);
+  }
+  await click('[role="dialog"] button[type="submit"]');
+  await settleShell();
+}
+
+it.each(["Rename", "Delete"] as const)("pins the other chat's revision when %s opens and requires fresh confirmation after a refresh", async action => {
+  const { commands, report } = historyFeed();
+  const view = await shell(true, commands);
+  const { client, repository, profileId, writes, now } = view.server;
+  try {
+    const peer = await createAssistantHistory(client, { getItem: () => null, removeItem() {} }, profileId, new AbortController().signal);
+    const original = await client.assistantConversation(OTHER);
+    await click('[aria-label="History"]');
+    await click(`[aria-label="${action} chat Other chat"]`);
+    await peer.chats.rename(OTHER, "Updated chat");
+    const renamed = await client.assistantConversation(OTHER);
+    await client.assistantHistoryWrite({ operation: "local", conversationId: OTHER, expectedRevision: renamed.revision, messageId: randomUUID(), text: "New reply" });
+    seedWaiting(view.server, OTHER);
+    const updated = await client.assistantConversation(OTHER), queue = repository.queueView(OTHER, now());
+    expect(updated.messages).toHaveLength(1);
+    expect(queue?.items).toHaveLength(1);
+    await act(async () => report(2));
+    await view.settle();
+    expect(document.querySelector(".hub-history")?.textContent).toContain("Updated chat");
+
+    const request = action === "Rename" ? { operation: "rename", title: "Reviewed chat" } : { operation: "clear" };
+    const start = writes.length;
+    await confirmEdit(action, "Other chat", "Reviewed chat");
+    expect(writes.slice(start)).toEqual([{ ...request, conversationId: OTHER, expectedRevision: original.revision }]);
+    expect(document.querySelector(".hub-history [role=alert]")?.textContent).toContain(ASSISTANT_FAILURES.ASSISTANT_CONVERSATION_STALE);
+    assert.equal(document.querySelector('[role="dialog"]'), null);
+    expect(await client.assistantConversation(OTHER)).toEqual(updated);
+    expect(repository.queueView(OTHER, now())).toEqual(queue);
+    expect(view.created()).toBe(CHAT);
+
+    await click(`[aria-label="${action} chat Updated chat"]`);
+    await confirmEdit(action, "Updated chat", "Reviewed chat");
+    expect(writes.slice(start + 1)).toEqual([{ ...request, conversationId: OTHER, expectedRevision: updated.revision }]);
+    assert.equal(document.querySelector(".hub-history [role=alert]"), null);
+    const saved = repository.conversation(OTHER, now());
+    if (action === "Rename") {
+      expect(saved?.title).toBe("Reviewed chat");
+      expect(saved?.messages).toEqual(updated.messages);
+      expect(document.querySelector(".hub-history")?.textContent).toContain("Reviewed chat");
+    } else {
+      expect(saved).toBeUndefined();
+      expect(document.querySelector(".hub-history")?.textContent).not.toContain("Updated chat");
+    }
+  } finally { await view.close(); }
 });
