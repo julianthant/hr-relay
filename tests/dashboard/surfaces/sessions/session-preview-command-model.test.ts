@@ -170,7 +170,10 @@ describe("worker controls", () => {
     const target = initial.workers[0].id;
     let scope = {}; let commands: ReturnType<typeof useSessionPreviewCommands> | undefined;
     const port: SessionPreviewCommandPort = { send: async request => ({ id: request.id, state: "uncertain", message: "Lost" }), check: async request => confirmedPause(request) };
-    function Harness() { commands = useSessionPreviewCommands(initial, SERVED_CATALOG, port, { source: { snapshot: initial, scope, actorId: "local-operator" } }); return null; }
+    function Harness() {
+      commands = useSessionPreviewCommands(initial, SERVED_CATALOG, port, { source: { snapshot: initial, scope, actorId: "local-operator" } });
+      return null;
+    }
     await mount(createElement(Harness));
     await act(async () => commands!.control(target, "pause"));
     assert.equal(commands!.operations[target]?.state, "pending");
@@ -186,7 +189,12 @@ describe("worker controls", () => {
     const target = initial.workers[0].id;
     let scope = {}; let commands: ReturnType<typeof useSessionPreviewCommands> | undefined; const problems: string[] = [];
     const port: SessionPreviewCommandPort = { send: () => new Promise<SessionPreviewResult>(() => undefined), check: async request => confirmedPause(request) };
-    function Harness() { commands = useSessionPreviewCommands(initial, SERVED_CATALOG, port, { source: { snapshot: initial, scope, actorId: "local-operator", onRefused: problem => { problems.push(problem); } } }); return null; }
+    function Harness() {
+      commands = useSessionPreviewCommands(initial, SERVED_CATALOG, port, {
+        source: { snapshot: initial, scope, actorId: "local-operator", onRefused: problem => { problems.push(problem); } },
+      });
+      return null;
+    }
     await mount(createElement(Harness));
     await act(async () => commands!.control(target, "pause"));
     assert.equal(commands!.operations[target]?.state, "pending");
@@ -201,7 +209,10 @@ describe("worker controls", () => {
     let commands: ReturnType<typeof useSessionPreviewCommands> | undefined;
     const never = () => new Promise<SessionPreviewResult>(() => undefined);
     const port: SessionPreviewCommandPort = { send: never, check: never };
-    function Harness() { commands = useSessionPreviewCommands(initial, SERVED_CATALOG, port, { source: { snapshot, scope: {}, actorId: "local-operator" } }); return null; }
+    function Harness() {
+      commands = useSessionPreviewCommands(initial, SERVED_CATALOG, port, { source: { snapshot, scope: {}, actorId: "local-operator" } });
+      return null;
+    }
     await mount(createElement(Harness));
     const rerender = () => act(async () => root?.render(createElement(TooltipProvider, null, createElement(Harness))));
     snapshot = loadedSnapshot; initial = sessionsSample("active"); await rerender();
@@ -224,7 +235,8 @@ it("keeps reading back a dispatched idle refresh after collapse and defers the n
   let commands: ReturnType<typeof useSessionPreviewCommands> | undefined;
   const initial = sessionsSample("active");
   function Harness({ shown }: { shown: boolean }) {
-    commands = useSessionPreviewCommands(initial, [], port, { idleRefreshActive: shown }); return null;
+    commands = useSessionPreviewCommands(initial, [], port, { idleRefreshActive: shown });
+    return null;
   }
   const show = (shown: boolean) => act(async () => root?.render(createElement(TooltipProvider, null, createElement(Harness, { shown }))));
   await mount(createElement(Harness, { shown: true }));
@@ -234,8 +246,10 @@ it("keeps reading back a dispatched idle refresh after collapse and defers the n
   await advance(READBACK_MS);
   assert.deepEqual(checks, requests, "the lost acknowledgment is read back, not resent");
   assert.notEqual(commands?.operations["sample-worker-4"]?.state, "pending");
-  await advance(IDLE_REFRESH_MS); assert.equal(requests.length, 1);
-  await show(true); assert.equal(requests.length, 2);
+  await advance(IDLE_REFRESH_MS);
+  assert.equal(requests.length, 1);
+  await show(true);
+  assert.equal(requests.length, 2);
   await act(async () => root?.unmount()); root = undefined;
   await vi.advanceTimersByTimeAsync(IDLE_REFRESH_MS); assert.equal(requests.length, 2);
 });

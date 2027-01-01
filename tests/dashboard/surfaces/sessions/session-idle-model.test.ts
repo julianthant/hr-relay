@@ -60,7 +60,10 @@ it('uses injected wall time for countdown and confirmed refresh without advancin
   const requests: SessionPreviewRequest[] = [];
   const data = sessionsSample('active');
   let idle: ReturnType<typeof useIdleSessionRefresh> | undefined;
-  function Harness() { idle = useIdleSessionRefresh(data, {}, async request => { requests.push(request); }, { clock }); return null; }
+  function Harness() {
+    idle = useIdleSessionRefresh(data, {}, async request => { requests.push(request); }, { clock });
+    return null;
+  }
   const host = document.createElement('div'), root = createRoot(host);
   try {
     await act(async () => root.render(createElement(Harness)));
