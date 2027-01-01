@@ -10,10 +10,11 @@ function waitForVisibilityChange(signal: AbortSignal): Promise<void> {
   });
 }
 
+export async function waitForVisibleOutcome(signal: AbortSignal): Promise<void> {
+  while (!signal.aborted && document.visibilityState === "hidden") await waitForVisibilityChange(signal);
+}
+
 export async function waitForVisibleRead(signal: AbortSignal): Promise<void> {
+  await waitForVisibleOutcome(signal);
   signal.throwIfAborted();
-  while (document.visibilityState === "hidden") {
-    await waitForVisibilityChange(signal);
-    signal.throwIfAborted();
-  }
 }

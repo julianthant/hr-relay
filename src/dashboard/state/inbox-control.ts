@@ -1,5 +1,5 @@
 import type { NotificationTarget } from "../../models/notifications/notification-target.js";
-import { waitForVisibleRead } from "../lib/visible-read.js";
+import { waitForVisibleOutcome, waitForVisibleRead } from "../lib/visible-read.js";
 import type { CommandOutcome } from "../app/commands/command-executor.js";
 import type { DashboardCommandBinding } from "../app/dashboard-app-model.js";
 import type { NotificationDestination, NotificationItem } from "../surfaces/notifications/notifications-view-model.js";
@@ -137,7 +137,8 @@ export function openNotice(session: InboxSession, item: NotificationItem, naviga
     await waitForVisibleRead(signal);
     openTarget(session, item, target, { ...navigation, current });
   };
-  void resolve().catch(() => {
+  void resolve().catch(async () => {
+    await waitForVisibleOutcome(signal);
     if (current() && !signal.aborted) navigation.refused(inboxMessage("NOTIFICATION_TARGET_UNAVAILABLE"));
     else navigation.ignored();
   });

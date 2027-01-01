@@ -1,6 +1,7 @@
 import { useCallback, useRef, useState, type RefObject } from "react";
 import { BulkRunCommandResponseSchema } from "../../rules/commands/commands.js";
 import { RunIdSchema } from "../../rules/identity/ids.js";
+import { waitForVisibleOutcome } from "../lib/visible-read.js";
 import type { NoticeAttempt } from "../state/inbox-control.js";
 import type { NotificationDestination } from "../surfaces/notifications/notifications-view-model.js";
 import type { QueueSurfaceWire } from "../surfaces/queue/queue-model.js";
@@ -79,20 +80,26 @@ function useRunDestination(input: NotificationInput, context: ReturnType<typeof 
     const { day, rows, canOpenRegisteredWorkflow, canSelectWorkflowId } = context.current;
     const row = (destination.kind === "run" || destination.kind === "failure") && destination.day === day
       ? rows.find(item => item.runId === destination.runId) : undefined;
-    if (row !== undefined && !canOpenRegisteredWorkflow(row.workflowId, row)) {
-      refused(workflowUnavailableText());
-      return;
-    }
     const origin = routeRef.current;
     const active = () => {
-      if (current() && currentScope.current === scope) return true;
+      if (current() && currentScope.current === scope && (signal === undefined || document.visibilityState !== "hidden")) return true;
       cancel?.();
       return false;
     };
     const resolveServed = () => resolveRunNavigation(signal === undefined ? client : notificationRunReads(client, signal),
       destination, origin, (id, run) => context.current.canOpenRegisteredWorkflow(id, run));
+    const resolveDestination = async () => {
+      if (row !== undefined && !canOpenRegisteredWorkflow(row.workflowId, row)) {
+        return { state: "refused" as const, message: workflowUnavailableText() };
+      }
+      return resolveRun === undefined ? resolveServed() : resolveRun(destination, origin, { day, rows, canSelectWorkflowId, resolveServed });
+    };
     openResolvedRun({
-      resolve: () => resolveRun === undefined ? resolveServed() : resolveRun(destination, origin, { day, rows, canSelectWorkflowId, resolveServed }),
+      resolve: async () => {
+        const result = await resolveDestination();
+        if (signal !== undefined) await waitForVisibleOutcome(signal);
+        return result;
+      },
       current: active,
       open: result => {
         if (result.state === "refused") {

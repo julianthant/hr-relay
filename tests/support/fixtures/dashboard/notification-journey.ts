@@ -39,10 +39,10 @@ export function notificationJourney() {
   return { prepare, notificationId, runId, day: searchPartitionDay(historical) };
 }
 
-export function sampleFailureNotice(runId: RunId, day: string): NotificationsState {
+export function sampleRunNotice(runId: RunId, day: string, kind: "failure" | "run"): NotificationsState {
   return { state: "ready", pinned: [], items: [{
     id: "synthetic-failure-link", title: "Run failed", subject: "", workflow: "Person Lookup",
     detail: "Synthetic failure link", tone: "danger", age: "Just now", action: "Open log", read: false,
-    destination: { kind: "failure", runId, day, failureId: FailureIdSchema.parse("00000000-0000-4000-8000-000000000001") },
+    destination: kind === "run" ? { kind, runId, day } : { kind, runId, day, failureId: FailureIdSchema.parse("00000000-0000-4000-8000-000000000001") },
   }] };
 }

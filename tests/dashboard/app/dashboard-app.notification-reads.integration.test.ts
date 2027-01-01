@@ -12,7 +12,7 @@ import { SETTINGS_SCHEMA_HASH, deriveSettingsPatchFingerprint, type SettingsPatc
 import { systemClock } from "../../../src/rules/time/clock.js";
 import { resolveSampleRun, sampleInbox } from "../../support/fixtures/dashboard/notifications-preview.js";
 import { notificationsSample } from "../../support/fixtures/dashboard/notifications-sample.js";
-import { notificationJourney, sampleFailureNotice } from "../../support/fixtures/dashboard/notification-journey.js";
+import { notificationJourney, sampleRunNotice } from "../../support/fixtures/dashboard/notification-journey.js";
 import { typeDateKeys } from "../../support/helpers/dashboard/date-keys.js";
 import { createDashboardAppMount } from "../../support/helpers/dashboard/dashboard-app-mount.js";
 import { createRunJourneyWorld } from "../../support/helpers/dashboard/run-journey-world.js";
@@ -37,7 +37,7 @@ function busyReadResponse() {
 
 function controlledReads(origin: string) {
   type Hold = { path: string; reply: "busy" | undefined; release: PromiseWithResolvers<void>; decoded: PromiseWithResolvers<void>; request?: RequestInit };
-  let next: Hold | undefined, busy: string | undefined;
+  let next: Hold | undefined;
   const paths: string[] = [];
   let commands = 0;
   const fetchImpl: FetchImpl = async (url, init) => {
@@ -45,10 +45,6 @@ function controlledReads(origin: string) {
     const path = pathname + search;
     paths.push(path);
     if (pathname === "/api/v1/commands") commands++;
-    if (busy === path) {
-      busy = undefined;
-      return busyReadResponse();
-    }
     const hold = next?.path === path ? next : undefined;
     if (hold !== undefined) next = undefined;
     const headers = new Headers(init?.headers);
@@ -75,7 +71,6 @@ function controlledReads(origin: string) {
       next = held;
       return held;
     },
-    refuseOnce(path: string) { busy = path; },
     count: (path: string) => paths.filter(candidate => candidate === path).length,
     commands: () => commands,
   };
@@ -151,12 +146,41 @@ it("cancels closed or superseded notification reads and resumes a visible run on
   await show("hidden");
   await notice();
   assert.equal(reads.count(target), 2);
-  reads.refuseOnce(target);
+  const denied = reads.hold(target, "busy");
   await show("visible");
-  await relay.waitFor(() => [...panel()?.querySelectorAll('[role="status"]') ?? []].find(status => status.textContent === "Could not open this run"),
-    "the visible target refusal");
+  const refusal = () => [...panel()?.querySelectorAll('[role="status"]') ?? []].find(status => status.textContent === "Could not open this run");
+  const deniedSignal = await relay.waitFor(() => denied.request?.signal, "the issued target before refusal");
+  await show("hidden");
+  await act(async () => {
+    denied.release.resolve();
+    await denied.decoded.promise;
+  });
+  assert.equal(refusal() === undefined, true);
+  assert.equal(deniedSignal.aborted, false);
+  unread();
+  await show("visible");
+  await relay.waitFor(refusal, "the visible target refusal");
+  assert.equal(deniedSignal.aborted, true);
   assert.equal(reads.count(target), 3);
   assert.equal(reads.count(historical), 1);
+  unread();
+
+  const deniedDetail = reads.hold(detail, "busy");
+  await notice();
+  const detailSignal = await relay.waitFor(() => deniedDetail.request?.signal, "the detail request before refusal");
+  await show("hidden");
+  await act(async () => {
+    deniedDetail.release.resolve();
+    await deniedDetail.decoded.promise;
+  });
+  assert.equal(refusal() === undefined, true);
+  assert.equal(detailSignal.aborted, false);
+  unread();
+  await show("visible");
+  await relay.waitFor(refusal, "the visible detail refusal");
+  assert.equal(detailSignal.aborted, true);
+  assert.equal(reads.count(historical), 2);
+  assert.equal(reads.count(detail), 2);
   unread();
 
   const pauseBusyDay = async () => {
@@ -185,7 +209,7 @@ it("cancels closed or superseded notification reads and resumes a visible run on
   assert.equal(cancelledRetry.aborted, true);
   assert.equal(panel() === null, true);
   await show("visible");
-  assert.equal(reads.count(historical), 2);
+  assert.equal(reads.count(historical), 3);
   unread();
 
   await bell();
@@ -200,25 +224,28 @@ it("cancels closed or superseded notification reads and resumes a visible run on
   assert.equal(new URLSearchParams(window.location.search).get("day"), day);
   assert.equal(panel() === null, true);
   await relay.waitFor(() => relay.stored.notificationStatus(notificationId) === "read" || undefined, "the one acknowledged notice");
-  assert.equal(reads.count(target), 5);
-  assert.equal(reads.count(historical), 4);
+  assert.equal(reads.count(target), 6);
+  assert.equal(reads.count(historical), 5);
   assert.equal(reads.commands(), 1);
   assert.equal(relay.stored.writeIntents(), 0);
   assert.deepEqual(relay.stored.writeAttempts(), []);
 }, 180_000);
 
+function runNoticeComposition(base: ReturnType<typeof sampleRunNotice>) {
+  function useRunInbox() {
+    const [marks, setMarks] = useState<Readonly<Record<string, boolean>>>({});
+    return sampleInbox(applyNotificationReads(base, marks), base, setMarks);
+  }
+  return () => ({
+    ...PRODUCT_WORKFLOW_COMPOSITION, harness: { useInbox: useRunInbox, resolveRun: resolveSampleRun },
+  });
+}
+
 it("keeps the sample failure destination behind the notification click's visibility and cancellation", async () => {
   const { prepare, runId, day, notificationId } = notificationJourney();
   const relay = await world.open(undefined, undefined, prepare);
   const reads = controlledReads(relay.origin);
-  const base = sampleFailureNotice(runId, day);
-  function useFailureInbox() {
-    const [marks, setMarks] = useState<Readonly<Record<string, boolean>>>({});
-    return sampleInbox(applyNotificationReads(base, marks), base, setMarks);
-  }
-  const composition = () => ({
-    ...PRODUCT_WORKFLOW_COMPOSITION, harness: { useInbox: useFailureInbox, resolveRun: resolveSampleRun },
-  });
+  const composition = runNoticeComposition(sampleRunNotice(runId, day, "failure"));
   const visibility = vi.spyOn(document, "visibilityState", "get").mockReturnValue("visible");
   const show = (value: DocumentVisibilityState) => act(async () => {
     visibility.mockReturnValue(value);
@@ -284,12 +311,13 @@ async function seedJobEndDate(client: DashboardClient) {
   return { path, date, unfinished: `06/dd/${String(currentFiscalYear)}` };
 }
 
-it("keeps the dirty Settings draft and sample notice unread when discard is confirmed while hidden", async () => {
-  const relay = await world.open();
+async function dirtySettings(journey?: ReturnType<typeof notificationJourney>) {
+  const relay = await world.open(undefined, undefined, journey?.prepare);
   const { path, date, unfinished } = await seedJobEndDate(relay.client);
   const reads = controlledReads(relay.origin);
-  window.history.replaceState(null, "", `/?day=${systemClock.todayLocal()}&settings=general`);
-  await screen.mountSurface(reads.client, createElement(DashboardApp, { workflowComposition: sampleComposition }));
+  window.history.replaceState(null, "", `/?day=${journey?.day ?? systemClock.todayLocal()}&settings=general`);
+  const workflowComposition = journey === undefined ? sampleComposition : runNoticeComposition(sampleRunNotice(journey.runId, journey.day, "run"));
+  await screen.mountSurface(reads.client, createElement(DashboardApp, { workflowComposition }));
   const part = (key: string) => document.querySelector<HTMLElement>(`[data-settings-path="${path}"] [role="spinbutton"][data-type="${key}"]`);
   const shown = () => ["month", "day", "year"].map(key => part(key)?.textContent).join("/");
   await relay.waitFor(() => shown() === date || undefined, "the saved Settings date segments");
@@ -303,11 +331,40 @@ it("keeps the dirty Settings draft and sample notice unread when discard is conf
     document.dispatchEvent(new Event("visibilitychange"));
   });
   const confirm = () => [...document.querySelectorAll("button")].find(button => button.textContent === "Discard changes")?.closest('[role="dialog"]') ?? null;
-  const openSample = () => relay.press(panel, /ChatGPT usage limit reached/u);
   const discard = () => relay.press(confirm, /^Discard changes$/u);
-  const settingsTarget = () => new URLSearchParams(window.location.search).get("settingsTarget");
-
   await relay.press(() => document, /^Notifications, 1 unread$/u);
+  return { relay, reads, show, confirm, discard, shown, date, unfinished };
+}
+
+it("keeps a local run notice unread and preserves dirty Settings on hidden discard", async () => {
+  const journey = notificationJourney();
+  const { relay, reads, show, confirm, discard, shown, unfinished } = await dirtySettings(journey);
+  const openSample = () => relay.press(panel, /Run failed/u);
+  await openSample();
+  await relay.waitFor(confirm, "the run's discard confirmation");
+  await show("hidden");
+  await discard();
+  assert.equal(selected(), null);
+  assert.equal(shown(), unfinished);
+  assert.ok(panel()?.querySelector('[data-unread="true"]'));
+  await show("visible");
+  assert.equal(selected(), null);
+  assert.equal(shown(), unfinished);
+  await openSample();
+  await relay.waitFor(confirm, "the fresh run discard confirmation");
+  await discard();
+  await relay.waitFor(() => selected() === journey.runId || undefined, "the visible sample run");
+  assert.ok(document.querySelector('button[aria-label="Notifications, 0 unread"]'));
+  assert.equal(reads.commands(), 0);
+  assert.equal(relay.stored.notificationStatus(journey.notificationId), "unread");
+  assert.equal(relay.stored.writeIntents(), 0);
+  assert.deepEqual(relay.stored.writeAttempts(), []);
+}, 180_000);
+
+it("keeps the dirty Settings draft and sample notice unread when discard is confirmed while hidden", async () => {
+  const { relay, reads, show, confirm, discard, shown, date, unfinished } = await dirtySettings();
+  const openSample = () => relay.press(panel, /ChatGPT usage limit reached/u);
+  const settingsTarget = () => new URLSearchParams(window.location.search).get("settingsTarget");
   await openSample();
   await relay.waitFor(confirm, "the dirty Settings confirmation");
   assert.equal(shown(), unfinished);
