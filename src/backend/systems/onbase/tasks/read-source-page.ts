@@ -37,6 +37,8 @@ export const readSourcePageTask = defineTask(onbaseDriver, OnbaseReadSourcePage,
       ctx.driver.bindSourcePage(target, page);
       ctx.recordData(Object.entries(target).map(([field, value]) => ({ direction: "read" as const, field, value })));
       return target;
-    } catch (cause) { return ctx.fail("ONBASE_IMPORT_UNPROVED", "The selected source PDF page could not be verified.", { cause }); }
+    } catch (cause) {
+      return ctx.fail("ONBASE_IMPORT_UNPROVED", "The selected source PDF page could not be verified. Restore access to the original PDF and check the selected page before retrying.", { cause });
+    }
   },
 });

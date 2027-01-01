@@ -22,7 +22,7 @@ import { timelineCheckpointReference } from "../../../models/events/timeline.js"
 import type { ChildRunRuntimeNode, RunExecutionContext, RunExecutionState, TaskRuntimeNode } from "./run-execution-contract.js";
 
 type PlanEntry =
-  | Readonly<{ mode: "execute"; selected?: string }>
+  | Readonly<{ mode: "execute"; selected?: string; retainedPage?: RunCheckpointRecord }>
   | Readonly<{ mode: "replay"; record: RunCheckpointRecord; deferred?: true; patches?: readonly CheckpointPatch[] }>
   | Readonly<{ mode: "skipped-condition" }>
   | Readonly<{ mode: "skipped-branch" }>
@@ -54,8 +54,8 @@ function sourceValue(deps: RunExecutionContext["deps"], dependencyNode: RuntimeF
       { checkpoint, schemaReader: deps.authority.runLifecycle?.evidenceSchemaHash })) : checkpoint.output.value;
 }
 
-function reviewDependency(context: RunExecutionContext, source: RunRecord, dependency: NodeId, record: RunCheckpointRecord) {
-  const event = context.deps.authority.authority.timelineEvents.get(deriveStableUuid("timeline-checkpoint-recorded", checkpointRecordKey(record)));
+export function reviewDependency(context: RunExecutionContext, source: RunRecord, dependency: NodeId, record: RunCheckpointRecord) {
+  const event = context.deps.authority.authority.timelineEvents.get(deriveStableUuid("timeline-checkpoint-recorded", checkpointRecordKey(record)), record.runId);
   const envelope = source.envelope;
   const owned = record.runId === envelope.runId ? record.attempt === envelope.attempt
     : envelope.continuation?.checkpoints.some(row => row.runId === record.runId && row.nodeId === dependency);
@@ -65,6 +65,7 @@ function reviewDependency(context: RunExecutionContext, source: RunRecord, depen
     || canonicalJsonStringify(event.payload.checkpoint) !== canonicalJsonStringify(timelineCheckpointReference(record))) {
     throw new RunContinuationRefusedError("run-reference-review-dependency-mismatch");
   }
+  return event.eventId;
 }
 
 function assertDependencyKind(node: RuntimeFlowNode | undefined, checkpoint?: RunCheckpointRecord, gate?: GateResultRecord) {

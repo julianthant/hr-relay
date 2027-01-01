@@ -1,5 +1,8 @@
-import { readAttemptOrContinuationCheckpoint, readRunCheckpoint, RunContinuationRefusedError } from "../../storage/sqlite/run-continuation.js";
-import { JsonValueSchema } from "../../../rules/validation/canonical-json.js";
+import { readAttemptOrContinuationCheckpoint, readRunCheckpoint, retainedCheckpoint, RunContinuationRefusedError } from "../../storage/sqlite/run-continuation.js";
+import { isStoredRecordIntegrityFailure } from "../../storage/sqlite/authority-errors.js";
+import { canonicalJsonStringify, JsonValueSchema } from "../../../rules/validation/canonical-json.js";
+import { OnbaseReadSourcePage } from "../../../models/systems/onbase/read-source-page.js";
+import { OnbaseCommitImport } from "../../../models/systems/onbase/upload-import.js";
 import { ReadWorkbookReference } from "../../../models/processing/workbooks/read-reference.js";
 import { CompareReferenceFields } from "../../../models/processing/workbooks/reference-fields.js";
 import { auditCheckpointFreshness, loadCheckpoint, type RunCheckpointRecord } from "../../../models/workflow/checkpoint.js";
@@ -7,7 +10,7 @@ import { applyCheckpointPatches } from "../checkpoints/checkpoint-patch.js";
 import type { RuntimeFlowNode } from "../../../models/workflow/graph.js";
 import { evaluateNodeCondition } from "../../../models/workflow/node-condition.js";
 import type { TaskRuntimeNode } from "./run-execution-contract.js";
-import type { Planning } from "./run-plan-context.js";
+import { reviewDependency, type Planning } from "./run-plan-context.js";
 
 function requireStoredCheckpoint(stored: RunCheckpointRecord | undefined, nodeId: string): RunCheckpointRecord {
   if (stored === undefined) {
@@ -198,6 +201,72 @@ function refuseRestart(p: Planning, node: TaskRuntimeNode, stored: ReturnType<ty
   return false;
 }
 
+function pendingPageReload(p: Planning, node: TaskRuntimeNode) {
+  const { envelope, nodes, deps } = p.context;
+  if (node.uses.id !== OnbaseReadSourcePage.id || envelope.workflow !== "onbase"
+    || envelope.continuation === undefined || envelope.dryRun || p.retainedContext) return false;
+  const filing = nodes.find(candidate => candidate.kind === "transaction" && candidate.commit.uses.id === OnbaseCommitImport.id
+    && candidate.dependsOn.includes(node.id) && p.pendingCommits.includes(candidate.id));
+  if (filing === undefined) return false;
+  if (deps.authority.withAuthorityTransaction === undefined) throw new RunContinuationRefusedError("run-continuation-authority-unavailable");
+  return deps.authority.withAuthorityTransaction(({ runCheckpoints, writeIntents }) =>
+    [...p.continuationSources, p.context.initial].every(({ envelope: source }) =>
+      runCheckpoints.listByRunNodeAttempt({ workflowId: source.workflow, itemId: source.itemId,
+        runId: source.runId, attempt: source.attempt, nodeId: filing.id }).length === 0
+      && writeIntents.listByRun(source.runId).every(intent => intent.status === "retryable")));
+}
+
+function pageRecords(p: Planning, source: Planning["context"]["initial"], node: TaskRuntimeNode) {
+  const { workflow, itemId, runId, attempt } = source.envelope;
+  const { runCheckpoints, timelineEvents } = p.context.deps.authority.authority;
+  const records = runCheckpoints.listByRunNodeAttempt({ workflowId: workflow, itemId, runId, attempt, nodeId: node.id });
+  const publications = new Set(records.map(record => reviewDependency(p.context, source, node.id, record)));
+  for (let after = 0; ;) {
+    const events = timelineEvents.page({ runId, after, limit: 1000 });
+    for (const { eventId, payload } of events) {
+      if (payload.kind === "checkpoint-recorded" && payload.checkpoint.nodeId === node.id && !publications.delete(eventId)) {
+        throw new RunContinuationRefusedError("run-continuation-checkpoint-unavailable");
+      }
+    }
+    const last = events.at(-1);
+    if (last === undefined || events.length < 1000) break;
+    after = last.cursor;
+  }
+  if (publications.size !== 0) throw new RunContinuationRefusedError("run-continuation-checkpoint-unavailable");
+  return records;
+}
+
+function retainedPage(p: Planning, node: TaskRuntimeNode) {
+  const { deps, envelope, initial } = p.context;
+  const repositories = deps.authority.authority;
+  const reference = envelope.continuation?.checkpoints.find(row => row.nodeId === node.id);
+  const expected = p.checkpointExpectation(node);
+  let page = reference === undefined ? undefined : retainedCheckpoint(repositories, envelope, reference);
+  for (const source of [...p.continuationSources, initial]) {
+    for (const record of pageRecords(p, source, node)) {
+      if (record.assertion !== undefined || !loadCheckpoint(record, expected, OnbaseReadSourcePage.output).found) {
+        throw new RunContinuationRefusedError("run-continuation-checkpoint-unavailable");
+      }
+      page ??= record;
+      if (canonicalJsonStringify(record.output.value) !== canonicalJsonStringify(page.output.value)) {
+        p.problems.push("The retained OnBase page changed between attempts. Review the original PDF before retrying.");
+        return;
+      }
+    }
+  }
+  return page;
+}
+
+function planPageReload(p: Planning, node: TaskRuntimeNode) {
+  try {
+    const page = retainedPage(p, node);
+    p.plan.set(node.id, { mode: "execute", ...(page === undefined ? {} : { retainedPage: page }) });
+  } catch (cause) {
+    if (!(cause instanceof RunContinuationRefusedError) && !isStoredRecordIntegrityFailure(cause)) throw cause;
+    throw new RunContinuationRefusedError("The retained OnBase page could not be verified. Review the original PDF before retrying.", { cause });
+  }
+}
+
 export function prepareTask(p: Planning, node: TaskRuntimeNode, flags: ReplayFlags) {
   const { envelope } = p.context;
   const { postWriteReview, plan, memberRetry } = p;
@@ -206,5 +275,7 @@ export function prepareTask(p: Planning, node: TaskRuntimeNode, flags: ReplayFla
     plan.set(String(node.id), { mode: "execute" });
     return;
   }
-  if (!skipTask(p, node)) planTask(p, node, flags);
+  if (skipTask(p, node)) return;
+  if (pendingPageReload(p, node)) return planPageReload(p, node);
+  planTask(p, node, flags);
 }
