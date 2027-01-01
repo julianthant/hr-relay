@@ -543,6 +543,7 @@ it.each([
     } else {
       await compatibility.release();
       await vi.waitFor(() => assert.equal(compatibility.served.length, 1));
+      assert.equal(startCatalog(host), 'Waiting');
       await retry.release();
     }
     await vi.waitFor(() => {
@@ -554,4 +555,36 @@ it.each([
     assert.ok(button(host, 'Retry') === undefined);
     assert.deepEqual(sent.map(entry => entry.path).sort(), [...catalogReads, CATALOG].sort());
     assert.ok(sent.every(request => request.method === 'GET'));
+  }));
+
+it('refuses older compatibility when Search recovers with a newer workbook version', () =>
+  withSpreadsheetView(async ({ host, client, first, mount, show, hold, sent, stored }) => {
+    await show('visible');
+    const unavailable = hold(CATALOG, true);
+    const compatibility = hold(`${BASE}/compatibility`);
+    const types = hold(`${BASE}/types`);
+    await mount(true, true, true);
+    unavailable.detach();
+    compatibility.detach();
+    await unavailable.release();
+    await compatibility.release();
+    await vi.waitFor(() => {
+      assert.equal(compatibility.served.length, 1);
+      assert.match(palette(host), /unavailable/iu);
+    });
+    await mount(true, false, true);
+    const changed = await client.workbookSave(first.libraryId, first.version, { ...first.workbook, name: 'Updated fixture.xlsx' });
+    await mount(true, true, true);
+    await vi.waitFor(() => assert.match(palette(host), /Updated fixture\.xlsx/u));
+    assert.equal(startCatalog(host), 'Waiting');
+    types.detach();
+    await types.release();
+    await vi.waitFor(() => assert.ok(button(host, 'Retry')));
+    assert.equal(startCatalog(host), 'Waiting');
+    assert.equal(stored()?.version, changed.version);
+    assert.equal(sent.filter(request => request.path === CATALOG).length, 2);
+    await click(button(host, 'Retry'));
+    await vi.waitFor(() => assert.equal(startCatalog(host), 'Ready'));
+    assert.ok(row(host, 'Updated fixture.xlsx'));
+    assert.equal(sent.filter(request => request.path === CATALOG).length, 3);
   }));
