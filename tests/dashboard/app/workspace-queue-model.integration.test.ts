@@ -112,6 +112,26 @@ it("receives a refused Start in the open Queue and keeps Failed and Needs you co
   assert.equal(relay.stored.writeIntents(), 0);
 }, 180_000);
 
+function historicalQueueRow(runId: string, latest: "running" | "done") {
+  const row = document.querySelector(`[data-demo-row-id="${runId}"][data-selected]`);
+  const badge = latest === "done" ? "verifiedDone" : "running";
+  if (!row?.querySelector(`[data-queue-mark="${badge}"]`)) return undefined;
+  const line = row.querySelector("[data-queue-line]")?.textContent;
+  const title = row.querySelector("[data-demo-row-title]")?.textContent;
+  const label = `${title} · Latest ${latest} · Viewing attempt 1 (interrupted)`;
+  const open = row.querySelector<HTMLButtonElement>("[data-queue-open]");
+  assert.ok(open);
+  assert.equal(row.getAttribute("aria-label"), label);
+  assert.equal(open.getAttribute("aria-label"), label);
+  assert.equal(open.getAttribute("aria-pressed"), "true");
+  assert.ok(line?.startsWith(`Latest ${latest} · Viewing attempt 1 (interrupted) · `), line);
+  assert.ok(line?.includes("The worker could not start"), line);
+  assert.equal(row.parentElement?.previousElementSibling?.getAttribute("data-queue-band"), latest === "done" ? "finished" : "active");
+  assert.equal(document.querySelectorAll("[data-demo-row-id]").length, 1);
+  assert.equal(new URLSearchParams(location.search).get("run"), runId);
+  return { row, open };
+}
+
 it("offers Retry in Queue and Logs when a worker never starts and keeps the first run interrupted", async () => {
   const relay = await world.open();
   await relay.show();
@@ -130,10 +150,25 @@ it("offers Retry in Queue and Logs when a worker never starts and keeps the firs
   assert.ok(source.failedLaunch && source.session.state === "present");
   assert.deepEqual(relay.stored.runs(), [{ runId: id, state: "terminal", outcome: "interrupted" }]);
   assert.equal(relay.stored.writeIntents(), 0);
+  relay.worker.holdSearch();
   relay.repairWorkerLaunch();
-  await relay.press(logs, /^Retry$/u);
-  const next = await relay.waitFor(() => relay.stored.runs().find(run => run.runId !== id), "the replacement run");
+  const next = await (async () => {
+    try {
+      await relay.press(logs, /^Retry$/u);
+      const run = await relay.waitFor(() => relay.stored.runs().find(candidate => candidate.runId !== id), "the replacement run");
+      await relay.waitFor(() => relay.worker.searchHeld() || undefined, "the replacement worker in the synthetic search");
+      await relay.waitFor(() => historicalQueueRow(id, "running"), "the running replacement with the original Logs selected");
+      return run;
+    } finally {
+      relay.worker.releaseSearch();
+    }
+  })();
   await relay.ends(next.runId, "done");
+  const history = await relay.waitFor(() => historicalQueueRow(id, "done"), "the completed replacement with the original Logs selected");
+  assert.equal(history.row.querySelector('button[aria-label="Retry"]'), null);
+  await act(async () => { history.open.click(); });
+  assert.equal(new URLSearchParams(location.search).get("run"), id);
+  await relay.waitFor(() => logs()?.textContent?.includes("This run never began.") || undefined, "the original failure still open");
   assert.equal((await relay.client.readProfileSession()).state, "active");
   assert.equal((await relay.client.runDetail(next.runId)).header.retryOf, id);
   const replacement = await relay.queueRow(next.runId);
@@ -197,6 +232,8 @@ it("reconciles a lost failed-launch Retry with the same command after its replac
     assert.deepEqual(replies, ["applied", "already-applied"]);
     assert.deepEqual(posts, [posts[0], posts[0]]);
     assert.match(logs()?.textContent ?? "", /This run never began\./u);
+    const history = await relay.waitFor(() => historicalQueueRow(id, "done"), "the completed replacement after reconciling Retry");
+    assert.equal(history.row.querySelector('button[aria-label="Retry"]'), null);
     assert.equal((await relay.client.runDetail(next.runId)).header.retryOf, id);
     const replacement = await relay.queueRow(next.runId);
     assert.ok(replacement.session.state === "present");

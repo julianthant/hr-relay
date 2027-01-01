@@ -128,8 +128,8 @@ export function RowFacts({ facts }: { facts: readonly RowFact[] }) {
   </Tooltip>;
 }
 
-function StateMark({ row: { surface, batch, state: { nowIso } }, badge }: { row: QueueRowProps; badge: RowDerived["view"]["badge"] }) {
-  const run = batch ?? surface;
+function StateMark({ row: { surface, batch, itemGroup, state: { nowIso } }, badge }: { row: QueueRowProps; badge: RowDerived["view"]["badge"] }) {
+  const run = batch ?? itemGroup?.representative ?? surface;
   const ended = run.endedAt.state === "present";
   const unmeasured = !ended && isTerminalQueueStatus(run.status);
   const timing = useServedView(nowIso, now => {

@@ -160,6 +160,12 @@ function sameBatch(before: QueueBatch | undefined, after: QueueBatch | undefined
 function samePeople(before: QueueRowProps, after: QueueRowProps): boolean {
   if (!sameRows(before.members, after.members)) return false;
   const people = new Set(after.members);
+  const latest = after.itemGroup?.representative.runId;
+  if (latest !== undefined && latest !== after.surface.runId) {
+    const latestPeople = after.membersOf?.get(latest);
+    if (!sameRows(before.membersOf?.get(latest), latestPeople)) return false;
+    latestPeople?.forEach(row => people.add(row));
+  }
   for (const person of people) {
     const nested = after.membersOf?.get(person.runId);
     if (!sameRows(before.membersOf?.get(person.runId), nested)) return false;

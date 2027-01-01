@@ -6,6 +6,7 @@ import { it } from 'vitest';
 import { linkedRunLinks, rowPresentation } from '../../../../src/dashboard/surfaces/queue/queue-row-model.js';
 import { CANCELLED_TEXT, DUO_TEXT, RETRIES_TEXT, STATE_TEXT } from '../../../../src/dashboard/surfaces/queue/queue-row-text.js';
 import { bandOf } from '../../../../src/dashboard/surfaces/queue/queue-bands-model.js';
+import type { QueueItemGroup } from '../../../../src/dashboard/surfaces/queue/queue-model.js';
 import { QueueRow } from '../../../../src/dashboard/surfaces/queue/queue-row.js';
 import { isTerminalQueueStatus, QueueSurfaceWireSchema, type QueueSurfaceWire } from '../../../../src/models/dashboard/projection.js';
 import type { ActionDescriptorWire } from '../../../../src/models/dashboard/actions.js';
@@ -25,10 +26,11 @@ const surfaceWith = (overrides: Record<string, unknown>): QueueSurfaceWire => Qu
   ...(isTerminalQueueStatus(String(overrides.status)) ? {} : { endedAt: absent }), ...overrides,
 });
 
-function draw(surface: QueueSurfaceWire, actions: readonly ActionDescriptorWire[] = []): HTMLDivElement {
+function draw(surface: QueueSurfaceWire, actions: readonly ActionDescriptorWire[] = [], itemGroup?: QueueItemGroup): HTMLDivElement {
   const host = document.createElement('div');
   host.innerHTML = renderToStaticMarkup(createElement(QueueRow, { surface, actionsOf: () => actions,
-    state: { nowIso: '2026-08-03T20:00:00.000Z', openWells: new Set<string>() }, handlers: { onSelect() {} }, workflowLabelOf: () => 'Person Lookup' }));
+    itemGroup, state: { nowIso: '2026-08-03T20:00:00.000Z', openWells: new Set<string>(), ...(itemGroup === undefined ? {} : { selectedRunId: surface.runId }) },
+    handlers: { onSelect() {} }, workflowLabelOf: () => 'Person Lookup' }));
   return host;
 }
 
@@ -233,9 +235,29 @@ it('shows an interrupted run as Interrupted in the Failed band, apart from a par
 
 it('badges a selected attempt with the status of the band the row sits in', () => {
   const attempt = surfaceWith({ status: 'failed' });
-  const view = rowPresentation(attempt, { bandStatus: 'queued' });
+  const view = rowPresentation(attempt, { latest: { surface: surfaceWith({ status: 'queued' }) } });
+  assert.equal(view.status, 'failed');
   assert.equal(view.badge.status, 'queued');
   assert.equal(bandOf(view.badge.status), 'queued');
+});
+
+it.each([
+  'queued',
+  'interrupted',
+])('distinguishes an interrupted selection from the %s latest attempt', latest => {
+  const earlier = surfaceWith({ status: 'interrupted', cardLine: 'The worker could not start', attempt: 1 });
+  const representative = surfaceWith({ status: latest, liveMessage: absent, attempt: 2,
+    runId: earlier.runId === FIXTURE_DAY_WIRE.queueSurfaces[0].runId ? FIXTURE_DAY_WIRE.queueSurfaces[1].runId : FIXTURE_DAY_WIRE.queueSurfaces[0].runId });
+  const host = draw(earlier, [], { key: 'retry', attempts: [earlier, representative], representative, dayNumberByRunId: new Map() });
+  const group = host.querySelector('[role="group"]');
+  const open = group?.querySelector('[data-queue-open]');
+  const context = `Latest ${latest} · Viewing attempt 1 (interrupted)`;
+  assert.equal(mark(host)?.getAttribute('data-queue-mark'), latest);
+  assert.ok(group?.getAttribute('aria-label')?.endsWith(` · ${context}`));
+  assert.equal(open?.getAttribute('aria-label'), group?.getAttribute('aria-label'));
+  assert.equal(open?.getAttribute('aria-pressed'), 'true');
+  assert.equal(group?.getAttribute('data-demo-row-id'), earlier.runId);
+  assert.equal(group?.querySelector('[data-queue-line]')?.textContent?.includes(`${context} · The worker could not start`), true);
 });
 
 it('draws the focus ring of a card inside the edge that clips it', () => {

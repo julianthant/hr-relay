@@ -468,6 +468,10 @@ submission leaves the saved selection alone.
 This keeps the reviewed settings current for Retry. Once Retry is unavailable, Logs
 shows the reason without a confirmation form.
 
+When Logs shows an earlier attempt, the Queue band and mark follow the latest attempt. The
+Queue row and its open button name the latest state and the attempt on screen. The row labels
+the earlier reason with its attempt number and opens those same Logs.
+
 The read-only sample shows an unanswered parked question as a preview: its title, context, findings and
 earlier-run link, without an answer form or buttons.
 

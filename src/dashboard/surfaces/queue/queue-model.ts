@@ -81,10 +81,13 @@ export function queuePauseLabel(surface: QueueSurfaceWire): "Paused" | "Pausing"
   return surface.pauseControl?.state === "paused" ? "Paused" : surface.pauseControl?.state === "pause-pending" ? "Pausing" : undefined;
 }
 
+export function queueRowStatusName(surface: QueueSurfaceWire, shown: ProposedStatus = dsStatusOf(surface.status)): string {
+  return isNeedsDuo(surface) ? NEEDS_DUO_LABEL : isStarting(surface) ? STARTING_LABEL : queuePauseLabel(surface) ?? statusAccessibleName(shown);
+}
+
 export function queueRowAccessibleName(surface: QueueSurfaceWire, nowIso: string, shown: ProposedStatus = dsStatusOf(surface.status), title = queueRowTitle(surface)): string {
-  const label = isNeedsDuo(surface) ? NEEDS_DUO_LABEL : isStarting(surface) ? STARTING_LABEL : queuePauseLabel(surface);
   const age = queueGateAge(surface, nowIso);
-  const status = label ?? statusAccessibleName(shown);
+  const status = queueRowStatusName(surface, shown);
   return `${title} — ${status.toLowerCase()}${age ? ` · ${age}` : ""}`;
 }
 
