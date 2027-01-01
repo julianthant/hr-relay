@@ -16,7 +16,8 @@ import type { RunRecord } from "../../../../src/models/run/record.js";
 import { createStartCommandResultQuery } from "../../../../src/backend/runs/queries/start-command-result.js";
 import { CanonicalPauseRequestSchema, CanonicalRecoverRunRequestSchema } from "../../../../src/backend/storage/sqlite/run-store-contracts.js";
 import { runLifecycleRequestFingerprint } from "../../../../src/backend/storage/sqlite/native-lifecycle-request.js";
-import { DelegationInvocationRequestSchema, DelegationRetryRequestSchema } from "../../../../src/backend/storage/sqlite/delegation-contracts.js";
+import { DelegationInvocationRequestSchema, DelegationRetryRequestSchema, FinishedEmergencyContactFilingScopeSchema } from "../../../../src/backend/storage/sqlite/delegation-contracts.js";
+import { continuationEvidenceDigest } from "../../../../src/backend/storage/sqlite/run-continuation.js";
 import type { AuthorityDatabase } from "../../../../src/backend/storage/sqlite/authority-database.js";
 import { CommandAuditRecordSchema, RunLifecycleCommandAuditRecordSchema, type CommandAuditRecord } from "../../../../src/rules/commands/commands.js";
 import { lifecycleCommandId } from "../../../../src/rules/identity/identifiers.js";
@@ -100,7 +101,7 @@ function assertManualHold(world: ReceiptWorld, audit: ReceiptAudit, parentId: st
     change.target.family === "run" && change.target.runId === parentId ? { ...change, after: 1 } : change) });
   const withoutPause: ReceiptEdit = receipts => new Map([...receipts].filter(([id]) => !holds.includes(id)));
   assert.throws(() => recordedQuery(world, earlier, withoutPause), /start-command-result-lifecycle-receipt-mismatch/u);
-  assert.throws(() => recordedQuery(world, earlier, receipts => scopedStartRetries(withoutPause(receipts))),
+  assert.throws(() => recordedQuery(world, earlier, receipts => scopedStartRetries(world.database, withoutPause(receipts))),
     /start-command-result-retry-scope-mismatch/u);
   assert.throws(() => recordedQuery(world, earlier, receipts => unjoinedInvocations(withoutPause(receipts))),
     /start-command-result-hold-mismatch/u);
@@ -114,17 +115,42 @@ function withLifecycleRequest(audit: LifecycleAudit, id: string, request: Lifecy
     requestFingerprint: runLifecycleRequestFingerprint(operation, request) } });
 }
 
-function scopedStartRetries(receipts: ReturnType<Journal["readRunReceipts"]>) {
+function fixtureSettlement(database: AuthorityDatabase, runId: string) {
+  const run = database.authority.runs.get(runId);
+  assert.ok(run);
+  const retained = database.authority.runResults.getSettlement(runId, run.version);
+  assert.ok(retained);
+  return { runId, version: run.version, resultDigest: retained.result.resultDigest };
+}
+
+function fixtureSave(database: AuthorityDatabase, childRunId: string) {
+  const { runs, runCheckpoints, writeIntents, writeAttempts } = database.authority;
+  const child = runs.get(childRunId);
+  assert.ok(child?.envelope.parent);
+  const owner = runs.get(child.envelope.parent.runId);
+  assert.ok(owner);
+  const { workflow, itemId, runId, attempt } = owner.envelope;
+  const checkpoint = runCheckpoints.listByRunAttempt(workflow, itemId, runId, attempt).find(row => row.nodeId === WRITE_FIXTURE_NODE_ID);
+  const [intent] = writeIntents.listByRun(runId);
+  assert.ok(checkpoint && intent?.status === "committed");
+  const completed = writeAttempts.get(intent.currentAttemptId);
+  assert.ok(completed?.outcome.state === "committed");
+  return { checkpoint: { runId, workflowId: workflow, itemId, nodeId: checkpoint.nodeId, attempt,
+    claimGeneration: checkpoint.claimGeneration, digest: continuationEvidenceDigest(checkpoint) },
+    intentId: intent.writeIntentId, attemptId: completed.writeAttemptId, bindingDigest: intent.bindingProofDigest };
+}
+
+function scopedStartRetries(database: AuthorityDatabase, receipts: ReturnType<Journal["readRunReceipts"]>) {
   const altered = new Map(receipts);
   for (const [id, audit] of receipts) {
     if (audit.request.operation !== "delegation-retry") continue;
     const retry = DelegationRetryRequestSchema.parse(audit.request.request);
-    const anchor = { runId: retry.previousRunId, version: retry.parentVersion, attempt: retry.previousAttempt, resultDigest: retry.resultDigest };
-    const scope = { kind: "finishedEmergencyContactFiling" as const, root: anchor, member: anchor, originalFailure: anchor, source: anchor,
-      save: { checkpoint: { runId: anchor.runId, nodeId: WRITE_FIXTURE_NODE_ID, attempt: anchor.attempt, claimGeneration: 1, digest: anchor.resultDigest },
-        writeIntentId: randomUUID(), generation: 1, writeAttemptId: randomUUID(), bindingDigest: anchor.resultDigest } };
-    const request = DelegationRetryRequestSchema.parse({ ...retry, scope });
-    altered.set(id, withLifecycleRequest(audit, id, request));
+    const source = fixtureSettlement(database, retry.previousRunId);
+    assert.equal(source.resultDigest, retry.resultDigest);
+    const scope = FinishedEmergencyContactFilingScopeSchema.parse({ kind: "finishedEmergencyContactFiling",
+      root: source, member: source, originalFailure: fixtureSettlement(database, retry.originalRunId), source,
+      save: fixtureSave(database, retry.previousRunId) });
+    altered.set(id, withLifecycleRequest(audit, id, DelegationRetryRequestSchema.parse({ ...retry, scope })));
   }
   return altered;
 }
@@ -134,7 +160,7 @@ function unjoinedInvocations(receipts: ReturnType<Journal["readRunReceipts"]>) {
   for (const [id, audit] of receipts) {
     if (audit.request.operation !== "delegation-invocation") continue;
     const invocation = DelegationInvocationRequestSchema.parse(audit.request.request);
-    altered.set(id, withLifecycleRequest(audit, id, { ...invocation, join: "none" }));
+    altered.set(id, withLifecycleRequest(audit, id, DelegationInvocationRequestSchema.parse({ ...invocation, join: "none" })));
   }
   return altered;
 }
