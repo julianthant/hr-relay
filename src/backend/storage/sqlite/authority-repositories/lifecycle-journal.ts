@@ -5,7 +5,7 @@ import { GateIdSchema, PositiveIntSchema, RunIdSchema } from "../../../../rules/
 import { canonicalJsonStringify } from "../../../../rules/validation/canonical-json.js";
 import { sqliteChanges } from "../authority-connection.js";
 import type { AuthorityRepositories } from "../authority-repositories.js";
-import { bindRunReceipts, lifecycleCommandFromRow, onlyLifecycleCommand, pauseAcknowledgment } from "../command-record-row.js";
+import { bindRunReceipts, lifecycleCommandFromRow, onlyLifecycleCommand, pauseAcknowledgment } from "../lifecycle-receipt-rows.js";
 import { CanonicalPauseRequestSchema } from "../run-store-contracts.js";
 import type { AuthorityConnection, AuthorityDelegationOperations, AuthorityNativeOperations, LifecycleLookupRow, RunResultRead } from "./connection.js";
 type JournalConnection = Pick<AuthorityConnection, "assertCommandIdentity" | "authorityWrite" | "parseNativeRow" | "prepare" | "projectedLifecycleRows"
@@ -22,8 +22,7 @@ function getCommand(connection: JournalConnection, commandId: string) {
   return connection.readProjectedCommand(commandId, () => connection.readRecord("commands", commandId, AuthorityCommandRecordSchema));
 }
 function commandAuditRows(connection: JournalConnection, scope: "point" | "batch", value: string) {
-  const index = connection.runQueries.historyOwned() ? "" : " INDEXED BY command_audits_command_idx";
-  const predicate = scope === "point" ? "command_id = ?" : "command_id IN (SELECT value FROM json_each(?))";
+  const index = connection.runQueries.historyOwned() ? "" : " INDEXED BY command_audits_command_idx", predicate = scope === "point" ? "command_id = ?" : "command_id IN (SELECT value FROM json_each(?))";
   return connection.prepare(`SELECT * FROM command_audits${index} WHERE ${predicate} ORDER BY id`).all(value);
 }
 function commandReceiptRows(connection: JournalConnection, selection: "ids" | "source" | "hold", ...values: string[]) {
@@ -274,7 +273,8 @@ export function createLifecycleJournalRepository(connection: JournalConnection):
   return Object.freeze({
     readRunReceipts: bindRunReceipts({
       commands: (scope, value) => commandReceiptRows(connection, scope, value),
-      audits: ids => commandAuditRows(connection, "batch", JSON.stringify(ids)),
+      audits: ids => commandAuditRows(connection, "batch", JSON.stringify(ids)).map(row =>
+        connection.parseNativeRow("command_audits", row, RunLifecycleCommandAuditRecordSchema)),
     }),
     findRunPause: (runId: string, version: number) => findInterrupt(connection, "pause", runId, version),
     findRunResume: (runId: string, throughVersion?: number) => findInterrupt(connection, "resume", runId, throughVersion),
