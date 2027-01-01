@@ -30,7 +30,7 @@ export function composeProfileClosureInventory(input: Readonly<{ admission: Runt
     if (purpose === "shutdown") await admission.stopped.reclaimBeforeInventory(input.database);
     else if (admission !== input.admission) await admission.stopped.reclaimBeforeInventory();
     admission.assertReadable();
-    enumerateProfileCredentialMembership(admission, custody, config.paths.browserProfileRoot, profileBrowserClosure);
+    enumerateProfileCredentialMembership(admission, custody, config.paths.browserProfileRoot, { ...profileBrowserClosure, shutdown: purpose === "shutdown" });
   };
   const prepareCurrent = async (purpose: "logout" | "shutdown"): Promise<void> => {
     input.admission.assertProfileRuntime();
