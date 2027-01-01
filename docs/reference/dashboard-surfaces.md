@@ -498,6 +498,13 @@ served as `verification`, the same filing state as a parked Import. Logs keep th
 the cancellation. Answering it never restarts the run. The [save rules](write-safety.md#attempt-attribution)
 govern later runs.
 
+Run Detail includes `cancelledSaveSettlement` after Relay authenticates the cancelled answer
+and its proof. Match `runId`, `commandId`, the original `writeAttemptId`, `requestedBy`
+(`local-operator`) and `optionId` (`saved` or `not-saved`) to the submitted answer.
+The run version can stay the same. A pending answer can appear in the parked question
+before the worker finishes checking the save. Until the settlement matches, confirmation
+remains unresolved.
+
 Mark as failed is the last choice while the run is open and is never recommended. It sends
 `fail-read-back`, and its confirmation says that Relay cannot save the record again and names the system
 in which to finish it. It is not served while a worker holds the run or an answer is queued.
