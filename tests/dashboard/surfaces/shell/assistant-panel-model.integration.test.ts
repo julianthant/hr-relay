@@ -43,7 +43,7 @@ it('blocks every setup attachment before panel registration and both local file 
     return null;
   }
   host = document.createElement('div'); document.body.append(host); root = createRoot(host);
-  await act(async () => root?.render(createElement(ChatGptAccountContext.Provider, { value: assistantConnectedAccount }, createElement(Harness))));
+  await act(async () => root?.render(createElement(Harness)));
   for (const text of [ASSISTANT_MODEL_COMMAND]) {
     await act(async () => controller.onAction({ type: "edit", value: text }));
     await act(async () => {
