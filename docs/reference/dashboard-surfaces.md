@@ -171,7 +171,16 @@ step with only recorded skips is skipped. Logs retain each durable skip and any 
 A node without execution evidence remains pending unless a review, authenticated replay, or retained
 terminal dependency record for the displayed run accounts for it. After a recorded step failure,
 Logs marks later categories and later members of the failed category with no recorded activity
-as Not reached. A blocked run whose served `parked-write` section has no answer shows the step of that write
+as Not reached, including gaps before later recorded activity. On ended runs, Logs shows an open
+step or unresolved wait with incomplete evidence as Partly recorded or Not recorded. Logs uses the
+selected attempt's activity to place those labels. Starts without finishes and gate openings from
+earlier attempts stay in the feed with historical labels and their links. Each saved start keeps
+its own line, including repeated starts for the same task. Only the selected attempt's
+gate events establish a current wait or approval. Logs places a gate card at its recorded opening
+or resolution, and places an interruption in the selected attempt. Recorded and replayed outcomes
+keep their status.
+A finished dry run can label an exact substep Previewed or Already present when its served preview
+establishes that result. Missing or conflicting preview evidence cannot establish a save. A blocked run whose served `parked-write` section has no answer shows the step of that write
 as Parked, whatever its submission recorded. That step is the current step. Its open substep for the write
 reads Parked and that substep's last log line ends with Write parked. Finished substeps and earlier attempts keep
 their recorded outcomes. A cancelled, answered or resumed run shows no Parked step.
@@ -425,6 +434,8 @@ position and every typed or chosen value. A run whose last two reads failed show
 also from another day, until a read works. Search and log exports are off while it is covered. An unconfirmed answer keeps its row.
 Note searches stop while Logs is covered, while Data shows and while the window is hidden. When Logs shows again, a stopped search runs once for the current text.
 A completed search keeps its matches and position until the text or the notes change. A failed search runs again when the cover lifts or Logs opens again from Data.
+The failed-refresh cover also suspends unfinished screenshot previews in Data and Logs. Loaded previews stay in place.
+When the cover lifts, the visible view reads its current previews. An already open capture viewer remains usable.
 When no read has succeeded, the first failure shows the same words in the same place.
 
 `LogFeed` displays steps and chronological `fields`, `click`, `note`, and `decision` entries.
@@ -583,6 +594,10 @@ problem is an earlier input or dry run that is gone, spreadsheets that cannot be
 unavailable access. It wraps and scrolls in place when it is long. A command error, a step difference, a typed
 input refusal and a plan refusal that names no entry are cut to one line and open their full text when
 pressed. A plan refusal that names an entry cuts only the name and shows it whole in a tooltip.
+
+When the effective request fingerprint changes, Start and Rerun clear the displayed plan and request
+error during render. Restoring the earlier input leaves both cleared. A submission or expiry re-preview
+holds the fingerprint until it settles.
 
 While dashboard access or the command binding is read-only, the PDF input in Start run opens no file picker and
 reads or uploads no chosen or dropped file. A sample says “Sample dashboard is read-only.” once inside that input, where
@@ -1114,16 +1129,22 @@ In the Columns panel, Tab moves from the worksheet to Email, Legal name, Lived n
 The panel skips fields outside the current roster, shows each field once and keeps the remaining fields in their served order.
 
 Records is a read-only page of its own in Settings, under Spreadsheets. `app/dashboard-takeovers.tsx` loads it from
-`surfaces/spreadsheets/design/daily-records.tsx`. Choose a workflow and one day or range of up to
+`surfaces/spreadsheets/design/daily-records.tsx`. Choose workflows and results and one day or range of up to
 31 Pacific days through today. The workflow choice includes declared workflows in every month. The page
-keeps the server's order, newest first over all workflows, and names the person on every row. One line under the toolbar
+shows the server's order and names the person on every row. The workflow and result menus stay open
+while the operator checks several values. All clears its group. Person, Workflow, Result and Time
+cycle through descending, ascending and normal order. The server orders the entire selection before
+paging. Hover or keyboard focus reveals an inactive heading’s arrow. The active heading keeps its arrow visible.
+An explicit descending Time arrow
+uses the same query as normal order. Selecting one workflow hides the column and clears a workflow sort.
+One line under the toolbar
 holds the custom Start and End fields at the left and the counts at the right, so neither moves
 the table. A mouse press on a month arrow in their calendars moves the focus to the days of the new month; a keyboard press keeps it on the arrow. Refresh for changed records and Open run for an unreadable run take the place of the counts after an export; any other failed export is a toast and the counts stay. The columns have the same widths while loading and for any rows. The selection reports distinct identified people and
 five exclusive counts that add up to the record total. Rows explain restricted, unidentified and
 unverified identities, older evidence, and identified people whose labels are unavailable. Expand
 a row for its evidence, copy the run ID or open the run at the served run partition.
 
-The URL retains the page, workflow, month, dates and result for Back from the run. Records
+The URL retains the page, workflow and result filters, month, dates and normalized sort for Back from the run. Back reads the first page with a fresh digest. Records
 saves its initial dates in its own history entry, and opening Records from Settings or Search starts
 from today again. The server decides whether a date is in the future, and a refused date shows
 "Choose dates through today (Pacific)" without Retry. Today reads the later of the
@@ -1131,25 +1152,28 @@ dashboard clock's Pacific day and the last day the server reported. When the ans
 that the server is on another day, Records selects that day once and reads it, and prefers the
 server's day until the clock's day changes. A refused default day is corrected the same way. The refusal
 names only the server’s Pacific day.
+A change of dashboard authority discards the previous server day and any pending Today correction.
 Typed and linked dates are never changed.
 Search text, paging and download authority stay in memory. Search pauses 250 ms before it reads and
 starts empty when Records opens from Settings or Search. A new or cleared search starts at the first page.
 When the window hides, Records pauses search and cancels any unfinished selection read. On return,
 it reads the latest selection once if a read was deferred. An unchanged, loaded table stays in place.
 An explicit download can finish while the window is hidden.
-From the first edit of the search or a date, and during every filter change, page change, refresh and Retry,
-the loading rows replace the earlier rows and counts until the current read answers. Paging, export and row
-actions wait with them, and an edited search or date drops a pending download. A page change keeps its locked
-buttons and their focus. If it fails, the buttons go away and focus still on them moves to the Records section
-without scrolling. Focus the operator has moved elsewhere stays there. Finished dates that cannot be
-read show no rows, only the line that says why.
+From the first edit of the search or a date, and during every filter change, sort, page change, refresh and Retry,
+the loading rows replace the earlier rows and counts until the current read answers. Sorting, paging, export and row
+actions wait with them, and an edited search or date drops a pending download. Pager buttons stay
+mounted during a page change, and sort headings stay mounted during a sort. If the read fails while
+focus is still on a heading or pager button, it moves to the Records section without scrolling.
+Focus the operator has moved elsewhere stays there. Finished dates that cannot be read show no rows,
+only the line that says why.
 An export sends the search text in its request body, never in the address. A pending download disables paging.
-Changing Records filters invalidates paging and downloads. Settings search leaves them intact. A failed read or
+Changing Records filters or order invalidates paging and downloads. Settings search leaves them intact. A failed read or
 a stale digest hides the previous results and disables exports until the operator reads again. A failed
 export keeps them. An unreadable run failure shows the short run ID and the workflow when available, with Open run.
-Export waits for current workflow choices. Reopening Records loads the current selection when the window is visible.
+Export waits for current workflow choices. When several are checked, Export offers only those
+workflows. Picking one reads page one again before offering a file with the new digest. Reopening Records loads the current selection when the window is visible.
 Day and range downloads include every matching page and are disabled when the selection is empty.
-Workbook exports include all retained dates for the selected workflow, result and search, even from an
+Workbook exports include all retained dates for the selected workflow, results and search, even from an
 empty day. Export is off when no records are retained at all. Exports require an installed dashboard and verify the attachment against the current
 selection digest before saving. OCR Records remains in run review.
 
@@ -1400,6 +1424,12 @@ view-model inputs, ports, hooks, and callbacks while keeping the rendered mock c
 Logs keep a cancelled run’s save question. Shared
 [design rules](../../DESIGN.md) and [state gallery](../../src/dashboard/MOCKS.md)
 own composition and visual checks.
+
+The [separations dry-run screen journey](../../tests/dashboard/surfaces/run-detail/logs/log-sample.dry-run.integration.test.ts)
+uses authenticated rename receipts and matching Run Detail revisions to drive two failed Logs
+refreshes and recovery. The retained Timekeeper binding keeps the rename out of Queue and Run
+Detail titles. The journey checks that the cover aborts pending captures, recovery loads the current
+previews in the visible Data or Logs view, and closing Run Detail releases the recovered capture.
 
 Command results remain `applied`, `already-applied`, `confirmation-required`, `conflict`, or `rejected`
 through the shared settlement owner. Post-dispatch transport failure is unknown. Loading, empty,

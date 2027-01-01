@@ -172,7 +172,8 @@ it('shows selection totals, expands evidence, opens the run and binds paging and
 
   async function verifySelectedWorkflow() {
     await click(host.querySelector('[aria-label="All workflows Workflow"]'));
-    await click(document.querySelector('[role="menuitemradio"][aria-label="Person Lookup"]'));
+    await click(document.querySelector('[role="menuitemcheckbox"][aria-label="Person Lookup"]'));
+    await act(async () => host.querySelector<HTMLElement>('button[aria-label$=" Workflow"]')?.click());
     await vi.waitFor(() => assert.equal(dailyRecords.mock.calls.at(-1)?.[0].workflow, RECORD_WORKFLOW));
     assert.match(host.textContent ?? '', /Identified, name unavailable/u);
     assert.match(host.textContent ?? '', /Identity restricted/u);
@@ -218,7 +219,8 @@ it('shows selection totals, expands evidence, opens the run and binds paging and
     assert.equal(dailyRecords.mock.calls.length, reads);
     assert.equal(onOpenRun.mock.calls.length, 2);
     await click(host.querySelector('[aria-label="All results Result"]'));
-    await click(document.querySelector('[role="menuitemradio"][aria-label="Failed"]'));
+    await click(document.querySelector('[role="menuitemcheckbox"][aria-label="Failed"]'));
+    await act(async () => host.querySelector<HTMLElement>('button[aria-label$=" Result"]')?.click());
     await vi.waitFor(() => assert.match(host.textContent ?? '', /1 record · 1 person/u));
     await verifyRangeExportAfterStalePage();
     const pendingDownload = Promise.withResolvers<Awaited<ReturnType<typeof exportDailyRecords>>>();
@@ -357,7 +359,8 @@ it.each(Object.entries(recordsCases) as [RecordsCase, RegExp][])("presents the %
     const chooseWorkflow = ["unreadable", "no-match"].includes(state) || state.includes("export") || paging;
     if (chooseWorkflow) {
       await act(async () => host.querySelector<HTMLButtonElement>('[aria-label="All workflows Workflow"]')?.click());
-      await act(async () => document.querySelector<HTMLElement>('[role="menuitemradio"][aria-label="Person Lookup"]')?.click());
+      await act(async () => document.querySelector<HTMLElement>('[role="menuitemcheckbox"][aria-label="Person Lookup"]')?.click());
+      await act(async () => host.querySelector<HTMLElement>('button[aria-label$=" Workflow"]')?.click());
     }
     if (state.includes("export") || paging) {
       assert.equal(await exportDisabled(host, 0), false);
@@ -401,9 +404,11 @@ it("offers workbook export when a result filter hides a populated date", async (
       children: createElement(ServedClockContext.Provider, { value: clock }, createElement(TooltipProvider, null, createElement(DailyRecords))),
     })));
     await act(async () => host.querySelector<HTMLButtonElement>('[aria-label="All workflows Workflow"]')?.click());
-    await act(async () => document.querySelector<HTMLElement>('[role="menuitemradio"][aria-label="Person Lookup"]')?.click());
+    await act(async () => document.querySelector<HTMLElement>('[role="menuitemcheckbox"][aria-label="Person Lookup"]')?.click());
+    await act(async () => host.querySelector<HTMLElement>('button[aria-label$=" Workflow"]')?.click());
     await act(async () => host.querySelector<HTMLButtonElement>('[aria-label="All results Result"]')?.click());
-    await act(async () => document.querySelector<HTMLElement>('[role="menuitemradio"][aria-label="Failed"]')?.click());
+    await act(async () => document.querySelector<HTMLElement>('[role="menuitemcheckbox"][aria-label="Failed"]')?.click());
+    await act(async () => host.querySelector<HTMLElement>('button[aria-label$=" Result"]')?.click());
     assert.match(host.textContent ?? '', /No records match these filters/u);
     const items = await exportItems(host);
     assert.deepEqual(items.map(item => item.getAttribute('aria-disabled') === 'true'), [true, true, false, false]);

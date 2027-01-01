@@ -146,7 +146,7 @@ Preflight and storage use typed clients. Fixtures provide data in the design har
 | Historical reports (unmounted) | Archive is absent from navigation and Queue actions | Legacy Archive URLs show a removal notice with a return to the dashboard. Cross-date run search uses the canonical search route. |
 | Analytics | `activity-wiring-adapter.ts` feeds `ActivityView` from the AP1 population and authoritative browse; explicit fixture composition retains `activitySample` | The complete ordered population supplies generic counts. Successful root runs alone enter workflow timing averages; duration tiles cover all terminal runs. Zero and unavailable timing remain distinct. Browse revalidates the exact snapshot and injects server paging once; pending filter reads retain controls and mark stale authority. Mock workflow detail never joins fictional logs to served IDs. The Export CSV control awaits the snapshot-bound AP1 download and reports refusal. AS1 retains distinct summary/XLSX export. |
 | Explorer | `WorkflowExplorer` reads the served review spec through `useExplorerWiring` | Stable workflow/node/operation/field IDs, source metadata and ordered timeline. Public display conditions compare string, boolean and null values exactly; withheld/missing values are not guessed. |
-| Spreadsheets | `SheetsV2` uses `spreadsheet-wiring-adapter.ts` and the workbook import worker | The served catalogue and worksheet reads bind the library, current content revision, and row and column identities. Settings passes its mounted view cancellation through list, catalog, compatibility, types and open requests. Command confirmation and download keep their own authority. Local Add to library sends the prepared workbook, tags and a draft-scoped import ID to `POST /api/v1/workbooks/import`. The service saves the workbook and tags atomically. A retry with the same ID and payload returns the original receipt. Mapping saves, copy, download and Sync stay under the corresponding library authority. Records uses the strict daily records wire at `GET /api/v1/records/daily`. It sends the calendar month, date range, optional workflow and outcome, and the digest and offset for paging. Explicit downloads use `POST /api/v1/records/daily/export` with the currently served selection and scope. [Dashboard surfaces](dashboard-surfaces.md#spreadsheets) describes the mounted page. A cancelled unresolved save carries “Save unclear”. |
+| Spreadsheets | `SheetsV2` uses `spreadsheet-wiring-adapter.ts` and the workbook import worker | The served catalogue and worksheet reads bind the library, current content revision, and row and column identities. Settings passes its mounted view cancellation through list, catalog, compatibility, types and open requests. Command confirmation and download keep their own authority. Local Add to library sends the prepared workbook, tags and a draft-scoped import ID to `POST /api/v1/workbooks/import`. The service saves the workbook and tags atomically. A retry with the same ID and payload returns the original receipt. Mapping saves, copy, download and Sync stay under the corresponding library authority. Records uses `GET /api/v1/records/daily` for single or unfiltered reads and `POST /api/v1/records/daily/search` for grouped filters or search. It sends the calendar month, dates, filters and sort, with the digest and offset for paging. Explicit downloads use `POST /api/v1/records/daily/export` with the currently served selection and scope. [Dashboard surfaces](dashboard-surfaces.md#spreadsheets) describes the mounted page. A cancelled unresolved save carries “Save unclear”. |
 
 In Spreadsheets, local Save refuses a header change that moves a row with an owned cell or a
 recorded key witness outside the worksheet’s data range.
@@ -264,13 +264,29 @@ The client makes one attempt with a 10-second deadline.
 
 ### Daily records
 
-`POST /api/v1/records/daily/search` accepts same-origin loopback JSON with the same selection and a `search` of at most
-200 characters, and answers like the read below. `GET` refuses `search`, so employee data never enters an address. The server
-filters the rows it has already read, so a search adds no query per record, and binds the text into the selection digest.
+`POST /api/v1/records/daily/search` accepts same-origin loopback JSON with the same selection
+and an optional `search` of at most 200 characters. Use this route when search, `workflowIds`
+or `outcomes` is present; otherwise use `GET`. GET refuses search and both arrays, so employee
+search text never enters an address. The server filters the rows it has already read and binds
+search, filters and sort into the selection digest.
 
 `GET /api/v1/records/daily` accepts a worksheet `month` and inclusive Pacific `from` and
-`to` dates spanning up to 31 days. Optional `workflow` and `outcome` filters apply to the
-record selection. The navigation field `workflows` includes every declared Records workbook with
+`to` dates spanning up to 31 days. Omit each filter for All. Use singular `workflow` or `outcome`
+for exactly one value. For two or more distinct values, use sorted `workflowIds` or `outcomes`
+arrays instead of the corresponding singular field. Duplicate values, singleton arrays and
+singular/array combinations are rejected. Values within a filter are ORed; workflow and result
+filters are ANDed. Schemas sort arrays so click order cannot change selection identity.
+
+Optional `sort` is one of `person-asc`, `person-desc`, `workflow-asc`, `workflow-desc`,
+`result-asc`, `result-desc`, `time-asc` or `time-desc`. Omit the default newest-first sort;
+explicit `time-desc` normalizes to omission. Person sorting uses the safe displayed identity label,
+workflow sorting uses the served workflow label, result sorting uses the shared result label,
+and time sorting compares enqueue instants. The default orders Pacific days and then enqueue
+instants newest first. Other sorts break ties by newest enqueue instant and then ascending opaque
+row ID. Sorting happens before pagination. Read requests, echoed selections and export digests
+use the same normalized filters and sort. The Records menus send a singular filter for one checked
+value and a group for several. The dashboard shows the sort arrow only with the matching rows.
+The navigation field `workflows` includes every declared Records workbook with
 its label each month. Workbooks with no runs that month have empty `days` lists. Label worksheet
 day counts as **retained source runs**. The navigation field
 `workflows[].days[].records` counts indexed runs by their displayed workflow and their own
@@ -319,18 +335,21 @@ OnBase run with missing filing evidence also carries `unknown`.
 `POST /api/v1/records/daily/export` accepts same-origin loopback JSON under the active
 profile admission. The envelope contains exactly `selection`, `scope` and `format`.
 Pass the visible selection's `month`, `from`, `to`, required `workflow`, optional
-`outcome` and `selectionDigest` inside `selection`. A change to the visible selection
-requires a fresh digest.
+`outcome` or `outcomes`, optional `sort`, optional `search` and `selectionDigest` inside `selection`.
+Every export requires exactly one singular workflow and rejects `workflowIds`; multiple selected
+results remain permitted. The digest covers `search` when present, so send the same search that
+produced it. A change to the visible filters, search or sort requires a fresh digest.
 
 - `scope: "day"` requires equal dates and exports that Pacific day.
 - `scope: "range"` exports the inclusive Pacific date range.
 - `scope: "workbook"` exports every retained matching day through today for the
-  selected workflow and outcome, across months. An empty visible selection can export a workbook
+  selected workflow and result subset, across months. An empty visible selection can export a workbook
   after the server checks its digest. An empty export scope returns `SECTION_UNAVAILABLE`.
 
 Both formats use the Records population under a bounded read snapshot and include
-every matching row in scope. XLSX uses one worksheet per matching Pacific day, named
-`YYYY-MM-DD`. CSV uses one table with a Pacific day column. Downloads use a fixed
+every matching row in scope in the selected order, without widening the workflow or result filters.
+XLSX uses one worksheet per matching Pacific day, named `YYYY-MM-DD`, with the newest day
+first and the selected order inside each worksheet. CSV uses one table with a Pacific day column. Downloads use a fixed
 attachment name and `Cache-Control: no-store`. They include the served workflow name, shared
 result and action labels, attempt and timestamps. The Employee column uses the bounded
 label from each visible Records row. Identity indicates when the label is unavailable or the
@@ -342,7 +361,7 @@ page label is available, Document is blank. Exports omit employee keys, artifact
 references, run identifiers, tracking tokens, protected input and log content. CSV values pass through the
 spreadsheet formula escape and XLSX text cells use the string type.
 
-An empty visible selection or a read that exceeds the 5,000 source run or row limit
+An empty export scope or a read that exceeds the 5,000 source run or row limit
 returns a refusal without an attachment. An overtaken digest or a change during
 collection also refuses the download. A run that cannot be read fails the day, range,
 month or export and names that run's ID and workflow so the operator can open it.
@@ -376,6 +395,22 @@ journaled yet, because another Start of its workflow is still being prepared, is
 returns `unavailable` when Relay does not have such a Start for the local operator: the command never
 arrived, it ended before it was journaled, or it belongs to another operator, another command family or a
 workflow that is no longer registered.
+The read pairs every audit, including a refusal, with the exact outcome on its settled command.
+An applied audit must also agree with the consumed plan and the native receipts for that command.
+The lookup checks the exact root IDs, recorded dry-run mode, superseded runs and recovered delegated
+members. It checks each version against creation, supersession or a recorded parent hold in the
+same Start. Each recovery names its continuation owner's issuance revision. The retained delegation
+invocation must be from that owner's continuation sources. Each retry claims a distinct dependency
+slot whose retained creation receipt names the original child run, even after earlier retries.
+The invocation determines whether a parent hold was required. An exemption reserved for an operator
+Retry cannot satisfy a Start receipt. The journal reads are batched by command identity and fetch
+child creation receipts only for retried slots. A contradiction fails the read and never authorizes
+a replay. A later rename, retry, supersession or run deletion leaves the original
+receipt readable. Isolated history imports keep the consumed plan linked from a retained Start
+session, including when every run in the session was deleted before import. If an earlier archive
+omitted the plan, another import from the verified source restores the read-only historical receipt.
+The Dashboard command result route uses the execution database. Archive-only commands remain
+unavailable through that route, and the history reader grants no execution or replay authority.
 
 The Start dialog reads it when the answer to Start run or Rerun is lost, and goes on through the
 current client after a backend restart. A recorded start closes the dialog as an answered one does, and

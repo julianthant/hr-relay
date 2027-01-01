@@ -2,6 +2,7 @@
 import readXlsxFile from "read-excel-file/node";
 import { act } from "react";
 import { expect, it, vi } from "vitest";
+import { DailyRecordsExportRequestSchema, DailyRecordsQuerySchema } from "../../../../../src/models/dashboard/daily-records.js";
 import { chooseRecordDates, chooseRecordFieldDay, typeRecordDate } from "../../../../support/helpers/dashboard/records-dates.js";
 import { RECORDS_ON_FILE, withSearchableRecords } from "../../../../support/helpers/dashboard/records-search-world.js";
 import { alertText, withServerDay } from "../../../../support/helpers/dashboard/records-server-day.js";
@@ -29,27 +30,23 @@ const pressButton = (host: HTMLElement, label: string) => act(async () => {
   [...host.querySelectorAll("button")].find(button => button.textContent?.trim() === label)?.click();
 });
 
-async function chooseFiling(host: HTMLElement) {
-  await act(async () => host.querySelector<HTMLElement>('[aria-label="All workflows Workflow"]')?.click());
-  await act(async () => document.querySelector<HTMLElement>('[role="menuitemradio"][aria-label="Made-up filing"]')?.click());
-}
-
-async function chooseFailed(host: HTMLElement) {
-  await act(async () => host.querySelector<HTMLElement>('[aria-label="All results Result"]')?.click());
-  await act(async () => document.querySelector<HTMLElement>('[role="menuitemradio"][aria-label="Failed"]')?.click());
-}
+const chooseFiling = (host: HTMLElement) => checkFilter(host, "Workflow", ["Made-up filing"]);
+const chooseFailed = (host: HTMLElement) => checkFilter(host, "Result", ["Failed"]);
 
 async function chooseExport(host: HTMLElement, item: number) {
   await vi.waitFor(() => expect(host.querySelector("button.ds-menu-trigger[disabled]")).toBeNull());
   await pressButton(host, "Export");
   await act(async () => document.querySelectorAll<HTMLElement>('[role="menu"] [role="menuitem"]')[item]?.click());
 }
-
 async function exportedRows(file: Blob, format: "xlsx" | "csv") {
   const bytes = Buffer.from(await file.arrayBuffer());
   if (format === "xlsx") return (await readXlsxFile(bytes)).flatMap(({ data }) => data.slice(1).map(row => [row[0], row[1], row[4]]));
   const lines = bytes.toString("utf8").trimEnd().split("\r\n").slice(1);
-  return lines.map(line => /^([^,]+),([^,]+),[^,]+,\d+,"([^"]+)",/u.exec(line)?.slice(1));
+  return lines.map(line => {
+    const match = /^([^,]+),([^,]+),[^,]+,\d+,"([^"]+)",/u.exec(line);
+    if (match === null) throw new Error("Expected a Records CSV row with a quoted name");
+    return match.slice(1);
+  });
 }
 
 it("lists the records of all workflows newest first, in the order the server sends them", () =>
@@ -58,6 +55,106 @@ it("lists the records of all workflows newest first, in the order the server sen
     expect(names(host)).toEqual(Array.from({ length: 100 }, (_, index) => `Example, Person ${RECORDS_ON_FILE - 1 - index}`));
     const workflows = [...host.querySelectorAll("tbody tr")].map(row => row.querySelectorAll("td")[1]?.textContent);
     expect(workflows.slice(0, 4)).toEqual(["Made-up filing", "Made-up transfer", "Made-up filing", "Made-up transfer"]);
+  }));
+
+async function checkFilter(host: HTMLElement, kind: string, labels: string[]) {
+  await act(async () => host.querySelector<HTMLElement>(`button[aria-label$=" ${kind}"]`)?.click());
+  for (const label of labels) {
+    const option = document.querySelector<HTMLElement>(`[role="menuitemcheckbox"][aria-label="${label}"]`);
+    if (!option) throw new Error(`Missing ${label}`);
+    await act(async () => option.click());
+    expect(option.getAttribute("aria-checked")).toBe("true");
+  }
+  await act(async () => host.querySelector<HTMLElement>(`button[aria-label$=" ${kind}"]`)?.click());
+}
+
+it("pages a grouped selection in server order and binds a narrowed export to its new digest", () =>
+  withSearchableRecords(async ({ host, exchanges, hold, downloads, view }) => {
+    await vi.waitFor(() => expect(text(host)).toContain(all));
+    await checkFilter(host, "Workflow", ["Made-up transfer", "Made-up filing"]);
+    await checkFilter(host, "Result", ["Pending", "Failed"]);
+    await vi.waitFor(() => expect(text(host)).toContain(all));
+    const filters = { workflowIds: ["made-up-filing", "made-up-transfer"], outcomes: ["failed", "pending"] };
+    expect(view().dailyRecords).toMatchObject(filters);
+    expect(text(host)).toContain("2 workflows");
+    expect(text(host)).toContain("2 results");
+    await pressButton(host, "Next");
+    await vi.waitFor(() => expect(text(host)).toContain("101–103 of 103"));
+    const release = hold();
+    const timeHeading = host.querySelector("th.records-time");
+    const time = timeHeading?.querySelector("button");
+    if (!timeHeading || !time) throw new Error("Missing Time sort control");
+    await act(async () => time.focus());
+    await pressButton(host, "Time");
+    expectLoading(host);
+    expect(time.getAttribute("aria-disabled")).toBe("true");
+    expect(timeHeading.getAttribute("aria-sort")).toBe("none");
+    expect(host.querySelector<HTMLButtonElement>("button.ds-menu-trigger:disabled")?.textContent).toBe("Export");
+    await pressButton(host, "Time");
+    expect(view().dailyRecords?.sort).toBeUndefined();
+    await release();
+    await vi.waitFor(() => expect(text(host)).toContain("1–100 of 103"));
+    expect(document.activeElement === time).toBe(true);
+    expect(timeHeading.getAttribute("aria-sort")).toBe("descending");
+    await pressButton(host, "Time");
+    await vi.waitFor(() => expect(names(host)[0]).toBe(FOUND));
+    expect(timeHeading.getAttribute("aria-sort")).toBe("ascending");
+    await pressButton(host, "Next");
+    await vi.waitFor(() => expect(names(host)).toEqual(["Example, Person 100", "Example, Person 101", "Example, Person 102"]));
+    const page: unknown = JSON.parse(exchanges.at(-1)?.body ?? "{}");
+    expect(page).toMatchObject({ ...filters, sort: "time-asc", offset: 100 });
+    const { selectionDigest } = DailyRecordsQuerySchema.parse(page);
+    expect(typeof selectionDigest).toBe("string");
+    await pressButton(host, "Export");
+    const options = [...document.querySelectorAll<HTMLElement>('[role="menu"] [role="menuitem"]')];
+    expect(options.map(item => item.textContent)).toEqual(["Made-up filing", "Made-up transfer"]);
+    await act(async () => options[0]?.click());
+    await vi.waitFor(() => expect(names(host)).toHaveLength(52));
+    expect(downloads).toHaveLength(0);
+    expect(view().dailyRecords?.workflowIds).toBeUndefined();
+    expect(host.querySelector("thead .records-workflow")).toBeNull();
+    await chooseExport(host, 0);
+    await vi.waitFor(() => expect(downloads).toHaveLength(1));
+    const request: unknown = JSON.parse(exchanges.at(-1)?.body ?? "{}");
+    expect(request).toMatchObject({ selection: { workflow: "made-up-filing", outcomes: filters.outcomes, sort: "time-asc" } });
+    expect(DailyRecordsExportRequestSchema.parse(request).selection.selectionDigest).not.toBe(selectionDigest);
+    expect((await exportedRows(downloads[0], "xlsx")).map(row => row[2])).toEqual(names(host));
+    await checkFilter(host, "Result", ["All results"]);
+    await checkFilter(host, "Workflow", ["All workflows"]);
+    await vi.waitFor(() => expect(text(host)).toContain(all));
+    expect(view().dailyRecords?.outcomes).toBeUndefined();
+    expect(view().dailyRecords?.workflow).toBeUndefined();
+    await pressButton(host, "Time");
+    await vi.waitFor(() => expect(names(host)[0]).toBe("Example, Person 102"));
+    expect(timeHeading.getAttribute("aria-sort")).toBe("none");
+  }));
+
+it.each(["Person", "Workflow", "Result"])("cycles %s through both directions and normal order", column =>
+  withSearchableRecords(async ({ host, view, exchanges }) => {
+    await vi.waitFor(() => expect(text(host)).toContain(all));
+    const heading = [...host.querySelectorAll("thead th")].find(cell => cell.textContent === column);
+    for (const direction of ["descending", "ascending", "none"]) {
+      await pressButton(host, column);
+      await vi.waitFor(() => expect(heading?.getAttribute("aria-sort")).toBe(direction));
+      const sort = direction === "none" ? undefined : `${column.toLowerCase()}-${direction === "ascending" ? "asc" : "desc"}`;
+      expect(view().dailyRecords?.sort).toBe(sort);
+      const request = exchanges.at(-1);
+      if (!request) throw new Error("Missing Records request");
+      expect(request.method).toBe("GET");
+      const parameters = new URL(request.url).searchParams;
+      expect(parameters.getAll("sort")).toEqual(sort ? [sort] : []);
+      expect(heading?.querySelector("button.ds-table-sort > svg")?.getAttribute("aria-hidden")).toBe("true");
+      expect(heading?.querySelector("svg")?.classList.contains("lucide-arrow-up")).toBe(direction === "ascending");
+    }
+    expect(names(host)[0]).toBe("Example, Person 102");
+    if (column === "Workflow") {
+      await pressButton(host, column);
+      await vi.waitFor(() => expect(heading?.getAttribute("aria-sort")).toBe("descending"));
+      await chooseFiling(host);
+      await vi.waitFor(() => expect(names(host)).toHaveLength(52));
+      expect(view().dailyRecords?.sort).toBeUndefined();
+      expect(host.querySelector("thead .records-workflow")).toBeNull();
+    }
   }));
 
 it("finds a person beyond the loaded page by name or employee ID and keeps the typed text out of every address", () =>
@@ -422,29 +519,30 @@ const FOCUS_OUTCOMES = [
   { outcome: "leaves focus where the operator moved it", moved: true },
 ];
 
-type FailedPageChange = {
+type FailedRecordsRead = {
   host: HTMLElement; moved: boolean; hold: () => () => Promise<void>; answered?: () => Promise<void>;
-  sentence: RegExp; action: string; recovered: string; recover?: () => void;
+  sentence: RegExp; action: string; recovered: string; recover?: () => void; control?: string;
 };
 
-async function expectFocusAfterFailedPage({ host, moved, hold, answered, sentence, action, recovered, recover }: FailedPageChange) {
+async function expectFocusAfterFailedRead({ host, moved, hold, answered, sentence, action, recovered, recover, control = "Next" }: FailedRecordsRead) {
   const section = host.querySelector<HTMLElement>('section[aria-label="Daily records"]');
   const search = host.querySelector<HTMLElement>('input[aria-label="Search records"]');
   if (!section || !search) throw new Error("the Records page has no section or search field");
+  const trigger = [...section.querySelectorAll("button")].find(button => button.textContent?.trim() === control);
+  if (!trigger) throw new Error(`Missing Records control ${control}`);
   const focus = vi.spyOn(section, "focus");
   const release = hold();
-  const next = [...host.querySelectorAll("button")].find(button => button.textContent === "Next");
-  await act(async () => next?.focus());
-  await act(async () => next?.click());
+  await act(async () => trigger.focus());
+  await act(async () => trigger.click());
   expectLoading(host);
-  expect(document.activeElement === next).toBe(true);
+  expect(document.activeElement === trigger).toBe(true);
   if (moved) await act(async () => search.focus());
-  expect(document.activeElement === (moved ? search : next)).toBe(true);
+  expect(document.activeElement === (moved ? search : trigger)).toBe(true);
   expect(focus.mock.calls).toEqual([]);
   await release();
   await answered?.();
   await vi.waitFor(() => expect(alertText(host)).toMatch(sentence));
-  expect(next?.isConnected).toBe(false);
+  expect(trigger.isConnected).toBe(false);
   expect(names(host)).toEqual([]);
   expect(document.activeElement === (moved ? search : section)).toBe(true);
   expect(focus.mock.calls).toEqual(moved ? [] : [[{ preventScroll: true }]]);
@@ -460,7 +558,7 @@ it.each(FOCUS_OUTCOMES)("$outcome when a record arrives before a page change, an
     await vi.waitFor(() => expect(text(host)).toContain(`1–100 of ${RECORDS_ON_FILE}`));
     const reads = exchanges.length;
     arrive();
-    await expectFocusAfterFailedPage({
+    await expectFocusAfterFailedRead({
       host, moved, hold, sentence: /^Records changed/u, action: "Refresh", recovered: `1–100 of ${RECORDS_ON_FILE + 1}`,
       answered: async () => {
         await vi.waitFor(() => expect(exchanges.length).toBeGreaterThanOrEqual(reads + 2));
@@ -481,8 +579,22 @@ it.each(FOCUS_OUTCOMES)("$outcome when a page change cannot load, and Retry show
   withServerDay("2026-12-21", "2026-12-21", async ({ host, server, hold }) => {
     await vi.waitFor(() => expect(text(host)).toContain("1–100 of 101"));
     server("2026-12-21", true);
-    await expectFocusAfterFailedPage({
+    await expectFocusAfterFailedRead({
       host, moved, hold, sentence: /^Could not load records/u, action: "Retry", recovered: "1–100 of 101",
       recover: () => server("2026-12-21"),
     });
+  }));
+
+it.each([
+  { outcome: "moves focus from the lost heading to Records", moved: false },
+  { outcome: "keeps focus in Search records", moved: true },
+])("$outcome when a Person sort cannot load", ({ moved }) =>
+  withServerDay("2026-12-21", "2026-12-21", async ({ host, server, hold }) => {
+    await vi.waitFor(() => expect(text(host)).toContain("1–100 of 101"));
+    server("2026-12-21", true);
+    await expectFocusAfterFailedRead({
+      host, moved, hold, control: "Person", sentence: /^Could not load records/u, action: "Retry", recovered: "1–100 of 101",
+      recover: () => server("2026-12-21"),
+    });
+    expect(host.querySelector('thead th[aria-sort="descending"]')?.textContent).toBe("Person");
   }));

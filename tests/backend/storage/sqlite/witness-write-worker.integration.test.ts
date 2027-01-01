@@ -2,6 +2,8 @@ import assert from "node:assert/strict";
 import { DatabaseSync } from "node:sqlite";
 import { setTimeout as delay } from "node:timers/promises";
 import { it, vi } from "vitest";
+import { dashboardStopCauses } from "../../../../src/backend/app/bootstrap/process-crash.js";
+import * as backendEntry from "../../../../src/backend/app/host/backend-entry.js";
 import { serializeErrorCauses } from "../../../../src/models/failures/error-origins.js";
 import { requireStoreWitness, storeOwner } from "../../../../src/backend/storage/admission/stopped-store-witness.js";
 import { createBoundProfileFixture, openBoundDatabaseFixture } from "../../../support/helpers/admission-fixture.js";
@@ -89,6 +91,49 @@ it("writes a health record while checkpoints keep rewriting the live database fi
     assert.equal(requireStoreWitness(storeOwner(admission, admission.profileBinding.profileId), f.path).generation, generation + 1);
   } finally {
     peer.close();
+    await f.close();
+  }
+});
+
+it("reports only the runtime control token when the health helper cannot see the installation locator", async () => {
+  const f = await openBoundDatabaseFixture("health-control", systemClock, {
+    profileFixture: () => createBoundProfileFixture({ sharedMachine: true }),
+  });
+  const preload = `
+    import fs from "node:fs";
+    import { syncBuiltinESMExports } from "node:module";
+    import { basename } from "node:path";
+    if (process.argv[1]?.endsWith("witness-write-worker.ts")) {
+      const exists = fs.existsSync;
+      fs.existsSync = path => typeof path === "string" && basename(path) === "installation.json" ? false : exists(path);
+      syncBuiltinESMExports();
+    }
+  `;
+  const args = backendEntry.workerExecArgv();
+  const launch = vi.spyOn(backendEntry, "workerExecArgv").mockReturnValueOnce([
+    ...args, "--import", `data:text/javascript,${encodeURIComponent(preload)}`,
+  ]);
+  try {
+    const at = systemClock.now().toISOString();
+    const key = f.database.changeKey();
+    await assert.rejects(f.database.dashboard.writeNotificationHealth([
+      { concern: "disk-space", active: true, occurrence: 1, observedAt: at, createdAt: at, samples: [] },
+    ]), (error: unknown) => {
+      assert.ok(error instanceof AggregateError);
+      assert.equal(error.message, "authority-source-closure-unproved");
+      const failures: readonly unknown[] = error.errors;
+      assert.deepEqual(failures.map(failure => failure instanceof Error ? failure.message : undefined),
+        ["witness-write-admission-release-unproved", "witness-write-admission-exited"]);
+      assert.deepEqual(dashboardStopCauses(failures[1]).slice(1), [
+        { name: "Error", code: "WITNESS_WRITE_EXIT_CODE_1", origin: "witness-write-exit-code-1" },
+        { name: "Error", code: "RUNTIME_CONTROL", origin: "runtime-control" },
+      ]);
+      return true;
+    });
+    assert.deepEqual(f.database.changeKey(), key);
+    assert.equal(f.database.authority.notificationHealth.get("disk-space"), undefined);
+  } finally {
+    launch.mockRestore();
     await f.close();
   }
 });
