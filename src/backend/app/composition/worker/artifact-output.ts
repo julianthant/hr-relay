@@ -6,6 +6,7 @@ import { requireRuntimeAdmission } from "../../../storage/admission/admission-id
 import type { RuntimeAdmission } from "../../../storage/admission/admission.js";
 import { createArtifactSinkProjector } from "../../../storage/artifacts/artifact-sink-projector.js";
 import type { ArtifactSink } from "../../../storage/artifacts/artifact-sink.js";
+import { beginArtifactWrite } from "../../../storage/artifacts/content-addressed-artifact-writer.js";
 import { createNamedFileOutputSink } from "../../../storage/artifacts/named-file-output-sink.js";
 import { fixedLayoutOutputPath,readFixedLayoutIntent } from "../../../storage/maintenance/fixed-layout.js";
 import { hasUnprovedSourceClosure, retainUnprovedSourceOwners } from "../../../storage/source-closure.js";
@@ -52,10 +53,11 @@ export function composeWorkerArtifactProjector(input: Readonly<{
     },
   });
   return Object.freeze({ async projectOutbox(...args: Parameters<typeof projector.projectOutbox>) {
+    const finish = beginArtifactWrite(admission);
     try { return await projector.projectOutbox(...args); }
     catch (error) {
       if (hasUnprovedSourceClosure(error)) { admission.retainSourceClosure(error); retainUnprovedSourceOwners(error, { admission }); }
       throw error;
-    }
+    } finally { finish(); }
   } });
 }
