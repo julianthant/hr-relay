@@ -6,8 +6,8 @@ import { expect, test } from "../support/helpers/dashboard/smoke/smoke-fixtures.
 const SKELETON = '[data-slot="skeleton"]';
 const REPORT = 'section[aria-label="Analytics report"]';
 export const RUNS_SECTION = `${REPORT} section[aria-label="Runs"]`;
-export const REPORT_TOOLBAR = `${REPORT} .ds-toolbar-row`;
-export const OPEN_RUNS = { selector: `${REPORT} button`, text: "Open runs" };
+export const WORKFLOWS_SECTION = `${REPORT} section[aria-label="Workflows"]`;
+export const OPEN_RUNS = { selector: `${WORKFLOWS_SECTION} button`, text: "Open runs" };
 
 type Hold = Awaited<ReturnType<typeof holdDashboardSkeletonRead>>;
 type ElementTarget = { selector: string; text?: string };
@@ -18,7 +18,7 @@ type Scene = {
   focus?: string;
   checkSessionBar?: boolean;
   feedback?: ElementTarget;
-  analyticsPeriod?: string;
+  analyticsPeriod?: { section: "Runs history" | "Workflows"; priorPeriod: string };
 };
 
 function frameQueries(page: Page) {
@@ -54,17 +54,18 @@ function frameQueries(page: Page) {
 }
 
 async function startFrames(page: Page, trigger: Awaited<ReturnType<Locator["elementHandle"]>> | null, event: string, scene: Scene) {
-  return page.evaluateHandle(({ trigger, event, scene, skeleton, report, toolbar, openRuns, queries }) => {
+  return page.evaluateHandle(({ trigger, event, scene, skeleton, report, openRuns, queries }) => {
     const { visible, find, findTarget, rect, analyticsBoxes, sessionState } = queries;
     let start: number | undefined;
     let animation = 0;
     let fixedElement = findTarget(scene.keep);
+    const toolbar = scene.analyticsPeriod ? `${report} section[aria-label="${scene.analyticsPeriod.section}"] .ds-toolbar-row` : report;
     const initialAnalytics = scene.analyticsPeriod === undefined ? undefined : analyticsBoxes(findTarget(openRuns));
     const analyticsState = (drillIn: Element | undefined) => ({
       period: find(`${toolbar} [data-analytics-period]`)?.textContent?.trim(),
       reading: findTarget({ selector: `${toolbar} [data-analytics-reading] > *` }) !== undefined,
-      exportLocked: findTarget({ selector: `${report} button[aria-disabled="true"]`, text: "Export" }) !== undefined,
-      drillInLocked: drillIn instanceof HTMLButtonElement && drillIn.disabled,
+      exportLocked: findTarget({ selector: `${report} button`, text: "Export" })?.matches('[aria-disabled="true"]'),
+      drillInLocked: drillIn instanceof HTMLButtonElement ? drillIn.disabled : undefined,
       bounds: analyticsBoxes(drillIn),
     });
     const sample = () => {
@@ -100,7 +101,7 @@ async function startFrames(page: Page, trigger: Awaited<ReturnType<Locator["elem
         return { start, frames, initialAnalytics, viewport: { width: innerWidth, height: innerHeight }, theme: document.documentElement.dataset.demoTheme };
       },
     };
-  }, { trigger, event, scene, skeleton: SKELETON, queries: await frameQueries(page), report: REPORT, toolbar: REPORT_TOOLBAR, openRuns: OPEN_RUNS });
+  }, { trigger, event, scene, skeleton: SKELETON, queries: await frameQueries(page), report: REPORT, openRuns: OPEN_RUNS });
 }
 
 interface Measurement {
@@ -179,9 +180,10 @@ function checkHold(result: Result, scene: Scene, start: number, timing: Timing) 
   if (scene.bounds !== undefined) checkRegionBounds(samples, releasedAt);
   if (scene.analyticsPeriod !== undefined) {
     checkAppearance(samples.find(frame => frame.analytics?.reading)?.at, "Spinner beside the date");
-    expect.soft(pendingFrames.filter(frame => frame.analytics?.period !== scene.analyticsPeriod), "prior report keeps its own period").toHaveLength(0);
-    expect.soft(pendingFrames.filter(frame => !frame.analytics?.exportLocked || !frame.analytics.drillInLocked),
-      "Export and Open runs stay locked during the read").toHaveLength(0);
+    const { section, priorPeriod } = scene.analyticsPeriod;
+    expect.soft(pendingFrames.filter(frame => frame.analytics?.period !== priorPeriod), "prior report keeps its own period").toHaveLength(0);
+    expect.soft(pendingFrames.filter(frame => frame.analytics?.exportLocked !== (section === "Runs history") || frame.analytics?.drillInLocked !== (section === "Workflows")),
+      "Only the action owned by the pending section stays locked").toHaveLength(0);
     checkAnalyticsBounds(result, pendingFrames);
     expect.soft(samples.at(-1)?.analytics?.reading, "Spinner clears on settlement").toBe(false);
   }
