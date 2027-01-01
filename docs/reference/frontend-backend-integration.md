@@ -659,6 +659,8 @@ either hold receive the hello and wait for `generation-changed` when the model g
 The outbox stays bounded during the hold and waits for that reset even after overflow.
 A degraded model refuses new connections and closes open ones with `DASHBOARD_READ_MODEL_UNAVAILABLE`.
 A frame applies a body or refusal only to pins whose current open request it acknowledges.
+The acknowledgement covers the latest processed request across views, including releases.
+A temporary opening read can release after the stream acquires its own panel pin.
 A refusal closes those subscribers and leaves other topics and later opens live.
 A reconnect across a day snapshot starts with a fresh snapshot. A resumed Queue takes its first
 current pinned body. A fresh Queue compares its opening snapshot's worker revision with the first

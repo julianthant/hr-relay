@@ -1,6 +1,6 @@
 import { setRunViewFacts } from "../../../storage/sqlite/read-model/read-model.js";
 import type { DashboardReadLanes } from "../../../storage/sqlite/dashboard-read-host.js";
-import type { ModelFrame, ViewBody, ViewKey } from "../../../storage/sqlite/read-model/model-protocol.js";
+import type { ModelFrame, ViewBody } from "../../../storage/sqlite/read-model/model-protocol.js";
 import { DashboardReadModelError } from "../../../storage/sqlite/authority-errors.js";
 import { decodeLaneDay } from "../../../runs/projections/run-queue-projection.js";
 import type { RunId } from "../../../../rules/identity/ids.js";

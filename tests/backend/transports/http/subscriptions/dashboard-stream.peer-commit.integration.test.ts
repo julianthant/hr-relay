@@ -42,9 +42,11 @@ function assertColdPinRequests(requests: readonly [ModelRequest][], key: ViewKey
   assert.equal(firstOpen.minimumPosition, position);
   assert.equal(secondOpen.minimumPosition, position);
   assert.ok(firstRead.request < firstOpen.request && firstOpen.request < secondRead.request && secondRead.request < secondOpen.request);
-  const releases = messages.flatMap(item => item.kind === "model-release" && item.key === key ? [item.openId] : []);
-  assert.deepEqual(releases, [firstRead.request, secondRead.request]);
-  return { firstRead, secondOpen };
+  const releases = messages.flatMap(item => item.kind === "model-release" && item.key === key ? [item] : []);
+  assert.deepEqual(releases.map(item => item.openId), [firstRead.request, secondRead.request]);
+  const secondRelease = releases[1];
+  assert.ok(secondRelease && secondRelease.request > secondOpen.request);
+  return { firstRead, secondOpen, secondRelease };
 }
 
 async function assertQueueUpdate(connection: DashboardStreamConnection, position: number) {
@@ -152,12 +154,12 @@ it("acknowledges two cold stream pins at the opening position without another co
     }
     const [first, second] = subscriptions;
     assert.ok(first !== undefined && second !== undefined);
-    const { firstRead, secondOpen } = assertColdPinRequests(requests.mock.calls, key, position);
+    const { firstRead, secondOpen, secondRelease } = assertColdPinRequests(requests.mock.calls, key, position);
     settle();
     const frame = frames.at(-1);
     assert.ok(frame?.state === "live" && deliver !== undefined);
     assert.equal(frame.seq, position);
-    assert.equal(frame.acknowledged, secondOpen.request);
+    assert.equal(frame.acknowledged, secondRelease.request);
     assert.deepEqual(frame.views.find(view => view.key === key), { key, pinned: true, bodySeq: position, body });
     assert.equal(model.body(key, { request: secondOpen.request, position })?.seq, position);
     deliverAcknowledgedFrames(frames, deliver, firstRead.request);
