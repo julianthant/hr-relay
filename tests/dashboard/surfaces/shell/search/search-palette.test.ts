@@ -260,7 +260,7 @@ async function openSearch(data: Partial<ComponentProps<typeof RailSearch>["data"
   return onAction;
 }
 
-async function renderSearch(data: Partial<ComponentProps<typeof RailSearch>["data"]>, onAction: ReturnType<typeof vi.fn>) {
+async function renderSearch(data: Partial<ComponentProps<typeof RailSearch>["data"]>, onAction: ComponentProps<typeof RailSearch>["onAction"]) {
   await act(async () => root?.render(createElement(TooltipProvider, null, createElement(RailSearch, {
     data: { today: "2026-08-03", counts: {}, results: [], ...data }, workflows: [], onAction, onWorkflow: vi.fn(), onResult: vi.fn(),
   }))));
