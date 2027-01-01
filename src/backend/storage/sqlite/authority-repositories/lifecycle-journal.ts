@@ -22,7 +22,8 @@ function getCommand(connection: JournalConnection, commandId: string) {
   return connection.readProjectedCommand(commandId, () => connection.readRecord("commands", commandId, AuthorityCommandRecordSchema));
 }
 function commandAuditRows(connection: JournalConnection, scope: "point" | "batch", value: string) {
-  const index = connection.runQueries.historyOwned() ? "" : " INDEXED BY command_audits_command_idx", predicate = scope === "point" ? "command_id = ?" : "command_id IN (SELECT value FROM json_each(?))";
+  const index = connection.runQueries.historyOwned() ? "" : " INDEXED BY command_audits_command_idx";
+  const predicate = scope === "point" ? "command_id = ?" : "command_id IN (SELECT value FROM json_each(?))";
   return connection.prepare(`SELECT * FROM command_audits${index} WHERE ${predicate} ORDER BY id`).all(value);
 }
 function commandReceiptRows(connection: JournalConnection, selection: "ids" | "source" | "hold", ...values: string[]) {

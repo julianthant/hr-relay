@@ -130,7 +130,7 @@ export function onlyLifecycleCommand(rows: readonly unknown[], ambiguity: string
 
 export function pauseAcknowledgment(commandId: string, audit: LifecycleReceipt | undefined, row: unknown) {
   if (!audit || String(audit.auditId) !== commandId || audit.result.kind !== "run" || audit.result.terminal
-    || RowSchema.parse(row).outcome_json !== canonicalJsonStringify(audit)) return undefined;
+    || z.object({ outcome_json: z.string() }).parse(row).outcome_json !== canonicalJsonStringify(audit)) return undefined;
   return canonicalJsonStringify(audit.result);
 }
 type LifecycleReceipt = z.output<typeof RunLifecycleCommandAuditRecordSchema>;
