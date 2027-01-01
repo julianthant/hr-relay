@@ -1,11 +1,12 @@
 import { NamedFileArtifactOutputSchema } from "../../../../../src/models/artifacts/artifacts.js";
 import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
-import { existsSync,mkdtempSync,readFileSync,realpathSync,rmSync,statSync } from "node:fs";
+import { existsSync,mkdtempSync,readFileSync,readdirSync,realpathSync,rmSync,statSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import JSZip from "jszip";
 import { it } from "vitest";
+import { runClaim, type RunRecord } from "../../../../../src/models/run/record.js";
 import { composeWorkerArtifactProjector } from "../../../../../src/backend/app/composition/worker/artifact-output.js";
 import { prepareApplicationDataWorkspace } from "../../../../../src/backend/app/composition/startup-person-stores.js";
 import { acquireEntrypointAdmission } from "../../../../../src/backend/storage/admission/bootstrap-admission.js";
@@ -193,5 +194,141 @@ it("fails a dry run at a node that declares an artifact projection, before its t
     assert.match(f.db.authority.failures.get(result.failureId)?.summary ?? "", /dry run must never reach/u);
     assert.deepEqual([invoked, projected], [0, 0]);
     assert.equal(f.db.authority.generatedArtifacts.list().some(file => file.updates.some(update => update.record.sourceRunId === runId)), false);
+  } finally { await f.dispose(); }
+});
+
+async function crmPublicationAuthorityFixture() {
+  const f = await foundationFixture();
+  const { createNamedFileOutputSink } = await import("../../../../../src/backend/storage/artifacts/named-file-output-sink.js");
+  const { createArtifactSinkProjector } = await import("../../../../../src/backend/storage/artifacts/artifact-sink-projector.js");
+  const artifacts = createContentAddressedArtifactWriter({ admission: f.profile.admission });
+  await artifacts.ready;
+  const bytes = Buffer.from("synthetic local archive");
+  const artifact = await artifacts.put(bytes, { mediaType: "application/zip" });
+  const output = await fixtureArtifactCollection(artifacts, [
+    { relativePath: "First/First.zip", artifact }, { relativePath: "Second/Second.zip", artifact },
+  ]);
+  const runId = f.run.envelope.runId, sinkId = `documents-file-${runId}`;
+  const row = ArtifactOutboxStorageRecordSchema.parse({ outboxId: randomUUID(), artifactId: randomUUID(),
+    projectionId: "worksheet-archives", stableKeyFingerprint: "a".repeat(64), keyValues: [{ field: "archive", value: output.artifact.sha256 }],
+    sinkId, sourceRunId: runId, sourceNodeId: "searching", state: "pending",
+    payload: { schemaHash: "b".repeat(64), value: output }, createdAt: f.clock.now().toISOString() });
+  f.db.authority.artifactOutbox.insert(row);
+  const directory = f.snapshot.config.paths.onboardingDocsDir;
+  const assertClaim = (sourceRunId: string, current: RunRecord | undefined): undefined => {
+    assert.equal(sourceRunId, runId);
+    const original = runClaim(f.run), held = current === undefined ? undefined : runClaim(current);
+    if (current === undefined || current.envelope.attempt !== f.run.envelope.attempt || held === undefined || original === undefined
+      || held.workerId !== original.workerId || held.claimGeneration !== original.claimGeneration) throw new Error("synthetic-original-claim-lost");
+    if (current.cancelRequested) throw new Error("synthetic-cancelled");
+  };
+  const lose = (kind: "cancel" | "claim", database = f.db) => {
+    const current = database.authority.runs.get(runId);
+    assert.ok(current);
+    const request = { runId, expectedVersion: current.version, now: f.clock.now().toISOString() };
+    const result = kind === "cancel" ? database.authority.runs.requestCancellation(request)
+      : database.authority.runs.requeue({ ...request, claim: runClaim(current), cause: "recovery" });
+    assert.equal(result.state, "applied");
+  };
+  const make = (fault: (point: string) => void = () => undefined, database = f.db) => createArtifactSinkProjector({
+    authority: database.authority, withAuthorityTransaction: work => database.withAuthorityTransaction(work),
+    assertCurrent: () => f.profile.admission.assertProfileRuntime(), lockDir: join(f.root, "scratch"), clock: f.clock, fault,
+    sinks: { "documents-file": createNamedFileOutputSink({ artifacts, documentsDirectory: () => directory, fault }) },
+  });
+  const snapshot = () => existsSync(directory) ? readdirSync(directory, { recursive: true }).filter(path => path.endsWith(".zip")).sort().map(path => {
+    const destination = join(directory, path), status = statSync(destination, { bigint: true });
+    return { path, dev: status.dev, ino: status.ino, bytes: readFileSync(destination) };
+  }) : [];
+  const custody = () => readdirSync(directory).filter(name => name.startsWith(".relay-")).sort().map(name => {
+    const path = join(directory, name), status = statSync(path, { bigint: true });
+    return { name, dev: status.dev, ino: status.ino, bytes: readFileSync(path) };
+  });
+  const writerLockExists = () => existsSync(join(directory, ".collection.relay-output.lock"));
+  return { ...f, row, sinkId, assertClaim, lose, make, snapshot, custody, writerLockExists };
+}
+
+it.each([
+  ["cancel", "before-settlement"], ["claim", "staged"], ["claim", "prepared"],
+  ["claim", "published"], ["claim", "before-settlement"],
+] as const)("refuses CRM publication after %s authority loss at %s and after reopen", async (kind, window) => {
+  const f = await crmPublicationAuthorityFixture();
+  try {
+    let reached = false;
+    let retained: ReturnType<typeof f.snapshot> = [];
+    const projector = f.make(point => {
+      if (point !== window || reached) return;
+      reached = true;
+      retained = f.snapshot();
+      f.lose(kind);
+    });
+    await assert.rejects(projector.projectOutbox([f.row.outboxId], () => assert.fail("settled lost publication"), f.assertClaim), /synthetic-/u);
+    assert.equal(reached, true);
+    assert.equal(retained.length, window === "published" ? 1 : window === "before-settlement" ? 2 : 0);
+    assert.deepEqual(f.snapshot(), retained);
+    const stages = f.custody();
+    assert.equal(stages.length, window === "before-settlement" ? 0 : 2);
+    assert.equal(f.writerLockExists(), false);
+    const pending = f.db.authority.generatedArtifacts.get(`sink:${f.sinkId}`);
+    assert.ok(pending);
+    assert.equal(pending.head, null);
+    assert.deepEqual(pending.versions, []);
+    assert.equal(pending.prepared === null, window === "staged");
+    if (window !== "staged") assert.equal(pending.prepared?.updateId, f.row.outboxId);
+    assert.deepEqual(f.db.authority.artifactOutbox.listPending(), [f.row]);
+    f.db.close();
+    const reopened = AuthorityDatabase.open(f.profile.admission, { path: f.path, busyTimeoutMs: 250, migrationOwner: "crm-authority-reopen" }, { clock: f.clock });
+    try {
+      await assert.rejects(f.make(undefined, reopened).projectOutbox([f.row.outboxId], () => assert.fail("settled after reopen"), f.assertClaim), /synthetic-/u);
+      assert.deepEqual(f.snapshot(), retained);
+      assert.deepEqual(f.custody(), stages);
+      assert.equal(f.writerLockExists(), false);
+      assert.equal(reopened.authority.artifactSinkHeads.get(f.sinkId), undefined);
+      assert.deepEqual(reopened.authority.artifactOutbox.listPending(), [f.row]);
+      assert.deepEqual(reopened.authority.generatedArtifacts.get(`sink:${f.sinkId}`)?.prepared, pending.prepared);
+    } finally { reopened.close(); }
+  } finally { await f.dispose(); }
+});
+
+it.each(["after-head", "after-ack"] as const)("rolls back CRM settlement on %s failure without changing delivered files", async window => {
+  const f = await crmPublicationAuthorityFixture();
+  try {
+    const failure = new Error(`synthetic-${window}`);
+    let reached = false;
+    await assert.rejects(f.make(point => {
+      if (point !== window) return;
+      reached = true;
+      assert.equal(f.db.authority.artifactSinkHeads.get(f.sinkId)?.generation, 1);
+      assert.equal(f.db.authority.artifactOutbox.get(f.row.outboxId)?.state, window === "after-ack" ? "projected" : "pending");
+      throw failure;
+    }).projectOutbox([f.row.outboxId], () => assert.fail("settled failed publication"), f.assertClaim), error => error === failure);
+    assert.equal(reached, true);
+    const retained = f.snapshot();
+    assert.equal(retained.length, 2);
+    assert.equal(f.db.authority.artifactSinkHeads.get(f.sinkId), undefined);
+    assert.deepEqual(f.db.authority.artifactOutbox.listPending(), [f.row]);
+    assert.deepEqual(f.db.authority.generatedArtifacts.get(`sink:${f.sinkId}`)?.versions, []);
+    f.db.close();
+    const reopened = AuthorityDatabase.open(f.profile.admission, { path: f.path, busyTimeoutMs: 250, migrationOwner: "crm-rollback-reopen" }, { clock: f.clock });
+    try {
+      await assert.rejects(f.make(undefined, reopened).projectOutbox([f.row.outboxId], undefined, f.assertClaim), /prepared-conflict/u);
+      assert.deepEqual(f.snapshot(), retained);
+      assert.deepEqual(f.custody(), []);
+      assert.equal(f.writerLockExists(), false);
+      assert.equal(reopened.authority.artifactSinkHeads.get(f.sinkId), undefined);
+      assert.deepEqual(reopened.authority.artifactOutbox.listPending(), [f.row]);
+    } finally { reopened.close(); }
+  } finally { await f.dispose(); }
+});
+
+it.each(["cancel", "claim"] as const)("fences already-projected CRM settlement after %s authority loss", async kind => {
+  const f = await crmPublicationAuthorityFixture();
+  try {
+    assert.deepEqual(await f.make().projectOutbox([f.row.outboxId], undefined, f.assertClaim), { projected: 1 });
+    const retained = f.snapshot();
+    f.lose(kind);
+    await assert.rejects(f.make().projectOutbox([f.row.outboxId], () => assert.fail("settled lost projected output"), f.assertClaim), /synthetic-/u);
+    assert.deepEqual(f.snapshot(), retained);
+    assert.equal(f.db.authority.artifactSinkHeads.get(f.sinkId)?.generation, 1);
+    assert.equal(f.db.authority.artifactOutbox.get(f.row.outboxId)?.state, "projected");
   } finally { await f.dispose(); }
 });

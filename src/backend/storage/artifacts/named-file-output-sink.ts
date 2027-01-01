@@ -1,6 +1,6 @@
 import { asyncFileStatus, asyncDescriptorStatus, privateFileNumber } from "../file-identity.js";
 import { createHash } from "node:crypto";
-import { constants } from "node:fs";
+import { constants, linkSync } from "node:fs";
 import { link, mkdir, open, readFile, realpath, unlink } from "node:fs/promises";
 import { dirname, isAbsolute, join, resolve } from "node:path";
 import { ArtifactCollectionManifestSchema, NamedArtifactOutputSchema, type ArtifactRef } from "../../../models/artifacts/artifacts.js";
@@ -8,7 +8,7 @@ import { canonicalJsonStringify } from "../../../rules/validation/canonical-json
 import type { ContentAddressedArtifactWriter } from "../../../workflow-kit/artifacts.js";
 import type { ArtifactOutboxStorageRecord } from "../sqlite/storage-records.js";
 import { hasUnprovedSourceClosure, retainAuthoritySourceClosure } from "../source-closure.js";
-import { ArtifactSinkConflictError, type ArtifactSink, type ArtifactSinkProjectionRequest } from "./artifact-sink.js";
+import { ArtifactSinkConflictError, isCrmArchive, type ArtifactSink, type ArtifactSinkProjectionRequest } from "./artifact-sink.js";
 
 export type NamedFilePublicationPoint = "staged" | "prepared" | "published" | "directory-synced";
 
@@ -55,6 +55,7 @@ export function createNamedFileOutputSink(options: NamedOptions): ArtifactSink {
       if (request.lockPath !== target.lockPath) throw new Error("named-file-output-directory-changed");
       const conflict = () => new ArtifactSinkConflictError({ sinkId: request.row.sinkId, message: "named-file-output-destination-collision" });
       if (request.head !== undefined) throw conflict();
+      const publish = crmPublication(request, target.output.artifact);
       const custody = parentCustody(target, request);
       const { assertParents, orderedParents } = custody;
       await assertParents(false);
@@ -67,7 +68,7 @@ export function createNamedFileOutputSink(options: NamedOptions): ArtifactSink {
       request.prepare(target.output.artifact); await options.fault?.("prepared"); await assertParents(true); request.assertPrepared(target.output.artifact);
       for (const file of staged) {
         await assertParents(false); await assertStage(file); request.assertPrepared(target.output.artifact);
-        await linkStage(file, conflict);
+        await linkStage(file, conflict, publish);
         await options.fault?.("published"); await assertParents(false);
       }
       await syncParents(orderedParents);
@@ -190,8 +191,18 @@ async function verifyPublished(staged: StagedFile[], conflict: () => ArtifactSin
   }
 }
 
-async function linkStage(file: StagedFile, conflict: () => ArtifactSinkConflictError) {
-  try { await link(file.stage, file.path); }
+function crmPublication(request: ArtifactSinkProjectionRequest, artifact: ArtifactRef) {
+  if (!isCrmArchive(request.row)) return undefined;
+  const publish = request.publishPreparedFile;
+  if (publish === undefined) throw new Error("named-file-output-publication-guard-unavailable");
+  return (linkFile: () => undefined) => publish(artifact, linkFile);
+}
+
+async function linkStage(file: StagedFile, conflict: () => ArtifactSinkConflictError, publish: ReturnType<typeof crmPublication>) {
+  try {
+    if (publish === undefined) await link(file.stage, file.path);
+    else publish(() => { linkSync(file.stage, file.path); });
+  }
   catch (error) {
     if (error instanceof Error && "code" in error && error.code === "EEXIST") throw conflict();
     throw error;

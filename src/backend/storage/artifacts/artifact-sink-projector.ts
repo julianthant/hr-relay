@@ -5,7 +5,7 @@ import { hasUnprovedSourceClosure, retainAuthoritySourceClosure } from "../sourc
 import type { ArtifactOutboxStorageRecord } from "../sqlite/storage-records.js";
 import type { Clock } from "../../../rules/time/clock.js";
 import type { AuthorityRepositories } from "../sqlite/authority-repositories.js";
-import { ArtifactSinkConflictError, type ArtifactSink } from "./artifact-sink.js";
+import { ArtifactSinkConflictError, isCrmArchive, type ArtifactSink, type ArtifactSinkProjectionRequest, type NamedOutputClaimCheck } from "./artifact-sink.js";
 
 
 export class ArtifactSinkBusyError extends Error {
@@ -15,13 +15,15 @@ export class ArtifactSinkBusyError extends Error {
   }
 }
 
+type ClaimReader = { readonly runs: Pick<AuthorityRepositories["runs"], "get"> };
+
 export interface ArtifactSinkProjectorOptions {
   readonly authority: Readonly<{
     artifactOutbox: Pick<AuthorityRepositories["artifactOutbox"], "get" | "listPending" | "markProjected">;
     artifactSinkHeads: Pick<AuthorityRepositories["artifactSinkHeads"], "get" | "record">;
     generatedArtifacts: Pick<AuthorityRepositories["generatedArtifacts"], "get" | "publication">;
   }>;
-  readonly withAuthorityTransaction: <Result>(work: () => Result) => Result;
+  readonly withAuthorityTransaction: <Result>(work: (repositories: ClaimReader) => Result) => Result;
   readonly sinks: Readonly<Partial<Record<string, ArtifactSink>>>;
   readonly lockDir: string;
   readonly clock: Clock;
@@ -73,11 +75,24 @@ const withSinkLock = async <Result>(options: ArtifactSinkProjectorOptions, row: 
   return result.value;
 };
 
-function pendingProjection(options: ArtifactSinkProjectorOptions, row: ArtifactOutboxStorageRecord, outboxId: string, settle: (() => void) | undefined) {
-  const current = options.authority.artifactOutbox.get(outboxId);
+type ProjectionSettlement = {
+  settle: (() => void) | undefined;
+  assertClaim: ((repositories: ClaimReader) => undefined) | undefined;
+};
+
+function settleProjected(options: ArtifactSinkProjectorOptions, { settle, assertClaim }: ProjectionSettlement) {
+  if (settle === undefined) return;
+  options.withAuthorityTransaction(repositories => {
+    assertClaim?.(repositories);
+    settle();
+  });
+}
+
+function pendingProjection(options: ArtifactSinkProjectorOptions, row: ArtifactOutboxStorageRecord, settlement: ProjectionSettlement) {
+  const current = options.authority.artifactOutbox.get(row.outboxId);
   if (current === undefined) throw new Error("generated-artifact-update-disappeared");
   if (current.state === "projected") {
-    if (settle !== undefined) options.withAuthorityTransaction(settle);
+    settleProjected(options, settlement);
     return false;
   }
   const first = options.authority.artifactOutbox.listPending().find((pending) => pending.sinkId === row.sinkId);
@@ -85,25 +100,50 @@ function pendingProjection(options: ArtifactSinkProjectorOptions, row: ArtifactO
   return true;
 }
 
+function guardedPublication(options: ArtifactSinkProjectorOptions,
+  identity: { sinkId: string; updateId: string; expectedGeneration: number }, assertClaim: ProjectionSettlement["assertClaim"]) {
+  const publication = options.authority.generatedArtifacts.publication;
+  const assertPrepared: ArtifactSinkProjectionRequest["assertPrepared"] = artifact => publication.assertPrepared({ ...identity, artifact });
+  const publishPreparedFile: ArtifactSinkProjectionRequest["publishPreparedFile"] = assertClaim === undefined ? undefined
+    : (artifact, linkFile) => options.withAuthorityTransaction(repositories => {
+      assertClaim(repositories);
+      assertPrepared(artifact);
+      return linkFile();
+    });
+  const prepare: ArtifactSinkProjectionRequest["prepare"] = artifact => {
+    if (assertClaim === undefined) publication.prepare({ ...identity, artifact });
+    else options.withAuthorityTransaction(repositories => {
+      assertClaim(repositories);
+      publication.prepare({ ...identity, artifact });
+    });
+  };
+  return { prepare, assertPrepared, publishPreparedFile };
+}
+
 async function projectLocked(options: ArtifactSinkProjectorOptions, row: ArtifactOutboxStorageRecord, sink: ArtifactSink,
-  { lockPath, assertCurrent, settle, outboxId }: { lockPath: string; assertCurrent: () => Promise<void>; settle: (() => void) | undefined; outboxId: string }) {
-  if (!pendingProjection(options, row, outboxId, settle)) return false;
+  { lockPath, assertCurrent, settle, assertClaim }: ProjectionSettlement & Pick<ArtifactSinkProjectionRequest, "lockPath" | "assertCurrent">) {
+  if (!pendingProjection(options, row, { settle, assertClaim })) return false;
+  if (assertClaim !== undefined) options.withAuthorityTransaction(assertClaim);
   const head = options.authority.artifactSinkHeads.get(row.sinkId);
   const identity = { sinkId: row.sinkId, updateId: row.outboxId, expectedGeneration: head?.generation ?? 0 };
   const publication = options.authority.generatedArtifacts.publication;
   publication.assertAvailable(identity);
+  const publicationTools = guardedPublication(options, identity, assertClaim);
   try {
     let prepared = false;
     const version = options.authority.generatedArtifacts.get(`sink:${row.sinkId}`)?.versions.at(-1);
     const previousArtifact = version?.state === "verified" ? version.artifact : undefined;
     const { contentSha256, artifact } = await sink.project({ row, head, previousArtifact, lockPath, assertCurrent, prepare: (artifact) => {
-      publication.prepare({ ...identity, artifact });
+      publicationTools.prepare(artifact);
       prepared = true;
-    }, assertPrepared: artifact => publication.assertPrepared({ ...identity, artifact }) });
+    }, assertPrepared: publicationTools.assertPrepared,
+    ...(publicationTools.publishPreparedFile === undefined ? {} : { publishPreparedFile: publicationTools.publishPreparedFile }) });
     if (!prepared) throw new Error("generated-artifact-publication-not-prepared");
     options.fault?.("before-settlement");
     const projectedAt = options.clock.now().toISOString();
-    options.withAuthorityTransaction(() => {
+    options.withAuthorityTransaction(repositories => {
+      assertClaim?.(repositories);
+      if (assertClaim !== undefined) publicationTools.assertPrepared(artifact);
       options.authority.artifactSinkHeads.record({
         sinkId: row.sinkId,
         contentSha256, artifact, expectedGeneration: head?.generation ?? 0,
@@ -113,6 +153,7 @@ async function projectLocked(options: ArtifactSinkProjectorOptions, row: Artifac
       options.fault?.("after-head");
       options.authority.artifactOutbox.markProjected({ outboxId: row.outboxId, projectedAt });
       options.fault?.("after-ack");
+      assertClaim?.(repositories);
       settle?.();
     });
     return true;
@@ -124,7 +165,7 @@ async function projectLocked(options: ArtifactSinkProjectorOptions, row: Artifac
 
 export function createArtifactSinkProjector(options: ArtifactSinkProjectorOptions) {
   return Object.freeze({
-    async projectOutbox(outboxIds: readonly string[], settleBatch?: () => void) {
+    async projectOutbox(outboxIds: readonly string[], settleBatch?: () => void, assertNamedClaim?: NamedOutputClaimCheck) {
       let projected = 0;
       for (const [index, outboxId] of outboxIds.entries()) {
         const settle = index === outboxIds.length - 1 ? settleBatch : undefined;
@@ -132,8 +173,12 @@ export function createArtifactSinkProjector(options: ArtifactSinkProjectorOption
         if (row === undefined) {
           throw new Error(`artifact outbox row ${outboxId} does not exist; nothing to project`);
         }
+        const assertClaim: ProjectionSettlement["assertClaim"] = isCrmArchive(row) ? ({ runs }) => {
+          if (assertNamedClaim === undefined) throw new Error("named-file-output-publication-guard-unavailable");
+          return assertNamedClaim(row.sourceRunId, runs.get(row.sourceRunId));
+        } : undefined;
         if (row.state === "projected") {
-          if (settle !== undefined) options.withAuthorityTransaction(settle);
+          settleProjected(options, { settle, assertClaim });
           continue;
         }
         const sink = row.sinkId === `documents-file-${row.sourceRunId}` ? options.sinks["documents-file"] : options.sinks[row.sinkId];
@@ -143,7 +188,7 @@ export function createArtifactSinkProjector(options: ArtifactSinkProjectorOption
           );
         }
         const settled = await withSinkLock(options, row, sink, (lockPath, assertCurrent) =>
-          projectLocked(options, row, sink, { lockPath, assertCurrent, settle, outboxId }));
+          projectLocked(options, row, sink, { lockPath, assertCurrent, settle, assertClaim }));
         if (settled) projected += 1;
       }
       return Object.freeze({ projected });

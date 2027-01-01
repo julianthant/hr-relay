@@ -266,6 +266,13 @@ Relative path segments follow the safe filename rules; duplicate destinations, c
 symlink parents and existing destination files refuse. Completion acknowledges the collection only
 after every destination is verified and its directories are synced. Partial publication keeps the
 prepared manifest and pending outbox; it never becomes a completed collection or an automatic replay.
+
+For CRM worksheet archives, the executor supplies the original run attempt and worker claim for fresh
+projection and checkpoint replay. The projector checks live run authority in each transaction that
+prepares the manifest, links an archive, or records the head, acknowledgment and task completion.
+Cancel or loss of the original claim stops further links and settlement, including task completion
+after a previous projection. A ZIP already linked stays delivered. An interruption may retain private
+stages and an unacknowledged outbox for custody review.
 `src/backend/storage/artifacts/content-addressed-artifact-writer.ts` validates the admitted root,
 rejects symlinks, publishes atomically, deduplicates content, and verifies references on open.
 Direct mutable task filesystem writes are excluded by `artifact-effect-boundary`.
