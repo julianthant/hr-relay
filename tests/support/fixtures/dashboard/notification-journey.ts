@@ -1,9 +1,11 @@
 import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
 import { resolveConfigWithProvenance } from "../../../../src/backend/app/config/resolve.js";
+import { runQueuedSpanEvent } from "../../../../src/backend/runs/commands/run-queued-span.js";
+import { createTimelineEmitter } from "../../../../src/backend/storage/events/timeline-emitter.js";
 import { AuthorityDatabase } from "../../../../src/backend/storage/sqlite/authority-database.js";
 import { searchPartitionDay } from "../../../../src/models/dashboard/search-calendar.js";
-import { FailureIdSchema, type RunId } from "../../../../src/rules/identity/ids.js";
+import { FailureIdSchema, LOCAL_OPERATOR_ACTOR_ID, type RunId } from "../../../../src/rules/identity/ids.js";
 import type { NotificationsState } from "../../../../src/dashboard/surfaces/notifications/notifications-view-model.js";
 import { systemClock } from "../../../../src/rules/time/clock.js";
 import { boundProfileCredentials } from "../../helpers/admission-fixture.js";
@@ -27,7 +29,11 @@ export function notificationJourney() {
     const config = resolveConfigWithProvenance({}, { primaryDisplay: null }, systemClock,
       { stateRoot: admission.stateRoot, artifactRoot: admission.artifactRoot });
     store.authority.runtimeConfig.initialize({ ...CONFIG_SNAPSHOT, ...config, capturedAt: recordedAt });
-    store.authority.runs.enqueue({ ...run, envelope: { ...run.envelope, configFingerprint: config.fingerprint } });
+    const queued = { ...run, envelope: { ...run.envelope, configFingerprint: config.fingerprint } };
+    const publication = { actorId: LOCAL_OPERATOR_ACTOR_ID, title: "Person Lookup" };
+    assert.equal(store.authority.runs.enqueue(queued).state, "inserted");
+    store.authority.runStateFacts.admit(runId, { kind: "admitted", ...publication, subtitle: null });
+    createTimelineEmitter({ repository: store.authority.timelineEvents, clock: systemClock }).emit(runQueuedSpanEvent({ run: queued, ...publication }));
     const ended = testRunService(store, systemClock).transition({ commandId: randomUUID(), runId, expectedVersion: run.version,
       lifecycle: { state: "terminal", outcome: "cancelled", endedAt: historical.toISOString() } });
     assert.equal(ended.state, "applied");

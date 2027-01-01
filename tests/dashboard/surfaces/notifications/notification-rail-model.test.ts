@@ -21,7 +21,10 @@ afterEach(async () => {
   window.history.replaceState(null, "", "/");
 });
 
-const OPENS: NoticeNavigation = { signal: new AbortController().signal, navigate: (_target, opened) => opened(), current: () => true, ignored: () => undefined, opened: () => undefined, refused: message => assert.fail(message) };
+const OPENS: NoticeNavigation = {
+  signal: new AbortController().signal, navigate: (_target, opened) => opened(), current: () => true,
+  ignored: () => undefined, opened: () => undefined, refused: message => assert.fail(message),
+};
 
 function Harness({ notifications, onOpenNotification }: {
   notifications: NotificationsState;
