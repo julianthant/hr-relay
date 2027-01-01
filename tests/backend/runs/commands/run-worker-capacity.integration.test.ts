@@ -282,7 +282,8 @@ describe("automatic Run capacity", () => {
     const h = await openControlHarness({ ready: false });
     const commands = launchCommands(h);
     const { request } = dashboardLaunch(h);
-    assert.equal((await replyWhileStartupHeld(h, commands, request)).state, "applied");
+    const reply = await replyWhileStartupHeld(h, commands, request);
+    assert.equal(reply.state, "applied");
     await vi.waitFor(() => assert.equal(h.children.length, 1));
     const [original] = h.database.authority.runs.listByWorkflow(WORKFLOW);
     assert.equal(original?.lifecycle.state, "queued");
@@ -295,8 +296,17 @@ describe("automatic Run capacity", () => {
     assert.ok(exit?.outcome === "setup-refused" && exit.settlement === "settled");
     assert.equal(exit.failureCode, "DUO_READY_CREDENTIAL_REQUIRED");
     assert.deepEqual(served(h, commands.startupPending).notStarting, ["DUO_READY_CREDENTIAL_REQUIRED"]);
-    assert.equal((await commands.submit(request)).state, "already-applied");
     assert.equal(h.spawnRequests.length, 1);
+    const { workerSlots, commandAudits, runs } = h.database.authority;
+    const before = h.startupPending.length;
+    assert.deepEqual(await commands.submit(request), { ...reply, state: "already-applied" });
+    await vi.waitFor(() => assert.equal(h.children.length, 2));
+    h.children[1]?.ready();
+    await waitForStartupSettled(h, before);
+    assert.deepEqual(h.spawnRequests.map(({ args }) => args[args.indexOf("--worker-id") + 1]), [WORKER_1, WORKER_1]);
+    assert.deepEqual(workerSlots.active(WORKFLOW).map(slot => slot.workerId), [WORKER_1]);
+    assert.deepEqual(runs.listByWorkflow(WORKFLOW), [original]);
+    assert.deepEqual(commandAudits.findByCommand(request.commandId)?.result, reply);
   });
 
   it.each(["crash", "idle"] as const)("settles a failed single launch after both workers stopped through %s", async mode => {

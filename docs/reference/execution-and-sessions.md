@@ -930,7 +930,8 @@ never waits for preflight or a member's ready handshake. The supervisor reports 
 failure even after Start replies.
 
 A Duo setup refusal keeps the run queued. Queue and Logs show the setup problem until
-the operator starts the worker again.
+the worker starts again. Replaying Start for queued work can restart a stopped member
+of the current roster. The original command keeps its run targets and recorded result.
 
 When Preflight blocks launch or every attempted worker fails before readiness, Relay checks
 that the roster has settled and no worker can poll the workflow. A retired worker blocks
