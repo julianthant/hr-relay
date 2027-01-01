@@ -127,7 +127,7 @@ export function useWorkspaceCommands(input: ShellCommandInput) {
     }
     const composed = composeCommandRequest(action, target, { actorId, source: answers.source ?? "queue",
       commandId: answers.commandId ?? crypto.randomUUID(), requestedAt: answers.requestedAt ?? clock.now(), renameAnswer: answers.renameAnswer,
-      queueMemberRetry: action.key === "retry-member" ? served?.queueSurfaces.find(row => row.runId === target.runId) : undefined });
+      retryRow: action.command === "retry" ? served?.queueSurfaces.find(row => row.runId === target.runId) : undefined });
     if (composed.state === "refused") {
       toast(commandRefusedToast("COMMAND_REFUSED"));
       return Promise.resolve();

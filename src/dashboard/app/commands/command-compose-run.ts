@@ -2,14 +2,15 @@ import { isQueueMember } from "../../../models/dashboard/queue-parent.js";
 import { renameDraftProblem } from "../../surfaces/run-detail/identity/rename-draft.js";
 import { ready, refused, sameServed, type ComposeInput } from "./command-compose.js";
 import type { ComposedCommand } from "./command-dispatch.js";
-import { batchMemberRetryAction } from "./retry-source.js";
+import { batchMemberRetryAction, failedLaunchSourceMatches } from "./retry-source.js";
 
-function queueMemberRetryServed({ action, target, context }: ComposeInput): boolean {
-  const member = context.queueMemberRetry;
-  return context.source === "queue" && action.key === "retry-member" && member?.runId === target.runId
-    && member.status === "failed" && isQueueMember(member) && member.workflowUnavailable !== true
-    && member.rowRevision === target.expectedVersion && action.expectedVersion === target.expectedVersion
-    && member.actions.some(served => sameServed(served, action));
+function rowRetryServed({ action, target, context }: ComposeInput): boolean {
+  const row = context.retryRow;
+  if (row === undefined || row.workflowUnavailable || action.expectedVersion !== target.expectedVersion
+    || !row.actions.some(served => sameServed(served, action))) return false;
+  if (action.key === "retry-launch") return failedLaunchSourceMatches(row, target);
+  return context.source === "queue" && action.key === "retry-member" && row.runId === target.runId
+    && row.status === "failed" && isQueueMember(row) && row.rowRevision === target.expectedVersion;
 }
 
 function childRetryServed({ action, target, context }: ComposeInput): boolean {
@@ -26,7 +27,7 @@ function batchMemberRetryServed({ action, target, context }: ComposeInput): bool
 }
 
 export function composeRetry(input: ComposeInput): ComposedCommand {
-  if (!queueMemberRetryServed(input) && !childRetryServed(input) && !batchMemberRetryServed(input)) {
+  if (!rowRetryServed(input) && !childRetryServed(input) && !batchMemberRetryServed(input)) {
     return refused("Open Rerun to review steps and values before starting a new run.");
   }
   const { runId, expectedVersion } = input.target;

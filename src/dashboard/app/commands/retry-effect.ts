@@ -4,10 +4,10 @@ import type { DashboardClient } from "../../client/index.js";
 import { affectedTargets, mismatch, matchedWhen, type CommandReply, type RunRequest } from "./command-effect-reply.js";
 import type { CommandReadbackVerification } from "./command-executor.js";
 import type { QueueReadback } from "./queue-readback.js";
-import { batchMemberRetrySourceMatches, childRetrySourceMatches } from "./retry-source.js";
+import { batchMemberRetrySourceMatches, childRetrySourceMatches, failedLaunchSourceMatches } from "./retry-source.js";
 
 interface RetriedRun { readonly source: RunDetailWire; readonly next: RunDetailWire }
-type RetryRead = Readonly<{ state: "settled"; verification: CommandReadbackVerification }> | Readonly<{ state: "batch"; retried: RetriedRun }>;
+type RetryRead = Readonly<{ state: "settled"; verification: CommandReadbackVerification }> | Readonly<{ state: "root"; retried: RetriedRun }>;
 
 const settled = (verification: CommandReadbackVerification): RetryRead => ({ state: "settled", verification });
 
@@ -34,16 +34,17 @@ async function readRetry(client: DashboardClient, { target }: RunRequest, reply:
   const next = await client.runDetail(nextId), retried = { source, next }, details = [source, next];
   if (!replacementMatches(retried, nextId)) return settled(mismatch(details));
   if (parentId !== undefined) return settled(matchedWhen(childRetrySourceMatches(source, target), details));
-  return source.rowRevision.valueOf() === target.expectedVersion.valueOf() && source.header.status === "failed"
-    ? { state: "batch", retried } : settled(mismatch(details));
+  return source.rowRevision.valueOf() === target.expectedVersion.valueOf() && (source.header.status === "failed" || source.header.status === "interrupted")
+    ? { state: "root", retried } : settled(mismatch(details));
 }
 
-function batchSourceMatches(root: QueueSurfaceWire, { source }: RetriedRun, request: RunRequest): boolean {
-  return batchMemberRetrySourceMatches(root, request.target) && root.workflowId === source.header.workflowId
+function rootSourceMatches(root: QueueSurfaceWire, { source }: RetriedRun, request: RunRequest): boolean {
+  const matches = source.header.status === "interrupted" ? failedLaunchSourceMatches(root, request.target) : batchMemberRetrySourceMatches(root, request.target);
+  return matches && root.workflowId === source.header.workflowId
     && root.traceId === source.header.traceId && root.attempt === source.header.attempt && root.session.state === "present";
 }
 
-function batchReplacementMatches(next: QueueSurfaceWire, root: QueueSurfaceWire, replacement: RunDetailWire): boolean {
+function rootReplacementMatches(next: QueueSurfaceWire, root: QueueSurfaceWire, replacement: RunDetailWire): boolean {
   return next.parent === null && next.workflowId === root.workflowId && next.itemId === root.itemId
     && next.traceId === replacement.header.traceId && next.attempt === replacement.header.attempt && next.attempt > root.attempt
     && next.session.state === "present" && root.session.state === "present" && next.session.sessionId === root.session.sessionId;
@@ -56,8 +57,8 @@ export async function verifyRetry(client: DashboardClient, request: RunRequest, 
   const queue = await openQueue();
   const root = await queue.readRow(request.target.runId);
   if (root === undefined) return mismatch(queue.days());
-  if (!batchSourceMatches(root, retried, request)) return mismatch(root);
+  if (!rootSourceMatches(root, retried, request)) return mismatch(root);
   const next = await queue.readRow(retried.next.runId);
-  return next !== undefined && batchReplacementMatches(next, root, retried.next)
+  return next !== undefined && rootReplacementMatches(next, root, retried.next)
     ? { state: "matched", evidence: { details: [retried.source, retried.next], rows: [root, next] } } : mismatch(next);
 }
