@@ -39,7 +39,7 @@ async function owner() {
   return { client, origin, profileId: session.profileId, epoch: session.epoch, boot, before, stored };
 }
 
-function holdSave(origin: string) {
+function holdSave(origin: string, { hold = 2, fail }: { hold?: number; fail?: number } = {}) {
   const refresh = Promise.withResolvers<void>();
   const reply = Promise.withResolvers<void>();
   const send = globalThis.fetch;
@@ -61,7 +61,8 @@ function holdSave(origin: string) {
     }
     if (route.origin === origin && route.pathname === "/api/v1/settings/editable") {
       reads += 1;
-      if (reads === 2) {
+      if (reads === fail) return Response.json({});
+      if (reads === hold) {
         assert.ok(init?.signal);
         refreshSignal = init.signal;
         await refresh.promise;
@@ -179,6 +180,69 @@ function windowVisibility() {
   });
   return { show, restore: () => visibility.mockRestore() };
 }
+
+it.each(["preferences leave", "Account leaves", "only the stream remains"] as const)("keeps the first shared editor read only for live readers when %s", async departure => {
+  const current = await owner();
+  const held = holdSave(current.origin, { hold: 1 });
+  const preferences = createPersonPreferences("person");
+  const streamed = departure === "only the stream remains";
+  const screen = accountMount(streamed ? "streamed" : "fallback");
+  const accountFirst = departure !== "preferences leave";
+  try {
+    await screen.render(current, "installed", accountFirst, accountFirst ? undefined : preferences);
+    assert.equal(held.reads(), 1);
+    await screen.render(current, "installed", true, preferences);
+    assertCredentialsLoading();
+    assert.equal(preferences.snapshot().state, "loading");
+    assert.equal(held.reads(), 1);
+    await screen.render(current, "installed", !accountFirst, accountFirst ? preferences : undefined);
+    assert.equal(held.signal()?.aborted, streamed);
+    await act(async () => held.refresh.resolve());
+    if (!accountFirst) await ready();
+    else {
+      assert.equal(pencil("username"), null);
+      if (streamed) assert.equal(preferences.snapshot().state, "loading");
+      else await vi.waitFor(() => assert.equal(preferences.snapshot().state, "ready"), { timeout: 30_000 });
+    }
+    assert.equal(held.reads(), 1);
+    await assertNoSettingsWrites(current, held);
+  } finally {
+    held.refresh.resolve();
+    await screen.dispose();
+  }
+}, 180_000);
+
+it("lets preferences finish a hidden Account retry after a failed reset and Account closure", async () => {
+  const current = await owner();
+  const held = holdSave(current.origin, { hold: 3, fail: 2 });
+  const preferences = createPersonPreferences("person");
+  const screen = accountMount("fallback");
+  const { show, restore } = windowVisibility();
+  try {
+    await screen.render(current, "installed");
+    await ready();
+    await act(async () => dropKeptResults(current.client));
+    await vi.waitFor(() => assert.match(document.body.textContent ?? "", /Could not load credentials/u), { timeout: 30_000 });
+    assert.equal(held.reads(), 2);
+    await show("hidden");
+    await press("Retry");
+    assert.equal(held.reads(), 3);
+    await screen.render(current, "installed", true, preferences);
+    await show("visible");
+    assert.equal(preferences.snapshot().state, "loading");
+    await screen.render(current, "installed", false, preferences);
+    assert.equal(held.signal()?.aborted, false);
+    await act(async () => held.refresh.resolve());
+    await vi.waitFor(() => assert.equal(preferences.snapshot().state, "ready"), { timeout: 30_000 });
+    assert.equal(held.reads(), 3);
+    assert.equal(pencil("username"), null);
+    await assertNoSettingsWrites(current, held);
+  } finally {
+    restore();
+    held.refresh.resolve();
+    await screen.dispose();
+  }
+}, 180_000);
 
 it.each(["Account first", "preferences first"] as const)("defers hidden Account reset reads until return and drops the read when Account closes (%s)", async order => {
   const current = await owner();

@@ -45,7 +45,7 @@ function requireReadOwner(active: boolean, signal: AbortSignal | undefined, curr
   }
 }
 
-function createReadRequests<Value>(run: (request: ReadRequest<Value>, lifetime: ReadLifetime) => Promise<Value>) {
+function createReadRequests<Value>(hasReaders: () => boolean, run: (request: ReadRequest<Value>, lifetime: ReadLifetime) => Promise<Value>) {
   let sequence = 0;
   let pending: Promise<Value> | undefined;
   let shared: AbortController | undefined;
@@ -62,9 +62,10 @@ function createReadRequests<Value>(run: (request: ReadRequest<Value>, lifetime: 
   };
   const read = (reader: Reader<Value>, code: ErrorCatalogCode, milliseconds = SETTINGS_READ_DEADLINE_MS, owner?: ReadOwner | AbortSignal | "subscribers") => {
     if (owner === "subscribers") {
+      if (!hasReaders()) return Promise.reject(new SettingsReadSuperseded());
       if (pending !== undefined) return pending;
       shared = new AbortController();
-      owner = shared.signal;
+      owner = { signal: shared.signal, current: hasReaders };
     }
     const { signal, current } = owner !== undefined && "signal" in owner ? owner : { signal: owner, current: undefined };
     if (signal?.aborted) return Promise.reject(new SettingsReadSuperseded());
@@ -81,7 +82,7 @@ function createReadRequests<Value>(run: (request: ReadRequest<Value>, lifetime: 
     return reading;
   };
   const restart = () => last === undefined || last.signal?.aborted ? undefined : read(last.reader, last.code, last.milliseconds, last.owner);
-  return { read, restart, retire, pending: () => pending !== undefined, shared: () => shared !== undefined };
+  return { read, restart, retire, pending: () => pending !== undefined, cancelShared: () => shared?.abort() };
 }
 
 function readSnapshot<Value>(
@@ -90,15 +91,15 @@ function readSnapshot<Value>(
   snapshot: () => RetainedRead<Value>,
   { publish, supersede }: { publish: (next: RetainedRead<Value>) => void; supersede: () => void },
 ): Promise<Value> {
-  const previous = beforeRead(snapshot());
+  const held = snapshot();
+  const previous = beforeRead(held);
   const cancel = () => {
     if (active() && snapshot().state === "loading") {
       supersede();
-      publish(previous);
+      publish(held.state === "loading" && held.value === undefined && held.refusal === undefined ? held : previous);
     }
   };
   signal?.addEventListener("abort", cancel, { once: true });
-  const held = snapshot();
   publish(readingWith(previous, held.state === "loading" && held.refusal !== undefined));
   return readWithDeadline(reader, code, milliseconds, signal).then(value => {
     requireReadOwner(active(), signal, current, cancel);
@@ -118,27 +119,29 @@ function readSnapshot<Value>(
 export function createSettingsRead<Value>(invalidation?: SettingsReadInvalidation) {
   let snapshot: RetainedRead<Value> = { state: "idle" };
   let stale = 0;
-  const listeners = new Set<() => void>();
+  const listeners = new Map<() => void, (() => boolean) | undefined>();
+  const hasReaders = () => [...listeners.values()].some(owns => owns?.());
   const publish = (next: RetainedRead<Value>) => {
     snapshot = next;
-    for (const listener of listeners) listener();
+    for (const listener of listeners.keys()) listener();
   };
   const supersede = (): void => {
     requests.retire();
+    if (stale > 0 && snapshot.state === "loading" && snapshot.value === undefined) return;
     snapshot = retainedValue(snapshot.value);
   };
   const current = (): RetainedRead<Value> => snapshot;
-  const requests = createReadRequests<Value>((request, lifetime) => readSnapshot(request, lifetime, current, { publish, supersede }));
+  const requests = createReadRequests<Value>(hasReaders, (request, lifetime) => readSnapshot(request, lifetime, current, { publish, supersede }));
   return {
     snapshot: current,
     stale: () => stale,
     supersede,
     idle: () => listeners.size === 0 && !requests.pending(),
-    subscribe(this: void, listener: () => void) {
-      listeners.add(listener);
+    subscribe(this: void, listener: () => void, owns?: () => boolean) {
+      listeners.set(listener, owns);
       return () => {
         listeners.delete(listener);
-        if (listeners.size === 0 && requests.shared()) requests.retire();
+        if (!hasReaders()) requests.cancelShared();
       };
     },
     read: requests.read,

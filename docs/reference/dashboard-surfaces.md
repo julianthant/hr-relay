@@ -1011,12 +1011,14 @@ Workflow configuration shows read-only Timekeeper name and Timekeeper initials f
 `actor.label`, with one initial per word and no removal action. Credentials has no historical
 pseudonym field. Storage credential checks list only the three current protected settings.
 
-A day-stream reset clears the editable Settings document shared by Account and person preferences.
-An open editor or a preferences connection without day rows reads again immediately while the window
-is visible. While hidden, resets share one read on return while either consumer is still connected.
+Account and person preferences without day rows share the editable Settings document. They join
+the same initial read, refresh or retry. Either can finish a pending read after the other leaves.
+The last reader leaving cancels it. Preferences with day rows receive updates from the stream
+and the editor, but their subscription alone cannot keep a read open.
+
+A day-stream reset clears the document. An open editor or preferences connection without day rows
+reads again immediately while visible. Hidden resets share one read on return while a reader remains.
 Closing and reopening Account while hidden keeps credentials unavailable until that read succeeds.
-If either consumer leaves mid-read, the other can finish it. Leaving both cancels the pending read.
-Preferences with day rows continue to receive updates from the stream and share the editor's read.
 The editor and preferences without day rows wait for the fresh document before editing. Explicit
 refresh and save readback can run while hidden.
 

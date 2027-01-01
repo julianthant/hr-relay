@@ -13,11 +13,6 @@ export type EditableSettingsState = { readonly state: "loading" } | { readonly s
 type Client = ReturnType<typeof useSettingsClient>;
 type Resource = SettingsRead<EditableSettingsWire>;
 
-export function ownsEditorReset(resource: Resource, reset: number, document: EditableSettingsWire): boolean {
-  const current = resource.snapshot();
-  return resource.stale() === reset && current.state === "loaded" && current.value === document;
-}
-
 export const INITIAL_READ_UNAVAILABLE = "SETTINGS_INITIAL_READ_UNAVAILABLE";
 export const failureText = (code: typeof INITIAL_READ_UNAVAILABLE | "SETTINGS_REFRESH_UNAVAILABLE") => formatErrorCatalogFailure(createErrorCatalogFailure(code, {})).text;
 const leafValues = (document: EditableSettingsWire) => canonicalJsonStringify(settingsLeaves(document).map(leaf => [leaf.path, leaf.settingsValue ?? null]));
@@ -36,7 +31,7 @@ function staleOrDivergent(previous: EditableSettingsWire, document: EditableSett
     || protectedDiverged(previous, document);
 }
 
-export async function currentDocument(client: Pick<Client, "editableSettings">, resource: Resource, signal: AbortSignal): Promise<EditableSettingsWire> {
+async function currentDocument(client: Pick<Client, "editableSettings">, resource: Resource, signal: AbortSignal): Promise<EditableSettingsWire> {
   const document = EditableSettingsWireSchema.parse(await client.editableSettings({ signal }));
   const previous = resource.snapshot().value;
   if (previous !== undefined && staleOrDivergent(previous, document)) throw new Error("settings-readback-stale-or-divergent");
@@ -45,17 +40,20 @@ export async function currentDocument(client: Pick<Client, "editableSettings">, 
 
 export const editorShowing = (document: EditableSettingsWire | undefined): EditableSettingsState => document === undefined ? { state: "loading" } : { state: "loaded", document };
 
-export async function readEditorDocument(client: Client, resource: Resource,
+export async function readEditorDocument(client: Pick<Client, "editableSettings">, resource: Resource,
   { publish, signal, reset }: { publish: boolean; signal?: AbortSignal; reset?: number },
 ): Promise<EditableSettingsWire> {
   const read = (requestSignal: AbortSignal) => currentDocument(client, resource, requestSignal);
   if (!publish) return readWithDeadline(read, INITIAL_READ_UNAVAILABLE, undefined, signal);
-  if (reset !== undefined && (signal?.aborted || resource.stale() !== reset)) throw new SettingsReadSuperseded();
+  const started = resource.stale();
+  if (reset !== undefined && started !== reset) throw new SettingsReadSuperseded();
   const snapshot = reset === undefined ? undefined : resource.snapshot();
   if (snapshot?.state === "idle") throw new SettingsReadSuperseded();
   if (snapshot?.state === "failed") throw snapshot.error;
-  if (snapshot?.state === "loaded") return snapshot.value;
-  return resource.read(read, INITIAL_READ_UNAVAILABLE, undefined, reset === undefined ? signal : "subscribers");
+  const document = snapshot?.state === "loaded" ? snapshot.value : await resource.read(read, INITIAL_READ_UNAVAILABLE, undefined, "subscribers");
+  const current = resource.snapshot();
+  if (resource.stale() !== started || current.state !== "loaded" || current.value !== document) throw new SettingsReadSuperseded();
+  return document;
 }
 
 function refreshEditor(
@@ -64,7 +62,8 @@ function refreshEditor(
   const visit = new AbortController();
   const read = () => {
     void refresh().catch((error: unknown) => {
-      if (!(error instanceof SettingsReadSuperseded) && !visit.signal.aborted && resource.stale() === stale && resource.snapshot().value === undefined) {
+      const snapshot = resource.snapshot();
+      if (!(error instanceof SettingsReadSuperseded) && !visit.signal.aborted && resource.stale() === stale && snapshot.state === "failed" && snapshot.value === undefined) {
         setEditor({ state: "failed", message: failureText(INITIAL_READ_UNAVAILABLE) });
       }
     });
@@ -90,7 +89,7 @@ export function startEditorRead(resource: Resource, visit: EditorVisit,
   return refreshEditor(resource, stale, () => refresh(true, undefined, reset ? stale : undefined), setEditor);
 }
 
-export function useEditorObservation(client: Client, input: Readonly<{ actorId: string; descriptorFingerprint: string }>, request: object) {
+export function useEditorObservation(client: Client, input: Readonly<{ actorId: string; descriptorFingerprint: string }>, request: object, isLive: () => boolean) {
   const resource = useSettingsRead<EditableSettingsWire>(client, "editor", input);
   const previousRead = useRef([request, resource] as const);
   const [previousRequest, previousResource] = previousRead.current;
@@ -98,7 +97,8 @@ export function useEditorObservation(client: Client, input: Readonly<{ actorId: 
     if (previousResource === resource) resource.supersede();
     previousRead.current = [request, resource];
   }
-  const observation = useSyncExternalStore(resource.subscribe, resource.snapshot, resource.snapshot);
+  const subscribe = useCallback((listener: () => void) => resource.subscribe(listener, isLive), [resource, isLive]);
+  const observation = useSyncExternalStore(subscribe, resource.snapshot, resource.snapshot);
   const stale = useSyncExternalStore(resource.subscribe, resource.stale, resource.stale);
   const held = observation.value;
   const [observed, setObserved] = useState<readonly [Resource, number, EditableSettingsState]>(() => [resource, stale, editorShowing(held)]);

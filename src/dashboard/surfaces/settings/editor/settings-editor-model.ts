@@ -13,7 +13,7 @@ import { blurredSettingsPath, type SettingsBlurEvent } from "./settings-autosave
 import { useSettingsClient } from "./settings-client.js";
 import { useDiscardChecking, useSettingsDrafts } from "./settings-editor-drafts.js";
 import { ordinaryCommand, orderedSave, runOrdinarySave, type EditorPorts } from "./settings-editor-save.js";
-import { editorShowing, failureText, INITIAL_READ_UNAVAILABLE, ownsEditorReset, readEditorDocument,
+import { editorShowing, failureText, INITIAL_READ_UNAVAILABLE, readEditorDocument,
   startEditorRead, useEditorObservation, type EditorVisit, visibleEditor, type EditableSettingsState } from "./settings-editor-reads.js";
 export type { SettingsSaveState } from "./settings-attempt-model.js";
 export type { EditableSettingsState } from "./settings-editor-reads.js";
@@ -26,17 +26,14 @@ function useRequestLifecycle(client: ReturnType<typeof useSettingsClient>, bindi
   const request = useMemo<object>(() => [client, scope, actorId, descriptorFingerprint], [client, scope, actorId, descriptorFingerprint]);
   const generation = useRef<object | undefined>(undefined);
   generation.current = request;
-  const visitRead = useRef<AbortController | undefined>(undefined);
   useEffect(() => {
     generation.current = request;
-    const controller = new AbortController();
-    visitRead.current = controller;
     return () => {
       if (generation.current === request) generation.current = undefined;
-      controller.abort();
     };
   }, [request]);
-  return [request, generation, visitRead] as const;
+  const isLive = useCallback(() => generation.current === request, [request]);
+  return [request, isLive] as const;
 }
 const noRows = (): (() => void) => () => undefined;
 function useStreamedRows(binding: Binding) {
@@ -66,34 +63,37 @@ function acceptNewer(row: EditableSettingsWire | undefined, shown: EditableSetti
 }
 function useEditorReads(input: EditorInput, binding: Binding, setCredentialsUncertain: (uncertain: boolean) => void) {
   const client = useSettingsClient();
-  const [request, generation, visitRead] = useRequestLifecycle(client, binding, input);
-  const [resource, observed, held, stale, shownEditor, setEditor] = useEditorObservation(client, input, request);
+  const [request, isLive] = useRequestLifecycle(client, binding, input);
+  const [resource, observed, held, stale, shownEditor, setEditor] = useEditorObservation(client, input, request, isLive);
   const [reportedProblem, setReadProblem] = useState<string>();
   const acceptedRequest = useRef<object | undefined>(undefined);
   const [streamed, rowAt, heldRow] = useStreamedRows(binding);
   const streamUnavailable = streamed?.unavailable === true;
   const editor = useMemo(() => withStreamFailure(streamUnavailable, shownEditor), [streamUnavailable, shownEditor]);
-  const isLive = useCallback(() => generation.current === request, [generation, request]);
-  const accept = useCallback((document: EditableSettingsWire, clearProblem = true): void => {
-    acceptedRequest.current = generation.current;
-    document = keepNewerProtected(document, resource.snapshot().value);
-    resource.accept(document);
+  const show = useCallback((document: EditableSettingsWire, clearProblem = true): void => {
+    acceptedRequest.current = request;
     setEditor(editorShowing(document));
     if (clearProblem) setReadProblem(undefined);
-  }, [generation, resource, setEditor]);
+  }, [request, setEditor]);
+  const accept = useCallback((document: EditableSettingsWire, clearProblem = true): void => {
+    const latest = keepNewerProtected(document, resource.snapshot().value);
+    resource.accept(latest);
+    show(latest, clearProblem);
+  }, [resource, show]);
   const refresh = useCallback(async (publish = true, signal?: AbortSignal, reset?: number): Promise<EditableSettingsWire> => {
+    if (publish && !isLive()) throw new SettingsReadSuperseded();
     try {
-      const document = await readEditorDocument(client, resource, { publish, signal: publish ? visitRead.current?.signal : signal, reset });
-      if (reset !== undefined && !ownsEditorReset(resource, reset, document)) throw new SettingsReadSuperseded();
+      const document = await readEditorDocument(client, resource, { publish, signal, reset });
+      if (publish && (!isLive() || resource.snapshot().value !== document)) throw new SettingsReadSuperseded();
       if (isLive() && document.protectedSettings.state === "available") setCredentialsUncertain(false);
-      if (publish && isLive()) accept(document);
+      if (publish) show(document);
       return document;
     } catch (error) {
-      if (error instanceof SettingsReadSuperseded || reset !== undefined && resource.stale() !== reset) throw error;
+      if (error instanceof SettingsReadSuperseded || publish && resource.snapshot().error !== error) throw error;
       if (publish && isLive()) setReadProblem(failureText("SETTINGS_REFRESH_UNAVAILABLE"));
       throw new Error("settings-read-unavailable", { cause: error });
     }
-  }, [client, resource, visitRead, isLive, accept, setCredentialsUncertain]);
+  }, [client, resource, isLive, show, setCredentialsUncertain]);
   const previous = useRef<EditorVisit | undefined>(undefined);
   useEffect(() => startEditorRead(resource, { refresh, stale }, previous, setEditor), [resource, stale, refresh, setEditor]);
   const keepProtected = useCallback((document: EditableSettingsWire) => keepNewerProtected(document, resource.snapshot().value), [resource]);
