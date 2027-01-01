@@ -2,6 +2,8 @@ import { appendFileSync, existsSync, readFileSync, writeFileSync } from "node:fs
 import { join } from "node:path";
 import { pathToFileURL } from "node:url";
 import { z } from "zod";
+import { RuntimeCustodyUncertainError } from "../../../../src/backend/storage/maintenance/startup-person-stores.js";
+import { AuthoritySourceClosureUnprovedError } from "../../../../src/backend/storage/source-closure.js";
 import { testProcessImport } from "../../compiled-process.js";
 
 const WitnessStopOrigin = z.enum(["witness-write-admission-release-unproved", "witness-write-exit-code-1", "health-observation-stopped"]);
@@ -25,9 +27,37 @@ installWitnessAdmissionTrace(${JSON.stringify(directory)}, ${JSON.stringify(exit
   return pathToFileURL(loader).href;
 }
 
-export function recordWitnessStop(directory: string, causes: readonly { origin: string }[]): void {
-  const origins = causes.filter(({ origin }) => WitnessStopOrigin.safeParse(origin).success).map(({ origin }) => origin);
-  appendFileSync(join(directory, "witness-admission-trace"), ["parent-stop-refused", ...origins, ""].join("\n"), { mode: 0o600 });
+function matchesError(error: unknown, message: string): error is Error {
+  return error instanceof Error && error.constructor === Error && error.message === message;
+}
+
+function matchesAdmissionExit(error: unknown): boolean {
+  if (!matchesError(error, "witness-write-admission-exited")) return false;
+  const exit: unknown = error.cause;
+  return matchesError(exit, "witness-write-exit-code-1") && exit.cause === undefined
+    && "code" in exit && exit.code === "WITNESS_WRITE_EXIT_CODE_1";
+}
+
+export function isWitnessAdmissionRefusal(error: unknown): boolean {
+  if (!(error instanceof RuntimeCustodyUncertainError)) return false;
+  const visited = new Set<RuntimeCustodyUncertainError>();
+  let current: unknown = error;
+  while (current instanceof RuntimeCustodyUncertainError) {
+    const failures: readonly unknown[] = current.errors;
+    if (visited.has(current) || failures.length !== 1 || current.cause !== failures[0]) return false;
+    visited.add(current);
+    current = failures[0];
+  }
+  if (!(current instanceof AuthoritySourceClosureUnprovedError)) return false;
+  const failures: readonly unknown[] = current.errors;
+  const [release, exit, stopped] = failures;
+  return failures.length === 3 && current.cause === release
+    && matchesError(release, "witness-write-admission-release-unproved") && release.cause === undefined
+    && matchesAdmissionExit(exit) && matchesError(stopped, "health-observation-stopped") && stopped.cause === undefined;
+}
+
+export function recordWitnessStop(directory: string): void {
+  appendFileSync(join(directory, "witness-admission-trace"), ["parent-stop-refused", ...WitnessStopOrigin.options, ""].join("\n"), { mode: 0o600 });
 }
 
 export function readWitnessAdmissionTrace(directory: string): z.output<typeof TraceEvent>[] {

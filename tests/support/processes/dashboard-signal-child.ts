@@ -24,7 +24,7 @@ import { capturedInstantClock, systemClock } from "../../../src/rules/time/clock
 import { healthyRuntimePreflightRunners } from "../fixtures/preflight-seams.js";
 import { fixtureWorkerLaunch } from "../helpers/backend/dashboard-child-world.js";
 import { scriptedWorkerSpawner } from "../helpers/backend/fake-worker-port.js";
-import { recordWitnessStop } from "../helpers/backend/witness-admission-trace.js";
+import { isWitnessAdmissionRefusal, recordWitnessStop } from "../helpers/backend/witness-admission-trace.js";
 
 const [workspace, barrier, fault, capturedAt] = process.argv.slice(2);
 if (workspace === undefined || barrier === undefined) throw new Error("dashboard-signal-child requires <workspace> <barrier>");
@@ -208,10 +208,10 @@ try {
         process.stdout.write("UNCLAIMED FIXTURE WORKER\n");
         return child;
       } : observeStop } }) }).catch((error: unknown) => {
-    if (fault === "witness-admission-silent" && error instanceof RuntimeCustodyUncertainError) {
+    if (fault === "witness-admission-silent" && isWitnessAdmissionRefusal(error)) {
       admission.assertLive();
       lifetime.assertHeld();
-      recordWitnessStop(barrier, dashboardStopCauses(error));
+      recordWitnessStop(barrier);
       process.exitCode = 1;
       return;
     }
