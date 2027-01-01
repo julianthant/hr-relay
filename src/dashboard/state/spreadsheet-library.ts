@@ -18,6 +18,7 @@ type LibrarySnapshot = { files: readonly RegisteredSpreadsheet[]; loading: boole
   catalogLoading: boolean; catalogRefreshing: boolean; catalogError: string; catalogReadFailed: boolean;
   pendingLibraries: readonly string[]; pendingTypes: readonly WorkbookType[] };
 export type CatalogRead = { state: 'ready'; catalog: readonly WorkbookLibraryEntry[] } | { state: 'failed'; error: unknown };
+export type CatalogFetch = { result: Promise<CatalogRead>; retain: () => void };
 export type CatalogRefresh = CatalogRead & { readonly types: readonly WorkbookType[] | undefined };
 export type OriginStatus = 'Attached' | 'Generated' | 'Updated';
 
@@ -42,7 +43,7 @@ export interface SpreadsheetLibrary {
   pendingOpen?: WorkbookRead<void> & { id: string | null; interrupt?: AbortController };
   catalogRequest: number;
   pendingCatalog?: WorkbookRead<CatalogRefresh | undefined>;
-  catalogRead?: Promise<CatalogRead>;
+  catalogRead?: CatalogFetch;
 }
 
 const UNREAD: LibrarySnapshot = { files: [], loading: true, refreshing: false, openError: '', error: '', catalog: [], types: [], typesError: '',

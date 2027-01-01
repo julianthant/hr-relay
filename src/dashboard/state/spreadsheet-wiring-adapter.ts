@@ -113,7 +113,7 @@ export function useSpreadsheetWiringAdapter(enabled: boolean, selectedId: string
     if (enabled && showCatalog) return readForView(pauseWhenHidden, adapter.loadCatalog);
   }, [adapter, enabled, showCatalog, authority, pauseWhenHidden]);
   useEffect(() => {
-    if (enabled && (selectedId !== null || !pauseWhenHidden)) return readForView(pauseWhenHidden, view => adapter.open(selectedId, view));
+    if (enabled && selectedId !== null) return readForView(pauseWhenHidden, view => adapter.open(selectedId, view));
   }, [adapter, enabled, selectedId, authority, pauseWhenHidden]);
   return { ...snapshot, adapter, key: selectedId === null ? null : adapter.key(selectedId), draft: adapter.draft(selectedId) };
 }

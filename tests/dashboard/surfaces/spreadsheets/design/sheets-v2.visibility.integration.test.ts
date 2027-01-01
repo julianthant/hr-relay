@@ -3,16 +3,19 @@ import assert from 'node:assert/strict';
 import { act, createElement } from 'react';
 import { createRoot } from 'react-dom/client';
 import { afterEach, it, vi } from 'vitest';
-import { createDashboardClient } from '../../../../../src/dashboard/client/index.js';
+import { createDashboardClient, type DashboardClient } from '../../../../../src/dashboard/client/index.js';
 import { ToastProvider, TooltipProvider } from '../../../../../src/dashboard/ds/ui.js';
 import { DashboardAccessContext } from '../../../../../src/dashboard/state/client-context-model.js';
 import { DashboardClientProvider } from '../../../../../src/dashboard/state/client-context.js';
+import { useLibrarySheets } from '../../../../../src/dashboard/state/search-wiring-adapter.js';
+import { useSpreadsheetWiringAdapter } from '../../../../../src/dashboard/state/spreadsheet-wiring-adapter.js';
 import { SheetsV2 } from '../../../../../src/dashboard/surfaces/spreadsheets/design/sheets-v2.js';
 import { disposeHttpRouteHarness, harness } from '../../../../support/helpers/backend/http-route-harness.js';
 
 afterEach(disposeHttpRouteHarness);
 
 const BASE = '/api/v1/workbooks';
+const CATALOG = `${BASE}/catalog`;
 const catalogReads = ['list', 'catalog', 'compatibility', 'types'].map(route => `${BASE}/${route}`).sort();
 const headings = (host: HTMLElement) => [...host.querySelectorAll('h1')].map(node => node.textContent);
 const heading = (host: HTMLElement, name: string) => assert.ok(headings(host).includes(name));
@@ -42,38 +45,50 @@ type Request = { path: string; method: string; signal?: AbortSignal | null };
 async function visibilityTransport() {
   const { app, database } = await harness();
   const sent: Request[] = [];
-  let gate: { path?: string; wait: Promise<void>; served: Request[] } | undefined;
+  const gates = new Map<string | undefined, { failure?: boolean; wait: Promise<void>; served: Request[] }>();
   const client = createDashboardClient({ baseUrl: 'http://localhost', fetchImpl: async (url, init) => {
     const { pathname: path } = new URL(url);
     const method = init?.method ?? 'GET';
     const request = { path, method, signal: init?.signal };
     sent.push(request);
-    const held = gate && (gate.path === undefined || gate.path === path) ? gate : undefined;
+    const held = gates.get(path) ?? gates.get(undefined);
     const response = await app.request(url, { ...init,
       signal: undefined, headers: { ...Object.fromEntries(new Headers(init?.headers)), host: 'localhost', origin: 'http://localhost' },
     });
     await held?.wait;
     held?.served.push(request);
-    return response;
+    return held?.failure ? Response.json({ state: 'error' }, { status: 500 }) : response;
   } });
   const first = await client.workbookCreate(workbook('First fixture.xlsx', 'First sample row'));
   const second = await client.workbookCreate(workbook('Second fixture.xlsx', 'Second sample row'));
   sent.length = 0;
-  return { client, sent, first, second, stored: () => database.authority.workbooks.read(first.libraryId), hold(path?: string) {
-    assert.equal(gate, undefined);
+  return { client, sent, first, second, stored: () => database.authority.workbooks.read(first.libraryId), hold(this: void, path?: string, failure?: boolean) {
+    assert.equal(gates.has(path), false);
     const held = Promise.withResolvers<void>();
-    const heldGate = { path, wait: held.promise, served: [] as Request[] };
-    gate = heldGate;
+    const heldGate = { failure, wait: held.promise, served: [] as Request[] };
+    gates.set(path, heldGate);
     return {
       served: heldGate.served,
-      detach: () => { if (gate === heldGate) gate = undefined; },
+      detach: () => { if (gates.get(path) === heldGate) gates.delete(path); },
       release: () => act(async () => { held.resolve(); await held.promise; }),
     };
   } };
 }
 
+function PaletteFiles({ client }: { client: DashboardClient }) {
+  const { sheets, unavailable } = useLibrarySheets(client, true);
+  return createElement('output', { 'aria-label': 'Search spreadsheets' }, unavailable ?? sheets.map(sheet => sheet.name).join(', '));
+}
+
+function StartWorkbookDemand() {
+  useSpreadsheetWiringAdapter(true, null, { showCatalog: true, loadList: false });
+  return null;
+}
+
+type MountedSheets = (shown: boolean, search?: boolean, start?: boolean) => Promise<void>;
+
 async function withSpreadsheetView(run: (world: Awaited<ReturnType<typeof visibilityTransport>> & {
-  host: HTMLElement; mount: (shown: boolean) => Promise<void>; show: ReturnType<typeof visibilityControl>['show'];
+  host: HTMLElement; mount: MountedSheets; show: ReturnType<typeof visibilityControl>['show'];
 }) => Promise<void>) {
   const transport = await visibilityTransport();
   using visibility = visibilityControl();
@@ -81,9 +96,11 @@ async function withSpreadsheetView(run: (world: Awaited<ReturnType<typeof visibi
   vi.stubGlobal('ResizeObserver', class { observe() {} unobserve() {} disconnect() {} });
   const host = document.body.appendChild(document.createElement('div'));
   const root = createRoot(host);
-  const mount = (shown: boolean) => act(async () => {
+  const mount: MountedSheets = (shown, search, start) => act(async () => {
     const children = createElement(DashboardAccessContext.Provider, { value: 'installed' }, createElement(ToastProvider, null,
-      createElement(TooltipProvider, null, shown ? createElement(SheetsV2) : null)));
+      createElement(TooltipProvider, null, shown ? createElement(SheetsV2) : null),
+      search ? createElement(PaletteFiles, { client: transport.client }) : null,
+      start ? createElement(StartWorkbookDemand) : null));
     root.render(createElement(DashboardClientProvider, { client: transport.client, children }));
   });
   try { await run({ ...transport, host, mount, show: visibility.show }); }
@@ -221,4 +238,92 @@ it('finishes the mapping save readback started by Set up columns while the docum
     await show('visible');
     assert.equal(sent.length, start + 5);
     assert.equal(stored()?.version, first.version + 1);
+  }));
+
+const palette = (host: HTMLElement) => host.querySelector('output[aria-label="Search spreadsheets"]')?.textContent ?? '';
+
+it.each([
+  { first: 'Settings', settledFirst: 'catalog' },
+  { first: 'Search', settledFirst: 'compatibility' },
+])('shares one catalog when $first opens first and $settledFirst answers first', ({ first: firstOwner, settledFirst }) =>
+  withSpreadsheetView(async ({ host, sent, first, mount, show, hold }) => {
+    await show('visible');
+    const catalog = hold(CATALOG), compatibility = hold(`${BASE}/compatibility`);
+    await mount(firstOwner === 'Settings', firstOwner === 'Search');
+    await mount(true, true);
+    assert.deepEqual(sent.map(request => request.path).sort(), catalogReads);
+    if (settledFirst === 'catalog') {
+      await catalog.release();
+      await vi.waitFor(() => assert.match(palette(host), /First fixture\.xlsx/u));
+      assert.equal(row(host, first.workbook.name), null);
+    } else {
+      await compatibility.release();
+      assert.equal(row(host, first.workbook.name), null);
+      assert.equal(palette(host), '');
+    }
+    await catalog.release();
+    await compatibility.release();
+    await vi.waitFor(() => {
+      assert.ok(row(host, first.workbook.name));
+      assert.match(palette(host), /First fixture\.xlsx/u);
+    });
+    assert.deepEqual(sent.map(request => request.path).sort(), catalogReads);
+    assert.equal(host.querySelector('section[aria-label="Spreadsheets"] [role="alert"]'), null);
+  }));
+
+it('keeps the catalog read for Search when Settings leaves', () =>
+  withSpreadsheetView(async ({ host, sent, first, mount, show, hold }) => {
+    await show('visible');
+    const catalog = hold(CATALOG);
+    await mount(true);
+    await mount(true, true);
+    const catalogRequests = sent.filter(request => request.path === CATALOG);
+    assert.equal(catalogRequests.length, 1);
+    await mount(false, true);
+    assert.equal(catalogRequests[0]?.signal?.aborted, false);
+    catalog.detach();
+    await catalog.release();
+    await vi.waitFor(() => assert.match(palette(host), /First fixture\.xlsx/u));
+    await mount(true, true);
+    await vi.waitFor(() => assert.ok(row(host, first.workbook.name)));
+    assert.equal(sent.filter(request => request.path === CATALOG).length, 1);
+  }));
+
+it('shares a real catalog failure and retries with a matching catalog and compatibility', () =>
+  withSpreadsheetView(async ({ host, sent, first, mount, show, hold }) => {
+    await show('visible');
+    const unavailable = hold(CATALOG, true);
+    await mount(true);
+    await mount(true, true);
+    assert.equal(sent.filter(request => request.path === CATALOG).length, 1);
+    unavailable.detach();
+    await unavailable.release();
+    await vi.waitFor(() => {
+      assert.ok(button(host, 'Retry'));
+      assert.match(palette(host), /unavailable/iu);
+    });
+    assert.equal(row(host, first.workbook.name), null);
+    await click(button(host, 'Retry'));
+    await vi.waitFor(() => {
+      assert.ok(row(host, first.workbook.name));
+      assert.match(palette(host), /First fixture\.xlsx/u);
+    });
+    assert.equal(sent.filter(request => request.path === CATALOG).length, 2);
+    assert.equal(button(host, 'Retry'), undefined);
+  }));
+
+it('keeps the selected preview while Start joins for workbook compatibility', () =>
+  withSpreadsheetView(async ({ host, sent, first, mount, show, hold }) => {
+    await show('visible');
+    await mount(true);
+    await vi.waitFor(() => assert.ok(row(host, first.workbook.name)));
+    const path = `${BASE}/${first.libraryId}`, opening = hold(path);
+    await click(row(host, first.workbook.name));
+    await mount(true, false, true);
+    assert.equal(sent.filter(request => request.path === path).length, 1);
+    assert.equal(sent.at(-1)?.signal?.aborted, false);
+    opening.detach();
+    await opening.release();
+    await vi.waitFor(() => assert.match(preview(host)?.textContent ?? '', /First sample row/u));
+    assert.equal(sent.filter(request => request.path === path).length, 1);
   }));
