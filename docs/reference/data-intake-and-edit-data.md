@@ -381,7 +381,7 @@ selected library version before binding the immutable snapshot. Process EID uses
 Name while requiring Lived Name, Transaction Number and Employee ID. Its source order is the
 captured data-row order. Confirmation recaptures the same required and optional mappings at the
 planned revision. Each row retains the digest of its complete captured worksheet. Process EID
-accepts up to 6,665 data rows across all selected worksheets, including skipped rows. The 15
+accepts up to 6,249 data rows across all selected worksheets, including skipped rows. The 16
 result columns and header must fit within 100,000 cells. Split larger rosters before starting.
 
 A browser selection carries the library ID, worksheet ID and current content revision. Workflows

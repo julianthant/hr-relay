@@ -1,3 +1,4 @@
+import { ERROR_CATALOG } from "../../../src/models/failures/error-catalog.js";
 import { randomUUID } from "node:crypto";
 import { createStartPlanService } from "../../../src/backend/runs/commands/start-plan-service.js";
 import { LOCAL_OPERATOR_ACTOR_ID } from "../../../src/rules/identity/ids.js";
@@ -129,6 +130,7 @@ it("withholds the published ID when the hire name proves only one token", async 
   assert.ok(result.workbook && "libraryId" in result.workbook);
   const row = f.database.authority.workbooks.read(result.workbook.libraryId)?.workbook.sheets[0].rows[1];
   assert.equal(row?.cells[12].value, "");
+  assert.equal(row?.cells[15].value, ERROR_CATALOG.PROCESS_EID_NAME_MISMATCH.text);
   assert.equal(f.reads(), 1);
 });
 
@@ -188,6 +190,8 @@ it("publishes a new immutable results workbook after a member retry", async () =
   }))));
   assert.ok(after.workbook && before.workbook && "libraryId" in after.workbook && "libraryId" in before.workbook);
   assert.notEqual(after.workbook.libraryId, before.workbook.libraryId);
+  assert.equal(f.database.authority.workbooks.read(before.workbook.libraryId)?.workbook.sheets[0].rows[1].cells[15].value,
+    ERROR_CATALOG.PROCESS_EID_TRANSACTION_UNREADABLE.text);
   assert.equal(f.database.authority.workbooks.read(before.workbook.libraryId)?.workbook.sheets[0].rows[1].cells[12].value, "");
   assert.equal(f.database.authority.workbooks.read(after.workbook.libraryId)?.workbook.sheets[0].rows[1].cells[12].value, "10000001");
   const published = f.database.authority.workbooks.list().length;
@@ -206,6 +210,8 @@ it("publishes the independent row while refusing repeated transactions before lo
     ["First Sample", "T009000002", ""],
     [processEidRow.livedName, processEidRow.transactionNumber, ""],
     ["Second Sample", "T009000002", ""],
+    ["", "T009000003", ""],
+    ["Another Person", "invalid", ""],
   ]);
   const run = f.start({ source: "roster" }, [{ ...sheet, typeId: PROCESS_EID_ROSTER_TYPE }]);
   let settled = await f.execute(run);
@@ -217,5 +223,21 @@ it("publishes the independent row while refusing repeated transactions before lo
   assert.equal(f.reads(), 1);
   assert.ok(result.workbook && "libraryId" in result.workbook);
   const rows = f.database.authority.workbooks.read(result.workbook.libraryId)?.workbook.sheets[0].rows;
-  assert.deepEqual(rows?.slice(1).map(row => row.cells[12].value), ["", "10000001", ""]);
+  assert.deepEqual(rows?.slice(1).map(row => row.cells[12].value), ["", "10000001", "", "", ""]);
+  assert.deepEqual(rows?.slice(1).map(row => row.cells[15].value), [
+    ERROR_CATALOG.PROCESS_EID_ROSTER_CONFLICT.text, "", ERROR_CATALOG.PROCESS_EID_ROSTER_CONFLICT.text,
+    ERROR_CATALOG.PROCESS_EID_MISSING_NAME.text, ERROR_CATALOG.PROCESS_EID_INVALID_TRANSACTION.text,
+  ]);
+});
+
+it("publishes a blank ID and a review reason for a similar transaction name", async () => {
+  const f = await fixture("Jordyn Sampleworker");
+  const run = f.start({ source: "roster" }, [f.sheet]);
+  await f.execute(run);
+  const result = ProcessEidResult.parse(f.database.authority.runResults.get(run.envelope.runId)?.result.value);
+  assert.ok(result.workbook && "libraryId" in result.workbook);
+  const cells = f.database.authority.workbooks.read(result.workbook.libraryId)?.workbook.sheets[0].rows[1].cells;
+  assert.equal(cells?.[10].value, "similar");
+  assert.equal(cells?.[12].value, "");
+  assert.equal(cells?.[15].value, ERROR_CATALOG.PROCESS_EID_NAME_SIMILAR.text);
 });

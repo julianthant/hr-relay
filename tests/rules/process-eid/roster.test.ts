@@ -10,8 +10,8 @@ describe("Process EID captured roster rows", () => {
     expect(result.skipped[0]).toMatchObject({ rowId: "assigned-row", reason: "assigned-id" });
   });
   it("bounds duplicate evidence while retaining the independent transaction", () => {
-    const { rows } = bindProcessEidRoster([processEidReference({ repeated: 6664 })]);
-    expect(rows).toHaveLength(6665);
+    const { rows } = bindProcessEidRoster([processEidReference({ repeated: 6248 })]);
+    expect(rows).toHaveLength(6249);
     expect(rows[0].conflictRows).toEqual([]);
     expect(rows.slice(1).every(row => row.conflictRows.length === 1 && row.conflictRows[0] === (row.sourceOrder === 2 ? 3 : 2))).toBe(true);
   });
@@ -26,11 +26,11 @@ describe("Process EID captured roster rows", () => {
       expect(result.skipped[0].sourceDigest).toBe(expected);
     } finally { hash.mockRestore(); }
   });
-  it("admits 6665 data rows and refuses 6666 including skipped rows and the header", () => {
-    const roster = bindProcessEidRoster([processEidReference({ skipped: 6664 })]);
-    expect(roster.skipped).toHaveLength(6664);
+  it("admits 6249 data rows and refuses 6250 including skipped rows and the header", () => {
+    const roster = bindProcessEidRoster([processEidReference({ skipped: 6248 })]);
+    expect(roster.skipped).toHaveLength(6248);
     expect(roster.rows).toHaveLength(1);
-    expect(() => bindProcessEidRoster([processEidReference({ skipped: 6665 })])).toThrow(/results workbook/u);
+    expect(() => bindProcessEidRoster([processEidReference({ skipped: 6249 })])).toThrow(/results workbook/u);
   });
   it("accepts a roster without optional Legal Name mapping", () => {
     const result = bindProcessEidRoster([processEidReference({ legal: false })]);
@@ -42,4 +42,10 @@ describe("Process EID captured roster rows", () => {
     const source = processEidReference();
     expect(() => bindProcessEidRoster([source, source])).toThrow(/repeats a captured source/u);
   });
+});
+
+it("keeps an eligible row when the preceding transaction has no name", () => {
+  const roster = bindProcessEidRoster([processEidReference({ legal: false, livedName: "", repeated: 1 })]);
+  expect(roster.skipped).toMatchObject([{ sourceOrder: 1, reason: "missing-name" }]);
+  expect(roster.rows).toMatchObject([{ sourceOrder: 2, transactionNumber: "T009000002" }]);
 });

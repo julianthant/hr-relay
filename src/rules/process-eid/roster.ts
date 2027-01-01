@@ -66,7 +66,10 @@ export function bindProcessEidRoster(bounds: readonly SchemaBoundCanonicalValue[
       continue;
     }
     const livedName = text(row.values.livedName) || text(row.values.fullName), legalName = text(row.values.fullName);
-    if (!livedName) throw new Error("Process EID roster transaction has no lived or legal name");
+    if (!livedName) {
+      skipped.push({ ...row.binding, reason: "missing-name" });
+      continue;
+    }
     const positions = transactions.get(transactionNumber);
     if (!positions) throw new Error("Process EID transaction is missing from the roster index");
     const conflict = positions[0] === index + 1 ? positions[1] : positions[0];

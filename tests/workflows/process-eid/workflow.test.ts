@@ -1,3 +1,4 @@
+import { ERROR_CATALOG } from "../../../src/models/failures/error-catalog.js";
 import { WorkflowCodeSchema } from "../../../src/models/workflow/presentation.js";
 import { ReadWorkbookResult } from "../../../src/models/processing/workbooks/read-result.js";
 import { ProcessEidResult } from "../../../src/models/workflows/process-eid/result.js";
@@ -80,6 +81,13 @@ it("publishes a separate result workbook with no ID for failed rows and preserve
   if ("kind" in withheld) throw new Error("Source roster must never be patched");
   expect(withheld.table.rows[1].values).not.toContain("10000001");
   expect(withheld.table.rows[1].values).toContain("failed");
+  expect(withheld.table.rows[0].values[15]).toBe(ERROR_CATALOG.PROCESS_EID_ALREADY_ASSIGNED.text);
+  const cancelled = ProcessEidResult.shape.members.parse([{ state: "cancelled", runId: failed[0].runId, itemId: failed[0].itemId,
+    cancelledBy: "operator", reason: "synthetic cancellation" }]);
+  const stopped = ReadWorkbookResult.input.parse(publish.bind({ input, outputs: { "read-roster": roster, members: cancelled } }));
+  if ("kind" in stopped) throw new Error("Source roster must never be patched");
+  expect(stopped.table.rows[1].values[12]).toBe("");
+  expect(stopped.table.rows[1].values[15]).toBe(ERROR_CATALOG.PROCESS_EID_CANCELLED.text);
 });
 
 it.each([

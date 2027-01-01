@@ -432,6 +432,12 @@ never patches a source workbook. A hidden `process-eid-results` child binds the 
 A recovered member produces a fresh publication child and workbook while preserving the earlier
 workbook. Retry retains successful upstream reads. Restart reads a changed transaction again.
 
+Only an exact transaction and exact name tokens against either roster spelling can supply an ID.
+The shorter spelling must contain at least two tokens and match a separate occurrence of each
+token in the longer spelling, in any order. A hyphenated or apostrophized name counts as one token.
+Rows without either name skip lookup. Similar and different names remain unresolved. The Reason
+column explains every blank ID without changing the source worksheet.
+
 Process EID refuses pre-existing no-match, detail or grid evidence before submitting the search.
 It accepts an explicit no-match banner only when processing made the search form unavailable
 and the plain search form returns with the requested transaction number. An unproven banner
