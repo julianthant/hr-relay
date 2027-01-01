@@ -1,6 +1,11 @@
 import { createTrustRunReader } from "../../../../../src/backend/runs/trust/canonical-reader.js";
 import { pushedRunPanel } from "../../../../../src/backend/runs/queries/run-detail-reads.js";
-import { DAY, makeWorld } from "../../../../support/helpers/backend/dashboard-harness.js";
+import { DAY, makeWorld, traceOf, uuidOf } from "../../../../support/helpers/backend/dashboard-harness.js";
+import { TargetNotFoundError } from "../../../../../src/backend/runs/commands/refusals.js";
+import { createNoteTimelineWriter } from "../../../../../src/backend/storage/events/note-timeline-writer.js";
+import type { TimelineEventRecord } from "../../../../../src/models/events/timeline.js";
+import { RunIdSchema } from "../../../../../src/rules/identity/ids.js";
+import { changeOf, manualTimers, panelOf, panelRevisions } from "./dashboard-stream.panel-reader.js";
 import { DashboardReadModelError } from "../../../../../src/backend/storage/sqlite/authority-errors.js";
 import { createReadModel } from "../../../../../src/backend/storage/sqlite/read-model/read-model.js";
 import type { ModelFrame } from "../../../../../src/backend/storage/sqlite/read-model/model-protocol.js";
@@ -241,6 +246,52 @@ it.each([false, true])("won't release an overflow reset during rebuild (overflow
     emit(live);
     const reset = await waiting;
     assert.ok(reset?.type === "reset-required" && reset.reason === "generation-changed");
+  } finally {
+    hub.close();
+    await world.dispose();
+  }
+});
+
+
+it("recovers a pushed panel and a missing note target through the pinned model without a panel lane read", async () => {
+  const world = await makeWorld();
+  const run = RunIdSchema.parse(uuidOf(1));
+  const { emit, live, stream } = syntheticModel(world.projection.position());
+  const timers = manualTimers();
+  emit(live);
+  let committedNotes: ((records: readonly TimelineEventRecord[]) => void) | undefined;
+  const read = vi.fn(async () => panelOf(run, 1));
+  const panel = vi.fn(async () => panelOf(run, 2)).mockRejectedValueOnce(new DashboardReadModelError());
+  const hub = createDashboardStreamHub({ projection: world.projection, schedule: timers.schedule,
+    backfillGaps: { detected: () => assert.fail("unexpected gap") }, modelStream: { ...stream, panel },
+    runPanels: { read, describeRefusal: failureStatus, committedNotes: {
+      subscribe(listener) { committedNotes = listener; return () => { committedNotes = undefined; }; },
+      project() { throw new TargetNotFoundError(); },
+    } } });
+  try {
+    const connection = await hub.connect({ day: DAY, run });
+    const snapshot = connection.initial.find(message => message.type === "snapshot") ?? await connection.next();
+    assert.ok(snapshot?.type === "snapshot");
+    assert.deepEqual(panelRevisions(snapshot.rows), [1]);
+    if (!connection.initial.some(message => message.type === "health")) assert.equal((await connection.next())?.type, "health");
+    read.mockClear();
+    const frame = { ...live, seq: live.seq + 1, views: [{ key: `run-panel:${run}` as const, body: "pinned-panel", pinned: true }] };
+    emit(frame);
+    const refused = changeOf(await connection.next());
+    assert.deepEqual(panelRevisions(refused.rows), ["DASHBOARD_READ_MODEL_UNAVAILABLE"]);
+    assert.deepEqual(timers.timers.filter(timer => !timer.cancelled).map(timer => timer.delayMs), [5_000]);
+    timers.fireOldest();
+    assert.deepEqual(panelRevisions(changeOf(await connection.next()).rows), [2]);
+
+    const noteWriter = createNoteTimelineWriter({ repository: world.timeline, clock: world.clock });
+    noteWriter.emitNote({ workflow: "person-lookup", level: "step", message: "Fixture note",
+      address: { runId: run, traceId: traceOf(1), attempt: 1, spanPath: traceOf(1) } });
+    const note = world.timeline.page({ runId: run }).findLast(entry => entry.payload.kind === "note");
+    assert.ok(note !== undefined && committedNotes !== undefined);
+    committedNotes([note]);
+    assert.deepEqual(panelRevisions(changeOf(await connection.next()).rows), [2]);
+    assert.equal(panel.mock.calls.length, 3);
+    assert.equal(read.mock.calls.length, 0);
   } finally {
     hub.close();
     await world.dispose();
