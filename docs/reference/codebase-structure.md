@@ -215,6 +215,8 @@ checks the finite predecessor backup admission and records browser closure again
 `storage/admission/stopped-store-witness.ts` checks protected rows and coordinates the witness lock. Its layout writer and the SQLite activation owner use `storage/admission/issued-layout-access.ts` to read only activation and files through the reader bound during admission issuance. Every read checks issued identity and liveness before the private admission owner checks profile scope and the current parent claim, without adding admission facet members or a runtime import back to layout maintenance.
 `storage/admission/store-witness-files.ts` authenticates signed records, resolves private witness paths and keys, and checks enrollment markers.
 The startup-repair integration test owns the native SQLite factory and forced close used by `tests/support/fixtures/storage/projection-witness.ts`.
+`tests/support/fixtures/storage/authority-witness-settlement.ts` shares the protected save read counts and full digest checks across restore and restart cases.
+`tests/backend/app/composition/storage-compose.layout-witness.ts` checks the handoff of a settled witness lock from layout preflight to ordinary startup.
 `storage/maintenance/fixed-layout-claims.ts` issues stopped layout claims. `fixed-layout-witness.ts` binds each original publication to its recorded files.
 `storage/maintenance/startup-layout-activation.ts` compares every planned database with its backup before stopped admission and checks both trees again under custody.
 `layout-conversion.ts` authenticates completed witness conversions.

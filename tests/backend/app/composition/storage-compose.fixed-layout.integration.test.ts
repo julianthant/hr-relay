@@ -1,5 +1,6 @@
-import { deletionCases, logoutCases, changeLayoutLogout, checkPublication, checkSettledWitnessLock, refuseUnsyncedJournal, seedLayoutLogout, movePrefixes, seedMovePrefix, seedBystander } from "./storage-compose.layout-restart.js";
+import { deletionCases, logoutCases, changeLayoutLogout, checkPublication, refuseUnsyncedJournal, seedLayoutLogout, movePrefixes, seedMovePrefix, seedBystander } from "./storage-compose.layout-restart.js";
 import { once } from "node:events";
+import { checkSettledWitnessLock } from "./storage-compose.layout-witness.js";
 import { startOwnedChild } from "../../../support/helpers/owned-child.js";
 import { collideActivation, checkCompletedRestart, damageMovingPlan, damageActivatedLayout, damageLayoutPeer, assertInterruptedLayout,
   legacyLayoutFiles, seedLayoutPredecessor, corruptPrestate, seedInterruptedPin, seedCompletePrefix } from "../../../support/fixtures/storage/fixed-layout-predecessor.js";
@@ -435,7 +436,6 @@ it.each(["moving", "configuring", "settled", "complete stage", "durable complete
 function layoutEvidence(workspace: string, target: string) {
   return [workspace, target].map(root => fixedLayoutEntries(join(root, ".tracker")));
 }
-
 const later = [...deletionCases, "later registry", "later session", "later operation", "later removal", "later continuity", "later conflict"];
 const refusedComplete = ["wrong snapshot", "complete logout", "complete bystander", "complete new peer", "complete backup"];
 it.each([...logoutCases, ...movePrefixes, ...later, ...refusedComplete, "resync moving", "resync configuring", "configuring logout", "committed first", "two legacy", "mixed complete", "missing database", "unusable database", "restore interrupted", "prior lock", "pending lock", "settled lock", "unknown pin",
