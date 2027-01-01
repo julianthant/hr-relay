@@ -3,7 +3,9 @@ import { afterAll, beforeAll, expect, it, vi } from "vitest";
 import { readTransactionEmployeeOnPage } from "../../../../../src/backend/systems/ucpath/driver/transaction-employee-operation.js";
 import * as registry from "../../../../../src/backend/systems/ucpath/driver/registry-locators.js";
 import { UCPATH_SS_SMART_HR_RESULT_TRANSACTION_ID } from "../../../../../src/models/ui/ucpath-transaction-findings.js";
+import { matchEmployeeTask } from "../../../../../src/workflows/process-eid-row/tasks/match-employee.js";
 import { processEidPageHtml } from "../../../../support/fixtures/process-eid-page.js";
+import { processEidContext, processEidRow } from "../../../../support/fixtures/process-eid.js";
 
 let browser: Browser;
 beforeAll(async () => { browser = await chromium.launch({ headless: true }); });
@@ -16,6 +18,22 @@ it.each(["found", "grid", "paged", "delayed", "transient", "pending", "not-found
     expect(result).toMatchObject(mode === "not-found" ? { state: "not-found", transactionNumber: "T009000001" }
       : { state: "found", transactionNumber: "T009000001", ucpathName: "Jordan Sampleworker", emplId: mode === "pending" ? null : "10000001" });
   } finally { await page.close(); }
+});
+it.each([
+  { label: "an invented word break", ucpathName: "Jordan\uFEFFSampleworker", state: "unresolved", emplId: null },
+  { label: "an exact two-token match", ucpathName: "Jordan Sample\uFEFFworker", state: "found", emplId: "10000001" },
+])("ignores U+FEFF in a UCPath hire name for $label", async ({ ucpathName, state, emplId }) => {
+  const page = await browser.newPage();
+  try {
+    const body = processEidPageHtml("found").replace(processEidRow.livedName, ucpathName);
+    await page.route("**/*", route => route.fulfill({ contentType: "text/html", body }));
+    const lookup = await readTransactionEmployeeOnPage(() => {}, page, { transactionNumber: processEidRow.transactionNumber });
+    const input = matchEmployeeTask.contract.input.parse({ row: processEidRow, lookup });
+    const result = await matchEmployeeTask.impl.run({ input, ctx: processEidContext() });
+    expect(result).toMatchObject({ state, emplId });
+  } finally {
+    await page.close();
+  }
 });
 it("waits past a stale no-match banner for the fresh exact detail", async () => {
   const page = await browser.newPage();
