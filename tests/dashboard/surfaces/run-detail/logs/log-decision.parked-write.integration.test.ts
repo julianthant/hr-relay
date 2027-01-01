@@ -257,6 +257,11 @@ describe("a termination whose Submit did not confirm", () => {
     await waitForCancelledCheck(relay, () => relay.termination()?.status === status ? status : undefined, "the original attempt to settle");
     await relay.ends(relay.runId, "cancelled");
     assert.deepEqual(relay.termination(), { task: "ucpath/create-termination", status, tries: 1 });
+    assert.deepEqual(relay.stored.writes(), [
+      { task: "ucpath/delete-pending-terminations", status: "observed-present", tries: 1 },
+      { task: "ucpath/create-termination", status, tries: 1 },
+    ]);
+    assert.equal(relay.stored.writeAttempts().length, 1);
     assert.deepEqual(relay.ucpath.clicks(), FILED_ONCE);
     assert.equal(relay.stored.runs().length, 1);
     await relay.show(relay.runId);

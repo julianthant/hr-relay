@@ -810,6 +810,13 @@ Confirmed-operation history is exempt from ordinary timeline expiry. Authorized 
 
 `createReceiptService` reads immutable terminal result or failure, authenticated checkpoints, intents and attempts, and durable gate results. `deriveRunEvidenceReceipt` validates those authorities against the descriptor before composing a receipt. A settled transaction checkpoint without its required intent or proof schema refuses derivation. A terminal label, browser success message, typed transaction number, or log event alone cannot prove a write.
 
+A live probe can establish that the effect was already present before an attempt. That permanent
+observation has no run ID. When a transaction checkpoint reports this outcome without a run-owned
+intent or an explicit reuse link, the receipt binds the original input, cited checkpoints and gate
+answers to the transaction key. It requires exactly one matching observation for the same workflow,
+item, task and proof. Missing or ambiguous evidence stops the receipt. No write attempt is created.
+
+
 When a run settles a committed write as already present, its checkpoint output digest binds the original intent and confirmation publication IDs. The receipt reader follows that citation to recover the original completion kind after descriptor drift. A historical receipt that needs the citation refuses if it is missing or cannot be authenticated.
 
 An omitted transaction step produces no transaction outcome or write evidence. An operator-asserted transaction number remains an assertion. It cannot be promoted into a claim that this automation submitted it.
