@@ -1,3 +1,6 @@
+import { useMemo, useState } from "react";
+import type { ActivityPopulationRun } from "../../../models/dashboard/activity.js";
+import { activityMedian } from "../../../rules/activity/activity-stats.js";
 import type { ActivityDateRange } from "./activity-model.js";
 import { formatDay, formatDuration, formatMonthDay, formatWeekday } from "../../lib/date-format.js";
 
@@ -10,6 +13,7 @@ export interface AnalyticsData {
   running: number; typicalSeconds: number | null;
   workflows: readonly AnalyticsWorkflow[];
   assistant: { messages: readonly { date: string; count: number }[]; actions: readonly { date: string; proposed: number }[] };
+  bucketTimes?: ReadonlyMap<string | undefined, ReadonlyMap<number, number>>;
 }
 export interface AnalyticsBucket { date: string; label: string; start: string; end: string; step: number; done: number; failed: number; attention: number; seconds: Record<string, number | null> }
 
@@ -26,9 +30,59 @@ export const finished = (counts: { done: number; failed: number; attention: numb
 export const RUNS_CHART_HEIGHT = 160;
 export const SMALL_LINE_HEIGHT = 48;
 export const rowTypicalSeconds = (row: AnalyticsWorkflow): number | null => finished(row) === 0 ? null : row.typicalSeconds;
+type ChartPoint = { index: number; date: string };
+
+export function useRunsInspection(source: AnalyticsData | undefined, workflow: string, { from, to }: ActivityDateRange) {
+  const owner = useMemo(() => ({ source, workflow, from, to }), [source, workflow, from, to]);
+  const [selection, setSelection] = useState<{ owner: typeof owner; point: ChartPoint } | null>(null);
+  return {
+    enabled: source !== undefined,
+    active: source && selection?.owner === owner ? selection.point : null,
+    select: (point: ChartPoint | null) => setSelection(owner.source && point ? { owner, point } : null),
+  };
+}
+
+export type RunsInspection = ReturnType<typeof useRunsInspection>;
+
+const bucketStep = (total: number) => total <= MAX_DAILY_BARS ? 1 : Math.max(7, Math.ceil(total / MAX_BARS));
+
+export function bucketTimes(range: ActivityDateRange, population: readonly ActivityPopulationRun[]) {
+  const step = bucketStep(rangeDays(range));
+  const start = parse(range.from);
+  const groups = new Map<string | undefined, Map<number, number[]>>();
+  for (const run of population) {
+    if (!run.terminal || run.durationMs === null || run.day < range.from || run.day > range.to) continue;
+    const index = Math.floor((parse(run.day) - start) / DAY / step);
+    for (const scope of [undefined, run.workflowId]) {
+      const buckets = groups.get(scope) ?? new Map<number, number[]>();
+      const samples = buckets.get(index) ?? [];
+      samples.push(run.durationMs);
+      buckets.set(index, samples);
+      groups.set(scope, buckets);
+    }
+  }
+  const result = new Map<string | undefined, Map<number, number>>();
+  for (const [scope, buckets] of groups) {
+    const times = new Map<number, number>();
+    for (const [index, samples] of buckets) {
+      const { medianMs } = activityMedian(samples);
+      if (medianMs.state === "present") times.set(index, medianMs.value / 1000);
+    }
+    result.set(scope, times);
+  }
+  return result;
+}
+
+export function inspectedTime(data: AnalyticsData, bucket: AnalyticsBucket, index: number, scope?: string): number | null {
+  if (!finished(bucket)) return null;
+  if (data.bucketTimes) return data.bucketTimes.get(scope)?.get(index) ?? null;
+  const times = Object.values(bucket.seconds);
+  return bucket.start === bucket.end && times.length === 1 ? times[0] : null;
+}
+
 export function analyticsBuckets(range: ActivityDateRange, workflows: readonly AnalyticsWorkflow[]): AnalyticsBucket[] {
   const total = rangeDays(range);
-  const step = total <= MAX_DAILY_BARS ? 1 : Math.max(7, Math.ceil(total / MAX_BARS));
+  const step = bucketStep(total);
   const buckets: AnalyticsBucket[] = [];
   for (let offset = 0; offset < total; offset += step) {
     const start = shiftDate(range.from, offset);

@@ -10,8 +10,8 @@ import { customDatesProblem, useDateRangeChoice } from "../shared/date-range-cho
 import { ChartHeading, SmallLine, StackedBars } from "./analytics-charts.js";
 import { isActivityCalendarDate, type ActivityDateRange } from "./activity-model.js";
 import {
-  analyticsBuckets, analyticsClock, analyticsPeriodLabel, bucketCounts, finished, rowTypicalSeconds, shiftDate,
-  type AnalyticsData, type AnalyticsWorkflow,
+  analyticsBuckets, analyticsClock, analyticsPeriodLabel, bucketCounts, finished, inspectedTime, rowTypicalSeconds, shiftDate,
+  type AnalyticsData, type AnalyticsWorkflow, type RunsInspection,
 } from "./analytics-model.js";
 
 const PRESET_DAYS = [7, 30, 90] as const;
@@ -47,13 +47,13 @@ function WorkflowMenu({ workflow, workflows, onWorkflow, menuRef }: {
   </DropdownMenu>;
 }
 
-function PeriodMenu({ dates, interval }: { dates: ReturnType<typeof useDateRangeChoice>; interval: string | null }) {
+function PeriodMenu({ dates, interval, inspected }: { dates: ReturnType<typeof useDateRangeChoice>; interval: string | null; inspected?: string }) {
   const label = interval ? `${interval} · ${dates.value} Dates` : "Custom date Dates";
   return <div className="flex">
     <DropdownMenu>
       <DropdownMenuTrigger asChild><Button variant="ghost" size="sm" className="h-6 gap-1 border-0 px-0 text-ui-secondary" aria-label={label}
         iconAfter={<ChevronDown aria-hidden className="size-3.5" />}>
-        {interval ? <span data-analytics-period>{interval}</span> : "Custom date"}
+        {interval ? <span data-analytics-period>{inspected ?? interval}</span> : "Custom date"}
       </Button></DropdownMenuTrigger>
       <DropdownMenuContent align="start" aria-label="Dates">
         <DropdownMenuRadioGroup value={dates.value} onValueChange={dates.choose}>
@@ -64,9 +64,9 @@ function PeriodMenu({ dates, interval }: { dates: ReturnType<typeof useDateRange
   </div>;
 }
 
-export function AnalyticsToolbar({ section, period, shown, reading, workflows, workflow, onWorkflow, toolbarFocus }: {
+export function AnalyticsToolbar({ section, period, shown, reading, workflows, workflow, onWorkflow, toolbarFocus, inspected }: {
   section: string; period: { range: ActivityDateRange; today: string; onRange: (range: ActivityDateRange) => void };
-  shown: ActivityDateRange; reading: boolean;
+  shown: ActivityDateRange; reading: boolean; inspected?: string;
   workflows: readonly AnalyticsWorkflow[]; workflow: string; onWorkflow: (id: string) => void;
   toolbarFocus?: { row: Ref<HTMLDivElement>; menu: Ref<HTMLDivElement> };
 }) {
@@ -86,7 +86,7 @@ export function AnalyticsToolbar({ section, period, shown, reading, workflows, w
       <div className="grid min-w-[min(15rem,100%)]">
         <h2 className={`m-0 ${dsText.section} font-medium text-ui-primary`}>{section === "Runs" ? "Run history" : section}</h2>
         <div className="flex items-center gap-2 text-control tabular-nums text-ui-secondary">
-          <PeriodMenu dates={dates} interval={interval} />
+          <PeriodMenu dates={dates} interval={interval} inspected={inspected} />
           <span aria-hidden data-analytics-reading={reading ? "" : undefined} className="inline-flex size-4 items-center justify-center">{reading && <DelayedSpinner />}</span>
         </div>
       </div>
@@ -102,12 +102,13 @@ function preventRunActivation(event: KeyboardEvent<HTMLButtonElement>) {
   if (event.key === "Enter" || event.key === " ") event.preventDefault();
 }
 
-function Figure({ label, status, value, note, onOpen, locked = false }: { label: string; status?: DsStatus; value: string; note?: string; onOpen?: () => void; locked?: boolean }) {
+function Figure({ label, status, value, note, onOpen, locked = false, inspecting }: { label: string; status?: DsStatus; value: string; note?: string; onOpen?: () => void; locked?: boolean; inspecting?: boolean }) {
   const number = <span className={`${dsText.display} tabular-nums text-ui-primary`}>{value}</span>;
   return <div className="min-w-0">
-    <dt className="flex items-center gap-2 truncate text-body text-ui-secondary">{status && <span aria-hidden className="pointer-events-none flex"><StatusDot status={status} /></span>}{label}</dt>
-    <dd className="m-0 flex items-baseline gap-2">
+    <dt className="flex items-center gap-2 text-body text-ui-secondary">{status && <span aria-hidden className="pointer-events-none flex shrink-0"><StatusDot status={status} /></span>}{label}</dt>
+    <dd className="m-0 flex flex-wrap items-baseline gap-x-2">
       {onOpen ? <button type="button" aria-label={`Open ${label.toLowerCase()} runs`} aria-disabled={locked || undefined}
+        aria-description={inspecting ? "Opens runs for the selected period." : undefined}
         className={`cursor-pointer rounded-sm border-0 bg-transparent p-0 underline-offset-4 outline-none hover:underline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[color:var(--ds-accent)] ${unavailableActionClass}`}
         onKeyDown={locked ? preventRunActivation : undefined} onClick={locked ? undefined : onOpen}>{number}</button> : number}
       {note && <span className="truncate text-body tabular-nums text-ui-muted">{note}</span>}
@@ -206,27 +207,42 @@ export function AnalyticsWorkflows({ data, workflow, onOpenRuns, openRunsState }
   return <WorkflowTable rows={active} open={open} toggle={toggle} onOpenRuns={onOpenRuns} openRunsState={openRunsState} />;
 }
 
-export function AnalyticsRuns({ data, range, workflow, onOpenRuns, openRunsState }: {
-  data: AnalyticsData; range: ActivityDateRange; workflow: string; onOpenRuns?: OpenRuns; openRunsState: OpenRunsState;
+export function AnalyticsRuns({ data, range, workflow, onOpenRuns, openRunsState, inspection }: {
+  data: AnalyticsData; range: ActivityDateRange; workflow: string; onOpenRuns?: OpenRuns; openRunsState: OpenRunsState; inspection: RunsInspection;
 }) {
   const shown = data.workflows.filter(row => workflow === "all" || row.id === workflow);
   const buckets = analyticsBuckets(range, shown);
   const totals = { done: shown.reduce((n, r) => n + r.done, 0), failed: shown.reduce((n, r) => n + r.failed, 0), attention: shown.reduce((n, r) => n + r.attention, 0) };
-  const total = finished(totals);
-  const days = buckets.map(bucket => ({ label: bucket.label, date: bucket.date }));
-  const series = OUTCOMES.map(outcome => ({ id: outcome.key, label: outcome.label, status: outcome.status, color: outcome.color, values: buckets.map(bucket => bucket[outcome.key]) }));
-  const typical = workflow === "all" ? (total === 0 ? null : data.typicalSeconds) : shown[0] ? rowTypicalSeconds(shown[0]) : null;
+  const days = buckets.map(bucket => ({ label: bucket.label, date: analyticsPeriodLabel({ from: bucket.start, to: bucket.end }) }));
+  const series = OUTCOMES.map(outcome => ({ id: outcome.key, color: outcome.color, values: buckets.map(bucket => bucket[outcome.key]) }));
+  const typical = workflow === "all" ? (finished(totals) === 0 ? null : data.typicalSeconds) : shown[0] ? rowTypicalSeconds(shown[0]) : null;
   const opens = (metric: "failed" | "outstanding", id?: string) => onOpenRuns && openRunsState !== "held-period" ? () => onOpenRuns(metric, id) : undefined;
   const locked = openRunsState === "unavailable";
   const scope = workflow === "all" ? undefined : workflow;
-  return <StackedBars label="Runs per day" days={days} series={series} unit={["run", "runs"]}
+  const index = inspection.active?.index;
+  const counts = index === undefined ? totals : buckets[index];
+  const total = finished(counts);
+  const timing = index === undefined ? typical : inspectedTime(data, buckets[index], index, scope);
+  return <StackedBars label="Runs per day" days={days} series={series} inspection={inspection}
+        details={point => {
+          const bucket = buckets[point];
+          const runs = finished(bucket);
+          return {
+            title: `${runs} ${runs === 1 ? "run" : "runs"}`,
+            rows: [
+              { name: "Runs", value: String(runs) },
+              ...OUTCOMES.map(({ key, label, status }) => ({ name: label, status, value: `${bucket[key]} · ${share(bucket[key], runs)}` })),
+              { name: "Typical time", value: analyticsClock(inspectedTime(data, bucket, point, scope)) },
+            ],
+          };
+        }}
         header={<dl className="m-0 mb-6 grid grid-cols-5 gap-4">
           <Figure label="Runs" value={String(total)} />
-          <Figure label="Done" status="verifiedDone" value={String(totals.done)} note={share(totals.done, total)} />
-          <Figure label="Failed" status="failed" value={String(totals.failed)} note={share(totals.failed, total)}
-            onOpen={totals.failed ? opens("failed", scope) : undefined} locked={locked} />
-          <Figure label="Needs attention" status="parked" value={String(totals.attention)} note={share(totals.attention, total)}
-            onOpen={totals.attention ? opens("outstanding", scope) : undefined} locked={locked} />
-          <Figure label="Typical time" value={analyticsClock(typical)} />
+          <Figure label="Done" status="verifiedDone" value={String(counts.done)} note={share(counts.done, total)} />
+          <Figure label="Failed" status="failed" value={String(counts.failed)} note={share(counts.failed, total)}
+            onOpen={totals.failed ? opens("failed", scope) : undefined} locked={locked} inspecting={index !== undefined} />
+          <Figure label="Needs attention" status="parked" value={String(counts.attention)} note={share(counts.attention, total)}
+            onOpen={totals.attention ? opens("outstanding", scope) : undefined} locked={locked} inspecting={index !== undefined} />
+          <Figure label="Typical time" value={analyticsClock(timing)} />
         </dl>} />
 }
