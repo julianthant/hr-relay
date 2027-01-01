@@ -106,17 +106,18 @@ it("keeps History through a refused selection and recovery, then saves New chat 
   const relay = await world.open("assistant-models");
   const { client, waitFor, press } = relay;
   assert.equal((await client.readProfileSession()).state, "active");
-  const assistantHistory = client.assistantHistory?.bind(client);
-  const assistantHistoryWrite = client.assistantHistoryWrite?.bind(client);
-  const assistantConversation = client.assistantConversation?.bind(client);
-  assert.ok(assistantHistory && assistantHistoryWrite && assistantConversation);
+  assert.ok(typeof client.assistantHistory === "function" && typeof client.assistantHistoryWrite === "function"
+    && typeof client.assistantConversation === "function");
+  const assistantHistory = client.assistantHistory.bind(client);
+  const assistantHistoryWrite = client.assistantHistoryWrite.bind(client);
+  const assistantConversation = client.assistantConversation.bind(client);
   const other = randomUUID();
   const addMessage = async (conversationId: string, expectedRevision: number, text: string) => {
     const added = await assistantHistoryWrite({ operation: "local", conversationId, expectedRevision, messageId: randomUUID(), text });
     assert.equal(added.state, "saved");
   };
   for (const [conversationId, title] of [[other, "Travel forms"], [CHAT, "Filed forms"]] as const) {
-    const saved = await assistantHistoryWrite({ operation: "create", conversationId, title });
+    const saved = await client.assistantHistoryWrite({ operation: "create", conversationId, title });
     assert.ok(saved.state === "saved");
     await addMessage(conversationId, saved.revision, title);
   }

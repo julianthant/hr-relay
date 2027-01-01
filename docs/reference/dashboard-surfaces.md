@@ -947,8 +947,9 @@ received, so the next load can open that chat.
 The selected conversation refreshes when it opens. While the conversation is visible, Relay checks
 a waiting queued reply two seconds after the last read and checks direct reply progress every half
 second. Closing the panel, opening Chat History or hiding the window stops those periodic checks.
-Chat History still receives updates to the list. A server change can refresh the selected chat even
-with the panel closed. Relay also checks up to three times for a started run whose link is missing.
+Chat History still receives updates to the list. A server change for the window's open chat can also
+refresh its transcript while History is visible or the panel is closed. Relay checks up to three
+times for a started run whose link is missing.
 A hidden window defers those reads until it returns. An idle chat has no timer.
 The chat list, run notices and attention count are read when the server reports a change to any chat,
 when the panel opens and when the window returns with the panel open or a change waiting. Each window

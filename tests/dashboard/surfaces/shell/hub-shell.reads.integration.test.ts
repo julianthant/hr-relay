@@ -325,6 +325,7 @@ it("keeps the prior chat when another selection is served during transcript read
     const chosen = await conversation(OTHER);
     expect(await client.assistantHistoryWrite({ operation: "select", conversationId: CHAT, expectedRevision: revision }))
       .toEqual({ state: "saved", conversationId: CHAT, revision: revision + 1 });
+    expect(view.reads()).toEqual([]);
     listRead.mockImplementationOnce(async () => {
       const list = await assistantHistory();
       expect(list.selectedId).toBe(CHAT);
@@ -333,7 +334,9 @@ it("keeps the prior chat when another selection is served during transcript read
     await act(async () => rows.apply([{ model: "assistant", key: "chats", value: { state: "available",
       value: { serverId, change: 6, chats: [{ id: CHAT, change: 6 }, { id: OTHER, change: 5 }] } } }]));
     await view.settle();
-    expect(view.reads()).toEqual(["history"]);
+    expect(view.reads()).toEqual([`conversations/${CHAT}`, "history"]);
+    expect(document.querySelector(".hub-history")).not.toBeNull();
+    expect(document.querySelector("[data-hub-assistant-slot][hidden][inert]")).not.toBeNull();
     expect(await conversation(OTHER)).toEqual(chosen);
     expect(assistantNeeds.get()).toBe(needs + 2);
 
