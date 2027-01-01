@@ -172,9 +172,21 @@ function runReads() {
     const runId = dashboard.runId("doneRun");
     const open = seededQueueCard(dashboard, runId).locator("button[data-queue-open]");
     const hold = await holdDashboardSkeletonRead(page, { run: runId });
+    const loading = `${RUN_PANEL} div.log-strip .log-cell > .group`;
+    const recorded = `${RUN_PANEL} nav .log-cell > .group:has(.log-meta)`;
     await measure(page, open, { act: () => open.press("Enter"), settled: () => expect(dashboard.runPanel.getByRole("region", { name: /^Run (?:data|logs)$/u })).toBeVisible(), scene: {
       pendingRegion: RUN_PANEL, bounds: { pending: RUN_LOADING, settled: RUN_SETTLED },
+      rows: [
+        { name: "timeline label", pending: `${loading} > :first-child`, settled: `${recorded} > .log-word` },
+        { name: "timeline progress", pending: `${loading} > [data-slot="skeleton"]`, settled: `${recorded} > .log-word + span` },
+        { name: "timeline status", pending: `${loading} > :last-child`, settled: `${recorded} > .log-meta` },
+      ],
     }, hold });
+    const timeline = dashboard.runPanel.getByRole("navigation", { name: "Run timeline" });
+    await expect(timeline.locator(".log-cell")).toHaveCount(4);
+    await expect(timeline.locator(".log-meta")).toHaveText(["Partly recorded", "Partly recorded", "Partly recorded"]);
+    await expect(timeline.locator('[data-stage="pending"]')).toHaveCount(1);
+    await expect(timeline.locator('[data-stage="pending"] .log-meta')).toHaveCount(0);
   });
 
   test("a held day snapshot confines the skeleton to the queue", async ({ dashboard, page, seeded }) => {
