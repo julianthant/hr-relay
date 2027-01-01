@@ -5,7 +5,7 @@ export class SettingsReadSuperseded extends Error {}
 export type RetainedRead<Value> =
   | Readonly<{ state: "idle"; value?: undefined; error?: undefined }>
   | Readonly<{ state: "loading"; value?: Value; error?: undefined; refusal?: { error: unknown } }>
-  | Readonly<{ state: "loaded"; value: Value; error?: undefined }>
+  | Readonly<{ state: "loaded"; value: Value; source?: object; error?: undefined }>
   | Readonly<{ state: "failed"; value?: Value; error: unknown }>;
 export type SettingsReadInvalidation = "retain" | "retain-deferred" | "defer";
 type ReadOwner = { signal: AbortSignal; current: () => boolean };
@@ -149,9 +149,9 @@ export function createSettingsRead<Value>(invalidation?: SettingsReadInvalidatio
       requests.retire();
       snapshot = { state: "idle" };
     },
-    accept(value: Value) {
+    accept(value: Value, source?: object) {
       requests.retire();
-      publish({ state: "loaded", value });
+      publish({ state: "loaded", value, ...(source !== undefined && { source }) });
     },
     invalidate() {
       requests.retire();
