@@ -519,3 +519,52 @@ it('shows a failed activity read as one notice, not "No activity today", and Ret
   await act(async () => { [...host.querySelectorAll('button')].find(button => button.textContent === 'Retry')?.click(); });
   assert.equal(reads, 2); assert.match(host.textContent ?? '', /No activity today/u);
 });
+
+it('retires an admitted reply when renewal replaces the served Assistant authority', async () => {
+  vi.useFakeTimers();
+  using visibility = vi.spyOn(document, 'visibilityState', 'get').mockReturnValue('visible');
+  let now = Date.parse('2026-10-12T12:59:59.000Z'), requests = 0, current!: ReturnType<typeof useAssistantController>;
+  const account = delayedAccount(() => now);
+  const connected = { state: 'connected', name: 'Synthetic', email: 'synthetic@example.com', planUsage: 'enabled', expiresAt: '2026-10-12T13:00:00.000Z' };
+  const reply = Promise.withResolvers<ScriptedReply>();
+  let replySignal: AbortSignal | undefined;
+  const client = resultClient({ assistantRespond(_request: unknown, signal?: AbortSignal) {
+    requests++;
+    replySignal = signal;
+    return reply.promise;
+  } });
+  function Harness() {
+    current = useAssistantController(client, 'profile', { shellMounted: false });
+    return null;
+  }
+  root = createRoot(document.body.appendChild(document.createElement('div')));
+  try {
+    await act(async () => root?.render(
+      createElement(ChatGptAccountContext.Provider, { value: account.port, children: createElement(Harness) })));
+    await account.settle();
+    await account.resolve(0, connected);
+    await act(async () => {
+      current.onAction({ type: 'edit', value: 'Accepted under the held grant' });
+      current.onAction({ type: 'send' });
+    });
+    assert.ok(replySignal);
+    assert.equal(requests, 1);
+
+    now += 1_000;
+    await act(async () => { await vi.advanceTimersByTimeAsync(1_000); });
+    assert.equal(account.checks.length, 2);
+    assert.equal(replySignal.aborted, false);
+    assert.equal(current.canCompose, false);
+
+    await account.resolve(1, { ...connected, expiresAt: '2026-10-12T14:00:00.000Z' });
+    assert.equal(current.canCompose, true);
+    assert.equal(replySignal.aborted, true);
+    await act(async () => { reply.resolve({ state: 'answered', text: 'Late old-grant reply' }); });
+    assert.equal(current.state.messages.some(message => message.text === 'Late old-grant reply'), false);
+    assert.equal(requests, 1);
+  } finally {
+    reply.resolve({ state: 'answered', text: 'Late old-grant reply' });
+    account.port.dispose();
+    vi.useRealTimers();
+  }
+});

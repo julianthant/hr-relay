@@ -15,7 +15,7 @@ export type ServedAccount = {
   resource: ChatGptAccountResource;
   epoch: number;
   foreground?: boolean;
-  expiryCheck?: "owed" | "checked" | undefined;
+  expiryCheck?: "waiting" | "owed" | "checked" | undefined;
   expiryBinding?: ChatGptAccountSnapshot | undefined;
   disposed?: boolean;
   busy?: boolean;
@@ -60,16 +60,34 @@ export async function queryAccount(m: ServedAccount): Promise<ChatGptAccountView
   return (await m.queryStatus()).account;
 }
 
-export function problem(m: ServedAccount, state: "failed" | "refused" | "uncertain", code: ErrorCatalogCode = UNAVAILABLE, account: ChatGptAccountView | undefined =
-  m.cancelling === undefined && "account" in m.resource ? m.resource.account : undefined): void {
-  const held = account === undefined ? {} : { account };
-  if (account !== EXPIRED) m.expiryBinding = undefined;
-  if (m.expiryCheck === "owed") m.expiryCheck = undefined;
+type ProblemState = "failed" | "refused" | "uncertain" | "check-failed";
+
+function heldAccount(m: ServedAccount): ChatGptAccountView | undefined {
+  return m.cancelling === undefined && "account" in m.resource ? m.resource.account : undefined;
+}
+
+function rejectedAccount(m: ServedAccount, code: ErrorCatalogCode, account: ChatGptAccountView | undefined): ChatGptAccountView | undefined {
+  const prior = heldAccount(m);
+  if (account?.state === "connected" && prior?.state === "expired") return prior;
+  if (account?.state === "unavailable" && code === "CHATGPT_USAGE_UNAVAILABLE" && (prior?.state === "expired" || prior?.state === "connected")) return prior;
+  return account;
+}
+
+export function problem(m: ServedAccount, kind: ProblemState, code: ErrorCatalogCode = UNAVAILABLE, account = heldAccount(m)): void {
+  const binding = kind === "check-failed" ? m.expiryBinding ?? m.snapshot : undefined;
+  const state = kind === "check-failed" ? "failed" : kind;
+  const current = kind === "check-failed" ? rejectedAccount(m, code, account) : account;
+  const held = current === undefined ? {} : { account: current };
+  if (current?.state !== "expired") m.expiryBinding = undefined;
+  if (m.expiryCheck !== "checked") {
+    if (kind !== "check-failed") m.expiryCheck = undefined;
+    else if (m.expiryCheck !== "owed") m.expiryCheck = current?.state === "connected" ? "waiting" : undefined;
+  }
   m.expiry();
   m.resource = { state, code, ...held };
   m.snapshot = { state: "unavailable", code, message: ERROR_CATALOG[code].text, ...held };
-  if (account?.state === "signing-in") scheduleSignInExpiry(m, account.expiresAt, m.epoch);
-  if (account?.state === "connected" && !markConnectedExpired(m)) scheduleConnectedExpiry(m, account.expiresAt);
+  if (current?.state === "signing-in") scheduleSignInExpiry(m, current.expiresAt, m.epoch);
+  if (current?.state === "connected" && !markConnectedExpired(m, binding)) scheduleConnectedExpiry(m, current.expiresAt);
   notifyAccount(m);
 }
 
@@ -144,13 +162,14 @@ function scheduleConnectedExpiry(m: ServedAccount, expiresAt: string): void {
   }, msUntil(m, expiresAt));
 }
 
-function markConnectedExpired(m: ServedAccount): boolean {
+function markConnectedExpired(m: ServedAccount, priorBinding?: ChatGptAccountSnapshot): boolean {
   const { snapshot, resource } = m;
   const account = snapshot.state === "unavailable" ? snapshot.account : snapshot;
   if (account?.state !== "connected" || account.expiresAt === undefined || msUntil(m, account.expiresAt) !== 0) return false;
   m.expiry();
-  const refreshable = snapshot.state === "connected" || resource.state === "failed" && resource.code === "CHATGPT_USAGE_UNAVAILABLE";
+  const refreshable = snapshot.state === "connected" || m.expiryCheck === "waiting" || m.expiryCheck === "owed";
   if (refreshable) {
+    m.expiryBinding ??= priorBinding;
     holdConnectedExpiry(m);
   } else if (snapshot.state === "unavailable" && "code" in resource) {
     m.snapshot = { ...snapshot, account: EXPIRED };

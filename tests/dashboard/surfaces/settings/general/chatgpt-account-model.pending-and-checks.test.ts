@@ -362,3 +362,31 @@ it("keeps an uncertain sign-in held through the known session deadline", async (
     vi.useRealTimers();
   }
 });
+
+it("keeps the cold status deadline when the first guarded check omits the connected account", async () => {
+  vi.useFakeTimers();
+  using visibility = vi.spyOn(document, "visibilityState", "get").mockReturnValue("hidden");
+  let checks = 0;
+  const f = setup({ chatGptAccount: async () => chatGptStatusFixture(account), checkChatGptAccount: async () =>
+    chatGptStatusFixture(++checks === 1
+      ? { state: "unavailable", code: "CHATGPT_USAGE_UNAVAILABLE", message: ERROR_CATALOG.CHATGPT_USAGE_UNAVAILABLE.text }
+      : { ...account, expiresAt: "2026-10-12T14:00:00.000Z" }) });
+  const port: ChatGptAccountPort = f.port;
+  const stop = (port.subscribeForeground ?? port.subscribe)(() => undefined);
+  try {
+    await f.port.refresh();
+    assert.deepEqual(f.port.getResource(), { state: "failed", code: "CHATGPT_USAGE_UNAVAILABLE", account });
+    await vi.advanceTimersByTimeAsync(3_600_000);
+    assert.deepEqual(f.port.getSnapshot(), { state: "expired" });
+    assert.equal(checks, 1);
+    visibility.mockReturnValue("visible");
+    document.dispatchEvent(new Event("visibilitychange"));
+    await vi.advanceTimersByTimeAsync(0);
+    assert.equal(checks, 2);
+    assert.deepEqual(f.port.getSnapshot(), { ...account, expiresAt: "2026-10-12T14:00:00.000Z" });
+  } finally {
+    stop();
+    f.port.dispose();
+    vi.useRealTimers();
+  }
+});

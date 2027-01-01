@@ -942,8 +942,11 @@ When the known ChatGPT session expires, Relay marks it expired locally. A visibl
 or an open Assistant panel using the connected account can request one account check. The check waits
 while the dashboard tab is hidden or neither surface is open. The New chat panel can request a check
 before a chat is saved. Chat History, the API-key editor and OCR availability observers do not request
-renewal. A failed usage check retains the last known session deadline. At expiry the Assistant stops
-offering Send until a check verifies the account. An existing reply can still settle.
+renewal. A check failure retains the deadline from a connected status already read. An earlier
+check that fails around expiry leaves one visible recovery opportunity. A failed recovery remains
+available through the existing Retry action. Local expiry stops new sends while an admitted reply
+can still settle. A renewal result with fresh account authority retires the previous binding. The
+server fences Assistant work by credential revision and attempt generation.
 
 **Erase** in Account uses the active ready profile's session owner and the typed delete client. Its confirmation
 is keyed to the profile and session epoch, and the request carries both as expected authority. The server
