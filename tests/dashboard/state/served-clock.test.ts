@@ -265,7 +265,10 @@ it("reads once more when the laptop slept again during the read", async () => {
     assert.equal(laptop.clock.checking(), "idle");
     assert.equal(laptop.clock.calendarInstant(), "2026-08-21T07:03:33.000Z");
     assert.deepEqual(published, ["2026-08-21T07:03:33.000Z"]);
-  } finally { unsubscribe(); laptop.end(); }
+  } finally {
+    unsubscribe();
+    laptop.end();
+  }
 });
 
 it("keeps Today held through a stale clock reply while hidden and rereads on return", async () => {

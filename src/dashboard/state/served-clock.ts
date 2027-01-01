@@ -90,19 +90,21 @@ export function createServedClock(servedInstant: string, tickMs: number = SERVED
       if (stop !== undefined && dashboardVisible()) notify();
     });
   };
-  const advance = (retry = false) => { refresh(retry); notify(); };
-  const returned = () => advance(true);
+  const advance = (retry = false) => {
+    refresh(retry);
+    notify();
+  };
   return {
     now,
     current: () => current,
     calendarInstant: () => calendarInstant,
     checking: () => rereading === "stale" ? "pending" as const : rereading,
-    retry: () => { if (rereading === "failed" && stop !== undefined && dashboardVisible()) returned(); },
+    retry: () => { if (rereading === "failed" && stop !== undefined && dashboardVisible()) advance(true); },
     subscribe: (listener: () => void) => {
       listeners.add(listener);
       if (stop === undefined) {
         current = now();
-        stop = visibleInterval(tickMs, () => advance(), returned);
+        stop = visibleInterval(tickMs, () => advance(), () => advance(true));
       }
       return () => {
         listeners.delete(listener);

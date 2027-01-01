@@ -64,7 +64,8 @@ export function useWorkspaceDay(epoch: WorkspaceEpoch, route: AppRouteState, cat
   const { served, kept } = dayFrames(resource, day);
   const shown = served ?? kept;
   knownRows.current = shown?.queueSurfaces;
-  return { clock, today, day, dateCheck, checking: route.day === undefined && dateCheck !== "idle", valid: selection.state === "valid", problem: dateProblem(selection, today), requested, state, inboxDay, inboxState,
+  return { clock, today, day, dateCheck, checking: route.day === undefined && dateCheck !== "idle",
+    valid: selection.state === "valid", problem: dateProblem(selection, today), requested, state, inboxDay, inboxState,
     loading: resource.state === "loading", failed: resource.state === "failed", failureText, served, kept, shown,
     streamDown: state.connection.state === "stopped" || state.connection.state === "reconnecting" };
 }

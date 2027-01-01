@@ -221,7 +221,8 @@ it.each(["default", "explicit"] as const)("keeps the active Analytics search whe
   const pendingDate = Promise.withResolvers<"refuse" | "continue">();
   const population: (string | null)[] = [], queries: (string | undefined)[] = [];
   const terminal = new Set<string>();
-  let dayOpened = false, sleep = false, dateReads = 0;
+  let settledWorkers = new Set<string>();
+  let dayLive = false, sleep = false, dateReads = 0;
   const observed = observedClient(relay.origin, async ({ pathname, searchParams }, forward) => {
     if (pathname === activityPath) population.push(searchParams.get("to"));
     if (pathname !== "/api/v1/bootstrap" || !sleep || ++dateReads !== 1) return forward();
@@ -235,10 +236,14 @@ it.each(["default", "explicit"] as const)("keeps the active Analytics search whe
       return observed.readActivityPopulation(selection, browse, signal);
     },
     subscribeDay(input) {
-      return observed.subscribeDay({ ...input, onDay(frame, cursor, counts) {
+      return observed.subscribeDay({ ...input, onState(state) {
+        input.onState(state);
+        dayLive = state.state === "live";
+      }, onDay(frame, cursor, counts) {
         input.onDay(frame, cursor, counts);
-        dayOpened = true;
         for (const row of frame.queueSurfaces) if (row.status === "done") terminal.add(row.runId);
+        settledWorkers = new Set(frame.workerCards.flatMap(card => card.state === "idle" && card.currentRun.state === "absent"
+          && card.lastRun?.state === "present" && card.lastRun.outcome === "done" ? [card.lastRun.runId] : []));
       } });
     },
   };
@@ -252,7 +257,7 @@ it.each(["default", "explicit"] as const)("keeps the active Analytics search whe
   };
   const first = await start("10800001");
   await screen.mountSurface(client, createElement(DashboardApp));
-  await relay.waitFor(() => dayOpened || undefined, "the opening day");
+  await relay.waitFor(() => dayLive && terminal.has(first) && settledWorkers.has(first) || undefined, "the live day and the first worker back at idle");
   const selection = encodeURIComponent(JSON.stringify({ activityBrowse: { metric: "completed", page: 0 } }));
   const date = range === "default" ? "" : `&activity=${day}..${day}`;
   await openAnalytics(`?settings=activity${date}&view=${selection}`);
@@ -267,7 +272,7 @@ it.each(["default", "explicit"] as const)("keeps the active Analytics search whe
 
   await show("hidden");
   const second = await start("10800002");
-  await relay.waitFor(() => terminal.has(second) || undefined, "the second run's terminal frame");
+  await relay.waitFor(() => dayLive && terminal.has(second) && settledWorkers.has(second) || undefined, "the terminal frame and the second worker back at idle");
   assert.equal(population.length, populationBefore);
   assert.equal(queries.length, browsesBefore);
   sleep = true;
@@ -288,7 +293,8 @@ it.each(["default", "explicit"] as const)("keeps the active Analytics search whe
   } else {
     assert.equal(search()?.value, first);
     assert.ok(retry() === undefined);
-    await relay.waitFor(() => queries.length > browsesBefore && region()?.getAttribute("aria-busy") === null || undefined,
+    await relay.waitFor(() => queries.length > browsesBefore && search()?.value === first && region()?.getAttribute("aria-busy") === null
+      && region()?.textContent?.includes("1 of 2") || undefined,
       "the explicit range to finish while the date is held");
     assert.equal(dateReads, 1);
     pendingDate.resolve("continue");
