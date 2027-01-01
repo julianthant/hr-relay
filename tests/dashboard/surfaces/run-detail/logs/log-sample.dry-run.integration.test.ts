@@ -24,9 +24,32 @@ const timelineStep = (startsWith: string) => [...runTimeline()?.querySelectorAll
 const stepRows = (label: string) => [...document.querySelectorAll<HTMLElement>(".log-step-card ol")]
   .find(list => list.getAttribute("aria-label") === `${label} substeps`);
 
+async function checkCancelledGate(relay: Awaited<ReturnType<typeof world.open>>, runId: string) {
+  const before = await relay.client.runDetail(runId);
+  assert.equal(before.header.status, "cancelled");
+  const gateStage = before.timeline.steps?.find(step => step.key === "identity-review");
+  assert.ok(gateStage);
+  assert.equal(gateStage.state, "blocked");
+  assert.equal(gateStage.members.find(member => member.nodeId === "identity-approval")?.state, "blocked");
+  assert.ok(before.timeline.events.some(event => event.native?.nodeId === "identity-approval" && event.state === "blocked"));
+  assert.ok(before.timeline.steps?.some(step => step.state === "cancelled"));
+  await relay.show(runId);
+  await relay.press(() => logs()?.querySelector("header") ?? null, /^View logs$/u);
+  const approval = await relay.waitFor(() => timelineStep("Approve identity"), "the saved open identity gate");
+  assert.match(approval.ariaLabel ?? "", / · Partly recorded/u);
+  assert.equal(approval.getAttribute("aria-current"), null);
+  await act(async () => approval.focus());
+  const steps = await relay.waitFor(() => stepRows("Approve identity"), "the identity review substeps");
+  assert.match(steps.textContent ?? "", /Identity ApprovalPartly recorded/u);
+  assert.match(feed()?.textContent ?? "", /Identity approval · Partly recorded/u);
+  assert.doesNotMatch(feed()?.textContent ?? "", /Waiting/u);
+  const after = await relay.client.runDetail(runId);
+  assert.deepEqual([after.timeline, after.outcome], [before.timeline, before.outcome]);
+}
+
 it("shows the saved start without a finish on the ended run and preserves recorded outcomes", async () => {
   const { endedLogsJourney } = await import("../../../../support/fixtures/dashboard/ended-logs-journey.js");
-  const { runs, prepare } = endedLogsJourney();
+  const { runs, gateRunId, prepare } = endedLogsJourney();
   const relay = await world.open(undefined, undefined, prepare);
   assert.equal((await relay.client.readProfileSession()).state, "active");
   for (const { runId, explicit } of runs) {
@@ -46,6 +69,7 @@ it("shows the saved start without a finish on the ended run and preserves record
     const after = await relay.client.runDetail(runId);
     assert.deepEqual([after.timeline, after.outcome], [before.timeline, before.outcome]);
   }
+  await checkCancelledGate(relay, gateRunId);
   assert.equal(relay.stored.writeIntents(), 0);
   assert.deepEqual(relay.stored.writeAttempts(), []);
 }, 180_000);

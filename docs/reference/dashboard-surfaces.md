@@ -171,8 +171,9 @@ step with only recorded skips is skipped. Logs retain each durable skip and any 
 A node without execution evidence remains pending unless a review, authenticated replay, or retained
 terminal dependency record for the displayed run accounts for it. After a recorded step failure,
 Logs marks later categories and later members of the failed category with no recorded activity
-as Not reached. On ended runs, Logs shows an open step or substep with incomplete evidence as
-Partly recorded or Not recorded. Logs uses the selected attempt's activity to place those labels
+as Not reached, including gaps before later recorded activity. On ended runs, Logs shows an open
+step or unresolved wait with incomplete evidence as Partly recorded or Not recorded. Logs uses the
+selected attempt's activity to place those labels
 and keeps earlier attempts in the feed. Recorded and replayed outcomes keep their status.
 A finished dry run can label an exact substep Previewed or Already present when its served preview
 establishes that result. Missing or conflicting preview evidence cannot establish a save. A blocked run whose served `parked-write` section has no answer shows the step of that write

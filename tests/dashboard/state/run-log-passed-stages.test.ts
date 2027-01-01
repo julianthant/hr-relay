@@ -102,13 +102,15 @@ it("does not count a prior attempt's note or span as current activity", () => {
 });
 
 it("preserves current activity on either side of a failure without crediting older notes", () => {
-  const checks: ServedStep = ["checks", "failed", { failed: "failed", after: "pending", timed: "pending", missed: "pending" }];
+  const checks: ServedStep = ["checks", "failed", { failed: "failed", gap: "pending", after: "pending", timed: "pending", missed: "pending" }];
   const later: ServedStep = ["later", "pending", { later: "pending", prior: "pending" }];
   const unreached: ServedStep = ["unreached", "pending", { never: "pending" }];
-  const [failed, observed] = timelineOf({ ended: true, steps: [checks, later, unreached], events: [["failed", "failed"]],
+  const [failed, untouched, observed] = timelineOf({ ended: true, steps: [checks, unreached, later], events: [["failed", "failed"]],
     notes: [["after", ATTEMPT], ["later", ATTEMPT], ["prior", 1]], seconds: { timed: 0 } });
   assert.equal(labelOf(failed), "Failed");
-  assert.deepEqual(labelsOf(failed.substeps), { failed: "Failed", after: "Partly recorded", timed: "Partly recorded", missed: "Not reached" });
+  assert.deepEqual(labelsOf(failed.substeps), { failed: "Failed", gap: "Not reached", after: "Partly recorded", timed: "Partly recorded", missed: "Not reached" });
+  assert.equal(labelOf(untouched), "Not reached");
+  assert.deepEqual(labelsOf(untouched.substeps), { never: "Not reached" });
   assert.equal(labelOf(observed), "Partly recorded");
   assert.deepEqual(labelsOf(observed.substeps), { later: "Partly recorded", prior: "Not recorded" });
   const [, unreachedAfterFailure] = timelineOf({ ended: true, steps: [checks, unreached], events: [["failed", "failed"]],

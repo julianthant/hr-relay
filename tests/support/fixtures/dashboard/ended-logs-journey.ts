@@ -7,20 +7,33 @@ import { AuthorityDatabase } from "../../../../src/backend/storage/sqlite/author
 import type { RunRecord } from "../../../../src/models/run/record.js";
 import { LOCAL_OPERATOR_ACTOR_ID } from "../../../../src/rules/identity/ids.js";
 import { systemClock } from "../../../../src/rules/time/clock.js";
+import { SeparationsInput } from "../../../../src/workflows/separations/workflow.js";
 import { boundProfileCredentials } from "../../helpers/admission-fixture.js";
 import type { PrepareJourney } from "../../helpers/backend/dashboard-journey-process.js";
 import { runRecordOf } from "../../helpers/backend/dashboard-run-seeds.js";
-import { personLookupDescriptor } from "../../helpers/registered-workflows.js";
+import { personLookupDescriptor, separationsDescriptor } from "../../helpers/registered-workflows.js";
+import { COMPOSITION_DOCUMENT, COMPOSITION_TIMEKEEPER, COMPOSITION_TIMEKEEPER_INITIALS } from "../../helpers/separations-composition-data.js";
 import { CONFIG_SNAPSHOT } from "../phase1c-contract-fixtures.js";
 import { testRunService } from "../run-lifecycle-fixtures.js";
 
-function seedEndedRun(store: AuthorityDatabase, run: RunRecord, explicit: boolean) {
-  const { runId, workflow, traceId, attempt, enqueuedAt: at } = run.envelope;
+function seedQueuedRun(store: AuthorityDatabase, run: RunRecord, title: string) {
   assert.equal(store.authority.runs.enqueue(run).state, "inserted");
-  const publication = { actorId: LOCAL_OPERATOR_ACTOR_ID, title: "Person Lookup" };
-  store.authority.runStateFacts.admit(runId, { kind: "admitted", ...publication, subtitle: null });
+  const publication = { actorId: LOCAL_OPERATOR_ACTOR_ID, title };
+  store.authority.runStateFacts.admit(run.envelope.runId, { kind: "admitted", ...publication, subtitle: null });
   const writer = createTimelineEmitter({ repository: store.authority.timelineEvents, clock: systemClock });
   writer.emit(runQueuedSpanEvent({ run, ...publication }));
+  return writer;
+}
+
+function cancelSeededRun(store: AuthorityDatabase, run: RunRecord) {
+  const { runId, enqueuedAt: endedAt } = run.envelope;
+  assert.equal(testRunService(store, systemClock).transition({ commandId: randomUUID(), runId, expectedVersion: run.version,
+    lifecycle: { state: "terminal", outcome: "cancelled", endedAt } }).state, "applied");
+}
+
+function seedEndedRun(store: AuthorityDatabase, run: RunRecord, explicit: boolean) {
+  const { runId, workflow, traceId, attempt, enqueuedAt: at } = run.envelope;
+  const writer = seedQueuedRun(store, run, "Person Lookup");
   const task = { kind: "task", ts: at, runId, workflow, traceId, attempt };
   const search = { ...task, spanPath: `${traceId}/searching#1` };
   writer.emit({ ...search, t: "span.started", parentSpanPath: traceId, name: "Search for person" });
@@ -31,23 +44,33 @@ function seedEndedRun(store: AuthorityDatabase, run: RunRecord, explicit: boolea
     writer.emit({ ...stopped, t: "span.started", parentSpanPath: traceId, name: "Cross-check identity" });
     writer.emit({ ...stopped, t: "span.ended", outcome: "cancelled" });
   }
-  assert.equal(testRunService(store, systemClock).transition({ commandId: randomUUID(), runId, expectedVersion: run.version,
-    lifecycle: { state: "terminal", outcome: "cancelled", endedAt: at } }).state, "applied");
+  cancelSeededRun(store, run);
+}
+
+function seedCancelledGate(store: AuthorityDatabase, run: RunRecord) {
+  const { runId, workflow, traceId, attempt, enqueuedAt: at } = run.envelope;
+  const raw = { documentNumber: COMPOSITION_DOCUMENT, timekeeperName: COMPOSITION_TIMEKEEPER, timekeeperInitials: COMPOSITION_TIMEKEEPER_INITIALS };
+  const seeded = { ...run, input: { ...run.input, raw, parsed: { ...run.input.parsed, value: SeparationsInput.parse(raw) } } };
+  const writer = seedQueuedRun(store, seeded, "Separations");
+  writer.emit({ t: "gate.opened", ts: at, runId, workflow, traceId, attempt, spanPath: traceId, gate: "identity-approval" });
+  cancelSeededRun(store, seeded);
 }
 
 export function endedLogsJourney() {
   const at = systemClock.now().toISOString();
   const runs = [true, false].map((explicit, i) =>
     ({ explicit, run: runRecordOf({ seed: 3977 + i, descriptor: personLookupDescriptor, enqueuedAt: at }) }));
+  const gateRun = runRecordOf({ seed: 3979, workflow: separationsDescriptor.id, descriptor: separationsDescriptor, enqueuedAt: at, dryRun: true });
   const prepare: PrepareJourney = ({ admission, path }) => {
     const credentials = boundProfileCredentials(admission);
     using store = AuthorityDatabase.open(admission, { path, busyTimeoutMs: 250, migrationOwner: "ended-logs-journey" }, { clock: systemClock, credentials });
     const config = resolveConfigWithProvenance({}, { primaryDisplay: null }, systemClock,
       { stateRoot: admission.stateRoot, artifactRoot: admission.artifactRoot });
     store.authority.runtimeConfig.initialize({ ...CONFIG_SNAPSHOT, ...config, capturedAt: at });
+    seedCancelledGate(store, { ...gateRun, envelope: { ...gateRun.envelope, configFingerprint: config.fingerprint } });
     for (const { explicit, run } of runs) {
       seedEndedRun(store, { ...run, envelope: { ...run.envelope, configFingerprint: config.fingerprint } }, explicit);
     }
   };
-  return { runs: runs.map(({ explicit, run }) => ({ explicit, runId: run.envelope.runId })), prepare };
+  return { runs: runs.map(({ explicit, run }) => ({ explicit, runId: run.envelope.runId })), gateRunId: gateRun.envelope.runId, prepare };
 }

@@ -37,13 +37,23 @@ function actionLabel(label: string): string {
   return plainStepLabel(label);
 }
 
+function isUnfinishedEvent(event: TimelineEvent, detail: RunDetailWire): boolean {
+  if (event.state === "active") return true;
+  if (event.state !== "blocked") return false;
+  const { attempt, nodeId } = requireNative(event.native);
+  if (attempt !== detail.header.attempt || nodeId === undefined) return false;
+  const category = detail.timeline.steps?.find(step => step.key === event.categoryKey);
+  return category?.members.some(member => member.state === "blocked"
+    && (member.nodeId === nodeId || member.additionalNodeIds?.includes(nodeId))) === true;
+}
+
 function eventEntry(event: TimelineEvent, detail: RunDetailWire, time: string, label: string): LogEntry | undefined {
   if (event.state === "pending") return undefined;
   const id = event.noteId, word = EVENT_STATE_WORD[event.state];
   if (detail.header.status === "interrupted" && (event.state === "active" || event.state === "blocked")) {
     return { kind: "note", id, time, message: `${label} · Interrupted here. The run stopped before this step finished.` };
   }
-  if (detail.outcome.state === "terminal" && event.state === "active") {
+  if (detail.outcome.state === "terminal" && isUnfinishedEvent(event, detail)) {
     return { kind: "note", id, time, message: `${label} · Partly recorded` };
   }
   if (event.state === "done" || event.state === "active" || event.state === "failed") {

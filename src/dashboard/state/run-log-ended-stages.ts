@@ -58,20 +58,26 @@ function stageHasRecord(stage: LogTimelineStage, members: CurrentNodes): boolean
   return members.size > 0 || stage.durationLabel !== undefined || stage.substeps.some(hasRecord);
 }
 
+function failureSubsteps(stage: LogTimelineStage, members: CurrentNodes): readonly LogTimelineSubstep[] {
+  const firstFailure = stage.substeps.findIndex(step => step.state === "failed");
+  if (firstFailure === -1) return stage.substeps;
+  return stage.substeps.map((step, index) => index > firstFailure && !hasRecord(step) && !members.has(step.id)
+    ? { ...step, statusLabel: "Not reached" } : step);
+}
+
 function failedStageLabels(stages: readonly LogTimelineStage[], evidence: readonly CurrentNodes[]): readonly LogTimelineStage[] {
-  const lastReached = stages.findLastIndex((stage, index) => stage.state !== "pending" || stageHasRecord(stage, evidence[index]));
-  const stoppedAtFailure = stages[lastReached]?.state === "failed";
+  const firstFailure = stages.findIndex(stage => stage.state === "failed");
+  if (firstFailure === -1) return stages;
   return stages.map((stage, index) => {
-    if (stoppedAtFailure && index > lastReached) return { ...stage, statusLabel: "Not reached" };
-    if (stage.state !== "failed") return stage;
-    const lastMember = stage.substeps.findLastIndex(step => hasRecord(step) || evidence[index].has(step.id));
-    return { ...stage, substeps: stage.substeps.map((step, position) => position > lastMember
-      ? { ...step, statusLabel: "Not reached" } : step) };
+    if (stage.state === "failed") return { ...stage, substeps: failureSubsteps(stage, evidence[index]) };
+    if (index <= firstFailure || stage.state !== "pending" || stageHasRecord(stage, evidence[index])) return stage;
+    return { ...stage, statusLabel: "Not reached", substeps: stage.substeps.map(step => ({ ...step, statusLabel: "Not reached" })) };
   });
 }
 
 function endedSubstep(step: LogTimelineSubstep, label: PreviewLabel | undefined, recorded: boolean, reached: boolean): LogTimelineSubstep {
   if (step.statusLabel !== undefined) return step;
+  if (step.state === "waiting") return { ...step, state: "unrecorded", statusLabel: "Partly recorded" };
   if (label !== undefined && step.state === "completed") return { ...step, statusLabel: label };
   if (step.state !== "active" && step.state !== "pending") return step;
   if (label !== undefined || recorded) return { ...step, state: "unrecorded", statusLabel: label ?? "Partly recorded" };
@@ -80,9 +86,10 @@ function endedSubstep(step: LogTimelineSubstep, label: PreviewLabel | undefined,
 
 function endedStage(stage: LogTimelineStage, members: CurrentNodes, labels: ReturnType<typeof previewLabels>): LogTimelineStage {
   if (stage.statusLabel !== undefined) return stage;
-  const open = stage.state === "active" || stage.state === "pending";
+  const started = stage.state === "active" || stage.state === "waiting";
+  const open = started || stage.state === "pending";
   const recorded = stageHasRecord(stage, members);
-  const reached = open && (recorded || stage.state === "active");
+  const reached = started || open && recorded;
   const substeps = stage.substeps.map(step => endedSubstep(step, labels.get(step.id), members.has(step.id), reached));
   if (!open || !reached && substeps.every(step => step.state === "pending")) return { ...stage, substeps };
   const explicit = new Set(substeps.flatMap(step => {
