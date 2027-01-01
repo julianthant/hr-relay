@@ -24,13 +24,21 @@ export function buildAssistantController(
     responsePending: () => ctx.outstanding !== undefined,
     showProgress(open: boolean) {
       ctx.progressOpen = open;
+      if (!open) ctx.restoringProgress?.abort();
       ctx.progressChanged?.();
     },
     ...createTurnQueue(ctx),
     restoreProgress(signal: AbortSignal) {
-      if (ctx.outstanding !== undefined) return;
-      const owner = ctx.binding;
-      return refreshProgress(ctx, signal, () => !ctx.retired && ctx.binding === owner && ctx.outstanding === undefined);
+      if (ctx.retired || !ctx.progressOpen || ctx.outstanding !== undefined || signal.aborted) return;
+      ctx.restoringProgress?.abort();
+      const request = new AbortController();
+      ctx.restoringProgress = request;
+      const { binding, conversationId } = ctx;
+      const owned = () => ctx.restoringProgress === request;
+      return refreshProgress(ctx, AbortSignal.any([signal, request.signal]), () => owned()
+        && !ctx.retired && ctx.binding === binding && ctx.conversationId === conversationId && ctx.outstanding === undefined).finally(() => {
+        if (owned()) ctx.restoringProgress = undefined;
+      });
     },
     retire: () => retire(ctx),
     stage: (file: Parameters<typeof stageAttachment>[1]) => stageAttachment(ctx, file),

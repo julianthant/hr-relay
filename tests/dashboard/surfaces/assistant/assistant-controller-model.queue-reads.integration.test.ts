@@ -8,7 +8,10 @@ import type { DashboardCommandBinding } from '../../../../src/dashboard/app/dash
 import { createRowStore } from '../../../../src/dashboard/client/index.js';
 import { useAssistantController } from '../../../../src/dashboard/surfaces/assistant/assistant-controller-model.js';
 import { createAssistantHistory } from '../../../../src/dashboard/surfaces/assistant/assistant-history-model.js';
-import { ASSISTANT_DEFAULT_EFFORT, ASSISTANT_DEFAULT_MODEL, ASSISTANT_MODEL_COMMAND, type AssistantM1Request, type AssistantTurnOperation } from '../../../../src/models/dashboard/assistant.js';
+import {
+  ASSISTANT_DEFAULT_EFFORT, ASSISTANT_DEFAULT_MODEL, ASSISTANT_MODEL_COMMAND,
+  type AssistantM1ConversationWire, type AssistantM1Request, type AssistantTurnOperation,
+} from '../../../../src/models/dashboard/assistant.js';
 import { assistantHistoryServer } from '../../../support/helpers/dashboard/assistant-history-server.js';
 import { resultClient, type ScriptedReply } from '../../../support/helpers/dashboard/assistant-served-client.js';
 import { commandBindingFixture } from '../../../support/helpers/dashboard/run-wiring-logs-harness.js';
@@ -26,6 +29,8 @@ let reply: PromiseWithResolvers<ScriptedReply> | undefined;
 let replySignals: (AbortSignal | undefined)[];
 let heldRead: PromiseWithResolvers<void> | undefined;
 let readSignal: AbortSignal | undefined;
+let readSignals: (AbortSignal | undefined)[];
+let restoredChain: AssistantM1ConversationWire['chain'];
 let visibility: DocumentVisibilityState = 'visible';
 let render: (panelOpen: boolean, commands?: DashboardCommandBinding, direct?: true) => Promise<void>;
 const pass = (ms: number) => act(async () => { await vi.advanceTimersByTimeAsync(ms); });
@@ -59,6 +64,8 @@ beforeEach(async () => {
   replySignals = [];
   heldRead = undefined;
   readSignal = undefined;
+  readSignals = [];
+  restoredChain = undefined;
   const client = resultClient({
     ...server.client,
     assistantModelPreference: () => preference.promise,
@@ -69,11 +76,12 @@ beforeEach(async () => {
     async assistantConversation(id: string, signal?: AbortSignal) {
       reads += 1;
       readSignal = signal;
-      const held = heldRead?.promise;
+      readSignals.push(signal);
+      const held = heldRead?.promise, chain = restoredChain;
       const turnQueue = server.repository.queueView(id, server.now());
       const view = await server.client.assistantConversation(id);
       await held;
-      return { ...view, turnQueue: turnQueue && steerId ? { ...turnQueue, steerId } : turnQueue };
+      return { ...view, ...(chain === undefined ? {} : { chain }), turnQueue: turnQueue && steerId ? { ...turnQueue, steerId } : turnQueue };
     },
     async assistantChangeTurn(operation: AssistantTurnOperation) {
       if (operation.operation === 'steer') {
@@ -270,6 +278,52 @@ it('pauses direct progress while hidden or closed and lets the original reply fi
   expect(replySignals).toHaveLength(1);
   expect(send.aborted).toBe(false);
   expect(await readsDuring(4_000)).toBe(0);
+});
+
+it('retires a held restoration before direct progress and ignores its chain after settlement', async () => {
+  await render(false, undefined, true);
+  expect(current.state.restored).toBe(true);
+  expect(current.state.turnQueue).toBeUndefined();
+  expect(current.state.messages.map(message => message.text)).toEqual(['Earlier reply']);
+  const before = readSignals.length;
+  const restoration = heldRead = Promise.withResolvers<void>();
+  const progress = Promise.withResolvers<void>();
+  reply = Promise.withResolvers<ScriptedReply>();
+  restoredChain = { id: randomUUID(), state: 'running', parts: [{ kind: 'text', runs: [{ kind: 'plain', text: 'Stale restored progress' }] }] };
+  try {
+    await render(true, undefined, true);
+    const restore = readSignals[before];
+    assert.ok(restore);
+    expect(readSignals.slice(before)).toHaveLength(1);
+    expect(restore.aborted).toBe(false);
+    restoredChain = undefined;
+    heldRead = progress;
+    await act(async () => {
+      current.onAction({ type: 'edit', value: 'Check this' });
+      current.onAction({ type: 'send' });
+    });
+    expect(restore.aborted).toBe(true);
+    expect(await readsDuring(499)).toBe(0);
+    expect(await readsDuring(1)).toBe(1);
+    const poll = readSignals[before + 1], [send] = replySignals;
+    assert.ok(poll && send);
+    expect(readSignals.slice(before).filter(signal => !signal?.aborted)).toEqual([poll]);
+    expect(await readsDuring(500)).toBe(0);
+
+    const answer = reply;
+    await act(async () => { answer.resolve({ state: 'answered', text: 'Original reply' }); });
+    expect(poll.aborted).toBe(true);
+    expect(send.aborted).toBe(false);
+    expect(replySignals).toHaveLength(1);
+    const transcript = () => current.state.messages.map(message => message.text);
+    expect(transcript()).toEqual(['Earlier reply', 'Check this', 'Original reply']);
+    await act(async () => { restoration.resolve(); progress.resolve(); });
+    expect(transcript()).toEqual(['Earlier reply', 'Check this', 'Original reply']);
+    expect(await readsDuring(4_000)).toBe(0);
+  } finally {
+    restoration.resolve();
+    progress.resolve();
+  }
 });
 
 it('shows the Send now mark of a waiting message when nothing else in the chat changed', async () => {

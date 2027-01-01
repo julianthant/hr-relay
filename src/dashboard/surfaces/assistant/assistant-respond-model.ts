@@ -138,6 +138,7 @@ async function respond(ctx: ControllerContext, turn: SentTurn, timer: ProgressTi
   const onReceived = action.type === 'send' ? action.onDispatch?.() : undefined;
   const request = { requestId, messageId, onReceived, abort: new AbortController(), binding: ctx.binding };
   ctx.outstanding = request;
+  ctx.restoringProgress?.abort();
   const setup = assistantSetupCommand(prompt);
   const stopProgress = setup === 'model' ? undefined : watchProgress(ctx, request.abort.signal, timer, () => live(ctx, request));
   try {

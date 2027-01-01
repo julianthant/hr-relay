@@ -48,7 +48,7 @@ export interface ControllerContext {
   readonly client: AssistantQueries; readonly history?: AssistantControllerHistory; readonly listeners: Set<() => void>;
   state: AssistantState; binding: Binding; commands: Binding['commands']; screen?: AssistantScreen; subjectRef?: string; origin: AssistantOrigin;
   outstanding?: Outstanding; retired: boolean; chainPreview?: string; conversationId: string;
-  progressOpen: boolean; progressChanged?: (() => void) | undefined;
+  progressOpen: boolean; progressChanged?: (() => void) | undefined; restoringProgress?: AbortController | undefined;
 }
 
 const emptyState = (): AssistantState => ({ draft: '', messages: [], sequence: 0, turn: { state: 'idle' } });
@@ -118,6 +118,7 @@ export function withChain(messages: readonly AssistantMessage[], { chain }: Assi
 }
 
 export function abortTurn(ctx: ControllerContext): void {
+  ctx.restoringProgress?.abort();
   const { outstanding } = ctx;
   if (outstanding === undefined) return;
   publishSettled(ctx, { type: 'uncertain', requestId: outstanding.requestId });
