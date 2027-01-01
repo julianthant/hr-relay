@@ -3,6 +3,10 @@ import assert from "node:assert/strict";
 import { act, createElement } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, it } from "vitest";
+import { DashboardAccessContext } from "../../../../../src/dashboard/state/client-context-model.js";
+import { DashboardClientProvider } from "../../../../../src/dashboard/state/client-context.js";
+import { FixtureCommandBinding } from "../../../../support/helpers/dashboard/command-binding.js";
+import { inertDashboardClient } from "../../../../support/fixtures/dashboard/shell-story-fixtures.js";
 import { FooterActions } from "../../../../../src/dashboard/surfaces/shared/actions/actions.js";
 import { ActionDescriptorWireSchema } from "../../../../../src/models/dashboard/actions.js";
 
@@ -16,13 +20,31 @@ const control = (command: "pause" | "resume", expectedVersion: number) => Action
 
 function mount() {
   const host = document.body.appendChild(document.createElement("div")); root = createRoot(host);
-  const sent: string[] = []; let settle: (confirmed: boolean) => void = () => undefined;
-  const draw = (runId: string, command: "pause" | "resume", version: number) => act(async () => root?.render(createElement(FooterActions, {
-    actions: [control(command, version)], target: { runId, expectedVersion: version },
-    onAction: (action) => { sent.push(action.kind === "command" ? `${action.command}@${action.expectedVersion}` : action.key); return new Promise<boolean>(resolve => { settle = resolve; }); } })));
+  const client = inertDashboardClient();
+  const sent: string[] = [];
+  const pending: ((confirmed: boolean) => void)[] = [];
+  const draw = (runId: string, command: "pause" | "resume", version: number, options?: { access?: "sample"; actorId?: string }) => {
+    const access = options?.access ?? "installed";
+    const actorId = options?.actorId ?? "local-operator";
+    const footer = createElement(FooterActions, {
+      actions: [control(command, version)], target: { runId, expectedVersion: version },
+      onAction: action => {
+        sent.push(action.kind === "command" ? `${action.command}@${action.expectedVersion}` : action.key);
+        return new Promise<boolean>(resolve => pending.push(resolve));
+      },
+    });
+    const binding = createElement(FixtureCommandBinding, { actorId, children: footer });
+    const dashboard = createElement(DashboardClientProvider, { client, children: binding });
+    return act(async () => root?.render(createElement(DashboardAccessContext.Provider, { value: access }, dashboard)));
+  };
   const button = () => host.querySelector("button");
   const click = () => act(async () => button()?.click());
-  return { host, sent, draw, button, click, settle: (confirmed: boolean) => act(async () => settle(confirmed)) };
+  const settle = (confirmed: boolean) => act(async () => {
+    const respond = pending.shift();
+    assert.ok(respond);
+    respond(confirmed);
+  });
+  return { host, sent, draw, button, click, settle };
 }
 
 it("Pause shows an enabled Resume on the next render", async () => {
@@ -98,4 +120,43 @@ it("does not show Resume on another run at the same revision", async () => {
   await m.click();
   await m.draw("b", "pause", 7);
   assert.equal(m.button()?.getAttribute("aria-label"), "Pause");
+});
+
+it.each(["read-only access", "a different operator"])("requires a fresh Resume after %s interrupts a pending Pause", async interruption => {
+  const m = mount();
+  await m.draw("a", "pause", 7);
+  await m.click();
+  await m.click();
+  assert.deepEqual(m.sent, ["pause@7"]);
+  if (interruption === "read-only access") {
+    await m.draw("a", "pause", 7, { access: "sample" });
+    assert.equal(m.button()?.disabled, true);
+  } else {
+    await m.draw("a", "pause", 7, { actorId: "other-operator" });
+  }
+  await m.draw("a", "pause", 7);
+  await m.settle(true);
+  await m.draw("a", "resume", 8);
+  assert.equal(m.button()?.getAttribute("aria-label"), "Resume");
+  assert.equal(m.button()?.disabled, false);
+  assert.deepEqual(m.sent, ["pause@7"]);
+  await m.click();
+  await m.settle(true);
+  await m.draw("a", "pause", 9);
+  assert.deepEqual(m.sent, ["pause@7", "resume@8"]);
+});
+
+it("keeps a newer Pause pending when an expired Pause confirms at the same revision", async () => {
+  const m = mount();
+  await m.draw("a", "pause", 7);
+  await m.click();
+  await m.draw("a", "pause", 7, { access: "sample" });
+  await m.draw("a", "pause", 7);
+  await m.click();
+  await m.click();
+  await m.settle(true);
+  await m.draw("a", "resume", 8);
+  assert.deepEqual(m.sent, ["pause@7", "pause@7"]);
+  await m.settle(true);
+  assert.deepEqual(m.sent, ["pause@7", "pause@7", "resume@8"]);
 });
