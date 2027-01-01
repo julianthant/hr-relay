@@ -4,7 +4,7 @@ import { editOpenStore, editStoredProof } from "../../../support/helpers/backend
 import { syntheticDatabasePath } from "../../../support/helpers/synthetic-database-admission.js";
 import { lifecycleCommandId } from "../../../../src/rules/identity/identifiers.js";
 import { readStoredRunWorkflow } from "../../../../src/backend/runs/queries/stored-run-read.js";
-import { RunRecordSchema } from "../../../../src/models/run/record.js";
+import { RunRecordSchema, type RunRecord } from "../../../../src/models/run/record.js";
 import { afterEach, describe, it, vi } from "vitest";
 import { NOW as WRITE_TIME, LATER as COMMIT_TIME } from "../../../support/fixtures/phase1c-contract-fixtures.js";
 import { commitOwnedWrite } from "../../../support/helpers/backend/worker-lifetime-world.js";
@@ -17,7 +17,8 @@ import { stoppedWorkerToasts } from "../../../../src/dashboard/app/commands/work
 import { FingerprintSchema } from "../../../../src/rules/identity/ids.js";
 import type { ControlHarness } from "../../../support/helpers/backend/dashboard-pool-world.js";
 
-const { WORKFLOW, WORKER_1, openControlHarness, dashboardLaunch, envelope, memberTarget, launchCommands, planWorkers, nextCommandId, view, waitForWorkerExit, cleanup } = createDashboardPoolTestWorld();
+const { WORKFLOW, WORKER_1, openControlHarness, dashboardLaunch, envelope, memberTarget,
+  launchCommands, planWorkers, nextCommandId, view, waitForWorkerExit, cleanup } = createDashboardPoolTestWorld();
 afterEach(cleanup);
 
 function waitForStartupSettled(h: ControlHarness, after = 0) {
@@ -50,6 +51,73 @@ function served(h: ControlHarness, startupPending: (workflowId: string) => boole
   const day = servedDay(h, startupPending);
   return { cards: day.workerCards.map(card => card.state), notStarting: day.queueSurfaces.flatMap(row => row.status === "queued" && row.notStarting !== undefined ? [row.notStarting.code] : []),
     notices: stoppedWorkerToasts(day, workflowId => workflowId).length };
+}
+
+function assertLaunchRetry(h: ControlHarness, run: RunRecord, request: ReturnType<typeof dashboardLaunch>["request"], startupPending: (id: string) => boolean) {
+  const { runs } = h.database.authority;
+  const row = servedDay(h, startupPending).queueSurfaces.find(candidate => candidate.runId === run.envelope.runId);
+  assert.ok(row?.status === "interrupted" && row.failedLaunch && row.session.state === "present");
+  assert.equal(row.cardLine, "The worker could not start");
+  assert.deepEqual(row.session.origin, { kind: "start-plan", startPlanId: request.target.startPlanId, actorId: request.requestedBy });
+  assert.deepEqual(row?.actions.filter(action => action.key === "retry-launch" || action.key === "rerun").map(action => action.key), ["retry-launch"]);
+  const retry = { commandId: nextCommandId(), requestedAt: h.clock.now().toISOString(), requestedBy: "local-operator",
+    source: "run-detail", family: "run", type: "retry", target: { runId: run.envelope.runId, expectedVersion: run.version } };
+  assert.equal(h.kernel.execute(retry).state, "applied");
+  assert.equal(h.kernel.execute(retry).state, "already-applied");
+  const successors = runs.listByWorkflow(WORKFLOW).filter(next => next.envelope.retryOf === run.envelope.runId);
+  assert.equal(successors.length, 1);
+  assert.equal(successors[0]?.lifecycle.state, "queued");
+  assert.equal(successors[0]?.sessionId, run.sessionId);
+  const prior = servedDay(h, startupPending).queueSurfaces.find(candidate => candidate.runId === run.envelope.runId);
+  assert.equal(prior?.failedLaunch, true);
+  assert.equal(prior?.actions.some(action => action.key === "retry-launch" || action.key === "rerun"), false);
+  assert.deepEqual(runs.get(run.envelope.runId), run);
+  assert.equal(h.kernel.execute({ ...retry, commandId: nextCommandId() }).state, "rejected");
+  assert.equal(runs.listByWorkflow(WORKFLOW).length, 2);
+}
+
+async function failWorkerStartup(h: ControlHarness, failure: "setup" | "timeout" | "exit") {
+  if (failure === "timeout") {
+    h.clock.advanceMonotonic(60_000);
+    for (const entry of h.scheduler.pending()) entry.fire();
+    await vi.waitFor(() => assert.deepEqual(h.children[0]?.kills, ["SIGKILL"]));
+  } else {
+    if (failure === "setup") h.children[0]?.emit({ kind: "worker-setup-refused", code: "DUO_READY_CREDENTIAL_REQUIRED" });
+    h.children[0]?.exit(1, null);
+  }
+}
+
+async function assertRetainedOwner(mode: "changed" | "claimed" | "replacement", failure: "setup" | "timeout" | "exit") {
+  const h = await openControlHarness({ ready: false });
+  const commands = launchCommands(h);
+  const { request } = dashboardLaunch(h);
+  const reply = await replyWhileStartupHeld(h, commands, request);
+  assert.equal(reply?.state, "applied");
+  await vi.waitFor(() => assert.equal(h.children.length, 1));
+  const { runs } = h.database.authority;
+  const [run] = runs.listByWorkflow(WORKFLOW);
+  assert.ok(run?.lifecycle.state === "queued");
+  const runId = run.envelope.runId, now = h.clock.now().toISOString();
+  const lifecycle = { state: "terminal", outcome: "interrupted", endedAt: now,
+    launchFailure: { commandId: request.commandId, queuedVersion: 1, reason: "ready-timeout" } };
+  assert.equal(h.lifecycle.transition({ commandId: nextCommandId(), runId, expectedVersion: 1, lifecycle }).state, "refused");
+  assert.throws(() => runs.transition({ runId, expectedVersion: 1, lifecycle, now }), /launch-failure-authorization-required/u);
+  if (mode === "changed") assert.equal(h.lifecycle.pause({ commandId: nextCommandId(), runId, expectedVersion: 1, origin: "operator" }).state, "applied");
+  if (mode === "claimed") assert.equal(runs.claimNext({ workflow: WORKFLOW, workerId: WORKER_1, now }).state, "claimed");
+  const current = runs.get(runId);
+  await failWorkerStartup(h, failure);
+  if (mode === "replacement") {
+    await vi.waitFor(() => assert.equal(h.children.length, 2));
+    assert.deepEqual(runs.get(runId), current);
+    h.children[1]?.ready();
+  }
+  await waitForStartupSettled(h);
+  const after = runs.get(runId);
+  if (mode === "claimed") {
+    assert.ok(after?.lifecycle.state === "terminal" && after.lifecycle.outcome === "failed");
+    assert.equal(after.lifecycle.launchFailure, undefined);
+    assert.equal(after.claimGeneration, 1);
+  } else assert.deepEqual(after, current);
 }
 
 describe("automatic Run capacity", () => {
@@ -206,25 +274,7 @@ describe("automatic Run capacity", () => {
     assert.deepEqual(await commands.submit(request), { ...reply, state: "already-applied" });
     assert.equal(h.spawnRequests.length, 1);
     assert.deepEqual(runs.listByWorkflow(WORKFLOW), [run]);
-    const row = servedDay(h, commands.startupPending).queueSurfaces.find(candidate => candidate.runId === run.envelope.runId);
-    assert.ok(row?.status === "interrupted" && row.failedLaunch && row.session.state === "present");
-    assert.equal(row.cardLine, "The worker could not start");
-    assert.deepEqual(row.session.origin, { kind: "start-plan", startPlanId: request.target.startPlanId, actorId: request.requestedBy });
-    assert.deepEqual(row?.actions.filter(action => action.key === "retry-launch" || action.key === "rerun").map(action => action.key), ["retry-launch"]);
-    const retry = { commandId: nextCommandId(), requestedAt: h.clock.now().toISOString(), requestedBy: "local-operator",
-      source: "run-detail", family: "run", type: "retry", target: { runId: run.envelope.runId, expectedVersion: run.version } };
-    assert.equal(h.kernel.execute(retry).state, "applied");
-    assert.equal(h.kernel.execute(retry).state, "already-applied");
-    const successors = runs.listByWorkflow(WORKFLOW).filter(next => next.envelope.retryOf === run.envelope.runId);
-    assert.equal(successors.length, 1);
-    assert.equal(successors[0]?.lifecycle.state, "queued");
-    assert.equal(successors[0]?.sessionId, run.sessionId);
-    const prior = servedDay(h, commands.startupPending).queueSurfaces.find(candidate => candidate.runId === run.envelope.runId);
-    assert.equal(prior?.failedLaunch, true);
-    assert.equal(prior?.actions.some(action => action.key === "retry-launch" || action.key === "rerun"), false);
-    assert.deepEqual(runs.get(run.envelope.runId), run);
-    assert.equal(h.kernel.execute({ ...retry, commandId: nextCommandId() }).state, "rejected");
-    assert.equal(runs.listByWorkflow(WORKFLOW).length, 2);
+    assertLaunchRetry(h, run, request, commands.startupPending);
   });
 
   it("records a later failed launch after a different member was removed and settled", async () => {
@@ -294,7 +344,8 @@ describe("automatic Run capacity", () => {
     assert.equal(prior()?.actions.some(action => action.key === "retry-launch"), true);
     assert.equal((await commands.submit(start())).state, "applied");
     await vi.waitFor(() => assert.equal(h.children.length, 2));
-    const worker = h.children[1]; assert.ok(worker);
+    const worker = h.children[1];
+    assert.ok(worker);
     worker.ready();
     await vi.waitFor(() => assert.equal(commands.startupPending(workflow), false));
     const claim = runs.claimNext({ workflow, workerId: worker.workerId, now: WRITE_TIME });
@@ -320,37 +371,11 @@ describe("automatic Run capacity", () => {
   });
 
   it.each(["changed", "claimed", "replacement"] as const)("retains the current owner when a failed launch is %s", async mode => {
-    const h = await openControlHarness({ ready: false });
-    const commands = launchCommands(h);
-    const { request } = dashboardLaunch(h);
-    const reply = await replyWhileStartupHeld(h, commands, request);
-    assert.equal(reply?.state, "applied");
-    await vi.waitFor(() => assert.equal(h.children.length, 1));
-    const { runs } = h.database.authority;
-    const [run] = runs.listByWorkflow(WORKFLOW);
-    assert.ok(run?.lifecycle.state === "queued");
-    const runId = run.envelope.runId, now = h.clock.now().toISOString();
-    const lifecycle = { state: "terminal", outcome: "interrupted", endedAt: now,
-      launchFailure: { commandId: request.commandId, queuedVersion: 1, reason: "setup-refused" } };
-    assert.equal(h.lifecycle.transition({ commandId: nextCommandId(), runId, expectedVersion: 1, lifecycle }).state, "refused");
-    assert.throws(() => runs.transition({ runId, expectedVersion: 1, lifecycle, now }), /launch-failure-authorization-required/u);
-    if (mode === "changed") assert.equal(h.lifecycle.pause({ commandId: nextCommandId(), runId, expectedVersion: 1, origin: "operator" }).state, "applied");
-    if (mode === "claimed") assert.equal(runs.claimNext({ workflow: WORKFLOW, workerId: WORKER_1, now }).state, "claimed");
-    const current = runs.get(runId);
-    if (mode !== "replacement") h.children[0]?.emit({ kind: "worker-setup-refused", code: "DUO_READY_CREDENTIAL_REQUIRED" });
-    h.children[0]?.exit(1, null);
-    if (mode === "replacement") {
-      await vi.waitFor(() => assert.equal(h.children.length, 2));
-      assert.deepEqual(runs.get(runId), current);
-      h.children[1]?.ready();
-    }
-    await waitForStartupSettled(h);
-    const after = runs.get(runId);
-    if (mode === "claimed") {
-      assert.ok(after?.lifecycle.state === "terminal" && after.lifecycle.outcome === "failed");
-      assert.equal(after.lifecycle.launchFailure, undefined);
-      assert.equal(after.claimGeneration, 1);
-    } else assert.deepEqual(after, current);
+    await assertRetainedOwner(mode, mode === "replacement" ? "exit" : "setup");
+  });
+
+  it.each(["changed", "claimed"] as const)("preserves the %s run after worker readiness times out", async mode => {
+    await assertRetainedOwner(mode, "timeout");
   });
 
   it("keeps a second Start's reply off the first Start's worker startup, and starts one worker for both", async () => {

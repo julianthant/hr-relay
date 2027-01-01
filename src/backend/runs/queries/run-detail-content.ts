@@ -203,7 +203,9 @@ export function detailContext({ row, authority, readCheckpoints }: DetailFacts) 
   };
 }
 
-export function runLevelDecision(facts: Readonly<{ status: string; childRetryKey?: string; paused: boolean; stalled: boolean; failedLaunch?: boolean; rowActions?: readonly ActionDescriptorWire[] }>): RunDecisionWire | undefined {
+export function runLevelDecision(facts: Readonly<{
+  status: string; childRetryKey?: string; paused: boolean; stalled: boolean; failedLaunch?: boolean; rowActions?: readonly ActionDescriptorWire[];
+}>): RunDecisionWire | undefined {
   if (facts.childRetryKey !== undefined) return projectDecision("member-failed", [{ id: "retry", send: { via: "action", actionKey: facts.childRetryKey } }]);
   if (facts.status === "cancelling") return projectDecision("cancelling", []);
   if (facts.paused) return projectDecision("paused", [...rowActionOption("resume", "resume", facts.rowActions), ...rowActionOption("cancel-run", "cancel", facts.rowActions)]);

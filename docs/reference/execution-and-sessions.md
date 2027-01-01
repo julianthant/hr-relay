@@ -929,6 +929,9 @@ Start replies once its enqueue commits; its capacity step runs after the reply, 
 never waits for preflight or a member's ready handshake. The supervisor reports a detached startup
 failure even after Start replies.
 
+A Duo setup refusal keeps the run queued. Queue and Logs show the setup problem until
+the operator starts the worker again.
+
 When Preflight blocks launch or every attempted worker fails before readiness, Relay checks
 that the roster has settled and no worker can poll the workflow. A retired worker blocks
 settlement only while its custody is uncertain. Relay records a failed launch

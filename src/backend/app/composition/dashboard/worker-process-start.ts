@@ -8,7 +8,7 @@ import { RunWorkerStartupError } from "../../../runs/commands/run-worker-capacit
 import { WorkerControlRefusal } from "../../../../models/run/worker-control.js";
 import { preflightRunnerTimeout, type PreflightRunnerTimeoutError } from "../../../../models/preflight/preflight.js";
 import { PreflightAdmissionRefusal } from "../../../../rules/preflight/preflight-admission.js";
-import { WorkerPoolError, WorkerSetupRefusedError, type WorkerMemberView, type WorkerPool, type WorkerPoolMember } from "../../../runtime/workers/worker-pool.js";
+import { WorkerPoolError, type WorkerMemberView, type WorkerPool, type WorkerPoolMember } from "../../../runtime/workers/worker-pool.js";
 import type { WorkerPoolCompositionInput } from "./worker-process.js";
 
 export class WorkerLaunchTimeoutRefusal extends WorkerControlRefusal {
@@ -40,7 +40,6 @@ type FailureReason = NonNullable<Extract<RunRecord["lifecycle"], { state: "termi
 
 function failedLaunchReason(result: PromiseSettledResult<unknown>): FailureReason | undefined {
   if (result.status !== "rejected" || !(result.reason instanceof WorkerPoolError)) return undefined;
-  if (result.reason instanceof WorkerSetupRefusedError) return "setup-refused";
   switch (result.reason.code) {
     case "WORKER_START_FAILED": return "spawn-failed";
     case "WORKER_START_TIMED_OUT": return "ready-timeout";

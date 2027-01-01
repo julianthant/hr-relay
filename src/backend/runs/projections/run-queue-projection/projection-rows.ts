@@ -130,10 +130,13 @@ function blocksRetry(code: string | undefined) {
   return code === "EARLIER_RUN_DELETED" || code === "EARLIER_HIRE_UNREADABLE" || code === "EARLIER_SAVE_UNREADABLE";
 }
 
+function failedLaunch(lifecycle: RunRecord["lifecycle"]) {
+  return lifecycle.state === "terminal" && lifecycle.launchFailure !== undefined;
+}
+
 function failureFacts({ run, read, deps }: QueueRowInput) {
   const { lifecycle } = run;
-  const launchRetry = lifecycle.state === "terminal" && lifecycle.launchFailure !== undefined
-    ? deps.authority.failedLaunchRetryAvailable?.(run) : false;
+  const launchRetry = failedLaunch(lifecycle) ? deps.authority.failedLaunchRetryAvailable?.(run) : false;
   if (launchRetry === undefined) throw new Error("launch-failure-authority-unavailable");
   const failure = lifecycle.state === "terminal" && lifecycle.outcome === "failed" && lifecycle.failureId !== undefined
     ? deps.authority.getFailure(lifecycle.failureId) : undefined;
@@ -262,7 +265,7 @@ function rowMessage(input: QueueRowInput, row: PreparedRow): QueueSurfaceWire["l
 }
 
 function cardLine({ lifecycle }: RunRecord, { failure, pauseControl, unresolvedWrite }: PreparedRow): string | undefined {
-  if (lifecycle.state === "terminal" && lifecycle.launchFailure !== undefined) return "The worker could not start";
+  if (failedLaunch(lifecycle)) return "The worker could not start";
   if (lifecycle.state === "terminal" && lifecycle.outcome === "cancelled" && unresolvedWrite) return "Save unclear";
   if (pauseControl.state === "paused") return undefined;
   if (lifecycle.state === "parked-write") return "Confirm the save";
@@ -311,7 +314,7 @@ function rowPresentation(input: QueueRowInput, row: PreparedRow) {
     outcome: filingException ? { label: "Done with a filing exception", tone: "warning" } : projectResultOutcome(run, receipt, descriptor?.outcomeProjection),
     facts: projectQueueFacts({ run, descriptor, stored: row.state.queueFacts, lookup: id => read.findRun(id) }),
     status: row.displayStatus,
-    ...(run.lifecycle.state === "terminal" && run.lifecycle.launchFailure !== undefined ? { failedLaunch: true } : {}),
+    ...(failedLaunch(run.lifecycle) ? { failedLaunch: true } : {}),
     operatorWait,
     ...(row.notStarting === undefined ? {} : { notStarting: row.notStarting }),
     ...cancellationFields(input, row),
@@ -320,9 +323,7 @@ function rowPresentation(input: QueueRowInput, row: PreparedRow) {
     ...rowChecklist(input, row),
     ...readyChildren(row),
     panelKind: panelKindOf(run.envelope.shape, reviewAvailable),
-    availableSections: ["logs",
-      ...(reviewAvailable ? ["review"] : []),
-      "context-data", "context-attempts",
+    availableSections: ["logs", ...(reviewAvailable ? ["review"] : []), "context-data", "context-attempts",
       ...(run.lifecycle.state === "terminal" && run.lifecycle.outcome === "failed" ? ["failure"] : []),
     ],
   };

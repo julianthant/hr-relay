@@ -64,19 +64,24 @@ export function settleFailedLaunch({ repositories, journal, now }: Settlement, {
   }
 }
 
+function transitionMatches(repositories: AuthorityRepositories, runId: string, lifecycle: Terminal, failure: NonNullable<Terminal["launchFailure"]>) {
+  const { commandId, queuedVersion } = failure;
+  const id = lifecycleCommandId("failed-launch", { commandId, runId });
+  const entry = appliedLifecycleCommand(repositories, id);
+  return entry?.command.operation === "transition" && entry.command.fence.kind === "version" && entry.command.fence.expectedVersion === queuedVersion
+    && entry.applied.runId === runId && entry.applied.appliedVersion === queuedVersion + 1
+    && canonicalJsonStringify(entry.command.request) === canonicalJsonStringify({ commandId: id, runId, expectedVersion: queuedVersion, lifecycle });
+}
+
 function launchEvidence(repositories: AuthorityRepositories, run: RunRecord) {
   if (run.lifecycle.state !== "terminal" || !run.lifecycle.launchFailure) return false;
-  const { commandId, queuedVersion } = run.lifecycle.launchFailure;
+  const { commandId } = run.lifecycle.launchFailure;
   const { runId } = run.envelope;
   const source = repositories.commands.get(commandId);
   if (source?.family !== "start" || run.envelope.workflow !== source.target.workflowId || !isLaunchRoot(run.envelope) || !matchesSession(repositories, run, source)) return false;
   const audit = commandAudit(repositories, source);
   if (audit?.result.state !== "applied" || !createdByStart(repositories, { request: source, result: audit.result }).includes(runId)) return false;
-  const id = lifecycleCommandId("failed-launch", { commandId, runId });
-  const entry = appliedLifecycleCommand(repositories, id);
-  return entry?.command.operation === "transition" && entry.command.fence.kind === "version" && entry.command.fence.expectedVersion === queuedVersion
-    && entry.applied.runId === runId && entry.applied.appliedVersion === queuedVersion + 1
-    && canonicalJsonStringify(entry.command.request) === canonicalJsonStringify({ commandId: id, runId, expectedVersion: queuedVersion, lifecycle: run.lifecycle });
+  return transitionMatches(repositories, runId, run.lifecycle, run.lifecycle.launchFailure);
 }
 
 export function assertLaunchEvidence(repositories: AuthorityRepositories | undefined, run: RunRecord) {

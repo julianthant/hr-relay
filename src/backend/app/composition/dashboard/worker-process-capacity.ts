@@ -188,11 +188,12 @@ async function ensureRunning(input: DemandInput, workflowId: string, submitted?:
   if (submitted && reason && !check && input.pool.custodySettled(workflowId, input.signal, deferred)) {
     input.lifecycle.failedLaunch({ submitted, candidates: capacity.runnable, members, reason });
   }
-  if (deferred && (!check || failed === undefined && members.length === 0)) return;
-  if (capacity.shortfall === 0 && failed === undefined && !check) return;
-  refuseCapacity(input, workflowId, capacity, failed);
+  assertCapacity(input, workflowId, capacity, { deferred, attempted: members.length, check, failed });
 }
-function refuseCapacity(input: DemandInput, workflowId: string, capacity: ReturnType<typeof available>, failed: PromiseRejectedResult | undefined): never {
+function assertCapacity(input: DemandInput, workflowId: string, capacity: ReturnType<typeof available>,
+  { deferred, attempted, check, failed }: { deferred: boolean; attempted: number; check: boolean; failed: PromiseRejectedResult | undefined }): void {
+  if (deferred && (!check || failed === undefined && attempted === 0)) return;
+  if (capacity.shortfall === 0 && failed === undefined && !check) return;
   if (failed !== undefined) refuseStart(input, workflowId, capacity.runnable, failed.reason);
   try {
     if (capacity.held[0] !== undefined) throw new WorkerPoolError(capacity.held[0]);
