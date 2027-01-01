@@ -99,9 +99,7 @@ export function createServedClock(servedInstant: string, tickMs: number = SERVED
     current: () => current,
     calendarInstant: () => calendarInstant,
     checking: () => rereading,
-    retry: () => {
-      if (rereading === "failed" && stop !== undefined && dashboardVisible()) returned();
-    },
+    retry: () => { if (rereading === "failed" && stop !== undefined && dashboardVisible()) returned(); },
     subscribe: (listener: () => void) => {
       listeners.add(listener);
       if (stop === undefined) {
