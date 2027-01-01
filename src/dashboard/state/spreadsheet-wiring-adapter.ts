@@ -5,7 +5,7 @@ import type { EditableWorkbook } from '../../rules/spreadsheets/workbook-io.js';
 import { observeVisibleRead } from '../lib/visible-read.js';
 import { useDashboardClient, useDashboardCommandBinding } from './client-context-model.js';
 import { loadCatalog, readCatalog, refreshCatalog } from './spreadsheet-catalog.js';
-import { addLibrary, changeLibrary, saveType, settleLibrary } from './spreadsheet-changes.js';
+import { addLibrary, changeLibrary, saveType, settleLibrary, type LibraryChangeResult } from './spreadsheet-changes.js';
 import { closeFile, discardFiles, listFiles, markFileRegistered, openFile, readFileVersion } from './spreadsheet-files.js';
 import { createSpreadsheetLibrary, draftKey, resetLibraryReads, revisionMatches, showDraft, stepDraft, type OriginStatus, type SpreadsheetLibrary, type WorkbookLibraryQueries } from './spreadsheet-library.js';
 import { copyMapping, reconcileSave, saveFile } from './spreadsheet-save.js';
