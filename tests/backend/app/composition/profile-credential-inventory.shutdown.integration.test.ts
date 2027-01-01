@@ -127,7 +127,7 @@ async function checkListedFiles(scenario: string) {
   const { f, inventory, close } = await shutdownFixture();
   const logs = join(f.stateRoot, "logs"), path = join(logs, "boot.jsonl");
   const receipt = () => join(f.stateRoot, `.startup-inspection-${randomUUID()}.tmp`);
-  const receipts = scenario === "receipts" || scenario === "staggered" ? [receipt(), receipt()].sort() : [];
+  const receipts = ["receipts", "staggered"].includes(scenario) ? [receipt(), receipt()].sort() : [];
   const late = scenario === "staggered" ? receipts.pop() : undefined;
   const targets = receipts.length ? [{ directory: f.stateRoot, files: receipts, listings: 0 }]
     : [{ directory: logs, files: [path], listings: 0 }];
@@ -162,7 +162,7 @@ async function checkListedFiles(scenario: string) {
     else if (scenario === "hard-linked") await assert.rejects(inventory.prepareShutdown(), /profile-inventory-path-unsafe/u);
     else await assert.rejects(inventory.prepareShutdown(), /profile-inventory-directory-changed/u);
     if (late) assert.equal(fs.existsSync(late), false);
-    for (const { listings } of targets) assert.equal(listings, scenario === "logout" || scenario === "hard-linked" ? 1 : 2);
+    for (const { listings } of targets) assert.equal(listings, ["logout", "hard-linked"].includes(scenario) ? 1 : 2);
   } finally {
     observed.mockRestore();
     spy.mockRestore();
