@@ -12,32 +12,32 @@ import "./log-presentation.css";
 const LOAD_FAILED = "Could not load screenshot";
 const FOCUS_HOMES = [':is([aria-label="Run logs"], [aria-label="Run data"])[role="region"]', `#${DASHBOARD_LOGS_REGION_ID}`];
 
-type CaptureImageProps = Readonly<{
-  screenshot: LogScreenshot; className?: string; style?: CSSProperties; eager?: boolean; onFailure?: () => void; retryable?: boolean; near?: boolean; withheld?: boolean;
-}>;
-
-function CaptureImage({ screenshot, className, style, eager = false, onFailure, retryable = false, near = true, withheld = false }: CaptureImageProps) {
+function useCaptureImage(screenshot: LogScreenshot, near = true, withheld = false) {
   const [problem, setProblem] = useState<string>();
   const [attempt, setAttempt] = useState(0);
   const suspended = useContext(CaptureReadsSuspendedContext);
   const image = useAuthenticatedImage(near ? screenshot.src : undefined, attempt, withheld || suspended);
   const failure = problem ?? (image.failed ? LOAD_FAILED : undefined);
-  useEffect(() => { if (image.failed) onFailure?.(); }, [image.failed, onFailure]);
-  const fail = (reason: string) => {
-    setProblem(reason);
-    onFailure?.();
-  };
   const retry = () => {
     setProblem(undefined);
     setAttempt(value => value + 1);
   };
+  return { failure, retry, attempt, src: image.src, fail: setProblem };
+}
+
+type CaptureImageProps = Readonly<{
+  screenshot: LogScreenshot; image: ReturnType<typeof useCaptureImage>; className?: string; style?: CSSProperties; viewer?: boolean;
+}>;
+
+function CaptureImage({ screenshot, image, className, style, viewer = false }: CaptureImageProps) {
+  const { failure, retry, attempt, fail } = image;
   if (failure) return <div role="alert" className="log-image-error">
     <ImageOff aria-hidden className="size-4 text-ui-muted" /><span>{failure}</span>
-    {retryable && <Button size="sm" variant="secondary" onClick={retry}>Retry</Button>}
+    {viewer && <Button size="sm" variant="secondary" onClick={retry}>Retry</Button>}
   </div>;
   if (image.src === undefined) return <div role="status" aria-label="Loading screenshot" className={className} style={{ ...style, aspectRatio: `${screenshot.width} / ${screenshot.height}` }} />;
   const loaded = image.src;
-  return <img key={attempt} src={loaded} alt={screenshot.alt} width={screenshot.width} height={screenshot.height} loading={eager ? "eager" : "lazy"}
+  return <img key={attempt} src={loaded} alt={screenshot.alt} width={screenshot.width} height={screenshot.height} loading={viewer ? "eager" : "lazy"}
     className={className} style={style} onError={() => fail(LOAD_FAILED)} onLoad={event => {
       const element = event.currentTarget;
       void captureSourceDimensions(loaded).then(actual => {
@@ -56,26 +56,25 @@ type CapturePreviewProps = Readonly<{ screenshot: LogScreenshot; near: boolean; 
 
 function CapturePreview({ screenshot, onChoose, near, timed, submit = false }: CapturePreviewProps) {
   const withheld = useContext(CapturePreviewsWithheldContext);
-  const [failed, setFailed] = useState(false);
-  const [attempt, setAttempt] = useState(0);
-  const onFailure = useCallback(() => setFailed(true), []);
-  const retry = () => {
-    setFailed(false);
-    setAttempt(value => value + 1);
-  };
+  const image = useCaptureImage(screenshot, near, withheld);
+  const failed = image.failure !== undefined;
   return <figure className={cn("log-capture", submit && "log-capture--submit")} data-kind={screenshot.kind} data-log-capture-id={screenshot.logId}>
     {!submit && <div className="log-capture-header"><span><Monitor aria-hidden className="size-3.5" />{screenshot.system ?? "Capture"}</span><span>{captureKindLabel(screenshot.kind)}</span></div>}
     <DialogTrigger asChild><button type="button" onClick={event => onChoose(event.currentTarget)} className="log-capture-open" aria-label={`Enlarge screenshot captured at ${screenshot.time}`}>
-      <div className="log-capture-viewport"><CaptureImage key={`${screenshot.src}-${screenshot.width}-${screenshot.height}-${attempt}`} screenshot={screenshot} near={near} withheld={withheld} onFailure={onFailure} /></div>
+      <div className="log-capture-viewport"><CaptureImage screenshot={screenshot} image={image} /></div>
       {!failed && <span className="log-capture-expand"><Expand aria-hidden className="size-3.5" /></span>}
       {screenshot.kind === "form" && !failed && <span className="log-form-hint">{FULL_FORM_HINT}</span>}
     </button></DialogTrigger>
     <figcaption>
       <span className={screenshot.label === "Failed action" ? "text-ui-danger" : undefined}>{screenshot.label ?? screenshot.time}</span>
       {timed && !failed && <time className="tabular-nums text-ui-muted">{screenshot.time}</time>}
-      {failed && <Button size="sm" variant="ghost" onClick={retry}>Retry</Button>}
+      {failed && <Button size="sm" variant="ghost" onClick={image.retry}>Retry</Button>}
     </figcaption>
   </figure>;
+}
+function ViewerImage({ capture, style }: { capture: LogScreenshot; style: CSSProperties }) {
+  const image = useCaptureImage(capture);
+  return <CaptureImage screenshot={capture} image={image} viewer className="log-viewer-image" style={style} />;
 }
 function ImagePane({ capture, viewer, pane }: { capture: LogScreenshot; viewer: CaptureViewer; pane: CaptureViewer["main"] }) {
   const { mode, zoom, rotation } = viewer;
@@ -89,7 +88,7 @@ function ImagePane({ capture, viewer, pane }: { capture: LogScreenshot; viewer: 
   useEffect(() => { viewport.current?.scrollTo({ top: 0, left: 0 }); }, [capture.src, mode]);
   return <div ref={attach} className="log-image-viewport" role="region" aria-label={`${capture.system ?? "Capture"} screenshot image`} tabIndex={0}>
     <div className="log-image-canvas" style={{ minWidth: geometry.width + 32, minHeight: geometry.height + 32 }}><div className="log-image-stage" style={{ width: geometry.width, height: geometry.height }}>
-      <CaptureImage key={`${capture.src}-${capture.width}-${capture.height}`} screenshot={capture} eager retryable className="log-viewer-image" style={{ width: geometry.imageWidth, height: geometry.imageHeight, transform: `translate(-50%, -50%) rotate(${rotation}deg)` }} />
+      <ViewerImage key={`${capture.src}-${capture.width}-${capture.height}`} capture={capture} style={{ width: geometry.imageWidth, height: geometry.imageHeight, transform: `translate(-50%, -50%) rotate(${rotation}deg)` }} />
     </div></div>
   </div>;
 }
