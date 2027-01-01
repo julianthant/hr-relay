@@ -277,6 +277,35 @@ function changedTables(store: JourneyStore, from: Position | undefined, to: Posi
   return { after: from.cursor, through: to.cursor, complete: retainedEntries === to.cursor - from.cursor, tables };
 }
 
+function assertSelectedReply({ selected, refreshed, clientSelection, wireReads, store, beforeWake, first }: {
+  selected: Reply<Awaited<ReturnType<DashboardClient["readActivityPopulation"]>>>;
+  refreshed: Snapshot;
+  clientSelection: Snapshot;
+  wireReads: readonly WireRead[];
+  store: JourneyStore;
+  beforeWake: Position | undefined;
+  first: string;
+}) {
+  const wire = wireReads[0];
+  const evidence = selectionEvidence(refreshed, clientSelection, wire);
+  if ("error" in selected) {
+    const change = {
+      beforeWake: positionEvidence(beforeWake, refreshed, clientSelection),
+      wakeThroughDispatch: changedTables(store, beforeWake, wire?.beforeDispatch),
+      dispatchThroughRefusal: changedTables(store, wire?.beforeDispatch, wire?.afterRefusal),
+    };
+    throw new Error(`Explicit Analytics selected read refused: ${JSON.stringify({ ...evidence, change })}`, { cause: selected.error });
+  }
+  assert.equal(wireReads.length, 1);
+  assert.ok(evidence.clientSelectionMatchesRefreshed && evidence.clientSourceMatchesRefreshed);
+  assert.ok(evidence.wire?.matchesRefreshedToken && evidence.wire.matchesClientToken && evidence.wire.matchesClientBounds);
+  assert.ok(selected.value.selection.snapshot.token === refreshed.token, "the selected reply matches the refreshed population");
+  assert.equal(selected.value.browse?.identity.browse.query, first);
+  assert.equal(selected.value.browse?.total, 2);
+  assert.equal(selected.value.browse?.totalMatches, 1);
+  assert.deepEqual(selected.value.browse?.rows.map(row => row.runId), [first]);
+}
+
 it.each(["default", "explicit"] as const)("keeps the active Analytics search when the date check holds the %s range", async range => {
   const relay = await world.open(undefined, "2026-12-22T18:30:00.000Z");
   const serverClock = await readFixtureClock(relay.client);
@@ -390,24 +419,10 @@ it.each(["default", "explicit"] as const)("keeps the active Analytics search whe
         stage = "selected reply";
         const selected = selectedRead.reply;
         if (selected === undefined) return undefined;
-        const clientSelection = submitted[browsesBefore], wire = wireReads[0];
-        const evidence = selectionEvidence(refreshed.snapshot, clientSelection, wire);
-        if ("error" in selected) {
-          const change = {
-            beforeWake: positionEvidence(beforeWake, refreshed.snapshot, clientSelection),
-            wakeThroughDispatch: changedTables(relay.stored, beforeWake, wire?.beforeDispatch),
-            dispatchThroughRefusal: changedTables(relay.stored, wire?.beforeDispatch, wire?.afterRefusal),
-          };
-          throw new Error(`Explicit Analytics selected read refused: ${JSON.stringify({ ...evidence, change })}`, { cause: selected.error });
-        }
-        assert.equal(wireReads.length, 1);
-        assert.ok(evidence.clientSelectionMatchesRefreshed && evidence.clientSourceMatchesRefreshed);
-        assert.ok(evidence.wire?.matchesRefreshedToken && evidence.wire.matchesClientToken && evidence.wire.matchesClientBounds);
-        assert.ok(selected.value.selection.snapshot.token === refreshed.snapshot.token, "the selected reply matches the refreshed population");
-        assert.equal(selected.value.browse?.identity.browse.query, first);
-        assert.equal(selected.value.browse?.total, 2);
-        assert.equal(selected.value.browse?.totalMatches, 1);
-        assert.deepEqual(selected.value.browse?.rows.map(row => row.runId), [first]);
+        assertSelectedReply({
+          selected, refreshed: refreshed.snapshot, clientSelection: submitted[browsesBefore],
+          wireReads, store: relay.stored, beforeWake, first,
+        });
         stage = "rendering";
         return search()?.value === first && region()?.getAttribute("aria-busy") === null && region()?.textContent?.includes("1 of 2") || undefined;
       }, "the explicit range to finish while the date is held").catch((error: unknown) => {
