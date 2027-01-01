@@ -40,9 +40,13 @@ function browseSummary({ facts, status }: QueueSurfaceWire, workflowUnavailable:
   return facts.state === "present" ? { facts: facts.value, ended } : { facts: [], factsUnavailable: workflowUnavailable, ended };
 }
 
+function requireSelection(current: ActivityBrowseRead["current"]): void {
+  if (current?.() === false) throw new SettingsReadSuperseded();
+}
+
 function selectedLogReads(client: ActivityBrowseClient, current: ActivityBrowseRead["current"]): Pick<ActivityBrowseClient, "runSection" | "runDetail"> {
   const owned = () => {
-    if (current?.() === false) throw new SettingsReadSuperseded();
+    requireSelection(current);
     return client;
   };
   return {
@@ -58,7 +62,7 @@ export async function projectActivityBrowse(client: ActivityBrowseClient, { sele
   let run: ActivityRunRecord | undefined;
   if (selected !== null) {
     if (readWorkflowSource(selected.workflowId, sources) === "hidden") return { state: "unavailable", reason: ERROR_CATALOG.LOGS_UNAVAILABLE_TITLE.text };
-    const day = await client.dashboardDay(selected.day, signal);
+    const day = await client.dashboardDay(selected.day, signal, async () => requireSelection(current));
     signal.throwIfAborted();
     const row = day.queueSurfaces.find(row => row.runId === selected.runId);
     if (row === undefined || row.workflowId !== selected.workflowId || row.attempt !== selected.attempt) throw refused();
