@@ -17,6 +17,7 @@ const ASSISTANT_PROFILE_ID = "00000000-0000-4000-8000-000000000001";
 import { active, dashboardServer, delayed, never, READ_DELAY_MS, start } from "./startup-harness.js";
 
 afterEach(disposeHttpRouteHarness);
+afterEach(() => { vi.useRealTimers(); });
 
 const servedAnalytics: typeof MOCK_WORKFLOW_COMPOSITION = workflows => ({ ...MOCK_WORKFLOW_COMPOSITION(workflows), useActivityReport: undefined });
 const reportPath = "/api/v1/reports/activity";
@@ -189,6 +190,69 @@ it.each([
     await app.stop();
   }
 }, 30_000);
+
+it.each(["refused", "unanswered"] as const)("reveals settled Analytics when the requested day stream is %s", async outcome => {
+  const server = await startupReports();
+  const requested = "2026-08-02";
+  assert.ok(requested < FIXTURE_DAY_WIRE.day);
+  const period = `${requested}..${requested}`;
+  const view = encodeURIComponent(JSON.stringify({ activityPeriods: { workflows: `${DAY}..${DAY}`, assistant: period } }));
+  const report = Promise.withResolvers<void>();
+  const streams: { topic: string | null; signal: AbortSignal }[] = [];
+  const reads: string[] = [];
+  const closedAtRead: (boolean | undefined)[] = [];
+  if (outcome === "unanswered") vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+  const app = await start({}, async (url, init) => {
+    const { pathname, searchParams } = new URL(url);
+    if (pathname === "/events/v1") {
+      const signal = init?.signal;
+      assert.ok(signal);
+      streams.push({ topic: searchParams.get("topics"), signal });
+      if (outcome === "refused") return Response.json({
+        state: "error", code: "DASHBOARD_READ_FAILED", message: "Synthetic stream refusal", retryable: false,
+      }, { status: 503 });
+      return new Promise<Response>((_resolve, reject) => {
+        signal.addEventListener("abort", () => reject(signal.reason), { once: true });
+      });
+    }
+    if (pathname.startsWith(reportPath)) {
+      const from = searchParams.get("from");
+      reads.push(`${pathname} ${from} ${searchParams.get("to")}`);
+      if (from === requested) {
+        closedAtRead.push(streams[0]?.signal.aborted);
+        await report.promise;
+      }
+    }
+    return server(url, init);
+  }, `/?day=${requested}&activity=${period}&view=${view}`, servedAnalytics);
+  try {
+    const disjoint = `${populationPath} ${DAY} ${DAY}`;
+    const overlapping = `${populationPath} ${requested} ${requested}`;
+    if (outcome === "unanswered") {
+      await vi.waitFor(() => {
+        assert.match(app.host.querySelector('[aria-label="Workflows results"]')?.textContent ?? "", /No finished runs in this period/u);
+      }, { timeout: 10_000, interval: 50 });
+      assert.deepEqual(reads, [disjoint]);
+      assert.deepEqual(app.frames, ["loading"]);
+      assert.equal(streams[0]?.signal.aborted, false);
+      await act(async () => vi.advanceTimersByTimeAsync(STARTUP_READ_DEADLINE_MS));
+    }
+    await vi.waitFor(() => assert.deepEqual(closedAtRead, [true]), { timeout: 5_000, interval: 50 });
+    assert.deepEqual(streams.map(stream => stream.topic), [`dashboard-day:${requested}`]);
+    assert.deepEqual(app.frames, ["loading"]);
+    await act(async () => report.resolve());
+    await vi.waitFor(() => assert.equal(app.frames.at(-1), "dashboard"), { timeout: 5_000, interval: 50 });
+    assert.deepEqual(app.frames, ["loading", "dashboard"]);
+    assert.deepEqual([...reads].sort(), [disjoint, overlapping].sort());
+    assert.match(app.firstDashboard(), /No runs in this period/u);
+    assert.match(app.firstDashboard(), /No finished runs in this period/u);
+    assert.match(app.firstDashboard(), /No assistant use in this period/u);
+    assert.doesNotMatch(app.firstDashboard(), /Could(?:n't| not) load Analytics/u);
+  } finally {
+    report.resolve();
+    await app.stop();
+  }
+}, STARTUP_READ_DEADLINE_MS + 20_000);
 
 it("fails reads still pending at the startup deadline into their notices, then shows the dashboard with no skeleton", async () => {
   const server = dashboardServer();

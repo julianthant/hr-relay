@@ -264,8 +264,11 @@ refreshes it when Analytics reopens. Runs and Logs drilldowns keep only the orig
 population and its selected browse active. On reopen, Analytics shows retained totals only
 when the owner, run revision, invalidation counter and snapshot lifetime still match.
 A cancelled refresh or a failed replacement keeps stale figures and actions hidden.
-An interval covering a day whose first stream frame is pending starts its report read after
-the day comparison is established or the stream stops. Other intervals can read immediately.
+During startup, an interval covering the requested day or the inbox fallback day waits for
+the first day comparison when there is no kept frame. Other intervals can read immediately.
+A stream refusal or a startup deadline that closes an unanswered stream releases the
+overlapping read. That read has its own deadline, and the loader stays up until Analytics
+shows the report or its failure notice.
 Date checks, visibility and run changes apply to each requested interval. A refused interval clears its
 own results. Retry refreshes the affected interval. CSV uses the Runs population token and
 its exact bounds.
