@@ -44,6 +44,17 @@ function compare([left, right]: readonly [string, string], rows: readonly Compar
   </Table>;
 }
 
+function recordedField({ label, value, outcome }: NonNullable<LogDecision["field"]>) {
+  return <Table label="Recorded field" kind="compare" on="panel" density="tight">
+    <THead><TR><TH>Field</TH><TH>Value</TH><TH>Result</TH></TR></THead>
+    <TBody><TR>
+      <TH scope="row">{label}</TH>
+      <TD data-label="Value">{value}</TD>
+      <TD data-label="Result">{outcome}</TD>
+    </TR></TBody>
+  </Table>;
+}
+
 type SpreadsheetDifferences = NonNullable<RunDecisionWire["spreadsheetDifferences"]>;
 
 const spreadsheetDifferences = (groups: SpreadsheetDifferences) => groups.map(({ source, rows }, index) => <Fragment key={index}>
@@ -73,13 +84,20 @@ function decisionContext(decision: LogDecision, served?: RunDecisionWire) {
   return decision.attempt && decision.attempt > 1 ? [`Attempt ${decision.attempt}`, message].filter(Boolean).join(" · ") : message;
 }
 
+function recordedFacts({ state, lastCompleted, field }: LogDecision, fieldLabel?: string) {
+  if (state === "failed") return field && recordedField(field);
+  return <>
+    {lastCompleted && <p className="log-last-completed"><Check aria-hidden className="size-3" />Last completed · {lastCompleted}</p>}
+    {field && <div className="log-failed-field"><span>{fieldLabel ?? field.label}</span><strong>{field.value}</strong><span>{field.outcome}</span></div>}
+  </>;
+}
+
 function decisionBody(decision: LogDecision, fieldLabel?: string, selected?: string, onSelect?: (text: string) => void) {
-  const { field, comparison, served } = decision;
+  const { comparison, served } = decision;
   return <>
     {decision.attemptedAction && decision.attemptedAction.toLowerCase() !== decision.title.toLowerCase() &&
       <p className="log-attempted">While trying to <strong>{decision.attemptedAction}</strong></p>}
-    {decision.lastCompleted && <p className="log-last-completed"><Check aria-hidden className="size-3" />Last completed · {decision.lastCompleted}</p>}
-    {field && <div className="log-failed-field"><span>{fieldLabel ?? field.label}</span><strong>{field.value}</strong><span>{field.outcome}</span></div>}
+    {recordedFacts(decision, fieldLabel)}
     {decision.findings && <UcpathFoundTransactions presentation={decision.findings} selected={selected} onSelect={onSelect} />}
     {served?.spreadsheetDifferences && spreadsheetDifferences(served.spreadsheetDifferences)}
     {comparison && compare(["Request", "UCPath"], comparison.map(({ label, expected, observed }) => (
@@ -152,8 +170,7 @@ function answerChoice(label: string | undefined, disabled: boolean, [choices, op
 }
 
 function ServedDecision({ decision, served, draftKey, command, onAnswer, onCancel }: {
-  draftKey: string;
-  decision: LogDecision; served: RunDecisionWire; command?: LogDecisionCommand; onAnswer?: DecisionAnswerHandler; onCancel?: () => void }) {
+  draftKey: string; decision: LogDecision; served: RunDecisionWire; command?: LogDecisionCommand; onAnswer?: DecisionAnswerHandler; onCancel?: () => void }) {
   const draft = useServedDraft(served, draftKey, decision);
   const [choices, option, answer, , setAnswer] = draft;
   const [openedRefused] = useState(command?.state === "refused");
@@ -182,16 +199,17 @@ function answeredDecision(decision: LogDecision, answered: NonNullable<LogDecisi
 }
 
 function previewDecision(decision: LogDecision) {
-  const context = [decision.message, decision.caution, decision.footer].filter(Boolean).join(" ") || undefined;
+  const context = decision.served ? decisionContext(decision, decision.served) : [decision.message, decision.caution, decision.footer].filter(Boolean).join(" ") || undefined;
   return frame(decision, undefined,
     <DecisionCard title={decision.title} context={context} failed={decision.state === "failed"} preview>
+      {decision.served?.earlierRun && earlierRunLink(decision.served.earlierRun)}
       {decision.state === "loading" ? <div className="flex flex-col gap-2.5" role="status" aria-label={decision.title}><SkeletonText className="w-4/5 text-body" /><SkeletonText className="w-3/5 text-body" /></div> : decisionBody(decision)}
     </DecisionCard>);
 }
 
 export function LogDecisionBlock({ decision, command, onAnswer, onCancel }: { decision: LogDecision; command?: LogDecisionCommand; onAnswer?: DecisionAnswerHandler; onCancel?: () => void }) {
   if (decision.answered) return answeredDecision(decision, decision.answered);
-  if (decision.served) {
+  if (decision.served && !decision.preview) {
     const draftKey = decision.findings && decision.writeKey ? decision.writeKey : JSON.stringify([decision.writeKey, decision.served, decision.rosterComparison?.revision]);
     return <ServedDecision key={draftKey + (decision.checkId ?? "")} draftKey={draftKey} decision={decision}
       served={decision.served} command={command} onAnswer={onAnswer} onCancel={onCancel} />;

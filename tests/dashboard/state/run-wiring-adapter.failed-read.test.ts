@@ -48,6 +48,10 @@ describe("logs whose read fails after a good one", () => {
     assert.ok(lines);
     assert.ok(steps);
     const state = () => [message(), hidden(lines), hidden(steps)];
+    const viewLogs = button("View logs");
+    assert.ok(viewLogs);
+    await act(async () => viewLogs.click());
+    assert.deepEqual(state(), [undefined, false, false]);
     await h.fail();
     assert.deepEqual(state(), [undefined, false, false]);
     await h.good();

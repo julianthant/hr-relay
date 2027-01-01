@@ -16,6 +16,10 @@
       "scope": "workbook-sources",
       "state": "ready"
     },
+    "launchModes": {
+      "state": "live",
+      "supportsDryRun": true
+    },
     "summary": "Check identity, dates and pending terminations before filing in UCPath and updating Kuali.",
     "enqueue": "reject-active",
     "version": 1,

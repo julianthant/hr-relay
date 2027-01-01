@@ -22,12 +22,18 @@ const {world, cleanup } = createRunDetailTestWorld(() => profileFixtures.create(
 
 describe("the descriptor's declared timeline", () => {
 afterEach(cleanup);
-  it("derives ONE category per node when a descriptor declares nothing", () => {
-
-    assert.deepEqual(descriptorWith().timeline, [
+  it("derives ONE category per node when a descriptor declares nothing", async () => {
+    const descriptor = descriptorWith();
+    assert.deepEqual(descriptor.timeline, [
       { key: "first", label: "Read one", nodes: [{ id: "first", label: "Read one" }] },
       { key: "second", label: "Read two", nodes: [{ id: "second", label: "Read two" }] },
     ]);
+    const w = await world();
+    seedRun(w);
+    ranFor(w, "first", 1_000);
+    ranFor(w, "first", 2_000, { attempt: 2 });
+    const { steps } = detailOf(w, descriptor.timeline).timeline;
+    assert.deepEqual(steps?.map(step => [step.key, step.executions]), [["first", 2], ["second", undefined]]);
   });
 
   it("derives the default key for a node id that leads with a digit", () => {
@@ -137,6 +143,7 @@ afterEach(cleanup);
     assert.deepEqual(steps?.[0].members.map(member => [member.nodeId, member.categoryKey]), [
       ["document", "extraction"], ["plan", "extraction"],
     ]);
+    assert.equal(steps?.[0].executions, undefined);
     for (const event of detailOf(w, CATEGORIES).timeline.events) {
       const native = event.native; assert.ok(native);
       const stored = w.timeline.page({ runId: native.runId }).find(row => row.eventId === native.eventId); assert.ok(stored);
@@ -149,6 +156,10 @@ afterEach(cleanup);
     const history = detailOf(w, CATEGORIES).timeline;
     assert.equal(history.steps?.length, 3);
     assert.equal(new Set(history.events.map(event => event.native?.eventId)).size, 5);
+    ranFor(w, "document", 1_000, { attempt: 2 });
+    assert.deepEqual(detailOf(w, CATEGORIES).timeline.steps?.map(step => [step.key, step.executions]), [
+      ["extraction", 2], ["identity", undefined], ["timecard", 2],
+    ]);
   });
 
   it("sums the measured member durations into the category's own number", async () => {
@@ -537,6 +548,9 @@ afterEach(cleanup);
     for (const event of events) {
       assert.notEqual(event.durationMs, undefined, `${event.label} carries no duration leaf`);
     }
+    assert.deepEqual(timelineEventDuration(events[1]), {
+      state: "absent", reason: "this step has not ended; its span carries no end instant yet",
+    });
   });
 
   it("refuses to put a gate's WAIT in the step column", async () => {

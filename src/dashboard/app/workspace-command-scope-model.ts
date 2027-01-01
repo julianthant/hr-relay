@@ -5,7 +5,7 @@ import { useDashboardCommandExecutor, useDashboardReadOnlyReason } from "../stat
 import type { PersonPreferencesOwner } from "../state/person-preferences-model.js";
 import type { CommandExecutionScope, CommandExecutor, CommandOutcome, RetainedCommandRequest } from "./commands/command-executor.js";
 import { commandAttemptView } from "./commands/command-outcome.js";
-import { sampleRunRefusalToast } from "./commands/command-result.js";
+import { retryLaunchReason, sampleRunRefusalToast } from "./commands/command-result.js";
 import { appliedWorkerStartupToast } from "./commands/worker-startup-toast.js";
 import type { DashboardAuthority, DashboardCommandBinding } from "./dashboard-app-model.js";
 import type { WorkspaceDay } from "./workspace-day-model.js";
@@ -28,14 +28,21 @@ function unlandedToast(request: RetainedCommandRequest | undefined, outcome: Exc
   return { tone: "danger", title: outcome.feedback.code === "COMMAND_REFUSED" ? fallback : toastSentence(outcome.feedback.text, fallback) };
 }
 
-function useCommandFeedback(executor: CommandExecutor, toast: ShowToast): (outcome: CommandOutcome) => void {
+function useCommandFeedback(executor: CommandExecutor, toast: ShowToast, epoch: DashboardAuthority["epoch"]): (outcome: CommandOutcome) => void {
   return useCallback((outcome: CommandOutcome): void => {
     if (commandAttemptView(outcome).view === "unknown") return;
     const request = executor.retainedAttempts().find(attempt => attempt.request.commandId === outcome.commandId)?.request;
+    if (request?.type === "retry" && outcome.kind === "refused") {
+      const reason = retryLaunchReason(outcome.reply, epoch.bootstrap.workflows);
+      if (reason !== undefined) {
+        toast({ tone: "danger", title: reason });
+        return;
+      }
+    }
     const notice = outcome.kind !== "confirmed" ? unlandedToast(request, outcome)
       : request === undefined ? undefined : appliedWorkerStartupToast(request, outcome.reply);
     if (notice !== undefined) toast(notice);
-  }, [executor, toast]);
+  }, [executor, toast, epoch]);
 }
 
 function useCurrentScope(scope: CommandExecutionScope) {
@@ -54,9 +61,11 @@ export function useWorkspaceScope({ authority: { epoch, catalog, profileTarget, 
     selection: Object.freeze({ route, workflowId }) }), [epoch, profileTarget, catalog, clock, today, day, state, route, workflowId]);
   const executor = useDashboardCommandExecutor();
   const readOnlyReason = useDashboardReadOnlyReason();
-  const scope = useMemo(() => Object.freeze({ actorId, client, authority: epoch, dayRequest: state.request, readOnlyReason }), [actorId, client, epoch, state.request, readOnlyReason]);
+  const scope = useMemo(() => Object.freeze({ actorId, client, authority: epoch, dayRequest: state.request, readOnlyReason,
+    settingsOwner: profileTarget && Object.freeze({ ...profileTarget, descriptorHash: epoch.bootstrap.descriptorHash }) }),
+  [actorId, client, epoch, state.request, readOnlyReason, profileTarget]);
   const currentScope = useCurrentScope(scope);
-  const feedback = useCommandFeedback(executor, toast);
+  const feedback = useCommandFeedback(executor, toast, epoch);
   const binding: DashboardCommandBinding = useMemo(() => Object.freeze({ authority, executor, scope, feedback }), [authority, executor, scope, feedback]);
   const inboxBinding = useMemo(() => inboxDay === undefined ? binding : Object.freeze({ ...binding,
     authority: Object.freeze({ ...authority, day: inboxDay, dayState: inboxState }) }), [inboxDay, binding, authority, inboxState]);

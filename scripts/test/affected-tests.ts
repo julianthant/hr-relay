@@ -156,8 +156,7 @@ function spreadLanding(files: readonly string[], jobs: number, weight: (file: st
   return shards;
 }
 
-function pack(files: readonly string[], durations: Readonly<Record<string, number>>, limit: number, distances: ReadonlyMap<string, number>) {
-  const landing = limit === landingLimit;
+function fileWeight(durations: Readonly<Record<string, number>>, landing: boolean) {
   const samples = landing
     ? Object.entries(durations).filter(([file]) => file.endsWith(".integration.test.ts")).map(([, seconds]) => seconds)
     : Object.values(durations);
@@ -166,7 +165,12 @@ function pack(files: readonly string[], durations: Readonly<Record<string, numbe
   const fallback = landing && measured.length > 0
     ? measured.reduce((sum, seconds) => sum + seconds, 0) / measured.length
     : ((measured[Math.floor(middle)] ?? 1) + (measured[Math.ceil(middle)] ?? 1)) / 2;
-  const weight = (file: string) => Math.max(0.1, durations[file] ?? fallback);
+  return (file: string) => Math.max(0.1, durations[file] ?? fallback);
+}
+
+function pack(files: readonly string[], durations: Readonly<Record<string, number>>, limit: number, distances: ReadonlyMap<string, number>) {
+  const landing = limit === landingLimit;
+  const weight = fileWeight(durations, landing);
   if (limit <= shardLimit) return packByDistance(files, weight, limit, distances);
   if (landing) {
     const { shards, pastCap } = packByDistance(files, weight, limit, distances);
@@ -178,8 +182,22 @@ function pack(files: readonly string[], durations: Readonly<Record<string, numbe
   return { shards: shards.slice(0, limit), shardCount: shards.length, pastCap: shards.slice(limit).flat() };
 }
 
-function readDurations(root: string): Readonly<Record<string, number>> {
-  return durationsSchema.parse(JSON.parse(readFileSync(join(root, "scripts/test/ci-durations.json"), "utf8")));
+function readDurations(path: string): Readonly<Record<string, number>> {
+  return durationsSchema.parse(JSON.parse(readFileSync(path, "utf8")));
+}
+
+function spreadDashboard(plan: AffectedTestsPlan): AffectedTestsPlan {
+  const files = plan.shards.flat();
+  if (files.length < 2 || !files.some(file => file.startsWith("tests/dashboard/"))) return plan;
+  const temp = process.env.RUNNER_TEMP;
+  if (!temp) throw new Error("RUNNER_TEMP is missing for the Development integration times");
+  const weight = fileWeight(readDurations(join(temp, "integration-times/ci-durations.json")), false);
+  const peak = (shards: string[][]) => Math.max(...shards.map(shard => shard.reduce((sum, file) => sum + weight(file), 0)));
+  const previous = peak(plan.shards);
+  if (previous <= shardSeconds) return plan;
+  const shards = balance(files, shardLimit, weight);
+  if (peak(shards) >= previous) return plan;
+  return { ...plan, shards, shardCount: plan.shardCount + shards.length - plan.shards.length };
 }
 
 function includeRelated(changed: string[], files: FileTree, distances: Map<string, number>) {
@@ -206,7 +224,7 @@ function includeSchemaTests(changed: string[], files: FileTree, distances: Map<s
 }
 
 export function createAffectedTestsPlanner(root: string, excludedTests: ReadonlySet<string> = defaultExcluded): (base: string, head: string, limit?: number) => AffectedTestsPlan {
-  const durations = readDurations(root);
+  const durations = readDurations(join(root, "scripts/test/ci-durations.json"));
   const graph = new ImportGraph(root);
   const { git, commit } = graph;
   return (base, head, limit = shardLimit) => {
@@ -232,11 +250,12 @@ export function createAffectedTestsPlanner(root: string, excludedTests: Readonly
       && (global || distances.has(file)))
       .sort((a, b) => (distances.get(a) ?? Infinity) - (distances.get(b) ?? Infinity) || a.localeCompare(b));
     const packed = pack(ordered.filter(file => !excludedTests.has(file)), durations, limit, distances);
-    return {
+    const plan = {
       core: global || packed.pastCap.length > 0,
       ...packed,
       excluded: ordered.filter(file => excludedTests.has(file)),
     };
+    return limit === shardLimit && process.env.INTEGRATION_RUN ? spreadDashboard(plan) : plan;
   };
 }
 

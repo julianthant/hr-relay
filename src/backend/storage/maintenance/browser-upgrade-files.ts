@@ -5,7 +5,7 @@ import { retainAuthoritySourceClosure } from "../source-closure.js";
 import { proveProfileRootsUnused } from "./process-closure.js";
 import { createHash, randomUUID } from "node:crypto";
 import { dirname, join } from "node:path";
-import { BrowserRootUnavailableError, assertPrivateProfilePath } from "../browser-roots.js";
+import { BrowserRootUnavailableError, assertPrivateProfilePath } from "../browser-profile-probe.js";
 import { fileIdentityObservation, fileStatus, sameDirectory } from "../file-identity.js";
 import { noSymlinkAncestry, readPrivateFile, type DirectoryIdentity } from "../configuration/credential-safe-file.js";
 import { fsyncPath, replacePrivateFile, writePrivateStage } from "../private-path.js";

@@ -1,4 +1,6 @@
 import { createErrorCatalogFailure, formatErrorCatalogFailure } from "../../../models/failures/error-catalog.js";
+import type { RerunValuesSnapshot } from "../../../models/dashboard/rerun-values.js";
+import type { RunStartWorkflow } from "./run-start.js";
 import type { StartPlanWire } from "../../../models/dashboard/start-plan.js";
 import type { RunInputPreview } from "./run-start-input-preview.js";
 import type { StepOmissionDraft } from "./run-start-omission-model.js";
@@ -78,6 +80,22 @@ function refusedName(refused: StartPlanWire["refused"], entry: PlanRefusal, sour
 
 export const DRY_RUN_GONE = "Dry run is unavailable, use Start run for a live run";
 
+const DRY_RUN_UNSUPPORTED = "Dry run is unavailable for this workflow";
+
+export function launchBlocked(hold: RunStartWorkflow["launchHold"], dryRun: boolean): boolean {
+  return hold !== undefined && (!dryRun || hold.state === "unverified");
+}
+
+export function launchHoldFor(hold: RunStartWorkflow["launchHold"], submissions: readonly unknown[], snapshot: RerunValuesSnapshot | null) {
+  if (hold?.state !== "preview-only" || hold.liveInputMode === undefined) return hold;
+  const source = snapshot?.sourceInput;
+  const inputs = snapshot?.retainedSteps === undefined ? submissions
+    : source?.state === "available" || source?.state === "partial" ? [source.value] : [];
+  const matches = inputs.length > 0 && inputs.every(input =>
+    typeof input === "object" && input !== null && "mode" in input && input.mode === hold.liveInputMode);
+  return matches ? undefined : hold;
+}
+
 function refusedSentence(entry: PlanRefusal, name: string, rerun: boolean) {
   if (entry.code === "active-run-exists") {
     if (entry.message.includes("already in this plan")) return { sentence: "is listed twice", name };
@@ -85,7 +103,7 @@ function refusedSentence(entry: PlanRefusal, name: string, rerun: boolean) {
   }
   if (rerun && entry.code === "input-invalid") return { sentence: formatErrorCatalogFailure(createErrorCatalogFailure("RERUN_SOURCE_INPUT_PROTECTED", {})).text };
   if (entry.code === "input-invalid") return name === "this item" ? { sentence: "Cannot use this item" } : { sentence: "Cannot use", name, prefix: true };
-  if (entry.code === "dry-run-unsupported") return { sentence: rerun ? DRY_RUN_GONE : "Dry run is unavailable for this workflow" };
+  if (entry.code === "dry-run-unsupported") return { sentence: rerun ? DRY_RUN_GONE : DRY_RUN_UNSUPPORTED };
   return { sentence: entry.message.replace(/\.$/u, "") };
 }
 
@@ -108,4 +126,11 @@ export function planRefusalNotice(refused: StartPlanWire["refused"], sources?: R
 
 export function workflowById<T extends Readonly<{ workflowId: string }>>(workflows: readonly T[], workflowId: string | undefined): T | undefined {
   return workflows.find(entry => entry.workflowId === workflowId);
+}
+
+export function refuseHeldLaunch(workflows: readonly RunStartWorkflow[], start: Pick<StartPlanWire, "workflowId" | "dryRun">,
+  submissions: readonly unknown[], snapshot: RerunValuesSnapshot | null): void {
+  const workflow = workflowById(workflows, start.workflowId);
+  const hold = launchHoldFor(workflow?.launchHold, submissions, snapshot);
+  if (launchBlocked(hold, start.dryRun)) throw new Error(hold?.reason);
 }

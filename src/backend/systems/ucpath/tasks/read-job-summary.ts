@@ -1,3 +1,4 @@
+import { PREREQUISITE_READ_RETRY } from "../../../../rules/workflow/read-replay.js";
 import { defineTask } from "../../../../workflow-kit/task.js";
 import {
   ReadJobSummaryOutputSchema,
@@ -8,7 +9,7 @@ import { ucpathDriver } from "../driver-declaration.js";
 
 export const readJobSummaryTask = defineTask(ucpathDriver, UcpathReadJobSummary, {
   sessions: [{ system: "ucpath", access: "read", session: "reuse-worker" }],
-  retry: { attempts: 2, backoffMs: 2_000, retryOn: "transient" },
+  retry: PREREQUISITE_READ_RETRY,
   async run({ input, ctx }) {
     const { forTermination, ...query } = input;
     const read = await ctx.driver.readJobSummary(query).catch((error: unknown) => {

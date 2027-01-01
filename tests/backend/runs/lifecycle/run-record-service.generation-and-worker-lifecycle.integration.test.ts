@@ -14,7 +14,7 @@ import { join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import ts from "typescript";
 import { afterEach, describe, it } from "vitest";
-import { RunLifecycleRefusedError, isOwnerLost, lifecycleCommandId, requireLifecycleApplied, runContinuationPort, workerRunLifecyclePort } from "../../../../src/backend/runs/lifecycle/run-record-service.js";
+import { coldPreflightRecheckPort, RunLifecycleRefusedError, isOwnerLost, lifecycleCommandId, requireLifecycleApplied, runContinuationPort, workerRunLifecyclePort } from "../../../../src/backend/runs/lifecycle/run-record-service.js";
 import { selectRunRuntime } from "../../../../src/backend/runs/settings/run-settings.js";
 import { deriveWriteBindingProofDigest } from "../../../../src/rules/write-safety/write-safety.js";
 import { LATER, NOW, UUID_1, UUID_5, UUID_6, WRITE_ATTEMPT, WRITE_INTENT_ATTEMPTING } from "../../../support/fixtures/phase1c-contract-fixtures.js";
@@ -50,7 +50,7 @@ describe("canonical run-record service", () => {
       "resumePaused", "changePause", "acknowledgePause", "workerTransition", "recoverCrash", "recoverStoppedWrite", "terminalize", "requeue",
       "retry", "recover", "continueDelegations", "delete", "clearHistory", "clearHistoryResult", "replayHistoryDeletion",
       "purge", "deleteTree", "runtimeMatches", "inspectJournal", "recordLifecycleEvent", "recordJournal", "replayRun",
-      "replayDeletion", "replayPurge",
+      "replayDeletion", "replayPurge", "heldRecheckRestore",
     ]);
     const unexpected = [];
     for (let layer: object | null = service; layer !== null && layer !== Object.prototype; layer = Reflect.getPrototypeOf(layer)) {
@@ -109,7 +109,7 @@ describe("canonical run-record service", () => {
   });
 
   it("table-class coverage drives every public service method and generation class", async () => {
-    const { service, request, runtimeConfig, database, lifetime } = await fixture();
+    const { service, request, runtimeConfig, database, lifetime, published } = await fixture();
     const covered = new Set<string>();
     let commandSequence = 100;
     const commandId = () => `99000000-0000-4000-8000-${String(commandSequence++).padStart(12, "0")}`;
@@ -293,6 +293,19 @@ describe("canonical run-record service", () => {
     assert.equal(database.authority.lifecycleJournal.getCommand(recoveryCommandId), undefined);
     assert.equal(measure("recoverStoppedWrite", 0, () => service.recoverStoppedWrite(recoveryClaim.run, lifetime)), false);
 
+    const staticCovered = new Set<string>();
+    const beforePort = database.getMeta();
+    const beforePublications = [...published];
+    const coldPort = coldPreflightRecheckPort(service);
+    staticCovered.add("coldPreflightRecheckPort");
+    assert.equal(Object.isFrozen(coldPort), true);
+    assert.deepEqual(Object.keys(coldPort), ["restoreColdPreflightRechecks"]);
+    assert.equal(coldPort.restoreColdPreflightRechecks([recoveryClaim.run], WORKFLOW_ID), false);
+    assert.deepEqual(database.getMeta(), beforePort);
+    assert.deepEqual(published, beforePublications);
+    assert.deepEqual(database.authority.runs.get(requeued.run.envelope.runId), requeued.run);
+
+    const staticMethods: string[] = [];
     const publicMethods = lifecycleClasses.flatMap(([file, name], index) => {
       const sourceText = readFileSync(join(process.cwd(), "src/backend/runs/lifecycle", file), "utf8");
       const sourceFile = ts.createSourceFile(file, sourceText, ts.ScriptTarget.Latest, true);
@@ -301,16 +314,27 @@ describe("canonical run-record service", () => {
       assert.ok(serviceClass !== undefined);
       const base = serviceClass.heritageClauses?.find(clause => clause.token === ts.SyntaxKind.ExtendsKeyword);
       assert.equal(base?.types[0].expression.getText(sourceFile), lifecycleClasses[index + 1]?.[1]);
+      if (name === "RunInterrupts") {
+        const restore = serviceClass.members.find(member => ts.isMethodDeclaration(member)
+          && ts.isIdentifier(member.name) && member.name.text === "heldRecheckRestore");
+        assert.ok(restore && ts.isMethodDeclaration(restore)
+          && restore.modifiers?.some(({ kind }) => kind === ts.SyntaxKind.ProtectedKeyword));
+      }
       return serviceClass.members
         .filter((member): member is ts.MethodDeclaration => ts.isMethodDeclaration(member) && !ts.isPrivateIdentifier(member.name)
           && !member.modifiers?.some(({ kind }) => kind === ts.SyntaxKind.PrivateKeyword
             || kind === ts.SyntaxKind.ProtectedKeyword || kind === ts.SyntaxKind.AbstractKeyword))
-        .map((method) => {
+        .flatMap((method) => {
           assert.ok(ts.isIdentifier(method.name), "service public method names remain static identifiers");
-          return method.name.text;
+          if (method.modifiers?.some(({ kind }) => kind === ts.SyntaxKind.StaticKeyword)) {
+            staticMethods.push(method.name.text);
+            return [];
+          }
+          return [method.name.text];
         });
     }).sort();
     assert.deepEqual([...covered].sort(), publicMethods);
+    assert.deepEqual([...staticCovered].sort(), staticMethods.sort());
   });
 
 });

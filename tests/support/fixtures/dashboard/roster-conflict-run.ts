@@ -18,6 +18,11 @@ const ROWS = [
   { ...ROSTER_B, label: `Roster B · ${SHEET} · Row 8`, legalName: "Kasey", livedName: "Cas" },
 ];
 const SHARED_NUMBER_ROWS = [ROWS[0], { ...ROWS[1], label: `Roster B · ${SHEET} · Row 12`, rowNumber: 12 }];
+const SEVERAL_DIFFERENCES_ROWS = [ROWS[0], { ...ROWS[1], livedName: "Kas", eid: "10800001" }];
+const FOUR_ROWS = [...ROWS,
+  { ...ROSTER_B, digest: "c".repeat(64), label: `Roster C · ${SHEET} · Row 21`, rowNumber: 21, legalName: "Casey", livedName: "Case" },
+  { ...ROSTER_B, digest: "d".repeat(64), label: `Roster D · ${SHEET} · Row 3`, rowNumber: 3, legalName: "Casie", livedName: "Cas" },
+];
 
 function onboardingStages() {
   const workflow = WorkflowExplorerWireSchema.parse(wireJson).workflows.find(({ id }) => String(id) === "onboarding");
@@ -54,3 +59,5 @@ function waitingRun(rows: typeof ROWS) {
 
 export const ROSTER_CONFLICT_RUN = { name: EMAIL, ...waitingRun(ROWS) };
 export const ROSTER_SHARED_NUMBER_RUN = { name: EMAIL, ...waitingRun(SHARED_NUMBER_ROWS) };
+export const ROSTER_SEVERAL_DIFFERENCES_RUN = { name: EMAIL, ...waitingRun(SEVERAL_DIFFERENCES_ROWS) };
+export const ROSTER_FOUR_ROWS_RUN = { name: EMAIL, ...waitingRun(FOUR_ROWS) };

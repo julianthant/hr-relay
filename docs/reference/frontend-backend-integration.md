@@ -106,6 +106,14 @@ Tests pass the sample composition from
 [`tests/support/helpers/dashboard/mock-world/`](../../tests/support/helpers/dashboard/mock-world/).
 The product uses the served producers.
 
+Installed and sample bootstrap share the workflow catalog. Each entry requires `start.launchModes`.
+It reports live support, preview only with the reason and stop point, or an unverified mode that
+blocks both choices. A named live input mode applies only when every entry qualifies. Workbook
+readiness and the sample restriction remain independent. Without an inquiry receipt reader, Oath Upload
+reports preview only and stops before signer Save and inquiry submission. With a reader it supports
+live and dry runs. Direct Oath Signature starts remain available in either case. The server checks
+the requested mode again before starting work.
+
 `WorkflowComposition.sources` controls workflow presentation. The test harness injects sample
 Logs, inbox and search through `harness`, and sample Sessions through `sessionsHarness`.
 Only a workflow's own wiring task changes its source policy after its accepted behavior is
@@ -132,7 +140,7 @@ Preflight and storage use typed clients. Fixtures provide data in the design har
 | ChatGPT account in General | `ChatGptAccountContext` supplies `ChatGptAccountPort`; production mounts the served account adapter, the mock composition mounts synthetic account routes and an inert authorization opener | Continue with ChatGPT calls sign-in directly with plan use requested; no intermediate dashboard dialog. The adapter owns verified identity, real consent/eligibility, loading/expired/unavailable/usage-limit state and acknowledged sign-in/sign-out. OAuth and secure token persistence belong to the backend. The typed account client reads state, starts sign-in, reads its original bounded completion, cancels, signs out, and explicitly tests OCR through the existing fixed synthetic-page diagnostic; tokens never enter the browser. Known expired sessions retain Disconnect; unknown account state does not imply credentials. OCR test loading, completion, refusal and uncertainty stay separate from account identity; a lost response is not retried. Unknown completion reads current state once without retry. Confirmed local sign-out remains distinct from a remote-revocation warning. Identity alone does not enable plan use. Provider budget/model and API-key controls are absent; Connected snapshots retain expiry and read state again at expiry. |
 | Preflight and storage | Typed Preflight/doctor query and rerun clients | Served checks, scope/fingerprints, checked time and explicit unavailable/history state. Rerun retains the completed report's nodes and geometry. Shared remedy mapping navigates to Credentials, Routes, Storage, Sessions or Settings; rendering performs no repair. Storage excludes run history. |
 | Sessions and workers | `sessionsFromDay` and `createSessionPreviewPort` consume the shared Day/client; explicit mock composition uses `sessionsSample` and `createFixtureSessionPort` | Six actual phases, exact member/lifetime and physical sessions come from `workerAuthority`/`workerCards`. The worker command-result route reads immutable command, application and audit evidence. Check reads the original operation without dispatch. Authority failure shows unavailable. Workflow source switches remain independent of Sessions. |
-| Notifications and shell search | `inbox-wiring-adapter.ts` reads the canonical inbox/status and consumes committed publications; `search-wiring-adapter.ts` materializes signed cross-date search pages. Explicit mock composition retains local previews. | Canonical target resolution precedes shared navigation. Historical run/failure targets validate fresh exact identity and open generic served Logs, independently of the workflow preview source; storage opens Settings, while missing, archive and refused targets show catalog notices. Commands confirm exact actor/notification/version readback. Search preserves query, facets and snapshot identity and displays only authority `totalMatches`. Workflow-specific wiring remains separate. |
+| Notifications and shell search | `inbox-wiring-adapter.ts` reads the canonical inbox/status and consumes committed publications; `search-wiring-adapter.ts` materializes signed cross-date search pages. Explicit mock composition retains local previews. | Canonical target resolution precedes shared navigation. Historical run/failure targets validate fresh exact identity and open the generic served run panel, independently of the workflow preview source; storage opens Settings, while missing, archive and refused targets show catalog notices. Commands confirm exact actor/notification/version readback. Search preserves query, facets and snapshot identity and displays only authority `totalMatches`. Workflow-specific wiring remains separate. |
 | Historical reports (unmounted) | Archive is absent from navigation and Queue actions | Legacy Archive URLs show a removal notice with a return to the dashboard. Cross-date run search uses the canonical search route. |
 | Analytics | `activity-wiring-adapter.ts` feeds `ActivityView` from the AP1 population and authoritative browse; explicit fixture composition retains `activitySample` | The complete ordered population supplies generic counts. Successful root runs alone enter workflow timing averages; duration tiles cover all terminal runs. Zero and unavailable timing remain distinct. Browse revalidates the exact snapshot and injects server paging once; pending filter reads retain controls and mark stale authority. Mock workflow detail never joins fictional logs to served IDs. The Export CSV control awaits the snapshot-bound AP1 download and reports refusal. AS1 retains distinct summary/XLSX export. |
 | Explorer | `WorkflowExplorer` reads the served review spec through `useExplorerWiring` | Stable workflow/node/operation/field IDs, source metadata and ordered timeline. Public display conditions compare string, boolean and null values exactly; withheld/missing values are not guessed. |
@@ -156,6 +164,13 @@ A waiting run carries what the operator must do, such as "Approve or reject the 
 A failure without a short title reads "Open Logs for the cause", and a question without its own line reads "Answer in Logs".
 It is absent for Duo and for a paused run, because the card shows Needs Duo or Paused itself.
 `liveMessage` keeps the full sentence.
+
+`QueueSurfaceWire.childrenReady` is `true` on a Running row whose children satisfy their join while the
+parent is still queued for a worker. The day wire and Queue updates take it from the child join and the
+parent's claim. It is absent while a child is pending, blocked or unproven, while a worker holds the parent,
+when the parent is paused or cancelling, and after the handoff is consumed or the run ends. `pipeline` keeps the
+child step `active`. The Queue card uses the field only to leave out that step's name. Canonical row
+reads omit the field.
 
 `QueueSurfaceWire.outcome` is an optional `{ label, tone }` value with tone `success`, `warning`, or `neutral`. The backend projects it only for a `done` run with a verified `completion.terminal-result` receipt. The receipt must match the Queue row's run, trace, attempt, workflow, descriptor, and config identities. A declared workflow outcome must match a satisfied, unredacted fact at the declared field path. A missing receipt, unverified result, or absent or unvalidated fact leaves the outcome unset. A mismatched identity or undeclared raw value throws a projection error. Served Queue wiring maps canonical outcomes by run ID to UI2's existing badge. Rows without an outcome keep the lifecycle badge.
 
@@ -325,7 +340,7 @@ spreadsheet formula escape and XLSX text cells use the string type.
 An empty visible selection or a read that exceeds the 5,000 source run or row limit
 returns a refusal without an attachment. An overtaken digest or a change during
 collection also refuses the download. A run that cannot be read fails the day, range,
-month or export and names that run's ID and workflow so the operator can open its Logs.
+month or export and names that run's ID and workflow so the operator can open it.
 Export collection reads the workflow's
 indexed population separately from the monthly worksheet summary.
 
@@ -373,6 +388,10 @@ when a run of its item was created after the plan and has ended. An active run o
 Start as before. A start request that arrives late therefore cannot add a second run. Workflows that
 allow parallel runs have no such check.
 
+After Pause, Resume, Rename, Run next or Cancel applies, the command service folds committed
+changes into the Queue projection before replying. The day read waits for the read model to reach
+that position, even when the open Queue has received no events. Delete checks attempt history.
+
 Read-only `/api/v1/run-commands/:commandId/resume-result` returns a local-operator Resume's target
 and the runs its audit changed, with each run's version before and after, or `unavailable`. Resume
 readback confirms only when the reported runs equal those changes, the selected run's change starts
@@ -408,6 +427,25 @@ selected membership, then verifies the persisted snapshot. Readable child workfl
 catalog for review without gaining public start authority. Served Add record uses the same revision-bound
 client and uncertainty checks; [data intake](data-intake-and-edit-data.md#44-durable-extracted-records)
 owns durable creation, operator provenance and source binding.
+
+Run detail may mark one step in `timeline.steps` with `childWait: true` for the header attempt.
+A marked active step on a running parent waits for children. A marked blocked step on a blocked
+parent waits for a child issue to clear. One authority snapshot must link the waiting child
+through current delegation groups to a single timeline step. Parallel members may share that step.
+While retries span several steps, none gets the marker. Once only one step still waits, it gets the
+marker even if another step started the refresh. A cancelled child that satisfies its join leaves
+other waits visible. If its cancellation source is unavailable, the child blocks its own step.
+Ready, cancelling or cancelled parents omit the marker, as do stale attempts, changed workflow
+contracts and unconfirmed matches. Step state alone cannot establish a child wait. Older snapshots
+may omit the marker.
+
+Run detail includes `header.claimed: true` while a worker holds the run in the same snapshot.
+This includes validation and the time before the first event. A claimed run is Running or
+Cancelling and has no `childWait` marker. A queued run can also show Running, so status alone
+cannot tell the dashboard that a worker has started the next step.
+
+Ship the dashboard and backend together. Strict clients reject run details and run panels that
+include either field, and Queue rows that include `childrenReady`, if the client does not recognize it.
 
 Run detail may serve a `childRetry` action for the current failed OCR child while its unapproved
 parent can join it or qualifies for an authenticated read-only refresh from review or completion.
@@ -500,7 +538,7 @@ an uncached read that returns strictly validated `libraryId`, `createdAt`, `vers
 and `hasQueuedOperation` must be `false`. This releases the draft for later mapping edits
 while leaving the earlier save unconfirmed. A lost or unreadable reply supplies no completion
 proof, so the same version and an empty queue cannot release the draft. Reload only reads. The
-preview separately checks cell continuity before retaining selection and Copy when it adopts a
+preview separately checks cell continuity before retaining selection when it adopts a
 saved version. The Spreadsheets link leaves the draft and its original save intent in the current
 adapter. Reopening the workbook uses the retained draft and the same reconciliation evidence.
 [Dashboard surfaces](dashboard-surfaces.md#spreadsheets), including the cancelled save question.
@@ -608,8 +646,8 @@ runtime status and protected-setting presence only. The backend authenticates an
 learn presence, then discards its values; an unavailable, invalid or conversion-held record is served as `unknown`. An unproved source
 closure, a credential store of another owner or a superseded workspace fails the read. Account editing reads its own document. Missing readiness with deferred preparation holds
 the OCR connection check until preparation starts. Both commands require a confirmed installed
-environment, even when the readiness read returns an installed report. The typed sample response
-displays its reason. An unknown workflow still fails the read.
+environment, even when the readiness read returns an installed report. For the typed sample response,
+Start and Rerun show the dashboard's own read-only sentence, never the served reason. An unknown workflow still fails the read.
 One-click Rerun requires installed access from the original click through submission.
 Losing access or opening Settings ends automatic launch. Returning to the dialog requires
 an explicit Start and a fresh provider check when the run needs OCR.
@@ -968,7 +1006,16 @@ request values and private file paths are omitted. HTTP responses retain the cat
 A request whose client disconnected records `request-disconnected` and its cause rows without an
 HTTP status, so a cancelled transfer is never logged as a delivered 500.
 
-`logs/debug-events.ts` is the debug event writer. Debug events live in their own `debug_events` table with their own cursor, outside the timeline and the change log, so a debug write wakes no timeline or run reader. Severity is derived from the persisted phase, reason and HTTP status for terminal output and diagnostics reads; no level is stored. Events retain redacted text and per-category size caps, and expire after 7 days (`DEBUG_EVENT_RETENTION_DAYS`) unless pinned or scoped to a run that is not terminal. Development backend and worker launches mirror inserted events to stderr with time, level, category, phase, code, area, reason and structural IDs. HTTP events also retain method, registered route template and status in that mirror. Client routes, messages, stacks and request values stay out of the mirror. Production builds do not mirror.
+`logs/debug-events.ts` is the debug event writer. Debug events live in their own `debug_events` table with their own cursor, outside the timeline and the change log, so a debug write wakes no timeline or run reader. Severity is derived from the persisted phase, reason and HTTP status for terminal output and diagnostics reads; no level is stored. Events retain redacted text and per-category size caps. Cleanup skips pinned events and checks unpinned events for expiry after 7 days (`DEBUG_EVENT_RETENTION_DAYS`). Development backend and worker launches mirror inserted events to stderr with time, level, category, phase, code, area, reason and structural IDs. HTTP events also retain method, registered route template and status in that mirror. Client routes, messages, stacks and request values stay out of the mirror. Production builds do not mirror.
+
+Cleanup processes the timeline and debug logs in separate transactions, in that order.
+For run-scoped events, each sidecar stages deletions only when the read-only state connection confirms the run is terminal.
+Before committing any such deletions, a separate connection reserves the `state.db` writer with `BEGIN IMMEDIATE`.
+It verifies the file and profile binding, then rechecks both the stored state and lifecycle of every affected run.
+The reservation blocks competing writers through the sidecar commit.
+If a retry requeues a run between the two checks, the sidecar rolls back its pending deletions.
+For a run with an expired timeline note and debug event, a requeue before timeline cleanup preserves both.
+A requeue between the timeline commit and debug cleanup preserves only the debug event, even after replay.
 
 The shared HTTP response observer records returned refusals, failures and uncertain outcomes, including HTTP 200 envelopes, and failures mapped by the thrown-error handler. It records the registered route template and approved codes, never body values. Asynchronous ChatGPT authorization, worker process/transfer faults and provider failures use the same writer at their terminal owner. A logging failure remains a named unavailable response or retained runtime failure. Asynchronous authorization retains its original completion separately from a diagnostic fault; completion readback shows the catalogued `LOGGING_UNAVAILABLE` error without an unobserved rejection or authorization retry.
 

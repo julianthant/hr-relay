@@ -82,6 +82,9 @@ function storedRows(path: string) {
     reviews: () => read("SELECT DISTINCT run_id FROM ocr_review_revisions").map(row => String(row.run_id)),
     parkedReview: (parent: string) => read(`SELECT r.id FROM runs r WHERE r.parent_id = ? AND r.state = 'parked-gate'
       AND EXISTS (SELECT 1 FROM ocr_review_revisions v WHERE v.run_id = r.id)`, parent).map(row => String(row.id))[0],
+    runCommands: (runId: string, type: string) => read(`SELECT command_id, json_extract(payload_json,'$.result.state') AS state
+      FROM command_audits WHERE json_extract(payload_json,'$.request.target.runId')=? AND json_extract(payload_json,'$.request.type')=?
+      AND json_extract(payload_json,'$.request.family')='run'`, runId, type).map(row => ({ commandId: String(row.command_id), state: row.state })),
     startOutcomes: () => read(`SELECT json_extract(payload_json,'$.request.target.workflowId') AS workflow,
       json_extract(payload_json,'$.result.state') AS state, json_extract(payload_json,'$.result.code') AS code
       FROM command_audits WHERE json_extract(payload_json,'$.request.family')='start'`)
@@ -101,7 +104,7 @@ function storedRows(path: string) {
   };
 }
 
-export async function startDashboardJourneyProcess(cleanups: (() => Promise<void> | void)[], fault: "journey" | "fail-run-insert" = "journey", capturedAt?: string) {
+export async function startDashboardJourneyProcess(cleanups: (() => Promise<void> | void)[], fault: "journey" | "fail-run-insert" | "refuse-retry" = "journey", capturedAt?: string) {
   const profile = await createBoundProfileFixture();
   cleanups.push(() => profile.close());
   for (const name of ["package.json", "package-lock.json"]) copyFileSync(name, join(profile.workspace, name));

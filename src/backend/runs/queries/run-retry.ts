@@ -1,11 +1,11 @@
-import { savedI9Group } from "../../../rules/workflow/dependencies.js";
+import { delegationReadiness, savedI9Group } from "../../../rules/workflow/dependencies.js";
 import type { RunRecord } from "../../../models/run/record.js";
 import type { AnyWorkflowDescriptor } from "../../../workflow-kit/workflow.js";
 import type { AuthorityRepositories } from "../../storage/sqlite/authority-repositories.js";
 import type { RunRecordService } from "../lifecycle/run-record-service.js";
 import { authenticateOcrOperator } from "../lifecycle/ocr-review-authority.js";
 import { delegationRetryWriteRefusal } from "../../storage/sqlite/delegation-retry-authority.js";
-import { captureDelegationResume, childTerminalSettlement } from "../../storage/sqlite/delegation-retry-lineage.js";
+import { captureDelegationResume, childTerminalSettlement, manualRetryEvidence, readAppliedDelegationResume } from "../../storage/sqlite/delegation-retry-lineage.js";
 import { authorizeFinishedEmergencyContactFilingRetry, finishedEmergencyContactFilingAncestors } from "../../storage/sqlite/emergency-contact-filing-retry.js";
 import { delegationRefreshEligible } from "../../storage/sqlite/delegation-refresh.js";
 import { RunContinuationRefusedError } from "../../storage/sqlite/run-continuation.js";
@@ -103,4 +103,14 @@ function currentConfiguration(repositories: AuthorityRepositories, run: RunRecor
 
 export function resumeAwaitsRetriedMembers(repositories: AuthorityRepositories, runId: string): boolean {
   return captureDelegationResume(repositories, runId) === undefined;
+}
+
+export function currentJoinGroups(repositories: AuthorityRepositories, parent: RunRecord) {
+  const groups = repositories.dependencies.groups(parent.envelope.runId);
+  const evidence = manualRetryEvidence(repositories, groups);
+  const resumed = evidence !== undefined && evidence.length > 0 && readAppliedDelegationResume(repositories, parent, evidence) !== undefined;
+  return groups.filter(({ manifest }) => manifest.join !== "none").map(({ manifest, group }) => ({
+    group,
+    readiness: delegationReadiness(manifest, group.children.map(member => ({ ...member, resumed })), "join"),
+  }));
 }

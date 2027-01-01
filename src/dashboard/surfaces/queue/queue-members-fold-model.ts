@@ -87,11 +87,6 @@ function hasPreviewOrQueuedFiling(record: RecordMember | undefined): boolean {
   return record?.previewState !== undefined || record?.filing?.state === "queued";
 }
 
-function showDoneWord(label: string, shown?: QueueSurfaceWire): boolean {
-  const outcome = shown?.outcome;
-  return label === "Done outside Relay" || (outcome !== undefined && outcome.tone !== "success");
-}
-
 function memberDisplayStatus(line: QueueMemberLine, shown?: QueueSurfaceWire) {
   return dsStatusOf(shown?.status ?? memberLineStatus(line));
 }
@@ -103,8 +98,7 @@ export function memberWord(line: QueueMemberLine, groupWaits: boolean, label: st
   if (hasPreviewOrQueuedFiling(record)) return label;
   if (status === "waiting" || status === "parked") return record?.filing === undefined ? "Needs you" : label;
   if (shown?.warnings.state === "present") return label;
-  if (status === "verifiedDone" && showDoneWord(label, shown)) return label;
-  return status === (groupWaits ? "queued" : "verifiedDone") ? undefined : label;
+  return groupWaits && status === "queued" ? undefined : label;
 }
 
 const PEOPLE_ORDER = ["parked", "waiting", "running", "queued", "failed", "interrupted"] as const;

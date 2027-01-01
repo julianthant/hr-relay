@@ -1,14 +1,16 @@
 // @vitest-environment jsdom
 import assert from "node:assert/strict";
-import { createElement } from "react";
+import { act, createElement } from "react";
 import { describe, it } from "vitest";
 import type { DashboardClient } from "../../../src/dashboard/client/index.js";
 import { DashboardCommandBindingProvider } from "../../../src/dashboard/state/client-context.js";
+import { READ_ONLY_REASONS } from "../../../src/dashboard/state/dashboard-access-model.js";
 import { readRunLogs } from "../../../src/dashboard/state/run-log-adapter.js";
 import { projectRunLogs } from "../../../src/dashboard/state/run-wiring-adapter.js";
 import { createErrorCatalogFailure, formatErrorCatalogFailure } from "../../../src/models/failures/error-catalog.js";
 import { LogSample } from "../../../src/dashboard/surfaces/run-detail/logs/log-sample.js";
 import { RunDetailWireSchema, RunDetailSectionResponseSchema } from "../../../src/models/dashboard/run-detail.js";
+import { UcpathReadTransactionFindings } from "../../../src/models/systems/ucpath/read-transaction-findings.js";
 import { FIXTURE_FAILURE_SECTIONS } from "../../support/fixtures/dashboard/run-detail/receipts-failures.js";
 import { FIXTURE_IDS } from "../../support/fixtures/dashboard/fixture-queue.js";
 import { FIXTURE_PARKED_WRITE } from "../../support/fixtures/dashboard/run-detail/gates-park.js";
@@ -20,6 +22,59 @@ import { TipClient, commandBindingFixture, serveRows } from "../../support/helpe
 import { mountRunWiring } from "../../support/helpers/dashboard/run-wiring-harness.js";
 
 const mount = mountRunWiring();
+
+const QUESTION = { title: "Did the termination save?", context: "Submit did not confirm. Check Smart HR Transactions.", choiceLabel: "Answer" };
+
+async function showQuestion(readOnlyReason: string | undefined, decision: Readonly<Record<string, unknown>> = {}) {
+  let writes = 0;
+  const parked = RunDetailSectionResponseSchema.parse({ section: "parked-write", payload: { ...FIXTURE_PARKED_WRITE, native: nativeOf(RUN, 40), runId: RUN,
+    taskId: "ucpath/create-termination", decision: { ...FIXTURE_PARKED_WRITE.decision, ...QUESTION, ...decision },
+    ucpathFindings: { state: "found", findings: UcpathReadTransactionFindings.example, selectorVerification: "pending-live-verification", authoritative: false, matches: [] } } });
+  const servedDetail = RunDetailWireSchema.parse({ ...detail(), availableSections: ["logs", "parked-write"] });
+  const client: DashboardClient = { ...clientFor(path => path.endsWith("/logs") ? { section: "logs", payload: page() } : path.endsWith("/parked-write") ? parked : servedDetail),
+    executeCommand: () => {
+      writes++;
+      throw new Error("a shown question must not send a command");
+    } };
+  const { binding } = commandBindingFixture();
+  await serveRows(binding.authority.dayState.rows, client, RUN);
+  await mount(createElement(TipClient, { client, children: createElement(DashboardCommandBindingProvider, {
+    binding: { ...binding, scope: { ...binding.scope, readOnlyReason } }, children: createElement(LogSample, { selection: selection() }) }) }));
+  const card = document.querySelector<HTMLFormElement>(`form[aria-label="${QUESTION.title}"]`);
+  assert.ok(card);
+  return { card, text: card.textContent ?? "", buttons: [...card.querySelectorAll("button")], writes: () => writes };
+}
+
+describe("a parked question that cannot be answered", () => {
+  it("shows the read-only sample its question, context and findings without an answer form", async () => {
+    const { card, text, buttons, writes } = await showQuestion(READ_ONLY_REASONS.sample);
+    assert.ok(text.includes(QUESTION.title));
+    assert.match(text, /Submit did not confirm\. Check Smart HR Transactions/u);
+    assert.match(text, /Could not verify the list/u);
+    assert.ok(card.querySelector('[aria-label="UCPath found transactions"]') !== null, "the findings are missing");
+    assert.doesNotMatch(text, /Answer|Confirm|Cancel run/u);
+    assert.equal(text.includes(FIXTURE_PARKED_WRITE.parkedMessage), false, "the stored write message replaced the question's context");
+    assert.equal(buttons.length, 0);
+    await act(async () => { card.requestSubmit(); });
+    assert.equal(writes(), 0);
+  });
+
+  it.each([
+    { name: "while the environment is unavailable", reason: READ_ONLY_REASONS.unavailable },
+    { name: "on an installed dashboard", reason: undefined },
+  ])("keeps the answer form $name", async ({ reason }) => {
+    const { text, buttons, writes } = await showQuestion(reason);
+    assert.match(text, /Answer/u);
+    assert.ok(buttons.some(button => button.type === "submit"), "the answer form has no Confirm");
+    assert.equal(writes(), 0);
+  });
+
+  it("keeps the recorded answer in the read-only sample", async () => {
+    const answer = { optionId: "saved", label: "Saved", at: AT, actor: { kind: "person", name: "Robin" } };
+    const { text } = await showQuestion(READ_ONLY_REASONS.sample, { answer });
+    assert.match(text, /Saved.*Robin/u);
+  });
+});
 
 describe("served Logs wiring", () => {
   it("retains exact parked UNKNOWN identity with no submission control", async () => {

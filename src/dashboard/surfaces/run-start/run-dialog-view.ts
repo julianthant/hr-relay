@@ -37,12 +37,14 @@ type RunDialogViewInput = Readonly<{
   input: RunStartInputView;
   stepsView: RunStartStepsView;
   isRerun: boolean;
+  installed: boolean;
   steps: RunStartWorkflow["steps"];
   customizeSteps: boolean;
   defaultStepKeys: readonly string[];
   priority: StartPriority;
   typedOcr: boolean;
   browserMode: BrowserMode;
+  launchHold?: RunStartWorkflow["launchHold"];
   supportsDryRun: boolean;
   dryRun: boolean;
   launchFields: ReturnType<typeof runStartGates>["launchFields"];
@@ -67,6 +69,14 @@ function stageHint(stage: RunDialogState["stage"], onLastStage: boolean, [blocke
   return options ?? (onLastStage ? steps : null);
 }
 
+function launchHint(display: RunDialogViewInput, stage: RunDialogState["stage"], onLastStage: boolean, expiredPlan: boolean) {
+  const { installed, launchHold, supportsDryRun, dryRun, isRerun, stepsView } = display;
+  if (onLastStage && expiredPlan) return null;
+  if (!installed || launchHold?.state !== "preview-only" || !supportsDryRun || dryRun) return null;
+  if (isRerun) return stepsView.snapshot?.source.dryRun === false ? "Use Start run for a dry run" : null;
+  return stage === "Start" ? "Turn on Dry run to start" : null;
+}
+
 function visibleStages(stage: RunDialogState["stage"], display: Pick<RunDialogViewInput, "input" | "isRerun" | "customizeSteps" | "stepsView">) {
   const { input, isRerun, customizeSteps, stepsView } = display;
   const showSteps = stage === "Steps" && (isRerun ? stepsView.snapshot !== null : customizeSteps);
@@ -84,9 +94,8 @@ function footerView(hint: string | null, inFooter: boolean, checks: RunChecksSta
   };
 }
 
-export function runDialogView(view: RunDialogState, gates: LaunchGates, fingerprint: string, {
-  blockedReason, stepsBlockedReason, optionsBlockedReason, ...display
-}: RunDialogViewInput) {
+export function runDialogView(view: RunDialogState, gates: LaunchGates, fingerprint: string, fields: RunDialogViewInput) {
+  const { blockedReason, stepsBlockedReason, optionsBlockedReason, ...display } = fields;
   const { input, isRerun, checks } = display;
   const currentStage = view.stage;
   const onLastStage = gates.next === null;
@@ -96,14 +105,15 @@ export function runDialogView(view: RunDialogState, gates: LaunchGates, fingerpr
     ? { name: `Entry ${view.problem.activeEntry}`, sentence: "is already running, so nothing started", queue: true, prefix: false }
     : onLastStage && plan !== null ? planRefusalNotice(plan.refused, submittedPreviewEntries(input.preview), isRerun, failedCheckSentence(checks) !== undefined) : null;
   const reasons: Reasons = [blockedReason, stepsBlockedReason, optionsBlockedReason];
+  const expiredPlan = view.shown?.expired ?? false;
   const hint = stageHint(currentStage, onLastStage, reasons, {
     hideInput: input.spreadsheets.compatibilityMissing || input.savedRows.workbookRows.state === "error" || hideInputHint(input),
     rowFailure: (display.stepsView.stepsFailure?.rowKey ?? "") !== "",
-  });
+  }) ?? launchHint(fields, currentStage, onLastStage, expiredPlan);
   const { primary } = runDialogControls(view, gates, fingerprint);
   return {
     ...display, currentStage, onLastStage, ...stages, plan, planRefusal,
-    warning: shownRepeatWarning(view, fingerprint) ?? null, expiredPlan: view.shown?.expired ?? false,
+    warning: shownRepeatWarning(view, fingerprint) ?? null, expiredPlan,
     omissionMismatch: gates.omissionMismatch, unanswered: startUnanswered(view), primary,
     footer: footerView(hint, onLastStage || stages.showChecks, checks, primary.loading),
   };

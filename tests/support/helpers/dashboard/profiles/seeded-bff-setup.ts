@@ -63,7 +63,7 @@ type Setup = {
 
 type ServerInput = Readonly<{
   distDir: string; bundle: MockBundleProof; dateNavigation?: boolean; productApp?: boolean; scriptedRuns?: boolean; liveSettings?: boolean;
-  workbookSync?: WorkbookSyncDownload;
+  workbookSync?: WorkbookSyncDownload; omitFailureEvent?: boolean;
   prepareSelection?: (context: { database: AuthorityDatabase; clock: Clock; root: string }) => Promise<Pick<DashboardAppDeps, "activity" | "search" | "xlsxExports" | "searchMetadataExports"> | undefined>;
 }>;
 
@@ -165,7 +165,7 @@ async function seedServices(authority: Authority, input: ServerInput, setup: Set
   const notes = createNoteTimelineWriter({ repository: database.authority.timelineEvents, clock, pid: 4242 });
 
   const world: SeedWorld = { database, spans, notes, clock, authorityPath: join(stateRoot, "state.db"),
-    workers, leaveQueueEmpty: input.scriptedRuns === true };
+    workers, leaveQueueEmpty: input.scriptedRuns === true, omitFailureEvent: input.omitFailureEvent === true };
   const runIds = seed(world);
   if (input.dateNavigation === true) {
     const source = runIds.runningRun;

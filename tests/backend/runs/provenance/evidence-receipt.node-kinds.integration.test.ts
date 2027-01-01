@@ -22,6 +22,7 @@ import {
 } from "../../../support/helpers/backend/person-lookup-receipt-database.js";
 import { createStepOmissionTestWorld } from "../../../support/helpers/backend/step-omission-world.js";
 import { trustWorld } from "../../../support/helpers/backend/trust-authority-fixture.js";
+import { uuidOf } from "../../../support/helpers/backend/dashboard-harness.js";
 import {
   personLookupDescriptor,
   separationsIdentityCheckDescriptor,
@@ -112,6 +113,9 @@ it("pins the whole receipt for a terminal failure", async () => {
   const world = await trustWorld();
   try {
     const run = world.fail(world.create(1), 2);
+    assert.equal(run.envelope.runId, uuidOf(900));
+    assert.equal(run.envelope.traceId, "pl-100000-0900");
+    assert.equal(run.envelope.dryRun, true);
     assert.ok(run.lifecycle.state === "terminal" && run.lifecycle.outcome === "failed");
     const { failureId } = run.lifecycle;
     assert.ok(failureId);
@@ -125,6 +129,7 @@ it("pins the whole receipt for a terminal failure", async () => {
     assert.deepEqual(receipt.failure, { state: "present", value: failureId });
     assertPersonLookupV4Bytes(receipt, "9758660a9d858870be0480b0c241b18395fe55d2bca58086055a9af6382f0d88");
     assertWholeReceipt(receipt, "dfbfef831e59a2849c5f628b9e42844d72de1f03a09f836871ac3225086f7d62");
+    assert.equal(world.create(3).envelope.runId, uuidOf(901));
   } finally {
     await world.dispose();
   }

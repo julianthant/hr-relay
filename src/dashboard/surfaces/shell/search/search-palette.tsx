@@ -85,7 +85,18 @@ export function SearchPalette({ open, onOpenChange, query, onQuery, data, workfl
   const empty = sections.length === 0 && !loading;
   const list = useRef<HTMLDivElement>(null);
   const field = useRef<HTMLInputElement>(null);
-  useEffect(() => { const el = list.current; if (open && filter === "runs" && onMoreRuns && el && el.scrollHeight <= el.clientHeight) onMoreRuns(); }, [open, filter, onMoreRuns, sections]);
+  useEffect(() => {
+    if (!open || filter !== "runs" || !onMoreRuns) return;
+    const fill = () => {
+      if (document.visibilityState === "hidden") return;
+      document.removeEventListener("visibilitychange", fill);
+      const el = list.current;
+      if (el && el.scrollHeight <= el.clientHeight) onMoreRuns();
+    };
+    if (document.visibilityState !== "hidden") return fill();
+    document.addEventListener("visibilitychange", fill);
+    return () => document.removeEventListener("visibilitychange", fill);
+  }, [open, filter, onMoreRuns, sections]);
   const applyFilter = (next: PaletteFilter) => {
     setFilter(next);
     field.current?.focus();
@@ -114,7 +125,11 @@ export function SearchPalette({ open, onOpenChange, query, onQuery, data, workfl
         <Command ref={watchSelection} shouldFilter={false} loop label="Search Relay" className="flex min-h-0 flex-1 flex-col">
           <div className="search-palette-field"><Command.Input asChild value={query} onValueChange={onQuery}><SearchInput ref={field} aria-label="Search Relay" placeholder="Search Relay" onClear={() => onQuery("")} /></Command.Input></div>
           <div className="search-palette-feedback">{!empty && notice && <p role="status" className="search-palette-notice">{notice}</p>}</div>
-          <Command.List ref={list} label="Results" className="search-palette-list" onScroll={event => { const list = event.currentTarget; if (onMoreRuns && list.scrollHeight - list.scrollTop - list.clientHeight < list.clientHeight) onMoreRuns(); }}>
+          <Command.List ref={list} label="Results" className="search-palette-list" onScroll={event => {
+            if (!onMoreRuns || document.visibilityState === "hidden") return;
+            const list = event.currentTarget;
+            if (list.scrollHeight - list.scrollTop - list.clientHeight < list.clientHeight) onMoreRuns();
+          }}>
             {empty && <p role="status" className="search-palette-empty">{notice ? <TriangleAlert aria-hidden /> : <Search aria-hidden />}{notice || "No matches"}</p>}
             {sections.map(section => <PaletteGroup key={section.id} section={section} startKey={startKey} onChoose={choose} />)}
             {loading && <RunSkeletons />}

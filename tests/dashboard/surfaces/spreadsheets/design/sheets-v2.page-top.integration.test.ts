@@ -164,6 +164,28 @@ it('keeps the column names of a read-only spreadsheet behind the count', async (
 
 const cells = () => host.querySelector('[role="region"][aria-label="Worksheet cells"]');
 
+async function copyWithKeyboard() {
+  const write = vi.fn(async (_items: { formats: Record<string, Blob> }[]) => {});
+  const clipboard = Object.getOwnPropertyDescriptor(navigator, 'clipboard');
+  try {
+    vi.stubGlobal('ClipboardItem', class {
+      constructor(readonly formats: Record<string, Blob>) {}
+    });
+    Object.defineProperty(navigator, 'clipboard', { configurable: true, value: { write } });
+    const shortcut = new KeyboardEvent('keydown', { key: 'c', ctrlKey: true, bubbles: true, cancelable: true });
+    await act(async () => document.activeElement?.dispatchEvent(shortcut));
+    assert.equal(shortcut.defaultPrevented, true);
+  } finally {
+    if (clipboard) Object.defineProperty(navigator, 'clipboard', clipboard);
+    else Reflect.deleteProperty(navigator, 'clipboard');
+  }
+  assert.equal(write.mock.calls.length, 1);
+  const [items] = write.mock.calls[0];
+  assert.equal(items.length, 1);
+  const { formats } = items[0];
+  return { text: await formats['text/plain'].text(), html: await formats['text/html'].text() };
+}
+
 it('opens a spreadsheet with formulas for reading only, with one row of controls and the reason for screen readers only', async () => {
   const { client } = sheetsStoryServer({ seed: 'formulas' });
   const served = { ...client };
@@ -188,12 +210,49 @@ it('opens a spreadsheet with formulas for reading only, with one row of controls
     cell.dispatchEvent(new MouseEvent('dblclick', { bubbles: true }));
     cell.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true }));
   });
-  assert.deepEqual(controls(), ['Search this sheet', 'Copy', 'Worksheet', 'Columns 1 of 1']);
+  assert.deepEqual(controls(), ['Search this sheet', 'Worksheet', 'Columns 1 of 1']);
   assert.equal(cells()?.querySelector('input, textarea, [contenteditable]') === null, true);
+  assert.ok(document.activeElement === cells());
+  assert.deepEqual(await copyWithKeyboard(), { text: '10000002', html: '<table><tr><td style="">10000002</td></tr></table>' });
   await click(host.querySelector<HTMLElement>('aside[aria-label="Columns"] h3 button'));
   assert.ok(document.body.querySelector('[role="dialog"][aria-label="Columns"]'));
   assert.equal(document.body.querySelector('button[data-mapping-field]') === null, true);
   assert.equal(save.mock.calls.length + copyMapping.mock.calls.length, 0);
+});
+
+it.each([
+  ['installed', 'This spreadsheet contains formulas or formatting Relay cannot edit. To change columns, import this worksheet as a CSV file.'],
+  ['sample', 'This spreadsheet contains formulas or formatting Relay cannot edit.'],
+] as const)('says in Columns why a spreadsheet with formulas is read-only on an %s dashboard', async (access, reason) => {
+  await renderLibrary(sheetsStoryServer({ seed: 'formulas' }).client, access);
+  await vi.waitFor(() => assert.ok(host.querySelector('li[aria-label="Onboarding list.xlsx"]')));
+  await click(host.querySelector<HTMLElement>('li[aria-label="Onboarding list.xlsx"]'));
+  await vi.waitFor(() => assert.ok(host.querySelector('section[aria-label="Preview"]')));
+  await click(host.querySelector<HTMLElement>('aside[aria-label="Columns"] h3 button'));
+  const columns = document.body.querySelector('[role="dialog"][aria-label="Columns"]');
+  assert.equal(columns?.querySelector('p')?.textContent, reason);
+  assert.match(columns?.textContent ?? '', /Employee ID/u);
+  assert.equal(columns?.querySelector('button, input, select') === null, true);
+});
+
+it.each([
+  ['sets other saved mappings apart from the counted fields', 0, 'Columns 1 of 1', 'Employee IDEmployee IDOther mapped fieldsLegal nameName'],
+  ['adds no heading for other mappings to a worksheet without them', 1, 'Columns Not mapped', 'Not mappedEmployee ID'],
+] as const)('says in Columns that the sample is read-only and %s', async (_case, worksheet, count, listed) => {
+  await openLibrary('sample');
+  await click(host.querySelector<HTMLElement>('li[aria-label="Onboarding list.xlsx"]'));
+  await vi.waitFor(() => assert.ok(host.querySelector('section[aria-label="Preview"]')));
+  if (worksheet > 0) {
+    await click(host.querySelector<HTMLElement>('button[aria-label="Worksheet"]'));
+    await click(document.body.querySelectorAll<HTMLElement>('[role="menu"][aria-label="Worksheets"] [role="menuitemradio"]')[worksheet]);
+  }
+  const trigger = host.querySelector<HTMLElement>('aside[aria-label="Columns"] h3 button');
+  assert.equal(trigger?.textContent, count);
+  await click(trigger);
+  const columns = document.body.querySelector('[role="dialog"][aria-label="Columns"]');
+  assert.equal(columns?.querySelector('p')?.textContent, 'Sample dashboard is read-only.');
+  assert.ok(columns?.textContent?.endsWith(`Sample dashboard is read-only.${listed}`), columns?.textContent ?? 'Columns is closed');
+  assert.equal(columns?.querySelector('button, input, select') === null, true);
 });
 
 it('describes a worksheet whose columns do not all match to a screen reader', async () => {

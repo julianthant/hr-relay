@@ -7,6 +7,7 @@ import { DASHBOARD_MAIN_REGION_ID } from "../surfaces/settings/settings-model.js
 import { PanelBoundary } from "../surfaces/shared/panel-boundary.js";
 import { routeForStartedRun } from "./navigation/date-state-model.js";
 import type { Workspace } from "./workspace-model.js";
+import { rerunSourceName } from "./workspace-run-action-model.js";
 import { renameRunDialog, runLaunchHost } from "./workspace-signals-model.js";
 
 const RunLaunchHost = runLaunchHost.Component;
@@ -15,10 +16,11 @@ const RenameRunDialog = renameRunDialog.Component;
 type DialogsProps = { workspace: Workspace; duoNotSetUp?: boolean | undefined; duoKeys?: Pick<DuoKeysPort, "read"> | undefined };
 
 function LaunchDialog({ workspace, duoNotSetUp, duoKeys }: DialogsProps) {
-  const { launch: { controller, aside }, route, setRoute, routeRef, revealed, catalog, rows: { activeWorkflowId }, boot, navigation, workflow } = workspace;
+  const { launch: { controller, aside }, route, setRoute, routeRef, revealed, catalog, rows: { activeWorkflowId }, boot, navigation, workflow, dayView } = workspace;
   return <PanelBoundary resetKey={`${activeWorkflowId}:${controller.open}`} sentence="Could not open Start run" className="fixed left-1/2 top-4 z-50 -translate-x-1/2">
     <RunAssistantContext.Provider value={aside.assistant}><Suspense fallback={null}><RunLaunchHost
       controller={controller}
+      rerunName={rerunSourceName(dayView.served, controller.rerunSource)}
       hidden={route.settings !== undefined || !revealed || aside.active}
       settingsFix={{ duoNotSetUp, duoKeys,
         open: (section, settingsTarget) => setRoute(current => ({ ...current, settings: section, settingsTarget, settingsFrom: "run" })),

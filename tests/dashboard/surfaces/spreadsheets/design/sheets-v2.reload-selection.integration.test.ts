@@ -40,6 +40,7 @@ it.each([
   vi.stubGlobal('ResizeObserver', class { observe() {} unobserve() {} disconnect() {} });
   const clipboard = Object.getOwnPropertyDescriptor(navigator, 'clipboard');
   const write = vi.fn(async () => {});
+  vi.stubGlobal('ClipboardItem', class {});
   Object.defineProperty(navigator, 'clipboard', { configurable: true, value: { write } });
   const host = document.body.appendChild(document.createElement('div'));
   const root = createRoot(host);
@@ -76,7 +77,12 @@ it.each([
       window.dispatchEvent(new MouseEvent('mouseup'));
     });
     assert.equal(picked.getAttribute('data-selected'), 'true');
-    assert.ok(button('Copy'));
+    assert.equal(button('Copy') === undefined, true, 'a selection adds no Copy button');
+    await act(async () => {
+      picked.dispatchEvent(new KeyboardEvent('keydown', { key: 'c', metaKey: true, bubbles: true, cancelable: true }));
+    });
+    assert.equal(write.mock.calls.length, 1);
+    write.mockClear();
     open.mockRejectedValueOnce(unavailable).mockRejectedValueOnce(unavailable);
     await act(async () => pending.reject(new Error('Synthetic save reply lost')));
     await vi.waitFor(() => assert.ok(button('Reload columns')));
@@ -94,7 +100,7 @@ it.each([
     assert.equal(preview.scrollTop, 56);
     assert.equal(document.activeElement === preview, true, 'Reload preserves worksheet viewport focus');
     assert.equal(preview.querySelector('[data-selected="true"]') === null, true, 'Reload clears the stale selection');
-    assert.equal(button('Copy') === undefined, true, 'Copy disappears after the stale selection clears');
+    assert.equal(button('Copy') === undefined, true, 'Reload adds no Copy button');
     const shortcut = new KeyboardEvent('keydown', { key: 'c', metaKey: true, bubbles: true, cancelable: true });
     await act(async () => preview.dispatchEvent(shortcut));
     assert.equal(shortcut.defaultPrevented, false);

@@ -42,11 +42,12 @@ function requiredSource(selection: Selection, capture: ReturnType<typeof capture
   const snapshot = capture(selection.sheetId, { kind: "selected-source", typeId: requirement.id,
     keyFieldId: requirement.keyFieldId, fields: planning.requiredWorkbookFields,
     writableFields: requirement.writableFields,
+    ...(requirement.optionalFields === undefined ? {} : { optionalFields: requirement.optionalFields }),
     mode: requirement.mode, keys: "mode" in lookup ? [] : lookup.keys,
     libraryId: selection.libraryId, sheetId: selection.sheetId,
     expectedVersion: selection.expectedVersion,
     ...(selection.selectedRow === undefined ? {} : { selectedRow: selection.selectedRow }) });
-  return bindRunWorkbookReference({ ...lookup, libraryId: selection.libraryId, sheetId: selection.sheetId,
+  return bindRunWorkbookReference({ ...lookup, fields: snapshot.type.fields, libraryId: selection.libraryId, sheetId: selection.sheetId,
     expectedVersion: selection.expectedVersion, ...(selection.selectedRow === undefined ? {} : { selectedRow: selection.selectedRow }) }, snapshot);
 }
 
@@ -162,6 +163,10 @@ export function planInput(context: InputContext, index: number, rawInput: JsonVa
     canonicalInput = planning.parseCanonicalInput(inputBinding === undefined
       ? parsed : inputBinding.bind(parsed, workbookReferences, now));
   } catch (error) {
+    if (inputBinding?.refusalError !== undefined && error instanceof inputBinding.refusalError) {
+      refuse("capability-unavailable", error.message);
+      return;
+    }
     refuse("input-invalid", admittedSubmissions[index].bindings.length > 0 ? "workflow input is invalid" : errorText(error));
     return;
   }

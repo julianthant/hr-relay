@@ -42,12 +42,22 @@ function datesLine({ day, ...finished }: FinishedDates, { query, snapshot }: Dai
   return snapshot.failure?.kind === "future" && problem?.endsWith("is after today") ? undefined : problem;
 }
 export function useRecordDates(model: DailyRecordsViewModel) {
-  const { query: { from, to }, today, metadata, change, showToday } = model;
+  const { query: { from, to }, today, metadata, change, showToday, cancelDownload } = model;
   const select = (dates: DateRange) => change({ ...dates, month: dates.from.slice(0, 7) });
   const dates = useDateRangeChoice({ range: { from, to }, today, problemOf: recordDatesProblem, onRange: select,
     shortcuts: dateShortcuts({ from, to }, today, metadata?.coverage.firstDay ?? FIRST_RECORD_DATE),
     onShortcut: ({ label, ...range }) => label === "Today" ? showToday() : select({ from: range.from, to: range.to }) });
-  return { ...dates, problem: dates.draft ? datesLine(dates.finished, model) : undefined };
+  const edit = (next: DateRange) => {
+    cancelDownload();
+    dates.edit(next);
+  };
+  return { ...dates, edit, problem: dates.draft ? datesLine(dates.finished, model) : undefined };
+}
+
+export function withDraftDates(model: DailyRecordsViewModel, { draft, problem }: ReturnType<typeof useRecordDates>): DailyRecordsViewModel {
+  const { query: { from, to }, snapshot } = model;
+  if (!draft || (draft.from === from && draft.to === to) || snapshot.loading || snapshot.failure) return model;
+  return { ...model, snapshot: { ...snapshot, value: undefined, loading: problem === undefined } };
 }
 
 export const NOTHING_KEPT = "No records yet";

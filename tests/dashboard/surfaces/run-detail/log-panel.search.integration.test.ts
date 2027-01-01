@@ -55,7 +55,7 @@ describe("searching the logs of a finished run", () => {
     assert.ok(matches > 1, feed()?.textContent ?? "");
 
     const header = logs()?.querySelector("header");
-    const still = () => [header?.className, header?.querySelector("h2")?.className, header?.textContent, ...headerButtons()];
+    const still = () => [header?.className, header?.querySelector("h2")?.className, header?.textContent, ...headerButtons().filter(label => !/^View /u.test(label ?? ""))];
     const closed = still();
     await relay.press(logs, /^Search logs$/u);
     assert.equal(document.activeElement === searchField(), true, "the field is ready to type in");

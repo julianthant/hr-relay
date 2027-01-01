@@ -96,7 +96,7 @@ it("treats the people of a queued group that already works as those of a running
   await render(surfaces);
   assert.deepEqual(people(), ["FoxFailed"]);
   await render(surfaces, { wells: [queueItemKey(parent)] });
-  assert.deepEqual(["Eve", "Fox", "Gus", "Hal"].map(wordOf), [undefined, "Failed", "Queued", "Running"]);
+  assert.deepEqual(["Eve", "Fox", "Gus", "Hal"].map(wordOf), ["Done", "Failed", "Queued", "Running"]);
 });
 
 const PAUSED = { pauseControl: { state: "paused", expectedVersion: 1, command: "resume" } };
@@ -225,11 +225,11 @@ it("keeps the rows a selection held open until the pointer leaves the list", asy
 it("keeps the person of a folded group in view until its group is folded or the pointer leaves", async () => {
   const surfaces = [run(1, "Running", "running"), ...group(10, "Week 31", "done", [["Ann", "done"], ["Ben", "done"]])];
   await render(surfaces, { selectedRunId: uuid(11) });
-  assert.deepEqual(people(), ["Ann"]);
+  assert.deepEqual(people(), ["AnnDone"]);
   await pointer("pointerover");
   await press(`[data-demo-row-id="${uuid(1)}"]`);
   await render(surfaces, { selectedRunId: uuid(1) });
-  assert.deepEqual(people(), ["Ann"]);
+  assert.deepEqual(people(), ["AnnDone"]);
   await press("[data-queue-chevron]");
   assert.deepEqual(people(), []);
 });
@@ -281,7 +281,7 @@ it("counts, orders and names the people of a group by the one status of Save and
   assert.equal(wordOf("Stopped"), "Stopped");
   assert.equal(wordOf("Unclear import"), "Needs review");
   assert.equal(wordOf("Waiting"), "Waiting");
-  assert.equal(wordOf("Filed"), undefined);
+  assert.equal(wordOf("Filed"), "Saved");
   assert.doesNotMatch(host.innerHTML, /OnBase/u);
 });
 

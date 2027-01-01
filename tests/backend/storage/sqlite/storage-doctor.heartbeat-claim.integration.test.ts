@@ -224,7 +224,7 @@ async function claimWhilePeerHeartbeats(mode: HeartbeatMode) {
     const result = await claimWithPreflight({ candidateCurrent: () => true,
       signal: h.stop.signal, onObservationChanged: attempt => { counts.reprepared.push(attempt); },
       preflight: {
-        admission, currentScope: () => scope, runScope: () => scope, descriptor: () => personLookupDescriptor,
+        admission, currentScope: () => scope, runScope: () => scope, workerScope: () => scope, descriptor: () => personLookupDescriptor,
         prepareSession: async () => { throw new Error("no session should prepare"); },
       },
       prepareRun: async () => { if (mode === "interval") await heartbeat.first; },

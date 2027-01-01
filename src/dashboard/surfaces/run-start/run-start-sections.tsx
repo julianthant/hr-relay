@@ -33,12 +33,14 @@ function typedDateFacts({ input: { draft, typedValues }, typedDeclaration }: Run
   });
 }
 
-function referenceFacts({ input: { pdfSurface, draft: { referenceSelections }, spreadsheets: { library, requiredTypes } } }: RunDialogView): Fact[] {
-  return (pdfSurface === undefined ? [] : requiredTypes).flatMap(typeId => {
+function referenceFacts({ input: { pdfSurface, inputRun, draft: { referenceSelections }, spreadsheets: { library, requiredTypes, worksheetSources } } }: RunDialogView): Fact[] {
+  const worksheetInput = inputRun.state === "present" && inputRun.surface.worksheetInput !== undefined;
+  return (pdfSurface === undefined && !worksheetInput ? [] : requiredTypes).flatMap(typeId => {
     const selection = referenceSelections[typeId];
     const chosen = library.catalog.find(entry => entry.libraryId === selection?.libraryId);
     if (selection === undefined || chosen === undefined) return [];
-    return [{ key: "Reference spreadsheet", value: chosen.name }];
+    const names = worksheetSources.filter(source => selection.sheetIds.includes(source.sheetId)).map(source => source.sheetName);
+    return [{ key: "Reference spreadsheet", value: chosen.name }, ...(worksheetInput ? [{ key: "Worksheets", value: names.join(", ") }] : [])];
   });
 }
 
@@ -67,6 +69,13 @@ function SourceNotices({ view, actions }: { view: RunDialogView; actions: Sectio
     </LoadingRegion>}
     {sourceError !== null && <FailureNotice empty sentence={sourceError} {...(retrySource === null ? {} : { action: { label: "Retry", onClick: retrySource } })} />}
   </>;
+}
+
+function LaunchHoldNotice({ view }: { view: RunDialogView }) {
+  const { currentStage, isRerun, supportsDryRun, stepsView: { snapshot }, launchHold: hold } = view;
+  const besideDryRun = currentStage === "Start" && !isRerun && supportsDryRun;
+  if (hold === undefined || besideDryRun || (isRerun && snapshot === null)) return null;
+  return <Banner form="row" title={hold.reason}>{hold.state === "preview-only" && hold.stopPoint}</Banner>;
 }
 
 function RepeatWarning({ view, stepLabel }: { view: RunDialogView; stepLabel: (key: string) => string }) {
@@ -105,7 +114,8 @@ function LaunchFieldRow({ field, view }: { field: RunDialogView["launchFields"][
 }
 
 function StartOptions({ view, actions }: { view: RunDialogView; actions: SectionActions }) {
-  const { isRerun, customizeSteps, defaultStepKeys, priority, browserMode, supportsDryRun, dryRun, launchFields, input: { workflow, workflowId, sending } } = view;
+  const { isRerun, customizeSteps, defaultStepKeys, priority, browserMode, supportsDryRun, dryRun, launchFields, launchHold: hold, input: { workflow, workflowId, pdfSurface, sending } } = view;
+  const dryRunNote = pdfSurface ? "No submission or saving" : "No submission";
   const { update, setCustomizeSteps } = actions;
   const changeCustomizeSteps = (next: boolean) => {
     setCustomizeSteps(next);
@@ -116,7 +126,7 @@ function StartOptions({ view, actions }: { view: RunDialogView; actions: Section
     browserMode={browserMode} onBrowserModeChange={next => update(current => launchOptions.changeBrowserMode(current, next))}
     flags={<>
       {!isRerun && <RunSwitchRow label="Customize steps" locked={sending} checked={customizeSteps} onChange={changeCustomizeSteps} />}
-      {!isRerun && supportsDryRun && <RunSwitchRow label="Dry run" note={view.input.pdfSurface ? "No submission or saving" : "No submission"}
+      {!isRerun && supportsDryRun && <RunSwitchRow label="Dry run" note={hold?.state === "preview-only" ? `${hold.reason}. ${hold.stopPoint}` : dryRunNote}
         locked={sending} checked={dryRun}
         onChange={next => update(current => launchOptions.changeDryRun(current, next))} />}
       {launchFields.map(field => <LaunchFieldRow key={field.field} field={field} view={view} />)}
@@ -147,6 +157,7 @@ export function RunStartSections({ view, actions, reportRef }: { view: RunDialog
   return (
     <DialogBody key={currentStage} ref={reportRef} className="launch-content @container">
       <SourceNotices view={view} actions={actions} />
+      <LaunchHoldNotice view={view} />
       <section className="launch-sections" {...(onLastStage && plan !== null ? { id: "run-start-plan", "aria-label": "Plan" } : {})}>
         {showInput && <RunStartInput view={input} referencesOnly={isRerun} update={update} />}
         {onLastStage && <RepeatWarning view={view} stepLabel={stepLabel} />}

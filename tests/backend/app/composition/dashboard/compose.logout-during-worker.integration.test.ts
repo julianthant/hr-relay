@@ -7,6 +7,7 @@ import * as accounts from "../../../../../src/backend/accounts/chatgpt-account-s
 import * as profiles from "../../../../../src/backend/app/composition/profile-runtime.js";
 import { composeDashboardApplication } from "../../../../../src/backend/app/composition/dashboard/compose.js";
 import { QUEUED_RUN } from "../../../../support/fixtures/phase1f-run-fixtures.js";
+import { personLookupDescriptor } from "../../../../support/helpers/registered-workflows.js";
 import { ProfileSessionRefusedError } from "../../../../../src/backend/profiles/profile-errors.js";
 import { rebuildRuntimeIsolation } from "../../../../../src/backend/app/config/runtime-isolation.js";
 import { acquireEntrypointAdmission } from "../../../../../src/backend/storage/admission/bootstrap-admission.js";
@@ -77,7 +78,8 @@ it("drains an owned claimed worker under its admitted epoch before confirmed era
     if (early !== undefined) throw new Error(`start settled before its worker spawned: ${await early.text()}`);
     const member = worker.authority.workerSlots.list("person-lookup")[0]; assert.ok(member);
     assert.equal(CommandResultSchema.parse(await (await starting).json()).state, "applied");
-    const service = new RunRecordService({ database: worker, clock, ids: { uuid: randomUUID }, publishQueued() { throw new Error("no fixture enqueue"); } });
+    const service = new RunRecordService({ database: worker, clock, ids: { uuid: randomUUID },
+      resolveDescriptor: id => id === personLookupDescriptor.id ? personLookupDescriptor : undefined, publishQueued() { throw new Error("no fixture enqueue"); } });
     const claimed = requireLifecycleApplied(service.claimNext({ commandId: randomUUID(), workflow: "person-lookup", workerId: member.workerId,
       runtimeConfig: selectRunRuntime(worker.authority) }));
     assert.equal(claimed.lifecycle.state, "claimed");

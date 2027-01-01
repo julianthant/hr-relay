@@ -239,10 +239,8 @@ export async function runReadBenchOnClone(
 }
 
 export async function refuseBenchKeychainWrites(): Promise<void> {
-  const { Entry } = await import("@napi-rs/keyring");
-  const refuse = (): never => { throw new Error("bench-clone-keychain-write-refused"); };
-  Entry.prototype.setPassword = refuse;
-  Entry.prototype.deletePassword = refuse;
+  const { blockKeychainWrites } = await import("../verify/clone-keychain.js");
+  blockKeychainWrites("bench-clone-keychain-write-refused");
 }
 
 export type UpgradeObserver = (workspace: string, lock: Awaited<ReturnType<typeof acquireRuntimeLifetimeLock>>) => Promise<() => void>;

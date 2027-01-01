@@ -3,45 +3,51 @@ import assert from "node:assert/strict";
 import { act } from "react";
 import { afterEach, describe, it, vi } from "vitest";
 import { CommandResultSchema } from "../../../../src/rules/commands/commands.js";
-import { START_DOOR_ABSENCE } from "../../../../src/dashboard/surfaces/run-start/run-start-model.js";
+import { launchWorkflows } from "../../../../src/dashboard/surfaces/run-start/run-launch-model.js";
 import type { RunStartWorkflow } from "../../../../src/dashboard/surfaces/run-start/run-start.js";
 import { parseWorkflows } from "../../../../src/dashboard/surfaces/shell/shell-model.js";
 import { FIXTURE_START_PICKER_BOOTSTRAP } from "../../../support/helpers/dashboard/mock-world/fixture-day.js";
 import { createRunStartDialogHarness } from "../../../support/helpers/dashboard/run-start-dialog-harness.js";
-import { RUN_DIALOG_REFERENCE_READS } from "../../../support/fixtures/dashboard/run-dialog-reference-fixtures.js";
+import { RUN_DIALOG_REFERENCE_READS, runDialogReferenceReads } from "../../../support/fixtures/dashboard/run-dialog-reference-fixtures.js";
 
 const h = createRunStartDialogHarness();
 afterEach(h.cleanup);
 
-const SERVED = parseWorkflows(FIXTURE_START_PICKER_BOOTSTRAP.workflows).map((entry): RunStartWorkflow => {
-  const start = entry.start;
-  return { workflowId: String(entry.id), label: entry.label, categoryId: entry.categoryId, role: entry.role, icon: entry.icon,
-    enqueue: start.enqueue, version: start.version, steps: start.steps,
-    inputRun: start.inputRun === undefined ? { state: "absent", reason: START_DOOR_ABSENCE["no-typed-input"] } : { state: "present", surface: start.inputRun },
-    requiredWorkbookFields: start.requiredWorkbookFields, workbookReference: start.workbookReference };
-});
+const SERVED = launchWorkflows(parseWorkflows(FIXTURE_START_PICKER_BOOTSTRAP.workflows));
 const STARTABLE = SERVED.filter(flow => flow.inputRun.state === "present" && flow.inputRun.surface.assistantOnly !== true);
+
+function footerClient() {
+  const flow = SERVED.find(item => item.workflowId === "process-eid");
+  assert.ok(flow?.workbookReference);
+  const reference = flow.workbookReference;
+  return h.stubClient(runDialogReferenceReads(["Roster"], reference.id, {
+    workflowId: flow.workflowId, label: flow.label, keyFieldId: reference.keyFieldId, fields: flow.requiredWorkbookFields,
+    reference, row: ["Jordan Sampleworker", "T009000001", "10000001"],
+  }));
+}
 
 describe("Run dialog footer and priority wording", () => {
   it("names every operator-startable workflow in the footer", async () => {
     assert.deepEqual(STARTABLE.map(flow => flow.label).sort(), [
-      "CRM Document Download", "Oath Signature", "OnBase Document Lookup", "Onboarding", "Person Lookup",
+      "CRM Document Download", "Oath Signature", "OnBase Document Lookup", "Onboarding", "Person Lookup", "Process EID",
       "Search Smart HR Transactions", "Separations", "Work-Study",
     ]);
     for (const workflow of STARTABLE) {
-      const dialog = await h.openDialog(h.stubClient({}), { workflows: SERVED, panelWorkflowId: workflow.workflowId });
+      const dialog = await h.openDialog(footerClient(), { workflows: SERVED, panelWorkflowId: workflow.workflowId });
+      if (workflow.workflowId === "process-eid") await h.chooseReference("Roster");
       assert.match(dialog.text(), new RegExp(`${workflow.label} · \\d+ of \\d+ steps`), workflow.workflowId);
       await h.cleanup();
     }
   });
   it("names the picked workflow after switching in the picker", async () => {
     assert.ok(SERVED.some(flow => flow.workflowId === "ucpath-check"));
-    const dialog = await h.openDialog(h.stubClient({}), { workflows: SERVED, panelWorkflowId: STARTABLE[0].workflowId });
+    const dialog = await h.openDialog(footerClient(), { workflows: SERVED, panelWorkflowId: STARTABLE[0].workflowId });
     assert.doesNotMatch(dialog.text(), /Check in UCPath/u);
     for (const workflow of [...STARTABLE, ...STARTABLE].reverse()) {
       const button = [...document.body.querySelectorAll<HTMLButtonElement>('nav[aria-label="Workflow"] button')].find(node => node.textContent?.includes(workflow.label));
       assert.ok(button, workflow.label);
       await act(async () => button.click());
+      if (workflow.workflowId === "process-eid") await h.chooseReference("Roster");
       assert.match(dialog.text(), new RegExp(`${workflow.label} · \\d+ of \\d+ steps`), workflow.workflowId);
     }
   });

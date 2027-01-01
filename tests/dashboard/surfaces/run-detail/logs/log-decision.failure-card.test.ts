@@ -6,6 +6,7 @@ import { it } from "vitest";
 import { RunDecisionWireSchema } from "../../../../../src/models/dashboard/run-decision.js";
 import { LogDecisionBlock } from "../../../../../src/dashboard/surfaces/run-detail/logs/log-decision.js";
 import { failureCardFacts, type LogDecision } from "../../../../../src/dashboard/surfaces/run-detail/logs/log-decision-model.js";
+import { IsoInstantSchema } from "../../../../../src/rules/identity/ids.js";
 Reflect.set(globalThis, "IS_REACT_ACT_ENVIRONMENT", true);
 
 const retry = RunDecisionWireSchema.parse({ type: "failed-retryable", title: "A step failed", choiceLabel: "Next step",
@@ -36,9 +37,15 @@ it("draws every served fact in the mock's order with Retry step and Cancel run",
     assert.equal(title?.textContent, "Read timecard");
     assert.match(title?.className ?? "", /text-ui-danger/u);
     const text = host.textContent ?? "";
-    const order = ["Read timecard", "The page did not load.", "While trying to", "Last completed · Read employee ID", "Employee ID", "Screenshot capture is off", "Retry step", "Cancel run"].map(part => text.indexOf(part));
+    const order = ["Read timecard", "The page did not load.", "While trying to", "Employee ID", "Screenshot capture is off", "Retry step", "Cancel run"].map(part => text.indexOf(part));
     assert.ok(order.every((at, index) => at >= 0 && (index === 0 || at > order[index - 1])), `facts out of order: ${order.join(",")}`);
-    assert.equal(host.querySelector(".log-failed-field strong")?.textContent, "field-value-1");
+    assert.doesNotMatch(text, /Last completed|Read employee ID/u);
+    const table = host.querySelector('form table[aria-label="Recorded field"]');
+    assert.deepEqual([...table?.querySelectorAll('thead th[scope="col"]') ?? []].map(cell => cell.textContent), ["Field", "Value", "Result"]);
+    assert.equal(table?.querySelector('tbody th[scope="row"]')?.textContent, "Employee ID");
+    assert.deepEqual([...table?.querySelectorAll<HTMLElement>("tbody td") ?? []].map(cell => [cell.dataset.label, cell.textContent]), [["Value", "field-value-1"], ["Result", "Read"]]);
+    assert.doesNotMatch(table?.textContent ?? "", /differs|Run|Spreadsheet/u);
+    assert.equal(host.querySelectorAll(".log-failed-field, .log-last-completed").length, 0);
     assert.deepEqual(buttons(host), ["Retry step", "Cancel run"]);
     const cancel = [...host.querySelectorAll("button")].find(button => button.textContent === "Cancel run");
     assert.doesNotMatch(cancel?.className ?? "", /ghost|bg-transparent/u);
@@ -72,6 +79,22 @@ it("shows the earlier save, links its run and offers no Retry step when none is 
     assert.equal(host.textContent?.split("An earlier run may already have saved this record.").length, 2);
     assert.doesNotMatch(host.textContent ?? "", /Nothing was written|No changes were made/u);
   } finally { await done(); }
+});
+
+it("uses the table in an answered failed card too and keeps the lines of an unconfirmed write", async () => {
+  const at = IsoInstantSchema.parse("2026-11-07T17:41:00.000Z");
+  const answered: LogDecision["answered"] = { optionId: "retry", label: "Retry step", at, actor: { kind: "person", name: "Sky Example" } };
+  const failed = await mount({ ...base, served: retry, answered });
+  try {
+    assert.equal(failed.host.querySelectorAll('table[aria-label="Recorded field"]').length, 1);
+    assert.doesNotMatch(failed.host.textContent ?? "", /Last completed/u);
+  } finally { await failed.done(); }
+  const unconfirmed = await mount({ ...base, state: "unconfirmed", served: noRetry });
+  try {
+    assert.equal(unconfirmed.host.querySelectorAll("table").length, 0);
+    assert.match(unconfirmed.host.textContent ?? "", /Last completed · Read employee ID/u);
+    assert.equal(unconfirmed.host.querySelector(".log-failed-field strong")?.textContent, "field-value-1");
+  } finally { await unconfirmed.done(); }
 });
 
 it("leaves out the rows the backend does not serve", async () => {

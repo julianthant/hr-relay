@@ -55,7 +55,7 @@ export type TaskProvenanceCollectorInput = Readonly<{
   readonly onRecord: (batch: RecordedDataBatch) => void;
 }>;
 
-export { jsonLeafPaths } from "./task-upstream.js";
+export { checkpointFacts, jsonLeafPaths } from "./task-upstream.js";
 
 export function transactionCheckpointProvenance(outcome: TransactionOutcome, observedAt: string): readonly FactProvenance[] {
   const instant = IsoInstantSchema.parse(observedAt);
@@ -90,7 +90,7 @@ function pointValueAtLeaf(point: ParsedDataPoint, leafPath: string): JsonValue {
   return readPath(point.value, leafPath.slice(point.field.length + 1));
 }
 
-function sourceFor(path: string, policy: ProvenancePolicy): "live" | "derived" {
+export function sourceFor(path: string, policy: ProvenancePolicy): "live" | "derived" {
   const matching = (policy.byField ?? [])
     .filter((entry) => path === entry.path || path.startsWith(`${entry.path}.`))
     .sort((left, right) => right.path.length - left.path.length)[0];

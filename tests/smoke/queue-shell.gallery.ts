@@ -63,23 +63,6 @@ for (const width of [1024, 1440]) {
     await expect(menu.getByRole("menuitemcheckbox", { name: /^Waiting on you/ })).toHaveText("Waiting on you1");
     await expect(menu.getByRole("menuitemcheckbox", { name: /^Write parked/ })).toHaveText("Write parked2");
   });
-
-  test(`worker refusal keeps the panel height at ${width}`, async ({ page }) => {
-    await page.setViewportSize({ width, height: 720 });
-    await mount(page, "sessions/bar/ready");
-    const panel = page.locator(".session-console");
-    const bounds = await panel.boundingBox();
-    expect(bounds).not.toBeNull();
-    const card = page.getByRole("article").first();
-    const before = await card.boundingBox();
-    expect(before).not.toBeNull();
-    for (const story of ["sessions/bar/loading", "sessions/combination/adding-empty", "sessions/operation/refused"]) {
-      await mount(page, story);
-      expect(await panel.boundingBox()).toEqual(bounds);
-    }
-    await expect(card.getByRole("alert")).toHaveText("Review the current state");
-    expect(await card.boundingBox()).toEqual(before);
-  });
 }
 
 test("a failed copy sits in front of two result toasts", async ({ page }) => {

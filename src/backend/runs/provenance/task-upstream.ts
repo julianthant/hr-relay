@@ -34,34 +34,38 @@ export function jsonLeafPaths(value: JsonValue, prefix = ""): readonly string[] 
   return entries.flatMap(([key, child]) => jsonLeafPaths(child, prefix.length === 0 ? key : `${prefix}.${key}`));
 }
 
-function validateCheckpointFacts(
+export function checkpointFacts(
   workflowId: string,
   checkpoint: z.output<typeof TaskUpstreamCheckpointEvidenceSchema>["checkpoints"][number],
-): readonly FactProvenance[] {
+): readonly FactProvenance[] | string {
   if (checkpoint.workflowId !== workflowId) {
-    throw new Error(
-      `upstream checkpoint ${checkpoint.nodeId} belongs to workflow ${checkpoint.workflowId}, expected ${workflowId}`,
-    );
+    return `upstream checkpoint ${checkpoint.nodeId} belongs to workflow ${checkpoint.workflowId}, expected ${workflowId}`;
   }
   const leaves = jsonLeafPaths(checkpoint.output.value).map((path) => ContractFieldPathSchema.parse(path));
   const facts = new Map<string, FactProvenance>();
   for (const fact of checkpoint.provenance) {
     if (facts.has(fact.path)) {
-      throw new Error(`upstream checkpoint ${checkpoint.nodeId} has duplicate provenance for ${fact.path}`);
+      return `upstream checkpoint ${checkpoint.nodeId} has duplicate provenance for ${fact.path}`;
     }
     facts.set(fact.path, fact);
   }
   for (const path of leaves) {
     if (!facts.has(path)) {
-      throw new Error(`upstream checkpoint ${checkpoint.nodeId} has no provenance for output field ${path}`);
+      return `upstream checkpoint ${checkpoint.nodeId} has no provenance for output field ${path}`;
     }
   }
   for (const path of facts.keys()) {
     if (!leaves.includes(ContractFieldPathSchema.parse(path))) {
-      throw new Error(`upstream checkpoint ${checkpoint.nodeId} has provenance for undeclared output field ${path}`);
+      return `upstream checkpoint ${checkpoint.nodeId} has provenance for undeclared output field ${path}`;
     }
   }
   return Object.freeze([...facts.values()]);
+}
+
+function validateCheckpointFacts(workflowId: string, checkpoint: Evidence["checkpoints"][number]) {
+  const facts = checkpointFacts(workflowId, checkpoint);
+  if (typeof facts === "string") throw new Error(facts);
+  return facts;
 }
 
 function validateCheckpointSet(

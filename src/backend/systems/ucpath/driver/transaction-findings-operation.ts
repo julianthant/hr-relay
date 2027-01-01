@@ -46,7 +46,7 @@ import {
 } from "./transaction-search.js";
 
 const TRANSACTION_ID = /^T\d{6,}$/u;
-const SEARCH_CAP_REASON = "the SS Smart HR transaction search reached its 300-row cap";
+export const SEARCH_CAP_REASON = "the SS Smart HR transaction search reached its 300-row cap";
 export async function textOf(assertCurrent: () => void, locator: Locator): Promise<string> {
   assertCurrent();
   const isFormControl = await locator.evaluate(
@@ -86,7 +86,7 @@ async function readFindingCounter(assertCurrent: () => void, page: Page): Promis
   return { last, total };
 }
 
-async function ensureCompleteFindingList(assertCurrent: () => void, page: Page, expectedReported?: number): Promise<number> {
+export async function ensureCompleteFindingList(assertCurrent: () => void, page: Page, expectedReported?: number): Promise<number> {
   await waitForUcpathFindingState(assertCurrent, page, UCPATH_SS_SMART_HR_FINDINGS_LIST_READY);
   assertCurrent();
   if (await resolveUcpathElement(page, UCPATH_SS_SMART_HR_RECEIPT_DISPLAY).count() !== 0

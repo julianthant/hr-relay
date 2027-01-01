@@ -1,4 +1,5 @@
 import type { Locator, Page } from "@playwright/test";
+import { focusRing } from "../support/helpers/dashboard/smoke/focus-ring.js";
 import { expect, test } from "../support/helpers/dashboard/smoke/gallery-fixtures.js";
 import { storyOf } from "../support/helpers/dashboard/smoke/story-catalogue.js";
 import { LONG_NAME } from "../support/helpers/dashboard/smoke/stories/run-dialog-stories.js";
@@ -50,25 +51,6 @@ const NOTICE_CONTROLS = [
   { story: "active-run-exists", role: "group" },
 ] as const;
 
-const focusRing = (control: Locator) => control.evaluate(element => {
-  const style = getComputedStyle(element);
-  const reach = style.outlineStyle === "none" ? 0 : parseFloat(style.outlineWidth) + parseFloat(style.outlineOffset);
-  const box = element.getBoundingClientRect();
-  const cut: string[] = [];
-  for (let frame = element.parentElement; frame !== null; frame = frame.parentElement) {
-    const { overflowX, overflowY } = getComputedStyle(frame);
-    const edge = frame.getBoundingClientRect();
-    const left = edge.left + frame.clientLeft;
-    const top = edge.top + frame.clientTop;
-    if (overflowX !== "visible" && box.left - reach < left - 0.5) cut.push("left");
-    if (overflowX !== "visible" && box.right + reach > left + frame.clientWidth + 0.5) cut.push("right");
-    if (overflowY !== "visible" && box.top - reach < top - 0.5) cut.push("top");
-    if (overflowY !== "visible" && box.bottom + reach > top + frame.clientHeight + 0.5) cut.push("bottom");
-    if (frame.getAttribute("role") === "dialog") break;
-  }
-  return { reach, cut };
-});
-
 async function expectInside(part: Locator, frame: Locator): Promise<void> {
   const [inner, outer] = await Promise.all([part.boundingBox(), frame.boundingBox()]);
   if (inner === null || outer === null) throw new Error("the notice has no place on the page");
@@ -79,6 +61,24 @@ async function expectInside(part: Locator, frame: Locator): Promise<void> {
 const SIZES = [{ width: 1280, height: 720 }, { width: 1024, height: 720 }];
 
 for (const viewport of SIZES) {
+  test(`the preview boundary fits beside Dry run and Space selects it at ${viewport.width}px`, async ({ mount, page }) => {
+    const id = "run-dialog/held-launch/start-dry-run-off";
+    await page.setViewportSize(viewport);
+    await mount(id);
+    await storyOf(CATALOGUE, id).play?.(page);
+    const dialog = page.getByRole("dialog");
+    const note = dialog.getByText("Oath Upload requires a dry run. Stops before signer Save and inquiry submission", { exact: true });
+    await expect(note).toHaveCount(1);
+    await expectInside(note, dialog);
+    expect(await note.evaluate(node => node.getClientRects().length)).toBe(1);
+    const toggle = dialog.getByRole("switch", { name: "Dry run" });
+    await toggle.press("Space");
+    await expect(toggle).toBeFocused();
+    await expect(toggle).toBeChecked();
+    await expect(dialog.getByRole("button", { name: "Start dry run", exact: true })).toBeVisible();
+    await expect(dialog.getByRole("button", { name: "Start live run" })).toHaveCount(0);
+  });
+
   test(`Start run and Rerun open their first section near the stage tabs at ${viewport.width}px`, async ({ mount, page }) => {
     for (const id of ["run-dialog/stage/Input", "run-dialog/stage/Start", "run-dialog/stage/RerunSteps"]) {
       await page.setViewportSize(viewport);

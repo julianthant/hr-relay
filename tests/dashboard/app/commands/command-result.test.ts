@@ -1,7 +1,8 @@
 // @vitest-environment jsdom
 import assert from "node:assert/strict";
 import { describe, it } from "vitest";
-import { settleCommandResult } from "../../../../src/dashboard/app/commands/command-result.js";
+import { FIXTURE_START_PICKER_BOOTSTRAP } from "../../../support/helpers/dashboard/mock-world/fixture-day.js";
+import { retryLaunchReason, settleCommandResult } from "../../../../src/dashboard/app/commands/command-result.js";
 import { CommandRejectionCodeSchema, CommandResultSchema } from "../../../../src/rules/commands/commands.js";
 import { UNKNOWN_EFFECT_CODES } from "../../../../src/rules/commands/command-lifecycle.js";
 
@@ -114,4 +115,10 @@ describe("settleCommandResult", () => {
       ["applied", "applied", "refused", "refused", "refused"],
     );
   });
+});
+
+it("never shows unknown text appended to a served Retry reason", () => {
+  const reply = CommandResultSchema.parse({ state: "rejected", code: "policy-refused", commandId: COMMAND_ID,
+    message: "Live new hires cannot be verified with private context" });
+  assert.equal(retryLaunchReason(reply, FIXTURE_START_PICKER_BOOTSTRAP.workflows), undefined);
 });

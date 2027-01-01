@@ -4,6 +4,7 @@ import { act } from "react";
 import { afterEach, describe, it } from "vitest";
 import { ucpathPendingTransactionSetDigest } from "../../../../../src/models/systems/ucpath/delete-pending-terminations.js";
 import { readRunPreviewResult, RunResultRecordSchema } from "../../../../../src/models/run/result.js";
+import { withholdOpenDayStream } from "../../../../support/helpers/dashboard/held-day-stream.js";
 import { buttonsIn, createRunJourneyWorld } from "../../../../support/helpers/dashboard/run-journey-world.js";
 import { separationsDescriptor } from "../../../../support/helpers/registered-workflows.js";
 import { COMPOSITION_DOCUMENT, COMPOSITION_EID, compositionPendingSet } from "../../../../support/helpers/separations-composition-data.js";
@@ -17,6 +18,11 @@ const answerCard = () => document.querySelector<HTMLFormElement>('form[aria-labe
 const answeredCard = (answer: "done" | "rejected") => () => document.querySelector<HTMLElement>(`[data-decision-state][data-answered="${answer}"]`);
 const confirmDialog = () => document.querySelector<HTMLElement>('[role="alertdialog"], [role="dialog"]');
 const timeline = () => document.querySelector<HTMLElement>('nav[aria-label="Run timeline"]');
+
+const queueRowStatus = (runId: string) => {
+  const label = document.querySelector(`[data-demo-row-id="${runId}"]`)?.getAttribute("aria-label");
+  return label?.slice(label.lastIndexOf(" — ") + 3).split(" · ")[0];
+};
 
 async function runWaitingOnPerson() {
   const relay = await world.open();
@@ -108,6 +114,27 @@ describe("a separation whose Employee ID the operator typed", () => {
     await relay.press(answerCard, /^Cancel run$/u);
     assert.ok(confirmDialog() === null, "the card asks for no second confirmation");
     await relay.ends(relay.runId, "cancelled");
+    const cancelledRow = `[data-demo-row-id="${relay.runId}"][aria-label*=" — cancelled"]`;
+    await relay.waitFor(() => document.querySelector(cancelledRow), "the open Queue to show Cancelled for this run");
+    assert.deepEqual(relay.stored.gateAnswers(relay.runId), []);
+    assert.equal(relay.stored.writeIntents(), 0);
+  }, 180_000);
+
+  it("reloads the open Queue once when the cancelled row does not arrive", async () => {
+    const dayStream = withholdOpenDayStream();
+    const relay = await runWaitingOnPerson();
+    const cancelledRow = `[data-demo-row-id="${relay.runId}"][aria-label*=" — cancelled"]`;
+    const before = await relay.waitFor(() => queueRowStatus(relay.runId), "this run in the open Queue");
+    assert.ok(!before.startsWith("cancel"), "the run is not cancelled before Cancel run");
+    dayStream.hold(() => queueRowStatus(relay.runId));
+    await relay.press(answerCard, /^Cancel run$/u);
+    await relay.ends(relay.runId, "cancelled");
+    await relay.waitFor(() => document.querySelector(`${cancelledRow} button[aria-label="Rerun"]:enabled`), "Rerun on the cancelled row in the open Queue");
+    const [shown, ...laterReloads] = dayStream.reloads();
+    assert.deepEqual(laterReloads, [], "one fresh day stream after Cancel");
+    assert.ok(shown?.[0] === before && shown.every(status => status === before || status === undefined),
+      `until the reload, this run's Queue row showed only its pre-Cancel status: ${JSON.stringify(shown)}`);
+    assert.equal(dayStream.cancels(), 1, "Relay sends Cancel once");
     assert.deepEqual(relay.stored.gateAnswers(relay.runId), []);
     assert.equal(relay.stored.writeIntents(), 0);
   }, 180_000);
