@@ -23,7 +23,7 @@ vi.mock("../../../src/dashboard/surfaces/run-start/run-launch.js", async importO
     ? createElement("section", { "aria-label": "Launch" },
       createElement("button", { "aria-label": "Close launch", onClick: () => controller.setOpen(false) }),
       createElement("button", { "aria-label": "Launch Separations", onClick: () => {
-        onApplied?.("separations", 1);
+        onApplied?.("separations", 1, undefined, "confirmed");
         controller.setOpen(false);
       } }))
     : null;

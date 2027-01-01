@@ -7,6 +7,7 @@ import { CommandExecutor, type CommandExecutionScope, type CommandOutcome } from
 import type { DashboardCommandBinding } from "../../../../src/dashboard/app/dashboard-app-model.js";
 import type { DashboardClient } from "../../../../src/dashboard/client/index.js";
 import { StartPlanWireSchema } from "../../../../src/models/dashboard/start-plan.js";
+import { launchReceipt } from "../../../../src/dashboard/surfaces/run-start/run-launch-readback.js";
 import { createRunLaunchService } from "../../../../src/dashboard/surfaces/run-start/run-launch-model.js";
 import { DashboardDayWireSchema, QueueSurfaceWireSchema, type QueueSurfaceWire } from "../../../../src/models/dashboard/projection.js";
 import { CommandResultSchema } from "../../../../src/rules/commands/commands.js";
@@ -35,6 +36,15 @@ const planIdentityError = (error: unknown) => {
 };
 
 describe("Start enqueue verification through the actual command and day transports", () => {
+  it("keeps a queued Start distinct from a worker that has begun", async () => {
+    const w = await setup();
+    const plan = w.h.proposal();
+    const outcome = await w.launch.submit(w.launch.prepareFinal(plan), w.binding, plan);
+    assert.equal(outcome.kind, "confirmed");
+    assert.equal(launchReceipt(outcome), "queued");
+    assert.equal(w.h.queueRoots.length, 1);
+  });
+
   it("verifies the served named reference when a preview leaves the version to the server", async () => {
     const w = await setup();
     const request = { workflowId: w.h.descriptor.id, submissions: [{ eid: "10812345" }], dryRun: true, browserMode: "headless", captureBrowserScreenshots: false,

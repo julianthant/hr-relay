@@ -461,8 +461,10 @@ Its row retains the reason and the original session after Retry. Run Detail offe
 versioned `retry-launch` action while the original run is eligible. It never offers Rerun for
 a [failed launch](execution-and-sessions.md#113-capacity-for-a-submitted-start).
 When Start reads back an interrupted launch, it reports that the worker could not start.
-If Relay can confirm only the saved command, it reports that the request was recorded.
-In either case the dashboard opens the workflow without changing the saved selection.
+A queued run reports that it is queued without claiming the worker started.
+If Relay can confirm only the saved command, Start reports that it was recorded.
+Rerun confirms the queue entry. Until the worker starts, opening the workflow after
+submission leaves the saved selection alone.
 This keeps the reviewed settings current for Retry. Once Retry is unavailable, Logs
 shows the reason without a confirmation form.
 
