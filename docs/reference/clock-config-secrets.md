@@ -1636,14 +1636,14 @@ separate requirement.
 `shutdown-backup-launch.ts` owns ordinary add, settle, drop, handoff and registered-person backup
 selection through the current marker service. Bootstrap and the development launcher publish and
 consume the control stop notice through `workspace-stop.ts`; launcher-local and web-owner notes
-keep their existing owners. Bootstrap waiting, production release wait/hold checks and benchmark
-checkpoint teardown use `shutdownBackupPendingBeforeLock` from `shutdown-markers.ts`. Before
-the lock is available, a stage means publication may be in progress. The reader waits without
-opening the staged file. If a checked read sees a private file replaced during that read and closes
-its descriptor, the probe checks the stage and published records once more. After lock acquisition,
-startup and stopped conversion refuse a stage that remains. Release manifest and byte verification and captured backend/launcher closure remain independent requirements;
-benchmark teardown still requires process disappearance, no pending debt and clone retention on
-failure. The existing Windows backup custody refusal remains in force.
+keep their existing owners. Bootstrap, production release and benchmark checkpoint teardown use
+the pre-lock probe in `shutdown-markers.ts`. A stage can indicate active publication while another
+process holds the lifetime lock. The probe waits without opening that stage. When the observed
+pending file is removed or replaced and descriptor closure is proved, it checks the same paths
+once more. Startup, stopped conversion and release refuse a stage still present under exclusive
+custody. Release also verifies the backup's manifest and bytes and proves the previous backend
+and launcher have closed. Benchmark teardown requires process disappearance, no pending debt
+and clone retention on failure. The existing Windows backup custody refusal remains in force.
 
 Backups are automatic. In-session retention stops without deleting any backups if a database or manifest is a symbolic link or has multiple hard links.
 
