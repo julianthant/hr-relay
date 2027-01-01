@@ -264,8 +264,21 @@ Claim admission refuses with `PREFLIGHT_BLOCKED`, `PREFLIGHT_OBSERVATION_CHANGED
 `PREFLIGHT_TIMEOUT` before claiming the queued run. A timeout uses the registered check name as its
 summary. A claim preparation refused as `PREFLIGHT_BLOCKED` with reason `unavailable` also logs one
 worker debug event whose code is the underlying cause's error code, without its message or stack.
-Preflight rereads protected settings for up to 400 ms while another process takes or releases the
-credential lock. A store that stays busy longer refuses as `unavailable`. The selected run's Logs
+Protected settings, worker Duo and ChatGPT account reads wait up to about 400 ms per read for
+a busy credential store. Two reads can wait about 800 ms in total if each encounters brief
+contention. Persistent contention stops the step at the first busy read. Each attempt authenticates
+the current files, so an atomic Settings save can settle during the wait. Missing or damaged
+records fail immediately. Duo signing waits only for the initial credential read, before taking
+the writer lock. Counter reservation, signing and writes never repeat.
+
+Every command except Apply protected settings checks whether its ID belongs to a protected
+settings change inside the SQLite transaction. This includes Cancel, Pause, Retry, Delete,
+ordinary settings changes, intake, failure resolution and each bulk child ID. Each lookup has
+its own wait. The credential writer needs no database access to release its lock, so the wait
+cannot deadlock with the transaction. Persistent contention raises `CREDENTIAL_BUSY` on protected
+reads, which preflight reports as `unavailable`.
+
+The selected run's Logs
 name the timeout and point to Settings › Preflight while the run is still queued. Consecutive identical refusals from one worker share one run note. Standing
 workers defer boot readiness to the selected claim and retry refusals with
 exponential backoff from the configured idle cadence, capped at one minute. Readiness gates browser
