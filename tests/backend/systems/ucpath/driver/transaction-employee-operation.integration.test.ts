@@ -25,9 +25,10 @@ it.each([
 ])("ignores U+FEFF in a UCPath hire name for $label", async ({ ucpathName, state, emplId }) => {
   const page = await browser.newPage();
   try {
-    const body = processEidPageHtml("found").replace(processEidRow.livedName, ucpathName);
+    const body = processEidPageHtml("found").replaceAll(processEidRow.livedName, ucpathName);
     await page.route("**/*", route => route.fulfill({ contentType: "text/html; charset=utf-8", body }));
     const lookup = await readTransactionEmployeeOnPage(() => {}, page, { transactionNumber: processEidRow.transactionNumber });
+    expect(lookup).toMatchObject({ state: "found", ucpathName });
     const input = matchEmployeeTask.contract.input.parse({ row: processEidRow, lookup });
     const result = await matchEmployeeTask.impl.run({ input, ctx: processEidContext() });
     expect(result).toMatchObject({ state, emplId });
