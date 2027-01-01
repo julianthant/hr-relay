@@ -166,6 +166,46 @@ it("holds implicit Today through a failed wake and accepts one visible Retry", a
   assert.deepEqual(relay.stored.writeAttempts(), []);
 }, 180_000);
 
+it("offers the Logs shortcut only while the selected Today run can receive focus", async () => {
+  const relay = await world.open();
+  await readFixtureClock(relay.client);
+  const [run] = await relay.startBatch("person-lookup", [
+    { mode: "search", crmCheck: false, keepNonHdh: false, includeCrmDates: false, emplId: "10800001" },
+  ]);
+  assert.ok(run);
+  await relay.ends(run, "done");
+  const show = visibility();
+  const wake = Promise.withResolvers<void>();
+  let slept = false, waiting = false;
+  const client = observedClient(relay.origin, async ({ pathname }, forward) => {
+    if (slept && pathname === "/api/v1/bootstrap") {
+      waiting = true;
+      await wake.promise;
+    }
+    return forward();
+  });
+  window.history.replaceState(null, "", `/?run=${run}&section=logs`);
+  const skip = () => [...document.querySelectorAll("a")].find(link => link.textContent === "Skip to run logs");
+  await screen.mountSurface(client, createElement(DashboardApp));
+  await relay.waitFor(skip, "the selected run shortcut");
+  await show("hidden");
+  slept = true;
+  const wall = Date.now.bind(Date);
+  vi.spyOn(Date, "now").mockImplementation(() => wall() + 86_400_000);
+  try {
+    await show("visible");
+    await relay.waitFor(() => waiting || undefined, "the held date check");
+    assert.ok(skip() === undefined);
+    assert.ok(document.querySelector(".dashboard-panel-columns[inert]") !== null);
+  } finally { wake.resolve(); }
+  const link = await relay.waitFor(skip, "the restored Logs shortcut");
+  await act(async () => link.click());
+  assert.equal(document.activeElement?.getAttribute("aria-label"), "Selected run logs");
+  assert.deepEqual(relay.stored.runs().map(row => row.runId), [run]);
+  assert.deepEqual(relay.stored.writeAttempts(), []);
+  assert.equal(relay.stored.writeIntents(), 0);
+}, 180_000);
+
 it("opens default Analytics while the confirmed Today stream reconnects before its first frame", async () => {
   const relay = await world.open(undefined, "2026-12-22T18:30:00.000Z");
   const clock = await readFixtureClock(relay.client);

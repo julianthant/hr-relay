@@ -3,6 +3,7 @@ import assert from "node:assert/strict";
 import { act, createElement } from "react";
 import { createRoot } from "react-dom/client";
 import { afterEach, beforeEach, it, vi } from "vitest";
+import { createDashboardClient } from "../../../src/dashboard/client/index.js";
 import { useActivityWiring } from "../../../src/dashboard/state/activity-wiring-adapter.js";
 import { ActivityView } from "../../../src/dashboard/surfaces/activity/activity-view.js";
 import { QueueSurfaceWireSchema, type DashboardDayWire } from "../../../src/models/dashboard/projection.js";
@@ -139,6 +140,43 @@ it("does not enter Logs when a selected day arrives hidden before cleanup", asyn
     assert.equal(days.mock.calls.length, 2);
     assert.equal(days.mock.calls[1]?.[1]?.aborted, false);
   } finally {
+    await act(async () => root.unmount());
+  }
+});
+
+it("stops a selected day HTTP retry when the window hides before React cleanup", async () => {
+  const selected = selection([{ status: "done", durationMs: 1000 }]);
+  const browse = { metric: "completed" as const, page: 0, run: selected.population[0].runId };
+  const client = clientOf(selected);
+  const days: string[] = [];
+  const real = createDashboardClient({ baseUrl: "http://fixture.test", fetchImpl: async url => {
+    const request = new URL(url);
+    assert.equal(request.pathname, "/api/v1/dashboard");
+    days.push(request.search);
+    return Response.json({ state: "error", code: "STORAGE_SNAPSHOT_CHANGED", message: "busy", retryable: true }, { status: 503 });
+  } });
+  client.dashboardDay = real.dashboardDay;
+  const root = createRoot(document.createElement("div"));
+  function Screen() {
+    useActivityWiring(client, selected.report, browse, { sources, enabled: true });
+    return null;
+  }
+  using visibility = vi.spyOn(document, "visibilityState", "get").mockReturnValue("visible");
+  vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+  try {
+    await act(async () => root.render(createElement(Screen)));
+    await act(async () => { await vi.advanceTimersByTimeAsync(0); });
+    const day = `?day=${selected.population[0].day}`;
+    assert.deepEqual(days, [day]);
+    visibility.mockReturnValue("hidden");
+    await act(async () => { await vi.advanceTimersByTimeAsync(250); });
+    assert.deepEqual(days, [day]);
+    await act(async () => document.dispatchEvent(new Event("visibilitychange")));
+    visibility.mockReturnValue("visible");
+    await act(async () => document.dispatchEvent(new Event("visibilitychange")));
+    assert.deepEqual(days, [day, day]);
+  } finally {
+    vi.useRealTimers();
     await act(async () => root.unmount());
   }
 });
