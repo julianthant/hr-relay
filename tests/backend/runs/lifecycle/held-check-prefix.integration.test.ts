@@ -83,7 +83,10 @@ it.each(["entry", "replay"] as const)("restores Saved only with the planned orde
   const claimVersions = vi.fn(database.authority.lifecycleJournal.claimVersions);
   const list = vi.fn(database.authority.runStateFacts.list);
   const page = vi.fn(database.authority.timelineEvents.page);
-  const counted = { ...database.authority, lifecycleJournal: { ...database.authority.lifecycleJournal, claimVersions },
+  const counted = { ...database.authority,
+    get assistantHistory(): never { return assert.fail("Check read assistant history"); },
+    get assistantProposals(): never { return assert.fail("Check read assistant proposals"); },
+    lifecycleJournal: { ...database.authority.lifecycleJournal, claimVersions },
     runStateFacts: { ...database.authority.runStateFacts, list },
     timelineEvents: { ...database.authority.timelineEvents, page } };
   assert.equal(queuedCheckControl(counted, paused, descriptor), "resume");
