@@ -110,7 +110,8 @@ type RunLifecycleJournalRepository = Readonly<{
   findAuditByCommand(commandId: string): z.infer<typeof AuthorityCommandAuditRecordSchema> | undefined;
   readRunReceipts(ids: readonly string[], sourceCommandId?: string): ReadonlyMap<string, z.infer<typeof RunLifecycleCommandAuditRecordSchema>>;
   findContinuationIssue(runId: string, appliedVersion?: number): z.infer<typeof RunLifecycleCommandAuditRecordSchema> | undefined;
-  findRunPause(runId: string, version: number): z.infer<typeof RunLifecycleCommandAuditRecordSchema> | undefined; findRunResume(runId: string, throughVersion?: number): z.infer<typeof RunLifecycleCommandAuditRecordSchema> | undefined;
+  findRunPause(runId: string, version: number): z.infer<typeof RunLifecycleCommandAuditRecordSchema> | undefined;
+  findRunResume(runId: string, throughVersion?: number): z.infer<typeof RunLifecycleCommandAuditRecordSchema> | undefined;
   findDelegationParentHold(runId: string, sourceCommandId: string, appliedVersion: number): z.infer<typeof RunLifecycleCommandRecordSchema> | undefined;
   claimVersions(runId: string): readonly number[]; runRevisions(runId: string): readonly { commandId: string; operation: string; state: string | null; version: number; position: number | null }[];
   findRunRevision(runId: string, version: number, pausedBefore?: boolean): z.infer<typeof RunLifecycleCommandRecordSchema> | undefined;
@@ -135,7 +136,6 @@ type RuntimeConfigRepository = Readonly<{
   requireActive(input: unknown): RuntimeConfigClaimToken;
   requireSettingsCurrent(): void;
 }>;
-
 type SettingsCurrentRepository = Readonly<{
   get(): SettingsCurrentRecord | undefined;
   hasHistory(): boolean;

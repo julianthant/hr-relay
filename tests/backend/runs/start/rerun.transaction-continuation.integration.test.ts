@@ -210,7 +210,8 @@ it.each(["resume-parent", "manual-parent-resume"] as const)("requires the record
     .filter(child => failed.some(original => child.envelope.retryOf === original.envelope.runId));
   assert.equal(replacements.length, 2);
   const commandId = h.database.authority.startPlans.get(plan.startPlanId)?.consumedBy?.commandId;
-  assert.ok(commandId); assert.equal(commandId, command.commandId);
+  assert.ok(commandId);
+  assert.equal(commandId, command.commandId);
   const { assertRecordedDelegationReceipt } = await import("../../../support/helpers/backend/rerun-continuation-fixture.js");
   assertRecordedDelegationReceipt({ ...h, commandId, replacements, expected: policy === "manual-parent-resume" ? 2 : 1 });
   assert.deepEqual(effects(h), before);
