@@ -220,7 +220,9 @@ function parkInterruptedWrite(
       expectedVersion: unfinished.version, commandId: unfinished.recheck.commandId, code: "unknown", message, now,
       authorityReason: deriveWriteAuthorityReason("recovery-probe-unknown", "authority-row", "recheck-worker-crashed") });
   }
+  const interruptedPause = unfinished.status === "parked" && unfinished.recheck && current.pause?.state === "requested";
   const parked = RunRecordSchema.parse({ ...current, version: current.version + 1, updatedAt: now,
+    ...(interruptedPause ? { pause: { ...current.pause, state: "paused", pausedAt: now } } : {}),
     lifecycle: { state: "parked-write", writeIntentId: unfinished.writeIntentId, intentGeneration: unfinished.generation,
       parkedAt: now, code: "unknown", message } });
   port.writeRun(parked);

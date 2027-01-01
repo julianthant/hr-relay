@@ -48,7 +48,22 @@ npm run profile -- task/dashboard-speed/startup-phases --remove
 ```
 
 The first command copies the stopped development data and prints the branch, folder and four
-ports. Repeat it to see the same values without refreshing the copy. The command leaves Git
+ports. Relay upgrades the copied store if needed and leaves development unchanged.
+The new workspace uses its own browser and download folders and the installed Duo
+extension by default. Saved paths outside the copy are cleared in the copy only. If Relay
+refuses the settings change, it removes the new folder and leaves the registry unchanged.
+A shutdown hold is allowed. Other admission holds, such as an update, block the settings
+change. Resolve the hold in development, quit the dashboard and try again.
+
+The copy can read saved credentials. It cannot add or delete keychain entries, sign Duo
+requests or re-enrol a device. If sign-out, account deletion, sign-up or Duo setup is
+unfinished, or credentials need conversion, Relay stops with
+`branch-copy-credential-recovery-required`. A blocked keychain write stops creation with
+`branch-copy-keychain-write-refused`. In either case Relay removes the unpublished folder
+and leaves the registry unchanged. Open development, finish recovery there, then quit
+the dashboard and retry.
+
+Repeat the command to see the same values without refreshing the copy. The command leaves Git
 worktrees alone. In the matching checkout, run `npm run dashboard` or start `npm run backend`
 and then `npm run web`. Each dashboard uses its registered folder and ports, so other branches
 and the development copy can stay open. To open a browser for verification, run
@@ -56,9 +71,19 @@ and the development copy can stay open. To open a browser for verification, run
 session name is `relay-` followed by the registered branch folder. Approve any Duo prompt
 on your phone. The clone cannot sign it.
 
+For a copy made before this fix, save any branch-only work you need, stop the branch
+dashboard, run the command with `--remove`, then run it again without `--remove`.
+
 Stop the branch dashboard before removal. Removal permanently deletes the
 branch's local changes and frees its ports. Retry `--remove` if cleanup fails.
 A pending removal keeps its ports. The installed profiles cannot be removed this way.
+
+If creation crashes, first confirm that no profile command is running. In `Relay-branches`,
+check `registry.json` for the branch and folder. If the folder belongs to the interrupted
+copy and has no registration, move it outside `Relay-branches` to a private location.
+The registry may be absent on the first copy. Leave registered folders and the registry
+intact. If the registry is unreadable or ownership is uncertain, stop and get help.
+Remove the stale, empty `.registry-lock` directory last, then retry the command.
 
 See [Branch profiles](../../docs/reference/clock-config-secrets.md#branch-profiles) for the
 registry, naming and isolation rules.

@@ -44,15 +44,16 @@ export type DetailFacts = ReturnType<typeof detailFacts>;
 
 function detailFacts(deps: RunDetailQueryDeps, runId: string) {
   const { row, authority } = requireCanonicalRun(deps, runId);
-  const delegationWait = deps.authority.delegationWait?.(runId);
+  const delegationWait = deps.authority.delegationWait?.(runId, "timeline");
   const status = deriveRunStatus({ ...authority, delegationWait });
+  const displayStatus = delegationWait?.consumedHandoff === true ? "queued" : status;
   const storedWorkflow = readStoredRunWorkflow(deps, authority);
   const workflowAvailable = storedWorkflow.state === "registered";
   const descriptorView = workflowAvailable ? deps.descriptors.resolve(authority.envelope.workflow) : undefined;
   const { readCheckpoints, checkpoints } = checkpointSource(deps, authority, runId, workflowAvailable);
   const timelineFacts = readDetailTimeline({ deps, authority, row, descriptorView,
     evidence: { listCheckpoints: readCheckpoints, listGateResults: () => readStoredGateRecords(deps, authority, storedWorkflow) } });
-  return { deps, runId, row, authority, delegationWait, status, storedWorkflow, workflowAvailable, descriptorView,
+  return { deps, runId, row, authority, delegationWait, status, displayStatus, storedWorkflow, workflowAvailable, descriptorView,
     checkpoints, readCheckpoints, ...timelineFacts };
 }
 
@@ -94,8 +95,12 @@ export function buildRunDetail(
   runId: string,
   captures?: RunCaptureAvailabilityWire,
 ): ServedRunProjection<RunDetailWire> {
-  const facts = detailFacts(deps, runId);
-  const { row, authority, workflowAvailable } = facts;
+  const read = () => projectRunDetail(detailFacts(deps, runId), captures);
+  return deps.canonical === undefined ? read() : deps.canonical.database.withAuthorityReadSnapshot(read);
+}
+
+function projectRunDetail(facts: DetailFacts, captures?: RunCaptureAvailabilityWire): ServedRunProjection<RunDetailWire> {
+  const { deps, runId, row, authority, workflowAvailable } = facts;
   const omittedSteps = [...new Set(
     (authority.envelope.stepOmissions ?? []).map((entry) => String(entry.step)),
   )].sort();

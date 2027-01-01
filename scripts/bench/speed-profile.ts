@@ -2,11 +2,18 @@ import { benchDirectory, benchGit, buildSpeedProfile } from "./profile-launch.js
 import { writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { DISPOSABLE_PROFILE_WORKSPACE_ENV, RUNTIME_PROFILE_ENV } from "../../src/models/config/secrets.js";
-import { verifySpeedCustody } from "./speed-profile-custody.js";
-import { speedOptions, speedReport } from "./speed-profile-report.js";
+import { createInterface } from "node:readline/promises";
+import { requireOperatorTerminal, speedOptions, speedReport } from "./speed-profile-report.js";
 
 const options = speedOptions(process.argv.slice(2));
-verifySpeedCustody();
+requireOperatorTerminal(process.platform, process.env.CI, process.stdin.isTTY);
+const terminal = createInterface({ input: process.stdin, output: process.stdout });
+try {
+  const answer = await terminal.question("Operator only. Start the speed profile? [y/N] ");
+  if (answer.trim().toLowerCase() !== "y") throw new Error("speed-profile-declined");
+} finally {
+  terminal.close();
+}
 process.env[RUNTIME_PROFILE_ENV] = "development";
 if (options.mode.kind === "seeded") delete process.env[DISPOSABLE_PROFILE_WORKSPACE_ENV];
 const stop = new AbortController();
@@ -17,7 +24,6 @@ try {
   const commit = benchGit();
   buildSpeedProfile(options.packaged);
   const { measureSpeed } = await import("./speed-profile-run.js");
-  verifySpeedCustody();
   const result = await measureSpeed(options, stop.signal);
   const report = { commit, ...options, ...result };
   const output = join(benchDirectory("relay-speed-"), "report.json");

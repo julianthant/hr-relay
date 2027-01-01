@@ -10,7 +10,8 @@ export type SearchLogNotes = (query: string, signal: AbortSignal) => Promise<Run
 
 type Match = Range | HTMLElement;
 type Found = Readonly<{ matches: readonly Match[]; stepIds: ReadonlySet<string> }>;
-type ServedSearch = Readonly<{ query: string; result?: RunLogSearchResponse }>;
+type ServedSearch = Readonly<{ query: string; noteIds: string; searchNotes: SearchLogNotes; result?: RunLogSearchResponse }>;
+type NoteSearch = Readonly<{ searchNotes: SearchLogNotes | undefined; suspended: boolean }>;
 type SearchScroll = Readonly<{
   scroller: RefObject<HTMLDivElement | null>;
   viewport: HTMLDivElement | null;
@@ -55,27 +56,44 @@ function matchedSteps(matches: readonly Match[], headings: ReadonlyMap<string, H
 const indexedNotes = (steps: readonly LogStep[]): string => steps.flatMap(step => step.entries.flatMap(entry =>
   entry.kind === "note" && entry.indexedMessage ? [entry.id] : [])).join();
 
-function useServedSearch(needle: string, steps: readonly LogStep[], searchNotes: SearchLogNotes | undefined) {
+function searchWhileVisible(read: (signal: AbortSignal) => Promise<RunLogSearchResponse>, settle: (result?: RunLogSearchResponse) => void): () => void {
+  const pause = createPause(SEARCH_PAUSE_MS);
+  let controller = new AbortController();
+  const stop = () => {
+    pause.stop();
+    controller.abort();
+  };
+  const restart = () => {
+    stop();
+    if (document.visibilityState === "hidden") return;
+    controller = new AbortController();
+    const { signal } = controller;
+    const finish = (result?: RunLogSearchResponse) => {
+      if (signal.aborted) return;
+      document.removeEventListener("visibilitychange", restart);
+      settle(result);
+    };
+    pause.start(() => void read(signal).then(finish, () => finish()));
+  };
+  document.addEventListener("visibilitychange", restart);
+  restart();
+  return () => {
+    document.removeEventListener("visibilitychange", restart);
+    stop();
+  };
+}
+
+function useServedSearch(needle: string, steps: readonly LogStep[], { searchNotes, suspended }: NoteSearch) {
   const [servedSearch, setServedSearch] = useState<ServedSearch>();
   const searched = needle !== "";
   const noteIds = useMemo(() => searched ? indexedNotes(steps) : "", [searched, steps]);
+  const served = servedSearch?.query === needle && servedSearch.searchNotes === searchNotes ? servedSearch : undefined;
+  const complete = served?.result !== undefined && served.noteIds === noteIds;
   useEffect(() => {
-    if (!needle || needle.length > MAX_SEARCH_LENGTH || searchNotes === undefined) return;
-    const controller = new AbortController();
-    const pause = createPause(SEARCH_PAUSE_MS);
-    pause.start(() => {
-      void searchNotes(needle, controller.signal).then(result => {
-        if (!controller.signal.aborted) setServedSearch({ query: needle, result });
-      }, () => {
-        if (!controller.signal.aborted) setServedSearch({ query: needle });
-      });
-    });
-    return () => {
-      pause.stop();
-      controller.abort();
-    };
-  }, [needle, searchNotes, noteIds]);
-  return [servedSearch?.query === needle ? servedSearch : undefined, () => setServedSearch(undefined)] as const;
+    if (!needle || needle.length > MAX_SEARCH_LENGTH || searchNotes === undefined || suspended || complete) return;
+    return searchWhileVisible(signal => searchNotes(needle, signal), result => setServedSearch({ query: needle, noteIds, searchNotes, result }));
+  }, [needle, searchNotes, noteIds, suspended, complete]);
+  return [served, () => setServedSearch(undefined)] as const;
 }
 
 function useFound(find: () => Match[], needle: string, served: ServedSearch | undefined, { scroller, viewport, headings, near, reveal }: SearchScroll): Found {
@@ -111,9 +129,9 @@ function useMatchHighlights(found: Found, position: number): void {
   }, [found, position]);
 }
 
-export function useLogSearch(needle: string, steps: readonly LogStep[], searchNotes: SearchLogNotes | undefined, scroll: SearchScroll) {
+export function useLogSearch(needle: string, steps: readonly LogStep[], notes: NoteSearch, scroll: SearchScroll) {
   const [active, setActive] = useState(0);
-  const [served, resetServed] = useServedSearch(needle, steps, searchNotes);
+  const [served, resetServed] = useServedSearch(needle, steps, notes);
   const find = () => searchLog(scroll.scroller.current, needle, served, steps);
   const found = useFound(find, needle, served, scroll);
   const total = found.matches.length;

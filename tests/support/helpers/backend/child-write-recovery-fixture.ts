@@ -9,7 +9,7 @@ import { deriveSettingsPatchFingerprint, SETTINGS_SCHEMA_HASH } from "../../../.
 import { createWorkflowDescriptorRegistry } from "../../../../src/workflows/registry.js";
 import {
   childCrashWrite, childPreviewPrerequisiteRoot, childPrerequisiteModules, childPrerequisiteRoot, childGateResumeRoot,
-  childPreviewDispatchRoot, childPreviewEmptyRoot, childPreviewNestedRoot, childReadPreviewRoot, childUnsupportedPreviewRoot,
+  childPreviewDispatchRoot, childPreviewEmptyRoot, childPreviewNestedRoot, childReadPreviewRoot, childUnsupportedPreviewRoot, childUnsupportedPreviewTarget,
   childWriteRecoveryRoot as root, parallelChildWriteRecoveryRoot, receiptChildWriteRecoveryRoot as receiptRoot,
 } from "../../fixtures/child-execution-write-workflow.js";
 import { receiptWriteDescriptor } from "../../fixtures/cancelled-save.js";
@@ -37,7 +37,7 @@ const fixtureRoots = {
   "nested-preview": childPreviewNestedRoot,
 };
 
-export async function childWriteRecoveryFixture<Profile extends BoundProfileStorageFixture>(
+export async function childWriteRecoveryPlanningFixture<Profile extends BoundProfileStorageFixture>(
   world: ReturnType<typeof createRunExecutorTestWorld<Profile>>,
   mode: keyof typeof fixtureRoots = "single",
   dryRun = false,
@@ -55,6 +55,9 @@ export async function childWriteRecoveryFixture<Profile extends BoundProfileStor
     createWorkflowDescriptorRegistry([selectedRoot.descriptor], [childCrashWrite.descriptor,
       ...(mode === "nested-preview" ? [childPreviewPrerequisiteRoot.descriptor] : [])]);
   }
+  if (mode === "unsupported-preview") {
+    createWorkflowDescriptorRegistry([selectedRoot.descriptor], [childUnsupportedPreviewTarget.descriptor]);
+  }
   const stores = graph?.stores ?? buildWriteFixtureRegistry(driver);
   const h = await world.executorHarness({ descriptor: selectedRoot.descriptor, stores, sessions: writeFixtureSessions(driver) });
   const { database, clock, stateRoot, path } = h.authority;
@@ -67,15 +70,24 @@ export async function childWriteRecoveryFixture<Profile extends BoundProfileStor
   const sequencer = createWriteSequencer({ lifecycle: testRunLifecycle(database, clock), stores, authority: database,
     sessions: h.manager, emitter: h.deps.emitter, clock, ids: { uuid: randomUUID }, scheduler: h.scheduler, taskDeadlineMs: 60_000,
     operator: "local-operator", log: h.deps.log });
-  const execution = canonicalChildExecution({ ...h.deps, writeSequencer: sequencer }, database, path,
-    workflow => graph === undefined
+  const resolve = (workflow: string) => graph === undefined
       ? standaloneDescriptor(workflow, mode === "receipt")
       : workflow === selectedRoot.descriptor.id ? selectedRoot.descriptor
       : mode === "nested-preview" && workflow === childPreviewPrerequisiteRoot.descriptor.id ? childPreviewPrerequisiteRoot.descriptor
       : (parallel || delegatedPrerequisite) && workflow === childCrashWrite.descriptor.id ? childCrashWrite.descriptor
-      : graph.modules.find(module => module.descriptor.id === workflow)?.descriptor);
-  const run = execution.start(selectedRoot.descriptor, startInput(mode, withReads), { dryRun });
-  return { ...h.authority, sessions: h.manager, driver, execution, run };
+      : graph.modules.find(module => module.descriptor.id === workflow)?.descriptor;
+  const execution = canonicalChildExecution({ ...h.deps, writeSequencer: sequencer }, database, path, resolve);
+  return { ...h.authority, sessions: h.manager, driver, execution, resolve, descriptor: selectedRoot.descriptor, input: startInput(mode, withReads) };
+}
+
+export async function childWriteRecoveryFixture<Profile extends BoundProfileStorageFixture>(
+  world: ReturnType<typeof createRunExecutorTestWorld<Profile>>,
+  mode: Parameters<typeof childWriteRecoveryPlanningFixture>[1] = "single",
+  dryRun = false,
+) {
+  const fixture = await childWriteRecoveryPlanningFixture(world, mode, dryRun);
+  const run = fixture.execution.start(fixture.descriptor, fixture.input, { dryRun });
+  return { ...fixture, run };
 }
 
 function standaloneDescriptor(workflow: string, receipt: boolean) {

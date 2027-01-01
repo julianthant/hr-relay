@@ -31,6 +31,8 @@ const separationSteps = {
   stepOmissions: [KRONOS_DONE_BY_HAND],
   selectedStepKeys: separationsDescriptor.timeline.map(step => step.key).filter(key => key !== KRONOS_DONE_BY_HAND.step),
 };
+const stagesShown = (state: string) => [...document.querySelectorAll(`nav[aria-label="Run timeline"] li[data-stage="${state}"]`)]
+  .map(cell => cell.querySelector("[aria-label]")?.getAttribute("aria-label")?.split(" · ").slice(0, 2));
 
 async function runWithLostSubmit(lost: LostSubmit) {
   const relay = await world.open();
@@ -46,6 +48,7 @@ async function runWithLostSubmit(lost: LostSubmit) {
   await relay.show(runId);
   assert.equal(new URLSearchParams(window.location.search).get("day"), relay.stored.runDay(runId));
   await relay.waitFor(() => saveCard()?.querySelector("input:not([disabled])"), "the save question to accept an answer");
+  assert.deepEqual([stagesShown("parked"), stagesShown("active")], [[["UCPath transaction", "Parked"]], []], "the unanswered save is not the only current step");
   assert.deepEqual(relay.ucpath.clicks(), FILED_ONCE);
   const { facts } = await relay.queueRow(runId);
   assert.deepEqual(facts, { state: "present", value: [{ label: "EID", value: COMPOSITION_EID }] }, "the dates typed for the Kronos step done by hand are not shown as proven");
@@ -168,6 +171,7 @@ describe("a termination whose Submit did not confirm", () => {
     await relay.press(confirmDialog, /^It saved$/u);
     await relay.ends(relay.runId, "done");
     assert.match((await relay.waitFor(answeredSave, "the answered save question")).textContent ?? "", /Saved in UCPath/u);
+    await relay.waitFor(() => stagesShown("parked").length === 0 || undefined, "the answered save to leave Parked");
     assert.deepEqual(relay.ucpath.clicks(), FILED_ONCE);
     assert.deepEqual(relay.ucpath.transactions(), [COMPOSITION_RECEIPT]);
     assert.deepEqual(relay.stored.writes().map(write => [write.status, write.tries]), [["committed", 1], ["committed", 1], ["committed", 1]]);
@@ -196,6 +200,7 @@ describe("a termination whose Submit did not confirm", () => {
     await relay.ends(relay.runId, "cancelled");
     await checkCancelledQueue(document, relay);
     await relay.waitFor(saveCard, "the save question after Cancel");
+    await relay.waitFor(() => stagesShown("parked").length === 0 || undefined, "the cancelled run to leave Parked");
     await relay.type(saveCard, "Transaction number", COMPOSITION_RECEIPT);
     await relay.press(saveCard, new RegExp(`^Saved as ${COMPOSITION_RECEIPT}$`, "u"));
     await relay.press(confirmDialog, /^It saved$/u);

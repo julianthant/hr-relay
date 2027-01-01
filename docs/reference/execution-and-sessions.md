@@ -212,6 +212,13 @@ delegation Resume stay paused. A run with a parked write resumes here only to co
 [Mark as failed](write-safety.md#41-parked-write-resolution). A cancelled run keeps its parked save answerable in Logs. Parked writes and unfinished submission attempts retain their
 intents and evidence. A resumed dry run keeps its dry-run setting.
 An already resumed run stays queued if Relay starts again before a worker claims it.
+A pending save check stays paused across startup. Queue offers Resume only when the original
+attempt, answer and every later run revision are proved. A rename or priority change needs
+both the operator audit and its lifecycle transition. On a queued run, Pause and Resume
+alternate with matching version fences and continuation evidence. Closing again while paused records
+a Pause acknowledgment at the same version. Queue and Resume require its command and
+audit to match the unchanged result and a unique advancing command. A gap leaves the check on hold. Relay
+refuses new operator pauses, renames and priority changes while the check waits.
 
 ### 3.1 Dispatch and fairness
 
@@ -283,8 +290,21 @@ Claim admission refuses with `PREFLIGHT_BLOCKED`, `PREFLIGHT_OBSERVATION_CHANGED
 `PREFLIGHT_TIMEOUT` before claiming the queued run. A timeout uses the registered check name as its
 summary. A claim preparation refused as `PREFLIGHT_BLOCKED` with reason `unavailable` also logs one
 worker debug event whose code is the underlying cause's error code, without its message or stack.
-Preflight rereads protected settings for up to 400 ms while another process takes or releases the
-credential lock. A store that stays busy longer refuses as `unavailable`. The selected run's Logs
+Protected settings, worker Duo and ChatGPT account reads wait up to about 400 ms per read for
+a busy credential store. Two reads can wait about 800 ms in total if each encounters brief
+contention. Persistent contention stops the step at the first busy read. Each attempt authenticates
+the current files, so an atomic Settings save can settle during the wait. Missing or damaged
+records fail immediately. Duo signing waits only for the initial credential read, before taking
+the writer lock. Counter reservation, signing and writes never repeat.
+
+Every command except Apply protected settings checks whether its ID belongs to a protected
+settings change inside the SQLite transaction. This includes Cancel, Pause, Retry, Delete,
+ordinary settings changes, intake, failure resolution and each bulk child ID. Each lookup has
+its own wait. The credential writer needs no database access to release its lock, so the wait
+cannot deadlock with the transaction. Persistent contention raises `CREDENTIAL_BUSY` on protected
+reads, which preflight reports as `unavailable`.
+
+The selected run's Logs
 name the timeout and point to Settings › Preflight while the run is still queued. Consecutive identical refusals from one worker share one run note. Standing
 workers defer boot readiness to the selected claim and retry refusals with
 exponential backoff from the configured idle cadence, capped at one minute. Readiness gates browser
@@ -644,7 +664,7 @@ A test's presence does not establish a current pass or external availability.
 ### 7.1 Concurrency evidence
 
 Overlap and soak tests sample claims during multiple worker loops over one database. They assert
-one active run per worker and simultaneous fleet work. Final counts cannot prove either invariant.
+one active run per worker and simultaneous work across workers. Final counts cannot prove either invariant.
 [Guards and tests](guards-and-tests.md) owns commands and gate policy.
 
 ## 10. Credential-wide Duo lease
@@ -947,6 +967,161 @@ the queued continuation. Cold capacity repeats launch preflight once after a det
 A second timeout names the check in the waiting run's Logs and points to Settings › Preflight.
 Add workers uses the same launch retry before increasing the roster. A preflight refusal returns
 the named error to the command caller and leaves the roster as it was.
+
+At startup and when a command requests capacity, a refused Preflight or failed worker start
+can leave a queued write recheck without a worker to poll it. While starts are open and no
+worker can poll that workflow, Relay returns the recheck to its original parked state.
+A worker needs an active, unpaused slot and a Run directive. Relay checks again after
+Preflight and when a worker finishes stopping. Shutdown retains custody of paused work.
+The lifecycle service checks the queued version, workflow, dependencies, command audit and
+original park again in one transaction. A changed or claimed run stays with its current owner.
+When Preflight refuses a start before launch, the supervisor reports the confirmed park
+and retains the original refusal as its cause. A failed start with no poller still reports the startup failure when another slot must wait.
+For a queued Check, startup waits for the automatic replacement to report ready or finish
+exiting. If both launches fail, Relay retains the first error and reports whether the save
+returned to its park. Readiness can precede the first poll. Relay retains the queued
+version until the last worker settles, checks for a claim or shutdown again and reports
+a confirmed park without copying the failure detail. Supervisor diagnostics retain
+the validated worker failure code with that outcome, even when the worker reports it
+before readiness or during replacement. A missing claim stops that worker without
+another launch. The operator sees the fixed save status message.
+Each Check must trace back to the command that parked the write, even when only one park
+appears in the timeline. Relay matches that event to the journal for the exact run version
+and verifies each earlier restoration against its own Check request, attempt and audit,
+including every intervening Pause, Resume, Rename or Run next. Relay matches the worker
+that parked the save to its claim generation. Each generation needs one audited claim
+and a matching worker, attempt and time in the stored claim facts.
+A claimed Check can enter validation, start running and pause between retained prerequisites
+or at its transaction. Queue and recovery match the steps in execution order against the
+run’s workflow version and contract.
+Relay checks the original write fence independently of any later Resume. A retained read
+or transaction needs its native checkpoint and the matching replay. A retry can use an
+earlier run’s checkpoint when the original attempt replayed it. For example, reaching
+the signer route requires both the CRM witness and the signature plan. Relay follows
+the selected branch and declared conditions. A retained child needs its parent’s
+authenticated join and result. An inherited gate needs the original run’s input,
+settlement and operator approval or recorded source binding.
+
+For **Not saved**, the first Check behind a branch, child or transaction refreshes
+the reads the next save needs. Relay checks expiry between validation and the start
+of execution, including scheduled saves, freshness overrides and dependencies refreshed
+earlier in the plan. Each Resume captures the checkpoints available through that claim.
+An inconclusive worker check can park the same attempt again with a new message.
+Relay follows each answer, claim and park back to the original attempt, then verifies
+the claims in order. Only a read proved in an earlier claim can supply a newer checkpoint
+to a later one. Restoring the Check returns the latest park without sending the write again.
+A continued Check selects the latest checkpoint from its own attempt before that claim, then falls
+back to the Resume snapshot if it has none. This includes reads made after an ordinary
+Resume and before the original park. A renewed **Not saved** can replay a fresh read
+proved before restoration or a worker park, or repeat an expired always-rerun read.
+A later checkpoint cannot change an earlier Resume. The first
+Check replays a settled draft. After Resume the transaction step can reuse that draft
+without a replay event. It needs the same checkpoint digest, permanent key, committed
+intent, proof and confirmation publication.
+
+To credit a task marked done by hand, Relay checks the omission, original operator checkpoint,
+current replay and skipped step marked as operator asserted. A fresh read enters its
+node before checking the condition. Settling a false condition there needs one transition and a
+skipped step. Each attempt needs its own transition and ordered start and finish facts.
+Relay matches each executed step within its claim. A replay cannot also finish a read
+attempt. A skip may be silent. Child joins and transaction steps keep their own identities.
+If a worker exits or loses its claim during a Check, Relay verifies the recovery command
+and park reason before accepting a final start without a finish. The run attempt, trace,
+node and claim must match. For **Not saved**, a scheduled read can stop on its last
+started attempt. The worker timestamps that start before recording the transition into
+the attempt. Each preceding attempt must have failed and allowed another try.
+
+A worker can lose its claim after entering a branch, parallel group, assertion or
+scheduled read and before it records a step. An audited Stop can also interrupt
+a read before the first attempt. Relay verifies the preceding steps, the scheduled
+node and the absence of later work. An assertion can replay its original checkpoint
+before recording the skipped step. Relay verifies that replay when present. Entry
+alone and replay alone give no completion credit.
+
+A transaction can stop in its probe or, for **Not saved**, during preparation or at
+commit entry before the next write fence. Relay checks the probe ordinal and requires
+a matching completed probe immediately before preparation. Commit entry also needs
+completed preparation in the same claim. Only claim loss can leave that start open.
+A commit can also finish as failed or cancelled before the fence. The claim can then end
+through Pause, Stop, worker loss or the executor’s notice that the save never started.
+A cancelled finish needs a proved Pause or audited Stop from the same claim, recorded no
+later than that finish. When the worker is told to exit, loses its browser or heartbeat,
+or loses its log channel during a Check, the open commit or read finishes as failed
+unless that claim already has a Pause or Stop. Relay never records a Stop for it. A lost log channel
+leaves the claim for worker recovery instead of parking the Check itself. A commit finished as done or any later step leaves the Check held.
+The interrupted step must be last, without a result, checkpoint or later write attempt.
+The original parked attempt remains unchanged. An ordinary worker park or Pause still
+requires paired steps.
+
+When a read fails without a retry, Relay checks the executor’s renewed park for that
+failed prerequisite. When the operator stops a lookup, Relay matches the dashboard
+Stop command, run, version change and audit to the cancellation request and the
+worker’s subsequent park. Stop can name the run or a parent whose Stop cascades to it.
+For a parent, Relay rebuilds the cascade as it stood at that Stop. The audit must list
+exactly those runs in order, their version changes and every cascading dependency.
+Cancellations that advance a version must appear in the same order in the journal,
+with children before their parent. A claimed member already stopping keeps the last
+version recorded before the first cancellation. Relay checks its earlier Stop, claim
+audit and worker fact, including every renewal and step change since that Stop.
+A gap between creation and the stored version leaves the Check held.
+
+Relay uses journal order to exclude a child created later or a member that ended
+earlier. The earlier ending needs a matching command, audit and terminal settlement.
+A later rename or worker recovery does not move that boundary. Missing evidence or
+ambiguous order leaves the Check held. If the claim is lost first, only claim renewals may
+intervene between Stop and the matching recovery park. Stop can also arrive while the
+worker closes its browser after an inconclusive lookup. Relay then accepts only the park
+from that transaction. None of these paths completes the read or permits a new save.
+Stop can follow a pending Pause. The next answer clears the Stop and keeps the Pause.
+
+Only failed attempts can precede a retry. A failed attempt can end in backoff only
+when that exact read implementation permits another attempt. Completion needs a fresh checkpoint with the
+final attempt’s observation origins. Each output leaf needs the declared provenance source
+and an observation within the attempt, no later than the checkpoint. A live fact keeps
+that same original observation time. Local and upstream aliases must match the source
+origin, typed address and value. An upstream alias also needs exactly one provenance
+fact for every output leaf of the selected dependency.
+Pause during a read ends with a cancelled attempt. A failed last attempt without a park
+from the executor needs the matching worker recovery and no later step.
+Pause during retry backoff ends with the failed attempt. Neither permits later work,
+a checkpoint or a replay for the interrupted read, even after withdrawal of Pause.
+Missing or conflicting evidence leaves the Check held and preserves the original attempt.
+A heartbeat or pending Pause can overlap these steps. The executor reads the run version
+and applies each step in one authority transaction. An earlier version in a recorded step ID
+is valid only across proved Pause edits since the last claim, heartbeat or step.
+
+An operator Pause needs the matching run, worker or application command and audit.
+**Pause all and quit** records a shutdown Pause and needs its application command,
+matching target version and applied audit. A profile drain records shutdown or sign-out
+directly in the lifecycle request without an application command. Resume before the worker
+stops withdraws the request. The journal records this as another advancing Pause with the
+same continuation and the Resume command ID. A later Pause starts a new request.
+A queue can still show Pause as requested when the save was answered before answers
+settled a pending Pause. Queue offers Resume only when that exact request and its audit
+belong to the claim that parked the save. Resume withdraws it. Relay does not release it
+at startup.
+A settled Resume captures the paused version, checkpoints and gates. Both forms need the
+applied command audit and the exact run version change. Worker Resume releases only that
+worker’s pauses. A root Resume must match its pause, the descendant’s pause and the
+delegation path, with both version changes in the root audit.
+When a Check parks the same write again, Relay settles a pending Pause in that
+transaction, whether the lookup was inconclusive, failed, stopped or lost its worker.
+A Pause requested during the original save stays pending over the unresolved write.
+The next answer settles any Pause still pending because no worker holds the run.
+Every answer keeps the original Pause command and origin. Relay carries that Pause
+from the claim that received it through each later park. Queue offers manual Resume only after verifying that request and the
+interrupted claim. The answer cannot release the Pause.
+The executor releases the claim against the request still pending at settlement. After
+withdrawal it can release without a Pause ID. Startup leaves a settled Pause for manual
+Resume in Queue. Each released claim accounts for one generation since the original park.
+Missing or conflicting
+evidence leaves the check queued. Run next and Rename on a queued check return an audited
+policy refusal. Replaying either command returns the same refusal.
+An unreadable Mark as failed ending permits only a display-name edit or clearing that name.
+The edit advances the run version through its command and lifecycle journals. The Queue keeps
+the damaged record blocked, and all execution, save and close refusals remain in force.
+The original attempt and uncertainty remain in place. Recovery neither checks the external
+system nor submits a save.
 
 ## Not built yet
 

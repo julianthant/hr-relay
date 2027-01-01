@@ -1,3 +1,7 @@
+import { createStartPlanService } from "../../../../src/backend/runs/commands/start-plan-service.js";
+import { RunRecordService } from "../../../../src/backend/runs/lifecycle/run-record-service.js";
+import { writeFixtureDescriptor, writeFixtureDescriptorWithoutDryRunArm } from "../../../support/fixtures/write-sequencer-descriptors.js";
+import { recoverInterruptedCheck } from "../../../support/helpers/backend/held-check-interrupts.js";
 import { RunRecordSchema } from "../../../../src/models/run/record.js";
 import { readDelegationEvidence, readDelegationInvocationEvidence, readDelegationScopeEvidence } from "../../../../src/backend/storage/sqlite/delegation-authority.js";
 import { buildRunPreviewResult, buildRunResult } from "../../../../src/backend/runs/lifecycle/run-result.js";
@@ -11,13 +15,16 @@ import { sha256Hex } from "../../../../src/rules/validation/sha256.js";
 import { taskImplFingerprint } from "../../../../src/workflow-kit/fingerprints.js";
 import { reconcileExitedWorker } from "../../../../src/backend/runs/lifecycle/startup-crash-recovery.js";
 import { RuntimeLifetimeLock } from "../../../../src/backend/storage/admission/lifetime-lock.js";
-import { descriptorRuntimeNodes, authorizeWorkflowDelegationRefresh, assertWorkflowDelegationRefreshAuthorization, workflowDryRunSupport, workflowProjections } from "../../../../src/workflow-kit/workflow.js";
+import {
+  descriptorRuntimeNodes, authorizeWorkflowDelegationRefresh, assertWorkflowDelegationRefreshAuthorization,
+  workflowDryRunSupport, workflowProjections, workflowDelegatedDescriptor, workflowTerminalResultExecution,
+} from "../../../../src/workflow-kit/workflow.js";
 import { canonicalJsonStringify } from "../../../../src/rules/validation/canonical-json.js";
 import { randomUUID } from "node:crypto";
 import { afterEach, it } from "vitest";
 import { testAdmittedWorker } from "../../../support/fixtures/run-lifecycle-fixtures.js";
 import { absentProbeEvidence, WRITE_FIXTURE_EID, WRITE_FIXTURE_WORKER_ID, WriteFixtureCommit } from "../../../support/fixtures/write-sequencer-contracts.js";
-import { childWriteRecoveryFixture } from "../../../support/helpers/backend/child-write-recovery-fixture.js";
+import { childWriteRecoveryFixture, childWriteRecoveryPlanningFixture } from "../../../support/helpers/backend/child-write-recovery-fixture.js";
 import { createRunExecutorTestWorld } from "../../../support/helpers/backend/run-executor-world.js";
 import { AuthorityDatabase } from "../../../support/helpers/synthetic-storage-admission.js";
 import { createTransactionHistory } from "../../../../src/backend/storage/sqlite/transaction-history.js";
@@ -341,20 +348,93 @@ it("authenticates a delegated preview through every waiting ancestor on one home
   assert.equal(f.driver.events.some(event => event.startsWith("commit-click:")), false);
 });
 
-it("still refuses a delegated child whose transaction explicitly does not support a dry run", async () => {
-  const f = await fixture("unsupported-preview", true);
-  assert.deepEqual(workflowDryRunSupport(childUnsupportedPreviewTarget.descriptor), { state: "unsupported", reason: "node-declares-unsupported", nodeId: "write" });
-  const admit = f.execution.lifecycle.admitDelegation.bind(f.execution.lifecycle);
-  let refused = false;
-  f.execution.lifecycle.admitDelegation = (context, plans) => {
-    try { return admit(context, plans); }
-    catch (error) { assert.ok(error instanceof Error); assert.equal(error.message, "delegation-target-dry-run-unsupported"); refused = true; throw error; }
-  };
-  assert.equal((await f.execution.step(f.run, world.SIGNAL)).outcome.state, "failed");
-  assert.equal(refused, true);
-  assert.deepEqual(f.database.authority.runs.listChildren(f.run.envelope.runId), []);
+it("refuses an unsupported child preview while planning before storing any run or write evidence", async () => {
+  const f = await childWriteRecoveryPlanningFixture(world, "unsupported-preview", true);
+  const active = f.database.authority.runtimeConfig.get();
+  assert.ok(active);
+  assert.deepEqual(workflowDryRunSupport(childUnsupportedPreviewTarget.descriptor),
+    { state: "unsupported", reason: "node-declares-unsupported", nodeId: "write" });
+  assert.deepEqual(workflowDryRunSupport(f.descriptor), { state: "unsupported", reason: "descendant-declares-unsupported",
+    workflowId: childUnsupportedPreviewTarget.descriptor.id, nodeId: "write" });
+  const planner = createStartPlanService({ authority: f.database, authorityRead: f.database, descriptors: { resolve: f.resolve },
+    clock: f.clock, ids: { uuid: randomUUID }, planTtlMs: 600_000, plannedBy: "local-operator",
+    configFingerprint: active.configFingerprint, configSnapshotId: active.configSnapshotId });
+  const plan = planner.plan({ workflowId: f.descriptor.id, dryRun: true, submissions: [f.input],
+    selectedStepKeys: f.descriptor.timeline.map(step => step.key) });
+  assert.deepEqual(plan.planned, []);
+  assert.deepEqual(f.database.authority.runs.listPage({ offset: 0, limit: 1 }), []);
+  const retained = f.database.authority.startPlans.get(plan.startPlanId);
+  assert.ok(retained);
+  assert.deepEqual(retained.refused, [{ entry: 1, rawInput: f.input, code: "dry-run-unsupported",
+    message: 'fixture-child-unsupported-preview-root reaches fixture-child-unsupported-preview-target transaction node "write", '
+      + 'which declares dryRun:"unsupported"; start it for real or not at all' }]);
+  assert.deepEqual(plan.refused, [{ entry: 1, code: "dry-run-unsupported",
+    message: 'fixture-child-unsupported-preview-root reaches fixture-child-unsupported-preview-target transaction node "write", '
+      + 'which declares dryRun:"unsupported"; start it for real or not at all' }]);
+  for (const workflow of [f.descriptor.id, childUnsupportedPreviewTarget.descriptor.id]) {
+    assert.deepEqual(f.database.authority.runs.listByWorkflow(workflow), []);
+  }
+  for (const settlement of ["settled", "unresolved", "recorded"] as const) {
+    assert.deepEqual(f.database.authority.writeIntents.listBySystem("ucpath", settlement), []);
+  }
+  const date = f.clock.now().toISOString().slice(0, 10);
+  assert.deepEqual(createTransactionHistory(f.database.authority).query({ from: date, to: date }).rows, []);
   assert.equal(f.driver.events.includes("prepare"), false);
   assert.equal(f.driver.events.some(event => event.startsWith("commit-click:")), false);
+  assert.deepEqual(f.driver.events, []);
+});
+
+it("still refuses a delegated child whose transaction explicitly does not support a dry run", async () => {
+  const f = await fixture("single", true);
+  const target = writeFixtureDescriptorWithoutDryRunArm;
+  assert.equal(f.run.envelope.dryRun, true);
+  assert.deepEqual(workflowDryRunSupport(f.descriptor), { state: "supported", firstDelegationNodeId: "write" });
+  assert.deepEqual(workflowDryRunSupport(writeFixtureDescriptor), { state: "supported", firstTransactionNodeId: "submit-write" });
+  assert.deepEqual(workflowDryRunSupport(childUnsupportedPreviewTarget.descriptor), { state: "unsupported", reason: "node-declares-unsupported", nodeId: "write" });
+  assert.deepEqual(workflowDryRunSupport(target), { state: "unsupported", reason: "node-declares-unsupported", nodeId: "submit-write" });
+  assert.equal(target.id, writeFixtureDescriptor.id);
+  assert.equal(deriveSchemaHash(target.input, "input"), deriveSchemaHash(writeFixtureDescriptor.input, "input"));
+  assert.equal(workflowTerminalResultExecution(target).schemaHash, workflowTerminalResultExecution(writeFixtureDescriptor).schemaHash);
+  assert.ok(workflowDelegatedDescriptor(f.descriptor, target.id) === writeFixtureDescriptor);
+  const admission = new RunRecordService({ database: f.database, clock: f.clock, ids: { uuid: randomUUID },
+    publishQueued: () => { throw new Error("unexpected child publication"); },
+    resolveDescriptor: id => id === target.id ? target : f.resolve(id) });
+  const admit = f.execution.lifecycle.admitDelegation?.bind(f.execution.lifecycle);
+  let refused = false;
+  f.execution.lifecycle.admitDelegation = (context, plans) => {
+    assert.ok(context.descriptor === f.descriptor);
+    assert.equal(context.run.envelope.dryRun, true);
+    assert.ok(workflowDelegatedDescriptor(context.descriptor, target.id) === writeFixtureDescriptor);
+    try {
+      return admission.admitDelegation(context, plans);
+    } catch (error) {
+      assert.ok(error instanceof Error);
+      assert.equal(error.message, "delegation-target-dry-run-unsupported");
+      refused = true;
+      throw error;
+    }
+  };
+  try {
+    assert.equal((await f.execution.step(f.run, world.SIGNAL)).outcome.state, "failed");
+  } finally {
+    f.execution.lifecycle.admitDelegation = admit;
+  }
+  assert.equal(refused, true);
+  assert.ok(workflowDelegatedDescriptor(f.descriptor, target.id) === writeFixtureDescriptor);
+  assert.deepEqual(f.database.authority.runs.listChildren(f.run.envelope.runId), []);
+  assert.deepEqual(f.database.authority.delegationManifests.listByParentRun(f.run.envelope.runId), []);
+  assert.deepEqual(f.database.authority.lifecycleJournal.listDelegationInvocations(f.run.envelope.runId), []);
+  assert.deepEqual(f.database.authority.dependencies.listByParentRun(f.run.envelope.runId), []);
+  assert.deepEqual(f.database.authority.writeIntents.countDryRunEvidenceByRun(f.run.envelope.runId),
+    { writeIntents: 0, writeAttempts: 0, confirmedOperations: 0 });
+  for (const settlement of ["settled", "unresolved", "recorded"] as const) {
+    assert.deepEqual(f.database.authority.writeIntents.listBySystem("ucpath", settlement), []);
+  }
+  const date = f.clock.now().toISOString().slice(0, 10);
+  assert.deepEqual(createTransactionHistory(f.database.authority).query({ from: date, to: date }).rows, []);
+  assert.equal(f.driver.events.includes("prepare"), false);
+  assert.equal(f.driver.events.some(event => event.startsWith("commit-click:")), false);
+  assert.deepEqual(f.driver.events, []);
 });
 
 async function approvedChild(dryRun: boolean) {
@@ -383,20 +463,7 @@ async function approvedChild(dryRun: boolean) {
 }
 
 it("rechecks a lost receipt against the approved child without another admission or click", async () => {
-  const { f, children, manifests, child, childResult } = await approvedChild(false);
-  f.driver.afterCommitClickBeforeTaskSettlement = async () => { throw new Error("receipt lost"); };
-  const { run } = await f.execution.execute(f.run, world.SIGNAL);
-  assert.ok(run?.lifecycle.state === "parked-write");
-  const intent = f.database.authority.writeIntents.get(run.lifecycle.writeIntentId);
-  assert.ok(intent?.status === "parked");
-  const command = { commandId: randomUUID(), family: "run", type: "recheck-write", source: "dashboard", requestedBy: "local-operator",
-    requestedAt: f.clock.now().toISOString(), target: { runId: run.envelope.runId, expectedVersion: run.version,
-      writeIntentId: intent.writeIntentId, intentGeneration: intent.generation, writeAttemptId: intent.currentAttemptId,
-      bindingProofDigest: intent.bindingProofDigest }, payload: { occurrenceKeyDigest: intent.idempotencyKeyDigest, operatorConfirmedSaved: true } };
-  assert.equal(f.execution.kernel.execute(command).state, "applied");
-  const verifier = f.execution.childRuns.verifyRetainedChild?.bind(f.execution.childRuns);
-  assert.ok(verifier);
-  const before = [...f.driver.events];
+  const { f, run, children, manifests, child, childResult, intent, verifier, command, before } = await queuedChildCheck();
   f.execution.childRuns.verifyRetainedChild = (context, evidence) => verifier({ ...context,
     scope: { ...context.scope, input: { emplId: WRITE_FIXTURE_EID, text: "other record", mode: "ok" } } }, evidence);
   const held = await f.execution.execute(f.run, world.SIGNAL);
@@ -471,4 +538,43 @@ it("lets a child answer a parked save while its parent's cascade waits to settle
   assert.equal(driver.events.filter(event => event.startsWith("commit-click:")).length, 1);
   assert.equal(database.authority.dependencies.readiness(run.envelope.runId, "cancel").state, "ready");
   assert.equal(database.authority.commands.get(stopId)?.type, "cancel");
+});
+
+async function queuedChildCheck() {
+  const { f, children, manifests, child, childResult } = await approvedChild(false);
+  f.driver.afterCommitClickBeforeTaskSettlement = async () => { throw new Error("receipt lost"); };
+  const { run } = await f.execution.execute(f.run, world.SIGNAL);
+  assert.ok(run?.lifecycle.state === "parked-write");
+  const intent = f.database.authority.writeIntents.get(run.lifecycle.writeIntentId);
+  assert.ok(intent?.status === "parked");
+  const command = { commandId: randomUUID(), family: "run", type: "recheck-write", source: "dashboard", requestedBy: "local-operator",
+    requestedAt: f.clock.now().toISOString(), target: { runId: run.envelope.runId, expectedVersion: run.version,
+      writeIntentId: intent.writeIntentId, intentGeneration: intent.generation, writeAttemptId: intent.currentAttemptId,
+      bindingProofDigest: intent.bindingProofDigest }, payload: { occurrenceKeyDigest: intent.idempotencyKeyDigest, operatorConfirmedSaved: true } };
+  assert.equal(f.execution.kernel.execute(command).state, "applied");
+  const verifier = f.execution.childRuns.verifyRetainedChild?.bind(f.execution.childRuns);
+  assert.ok(verifier);
+  const before = [...f.driver.events];
+  return { f, run, children, manifests, child, childResult, intent, verifier, command, before };
+}
+
+it.each(["cold", "held"] as const)("restores a Check paused inside retained lookup verification through %s recovery", async recovery => {
+  const { f, run, children, child, childResult, verifier, before } = await queuedChildCheck();
+  const seen: string[] = [];
+  f.execution.childRuns.verifyRetainedChild = (context, evidence) => {
+    verifier(context, evidence);
+    seen.push(context.node.id);
+    const current = f.database.authority.runs.get(run.envelope.runId);
+    assert.ok(current?.lifecycle.state === "running" && current.lifecycle.currentNodeId === "lookup");
+    assert.equal(f.execution.kernel.execute({ commandId: randomUUID(), family: "run", type: "pause", source: "dashboard", requestedBy: "local-operator",
+      requestedAt: f.clock.now().toISOString(), target: { runId: current.envelope.runId, expectedVersion: current.version } }).state, "applied");
+  };
+  const report = await f.execution.execute(f.run, world.SIGNAL);
+  assert.deepEqual(report.outcomes[0], { state: "abandoned", reason: "paused", runId: run.envelope.runId });
+  assert.deepEqual(seen, ["lookup"]);
+  recoverInterruptedCheck(f, run, childGateResumeRoot.descriptor, recovery);
+  assert.deepEqual(f.database.authority.runs.listChildren(run.envelope.runId), children);
+  assert.deepEqual(f.database.authority.runResults.get(child.envelope.runId), childResult);
+  assert.deepEqual(f.driver.events, before);
+  assert.equal(f.driver.events.filter(event => event.startsWith("commit-click:")).length, 1);
 });

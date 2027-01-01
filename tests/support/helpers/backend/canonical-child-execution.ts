@@ -23,7 +23,7 @@ import type { ProtectedSecretSource } from "../../../../src/models/config/secret
 import type { RunRecord } from "../../../../src/models/run/record.js";
 import type { ProtectedInputBinding } from "../../../../src/models/write-safety/protected-input.js";
 import { ActorIdSchema, FingerprintSchema, LOCAL_OPERATOR_ACTOR_ID } from "../../../../src/rules/identity/ids.js";
-import type { AnyWorkflowDescriptor } from "../../../../src/workflow-kit/workflow.js";
+import { bindWorkflowDelegationTargets, descriptorRuntimeNodes, type AnyWorkflowDescriptor } from "../../../../src/workflow-kit/workflow.js";
 import { UNSTORED_CONFIG_IDENTITY } from "../../fixtures/intake-kernel-seams.js";
 import { singleAppliedRunId } from "../../fixtures/operator-command-fixtures.js";
 import { createWriteResolutionExecutor } from "../../../../src/backend/runtime/writes/write-recovery.js";
@@ -43,6 +43,7 @@ function childServices(deps: RunExecutorDependencies, database: AuthorityDatabas
   const { clock } = deps;
   const emitter = createTimelineEmitter({ repository: database.authority.timelineEvents, clock });
   const lifecycle = new RunRecordService({ database, clock, ids: deps.ids, resolveDescriptor: resolve,
+    ...(deps.inquiryReceipt === undefined ? {} : { inquiryReceipt: deps.inquiryReceipt }),
     publishQueued: (run, publication) => {
       assert.ok(publication);
       emitter.emit(runQueuedSpanEvent({ run, ...publication, actorId: ActorIdSchema.parse(publication.actorId) }));
@@ -82,6 +83,7 @@ function workerBinding(deps: RunExecutorDependencies, database: AuthorityDatabas
     }
     const descriptor = resolve(root.envelope.workflow);
     assert.ok(descriptor);
+    bindStartGraph(descriptor, resolve);
     if (home === undefined) {
       const admitted = testAdmittedWorker(database, clock, { path, workflow: descriptor.id, poolIndex, browserSystems: deps.stores.stores.flatMap(store => store.kind === "browser" ? [store.namespace] : []) });
       home = { workerId: admitted.workerId, workflow: admitted.member.workflow, ordinal: admitted.member.ordinal,
@@ -137,6 +139,19 @@ function childStep(deps: RunExecutorDependencies, { lifecycle, childRuns }: Retu
   };
 }
 
+function bindStartGraph(root: AnyWorkflowDescriptor, resolve: ChildOptions["resolve"]): void {
+  const descriptors = new Map([[root.id, root]]);
+  for (const descriptor of descriptors.values()) {
+    for (const node of descriptorRuntimeNodes(descriptor)) {
+      if (node.kind !== "child-run" || descriptors.has(node.target.id)) continue;
+      const child = resolve(node.target.id);
+      assert.ok(child && child.id === node.target.id, "canonical fixture delegation target unavailable");
+      descriptors.set(child.id, child);
+    }
+  }
+  bindWorkflowDelegationTargets([...descriptors.values()]);
+}
+
 function childPlans(database: AuthorityDatabase, { clock, inquiryReceipt }: RunExecutorDependencies, kernel: ReturnType<typeof childServices>["kernel"], { resolve, options }: ChildOptions) {
   const receipt = inquiryReceipt === undefined ? {} : { inquiryReceipt };
   const plans: ReturnType<ReturnType<typeof createStartPlanService>["plan"]>[] = [];
@@ -145,6 +160,8 @@ function childPlans(database: AuthorityDatabase, { clock, inquiryReceipt }: RunE
     start(descriptor: AnyWorkflowDescriptor, input: unknown, startOptions: Readonly<{ dryRun: boolean; protectedSubmissionBindings?: readonly ProtectedInputBinding[];
       workbookReferences?: readonly z.infer<typeof WorkbookActiveSelectionSchema>[]; selectedStepKeys?: readonly string[];
       stepOmissions?: readonly Readonly<{ workflow?: string; step: string; facts: Readonly<Record<string, unknown>> }>[]; rerunSource?: unknown; warningAcknowledgment?: string }>) {
+      assert.equal(resolve(descriptor.id), descriptor);
+      bindStartGraph(descriptor, resolve);
       const active = database.authority.runtimeConfig.get();
       assert.ok(active);
       const planner = createStartPlanService({ ...receipt, authority: database, authorityRead: database, descriptors: { resolve },

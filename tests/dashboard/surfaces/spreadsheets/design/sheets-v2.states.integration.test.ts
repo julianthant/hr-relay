@@ -198,10 +198,11 @@ it.each([1, 40])('reserves existing mappings outside the workflow until explicit
   let panel = host.querySelector('aside[aria-label="Columns"]');
   assert.ok(panel);
   await click(panel.querySelector('h3 button'));
-  for (const access of ['sample', 'unavailable', 'loading'] as const) {
+  for (const [access, reason] of [['sample', 'Sample dashboard is read-only.'], ['unavailable', 'Dashboard environment is unavailable.'], ['loading', 'Dashboard is still loading.']] as const) {
     await render(undefined, access);
     const names = document.body.querySelector('[role="dialog"][aria-label="Columns"]')?.textContent ?? '';
     assert.match(names, /NotesNotes/u);
+    assert.ok(names.includes(`${reason}Employee IDEmployee IDOther mapped fieldsNotesNotes`), `${access}: ${names}`);
     assert.match(names, /roster\.projectCodeProject code/u);
     assert.ok(document.body.querySelector('button[data-mapping-field]') === null, `mapping controls should be absent with ${access} access`);
   }
@@ -465,14 +466,15 @@ it('bounds a large preview while reaching, finding, mapping and copying rows out
   try {
     const [contact, note] = table.querySelectorAll('tbody td:not(:first-child)');
     assert.ok(contact && note);
-    await act(async () => {
-      contact.dispatchEvent(new MouseEvent('mousedown', { bubbles: true }));
-    });
+    await act(async () => contact.dispatchEvent(new MouseEvent('mousedown', { bubbles: true })));
     await act(async () => {
       note.dispatchEvent(new MouseEvent('mousedown', { bubbles: true, shiftKey: true }));
       window.dispatchEvent(new MouseEvent('mouseup'));
     });
-    await click(button('Copy'));
+    assert.equal(button('Copy') === undefined, true);
+    await act(async () => {
+      note.dispatchEvent(new KeyboardEvent('keydown', { key: 'c', ctrlKey: true, bubbles: true, cancelable: true }));
+    });
     assert.equal(write.mock.calls.length, 1);
     assert.equal(await write.mock.calls[0][0][0].formats['text/plain'].text(), 'Contact 3000\tLast result');
   } finally {

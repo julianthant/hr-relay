@@ -101,7 +101,7 @@ function clientForWindow(origin: string) {
   } });
 }
 
-async function openJourney(screen: ReturnType<typeof createDashboardAppMount>, cleanups: (() => Promise<void> | void)[], fault?: "fail-run-insert", capturedAt?: string) {
+async function openJourney(screen: ReturnType<typeof createDashboardAppMount>, cleanups: (() => Promise<void> | void)[], fault?: "fail-run-insert" | "refuse-retry", capturedAt?: string) {
   vi.stubGlobal("IntersectionObserver", class {
     observe() {}
     disconnect() {}
@@ -158,5 +158,5 @@ export function createRunJourneyWorld() {
     window.sessionStorage.clear();
     for (const step of cleanups.splice(0).reverse()) await step();
   }
-  return { open: (fault?: "fail-run-insert", capturedAt?: string) => openJourney(screen, cleanups, fault, capturedAt), cleanup };
+  return { open: (fault?: "fail-run-insert" | "refuse-retry", capturedAt?: string) => openJourney(screen, cleanups, fault, capturedAt), cleanup };
 }

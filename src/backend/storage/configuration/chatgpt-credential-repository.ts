@@ -6,6 +6,7 @@ import type { RuntimeAdmission } from "../admission/admission.js";
 import { requireRuntimeAdmission } from "../admission/admission-identity.js";
 import { ERROR_CATALOG, type ErrorCatalogCode } from "../../../models/failures/error-catalog.js";
 import { hasUnprovedSourceClosure } from "../source-closure.js";
+import { readSettledCredential } from "./credential-store.js";
 import { CanonicalCredentialError, createCanonicalCredentials, withRetiredCredentials, type CanonicalCredentialRecord } from "./canonical-credential-store.js";
 
 const MAX_BYTES = 64_000;
@@ -69,14 +70,14 @@ export function createChatGptCredentialRepository(options: ChatGptCredentialRepo
 
 function credentialRepository(owner: Pick<ReturnType<typeof createCanonicalCredentials>, "readRecord" | "withChatGptOperation">) {
   function read(): ChatGptCredentialRecord | undefined {
-    try { return parseRecord(owner.readRecord("chatgpt")); }
+    try { return parseRecord(readSettledCredential(() => owner.readRecord("chatgpt"))); }
     catch (error) { throw credentialError(error); }
   }
   async function withLock<T>(operation: (transaction: ChatGptCredentialTransaction) => Promise<T>): Promise<T> {
     try {
       return await owner.withChatGptOperation(async transaction => operation({
         read() {
-          try { return parseRecord(transaction.read()); }
+          try { return parseRecord(readSettledCredential(() => transaction.read())); }
           catch (error) { throw credentialError(error); }
         },
         replace(record, expectedRevision) {

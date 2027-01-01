@@ -256,11 +256,12 @@ it("keeps the exact report rendered while the first browse is held and gates exp
     assert.equal(vi.mocked(client.readActivityPopulation).mock.calls.length, 1);
     assert.deepEqual(state!.data, { state: "loaded", report: projectActivityPopulation(selected) });
     assert.ok(host.querySelector('section[aria-label="Analytics runs"]'));
-    assert.equal(host.querySelector('a[aria-label^="Open logs for"]') === null, true);
+    assert.equal(host.querySelector('a[aria-label^="Open run for"]') === null, true);
     assert.equal(state!.pending, true); assert.equal(state!.browse, undefined); assert.equal(state!.exportReady, false);
     await assert.rejects(state!.exportCsv());
     await act(async () => held.resolve({ selection: selected, browse: browseResult(selected, { metric: "completed", page: 0 }) }));
     assert.equal(state!.pending, false); assert.equal(state!.exportReady, true);
+    assert.equal(host.querySelectorAll('a[aria-label^="Open run for"]').length, 1);
     await state!.exportCsv();
   } finally { act(() => root.unmount()); host.remove(); }
 });
@@ -348,13 +349,14 @@ it("retains a coherent completed report and browse across population refresh, fa
     assert.deepEqual(state!.data, firstReport); assert.deepEqual(state!.browse, firstBrowse);
     assert.equal(state!.notice, ERROR_CATALOG.DASHBOARD_READ_FAILED.text);
     assert.equal(state!.pending, false); assert.equal(state!.exportReady, false);
-    assert.equal(host.querySelectorAll('a[aria-label^="Open logs for"], table').length, 0);
+    assert.equal(host.querySelectorAll('a[aria-label^="Open run for"], table').length, 0);
     assert.deepEqual([...host.querySelectorAll('[role="alert"]')].map(alert => alert.textContent),
       [`Could not load Analytics ${ERROR_CATALOG.DASHBOARD_READ_FAILED.text}`]);
     await act(async () => root.render(render(false)));
     await act(async () => root.render(render(true)));
     assert.deepEqual(state!.data, { state: "loaded", report: projectActivityPopulation(b) });
     assert.equal(state!.browse?.state, "loaded"); assert.match(host.textContent ?? "", /Refreshed person/);
+    assert.equal(host.querySelectorAll('a[aria-label^="Open run for Refreshed person"]').length, 1);
     assert.equal(state!.exportReady, true);
     browse.page = -1;
     await act(async () => root.render(render(true)));

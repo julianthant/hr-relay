@@ -110,6 +110,7 @@ describe("workflow descriptor registry", () => {
     expect(DESCRIPTORS.map(({ id }) => String(id))).toEqual([
       "person-lookup",
       "ucpath-transaction-lookup",
+      "process-eid",
       "separations",
       "onboarding",
       "work-study",
@@ -124,6 +125,7 @@ describe("workflow descriptor registry", () => {
     expect(WORKFLOW_MODULES.map(({ descriptor }) => String(descriptor.id))).toEqual([
       "person-lookup",
       "ucpath-transaction-lookup",
+      "process-eid",
       "separations",
       "onboarding",
       "work-study",
@@ -136,7 +138,7 @@ describe("workflow descriptor registry", () => {
       "ucpath-check",
     ]);
     expect(Object.keys(SERVER_REGISTRY)).toEqual([
-      "person-lookup", "ucpath-transaction-lookup", "separations", "onboarding",
+      "person-lookup", "ucpath-transaction-lookup", "process-eid", "separations", "onboarding",
       "work-study", "i9-check-start", "crm-doc-download", "emergency-contact", "oath-signature", "oath-upload", "onbase-lookup", "ucpath-check",
     ]);
     for (const descriptor of STEP_PROOF_DESCRIPTORS) {
@@ -146,6 +148,7 @@ describe("workflow descriptor registry", () => {
 
   it("keeps separations steps inside its one timeline", () => {
     const separations = workflowModuleOf("separations").descriptor;
+    expect(separations.id).toBe("separations");
     expect(separations?.timeline.map(({ key, label }) => [key, label])).toEqual([
       ["reference-check", "Reference spreadsheets"],
       ["kuali-extraction", "Kuali extraction"],

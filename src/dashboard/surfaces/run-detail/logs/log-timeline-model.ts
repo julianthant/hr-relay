@@ -1,7 +1,8 @@
 import type { StepInterruptWire } from "../../../../models/dashboard/projection.js";
+import type { RunDetailWire } from "../../../../models/dashboard/run-detail.js";
 import { stepInterruptLabel } from "../../shared/status/status-model.js";
 
-export type LogTimelineState = "completed" | "active" | "waiting" | "parked" | "interrupted" | "cancelling" | "failed" | "pending" | "skipped" | "cancelled";
+export type LogTimelineState = "completed" | "active" | "waiting" | "parked" | "interrupted" | "cancelling" | "failed" | "pending" | "unrecorded" | "skipped" | "cancelled";
 
 export type LogTimelineSubstep = Readonly<{
   id: string;
@@ -23,15 +24,20 @@ export type LogTimelineStage = Readonly<{
   substeps: readonly LogTimelineSubstep[];
 }>;
 
-const PARKED_DECISIONS: readonly string[] = ["write-parked", "write-unknown"];
-
-export function runStatusTimeline(timeline: readonly LogTimelineStage[], status: string, decisionType: string | undefined): readonly LogTimelineStage[] {
+export function runStatusTimeline(timeline: readonly LogTimelineStage[], status: string): readonly LogTimelineStage[] {
   const current = (stage: LogTimelineStage) => stage.state === "waiting" || stage.state === "active" || stage.state === "failed";
-  if (status === "cancelling") return timeline.map((stage): LogTimelineStage => stage.state === "active" ? { ...stage, state: "cancelling" } : stage);
+  if (status === "cancelling") return timeline.map((stage): LogTimelineStage => stage.state === "active" || stage.state === "parked" ? { ...stage, state: "cancelling" } : stage);
   if (status === "awaiting-approval") return timeline.map((stage): LogTimelineStage => stage.state === "active" ? { ...stage, state: "pending" } : stage);
   if (status === "interrupted") return timeline.map((stage): LogTimelineStage => current(stage) ? { ...stage, state: "interrupted" } : stage);
-  if (status === "blocked" && decisionType !== undefined && PARKED_DECISIONS.includes(decisionType)) return timeline.map((stage): LogTimelineStage => current(stage) ? { ...stage, state: "parked" } : stage);
   return timeline;
+}
+
+export const hasCurrentStep = ({ header, timeline }: Pick<RunDetailWire, "header" | "timeline">): boolean =>
+  header.claimed === true || timeline.steps?.some(step => step.childWait && step.state === "active") === true;
+
+export function unclaimedTimeline(timeline: readonly LogTimelineStage[]): readonly LogTimelineStage[] {
+  return timeline.map((stage): LogTimelineStage => stage.state === "active" && !stage.substeps.some(step => step.state === "active")
+    ? { ...stage, state: "pending" } : stage);
 }
 
 export function pauseTimeline(timeline: readonly LogTimelineStage[], state: "running" | "pause-pending" | "paused" | "unavailable" | undefined, interrupt?: StepInterruptWire): readonly LogTimelineStage[] {
@@ -53,6 +59,7 @@ export const LOG_TIMELINE_STYLES: Readonly<Record<LogTimelineState, { label: str
   cancelling: { label: "Cancelling", color: "text-ui-muted", bar: "bg-ui-stroke-control" },
   failed: { label: "Failed", color: "text-ui-danger", bar: "bg-ui-danger" },
   pending: { label: "Upcoming", color: "text-ui-muted", bar: "border border-ui-stroke-control bg-ui-table" },
+  unrecorded: { label: "Not recorded", color: "text-ui-muted", bar: "border border-ui-stroke-control bg-ui-table bg-[linear-gradient(90deg,var(--ui-muted)_50%,transparent_50%)] bg-no-repeat" },
   skipped: { label: "Skipped", color: "text-ui-muted", bar: "border border-dashed border-ui-stroke-control bg-ui-table" },
   cancelled: { label: "Cancelled", color: "text-ui-muted", bar: "border border-ui-stroke-control bg-ui-table" },
 };

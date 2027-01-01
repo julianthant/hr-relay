@@ -124,7 +124,7 @@ function startTerminalRun(harness: Harness, options: Readonly<{ dryRun: boolean;
   if (outcome === "cancelled") assert.equal(harness.kernel.execute(runCommand("cancel", runId, original.version)).state, "applied");
   else {
     const owner = testAdmittedWorker(harness.database, harness.clock, { path: syntheticDatabasePath(harness.database), workflow: descriptor.id, poolIndex: 1, browserSystems: workflowProjections(descriptor).systems });
-    const lifecycle = testRunService(harness.database, harness.clock);
+    const lifecycle = testRunService(harness.database, harness.clock, descriptor);
     const claimed = requireLifecycleApplied(lifecycle.claimNext({ commandId: nextCommandId(), workflow: descriptor.id, workerId: owner.workerId,
       runtimeConfig: selectRunRuntime(harness.database.authority) }));
     assert.equal(claimed.envelope.runId, runId);

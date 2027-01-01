@@ -1,7 +1,7 @@
 export function reachedHooks() {
   const hooks: { name: string; reached: number; errors: unknown[] }[] = [];
 
-  function hook(name: string, work: () => void, end?: string) {
+  function hook(name: string, work: () => void, end?: string | Error) {
     const record = { name, reached: 0, errors: [] as unknown[] };
     hooks.push(record);
     return () => {
@@ -12,7 +12,7 @@ export function reachedHooks() {
         record.errors.push(error);
         throw error;
       }
-      if (end !== undefined) throw new Error(end);
+      if (end !== undefined) throw typeof end === "string" ? new Error(end) : end;
     };
   }
 

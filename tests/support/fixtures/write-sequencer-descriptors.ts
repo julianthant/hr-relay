@@ -27,9 +27,9 @@ interface FixtureDescriptorOptions {
   readonly dryRun?: "stop-after-prepare" | "unsupported";
   readonly traversal?: boolean;
 }
-function oneTimeCommit(unprovable: boolean) {
+function oneTimeCommit(unprovable: boolean, live = true) {
   const { id, title, effect, input, output, errorCodes, subject, scenarios, writeSafety, example } = WriteFixtureCommit;
-  return defineTaskContract({ id, title, effect, input, output, errorCodes, subject, scenarios, example,
+  return defineTaskContract({ id, title, effect, ...(live ? { launch: { state: "live" as const } } : {}), input, output, errorCodes, subject, scenarios, example,
     writeSafety: { ...writeSafety, idempotency: { ...writeSafety.idempotency, repeat: "forbidden",
       recoveryAbsence: unprovable ? { kind: "unprovable", reason: "An empty form cannot prove that Save failed." } : writeSafety.idempotency.recoveryAbsence } } });
 }
@@ -107,7 +107,8 @@ export function unprovableWriteFixture() {
   const commit = oneTimeCommit(true);
   return { descriptor: buildDescriptor(commit), commit };
 }
-export const oneTimeWriteDescriptor = (commit = oneTimeCommit(false)) => buildDescriptor(commit);
+export const oneTimeWriteDescriptor = (commit = oneTimeCommit(false), options: FixtureDescriptorOptions = {}) => buildDescriptor(commit, options);
+export const unverifiedWriteDescriptor = () => buildDescriptor(oneTimeCommit(false, false), { dryRun: "unsupported" });
 export const writeFixtureTraversalDescriptor = buildDescriptor("receipt", { traversal: true });
 export const writeFixtureOmittableDescriptor = buildDescriptor("receipt", { omittable: true });
 export const writeFixtureMemoDescriptor = buildDescriptor("receipt", { memo: true });
@@ -188,12 +189,10 @@ export const writeFixtureDescriptorAtVersion2 = buildDescriptor("receipt", {
   contractFingerprint: WRITE_FIXTURE_MOVED_FINGERPRINT,
   version: 2,
 });
-
 export const writeFixtureDescriptorWithChangedInput = buildDescriptor("receipt", { contractFingerprint: WRITE_FIXTURE_MOVED_FINGERPRINT, memo: true });
 export const writeFixtureSaveDescriptorAfterUnrelatedEdit = buildDescriptor("save-verify", {
   contractFingerprint: WRITE_FIXTURE_MOVED_FINGERPRINT,
 });
-
 export function writeFixtureTransactionNode(
   descriptor: AnyWorkflowDescriptor,
 ): Extract<RuntimeFlowNode, { kind: "transaction" }> {
@@ -244,7 +243,7 @@ export function writeFixtureQueuedRun(options: Readonly<{
 
 export function phasedWriteFixture(review: boolean | "bound" | "unrelated" | "checkpoint" = false, draftEid = () => String(WRITE_FIXTURE_EID), submitEid = () => String(WRITE_FIXTURE_EID)) {
   const { id, title, effect, input, output, errorCodes, subject, scenarios, writeSafety, example } = WriteFixtureCommit;
-  const commit = defineTaskContract({ id, title, effect, input, output, errorCodes, subject, scenarios, example,
+  const commit = defineTaskContract({ id, title, effect, launch: { state: "live" }, input, output, errorCodes, subject, scenarios, example,
     writeSafety: { ...writeSafety, idempotency: { ...writeSafety.idempotency, key: ({ eid }) => `${eid}|fixture-submit` } } });
   const prepare = { uses: WriteFixturePrepare, bind: ({ input }: { input: z.output<typeof WriteFixtureInput> }) => ({ eid: input.eid }) };
   const options = { prepare, dryRun: "stop-after-prepare", probePolicy: "always", probeToFenceMaxMs: 30_000 } as const;
@@ -284,14 +283,17 @@ export function phasedWriteFixture(review: boolean | "bound" | "unrelated" | "ch
   return { descriptor, commit };
 }
 
-export const approvedWriteDescriptor = (external = false) => defineWorkflowDescriptor({ ...descriptorMetadata({}, WriteFixtureCanonicalInput),
+export const approvedWriteDescriptor = (external = false, beforePrepare?: () => void) => defineWorkflowDescriptor({ ...descriptorMetadata({}, WriteFixtureCanonicalInput),
   flow: flow(WriteFixtureInput).gate("approval", external ? {
       dependsOn: [], label: "Release", resolvedBy: "external", result: z.strictObject({ approved: z.boolean() }),
       subscribes: { kind: "external", sourceId: "release", correlationKey: "eid", event: WriteFixtureInput.extend({ approved: z.boolean() }) },
       resolve: (event: { approved: boolean }) => ({ approved: event.approved }),
     } : { dependsOn: [], label: "Release", result: z.strictObject({ approved: z.literal(true) }), resolvedBy: "operator" })
     .transaction(WRITE_FIXTURE_NODE_ID, { dependsOn: ["approval"],
-      prepare: { uses: WriteFixturePrepare, bind: ({ input }) => ({ eid: input.eid }) },
+      prepare: { uses: WriteFixturePrepare, bind: ({ input }) => {
+        beforePrepare?.();
+        return { eid: input.eid };
+      } },
       commit: { uses: WriteFixtureCommit, bind: ({ input }) => ({ eid: input.eid }) },
       dryRun: "stop-after-prepare", probePolicy: "always", probeToFenceMaxMs: 30_000,
     }).build({ schema: WriteFixtureCommit.output, dependsOn: [WRITE_FIXTURE_NODE_ID], derive: ({ outputs }) => outputs[WRITE_FIXTURE_NODE_ID].output }),

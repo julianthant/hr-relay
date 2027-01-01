@@ -1,3 +1,4 @@
+import { measureSyntheticAuthorizerReads } from "./helpers/query-plan-authorizer.js";
 import { createReadPreparer } from "../../support/helpers/backend/sqlite-read-audit.js";
 import { trustWorld } from "../../support/helpers/backend/trust-authority-fixture.js";
 import { auditBatchReads as batch, auditStartupReads as startup, reopenForAudit } from "./helpers/query-plan-audit-budgets.js";
@@ -19,17 +20,14 @@ const validations = await vi.hoisted(async () => {
   return installRowValidations(z);
 });
 afterAll(() => validations.restore());
-
 function auditBatchReads(database: Parameters<typeof batch>[1], pages: readonly string[][], repeat = false, extra?: () => void) {
   batch(validations, database, pages, extra ? { repeat, extra } : { repeat });
 }
 const auditStartupReads = startup.bind(undefined, validations);
 const probe = (statements: readonly string[]) => new Map(statements.map(sql => [sql, new Set(["probe"])]));
-
 describe("store query plans", () => {
   let audit: PlanAudit;
   beforeAll(async () => { audit = await auditStoreQueryPlans(); }, 120_000);
-
   it("plans the store's literal statements and the statements traced from the dashboard and a worker", () => {
     expect(audit.planned.length).toBeGreaterThan(150);
     const traced = new Set(audit.planned.flatMap(statement => statement.sources.filter(source => source.startsWith("traced: "))));
@@ -53,20 +51,29 @@ describe("store query plans", () => {
   it("plans every collected statement that names a listed table", () => {
     expect(audit.unexplained.map(entry => `${entry.sources.join(", ")}: ${entry.error}`)).toEqual([]);
   });
-
+  it("plans the archived timeline replay", () => {
+    expect(audit.planned.map(statement => statement.sql)).toContain(
+      "SELECT * FROM history.timeline_events WHERE kind NOT IN ('operation-confirmed','debug') ORDER BY cursor");
+  });
   it("reads no listed table by a scan that no index or limit bounds", () => {
     expect(audit.scans.map(scan => `${scan.table}: ${scan.plan} <- ${scan.sql.slice(0, 160)} (${scan.sources.join(", ")})`)).toEqual([]);
   });
-
   it("keeps a reason only for whole-table reads that are still collected", () => {
     const planned = new Set(audit.planned.map(statement => statement.sql));
     expect(Object.keys(WHOLE_TABLE_READS).filter(sql => !planned.has(sql))).toEqual([]);
   });
-
   it("uses every current index added for store queries", () => {
     const unused = Object.keys(QUERY_INDEXES).filter(name =>
       !audit.planned.some(statement => statement.plan.some(line => new RegExp(` USING (?:COVERING )?INDEX ${name}\\b`, "u").test(line))));
     expect(unused).toEqual([]);
+  });
+
+  it("plans the command repository's target-run lookup with its full record projection", () => {
+    const reads = audit.planned.filter(statement => statement.sources.includes("traced: commands.listRunBumpCommands"));
+    expect(reads).toHaveLength(1);
+    expect(reads[0]?.sql).toBe("SELECT * FROM commands WHERE family=? AND json_extract(request_json,'$.type')=? "
+      + "AND json_extract(request_json,'$.target.runId')=? AND (? IS NULL OR json_extract(request_json,'$.target.expectedVersion')=?) ORDER BY id");
+    expect(reads[0]?.plan.join("\n")).toMatch(/SEARCH commands USING INDEX commands_target_run_idx \(family=\? AND <expr>=\?\)/u);
   });
 
   it("uses the status index for one bound unresolved contact lookup", async () => {
@@ -86,7 +93,6 @@ describe("store query plans", () => {
       await fixture.dispose();
     }
   });
-
   it("replays checkpoints through the table's unique key", () => {
     const replays = audit.planned.filter(statement => /FROM run_checkpoints WHERE workflow ?= ?\? AND item_id ?= ?\?/u.test(statement.sql));
     expect(replays.length).toBeGreaterThan(0);
@@ -100,22 +106,41 @@ describe("the plan audit", () => {
     CREATE TABLE run_batches(id TEXT PRIMARY KEY);
     CREATE TRIGGER run_batches_guard BEFORE INSERT ON run_batches WHEN EXISTS(SELECT 1 FROM runs WHERE batch_id=NEW.id)
     BEGIN SELECT RAISE(ABORT,'guard'); END`);
-
   it("fails on an unbounded scan of a listed table", () => {
     expect(auditPlans(database, probe(["SELECT * FROM runs WHERE batch_id=?"])).scans.map(scan => scan.plan)).toEqual(["SCAN runs"]);
   });
-
+  it("audits qualified table scans and indexed lookups", () => {
+    const scans = ["SELECT * FROM main.runs WHERE batch_id=?", "SELECT r.* FROM main.runs AS r WHERE r.batch_id=?"];
+    const lookup = "SELECT id FROM main.runs WHERE id=?";
+    const audit = auditPlans(database, probe([...scans, lookup]));
+    expect(audit.planned.map(statement => statement.sql)).toEqual([...scans, lookup].sort((a, b) => a.localeCompare(b)));
+    expect(audit.scans.map(scan => scan.sql)).toEqual(scans.sort((a, b) => a.localeCompare(b)));
+  });
+  it("audits attached and main tables sharing the same name", () => {
+    const scans = ["SELECT * FROM history.runs WHERE batch_id=?", "SELECT r.* FROM history.runs AS r WHERE r.batch_id=?",
+      "SELECT * FROM main.runs WHERE batch_id=?"];
+    const lookups = ["SELECT id FROM history.runs WHERE id=?", "SELECT id FROM main.runs WHERE id=?"];
+    expect(auditPlans(database, probe([scans[0]])).unexplained.map(entry => entry.sql)).toEqual([scans[0]]);
+    database.exec(`ATTACH ':memory:' AS history;
+      CREATE TABLE history.runs(id, batch_id, created_at);
+      CREATE INDEX history.runs_lookup ON runs(id)`);
+    try {
+      const audit = auditPlans(database, probe([...scans, ...lookups]));
+      expect(audit.unexplained).toEqual([]);
+      expect(audit.planned.map(statement => statement.sql)).toEqual([...scans, ...lookups].sort((a, b) => a.localeCompare(b)));
+      expect(audit.scans.map(scan => scan.sql)).toEqual(scans.sort((a, b) => a.localeCompare(b)));
+      expect(audit.scans.map(scan => scan.table)).toEqual(["runs", "runs", "runs"]);
+    } finally { database.exec("DETACH history"); }
+  });
   it("fails when a sort runs before the limit", () => {
     expect(auditPlans(database, probe(["SELECT * FROM runs WHERE batch_id=? ORDER BY created_at LIMIT 1"])).scans).toHaveLength(1);
   });
-
   it("fails when an aggregate, grouping or DISTINCT reads every row before the limit", () => {
     for (const sql of ["SELECT sum(created_at) FROM runs LIMIT 1", "SELECT count(*) FROM runs WHERE batch_id=? LIMIT 1",
       "SELECT batch_id FROM runs GROUP BY batch_id LIMIT 1", "SELECT DISTINCT batch_id FROM runs LIMIT 1"]) {
       expect(auditPlans(database, probe([sql])).scans.map(scan => scan.sql)).toEqual([sql]);
     }
   });
-
   it("fails an outer scan when only a subquery or one arm of a compound has the limit", () => {
     for (const sql of ["SELECT * FROM runs WHERE batch_id IN (SELECT id FROM run_batches LIMIT 1)",
       "SELECT * FROM runs WHERE created_at > (SELECT created_at FROM runs LIMIT 1)",
@@ -123,7 +148,6 @@ describe("the plan audit", () => {
       expect(auditPlans(database, probe([sql])).scans.map(scan => scan.table)).toContain("runs");
     }
   });
-
   it("fails when the statement has no finite limit clause", () => {
     for (const sql of ["SELECT * FROM runs LIMIT -1", "SELECT * FROM runs WHERE batch_id='LIMIT 1'", "SELECT * FROM runs WHERE batch_id=? LIMIT -1 OFFSET 2",
       "SELECT * FROM runs WHERE batch_id=') LIMIT 1 --' AND created_at IN ('a', 'b')",
@@ -131,15 +155,12 @@ describe("the plan audit", () => {
       expect(auditPlans(database, probe([sql])).scans.map(scan => scan.sql)).toEqual([sql]);
     }
   });
-
   it("passes a scan a bound parameter limits", () => {
     expect(auditPlans(database, probe(["SELECT * FROM runs WHERE batch_id=? LIMIT ?", "SELECT * FROM runs WHERE batch_id='x' LIMIT 500 OFFSET ?"])).scans).toEqual([]);
   });
-
   it("passes a scan the limit stops and a scan inside a trigger body", () => {
     expect(auditPlans(database, probe(["SELECT * FROM runs WHERE batch_id=? LIMIT 1", "INSERT INTO run_batches(id) VALUES(?)"])).scans).toEqual([]);
   });
-
   it("passes a walk of a partial index, which holds only its working set", () => {
     database.exec("CREATE INDEX runs_open_batch_idx ON runs(created_at) WHERE batch_id IS NULL");
     try {
@@ -148,7 +169,6 @@ describe("the plan audit", () => {
       database.exec("DROP INDEX runs_open_batch_idx");
     }
   });
-
   it("passes a search through an index", () => {
     database.exec("CREATE INDEX runs_batch_idx ON runs(batch_id)");
     try {
@@ -158,10 +178,8 @@ describe("the plan audit", () => {
     }
   });
 });
-
 const plan = (database: DatabaseSync, sql: string) => database.prepare(`EXPLAIN QUERY PLAN ${sql}`).all()
   .map(row => z.object({ detail: z.string() }).parse(row).detail).join("\n");
-
 const PINNED_PLANS: readonly (readonly [RegExp, RegExp, string?])[] = [
   [/^SELECT runs\.id FROM json_each\(\?\) ids CROSS JOIN main\.runs WHERE runs\.id=ids\.value AND runs\.state='terminal'/u,
     /SEARCH (?:main\.)?runs USING INDEX sqlite_autoindex_runs_1 \(id=\?\)/u],
@@ -196,7 +214,6 @@ const PINNED_PLANS: readonly (readonly [RegExp, RegExp, string?])[] = [
     /SEARCH deleted_runs USING INDEX sqlite_autoindex_deleted_runs_2 \(workflow=\? AND item_id=\?\)/u],
   [/^SELECT 1 FROM commands WHERE family IN \('settings','settings-initialization'\) LIMIT 1$/u, /SEARCH commands USING (?:COVERING )?INDEX commands_\w+ \(family=\?\)/u],
 ];
-
 async function shippedStatements(): Promise<readonly string[]> {
   const statements = new Set([...literalStatements().statements.keys(), ...(await tracedStatements()).keys()]);
   const fixture = await seedStorageReadFixture(3);
@@ -213,7 +230,6 @@ async function shippedStatements(): Promise<readonly string[]> {
   } finally { await fixture.close(); }
   return [...statements];
 }
-
 describe("list index plans", () => {
   it("plans each shipped list and lookup it serves through its index, with no temporary sort unless its pin names the bound", async () => {
     const shipped = await shippedStatements();
@@ -232,7 +248,6 @@ describe("list index plans", () => {
     } finally { database.close(); }
   }, 120_000);
 });
-
 function checkExtraPageReads(fixture: Awaited<ReturnType<typeof trustWorld>>, pages: string[][]) {
   using tagged = new DatabaseSync(fixture.profile.path, { readOnly: true });
   const store = tagged.createTagStore();
@@ -261,7 +276,6 @@ function checkExtraPageReads(fixture: Awaited<ReturnType<typeof trustWorld>>, pa
     }
   }
 }
-
 it("rejects per-page failure and receipt prepares and accepts connection reuse across pages and reopen", async () => {
   const fixture = await trustWorld();
   try {
@@ -312,7 +326,6 @@ it("rejects per-page failure and receipt prepares and accepts connection reuse a
     finally { reopened.close(); }
   } finally { await fixture.dispose(); }
 });
-
 describe("SQLite authorizer reads on synthetic tables", () => {
   const expected: Record<string, Record<string, number>> = {
     "fts-config": { run_search_fts_config: 2 },
@@ -342,59 +355,6 @@ describe("SQLite authorizer reads on synthetic tables", () => {
     const reads = Object.fromEntries(prepare(db, sql).tables);
     cases.push({ name, reads });
   }
-  db.exec(`ATTACH ':memory:' AS history;
-    CREATE TABLE runs(id TEXT PRIMARY KEY, lifecycle_json, data);
-    CREATE TABLE run_search(run_id TEXT PRIMARY KEY,trace,workflow,subject,actor_id,ocr_subject_terms);
-    CREATE VIRTUAL TABLE run_search_fts USING fts5(run_id,trace,workflow,subject,actor,ocr_subject_terms,tokenize='trigram case_sensitive 1');
-    CREATE TABLE run_failures(id TEXT PRIMARY KEY,run_id,fingerprint,code,payload_json,resolution_json,resolution_version,created_at);`);
-  measure("fts-config", "SELECT v FROM run_search_fts_config WHERE k='secure-delete'");
-  const differences = ["run_id", "trace", "workflow", "subject", "actor", "ocr_subject_terms"]
-    .map(key => "f." + key + " IS NOT " + (key === "actor" ? "lower(s.actor_id)" : "s." + key));
-  const fts = `SELECT 1 FROM run_search_fts f LEFT JOIN run_search s USING(run_id) WHERE ${differences.join(" OR ")}
-    UNION ALL SELECT 1 FROM run_search_fts GROUP BY run_id HAVING count(*) != 1
-    UNION ALL SELECT 1 WHERE (SELECT count(*) FROM run_search_fts) != (SELECT count(*) FROM run_search) LIMIT 1`;
-  measure("fts", fts);
-  measure("fts-repeat", fts);
-  measure("coverage", "SELECT 1 FROM runs a LEFT JOIN run_search b ON a.id=b.run_id WHERE b.run_id IS NULL LIMIT 1");
-  measure("reverse", "SELECT 1 FROM run_search b LEFT JOIN runs a ON a.id=b.run_id WHERE a.id IS NULL LIMIT 1");
-  measure("ordered", "SELECT * FROM runs ORDER BY id");
-  measure("owner", "SELECT * FROM runs WHERE id=?");
-  measure("failure-page", "SELECT * FROM run_failures WHERE run_id IN (SELECT value FROM json_each(?)) ORDER BY created_at,id");
-  measure("schema", "SELECT type,name,tbl_name,sql FROM sqlite_schema WHERE sql IS NOT NULL AND name NOT LIKE 'sqlite_%' ORDER BY type,name");
-  measure("tables", "SELECT name FROM sqlite_master WHERE type='table' AND name NOT LIKE 'sqlite_%' ORDER BY name");
-  const definitions = {
-    commands: "id,family,actor_id,parent_id,target_id,request_digest,request_json,state,outcome_json,created_at,updated_at",
-    command_audits: "id,command_id,code,payload_json,created_at",
-    run_references: "run_id,table_name,row_key",
-  };
-  for (const [name, columns] of Object.entries(definitions)) {
-    for (const schema of ["main", "history"]) db.exec(`CREATE TABLE ${schema}.${name}(${columns})`);
-  }
-  for (const mode of ["native", "archive"]) {
-    if (mode === "archive") {
-      for (const [name, columns] of Object.entries(definitions)) {
-        db.exec(`CREATE TEMP VIEW ${name} AS SELECT ${columns} FROM main.${name} UNION ALL SELECT ${columns} FROM history.${name}`);
-      }
-      db.exec(`CREATE TEMP VIEW history_command_order AS SELECT id AS k,0 AS src,rowid AS n FROM history.commands
-        UNION ALL SELECT id,1,rowid FROM main.commands`);
-    }
-    measure(mode + "-audit", "SELECT * FROM command_audits WHERE command_id=? ORDER BY id");
-    measure(mode + "-pause", "SELECT * FROM commands WHERE id=?");
-    const fields = ["id", "request_json", "target_id", "request_json", "outcome_json", "outcome_json", "outcome_json",
-      "outcome_json", "request_json", "request_json", "request_json", "request_json", "request_json", "request_json",
-      "request_json", "request_json", "request_json"];
-    const clauses = {
-      run: `+family='a' AND id IN (SELECT json_extract(row_key,'$[0]') FROM run_references WHERE +table_name='x' AND run_id=?)
-        AND ? IN (target_id,request_json,outcome_json,request_json)`,
-      manifest: `family='a' AND request_json=? AND id IN (SELECT json_extract(row_key,'$[0]') FROM run_references
-        WHERE table_name='x' AND row_key IN (SELECT json_array(id) FROM commands WHERE family='a' AND request_json=?))`,
-    };
-    for (const [shape, clause] of Object.entries(clauses)) {
-      const project = `SELECT commands.*,json_array(${fields.join(",")}) AS data FROM commands WHERE ${clause} AND request_json IN ('a','b')`;
-      measure(mode + "-" + shape, mode === "native" ? project + " ORDER BY commands.rowid"
-        : `WITH c AS MATERIALIZED (${project}) SELECT c.* FROM history_command_order o CROSS JOIN c ON c.id=o.k
-          WHERE o.k IN (SELECT id FROM c) ORDER BY o.src,o.n`);
-    }
-  }
+  measureSyntheticAuthorizerReads(db, measure);
   it.each(cases)("pins the $name read counts", ({ name, reads }) => assert.deepEqual(reads, expected[name]));
 });

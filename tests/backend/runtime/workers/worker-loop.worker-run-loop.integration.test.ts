@@ -392,7 +392,7 @@ describe("worker run loop", () => {
     const admission = createPreflightAdmission({ clock: h.authority.clock, scheduler: h.scheduler, validate() {},
       runners: () => PREFLIGHT_CHECKS.filter(spec => requiredPreflightChecks(["executor.run"]).includes(spec.id)).map(spec => ({ check: spec.id, kind: spec.runner,
         async run() { return { check: spec.id, state: "healthy" as const, summary: "Fixture healthy" }; } })) });
-    const preflight = { admission, currentScope: () => scope, runScope: () => scope, descriptor: () => personLookupDescriptor,
+    const preflight = { admission, currentScope: () => scope, runScope: () => scope, workerScope: () => scope, descriptor: () => personLookupDescriptor,
       prepareSession: async () => { throw new Error("no browser session prepares in this race"); } };
     const runtime = h.authority.database.authority.runtimeConfig.get(); assert.ok(runtime);
     const standings: unknown[] = [];

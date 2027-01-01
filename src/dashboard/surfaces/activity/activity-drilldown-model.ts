@@ -1,7 +1,9 @@
 import { useCallback, useMemo, useRef, useState, type MouseEvent } from 'react';
+import { isTerminalQueueStatus } from "../../../models/dashboard/projection.js";
 import { ERROR_CATALOG } from '../../../models/failures/error-catalog.js';
 import { useDisplacedFocus, useReportRetryFocus, useRetryLoading } from '../shared/report-retry-focus-model.js';
 import type { QueueStatus } from "../shared/status/status-model.js";
+import type { RunSummary } from '../run-detail/data/run-data-model.js';
 import type { LogStep } from '../run-detail/logs/log-feed-model.js';
 import type { LogTimelineStage } from '../run-detail/logs/log-timeline-model.js';
 import type { ActivitySummary } from './activity-view-model.js';
@@ -11,7 +13,12 @@ export type ActivityRunRecord = Readonly<{
   status: 'completed' | 'waiting' | QueueStatus; seconds: number | null; attempt: number;
   readback: boolean | null;
   steps?: readonly LogStep[]; timeline?: readonly LogTimelineStage[];
+  summary?: RunSummary;
 }>;
+
+export function activityRunEnded({ status }: ActivityRunRecord): boolean {
+  return status === 'completed' || status !== 'waiting' && isTerminalQueueStatus(status);
+}
 
 export type ActivityDrilldownData =
   | Readonly<{ state: "unavailable"; reason: string; outsideResult?: true }>

@@ -111,6 +111,7 @@ function capacityStartup(deps: CapacityDependencies) {
     }
     try { await deps.ensureRunning(workflowId); }
     catch (error) {
+      if (error instanceof RunWorkerStartupError) throw error;
       const detail = planned && !(error instanceof WorkerSetupRefusedError) ? "the planned worker did not start"
         : error instanceof Error ? error.message : String(error);
       fail(detail, "refused", error);

@@ -1,6 +1,7 @@
 import { stageEarlierCrash, assertUnprovedPark, assertUnprovedStartup, executorHistory, insertHistory, interruptedAttempt, interruptedIntent,
   stoppedCrash } from "../../../support/helpers/backend/startup-crash.js";
 import { ERROR_CATALOG } from "../../../../src/models/failures/error-catalog.js";
+import { seedHistoricalRun } from "../../../support/fixtures/historical-run.js";
 import { AuthoritySourceClosureUnprovedError } from "../../../../src/backend/storage/source-closure.js";
 import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
@@ -79,7 +80,7 @@ it("retains an explicitly paused previous-day queue through startup", async () =
 
 it("keeps a previous-day queue resumed across another start before a worker claims it", async () => {
   const f = await world.fixture();
-  const run = world.created(f.service, { ...f.request, dryRun: true });
+  const run = seedHistoricalRun(f.database, f.clock, { ...f.request, dryRun: true });
   const { runId } = run.envelope;
   const paused = requireLifecycleApplied(f.service.pause({ commandId: randomUUID(), runId, expectedVersion: run.version, origin: "shutdown" }));
   f.clock.advanceWall(24 * 60 * 60 * 1000);
@@ -100,7 +101,7 @@ it("keeps a previous-day queue resumed across another start before a worker clai
 
 it("keeps a startup-resumed queue after an operator pause and Resume before its first claim", async () => {
   const f = await world.fixture();
-  const run = world.created(f.service, { ...f.request, dryRun: true });
+  const run = seedHistoricalRun(f.database, f.clock, { ...f.request, dryRun: true });
   const { runId } = run.envelope;
   requireLifecycleApplied(f.service.pause({ commandId: randomUUID(), runId, expectedVersion: run.version, origin: "shutdown" }));
   f.clock.advanceWall(24 * 60 * 60 * 1000);
