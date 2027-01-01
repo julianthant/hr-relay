@@ -114,26 +114,31 @@ it("shuts down after a committed screenshot fails readback while its staging lin
   }
 });
 
-it.each(["hard-linked", "logout"])("keeps the strict boot log check for %s", async scenario => {
+async function checkBootLog(scenario: string) {
   const { f, context, inventory } = await shutdownFixture();
   const directory = join(f.stateRoot, "logs");
   const path = join(directory, "boot.jsonl");
+  const create = () => writeFileSync(path, "synthetic", { flag: "wx", mode: 0o600 });
   const list = fs.readdirSync;
+  let listings = 0;
   const spy = vi.spyOn(fs, "readdirSync").mockImplementation((...args) => {
+    if (args[0] !== directory) return list(...args);
+    listings++;
+    if (listings === 2 && (scenario === "repeated" || scenario === "replaced")) create();
     const entries = list(...args);
-    if (args[0] === directory) {
-      if (scenario === "hard-linked") linkSync(path, join(f.stateRoot, "second-link"));
-      else unlinkSync(path);
-    }
+    if (scenario === "hard-linked") linkSync(path, join(f.stateRoot, "second-link"));
+    else if (listings === 1 || scenario === "repeated") unlinkSync(path);
     return entries;
   });
   try {
     mkdirSync(directory, { recursive: true, mode: 0o700 });
-    writeFileSync(path, "synthetic", { flag: "wx", mode: 0o600 });
+    create();
     syncBuiltinESMExports();
-    if (scenario === "logout") await assert.rejects(inventory.prepare(), { code: "ENOENT" });
-    else await assert.rejects(inventory.prepareShutdown(), /profile-inventory-path-unsafe/u);
-    assert.equal(spy.mock.calls.filter(([name]) => name === directory).length, 1);
+    if (scenario === "removed") await inventory.prepareShutdown();
+    else if (scenario === "logout") await assert.rejects(inventory.prepare(), { code: "ENOENT" });
+    else if (scenario === "hard-linked") await assert.rejects(inventory.prepareShutdown(), /profile-inventory-path-unsafe/u);
+    else await assert.rejects(inventory.prepareShutdown(), /profile-inventory-directory-changed/u);
+    assert.equal(listings, scenario === "logout" || scenario === "hard-linked" ? 1 : 2);
   } finally {
     spy.mockRestore();
     syncBuiltinESMExports();
@@ -141,6 +146,14 @@ it.each(["hard-linked", "logout"])("keeps the strict boot log check for %s", asy
     context.database.close();
     await f.close();
   }
+}
+
+it.each(["removed", "repeated", "replaced"])("rechecks a %s boot log during shutdown", async scenario => {
+  await checkBootLog(scenario);
+});
+
+it.each(["hard-linked", "logout"])("keeps the strict boot log check for %s", async scenario => {
+  await checkBootLog(scenario);
 });
 
 it.skipIf(process.platform === "win32").each([
