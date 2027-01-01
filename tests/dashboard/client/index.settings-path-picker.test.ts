@@ -8,6 +8,7 @@ import { DashboardClientProvider } from "../../../src/dashboard/state/client-con
 import { FixtureCommandBinding } from "../../support/helpers/dashboard/command-binding.js";
 import { createErrorCatalogFailure, formatErrorCatalogFailure } from "../../../src/models/failures/error-catalog.js";
 import { SettingsPathPicker } from "../../../src/dashboard/surfaces/settings/general/settings-path-picker.js";
+import type { NativePathPickerResponse } from "../../../src/models/dashboard/native-path-picker.js";
 
 Reflect.set(globalThis, "IS_REACT_ACT_ENVIRONMENT", true);
 let root: Root | undefined;
@@ -39,6 +40,79 @@ describe("native Paths picker control", () => {
     }
     assert.deepEqual(selected, []);
   });
+});
+
+async function pendingPicker() {
+  const selected: string[] = [];
+  const replies: PromiseWithResolvers<NativePathPickerResponse>[] = [];
+  const client = { pickSettingsPath: () => {
+    const reply = Promise.withResolvers<NativePathPickerResponse>();
+    replies.push(reply);
+    return reply.promise;
+  } } as DashboardClient;
+  const surface = document.createElement("div");
+  host = surface;
+  document.body.append(surface);
+  root = createRoot(surface);
+  const render = async (requestKey: number, visible = true) => {
+    await act(async () => root?.render(createElement(DashboardClientProvider, { client,
+      children: createElement(FixtureCommandBinding, { actorId: "local-operator", requestKey,
+        children: visible ? createElement(SettingsPathPicker, {
+          field: "paths.i9CheckTrackerPath", label: "Duo credential file", value: "/tmp/private/duo.json",
+          disabled: false, onSelected: path => selected.push(path),
+        }) : null }) })));
+  };
+  await render(0);
+  const button = surface.querySelector("button");
+  assert.ok(button instanceof HTMLButtonElement);
+  await act(async () => button.click());
+  assert.equal(button.disabled, true);
+  return { surface, render, replies, selected, button };
+}
+
+it.each(["selected", "unavailable", "rejected"])("ignores a detached %s reply after reopening with the same client", async outcome => {
+  const { surface, render, replies, selected, button } = await pendingPicker();
+  await render(0, false);
+  assert.equal(button.isConnected, false);
+  await render(0);
+  const reopened = surface.querySelector("button");
+  assert.ok(reopened instanceof HTMLButtonElement);
+  await act(async () => reopened.click());
+  await act(async () => {
+    if (outcome === "rejected") replies[0]!.reject(new Error("picker failed"));
+    else replies[0]!.resolve(outcome === "selected"
+      ? { state: "selected", field: "paths.i9CheckTrackerPath", path: "/tmp/late.json" }
+      : { state: "unavailable", field: "paths.i9CheckTrackerPath", reason: "dialog-failed" });
+  });
+  assert.deepEqual(selected, []);
+  assert.equal(surface.querySelector('[role="alert"]'), null);
+  assert.equal(reopened.disabled, true);
+  await act(async () => replies[1]!.resolve({ state: "selected", field: "paths.i9CheckTrackerPath", path: "/tmp/current.json" }));
+  assert.deepEqual(selected, ["/tmp/current.json"]);
+  assert.equal(reopened.disabled, false);
+});
+
+it("releases the same control on scope change and keeps a newer pick busy after a stale rejection", async () => {
+  const { surface, render, replies, selected, button } = await pendingPicker();
+  await render(1);
+  assert.equal(surface.querySelector("button"), button);
+  assert.equal(button.disabled, false);
+  await act(async () => button.click());
+  await act(async () => replies[0]!.reject(new Error("old scope")));
+  assert.equal(button.disabled, true);
+  assert.equal(surface.querySelector('[role="alert"]'), null);
+  await act(async () => replies[1]!.resolve({ state: "cancelled", field: "paths.i9CheckTrackerPath" }));
+  assert.equal(button.disabled, false);
+  assert.deepEqual(selected, []);
+  assert.equal(surface.querySelector('[role="alert"]'), null);
+});
+
+it("shows the picker failure when the current request aborts without a cancellation reply", async () => {
+  const { surface, replies, selected, button } = await pendingPicker();
+  await act(async () => replies[0]!.reject(new DOMException("Cancelled", "AbortError")));
+  assert.equal(button.disabled, false);
+  assert.deepEqual(selected, []);
+  assert.equal(surface.querySelector('[role="alert"]')?.textContent, formatErrorCatalogFailure(createErrorCatalogFailure("SETTINGS_PATH_PICKER_FAILED", {})).text);
 });
 
 for (const replacement of ["client", "scope", "field", "value", "disabled"] as const) {
