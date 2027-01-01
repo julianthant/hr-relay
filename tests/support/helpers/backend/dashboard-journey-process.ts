@@ -14,6 +14,7 @@ import { scaledMs } from "../../time-scale.js";
 import { createBoundProfileFixture } from "../admission-fixture.js";
 import { credentialKeychainTestEnvironment } from "../credential-keychain-fake.js";
 import { startOwnedChild } from "../owned-child.js";
+import { beforeDeadline } from "../owned-child-deadline.js";
 import { journeyUcpathControls } from "../separations-journey-ucpath.js";
 import { contactControls, journeyWorkerControls } from "./journey-worker-controls.js";
 import { editStoredProof } from "./stored-proof-edit.js";
@@ -143,16 +144,22 @@ async function launchDashboard(cleanups: (() => Promise<void> | void)[], nodeArg
     },
   }).catch((cause: unknown) => { throw new Error(`the dashboard did not start\n${output.join("")}`, { cause }); });
   const shutdown = async () => {
-    child.kill("SIGINT");
-    assert.deepEqual(await exited.promise, { code: 0, signal: null }, output.join(""));
-    await stop();
+    try {
+      child.kill("SIGINT");
+      const expired = new Error("The dashboard did not close after SIGINT");
+      await beforeDeadline(performance.now() + 30_000, expired, new AbortController(), async () => {
+        assert.deepEqual(await exited.promise, { code: 0, signal: null }, output.join(""));
+      });
+    } finally {
+      await stop();
+    }
   };
   let closing: Promise<void> | undefined;
   function close() {
     closing ??= shutdown();
     return closing;
   }
-  cleanups.push(stop, close);
+  cleanups.push(close);
   return { session: { origin, output: () => output.join("") }, close };
 }
 

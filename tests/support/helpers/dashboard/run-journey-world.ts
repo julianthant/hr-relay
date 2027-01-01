@@ -155,10 +155,12 @@ export function createRunJourneyWorld(workflowFixture?: "synthetic-onboarding") 
   }
 
   async function cleanup() {
-    await screen.dispose();
-    vi.unstubAllGlobals();
-    window.sessionStorage.clear();
-    for (const step of cleanups.splice(0).reverse()) await step();
+    const failures: unknown[] = [];
+    const steps = [() => screen.dispose(), () => vi.unstubAllGlobals(), () => window.sessionStorage.clear(), ...cleanups.splice(0).reverse()];
+    for (const step of steps) {
+      try { await step(); } catch (error) { failures.push(error); }
+    }
+    if (failures.length > 0) throw new AggregateError(failures, "dashboard journey cleanup failed");
   }
   return { open, cleanup };
 }
