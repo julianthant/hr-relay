@@ -1,9 +1,9 @@
-import { useDashboardReadOnlyReason } from "../../../state/client-context-model.js";
-import { useEffect, useState } from "react";
+import { useDashboardCommandBinding, useDashboardReadOnlyReason } from "../../../state/client-context-model.js";
+import { useContext, useEffect, useState } from "react";
 import { ArrowUpRight } from "lucide-react";
 import { cn } from "../../../lib/class-names.js";
 import { FooterActionButton, type Flip, type Pressed } from "./footer-action-button.js";
-import { isToggle } from "./action-toggle-model.js";
+import { isToggle, QueueDateCheckContext } from "./action-toggle-model.js";
 import {
   commandResultTitle,
   type CommandResultFeedEntry,
@@ -52,19 +52,27 @@ export function FooterActions({
     return () => clearTimeout(timer);
   }, [pressed]);
   const [flip, setFlip] = useState<Flip>(null);
+  const checking = useContext(QueueDateCheckContext);
+  const scope = useDashboardCommandBinding()?.scope;
+  const reason = useDashboardReadOnlyReason() ?? scope?.readOnlyReason;
   const servedToggle = footer.find(isToggle);
-  const flipHolds = flip !== null && servedToggle !== undefined && flip.runId === target.runId
-    && flip.command === servedToggle.command && flip.version === target.expectedVersion;
+  const current = !checking && reason === undefined && flip !== null && flip.press.scope === scope && flip.press.runId === target.runId ? flip : null;
+  const flipHolds = current !== null && servedToggle !== undefined && current.command === servedToggle.command
+    && current.press.version === target.expectedVersion && servedToggle.expectedVersion === target.expectedVersion;
   useEffect(() => {
-    if (flip === null || flipHolds || !flip.confirmed) return;
-    if (flip.runId === target.runId && flip.queued && servedToggle !== undefined && servedToggle.command !== flip.command) void onAction(servedToggle, target);
+    if (flip === null || flipHolds || (current !== null && !current.confirmed)) return;
     setFlip(null);
-  }, [flip, flipHolds, servedToggle, target, onAction]);
+    if (current?.queued && servedToggle !== undefined && servedToggle.command !== current.command
+      && servedToggle.expectedVersion === target.expectedVersion) {
+      void onAction(servedToggle, target)?.catch((cause: unknown) => window.reportError(cause));
+    }
+  }, [flip, current, flipHolds, servedToggle, target, onAction]);
   if (footer.length === 0) return null;
   return (
     <span className="flex items-center gap-[var(--ds-space-hair)]">
       {footer.map(action => <FooterActionButton key={action.key} action={action} target={target} onAction={onAction}
-        flipped={isToggle(action) && flipHolds && action === servedToggle} flip={flip} setFlip={setFlip} pressed={pressed} setPressed={setPressed} />)}
+        flipped={isToggle(action) && flipHolds && action === servedToggle} flip={current} scope={scope} reason={reason}
+        setFlip={setFlip} pressed={pressed} setPressed={setPressed} />)}
     </span>
   );
 }
