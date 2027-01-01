@@ -7,6 +7,7 @@ import { afterAll, afterEach, beforeEach, it, vi } from "vitest";
 import { availableSections } from "../../../src/backend/runs/queries/run-detail/availability.js";
 import { readDelegationEvidence } from "../../../src/backend/storage/sqlite/delegation-authority.js";
 import type { AuthorityRepositories } from "../../../src/backend/storage/sqlite/authority-repositories.js";
+import { StoredArtifactSchema } from "../../../src/backend/storage/artifacts/stored-artifact.js";
 import { extractOnbasePage } from "../../../src/backend/systems/onbase/tasks/read-source-page.js";
 import { OnbaseTargetSchema, type OnbaseTarget } from "../../../src/models/systems/onbase/import-document.js";
 import type { RunRecord } from "../../../src/models/run/record.js";
@@ -335,15 +336,17 @@ it.each(["missing", "altered at the same length"] as const)("held Retry refuses 
   const target = OnbaseTargetSchema.parse(source.output.value);
   const file = join(f.admission.artifactRoot, `${target.document.sha256}.artifact`);
   const original = readFileSync(file);
-  const altered = Buffer.from(original);
-  const last = altered.length - 1;
-  assert.ok(last >= 0);
-  altered.writeUInt8(altered.readUInt8(last) ^ 1, last);
-  assert.equal(altered.length, original.length);
   const actions = () => f.filing.pages.flatMap(page => page.actions);
   const before = actions();
   if (problem === "missing") rmSync(file);
-  else writeFileSync(file, altered);
+  else {
+    const stored = StoredArtifactSchema.parse(JSON.parse(original.toString("utf8")));
+    const altered = Buffer.from(stored.payloadBase64, "base64");
+    assert.equal(altered.length, target.document.bytes);
+    altered.writeUInt8(altered.readUInt8(0) ^ 1, 0);
+    assert.notEqual(createHash("sha256").update(altered).digest("hex"), target.document.sha256);
+    writeFileSync(file, JSON.stringify({ ...stored, payloadBase64: altered.toString("base64") }));
+  }
   try {
     using load = vi.spyOn(PDFDocument, "load");
     const { outcome } = await f.raw.step(f.parentRun, signal());
@@ -368,7 +371,7 @@ it.each(["missing", "altered at the same length"] as const)("held Retry refuses 
   assert.deepEqual(reloaded?.output.value, target);
   await finish(recovered, false);
   assertFiledOnce(recoveredId);
-  assert.deepEqual(f.filing.saved().map(page => page.bytes), [Buffer.from(await extractOnbasePage(f.filing.bytes, target.sourcePage))]);
+  assert.deepEqual(f.filing.saved().map(page => Buffer.from(page.bytes)), [Buffer.from(await extractOnbasePage(f.filing.bytes, target.sourcePage))]);
 });
 
 it("Not saved on a held Retry replacement without a Stop keeps the filing waiting while its new Import cannot start", async () => {
