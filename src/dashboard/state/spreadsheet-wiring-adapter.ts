@@ -7,7 +7,7 @@ import { useDashboardClient, useDashboardCommandBinding } from './client-context
 import { loadCatalog, readCatalog, refreshCatalog } from './spreadsheet-catalog.js';
 import { addLibrary, changeLibrary, saveType, settleLibrary } from './spreadsheet-changes.js';
 import { closeFile, discardFiles, listFiles, markFileRegistered, openFile, readFileVersion } from './spreadsheet-files.js';
-import { createSpreadsheetLibrary, draftKey, resetLibraryReads, showDraft, stepDraft, type OriginStatus, type SpreadsheetLibrary, type WorkbookLibraryQueries } from './spreadsheet-library.js';
+import { createSpreadsheetLibrary, draftKey, resetLibraryReads, revisionMatches, showDraft, stepDraft, type OriginStatus, type SpreadsheetLibrary, type WorkbookLibraryQueries } from './spreadsheet-library.js';
 import { copyMapping, reconcileSave, saveFile } from './spreadsheet-save.js';
 
 export type { LibraryChangeResult } from './spreadsheet-changes.js';
@@ -23,7 +23,7 @@ async function mappingReady(library: SpreadsheetLibrary, id: string, canEdit: ()
   return () => {
     if (!canEdit() || library.readAuthority !== readAuthority || draftKey(library, id) !== key || library.drafts.get(key) !== draft || !draft?.opened) return false;
     if (draft.phase === 'unconfirmed') return true;
-    return library.readReady && library.listing === listing && library.listSettled === listing && !library.snapshot.error && !library.staleMappings.has(draft.opened);
+    return library.readReady && library.listing === listing && library.listSettled === listing && !library.snapshot.error && revisionMatches(library, draft.opened);
   };
 }
 
@@ -63,7 +63,7 @@ function libraryChanges(library: SpreadsheetLibrary) {
     importSharePoint: (request: SharePointImport) => addLibrary(library, () => client.workbookImport(request)),
     importLocal: (importId: string, workbook: EditableWorkbook, tags: readonly string[]) => addLibrary(library, () => client.workbookImport({ importId, workbook, tags: [...tags] })),
     async copyMapping(id: string, worksheetId: string, canEdit?: () => boolean): Promise<LibraryChangeResult> {
-      if (canEdit && !(await mappingReady(library, id, canEdit))()) return { state: 'refused', message: 'The library changed, try again' };
+      if (canEdit && !(await mappingReady(library, id, canEdit))()) return { state: 'refused', message: 'The library changed, reopen this spreadsheet' };
       return copyMapping(library, id, worksheetId);
     },
   };
@@ -72,7 +72,12 @@ function libraryChanges(library: SpreadsheetLibrary) {
 function libraryFiles(library: SpreadsheetLibrary) {
   return {
     open: (id: string | null, view?: AbortController) => openFile(library, id, view),
-    close: (id: string) => closeFile(library, id),
+    close(id: string) {
+      const opened = library.drafts.get(draftKey(library, id))?.opened;
+      const closed = closeFile(library, id);
+      if (closed && opened && (library.snapshot.error || !revisionMatches(library, opened))) void listFiles(library);
+      return closed;
+    },
     discard: () => discardFiles(library),
     markRegistered: (id: string, version: number, status: OriginStatus) => markFileRegistered(library, id, version, status),
     create(document: EditableWorkbook) {
@@ -85,7 +90,7 @@ function libraryFiles(library: SpreadsheetLibrary) {
       showDraft(library, key, stepDraft(library, key, { type: 'changed', document, dirty }));
     },
     async save(id: string, document: EditableWorkbook, canEdit?: () => boolean): ReturnType<typeof saveFile> {
-      if (canEdit && !(await mappingReady(library, id, canEdit))()) return { state: 'refused', reason: 'The library changed, try again' };
+      if (canEdit && !(await mappingReady(library, id, canEdit))()) return { state: 'refused', reason: 'The library changed, reopen this spreadsheet' };
       return saveFile(library, id, document);
     },
     reconcileSave: (id: string, canEdit: () => boolean) => reconcileSave(library, id, canEdit),

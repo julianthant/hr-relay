@@ -97,9 +97,12 @@ export function editMapping(
   const turn = writes.queue.then(async () => {
     if (canEdit()) await settleEarlier(adapter, id);
     const latest = adapter.draft(id);
-    const refused = latest?.phase === 'edited' && latest.refused;
-    const result = canEdit() && !refused && latest?.document === document && draftHasUnsavedWork(latest)
-      ? await adapter.save(id, document, canEdit) : undefined;
+    let result: SpreadsheetSaveResult | undefined;
+    if (canEdit() && latest?.document === document && draftHasUnsavedWork(latest)) {
+      if (latest.phase === 'edited' && (latest.refused || latest.heldReason)) {
+        result = { state: 'refused', reason: latest.heldReason ?? 'Columns not saved, reopen this spreadsheet' };
+      } else result = await adapter.save(id, document, canEdit);
+    }
     return { result, latest: mine === writes.edits };
   });
   writes.queue = turn;

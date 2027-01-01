@@ -29,7 +29,7 @@ export interface SpreadsheetLibrary {
   readonly client: WorkbookLibraryQueries;
   readonly listeners: Set<() => void>;
   readonly drafts: Map<string, SpreadsheetDraft>;
-  readonly staleMappings: WeakSet<SavedWorkbook>;
+  revisions?: Map<string, Pick<SavedWorkbook, 'createdAt' | 'version' | 'savedAt'>>;
   readonly aliases: Map<string, string>;
   readonly origins: Map<string, { version: number; status: OriginStatus }>;
   readonly libraryIntents: Map<string, WorkbookLibraryAction>;
@@ -52,7 +52,7 @@ const UNREAD: LibrarySnapshot = { files: [], loading: true, refreshing: false, o
   catalogLoading: true, catalogRefreshing: false, catalogError: '', catalogReadFailed: false, pendingLibraries: [], pendingTypes: [] };
 
 export function createSpreadsheetLibrary(client: WorkbookLibraryQueries): SpreadsheetLibrary {
-  return { client, listeners: new Set(), drafts: new Map(), staleMappings: new WeakSet(), aliases: new Map(), origins: new Map(), libraryIntents: new Map(), typeIntents: new Map(),
+  return { client, listeners: new Set(), drafts: new Map(), aliases: new Map(), origins: new Map(), libraryIntents: new Map(), typeIntents: new Map(),
     snapshot: UNREAD, readAuthority: client, readReady: true, listing: 0, listSettled: 0, listed: false, opening: 0, catalogRequest: 0 };
 }
 
@@ -107,6 +107,18 @@ export function publishLibrary(library: SpreadsheetLibrary, patch: Partial<Libra
 
 export const draftKey = ({ aliases }: SpreadsheetLibrary, id: string) => aliases.get(id) ?? id;
 
+export function revisionMatches({ revisions }: SpreadsheetLibrary, opened: SavedWorkbook): boolean {
+  if (!revisions) return true;
+  const record = revisions.get(opened.libraryId);
+  return record?.createdAt === opened.createdAt && record.version === opened.version && record.savedAt === opened.savedAt;
+}
+
+export function advanceRevision(library: SpreadsheetLibrary, listing: number, previous: SavedWorkbook | undefined, opened: SavedWorkbook): void {
+  if (library.listing !== listing || library.listSettled !== listing || !previous || !revisionMatches(library, previous)) return;
+  const { createdAt, version, savedAt } = opened;
+  library.revisions?.set(opened.libraryId, { createdAt, version, savedAt });
+}
+
 export function withOrigin({ origins }: SpreadsheetLibrary, row: RegisteredSpreadsheet, libraryId: string): RegisteredSpreadsheet {
   const origin = origins.get(libraryId);
   return origin && origin.version === row.version ? { ...row, status: origin.status } : row;
@@ -139,6 +151,7 @@ export function resetLibraryReads(library: SpreadsheetLibrary, authority: object
   library.readAuthority = authority;
   library.readReady = false;
   library.listed = false;
+  library.revisions = undefined;
   library.listing++;
   library.opening++;
   library.pendingList?.view?.abort();

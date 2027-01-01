@@ -7,6 +7,7 @@ import type { DashboardClient } from '../../../../../src/dashboard/client/index.
 import { ToastProvider, TooltipProvider } from '../../../../../src/dashboard/ds/ui.js';
 import { DashboardAccessContext } from '../../../../../src/dashboard/state/client-context-model.js';
 import { useWorkbookSession } from '../../../../../src/dashboard/state/spreadsheet-wiring-adapter.js';
+import { newEditableWorkbook } from '../../../../../src/dashboard/surfaces/spreadsheets/spreadsheet-editor-model.js';
 import { SheetsV2 } from '../../../../../src/dashboard/surfaces/spreadsheets/design/sheets-v2.js';
 import { sheetsStoryServer } from '../../../../support/fixtures/dashboard/spreadsheets-story-fixtures.js';
 import { createDashboardAppMount } from '../../../../support/helpers/dashboard/dashboard-app-mount.js';
@@ -27,7 +28,8 @@ async function mount(client: DashboardClient, spreadsheet?: string, access: 'ins
     const adapter = useWorkbookSession(client);
     return createElement(ViewNavigationContext.Provider, { value: {
       view, start: false, setStart: () => undefined, update: patch => setView(current => ({ ...current, ...patch })),
-    } }, createElement(SheetsV2), createElement('button', { onClick: () => void adapter.refreshCatalog() }, 'Refresh catalog'));
+    } }, createElement(SheetsV2), createElement('button', { onClick: () => void adapter.refreshCatalog() }, 'Refresh catalog'),
+      createElement('button', { onClick: () => void adapter.list() }, 'Refresh list'));
   }
   await screen.mountSurface(client, createElement(DashboardAccessContext.Provider, { value: access },
     createElement(ToastProvider, { hold: true, children: createElement(TooltipProvider, null, createElement(Library)) })));
@@ -171,6 +173,14 @@ it('replaces only the same sheet refusal when Retry confirms a Sync, and none wh
   assert.deepEqual(actions.map(action => action.change.kind), ['sync', 'sync', 'pin', 'sync', 'sync']);
 });
 
+const field = (name: string) => document.querySelector<HTMLElement>(`button[aria-label="${name}"]`);
+type Journey = Awaited<ReturnType<typeof world.open>>;
+async function clearMapping({ waitFor }: Journey, name: string) {
+  await click(await waitFor(() => field(name), name));
+  await click(await waitFor(() => [...document.querySelectorAll<HTMLElement>('[role="menuitemradio"]')]
+    .find(item => item.textContent?.trim() === 'None'), 'the clear mapping choice'));
+}
+
 it.each(['switch', 'revisit'])('keeps a queued mapping unsaved after a workbook %s during the first save', async change => {
   const relay = await world.open();
   const { client } = relay;
@@ -186,15 +196,9 @@ it.each(['switch', 'revisit'])('keeps a queued mapping unsaved after a workbook 
     return saved;
   });
   const select = await mount({ ...client, workbookSave: save }, libraryId);
-  const field = (name: string) => document.querySelector<HTMLElement>(`button[aria-label="${name}"]`);
-  const clear = async (name: string) => {
-    await click(await relay.waitFor(() => field(name), name));
-    await click(await relay.waitFor(() => [...document.querySelectorAll<HTMLElement>('[role="menuitemradio"]')]
-      .find(item => item.textContent?.trim() === 'None'), 'the clear mapping choice'));
-  };
-  await clear('Employee ID column, eid');
+  await clearMapping(relay, 'Employee ID column, eid');
   await relay.waitFor(() => save.mock.calls[0], 'the first save');
-  await clear('Legal name column, fullName');
+  await clearMapping(relay, 'Legal name column, fullName');
   await select(other.libraryId);
   await relay.waitFor(() => document.querySelector('[role="group"][aria-label="Second.xlsx"] [data-mapping-field]'), 'the other workbook');
   if (change === 'revisit') await select(libraryId);
@@ -214,6 +218,94 @@ it.each(['switch', 'revisit'])('keeps a queued mapping unsaved after a workbook 
   assert.match(document.querySelector('[data-column-save]')?.textContent ?? '', /Unsaved column changes/u);
   assert.ok(field('Legal name column, not mapped'));
   assert.equal((await client.workbookOpen(other.libraryId)).version, other.expectedVersion);
+}, 180_000);
+
+it.each([
+  { outcome: 'conflict', alert: 'Changed elsewhere, reopen this spreadsheet' },
+  { outcome: 'omission', alert: 'The library changed, reopen this spreadsheet' },
+  { outcome: 'late list', alert: 'The library changed, reopen this spreadsheet' },
+  { outcome: 'lost reply', alert: 'Later column changes are still unsaved' },
+])('keeps the second mapping unsaved with one alert after a $outcome during the first save', async ({ outcome, alert }) => {
+  const relay = await world.open();
+  const { client } = relay;
+  await client.readProfileSession();
+  const { libraryId, expectedVersion } = await relay.importSpreadsheet({
+    name: 'Roster.xlsx', sheet: 'Roster', fields: ['eid', 'fullName'], rows: [['10000001', 'Example, Robin']],
+  });
+  const initial = await client.workbookOpen(libraryId);
+  const before = await client.workbookList();
+  const reply = Promise.withResolvers<void>();
+  const list = Promise.withResolvers<typeof before>();
+  const served = { ...client };
+  const save = vi.spyOn(served, 'workbookSave').mockImplementationOnce(async (...args) => {
+    if (outcome === 'conflict') {
+      await reply.promise;
+      return client.workbookSave(...args);
+    }
+    const stored = await client.workbookSave(...args);
+    await reply.promise;
+    if (outcome === 'lost reply') throw new Error('Synthetic lost reply');
+    return stored;
+  });
+  const read = vi.spyOn(served, 'workbookOpen');
+  const summaries = vi.spyOn(served, 'workbookList');
+  const copy = vi.spyOn(served, 'workbookCopyMapping');
+  summaries.mockResolvedValueOnce(before);
+  await mount(served, libraryId);
+  await clearMapping(relay, 'Employee ID column, eid');
+  await relay.waitFor(() => save.mock.calls[0], 'the first mapping save');
+  await clearMapping(relay, 'Legal name column, fullName');
+  if (outcome === 'conflict') await client.workbookSave(libraryId, expectedVersion, initial.workbook);
+  if (outcome === 'omission' || outcome === 'late list') {
+    summaries.mockReturnValueOnce(list.promise);
+    await click(named('Refresh list'));
+    if (outcome === 'omission') await act(async () => list.resolve([]));
+  }
+  await act(async () => reply.resolve());
+  if (outcome === 'late list') {
+    await relay.waitFor(() => read.mock.calls[1], 'the first save readback');
+    await act(async () => { await read.mock.results[1].value; });
+    await act(async () => list.resolve(before));
+  }
+  await relay.waitFor(() => notifications()[0], 'the mapping alert');
+  assert.deepEqual(notifications(), [alert]);
+  assert.ok(field('Legal name column, not mapped'));
+  assert.match(document.querySelector('[data-column-save]')?.textContent ?? '', /Unsaved column changes|Columns not saved/u);
+  const stored = await client.workbookOpen(libraryId);
+  assert.equal(stored.version, expectedVersion + 1);
+  assert.deepEqual(stored.workbook.sheets[0].columnBindings?.map(binding => binding.fieldId), [outcome === 'conflict' ? 'eid' : null, 'fullName']);
+  assert.equal(save.mock.calls.length, 1);
+  assert.deepEqual(save.mock.calls[0].slice(0, 2), [libraryId, expectedVersion]);
+  assert.deepEqual(copy.mock.calls, []);
+}, 180_000);
+
+it('holds a worksheet copy when the list omits the workbook before its delayed open completes', async () => {
+  const relay = await world.open();
+  const { client } = relay;
+  await client.readProfileSession();
+  const document = newEditableWorkbook();
+  const first = document.sheets[0];
+  const second = { ...first, id: 'sheet-2', name: 'Sheet 2',
+    columnBindings: first.columnBindings?.map(binding => ({ ...binding, id: `second-${binding.id}`, fieldId: null, basis: 'unmapped' as const })) };
+  const original = await client.workbookCreate({ ...document, sheets: [first, second] });
+  const opened = Promise.withResolvers<typeof original>();
+  const served = { ...client };
+  const read = vi.spyOn(served, 'workbookOpen').mockReturnValueOnce(opened.promise);
+  const summaries = vi.spyOn(served, 'workbookList').mockResolvedValueOnce(await client.workbookList());
+  const copy = vi.spyOn(served, 'workbookCopyMapping');
+  const save = vi.spyOn(served, 'workbookSave');
+  await mount(served, original.libraryId);
+  await relay.waitFor(() => read.mock.calls[0], 'the pending open');
+  summaries.mockResolvedValueOnce([]);
+  await click(named('Refresh list'));
+  assert.equal(summaries.mock.calls.length, 2);
+  await act(async () => opened.resolve(original));
+  await click(await relay.waitFor(() => named('Use for all 2 worksheets'), 'the worksheet copy control'));
+  await relay.waitFor(() => notifications()[0], 'the copy alert');
+  assert.deepEqual(notifications(), ['The library changed, reopen this spreadsheet']);
+  assert.deepEqual(copy.mock.calls, []);
+  assert.deepEqual(save.mock.calls, []);
+  assert.deepEqual(await client.workbookOpen(original.libraryId), original);
 }, 180_000);
 
 it('reports one refused sync after navigation and shows the stored failure to a new observer without another alert', async () => {

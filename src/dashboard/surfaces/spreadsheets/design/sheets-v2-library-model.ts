@@ -165,7 +165,8 @@ export function useOpenSheetActions(adapter: Adapter, openId: string | null, { s
     void editMapping(adapter, openId, { worksheet, patch, canEdit: canMap }).then(({ result, latest }) => {
       if (canMap() && result && result.state !== 'confirmed' && latest && adapter.draft(openId)?.phase !== 'unconfirmed') {
         const held = adapter.draft(openId);
-        const failure = held?.phase === 'edited' && held.refused ? 'Columns not saved, reopen this spreadsheet' : 'Could not save the columns, try again';
+        const failure = held?.phase === 'edited' && held.refused ? 'Columns not saved, reopen this spreadsheet'
+          : held?.phase === 'edited' && held.heldReason ? held.heldReason : 'Could not save the columns, try again';
         failed(refusalSentence(result.reason, { conflict: CHANGED_ELSEWHERE, failure }));
       }
     });

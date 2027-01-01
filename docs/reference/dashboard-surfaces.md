@@ -1198,6 +1198,10 @@ available with write access. Field pickers return after readback confirms the sa
 Switching workbooks retires queued column edits and copies from the previous visit. Returning
 to the same workbook starts a new visit. A save already sent can finish its readback. Later
 edits stay in the draft with an unsaved notice until the operator edits again or discards them.
+When the first save is refused, the last queued edit shows the reason once. If Relay confirms
+the first save after a lost reply, it keeps later edits unsaved and alerts the operator.
+If the library list disagrees with the open workbook, Relay holds edits and copies. Closing
+the workbook requests a fresh list so the operator can reopen it against the current revision.
 When column edits did not save, the Spreadsheets link asks before it discards them.
 If a mapping save or copy remains unconfirmed, the Spreadsheets link returns to the
 library and restores focus to the workbook row. Other workbooks remain readable. Reopening the
