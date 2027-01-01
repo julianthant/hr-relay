@@ -7,7 +7,7 @@ import { afterAll, afterEach, beforeEach, it, vi } from "vitest";
 import { availableSections } from "../../../src/backend/runs/queries/run-detail/availability.js";
 import { readDelegationEvidence } from "../../../src/backend/storage/sqlite/delegation-authority.js";
 import type { AuthorityRepositories } from "../../../src/backend/storage/sqlite/authority-repositories.js";
-import { StoredArtifactSchema } from "../../../src/backend/storage/artifacts/stored-artifact.js";
+import { z } from "zod";
 import { extractOnbasePage } from "../../../src/backend/systems/onbase/tasks/read-source-page.js";
 import { OnbaseTargetSchema, type OnbaseTarget } from "../../../src/models/systems/onbase/import-document.js";
 import type { RunRecord } from "../../../src/models/run/record.js";
@@ -340,7 +340,7 @@ it.each(["missing", "altered at the same length"] as const)("held Retry refuses 
   const before = actions();
   if (problem === "missing") rmSync(file);
   else {
-    const stored = StoredArtifactSchema.parse(JSON.parse(original.toString("utf8")));
+    const stored = z.looseObject({ payloadBase64: z.string() }).parse(JSON.parse(original.toString("utf8")));
     const altered = Buffer.from(stored.payloadBase64, "base64");
     assert.equal(altered.length, target.document.bytes);
     altered.writeUInt8(altered.readUInt8(0) ^ 1, 0);
