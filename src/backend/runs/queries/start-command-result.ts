@@ -6,7 +6,7 @@ import { StartCommandResultWireSchema, type StartCommandResultWire } from "../..
 import type { StartPlanRecord } from "../../../models/run/start-plan.js";
 import type { AuthorityDatabase } from "../../storage/sqlite/authority-database.js";
 import type { AuthorityRepositories } from "../../storage/sqlite/authority-repositories.js";
-import { DelegationRetryRequestSchema } from "../../storage/sqlite/delegation-contracts.js";
+import { DelegationInvocationRequestSchema, DelegationRetryRequestSchema } from "../../storage/sqlite/delegation-contracts.js";
 import { CanonicalCreateRunRequestSchema, CanonicalPauseRequestSchema, CanonicalRecoverRunRequestSchema, CanonicalTransitionRequestSchema } from "../../storage/sqlite/run-store-contracts.js";
 
 type Start = Extract<CommandRequest, { family: "start" }>;
@@ -14,6 +14,9 @@ type Applied = Extract<CommandResult, { state: "applied" | "already-applied" }>;
 type Version = Readonly<{ before: number; after: number }>;
 type Receipts = ReturnType<AuthorityRepositories["lifecycleJournal"]["readRunReceipts"]>;
 type Receipt = NonNullable<ReturnType<Receipts["get"]>>;
+type Recovery = ReturnType<typeof CanonicalRecoverRunRequestSchema.parse>;
+type Recovered = Readonly<{ owner: NonNullable<Recovery["continuationOwner"]>; result: RunReceipt; previousRunId: string }>;
+type Retry = ReturnType<typeof DelegationRetryRequestSchema.parse>;
 type Creation = ReturnType<typeof CreationBinding.parse>;
 type RunReceipt = ReturnType<typeof nativeRunReceipt>["result"];
 type StartProof = Readonly<{ plan: StartPlanRecord; changes: ReadonlyMap<string, Version>; receipts: Receipts }>;
@@ -101,7 +104,7 @@ function assertSupersession(proof: StartProof, id: string, runId: string, before
 }
 
 function recoveredMembers(receipts: Receipts, commandId: string, roots: ReadonlySet<string>) {
-  const parents = new Map<string, string>();
+  const parents = new Map<string, Recovered>();
   for (const [id, audit] of receipts) {
     if (audit.request.operation !== "recover") continue;
     const { command, result } = nativeRunReceipt(receipts, id, "recover");
@@ -109,19 +112,19 @@ function recoveredMembers(receipts: Receipts, commandId: string, roots: Readonly
     if (owner === undefined || recovery.sourceCommandId !== commandId || result.appliedVersion !== 1 || result.terminal !== undefined
       || id !== lifecycleCommandId("continuation-child-retry", { ownerRunId: owner.runId, previousRunId: recovery.runId })
       || parents.has(result.runId) || roots.has(result.runId)) throw new Error("start-command-result-continuation-mismatch");
-    parents.set(result.runId, owner.runId);
+    parents.set(result.runId, { owner, result, previousRunId: recovery.runId });
   }
   assertRootLineage(roots, parents);
   return parents;
 }
 
-function assertRootLineage(roots: ReadonlySet<string>, parents: ReadonlyMap<string, string>) {
+function assertRootLineage(roots: ReadonlySet<string>, parents: ReadonlyMap<string, Recovered>) {
   const bound = new Set(roots);
   for (const runId of parents.keys()) {
     let current = runId;
     const chain = new Set<string>();
     while (!bound.has(current)) {
-      const parent = parents.get(current);
+      const parent = parents.get(current)?.owner.runId;
       if (parent === undefined || chain.has(current)) throw new Error("start-command-result-continuation-mismatch");
       chain.add(current);
       current = parent;
@@ -130,33 +133,47 @@ function assertRootLineage(roots: ReadonlySet<string>, parents: ReadonlyMap<stri
   }
 }
 
-function delegationHolds(proof: StartProof, commandId: string, parents: ReadonlyMap<string, string>) {
-  const holds = new Map<string, string>(), matched = new Set<string>();
-  for (const [id, audit] of proof.receipts) {
+function matchedRetries(receipts: Receipts, commandId: string, parents: ReadonlyMap<string, Recovered>) {
+  const retries = new Map<string, Retry>();
+  for (const [id, audit] of receipts) {
     if (audit.request.operation !== "delegation-retry") continue;
-    const { command, result } = nativeRunReceipt(proof.receipts, id, "delegation-retry");
-    const retry = DelegationRetryRequestSchema.parse(command.request), owner = retry.continuationOwner;
-    if (owner === undefined) throw new Error("start-command-result-continuation-mismatch");
-    const recoveryId = lifecycleCommandId("continuation-child-retry", { ownerRunId: owner.runId, previousRunId: retry.previousRunId });
-    if (retry.sourceCommandId !== commandId || parents.get(result.runId) !== owner.runId
-      || result.runId !== retry.replacementRunId || matched.has(result.runId)
+    const { command, result } = nativeRunReceipt(receipts, id, "delegation-retry");
+    const retry = DelegationRetryRequestSchema.parse(command.request), recovered = parents.get(result.runId);
+    if (recovered === undefined || retry.sourceCommandId !== commandId || result.runId !== retry.replacementRunId
       || id !== lifecycleCommandId("delegation-retry", { dependencyId: retry.dependencyId, previousRunId: retry.previousRunId })
-      || !same(result, proof.receipts.get(recoveryId)?.result ?? null)) throw new Error("start-command-result-continuation-mismatch");
-    matched.add(result.runId);
-    if (retry.scope === undefined && retry.policy.afterChildRetry === "manual-parent-resume") {
-      holds.set(lifecycleCommandId("delegation-manual-pause", id), owner.runId);
-    }
+      || retry.previousRunId !== recovered.previousRunId || !same(retry.continuationOwner ?? null, recovered.owner)
+      || !same(result, recovered.result) || retries.has(result.runId)) throw new Error("start-command-result-continuation-mismatch");
+    retries.set(result.runId, retry);
   }
-  if (matched.size !== parents.size) throw new Error("start-command-result-continuation-mismatch");
-  return holds;
+  if (retries.size !== parents.size) throw new Error("start-command-result-continuation-mismatch");
+  return [...retries.values()];
+}
+
+function ownerHolds(journal: AuthorityRepositories["lifecycleJournal"], retries: readonly Retry[]) {
+  if (retries.length === 0) return new Set<string>();
+  const indexed = retries.map(retry => ({ retry, id: lifecycleCommandId("delegation-manual-pause", retry.commandId) }));
+  const receipts = journal.readRunReceipts([...new Set(indexed.flatMap(({ id, retry }) => [retry.invocationCommandId, id]))]);
+  const holds = new Map<string, string>();
+  for (const { id, retry } of indexed) {
+    const owner = retry.continuationOwner;
+    if (owner === undefined) throw new Error("start-command-result-hold-mismatch");
+    const { command } = nativeRunReceipt(receipts, retry.invocationCommandId, "delegation-invocation");
+    const invocation = DelegationInvocationRequestSchema.parse(command.request);
+    if (invocation.manifestId !== retry.manifestId || invocation.planFingerprint !== retry.planFingerprint
+      || !same(invocation.policy, retry.policy)) throw new Error("start-command-result-hold-mismatch");
+    if (invocation.join !== "none" && retry.scope === undefined && invocation.policy.afterChildRetry === "manual-parent-resume") {
+      holds.set(id, owner.runId);
+    } else if (receipts.has(id)) throw new Error("start-command-result-hold-mismatch");
+  }
+  return holdVersions(receipts, holds);
 }
 
 function holdVersions(receipts: Receipts, holds: ReadonlyMap<string, string>) {
   const advanced = new Set<string>(), acknowledged = new Set<string>();
-  for (const id of receipts.keys()) {
+  for (const [id, owner] of holds) {
     const { command, result } = nativeRunReceipt(receipts, id, "pause");
     const pause = CanonicalPauseRequestSchema.parse(command.request);
-    if (pause.runId !== holds.get(id) || result.runId !== pause.runId || result.terminal !== undefined || result.appliedVersion !== 2) {
+    if (pause.runId !== owner || result.runId !== pause.runId || result.terminal !== undefined || result.appliedVersion !== 2) {
       throw new Error("start-command-result-hold-mismatch");
     }
     if (pause.expectedVersion === 1 && !advanced.has(pause.runId)) advanced.add(pause.runId);
@@ -167,7 +184,7 @@ function holdVersions(receipts: Receipts, holds: ReadonlyMap<string, string>) {
   return advanced;
 }
 
-function assertCreatedVersions(proof: StartProof, roots: ReadonlySet<string>, parents: ReadonlyMap<string, string>, advanced: ReadonlySet<string>) {
+function assertCreatedVersions(proof: StartProof, roots: ReadonlySet<string>, parents: ReadonlyMap<string, Recovered>, advanced: ReadonlySet<string>) {
   for (const runId of [...roots, ...parents.keys()]) {
     const version = proof.changes.get(runId);
     if (version?.before !== 0 || version.after !== (advanced.has(runId) ? 2 : 1)) throw new Error("start-command-result-created-run-mismatch");
@@ -186,8 +203,7 @@ function assertAppliedRuns(repositories: AuthorityRepositories, request: Start, 
   const roots = createdRoots(runSessions, request, proof, createIds);
   for (const { id, runId, version } of supersessions) assertSupersession(proof, id, runId, version);
   const parents = recoveredMembers(receipts, commandId, roots);
-  const holds = delegationHolds(proof, commandId, parents);
-  const advanced = holds.size === 0 ? new Set<string>() : holdVersions(lifecycleJournal.readRunReceipts([...holds.keys()]), holds);
+  const advanced = ownerHolds(lifecycleJournal, matchedRetries(receipts, commandId, parents));
   assertCreatedVersions(proof, roots, parents, advanced);
   if (changes.size !== roots.size + supersessions.length + parents.size) throw new Error("start-command-result-target-mismatch");
 }

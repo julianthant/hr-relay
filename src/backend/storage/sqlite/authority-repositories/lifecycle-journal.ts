@@ -26,7 +26,7 @@ function commandAuditRows(connection: JournalConnection, scope: "point" | "batch
   return connection.prepare(`SELECT * FROM command_audits${index} WHERE ${predicate} ORDER BY id`).all(value);
 }
 function commandReceiptRows(connection: JournalConnection, selection: "ids" | "source" | "hold", ...values: string[]) {
-  const index = selection === "source" ? " INDEXED BY commands_source_command_idx" : "", source = "family='run-lifecycle' AND json_extract(request_json,'$.request.sourceCommandId')=?";
+  const index = selection === "source" && !connection.runQueries.historyOwned() ? " INDEXED BY commands_source_command_idx" : "", source = "family='run-lifecycle' AND json_extract(request_json,'$.request.sourceCommandId')=?";
   const where = selection === "ids" ? "id IN (SELECT value FROM json_each(?))"
     : selection === "source" ? `${source} AND json_extract(request_json,'$.operation') IN ('recover','delegation-retry')`
     : `${source} AND json_extract(request_json,'$.operation')='delegation-retry' AND json_extract(request_json,'$.request.continuationOwner.runId')=?`;

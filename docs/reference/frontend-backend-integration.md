@@ -379,7 +379,8 @@ workflow that is no longer registered.
 An applied audit must agree with the consumed plan and the native receipts for that command.
 The lookup checks the exact root IDs, recorded dry-run mode, superseded runs and recovered delegated
 members. It checks each version against creation, supersession or a recorded parent hold in the
-same Start. The journal reads are batched by command identity. A contradiction fails the read and
+same Start. The retained delegation invocation identifies when a parent hold was required.
+The journal reads are batched by command identity. A contradiction fails the read and
 never authorizes a replay. A later rename, retry, supersession or run deletion leaves the original
 receipt readable.
 
