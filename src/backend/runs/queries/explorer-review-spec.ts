@@ -1,3 +1,4 @@
+import { launchModes } from "../start/launch-modes.js";
 import type { ExplorerNodeWire } from "../../../models/dashboard/explorer.js";
 import { ExplorerReviewSpecSchema, type ExplorerReviewSpec } from "../../../models/dashboard/explorer-review-spec.js";
 import { WorkflowStepReviewSchema } from "../../../models/workflow/review-spec.js";
@@ -142,13 +143,29 @@ function reviewSessions(module: ExplorerModuleView, context: Review) {
   return [...sessions].map(([system, gates]) => ({ system, ...gated(either(run.choices, gates.map(optionsOnly))) }));
 }
 
+function modeLaunchHold({ descriptor, definition }: ExplorerModuleView, run: Review["run"]): Spec["launchHold"] {
+  if (definition?.modeSkipsTransaction === undefined) return undefined;
+  const modes = launchModes(descriptor);
+  if (modes.state !== "preview-only" || modes.liveInputMode === undefined) return undefined;
+  const choices = run.choices.get("mode");
+  if (!choices?.includes(modes.liveInputMode) || !run.choices.get(DRY_RUN)?.includes("false")) {
+    throw new Error(`workflow ${descriptor.id} review omits its live launch option`);
+  }
+  const blocked = choices.filter(choice => choice !== modes.liveInputMode);
+  return blocked.length === 0 ? undefined : {
+    when: [{ mode: blocked, [DRY_RUN]: ["false"] }], reason: modes.reason, stopPoint: modes.stopPoint,
+  };
+}
+
 export function buildExplorerReviewSpec(module: ExplorerModuleView, modules: readonly ExplorerModuleView[], nodes: readonly ExplorerNodeWire[]): ExplorerReviewSpec {
   const context = reviewContext(module, modules, nodes);
   const { descriptor, run, sources } = context;
   const steps = descriptor.timeline.map((group, index) => reviewStep(context, group, index));
+  const launchHold = modeLaunchHold(module, run);
   return ExplorerReviewSpecSchema.parse({
     unlistedFailure: "If a run meets anything not listed here, it stops and shows a failure card.",
     options: run.options,
+    ...(launchHold === undefined ? {} : { launchHold }),
     sessions: reviewSessions(module, context),
     steps, sources,
   });

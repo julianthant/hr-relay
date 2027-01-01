@@ -10,7 +10,6 @@ export type SpecCard = Extract<SpecBlock, { kind: "card" }>;
 export type SpecRow = SpecCard["rows"][number];
 export type SpecValues = Readonly<Record<string, string>>;
 
-/** What the source drawer shows for one fill value. */
 export interface FieldSource {
   readonly origin: string;
   readonly detail: string;
@@ -19,7 +18,6 @@ export interface FieldSource {
 
 export class ExplorerSpecError extends Error { override name = "ExplorerSpecError"; }
 
-/** A gate holds when any of its alternatives has every key at one of its values. */
 export const applies = (gate: ExplorerSpecGate, values: SpecValues): boolean => gate.when === undefined
   || gate.when.some(alternative => Object.entries(alternative).every(([key, allowed]) => { const held = values[key]; return held !== undefined && allowed.includes(held); }));
 
@@ -29,20 +27,14 @@ export const valueOf = (value: ExplorerSpecValue, values: SpecValues): string =>
 export const visible = <Item extends ExplorerSpecGate>(items: readonly Item[], values: SpecValues): Item[] => items.filter(item => applies(item, values));
 
 export type ResolvedExplorer = Readonly<{
-  /** Every visible option and the decisions walked so far, by id. */
   values: SpecValues;
   options: readonly SpecOption[];
   sessions: readonly string[];
   steps: readonly SpecStep[];
-  /** The outcome that ends the run; every later step is hidden. */
   stop?: SpecOutcome;
 }>;
 
-/**
- * Applies the chosen options and decision outcomes. An option or decision whose chosen value no longer applies falls back to
- * its initial value. The walk ends at the first outcome that stops the run.
- */
-export function resolveExplorer(spec: ExplorerReviewSpec, chosen: SpecValues, decisions: SpecValues): ResolvedExplorer {
+function selectOptions(spec: ExplorerReviewSpec, chosen: SpecValues) {
   const values: Record<string, string> = {};
   const options: SpecOption[] = [];
   for (const option of spec.options) {
@@ -50,6 +42,17 @@ export function resolveExplorer(spec: ExplorerReviewSpec, chosen: SpecValues, de
     options.push(option);
     const picked = chosen[option.id];
     values[option.id] = picked !== undefined && option.choices.some(choice => choice.value === picked) ? picked : valueOf(option.initial, values);
+  }
+  return { values, options };
+}
+
+export function resolveExplorer(spec: ExplorerReviewSpec, chosen: SpecValues, decisions: SpecValues): ResolvedExplorer {
+  const { values, options } = selectOptions(spec, chosen);
+  const hold = spec.launchHold;
+  if (hold !== undefined && applies(hold, values)) {
+    return { values, options, sessions: [], steps: [], stop: {
+      value: "launch-held", label: "Preview only", then: `${hold.reason}. ${hold.stopPoint}.`, stops: true,
+    } };
   }
   const steps: SpecStep[] = [];
   let stop: SpecOutcome | undefined;
@@ -77,7 +80,6 @@ export function rowValue(row: SpecRow, values: SpecValues): string {
   return valueOf(row.value, values);
 }
 
-/** The source drawer's content; a read from a step that is not shown is left out. `numberOf` is the shown step's number. */
 export function fieldSource(spec: ExplorerReviewSpec, row: SpecRow, numberOf: (stepId: string) => number | undefined): FieldSource {
   const source = spec.sources[row.source];
   if (source === undefined) throw new ExplorerSpecError(`explorer-source-missing: ${row.id} names ${row.source}`);

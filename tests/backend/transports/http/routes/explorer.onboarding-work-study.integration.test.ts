@@ -3,7 +3,8 @@ import assert from "node:assert/strict";
 import { afterEach, it } from "vitest";
 import { disposeHttpRouteHarness, harness } from "../../../../support/helpers/backend/http-route-harness.js";
 import { WorkflowExplorerWireSchema } from "../../../../../src/models/dashboard/explorer.js";
-import type { ExplorerReviewSpec, ExplorerSpecGate, ExplorerSpecValue } from "../../../../../src/models/dashboard/explorer-review-spec.js";
+import { applies, resolveExplorer as walk, valueOf, visible } from "../../../../../src/dashboard/surfaces/explorer/explorer-spec.js";
+import type { ExplorerReviewSpec } from "../../../../../src/models/dashboard/explorer-review-spec.js";
 import { failureCodeFromTaskCode, operatorFailureSentence } from "../../../../../src/models/failures/error-catalog.js";
 import { isUnlistedStorageFailure, operatorFailureLabel } from "../../../../../src/models/failures/failure-labels.js";
 
@@ -18,36 +19,16 @@ async function served(id: string) {
   return workflow;
 }
 
-type Values = Readonly<Record<string, string>>;
-const applies = (gate: ExplorerSpecGate, values: Values): boolean => gate.when === undefined
-  || gate.when.some(alternative => Object.entries(alternative).every(([key, allowed]) => values[key] !== undefined && allowed.includes(values[key])));
-const valueOf = (value: ExplorerSpecValue, values: Values): string =>
-  typeof value === "string" ? value : value.values[values[value.by] ?? ""] ?? value.otherwise;
-const visible = <Item extends ExplorerSpecGate>(items: readonly Item[], values: Values): Item[] => items.filter(item => applies(item, values));
 const step = (spec: ExplorerReviewSpec, id: string) => {
   const found = spec.steps.find(candidate => candidate.id === id); assert.ok(found, id); return found;
 };
 const blocks = <Kind extends ExplorerReviewSpec["steps"][number]["blocks"][number]["kind"]>(spec: ExplorerReviewSpec, stepId: string, kind: Kind) =>
   step(spec, stepId).blocks.filter((block): block is Extract<typeof block, { kind: Kind }> => block.kind === kind);
 
-function walk(spec: ExplorerReviewSpec, chosen: Values = {}, decisions: Values = {}) {
-  const values: Record<string, string> = {};
-  for (const option of spec.options) if (applies(option, values)) values[option.id] = chosen[option.id] ?? valueOf(option.initial, values);
-  const steps: ExplorerReviewSpec["steps"][number][] = [];
-  for (const entry of spec.steps) {
-    if (!applies(entry, values)) continue;
-    steps.push(entry);
-    for (const block of entry.blocks) {
-      if (block.kind !== "decision" || !applies(block, values)) continue;
-      const outcomes = visible(block.outcomes, values);
-      const outcome = outcomes.find(candidate => candidate.value === decisions[block.id])
-        ?? outcomes.find(candidate => candidate.value === valueOf(block.initial, values));
-      assert.ok(outcome, `${block.id} has no applicable outcome`);
-      values[block.id] = outcome.value;
-      if (outcome.stops) return { values, steps, stop: outcome };
-    }
-  }
-  return { values, steps };
+function simulatedAdmission(spec: ExplorerReviewSpec) {
+  const { launchHold, ...admitted } = spec;
+  assert.ok(launchHold);
+  return admitted;
 }
 
 it("serves Work Study's planned PayPath values, their origins and the live Save and Submit click", async () => {
@@ -90,6 +71,35 @@ it("offers Continue anyway or Cancel run for a field difference in either mode",
   }
 });
 
+it("stops live New Hire before opening sessions or showing a save and keeps the dry-run wizard", async () => {
+  const { reviewSpec: spec } = await served("onboarding");
+  assert.deepEqual(spec.launchHold, {
+    when: [{ mode: ["new-hire"], "dry-run": ["false"] }],
+    reason: "Live new hires cannot be verified",
+    stopPoint: "Stops before saving an I-9 profile or submitting a hire",
+  });
+  const options = { mode: "new-hire", "dry-run": "false", "skip-reference-check": "skip", "skip-i9-creation": "skip" };
+  const previous = { "hire-approval": "existing-person", "i9-profile-save": "saved", "hire-create": "saved" };
+  for (const live of [walk(spec), walk(spec, options, previous)]) {
+    assert.deepEqual(live.steps, []);
+    assert.deepEqual(live.sessions, []);
+    assert.equal(live.values["i9-profile-save"], undefined);
+    assert.equal(live.values["hire-create"], undefined);
+    assert.ok(live.stop);
+    assert.equal(live.stop.value, "launch-held");
+    assert.match(live.stop.then, /Stops before saving an I-9 profile or submitting a hire/u);
+  }
+  const preview = walk(spec, { "dry-run": "true" });
+  assert.equal(preview.stop, undefined);
+  assert.equal(preview.values["i9-profile-save"], "dry-run");
+  assert.equal(preview.values["hire-create"], "dry-run");
+  for (const group of ["i9-creation", "ucpath-hire"]) {
+    assert.ok(visible(blocks(spec, group, "card"), preview.values).length > 0);
+    assert.deepEqual(visible(blocks(spec, group, "click"), preview.values), []);
+  }
+  assert.equal(walk(spec, { mode: "rehire" }).stop?.value, "UCPATH_CONCURRENT_HIRE_UNVERIFIED");
+});
+
 it("names Onboarding's delegated I-9 workflow and follows every retained lookup result", async () => {
   const { reviewSpec: spec } = await served("onboarding");
   const [starts] = blocks(spec, "i9-search", "starts");
@@ -101,7 +111,7 @@ it("names Onboarding's delegated I-9 workflow and follows every retained lookup 
   assert.deepEqual(status.outcomes.slice(0, 5).map(outcome => outcome.value), ["not-found", "signed", "unsigned", "historical", "unable-to-access"]);
   ["false", "true"].forEach(dryRun => {
     for (const value of ["not-found", "signed", "unsigned", "historical", "unable-to-access"]) {
-      const result = walk(spec, { "dry-run": dryRun }, { "i9-status": value });
+      const result = walk(dryRun === "true" ? spec : simulatedAdmission(spec), { "dry-run": dryRun }, { "i9-status": value });
       if (value === "unable-to-access") {
         assert.equal(result.stop?.value, "ONBOARDING_WRITE_REVIEW_REFUSED");
         assert.equal(result.steps.at(-1)?.id, "i9-creation");
@@ -114,22 +124,22 @@ it("names Onboarding's delegated I-9 workflow and follows every retained lookup 
       }
     }
   });
-  const fresh = walk(spec);
+  const fresh = walk(spec, { "dry-run": "true" });
   assert.equal(visible(lookup.outcomes, fresh.values).some(outcome => outcome.value === "not-required"), false);
-  assert.equal(walk(spec, {}, { "i9-lookup-result": "not-required" }).values["i9-lookup-result"], "checked");
-  const existing = walk(spec, {}, { "hire-match": "review-required", "i9-lookup-result": "checked", "i9-status": "unable-to-access", "hire-approval": "existing-person" });
+  assert.equal(walk(spec, { "dry-run": "true" }, { "i9-lookup-result": "not-required" }).values["i9-lookup-result"], "checked");
+  const existing = walk(simulatedAdmission(spec), {}, { "hire-match": "review-required", "i9-lookup-result": "checked", "i9-status": "unable-to-access", "hire-approval": "existing-person" });
   assert.equal(existing.stop?.value, "UCPATH_CONCURRENT_HIRE_UNVERIFIED");
   assert.equal(existing.values["concurrent-hire-create"], "UCPATH_CONCURRENT_HIRE_UNVERIFIED");
   assert.equal(existing.values["i9-profile-save"], undefined);
   assert.equal(existing.steps.at(-1)?.id, "ucpath-hire");
-  const skipped = walk(spec, {}, { "hire-match": "review-required", "i9-lookup-result": "not-required" });
+  const skipped = walk(spec, { "dry-run": "true" }, { "hire-match": "review-required", "i9-lookup-result": "not-required" });
   const approval = blocks(spec, "hire-review", "decision").find(block => block.id === "hire-approval"); assert.ok(approval);
   assert.equal(visible(approval.outcomes, skipped.values).some(outcome => outcome.value === "new-hire"), false);
   assert.equal(skipped.values["i9-lookup-child"], undefined);
   assert.deepEqual(visible(blocks(spec, "i9-search", "starts"), skipped.values), []);
   const child = blocks(spec, "i9-search", "decision").find(block => block.id === "i9-lookup-child"); assert.ok(child);
   assert.equal(child.label, "I-9 Lookup result");
-  const failedChild = walk(spec, {}, { "i9-lookup-child": "child-failed" });
+  const failedChild = walk(spec, { "dry-run": "true" }, { "i9-lookup-child": "child-failed" });
   assert.equal(failedChild.stop?.value, "child-failed");
   assert.equal(failedChild.steps.at(-1)?.id, "i9-search");
   assert.equal(failedChild.values["hire-approval"], undefined);
@@ -152,7 +162,7 @@ it("follows Onboarding's hire approval, rejection and existing-person path witho
   assert.deepEqual(spec.sessions.map(session => session.system).sort(), ["crm", "i9", "ucpath"]);
   const approval = blocks(spec, "hire-review", "decision").find(block => block.id === "hire-approval"); assert.ok(approval);
   assert.deepEqual(approval.outcomes.map(outcome => [outcome.value, outcome.stops]), [["new-hire", false], ["existing-person", false], ["cancelled", true]]);
-  const rejected = walk(spec, {}, { "hire-approval": "cancelled" });
+  const rejected = walk(spec, { "dry-run": "true" }, { "hire-approval": "cancelled" });
   assert.equal(rejected.steps.at(-1)?.id, "hire-review");
   assert.equal(rejected.stop?.then, "Cancels the run before any I-9 or UCPath change is saved.");
   const existing = walk(spec, { mode: "rehire" });
@@ -176,7 +186,7 @@ it("follows Onboarding's hire approval, rejection and existing-person path witho
   assert.ok(visible(blocks(spec, "ucpath-hire", "card"), preview.values).some(card => card.id === "hire-setup"));
   assert.deepEqual(visible(blocks(spec, "ucpath-hire", "click"), preview.values), []);
   assert.equal(preview.steps.some(entry => entry.id === "master-results"), false);
-  const switched = walk(spec, {}, { "hire-match": "existing-person", "hire-approval": "existing-person" });
+  const switched = walk(spec, { "dry-run": "true" }, { "hire-match": "existing-person", "hire-approval": "existing-person" });
   assert.equal(switched.values["i9-lookup-result"], "not-required");
   assert.equal(switched.values["i9-route"], "existing");
 });
@@ -220,7 +230,7 @@ it("explains the roster-row and existing-person picks with fictional rows and th
   assert.deepEqual(person.rows[0], { cells: ["Morrow, Bea", "Name needs your confirmation", "10000001"], warningCell: 1 });
   assert.match(person.question.context, /confirm/u);
   assert.equal(person.other, undefined);
-  assert.equal(visible(blocks(spec, "hire-review", "pick"), walk(spec).values).length, 0);
+  assert.equal(visible(blocks(spec, "hire-review", "pick"), walk(spec, { "dry-run": "true" }).values).length, 0);
 });
 
 it("shows each step's system and only the personal fields and sample template of the chosen hire path", async () => {
@@ -229,7 +239,7 @@ it("shows each step's system and only the personal fields and sample template of
   assert.deepEqual(spec.steps.map(entry => entry.system), ["local", "crm", "ucpath", "i9", "ucpath", "i9", "ucpath", "local"]);
   assert.deepEqual(blocks(spec, "ucpath-search", "card").map(card => [card.title, card.mode]),
     [["Smart HR person search", "fill"], ["Smart HR person search results", "read"]]);
-  const existing = walk(spec, { mode: "rehire", "dry-run": "true" }).values, fresh = walk(spec).values;
+  const existing = walk(spec, { mode: "rehire", "dry-run": "true" }).values, fresh = walk(spec, { "dry-run": "true" }).values;
   const personal = blocks(spec, "ucpath-hire", "card").find(card => card.id === "personal-data"); assert.ok(personal);
   assert.equal(visible(personal.rows, existing).length, 0);
   assert.ok(visible(personal.rows, fresh).some(row => row.label === "Legal first name"));
@@ -262,11 +272,11 @@ it("reuses an already-filed transaction in live and dry runs, and stops at an un
   assert.equal(already.values["save-transaction"], "already-present");
   assert.equal(visible(blocks(study, "transaction", "click"), already.values).length, 0);
   const { reviewSpec: hire } = await served("onboarding");
-  const reused = walk(hire, {}, { "hire-create": "already-present" });
+  const reused = walk(simulatedAdmission(hire), {}, { "hire-create": "already-present" });
   assert.equal(reused.values["hire-create"], "already-present");
   assert.equal(visible(blocks(hire, "ucpath-hire", "click"), reused.values).length, 0);
   assert.equal(reused.steps.at(-1)?.id, "master-results");
-  const unknown = walk(hire, {}, { "i9-profile-save": "unconfirmed" });
+  const unknown = walk(simulatedAdmission(hire), {}, { "i9-profile-save": "unconfirmed" });
   assert.equal(unknown.steps.at(-1)?.id, "i9-creation");
   assert.equal(unknown.stop?.value, "unconfirmed");
   assert.match(unknown.stop.then, /does not retry/u);
@@ -289,7 +299,7 @@ it("finishes Onboarding with the master receipt's review outcome, and never pres
   const result = blocks(spec, "master-results", "decision").find(block => block.id === "master-result-new"); assert.ok(result);
   assert.deepEqual(result.outcomes.slice(0, 3).map(outcome => outcome.value), ["applied", "resolve-required", "refused"]);
   for (const value of ["resolve-required", "refused"]) {
-    const reviewed = walk(spec, {}, { "master-result-new": value });
+    const reviewed = walk(simulatedAdmission(spec), {}, { "master-result-new": value });
     assert.equal(reviewed.values["master-result-new"], value);
     assert.match(result.outcomes.find(outcome => outcome.value === value)?.then ?? "", /Master needs review/u);
   }
@@ -319,7 +329,9 @@ it("lists every declared task failure deliberately; only undeclared failures use
     });
     assert.equal(spec.unlistedFailure, "If a run meets anything not listed here, it stops and shows a failure card.");
     for (const mode of id === "onboarding" ? ["new-hire", "rehire"] : [""]) for (const dryRun of ["true", "false"]) {
-      assert.ok(walk(spec, { mode, "dry-run": dryRun }).steps.length > 0);
+      const result = walk(spec, { mode, "dry-run": dryRun });
+      if (mode === "new-hire" && dryRun === "false") assert.equal(result.stop?.value, "launch-held");
+      else assert.ok(result.steps.length > 0);
     }
   }
 });
