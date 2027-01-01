@@ -322,7 +322,10 @@ it.each(['logs', 'data'] as const)('keeps the selected %s view through a day res
   assert(stream);
   const { rows } = stream;
   assert(rows);
-  await act(async () => { rows.reset(); stream.onState({ state: 'connecting' }); });
+  await act(async () => {
+    rows.reset();
+    stream.onState({ state: 'connecting' });
+  });
   assert.ok(panel() === original);
   assert.ok(original.querySelector('[aria-label="Loading logs"]'));
   assert.equal(block.isConnected, false);
