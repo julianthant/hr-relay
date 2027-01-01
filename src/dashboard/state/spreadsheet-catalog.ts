@@ -69,7 +69,6 @@ function startCatalogFetch(library: SpreadsheetLibrary, signal?: AbortSignal) {
   });
   const owner = { result, pending: true, ...demand };
   library.catalogRead = owner;
-  if (library.snapshot.catalogReadFailed) publishLibrary(library, { catalogReadFailed: false });
   return owner;
 }
 
