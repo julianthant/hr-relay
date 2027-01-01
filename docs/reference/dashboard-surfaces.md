@@ -28,7 +28,7 @@ Paths under `app/`, `state/`, `surfaces/` and `kit/` are relative to `src/dashbo
 | Sessions | `surfaces/sessions/session-panel.tsx`, `surfaces/sessions/sessions-view.tsx` | The served day through `createSessionPreviewPort`; the harness supplies `sessionsSampleHarness` |
 | Settings | `surfaces/settings/settings.tsx` | Typed editor, protected authority, readiness, storage, and local preferences |
 | ChatGPT account | `surfaces/settings/general/chatgpt-account.tsx` | `ChatGptAccountContext` with the served account port |
-| Spreadsheets | `surfaces/spreadsheets/design/sheets-v2.tsx` | Served library, revision-bound mapping saves and explicit setup of missing worksheet bindings through `state/spreadsheet-wiring-adapter.ts`; the mock library lives in `tests/support/fixtures/dashboard/spreadsheet-mock-model.ts` |
+| Spreadsheets | `surfaces/spreadsheets/design/sheets-v2.tsx` | Visibility-bound library reads, revision-bound mapping saves and explicit setup of missing worksheet bindings through `state/spreadsheet-wiring-adapter.ts`; the mock library lives in `tests/support/fixtures/dashboard/spreadsheet-mock-model.ts` |
 | Records | `surfaces/spreadsheets/design/daily-records.tsx` | Read-only workflow records, search and exports through `client/queries/daily-records-queries.ts`; the search text stays in memory and never enters the route |
 | Analytics | `surfaces/activity/activity.tsx`, `surfaces/activity/activity-view.tsx` | AP1 population and selected browse through `state/activity-wiring-adapter.ts`; the harness supplies `useActivitySampleReport` |
 | Explorer | `surfaces/explorer/explorer.tsx`, `surfaces/explorer/explorer-spec-view.tsx` | The served review spec, options and source drawer |
@@ -1090,6 +1090,15 @@ neutral defaults and cannot save. Preview compositions supply explicit in-memory
 Origin-wide browser preferences are never read or adopted.
 
 ## Spreadsheets
+
+Spreadsheets pauses unfinished list, catalog and preview reads when the window hides. Leaving Settings or choosing
+another workbook cancels the affected reads. On return, the library requests the current selection once if needed.
+A preview can join a workbook that another action is opening. If that action switches workbooks, the preview resumes
+its own read. Import, mapping confirmation and explicit Retry can finish while the window is hidden.
+
+Search, Settings and the Start workbook picker share a catalog read while any of them still needs it. Start and
+Settings also share the compatibility check. After a catalog error, Search keeps old results unavailable until a
+current read succeeds. A retry can satisfy an unfinished compatibility check only if the workbook versions match.
 
 Spreadsheets lists the served library and workflow outputs. The list supports search, tag filters and pinning. An opened workbook shows one row with the search and the worksheet picker above the grid, and a Columns panel beside it. A read-only workbook, including one with formulas or formatting Relay cannot edit, has Columns in that row instead of the panel. For formulas or formatting, the Columns popover states the reason, and the region around the grid describes it to screen readers. With write access, the popover also points to importing the worksheet as a CSV file, which has neither. Mapping edits use revision-bound saves, and eligible worksheets with matching headers can copy a mapping. The view retains the workbook header while serving the opening, loaded or failed grid.
 In the Columns panel, Tab moves from the worksheet to Email, Legal name, Lived name, Employee ID and Transaction Number.
