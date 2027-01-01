@@ -33,11 +33,22 @@ async function shutdownFixture() {
   const credentials = boundProfileCredentials(f.admission);
   const context = composeSelectedProfileStorage({ machineAdmission: f.machine, admission: f.admission, credentials, clock, hostFacts });
   const inventory = composeProfileClosureInventory({ admission: f.admission, database: context.database, clock, hostFacts });
-  return { f, context, inventory };
+  let stopped = false;
+  const stop = async () => {
+    if (stopped) return;
+    await context.account.close();
+    context.database.close();
+    stopped = true;
+  };
+  const close = async () => {
+    await stop();
+    await f.close();
+  };
+  return { f, context, inventory, stop, close };
 }
 
 it("shutdown waits for evidence publication to remove its temporary hard link and refuses a lasting second link", async () => {
-  const { f, context, inventory } = await shutdownFixture();
+  const { f, context, inventory, close } = await shutdownFixture();
   const bytes = Buffer.from("synthetic evidence");
   const digest = createHash("sha256").update(bytes).digest("hex");
   const path = join(f.admission.artifactRoot, `${digest}.artifact`);
@@ -70,9 +81,7 @@ it("shutdown waits for evidence publication to remove its temporary hard link an
       && error.cause instanceof Error && error.cause.message === "profile-inventory-link-count");
   } finally {
     spy.mockRestore();
-    await context.account.close();
-    context.database.close();
-    await f.close();
+    await close();
   }
 });
 
@@ -115,13 +124,21 @@ it("shuts down after a committed screenshot fails readback while its staging lin
 });
 
 async function checkListedFiles(scenario: string) {
-  const { f, context, inventory } = await shutdownFixture();
+  const { f, inventory, close } = await shutdownFixture();
   const logs = join(f.stateRoot, "logs"), path = join(logs, "boot.jsonl");
   const receipt = () => join(f.stateRoot, `.startup-inspection-${randomUUID()}.tmp`);
-  const targets = scenario === "receipts" ? [{ directory: f.stateRoot, files: [receipt(), receipt()], listings: 0 }]
+  const receipts = scenario === "receipts" || scenario === "staggered" ? [receipt(), receipt()].sort() : [];
+  const late = scenario === "staggered" ? receipts.pop() : undefined;
+  const targets = receipts.length ? [{ directory: f.stateRoot, files: receipts, listings: 0 }]
     : [{ directory: logs, files: [path], listings: 0 }];
   if (scenario === "nested") targets.push({ directory: f.stateRoot, files: [receipt()], listings: 0 });
   const create = (file: string) => writeFileSync(file, "synthetic", { flag: "wx", mode: 0o600 });
+  const stat = fs.lstatSync;
+  const observed = vi.spyOn(fs, "lstatSync").mockImplementation((file, options) => {
+    const info = stat(file, options);
+    if (file === late && info) unlinkSync(file);
+    return info;
+  });
   const list = fs.readdirSync;
   const spy = vi.spyOn(fs, "readdirSync").mockImplementation((...args) => {
     const target = targets.find(({ directory }) => directory === args[0]);
@@ -135,24 +152,26 @@ async function checkListedFiles(scenario: string) {
     return entries;
   });
   try {
-    if (scenario !== "receipts") mkdirSync(logs, { recursive: true, mode: 0o700 });
+    if (late) create(late);
+    if (!receipts.length) mkdirSync(logs, { recursive: true, mode: 0o700 });
     for (const { files } of targets) files.forEach(create);
     if (scenario === "nested") fs.utimesSync(logs, 1, 1);
     syncBuiltinESMExports();
-    if (["receipts", "nested", "removed"].includes(scenario)) await inventory.prepareShutdown();
+    if (["receipts", "staggered", "nested", "removed"].includes(scenario)) await inventory.prepareShutdown();
     else if (scenario === "logout") await assert.rejects(inventory.prepare(), { code: "ENOENT" });
     else if (scenario === "hard-linked") await assert.rejects(inventory.prepareShutdown(), /profile-inventory-path-unsafe/u);
     else await assert.rejects(inventory.prepareShutdown(), /profile-inventory-directory-changed/u);
+    if (late) assert.equal(fs.existsSync(late), false);
     for (const { listings } of targets) assert.equal(listings, scenario === "logout" || scenario === "hard-linked" ? 1 : 2);
   } finally {
+    observed.mockRestore();
     spy.mockRestore();
     syncBuiltinESMExports();
-    await context.account.close();
-    context.database.close();
-    await f.close();
+    await close();
   }
 }
 
+it("shuts down when a second receipt disappears after its first stat", () => checkListedFiles("staggered"));
 it("shuts down when a root receipt and nested boot log disappear after their listings", () => checkListedFiles("nested"));
 it("shuts down when two temporary receipts disappear after the same directory listing", () => checkListedFiles("receipts"));
 it.each(["removed", "repeated", "replaced"])("rechecks a %s boot log during shutdown", checkListedFiles);
@@ -165,7 +184,7 @@ it.skipIf(process.platform === "win32").each([
   ["browsers", "type", "browser"],
   ["logs", "symlink", "other"],
 ])("reports the %s refusal for %s without the entry name", async (folder, check, kind) => {
-  const { f, context, inventory } = await shutdownFixture();
+  const { f, inventory, close } = await shutdownFixture();
   const directory = join(f.stateRoot, folder);
   const path = join(directory, "invented-private-entry.bin");
   const stat = fs.lstatSync;
@@ -193,9 +212,7 @@ it.skipIf(process.platform === "win32").each([
   } finally {
     spy.mockRestore();
     syncBuiltinESMExports();
-    await context.account.close();
-    context.database.close();
-    await f.close();
+    await close();
   }
 });
 
@@ -251,17 +268,6 @@ it.each(["rollback", "second attachment"])("stops after screenshot publication f
 async function abandonedScreenshot(pinned = false) {
   const fixture = await shutdownFixture();
   const { admission } = fixture.f;
-  let stopped = false;
-  const stop = async () => {
-    if (stopped) return;
-    await fixture.context.account.close();
-    fixture.context.database.close();
-    stopped = true;
-  };
-  const close = async () => {
-    await stop();
-    await fixture.f.close();
-  };
   try {
     const writer = createContentAddressedArtifactWriter({ admission });
     const stage = await writer.stageDiagnostic(Buffer.from("abandoned screenshot"), { mediaType: "image/png" }, pinned ? "pinned" : "ordinary");
@@ -275,9 +281,9 @@ async function abandonedScreenshot(pinned = false) {
     const final = join(root, `${ref.sha256}.artifact`);
     const name = fs.readdirSync(root).find(entry => entry.endsWith(".diagnostic.tmp"));
     assert.ok(name);
-    return { ...fixture, root, ref, final, stage: join(root, name), stop, close };
+    return { ...fixture, root, ref, final, stage: join(root, name) };
   } catch (error) {
-    await close();
+    await fixture.close();
     throw error;
   }
 }
@@ -382,7 +388,7 @@ it.each(["old process", "unsupported maintenance"])("keeps both screenshot names
 });
 
 it("stops without maintenance or waiting for another admission's unpublished stream", async () => {
-  const { f, context, inventory } = await shutdownFixture();
+  const { f, inventory, close } = await shutdownFixture();
   const other = f.machine.profiles.admitProfile(f.admission.profileBinding.profileId);
   const stream = new PassThrough();
   const put = createContentAddressedArtifactWriter({ admission: other }).put(stream, { mediaType: "text/plain" });
@@ -400,15 +406,13 @@ it("stops without maintenance or waiting for another admission's unpublished str
       await put;
     } finally {
       other.release();
-      await context.account.close();
-      context.database.close();
-      await f.close();
+      await close();
     }
   }
 });
 
 it("refuses logout while an owned stream survives cancellation", async () => {
-  const { f, context } = await shutdownFixture();
+  const { f, close } = await shutdownFixture();
   const stream = new PassThrough();
   const writer = createContentAddressedArtifactWriter({ admission: f.admission });
   const put = writer.put(stream, { mediaType: "text/plain" });
@@ -421,9 +425,7 @@ it("refuses logout while an owned stream survives cancellation", async () => {
     try {
       await put;
     } finally {
-      await context.account.close();
-      context.database.close();
-      await f.close();
+      await close();
     }
   }
 });
@@ -576,7 +578,7 @@ it("keeps both screenshot names when the logout completion probe rolls back the 
 });
 
 it("lists the artifact root once without opening unrelated files when repair has no candidate", async () => {
-  const { f, context } = await shutdownFixture();
+  const { f, context, close } = await shutdownFixture();
   const { admission } = f;
   const writer = createContentAddressedArtifactWriter({ admission });
   try {
@@ -593,8 +595,6 @@ it("lists the artifact root once without opening unrelated files when repair has
   } finally {
     vi.restoreAllMocks();
     syncBuiltinESMExports();
-    await context.account.close();
-    context.database.close();
-    await f.close();
+    await close();
   }
 });
