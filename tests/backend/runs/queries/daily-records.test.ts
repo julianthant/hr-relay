@@ -14,7 +14,7 @@ const row: DailyRecord = {
   action: null, job: { kind: "employment-record-number", number: "0" }, document: "Emergency Contact · page 1", outcome: "observed-existing",
   queuedAt: IsoInstantSchema.parse("2026-08-04T06:59:00Z"), finishedAt: null, link: { section: "logs", runId },
 };
-const source = {
+const source: Parameters<typeof readDailyRecordsSelection>[0] = {
   today: query.from, coverage: { firstDay: query.from, lastDay: query.from },
   workbooks: [workflowId],
   sourceIdentity: "synthetic-profile", generation: 0, personKey: "f".repeat(64), label: () => "Separations",
@@ -88,4 +88,67 @@ it("aggregates an off-page record once across two pages and refreshes totals for
   expect(next.totals).toMatchObject({ records: 201, identified: 201, distinctPeople: 1 });
   expect(readSelection({ ...source, generation: 1 }, query, [row]).totals.records).toBe(1);
   expect(readSelection(source, { ...query, outcome: "preview" }, rows).totals.records).toBe(0);
+});
+
+it.each([
+  { filters: { workflowIds: ["person-lookup", "separations"] }, missing: { workflow: undefined, outcome: undefined, outcomes: undefined, sort: undefined } },
+  { filters: { workflowIds: ["person-lookup", "separations"], outcomes: ["observed-existing", "preview"], sort: "person-asc" },
+    missing: { workflow: undefined, outcome: undefined } },
+  { filters: { workflow: workflowId, outcome: "observed-existing", sort: "time-asc" }, missing: { workflowIds: undefined, outcomes: undefined } },
+])("gives omitted and undefined filters the same digest while retaining $filters", ({ filters, missing }) => {
+  const omitted = DailyRecordsQuerySchema.parse({ ...query, ...filters });
+  const explicit = DailyRecordsQuerySchema.parse({ ...omitted, ...missing, search: undefined, offset: undefined, selectionDigest: undefined });
+  const first = readSelection(source, omitted, [row]);
+  const second = readSelection(source, explicit, [row]);
+  expect(second.selection).toStrictEqual({ from: query.from, to: query.to, ...filters });
+  expect(second.selectionDigest).toBe(first.selectionDigest);
+  expect(second.selectionDigest).not.toBe(readSelection(source, query, [row]).selectionDigest);
+});
+
+it("combines OR filter groups with AND and gives click order one digest", () => {
+  const selected = DailyRecordsQuerySchema.parse({ ...query, workflowIds: ["separations", "person-lookup"], outcomes: ["pending", "preview"] });
+  const rows: DailyRecord[] = [
+    { ...row, id: "separation-preview", outcome: "preview" },
+    { ...row, id: "lookup-pending", workflowId: WorkflowIdSchema.parse("person-lookup"), outcome: "pending" },
+    { ...row, id: "wrong-result", outcome: "failed" },
+    { ...row, id: "wrong-workflow", workflowId: WorkflowIdSchema.parse("onboarding"), outcome: "pending" },
+  ];
+  const first = readSelection(source, selected, rows);
+  expect(first.rows.map(record => record.id)).toEqual(["lookup-pending", "separation-preview"]);
+  expect(first.totals.records).toBe(2);
+  const reversed = DailyRecordsQuerySchema.parse({ ...selected, workflowIds: selected.workflowIds?.toReversed(), outcomes: selected.outcomes?.toReversed() });
+  expect(readSelection(source, reversed, rows).selectionDigest).toBe(first.selectionDigest);
+  expect(() => readSelection(source, { ...selected, sort: "person-asc", selectionDigest: first.selectionDigest }, rows)).toThrow();
+  expect(() => readSelection(source, { ...selected, outcomes: ["pending", "failed"], selectionDigest: first.selectionDigest }, rows)).toThrow();
+});
+
+it.each([
+  ["person-asc", ["a", "b", "c"]], ["person-desc", ["c", "b", "a"]],
+  ["workflow-asc", ["c", "b", "a"]], ["workflow-desc", ["a", "c", "b"]],
+  ["result-asc", ["b", "c", "a"]], ["result-desc", ["a", "c", "b"]],
+  ["time-asc", ["b", "c", "a"]], ["time-desc", ["a", "c", "b"]],
+])("sorts Records by displayed labels or actual instants for %s", (sort, ids) => {
+  const rows: DailyRecord[] = [
+    { ...row, id: "a", person: { key: FingerprintSchema.parse("a".repeat(64)), label: "Alpha" }, outcome: "pending",
+      queuedAt: IsoInstantSchema.parse("2026-08-03T22:00:00Z") },
+    { ...row, id: "b", person: null, identityRestricted: true, workflowId: WorkflowIdSchema.parse("person-lookup"), outcome: "observed-existing",
+      queuedAt: IsoInstantSchema.parse("2026-08-03T14:00:00-07:00") },
+    { ...row, id: "c", person: { key: FingerprintSchema.parse("a".repeat(64)), label: "Zulu" }, workflowId: WorkflowIdSchema.parse("person-lookup"), outcome: "failed",
+      queuedAt: IsoInstantSchema.parse("2026-08-03T21:30:00Z") },
+  ];
+  const snapshot = { ...source, label: (workflow: string) => workflow === "separations" ? "Zulu workflow" : "Alpha workflow" };
+  expect(readSelection(snapshot, DailyRecordsQuerySchema.parse({ ...query, sort }), rows).rows.map(record => record.id)).toEqual(ids);
+});
+
+it("sorts the full Records selection before paging and uses deterministic ties", () => {
+  const rows = Array.from({ length: 105 }, (_, index) => ({ ...row, id: String(index).padStart(3, "0"),
+    person: { key: FingerprintSchema.parse("a".repeat(64)), label: `Person ${String(104 - index).padStart(3, "0")}` } }));
+  const selection = DailyRecordsQuerySchema.parse({ ...query, sort: "person-asc" });
+  const first = readSelection(source, selection, rows);
+  const next = readSelection(source, { ...selection, offset: 100, selectionDigest: first.selectionDigest }, rows.toReversed());
+  expect(first.rows[0]?.id).toBe("104");
+  expect(first.rows.at(-1)?.id).toBe("005");
+  expect(next.rows.map(record => record.id)).toEqual(["004", "003", "002", "001", "000"]);
+  const ties = rows.map(record => ({ ...record, person: row.person }));
+  expect(readSelection(source, selection, ties.toReversed()).rows.map(record => record.id)).toEqual(ties.slice(0, 100).map(record => record.id));
 });
