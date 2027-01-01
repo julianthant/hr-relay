@@ -108,7 +108,7 @@ export interface SettingsHostProps {
 }
 
 function RereadOnceLoaded() {
-  const settings = useEditableSettings({ actorId: ACTOR, descriptorFingerprint: "d".repeat(64) });
+  const settings = useEditableSettings({ actorId: ACTOR, descriptorFingerprint: BOOTSTRAP.descriptorHash });
   const reload = useRef(settings.reload);
   reload.current = settings.reload;
   useEffect(() => { const timer = setTimeout(() => { reload.current(); }, 600); return () => { clearTimeout(timer); }; }, []);
@@ -126,7 +126,7 @@ export function SettingsHost({ personMotion, server, section, searchTarget, back
   const page = useMemo(() => accountPageStub(account), [account]);
   const settings = <DashboardAccessContext.Provider value={access}><ToastProviderBridge>{save => <SettingsPage
     navigation={{ section, ...(searchTarget === undefined ? {} : { searchTarget }), ...(backToRun === undefined ? {} : { backToRun }), onSection: noop, onClose: noop }}
-    profile={{ actorId: ACTOR, profileName: account?.blank ? "Local operator" : ACCOUNT.name, descriptorFingerprint: "d".repeat(64), accountPage: page,
+    profile={{ actorId: ACTOR, profileName: account?.blank ? "Local operator" : ACCOUNT.name, descriptorFingerprint: BOOTSTRAP.descriptorHash, accountPage: page,
       deleteAccount: { owner: ACTOR, presentation: deleteAccount ?? { state: "unavailable" } } }}
     save={save} appearance={<AppearanceSettings theme="dark" onToggleTheme={noop} />} />}</ToastProviderBridge></DashboardAccessContext.Provider>;
   return <StoryFrame preferences={personMotion ? preferences : undefined}>
