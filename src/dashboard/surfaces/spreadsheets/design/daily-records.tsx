@@ -78,7 +78,7 @@ function RecordExport({ model, changed }: { model: DailyRecordsViewModel; change
   const nothingKept = !loading && !failure && value?.coverage.firstDay === null;
   const unavailable = changed || (!model.query.workflow && exportWorkflows(model).length === 0);
   const reason = changed ? "Finish editing dates" : nothingKept ? emptyRecordsTitle(value, model.today) : unavailable ? loading ? "Wait for records to load" : "No records to export" : readOnly;
-  const trigger = <DropdownMenuTrigger asChild><Button className="ds-menu-trigger" disabled={unavailable || exporting || readOnly !== undefined || nothingKept}
+  const trigger = <DropdownMenuTrigger asChild><Button className="ds-menu-trigger" disabled={exporting || reason !== undefined}
       iconAfter={exporting ? <Spinner /> : <ChevronDown aria-hidden className={dsIcon.md} />}>Export</Button></DropdownMenuTrigger>;
   return <DropdownMenu key={String(unavailable)}>
     <Tooltip content={reason === READ_ONLY_REASONS.sample ? undefined : reason}>
