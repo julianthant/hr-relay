@@ -816,7 +816,6 @@ intent or an explicit reuse link, the receipt binds the original input, cited ch
 answers to the transaction key. It requires exactly one matching observation for the same workflow,
 item, task and proof. Missing or ambiguous evidence stops the receipt. No write attempt is created.
 
-
 When a run settles a committed write as already present, its checkpoint output digest binds the original intent and confirmation publication IDs. The receipt reader follows that citation to recover the original completion kind after descriptor drift. A historical receipt that needs the citation refuses if it is missing or cannot be authenticated.
 
 An omitted transaction step produces no transaction outcome or write evidence. An operator-asserted transaction number remains an assertion. It cannot be promoted into a claim that this automation submitted it.
