@@ -8,7 +8,7 @@ import { ToastProvider, TooltipProvider } from '../../../../../src/dashboard/ds/
 import { DashboardAccessContext } from '../../../../../src/dashboard/state/client-context-model.js';
 import { DashboardClientProvider } from '../../../../../src/dashboard/state/client-context.js';
 import { useLibrarySheets } from '../../../../../src/dashboard/state/search-wiring-adapter.js';
-import { useSpreadsheetWiringAdapter } from '../../../../../src/dashboard/state/spreadsheet-wiring-adapter.js';
+import { useSpreadsheetWiringAdapter, useWorkbookSession } from '../../../../../src/dashboard/state/spreadsheet-wiring-adapter.js';
 import { SheetsV2 } from '../../../../../src/dashboard/surfaces/spreadsheets/design/sheets-v2.js';
 import { disposeHttpRouteHarness, harness } from '../../../../support/helpers/backend/http-route-harness.js';
 
@@ -81,8 +81,15 @@ function PaletteFiles({ client }: { client: DashboardClient }) {
 }
 
 function StartWorkbookDemand() {
-  useSpreadsheetWiringAdapter(true, null, { showCatalog: true, loadList: false });
-  return null;
+  const { compatibility } = useSpreadsheetWiringAdapter(true, null, { showCatalog: true, loadList: false });
+  return createElement('output', { 'aria-label': 'Start catalog' }, compatibility ? 'Ready' : 'Waiting');
+}
+
+function WorkbookActions({ client, ids }: { client: DashboardClient; ids: { first: string; second: string } }) {
+  const adapter = useWorkbookSession(client);
+  return createElement('div', null,
+    createElement('button', { onClick: () => void adapter.open(ids.first) }, 'Open first from action'),
+    createElement('button', { onClick: () => void adapter.open(ids.second) }, 'Open second from action'));
 }
 
 type MountedSheets = (shown: boolean, search?: boolean, start?: boolean) => Promise<void>;
@@ -100,7 +107,8 @@ async function withSpreadsheetView(run: (world: Awaited<ReturnType<typeof visibi
     const children = createElement(DashboardAccessContext.Provider, { value: 'installed' }, createElement(ToastProvider, null,
       createElement(TooltipProvider, null, shown ? createElement(SheetsV2) : null),
       search ? createElement(PaletteFiles, { client: transport.client }) : null,
-      start ? createElement(StartWorkbookDemand) : null));
+      start ? createElement(StartWorkbookDemand) : null,
+      createElement(WorkbookActions, { client: transport.client, ids: { first: transport.first.libraryId, second: transport.second.libraryId } })));
     root.render(createElement(DashboardClientProvider, { client: transport.client, children }));
   });
   try { await run({ ...transport, host, mount, show: visibility.show }); }
@@ -440,4 +448,54 @@ it('forces a new catalog on explicit Retry and keeps that read alive when both v
     await vi.waitFor(() => assert.ok(row(host, 'First fixture.xlsx')));
     assert.equal(sent.filter(entry => entry.path === CATALOG).length, 2);
     assert.equal(button(host, 'Retry') === undefined, true);
+  }));
+
+it('resumes the selected preview when another action replaces its joined open', () =>
+  withSpreadsheetView(async ({ host, sent, first, second, mount, show, hold }) => {
+    await show('visible');
+    await mount(true);
+    await vi.waitFor(() => assert.ok(row(host, first.workbook.name)));
+    const firstPath = `${BASE}/${first.libraryId}`, secondPath = `${BASE}/${second.libraryId}`;
+    const initial = sent.length, older = hold(firstPath);
+    await click(button(host, 'Open first from action'));
+    await click(row(host, first.workbook.name));
+    assert.deepEqual(sent.slice(initial).map(entry => entry.path), [firstPath]);
+    const replacing = hold(secondPath);
+    await click(button(host, 'Open second from action'));
+    older.detach();
+    await older.release();
+    assert.equal(preview(host) === null, true);
+    assert.deepEqual(sent.slice(initial).map(entry => entry.path), [firstPath, secondPath]);
+
+    const fresh = hold(firstPath);
+    replacing.detach();
+    await replacing.release();
+    await vi.waitFor(() => assert.deepEqual(sent.slice(initial).map(entry => entry.path), [firstPath, secondPath, firstPath]));
+    assert.equal(preview(host) === null, true);
+    fresh.detach();
+    await fresh.release();
+    await vi.waitFor(() => assert.match(preview(host)?.textContent ?? '', /First sample row/u));
+    assert.doesNotMatch(host.textContent ?? '', /Second sample row/u);
+    assert.equal(sent.length, initial + 3);
+  }));
+
+const startCatalog = (host: HTMLElement) => host.querySelector('output[aria-label="Start catalog"]')?.textContent;
+
+it.each(['Settings', 'Start'] as const)('shares a pending workbook catalog when %s joins first', first =>
+  withSpreadsheetView(async ({ host, sent, mount, show, hold }) => {
+    await show('visible');
+    const held = hold();
+    await mount(first === 'Settings', false, first === 'Start');
+    await mount(true, false, true);
+    assert.deepEqual(sent.map(entry => entry.path).sort(), catalogReads);
+    assert.equal(startCatalog(host), 'Waiting');
+    const group = sent.filter(entry => entry.path !== `${BASE}/list`);
+    await mount(false, false, true);
+    assert.ok(group.every(entry => entry.signal?.aborted === false));
+    held.detach();
+    await held.release();
+    await vi.waitFor(() => assert.equal(startCatalog(host), 'Ready'));
+    await mount(true, false, true);
+    await vi.waitFor(() => assert.ok(row(host, 'First fixture.xlsx')));
+    assert.deepEqual(sent.filter(entry => entry.path !== `${BASE}/list`), group);
   }));
