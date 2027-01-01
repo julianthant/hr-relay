@@ -125,6 +125,7 @@ function historicalQueueRow(runId: string, latest: "running" | "done") {
   assert.equal(open.getAttribute("aria-pressed"), "true");
   assert.ok(line?.startsWith(`Latest #2 ${latest} · Viewing #1 (interrupted) · `), line);
   assert.ok(line?.includes("The worker could not start"), line);
+  assert.match(row.querySelector("[data-queue-time]")?.getAttribute("data-hover-label") ?? "", /^Added [0-9]/u);
   assert.equal(row.parentElement?.previousElementSibling?.getAttribute("data-queue-band"), latest === "done" ? "finished" : "active");
   assert.equal(document.querySelectorAll("[data-demo-row-id]").length, 1);
   assert.equal(new URLSearchParams(location.search).get("run"), runId);
@@ -142,6 +143,7 @@ it("offers Retry in Queue and Logs when a worker never starts and keeps the firs
   await relay.ends(id, "interrupted");
   await relay.waitFor(() => queue()?.textContent?.includes("The worker could not start") || undefined, "the failed launch");
   await relay.waitFor(() => queue()?.querySelector('button[aria-label="Retry"]:enabled'), "the Queue Retry button");
+  assert.match(queue()?.querySelector("[data-queue-time]")?.getAttribute("data-hover-label") ?? "", /^Added [0-9]/u);
   await relay.show(id);
   const logs = () => document.querySelector('[aria-label="Selected run logs"]');
   await relay.waitFor(() => logs()?.textContent?.includes("The worker could not start") || undefined, "the reason in Logs");

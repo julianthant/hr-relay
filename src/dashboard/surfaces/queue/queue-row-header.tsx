@@ -142,9 +142,12 @@ function StateMark({ row: { surface, batch, itemGroup, state: { nowIso } }, badg
 
 function StartTime({ row: { surface, batch } }: { row: QueueRowProps }) {
   const run = batch ?? surface;
-  return <Tooltip content={`${run.status === "queued" ? "Added" : "Started"} ${formatTimeWithSeconds(run.startedAt)}`}><time data-queue-time className={cn(dsText.meta, "whitespace-nowrap tabular-nums text-[color:var(--ds-fg-muted)]")}>
-    {formatTime(run.startedAt)}
-  </time></Tooltip>;
+  const label = run.status === "queued" || (batch === undefined && surface.failedLaunch) ? "Added" : "Started";
+  return <Tooltip content={`${label} ${formatTimeWithSeconds(run.startedAt)}`}>
+    <time data-queue-time className={cn(dsText.meta, "whitespace-nowrap tabular-nums text-[color:var(--ds-fg-muted)]")}>
+      {formatTime(run.startedAt)}
+    </time>
+  </Tooltip>;
 }
 
 export function RowHeading({ row, derived }: { row: QueueRowProps; derived: RowDerived }) {
