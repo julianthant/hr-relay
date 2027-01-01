@@ -76,7 +76,7 @@ export interface CommandKernel {
   assistantManifest(): z.infer<typeof AssistantActionManifestSchema>;
   execute(input: unknown, parentCommandId?: string): CommandResult;
   executeStart(input: unknown): Promise<CommandResult>;
-  executeRetry(request: RunBasicCommand): Promise<CommandResult>;
+  executeRetry(request: RunBasicCommand, parentCommandId?: string): Promise<CommandResult>;
   executeWorkerPool(input: unknown, planOnly?: boolean): Promise<CommandResult>;
   executeAssistantModelPreference(input: unknown): Promise<CommandResult>;
 }
@@ -307,7 +307,7 @@ export function refuseInterruptedStarts(repositories: AuthorityRepositories, clo
 
 function startCommands(dependencies: CommandKernelDependencies, withCommandSerialization: Serialize) {
   return {
-    async executeStart(input: unknown, intent?: "retry"): Promise<CommandResult> {
+    async executeStart(input: unknown, intent?: "retry", parentCommandId?: string): Promise<CommandResult> {
       const request = intent === "retry" ? parseRetry(input) : StartCommandRequestSchema.parse(input);
       const key = request.family === "start" ? `start:${request.target.startPlanId}` : `retry:${request.target.runId}`;
       if (Buffer.byteLength(JSON.stringify(request)) > 256 * 1024) throw new Error("command-envelope-size-exceeded");
@@ -316,7 +316,7 @@ function startCommands(dependencies: CommandKernelDependencies, withCommandSeria
         const assertEffectCurrent = (): true => { dependencies.assistantRevalidate?.(request); return true; };
         try {
           assertEffectCurrent();
-          const replayed = admitCommand(dependencies, request, undefined, assertEffectCurrent);
+          const replayed = admitCommand(dependencies, request, parentCommandId, assertEffectCurrent);
           if (replayed !== undefined) return replayed;
           admitted = true;
           const { scope, needsOcr } = dependencies.authority.withAuthorityTransaction(repositories => {
@@ -332,9 +332,9 @@ function startCommands(dependencies: CommandKernelDependencies, withCommandSeria
           }
           if (needsOcr) await dependencies.prepareOcrProvider?.(new AbortController().signal);
         } catch (error) {
-          return failCommand(dependencies, error, request, { admitted });
+          return failCommand(dependencies, error, request, { admitted, parentCommandId });
         }
-        return applyCommand(dependencies, request, undefined, assertEffectCurrent);
+        return applyCommand(dependencies, request, parentCommandId, assertEffectCurrent);
       });
     },
   };
@@ -388,7 +388,7 @@ export function createCommandKernel(dependencies: CommandKernelDependencies): Co
       return executeSync(dependencies, request, parentCommandId);
     },
     executeStart: (input: unknown) => executeStart(input),
-    executeRetry: (request: RunBasicCommand) => executeStart(request, "retry"),
+    executeRetry: (request: RunBasicCommand, parentCommandId?: string) => executeStart(request, "retry", parentCommandId),
     executeAssistantModelPreference: (input: unknown) => executePreference(dependencies, input,
       (request, parent, current) => executeSync(dependencies, request, parent, current)),
     ...workerCommands(dependencies, serialize),

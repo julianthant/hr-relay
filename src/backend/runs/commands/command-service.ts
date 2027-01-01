@@ -19,6 +19,7 @@ import {
 } from "../../../rules/commands/commands.js";
 import { parseCommand, safeParseCommand } from "../../../rules/commands/parse-command.js";
 import type { CommandKernel } from "./command-kernel.js";
+import type { RunBasicCommand } from "./run-lifecycle-commands.js";
 import type { RunQueueProjection } from "../projections/run-queue-projection.js";
 import { errorText } from "../lifecycle/support.js";
 import { RunWorkerStartupError, type RunWorkerCapacity } from "./run-worker-capacity.js";
@@ -223,11 +224,7 @@ function submitRequest(context: CommandContext, request: CommandRequest): Comman
     return holdStart(context, request, () => submitStart(context, request, capacity, key));
   }
   if (request.family === "run" && request.type === "retry") {
-    const retry = async () => {
-      const result = await deps.kernel.executeRetry(request);
-      publish(context, request, result);
-      return result;
-    };
+    const retry = () => submitRetry(context, request);
     if (capacity === undefined || key === undefined) return retry();
     return inWorkflowLane(key, async () => completeCapacity(capacity, request, await retry()));
   }
@@ -260,7 +257,13 @@ async function submitStart(context: CommandContext, request: StartRequest,
   return result;
 }
 
-function executeChildren(context: CommandContext, request: BulkRunCommandRequest) {
+async function submitRetry(context: CommandContext, request: RunBasicCommand, parentCommandId?: string) {
+  const result = await context.deps.kernel.executeRetry(request, parentCommandId);
+  publish(context, request, result);
+  return result;
+}
+
+async function executeChildren(context: CommandContext, request: BulkRunCommandRequest) {
   const { deps } = context;
   const results: BulkRunCommandOutcome[] = [];
   const queued = new Map<string, { child: CapacityRequest; result: CommandResult }>(), workflowOfRun = new Map<string, string>();
@@ -269,7 +272,9 @@ function executeChildren(context: CommandContext, request: BulkRunCommandRequest
     const child = deriveBulkChildCommand(request, target);
     let result: CommandResult;
     try {
-      result = executeOne(context, child, request.bulkCommandId);
+      result = child.family === "run" && child.type === "retry"
+        ? await submitRetry(context, child, request.bulkCommandId)
+        : executeOne(context, child, request.bulkCommandId);
       const typed = parseCommand(child);
       const capacity = deps.startWorkerCapacity;
       if (capacity !== undefined && (result.state === "applied" || result.state === "already-applied") && needsWorkerCapacity(typed)) {
@@ -286,7 +291,7 @@ function executeChildren(context: CommandContext, request: BulkRunCommandRequest
   return { results, queued, workflowOfRun };
 }
 
-type BulkChildren = ReturnType<typeof executeChildren>;
+type BulkChildren = Awaited<ReturnType<typeof executeChildren>>;
 
 function queueCapacity(capacity: RunWorkerCapacity, typed: CapacityRequest, result: CommandResult,
   { workflowOfRun, queued, runId }: Pick<BulkChildren, "workflowOfRun" | "queued"> & { runId: string }) {
@@ -365,7 +370,7 @@ async function executeBulk(context: CommandContext, input: unknown): Promise<Bul
     });
   }
 
-  return completeBulk(context, request, executeChildren(context, request));
+  return completeBulk(context, request, await executeChildren(context, request));
 }
 
 export function createDashboardCommandService(deps: DashboardCommandServiceDeps): DashboardCommandService {
