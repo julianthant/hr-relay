@@ -173,8 +173,9 @@ terminal dependency record for the displayed run accounts for it. After a record
 Logs marks later categories and later members of the failed category with no recorded activity
 as Not reached, including gaps before later recorded activity. On ended runs, Logs shows an open
 step or unresolved wait with incomplete evidence as Partly recorded or Not recorded. Logs uses the
-selected attempt's activity to place those labels
-and keeps earlier attempts in the feed. Recorded and replayed outcomes keep their status.
+selected attempt's activity to place those labels. Gates from earlier attempts stay in the feed
+with their links and recorded outcomes. Only the selected attempt's gate events establish a current
+wait or approval. Recorded and replayed outcomes keep their status.
 A finished dry run can label an exact substep Previewed or Already present when its served preview
 establishes that result. Missing or conflicting preview evidence cannot establish a save. A blocked run whose served `parked-write` section has no answer shows the step of that write
 as Parked, whatever its submission recorded. That step is the current step. Its open substep for the write

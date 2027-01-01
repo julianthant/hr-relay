@@ -47,6 +47,16 @@ function isUnfinishedEvent(event: TimelineEvent, detail: RunDetailWire): boolean
     && (member.nodeId === nodeId || member.additionalNodeIds?.includes(nodeId))) === true;
 }
 
+function eventMessage(event: TimelineEvent, detail: RunDetailWire, label: string, word: string): string {
+  if (event.state === "blocked" && requireNative(event.native).attempt < detail.header.attempt) {
+    return `${label} · Wait recorded in an earlier attempt`;
+  }
+  const category = detail.timeline.steps?.find(step => step.key === event.categoryKey);
+  const reason = event.notRun.state === "present" ? event.notRun.reason : undefined;
+  const message = skippedMessage(event, category, word);
+  return reason === "condition-false" || reason === "branch-not-selected" ? `${label} · ${message}` : message;
+}
+
 function eventEntry(event: TimelineEvent, detail: RunDetailWire, time: string, label: string): LogEntry | undefined {
   if (event.state === "pending") return undefined;
   const id = event.noteId, word = EVENT_STATE_WORD[event.state];
@@ -59,10 +69,7 @@ function eventEntry(event: TimelineEvent, detail: RunDetailWire, time: string, l
   if (event.state === "done" || event.state === "active" || event.state === "failed") {
     return { kind: "note", id, time, message: `${label} · ${word}`, state: event.state, ...(event.state === "failed" ? { tone: "danger" } : {}) };
   }
-  const category = detail.timeline.steps?.find(step => step.key === event.categoryKey);
-  const reason = event.notRun.state === "present" ? event.notRun.reason : undefined;
-  const message = skippedMessage(event, category, word);
-  return { kind: "note", id, time, message: reason === "condition-false" || reason === "branch-not-selected" ? `${label} · ${message}` : message };
+  return { kind: "note", id, time, message: eventMessage(event, detail, label, word) };
 }
 
 function parkedEvent({ detail, sections }: RunLogSnapshot): TimelineEvent | undefined {

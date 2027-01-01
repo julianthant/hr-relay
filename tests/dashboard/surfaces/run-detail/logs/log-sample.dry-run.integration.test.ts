@@ -47,9 +47,34 @@ async function checkCancelledGate(relay: Awaited<ReturnType<typeof world.open>>,
   assert.deepEqual([after.timeline, after.outcome], [before.timeline, before.outcome]);
 }
 
+async function checkRetainedGate(relay: Awaited<ReturnType<typeof world.open>>, runId: string, resolved: boolean) {
+  const before = await relay.client.runDetail(runId);
+  assert.equal(before.header.attempt, 2);
+  assert.equal(before.header.status, "cancelled");
+  const prior = before.timeline.events.filter(event => event.native?.nodeId === "identity-approval");
+  assert.deepEqual(prior.map(event => [event.native?.attempt, event.state]), resolved ? [[1, "blocked"], [1, "done"]] : [[1, "blocked"]]);
+  const gate = before.timeline.steps?.find(step => step.key === "identity-review");
+  assert.equal(gate?.members.find(member => member.nodeId === "identity-approval")?.state, "pending");
+  await relay.show(runId);
+  await relay.press(() => logs()?.querySelector("header") ?? null, /^View logs$/u);
+  const approval = await relay.waitFor(() => timelineStep("Approve identity"), "the prior attempt's identity gate");
+  assert.match(approval.ariaLabel ?? "", / · Upcoming/u);
+  assert.equal(approval.getAttribute("aria-current"), null);
+  assert.ok(approval instanceof HTMLButtonElement, "the historical gate retains its feed link");
+  await act(async () => approval.focus());
+  const steps = await relay.waitFor(() => stepRows("Approve identity"), "the untouched identity review substeps");
+  assert.match(steps.textContent ?? "", /Identity ApprovalUpcoming/u);
+  const text = feed()?.textContent ?? "";
+  assert.match(text, /Identity approval · Wait recorded in an earlier attempt/u);
+  assert.equal(/Identity approval · Done/u.test(text), resolved);
+  assert.doesNotMatch(text, /Waiting|Identity approval · Partly recorded/u);
+  const after = await relay.client.runDetail(runId);
+  assert.deepEqual([after.timeline, after.outcome], [before.timeline, before.outcome]);
+}
+
 it("shows the saved start without a finish on the ended run and preserves recorded outcomes", async () => {
   const { endedLogsJourney } = await import("../../../../support/fixtures/dashboard/ended-logs-journey.js");
-  const { runs, gateRunId, prepare } = endedLogsJourney();
+  const { runs, gateRuns, prepare } = endedLogsJourney();
   const relay = await world.open(undefined, undefined, prepare);
   assert.equal((await relay.client.readProfileSession()).state, "active");
   for (const { runId, explicit } of runs) {
@@ -69,7 +94,10 @@ it("shows the saved start without a finish on the ended run and preserves record
     const after = await relay.client.runDetail(runId);
     assert.deepEqual([after.timeline, after.outcome], [before.timeline, before.outcome]);
   }
-  await checkCancelledGate(relay, gateRunId);
+  for (const { history, runId } of gateRuns) {
+    if (history === "current") await checkCancelledGate(relay, runId);
+    else await checkRetainedGate(relay, runId, history === "prior-resolved");
+  }
   assert.equal(relay.stored.writeIntents(), 0);
   assert.deepEqual(relay.stored.writeAttempts(), []);
 }, 180_000);
