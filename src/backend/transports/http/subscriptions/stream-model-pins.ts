@@ -89,7 +89,11 @@ export function panelFence(owners: TopicOwners["owners"], run: StreamOutbox["run
 }
 
 function openPin(model: ReadModel, pin: Pinned, signal: AbortSignal, queue?: QueueInput) {
-  return model.open(pin.key, signal, queue, { onIssued: request => { pin.openRequest = request; } });
+  return model.open(pin.key, signal, queue, {
+    onIssued: request => { pin.openRequest = request; },
+    minimum: () => pin.openingPosition === undefined || pin.openRequest === undefined
+      ? undefined : { request: pin.openRequest, position: pin.openingPosition },
+  });
 }
 
 export type OpeningBaseline = {

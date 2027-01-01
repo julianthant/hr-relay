@@ -629,8 +629,10 @@ When a Duo lease expires, subscribers to the same Queue day share one pending re
 for its acknowledgement even if the lease expires during opening and the worker revision stays fixed.
 A panel update waits for the frame that acknowledges the refreshed facts. When worker facts advance
 during the opening handoff, the panel takes the first body acknowledged by its new pin. Once a pin
-has its baseline, an unchanged body adds no envelope. Panel recovery checks both the panel position
-and its acknowledged request. The recovery open carries the minimum position to the model worker.
+has its baseline, an unchanged body adds no envelope. An opening panel pin sends the cached panel's
+sequence as its minimum position. When the host has no panel, it sends the model position observed
+before the opening read. Panel recovery checks both the panel position and its acknowledged request.
+The recovery open carries the minimum position to the model worker.
 If the cached panel was built before that position, the worker renders it again even while another
 subscriber holds a pin. This can complete recovery without another commit. If worker facts change
 while a recovery read waits, that same read waits for a body that reflects the newer facts.
