@@ -16,6 +16,7 @@ const nameCard = () => document.querySelector<HTMLFormElement>(`form[aria-label=
 
 it("shows both names when the spreadsheet disagrees and files nothing until the operator continues", async () => {
   const relay = await world.open();
+  relay.ucpath.startWithNoTransactions();
   const roster = await relay.importSpreadsheet({ name: "Separations roster", sheet: "People", fields: ["fullName", "eid"], rows: [[SHEET_NAME, COMPOSITION_EID]] });
   const runId = await relay.start(separationsDescriptor.id, { documentNumber: COMPOSITION_DOCUMENT }, {
     workbookReferences: [{ ...roster, typeId: REFERENCE_CHECK_ID }], stepOmissions: [KRONOS_DONE_BY_HAND],
@@ -32,5 +33,5 @@ it("shows both names when the spreadsheet disagrees and files nothing until the 
   await relay.press(nameCard, /^Continue anyway$/u);
   await relay.ends(runId, "done");
   assert.deepEqual(relay.stored.gateAnswers(runId), [{ gateId: "reference-field-review-document", answer: { decision: "continue" } }]);
-  assert.deepEqual(relay.stored.writes().map(write => write.status), ["committed", "committed", "committed"]);
+  assert.deepEqual(relay.stored.writes().map(write => write.status), ["observed-present", "committed", "committed"]);
 }, 180_000);

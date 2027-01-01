@@ -1,4 +1,5 @@
 import { ucpathPendingSweepVerdict } from "../termination-verdict.js";
+import { ERROR_CATALOG } from "../../../../models/failures/error-catalog.js";
 import { assertMintedMutationCapability } from "../../../../workflow-kit/mutation-capability.js";
 import { UiActionProofSchema } from "../../../../models/ui/driver.js";
 import type { MutationCapability, UiActionProof } from "../../../../models/ui/driver.js";
@@ -9,21 +10,19 @@ import {
   UCPATH_SMART_HR_TERMINATION_STAGED,
   UcpathCommitRefusedError,
   UcpathPendingSweepStagingSchema,
-  isUcpathTerminationInProgress,
 } from "../../../../models/ui/ucpath-smart-hr-termination.js";
 import type { UcpathSmartHrFakeWorld } from "./smart-hr-fake.js";
 
-export function worldPendingIds(world: UcpathSmartHrFakeWorld) {
-  return world.rows.filter(isUcpathTerminationInProgress).map(row => row.transactionId);
-}
+const REVIEW_PENDING = ERROR_CATALOG.PENDING_TERMINATIONS.text;
 
 export function worldSweep(world: UcpathSmartHrFakeWorld, half: string, observedAt: () => string):
   Pick<UcpathStoreDriver, "stagePendingTerminationSweep"> {
   return {
     async stagePendingTerminationSweep(input) {
+      if (world.hypotheticalPendingGridIds === undefined) throw new Error(REVIEW_PENDING);
       const verdict = ucpathPendingSweepVerdict(input, {
         state: "read", emplId: world.emplId, rows: world.rows, scannedRowCount: world.rows.length,
-        observedAt: input.observedSet.observedAt, pendingGridIds: worldPendingIds(world),
+        observedAt: input.observedSet.observedAt, pendingGridIds: [...world.hypotheticalPendingGridIds],
         ...(world.employmentRecordsReadable ? { employmentRecords: world.employmentRecords } : {}),
       });
       if (verdict.state !== "absent") {
@@ -56,6 +55,9 @@ export function worldCommit(world: UcpathSmartHrFakeWorld, half: string):
   return {
     async commit(id, capability: MutationCapability): Promise<UiActionProof> {
       assertMintedMutationCapability(capability);
+      if (id === UCPATH_SMART_HR_DELETE_SELECTED_BUTTON && world.hypotheticalPendingGridIds === undefined) {
+        throw new Error(REVIEW_PENDING);
+      }
       world.lastCapability = capability;
       if (id !== UCPATH_SMART_HR_SAVE_AND_SUBMIT_BUTTON
         && id !== UCPATH_SMART_HR_DELETE_SELECTED_BUTTON) {
@@ -74,6 +76,8 @@ export function worldCommit(world: UcpathSmartHrFakeWorld, half: string):
         const selectedIds = new Set(selected);
         world.rows = world.rows.filter((row) => !selectedIds.has(row.transactionId));
         world.employmentRecords = world.employmentRecords.filter(({ transactionId }) => !selectedIds.has(transactionId));
+        delete world.hypotheticalPendingGridIds;
+        delete world.stagedSweepTransactionIds;
       } else {
         const staged = world.staged;
         if (staged === undefined) {

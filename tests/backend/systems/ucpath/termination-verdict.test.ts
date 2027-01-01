@@ -164,14 +164,15 @@ describe("ucpath termination verdicts", () => {
         })],
       }),
     );
+  });
 
+  it("proves a hypothetical sweep preflight when independently identified grid rows match the exact job", () => {
     const pending = row();
-    const identified = scan([pending], [record()]);
-    const dirty = ucpathPendingSweepVerdict(
+    const preflight = ucpathPendingSweepVerdict(
       { ...SWEEP_TARGET, filing: { ...TARGET, effectiveDate: "06/12/2026" }, observedSet: { ...EMPTY_SET, eligible: [pending] } },
-      { ...identified, pendingGridIds: [pending.transactionId] },
+      { ...scan([pending], [record()]), pendingGridIds: [pending.transactionId] },
     );
-    assert.equal(dirty.state, "absent");
+    assert.equal(preflight.state, "absent");
   });
 
   it.each(["HIR", "Hire", "REH", "Rehire", "XFR", "Transfer"])("recognizes %s as unrelated but holds unfamiliar pending labels", action => {

@@ -857,6 +857,10 @@ Relay leaves every checkbox untouched and refuses Delete Selected. An empty elig
 proceed only when no unclassified pending action remains. Existing sweep receipts still require selected IDs to be absent and protected rows
 unchanged. An empty set has a different key from a later nonempty set.
 
+The default synthetic driver follows the same refusal. Model tests supply independent grid IDs to
+exercise hypothetical preflight evidence. Tests for historical deletion receipts and filing recovery
+supply explicit grid evidence to exercise the historical deletion contract.
+
 Before Kuali finalization, `ucpath/verify-termination-filing-present` always re-runs and finds exactly the receipt's stable T ID with matching EID, date, name, action, admissible status, employment record, position and both comments. Missing or changed filing stops before Kuali staging. It does not re-file as repair and does not promote an asserted receipt into controlled-filing evidence.
 
 ### Kuali saved-effect proof

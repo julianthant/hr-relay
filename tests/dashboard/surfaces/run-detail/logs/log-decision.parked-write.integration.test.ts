@@ -9,7 +9,7 @@ import { sourceFixture, submittedPage } from "../../../../support/fixtures/ocr/s
 import { PDFDocument } from "@cantoo/pdf-lib";
 import { act } from "react";
 import { afterEach, describe, it, vi } from "vitest";
-import { UCPATH_SMART_HR_DELETE_SELECTED_BUTTON, UCPATH_SMART_HR_SAVE_AND_SUBMIT_BUTTON } from "../../../../../src/models/ui/ucpath-smart-hr-termination.js";
+import { UCPATH_SMART_HR_SAVE_AND_SUBMIT_BUTTON } from "../../../../../src/models/ui/ucpath-smart-hr-termination.js";
 import { scaledMs } from "../../../../support/time-scale.js";
 import { buttonsIn, createRunJourneyWorld } from "../../../../support/helpers/dashboard/run-journey-world.js";
 import { separationsDescriptor } from "../../../../support/helpers/registered-workflows.js";
@@ -18,7 +18,7 @@ import type { LostSubmit } from "../../../../support/helpers/separations-journey
 import { KRONOS_DONE_BY_HAND } from "../../../../support/helpers/separations-session-drivers.js";
 
 const TITLE = "Did the termination save in UCPath?";
-const FILED_ONCE = [UCPATH_SMART_HR_DELETE_SELECTED_BUTTON, UCPATH_SMART_HR_SAVE_AND_SUBMIT_BUTTON].map(String);
+const FILED_ONCE = [String(UCPATH_SMART_HR_SAVE_AND_SUBMIT_BUTTON)];
 const world = createRunJourneyWorld();
 afterEach(world.cleanup, 60_000);
 
@@ -32,6 +32,7 @@ const stagesShown = (state: string) => [...document.querySelectorAll(`nav[aria-l
 
 async function runWithLostSubmit(lost: LostSubmit) {
   const relay = await world.open();
+  relay.ucpath.startWithNoTransactions();
   relay.ucpath.loseNextSubmit(lost);
   const runId = await relay.start(separationsDescriptor.id, { documentNumber: COMPOSITION_DOCUMENT }, {
     stepOmissions: [KRONOS_DONE_BY_HAND],
@@ -141,7 +142,7 @@ describe("a termination whose Submit did not confirm", () => {
     await relay.waitFor(() => stagesShown("parked").length === 0 || undefined, "the answered save to leave Parked");
     assert.deepEqual(relay.ucpath.clicks(), FILED_ONCE);
     assert.deepEqual(relay.ucpath.transactions(), [COMPOSITION_RECEIPT]);
-    assert.deepEqual(relay.stored.writes().map(write => [write.status, write.tries]), [["committed", 1], ["committed", 1], ["committed", 1]]);
+    assert.deepEqual(relay.stored.writes().map(write => [write.status, write.tries]), [["observed-present", 1], ["committed", 1], ["committed", 1]]);
   }, 180_000);
 
   it("files once more after the operator says it did not save", async () => {

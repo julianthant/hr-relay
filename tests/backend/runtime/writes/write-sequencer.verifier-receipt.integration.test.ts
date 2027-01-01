@@ -45,11 +45,13 @@ it("parks after one click when the verifier finds a different receipt from the c
 });
 
 it("publishes the verifier's later observation of the same cleared pending set", async () => {
-  const rows = [createDeterministicUcpathDriverRow(COMPOSITION_EID).transactionRow({ displayedName: COMPOSITION_UCPATH_NAME })];
+  const pending = createDeterministicUcpathDriverRow(COMPOSITION_EID).transactionRow({ displayedName: COMPOSITION_UCPATH_NAME });
+  const rows = [pending];
   const h = await compositionHarness({ rows, employmentRecords: rows.map(row => ({
     transactionId: row.transactionId, emplRecord: "0", positionNumber: "40012345",
   })) });
   try {
+    h.ucpath.hypotheticalPendingGridIds = [pending.transactionId];
     const { run, claim } = compositionClaimRunning(h.database, h.clock);
     const now = h.clock.now.bind(h.clock);
     const scans: string[] = [];
