@@ -101,7 +101,7 @@ it("keeps the served search rows after a dropped next page and recovers once wit
   assert.ok(document.activeElement === field);
   await relay.waitFor(() => runRows()[SEARCH_PAGE_SIZE] ?? null, "the recovered Search page");
   assert.deepEqual(runKeys(), keys);
-  assert.match(runRows().at(-1)?.textContent ?? "", /^Synthetic search run 21\b/u);
+  assert.equal(runRows().at(-1)?.querySelector(".search-palette-row-label")?.textContent, "Synthetic search run 21");
   assert.ok(!failure() && !retry(), "the failure clears once the recovered rows are shown");
   const [first, dropped, retried] = traffic.reads;
   assert.equal(first?.get("cursor"), null);
