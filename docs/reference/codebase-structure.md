@@ -325,6 +325,9 @@ Paths in this table are relative to `src/backend/`.
 
 ### Dashboard and shared packages
 
+`dashboard/lib/visible-read.ts` waits for a visible document and releases the wait when the caller
+cancels its read. The notification target and run destination use the same click signal.
+
 | Path | Ownership |
 | --- | --- |
 | `src/cli.ts` | CLI entrypoint. |
@@ -706,7 +709,9 @@ the Hire and roster review suites select the synthetic I-9 launch contract.
 `tests/support/helpers/backend/dashboard-journey-process.ts` starts the real backend over a
 temporary store and uses `tests/support/helpers/backend/onboarding-journey-preload.mjs` to load
 the synthetic contract for those journeys, their read lanes and their fixture worker.
-The journey reads the stored runs, answers and write intents.
+The journey reads the stored runs, answers, notification status and write intents. A fixture can seed
+the temporary store before the child opens it, as `tests/support/fixtures/dashboard/notification-journey.ts`
+does for a historical notification destination.
 `tests/support/helpers/backend/journey-worker-controls.ts` holds a search or a Duo sign-in open and starts a worker with Duo not set up.
 One journey file runs at a time, because each one starts a dashboard with its own workers.
 `tests/support/helpers/dashboard/journey-requests.ts` starts its runs and imports its spreadsheets over HTTP. `tests/support/helpers/onboarding-journey-sessions.ts`

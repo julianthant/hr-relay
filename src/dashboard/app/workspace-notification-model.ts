@@ -1,13 +1,13 @@
 import { useCallback, useRef, useState, type RefObject } from "react";
 import { BulkRunCommandResponseSchema } from "../../rules/commands/commands.js";
 import { RunIdSchema } from "../../rules/identity/ids.js";
-import type { NoticeNavigation } from "../state/inbox-control.js";
+import type { NoticeAttempt } from "../state/inbox-control.js";
 import type { NotificationDestination } from "../surfaces/notifications/notifications-view-model.js";
 import type { QueueSurfaceWire } from "../surfaces/queue/queue-model.js";
 import { DASHBOARD_MAIN_REGION_ID } from "../surfaces/settings/settings-model.js";
 import type { StatusBucket } from "../surfaces/shell/shell-model.js";
 import { BULK_VERB_LABEL, type BulkBatchOutcome } from "./commands/bulk-dispatch.js";
-import { notificationTargetUnavailable, resolveRunNavigation } from "./navigation/run-navigation.js";
+import { notificationRunReads, notificationTargetUnavailable, resolveRunNavigation } from "./navigation/run-navigation.js";
 import { routeWithoutTakeovers, type AppRouteState } from "./navigation/url-state.js";
 import type { RouteSetter } from "./navigation/view-route-model.js";
 import { storedRunWorkflowSource } from "./workflow-sources.js";
@@ -22,7 +22,7 @@ import { workflowUnavailableText } from "./workspace-workflow-model.js";
 
 type Opened = () => void;
 type Refused = (message: string) => void;
-type OpenIntent = Readonly<{ opened: Opened; refused: Refused; current: () => boolean; cancel: (() => void) | undefined }>;
+type OpenIntent = Readonly<{ opened: Opened; refused: Refused; current: () => boolean; cancel: (() => void) | undefined; signal: AbortSignal | undefined }>;
 type BulkDestination = Extract<NotificationDestination, { kind: "bulk-result" }>;
 type RunDestination = Exclude<NotificationDestination, BulkDestination | { kind: "command-result" | "local-command-result" | "local-bulk-result" | "settings" | "none" | "preview-run" }>;
 type NotificationInput = Readonly<{ commandScope: WorkspaceScope; commands: WorkspaceCommands; catalog: WorkspaceCatalog; dayView: WorkspaceDay; rows: WorkspaceRows;
@@ -75,7 +75,7 @@ function useNavigationContext({ catalog: { dataSources, workflows }, dayView: { 
 function useRunDestination(input: NotificationInput, context: ReturnType<typeof useNavigationContext>) {
   const { onFilter, routeRef, setRoute, launch: { controller: { setOpen: setLaunchOpen } }, navigation: { leaveSettings } } = input;
   const { client, scope, currentScope } = input.commandScope, resolveRun = input.catalog.harness?.resolveRun;
-  return useCallback((destination: RunDestination, { opened, refused, current, cancel }: OpenIntent): void => {
+  return useCallback((destination: RunDestination, { opened, refused, current, cancel, signal }: OpenIntent): void => {
     const { day, rows, canOpenRegisteredWorkflow } = context.current;
     const row = (destination.kind === "run" || destination.kind === "failure") && destination.day === day
       ? rows.find(item => item.runId === destination.runId) : undefined;
@@ -92,7 +92,8 @@ function useRunDestination(input: NotificationInput, context: ReturnType<typeof 
     openResolvedRun({
       resolve: () => resolveRun !== undefined
         ? resolveRun(destination, origin, { client, ...context.current })
-        : resolveRunNavigation(client, destination, origin, (id, run) => context.current.canOpenRegisteredWorkflow(id, run)),
+        : resolveRunNavigation(signal === undefined ? client : notificationRunReads(client, signal),
+          destination, origin, (id, run) => context.current.canOpenRegisteredWorkflow(id, run)),
       current: active,
       open: result => {
         if (result.state === "refused") {
@@ -117,10 +118,13 @@ export function useNotificationOpening(input: NotificationInput, review: ReturnT
   const context = useNavigationContext(input);
   const openRun = useRunDestination(input, context);
   const requests = useRef(0);
-  return useCallback((requested: NotificationDestination, opened: Opened, refused: Refused, attempt?: Pick<NoticeNavigation, "current" | "ignored">): void => {
+  const cancelPrevious = useRef<(() => void) | undefined>(undefined);
+  return useCallback((requested: NotificationDestination, opened: Opened, refused: Refused, attempt?: NoticeAttempt): void => {
     const request = ++requests.current, origin = routeRef.current, historyRevision = popstateRevision.current;
-    const cancel = attempt?.ignored;
-    const current = () => (attempt === undefined || attempt.current()) && requests.current === request && routeRef.current === origin
+    const cancel = attempt?.ignored, signal = attempt?.signal;
+    if (cancelPrevious.current !== cancel) cancelPrevious.current?.();
+    cancelPrevious.current = cancel;
+    const current = () => (attempt === undefined || !attempt.signal.aborted && attempt.current()) && requests.current === request && routeRef.current === origin
       && popstateRevision.current === historyRevision;
     const destination = commandResultRun(requested);
     if (destination === undefined) { refused(notificationTargetUnavailable()); return; }
@@ -128,7 +132,7 @@ export function useNotificationOpening(input: NotificationInput, review: ReturnT
       case "local-command-result": {
         const entry = commandResults.find(result => result.id === destination.id);
         if (entry === undefined) { opened(); return; }
-        openRun({ kind: "run", runId: RunIdSchema.parse(entry.targetRunId), day: entry.partitionDay }, { current, refused, cancel, opened: () => {
+        openRun({ kind: "run", runId: RunIdSchema.parse(entry.targetRunId), day: entry.partitionDay }, { current, refused, cancel, signal, opened: () => {
           consumeResult(entry.id);
           opened();
         } });
@@ -156,7 +160,7 @@ export function useNotificationOpening(input: NotificationInput, review: ReturnT
         }
         return;
       }
-      default: openRun(destination, { opened, refused, current, cancel });
+      default: openRun(destination, { opened, refused, current, cancel, signal });
     }
   }, [openRun, context, commandResults, consumeResult, review, leaveSettings, routeRef, setRoute, popstateRevision]);
 }

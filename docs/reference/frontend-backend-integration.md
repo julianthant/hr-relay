@@ -744,6 +744,11 @@ destination and each collection operation. HTTP serves those strings directly. T
 decodes only candidates and diagnostics. Stream refreshes decode only the inbox. During a rebuild, reads wait for a live view until their deadline and report
 `DASHBOARD_READ_MODEL_UNAVAILABLE` if the view stays unavailable.
 
+Opening a notice owns one destination read through target lookup, day verification, and the
+required run detail. Closing the panel, replacing the click, or navigating elsewhere cancels its
+pending requests. While the window is hidden, the active click waits before sending a new read or
+retrying a busy day request. Relay marks the notice read only after the verified destination opens.
+
 The stream hands off the inbox in a separate actor-keyed `notification-list` row with the same
 list as `GET /api/v1/notifications`. Inbox refreshes carry that row independently of the queue
 when read state, membership, snooze expiry or display evidence changes. Display context is reused

@@ -1,4 +1,5 @@
 import type { NotificationTarget } from "../../models/notifications/notification-target.js";
+import { waitForVisibleRead } from "../lib/visible-read.js";
 import type { CommandOutcome } from "../app/commands/command-executor.js";
 import type { DashboardCommandBinding } from "../app/dashboard-app-model.js";
 import type { NotificationDestination, NotificationItem } from "../surfaces/notifications/notifications-view-model.js";
@@ -78,15 +79,15 @@ export async function readAllNotices(session: InboxSession): Promise<void> {
   });
 }
 
-export interface NoticeNavigation {
-  readonly navigate: (target: NotificationDestination, opened: () => void, refused: (message: string) => void, attempt: Pick<NoticeNavigation, "current" | "ignored">) => void;
-  readonly current: () => boolean;
-  readonly ignored: () => void;
+export type NoticeAttempt = Readonly<{ current: () => boolean; ignored: () => void; signal: AbortSignal }>;
+
+export interface NoticeNavigation extends NoticeAttempt {
+  readonly navigate: (target: NotificationDestination, opened: () => void, refused: (message: string) => void, attempt: NoticeAttempt) => void;
   readonly opened: () => void;
   readonly refused: (message: string) => void;
 }
 
-function openTarget(session: InboxSession, item: NotificationItem, target: NotificationTarget, { navigate, opened, refused, current, ignored }: NoticeNavigation): void {
+function openTarget(session: InboxSession, item: NotificationItem, target: NotificationTarget, { navigate, opened, refused, current, ignored, signal }: NoticeNavigation): void {
   if (!current()) {
     ignored();
     return;
@@ -109,7 +110,7 @@ function openTarget(session: InboxSession, item: NotificationItem, target: Notif
     }
     opened();
     if (row.kind !== "backfill-gap" && !item.read) void readNotice(session, item.id);
-  }, refused, { current, ignored });
+  }, refused, { current, ignored, signal });
 }
 
 function currentNotice(session: InboxSession, item: NotificationItem): boolean {
@@ -128,9 +129,16 @@ export function openNotice(session: InboxSession, item: NotificationItem, naviga
     navigation.ignored();
     return;
   }
-  void session.request.client.notificationTarget(item.id).then(target => openTarget(session, item, target, { ...navigation, current }))
-    .catch(() => {
-      if (current()) navigation.refused(inboxMessage("NOTIFICATION_TARGET_UNAVAILABLE"));
-      else navigation.ignored();
-    });
+  const { signal } = navigation;
+  const resolve = async () => {
+    await waitForVisibleRead(signal);
+    if (!current()) return navigation.ignored();
+    const target = await session.request.client.notificationTarget(item.id, signal);
+    await waitForVisibleRead(signal);
+    openTarget(session, item, target, { ...navigation, current });
+  };
+  void resolve().catch(() => {
+    if (current() && !signal.aborted) navigation.refused(inboxMessage("NOTIFICATION_TARGET_UNAVAILABLE"));
+    else navigation.ignored();
+  });
 }

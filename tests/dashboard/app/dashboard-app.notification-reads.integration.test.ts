@@ -112,8 +112,9 @@ it("cancels closed or superseded notification reads and resumes a visible run on
   const earlierRequest = await relay.waitFor(() => earlier.request, "the resumed real run detail");
   const view = encodeURIComponent(JSON.stringify({ workflow: "separations" }));
   await act(async () => {
-    window.history.replaceState(null, "", `/?day=${systemClock.todayLocal()}&view=${view}`);
-    window.dispatchEvent(new PopStateEvent("popstate"));
+    const state = window.history.state;
+    window.history.replaceState(state, "", `/?day=${systemClock.todayLocal()}&view=${view}`);
+    window.dispatchEvent(new PopStateEvent("popstate", { state }));
   });
   assert.equal(earlierRequest.signal?.aborted, true);
   await act(async () => {
@@ -124,7 +125,10 @@ it("cancels closed or superseded notification reads and resumes a visible run on
   unread();
 
   if (!panel()) await bell();
+  await show("hidden");
   await notice();
+  assert.equal(reads.count(target), 2);
+  await show("visible");
   await relay.waitFor(() => selected() === runId || undefined, "the verified run route");
   await relay.waitFor(() => relay.stored.notificationStatus(notificationId) === "read" || undefined, "the one acknowledged notice");
   assert.equal(reads.count(target), 3);
