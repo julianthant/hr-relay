@@ -854,7 +854,9 @@ counts unread priority notifications and open Assistant proposals.
 The launcher floats over the queue, Logs and Spreadsheets in the same place. Drag it, or move it with
 the arrow keys while it has focus; press Home or drop it near its corner to return it.
 `shell/assistant-launcher-place.ts` keeps a place for each profile in the browser's local storage,
-outside the served preferences. The panel opens in the same place wherever the launcher is.
+outside the served preferences. The panel opens at the lower right wherever the launcher is.
+While the panel is visible, the shell measures the top edge of the first Logs card. It measures
+again when the Logs column, its cards or the window resize. The panel stays at or below that edge.
 
 The HUB shell mounts the assistant with a controller per chat and the selected profile's served history. Account or profile authority changes invalidate in-flight work. Replies use structured parts for actions, run links and server-owned results.
 
