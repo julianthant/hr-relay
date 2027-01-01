@@ -109,6 +109,130 @@ it("hides the earlier rows from the first typed letter, reads once after a pause
     expect(document.activeElement === field).toBe(true);
   }));
 
+function controlVisibility() {
+  const visibility = vi.spyOn(document, "visibilityState", "get").mockReturnValue("visible");
+  return {
+    show: (next: DocumentVisibilityState) => act(async () => {
+      visibility.mockReturnValue(next);
+      document.dispatchEvent(new Event("visibilitychange"));
+    }),
+    [Symbol.dispose]: () => visibility.mockRestore(),
+  };
+}
+
+const advanceSearchPause = (ms: number) => act(async () => { await vi.advanceTimersByTimeAsync(ms); });
+
+function expectSearchRequest(exchange: { body: string | undefined } | undefined, search: string) {
+  expect(JSON.parse(exchange?.body ?? "{}")).toMatchObject({ search });
+}
+
+it("resumes only the latest Records search across hide, re-hide and close", async () => {
+  using visibility = controlVisibility();
+  const { show } = visibility;
+  vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout", "performance"] });
+  try {
+    await withSearchableRecords(async ({ host, exchanges, type, hold, leave, open }) => {
+      await vi.waitFor(() => expect(text(host)).toContain(all));
+      const readCount = exchanges.length;
+      await type("m");
+      await advanceSearchPause(249);
+      expect(exchanges).toHaveLength(readCount);
+      await show("hidden");
+      await advanceSearchPause(1_000);
+      await type("maria");
+      await advanceSearchPause(249);
+      expect(exchanges).toHaveLength(readCount);
+      expectLoading(host);
+
+      const releaseOld = hold();
+      await show("visible");
+      expect(exchanges).toHaveLength(readCount);
+      await advanceSearchPause(1);
+      expect(exchanges).toHaveLength(readCount + 1);
+      expectSearchRequest(exchanges.at(-1), "maria");
+      const old = exchanges.at(-1);
+      await show("hidden");
+      expect(old?.signal?.aborted).toBe(true);
+      await advanceSearchPause(1_000);
+      expect(exchanges).toHaveLength(readCount + 1);
+
+      const releaseInterrupted = hold();
+      await show("visible");
+      expect(exchanges).toHaveLength(readCount + 2);
+      expectSearchRequest(exchanges.at(-1), "maria");
+      const interrupted = exchanges.at(-1);
+      await show("hidden");
+      expect(interrupted?.signal?.aborted).toBe(true);
+      await releaseInterrupted();
+      expectLoading(host);
+      await type("person 7");
+      await advanceSearchPause(250);
+      expect(exchanges).toHaveLength(readCount + 2);
+      await show("visible");
+      await vi.waitFor(() => expect(text(host)).toContain("19 records · 19 people"));
+      expect(exchanges).toHaveLength(readCount + 3);
+      expectSearchRequest(exchanges.at(-1), "person 7");
+      await releaseOld();
+      expect(text(host)).toContain("19 records · 19 people");
+      expect(names(host)).not.toContain(FOUND);
+
+      await type("maria");
+      await leave();
+      await advanceSearchPause(1_000);
+      expect(exchanges).toHaveLength(readCount + 3);
+      await show("hidden");
+      await open();
+      await advanceSearchPause(1_000);
+      expect(exchanges).toHaveLength(readCount + 3);
+      await show("visible");
+      await vi.waitFor(() => expect(names(host)).toEqual([FOUND]));
+      expect(exchanges).toHaveLength(readCount + 4);
+      expectSearchRequest(exchanges.at(-1), "maria");
+      await show("hidden");
+      await show("visible");
+      await advanceSearchPause(1_000);
+      expect(exchanges).toHaveLength(readCount + 4);
+
+      const releaseClosed = hold();
+      await type("person 7");
+      await advanceSearchPause(250);
+      const closed = exchanges.at(-1);
+      expect(exchanges).toHaveLength(readCount + 5);
+      await leave();
+      expect(closed?.signal?.aborted).toBe(true);
+      await releaseClosed();
+      await advanceSearchPause(1_000);
+      expect(exchanges).toHaveLength(readCount + 5);
+      await open();
+      await vi.waitFor(() => expect(text(host)).toContain("19 records · 19 people"));
+      expect(exchanges).toHaveLength(readCount + 6);
+      expectSearchRequest(exchanges.at(-1), "person 7");
+    });
+  } finally {
+    vi.useRealTimers();
+  }
+});
+
+it("keeps an explicit Records export in flight while the document is hidden", () =>
+  withSearchableRecords(async ({ host, exchanges, hold, downloads }) => {
+    await vi.waitFor(() => expect(text(host)).toContain(all));
+    await chooseFiling(host);
+    await vi.waitFor(() => expect(names(host)).toHaveLength(52));
+    using visibility = controlVisibility();
+    const { show } = visibility;
+    const release = hold();
+    await chooseExport(host, 0);
+    expect(text(host)).toContain("Preparing download");
+    const request = exchanges.at(-1);
+    const sent = exchanges.length;
+    await show("hidden");
+    expect(request?.signal?.aborted).toBe(false);
+    await release();
+    await vi.waitFor(() => expect(downloads).toHaveLength(1));
+    await show("visible");
+    expect(exchanges).toHaveLength(sent);
+  }));
+
 it("shows the rows again when the typed letter is taken out before the pause ends", () =>
   withSearchableRecords(async ({ host, type }) => {
     await vi.waitFor(() => expect(text(host)).toContain(all));
