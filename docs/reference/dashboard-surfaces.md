@@ -943,8 +943,8 @@ or an open Assistant panel using the connected account can request one account c
 while the dashboard tab is hidden or neither surface is open. The New chat panel can request a check
 before a chat is saved. Chat History, the API-key editor and OCR availability observers do not request
 renewal. A check failure retains the deadline from a connected status already read. An earlier
-check that fails around expiry leaves one visible recovery opportunity. A failed recovery remains
-available through the existing Retry action. Local expiry stops new sends while an admitted reply
+check that fails around expiry leaves one visible recovery opportunity. A transport failure during
+that recovery keeps the existing Retry action. Local expiry stops new sends while an admitted reply
 can still settle. A renewal result with fresh account authority retires the previous binding. The
 server fences Assistant work by credential revision and attempt generation.
 
