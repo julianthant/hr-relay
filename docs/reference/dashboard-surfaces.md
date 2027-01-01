@@ -1106,6 +1106,9 @@ names only the server’s Pacific day.
 Typed and linked dates are never changed.
 Search text, paging and download authority stay in memory. Search pauses 250 ms before it reads and
 starts empty when Records opens from Settings or Search. A new or cleared search starts at the first page.
+When the window hides, Records pauses search and cancels any unfinished selection read. On return,
+it reads the latest selection once if a read was deferred. An unchanged, loaded table stays in place.
+An explicit download can finish while the window is hidden.
 From the first edit of the search or a date, and during every filter change, page change, refresh and Retry,
 the loading rows replace the earlier rows and counts until the current read answers. Paging, export and row
 actions wait with them, and an edited search or date drops a pending download. A page change keeps its locked
@@ -1116,7 +1119,7 @@ An export sends the search text in its request body, never in the address. A pen
 Changing Records filters invalidates paging and downloads. Settings search leaves them intact. A failed read or
 a stale digest hides the previous results and disables exports until the operator reads again. A failed
 export keeps them. An unreadable run failure shows the short run ID and the workflow when available, with Open run.
-Export waits for current workflow choices. Opening Records again reads it again.
+Export waits for current workflow choices. Reopening Records loads the current selection when the window is visible.
 Day and range downloads include every matching page and are disabled when the selection is empty.
 Workbook exports include all retained dates for the selected workflow, result and search, even from an
 empty day. Export is off when no records are retained at all. Exports require an installed dashboard and verify the attachment against the current

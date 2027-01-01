@@ -1,11 +1,10 @@
-import { useCallback, useContext, useMemo, useState } from "react";
+import { useCallback, useContext, useMemo, useState, useSyncExternalStore } from "react";
 import { DailyRecordsViewSchema, type DailyRecordsQuery } from "../../../../models/dashboard/daily-records.js";
 import { PACIFIC_TIME_ZONE } from "../../../../models/dashboard/search-calendar.js";
 import { systemClock } from "../../../../rules/time/clock.js";
 import { useViewState } from "../../../app/navigation/view-route-model.js";
 import { formatLocalDay } from "../../../lib/date-format.js";
 import type { DashboardClient } from "../../../client/index.js";
-import { createPause } from "../../../state/row-wait.js";
 import { ServedClockContext, useClockView } from "../../../state/served-clock.js";
 
 const pacificDay = (instant: string) => formatLocalDay(instant, PACIFIC_TIME_ZONE);
@@ -13,23 +12,57 @@ const pacificDay = (instant: string) => formatLocalDay(instant, PACIFIC_TIME_ZON
 const RECORDS_SEARCH_PAUSE_MS = 250;
 const typedSearches = new WeakMap<DashboardClient, string>();
 
-function useRecordsSearch(client: DashboardClient, fresh: boolean) {
-  const [text, setText] = useState(() => {
-    if (fresh) typedSearches.delete(client);
-    return typedSearches.get(client) ?? "";
-  });
-  const [search, setSearch] = useState(() => ({ text: text.trim() }));
-  const [pause] = useState(() => createPause(RECORDS_SEARCH_PAUSE_MS));
-  const commit = (next: string) => setSearch(current => current.text === next ? current : { text: next });
-  const type = (next: string) => {
-    pause.stop();
-    typedSearches.set(client, next);
-    setText(next);
-    const words = next.trim();
-    if (words === "") commit("");
-    else pause.start(() => commit(words));
+function createRecordsSearch(client: DashboardClient, fresh: boolean) {
+  const text = fresh ? "" : typedSearches.get(client) ?? "";
+  let snapshot = { text, committed: { text: text.trim() } };
+  let notify: (() => void) | undefined;
+  let due: number | undefined;
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  let reset = fresh;
+  const schedule = () => {
+    clearTimeout(timer);
+    timer = undefined;
+    if (!notify || due === undefined || document.visibilityState === "hidden") return;
+    const remaining = Math.ceil(due - systemClock.monotonicMs());
+    if (remaining > 0) {
+      timer = setTimeout(schedule, remaining);
+      return;
+    }
+    due = undefined;
+    snapshot = { ...snapshot, committed: { text: snapshot.text.trim() } };
+    notify();
   };
-  return { text, type, committed: search, typing: text.trim() !== search.text };
+  return {
+    snapshot: () => snapshot,
+    type(next: string) {
+      if (snapshot.text === next) return;
+      typedSearches.set(client, next);
+      const words = next.trim();
+      const committed = words === "" && snapshot.committed.text !== "" ? { text: "" } : snapshot.committed;
+      snapshot = { text: next, committed };
+      due = words === committed.text ? undefined : systemClock.monotonicMs() + RECORDS_SEARCH_PAUSE_MS;
+      schedule();
+      notify?.();
+    },
+    subscribe(this: void, listener: () => void) {
+      if (reset) typedSearches.delete(client);
+      reset = false;
+      notify = listener;
+      document.addEventListener("visibilitychange", schedule);
+      schedule();
+      return () => {
+        notify = undefined;
+        document.removeEventListener("visibilitychange", schedule);
+        clearTimeout(timer);
+      };
+    },
+  };
+}
+
+function useRecordsSearch(client: DashboardClient, fresh: boolean) {
+  const store = useMemo(() => createRecordsSearch(client, fresh), [client, fresh]);
+  const snapshot = useSyncExternalStore(store.subscribe, store.snapshot, store.snapshot);
+  return { ...snapshot, type: store.type, typing: snapshot.text.trim() !== snapshot.committed.text };
 }
 
 export function useRecordsQuery(client: DashboardClient) {

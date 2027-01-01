@@ -111,10 +111,13 @@ it("hides the earlier rows from the first typed letter, reads once after a pause
 
 function controlVisibility() {
   const visibility = vi.spyOn(document, "visibilityState", "get").mockReturnValue("visible");
-  return (next: DocumentVisibilityState) => act(async () => {
-    visibility.mockReturnValue(next);
-    document.dispatchEvent(new Event("visibilitychange"));
-  });
+  return {
+    show: (next: DocumentVisibilityState) => act(async () => {
+      visibility.mockReturnValue(next);
+      document.dispatchEvent(new Event("visibilitychange"));
+    }),
+    [Symbol.dispose]: () => visibility.mockRestore(),
+  };
 }
 
 const advanceSearchPause = (ms: number) => act(async () => { await vi.advanceTimersByTimeAsync(ms); });
@@ -123,7 +126,8 @@ it("resumes only the latest Records search across hide, re-hide and close", () =
   withSearchableRecords(async ({ host, exchanges, type, hold, leave, open }) => {
     await vi.waitFor(() => expect(text(host)).toContain(all));
     const readCount = exchanges.length;
-    const show = controlVisibility();
+    using visibility = controlVisibility();
+    const { show } = visibility;
     vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout", "performance"] });
     try {
       await type("m");
@@ -186,7 +190,6 @@ it("resumes only the latest Records search across hide, re-hide and close", () =
       expect(exchanges).toHaveLength(readCount + 4);
     } finally {
       vi.useRealTimers();
-      vi.restoreAllMocks();
     }
   }));
 
@@ -195,7 +198,8 @@ it("keeps an explicit Records export in flight while the document is hidden", ()
     await vi.waitFor(() => expect(text(host)).toContain(all));
     await chooseFiling(host);
     await vi.waitFor(() => expect(names(host)).toHaveLength(52));
-    const show = controlVisibility();
+    using visibility = controlVisibility();
+    const { show } = visibility;
     const release = hold();
     await chooseExport(host, 0);
     expect(text(host)).toContain("Preparing download");
