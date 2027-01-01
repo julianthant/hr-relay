@@ -3,7 +3,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { everydayHistory } from "../../../scripts/seeds/everyday.js";
-import { signUpSeedProfile } from "../../../scripts/seeds/seed-profile.js";
+import { openSeedWorkspace } from "../../../scripts/seeds/seed-profile.js";
 import { isDirectExecution } from "../../../scripts/test/scope-files.js";
 import { currentApplicationDataHostFacts, installedApplicationDataWorkspace, SEEDED_FOLDER_MARKERS } from "../../../src/backend/app/config/launch-workspace.js";
 import { useCopySigninFixtureWorkspace } from "../../../src/backend/app/config/runtime-isolation.js";
@@ -53,7 +53,7 @@ async function refusalOf(admission: RuntimeAdmission, workspace: string, profile
 }
 
 async function attemptWith(machine: RuntimeAdmission, workspace: string): Promise<string> {
-  const profileId = await signUpSeedProfile(machine, now.toISOString());
+  const profileId = openSeedWorkspace(machine, now.toISOString());
   const admission = machine.profiles.admitProfile(profileId);
   try { return await refusalOf(admission, workspace, profileId); } finally { admission.release(); }
 }
@@ -61,7 +61,7 @@ async function attemptWith(machine: RuntimeAdmission, workspace: string): Promis
 async function attemptShared(directory: string, workspace: string, lifetime: RuntimeLifetimeLock): Promise<string> {
   const exclusive = acquireEntrypointAdmission(directory, "exclusive", lifetime);
   let profileId: string;
-  try { profileId = await signUpSeedProfile(exclusive, now.toISOString()); } finally { exclusive.release(); }
+  try { profileId = openSeedWorkspace(exclusive, now.toISOString()); } finally { exclusive.release(); }
   const machine = acquireEntrypointAdmission(directory, "shared", lifetime);
   try {
     const admission = machine.profiles.admitProfile(profileId);

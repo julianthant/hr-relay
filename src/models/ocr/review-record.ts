@@ -1,5 +1,6 @@
 import { z } from "zod";
 import { OcrPageKindSchema } from "./form-registry.js";
+import { UcpathContactAddressFieldsSchema } from "../systems/ucpath/emergency-contacts.js";
 import { AdmittedRecordSchema } from "./extraction.js";
 import { CommandIdSchema, EidSchema, IsoInstantSchema, PositiveIntSchema, StableRecordIdSchema } from "../../rules/identity/ids.js";
 
@@ -12,6 +13,7 @@ export const OcrReviewRecordSchema = z.strictObject({
   fields: AdmittedRecordSchema,
   assertedEid: EidSchema.nullable(),
   discarded: z.boolean(),
+  contactAddress: z.strictObject({ kind: z.enum(["explicit", "same-as-employee"]), fields: UcpathContactAddressFieldsSchema }).optional(),
   provenance: z.strictObject({ kind: z.literal("operator-added"), commandId: CommandIdSchema, createdAt: IsoInstantSchema, pages: OcrOperatorPagesSchema }).optional(),
 });
 export type OcrReviewRecord = z.output<typeof OcrReviewRecordSchema>;

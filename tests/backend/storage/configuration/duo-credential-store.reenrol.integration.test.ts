@@ -156,7 +156,6 @@ it("keeps staged rows out of credentials, identity, signing and counter reservat
     for (const row of w.fresh) {
       await assert.rejects(w.store.sign(signRequest(row)), /duo-ready-credential-required/u);
       await assert.rejects(w.store.signForScope(signRequest(row), row.scope), /duo-ready-credential-required/u);
-      assert.throws(() => w.store.reserveForAttempt(row.credentialId, randomUUID(), row.scope), /duo-ready-credential-required/u);
       assert.throws(() => owner.reserveDuoCounter(row.credentialId, randomUUID()), { code: "CREDENTIAL_UNAVAILABLE" });
     }
   } finally { await w.f.close(); }

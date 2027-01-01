@@ -1,3 +1,4 @@
+import { recordQueueFacts } from "../../../support/helpers/backend/queue-facts.js";
 import { createProfileFixtureSet } from "../../../support/helpers/admission-fixture.js";
 import { DashboardDayWireSchema, UNAVAILABLE_WORKFLOW_LABEL } from "../../../../src/models/dashboard/projection.js";
 import { createRunQueueProjectionTestWorld } from "../../../support/helpers/backend/run-queue-projection-world.js";
@@ -8,7 +9,7 @@ import { join } from "node:path";
 import type { z } from "zod";
 import { appendRunStateFact, RunStateFactSchema } from "../../../../src/backend/storage/sqlite/run-state-facts.js";
 import { afterAll, afterEach, describe, it } from "vitest";
-import { claimEventOf, cleanReceiptOf, DAY, instantOffsetOf, receiptWithOutputOf, runEndedEventOf, taskEventsOf, traceOf, uuidOf, type DashboardWorld } from "../../../support/helpers/backend/dashboard-harness.js";
+import { claimEventOf, DAY, instantOffsetOf, receiptWithOutputOf, runEndedEventOf, taskEventsOf, traceOf, uuidOf, type DashboardWorld } from "../../../support/helpers/backend/dashboard-harness.js";
 import { personLookupDescriptor, separationsDescriptor } from "../../../support/helpers/registered-workflows.js";
 import { deriveEvidenceEntryId, evidenceEntryRef } from "../../../../src/models/trust/evidence-identity.js";
 import { RunIdSchema, WorkflowIdSchema } from "../../../../src/rules/identity/ids.js";
@@ -22,20 +23,10 @@ const folded = createLogFoldedProjectionWorld(profileFixtures.create);
 afterEach(cleanup);
 afterEach(folded.cleanup);
 
-/** The run-state fact another process records beside its spans; spans alone never move Queue state. */
 function appendOtherFact(w: DashboardWorld, runId: string, fact: z.input<typeof RunStateFactSchema>): void {
   using raw = new DatabaseSync(join(w.stateRoot, "state.db"));
   appendRunStateFact(raw, runId, RunStateFactSchema.parse(fact));
 }
-
-function verifyOutputs(receipt: ReturnType<typeof receiptWithOutputOf>) {
-  receipt.configFingerprint = runRecordOf({ seed: 1 }).envelope.configFingerprint;
-  if (receipt.output.length === 0) { receipt.verification = []; return; }
-  for (const fact of receipt.output) fact.id = deriveEvidenceEntryId(receipt.receiptId, "output", fact.field);
-  receipt.verification = [{ id: deriveEvidenceEntryId(receipt.receiptId, "verification", "completion.terminal-result"),
-    obligation: "completion.terminal-result", mandatory: true, verdict: "verified", evidence: receipt.output.map(fact => evidenceEntryRef(fact.id)) }];
-}
-
 
 describe("the queue row's ordinal, class, links and outcome", () => {
   it("keeps the input title and binds its EID subtitle to the exact verified receipt output", async () => {
@@ -106,8 +97,6 @@ describe("the queue row's ordinal, class, links and outcome", () => {
     queuedEventOf(w, { seed: 2 });
     const rows = w.projection.buildDashboardDayWire(DAY).queueSurfaces;
     assert.deepEqual(rows[0].runNumber, { state: "present", value: 12 });
-    // The read-forward arm: a run enqueued before schema v15 carries none, and
-    // the projection never computes one from the row's position in this array.
     assert.deepEqual(rows[1].runNumber, {
       state: "absent",
       reason: "workflow ordinal was not recorded at enqueue",
@@ -124,7 +113,6 @@ describe("the queue row's ordinal, class, links and outcome", () => {
       workflow: "separations", desiredWorkers: 1, plannedBy: "local-operator",
       plannedAt: instantOffsetOf(0), version: 1, createdAt: instantOffsetOf(0), updatedAt: instantOffsetOf(0),
     });
-    // A pool of a workflow this build lacks is stored authority it cannot describe.
     w.authority.putWorkerPool({
       workflow: "retired-workflow", desiredWorkers: 4, plannedBy: "local-operator",
       plannedAt: instantOffsetOf(0), version: 2, createdAt: instantOffsetOf(0), updatedAt: instantOffsetOf(0),
@@ -134,8 +122,6 @@ describe("the queue row's ordinal, class, links and outcome", () => {
       { workflowId: "person-lookup", desiredWorkers: 2, version: 3, plannedBy: "local-operator", plannedAt: instantOffsetOf(0) },
       { workflowId: "separations", desiredWorkers: 1, version: 1, plannedBy: "local-operator", plannedAt: instantOffsetOf(0) },
     ]);
-    // The pool version is the CAS basis — never a worker card's lease version
-    // or revision, which this day does not even have.
     assert.equal(day.workerCards.length, 0);
   });
 
@@ -155,8 +141,6 @@ describe("the queue row's ordinal, class, links and outcome", () => {
     queuedEventOf(w, { seed: 1, shape: "operation" });
     queuedEventOf(w, { seed: 2, shape: "operation-member", parentSeed: 1, title: "Ada Lovelace" });
     queuedEventOf(w, { seed: 3, shape: "operation-member", parentSeed: 1, title: "Grace Hopper" });
-    // A `single` child of the same parent is DELEGATED, not fanned out: it keeps
-    // its own row in its own panel, so the parent chips it instead of counting it.
     queuedEventOf(w, { seed: 4, shape: "single", parentSeed: 1, title: "Oath Upload" });
 
     const rows = w.projection.buildDashboardDayWire(DAY).queueSurfaces;
@@ -169,8 +153,6 @@ describe("the queue row's ordinal, class, links and outcome", () => {
     assert.deepEqual(member.parent, { runId: group.runId, visibility: "inline", partitionDay: DAY, workflowId: group.workflowId, label: personLookupDescriptor.label, title: group.title, panelKind: group.panelKind, status: group.status });
     assert.deepEqual(linked.parent, { ...member.parent, visibility: "linked" });
 
-    // The two partitions are disjoint: the linked child is chipped and NOT
-    // counted, the members are counted and NOT chipped.
     assert.ok(group.surfaceKind === "operation");
     assert.deepEqual(group.memberRunIds, [uuidOf(2), uuidOf(3)]);
     assert.equal(group.memberRollup.total, 2);
@@ -182,14 +164,12 @@ describe("the queue row's ordinal, class, links and outcome", () => {
       panelKind: "run",
       status: "queued",
     }]);
-    // A childless row's empty list is a real answer, exactly as `actions` is.
     assert.deepEqual(linked.linkedRuns, []);
     const unregistered = await world();
     queuedEventOf(unregistered, { seed: 1, shape: "operation" });
     queuedEventOf(unregistered, { seed: 4, shape: "single", parentSeed: 1 });
     const bare = unregistered.projection.queueSurface(uuidOf(1));
     assert.equal(bare?.linkedRuns[0]?.label, UNAVAILABLE_WORKFLOW_LABEL);
-    // And the group names its members rather than only counting them.
     assert.deepEqual(group.memberPreview, { state: "present", value: "Ada Lovelace, Grace Hopper" });
   });
 
@@ -204,71 +184,15 @@ describe("the queue row's ordinal, class, links and outcome", () => {
     });
   });
 
-  it("omits a satisfied empty-string declared detail without rejecting the feed", async () => {
-    const w = await world({ descriptors: { resolve: () => ({ ...personLookupDescriptor, titleProjection: undefined, outcomeProjection: undefined, subtitleProjection: undefined, details: [{ key: "reason", label: "Reason", source: { kind: "result", fieldPath: "reason" }, display: "text" }] }) } });
-    terminalDone(w, 6);
-    const receipt = receiptWithOutputOf({ seed: 6, outputs: [{ field: "reason", value: "" }] });
-    verifyOutputs(receipt);
-    w.authority.receipts.set(uuidOf(6), receipt);
-    const feed = DashboardDayWireSchema.parse(w.projection.buildDashboardDayWire(DAY));
-    assert.deepEqual(feed.queueSurfaces.find(row => row.runId === uuidOf(6))?.facts,
-      { state: "absent", reason: "this run has no applicable detail values" });
-  });
-
-  it("chips only declared verified outputs and keeps unknown authority explicit", async () => {
-    const w = await world({ descriptors: { resolve: () => ({ ...personLookupDescriptor, titleProjection: undefined, outcomeProjection: undefined, subtitleProjection: undefined,
-      details: ["displayedName", "hdh", "records"].map(field => ({ key: field === "displayedName" ? "name" : field, label: field, source: { kind: "result", fieldPath: field }, display: "text" })) }) } });
-    // 1 — in flight: no terminal result exists to have facts about.
+  it("serves each run's own stored facts and keeps a run without them absent", async () => {
+    const w = await world({ descriptors: { resolve: () => personLookupDescriptor } });
     queuedEventOf(w, { seed: 1 });
-
     terminalDone(w, 2);
-    // 3 — a derived receipt that recorded no output at all.
-    terminalDone(w, 3);
-    w.authority.receipts.set(uuidOf(3), cleanReceiptOf({ seed: 3 }));
-    // 4 — no output matches a declared detail.
-    terminalDone(w, 4);
-    w.authority.receipts.set(uuidOf(4), receiptWithOutputOf({
-      seed: 4,
-      outputs: [
-        { field: "ssn", value: "xxx-xx-1234", redact: "drop" },
-        { field: "grid", value: { rows: 3 } },
-      ],
-    }));
-    // 5 — declared verified primitives become chips.
-    terminalDone(w, 5);
-    w.authority.receipts.set(uuidOf(5), receiptWithOutputOf({
-      seed: 5,
-      outputs: [
-        { field: "displayedName", value: "Ada Lovelace" },
-        { field: "hdh", value: true },
-        { field: "records", value: 6 },
-        { field: "ssn", value: "xxx-xx-1234", redact: "drop" },
-      ],
-    }));
-
-    for (const seed of [3, 4, 5]) { const receipt = w.authority.receipts.get(uuidOf(seed)); assert.ok(receipt); verifyOutputs(receipt); }
-    const byRun = new Map(w.projection.buildDashboardDayWire(DAY).queueSurfaces.map((row) => [String(row.runId), row.facts]));
-    assert.deepEqual(byRun.get(uuidOf(1)), {
-      state: "absent",
-      reason: "run is queued and has not produced a terminal result",
-    });
-    assert.deepEqual(byRun.get(uuidOf(2)), {
-      state: "absent",
-      reason: "no evidence receipt has been derived for this run, so its outputs are unknown",
-    });
-    assert.deepEqual(byRun.get(uuidOf(3)), {
-      state: "absent",
-      reason: "detail name has no verified value",
-    });
-    assert.deepEqual(byRun.get(uuidOf(4)), { state: "absent", reason: "detail name has no verified value" });
-    assert.deepEqual(byRun.get(uuidOf(5)), {
-      state: "present",
-      value: [
-        { label: "displayedName", value: "Ada Lovelace" },
-        { label: "hdh", value: "true" },
-        { label: "records", value: "6" },
-      ],
-    });
+    recordQueueFacts(w, uuidOf(2), [{ key: "detail-eid", value: "10000002" }]);
+    const feed = DashboardDayWireSchema.parse(w.projection.buildDashboardDayWire(DAY));
+    const factsOf = (seed: number) => feed.queueSurfaces.find(row => row.runId === uuidOf(seed))?.facts;
+    assert.deepEqual(factsOf(1), { state: "absent", reason: "no finished step of this run has recorded a key fact" });
+    assert.deepEqual(factsOf(2), { state: "present", value: [{ label: "EID", value: "10000002" }] });
   });
 
   it("sums a step's duration over every execution and leaves an unmeasured step undated", async () => {
@@ -289,8 +213,6 @@ describe("the queue row's ordinal, class, links and outcome", () => {
     w.writer.emit({ ...base, spanPath: first, t: "span.ended", kind: "task", ts: instantOffsetOf(0, 5_000), outcome: "done" });
     w.writer.emit({ ...base, spanPath: second, t: "span.started", kind: "task", ts: instantOffsetOf(0, 9_000), parentSpanPath: traceOf(1), name: "searching" });
     w.writer.emit({ ...base, spanPath: second, t: "span.ended", kind: "task", ts: instantOffsetOf(0, 12_000), outcome: "done" });
-    // An OPEN span measures nothing — and an unmeasured step carries no
-    // duration rather than a zero, which would read as "instant".
     taskEventsOf(w, 1, "cross-verify");
 
     const pipeline = w.projection.buildDashboardDayWire(DAY).queueSurfaces[0].pipeline;
@@ -339,8 +261,6 @@ describe("the queue row's ordinal, class, links and outcome", () => {
     ]);
     const searching = w.projection.buildDashboardDayWire(DAY).queueSurfaces[0].pipeline
       .find((step) => step.id === "searching");
-    // 4 s + 3 s — the two executions, never the 11 s between the first start
-    // and the second end.
     assert.equal(searching?.durationSec, 7);
     assert.equal(searching?.executions, 2);
   });

@@ -4,7 +4,7 @@ import type { AuthorityRepositories, RunRepository } from "../authority-reposito
 import type { AuthorityConnection } from "../authority-repositories/connection.js";
 import { bindNativeOperations } from "../authority-repositories/native-operations.js";
 import { createEvidenceReceiptRepositories } from "../authority-repositories/evidence-receipts.js";
-import { assertCommandIdentity, createCommandJournalRepositories } from "../authority-repositories/command-journal.js";
+import { assertCommandIdentity, createBulkReservationReads, createCommandJournalRepositories, listStarts } from "../authority-repositories/command-journal.js";
 import { createLifecycleJournalRepository } from "../authority-repositories/lifecycle-journal.js";
 import { createRunOutcomeRepositories } from "../authority-repositories/run-outcome-records.js";
 import { createRunQueryRepository } from "../authority-repositories/run-queries.js";
@@ -22,9 +22,10 @@ import { createRunSessionRepository } from "../authority-repositories/run-sessio
 import { bindAssistantRepositories } from "./assistant-repository-binding.js";
 import { bindNativeRepositories, type NativeRepositoryBinding } from "./native-repository-binding.js";
 
-type BoundMethods = "nativeOperations" | "assertCommandIdentity" | "mintCeremonyToken" | "retireCeremonyToken";
+type BoundMethods = "bulkReservations" | "nativeOperations" | "assertCommandIdentity" | "mintCeremonyToken" | "retireCeremonyToken";
 
-export function bindAuthorityConnection(database: DatabaseSync, access: Omit<AuthorityConnection, BoundMethods>): AuthorityConnection {
+export function bindAuthorityConnection(database: DatabaseSync, ports: Omit<AuthorityConnection, BoundMethods> & Readonly<{ savepointRollbacks(): number }>): AuthorityConnection {
+  const access = { ...ports, bulkReservations: createBulkReservationReads(ports) };
   const connection: AuthorityConnection = {
     ...access,
     nativeOperations: bindNativeOperations(database, (table, row, schema) => access.parseNativeRow(table, row, schema)),
@@ -63,7 +64,7 @@ export function buildAuthorityRepositories(connection: AuthorityConnection,
     assistantRunWatches: assistant.runWatches(),
     workbooks: native.workbooks(),
     timelineEvents: native.timeline(),
-    ...createRunOutcomeRepositories(connection),
+    ...createRunOutcomeRepositories(connection, ids => listStarts(connection, "refused", ids).length > 0),
     ...createEvidenceReceiptRepositories(connection),
     runs: buildRunRepository(connection),
     diagnosticBundles: createDiagnosticBundleRepository(connection),

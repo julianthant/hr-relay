@@ -32,10 +32,10 @@ it("keeps enrollment scoped and burns distinct canonical counts across independe
     assert.deepEqual(store.read(), prior);
     store.enroll(input);
     assert.throws(() => store.confirm(credentialId, { ...scope, tabId: 2 }), /duo-pending-credential-mismatch/u);
-    assert.throws(() => store.reserveForAttempt(credentialId, randomUUID(), scope), /duo-ready-credential-required/u);
+    const first = { requestId: randomUUID(), credentialId, rpId: "duosecurity.com" as const, origin: scope.origin, challenge: "AQID" };
+    await assert.rejects(store.signForScope(first, scope), /duo-ready-credential-required/u);
     store.confirm(credentialId, scope);
     const identity = store.identity();
-    const first = { requestId: randomUUID(), credentialId, rpId: "duosecurity.com" as const, origin: scope.origin, challenge: "AQID" };
     const signed = await store.sign(first);
     const fresh = createDuoCredentialStore(fixture.admission, clock);
     const next = await fresh.sign({ ...first, requestId: randomUUID() });
@@ -89,7 +89,6 @@ it("drops a stored Touch ID row at first open and keeps signing with the securit
 });
 
 const RowsSchema = z.looseObject({ credentials: z.array(z.looseObject({ credentialId: z.string(), authenticator: z.looseObject({ transport: z.string() }).optional() })) });
-/** A signed-up profile whose stored Duo record also holds a platform row, as written before security-key-only. */
 async function storedPlatformRow(touchId?: (keyId: string) => string) {
   const fixture = await createBoundProfileFixture();
   const clock = manualClock(new Date("2026-11-01T12:00:00.000Z"));
@@ -161,11 +160,11 @@ it("refuses a platform row that shares the security key's id before retiring any
   } finally { await w.fixture.close(); }
 });
 
-// Development's dashboard startup reads custody once and opens three credential frames (only the credential stores decipher); #653 adds none.
 it("starts the dashboard to sign-in with development's custody reads and drops the platform row only in the keyed store", async () => {
   const w = await storedPlatformRow();
   const files = () => [readFileSync(w.headPath), readFileSync(w.duoPath)];
   const stored = files();
+  assert.deepEqual(w.rows(), [...w.before, [w.touch.credentialId, "internal"]]);
   await w.fixture.closeController();
   const custody = vi.spyOn(FakeKeyringEntry.prototype, "getPassword");
   const frames = vi.spyOn(crypto, "createDecipheriv"); syncBuiltinESMExports();

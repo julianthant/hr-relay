@@ -1,6 +1,7 @@
 import { installCurrentWorkbookTables } from "../../../../support/fixtures/storage/workbook-library-layout.js";
 import { HISTORICAL_WORKBOOK_SCHEMA_HASHES } from "../../../../../src/models/dashboard/workbooks-historical.js";
 import { DatabaseSync } from 'node:sqlite';
+import { join } from 'node:path';
 import { createWorkbookLibraryRepository } from '../../../../../src/backend/storage/sqlite/workbook-library-repository.js';
 import { createWorkbookLibraryService, projectWorkbookCompatibilityFromRepository, snapshotWorkbookReference } from '../../../../../src/backend/workbooks/workbook-library-service.js';
 import { buildRunWorkbookSection } from '../../../../../src/backend/runs/workbooks.js';
@@ -16,7 +17,8 @@ import { fixtureDescriptor } from '../../../../support/fixtures/descriptor-fixtu
 import { createWorkbookLibraryQueries } from '../../../../../src/dashboard/client/queries/workbook-library-queries.js';
 import { createDashboardTransport } from '../../../../../src/dashboard/client/transport.js';
 import { DashboardClientError } from '../../../../../src/dashboard/client/errors.js';
-
+import { createSpreadsheetWiringAdapter } from '../../../../../src/dashboard/state/spreadsheet-wiring-adapter.js';
+import { initializeMissingColumnBindings } from '../../../../../src/rules/spreadsheets/column-mapping.js';
 import assert from "node:assert/strict";
 import { afterEach, expect, it, vi } from "vitest";
 import { WorkbookImportResultSchema, encodeEditableWorkbook, decodeSavedWorkbook, parseRunWorkbookReference } from "../../../../../src/models/dashboard/workbooks.js";
@@ -33,7 +35,6 @@ import { HASH_B } from '../../../../support/fixtures/phase1c-contract-fixtures.j
 import { testRunService } from '../../../../support/fixtures/run-lifecycle-fixtures.js';
 import { WorkbookLibraryCatalogSchema } from "../../../../../src/models/dashboard/workbook-library.js";
 import { assertHttpFaultOnly,faultAuthoritySnapshot,disposeHttpRouteHarness, foreignOriginCases, harness } from "../../../../support/helpers/backend/http-route-harness.js";
-
 afterEach(disposeHttpRouteHarness);
 const headers = { host: "localhost", origin: "http://localhost", "content-type": "application/json" };
 const workbook = { name: "Dates.xlsx", themes: [], hasFormulas: false, sheets: [{ id: "sheet", name: "Dates", width: 1, hidden: [], rows: [{ id: "row", cells: [{ value: new Date("2026-01-01T00:00:00.000Z") }] }] }] };
@@ -44,6 +45,31 @@ function workbookClient(app: DashboardApp) {
     return app.request(request);
   } }));
 }
+it('holds a mapping save across read-only reloads after real receipt publication fails', async () => {
+  const h = await harness(), client = workbookClient(h.app);
+  using raw = new DatabaseSync(join(h.stateRoot, 'state.db'));
+  const first = await client.workbookCreate(workbook), id = first.libraryId, proof = vi.fn((libraryId: string) => client.workbookSaveState(libraryId));
+  const adapter = createSpreadsheetWiringAdapter({ ...client, workbookSaveState: proof });
+  await adapter.open(id);
+  const mapped = initializeMissingColumnBindings(first.workbook, 'sheet');
+  adapter.change(id, mapped, true);
+  raw.exec("CREATE TRIGGER injected_receipt_failure BEFORE UPDATE OF receipt_json ON workbook_operations BEGIN SELECT RAISE(ABORT,'injected'); END");
+  assert.equal((await adapter.save(id, mapped)).state, 'uncertain');
+  const held = adapter.draft(id), queue = raw.prepare('SELECT * FROM workbook_operations WHERE workbook_id=?');
+  const admitted = queue.all(id);
+  assert.deepEqual(admitted.map(row => row.receipt_json), [null]);
+  raw.exec('DROP TRIGGER injected_receipt_failure');
+  for (let reload = 0; reload < 2; reload++) assert.equal((await adapter.reconcileSave(id, () => true)).state, 'uncertain');
+  assert.equal(adapter.draft(id), held);
+  assert.equal(adapter.close(id), false);
+  assert.deepEqual(proof.mock.calls, [[id], [id]]);
+  assert.deepEqual(queue.all(id), admitted);
+  assert.deepEqual(await client.workbookOpen(id), first);
+  h.database.authority.workbooks.drain(id);
+  assert.deepEqual(await adapter.reconcileSave(id, () => true), { state: 'confirmed', version: first.version + 1 });
+  assert.deepEqual(encodeEditableWorkbook(adapter.draft(id)?.document), encodeEditableWorkbook(mapped));
+  assert.equal(adapter.close(id), true);
+});
 it('lists only workbook display summaries through the typed client, keeping full content on open', async () => {
   const h = await harness();
   const document = { name: 'Roster.xlsx', themes: [], hasFormulas: false, sheets: [{ id: 'people', name: 'People', width: 2, hidden: [], headerRow: 2, sourceHeaderRow: 7,
@@ -118,7 +144,6 @@ it('lists the workbook revision and type from the same authority snapshot', asyn
         metadata: { typeId: 'reference', sharePoint: null } });
       assert.equal(receipt.state, 'applied');
     };
-
     assert.deepEqual((await client.workbookList()).map(({ libraryId, version, typeId }) => ({ libraryId, version, typeId })),
       [{ libraryId: first.libraryId, version: 1, typeId: 'general' }]);
     assert.deepEqual((await client.workbookList()).map(({ libraryId, version, typeId }) => ({ libraryId, version, typeId })),
@@ -300,7 +325,6 @@ it("refuses a streamed workbook import one byte over budget before parsing JSON"
   }, { highWaterMark: 0 });
   const init: RequestInit & { duplex: "half" } = { method: "POST", headers, body, duplex: "half" };
   const response = await h.app.request(new Request("http://localhost/api/v1/workbooks/import", init));
-
   assert.equal(response.status, 413);
   assert.deepEqual(await response.json(), {
     state: "error", code: "WORKBOOK_INVALID", message: "Workbook requests are limited to 64 MiB.", retryable: false,
@@ -371,7 +395,6 @@ it('serves persisted types and current actions, refusing retired actions, forged
   const sync = await post({ operationId: 'sync', expectedVersion: first.version, expectedRevision: after.state.revision, change: { kind: 'sync' } });
   assert.equal(sync.status, 409);
   assert.equal((await sync.json() as { code: string }).code, 'WORKBOOK_SYNC_LINK_REQUIRED');
-
 });
 
 it('protects a spreadsheet held by a start plan or queued run and keeps the finished run reference after deletion', async () => {
@@ -399,7 +422,6 @@ it('protects a spreadsheet held by a start plan or queued run and keeps the fini
     assert.equal(response.status, 409);
     expect(await response.json()).toMatchObject({ code: 'WORKBOOK_LIBRARY_IN_USE' });
   };
-
   const request = { typeId: ONBOARDING_ROSTER_TYPE_ID, libraryId, versionId, keys: ['retained@example.test'], fields: ['email'] };
   const current = snapshotWorkbookReference(authority.workbooks, {
     typeId: request.typeId, libraryId, keys: request.keys, fields: request.fields,
@@ -415,7 +437,6 @@ it('protects a spreadsheet held by a start plan or queued run and keeps the fini
   }).state, 'inserted');
   await assertInUse('delete-with-plan');
   h.clock.setWall(new Date(expiresAt));
-
   const { people: [person] } = ReadCrmDocumentRows.example;
   const raw = { people: person.subject.value };
   const queued = RunRecordSchema.parse({
@@ -442,7 +463,6 @@ it('protects a spreadsheet held by a start plan or queued run and keeps the fini
   });
   const before = buildRunWorkbookSection(authority, finished.run);
   expect(before.referenceChoices).toMatchObject([{ libraryId, referenceDigest, key: person.subject.value }]);
-
   assert.equal((await remove('delete-after-finish')).status, 200);
   assert.equal((await h.app.request(`${path}/versions/${versionId}`)).status, 404);
   const retained = authority.runs.get(runId);

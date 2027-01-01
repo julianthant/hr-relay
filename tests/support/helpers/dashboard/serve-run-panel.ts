@@ -2,27 +2,37 @@ import type { NotificationWire } from "../../../../src/models/dashboard/notifica
 import { DashboardClientError, type DashboardClient, type RowStoreWriter } from "../../../../src/dashboard/client/index.js";
 import { WireErrorSchema } from "../../../../src/models/dashboard/primitives.js";
 import { ActorIdSchema } from "../../../../src/rules/identity/ids.js";
+import { runPanelSnapshot } from "../../../../src/dashboard/state/run-log-adapter.js";
 import type { RunPanel } from "../../../../src/models/dashboard/subscription.js";
-import { appendLogPage } from "../../../../src/dashboard/surfaces/run-detail/logs-model.js";
+import { addLogPage, joinLogPages, type NotePage } from "../../../../src/dashboard/surfaces/run-detail/logs-model.js";
 
 type PanelReads = Pick<DashboardClient, "runDetail" | "runSection">;
 const PANEL_SECTIONS = ["captures", "identity-gate", "parked-write", "failure", "workbook-writes"];
+
+export function snapshotOfPanel(panel: Extract<RunPanel, { state: "available" }>) {
+  return runPanelSnapshot({ ...panel.detail.header, rowRevision: panel.detail.rowRevision }, panel);
+}
+
+export function panelLogs({ rows, notes: _notes, ...page }: NotePage) {
+  if (rows === undefined) throw new Error("fixture panel requires log rows");
+  return { ...page, rows };
+}
 
 export async function readRunPanel(client: PanelReads, runId: string): Promise<Extract<RunPanel, { state: "available" }>> {
   const signal = new AbortController().signal;
   const detail = await client.runDetail(runId, signal);
   const first = await client.runSection(runId, "logs", { signal });
   if (first.section !== "logs") throw new Error("fixture logs section expected");
-  let logs = first.payload;
-  while (logs.nextCursor.state === "present") {
+  const pages = [first.payload];
+  for (let logs = first.payload; logs.nextCursor.state === "present"; logs = pages[pages.length - 1]) {
     const cursor = logs.nextCursor.value;
     const next = await client.runSection(runId, "logs", { cursor, signal });
     if (next.section !== "logs") throw new Error("fixture logs section expected");
-    logs = appendLogPage(logs, cursor, next.payload);
+    addLogPage(pages, cursor, next.payload);
   }
   const sections = await Promise.all(detail.availableSections.filter(name => PANEL_SECTIONS.includes(name)
     && (name !== "captures" || detail.captures?.state === "available")).map(name => client.runSection(runId, name, { signal })));
-  return { state: "available", detail, logs, sections };
+  return { state: "available", detail, logs: panelLogs(joinLogPages(pages)), sections };
 }
 
 export async function serveRunPanel(rows: RowStoreWriter, client: PanelReads, runId: string, {

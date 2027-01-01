@@ -23,7 +23,7 @@ export type BoundSaveDecision = Readonly<{ target: Saved["target"]; occurrenceKe
 const checkInputHash = deriveSchemaHash(UcpathCheckInput, "output");
 
 type SaveRepositories = Pick<AuthorityRepositories,
-  "writeIntents" | "writeAttempts" | "commands" | "commandAudits" | "runCheckpoints" | "gateResults" | "runs">;
+  "writeIntents" | "writeAttempts" | "commands" | "commandAudits" | "runCheckpoints" | "gateResults" | "runs" | "timelineEvents" | "runStateFacts">;
 
 function eligibleRun(run: RunRecord, descriptor: AnyWorkflowDescriptor | undefined) {
   const { envelope, lifecycle } = run;

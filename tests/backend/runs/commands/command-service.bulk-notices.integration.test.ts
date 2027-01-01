@@ -195,14 +195,18 @@ describe("bulk command notices", () => {
     const runIds = [startRun(harness, FIRST_EMPLOYEE_ID), startRun(harness, SECOND_EMPLOYEE_ID)];
     const request = acceptedBulk(harness, runIds);
     const queueError = new Error("injected Queue refresh failure");
-    const failures: unknown[] = [], refreshed: string[] = [];
+    const failures: unknown[] = [], cancelledAtIngest: boolean[][] = [];
+    const cancelled = (runId: string) => {
+      const lifecycle = harness.database.authority.runs.get(runId)?.lifecycle;
+      return lifecycle?.state === "terminal" && lifecycle.outcome === "cancelled";
+    };
     const service = serviceFor(harness, inbox, {
       projection: {
-        ingestAuthority() { assert.fail("Cancel refreshes its run"); },
-        refreshRun(runId) {
-          refreshed.push(runId);
-          if (runId === runIds[0]) throw queueError;
+        ingestAuthority() {
+          cancelledAtIngest.push(runIds.map(cancelled));
+          if (cancelledAtIngest.length === 1) throw queueError;
         },
+        refreshRun() { assert.fail("Cancel ingests authority"); },
       },
       reportProjectionFailure: error => { failures.push(error); },
     });
@@ -214,7 +218,7 @@ describe("bulk command notices", () => {
     const vector = { state: "vector", bulkCommandId: request.bulkCommandId, type: "cancel", requestedCount: 2 };
     assert.deepEqual(await service.executeBulk(request), { ...vector, results: outcomes(false) });
     assert.deepEqual(await service.executeBulk(request), { ...vector, results: outcomes(true) });
-    assert.deepEqual(refreshed, runIds);
+    assert.deepEqual(cancelledAtIngest, [[true, false], [true, true]]);
     assert.deepEqual(failures, [queueError]);
     assert.deepEqual(inbox.list("local-operator"), []);
     for (const [index, runId] of runIds.entries()) {

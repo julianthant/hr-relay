@@ -13,7 +13,7 @@ import { workflowWords } from "./workflow-selection.js";
 import { assistantFailurePart } from "./replies.js";
 import { prepareRunAction, runActionParameters } from "./run-action-proposals.js";
 import type { AssistantTypedProposalPorts } from "./typed-proposals.js";
-import { plannedRowDisplay, startEffect, type TypedProposalDraft, PDF_START_WORKFLOWS, prompt, rosterMissing } from "./proposal-display.js";
+import { plannedRowDisplay, startEffect, PDF_START_WORKFLOWS, prompt, rosterMissing } from "./proposal-display.js";
 import { refuse, type StartEntry, startable, rerunSource } from "./proposal-planning.js";
 import { type OnbaseFiling, prepareStart } from "./proposal-draft.js";
 
@@ -135,7 +135,7 @@ function batchFiles(ports: AssistantTypedProposalPorts, input: PdfStart, context
   });
 }
 
-async function preparePdfStart(ports: AssistantTypedProposalPorts, input: PdfStart, context: AssistantToolContext): Promise<TypedProposalDraft> {
+async function preparePdfStart(ports: AssistantTypedProposalPorts, input: PdfStart, context: AssistantToolContext): Promise<AssistantProposalDraft> {
   const { descriptor, title, dryRun, onbaseFiling } = input;
   const files = batchFiles(ports, input, context);
   if (files.some(file => file.mediaType !== "application/pdf")) return prompt("Emergency Contact accepts PDF attachments only.", dryRun);
@@ -155,7 +155,7 @@ async function preparePdfStart(ports: AssistantTypedProposalPorts, input: PdfSta
     }
     context.assertCurrent();
     if (count > PDF_PAGE_LIMIT) excluded.push([{ kind: "value", value: file.name },
-      { kind: "plain", text: ` · ${pageLabel(count)} · Over the ${String(PDF_PAGE_LIMIT)}-page limit. Split it and send again.` }]);
+      { kind: "plain", text: ` · ${pageLabel(count)} · Skipped: Over the ${String(PDF_PAGE_LIMIT)}-page limit. Split it and send again.` }]);
     else admitted.push({ file, count });
   }
   for (const { file, count } of admitted) {
@@ -173,7 +173,10 @@ const ask = " Describe the proposal and wait for typed yes.";
 
 function selectedWorkflow(ports: AssistantTypedProposalPorts, context: AssistantToolContext, workflow: string, dryRun: boolean) {
   const batch = ports.pdfBatch?.(context.conversationId);
-  const choices = batch === undefined ? undefined : pdfStartChoices(batch.operatorText, ports.workflowChoices());
+  const source = batch === undefined || context.pdfChoiceSource === undefined ? undefined
+    : ports.chainHistory.conversation(context.conversationId, ports.clock.now().toISOString())?.messages.find(row => row.id === context.pdfChoiceSource);
+  const text = source?.payload.parts.flatMap(part => part.kind === "text" ? part.runs.flatMap(run => run.kind === "plain" ? [run.text] : []) : []).join("\n");
+  const choices = batch === undefined ? undefined : pdfStartChoices(text ?? batch.operatorText, ports.workflowChoices());
   const onbaseFiling = choices?.onbaseFiling;
   if (onbaseFiling === "unresolved") return { question: onbaseQuestion } as const;
   const selected = batch === undefined ? context.selectWorkflow?.(workflow) ?? workflow : workflow;

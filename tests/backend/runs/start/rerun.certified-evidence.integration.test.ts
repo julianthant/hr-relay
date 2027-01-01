@@ -80,7 +80,11 @@ it("reads retained predecessor Separations values, warnings and fresh plans with
     const { WriteIntentRecordSchema } = await import("../../../../src/rules/write-safety/write-safety.js");
     const parked = WriteIntentRecordSchema.parse({ ...attempt, status: "parked", parkedCode: "unknown", message: "synthetic unknown submit",
       authorityReason: { version: 1, code: "post-click-verifier-unknown", evidence: { kind: "probe", digest: "e".repeat(64) } } });
-    const uncertain = { ...f.database.authority, writeIntents: { ...f.database.authority.writeIntents, listByRun: () => [parked] } };
+    const attempting = WriteIntentRecordSchema.parse({ ...attempt, status: "attempting" });
+    const waiting = { ...f.database.authority, writeIntents: { ...f.database.authority.writeIntents, listByRun: () => [parked] } };
+    assert.notEqual(readRerunValues({ database: { ...certified, authority: waiting }, reader, descriptors }, request).state, "refused");
+    const uncertain = { ...f.database.authority, writeIntents: { ...f.database.authority.writeIntents, listByRun: () => [attempting],
+      listAttemptingByItem: () => [attempting] } };
     assert.deepEqual(readRerunValues({ database: { ...certified, authority: uncertain }, reader, descriptors }, request), { state: "refused", code: "source-ineligible" });
     const unknown = service(true, schemaReader, uncertain);
     assert.throws(() => unknown.previewWarnings({ workflowId: descriptor.id, source }), error => error instanceof Error && "code" in error && error.code === "invalid-state");

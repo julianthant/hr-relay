@@ -1,3 +1,4 @@
+import { seedHistoricalRun } from "../../../support/fixtures/historical-run.js";
 import { closeParkedWriteFixtures, closeParkedWriteProfiles, fixture as parkedFixture, positive } from "./run-record-service.parked-write-fixture.js";
 import { AuthorityDatabase } from "../../../support/helpers/synthetic-storage-admission.js";
 import { createReadModel } from "../../../../src/backend/storage/sqlite/read-model/read-model.js";
@@ -17,7 +18,7 @@ import { manualClock } from "../../../../src/rules/time/clock.js";
 import { releaseSeededWriteOwners } from "../../../support/helpers/timeline-write-fixture.js";
 import { testAdmittedWorker, testRunService } from "../../../support/fixtures/run-lifecycle-fixtures.js";
 import { sequentialIdFactory } from "../../../support/fixtures/phase1f-run-fixtures.js";
-import { NO_INTAKE_PROJECTIONS, UNWIRED_INTAKE_PARSER } from "../../../support/fixtures/intake-kernel-seams.js";
+
 import { unusedWorkerPool } from "../../../support/helpers/backend/unused-worker-pool.js";
 import { personLookupDescriptor } from "../../../support/helpers/registered-workflows.js";
 import { workflowProjections } from "../../../../src/workflow-kit/workflow.js";
@@ -169,7 +170,7 @@ function applicationKernel(f: Pick<Awaited<ReturnType<typeof settingsFixture>>, 
   const kernel = createCommandKernel({ lifecycle: f.service, authority: f.database, clock: f.clock, ids: sequentialIdFactory("d"),
     appVersion: "0.1.0", descriptors: { resolve: () => personLookupDescriptor }, applicationQuitAvailable: true,
     configIdentity: { configSnapshotId: runtime.configSnapshotId, configFingerprint: runtime.configFingerprint },
-    intakeParser: UNWIRED_INTAKE_PARSER, intakeProjections: NO_INTAKE_PROJECTIONS,
+
     writeResolution: { recheck: unexpected, resolveAbsent: unexpected }, workerRuntime: { pool: unusedWorkerPool(unexpected) } });
   return { runtime, kernel };
 }
@@ -363,7 +364,7 @@ it("withdraws every pending pause and ends the quit when the operator resumes al
 it("withholds Pause all and quit while an active run's workflow is missing from this build", async () => {
   const f = await settingsFixture(); cleanups.push(f.close);
   const current = f.create({ matchKey: "current" });
-  const retired = f.create({ matchKey: "retired", workflow: "retired-workflow" });
+  const retired = seedHistoricalRun(f.database, f.clock, f.request({ matchKey: "retired", workflow: "retired-workflow" }));
   const lifecycle = (registered: (workflowId: string) => boolean) => {
     const read = createApplicationLifecycle({ database: f.database, model: lifecycleModel(f.database), workflowRegistered: registered, requestQuit() {}, onFailure: error => { throw error; } });
     cleanups.push(read.dispose);

@@ -6,7 +6,6 @@ import type { QueueViewFactory } from "../../../storage/sqlite/read-model/model-
 import { LocalDateSchema } from "../../../../rules/identity/ids.js";
 import { AssistantSessionPartSchema } from "../../../../models/dashboard/assistant.js";
 import { AssistantSessionReadSchema, readAssistantSession, type AssistantSessionRead } from "../../../assistant/replies.js";
-import { AssistantToolRefusal } from "../../../assistant/plugins/plugin.js";
 import { createRunReadLaneReader } from "../../../runs/queries/item-attempt-history.js";
 import { admitProcessFacts, queueProcessFacts, type ProcessFacts } from "./queue-process-facts.js";
 import { systemIdFactory } from "../../../../rules/identity/identifiers.js";
@@ -109,14 +108,8 @@ export const assistantSessionRead = defineLaneRead(import.meta.url, "assistant-s
     if (read.state !== "present") return null;
     const surface = projection.queueSurface(part.runId);
     if (surface === undefined) return null;
-    const { run } = read, { lifecycle } = run;
-    try {
-      return { session: readAssistantSession(part, () => ({ run, surface })),
-        interrupted: lifecycle.state === "terminal" && lifecycle.outcome === "interrupted" };
-    } catch (error) {
-      if (error instanceof AssistantToolRefusal) return null;
-      throw error;
-    }
+    const { run } = read, workflow = readableWorkflowDescriptor(surface.workflowId)?.label ?? surface.workflowId;
+    return readAssistantSession(part, () => ({ run, surface, workflow })) ?? null;
   },
 });
 
@@ -125,7 +118,7 @@ export function createAssistantSessionRead(lanes: Pick<DashboardReadLanes, "read
   return async (part, signal) => {
     const reply = await lanes.read(assistantSessionRead, part, { processFacts: facts(), ...(signal === undefined ? {} : { signal }) });
     const read = AssistantSessionReadSchema.parse(JSON.parse(reply.body));
-    if (read !== null && read.session.runId !== part.runId) throw new Error("assistant-session-read-identity-mismatch");
+    if (read !== null && read.runId !== part.runId) throw new Error("assistant-session-read-identity-mismatch");
     return read;
   };
 }

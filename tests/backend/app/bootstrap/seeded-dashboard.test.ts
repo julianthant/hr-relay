@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import { describe, it, vi } from "vitest";
 import { seededClosureCode, runEphemeralSeeded, seededDashboardApp } from "../../../../src/backend/app/bootstrap/seeded-dashboard.js";
+import { SectionUnavailableError } from "../../../../src/backend/runs/commands/refusals.js";
 
 vi.mock("../../../../src/backend/app/config/runtime-isolation.js", async original => ({
   ...await original<typeof import("../../../../src/backend/app/config/runtime-isolation.js")>(), runtimeProfile: "development",
@@ -37,4 +38,22 @@ it("checks seeded public reads against the assigned backend and preview ports be
   assert.deepEqual(await response.json(), { kind: "installed", profile: "development", scenario: "signed-out" });
   assert.deepEqual(await (await app.request("/api/v1/profile/state", { headers: { host: "127.0.0.1:4100" } })).json(), profile);
   assert.equal((await app.request("/api/v1/unknown")).status, 404);
+});
+
+it("prints an unexpected seeded error and not a refusal", async () => {
+  const profile = { state: "signed-out", signUpRequired: true } as const;
+  let failure = new Error("sample read broke");
+  const app = seededDashboardApp({ profile }, { backendPort: 4100 }, [], () => { throw failure; });
+  const request = () => app.request("/api/v1/environment", { headers: { host: "127.0.0.1:4100" } });
+  const written = vi.spyOn(process.stderr, "write").mockImplementation(() => true);
+  try {
+    assert.equal((await request()).status, 500);
+    assert.deepEqual(written.mock.calls, [[`${failure.stack}\n`]]);
+    written.mockClear();
+    failure = new SectionUnavailableError("refused");
+    assert.equal((await request()).status, 409);
+    assert.deepEqual(written.mock.calls, []);
+  } finally {
+    written.mockRestore();
+  }
 });

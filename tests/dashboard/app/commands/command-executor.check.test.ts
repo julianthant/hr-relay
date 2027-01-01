@@ -129,7 +129,7 @@ it('retains the unknown preference lock for the same profile while allowing a di
   assert.equal(h.executor.retainedAttempts().filter(attempt => attempt.outcome?.kind === "uncertain").length, 2);
 });
 
-for (const code of ["RUN_START_READINESS_BLOCKED", "RUN_START_READINESS_UNAVAILABLE", "RUN_START_READINESS_CHANGED", "PREFLIGHT_EVIDENCE_EXPIRED", "PREFLIGHT_TIMEOUT"]) {
+for (const code of ["RUN_START_ITEM_RAN_AGAIN", "RUN_START_READINESS_BLOCKED", "RUN_START_READINESS_UNAVAILABLE", "RUN_START_READINESS_CHANGED", "PREFLIGHT_EVIDENCE_EXPIRED", "PREFLIGHT_TIMEOUT"]) {
   it(`uses catalog feedback for Start ${code} and retains private prose only as evidence`, async () => {
     const h = harness();
     const request = CommandRequestSchema.parse({ ...command(), family: "start", type: "start-run",

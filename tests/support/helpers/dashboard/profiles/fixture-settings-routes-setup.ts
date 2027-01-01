@@ -3,6 +3,7 @@ import { Hono } from "hono";
 import { ChatGptAccountStateSchema,ChatGptSignInStartSchema,type ChatGptAccountState } from "../../../../../src/models/dashboard/chatgpt-account.js";
 import { ASSISTANT_DEFAULT_MODEL, ASSISTANT_DEFAULT_EFFORT, AssistantModelPreferenceViewSchema } from "../../../../../src/models/dashboard/assistant.js";
 import type * as FixtureSettingsTypes from "../../../fixtures/dashboard/fixture-settings.js";
+import { launchSettingsFixture } from "../../../fixtures/dashboard/settings-story-fixtures.js";
 import { assistantHistoryServer } from "../assistant-history-server.js";
 
 
@@ -36,9 +37,7 @@ export function createFixtureSettingsRoutesSetup({ FIXTURE_EDITABLE_SETTINGS }: 
     app.post("/api/v1/settings/chatgpt-account/sign-in/:attemptId/cancel", c => c.json({ state: "cancelled", attemptId }));
 
 
-
-
-    app.get("/api/v1/settings/editable", (c) => c.json(FIXTURE_EDITABLE_SETTINGS as unknown));
+    app.get("/api/v1/settings/editable", c => c.json(c.req.query("view") === "launch" ? launchSettingsFixture(FIXTURE_EDITABLE_SETTINGS) : FIXTURE_EDITABLE_SETTINGS as unknown));
   }
 
   return { registerFixtureSettingsRoutes };

@@ -1,3 +1,6 @@
+import { join } from "node:path";
+import { pathToFileURL } from "node:url";
+
 export class FakeKeyringEntry {
   private static readonly secrets = new Map<string, string>(JSON.parse(process.env.RELAY_TEST_KEYCHAIN ?? "[]") as [string, string][]);
   private readonly account: string;
@@ -19,7 +22,7 @@ export class FakeKeyringEntry {
 export { FakeKeyringEntry as Entry };
 
 export function credentialKeychainTestEnvironment(environment: NodeJS.ProcessEnv): NodeJS.ProcessEnv {
-  const preload = new URL("./credential-keychain-process-preload.mjs", import.meta.url).href;
+  const preload = pathToFileURL(join(import.meta.dirname, "credential-keychain-process-preload.mjs")).href;
   return { ...environment, NODE_OPTIONS: `${environment.NODE_OPTIONS ?? ""} --import=${preload}`,
     RELAY_TEST_KEYCHAIN: JSON.stringify(FakeKeyringEntry.snapshot()) };
 }

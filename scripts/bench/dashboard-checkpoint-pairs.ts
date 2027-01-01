@@ -75,7 +75,7 @@ function withSideStore<T>(size: SeededStoreSize, checkout: Checkout, serve: Serv
     const retain = () => { retainStore(); checkout.retain(); };
     const store = await openSeededStore(directory, size, retain);
     return await use({ checkout: checkout.path, serve, store, lockPort: await freeLockPort() });
-  }, { checkout: checkout.path, signin: true });
+  }, { checkout: checkout.path, checkpoint: true });
 }
 
 function runOnCheckouts(input: PairInput, checkouts: Readonly<Record<CompareSide, Checkout>>): Promise<PairResult> {

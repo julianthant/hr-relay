@@ -60,7 +60,7 @@ it("serves and stamps the complete mixed-day Queue wire in row order", async () 
     resolvedInstances: [{ system: "ucpath", instance: "prod" }],
     dryRun: false, pauseControl: { state: "running", expectedVersion: 1, command: "pause" },
     runNumber: { state: "absent", reason: "workflow ordinal was not recorded at enqueue" },
-    linkedRuns: [], facts: noResult, endedAt,
+    linkedRuns: [], facts: { state: "absent", reason: "no finished step of this run has recorded a key fact" }, endedAt,
     gateOpenedAt: { state: "absent", reason: "run is queued and is not waiting on a gate" },
     displayName: { state: "absent", reason: "the operator has not renamed this run" },
     subtitle: { state: "absent", reason: "this run has no resolved EID available for its subtitle" },

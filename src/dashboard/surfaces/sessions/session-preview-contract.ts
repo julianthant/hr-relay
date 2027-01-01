@@ -33,7 +33,10 @@ export type AddRequest = Extract<SessionPreviewRequest, { action: "add" }>;
 export type RefreshRequest = Extract<SessionPreviewRequest, { action: "refresh" }>;
 export type ControlRequest = Exclude<SessionPreviewRequest, AddRequest | RefreshRequest>;
 
-export const FAILED: Readonly<Record<SessionPreviewRequest["action"], string>> = { add: "Workers weren't added.", refresh: "Couldn't refresh the sessions.",
-  pause: "Couldn't pause this worker.", resume: "Couldn't resume this worker.", retry: "Couldn't restart this worker.", stop: "Couldn't stop this worker.", remove: "Couldn't remove this worker." };
+export const FAILED: Readonly<Record<SessionPreviewRequest["action"], string>> = { add: "Workers weren't added.", refresh: "Could not refresh the sessions",
+  pause: "Could not pause this worker", resume: "Could not resume this worker", retry: "Could not restart this worker", stop: "Could not stop this worker", remove: "Could not remove this worker" };
+
+export const UNPROVEN: Readonly<Record<SessionPreviewRequest["action"], string>> = { add: "Added workers not confirmed", refresh: "Session refresh not confirmed",
+  pause: "Pause not confirmed", resume: "Resume not confirmed", retry: "Restart not confirmed", stop: "Stop not confirmed", remove: "Removal not confirmed" };
 
 export const label = (request: SessionPreviewRequest) => request.action === "add" ? "Workers added" : request.action === "refresh" ? "Idle sessions refreshed" : ({ pause: "Pause", resume: "Resume", retry: "Retry", stop: "Stop", remove: "Remove" }[request.action]);

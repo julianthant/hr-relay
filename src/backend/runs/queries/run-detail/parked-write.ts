@@ -1,7 +1,9 @@
+import { cancelledLogsIntent } from "./availability.js";
 import { publicWriteTarget } from "../../commands/write-command-target.js";
+import { currentBuildId } from "../../../runtime/build-id.js";
 import { isFailedReadBack } from "../../../../rules/write-safety/write-authority-reason.js";
 import { evaluateWriteResolutionBinding, requireParkedWriteCheckTarget } from "../../../runtime/writes/write-resolution-binding.js";
-import { acceptsRecheckTransactionId } from "../../../../rules/write-safety/parked-resolution.js";
+import { acceptsRecheckTransactionId, savedAnswerFenceRefusal } from "../../../../rules/write-safety/parked-resolution.js";
 import { retainedUcpathFindings } from "./ucpath-findings.js";
 import { LogIdentityRefusedError } from "../../commands/refusals.js";
 import { ParkedWriteCheckTargetSchema, type ParkedWriteCheckTarget } from "../../../../rules/commands/commands.js";
@@ -10,19 +12,25 @@ import { readStoredRunTimeline } from "../stored-run-read.js";
 import { hasProtectedTransactionInput, publicTransactionKeyDigest } from "../../../../models/write-safety/protected-input.js";
 import { ParkedWriteDetailWireSchema } from "../../../../models/dashboard/run-detail.js";
 import type { WriteBindingProof, WriteIntentRecord } from "../../../../rules/write-safety/write-safety.js";
+import type { RuntimeFlowNode } from "../../../../models/workflow/graph.js";
 import type { RunRecord } from "../../../../models/run/record.js";
 import { idempotencyKeyDigestReference } from "../../../../rules/redaction/redaction.js";
 import type { RunDetailQueryDeps } from "../run-detail-types.js";
 import { descriptorRuntimeNodes } from "../../../../workflow-kit/workflow.js";
 import type { ActionDescriptorWire } from "../../../../models/dashboard/actions.js";
 import { parkedWriteRecordId } from "../../decisions/decision-catalog.js";
+import { hasStoppedCascadeAncestor } from "../../lifecycle/run-claim-admission.js";
 
 import type { CommandAuditRecord } from "../../../../rules/commands/commands.js";
+import { otherUnresolvedSave } from "./failure-retry.js";
 import { parkedWriteDecision } from "./parked-write-decision.js";
+import { cancelledSaveQuestion } from "./cancelled-save-question.js";
 
 function parkedSource(deps: RunDetailQueryDeps, authority: RunRecord) {
   const { lifecycle } = authority;
   const runId = authority.envelope.runId;
+  const cancelled = cancelledLogsIntent(deps, authority);
+  if (cancelled !== undefined) return { deps, authority, lifecycle: { parkedAt: cancelled.updatedAt }, runId, intent: cancelled };
   if (lifecycle.state !== "parked-write") {
     throw new Error(`run ${runId} advertises a parked-write section while it is ${lifecycle.state}`);
   }
@@ -70,7 +78,7 @@ function parkedAttempt(deps: RunDetailQueryDeps, authority: RunRecord) {
 
 type ParkedSource = ReturnType<typeof parkedAttempt>;
 
-function parkedEvent({ deps, authority, intent, runId, lifecycle, readBack }: ParkedSource) {
+function parkedEvent({ deps, authority, intent, runId, lifecycle }: ParkedSource) {
   const nativeEvents = readStoredRunTimeline(deps, authority).flatMap(record => {
     const { payload } = record;
     return payload.kind === "write-parked" && payload.writeIntentId === intent.writeIntentId
@@ -81,7 +89,7 @@ function parkedEvent({ deps, authority, intent, runId, lifecycle, readBack }: Pa
     && payload.workflow === authority.envelope.workflow
     && intent.bindingProof.afterPrepareSpanPath === `${payload.traceId}/${payload.nodeId}/prepare`;
   const latestPark = nativeEvents.at(-1);
-  if (nativeEvents.length > 1 && (!readBack || latestPark?.record.occurredAt !== lifecycle.parkedAt
+  if (nativeEvents.length > 1 && (latestPark?.record.occurredAt !== lifecycle.parkedAt
     || !nativeEvents.every(event => event.record.source.kind === "native" && matchesOccurrence(event)))) {
     throw new LogIdentityRefusedError("RUN_LOG_WRITE_NATIVE_IDENTITY_DUPLICATE");
   }
@@ -91,20 +99,39 @@ function parkedEvent({ deps, authority, intent, runId, lifecycle, readBack }: Pa
   return { nativeEvent, native };
 }
 
+type TransactionNode = Extract<RuntimeFlowNode, { kind: "transaction" }>;
+type ParkedIntent = Extract<WriteIntentRecord, { status: "parked" }>;
+
+const preparedBy = (authority: RunRecord, intent: ParkedIntent, node: TransactionNode) =>
+  intent.bindingProof.afterPrepareSpanPath === `${authority.envelope.traceId}/${node.id}/prepare`;
+
+function savedStaysParked(authority: RunRecord, intent: ParkedIntent,
+  transactions: readonly TransactionNode[]) {
+  return !transactions.some(node => preparedBy(authority, intent, node)
+    && savedAnswerFenceRefusal({ writeSafety: node.commit.uses.writeSafety, intent, probePolicy: node.probePolicy,
+      sourceBound: authority.envelope.sourceBound !== undefined }) === undefined);
+}
+
 export function readParkedWrite(deps: RunDetailQueryDeps, authority: RunRecord) {
   const source = parkedAttempt(deps, authority);
   const { intent } = source;
   const event = parkedEvent(source);
   const descriptor = deps.canonical?.descriptors.resolve(authority.envelope.workflow);
   const workflowAvailable = (deps.canonical === undefined ? deps.descriptors.resolve(authority.envelope.workflow) : descriptor) !== undefined;
-  const contracts = descriptor === undefined ? [] : descriptorRuntimeNodes(descriptor).flatMap(node =>
-    node.kind === "transaction" && node.commit.uses.id === intent.taskId ? [node.commit.uses.writeSafety] : []);
+  const transactions = descriptor === undefined ? [] : descriptorRuntimeNodes(descriptor).filter((node): node is TransactionNode =>
+    node.kind === "transaction" && node.commit.uses.id === intent.taskId);
+  const contracts = transactions.map(node => node.commit.uses.writeSafety);
   const acceptsTransactionId = descriptor !== undefined
     && descriptor.version === authority.envelope.descriptorVersion
     && descriptor.contractFingerprint === authority.envelope.contractFingerprint
     && contracts.some(contract => acceptsRecheckTransactionId(contract.completion));
   const absence = contracts.map(contract => contract.idempotency.recoveryAbsence).find(policy => policy.kind === "unprovable");
-  return { ...source, ...event, descriptor, workflowAvailable, acceptsTransactionId, absence };
+  const absenceStaysParked = transactions.some(node => preparedBy(authority, intent, node) && node.onAbsence === "stay-parked");
+  const cannotSettle = authority.envelope.buildId !== currentBuildId() || descriptor?.version !== authority.envelope.descriptorVersion
+    || descriptor?.contractFingerprint !== authority.envelope.contractFingerprint || savedStaysParked(authority, intent, transactions);
+  const batchStopped = authority.lifecycle.state === "terminal" || source.repositories !== undefined && hasStoppedCascadeAncestor(source.repositories, authority);
+  const earlierSave = source.repositories === undefined ? undefined : otherUnresolvedSave(deps.canonical, authority);
+  return { ...source, ...event, batchStopped, earlierSave, descriptor, workflowAvailable, acceptsTransactionId, absence, absenceStaysParked, savedStaysParked: cannotSettle };
 }
 
 export type ParkedWrite = ReturnType<typeof readParkedWrite>;
@@ -130,7 +157,8 @@ export function parkedCheck({ deps, authority, intent, repositories, native, des
       .map(slot => ({ slot, view: deps.workerMembers?.().find(view => view.member.workerId === slot.workerId) }))
       .find(({ slot, view }) => view?.state === "running" && (view.activity === undefined || view.activity.state === "idle")
         && !repositories.runs.listByWorker(slot.workerId).some(run => ["claimed", "validating", "running"].includes(run.lifecycle.state)));
-    if (worker?.view !== undefined) {
+    if (worker?.view !== undefined
+      && evaluateWriteResolutionBinding({ arm: "recovery-probe", descriptor, run: authority, intent, repositories }).state !== "incompatible") {
       const { slot, view } = worker;
       const target = ParkedWriteCheckTargetSchema.parse({ ...deps.authorityIdentity, workerId: slot.workerId, lifetimeId: view.lifetimeId, expectedVersion: view.version,
       workflowId: authority.envelope.workflow, itemId: authority.envelope.itemId, runId, runVersion: authority.version,
@@ -143,16 +171,39 @@ export function parkedCheck({ deps, authority, intent, repositories, native, des
   return check;
 }
 
-export function parkedPermissions({ absence, readBack, descriptor, repositories, authority, intent }: ParkedWrite) {
-  const canFileAgain = !readBack || (descriptor !== undefined && repositories !== undefined
+export function parkedPermissions({ absence, absenceStaysParked, readBack, descriptor, repositories, authority, intent, savedStaysParked, batchStopped }: ParkedWrite) {
+  const canFileAgain = authority.lifecycle.state === "terminal" && authority.envelope.buildId !== currentBuildId() ? false : !readBack || (descriptor !== undefined && repositories !== undefined
     && evaluateWriteResolutionBinding({ arm: "operator-confirmed-absent", descriptor, run: authority, intent, repositories }).state !== "incompatible");
-  const canMarkFailed = readBack && descriptor !== undefined && descriptor.version === authority.envelope.descriptorVersion
-    && descriptor.contractFingerprint === authority.envelope.contractFingerprint;
-  return { canFileAgain: absence === undefined && canFileAgain, canMarkFailed, readBack };
+  return { canFileAgain: absence === undefined && !absenceStaysParked && canFileAgain, readBack, savedStaysParked, batchStopped };
+}
+
+function severalCancelledSaves({ authority, repositories, runId }: ParkedWrite) {
+  if (authority.lifecycle.state !== "terminal" || authority.lifecycle.outcome !== "cancelled" || repositories === undefined) return false;
+  return repositories.writeIntents.listByRun(runId).filter(intent => intent.status === "parked" || intent.status === "attempting").length > 1;
+}
+
+function refusedCancelledSaves(context: ParkedWrite) {
+  const { authority, intent, native, nativeEvent, runId, lifecycle } = context;
+  return ParkedWriteDetailWireSchema.parse({
+    workflowUnavailable: true, acceptsTransactionId: false, check: { state: "unavailable", code: "PARKED_CHECK_UNAVAILABLE" },
+    ...(native === undefined || nativeEvent === undefined ? {} : { native: {
+      eventId: nativeEvent.eventId, order: nativeEvent.cursor, runId: native.runId,
+      attempt: native.attempt, traceId: native.traceId, nodeId: native.nodeId,
+    } }),
+    runId, writeIntentId: intent.writeIntentId, generation: intent.generation, runAttempt: intent.runAttempt,
+    system: intent.system, taskId: intent.taskId,
+    idempotencyKeyDigest: publicTransactionKeyDigest(intent.idempotencyKeyDigest, hasProtectedTransactionInput(authority)),
+    fencedAt: intent.fencedAt, parkedAt: lifecycle.parkedAt, parkedCode: intent.parkedCode,
+    parkedMessage: "More than one save is unclear.",
+    subject: { state: "unavailable" },
+    proofContract: { state: "unavailable", reason: "More than one save is unclear." },
+    actions: [],
+  });
 }
 
 export function parkedDetail(context: ParkedWrite, check: ReturnType<typeof parkedCheck>,
   latest: CommandAuditRecord | undefined, actions: ActionDescriptorWire[]) {
+  if (severalCancelledSaves(context)) return refusedCancelledSaves(context);
   const { deps, authority, intent, native, nativeEvent, runId, lifecycle, readBack, acceptsTransactionId, workflowAvailable } = context;
   const lastCheck = latest?.parkedWriteCheck?.result;
   return ParkedWriteDetailWireSchema.parse({ acceptsTransactionId, check, ...(workflowAvailable ? {} : { workflowUnavailable: true }),
@@ -179,8 +230,10 @@ export function parkedDetail(context: ParkedWrite, check: ReturnType<typeof park
     subject: workflowAvailable ? parkedWriteSubject(intent.bindingProof) : { state: "unavailable" },
     proofContract: parkedWriteProofContract(deps, authority, intent),
     actions,
-    decision: parkedWriteDecision({ taskId: intent.taskId, system: intent.system, parkedCode: intent.parkedCode, acceptsTransactionId, readBack,
-      ...(!workflowAvailable || hasProtectedTransactionInput(authority) || intent.occurrence !== undefined ? {} : { recordId: parkedWriteRecordId(intent.taskId, intent.idempotencyKey) }) }, actions),
+    decision: cancelledSaveQuestion(deps, authority, intent, parkedWriteDecision({
+      taskId: intent.taskId, system: intent.system, parkedCode: intent.parkedCode, acceptsTransactionId, readBack, message: intent.message,
+      cancelled: authority.lifecycle.state === "terminal", batchStopped: context.batchStopped, earlierSave: context.earlierSave,
+      ...(!workflowAvailable || hasProtectedTransactionInput(authority) || intent.occurrence !== undefined ? {} : { recordId: parkedWriteRecordId(intent.taskId, intent.idempotencyKey) }) }, actions)),
   });
 }
 

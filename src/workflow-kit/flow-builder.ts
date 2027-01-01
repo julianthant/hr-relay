@@ -128,6 +128,7 @@ function transaction(push: Push, id: string, pair: {
   previewBind?: (scope: never) => DryRunBinding | undefined;
   dryRun: "stop-after-prepare" | "unsupported";
   probePolicy: "always" | "retries-and-recovery-only";
+  onAbsence?: "stay-parked";
   probeToFenceMaxMs: number;
   retryBeforeFence?: RetryPolicy;
 }): unknown {
@@ -145,6 +146,7 @@ function transaction(push: Push, id: string, pair: {
     dryRun: pair.dryRun,
     ...(pair.previewBind === undefined ? {} : { previewBind: pair.previewBind }),
     probePolicy: pair.probePolicy,
+    ...(pair.onAbsence === undefined ? {} : { onAbsence: pair.onAbsence }),
     probeToFenceMaxMs: pair.probeToFenceMaxMs,
     ...(pair.retryBeforeFence === undefined ? {} : { retryBeforeFence: pair.retryBeforeFence }),
   } as GraphNodeBase);

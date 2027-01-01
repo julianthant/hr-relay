@@ -23,7 +23,8 @@ it("serves all six phases from exact current rows, omits unsupported timelines a
   const day = DashboardDayWireSchema.parse({ ...base, workerCards: [{ ...base.workerCards[0], currentRun: { state: "present", runId: row.runId, traceId: row.traceId } }], queueSurfaces: [{ ...row, pipeline: [{ id: "actual", label: "Actual skipped step", state: "skipped" }] }] });
   const view = sessionsFromDay(day, catalog, now); assert.equal(view.state, "ready");
   if (view.state !== "ready") throw new Error("expected ready");
-  assert.equal(view.workers[0].subject, row.title); assert.equal(view.workers[0].timeline, undefined); assert.match(view.workers[0].timelineUnavailable!, /unavailable/);
+  assert.equal(view.workers[0].subject, row.title); assert.equal(view.workers[0].timeline, undefined);
+  assert.match(view.workers[0].timelineUnavailable!, /^Timeline cannot be shown here$/u);
   assert.equal(sessionsFromDay({ ...day, workerAuthority: { state: "unavailable", reason: "authority missing", members: [] } }, catalog, now).state, "unavailable");
 });
 
@@ -45,7 +46,8 @@ it("maps unavailable served authority/catalog to fixed text while retaining diag
   const base = h.binding();
   try {
     await act(async () => root.render(createElement(SessionPanelWithToasts, { catalog, open: true, onOpenChange() {}, binding: { ...base, dayState: { ...base.dayState, day: { state: "failed", error } } } })));
-    assert.match(document.body.textContent ?? "", /Sessions are unavailable/); assert.doesNotMatch(document.body.textContent ?? "", /private transport diagnostic/);
+    assert.match(document.body.textContent ?? "", /Could not load sessions/);
+    assert.doesNotMatch(document.body.textContent ?? "", /private transport diagnostic/);
     assert.equal(error.message, "private transport diagnostic");
   } finally { await act(async () => root.unmount()); host.remove(); vi.unstubAllGlobals(); }
 });
@@ -59,7 +61,7 @@ it("maps a cached ready card to fixed unavailable when the mounted catalog remov
     assert.equal(document.querySelectorAll(WORKER_ENTRY).length, 1);
     await act(async () => root.render(createElement(SessionPanelWithToasts, { catalog: [], binding, open: true, onOpenChange() {} })));
     assert.equal(document.querySelectorAll(WORKER_ENTRY).length, 0);
-    assert.match(document.body.textContent ?? "", /Sessions are unavailable/);
+    assert.match(document.body.textContent ?? "", /Could not load sessions/);
     assert.doesNotMatch(document.body.textContent ?? "", /SESSION_WORKFLOW_UNREGISTERED|person-lookup/);
     assert.equal(h.sent.length, 0);
   } finally { await act(async () => root.unmount()); host.remove(); vi.unstubAllGlobals(); }
@@ -71,7 +73,7 @@ it.each(["outside-day", "empty", "skipped", "cancelled"] as const)("keeps the se
   const pipeline = scenario === "empty" ? [] : [{ id: "served-step", label: "Served step", state: scenario === "outside-day" ? "active" : scenario }];
   h.setDay(DashboardDayWireSchema.parse({ ...h.day(), workerCards: [{ ...h.day().workerCards[0], state: "running", currentRun: { state: "present", runId: row.runId, traceId: row.traceId } }],
     queueSurfaces: scenario === "outside-day" ? [] : [{ ...row, pipeline }] }));
-  const reason = scenario === "outside-day" ? "Run timeline is not served on this day" : scenario === "empty" ? "No steps are served for this run" : "The current timeline contains states unavailable in this view";
+  const reason = scenario === "outside-day" ? "Timeline unavailable" : scenario === "empty" ? "No steps recorded" : "Timeline cannot be shown here";
   const host = document.createElement("div"); document.body.append(host); const root = createRoot(host);
   try {
     await act(async () => root.render(createElement(SessionPanelWithToasts, { catalog, binding: h.binding(), open: true, onOpenChange() {} })));
@@ -95,11 +97,11 @@ it("retains valid current-run timelines and ordinary no-run phases without rende
     await act(async () => render()); assert.equal(host.querySelector('[role="progressbar"]') === null, true);
     const served = sessionsFromDay(h.day(), catalog, now); assert(served.state === "ready");
     assert.deepEqual(served.workers[0].timeline, [{ id: "served-active", label: "Served active step", state: "active" }]);
-    assert.doesNotMatch(host.textContent ?? "", /Run timeline is not served|No steps are served|states unavailable/);
+    assert.doesNotMatch(host.textContent ?? "", /Timeline unavailable|No steps recorded|Timeline cannot be shown here/);
     for (const state of ["idle", "starting", "running", "waiting", "paused"] as const) {
       h.setDay(DashboardDayWireSchema.parse({ ...h.day(), workerCards: [{ ...card, state, currentRun: { state: "absent", reason: "No current claimed run" } }] }));
       await act(async () => render());
-      assert.doesNotMatch(host.textContent ?? "", /No current claimed run|Run timeline is not served|No steps are served|states unavailable/);
+      assert.doesNotMatch(host.textContent ?? "", /No current claimed run|Timeline unavailable|No steps recorded|Timeline cannot be shown here/);
       assert.equal(host.querySelector('[role="progressbar"]') === null, true);
       if (state === "idle") { assert.match(host.textContent ?? "", /Idle/); assert.match(host.textContent ?? "", /No run assigned/); }
       if (state === "starting") assert.match(host.textContent ?? "", /Starting.*No run assigned/s);
@@ -156,7 +158,7 @@ it("shows the served last values of a settled worker, sign-in, wait activity, un
 
   for (const state of ["paused", "running"] as const) assert.notEqual(parse([{ ...card, state, currentRun: { state: "absent", reason: "none" } }])[0].action, "");
   const [idle] = parse([{ ...card, state: "idle", currentRun: { state: "absent", reason: "none" }, lastRun: { state: "present", runId: row.runId, traceId: row.traceId, outcome: "done", endedAt: now } }]);
-  assert.equal(idle.problem, "Last run finished.");
+  assert.equal(idle.problem, "Last run · Done");
 
   const sibling = { member: { ...card.member, workerId: "person-lookup-worker-2", ordinal: 2, poolIndex: 2 }, workerId: "person-lookup-worker-2", availability: { state: "unavailable", reason: "worker-card-unavailable" } };
   const workers = parse([card], { unavailableWorkerCards: [UnavailableWorkerCardWireSchema.parse(sibling)] });

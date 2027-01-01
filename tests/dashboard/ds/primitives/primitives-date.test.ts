@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 import assert from "node:assert/strict";
-import { act,createElement,type ReactElement } from "react";
+import { act,createElement,useState,type ComponentProps,type ReactElement } from "react";
 import { createRoot,type Root } from "react-dom/client";
 import { afterEach,describe,it,onTestFinished,vi } from "vitest";
 import { DateInput,DateRangeInput } from "../../../../src/dashboard/ds/primitives/primitives-date.js";
@@ -290,13 +290,22 @@ describe("ds date drafts — an unreadable draft stays editable instead of refus
   });
 });
 
-describe("ds date drafts — a year with fewer than four digits is held back", () => {
-  it("holds the chosen value until the operator leaves the field", () => {
+function KeptDate({ start, published, ...input }: { start: string; published: string[] } & Omit<ComponentProps<typeof DateInput>, "value" | "onChange">) {
+  const [value, setValue] = useState(start);
+  const publish = (next: string) => {
+    published.push(next);
+    setValue(next);
+  };
+  return createElement(DateInput, { ...input, value, onChange: publish });
+}
+
+describe("ds date drafts — a year with fewer than four digits is no date", () => {
+  it("shows a short year picked in the footer and publishes no date", () => {
     const published: string[] = [];
-    mount(createElement(DateInput, {
+    mount(createElement(KeptDate, {
       label: "Effective date",
-      value: "2026-10-19",
-      onChange: next => published.push(next),
+      start: "2026-10-19",
+      published,
       calendar: { footer: choose => createElement("button", { type: "button", onClick: () => choose("0999-05-06") }, "Pick partial year") },
     }));
     openCalendarTrigger("Choose effective date");
@@ -304,7 +313,7 @@ describe("ds date drafts — a year with fewer than four digits is held back", (
       .find((button) => button.textContent === "Pick partial year");
     assert.ok(pick, "the footer control was not drawn");
     act(() => { pick?.click(); });
-    assert.deepEqual(published, [], "a year still being entered is not published");
+    assert.deepEqual(published, [""], "a year still being entered is no date");
     assert.equal(
       document.body.querySelector<HTMLElement>('[data-slot="date-input-group"]')?.textContent?.trim(),
       "05/06/999",
@@ -314,15 +323,13 @@ describe("ds date drafts — a year with fewer than four digits is held back", (
 
   it("publishes the incomplete year as an unreadable value when the operator leaves the field", () => {
     const published: string[] = [];
-    mount(createElement(DateInput, {
-      label: "Effective date", value: "1000-05-06", onChange: next => published.push(next),
-    }));
+    mount(createElement(KeptDate, { label: "Effective date", start: "1000-05-06", published }));
     const year = segment("year");
     act(() => { year.focus(); });
     pressArrow(year, "ArrowDown");
-    assert.deepEqual(published, [], "a year still being entered is not published");
+    assert.deepEqual(published, [""], "a year still being entered is no date");
     act(() => { year.blur(); });
-    assert.deepEqual(published, ["999-05-06"]);
+    assert.deepEqual(published, ["", "999-05-06"]);
   });
 
   it("publishes a complete endpoint chosen from the footer", () => {

@@ -6,12 +6,13 @@ export const AssistantSessionOutputSchema = z.strictObject({ runs: z.array(refer
 export const SeparationsCrossCheckArguments = z.strictObject({
   workflow: z.literal("separations-cross-check"), entries: z.tuple([referenceSchema("S")]),
 });
+export const WorksheetCheckArguments = SeparationsCrossCheckArguments.extend({ workflow: z.literal("worksheet-check") });
 
 export function sessionsPlugin(): AssistantPlugin {
   const parameters = z.strictObject({ workflow: z.string().min(1).max(80), entries: z.array(z.string().min(1).max(400)).min(1).max(ASSISTANT_START_ROWS_MAX) });
   return { domain: "sessions", tools: [{
     kind: "session", tier: "session", name: "start_session",
-    description: "Start 1–20 lines for a read-only workflow without approval. See describe_workflow for input format. Copy references exactly and include run references in your reply. Workflows that save need propose_workflow_start, except dry runs in Full access.",
+    description: "Start 1–20 lines for a read-only workflow without approval. See describe_workflow for input format. Copy references exactly. Relay links started runs; do not list them. Workflows that save need propose_workflow_start, except dry runs in Full access.",
     parameters, output: AssistantSessionOutputSchema, privacy: [],
     request(value, context) {
       const { workflow, entries } = parameters.parse(value);

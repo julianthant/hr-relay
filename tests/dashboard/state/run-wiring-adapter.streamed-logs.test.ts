@@ -5,12 +5,18 @@ import { describe, it } from "vitest";
 import { useRunWiring } from "../../../src/dashboard/state/run-wiring-adapter.js";
 import type { DashboardCommandBinding } from "../../../src/dashboard/app/dashboard-app-model.js";
 import { RowRevisionSchema } from "../../../src/models/dashboard/primitives.js";
+import { DashboardCommandBindingProvider } from "../../../src/dashboard/state/client-context.js";
+import { LogSample } from "../../../src/dashboard/surfaces/run-detail/logs/log-sample.js";
 import type { LogSelection } from "../../../src/dashboard/surfaces/run-detail/logs/log-selection-model.js";
 import { OTHER, RUN, clientFor, detail, page, selection } from "../../support/fixtures/dashboard/run-wiring-logs-fixtures.js";
-import { bound, commandBindingFixture, openStore, refused, serveRows, unreadable } from "../../support/helpers/dashboard/run-wiring-logs-harness.js";
+import { TipClient, bound, commandBindingFixture, openStore, refused, serveRows, unreadable } from "../../support/helpers/dashboard/run-wiring-logs-harness.js";
 import { mountRunWiring } from "../../support/helpers/dashboard/run-wiring-harness.js";
+import { spokenText } from "../../support/helpers/dashboard/spoken-text.js";
 
 const mount = mountRunWiring();
+const servedRun = clientFor(path => path.endsWith("/logs") ? { section: "logs", payload: page() } : detail());
+const alerts = () => [...document.querySelectorAll('[role="alert"]')].map(alert => alert.textContent);
+const shows = (text: string) => spokenText(document.body).includes(text);
 
 describe("served Logs wiring", () => {
   it("takes the panel from the store under StrictMode without any client read", async () => {
@@ -27,7 +33,7 @@ describe("served Logs wiring", () => {
     const { client, reads } = unreadable();
     const root = await mount(bound(client, h.binding, selection()));
     const text = document.body.textContent ?? "";
-    assert.doesNotMatch(text, /Couldn't load logs|No actions yet|Approve match|Reading the employment record/);
+    assert.doesNotMatch(text, /Could not load logs|No actions yet|Approve match|Reading the employment record/);
     let current: ReturnType<typeof useRunWiring> | undefined;
     function Probe({ activeBinding }: { activeBinding: DashboardCommandBinding | undefined }) { current = useRunWiring(client, selection(), activeBinding); return null; }
     await act(async () => root.render(createElement(Probe, { activeBinding: h.binding })));
@@ -41,7 +47,7 @@ describe("served Logs wiring", () => {
     await serveRows(h.binding.authority.dayState.rows, client, RUN, refused("DASHBOARD_READ_FAILED", true));
     await mount(bound(client, h.binding, selection()));
     const text = document.body.textContent ?? "";
-    assert.ok(text.includes("Couldn't load logs."));
+    assert.ok(text.includes("Could not load logs"));
     assert.doesNotMatch(text, /private native mismatch|unclassified failure/);
     assert.doesNotMatch(text, /No actions yet|Approve match|Reading the employment record/);
     assert.deepEqual(reads, []);
@@ -107,5 +113,18 @@ describe("served Logs wiring", () => {
     await serveRows(binding.authority.dayState.rows, panelAt(5), RUN);
     assert.equal(current?.state, "loaded"); assert.equal(current?.snapshot?.detail.rowRevision, 5);
     assert.equal(refreshed, 0); assert.deepEqual(reads, []);
+  });
+  it("reports a linked step as gone only once the logs are loaded, not while they refresh", async () => {
+    const h = commandBindingFixture();
+    const { client } = unreadable();
+    const served = selection();
+    const newer: LogSelection = { ...served, row: { ...served.row, rowRevision: RowRevisionSchema.parse(served.row.rowRevision + 1) } };
+    const linked = (selected: LogSelection) => createElement(TipClient, { client, children: createElement(DashboardCommandBindingProvider, { binding: h.binding,
+      children: createElement(LogSample, { selection: selected, initialStepId: "later-failure" }) }) });
+    await serveRows(h.binding.authority.dayState.rows, servedRun, RUN);
+    const root = await mount(linked(newer));
+    assert.deepEqual([alerts(), shows("Refreshing"), shows("Authoritative note 0")], [[], true, true]);
+    await act(async () => root.render(linked(served)));
+    assert.deepEqual([alerts(), shows("Refreshing"), shows("Authoritative note 0")], [["This run or step no longer exists."], false, false]);
   });
 });

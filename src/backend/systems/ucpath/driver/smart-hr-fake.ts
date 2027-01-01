@@ -1,4 +1,5 @@
 import { refuseHireOperations } from "./hire-fake.js";
+import { refuseOathOperations } from "./oath-fake.js";
 import { refusePayPathOperations } from "./paypath-fake.js";
 import { UcpathTransactionFindingsSchema } from "../../../../models/ui/ucpath-transaction-findings.js";
 import type { UcpathTransactionFindings } from "../../../../models/ui/ucpath-transaction-findings.js";
@@ -46,9 +47,10 @@ function refuse(half: string, operation: string): never {
 
 export function refuseUnimplementedSmartHrHalf(half: string): Pick<
   UcpathStoreDriver,
-  "readExactTransaction" | "readTransactionFindings" | "scanTerminationTransactions" | "stageTermination" | "stagePendingTerminationSweep" | "commit"
+  "readTransactionEmployee" | "readExactTransaction" | "readTransactionFindings" | "scanTerminationTransactions" | "stageTermination" | "stagePendingTerminationSweep" | "commit"
 > {
   return {
+    readTransactionEmployee: () => refuse(half, "readTransactionEmployee"),
     readExactTransaction: () => refuse(half, "readExactTransaction"),
     readTransactionFindings: () => refuse(half, "readTransactionFindings"),
     scanTerminationTransactions: () => refuse(half, "scanTerminationTransactions"),
@@ -91,8 +93,10 @@ function fixtureBase(half: string, fixture: { readonly findings?: UcpathTransact
   return {
     ...refuseHireOperations(),
     ...refusePayPathOperations(),
+    ...refuseOathOperations(),
     ...refuseUnimplementedPersonOrgHalf(half),
     system: "ucpath",
+    readTransactionEmployee: () => refuse(half, "readTransactionEmployee"),
     readExactTransaction: () => refuse(half, "readExactTransaction"),
     async readTransactionFindings(input: Readonly<{ emplId: Eid }>) {
       if (fixture.findings === undefined) refuse(half, "readTransactionFindings without explicit findings evidence");

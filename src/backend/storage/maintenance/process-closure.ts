@@ -2,7 +2,8 @@ import { spawnSync } from "node:child_process";
 import { lstatSync, readdirSync, realpathSync } from "node:fs";
 import { dirname, isAbsolute, join, resolve, sep } from "node:path";
 
-export const profileProcessQuery = { spawnSync };
+const censusSupported = () => process.platform === "darwin";
+export const profileProcessQuery = { spawnSync, supported: censusSupported };
 const refuse = (): never => { throw new Error("profile-process-closure-unproved"); };
 
 function requireRoot(path: string, descendants = false): void {
@@ -16,8 +17,12 @@ function requireRoot(path: string, descendants = false): void {
   }
 }
 
+export function assertProfileCensusSupported(): void {
+  if (!profileProcessQuery.supported()) refuse();
+}
+
 export function proveProfileRootsUnused(roots: readonly string[]): void {
-  if (process.platform !== "darwin") refuse();
+  if (!censusSupported()) refuse();
   const query = (command: string, args: string[], exitedAllowed = false) => {
     const result = profileProcessQuery.spawnSync(command, args, { encoding: "utf8", timeout: 10_000, maxBuffer: 32 * 1024 * 1024 });
     if (result.error !== undefined || result.signal !== null || result.stderr.length !== 0

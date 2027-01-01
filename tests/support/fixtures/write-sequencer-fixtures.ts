@@ -45,6 +45,7 @@ export interface WriteFixtureWorld {
   subjectReadThrows?: Error;
   probeThrowsAfterRecord?: Error;
   probeWait?: Promise<void>;
+  onProbe?: () => void;
   closeThrows?: Error;
   recordUndeclaredProbeField: boolean;
   recordUndeclaredCommitField: boolean;
@@ -124,6 +125,7 @@ function probeTask(world: WriteFixtureWorld) {
     async run({ input, ctx }) {
       world.events.push("probe");
       await world.probeWait;
+      world.onProbe?.();
       const next = world.probeResults.shift();
       if (next === undefined) {
         throw new Error("write fixture probe was invoked with no queued result; the test under-provisioned it");

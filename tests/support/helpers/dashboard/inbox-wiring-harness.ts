@@ -43,7 +43,7 @@ export const ERROR = WireErrorSchema.parse({ state: "error", code: "DASHBOARD_RE
 
 type NotificationCommand = ReturnType<typeof NotificationCommandRequestSchema.parse>;
 type MembersTarget = Extract<NotificationCommand["target"], { members: unknown }>;
-type ListedNotification = Extract<NotificationWire, { kind: "notification" }>;
+type ListedNotification = Exclude<NotificationWire, { kind: "backfill-gap" }>;
 type DayState = DashboardCommandBinding["authority"]["dayState"];
 
 interface FixtureServer {
@@ -79,18 +79,20 @@ export async function unmountInboxHarness(): Promise<void> {
 
 export const tick = () => new Promise(resolve => setTimeout(resolve, 0));
 export const firstItem = (wiring: InboxWiring) => { assert(wiring.state.state === "ready"); const item = wiring.state.items[0]; assert(item); return item; };
+export async function openItem(wiring: InboxWiring, item = firstItem(wiring)): Promise<readonly string[]> {
+  const steps: string[] = [];
+  await act(async () => {
+    wiring.open(item, { current: () => true, ignored: () => { steps.push("ignored"); }, refused: message => { steps.push(message); },
+      opened: () => { steps.push("opened"); }, navigate: (_target, opened) => opened() });
+    for (let turn = 0; turn < 10; turn += 1) await tick();
+  });
+  return steps;
+}
 export const shownIds = (inbox: InboxWiring) => inbox.state.state === "ready" ? inbox.state.items.map(item => item.id) : [];
 
 function targetReply(server: FixtureServer, path: string): Response {
   const linked = server.rows.find(row => row.notificationId === path.split("/").at(-2));
   return Response.json(linked === undefined ? { kind: "refused", reason: "run-unavailable" } : targetOf(linked, server.refuseTarget));
-}
-
-function collectionReply(server: FixtureServer, url: string): Response {
-  const operation = new URL(url).searchParams.get("operation");
-  return Response.json({ actorId: "local-operator",
-    members: [...server.rows].sort((a, b) => a.notificationId < b.notificationId ? -1 : 1).map(row => ({ notificationId: row.notificationId, expectedVersion: row.kind === "notification" ? row.revision : 1 })),
-    matchingCount: server.rows.filter(row => row.kind === "notification" && (operation === "read" ? row.readState === "unread" : true)).length });
 }
 
 function clearReply(server: FixtureServer, command: NotificationCommand, target: MembersTarget): Response {
@@ -104,32 +106,36 @@ function clearReply(server: FixtureServer, command: NotificationCommand, target:
     notificationReceipt: { actorId: target.actorId, changes: target.members.map(member => ({ notificationId: member.notificationId, revision: member.expectedVersion + 1 })) } });
 }
 
-function readStateAfter(type: NotificationCommand["type"], item: ListedNotification): string {
-  if (type === "notification-read" || type === "notification-read-all") return "read";
-  return type === "notification-unread" ? "unread" : item.readState;
+function readRow(item: ListedNotification): NotificationWire {
+  return NotificationWireSchema.parse({ ...item, revision: item.revision + 1, readState: "read", state: "read", ...(item.kind === "command" ? { priority: false } : {}) });
 }
 
-function stateAfter(type: NotificationCommand["type"], item: ListedNotification): string {
-  if (type === "notification-snooze") return "snoozed";
-  if (type === "notification-unsnooze") return item.readState;
-  if (type === "notification-read" || type === "notification-read-all") return "read";
-  return type === "notification-unread" ? "unread" : item.state;
+function readListedReply(server: FixtureServer, command: NotificationCommand, target: MembersTarget): Response {
+  const expected = new Map(target.members.map(member => [String(member.notificationId), Number(member.expectedVersion)]));
+  const affected = server.rows.flatMap(item => item.kind !== "backfill-gap" && expected.get(item.notificationId) === Number(item.revision) ? [item] : []);
+  if (affected.length !== expected.size) {
+    return Response.json({ state: "rejected", commandId: command.commandId, code: "invalid-state", message: "This notice changed." });
+  }
+  server.rows = server.rows.map(item => item.kind !== "backfill-gap" && affected.includes(item) ? readRow(item) : item);
+  if (server.lose) {
+    server.lose = false;
+    throw new Error("response lost after commit");
+  }
+  return Response.json({ state: "applied", commandId: command.commandId, affectedTargets: affected.map(item => ({ family: "notification", notificationId: item.notificationId })),
+    notificationReceipt: { actorId: target.actorId, changes: affected.map(item => ({ notificationId: item.notificationId, revision: item.revision + 1 })) } });
 }
 
-function changedRow(type: NotificationCommand["type"], item: ListedNotification): NotificationWire {
-  return NotificationWireSchema.parse({ ...item, revision: item.revision + 1, readState: readStateAfter(type, item), state: stateAfter(type, item),
-    snoozedUntil: type === "notification-snooze" ? "2026-08-03T18:00:00.000Z" : undefined });
-}
-
-function changeReply(server: FixtureServer, command: NotificationCommand): Response {
+function readReply(server: FixtureServer, command: NotificationCommand): Response {
+  assert(command.type === "notification-read", command.type);
   const target = command.target;
-  const affected = server.rows.filter(item => item.kind === "notification" && ("members" in target ? target.members.some(member => member.notificationId === item.notificationId) && item.readState === "unread" : item.notificationId === target.notificationId));
-  server.rows = server.rows.map(item => item.kind !== "notification" || !affected.some(row => row.notificationId === item.notificationId) ? item : changedRow(command.type, item));
-  if (server.lose) { server.lose = false; throw new Error("response lost after commit"); }
-  return Response.json({ state: "applied", commandId: command.commandId, affectedTargets: affected.map(row => ({ family: "notification", notificationId: row.notificationId })),
-    ...(affected.length === 0 ? { noChange: "no-matching-notifications" } : {}),
-    notificationReceipt: { actorId: target.actorId, changes: affected.flatMap(row => row.kind === "notification" ? [{ notificationId: row.notificationId, revision: row.revision + 1 }] : []),
-      ...(command.type === "notification-snooze" ? { snoozedUntil: "2026-08-03T18:00:00.000Z" } : {}) } });
+  const affected = server.rows.flatMap(item => item.kind !== "backfill-gap" && item.notificationId === target.notificationId ? [item] : []);
+  server.rows = server.rows.map(item => item.kind !== "backfill-gap" && affected.includes(item) ? readRow(item) : item);
+  if (server.lose) {
+    server.lose = false;
+    throw new Error("response lost after commit");
+  }
+  return Response.json({ state: "applied", commandId: command.commandId, affectedTargets: affected.map(item => ({ family: "notification", notificationId: item.notificationId })),
+    notificationReceipt: { actorId: target.actorId, changes: affected.map(item => ({ notificationId: item.notificationId, revision: item.revision + 1 })) } });
 }
 
 async function commandReply(server: FixtureServer, init: RequestInit | undefined): Promise<Response> {
@@ -138,13 +144,13 @@ async function commandReply(server: FixtureServer, init: RequestInit | undefined
   await server.postWait;
   const target = command.target;
   if (command.type === "notification-clear" && "members" in target) return clearReply(server, command, target);
-  return changeReply(server, command);
+  if (command.type === "notification-read-listed" && "members" in target) return readListedReply(server, command, target);
+  return readReply(server, command);
 }
 
 async function fixtureFetch(server: FixtureServer, url: string, init: RequestInit | undefined): Promise<Response> {
   const path = new URL(url).pathname; server.requests.push(path);
   if (path.endsWith("/target")) return targetReply(server, path);
-  if (path.endsWith("/collection")) return collectionReply(server, url);
   if (path.endsWith("/notifications")) return Response.json(server.rows);
   if (path.endsWith("/commands")) return commandReply(server, init);
   throw new Error(`unexpected ${path}`);
@@ -183,6 +189,7 @@ function controls(server: FixtureServer, feed: DayFeed, store: RowStoreWriter, m
   });
   return { client: mounted.client, binding: mounted.binding, requests: server.requests, commands: server.commands, get listeners() { return publishers(); }, render: mounted.render, status: mounted.status,
     get refreshes() { return feed.refreshes; }, get value() { assert(mounted.sink.value); return mounted.sink.value; }, feedbacks: mounted.feedbacks,
+    failList: () => act(async () => { store.apply([{ model: "notification-list", key: ActorIdSchema.parse("local-operator"), value: { state: "unavailable", error: ERROR } }]); }),
     setRows: (next: readonly NotificationWire[]) => { server.rows = next; feed.served = next; },
     serveDay: (next: readonly NotificationWire[]) => { feed.served = next; }, lose: () => { server.lose = true; }, refuseTarget: () => { server.refuseTarget = true; },
     connect: (next: SubscriptionState["state"]) => { feed.connection = { state: next }; }, reload: (next: boolean) => { feed.reloading = next; },

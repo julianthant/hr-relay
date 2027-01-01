@@ -28,6 +28,8 @@ export type {
 export type { NotificationQueries } from "./queries/notification-queries.js";
 export type { RerunQueries } from "./queries/rerun-queries.js";
 export { StartPlanRefusalError } from "./commands/start-commands.js";
+export type { DailyRecordsExportRequest } from "../../models/dashboard/daily-records.js";
+export type { SelectionDownload } from "./queries/selection-download.js";
 export type { WorkbookLibraryQueries } from "./queries/workbook-library-queries.js";
 export { unslottedReads } from "./unslotted-reads.js";
 export type { AssistantQueries } from "./queries/assistant-queries.js";
@@ -40,16 +42,18 @@ export interface DashboardClient extends DashboardQueries, DashboardCommands, Pr
   ): DashboardDaySubscription;
 }
 
-export function createDashboardClient(input: Readonly<{
+type DashboardClientInput = Readonly<{
   baseUrl: string;
   fetchImpl?: FetchLike;
   surface?: () => string;
   runId?: () => DashboardErrorReport["runId"];
   prestartDay?: () => string | undefined;
-}>): DashboardClient {
-  const { surface } = input;
+}>;
+
+export function createDashboardClient(input: DashboardClientInput): DashboardClient {
   const origin = new URL(input.baseUrl).origin;
   const session = new ProfileSession(typeof window !== "undefined" && window.location?.origin === origin ? window : undefined);
+  const { surface } = input;
   const reportFailure = surface === undefined ? undefined
     : createFailureReporter(session, surface, report => client.reportError(report));
   const transportInput = { ...input, profileHeaders: (path: string) => session.headers(path), captureProfileSessionStale: () => session.captureStale(),

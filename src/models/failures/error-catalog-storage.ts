@@ -25,11 +25,11 @@ export const STORAGE_ERRORS = Object.freeze({
     EmptyParametersSchema,
   ),
   STORAGE_AUTHORITY_READ_FAILED: catalogEntry(
-    "Saved data couldn’t be read. Review the details.",
+    "Saved data could not be read. Review the details.",
     EmptyParametersSchema,
   ),
   STORAGE_RECOVERY_UNAVAILABLE: catalogEntry(
-    "Recovery status couldn’t be checked.",
+    "Recovery status could not be checked.",
     EmptyParametersSchema,
   ),
   STORAGE_RECOVERY_INTERRUPTED: catalogEntry(
@@ -41,7 +41,7 @@ export const STORAGE_ERRORS = Object.freeze({
     EmptyParametersSchema,
   ),
   STORAGE_UPDATE_HISTORY_UNAVAILABLE: catalogEntry(
-    "Storage update history couldn’t be checked.",
+    "Storage update history could not be checked.",
     EmptyParametersSchema,
   ),
   STORAGE_CREDENTIAL_CHECK_INCOMPLETE: catalogEntry(
@@ -77,7 +77,7 @@ export const STORAGE_ERRORS = Object.freeze({
     EmptyParametersSchema,
   ),
   WORKBOOK_INTAKE_SOURCE_CONFLICT: catalogEntry(
-    "An active intake uses this file from another source. Finish it first.",
+    "The file came from a different source than the one recorded for this import.",
     EmptyParametersSchema,
   ),
   WORKBOOK_OPERATION_CONFLICT: catalogEntry("This workbook operation was already used with different input.", EmptyParametersSchema),
@@ -89,6 +89,7 @@ export const STORAGE_ERRORS = Object.freeze({
   WORKBOOK_MERGE_INVALID: catalogEntry("These spreadsheets cannot merge that way. Check their types, layouts and keys.", EmptyParametersSchema),
   WORKBOOK_ACTION_RETIRED: catalogEntry("This spreadsheet action was retired.", EmptyParametersSchema),
   WORKBOOK_ROW_CHOICE_UNAVAILABLE: catalogEntry("No matching row is in this run’s worksheets. Review the workbook first.", EmptyParametersSchema),
+  WORKBOOK_RUN_OUTDATED: catalogEntry("This run was started under an earlier version. Cancel it and start it again.", EmptyParametersSchema),
   WORKBOOK_REVISION_UNAVAILABLE: catalogEntry("This saved workbook version cannot be rebuilt.", EmptyParametersSchema),
   WORKBOOK_SYNC_LINK_REQUIRED: catalogEntry("Link a SharePoint workbook before syncing.", EmptyParametersSchema),
   WORKBOOK_SYNC_CONTEXT_CHANGED: catalogEntry("The profile, settings or credentials changed during Sync. Start Sync again.", EmptyParametersSchema),
@@ -107,6 +108,10 @@ export const STORAGE_ERRORS = Object.freeze({
   WORKBOOK_CAPTURE_LIMIT_EXCEEDED: catalogEntry("The worksheets exceed 32 sources or 250,000 cells. Select fewer.", EmptyParametersSchema),
   WORKBOOK_INVALID: catalogEntry(
     "The workbook is malformed and cannot be saved.",
+    EmptyParametersSchema,
+  ),
+  WORKBOOK_MAPPING_SAVE_REFUSED: catalogEntry(
+    "The column mapping was not saved. Reload saved columns by discarding the unsaved changes and reopening the spreadsheet. Keep fields with saved edits or captured keys on their original columns. If you cannot verify a cleared field’s original column, keep this spreadsheet and import a verified source separately.",
     EmptyParametersSchema,
   ),
   WORKBOOK_PROVIDER_UNAVAILABLE: catalogEntry(

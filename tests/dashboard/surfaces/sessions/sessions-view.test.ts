@@ -124,7 +124,16 @@ describe("Sessions confirmation focus", () => {
 });
 
 
-it("disables Restart on a read-only session card with its sample reason", async () => {
+it("shows only one line when there are no workers", async () => {
+  const host = document.body.appendChild(document.createElement("div"));
+  root = createRoot(host);
+  await settle(() => root?.render(createElement(TooltipProvider, null, createElement(SessionsView, {
+    open: true, data: { state: "ready", workers: [] }, onOpenChange: () => undefined, onControl: () => undefined,
+  }))));
+  assert.equal(host.querySelector(".session-body-cards")?.textContent, "No workers yet");
+});
+
+it("disables Restart on a read-only session card without repeating the reason", async () => {
   const sample = sessionsSample("attention");
   assert.ok(sample.state === "ready");
   const host = document.createElement("div");
@@ -138,7 +147,7 @@ it("disables Restart on a read-only session card with its sample reason", async 
   const restart = host.querySelector<HTMLButtonElement>('button[aria-label="Restart"]');
   assert.ok(restart);
   assert.equal(restart.disabled, true);
-  assert.match(host.textContent ?? "", /Sample dashboard is read-only/u);
+  assert.doesNotMatch(host.querySelector(".session-body")?.textContent ?? "", /read-only/u);
   await settle(() => restart.click());
   assert.equal(controls, 0);
 });

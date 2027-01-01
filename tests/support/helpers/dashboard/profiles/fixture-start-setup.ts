@@ -1,3 +1,4 @@
+import { launchModes } from "../../../../../src/backend/runs/start/launch-modes.js";
 import { WorkflowBootstrapPrimitiveSchema } from "../../../../../src/models/dashboard/bootstrap.js";
 import { separationsDescriptor } from "../../registered-workflows.js";
 import { FrontendBootstrapWireSchema, type FrontendBootstrapWire } from "../../../../../src/models/dashboard/bootstrap.js";
@@ -101,6 +102,7 @@ export function createFixtureStartSetup(setup: Setup) {
       availability: { state: "available" },
       role: module.role,
       start: {
+        launchModes: launchModes(module.descriptor),
         readiness: module.descriptor.requiredWorkbookFields.length === 0
           ? { scope: "workbook-sources", state: "ready" }
           : { scope: "workbook-sources", state: "unavailable", reasonCode: "WORKBOOK_LIBRARY_EMPTY",
@@ -114,7 +116,7 @@ export function createFixtureStartSetup(setup: Setup) {
           ? { inputRun: mockLookupStart.inputRun, summary: mockLookupStart.summary }
           : module.descriptor.surfaces.inputRun === undefined ? {} : { inputRun: module.descriptor.surfaces.inputRun }),
         ...(module.descriptor.surfaces.uploadRun === undefined ? {} : { uploadRun: module.descriptor.surfaces.uploadRun }),
-        spreadsheetIntake: "intake" in module && module.intake !== undefined, requiredWorkbookFields: [...module.descriptor.requiredWorkbookFields],
+        requiredWorkbookFields: [...module.descriptor.requiredWorkbookFields],
         ...(module.descriptor.workbookReference === undefined ? {} : { workbookReference: module.descriptor.workbookReference }),
       },
     })),

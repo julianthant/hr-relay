@@ -1,5 +1,5 @@
 import {
-  stepOmissionFactsSchema,
+  typedStepFactsSchema,
   IsoDateFactSchema,
   type StepOmissionField,
   type StepOmissionForm,
@@ -90,7 +90,7 @@ function addSchemaIssues(errors: Record<string, string>, issues: readonly Schema
 
 export function foldStepOmissionFacts(form: StepOmissionForm, draft: StepOmissionDraft, input?: StepOmissionInput): StepOmissionFactsFold {
   const { errors, candidate } = readDraftFields(form, draft);
-  const parsed = stepOmissionFactsSchema(form, input).safeParse(candidate);
+  const parsed = typedStepFactsSchema(form, input).safeParse(candidate);
   if (!parsed.success) addSchemaIssues(errors, parsed.error.issues);
   if (Object.keys(errors).length > 0) return { state: "invalid", errors: Object.freeze(errors) };
   if (!parsed.success) throw new Error("a step omission form refused without naming a field");

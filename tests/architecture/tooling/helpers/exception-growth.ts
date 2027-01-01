@@ -75,7 +75,7 @@ function compareEntries(path: string, prior: Map<string, number>, current: Map<s
     const previous = prior.get(id) ?? 0;
     if (count <= previous) continue;
     const message = `${path}: ${id} ${previous} -> ${count}`;
-    if (previous && /(?:baseline|ceilings)\.json$/u.test(path)) {
+    if (previous && /(?:baseline|ceilings|lazy-import-cycles)\.json$/u.test(path)) {
       errors.push(message + " exceeds an absolute ceiling");
     } else {
       const index = permits.findIndex(row => JSON.stringify(row.key) === id && row.count === count);

@@ -67,15 +67,16 @@ function assertEventsOwned(detail: ReturnType<typeof detailOf>): void {
   for (const event of detail.timeline.events) assert.ok(members.has(event.native?.nodeId), `event for ${String(event.native?.nodeId)} has no served stage member`);
 }
 
-describe("the served run timeline lists only the sub-steps that apply to the run", () => {
-  it("leaves the identity approval out of a supplied-EID run and reads Identity check done", async () => {
+describe("the served run timeline retains durable skip evidence", () => {
+  it("shows the skipped identity approval and reads Identity check done", async () => {
     const w = await world();
     settledRun(w, suppliedEid);
 
     const detail = detailOf(w);
     assert.deepEqual(stageOf(detail, "Identity check"), { state: "done", members: [
-      ["Name Search", "done"], ["Separation Subject", "done"], ["Identity Comparison", "done"], ["Approval Check", "done"]] });
-    assert.equal(detail.timeline.events.some(event => event.native?.nodeId === GATE_NODE), false);
+      ["Name Search", "done"], ["Separation Subject", "done"], ["Identity Comparison", "done"], ["Identity Approval", "skipped"], ["Approval Check", "done"]] });
+    assert.deepEqual(detail.timeline.events.find(event => event.native?.nodeId === GATE_NODE)?.notRun,
+      { state: "present", reason: "condition-false" });
     assertEventsOwned(detail);
   });
 
@@ -90,7 +91,7 @@ describe("the served run timeline lists only the sub-steps that apply to the run
     assertEventsOwned(detail);
   });
 
-  it("serves no stage whose every sub-step sat on a branch the run did not take", async () => {
+  it("serves an all-untaken stage as skipped with each recorded reason", async () => {
     const w = await world();
     queuedEventOf(w, { seed: 1, workflow: WORKFLOW, lifecycle: TERMINAL_DONE, version: 5 });
     taskEventsOf(w, 1, NAME_SEARCH_NODE, "done");
@@ -102,7 +103,8 @@ describe("the served run timeline lists only the sub-steps that apply to the run
       { key: "identity-check", label: "Identity check", nodes: [{ id: NAME_SEARCH_NODE, label: "Name Search" }] },
       { key: "job-summary", label: "Job summary", nodes: [{ id: JOB_SUMMARY_NODE, label: "Job Summary" }, { id: EMPLOYMENT_NODE, label: "Employment" }] },
     ]);
-    assert.deepEqual(detail.timeline.steps?.map(step => step.label), ["Identity check"]);
+    assert.deepEqual(detail.timeline.steps?.map(step => [step.label, step.state]), [["Identity check", "done"], ["Job summary", "skipped"]]);
+    assert.deepEqual(detail.timeline.steps?.[1]?.members.map(member => member.notRunReason), ["branch-not-selected", "condition-false"]);
     assertEventsOwned(detail);
   });
 

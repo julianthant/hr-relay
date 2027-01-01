@@ -1,8 +1,9 @@
 import * as DialogPrimitive from "@radix-ui/react-dialog";
 import { Command } from "cmdk";
-import { ChartNoAxesColumn, Circle, CircleAlert, CircleCheck, Clock, FileSpreadsheet, ListTree, LoaderCircle, Play, Settings, Table2, type LucideIcon } from "lucide-react";
+import { ChartNoAxesColumn, ClipboardList, Ellipsis, FileSpreadsheet, ListTree, Pause, Play, Search, Settings, Table2, TriangleAlert, type LucideIcon } from "lucide-react";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { Kbd, SearchInput, Skeleton } from "../../../ds/ui.js";
+import { PROPOSED_STATUS } from "../../shared/status/status-model.js";
 import { workflowIcon } from "../../workflows/workflow-icons.js";
 import { dsLayer } from "../../../ds/theme/tokens.js";
 import { cn } from "../../../lib/class-names.js";
@@ -10,18 +11,24 @@ import { PALETTE_FILTERS, paletteRowValue, paletteSections, type PaletteAction, 
 import type { NavbarData, NavbarSearchResult } from "./navbar-view-model.js";
 import "./search-palette.css";
 
-const TONE_CLASS = { danger: "text-ui-danger", warning: "text-ui-warning", positive: "text-ui-positive", info: "text-ui-info", neutral: "" } as const;
-const TONE_ICON: Record<keyof typeof TONE_CLASS, LucideIcon> = { danger: CircleAlert, warning: Clock, positive: CircleCheck, info: LoaderCircle, neutral: Circle };
-const ACTION_ICON: Record<PaletteAction, LucideIcon> = { start: Play, spreadsheets: Table2, explorer: ListTree, analytics: ChartNoAxesColumn, settings: Settings };
+const ACTION_ICON: Record<PaletteAction, LucideIcon> = { start: Play, spreadsheets: Table2, records: ClipboardList, explorer: ListTree, analytics: ChartNoAxesColumn, settings: Settings };
+
+function RunIcon({ result: { status, paused } }: { result: NavbarSearchResult }) {
+  const spec = PROPOSED_STATUS[paused ? "queued" : status];
+  const Icon = paused ? Pause : spec.icon;
+  return <Icon aria-hidden data-run-mark={status} className={spec.iconClass} />;
+}
 
 function RowIcon({ row }: { row: PaletteRow }) {
-  if (row.kind === "run") { const Icon = TONE_ICON[row.tone]; return <Icon aria-hidden className={cn(TONE_CLASS[row.tone], row.tone === "info" && "animate-spin motion-reduce:animate-none")} />; }
+  if (row.kind === "run") return <RunIcon result={row.result} />;
+  if (row.kind === "more") return <Ellipsis aria-hidden />;
   if (row.kind === "action") { const Icon = ACTION_ICON[row.id]; return <Icon aria-hidden />; }
   if (row.kind === "workflow") { const Icon = workflowIcon(row.icon); return <Icon aria-hidden />; }
   return <FileSpreadsheet aria-hidden />;
 }
 
-type SearchPaletteHandlers = Readonly<{ onAction: (action: PaletteAction) => void; onWorkflow: (id: string) => void; onRun: (result: NavbarSearchResult) => void }>;
+type SearchPaletteHandlers = Readonly<{
+  onAction: (action: PaletteAction, spreadsheet?: string, close?: () => void) => void; onWorkflow: (id: string) => void; onRun: (result: NavbarSearchResult) => void }>;
 
 function watchSelection(root: HTMLElement | null) {
   if (!root) return;
@@ -58,7 +65,8 @@ function PaletteGroup({ section, startKey, onChoose }: { section: PaletteSection
 function searchState(data: NavbarData, filter: PaletteFilter, refusal: string) {
   const runs = filter === "all" || filter === "runs";
   const sheets = filter === "all" || filter === "spreadsheets";
-  const notice = [runs && refusal, runs && data.unavailable, sheets && data.sheetsUnavailable].filter(Boolean).join(" ");
+  const missing = [runs && data.unavailable && "runs", sheets && data.sheetsUnavailable && "spreadsheets"].filter(Boolean);
+  const notice = [runs && refusal.replace(/\.$/u, ""), missing.length > 0 && `Could not load ${missing.join(" or ")}`].filter(Boolean).join(" · ");
   return { notice, loading: runs && data.loading, onMoreRuns: runs ? data.more : undefined };
 }
 
@@ -72,14 +80,41 @@ export function SearchPalette({ open, onOpenChange, query, onQuery, data, workfl
   if (!open && filter !== "all") setFilter("all");
   const { notice, loading, onMoreRuns } = searchState(data, filter, refusal);
   const sections = useMemo(() => paletteSections({
-    query, filter, workflows, runs: data.unavailable ? [] : data.results, runsMatched: data.totalMatches !== undefined, sheets: data.sheets ?? [],
+    query, filter, workflows, runs: data.unavailable ? [] : data.results, totalMatches: data.totalMatches, sheets: data.sheetsUnavailable ? [] : data.sheets ?? [],
   }), [query, filter, workflows, data]);
+  const empty = sections.length === 0 && !loading;
   const list = useRef<HTMLDivElement>(null);
   const field = useRef<HTMLInputElement>(null);
-  useEffect(() => { const el = list.current; if (open && filter === "runs" && onMoreRuns && el && el.scrollHeight <= el.clientHeight) onMoreRuns(); }, [open, filter, onMoreRuns, sections]);
+  useEffect(() => {
+    if (!open || filter !== "runs" || !onMoreRuns) return;
+    const fill = () => {
+      if (document.visibilityState === "hidden") return;
+      document.removeEventListener("visibilitychange", fill);
+      const el = list.current;
+      if (el && el.scrollHeight <= el.clientHeight) onMoreRuns();
+    };
+    if (document.visibilityState !== "hidden") return fill();
+    document.addEventListener("visibilitychange", fill);
+    return () => document.removeEventListener("visibilitychange", fill);
+  }, [open, filter, onMoreRuns, sections]);
+  const applyFilter = (next: PaletteFilter) => {
+    setFilter(next);
+    field.current?.focus();
+  };
   const choose = (row: PaletteRow) => {
-    if (row.kind === "run") onRun(row.result);
-    else { onOpenChange(false); if (row.kind === "action") onAction(row.id); else if (row.kind === "workflow") onWorkflow(row.id); else onAction("spreadsheets"); }
+    if (row.kind === "run") {
+      field.current?.focus();
+      onRun(row.result);
+    }
+    else if (row.kind === "more") applyFilter("runs");
+    else if (row.kind === "sheet" || row.kind === "action" && row.id === "spreadsheets") {
+      onAction("spreadsheets", row.kind === "sheet" ? row.id : undefined, () => onOpenChange(false));
+    }
+    else {
+      onOpenChange(false);
+      if (row.kind === "action") onAction(row.id);
+      else onWorkflow(row.id);
+    }
   };
   return <DialogPrimitive.Root open={open} onOpenChange={onOpenChange}>
     <DialogPrimitive.Portal>
@@ -89,16 +124,20 @@ export function SearchPalette({ open, onOpenChange, query, onQuery, data, workfl
         <DialogPrimitive.Title className="sr-only">Search Relay</DialogPrimitive.Title>
         <Command ref={watchSelection} shouldFilter={false} loop label="Search Relay" className="flex min-h-0 flex-1 flex-col">
           <div className="search-palette-field"><Command.Input asChild value={query} onValueChange={onQuery}><SearchInput ref={field} aria-label="Search Relay" placeholder="Search Relay" onClear={() => onQuery("")} /></Command.Input></div>
-          <Command.List ref={list} label="Results" className="search-palette-list" onScroll={event => { const list = event.currentTarget; if (onMoreRuns && list.scrollHeight - list.scrollTop - list.clientHeight < list.clientHeight) onMoreRuns(); }}>
-            {sections.length === 0 && !loading && !notice && <p role="status" className="search-palette-empty">No matches</p>}
+          <div className="search-palette-feedback">{!empty && notice && <p role="status" className="search-palette-notice">{notice}</p>}</div>
+          <Command.List ref={list} label="Results" className="search-palette-list" onScroll={event => {
+            if (!onMoreRuns || document.visibilityState === "hidden") return;
+            const list = event.currentTarget;
+            if (list.scrollHeight - list.scrollTop - list.clientHeight < list.clientHeight) onMoreRuns();
+          }}>
+            {empty && <p role="status" className="search-palette-empty">{notice ? <TriangleAlert aria-hidden /> : <Search aria-hidden />}{notice || "No matches"}</p>}
             {sections.map(section => <PaletteGroup key={section.id} section={section} startKey={startKey} onChoose={choose} />)}
             {loading && <RunSkeletons />}
           </Command.List>
           <div className="search-palette-chips" role="group" aria-label="Filter results" onKeyDown={event => { if (event.key !== "Tab" && event.key !== "Escape") event.stopPropagation(); }}>
-            {PALETTE_FILTERS.map(chip => <button key={chip.id} type="button" aria-pressed={filter === chip.id} onClick={() => setFilter(chip.id)}>{chip.label}</button>)}
+            {PALETTE_FILTERS.map(chip => <button key={chip.id} type="button" aria-pressed={filter === chip.id} onClick={() => applyFilter(chip.id)}>{chip.label}</button>)}
           </div>
         </Command>
-        {notice && <p role="status" className="search-palette-notice">{notice}</p>}
       </DialogPrimitive.Content>
     </DialogPrimitive.Portal>
   </DialogPrimitive.Root>;

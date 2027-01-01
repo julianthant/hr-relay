@@ -9,16 +9,15 @@ import { z } from "zod";
 import { deepFreeze } from "../../../rules/validation/immutability.js";
 import { WorkbookLibraryError } from "../../workbooks/workbook-library-error.js";
 import { type WorkbookLibraryRepository } from "../../workbooks/workbook-library-service.js";
-import { decodeSavedWorkbook, encodeSavedWorkbook, EditableWorkbookWireSchema, SavedWorkbookSchema, SavedWorkbookWireSchema, type EditableWorkbookWire, type SavedWorkbook } from "../../../models/dashboard/workbooks.js";
+import { decodeSavedWorkbook, encodeSavedWorkbook, SavedWorkbookSchema, SavedWorkbookWireSchema, type EditableWorkbookWire, type SavedWorkbook } from "../../../models/dashboard/workbooks.js";
 import { WorkbookOperationRecordSchema } from "../../../models/dashboard/workbooks.js";
 import { IsoInstantSchema, WorkflowIdSchema } from "../../../rules/identity/ids.js";
 import { parseWorkbookRow, payloadJson, stored } from "./workbook-storage-shared.js";
-import { admitsRunReferenceAuthority, collectRunWorkbookVersions, readRunWorkbookVersion, validateRunWorkbookVersions } from "./workbook-library-upgrade.js";
+import { admitsRunReferenceAuthority, collectRunWorkbookVersions, readRunWorkbookVersion, validateRunWorkbookVersions, validateWorkbookPayload } from "./workbook-library-upgrade.js";
 import { CURRENT_AUTHORITY_SCHEMA_VERSION, WORKBOOK_NO_VERSIONS_SCHEMA_VERSION, WORKBOOK_RUN_VERSIONS_SCHEMA_VERSION } from "../../../models/config/authority-schema-versions.js";
 import { WORKBOOK_RUN_VERSIONS_MIGRATION } from "./workbook-migrations.js";
 const WorkbookDigestSchema = z.string().regex(/^[0-9a-f]{64}$/u);
 const WorkbookReferenceSchema = z.looseObject({ workbookDigest: WorkbookDigestSchema });
-const WorkbookPayloadRowSchema = z.strictObject({ digest: WorkbookDigestSchema, payload_json: z.string() });
 const workbookCacheCharacters = 32 * 1024 * 1024;
 function withWorkbook(database: DatabaseSync, json: string): Record<string, unknown> {
   const { workbookDigest, ...envelope } = WorkbookReferenceSchema.parse(JSON.parse(json));
@@ -327,7 +326,7 @@ function workbookLibraryRepository(deps: WorkbookLibraryRepositoryDeps): Workboo
       const { ownership, context, payloadDigest } = currentWriteContext(database, id);
       const applied = applyMasterChange({ workbook: encodeSavedWorkbook(before).workbook, ownership, version: before.version,
         type: operation.source.kind === 'run-reference' ? undefined : readWorkbookType(database, meta.typeId),
-        operation, libraryId: id, sequence: row.sequence, context });
+        operation, libraryId: id, sequence: row.sequence, context, preserveUnmappedPositions: true });
       let result = applied.receipt;
       const nextMeta = operation.change.kind === 'metadata' ? operation.change.metadata : meta;
       if (Date.parse(operation.at) < Date.parse(before.savedAt) || operation.change.kind === 'metadata' && !readWorkbookType(database, nextMeta.typeId))
@@ -583,7 +582,7 @@ function promotePredecessorWorkbook(database: DatabaseSync, before: SavedWorkboo
   if (canonicalJsonStringify(master) === canonicalJsonStringify(workbook)) {
     database.prepare('UPDATE workbook_library SET sync_context_json=? WHERE id=?').run(canonicalJsonStringify(context), id);
   } else {
-    const replaced = replaceWorkbookContent(master, workbook, ownership, context.witnesses);
+    const replaced = replaceWorkbookContent(master, workbook, ownership, { priorWitnesses: context.witnesses });
     context.witnesses = replaced.witnesses;
     const at = Date.parse(now) > Date.parse(before.savedAt) ? now : before.savedAt;
     writeCurrentWorkbook(database, { before, at, workbook: replaced.workbook, ownership, context, metadata, previousType: typeId });
@@ -599,14 +598,6 @@ export function migrateWorkbookCurrentContent(database: DatabaseSync, now: strin
   for (const raw of database.prepare('SELECT id,version,created_at,saved_at,payload_json FROM workbook_library ORDER BY id').all())
     promotePredecessorWorkbook(database, fromRow(read, raw), now);
   return retainRunVersions;
-}
-
-function validateWorkbookPayload(raw: unknown) {
-  const { digest, payload_json: json } = WorkbookPayloadRowSchema.parse(raw);
-  if (sha256Hex(json) !== digest) throw new WorkbookLibraryError('WORKBOOK_STORAGE_CORRUPT');
-  const workbook = EditableWorkbookWireSchema.parse(JSON.parse(json));
-  if (canonicalJsonStringify(workbook) !== json) throw new WorkbookLibraryError('WORKBOOK_STORAGE_CORRUPT');
-  return { digest, characters: json.length, workbook };
 }
 
 function workbookInspectionReaders(database: DatabaseSync) {
@@ -645,9 +636,9 @@ function workbookInspectionReaders(database: DatabaseSync) {
     },
   };
 }
-
-export function validateWorkbookLibrary(database: DatabaseSync, options: Readonly<{ version?: number; payloadDigests?: ReadonlySet<string> }> = {}): number {
-  const { version = CURRENT_AUTHORITY_SCHEMA_VERSION, payloadDigests } = options;
+export type WorkbookCheckScope = Readonly<{ payloadDigests: ReadonlySet<string>; runVersionIds: ReadonlySet<string> }>;
+export function validateWorkbookLibrary(database: DatabaseSync, options: Readonly<{ version?: number; scope?: WorkbookCheckScope }> = {}): number {
+  const { version = CURRENT_AUTHORITY_SCHEMA_VERSION, scope } = options, payloadDigests = scope?.payloadDigests;
   const layout = { master: version >= 13, catalog: version >= 18, pinTags: version >= 30, syncStatus: version >= 36,
     payloads: version >= 38, current: version >= WORKBOOK_NO_VERSIONS_SCHEMA_VERSION };
   const read: PayloadReader = layout.payloads ? json => withWorkbook(database, json) : embeddedPayload;
@@ -679,7 +670,7 @@ export function validateWorkbookLibrary(database: DatabaseSync, options: Readonl
       count += validateWorkbookCatalogue(database, state, layout);
     }
   }
-  return count + (version >= WORKBOOK_RUN_VERSIONS_SCHEMA_VERSION ? validateRunWorkbookVersions(database) : 0);
+  return count + (version >= WORKBOOK_RUN_VERSIONS_SCHEMA_VERSION ? validateRunWorkbookVersions(database, scope) : 0);
 }
 
 function validatePreMasterHistory(database: DatabaseSync, records: SavedWorkbook[], readSaved: SavedWorkbookReader) {

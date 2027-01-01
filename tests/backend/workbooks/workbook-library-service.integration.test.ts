@@ -8,13 +8,13 @@ import { ArtifactRefSchema } from '../../../src/models/artifacts/artifacts.js';
 import { MatchSpreadsheetInputSchema } from '../../../src/models/processing/roster/match-spreadsheet.js';
 import { editSpreadsheetCell, updateSpreadsheetFields, sortSpreadsheet } from '../../../src/dashboard/surfaces/spreadsheets/spreadsheet-editor-model.js';
 import { importWorkbook as importSpreadsheet, writeWorkbookXlsx as spreadsheetXlsx } from '../../../src/rules/spreadsheets/workbook-io.js';
-import { prepareSpreadsheetColumns, selectSpreadsheetColumns, spreadsheetColumnErrors, spreadsheetColumnValueIssues } from '../../../src/dashboard/surfaces/spreadsheets/spreadsheet-column-import-model.js';
+import { prepareSpreadsheetColumns } from '../../../src/rules/spreadsheets/column-mapping.js';
+import { selectSpreadsheetColumns, spreadsheetColumnErrors, spreadsheetColumnValueIssues } from '../../../src/dashboard/surfaces/spreadsheets/spreadsheet-column-import-model.js';
 import { CANONICAL_FIELDS } from '../../../src/models/fields/registry.js';
 import { defineIntakeProjection } from '../../../src/models/intake/projection.js';
-import { confirmBinding, detectColumns, ColumnMappingSchema, headerFingerprint } from '../../../src/models/intake/mapping.js';
-import { validateIntakeRows } from '../../../src/models/intake/validate.js';
+import { detectColumns, ColumnMappingSchema, headerFingerprint } from '../../../src/models/intake/mapping.js';
+import { spreadsheetValueMatches } from '../../../src/dashboard/surfaces/spreadsheets/spreadsheet-fields-model.js';
 import { parseSpreadsheetGrid } from '../../../src/backend/processing/spreadsheet/spreadsheet-grid.js';
-import { ItemIdSchema, IntakeTargetFieldIdSchema } from '../../../src/rules/identity/ids.js';
 import type { EditableWorkbook } from "../../../src/models/dashboard/workbooks.js";
 import { DatabaseSync } from "node:sqlite";
 import { Workbook, writeXlsx } from "@shbernal/ts-xlsx";
@@ -22,6 +22,7 @@ import { afterEach, expect, it } from "vitest";
 import { createWorkbookLibraryRepository } from "../../../src/backend/storage/sqlite/workbook-library-repository.js";
 import { WorkbookLibraryError } from "../../../src/backend/workbooks/workbook-library-error.js";
 import { createWorkbookLibraryService } from "../../../src/backend/workbooks/workbook-library-service.js";
+import { ERROR_CATALOG } from "../../../src/models/failures/error-catalog.js";
 import { manualClock } from "../../../src/rules/time/clock.js";
 
 const databases: DatabaseSync[] = [];
@@ -77,6 +78,25 @@ it("refuses stale versions and identity changes without touching the current wor
   failure(() => f.service.save(created.libraryId, 2, { ...created.workbook, sheets: [] }), "WORKBOOK_INVALID");
   expect(f.service.read(created.libraryId)).toEqual(saved);
   failure(() => f.service.read("missing"), "WORKBOOK_NOT_FOUND");
+});
+
+it("reports recovery for a protected column while a malformed mapping save stays invalid", () => {
+  const { service } = fixture(), created = service.create(workbook());
+  const edited = structuredClone(created.workbook);
+  edited.sheets[0].rows[1].cells[1].value = "Saved note";
+  const saved = service.save(created.libraryId, created.version, edited);
+  const remapped = structuredClone(saved.workbook);
+  const binding = remapped.sheets[0].columnBindings?.[1];
+  if (binding === undefined) throw new Error("Expected the saved Notes binding");
+  binding.fieldId = null;
+  binding.basis = "unmapped";
+  const code = "WORKBOOK_MAPPING_SAVE_REFUSED";
+  expect(() => service.save(created.libraryId, saved.version, remapped)).toThrow(expect.objectContaining({
+    name: "WorkbookLibraryError", code, disposition: "invalid", retryable: false, message: ERROR_CATALOG[code].text,
+  }));
+  remapped.sheets[0].width++;
+  failure(() => service.save(created.libraryId, saved.version, remapped), "WORKBOOK_INVALID");
+  expect(service.read(created.libraryId)).toEqual(saved);
 });
 
 it("orders a populated library by saved time with stable identity tie breaking", () => {
@@ -181,7 +201,7 @@ it('admits the selected writer default style for a safe imported master edit', a
 });
 
 
-it('roundtrips a wide multi-sheet roster as raw library data while execution rejects invalid canonical rows', async () => {
+it('roundtrips a wide multi-sheet roster and validates exported fields with the spreadsheet library', async () => {
   const source = new Workbook();
   const rosterEids = [
     ['10800000', '10800001', '10873698'],
@@ -240,11 +260,17 @@ it('roundtrips a wide multi-sheet roster as raw library data while execution rej
   const grid = await parseSpreadsheetGrid({ bytes: Buffer.from(exported), artifactId: 'synthetic', mediaType: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet', sheet: first.name });
   if (grid.state !== 'parsed') throw new Error('Synthetic exported grid refused');
   const projection = defineIntakeProjection(z.strictObject({ eid: CANONICAL_FIELDS.eid.schema, email: CANONICAL_FIELDS.email.schema, hireDate: CANONICAL_FIELDS.hireDate.schema }), { eid: CANONICAL_FIELDS.eid, email: CANONICAL_FIELDS.email, hireDate: CANONICAL_FIELDS.hireDate });
-  const detected = detectColumns(grid.grid[0]);
-  const result = validateIntakeRows({ workflow: 'synthetic', sourceSha256: 'ab'.repeat(32), projection, detected,
-    bindings: [['eid', 2], ['email', 3], ['hireDate', 4]].map(([field, column]) => confirmBinding({ projection, detected, targetFieldId: IntakeTargetFieldIdSchema.parse(field), sourceColumnId: detected[Number(column)].sourceColumnId, confirmedAt: saved.savedAt })),
-    rows: grid.grid.slice(1), readAt: saved.savedAt, deriveItemId: () => ItemIdSchema.parse('11111111-2222-4333-8444-555555555555') });
-  expect(result.valid).toHaveLength(1);
+  const rejected: [number, string][] = [];
+  const valid = grid.grid.slice(1).filter((row, rowIndex) => {
+    const failed = ['eid', 'email', 'hireDate'].filter((field, index) => {
+      const value = row[index + 2];
+      return value.trim() === '' || !spreadsheetValueMatches(field, value);
+    });
+    for (const field of failed) rejected.push([rowIndex + 1, field]);
+    return failed.length === 0;
+  });
+  expect(valid).toHaveLength(1);
+  expect(valid[0][2]).toBe(rosterEids[0][0]);
   const rosterColumns = detectColumns(prepared.sheets[1].rows[4].cells.map(cell => String(cell.value ?? '')));
   const rosterMapping = ColumnMappingSchema.parse({ workflow: 'person-lookup', intakeProjectionFingerprint: projection.fingerprint, fingerprint: headerFingerprint(rosterColumns), savedAt: saved.savedAt, headerRowIndex: 4,
     columns: rosterColumns.map(({ samples: _samples, ...column }) => column),
@@ -253,7 +279,7 @@ it('roundtrips a wide multi-sheet roster as raw library data while execution rej
     subjects: [{ subjectId: '11111111-2222-4333-8444-555555555555', eid: '10000001', name: 'Bea Morrow' }, { subjectId: '11111111-2222-4333-8444-555555555556', eid: '10000001', name: 'Rick Roe' }, { subjectId: '11111111-2222-4333-8444-555555555557', name: 'Bea Morrow' }] }),
     ctx: { artifacts: { open: async () => Readable.from([Buffer.from(originalBytes)]) }, fail: (code: string) => { throw new Error(code); }, recordData: () => undefined, log: { info: () => undefined } } as never });
   expect(matched.matches.map(match => [match.matchedEid, match.mismatch])).toEqual([['10000001', 'none'], [null, 'name-eid-conflict'], [null, 'ambiguous']]);
-  expect(result.rejected.map(row => [row.sourceRow, 'field' in row ? row.field : undefined])).toEqual([[2, 'eid'], [3, 'email'], [4, 'hireDate']]);
+  expect(rejected).toEqual([[2, 'eid'], [3, 'email'], [4, 'hireDate']]);
 });
 
 

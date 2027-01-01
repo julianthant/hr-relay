@@ -1,29 +1,17 @@
-import { useRef, useState, type KeyboardEvent, type ReactNode } from "react";
+import { useId, useRef, useState, type ReactNode } from "react";
 import { ChevronDown, Plus, Table2, X } from "lucide-react";
-import { Button, DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuItemCopy, DropdownMenuTrigger, IconButton, SearchInput, Tooltip, TooltipProvider } from "../../ds/ui.js";
+import { Button, DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuItemCopy, DropdownMenuTrigger, IconButton, SearchInput, Tooltip } from "../../ds/ui.js";
 import { dsIcon } from "../../ds/theme/tokens.js";
 import { DropdownMenuGroup, DropdownMenuLabel } from "../../ds/primitives/dropdown-menu.js";
 import { DropdownMenuCheckboxItem, DropdownMenuRadioGroup, DropdownMenuRadioItem } from "../../ds/primitives/dropdown-menu-selection.js";
+import { handleSearchMenuKey } from "../../ds/primitives/overlay-model.js";
 import { RunHeading, RunList, RunListRow } from "../../ds/primitives/run-list.js";
 
 export interface SheetWorksheet { readonly sheetId: string; readonly sheetName: string }
 
-export interface PickerOption { readonly libraryId: string; readonly name: string; readonly description?: string; readonly pinned: boolean; readonly disabled: boolean }
+export interface PickerOption { readonly libraryId: string; readonly name: string; readonly description?: string; readonly tooltip?: string; readonly pinned: boolean; readonly disabled: boolean }
 
-const GUIDANCE = "Pin spreadsheets in Spreadsheets to list them here. Search finds the rest.";
-
-function handleSearchMenuKey(event: KeyboardEvent<HTMLElement>, search: HTMLInputElement | null, close: () => void): void {
-  if (event.key === "Escape" && event.target === search) {
-    event.preventDefault();
-    event.stopPropagation();
-    close();
-    return;
-  }
-  if (event.key !== "ArrowUp" || event.target !== event.currentTarget.querySelector('[role="menuitem"], [role="menuitemcheckbox"], [role="menuitemradio"]')) return;
-  event.preventDefault();
-  event.stopPropagation();
-  search?.focus();
-}
+const GUIDANCE = "Pinned spreadsheets show here.";
 
 export function SpreadsheetPicker({ label, options, busy, onPick }: {
   label: string; options: readonly PickerOption[]; busy: boolean; onPick: (libraryId: string) => void;
@@ -45,13 +33,18 @@ export function SpreadsheetPicker({ label, options, busy, onPick }: {
       </div>
       {needle === "" && found.length > 0 && <DropdownMenuGroup><DropdownMenuLabel>Pinned</DropdownMenuLabel></DropdownMenuGroup>}
       {found.length === 0 && <p className="m-0 p-2 text-body text-ui-muted">{needle === "" ? GUIDANCE : "No spreadsheets match."}</p>}
-      {found.length > 0 && <TooltipProvider>{found.map(option => <Tooltip key={option.libraryId} content={option.name} side="left" variant="wrap"><div role="group" aria-label={option.name}>
+      {found.length > 0 && <>{found.map(option => <Tooltip key={option.libraryId} content={option.tooltip ?? option.name} side="right" variant="wrap" whenCut={!option.tooltip}>
+        <div role="group" aria-label={option.tooltip ?? option.name}>
         <DropdownMenuItem disabled={option.disabled} onClick={() => onPick(option.libraryId)}>
           <DropdownMenuItemCopy title={option.name} description={option.description} />
         </DropdownMenuItem>
-      </div></Tooltip>)}</TooltipProvider>}
+      </div></Tooltip>)}</>}
     </DropdownMenuContent>
   </DropdownMenu>;
+}
+
+function onlyPicked(picked: readonly string[], mode: "one" | "many", readOnly: boolean): string | undefined {
+  return mode === "many" && !readOnly && picked.length === 1 ? picked[0] : undefined;
 }
 
 function WorksheetMenu({ owner, worksheets, picked, mode, disabled, max, readOnly, onChange }: {
@@ -61,6 +54,8 @@ function WorksheetMenu({ owner, worksheets, picked, mode, disabled, max, readOnl
   const [open, setOpen] = useState(false);
   const search = useRef<HTMLInputElement>(null);
   const needle = query.trim().toLowerCase();
+  const keepNoteId = useId();
+  const keptId = onlyPicked(picked, mode, readOnly);
   const found = worksheets.filter(worksheet => worksheet.sheetName.toLowerCase().includes(needle)).toReversed();
   const names = worksheets.filter(worksheet => picked.includes(worksheet.sheetId)).map(worksheet => worksheet.sheetName);
   const text = names.length === 0 ? "Choose worksheet" : names.length === 1 ? names[0] : `${names.length} worksheets`;
@@ -82,7 +77,8 @@ function WorksheetMenu({ owner, worksheets, picked, mode, disabled, max, readOnl
           </DropdownMenuRadioGroup>
           : found.map(worksheet => <DropdownMenuCheckboxItem key={worksheet.sheetId} checked={picked.includes(worksheet.sheetId)}
             {...(readOnly ? { "aria-disabled": true } : {})}
-            disabled={!readOnly && max !== undefined && picked.length >= max && !picked.includes(worksheet.sheetId)}
+            aria-describedby={worksheet.sheetId === keptId ? keepNoteId : undefined}
+            disabled={worksheet.sheetId === keptId || !readOnly && max !== undefined && picked.length >= max && !picked.includes(worksheet.sheetId)}
             onCheckedChange={on => {
               if (readOnly) return;
               const next = on === true ? [...picked, worksheet.sheetId] : picked.filter(id => id !== worksheet.sheetId);
@@ -90,6 +86,9 @@ function WorksheetMenu({ owner, worksheets, picked, mode, disabled, max, readOnl
             }}>{worksheet.sheetName}</DropdownMenuCheckboxItem>)}
       </DropdownMenuGroup>
       {found.length === 0 && <p className="m-0 p-2 text-body text-ui-muted">No worksheets match.</p>}
+      {found.some(worksheet => worksheet.sheetId === keptId) && <p id={keepNoteId} className="ds-menu-label m-0">
+        Keep at least one worksheet selected or remove the spreadsheet.
+      </p>}
       <p className="ds-menu-label m-0">{max !== undefined && picked.length >= max ? `${max} worksheets is the most for one run` : worksheets.length === 1 ? "1 worksheet" : `${worksheets.length} worksheets`}</p>
     </DropdownMenuContent>
   </DropdownMenu>;
@@ -115,9 +114,11 @@ export function SpreadsheetRow({ name, note, sheets, busy, locked = false, onRem
   </RunListRow>;
 }
 
-export function SpreadsheetSection({ title, description, picker, children }: { title: string; description: string; picker: ReactNode; children?: ReactNode }) {
+export function SpreadsheetSection({ title, description, optional, picker, children }: {
+  title: string; description?: string | undefined; optional?: boolean; picker: ReactNode; children?: ReactNode;
+}) {
   return <div role="region" aria-label={title} className="flex min-w-0 flex-col gap-2.5">
-    <div className="flex items-center justify-between gap-4"><RunHeading title={title} description={description} />{picker}</div>
+    <div className="flex items-center justify-between gap-4"><RunHeading title={title} description={description} optional={optional} />{picker}</div>
     <RunList>{children || <p className="m-0 py-3 text-[12px] text-ui-muted">None added</p>}</RunList>
   </div>;
 }

@@ -11,12 +11,15 @@ import { requireLifecycleApplied } from "../../../../src/backend/runs/lifecycle/
 import { randomUUID } from "node:crypto";
 import { mappedReadDescriptor } from "../../../support/fixtures/rerun-values-fixtures.js";
 import { deriveSchemaHash } from "../../../../src/models/validation/schema-bound-value.js";
-import { descriptorRuntimeNodes } from "../../../../src/workflow-kit/workflow.js";
+import { descriptorRuntimeNodes, workflowPlanning } from "../../../../src/workflow-kit/workflow.js";
 import { PositiveIntSchema, RunIdSchema } from "../../../../src/rules/identity/ids.js";
 import { bindRunWorkbookReference } from "../../../../src/models/dashboard/workbooks.js";
 import { CompareReferenceFields } from "../../../../src/models/processing/workbooks/reference-fields.js";
 import { taskImplFingerprint } from "../../../../src/workflow-kit/fingerprints.js";
 import { settingsFixture } from "../../../support/helpers/backend/settings-activation-fixture.js";
+import { resolveInstances } from "../../../../src/backend/runs/start/plan.js";
+import { separationsDescriptor } from "../../../support/helpers/registered-workflows.js";
+import { compositionQueuedRun } from "../../../support/helpers/separations-composition-fixtures.js";
 
 const cleanups: (() => void | Promise<void>)[] = [];
 afterEach(async () => { for (const close of cleanups.splice(0).reverse()) await close(); });
@@ -25,12 +28,18 @@ it("offers the dry run's reference checkpoint only for the same captured workboo
   const f = await settingsFixture();
   cleanups.push(f.close);
   const typeId = "reference-check";
+  const { input } = RunRecordSchema.parse(compositionQueuedRun());
+  const descriptor = separationsDescriptor;
+  const matchKey = workflowPlanning(descriptor).matchKey(input.parsed.value);
   const start = (version: number, dryRun: boolean) => {
     const reference = bindRunWorkbookReference({ libraryId: "roster", sheetId: "sheet", expectedVersion: version, typeId, keys: [], fields: ["eid"] }, {
       libraryId: "roster", version, worksheets: [{ sheetId: "sheet", name: "People" }], rows: [],
       type: { id: typeId, name: "Roster", keyFieldId: "eid", fields: ["eid"], defaultWorkbookId: null },
     });
-    return f.create({ dryRun, input: { ...f.request().input, workbookReferences: [reference] } });
+    return f.create({
+      workflow: descriptor.id, code: descriptor.code, descriptorVersion: descriptor.version, contractFingerprint: descriptor.contractFingerprint,
+      resolvedInstance: resolveInstances(descriptor, undefined), matchKey, dryRun, input: { ...input, workbookReferences: [reference] },
+    });
   };
   const dry = start(1, true);
   const { runId, workflow, itemId, attempt, descriptorVersion, contractFingerprint } = dry.envelope;

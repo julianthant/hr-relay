@@ -117,10 +117,16 @@ export const WriteFixturePrepare = defineTaskContract({
   example: { staged: true as const, stagedPageState: WRITE_FIXTURE_STAGED_STATE },
 });
 
+export const WRITE_FIXTURE_FOREIGN_RECEIPT = "T000000";
+
+export function writeFixtureAttribution({ proof }: Readonly<{ proof: z.output<typeof WriteFixtureProofSchema> }>): boolean {
+  return proof.transactionId !== WRITE_FIXTURE_FOREIGN_RECEIPT;
+}
+
 export const WriteFixtureCommit = defineTaskContract({
   id: taskId("ucpath/submit-write-fixture"),
   title: "Submit Write Fixture",
-  effect: "commit" as const,
+  effect: "commit" as const, launch: { state: "live" },
   input: SubjectInput,
   output: WriteFixtureProofSchema,
   errorCodes: ["submit-failed"] as const,
@@ -134,6 +140,7 @@ export const WriteFixtureCommit = defineTaskContract({
       proofFromPresentProbe: ({ proof }: { proof: z.output<typeof WriteFixtureProofSchema> }) => proof,
       outputFromProof: (proof: z.output<typeof WriteFixtureProofSchema>) => proof,
     },
+    attemptAttribution: writeFixtureAttribution,
     idempotency: {
       probe: { taskId: TaskIdSchema.parse("ucpath/read-write-fixture-probe"), effect: "read" as const },
       key: ({ eid }: z.output<typeof SubjectInput>) => `${eid}|fixture-termination`,
@@ -168,7 +175,7 @@ export const WriteFixtureVerify = defineTaskContract({
 export const WriteFixtureSaveCommit = defineTaskContract({
   id: taskId("ucpath/save-write-fixture"),
   title: "Save Write Fixture",
-  effect: "commit" as const,
+  effect: "commit" as const, launch: { state: "live" },
   input: SubjectInput,
   output: WriteFixtureProofSchema,
   errorCodes: ["submit-failed"] as const,
@@ -183,6 +190,7 @@ export const WriteFixtureSaveCommit = defineTaskContract({
       proofFromPresentProbe: ({ proof }: { proof: z.output<typeof WriteFixtureProofSchema> }) => proof,
       outputFromProof: (proof: z.output<typeof WriteFixtureProofSchema>) => proof,
     },
+    attemptAttribution: writeFixtureAttribution,
     idempotency: {
       probe: { taskId: TaskIdSchema.parse("ucpath/read-write-fixture-probe"), effect: "read" as const },
       key: ({ eid }: z.output<typeof SubjectInput>) => `${eid}|fixture-termination`,
@@ -208,10 +216,11 @@ export const WRITE_FIXTURE_NOW = "2026-08-03T09:00:00.000Z";
 export function matchingWriteCommit(readback: boolean) {
   const { id, title, effect, input, output, errorCodes, subject, scenarios, writeSafety, example } = WriteFixtureCommit;
   const completion = readback ? WriteFixtureSaveCommit.writeSafety.completion : writeSafety.completion;
-  return defineTaskContract({ id, title, effect, input, output, errorCodes, subject, scenarios, example,
+  return defineTaskContract({ id, title, effect, launch: { state: "live" }, input, output, errorCodes, subject, scenarios, example,
     writeSafety: {
       completion: { ...completion, effectIdentity: proof => proof.transactionId },
       idempotency: { ...writeSafety.idempotency, key: () => WRITE_FIXTURE_KEY, repeat: "forbidden" },
+      attemptAttribution: writeFixtureAttribution,
       matchesRetainedProof: (request, proof) => request.eid === proof.documentNumber,
     } });
 }

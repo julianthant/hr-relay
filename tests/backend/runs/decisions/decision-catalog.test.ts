@@ -33,12 +33,13 @@ describe("decision catalog", () => {
     }
   });
 
-  it("answers a parked write with the held check, a re-read and a confirmed absence only", () => {
+  it("answers a parked write with the held check, a re-read, a confirmed absence and Mark as failed only", () => {
     for (const type of ["write-parked", "write-unknown"] as const) {
       assert.deepEqual(DECISION_CATALOG[type].options.map(({ id, send }) => [id, send]), [
         ["check-again", { via: "action", command: "check-parked-write" }],
         ["saved", { via: "action", command: "recheck-write" }],
         ["not-saved", { via: "action", command: "resolve-write-absent" }],
+        ["mark-as-failed", { via: "action", command: "fail-read-back" }],
       ]);
       assert.deepEqual(DECISION_CATALOG[type].recommended, ["saved", "check-again"]);
     }
@@ -49,11 +50,12 @@ describe("decision catalog", () => {
     assert.deepEqual(Object.keys(PARKED_WRITE_RECORDS).sort(), [...commits].sort());
   });
 
-  it("keeps sign-in and refused catalog-only and cancelling a line", () => {
+  it("keeps sign-in and refused catalog-only and a cancelling or interrupted run a line", () => {
     assert.equal(DECISION_CATALOG["sign-in"].projected, false);
     assert.equal(DECISION_CATALOG.refused.projected, false);
     assert.deepEqual(DECISION_CATALOG.cancelling.options, []);
     assert.equal(DECISION_CATALOG.stalled.title, "Run interrupted");
+    assert.deepEqual(DECISION_CATALOG.stalled.options, []);
     assert.throws(() => projectDecision("sign-in", []), /catalog-only/u);
     assert.deepEqual(projectDecision("cancelling", []).options, []);
   });

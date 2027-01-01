@@ -98,7 +98,7 @@ it("accepts a complete employment candidate or no candidate before starting", ()
 it.each(["roster-reference", "retention", "publication"])("keeps the steps needed to rerun a failed %s", failed => {
   const workflow: RunStartWorkflow = {
     workflowId: "i9-check-start", version: descriptor.version, label: "I-9 Check", categoryId: "operations",
-    role: { kind: "standalone" }, icon: "Search", enqueue: "reject-active", spreadsheetIntake: false, requiredWorkbookFields: [],
+    role: { kind: "standalone" }, icon: "Search", enqueue: "reject-active", requiredWorkbookFields: [],
     inputRun: { state: "absent", reason: "This workflow uses PDFs." },
     steps: projectStartSteps(descriptor).map(step => ({ ...step, control: startStepWireControl(step.control) })),
     rows: projectStartRows(descriptor).map(startRowWire),

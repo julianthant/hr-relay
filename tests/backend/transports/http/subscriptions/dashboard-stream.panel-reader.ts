@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { expect } from "vitest";
-import { NotePageSchema, RunDetailWireSchema } from "../../../../../src/models/dashboard/run-detail.js";
+import { RunDetailWireSchema } from "../../../../../src/models/dashboard/run-detail.js";
 import type { DashboardStreamEnvelope, RunPanel, StreamRow } from "../../../../../src/models/dashboard/subscription.js";
 import type { DashboardStreamConnection } from "../../../../../src/backend/transports/http/subscriptions/dashboard-stream.js";
 import type { RunId } from "../../../../../src/rules/identity/ids.js";
@@ -26,7 +26,7 @@ export function panelOf(runId: string, rowRevision: number): AvailablePanel {
     outcome: { state: "absent", reason: "the run has not ended" },
     context: { dataFacts: 0, evidenceFacts: 0, attempts: 1 }, availableSections: ["logs"],
   });
-  const logs = NotePageSchema.parse({ runId, rows: [], notes: [], nextCursor: { state: "absent", reason: "end-of-page" } });
+  const logs: AvailablePanel["logs"] = { runId: detail.runId, rows: [], nextCursor: { state: "absent", reason: "end-of-page" } };
   return { state: "available", detail, logs, logsPosition: 0, sections: [] };
 }
 interface HeldRead {

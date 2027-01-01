@@ -4,6 +4,7 @@ import assert from "node:assert/strict";
 import type { z } from "zod";
 import { readdirSync } from "node:fs";
 import { join } from "node:path";
+import { workerExecArgv } from "../../src/backend/app/host/backend-entry.js";
 import { WORKFLOW_MODULES, workflowQueueCapabilities } from "../../src/backend/app/registries/workflow-registry.js";
 import { artifactReferencesIn } from "../../src/backend/storage/sqlite/artifact-references.js";
 import { COPY_HISTORY_SEED_BUILD, type CopyHistorySeed } from "../../src/backend/storage/sqlite/isolated-history-store.js";
@@ -18,8 +19,8 @@ import { planCopySeed } from "../profiles/seed-copy.js";
 import { runReadBenchOnClone, withBenchClone } from "./profile-clone.js";
 import { bindSeededWorkspace } from "./seeded-store-binding.js";
 import { SeededStoreSizeSchema, seededSizeFromOptions, type SeededStoreSize, type SeededValues } from "./seeded-store-options.js";
+import { seededDuoProvider, seedReadyDuo } from "./seeded-store-duo.js";
 import { insertNativeRuns, nativeRunCounts } from "./seeded-store-native.js";
-import { setSeededSignin } from "./seeded-store-signin.js";
 
 const DAY_MS = 86_400_000;
 const HISTORY_DAYS = 89;
@@ -107,21 +108,21 @@ export function nativeStatePath(directory: string): string {
 type ComposeProfileRuntime = typeof import("../../src/backend/app/composition/profile-runtime.js").composeProfileRuntime;
 type StoreAdmission = ReturnType<typeof import("./bench-store.js").benchAdmission>;
 
-async function selectSeededProfile(compose: ComposeProfileRuntime, admission: StoreAdmission, signinDirectory: string | undefined): Promise<void> {
-  const owner = compose({ admission, clock: systemClock, hostFacts: { primaryDisplay: null } });
+async function selectSeededProfile(compose: ComposeProfileRuntime, admission: StoreAdmission, checkpoint: boolean): Promise<void> {
+  const owner = compose({ admission, clock: systemClock, hostFacts: { primaryDisplay: null }, onboardingDuo: seededDuoProvider });
   try {
-    const selected = owner.storage.session.resumeSignedInProfile({ at: systemClock.now().toISOString() });
-    assert(selected.state === "active", "seeded-store-sign-in-failed");
+    const selected = owner.storage.session.openInstallationPerson({ at: systemClock.now().toISOString() });
+    assert(selected.state === "active", "seeded-store-workspace-failed");
     const context = owner.storage.selectedContext(selected.token);
-    if (signinDirectory !== undefined) {
+    if (checkpoint) {
+      await seedReadyDuo(owner.storage, selected.token);
       const { seedOcrReview } = await import("./seeded-store-ocr.js");
       await seedOcrReview(context);
-      setSeededSignin({ directory: signinDirectory, machineRoot: admission.stateRoot, profileId: selected.profileId });
     }
   } finally { await owner.logout.close(); }
 }
 
-async function initializeSettingsSnapshot(directory: string, signin: boolean): Promise<void> {
+async function initializeSettingsSnapshot(directory: string, checkpoint: boolean): Promise<void> {
   const [{ composeProfileRuntime }, { benchAdmission }, { acquireRuntimeLifetimeLock }] = await Promise.all([
     import("../../src/backend/app/composition/profile-runtime.js"),
     import("./bench-store.js"),
@@ -131,16 +132,16 @@ async function initializeSettingsSnapshot(directory: string, signin: boolean): P
   try {
     const admission = benchAdmission(directory, "exclusive", lock);
     try {
-      await selectSeededProfile(composeProfileRuntime, admission, signin ? directory : undefined);
+      await selectSeededProfile(composeProfileRuntime, admission, checkpoint);
     } finally { admission.release(); }
   } finally { await lock.close(); }
 }
 
-async function buildSeededStore(directory: string, size: SeededStoreSize, signin: boolean, logPush: boolean): Promise<void> {
+async function buildSeededStore(directory: string, size: SeededStoreSize, checkpoint: boolean, logPush: boolean): Promise<void> {
   const now = systemClock.now();
   const { seedPreview } = await import("../seeds/scenarios.js");
   await seedPreview({ scenario: "bench-seeded", directory, now }, { history: (at, profileId) => seededHistory(size, at, profileId) });
-  await initializeSettingsSnapshot(directory, signin);
+  await initializeSettingsSnapshot(directory, checkpoint);
   insertNativeRuns(nativeStatePath(directory), size, now, logPush);
 }
 
@@ -179,14 +180,15 @@ async function spawnOnStore(entry: string, directory: string): Promise<void> {
   }
 }
 
-export const CHECKPOINT_SIGNIN_FLAG = "--checkpoint-signin";
+export const CHECKPOINT_OCR_FLAG = "--checkpoint-ocr";
 const LOG_PUSH_FLAG = "--checkpoint-log-push";
-type SeededStoreBuild = Readonly<{ checkout?: string; signin?: boolean; logPush?: boolean }>;
+type SeededStoreBuild = Readonly<{ checkout?: string; checkpoint?: boolean; logPush?: boolean }>;
 
 export function seededStoreBuilderArgs(directory: string, size: SeededStoreSize, build: SeededStoreBuild = {}): string[] {
   const builder = build.checkout === undefined ? import.meta.filename : join(build.checkout, "scripts", "bench", "seeded-store.ts");
-  const flags = build.logPush === true ? [LOG_PUSH_FLAG] : build.signin === true ? [CHECKPOINT_SIGNIN_FLAG] : [];
-  return ["--import", "tsx", builder, directory, JSON.stringify(size), ...flags];
+  const flags = build.logPush === true ? [LOG_PUSH_FLAG] : build.checkpoint === true ? [CHECKPOINT_OCR_FLAG] : [];
+  const loader = build.checkout === undefined ? workerExecArgv() : ["--import", "tsx"];
+  return [...loader, builder, directory, JSON.stringify(size), ...flags];
 }
 
 export async function withSeededStore<T>(input: z.input<typeof SeededStoreSizeSchema>,
@@ -216,7 +218,7 @@ export async function runReadBench(input: Readonly<{ profile: "staging" | "devel
 if (isDirectExecution(import.meta.url)) {
   const [directory, raw, ...extra] = process.argv.slice(2);
   const logPush = extra[0] === LOG_PUSH_FLAG;
-  const signin = extra.length === 1 && (extra[0] === CHECKPOINT_SIGNIN_FLAG || logPush);
-  if (directory === undefined || raw === undefined || extra.length > (signin ? 1 : 0)) throw new Error("seeded-store-arguments: expected a store directory, a size and an optional checkpoint sign-in flag");
-  await inBenchWorkspace(directory, () => buildSeededStore(directory, SeededStoreSizeSchema.parse(JSON.parse(raw)), signin, logPush));
+  const checkpoint = extra.length === 1 && (extra[0] === CHECKPOINT_OCR_FLAG || logPush);
+  if (directory === undefined || raw === undefined || extra.length > (checkpoint ? 1 : 0)) throw new Error("seeded-store-arguments: expected a store directory, a size and an optional checkpoint OCR review flag");
+  await inBenchWorkspace(directory, () => buildSeededStore(directory, SeededStoreSizeSchema.parse(JSON.parse(raw)), checkpoint, logPush));
 }

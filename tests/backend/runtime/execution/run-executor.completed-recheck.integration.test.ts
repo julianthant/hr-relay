@@ -1,3 +1,5 @@
+import { pauseAtPrerequisite, recoverInterruptedCheck } from "../../../support/helpers/backend/held-check-interrupts.js";
+import { interruptedBinding, requireApprovalProof } from "../../../support/helpers/backend/held-check-replays.js";
 import { createGateSourceRuntime, type GateSourcePort } from "../../../../src/backend/runtime/gates/gate-source-runtime.js";
 import { GateIdSchema, PositiveIntSchema } from "../../../../src/rules/identity/ids.js";
 import { lifecycleCommandId, RunRecordService } from "../../../../src/backend/runs/lifecycle/run-record-service.js";
@@ -15,16 +17,13 @@ import { deriveIdempotencyKeyDigest } from "../../../../src/rules/write-safety/w
 import { absentProbeEvidence, WRITE_FIXTURE_EID, WRITE_FIXTURE_NOW, WRITE_FIXTURE_RUN_ID } from "../../../support/fixtures/write-sequencer-contracts.js";
 import { approvedWriteDescriptor, phasedWriteFixture } from "../../../support/fixtures/write-sequencer-descriptors.js";
 import { createParkedWriteRoundTripTestWorld } from "../../../support/helpers/backend/parked-write-round-trip-world.js";
-
 const { cleanup, roundTrip, resolutionCommand } = createParkedWriteRoundTripTestWorld();
 afterEach(cleanup);
-
 function submissionAbsence() {
   const absent = absentProbeEvidence(WRITE_FIXTURE_NOW);
   return { ...absent, evidence: { ...absent.evidence,
     idempotencyKeyDigest: deriveIdempotencyKeyDigest("ucpath", `${WRITE_FIXTURE_EID}|fixture-submit`) } };
 }
-
 async function parkedPhase(draftEid?: () => string, submitEid?: () => string) {
   const { descriptor, commit } = phasedWriteFixture(false, draftEid, submitEid);
   const harness = await roundTrip(descriptor, undefined, descriptor, commit);
@@ -43,7 +42,6 @@ async function parkedPhase(draftEid?: () => string, submitEid?: () => string) {
   assert.ok(intent?.status === "parked" && intent.taskId === commit.id);
   return { harness, runId, run, intent, kernel, world, absent, submitAbsent };
 }
-
 it.each(["present", "absent", "foreign", "unknown"] as const)("rechecks a later phase after restart with %s evidence and no repeated draft", async verdict => {
   const { harness, runId, run, intent, kernel, world, absent, submitAbsent } = await parkedPhase();
   const target = { runId, expectedVersion: run.version, writeIntentId: intent.writeIntentId, intentGeneration: intent.generation };
@@ -69,7 +67,6 @@ it.each(["present", "absent", "foreign", "unknown"] as const)("rechecks a later 
   assert.ok(resumed?.lifecycle.state === "terminal" && resumed.lifecycle.outcome === "done", JSON.stringify(resumed?.lifecycle));
   assert.ok(settled?.status === "committed" && settled.currentAttemptId === intent.currentAttemptId && settled.generation === intent.generation);
 });
-
 it("returns an unproved draft to the original hold and accepts a new check after evidence is restored", async () => {
   let eid = WRITE_FIXTURE_EID;
   const { harness, runId, run, intent, kernel, world } = await parkedPhase(() => eid);
@@ -96,7 +93,6 @@ it("returns an unproved draft to the original hold and accepts a new check after
   assert.equal(harness.database.authority.writeIntents.get(intent.writeIntentId)?.status, "committed");
   assert.deepEqual(world.events.slice(before.length).filter(event => /probe|commit-click|prepare|verify/u.test(event)), ["probe"]);
 });
-
 async function confirmedDraft(review: true | "bound" | "unrelated" | "checkpoint", approved: boolean, refuseFirst = false) {
   const eligibility = { eid: String(WRITE_FIXTURE_EID) }, runId = WRITE_FIXTURE_RUN_ID;
   let invalid = false;
@@ -136,7 +132,6 @@ async function confirmedDraft(review: true | "bound" | "unrelated" | "checkpoint
   assert.equal(answer("approval").state, "applied");
   return { h, database, world, runId, eligibility };
 }
-
 it.each(["approved", "changed", "declined"])("authenticates the draft before refreshing its subject on %s resume", async decision => {
   const { h, world, runId, eligibility } = await confirmedDraft("bound", decision !== "declined");
   const { database, resume } = h.restart(), [draft] = database.authority.writeIntents.listByRun(runId);
@@ -152,7 +147,6 @@ it.each(["approved", "changed", "declined"])("authenticates the draft before ref
   assert.deepEqual(effects, ["read:absent", save, "read:absent", ...(decision === "approved" ? [`${save}-submit`] : [])]);
   assert.equal(database.authority.writeIntents.listByRun(runId).length, decision === "approved" ? 2 : 1);
 });
-
 it.each(["missing read", "missing park", "wrong implementation", "missing publication"])("holds draft approval with %s evidence", async damage => {
   const { h, database, world, runId } = await confirmedDraft("bound", true);
   const before = [...world.events], intents = database.authority.writeIntents.listByRun(runId);
@@ -176,7 +170,6 @@ it.each(["missing read", "missing park", "wrong implementation", "missing public
   assert.deepEqual(world.events, before);
   assert.deepEqual(database.authority.writeIntents.listByRun(runId), intents);
 });
-
 it("does not resume an unrelated gate from another step's confirmed receipt", async () => {
   const { h, database, world, runId } = await confirmedDraft("unrelated", true);
   const before = [...world.events];
@@ -188,7 +181,6 @@ it("does not resume an unrelated gate from another step's confirmed receipt", as
   assert.deepEqual(world.events, before);
   assert.equal(database.authority.writeIntents.listByRun(runId).length, 1);
 });
-
 it.each([true, false])("requires the next approval after confirming a draft when approved is %s", async approved => {
   const { h, database, world, runId } = await confirmedDraft(true, approved);
   const [gate] = database.authority.gateResults.listByRun(runId);
@@ -203,7 +195,6 @@ it.each([true, false])("requires the next approval after confirming a draft when
   assert.equal(world.events.filter(e => e.startsWith("commit-click:")).length, approved ? 2 : 1);
   assert.equal(database.authority.writeIntents.listByRun(runId).length, approved ? 2 : 1);
 });
-
 it("restores an unresolved request when target admission throws after an earlier write", async () => {
   let invalid = false;
   const { harness, runId, run, intent, kernel, world } = await parkedPhase(undefined, () => invalid ? "invalid" : WRITE_FIXTURE_EID);
@@ -225,7 +216,6 @@ it("restores an unresolved request when target admission throws after an earlier
   assert.equal(harness.database.authority.writeIntents.get(intent.writeIntentId)?.status, "committed");
   assert.deepEqual(world.events.slice(before.length).filter(event => /probe|commit-click|prepare|verify/u.test(event)), ["probe"]);
 });
-
 it.each([1000, 60000])("reads changed eligibility again after approval at age %i without repeating the draft", async age => {
   const { h, database, world, runId, eligibility } = await confirmedDraft(true, true);
   h.clock.advanceWall(age);
@@ -237,7 +227,6 @@ it.each([1000, 60000])("reads changed eligibility again after approval at age %i
   assert.deepEqual(world.events.slice(offset).filter(event => /read:|probe|commit-click|prepare|verify/u.test(event)), ["read:absent"]);
   assert.equal(database.authority.writeIntents.listByRun(runId).length, 1);
 });
-
 it("refuses stale checkpoint eligibility after confirming a draft and approving the next write", async () => {
   const { h, database, world, runId } = await confirmedDraft("checkpoint", true);
   h.clock.advanceWall(60000);
@@ -250,7 +239,6 @@ it("refuses stale checkpoint eligibility after confirming a draft and approving 
   assert.deepEqual(world.events, before);
   assert.equal(database.authority.writeIntents.listByRun(runId).length, 1);
 });
-
 it("restores the original draft after target refusal and never reopens it on a later read failure", async () => {
   const { h, database, world, runId, eligibility } = await confirmedDraft(true, true, true);
   const [draft] = database.authority.writeIntents.listByRun(runId);
@@ -263,7 +251,6 @@ it("restores the original draft after target refusal and never reopens it on a l
   assert.deepEqual(database.authority.writeIntents.listByRun(runId), [draft]);
   assert.deepEqual(world.events, before);
 });
-
 async function requestedApprovedSubmission() {
   const { h, database, world, runId, eligibility } = await confirmedDraft(true, true);
   world.probeResults.push(submissionAbsence());
@@ -277,7 +264,6 @@ async function requestedApprovedSubmission() {
     runId, expectedVersion: run.version, writeIntentId, intentGeneration }, {})).state, "applied");
   return { h, database, world, runId, eligibility, writeIntentId, intentGeneration };
 }
-
 it("keeps the submission parked without probing or resubmitting when a source replaces operator approval", async () => {
   const { h, database, world, runId, writeIntentId, intentGeneration } = await requestedApprovedSubmission();
   const [gate] = database.authority.gateResults.listByRun(runId);
@@ -314,7 +300,6 @@ it("keeps the submission parked without probing or resubmitting when a source re
   assert.deepEqual(world.events.slice(before.length).filter(event => /probe|commit-click/u.test(event)), ["probe"]);
   assert.equal(database.authority.writeIntents.get(writeIntentId)?.status, "parked");
 });
-
 it("uses the approved inputs without rereading eligibility when a later submission itself needs a receipt", async () => {
   const { h, database, world, runId, eligibility, writeIntentId } = await requestedApprovedSubmission();
   eligibility.eid = "10899999";
@@ -327,7 +312,6 @@ it("uses the approved inputs without rereading eligibility when a later submissi
   assert.equal(database.authority.writeIntents.get(writeIntentId)?.status, "committed");
   assert.deepEqual(world.events.slice(offset).filter(event => /read:|probe|commit-click|prepare|verify/u.test(event)), ["probe"]);
 });
-
 it("probes a parked write once after pause and resume without repeating submission", async () => {
   const h = await roundTrip();
   const { database, kernel, world } = h;
@@ -361,7 +345,6 @@ it("probes a parked write once after pause and resume without repeating submissi
   const run = restarted.database.authority.runs.get(runId);
   assert.ok(run?.lifecycle.state === "terminal" && run.lifecycle.outcome === "done");
 });
-
 function releaseSource(h: Pick<Awaited<ReturnType<typeof roundTrip>>, "database" | "clock">, descriptor: ReturnType<typeof approvedWriteDescriptor>) {
   const { database, clock } = h;
   let deliver: Parameters<GateSourcePort["subscribe"]>[0] | undefined;
@@ -386,9 +369,8 @@ function releaseSource(h: Pick<Awaited<ReturnType<typeof roundTrip>>, "database"
     }
   } };
 }
-
-async function recoverApprovedRun(external = false) {
-  const descriptor = approvedWriteDescriptor(external);
+async function recoverApprovedRun(external: boolean, binding: ReturnType<typeof interruptedBinding>) {
+  const descriptor = approvedWriteDescriptor(external, binding.prepare.bind(binding));
   const h = await roundTrip(descriptor, undefined, descriptor);
   const { database, kernel, clock } = h;
   const source = external ? releaseSource(h, descriptor) : undefined;
@@ -406,7 +388,8 @@ async function recoverApprovedRun(external = false) {
     assert.equal(kernel.execute(answer).state, "applied");
     assert.equal(kernel.execute(answer).state, "already-applied");
   }
-  const lifecycle = new RunRecordService({ database, clock, ids: { uuid: randomUUID }, publishQueued: () => {} });
+  const lifecycle = new RunRecordService({ database, clock, ids: { uuid: randomUUID },
+    resolveDescriptor: id => id === descriptor.id ? descriptor : undefined, publishQueued: () => {} });
   const { workerId } = testWorkerLifetime(database, descriptor.id, 1);
   const claim = lifecycle.claimNext({ commandId: randomUUID(), workflow: descriptor.id, workerId, runtimeConfig: selectRunRuntime(database.authority) });
   assert.ok(claim.state === "applied" && claim.run.envelope.runId === runId);
@@ -423,9 +406,8 @@ async function recoverApprovedRun(external = false) {
   assert.equal(database.authority.runs.get(target.runId)?.envelope.continuation?.gates[0]?.runId, runId);
   return { h, runId: target.runId };
 }
-
-async function restartedApprovedWrite(external = false) {
-  const { h, runId } = await recoverApprovedRun(external);
+async function queuedApprovedWrite(external = false, binding = interruptedBinding()) {
+  const { h, runId } = await recoverApprovedRun(external, binding);
   const { world, database, kernel } = h;
   world.probeResults.push(absentProbeEvidence(WRITE_FIXTURE_NOW));
   world.afterCommitClickBeforeTaskSettlement = async () => { throw new Error("lost submission reply"); };
@@ -438,6 +420,10 @@ async function restartedApprovedWrite(external = false) {
   const request = resolutionCommand("recheck-write", { runId, expectedVersion: parked.version, writeIntentId, intentGeneration }, {});
   assert.equal(kernel.execute(request).state, "applied");
   assert.equal(kernel.execute(request).state, "already-applied");
+  return { h, parked, world, writeIntentId, intentGeneration, original, runId };
+}
+async function restartedApprovedWrite(external = false) {
+  const { h, world, writeIntentId, intentGeneration, original, runId } = await queuedApprovedWrite(external);
   const restarted = h.restart();
   return { restarted, world, writeIntentId, intentGeneration, original, runId, clock: h.clock };
 }
@@ -597,4 +583,18 @@ it.each(["result", "missing event", "wrong trace", "wrong attempt"] as const)("h
   assert.ok(held?.lifecycle.state === "parked-write" && held.lifecycle.writeIntentId === writeIntentId);
   assert.ok(intent?.status === "parked" && intent.recheck === undefined && intent.currentAttemptId === original.currentAttemptId);
   assert.equal(intent.generation, intentGeneration);
+});
+
+it.each([[false, "cold"], [true, "cold"], [false, "held"], [true, "held"]] as const)("restores a paused successor with external approval %s through %s", async (external, recovery) => {
+  const binding = interruptedBinding();
+  const { h, parked, world, runId } = await queuedApprovedWrite(external, binding);
+  binding.arm();
+  const descriptor = approvedWriteDescriptor(external);
+  const offset = world.events.length;
+  await pauseAtPrerequisite(h.kernel, h.clock, ["submit-write"], () => h.resume(external ? releaseSource(h, descriptor).runtime : undefined));
+  const { database } = h.restart();
+  requireApprovalProof(database, descriptor, runId, h.clock);
+  recoverInterruptedCheck({ ...h, database }, parked, descriptor, recovery);
+  assert.deepEqual(world.events.slice(offset), []);
+  assert.equal(world.events.filter(event => event.startsWith("commit-click:")).length, 1);
 });

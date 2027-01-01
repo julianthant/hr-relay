@@ -12,7 +12,7 @@ import { AuthorityCommandAuditRecordSchema, AuthorityCommandRecordSchema, RunLif
 import { deriveStableUuid,lifecycleCommandId } from "../../../rules/identity/identifiers.js";
 import { sha256Hex } from "../../../rules/validation/sha256.js";
 import { DelegationManifestSchema } from "../../../rules/workflow/dependencies.js";
-import { authenticateAuditedParkedWriteResolution,authenticateParkedWriteRecheck,authenticateParkedWriteResolution } from "../../../rules/write-safety/parked-resolution.js";
+import { ParkedWriteAuditMismatchError, authenticateAuditedParkedWriteResolution,authenticateParkedWriteRecheck,authenticateParkedWriteResolution } from "../../../rules/write-safety/parked-resolution.js";
 import { NativeCommandAuditSchema, commandFromRow, nativeAuditInspection, settledRunDeletionIds } from "./command-record-row.js";
 import { deletedRunFromRow } from "./deleted-run-row.js";
 import { nativeOrdinaryRecordFromRow } from "./native-record-row.js";
@@ -33,7 +33,7 @@ import { FailureTerminalizationRequestSchema, SuccessTerminalizationRequestSchem
 import { authorityIntegrityError } from "./authority-errors.js";
 import type { AuthorityRepositories } from "./authority-repositories.js";
 
-type WriteEvidence = Pick<AuthorityRepositories, "writeAttempts" | "commands" | "commandAudits">;
+type WriteEvidence = { readonly [Name in keyof Pick<AuthorityRepositories, "writeAttempts" | "commands" | "commandAudits">]: Pick<AuthorityRepositories[Name], "get"> };
 type ParkedWrite = Extract<WriteIntentRecord, { status: "parked" }>;
 type ConfirmedWrite = Extract<WriteIntentRecord, { status: "committed" }>;
 export function authenticateStoredParkedWriteRecheck(repositories: WriteEvidence, intent: ConfirmedWrite,
@@ -43,10 +43,10 @@ export function authenticateStoredParkedWriteRecheck(repositories: WriteEvidence
 export function authenticateStoredParkedWriteRecheck(repositories: WriteEvidence, intent: ParkedWrite | ConfirmedWrite,
   recheck: NonNullable<ParkedWrite["recheck"] | ConfirmedWrite["resolution"]>) {
   const authenticate = intent.status === "parked" ? authenticateParkedWriteRecheck : authenticateParkedWriteResolution;
-  return authenticate(intent, repositories.writeAttempts.get(intent.currentAttemptId),
-    repositories.commands.get(recheck.commandId), repositories.commandAudits.get(recheck.auditId));
+  const evidence = [repositories.writeAttempts.get(intent.currentAttemptId), repositories.commands.get(recheck.commandId), repositories.commandAudits.get(recheck.auditId)] as const;
+  if (intent.status === "parked" && evidence.some(row => row === undefined)) throw new ParkedWriteAuditMismatchError("parked-write-recheck-authentication-missing");
+  return authenticate(intent, ...evidence);
 }
-
 export const JsonRowSchema = z.strictObject({ payload_json: z.string() });
 export const INSPECTED_TIMELINE_KINDS = "kind NOT IN ('debug','note')";
 export type StoredReaders = Readonly<{ run: (raw: unknown) => PredecessorRunRecord; command: (raw: unknown) => ReturnType<typeof commandFromRow>;

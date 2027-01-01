@@ -15,7 +15,7 @@ import { manualClock } from "../../../src/rules/time/clock.js";
 import { CommandRequestSchema } from "../../../src/rules/commands/commands.js";
 import { canonicalJsonStringify } from "../../../src/rules/validation/canonical-json.js";
 import { workflowModuleOf, childWorkflowModuleOf } from "../../../src/backend/app/registries/workflow-registry.js";
-import { NO_INTAKE_PROJECTIONS, UNSTORED_CONFIG_IDENTITY, UNWIRED_INTAKE_PARSER } from "../fixtures/intake-kernel-seams.js";
+import { UNSTORED_CONFIG_IDENTITY } from "../fixtures/intake-kernel-seams.js";
 
 const [role, mode, serialized] = process.argv.slice(2);
 if ((role !== "owner" && role !== "successor") || mode === undefined || serialized === undefined) {
@@ -187,7 +187,7 @@ if (role === "owner") {
     const checkReplay = (replacement: (typeof replacements)[number]) => {
       const before = canonicalJsonStringify({ runs: database.authority.runs.listChildren(info.parentId), intents: database.authority.writeIntents.listByRun(replacement.envelope.runId) });
       const kernel = createCommandKernel({ authority: database, lifecycle, clock, ids: { uuid: randomUUID }, appVersion: "0.1.0", descriptors: { resolve },
-        configIdentity: UNSTORED_CONFIG_IDENTITY, intakeParser: UNWIRED_INTAKE_PARSER, intakeProjections: NO_INTAKE_PROJECTIONS,
+        configIdentity: UNSTORED_CONFIG_IDENTITY,
         writeResolution: { recheck: unused, resolveAbsent: unused }, workerRuntime: { pool: unusedWorkerPool(unused) } });
       assert.equal(kernel.execute(info.request).state, "already-applied");
       if (boundary === "commit") {

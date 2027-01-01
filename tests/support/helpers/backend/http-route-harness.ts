@@ -1,3 +1,4 @@
+import { inventoryRowOrder } from "../../fixtures/storage/historical-recent-schema.js";
 import { AUTHORITY_DERIVED_TABLES } from "../../../../src/models/config/authority.js";
 import type { TimelineAppend } from "../../../../src/models/events/timeline.js";
 import { debugRecords, type DebugRecords } from "./http-route-logs.js";
@@ -116,7 +117,7 @@ export function faultAuthoritySnapshot(h: Pick<Harness, "database" | "stateRoot"
       .filter(row => typeof row.name !== "string" || (!history.tables.includes(row.name) && !AUTHORITY_DERIVED_TABLES.some(table => table === row.name)));
     const rows = tables.map(row => {
       if (typeof row.name !== "string" || !/^[a-z_]+$/u.test(row.name)) throw new Error("fixture table identity invalid");
-      return { table: row.name, rows: raw.prepare(`SELECT * FROM ${row.name} ORDER BY rowid`).all() };
+      return { table: row.name, rows: raw.prepare(`SELECT * FROM ${row.name} ORDER BY ${inventoryRowOrder(row.name)}`).all() };
     });
     return { rows, schema: raw.prepare("SELECT type,name,tbl_name,sql FROM sqlite_schema WHERE name NOT LIKE 'sqlite_%' ORDER BY type,name").all(),
       generation: h.database.getMeta().authorityGeneration,

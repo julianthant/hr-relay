@@ -1,13 +1,13 @@
 import type { z } from "zod";
 import {
   WorkbookImportResultSchema, SavedWorkbookWireSchema, WorkbookListWireSchema,
-  WorkbookCreateRequestSchema, WorkbookSaveRequestSchema, WorkbookCopyMappingRequestSchema,
+  WorkbookCreateRequestSchema, WorkbookSaveRequestSchema, WorkbookSaveStateSchema, WorkbookCopyMappingRequestSchema,
   encodeEditableWorkbook, decodeSavedWorkbook, type SavedWorkbook, type WorkbookSummary,
   WorkbookTypeSchema,
 } from "../../../models/dashboard/workbooks.js";
 import { canonicalJsonStringify } from "../../../rules/validation/canonical-json.js";
 import { deepFreeze } from "../../../rules/validation/immutability.js";
-import { schemaError } from "../errors.js";
+import { DashboardClientError, schemaError } from "../errors.js";
 import type { DashboardTransport } from "../transport.js";
 import { parseOrThrow } from "./query-parse.js";
 import type { EditableWorkbook } from "../../../rules/spreadsheets/workbook-io.js";
@@ -29,6 +29,7 @@ export interface WorkbookLibraryQueries {
   workbookLibraryActionStatus(libraryId: string, operationId: string): Promise<z.infer<typeof WorkbookLibraryActionStatusSchema>>;
   workbookList(): Promise<readonly WorkbookSummary[]>;
   workbookOpen(libraryId: string): Promise<SavedWorkbook>;
+  workbookSaveState(libraryId: string): Promise<z.infer<typeof WorkbookSaveStateSchema>>;
   workbookCreate(workbook: unknown): Promise<SavedWorkbook>;
   workbookSave(libraryId: string, expectedVersion: number, workbook: unknown): Promise<SavedWorkbook>;
   workbookCopyMapping(libraryId: string, expectedVersion: number, worksheetId: string): Promise<SavedWorkbook>;
@@ -117,6 +118,13 @@ async function workbookOpen(transport: DashboardTransport, libraryId: string): P
   return decodeSavedWorkbook(record);
 }
 
+async function workbookSaveState(transport: DashboardTransport, libraryId: string) {
+  const path = `/api/v1/workbooks/${encodeURIComponent(libraryId)}?saveState=1`;
+  const state = parseOrThrow(WorkbookSaveStateSchema, path, await transport.requestJson(path));
+  if (state.libraryId !== libraryId) throw schemaError(path, "workbook identity mismatch");
+  return state;
+}
+
 async function workbookCreate(transport: DashboardTransport, workbook: unknown): Promise<SavedWorkbook> {
   const path = "/api/v1/workbooks";
   const request = parseOrThrow(WorkbookCreateRequestSchema, path, { workbook: encodeWorkbook(workbook) });
@@ -127,10 +135,23 @@ async function workbookCreate(transport: DashboardTransport, workbook: unknown):
   return decodeSavedWorkbook(record);
 }
 
+export class WorkbookSaveRequestError extends DashboardClientError {
+  constructor(cause: unknown) {
+    super({ kind: "schema", message: "Invalid workbook save request.", cause });
+  }
+}
+
+function prepareWorkbookSave(libraryId: string, expectedVersion: number, workbook: unknown) {
+  try {
+    const request = WorkbookSaveRequestSchema.parse({ expectedVersion, workbook: encodeEditableWorkbook(workbook) });
+    if (request.workbook.libraryId !== libraryId) throw new Error("workbook request identity mismatch");
+    return request;
+  } catch (cause) { throw new WorkbookSaveRequestError(cause); }
+}
+
 async function workbookSave(transport: DashboardTransport, libraryId: string, expectedVersion: number, workbook: unknown): Promise<SavedWorkbook> {
   const path = `/api/v1/workbooks/${encodeURIComponent(libraryId)}/save`;
-  const request = parseOrThrow(WorkbookSaveRequestSchema, path, { expectedVersion, workbook: encodeWorkbook(workbook) });
-  if (request.workbook.libraryId !== libraryId) throw schemaError(path, "workbook request identity mismatch");
+  const request = prepareWorkbookSave(libraryId, expectedVersion, workbook);
   const record = parseOrThrow(SavedWorkbookWireSchema, path, await transport.requestJson(path, { method: "POST", body: JSON.stringify(request) }));
   if (record.libraryId !== libraryId || record.version !== expectedVersion + 1
     || canonicalContent(record.workbook) !== canonicalContent(request.workbook)) throw schemaError(path, "saved workbook identity, version or content mismatch");
@@ -157,6 +178,7 @@ export function createWorkbookLibraryQueries(transport: DashboardTransport): Wor
     workbookLibraryActionStatus: (libraryId, operationId) => workbookLibraryActionStatus(transport, libraryId, operationId),
     workbookList: () => workbookList(transport),
     workbookOpen: libraryId => workbookOpen(transport, libraryId),
+    workbookSaveState: libraryId => workbookSaveState(transport, libraryId),
     workbookCreate: workbook => workbookCreate(transport, workbook),
     workbookSave: (libraryId, expectedVersion, workbook) => workbookSave(transport, libraryId, expectedVersion, workbook),
     workbookCopyMapping: (libraryId, expectedVersion, worksheetId) => workbookCopyMapping(transport, libraryId, expectedVersion, worksheetId),

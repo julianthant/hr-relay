@@ -349,6 +349,7 @@ describe("backup log copy and state snapshot order", () => {
       const gate = captured.mutations.find(isGate);
       assert.ok(gate?.kind === "append");
       for (const mutation of captured.mutations.filter(mutation => !isGate(mutation))) writer.publish(mutation);
+      assert.equal(countRows(world.authorityPath, "SELECT count(*) AS count FROM run_evidence WHERE id=?", gate.record.eventId), 1);
       await assert.rejects(takeBackup(world), /backup-log-boundary-unproved/u);
       assert.deepEqual(readdirSync(world.backupDirectory), []);
       writer.publish(gate);

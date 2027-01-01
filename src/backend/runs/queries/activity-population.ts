@@ -36,47 +36,95 @@ function includedInMetric(row: ActivityPopulationRun, browse: Browse) {
       : ["queued", "running", "cancelling", "blocked", "awaiting-approval", "interrupted"].includes(row.status);
 }
 
-function sortMatches(matches: ActivityPopulationRun[], browse: Browse) {
-  const sort = browse.sort;
-  if (sort !== undefined) matches.sort((a, b) => {
+function populationOrder(population: ActivityPopulationRun[], sort: NonNullable<Browse["sort"]>) {
+  return (left: number, right: number) => {
+    const a = population[left], b = population[right];
     if (sort.column === "duration") {
       if (a.durationMs === null && b.durationMs !== null) return 1;
       if (b.durationMs === null && a.durationMs !== null) return -1;
     }
     const order = sort.column === "name" ? nameOrder.compare(a.title, b.title) : a.durationMs === null || b.durationMs === null ? 0 : a.durationMs - b.durationMs;
-    return (sort.direction === "ascending" ? order : -order) || nameOrder.compare(a.runId, b.runId);
-  });
+    return (sort.direction === "ascending" ? order : -order) || nameOrder.compare(a.runId, b.runId) || left - right;
+  };
+}
+
+function retainMatch(heap: number[], index: number, limit: number, compare: ReturnType<typeof populationOrder>) {
+  if (heap.length < limit) {
+    let child = heap.length;
+    while (child > 0) {
+      const parent = Math.floor((child - 1) / 2);
+      if (compare(heap[parent], index) >= 0) break;
+      heap[child] = heap[parent];
+      child = parent;
+    }
+    heap[child] = index;
+    return;
+  }
+  if (compare(index, heap[0]) >= 0) return;
+  let parent = 0;
+  while (parent * 2 + 1 < limit) {
+    let child = parent * 2 + 1;
+    if (child + 1 < limit && compare(heap[child + 1], heap[child]) > 0) child++;
+    if (compare(heap[child], index) <= 0) break;
+    heap[parent] = heap[child];
+    parent = child;
+  }
+  heap[parent] = index;
+}
+
+function pageMatches(population: ActivityPopulationRun[], browse: Browse, start: number) {
+  const matches: number[] = [];
+  const compare = browse.sort && populationOrder(population, browse.sort);
+  return {
+    add(index: number, ordinal: number) {
+      if (compare) retainMatch(matches, index, start + 20, compare);
+      else if (Math.floor(ordinal / 20) === browse.page) matches.push(index);
+    },
+    rows: () => (compare ? matches.sort(compare).slice(start) : matches).map(index => population[index]),
+  };
+}
+
+function matchesSearch(row: ActivityPopulationRun, terms: string[]) {
+  if (terms.length === 0) return true;
+  const text = `${row.title} ${row.runId}`.toLocaleLowerCase("en");
+  return terms.every(term => text.includes(term));
+}
+
+function searchTerms(browse: Browse) {
+  const query = browse.query?.trim();
+  return query ? query.toLocaleLowerCase("en").split(/\s+/u) : [];
 }
 
 function* browseSelection(selection: ActivityPopulationSelection, input: unknown, chunked: boolean): Generator<void, ActivityPopulationBrowseResult, void> {
   const parsed = ActivityPopulationBrowseSchema.safeParse(input);
   if (!parsed.success) throw new ActivityPopulationError("ACTIVITY_POPULATION_BROWSE_INVALID");
   const browse = parsed.data;
-  const terms = browse.query?.trim().toLocaleLowerCase("en").split(/\s+/u).filter(Boolean) ?? [];
+  const terms = searchTerms(browse);
+  const start = browse.page * 20;
+  let totalMatches = 0;
   const check = dashboardReadSlice(chunked);
-  const matches: ActivityPopulationRun[] = [];
+  const matches = pageMatches(selection.population, browse, start);
   let workflowAvailable = browse.workflow === undefined, total = 0;
   let selectedRun: ActivityPopulationRun | null = null;
-  for (const row of selection.population) {
+  for (let index = 0; index < selection.population.length; index++) {
+    const row = selection.population[index];
     yield* check();
     if (browse.workflow !== undefined && row.workflowId !== browse.workflow) continue;
     workflowAvailable = true;
     if (!includedInMetric(row, browse)) continue;
     total++;
-    const text = `${row.title} ${row.runId}`.toLocaleLowerCase("en");
-    if (!terms.every(term => text.includes(term))) continue;
-    matches.push(row);
+    if (!matchesSearch(row, terms)) continue;
+    matches.add(index, totalMatches);
+    totalMatches++;
     if (row.runId === browse.run) selectedRun = row;
   }
   if (!workflowAvailable) throw new ActivityPopulationError("ACTIVITY_POPULATION_WORKFLOW_UNAVAILABLE");
   if (chunked) yield;
-  sortMatches(matches, browse);
-  if (browse.page > Math.max(0, Math.ceil(matches.length / 20) - 1)) throw new ActivityPopulationError("ACTIVITY_POPULATION_PAGE_UNAVAILABLE");
+  if (browse.page > Math.max(0, Math.ceil(totalMatches / 20) - 1)) throw new ActivityPopulationError("ACTIVITY_POPULATION_PAGE_UNAVAILABLE");
   if (browse.run !== undefined && selectedRun === null) throw new ActivityPopulationError("ACTIVITY_POPULATION_RUN_UNAVAILABLE");
   const identity = { from: selection.report.from, to: selection.report.to, token: selection.snapshot.token, browse };
-  const start = browse.page * 20;
   return ActivityPopulationBrowseResultSchema.parse({ identity: { ...identity, digest: sha256Hex(canonicalJsonStringify(identity)) }, total,
-    totalMatches: matches.length, start, rows: matches.slice(start, start + 20), run: selectedRun });
+    totalMatches, start, rows: matches.rows(), run: selectedRun });
 }
 
 type PopulationInput = {

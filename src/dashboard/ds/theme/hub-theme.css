@@ -1,19 +1,8 @@
 :root {
-  --hub-fast-duo-brand: #176851;
-  --hub-fast-duo-ink: #fff;
-  --hub-primary-border: var(--ui-info);
-  --hub-primary: var(--ui-info);
-  --hub-primary-ink: var(--ds-accent-fg);
-  --hub-primary-hover: color-mix(in srgb, var(--ui-info) 88%, var(--ds-accent-fg));
-  --hub-switch: var(--ds-switch-on);
-  --hub-shadow: 0 8px 32px #0002;
-  --hub-panel-shadow: 0 4px 16px #0002;
-  --hub-dialog-shadow: 0 20px 60px #0003;
-  --hub-launcher-shadow: 0 4px 12px #0002;
+  --hub-shadow: var(--ds-elev-3);
   --hub-dur-hover: 120ms;
   --hub-ease: cubic-bezier(0.23, 1, 0.32, 1);
 }
-[data-demo-theme="dark"] { --hub-shadow: 0 12px 40px #0006; }
 html[data-hub]:not([data-hub-input="pointer"]) :is(button, a, select, [tabindex]):not(input):not(textarea):not([tabindex="-1"]):focus-visible {
   outline: var(--ds-focus-ring-w) solid var(--ds-focus-ring) !important;
   outline-offset: var(--ds-focus-ring-offset);
@@ -26,7 +15,6 @@ html[data-hub] :is(.ds-focus-within, .ds-secret-input, .ds-unit-field):focus-wit
   outline: none !important;
   box-shadow: none !important;
 }
-/* Text fields never take a ring: the edge steps up one neutral step. */
 html[data-hub] :is(.date-input-group, .ds-secret-input, .ds-unit-field):is(:focus-within, [data-focus-within="true"]),
 html[data-hub] :is(textarea, input.input):focus-visible { border-color: var(--ds-field-focus-edge); box-shadow: none; }
 html[data-hub] .date-input-group:is(:focus-within, [data-focus-within="true"]) { box-shadow: none !important; outline: none; }
@@ -36,5 +24,4 @@ html[data-motion="off"] *, html[data-motion="off"] *::before, html[data-motion="
 @media (prefers-reduced-motion: reduce) {
   html[data-hub] *, html[data-hub] *::before, html[data-hub] *::after { animation: none !important; transition: none !important; scroll-behavior: auto !important; }
 }
-/* The floating assistant sits above the Sessions bar and below every dialog and drawer. */
 html[data-hub] #hub-panel-assistant { z-index: var(--ds-layer-assistant); }

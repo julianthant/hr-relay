@@ -27,7 +27,7 @@ import { ERROR_CATALOG } from "../../../../src/models/failures/error-catalog.js"
 import { FIXTURE_CHATGPT_OCR_AVAILABLE } from "../../../support/fixtures/dashboard/fixture-chatgpt-account.js";
 import { RUN_DIALOG_READY } from "../../../support/fixtures/dashboard/run-dialog-story-fixtures.js";
 import { FIXTURE_START_PICKER_BOOTSTRAP } from "../../../support/fixtures/dashboard/fixture-start.js";
-import { FIXTURE_EDITABLE_SETTINGS } from "../../../support/fixtures/dashboard/fixture-settings.js";
+import { FIXTURE_EDITABLE_SETTINGS, FIXTURE_LAUNCH_SETTINGS } from "../../../support/fixtures/dashboard/fixture-settings.js";
 import { createPreflightHarness } from "../../../support/fixtures/preflight-seams.js";
 import { FixtureCommandBinding } from "../../../support/helpers/dashboard/command-binding.js";
 import workflowSources from "../../../../config/dashboard-workflow-sources.json" with { type: "json" };
@@ -41,7 +41,8 @@ afterEach(async () => {
   vi.useRealTimers();
 });
 
-const SAMPLE_REASON = "This sample dashboard is read-only. Open an installed Relay profile to check readiness and start a run.";
+const SAMPLE_REASON = "Synthetic sample reason.";
+const sampleRows = () => [...document.querySelectorAll('[aria-label="Check results"] .ds-run-row')].map(row => row.textContent);
 
 interface ChecksHarnessOptions {
   failingCheck?: "config.valid" | "secrets.ucpath-sso" | false;
@@ -81,7 +82,10 @@ function checksHarness(workflowId: string, { failingCheck = "config.valid", befo
   const app: DashboardApp = new Hono();
   app.use("*", async (c, next) => { c.set("requestActorId", ActorIdSchema.parse("local-operator")); await next(); });
   app.get("/api/v1/bootstrap", () => Response.json(FIXTURE_START_PICKER_BOOTSTRAP));
-  app.get("/api/v1/settings/editable", () => Response.json(FIXTURE_EDITABLE_SETTINGS));
+  app.get("/api/v1/settings/editable", c => {
+    assert.equal(c.req.query("view"), "launch");
+    return c.json(FIXTURE_LAUNCH_SETTINGS);
+  });
   registerSettingsPreflightRoutes(app, { preflight: service });
   const requests: string[] = [];
   const reports: unknown[] = [];
@@ -104,7 +108,8 @@ function checksHarness(workflowId: string, { failingCheck = "config.valid", befo
   return { client, clock, observations, reports, requests, scope };
 }
 
-const checksUnavailable = () => [...document.querySelectorAll("button")].some(button => button.textContent === "Check again");
+const checksRetry = () => document.querySelector<HTMLButtonElement>('section[aria-label="Checks"] [role="alert"] button[aria-label="Retry"]');
+const checksUnavailable = () => checksRetry() !== null;
 
 function Checks({ client, workflowId, requiresOcr, prepare = true, onCommit }: {
   client: DashboardClient;
@@ -139,10 +144,11 @@ async function settle() {
 it.each([false, true])("shows sample readiness without sending commands when OCR required = %s", async requiresOcr => {
   const h = checksHarness("emergency-contact", { sample: true });
   await mount(h.client, "emergency-contact", requiresOcr);
-  assert.ok(document.body.textContent?.includes(SAMPLE_REASON), document.body.textContent ?? "");
+  assert.deepEqual(sampleRows(), ["Not checked"]);
+  assert.equal(document.querySelectorAll('[aria-label="Passed"]').length, 0);
+  assert.equal(document.body.textContent?.includes(SAMPLE_REASON), false);
   assert.equal(checksUnavailable(), false);
   assert.ok(document.querySelector("[data-run-check-fix]") === null);
-  assert.ok(document.querySelector('[aria-label="Check results"]') === null);
   assert.equal(document.querySelector<HTMLButtonElement>("[data-checks-start]")?.disabled, true);
   assert.deepEqual(h.requests.filter(request => request.startsWith("POST ")), []);
   assert.deepEqual(h.observations, []);
@@ -290,7 +296,7 @@ it("announces sample readiness through the status region that announced checking
   await act(async () => { pending.resolve(); });
   await settle();
   assert.ok(document.querySelector('[role="status"]') === status);
-  assert.equal(status.textContent, SAMPLE_REASON);
+  assert.equal(status.textContent, "Not checked");
   assert.equal(document.querySelectorAll('[role="status"]').length, 1);
 });
 
@@ -299,15 +305,16 @@ it("reads sample readiness instead of sending an earlier retry", async () => {
   let sample = false;
   const client: DashboardClient = { ...h.client,
     readPreflight: async selection => sample ? { state: "unavailable", code: "PREFLIGHT_SAMPLE_READ_ONLY", reason: SAMPLE_REASON } : h.client.readPreflight(selection),
-    editableSettings: async () => { throw new Error("Synthetic unavailable settings"); },
+    launchSettings: async () => { throw new Error("Synthetic unavailable settings"); },
   };
   await mount(client, "emergency-contact");
-  const recheck = [...document.querySelectorAll("button")].find(button => button.textContent === "Check again");
+  const recheck = checksRetry();
   assert.ok(recheck);
   sample = true;
   await act(async () => { recheck.click(); });
   await settle();
-  assert.ok(document.body.textContent?.includes(SAMPLE_REASON));
+  assert.deepEqual(sampleRows(), ["Not checked"]);
+  assert.equal(document.querySelectorAll('[aria-label="Passed"]').length, 0);
   assert.equal(checksUnavailable(), false);
   assert.deepEqual(h.requests.filter(request => request.startsWith("POST ")), []);
 });
@@ -377,7 +384,7 @@ it.each(Object.entries(WorkflowSourcePolicySchema.parse(workflowSources)).filter
   },
 );
 
-it.each([false, true])("Check again executes new exact-scope detectors with OCR required = %s", async requiresOcr => {
+it.each([false, true])("Retry executes new exact-scope detectors with OCR required = %s", async requiresOcr => {
   const h = checksHarness("emergency-contact", { failingCheck: false });
   let scopesUnavailable = true;
   const checkChatGptAccount: DashboardClient["checkChatGptAccount"] = async (_signal, options) => {
@@ -392,7 +399,7 @@ it.each([false, true])("Check again executes new exact-scope detectors with OCR 
     return h.client.preflightScopes();
   } };
   await mount(client, "emergency-contact", requiresOcr);
-  const recheck = [...document.querySelectorAll("button")].find(button => button.textContent === "Check again");
+  const recheck = checksRetry();
   assert.ok(recheck, document.body.textContent ?? "");
   assert.equal(document.querySelector<HTMLButtonElement>("[data-checks-start]")?.disabled, true);
   scopesUnavailable = false;
@@ -433,12 +440,12 @@ it.each([false, true])("enables OCR Start only when the connected account's fres
 
 it("does not execute a late check after the dialog has closed during settings acquisition", async () => {
   const h = checksHarness("emergency-contact", { failingCheck: false });
-  const settings = Promise.withResolvers<typeof FIXTURE_EDITABLE_SETTINGS>();
-  await mount({ ...h.client, editableSettings: () => settings.promise }, "emergency-contact");
+  const settings = Promise.withResolvers<typeof FIXTURE_LAUNCH_SETTINGS>();
+  await mount({ ...h.client, launchSettings: () => settings.promise }, "emergency-contact");
   assert.equal(document.querySelector<HTMLButtonElement>("[data-checks-start]")?.disabled, true);
   await act(async () => { root?.unmount(); });
   root = undefined;
-  settings.resolve(FIXTURE_EDITABLE_SETTINGS);
+  settings.resolve(FIXTURE_LAUNCH_SETTINGS);
   await settle();
   assert.deepEqual(h.observations, []);
   assert.equal(h.requests.filter(request => request === "POST /api/v1/preflight/rerun").length, 0);
@@ -523,7 +530,7 @@ it("bounds a stalled rerun response, ignores its late completion and permits an 
     assert.equal(document.querySelector<HTMLButtonElement>("[data-checks-start]")?.disabled, true);
     assert.ok(document.body.textContent?.includes("Checking"));
     await act(async () => { await vi.advanceTimersByTimeAsync(1); });
-    const recheck = [...document.querySelectorAll("button")].find(button => button.textContent === "Check again");
+    const recheck = checksRetry();
     assert.ok(recheck, document.body.textContent ?? "");
     assert.ok(checksUnavailable());
     assert.equal(document.querySelector<HTMLButtonElement>("[data-checks-start]")?.disabled, true);
@@ -541,4 +548,16 @@ it("bounds a stalled rerun response, ignores its late completion and permits an 
     await act(async () => { response.resolve(); });
     await settle();
   }
+});
+
+it.each(WORKFLOW_MODULES.map(module => module.descriptor.id))("lists the same four lines for %s while checking and once all checks passed", async workflowId => {
+  const pending = Promise.withResolvers<void>();
+  const h = checksHarness(workflowId, { failingCheck: false, beforeRead: () => pending.promise });
+  await mount(h.client, workflowId);
+  assert.deepEqual(sampleRows(), ["UCSD sign-in", "Browser tools", "Relay settings", "Other checks"]);
+  assert.equal(document.querySelectorAll('[aria-label="Passed"]').length, 0);
+  await act(async () => { pending.resolve(); });
+  await settle();
+  assert.deepEqual(sampleRows(), ["UCSD sign-in saved", "Browser tools", "Relay settings", "Other checks"]);
+  assert.equal(document.querySelectorAll('[aria-label="Passed"]').length, 4);
 });

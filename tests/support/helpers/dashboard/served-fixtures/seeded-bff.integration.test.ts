@@ -4,6 +4,7 @@ import { mkdtempSync,rmSync,writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach,describe,expect,it } from "vitest";
+import { validateRunLogSnapshot } from "../../../../../src/dashboard/state/run-log-identity.js";
 import { FrontendBootstrapWireSchema } from "../../../../../src/models/dashboard/bootstrap.js";
 import { DashboardDayWireSchema } from "../../../../../src/models/dashboard/projection.js";
 import {
@@ -21,13 +22,12 @@ afterEach(async () => {
   for (const root of roots.splice(0)) rmSync(root, { recursive: true, force: true });
 });
 
-async function boot(): Promise<SeededServer> {
+async function boot(options: { omitFailureEvent?: boolean } = {}): Promise<SeededServer> {
   const distDir = mkdtempSync(join(tmpdir(), "hrauto-mock-dist-"));
   roots.push(distDir);
   writeFileSync(join(distDir, "index.html"), "<!doctype html><title>mock</title>");
-  // API-only probe: nothing renders the app here, so the bundle is declared
-  // unverified instead of demanding a working-tree build.
   const server = await startSeededServer({
+    ...options,
     distDir,
     bundle: { proof: "unverified", reason: "API/SSE route probe; the served dist is a one-file stub, never rendered" },
   });
@@ -57,8 +57,6 @@ describe("seeded mock BFF (adapter #2 — real machinery)", () => {
     const day = DashboardDayWireSchema.parse(
       await dashboardDay(server.baseUrl, server.day),
     );
-    // Keyed by the plain string: run ids are branded on the wire, and the
-    // seed reports them as the raw ids a mock spec would address.
     const byId = new Map(day.queueSurfaces.map((surface) => [String(surface.runId), surface]));
 
     const expected: readonly [string, string][] = [
@@ -128,6 +126,13 @@ describe("seeded mock BFF (adapter #2 — real machinery)", () => {
       expect(failure.payload.state).toBe("available");
       if (failure.payload.state === "available") {
         expect(failure.payload.value.failureId).toBe(server.runIds.failureId);
+        expect(failure.payload.value.native).toMatchObject({
+          runId,
+          attempt: detail.header.attempt,
+          traceId: detail.header.traceId,
+          spanPath: detail.header.traceId,
+          nodeId: "crm-dates",
+        });
       }
     }
 
@@ -137,8 +142,26 @@ describe("seeded mock BFF (adapter #2 — real machinery)", () => {
     if (logs.section !== "logs") throw new Error("expected the logs section");
     expect(logs.payload.notes.length).toBeGreaterThan(0);
     expect(logs.payload.notes.some(({ level }) => level === "error")).toBe(true);
+    validateRunLogSnapshot({ detail, logs: logs.payload, sections: [failure], unavailableEvidence: [] });
   });
 
+  it("serves a failure without native identity when the run's ending event is missing", async () => {
+    const server = await boot({ omitFailureEvent: true });
+    const url = `${server.baseUrl}/api/v1/runs/${server.runIds.failedRun}`;
+    const detail = RunDetailWireSchema.parse(await (await fetch(url)).json());
+    expect(detail.header.status).toBe("failed");
+
+    const failure = RunDetailSectionResponseSchema.parse(await (await fetch(`${url}/failure`)).json());
+    if (failure.section !== "failure" || failure.payload.state !== "available") throw new Error("expected an available failure section");
+    expect(failure.payload.value.failureId).toBe(server.runIds.failureId);
+    expect(failure.payload.value.native).toBeUndefined();
+
+    const logs = RunDetailSectionResponseSchema.parse(await (await fetch(`${url}/logs`)).json());
+    if (logs.section !== "logs") throw new Error("expected the logs section");
+    const snapshot = { detail, logs: logs.payload, unavailableEvidence: [] };
+    validateRunLogSnapshot({ ...snapshot, sections: [] });
+    expect(() => validateRunLogSnapshot({ ...snapshot, sections: [failure] })).toThrow("RUN_LOG_NATIVE_IDENTITY_MISMATCH");
+  });
 
   it("serves the parked run's section from a real fenced-and-parked write intent", async () => {
     const server = await boot();
@@ -159,10 +182,8 @@ describe("seeded mock BFF (adapter #2 — real machinery)", () => {
     expect(section.payload.generation).toBe(1);
     expect(section.payload.system).toBe("ucpath");
     expect(section.payload.subject.state).toBe("subject-match");
-    // Both typed resolutions, both intent-scoped, both confirm-first — the
-    // three properties a surface may not supply for itself.
     expect(section.payload.actions.map((action) => action.kind === "command" && action.command))
-      .toEqual(["recheck-write", "resolve-write-absent"]);
+      .toEqual(["recheck-write", "recheck-write", "resolve-write-absent", "fail-read-back"]);
     for (const action of section.payload.actions) {
       if (action.kind !== "command") throw new Error("expected a command descriptor");
       expect(action.confirm).toBeDefined();

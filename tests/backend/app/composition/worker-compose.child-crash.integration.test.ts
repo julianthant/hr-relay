@@ -31,7 +31,7 @@ import { systemClock } from "../../../../src/rules/time/clock.js";
 import { canonicalJsonStringify } from "../../../../src/rules/validation/canonical-json.js";
 import { runClaim } from "../../../../src/models/run/record.js";
 import { childExecutionModules, childExecutionRoot } from "../../../support/fixtures/child-execution-workflows.js";
-import { NO_INTAKE_PROJECTIONS, UNSTORED_CONFIG_IDENTITY, UNWIRED_INTAKE_PARSER } from "../../../support/fixtures/intake-kernel-seams.js";
+import { UNSTORED_CONFIG_IDENTITY } from "../../../support/fixtures/intake-kernel-seams.js";
 import { singleAppliedRunId } from "../../../support/fixtures/operator-command-fixtures.js";
 import { boundProfileCredentials, createBoundProfileFixture, unregisterBoundProfile } from "../../../support/helpers/admission-fixture.js";
 import { childCrashWriteModules, childCrashWriteRoot } from "../../../support/fixtures/child-execution-write-workflow.js";
@@ -64,7 +64,7 @@ function commands(database: AuthorityDatabase, descriptors: { resolve(id: string
     publishQueued: (run, publication) => { assert.ok(publication); emitter.emit(runQueuedSpanEvent({ run, ...publication, actorId: LOCAL_OPERATOR_ACTOR_ID })); } });
   const unused = (): never => { throw new Error("unrequested-crash-fixture-effect"); };
   const kernel = createCommandKernel({ authority: database, lifecycle, clock: systemClock, ids: { uuid: randomUUID }, appVersion: "0.1.0",
-    descriptors, configIdentity: UNSTORED_CONFIG_IDENTITY, intakeParser: UNWIRED_INTAKE_PARSER, intakeProjections: NO_INTAKE_PROJECTIONS,
+    descriptors, configIdentity: UNSTORED_CONFIG_IDENTITY,
     writeResolution: { recheck: unused, resolveAbsent: unused }, workerRuntime: { pool: unusedWorkerPool(unused) } });
   return { lifecycle, kernel };
 }
@@ -72,7 +72,7 @@ function commands(database: AuthorityDatabase, descriptors: { resolve(id: string
 async function prepare(arm: "read" | "write" | "preview" = "read") {
   const root = arm === "read" ? childExecutionRoot : childCrashWriteRoot;
   const modules = arm === "read" ? childExecutionModules : childCrashWriteModules(createWriteFixtureWorld()).modules;
-  if (arm === "preview") createWorkflowDescriptorRegistry([root.descriptor], modules.filter(module => module.descriptor !== root.descriptor).map(module => module.descriptor));
+  createWorkflowDescriptorRegistry([root.descriptor], modules.filter(module => module.descriptor !== root.descriptor).map(module => module.descriptor));
   const profile = await createBoundProfileFixture({ sharedMachine: true });
   copyFileSync(join(process.cwd(), "package.json"), join(profile.workspace, "package.json"));
   copyFileSync(join(process.cwd(), "package-lock.json"), join(profile.workspace, "package-lock.json"));

@@ -31,6 +31,7 @@ export interface DraftDuoObservedContext {
   readonly tabId: number;
   readonly origin: string;
   readonly rpId: string;
+  readonly verifiedUniversityPrincipal?: string;
 }
 
 export interface DraftDuoPendingCredential {
@@ -55,7 +56,6 @@ export interface DraftDuoPortalReceipt {
   readonly name?: string;
 }
 
-// Issued by the draft owner after observing the owned provider tab. No profile admission is exposed.
 export interface DraftDuoCapability {
   readonly attempt: DraftDuoAttempt;
   readonly scope: DuoEnrollmentScope;
@@ -70,7 +70,6 @@ export interface DraftDuoCapability {
 export interface ProfileOnboardingDuoProvider {
   stop(): Promise<void>;
   browserState?(operationId: string): ProfileOnboardingBrowser;
-  // Resolves after exact generation closure and profile release, before replacement opening.
   recoverBrowser?(owner: DraftDuoBrowserOwner, generation: number): Promise<void>;
   showBrowser(owner: DraftDuoBrowserOwner): Promise<void>;
   openPortal(owner: DraftDuoBrowserOwner): Promise<void>;

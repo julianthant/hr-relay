@@ -15,7 +15,7 @@ import { RunRecordService } from "../../../../src/backend/runs/lifecycle/run-rec
 import { FailureResolutionCommandSchema, type CommandRequest } from "../../../../src/rules/commands/commands.js";
 import { AuthorityDatabase } from "../synthetic-storage-admission.js";
 import { personLookupDescriptor } from "../registered-workflows.js";
-import { NO_INTAKE_PROJECTIONS, UNWIRED_INTAKE_PARSER, UNSTORED_CONFIG_IDENTITY } from "../../fixtures/intake-kernel-seams.js";
+import { UNSTORED_CONFIG_IDENTITY } from "../../fixtures/intake-kernel-seams.js";
 import { sequentialIdFactory } from "../../fixtures/phase1f-run-fixtures.js";
 import { type foundationFixture, failure, terminalizeFixtureFailure, NOW } from "../database-foundation/fixtures.js";
 
@@ -26,7 +26,7 @@ export function resolutionKernel(db: AuthorityDatabase, clock: Awaited<ReturnTyp
     lifecycle: new RunRecordService({ database: db, clock, ids: sequentialIdFactory("e"), publishQueued: unused }),
     appVersion: "0.1.0",
     descriptors: { resolve: name => name === personLookupDescriptor.id ? personLookupDescriptor : undefined },
-    configIdentity: UNSTORED_CONFIG_IDENTITY, intakeParser: UNWIRED_INTAKE_PARSER, intakeProjections: NO_INTAKE_PROJECTIONS,
+    configIdentity: UNSTORED_CONFIG_IDENTITY,
     workerRuntime: { pool: unusedWorkerPool(unused) },
     writeResolution: { recheck: unused, resolveAbsent: unused }, ...overrides,
   });
@@ -61,7 +61,7 @@ export function resolutionApp(f: Awaited<ReturnType<typeof resolutionFixture>>, 
     commandJournal: f.db.authority.commands,
     protectedCommandAcceptedAt: () => undefined,
     bulkCommandAcceptances: { withTransaction: () => { throw new Error("unrelated bulk route reached"); } },
-    intake: UNWIRED_INTAKE_SERVICE,
+
     commands: { submit: async (request: unknown) => f.kernel.execute(request) },
     runDetail: resolutionReadDeps(f),
     ...overrides,
@@ -77,7 +77,7 @@ export function resolutionReadDeps(f: Awaited<ReturnType<typeof resolutionFixtur
 
 import { createDashboardApp, type DashboardAppDeps } from "../../../../src/backend/transports/http/routes/api.js";
 import { createSoloRequestIdentityCheckpoint } from "../../../../src/backend/transports/http/request-identity.js";
-import { UNWIRED_INTAKE_SERVICE } from "../../fixtures/intake-kernel-seams.js";
+
 import { sqliteRunReader } from "../canonical-run-reader.js";
 import { createReceiptService } from "../../../../src/backend/runs/trust/receipt-service.js";
 import type { RunDetailQueryDeps } from "../../../../src/backend/runs/queries/run-detail-types.js";

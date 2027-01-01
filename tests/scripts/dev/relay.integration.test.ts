@@ -72,6 +72,42 @@ async function fixture(mode = "clean") {
   };
 }
 
+it("fails a queued stop at the deadline and releases the launcher port without starting a backend", async () => {
+  const root = mkdtempSync(join(tmpdir(), "relay-stop-pending-"));
+  const directory = join(root, "launcher");
+  const signals = new EventEmitter();
+  const preparing = Promise.withResolvers<void>();
+  const preparation = Promise.withResolvers<void>();
+  const errors: string[] = [];
+  const running = startRelay({
+    directory, lockPort, signals, write: () => undefined, writeError: message => errors.push(message),
+    prepare: () => {
+      preparing.resolve();
+      return preparation.promise;
+    },
+  });
+  try {
+    await preparing.promise;
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+    signals.emit("SIGTERM");
+    assert.equal(vi.getTimerCount(), 1);
+    vi.advanceTimersToNextTimer();
+    assert.equal(await running, 1);
+    assert.ok(errors.some(line => line.includes("did not complete a verified clean stop")));
+    assert.equal(signals.listenerCount("SIGTERM"), 0);
+    await assert.rejects(startRelay({
+      directory, lockPort, writeError: message => errors.push(message),
+      prepare: async () => { throw new Error("next launch"); },
+    }), /next launch/u);
+    assert.equal(errors.filter(line => line.includes("The last stop did not finish.")).length, 1);
+  } finally {
+    vi.useRealTimers();
+    preparation.reject(new Error("preparation cancelled"));
+    await Promise.allSettled([running]);
+    rmSync(root, { recursive: true, force: true });
+  }
+});
+
 it("authenticates a separate stop command, waits through a write, and absorbs repeated stops", async () => {
   const run = await fixture();
   try {
@@ -101,6 +137,20 @@ it("authenticates a separate stop command, waits through a write, and absorbs re
     assert.equal(existsSync(join(run.directory, "broker.json")), false);
     assert.equal(run.signals.listenerCount("SIGINT"), 0);
     assert.equal(run.signals.listenerCount("SIGTERM"), 0);
+  } finally { await run.close(); }
+});
+
+it.skipIf(process.platform === "win32")("stops the backend once when the terminal closes and waits for its drain", async () => {
+  const run = await fixture();
+  try {
+    run.signals.emit("SIGHUP");
+    run.signals.emit("SIGHUP");
+    await vi.waitFor(() => { assert.ok(existsSync(join(run.root, "draining"))); });
+    assert.equal(existsSync(join(run.root, "committed")), false);
+    run.release();
+    assert.equal(await run.running, 0);
+    assert.equal(run.output.filter(value => value.startsWith("Relay is stopping")).length, 1);
+    assert.equal(run.signals.listenerCount("SIGHUP"), 0);
   } finally { await run.close(); }
 });
 
@@ -364,10 +414,8 @@ it("lets exactly one of two simultaneous starts build and launch while the other
   }
 });
 
-// Two simultaneous starts through one entry, each with no bundle in its folder: a real build writes its output line, so the lines count builds.
 async function coldStarts(entry: (options: RelayStartOptions) => Promise<number>, builds = 1, publishEarlier: (outdir: string, events: string) => void = () => undefined) {
   const root = mkdtempSync(join(tmpdir(), "relay-cold-")), directory = join(root, "launcher"), events = join(root, "events");
-  // Inside the checkout, as dist/backend is, so the bundles resolve packages from its node_modules.
   const outdir = mkdtempSync(join(fileURLToPath(new URL("../../../node_modules/.cache/relay/", import.meta.url)), "relay-cold-"));
   const backend = join(root, "backend.cjs");
   writeFileSync(backend, [
@@ -403,7 +451,6 @@ it("builds and launches once from two simultaneous cold relay.cmd starts", { tim
 
 it("rebuilds an incompatible published launcher under the bind before any start imports it", { timeout: 120_000 }, async () => {
   await coldStarts(options => startRelayFromCheckout(["start"], { ...options, openWindow: async () => undefined }), 1, (outdir, events) => {
-    // A launcher from an earlier source: importing it is recorded beside the launches, and it would answer for the start itself.
     const earlier = `import { appendFileSync } from "node:fs";\nappendFileSync(${JSON.stringify(events)}, "earlier launcher imported\\n");\nexport const runRelayCommand = async () => 7;\n`;
     const generation = join(outdir, "e".repeat(64));
     mkdirSync(join(generation, "app"), { recursive: true });
@@ -423,7 +470,6 @@ it("imports only the generation the owner names, reopens without launching, and 
     calls.push(`load ${generation}`);
     return { runRelayCommand: async (args, launcher) => { calls.push(`${args.join()} ${launcher.bind === undefined ? "without" : "with"} the bind`); return answers.shift() ?? 0; } } satisfies BundledLauncher;
   } };
-  // The owner is mid-publication: another generation is whole and current, and the one it will name is not there yet.
   mkdirSync(join(outdir, "f".repeat(64)));
   writeFileSync(join(outdir, "f".repeat(64), "relay.js"), "");
   writeFileSync(join(outdir, "current"), "f".repeat(64));
@@ -436,7 +482,6 @@ it("imports only the generation the owner names, reopens without launching, and 
     assert.equal(await loser, 0);
     assert.deepEqual(calls, [`load ${join(outdir, named)}`, "reopen without the bind"], "pinned to the named generation, and reopen only");
 
-    // The owner answers and is then lost before the reopen: the start asks the bind again instead of launching.
     calls.length = 0;
     const retried = startRelayFromCheckout(["start"], options);
     await vi.waitFor(() => { assert.equal(sockets.length, 2); });

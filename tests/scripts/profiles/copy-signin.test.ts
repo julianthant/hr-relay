@@ -3,7 +3,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import type { Browser } from "playwright";
-import { assertCopySigninFixture, assertCopySigninTarget, bindCopySigninBrowser, copySigninLaunchOptions, driveCopySignin,
+import { assertCopySigninFixture, assertCopySigninTarget, bindCopySigninBrowser, copySigninLaunchOptions, readCopyWorkspace,
   useCopySigninFixture, formatCopyDuoScreens, parseCopySigninLaunch } from "../../../scripts/profiles/copy-signin.js";
 import * as registry from "../../../src/backend/app/config/branch-registry.js";
 import { CopySigninError, readCopySigninCredentials } from "../../../scripts/profiles/copy-signin-credentials.js";
@@ -11,13 +11,10 @@ import { runDevDashboard } from "../../../scripts/dev/dashboard.js";
 import { copySigninFixtureBrowser } from "../../../src/backend/runtime/browser/onboarding-duo-provider.js";
 import { osCredentialSecretStore, selectedCredentialSecretStore } from "../../../src/backend/storage/configuration/credential-key-custody.js";
 import { applicationDataWorkspace } from "../../../src/backend/app/config/runtime-isolation.js";
-import { createDashboardClient } from "../../../src/dashboard/client/index.js";
 import { gitInCheckout } from "../../support/helpers/checkout-git.js";
 import { runtimeProfiles } from "../../../src/models/config/define-runtime-isolation.js";
 
 const credentials = {
-  RELAY_EMAIL: "synthetic-copy@example.test",
-  RELAY_PASSWORD: "relay # sentinel",
   UCPATH_USERNAME: "fixturecopysigninalias@ucsd.edu",
   UCPATH_PASSWORD: "ucpath-password-sentinel",
 };
@@ -48,17 +45,19 @@ it("prints one line per Duo capture with only the screen and frame allowlist nam
     + "duo push-options: push-options (frames: duo, truncated)\nduo after-push: capture-timeout (frames: none)\n");
 });
 
-it("reads the four values from the private env file without changing quoted values", () => {
+it("reads only the two university values from the private env file without changing quoted values", () => {
   expect(readCopySigninCredentials(envFile)).toEqual(credentials);
+  writeFileSync(envFile, `${envBody}\nEXTRA_KEY=unexpected\n`);
+  expect(() => readCopySigninCredentials(envFile)).toThrow(/^copy-signin-env-invalid$/u);
 });
 
-it.each([0o400, 0o640, 0o700])("refuses a sign-in file with mode %i", mode => {
+it.each([0o400, 0o640, 0o700])("refuses a university credential file with mode %i", mode => {
   chmodSync(envFile, mode);
   expect(() => readCopySigninCredentials(envFile)).toThrow("copy-signin-env-unavailable");
 });
 
 it("reports a malformed env file without including its contents", () => {
-  writeFileSync(envFile, `RELAY_PASSWORD="${credentials.RELAY_PASSWORD}"\n`);
+  writeFileSync(envFile, `UCPATH_PASSWORD="${credentials.UCPATH_PASSWORD}"\n`);
   expect(() => readCopySigninCredentials(envFile)).toThrow(/^copy-signin-env-invalid$/u);
 });
 
@@ -71,7 +70,7 @@ it("refuses production ports or roots, including the production launcher profile
     .toThrow("copy-signin-profile-refused");
 });
 
-it("derives the copy sign-in profile and rejects an explicit mismatch", () => {
+it("derives the copy profile and rejects an explicit mismatch", () => {
   gitInCheckout(directory, ["init", "-b", "development"]);
   expect(parseCopySigninLaunch([], directory).profile).toBe("development");
   expect(parseCopySigninLaunch(["development"], directory).profile).toBe("development");
@@ -107,7 +106,7 @@ it.each([
   { launch: "named Staging", branch: "staging", args: ["staging"] },
   { launch: "fixture", branch: "development", args: ["development", "--fixture-workspace", "fixture"] },
   { launch: "owned backend", branch: "development", args: ["--owned-backend", "development"] },
-])("admits $launch sign-in but refuses queued replay outside a disposable Development clone", ({ branch, args }) => {
+])("admits $launch startup but refuses queued replay outside a disposable Development clone", ({ branch, args }) => {
   gitInCheckout(directory, ["init", "-b", branch]);
   expect(parseCopySigninLaunch(args, directory)).toMatchObject({ profile: branch, skipQueuedRestore: false });
   expect(() => parseCopySigninLaunch([...args, "--skip-queued-restore"], directory))
@@ -153,76 +152,48 @@ it("refuses copy onboarding in the production bootstrap before acquiring a lifet
 });
 
 const active = { state: "active", profileId: "10000000-0000-4000-8000-000000000001", duoState: "ready", epoch: 1 };
-const activeResponse = () => Response.json(active, { headers: { "x-relay-session": "synthetic-session", "x-relay-resume": "synthetic-resume" } });
+const origin = "http://127.0.0.1:3940";
 
-it("resumes a verified dashboard session without reading credentials or posting sign-in", async () => {
-  const routes: string[] = [];
-  const dashboard = createDashboardClient({
-    baseUrl: "http://127.0.0.1:3940",
-    fetchImpl: async url => {
-      const path = new URL(String(url)).pathname;
-      routes.push(path);
-      return path.endsWith("/state") ? Response.json({ state: "signed-out", resumable: true }) : activeResponse();
-    },
-  });
-  const read = vi.fn(() => { throw new Error("credentials read during resume"); });
-  await expect(driveCopySignin("development", dashboard, read)).resolves.toBe("resumed");
-  expect(read).not.toHaveBeenCalled();
-  expect(routes).toEqual(["/api/v1/profile/state", "/api/v1/profile/resume"]);
+it("opens an installed workspace before or after Duo setup with one credential-free read", async () => {
+  rmSync(envFile);
+  const signal = new AbortController().signal;
+  for (const duoState of ["not-set-up", "ready"]) {
+    const workspace = { ...active, duoState };
+    const request = vi.spyOn(globalThis, "fetch").mockResolvedValue(Response.json(workspace, { headers: { "x-relay-session": "synthetic-session" } }));
+    try {
+      await expect(readCopyWorkspace(origin, signal)).resolves.toEqual(workspace);
+      expect(request.mock.calls).toEqual([[new URL("/api/v1/profile/state", origin), { signal, redirect: "error" }]]);
+      expect(readdirSync(directory)).toEqual([]);
+    } finally { request.mockRestore(); }
+  }
 });
 
-it("opens a new copy's Duo setup and only finishes after the dashboard reports both receipts", async () => {
-  const operationId = "10000000-0000-4000-8000-000000000002";
-  const receipt = { ceremonyObserved: true, portalAccepted: true, operatorConfirmed: false, exactCredentialRequestObserved: false };
-  const idle = { state: "idle", ...receipt, ceremonyObserved: false, portalAccepted: false };
-  const complete = { state: "complete", ...receipt };
-  const draft = { state: "onboarding", operationId, profileId: active.profileId, browser: { state: "open", generation: 1 } };
-  const calls: { path: string; body: unknown; session: string | null }[] = [];
-  const dashboard = createDashboardClient({
-    baseUrl: "http://127.0.0.1:3940",
-    fetchImpl: async (url, init) => {
-      const path = new URL(url).pathname;
-      calls.push({ path, body: init?.body, session: new Headers(init?.headers).get("x-relay-session") });
-      if (path.endsWith("/state")) return Response.json({ state: "signed-out", signUpRequired: true });
-      if (path.endsWith("/sign-up")) return Response.json({ ...draft, step: "duo", methods: { key: idle } },
-        { headers: { "x-relay-session": "synthetic-draft" } });
-      if (path.endsWith("/portal")) return Response.json({ ...draft, step: "ready", methods: { key: complete } });
-      return activeResponse();
-    },
-  });
-  await expect(driveCopySignin("development", dashboard, () => readCopySigninCredentials(envFile))).resolves.toBe("signed in");
-  expect(calls).toEqual([
-    { path: "/api/v1/profile/state", body: undefined, session: null },
-    { path: "/api/v1/profile/sign-up", body: JSON.stringify({
-      email: credentials.RELAY_EMAIL, password: credentials.RELAY_PASSWORD, firstName: "Development", lastName: "Operator",
-      ucpathUsername: credentials.UCPATH_USERNAME, ucpathPassword: credentials.UCPATH_PASSWORD,
-    }), session: null },
-    { path: "/api/v1/profile/onboarding/duo/portal", body: JSON.stringify({ operationId }), session: "synthetic-draft" },
-    { path: "/api/v1/profile/onboarding/complete", body: JSON.stringify({ operationId }), session: "synthetic-draft" },
-  ]);
+it("refuses unbound samples and closed or refused workspaces without starting setup", async () => {
+  const request = vi.spyOn(globalThis, "fetch")
+    .mockResolvedValueOnce(Response.json(active))
+    .mockResolvedValueOnce(Response.json({ state: "signed-out", signUpRequired: true }))
+    .mockResolvedValueOnce(Response.json({ state: "refused", code: "PROFILE_AUTHORITY_UNAVAILABLE" }));
+  try {
+    for (const reason of ["", "", " PROFILE_AUTHORITY_UNAVAILABLE"]) {
+      await expect(readCopyWorkspace(origin, new AbortController().signal)).rejects.toThrow(`copy-signin-dashboard-refused${reason}`);
+    }
+    expect(request).toHaveBeenCalledTimes(3);
+  } finally { request.mockRestore(); }
 });
 
-it.each([false, true])("keeps echoed credentials out of output and files (signup=%s)", async signUpRequired => {
-  const post = vi.fn();
-  const dashboard = createDashboardClient({
-    baseUrl: "http://127.0.0.1:3940",
-    fetchImpl: async (url, init) => {
-      if (new URL(String(url)).pathname.endsWith("/state")) return Response.json({ state: "signed-out", signUpRequired });
-      post(init?.body);
-      throw new Error(Object.values(credentials).join(" "));
-    },
-  });
+it("keeps echoed university credentials out of launcher errors and files", async () => {
+  const request = vi.spyOn(globalThis, "fetch").mockRejectedValue(new Error(Object.values(credentials).join(" ")));
   const stdout = vi.spyOn(process.stdout, "write"), stderr = vi.spyOn(process.stderr, "write");
   try {
-    await expect(driveCopySignin("development", dashboard, () => readCopySigninCredentials(envFile)))
-      .rejects.toThrow(/^copy-signin-dashboard-failed$/u);
-    expect(post.mock.calls).toEqual([[JSON.stringify({ email: credentials.RELAY_EMAIL, password: credentials.RELAY_PASSWORD,
-      ...(signUpRequired ? { firstName: "Development", lastName: "Operator",
-        ucpathUsername: credentials.UCPATH_USERNAME, ucpathPassword: credentials.UCPATH_PASSWORD } : {}) })]]);
+    await expect(readCopyWorkspace(origin, new AbortController().signal)).rejects.toThrow(/^copy-signin-dashboard-failed$/u);
     const output = [...stdout.mock.calls, ...stderr.mock.calls].map(([chunk]) => String(chunk)).join("\n");
     for (const value of Object.values(credentials)) expect(output).not.toContain(value);
     expect(readdirSync(directory)).toEqual(["operator-signin.env"]);
-  } finally { stdout.mockRestore(); stderr.mockRestore(); }
+  } finally {
+    request.mockRestore();
+    stdout.mockRestore();
+    stderr.mockRestore();
+  }
 });
 
 it("refuses a context without a browser and unbinds a non-loopback endpoint before refusing", async () => {

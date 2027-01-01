@@ -186,7 +186,7 @@ describe("profile restore continuity", () => {
       const database = AuthorityDatabase.open(fresh, { path: f.path, busyTimeoutMs: 250, migrationOwner: "restore-fresh-context" });
       assert.equal(database.getMeta().profileId, f.profileId); database.close();
       assert.ok(f.store().read().entries.ucpathPassword);
-      assert.equal(f.session().resumeSignedInProfile({ at: "2026-10-21T12:00:00.000Z" }).state, "active");
+      assert.equal(f.session().openInstallationPerson({ at: "2026-10-21T12:00:00.000Z" }).state, "active");
     } finally { await f.close(); }
   });
 
@@ -508,7 +508,7 @@ describe("profile restore continuity", () => {
         import { RuntimeAlreadyRunningError, RuntimeLifetimeLock } from './src/backend/storage/admission/lifetime-lock.ts';
         import { LogoutOperationSchema } from './src/models/profiles/profile.ts';
         import { systemClock } from './src/rules/time/clock.ts';
-        import { createProfileSession } from './src/backend/profiles/profile-session.ts';
+        import { createProfileSessionPorts } from './src/backend/profiles/profile-session.ts';
         import { createProfileRegistry } from './src/backend/profiles/registry.ts';
         import { createCredentialStore } from './src/backend/storage/configuration/credential-store.ts';
         import { OfflineAuthorityRestoreService } from './src/backend/storage/sqlite/offline-restore.ts';
@@ -520,16 +520,16 @@ describe("profile restore continuity", () => {
       `;
       const barrier = `writeFileSync(ready,'ready',{mode:0o600});const deadline=Date.now()+10000;while(!existsSync(release)){if(Date.now()>deadline)throw new Error('barrier-timeout');Atomics.wait(new Int32Array(new SharedArrayBuffer(4)),0,0,10);}`;
       const logout = `const lifetime=await RuntimeLifetimeLock.acquire(port);const machine=acquireEntrypointAdmission(workspace,'exclusive',lifetime);let source,session;try {
-        session=createProfileSession({admission:machine,machineRoot:machine.stateRoot,activity:{hasUnquiescedWork:()=>false},
+        session=createProfileSessionPorts({admission:machine,machineRoot:machine.stateRoot,activity:{hasUnquiescedWork:()=>false},
           prepareLogout(id,owner){source=AuthorityDatabase.open(owner,{path:join(owner.stateRoot,'state.db'),busyTimeoutMs:250,migrationOwner:'restore-continuity-child-logout'});return {source:source.logout.capturePendingLogoutSource(),intentFailed(error){throw error;}};},
           closeStorage(){source?.close();},prepareLogoutContinuation(operation){if(operation.profileId!==profileId)throw new Error('logout-profile-changed');}});
-        const active=session.signIn({email:'fixture@ucsd.edu',password:'disposable-fixture-password',at:'2026-10-21T12:00:00.000Z'});
+        const active=session.session.openInstallationPerson({at:'2026-10-21T12:00:00.000Z'});
         if(active.state!=='active')throw new Error('activation-refused');
-        const result=session.logOut(active.token,{at:'2026-10-21T12:01:00.000Z'});if(result.state!=='cancelling'||!source)throw new Error('logout-not-cancelling');
+        const result=session.settlement.beginErasure(active.token,{at:'2026-10-21T12:01:00.000Z'});if(result.state!=='cancelling'||!source)throw new Error('logout-not-cancelling');
         ${barrier}
         const operation=LogoutOperationSchema.parse(JSON.parse(readFileSync(join(machine.stateRoot,'machine','operations',result.operationId+'.json'),'utf8')));
         const stopped=await source.logout.settlePendingLogout(machine,operation,{browserClosure:profileBrowserClosure,recover:reconcileStoppedLogout});await stopped.complete();stopped.dispose();
-      }finally{await session?.closeOnboarding();session?.close();source?.close();machine.release();await lifetime.close();}process.stdout.write('OWNER_DONE');`;
+      }finally{await session?.session.closeOnboarding();session?.session.close();source?.close();machine.release();await lifetime.close();}process.stdout.write('OWNER_DONE');`;
       const restore = `const lifetime=await RuntimeLifetimeLock.acquire(port);const machine=acquireEntrypointAdmission(workspace,'exclusive',lifetime);try {
         const child=machine.profiles.admitProfile(profileId);const root=child.stateRoot,path=join(root,'state.db');
         const store=createCredentialStore({admission:child,stateRoot:root,});

@@ -13,7 +13,7 @@ const hireEntries = defineStepEntries(UCPATH_HIRE_STEP), masterEntries = defineS
 export function buildUcpathWrites({ author, reviewed }: HireWriteSources, { plan, notRequired, profile, remote }: ReturnType<typeof buildI9Writes>) {
   const { approval } = reviewed;
   const hire = author.transaction(hireEntries.transaction("hire-create", { label: "Submit the reviewed hire", prepare: UcpathStageHire, commit: UcpathCreateHire,
-    dryRun: "stop-after-prepare", probePolicy: "always", probeToFenceMaxMs: 120_000 }), [plan, approval, profile, remote], {
+    dryRun: "stop-after-prepare", onAbsence: "stay-parked", probePolicy: "always", probeToFenceMaxMs: 120_000 }), [plan, approval, profile, remote], {
     prepareBind: ({ outputs }) => ({ ...outputs["write-plan"].hire, comments: outputs["write-plan"].comments,
       profileId: outputs["i9-remote-create"].output.receipt.profileId }),
     commitBind: ({ outputs }) => ({ ...outputs["write-plan"].hire, comments: outputs["write-plan"].comments,
@@ -29,7 +29,7 @@ export function buildUcpathWrites({ author, reviewed }: HireWriteSources, { plan
   const master = author.task(masterEntries.task("master-results", ReadWorkbookResult, { replay: "always-rerun" }), [plan, receipt, remote, hire], ({ outputs }) =>
     onboardingMasterResults(outputs["write-plan"], outputs["hire-receipt"], outputs["i9-remote-create"].output.receipt, outputs["hire-create"].output.receipt));
   const concurrentHire = author.transaction(hireEntries.transaction("concurrent-hire-create", { label: "Submit the reviewed concurrent hire", prepare: UcpathStageHire, commit: UcpathCreateHire,
-    dryRun: "stop-after-prepare", probePolicy: "always", probeToFenceMaxMs: 120_000 }), [plan, approval, notRequired], {
+    dryRun: "stop-after-prepare", probePolicy: "always", onAbsence: "stay-parked", probeToFenceMaxMs: 120_000 }), [plan, approval, notRequired], {
     prepareBind: ({ outputs }) => ({ ...outputs["write-plan"].hire, comments: outputs["write-plan"].comments, profileId: null }),
     commitBind: ({ outputs }) => ({ ...outputs["write-plan"].hire, comments: outputs["write-plan"].comments, profileId: null }),
     previewBind: ({ outputs }) => {

@@ -36,7 +36,8 @@ export const TRANSACTION_OUTCOME_SCHEMA_HASH = deriveSchemaHash(TransactionOutco
 type SequencedRunTransition =
   | Readonly<{
     kind: "advance-running"; claim: RunClaimToken; claimedAt: string;
-    port: Pick<WorkerRunLifecyclePort, "workerTransition">
+    port: Pick<WorkerRunLifecyclePort, "workerTransition">;
+    parkedRead?: Extract<WriteIntentRecord, { status: "parked" }>;
   }>
   | Readonly<{ kind: "resume-queued"; startAt: string; commandId: string; port: RunContinuationPort }>;
 
@@ -109,18 +110,27 @@ function requireRunningClaim(current: RunRecord, parsed: ParsedCommit, transitio
 
 function commitAttempt(authority: WriteSequencerAuthority, intent: WriteIntentRecord | undefined,
   transition: SequencedRunTransition, parsed: ParsedCommit) {
-  return intent?.status === "parked" && intent.recheck !== undefined && transition.kind === "advance-running"
-    ? authority.writes.commitRecheckedParkedWrite({
-      commit: parsed.commit, checkpoint: parsed.checkpoint,
-      expectedIntentVersion: intent.version, claim: transition.claim,
-      resolution: ParkedWriteResolutionBindingSchema.parse({
-        commandId: intent.recheck.commandId, auditId: intent.recheck.auditId, expectedRunVersion: intent.recheck.expectedRunVersion,
-        writeIntentId: intent.writeIntentId, writeAttemptId: intent.currentAttemptId, generation: intent.generation,
-        bindingProofDigest: intent.bindingProofDigest, idempotencyKeyDigest: intent.idempotencyKeyDigest,
-        runId: intent.runId, runAttempt: intent.runAttempt, decision: "present", resolvedAt: parsed.commit.confirmedAt
-      })
-    })
-    : authority.writes.commitWriteAttempt(parsed.commit, parsed.checkpoint);
+  if (transition.kind !== "advance-running") return authority.writes.commitWriteAttempt(parsed.commit, parsed.checkpoint);
+  const observed = transition.parkedRead;
+  if (observed?.recheck === undefined) {
+    if (intent?.status === "parked" && intent.recheck !== undefined) throw new Error("parked-write-read-binding-required");
+    return authority.writes.commitWriteAttempt(parsed.commit, parsed.checkpoint);
+  }
+  const { recheck } = observed;
+  if (intent?.status !== "parked" || intent.version !== observed.version
+    || canonicalJsonStringify(intent.recheck ?? null) !== canonicalJsonStringify(recheck)) {
+    throw new Error("parked-write-read-binding-changed");
+  }
+  return authority.writes.commitRecheckedParkedWrite({
+    commit: parsed.commit, checkpoint: parsed.checkpoint,
+    expectedIntentVersion: observed.version, observedRunVersion: parsed.run.expectedVersion, claim: transition.claim,
+    resolution: ParkedWriteResolutionBindingSchema.parse({
+      commandId: recheck.commandId, auditId: recheck.auditId, expectedRunVersion: recheck.expectedRunVersion,
+      writeIntentId: observed.writeIntentId, writeAttemptId: observed.currentAttemptId, generation: observed.generation,
+      bindingProofDigest: observed.bindingProofDigest, idempotencyKeyDigest: observed.idempotencyKeyDigest,
+      runId: observed.runId, runAttempt: observed.runAttempt, decision: "present", resolvedAt: parsed.commit.confirmedAt,
+    }),
+  });
 }
 
 export function executeSequencedWriteCommit(
@@ -303,8 +313,8 @@ function buildTransactionCheckpoint(
       value: JsonValueSchema.parse(outcome),
       ...(retainedRunProtectedBindings(identity.run).length === 0 ? {} : { protectedBindings: retainedRunProtectedBindings(identity.run) }),
     },
-    descriptorVersion: proofSource === "recovery-probe" ? envelope.descriptorVersion : identity.descriptor.version,
-    contractFingerprint: proofSource === "recovery-probe" ? envelope.contractFingerprint : identity.descriptor.contractFingerprint,
+    descriptorVersion: proofSource !== "normal-output" ? envelope.descriptorVersion : identity.descriptor.version,
+    contractFingerprint: proofSource !== "normal-output" ? envelope.contractFingerprint : identity.descriptor.contractFingerprint,
     implFingerprint: identity.implFingerprint,
     provenance,
     writtenAt: instant,

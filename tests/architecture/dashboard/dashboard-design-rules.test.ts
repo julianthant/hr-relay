@@ -53,6 +53,16 @@ ruleSuite("raw hex colours live in ds/theme only", rawHexViolations, { css: 2, t
 ruleSuite("dates format through lib/date-format.ts only", dateFormatterViolations, { css: 0, tsx: 2 });
 ruleSuite("no bespoke button, modal or field rule", bespokeControlViolations, { css: 4, tsx: 0 });
 
+describe("kept exceptions", () => {
+  it("drops only the exact text kept in its file and refuses a stale or unexplained entry", () => {
+    const kept: KeptException = { file: "a.css", match: "8.5px", reason: "an offset on a glyph grid" };
+    const other = "a.css:2: [9.5px] fractional";
+    assert.deepEqual(applyExceptions(["a.css:1: [8.5px] fractional", other], [kept]), [other]);
+    assert.deepEqual(applyExceptions([], [kept]), ["stale exception a.css [8.5px]: no violation left, delete the entry"]);
+    assert.deepEqual(applyExceptions(["a.css:1: [8.5px] fractional"], [{ ...kept, reason: "" }]), ["exception a.css [8.5px] needs a reason"]);
+  });
+});
+
 describe("monospace stays off times and ids in Logs and the queue", () => {
   it("passes the clean fixtures and fails the violating one", () => {
     assert.equal(monoTimeAndIdViolations("fixtures/clean.css", cleanCss).length, 0);

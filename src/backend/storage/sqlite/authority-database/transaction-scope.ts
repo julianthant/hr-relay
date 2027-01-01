@@ -48,10 +48,10 @@ export type TransactionConnection = Readonly<{
   publishLogoutPostimage(): void;
   prepareChangeLogCommit(mode: WriteMode, searchValidation: SearchValidation, insideDataVersion: number): (() => void) | undefined;
   hasChangeReader(): boolean;
-  closeDelegationTransaction(): void;
+  closeTransactionReads(): void;
 }>;
 
-type SlowOperation = { settled(): void; finish(): void };
+type SlowOperation = { settled(): void; finish(phase?: "failed"): void };
 
 export function beginSlowOperation(
   connection: Pick<TransactionConnection, "state" | "clock" | "slowOperation">, name: string,
@@ -71,7 +71,7 @@ export function beginSlowOperation(
   };
   return {
     settled: settle,
-    finish: () => {
+    finish: phase => {
       if (finished) return;
       finished = true;
       if (!settled) {
@@ -82,7 +82,7 @@ export function beginSlowOperation(
       if (durationMs <= 50) return;
       state.slowDepth += 1;
       try {
-        connection.slowOperation()?.({ name, durationMs });
+        connection.slowOperation()?.({ name, durationMs, ...(phase === undefined ? {} : { phase }) });
       } catch { return; } finally {
         state.slowDepth -= 1;
       }
@@ -181,7 +181,7 @@ function finishWrite<Result>(connection: TransactionConnection, slow: SlowOperat
     clearOperationProofSlots();
     state.depth = 0;
     state.mode = undefined;
-    connection.closeDelegationTransaction();
+    connection.closeTransactionReads();
     readState.snapshotExternalDataVersion = undefined;
     state.dirty = false;
     slow.settled();
@@ -201,7 +201,7 @@ function withOutermostWrite<Result>(
 ): Result {
   const { state, readState } = connection;
   const slow = beginSlowOperation(connection, mode === "authority" ? "authority-transaction" : "projection-transaction");
-  let ownerLost = false;
+  let ownerLost = false, phase: "failed" | undefined;
   try {
     connection.admitMutation();
     const witnesses = new Map(outermostOperationProof()?.witnesses);
@@ -215,9 +215,10 @@ function withOutermostWrite<Result>(
     return finishWrite(connection, slow, { mode, work, searchValidation, witnesses });
   } catch (error) {
     ownerLost = connection.isOwnerLost(error);
+    if (mode === "authority") phase = "failed";
     throw error;
   } finally {
-    if (ownerLost) slow.settled(); else slow.finish();
+    if (ownerLost) slow.settled(); else slow.finish(phase);
   }
 }
 

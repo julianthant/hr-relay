@@ -11,6 +11,7 @@ import { CommandAuditRecordSchema, CommandResultSchema } from "./command-records
 import { BulkRunCommandAcceptanceRecordSchema, BulkRunCommandOutcomeSchema, BulkRunCommandRequestSchema, BulkRunCommandResponseSchema } from "./families/bulk.js";
 import { CommandEnvelopeFields } from "./families/envelope.js";
 import { CommandRequestSchema } from "./families/request.js";
+import { SavedWriteAnswerRequestSchema } from "./families/run.js";
 import { GateArmAnswerRequestSchema, IdentityGateAnswerRequestSchema } from "./families/gate.js";
 import { MarkedProtectedSettingsCommandRequestSchema, ProtectedSettingsCommandRequestSchema, SettingsCommandFamilyRequestSchema } from "./families/settings.js";
 import { MAX_WORKERS_PER_WORKFLOW, PlannedWorkerCountSchema } from "./families/worker.js";
@@ -20,7 +21,8 @@ export { CommandActionSchema, CommandFamilySchema };
 export { RunDisplayNameSchema } from "../../models/run/display-name.js";
 export { OperatorReasonSchema } from "./families/envelope.js";
 export { CommandRequestSchema } from "./families/request.js";
-export { WorkbookRowChoiceTargetSchema, WorkbookReferenceRowChoiceTargetSchema, RunCommandRequestSchema, SaveCheckEvidenceSchema } from "./families/run.js";
+export { type SavedWriteAnswerRequest, SavedWriteAnswerRequestSchema, WorkbookRowChoiceTargetSchema,
+  WorkbookReferenceRowChoiceTargetSchema, RunCommandRequestSchema, SaveCheckEvidenceSchema } from "./families/run.js";
 export { IntakeCommandRequestSchema } from "./families/intake.js";
 export {
   ParkedWriteCheckTargetSchema, type ParkedWriteCheckTarget,
@@ -172,7 +174,7 @@ export function commandAssistantAvailability(isActive: (family: string, action: 
 
 export type CommandEnvelope = z.infer<typeof CommandEnvelopeSchema>;
 export type CommandRequest = z.infer<typeof CommandRequestSchema>;
-export const DashboardCommandRequestSchema = z.union([CommandRequestSchema, IdentityGateAnswerRequestSchema, GateArmAnswerRequestSchema]);
+export const DashboardCommandRequestSchema = z.union([CommandRequestSchema, IdentityGateAnswerRequestSchema, GateArmAnswerRequestSchema, SavedWriteAnswerRequestSchema]);
 export type DashboardCommandRequest = z.infer<typeof DashboardCommandRequestSchema>;
 export type CapacityRequest = Extract<CommandRequest, { family: "start" } | { family: "run" }>;
 const QUEUEING_RUN_TYPES: ReadonlySet<string> = new Set(["resume", "retry"]);

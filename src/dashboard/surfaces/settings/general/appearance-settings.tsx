@@ -1,6 +1,6 @@
 import { useContext } from "react";
 import { DashboardAccessContext } from "../../../state/client-context-model.js";
-import { ResultRow, SegmentedChoice, Switch, type DemoTheme } from "../../../ds/ui.js";
+import { Banner, ResultRow, SegmentedChoice, Switch, type DemoTheme } from "../../../ds/ui.js";
 import { usePersonPreferences } from "../../../lib/person-preferences.js";
 import { useHubMotion } from "../../../ds/theme/motion.js";
 
@@ -17,6 +17,6 @@ export function AppearanceSettings({ theme, onToggleTheme }: { theme: DemoTheme;
     <div data-settings-path="appearance.animations" className="settings-compact-row">
       <Switch name="appearance.animations" label="Animations" disabled={disabled} checked={motion.enabled} onCheckedChange={motion.change} />
     </div>
-    {disabled && !pageReadOnly && <p role="status">{notice}</p>}
+    {disabled && !pageReadOnly && <Banner tone="info" title={notice} />}
   </>;
 }

@@ -47,6 +47,7 @@ const SENTINELS = /sweepsentinel|retired-sweep-workflow|10611004/iu;
 const DAY = searchPartitionDay(new Date(NOW));
 const APPLIED_GATE = uuidOf(931), REFUSED_GATE = uuidOf(932), RETIRED_WORKER = uuidOf(935), REGISTERED_WORKER = uuidOf(936);
 const PAUSE_REGISTERED = uuidOf(948), REGISTERED_RESUME = uuidOf(949);
+const RETIRED_START = uuidOf(961), REGISTERED_START = uuidOf(962);
 const REGISTERED_GATE = "registered-fixture-gate";
 const REGISTERED_BUNDLE = uuidOf(941), RETIRED_BUNDLE = uuidOf(942);
 const BULK_COMMAND = uuidOf(943);
@@ -58,13 +59,18 @@ const PAYLOAD_ENVELOPES = DashboardStreamEnvelopeSchema.options.map(option => op
 const UNREACHED_BY_FIXTURE: Readonly<Record<string, string>> = {
   "/api/v1/runs/:runId/ocr/commands/:commandId": "neither fixture run is an OCR run",
   "/api/v1/runs/:runId/ocr/pages/:sourcePage": "neither fixture run is an OCR run",
-  "/api/v1/intake/:sessionId/commands/:commandId": "the fixture holds no intake session",
   "/api/v1/runs/:runId/rerun-values": "a rerun needs a finished run; the registered fixture run is queued",
 };
 
 function workerCommand(commandId: string, workflowId: string) {
   return { commandId, requestedAt: NOW, requestedBy: "local-operator", source: "dashboard", family: "worker-browser", type: "plan-worker-count",
     target: { workflowId, expectedVersion: 0 }, payload: { desiredWorkers: 1 } };
+}
+
+function startCommand(commandId: string, workflowId: string) {
+  return { commandId, requestedAt: NOW, requestedBy: "local-operator", source: "dashboard", family: "start", type: "start-run",
+    target: { workflowId, startPlanId: UUID_5, expectedVersion: 1 },
+    payload: { descriptorFingerprint: HASH_A, configFingerprint: HASH_B, ingressSchemaHash: HASH_A, canonicalInputSchemaHash: HASH_A, inputFingerprint: HASH_A } };
 }
 
 function gateCommand(commandId: string, runId: string) {
@@ -157,6 +163,12 @@ function seedMixedRuns(database: import("../../../../../src/backend/storage/sqli
       repositories.commands.insert(request);
       repositories.commandAudits.insert({ auditId: uuidOf(auditId), request, completedAt: NOW, versionChanges: [], affectedDependencyIds: [],
         result: { state: "rejected", commandId, code: "invalid-state", message: "The pool plan changed" } });
+    }
+    for (const [commandId, workflowId, auditId] of [[RETIRED_START, RETIRED_WORKFLOW, 963], [REGISTERED_START, registered.envelope.workflow, 964]] as const) {
+      const request = startCommand(commandId, workflowId);
+      repositories.commands.insert(request);
+      repositories.commandAudits.insert({ auditId: uuidOf(auditId), request, completedAt: NOW, versionChanges: [], affectedDependencyIds: [],
+        result: { state: "rejected", commandId, code: "replan-required", message: "The start plan expired" } });
     }
     admitFixtureSlot(repositories, RETIRED_WORKFLOW, 1, NOW);
   });
@@ -351,6 +363,8 @@ it("serves no stored value, gate internal or workflow ID of a retired run on any
   let noteEmitted = false;
   const hasRetiredNotes = (envelopes: ReturnType<typeof envelopesOf>) => envelopes.some(envelope =>
     envelope.type === "run-notes" && envelope.text.includes(retiredRunId));
+  const hasRetiredChange = (envelopes: ReturnType<typeof envelopesOf>) => envelopes.some(envelope =>
+    envelope.type === "change" && envelope.text.includes(retiredRunId));
   const streamCovered = (text: string) => {
     const envelopes = envelopesOf(text);
     const laterRunId = later?.envelope.runId;
@@ -358,7 +372,7 @@ it("serves no stored value, gate internal or workflow ID of a retired run on any
       && PAYLOAD_ENVELOPES.every(type => envelopes.some(envelope => envelope.type === type))
       && envelopes.filter(envelope => envelope.type === "notification-publication").length >= owed
       && hasRetiredNotes(envelopes)
-      && envelopes.some(envelope => envelope.type === "change" && (envelope.text.includes(retiredRunId) || envelope.text.includes(laterRunId)))
+      && hasRetiredChange(envelopes)
       && envelopes.some(envelope => (envelope.type === "change" || envelope.type === "snapshot") && envelope.text.includes(laterRunId));
   };
   const streamBody = await readStream(`${origin}/events/v1?topics=dashboard-day:${DAY},run:${retiredRunId}`, async text => {
@@ -369,7 +383,7 @@ it("serves no stored value, gate internal or workflow ID of a retired run on any
         level: "step", message: "Sweepsentinel committed note" });
       noteEmitted = true;
     }
-    if (owed === undefined && hasRetiredNotes(envelopes)) {
+    if (owed === undefined && hasRetiredNotes(envelopes) && hasRetiredChange(envelopes)) {
       owed = envelopes.filter(envelope => envelope.type === "notification-publication").length + notices.length;
       for (const notice of notices) assert.ok(await inbox?.publish(notice), `the inbox publishes ${notice.kind}`);
       later = seedLaterRetiredRun(database, clock, config);
@@ -390,7 +404,7 @@ it("serves no stored value, gate internal or workflow ID of a retired run on any
     runId: [retiredRunId, registered.envelope.runId],
     section: RunDetailSectionSchema.options,
     notificationId: notificationIds,
-    commandId: [REFUSED_GATE, APPLIED_GATE, RETIRED_WORKER, REGISTERED_WORKER, REGISTERED_RESUME],
+    commandId: [REFUSED_GATE, APPLIED_GATE, RETIRED_WORKER, REGISTERED_WORKER, REGISTERED_RESUME, RETIRED_START, REGISTERED_START],
     sessionId: [UUID_5], libraryId: [UUID_5], versionId: [UUID_5], version: ["1"], attemptId: [UUID_5], conversationId: [UUID_5],
     bundleId: [REGISTERED_BUNDLE, RETIRED_BUNDLE, RETIRED_OPERATION_BUNDLE], artifactId: [UUID_5, sharedArtifactId, retiredArtifactId], operationId: [UUID_5], sourcePage: ["1"],
   };
@@ -401,7 +415,6 @@ it("serves no stored value, gate internal or workflow ID of a retired run on any
     "/api/v1/calendar": [`month=${DAY.slice(0, 7)}&day=${DAY}`],
     "/api/v1/reports/activity": [range],
     "/api/v1/reports/activity/population": [range],
-    "/api/v1/reports/activity/population/selected": [`${range}&snapshot=${populationToken}`],
     "/api/v1/reports/activity/population.csv": [`${range}&snapshot=${populationToken}`],
     "/api/v1/runs/:runId/log-search": ["q=sweepsentinel", "q=retired"],
     "/api/v1/runs/:runId/rerun-values": ["expectedVersion=1"],
@@ -409,7 +422,7 @@ it("serves no stored value, gate internal or workflow ID of a retired run on any
   };
   const paths = [...new Set(app.routes.filter(route => route.method === "GET" && route.path !== "/events/v1").map(route => route.path))];
   assert.ok(paths.length > 40, `the sweep enumerates the composed route table (${String(paths.length)} GETs)`);
-  const markers = [registered.envelope.runId, REGISTERED_WORKER, REGISTERED_BUNDLE, REGISTERED_RESUME];
+  const markers = [registered.envelope.runId, REGISTERED_WORKER, REGISTERED_BUNDLE, REGISTERED_RESUME, REGISTERED_START];
   const reached = new Set<string>();
   const answers = new Map<string, string[]>();
   const sweepPath = async (path: string) => {
@@ -443,9 +456,13 @@ it("serves no stored value, gate internal or workflow ID of a retired run on any
       assert.equal(response.status, 200, `search metadata ${format} export answers: ${body.slice(0, 300)}`);
     }
     const fresh = /"(ap1\.[^"]+)"/u.exec(await (await fetch(`${origin}/api/v1/reports/activity/population?${range}`)).text())?.[1] ?? "absent";
-    for (const download of ["/selected", ".csv"]) {
-      const where = `GET /api/v1/reports/activity/population${download}?${range}&snapshot=${fresh}`;
-      const response = await fetch(`${origin}${where.slice(4)}`);
+    for (const [target, init] of [
+      ["/api/v1/reports/activity/population/selected", { method: "POST", headers: { origin, "content-type": "application/json" },
+        body: JSON.stringify({ from: DAY, to: DAY, snapshot: fresh }) }],
+      [`/api/v1/reports/activity/population.csv?${range}&snapshot=${fresh}`, { method: "GET" }],
+    ] as const) {
+      const where = `${init.method} ${target}`;
+      const response = await fetch(`${origin}${target}`, init);
       const body = await response.text();
       inspect(where, response.status, body);
       assert.equal(response.status, 200, `${where} answers with the population snapshot: ${body.slice(0, 300)}`);

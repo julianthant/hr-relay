@@ -3,7 +3,7 @@ import { SavedWorkbookSchema } from "../../../../src/models/dashboard/workbooks.
 import assert from "node:assert/strict";
 import { act, createElement, useState } from "react";
 import { createRoot, type Root } from "react-dom/client";
-import { afterEach, it } from "vitest";
+import { afterEach, it, vi } from "vitest";
 import { createRunStartDialogHarness } from "../../../support/helpers/dashboard/run-start-dialog-harness.js";
 import { DESCRIPTORS } from "../../../../src/backend/app/registries/workflow-registry.js";
 import { projectStartSteps } from "../../../../src/backend/runs/start/step-selection.js";
@@ -136,20 +136,39 @@ it("uses saved rows only, requires a common explicit mode and preserves duplicat
   assert.deepEqual(planned.workbookReferences?.map(reference => [reference.entry, reference.libraryId, reference.expectedVersion, reference.selectedRow]), [
     [1, "roster", 1, { sheetId: "first", rowId: "same-row" }], [2, "roster", 1, { sheetId: "first", rowId: "next-row" }],
   ]);
-  assert.match(dialog.text(), /First · Row 3: duplicate@example\.test already has a run in progress\./u);
+  assert.match(dialog.text(), /First · Row 3: duplicate@example\.test already has a run in progressGo to queue/u);
   assert.doesNotMatch(dialog.text(), /Duplicate email refused/u, "the refusal notice is one plain sentence, never the server text");
 });
 
-it("retains the original issued envelope after an unknown result and later mode edits", async () => {
+it("sends the original envelope again after an unknown result and plans again after a later mode edit", async () => {
   const commands: unknown[] = [];
-  const dialog = await h.openDialog(h.stubClient({ ...libraryReads, submitStartPlan: async input => proposal(StartPlanRequestSchema.parse(input)),
-    executeCommand: async input => { commands.push(input); throw new Error("Reply lost after dispatch"); },
-  }), { workflows: [workflow], panelWorkflowId: descriptor.id });
-  await h.settle(); await chooseCurrent(); await mode("new-hire"); await dialog.press("Next"); await dialog.press("Start live run");
-  const retained = window.sessionStorage.getItem(window.sessionStorage.key(0) ?? ""); assert.ok(retained);
-  await dialog.press("1 Input"); await mode("rehire");
-  assert.equal(window.sessionStorage.getItem(window.sessionStorage.key(0) ?? ""), retained);
-  assert.equal(commands.length, 1); assert.equal(dialog.disabled("Next"), true);
+  const planned: StartPlanRequest[] = [];
+  const dialog = await h.openDialog(h.stubClient({ ...libraryReads, submitStartPlan: async input => {
+    planned.push(StartPlanRequestSchema.parse(input));
+    return proposal(StartPlanRequestSchema.parse(input));
+  }, executeCommand: async input => {
+    commands.push(input);
+    throw new Error("Reply lost after dispatch");
+  } }), { workflows: [workflow], panelWorkflowId: descriptor.id });
+  const startAgain = () => vi.waitFor(() => assert.equal(dialog.disabled("Start live run"), false), { timeout: 10_000 });
+  await h.settle();
+  await chooseCurrent();
+  await mode("new-hire");
+  await dialog.press("Next");
+  await dialog.press("Start live run");
+  await startAgain();
+  assert.equal(window.sessionStorage.length, 0);
+  await dialog.press("Start live run");
+  await startAgain();
+  assert.equal(commands.length, 2);
+  assert.deepEqual(commands[1], commands[0]);
+  assert.equal(planned.length, 1);
+  await dialog.press("1 Input");
+  await mode("rehire");
+  await dialog.press("Next");
+  await dialog.press("Start live run");
+  await startAgain();
+  assert.deepEqual(planned.map(request => request.submissions), ["new-hire", "rehire"].map(chosen => [{ email: "duplicate@example.test", mode: chosen }, { email: "duplicate@example.test", mode: chosen }]));
 });
 
 it("runs every row of both selected sheets and pins each row to its own sheet", async () => {
@@ -217,16 +236,126 @@ it("preselects the historical worksheet and plans the revised content only on co
   assert.deepEqual(plans[0]?.workbookReferences, [{ entry: 1, libraryId: entry.libraryId, sheetId: "first", expectedVersion: 2 }]);
 });
 
+it("names the submitted person when a skipped row sits before a server refusal", async () => {
+  const mixed = SavedWorkbookSchema.parse({ ...currentWorkbook, workbook: { ...currentWorkbook.workbook, sheets: currentWorkbook.workbook.sheets.map(sheet => ({ ...sheet,
+    rows: [{ id: "header", cells: descriptor.requiredWorkbookFields.map(value => ({ value })) },
+      { id: "valid-a", cells: descriptor.requiredWorkbookFields.map(fieldId => ({ value: fieldId === "email" ? "first@example.test" : "" })) },
+      { id: "bad-b", cells: descriptor.requiredWorkbookFields.map(fieldId => ({ value: fieldId === "email" ? "not-an-email" : "" })) },
+      { id: "valid-c", cells: descriptor.requiredWorkbookFields.map(fieldId => ({ value: fieldId === "email" ? "third@example.test" : "" })) }] })) } });
+  const dialog = await h.openDialog(h.stubClient({ ...libraryReads, workbookOpen: async () => mixed,
+    submitStartPlan: async input => proposal(StartPlanRequestSchema.parse(input), true) }), { workflows: [workflow], panelWorkflowId: descriptor.id });
+  await h.settle();
+  await chooseCurrent();
+  await mode("new-hire");
+  await dialog.press("Next");
+  await dialog.press("Start live run");
+  assert.match(dialog.text(), /third@example\.test already has a run in progressGo to queue/u);
+  assert.doesNotMatch(dialog.text(), /not-an-email already has a run in progress/u);
+});
+
+it("keeps one valid saved row interactive and shows skipped rows at Start", async () => {
+  let planned: StartPlanRequest | undefined;
+  const mixed = SavedWorkbookSchema.parse({ ...currentWorkbook, workbook: { ...currentWorkbook.workbook, sheets: currentWorkbook.workbook.sheets.map(sheet => ({ ...sheet,
+    rows: [{ id: "header", cells: descriptor.requiredWorkbookFields.map(value => ({ value })) },
+      { id: "valid-a", cells: descriptor.requiredWorkbookFields.map(fieldId => ({ value: fieldId === "email" ? "first@example.test" : "" })) },
+      { id: "bad-b", cells: descriptor.requiredWorkbookFields.map(fieldId => ({ value: fieldId === "email" ? "not-an-email" : "" })) }] })) } });
+  const dialog = await h.openDialog(h.stubClient({ ...libraryReads, workbookOpen: async () => mixed, submitStartPlan: async input => {
+    planned = StartPlanRequestSchema.parse(input);
+    return proposal(planned);
+  } }), { workflows: [workflow], panelWorkflowId: descriptor.id });
+  await h.settle();
+  await chooseCurrent();
+  await mode("new-hire");
+  await dialog.press("Next");
+  assert.equal(dialog.stage(), "Start");
+  assert.match(dialog.text(), /1 skipped/u);
+  assert.match(dialog.text(), /First · Row 3/u);
+  assert.match(dialog.text(), /not-an-email/u);
+  await dialog.press("Customize steps");
+  await dialog.press("Next");
+  assert.equal(dialog.stage(), "Steps");
+  assert.doesNotMatch(dialog.text(), /Typed values fit one person; 2 are entered/u);
+  assert.match(dialog.text(), /1 skipped/u);
+  await dialog.press("Start live run");
+  const plan = document.body.querySelector("#run-start-plan");
+  const skipped = document.body.querySelector('[aria-label="Skipped spreadsheet rows"]');
+  assert.ok(plan);
+  assert.ok(skipped);
+  assert.equal(Boolean(plan.compareDocumentPosition(skipped) & Node.DOCUMENT_POSITION_FOLLOWING), true);
+  assert.match(dialog.text(), /1 skipped/u);
+  assert.equal(planned?.priority, "interactive");
+  assert.equal(planned?.submissions.length, 1);
+});
+
 it("lists a row without a lookup key as skipped and runs the rest", async () => {
   let planned: StartPlanRequest | undefined;
   const blank = SavedWorkbookSchema.parse({ ...currentWorkbook, workbook: { ...currentWorkbook.workbook, sheets: currentWorkbook.workbook.sheets.map(sheet => ({ ...sheet,
     rows: sheet.rows.map(row => row.id === "next-row" ? { ...row, cells: row.cells.map(() => ({ value: "" })) } : row) })) } });
   const dialog = await h.openDialog(h.stubClient({ ...libraryReads, workbookOpen: async () => blank, submitStartPlan: async input => {
-    planned = StartPlanRequestSchema.parse(input); return proposal(planned);
+    planned = StartPlanRequestSchema.parse(input);
+    return proposal(planned);
   } }), { workflows: [workflow], panelWorkflowId: descriptor.id });
-  await h.settle(); await chooseCurrent();
+  await h.settle();
+  await chooseCurrent();
   assert.match(dialog.text(), /1 person from First, 1 skipped/u); assert.match(dialog.text(), /Skipped: The lookup key is blank\./u);
-  await dialog.press("Next"); await dialog.press("Start live run");
+  await dialog.press("Next");
+  await dialog.press("Start live run");
   assert.equal(planned?.submissions.length, 1);
   assert.deepEqual(planned?.workbookReferences?.map(reference => reference.selectedRow), [{ sheetId: "first", rowId: "same-row" }]);
+});
+
+it("launches OnBase employee submissions from the selected worksheet with exact row identities", async () => {
+  const lookup = DESCRIPTORS.find(flow => flow.id === "onbase-lookup");
+  assert.ok(lookup?.surfaces.inputRun);
+  const lookupWorkflow: RunStartWorkflow = { ...h.WORKFLOWS[0], workflowId: lookup.id, label: lookup.label, version: lookup.version,
+    requiredWorkbookFields: [], workbookCheck: lookup.workbookCheck, steps: projectStartSteps(lookup),
+    inputRun: { state: "present", surface: lookup.surfaces.inputRun } };
+  const roster = SavedWorkbookSchema.parse({ ...currentWorkbook, workbook: { ...currentWorkbook.workbook,
+    sheets: currentWorkbook.workbook.sheets.map(sheet => ({ ...sheet, width: 1,
+      columnBindings: [{ id: "eid", sourceColumn: 0, sourceHeader: "Employee ID", fieldId: "eid", basis: "manual" }],
+      rows: [{ id: "header", cells: [{ value: "Employee ID" }] }, ...["10000001", "", "10000002", "10000002", "10000003"].map((value, index) => ({ id: `row-${index}`, cells: [{ value }] }))],
+    })) } });
+  const compatible = projectWorkbookCompatibility([lookup], [{ libraryId: entry.libraryId, version: entry.version, origin: { kind: "local" }, removed: false,
+    sheets: roster.workbook.sheets.map(sheet => ({ id: sheet.id, name: sheet.name, mappings: [{ fieldId: "eid", column: 0, basis: "manual" }] })) }]);
+  let planned: StartPlanRequest | undefined;
+  let issued = 0;
+  const dialog = await h.openDialog(h.stubClient({ ...libraryReads, workbookOpen: async () => roster, workbookCompatibility: async () => compatible,
+    submitStartPlan: async input => {
+      planned = StartPlanRequestSchema.parse(input);
+      const response = proposal(planned);
+      return StartPlanWireSchema.parse({ ...response, workflowId: lookup.id, planned: response.planned.map(item => ({ ...item,
+        workbookReferences: item.workbookReferences?.map(reference => ({
+          ...reference, type: { id: "reference-check", name: "Roster", keyFieldId: "eid", fields: ["eid"], defaultWorkbookId: null },
+        })) })) });
+    },
+    executeCommand: async () => {
+      issued += 1;
+      return h.APPLIED;
+    },
+  }), { workflows: [lookupWorkflow], panelWorkflowId: lookup.id });
+  await h.settle();
+  await chooseCurrent();
+  assert.match(dialog.text(), /2 people from First, 3 skipped/u);
+  await dialog.press("Next");
+  await dialog.press("Start run");
+  assert.ok(planned, dialog.text());
+  assert.equal(issued, 1, dialog.text());
+  assert.deepEqual(planned.submissions, [{ emplId: "10000001" }, { emplId: "10000003" }]);
+  assert.deepEqual(planned?.workbookReferences, [0, 4].map((index, entryIndex) => ({ typeId: "reference-check", entry: entryIndex + 1,
+    libraryId: "roster", sheetId: "first", expectedVersion: 1, selectedRow: { sheetId: "first", rowId: `row-${index}` } })));
+});
+
+it("shows only the spinner while saved rows load, and one sentence with its button when they fail", async () => {
+  let fail: (error: Error) => void = () => undefined;
+  const dialog = await h.openDialog(h.stubClient({ ...libraryReads, workbookOpen: () => new Promise((_resolve, reject) => { fail = reject; }) }),
+    { workflows: [workflow], panelWorkflowId: descriptor.id });
+  const alerts = () => [...document.querySelectorAll('[role="dialog"] [role="alert"]')].map(alert => alert.querySelector("span")?.textContent);
+  await h.settle();
+  await chooseCurrent();
+  assert.ok(document.querySelector('[role="status"][aria-label="Loading saved rows"]'), dialog.text());
+  assert.deepEqual(alerts(), []);
+  await act(async () => fail(new Error("offline")));
+  await h.settle();
+  assert.deepEqual(alerts(), [`Could not read ${entry.name}`]);
+  assert.ok(h.buttons().some(button => h.buttonName(button) === "Retry"));
 });

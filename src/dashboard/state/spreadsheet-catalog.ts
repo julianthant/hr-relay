@@ -43,7 +43,8 @@ function settleCatalog(library: SpreadsheetLibrary, reads: CatalogReads, types: 
   const settled = { ...typesPatch, catalogLoading: false, catalogRefreshing: false };
   try {
     const { catalog, compatibility } = checkedCatalog(reads);
-    publishLibrary(library, { compatibility, ...settled });
+    const mappingFieldIds = compatibility.workflows.flatMap(workflow => workflow.requiredWorkbookFields);
+    publishLibrary(library, { compatibility, mappingFieldIds, ...settled });
     return { state: 'ready', catalog, types };
   } catch (error) {
     publishLibrary(library, { ...settled, catalogError: ERROR_CATALOG.DASHBOARD_READ_FAILED.text });

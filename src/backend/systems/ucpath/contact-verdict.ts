@@ -3,7 +3,8 @@ import type { UcpathContactRefusalCode,UcpathContactSet,UcpathContactWriteTarget
 import { UcpathContactEffectProofSchema,UcpathContactRefusedError } from "../../../models/systems/ucpath/emergency-contacts.js";
 import { UCPATH_CONTACT_DISPLAYED_NAME } from "../../../models/ui/ucpath-emergency-contact.js";
 import { redactedEvidenceId } from "../../../rules/redaction/redaction.js";
-import { assertContactSubject,contactEffect,contactPlanMatches,contactPlanPresent,contactSetFingerprint } from "../../../rules/ucpath/emergency-contact.js";
+import { assertContactSubject,contactEffect,contactPlanMatches,contactPlanPresent,contactSetFingerprint,normalizedName } from "../../../rules/ucpath/emergency-contact.js";
+import { contactDifference } from "../../../rules/ucpath/contact-differences.js";
 import { sha256Hex } from "../../../rules/validation/sha256.js";
 import { deriveIdempotencyKeyDigest } from "../../../rules/write-safety/write-safety.js";
 
@@ -29,5 +30,9 @@ export function emergencyContactVerdict(input: UcpathContactWriteTarget, contact
       queryDigest: sha256Hex(emergencyContactIdempotencyKey(input)), evidenceRef: `observation:${redactedEvidenceId("ucpath-contact-set", [input.emplId, contactSetFingerprint(contacts), contacts.observedAt])}`,
     } });
   }
-  return UcpathContactVerdictSchema.parse({ state: "unknown", reason: "The complete contact set does not match the approved plan or exact desired effect.", observedAt: contacts.observedAt });
+  const difference = contacts.observation === "persisted" && contacts.emplId === input.emplId
+    && normalizedName(contacts.displayedName) === normalizedName(input.expectedName)
+    ? contactDifference(input.plan, contacts) : undefined;
+  const reason = difference ?? "The complete contact set does not match the approved plan or exact desired effect.";
+  return UcpathContactVerdictSchema.parse({ state: "unknown", reason, observedAt: contacts.observedAt });
 }

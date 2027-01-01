@@ -360,7 +360,7 @@ describe("rerun restore", () => {
   });
   it("refuses protected typed source input", () => {
     const protectedInput = RerunValuesSnapshotSchema.parse({ ...snapshot, source: { ...snapshot.source, workflow: "work-study" }, sourceInput: { state: "unavailable", reason: "protected" } });
-    assert.throws(() => restoreRerunDraft(protectedInput, workStudy), /The original input can't be reused; use Start run\./u);
+    assert.throws(() => restoreRerunDraft(protectedInput, workStudy), /The original input cannot be reused; use Start run\./u);
   });
   it("starts from the given text with every step selected for a failed plain-input rerun", () => {
     const next = restoreRerunDraft(snapshot, plain, "10812345");

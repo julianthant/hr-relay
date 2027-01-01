@@ -17,3 +17,10 @@ export class OcrReviewRefusedError extends CatalogedError<"OCR_REVIEW_REFUSED"> 
     this.name = "OcrReviewRefusedError";
   }
 }
+
+export class OcrReviewUnsupportedFormatError extends OcrReviewRefusedError {
+  constructor(options?: ErrorOptions) {
+    super(options);
+    this.name = "OcrReviewUnsupportedFormatError";
+  }
+}

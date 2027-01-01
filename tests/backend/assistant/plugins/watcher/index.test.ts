@@ -46,7 +46,7 @@ it.each(cases.flatMap(([name, add, remove, target, selectedRunId, kind, ambiguou
   const writes: Parameters<RunWatchStore["change"]>[0][] = [];
   const store: RunWatchStore = { change: input => { writes.push(input); },
     runIdByNumber: number => ambiguous ? undefined : [selected, other].find(run => run.runNumber === number)?.envelope.runId,
-    pending: () => [], delivered() {}, view: () => ({ events: [], needsYou: 0 }) };
+    pending: () => [], runStates: () => [], delivered() {}, view: () => ({ events: [], needsYou: 0 }) };
   const watcher = createAssistantRunWatcher({ store, clock, atomic: work => work(), assertCurrent() {},
     run: id => [selected, other].find(row => row.envelope.runId === id), batch: () => [selected, other],
     label: () => "Person Lookup", append: () => ({ state: "deferred" }) });

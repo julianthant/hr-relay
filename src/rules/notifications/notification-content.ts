@@ -37,7 +37,7 @@ function commandProjection(event: CommandEvent): Projection {
   }
 }
 
-type ServiceEvent = Extract<NotificationTriggerEvent, { kind: "storage-degraded" | "verified-done" | "backfill-gap" }>;
+type ServiceEvent = Extract<NotificationTriggerEvent, { kind: "storage-degraded" | "verified-done" | "operator-confirmed" | "backfill-gap" }>;
 
 function serviceProjection(event: ServiceEvent | CommandEvent): Projection {
   switch (event.kind) {
@@ -55,6 +55,14 @@ function serviceProjection(event: ServiceEvent | CommandEvent): Projection {
         channel: "inbox",
         title: `Done — ${event.workflowId}`,
         summary: `${event.workflowId} run ${event.runId} completed with every declared completion criterion evidenced.`,
+        links: [{ kind: "run", runId: event.runId }],
+      };
+    case "operator-confirmed":
+      return {
+        trigger: "operator-confirmed",
+        channel: "inbox",
+        title: "Write confirmed by the operator",
+        summary: "The run completed with a write confirmed by the operator.",
         links: [{ kind: "run", runId: event.runId }],
       };
     case "backfill-gap":
@@ -129,6 +137,7 @@ export function eventIdentity(event: NotificationTriggerEvent): Record<string, s
     case "storage-degraded":
       return { kind: event.kind, concern: event.concern, diagnosticFingerprint: event.diagnosticFingerprint };
     case "verified-done":
+    case "operator-confirmed":
       return { kind: event.kind, runId: event.runId };
     case "backfill-gap":
       return {

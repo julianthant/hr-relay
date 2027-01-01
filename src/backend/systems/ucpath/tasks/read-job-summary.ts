@@ -1,3 +1,4 @@
+import { PREREQUISITE_READ_RETRY } from "../../../../rules/workflow/read-replay.js";
 import { defineTask } from "../../../../workflow-kit/task.js";
 import {
   ReadJobSummaryOutputSchema,
@@ -8,14 +9,13 @@ import { ucpathDriver } from "../driver-declaration.js";
 
 export const readJobSummaryTask = defineTask(ucpathDriver, UcpathReadJobSummary, {
   sessions: [{ system: "ucpath", access: "read", session: "reuse-worker" }],
-  retry: { attempts: 2, backoffMs: 2_000, retryOn: "transient" },
+  retry: PREREQUISITE_READ_RETRY,
   async run({ input, ctx }) {
     const read = await ctx.driver.readJobSummary(input);
 
     if (read.state === "employee-not-found") {
       return ctx.fail(
         "employee-not-found",
-        // The ID may be one the operator typed, so these lines name only its last four digits.
         `UCPath Workforce Job Summary has no record for EID ${maskedEid(read.emplId)} `
         + `(the page rendered ${JSON.stringify(read.observedMarker)}). This is UCPath's own answer, not `
         + "a timeout: a search that times out throws instead.",

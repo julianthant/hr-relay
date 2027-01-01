@@ -100,7 +100,7 @@ it('keeps two batch members distinct and uses each retained selection time while
   assert.ok(steps.every(step => step.entries[0]?.kind === 'decision' && step.entries[0].decision.state === 'recorded'));
 });
 
-it('closes the log with the run-level decision, draws a cancel as a line, and leaves a failed member retry to the header', () => {
+it('closes the log with the run-level decision, draws a cancel and an interruption as a line, and leaves a failed member retry to the header', () => {
   const base = snapshot('available');
   const rowActions = [
     { kind: 'command', key: 'resume', label: 'Resume', command: 'resume' },
@@ -116,6 +116,10 @@ it('closes the log with the run-level decision, draws a cancel as a line, and le
   }
   const cancelling = projectRunLogs(withDecision(projectDecision('cancelling', [])), client).steps.at(-1)!;
   assert.deepEqual(cancelling.entries.map(entry => entry.kind), ['note']);
+  const interrupted = projectRunLogs(withDecision(projectDecision('stalled', [])), client);
+  const time = paused.steps.at(-2)?.time;
+  assert.deepEqual(interrupted.steps.at(-1), { id: 'run-decision', time, title: 'Run interrupted', header: false, interrupted: true,
+    entries: [{ kind: 'note', id: 'run-decision', time, message: 'Run interrupted' }] });
   const member = projectRunLogs(withDecision(projectDecision('member-failed', [{ id: 'retry', send: { via: 'action', actionKey: 'retry-child' } }])), client);
   assert.equal(member.steps.some(step => step.id === 'run-decision'), false);
 });

@@ -40,6 +40,29 @@ for (const viewport of VIEWPORTS) {
   });
 }
 
+test("hovering, focusing and selecting a run move no other row", async ({ dashboard, page }) => {
+  await dashboard.open();
+  const rows = dashboard.queue.locator('[role="group"]:has(> [data-queue-open])');
+  const places = () => dashboard.queue.locator("[data-queue-scroll]").evaluate(list => {
+    const top = list.getBoundingClientRect().top - list.scrollTop;
+    return [...list.querySelectorAll("[data-queue-band], [data-queue-body]")].map(line => {
+      const box = line.getBoundingClientRect();
+      return [Math.round(box.top - top), Math.round(box.height)];
+    });
+  });
+  await expect(rows.first()).toBeVisible();
+  const before = await places();
+  for (const row of (await rows.all()).slice(0, 4)) {
+    await row.hover();
+    expect(await places()).toEqual(before);
+    await row.locator("[data-queue-open]").press("Enter");
+    await expect(row).toHaveAttribute("data-selected", "");
+    expect(await places()).toEqual(before);
+  }
+  await page.mouse.move(0, 0);
+  expect(await places()).toEqual(before);
+});
+
 type Shot = (name: string) => Promise<unknown>;
 
 async function checkDate(page: Page, menu: Locator, shot: Shot) {
@@ -50,14 +73,32 @@ async function checkDate(page: Page, menu: Locator, shot: Shot) {
   await expect(calendar).toBeVisible();
   await expect(calendar.locator('[role="gridcell"] :focus, [role="gridcell"]:focus')).toHaveCount(1);
   await shot("options-date");
+  await expect(calendar.getByRole("button", { name: "Today", exact: true })).toHaveCount(0);
+  await expect.poll(() => calendar.evaluate(menu => Math.round(
+    menu.getBoundingClientRect().bottom - menu.querySelector(".ds-calendar")!.getBoundingClientRect().bottom,
+  ))).toBe(9);
+  const today = calendar.getByRole("button", { name: /Last available date$/ });
+  const chosenDay = page.locator(".queue-header-day");
+  await expect(today).toHaveAccessibleName(/ selected, Last available date$/);
+  await expect(calendar.getByRole("button", { name: "Next month", exact: true })).toBeDisabled();
+  await page.keyboard.press("ArrowRight");
+  await expect(today).toBeFocused();
+  await page.keyboard.press("PageUp");
+  await expect(today).toHaveCount(0);
+  await expect(calendar.locator('[role="gridcell"] :focus, [role="gridcell"]:focus')).toHaveCount(1);
+  await page.keyboard.press("PageDown");
+  await page.keyboard.press("PageDown");
+  await expect(today).toBeFocused();
   await page.keyboard.press("ArrowLeft");
   await page.keyboard.press("Enter");
   await expect(date).not.toContainText("Today");
-  const today = calendar.getByRole("button", { name: "Today", exact: true });
-  for (let press = 0; press < 4 && !await today.evaluate(node => node === document.activeElement); press += 1) await page.keyboard.press("Tab");
+  await expect(chosenDay).toHaveCount(1);
+  await page.keyboard.press("ArrowRight");
   await expect(today).toBeFocused();
   await page.keyboard.press("Enter");
   await expect(date).toContainText("Today");
+  await expect(chosenDay).toHaveCount(0);
+  await expect(today).toHaveAccessibleName(/ selected, Last available date$/);
   await page.keyboard.press("Escape");
   await expect(calendar).toHaveCount(0);
   await expect(date).toBeFocused();
@@ -74,13 +115,20 @@ async function checkOptions(page: Page, shot: Shot) {
   await expect(page.getByRole("complementary", { name: "Workspace" }).getByRole("button", { name: "Log out" })).toHaveCount(0);
 
   await checkDate(page, menu, shot);
-  for (const [name, label, frame] of [[/^Sort by/, "Sort by", "options-sort"], [/^Status/, "Filter by status", "options-status"]] as const) {
+  for (const [name, label, frame] of [[/^Group by/, "Group by", "options-group"], [/^Sort by/, "Sort by", "options-sort"], [/^Status/, "Filter by status", "options-status"]] as const) {
     if (await menu.count() === 0) { await options.focus(); await page.keyboard.press("Enter"); }
     await menu.getByRole("menuitem", { name }).focus();
     await page.keyboard.press("ArrowRight");
     await expect(page.getByRole("menu", { name: label })).toBeVisible();
     await shot(frame);
     if (frame === "options-status") await expect(page.getByRole("menuitemcheckbox", { name: /^Waiting on you/ })).toBeVisible();
+    if (frame === "options-group") {
+      await expect(page.getByRole("menu", { name: label }).getByRole("menuitemradio")).toHaveText(["None", "Status", "Run type", "Started by"]);
+      await page.keyboard.press("End");
+      await page.keyboard.press("Enter");
+      await expect(page.locator('[data-queue-band^="value:"]').first()).toHaveText(/^(Assistant|You)\d+$/u);
+      await shot("grouped-by-started-by");
+    }
     if (frame === "options-sort") await page.getByRole("menu", { name: label }).getByRole("menuitemradio", { name: "Oldest first" }).click();
     await page.keyboard.press("Escape");
     await expect(page.getByRole("menu", { name: label })).toHaveCount(0);
@@ -90,7 +138,7 @@ async function checkOptions(page: Page, shot: Shot) {
   await expect(menu).toHaveCount(0);
   await expect(options).toBeFocused();
 
-  await expect(options).toHaveAccessibleName("Options, 1 changed");
+  await expect(options).toHaveAccessibleName("Options, 2 changed");
   await shot("options-badge");
 
   await options.press("Enter");

@@ -61,7 +61,7 @@ function rowScreenshots(row: LogRowWire, { snapshot, client }: RowContext): read
 function observedFields(row: ObservedRow, time: string, observedCauses: Set<string>): readonly LogField[] {
   return (row.displayFields ?? []).flatMap((field, index): LogField[] => {
     const id = `${row.logId}:${index}`;
-    if ("unread" in field) return [{ id, time, kind: "read", label: field.label, value: "Couldn't read", unread: true }];
+    if ("unread" in field) return [{ id, time, kind: "read", label: field.label, value: "Could not read", unread: true }];
     if (field.causal !== undefined) {
       const key = canonicalJsonStringify([field.direction, field.causal]);
       if (observedCauses.has(key)) return [];
@@ -118,7 +118,7 @@ function noteEntries(row: NoteRow, time: string, screenshots: readonly LogScreen
 function rowEntries(row: LogRowWire, time: string, context: RowContext): LogEntry[] {
   const screenshots = rowScreenshots(row, context);
   if (row.kind === "note") return noteEntries(row, time, screenshots, context.snapshot);
-  if (row.kind === "transaction-fenced") return [{ kind: "note", id: row.logId, time, message: "Write fenced; submission is not confirmed." }];
+  if (row.kind === "transaction-fenced") return [{ kind: "note", id: row.logId, time, message: "Submission not confirmed." }];
   const fields = observedFields(row, time, context.observedCauses);
   return fields.length > 0 ? [{ kind: "fields", id: row.logId, fields, screenshots }] : [];
 }

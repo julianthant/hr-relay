@@ -30,6 +30,7 @@ describe("a start with a declared date control", () => {
     ["a blank date", ""],
     ["an ISO date", "2026-08-03"],
     ["a day the month does not have", "02/30/2026"],
+    ["a year below 1000", "08/03/0020"],
     ["a number", 20260803],
   ])("refuses every entry before planning any run when the start carries %s", (_name, effectiveDate) => {
     const typed = effectiveDate === undefined ? {} : { effectiveDate };

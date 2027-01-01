@@ -8,7 +8,7 @@ import { projectRunTimeline } from "../../../../workflow-kit/workflow-definition
 import { nodeIdOfTaskSpanPath } from "../../lifecycle/support.js";
 import { hasRunDescriptorDrift } from "../../queries/run-timeline-compatibility.js";
 import { readStoredGateRecords, storedWorkflowView } from "../../queries/stored-run-read.js";
-import type { runStatePresentation, StepPresentation } from "../run-state-presentation.js";
+import { replayPresentation, type runStatePresentation, type StepPresentation } from "../run-state-presentation.js";
 import type { QueueProjectionReadDeps } from "./projection-types.js";
 
 type Pipeline = QueueSurfaceWire["pipeline"];
@@ -78,16 +78,18 @@ function projectCategory(input: Readonly<{
   resolvedGates: ReadonlySet<string>;
   spanByNode: ReadonlyMap<string, StepPresentation>;
   measure: (nodeId: string) => Measure;
+  replayed: (nodeId: string) => boolean;
   wait: DelegationWaitState | null | undefined;
   runTerminal: boolean;
 }>): PipelineStep {
-  const { category, openGates, resolvedGates, spanByNode, measure, wait, runTerminal } = input;
+  const { category, openGates, resolvedGates, spanByNode, measure, replayed, wait, runTerminal } = input;
   const members = category.nodes.filter(({ id }) =>
-    referenceComparisonForGate(id) === undefined || openGates.has(id) || resolvedGates.has(id));
+    referenceComparisonForGate(id) === undefined || openGates.has(id) || resolvedGates.has(id) || spanByNode.get(id)?.outcome === "skipped");
   const states = members.map(({ id }) => {
     if (openGates.has(id)) return "blocked";
-    if (resolvedGates.has(id)) return "done";
-    return stepState(spanByNode.get(id));
+    const span = spanByNode.get(id);
+    if (span !== undefined) return stepState(span);
+    return resolvedGates.has(id) || replayed(id) ? "done" : "pending";
   });
   const measurements = members.map(({ id }) => measure(id));
   const measured = measurements.filter((entry) => entry.durationMs !== undefined);
@@ -112,23 +114,27 @@ export function projectQueuePipeline(input: Readonly<{
   state: ReturnType<typeof runStatePresentation>;
   wait: DelegationWaitState | null | undefined;
   descriptors: QueueProjectionReadDeps["descriptors"];
-  authority: Pick<QueueProjectionReadDeps["authority"], "listGateResults">;
+  authority: Pick<QueueProjectionReadDeps["authority"], "listGateResults" | "readRunResult" | "readReplayEvent" | "listCheckpoints">;
 }>): Pipeline {
   const { run, state, wait, descriptors } = input;
   if (state.revision === 0) return [];
-  const { workflow } = run.envelope;
+  const { workflow, attempt } = run.envelope;
   const runTerminal = run.lifecycle.state === "terminal";
   const openGates = new Set<string>(run.lifecycle.state === "parked-gate" ? [run.lifecycle.gateId] : []);
   const descriptor = descriptors.resolve(workflow);
   const resolvedGates = new Set<string>(readStoredGateRecords(input, run, storedWorkflowView(() => descriptor, workflow)).map(result => result.gateId));
-  const { spanByNode, executionsByNode } = collectSteps(state.steps);
+  const steps = state.steps.filter(span => span.attempt === attempt);
+  const { spanByNode, executionsByNode } = collectSteps(steps);
   const measure = (nodeId: string): Measure => measureExecutions(executionsByNode.get(nodeId) ?? []);
   const resolveOwner = runTimelineOwnerResolver();
-  if (descriptor === undefined) return observedPipeline(state.steps, resolveOwner, measure);
+  if (descriptor === undefined) return observedPipeline(steps, resolveOwner, measure);
   const recorded = hasRunDescriptorDrift(run, descriptor) ? [
     ...Array.from(spanByNode, ([id, span]) => ({ id, label: span.name })),
     ...Array.from(new Set([...openGates, ...resolvedGates]), id => ({ id, label: id })),
-  ].filter(({ id }) => resolveOwner(id).kind === "unowned-reference") : [];
-  return projectRunTimeline(descriptor.timeline, recorded).map(category =>
-    projectCategory({ category, openGates, resolvedGates, spanByNode, measure, wait, runTerminal }));
+  ] : [];
+  const source = replayPresentation(run, input.authority, () =>
+    input.authority.listCheckpoints(run.envelope.workflow, run.envelope.itemId, run.envelope.runId));
+  const replayed = (id: string) => source(id) !== undefined;
+  return projectRunTimeline(descriptor, recorded).map(category =>
+    projectCategory({ category, openGates, resolvedGates, spanByNode, measure, replayed, wait, runTerminal }));
 }

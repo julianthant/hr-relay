@@ -1,7 +1,6 @@
 import { existsSync, type BigIntStats, type Stats } from "node:fs";
 import { join } from "node:path";
 import { ERROR_CATALOG } from "../../../../models/failures/error-catalog.js";
-import { systemClock } from "../../../../rules/time/clock.js";
 import { canonicalJsonStringify } from "../../../../rules/validation/canonical-json.js";
 import { rebuildRuntimeIsolation } from "../../../app/config/runtime-isolation.js";
 import { fileIdentityObservation, noSymlinkAncestry, privateFileNumber, readPrivateFile, type DirectoryIdentity } from "../../configuration/credential-safe-file.js";
@@ -21,7 +20,6 @@ export class ProfileFlatStoreMigrationError extends Error {
 }
 
 type FlatSource = Readonly<{ lease: InstallationLease; restore: OfflineMaintenanceOperation; workspace: string; root: string; ancestry: Map<string, DirectoryIdentity> }>;
-type BackupClosure = Awaited<ReturnType<typeof import("../../maintenance/profile-inventory.js").prepareStoppedBackupClosure>>;
 
 const CONTROL_FILES = ["profile-registry.json", "profile-flat-claim.json", "profile-publication.json", "profile-owner-claims"];
 
@@ -81,22 +79,13 @@ async function forStoppedFlatSource(self: RuntimeAdmission, issue: IssueAdmissio
     stateRoot: root, artifactRoot: join(root, "artifacts"), authorityDatabasePaths: [path], scope: "flat-backup", mode: "exclusive",
     locator: recordOf(self).locator, profileParent: self, flatBackup: { sourcePath: path, processLockRoot } });
   try {
-    const { AuthorityDatabase } = await import("../../sqlite/authority-database.js");
-    if (!lease.flatStoreMigrationPending()) AuthorityDatabase.stopped.readFlatArchiveInventory(path, restore);
+    const { assertFlatBackupSource } = await import("../../maintenance/existing-data-backup.js");
+    if (!lease.flatStoreMigrationPending()) assertFlatBackupSource(root, restore);
     return child;
   } catch (error) {
     if (hasUnprovedSourceClosure(error)) throw retainAuthoritySourceClosure([error], { admission: child });
     child.release(); throw error;
   }
-}
-
-async function backupFlatSource(source: Pick<FlatSource, "lease" | "restore">, backup: RuntimeAdmission, closure: BackupClosure): Promise<void> {
-  const { lease, restore } = source;
-  const { assertStoppedBackupClosure, flatBackupBrowserCensus } = await import("../../maintenance/profile-inventory.js");
-  const { backupFlatStorage } = await import("../../maintenance/existing-data-backup.js");
-  await backupFlatStorage(closure, backup, systemClock);
-  const { timing } = flatBackupBrowserCensus(backup.stateRoot, restore, systemClock);
-  assertStoppedBackupClosure(closure, backup, restore); lease.prepareFlatStartClean(restore, timing);
 }
 
 async function startCleanFlatStore(self: RuntimeAdmission, issue: IssueAdmission, browserClosure: ProfileBrowserClosure): Promise<void> {
@@ -110,10 +99,10 @@ async function startCleanFlatStore(self: RuntimeAdmission, issue: IssueAdmission
         stateRoot: self.stateRoot, installationId: self.locator.installationId, operationId: restore.operationId }).document);
     }
     const backup = await forStoppedFlatSource(self, issue);
-    const { prepareStoppedBackupClosure } = await import("../../maintenance/profile-inventory.js");
-    const closure = await prepareStoppedBackupClosure(browserClosure, backup, restore, { clock: systemClock,
-      processLockRoot: join(lease.readInstallationContext().workspace, rebuildRuntimeIsolation.processLockRoot) });
-    if (!lease.flatStoreMigrationPending()) await backupFlatSource({ lease, restore }, backup, closure);
+    const { prepareFlatStartCleanBackup } = await import("../../maintenance/existing-data-backup.js");
+    const { closure, archived } = await prepareFlatStartCleanBackup(browserClosure, backup, restore,
+      join(lease.readInstallationContext().workspace, rebuildRuntimeIsolation.processLockRoot));
+    if (archived) await lease.prepareFlatStartClean(restore, backup, closure);
     await lease.startCleanFlatStore(restore, backup, closure);
   } catch (error) {
     if (hasUnprovedSourceClosure(error)) throw retainAuthoritySourceClosure([error], { admission: self });

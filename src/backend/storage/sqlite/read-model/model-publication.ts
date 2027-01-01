@@ -1,13 +1,15 @@
 import { AuthoritySnapshotChangedError, isAuthorityInspectionIntegrityFailure } from "../authority-errors.js";
 import type { createModelBodyCache } from "./body-cache.js";
 import type { ViewBody, ViewKey, ViewRefusal } from "./model-protocol.js";
+import { refusalCauseOf, type RefusalCause } from "./refusal-cause.js";
 
 type Body = ViewBody & { bodySeq: number };
 export type Publication = ViewRefusal | { state: "published" | "partial"; key: ViewKey; view: Body };
 type Cache = ReturnType<typeof createModelBodyCache<Body>>;
+const BODY_LIMIT: RefusalCause = { detail: "body-limit-exceeded" };
 
-function refused(key: ViewKey): ViewRefusal {
-  return { state: "refused", key, code: "DASHBOARD_READ_MODEL_UNAVAILABLE" };
+function refused(key: ViewKey, cause: RefusalCause): ViewRefusal {
+  return { state: "refused", key, code: "DASHBOARD_READ_MODEL_UNAVAILABLE", cause };
 }
 
 export function publication(view: Body): Publication {
@@ -38,8 +40,8 @@ export function withViewFallback<Value>(read: () => Value, fallback: (error: unk
 export function renderPublication(key: ViewKey, render: () => Body): Publication {
   return withViewFallback(() => {
     const view = render();
-    return typeof view.body === "string" ? publication(view) : refused(key);
-  }, () => refused(key));
+    return typeof view.body === "string" ? publication(view) : refused(key, { detail: "body-not-serialized" });
+  }, error => refused(key, refusalCauseOf(error)));
 }
 
 type ActiveRun = (key: ViewKey) => boolean;
@@ -54,7 +56,7 @@ function reclaimQueuePins(cache: Cache, outcomes: Map<ViewKey, Publication>, rem
     if (bytes >= needed) break;
   }
   if (bytes < needed) return 0;
-  for (const key of displaced) outcomes.set(key, refused(key));
+  for (const key of displaced) outcomes.set(key, refused(key, BODY_LIMIT));
   return bytes;
 }
 
@@ -72,11 +74,11 @@ function admit(cache: Cache, removed: Set<ViewKey>, outcomes: Map<ViewKey, Publi
     if (result.state === "refused") continue;
     const size = Buffer.byteLength(result.view.body);
     if (size > remaining && active(result.key)) remaining += reclaimQueuePins(cache, outcomes, removed, size - remaining);
-    if (size > remaining) outcomes.set(result.key, refused(result.key));
+    if (size > remaining) outcomes.set(result.key, refused(result.key, BODY_LIMIT));
     else remaining -= size;
   }
   for (const [key, result] of outcomes) {
-    if (result.state !== "refused" && !result.view.pinned && Buffer.byteLength(result.view.body) > remaining) outcomes.set(key, refused(key));
+    if (result.state !== "refused" && !result.view.pinned && Buffer.byteLength(result.view.body) > remaining) outcomes.set(key, refused(key, BODY_LIMIT));
   }
   return outcomes.values();
 }

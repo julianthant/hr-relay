@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { describe, it } from "vitest";
 import { queueRowActions } from "../../../../src/backend/runs/projections/queue-row-actions.js";
-import { runLevelDecision } from "../../../../src/backend/runs/queries/run-detail.js";
+import { runLevelDecision } from "../../../../src/backend/runs/queries/run-detail-content.js";
 import { STANDARD_WORKFLOW_ACTIONS } from "../../../../src/models/workflow/presentation.js";
 import { PositiveIntSchema } from "../../../../src/rules/identity/ids.js";
 
@@ -32,10 +32,10 @@ describe("runLevelDecision", () => {
     assert.equal(runLevelDecision({ status: "cancelling", childRetryKey: "retry-child", paused: false, stalled: false })?.type, "member-failed");
   });
 
-  it("opens the queue row's Rerun dialog from the interrupted run panel", () => {
+  it("serves an interrupted run as a line and leaves Rerun to the queue row and the run header", () => {
     const rowActions = queueRowActions(STANDARD_WORKFLOW_ACTIONS, { ...facts, status: "blocked", memberCount: 0, interrupted: true });
     const decision = runLevelDecision({ status: "blocked", paused: false, stalled: true, rowActions });
-    assert.deepEqual(decision?.options[0], { id: "rerun", label: "Rerun", recommended: true,
-      send: { via: "row-action", actionKey: "rerun" } });
+    assert.deepEqual([decision?.title, decision?.options], ["Run interrupted", []]);
+    assert.deepEqual(rowActions.filter(action => action.key === "rerun").map(action => action.label), ["Rerun"]);
   });
 });

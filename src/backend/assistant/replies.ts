@@ -2,7 +2,7 @@ import { z } from "zod";
 import { AssistantAcceptedTurnSchema, AssistantDataTargetSchema, AssistantInlineSchema, AssistantReplyPartsSchema,
   AssistantReplyPartSchema, AssistantSessionPartSchema, AssistantSessionViewSchema, AssistantValueSourceSchema,
   type AssistantAcceptedTurn, type AssistantDataTarget, type AssistantInline, type AssistantReplyPart } from "../../models/dashboard/assistant.js";
-import { QueueSurfaceWireSchema, TERMINAL_QUEUE_STATUSES, UNAVAILABLE_WORKFLOW_ID, type QueueSurfaceWire } from "../../models/dashboard/projection.js";
+import { QueueSurfaceWireSchema, UNAVAILABLE_WORKFLOW_ID, type QueueSurfaceWire } from "../../models/dashboard/projection.js";
 import { PersonLookupCanonicalInput } from "../../models/workflows/person-lookup/input.js";
 import { parseCanonicalInputSnapshot } from "../../models/workflow/canonical-input.js";
 import type { RunRecord } from "../../models/run/record.js";
@@ -16,6 +16,7 @@ import { FingerprintSchema } from "../../rules/identity/ids.js";
 import { searchPartitionDay } from "../../models/dashboard/search-calendar.js";
 import { hasProtectedSubject, protectedSubjectDisplay } from "../runs/start/protected-input.js";
 import { AssistantToolRefusal, type AssistantToolContext } from "./plugins/plugin.js";
+import { boldSegments, modelReplyLayout, type ReplyLine } from "./model-reply-layout.js";
 import { ASSISTANT_REFERENCE_KINDS, type AssistantReferenceEntry, type AssistantReferenceTable } from "./references.js";
 
 type BindingBase = Readonly<{ reference: string; entry: AssistantReferenceEntry; value: string; source?: z.input<typeof AssistantValueSourceSchema>; run?: RunRecord; rowRevision?: number }>;
@@ -25,7 +26,7 @@ const fingerprint = (value: unknown) => sha256Hex(canonicalJsonStringify(value))
 function refuse(code: "ASSISTANT_INVALID" | "ASSISTANT_READ_STALE" | "ASSISTANT_READ_UNAVAILABLE" | "ASSISTANT_LIMIT" = "ASSISTANT_READ_UNAVAILABLE"): never { throw new AssistantToolRefusal(code); }
 const parts = (input: unknown) => deepFreeze(AssistantReplyPartsSchema.parse(input));
 
-export const AssistantSessionReadSchema = z.strictObject({ session: AssistantSessionViewSchema, interrupted: z.boolean() }).nullable();
+export const AssistantSessionReadSchema = AssistantSessionViewSchema.nullable();
 export type AssistantSessionRead = (part: z.infer<typeof AssistantSessionPartSchema>, signal?: AbortSignal) => Promise<z.infer<typeof AssistantSessionReadSchema>>;
 
 const replyNavigation = new WeakMap<AssistantToolContext, AssistantDataTarget>();
@@ -90,22 +91,38 @@ function bindingInline(binding: ServerReplyBinding, table: AssistantReferenceTab
   return binding.kind === "value-only" ? valueInline(binding, protectedSubject) : targetInline(binding, entry, protectedSubject);
 }
 
-export function resolveAssistantReply(modelText: string, table: AssistantReferenceTable, bindings: readonly ServerReplyBinding[]): readonly AssistantReplyPart[] {
+const REPLY_LIST_ITEMS = 20;
+const LAID_OUT_REPLY_BYTES = 60_000;
+function laidOutReply(modelText: string, runs: (text: string) => AssistantInline[]): AssistantReplyPart[] {
+  const inline = (text: string, strong = false) => boldSegments(text).flatMap(segment => {
+    const said = runs(segment.text), bold = (strong || segment.bold) && !said.some(run => run.kind === "plain" && /\p{N}/u.test(run.text));
+    return said.map((run): AssistantInline => bold && run.kind === "plain" ? { kind: "bold", text: run.text } : run);
+  });
+  const item = (line: ReplyLine, strong = false) => line.flatMap(text => inline(text, strong)).reduce<AssistantInline[]>((joined, run) => {
+    const last = joined.at(-1);
+    return last?.kind === "plain" && run.kind === "plain" ? [...joined.slice(0, -1), { kind: "plain", text: last.text + run.text }] : [...joined, run];
+  }, []);
+  return modelReplyLayout(modelText).flatMap((block): AssistantReplyPart[] => {
+    if (block.kind !== "list") return [{ kind: "text", runs: item([block.text], block.kind === "heading") }];
+    const { items, start } = block;
+    return Array.from({ length: Math.ceil(items.length / REPLY_LIST_ITEMS) }, (_, page) => ({ kind: "bullets",
+      items: items.slice(page * REPLY_LIST_ITEMS, (page + 1) * REPLY_LIST_ITEMS).map(line => item(line)), ...(start === undefined ? {} : { start: start + page * REPLY_LIST_ITEMS }) }));
+  });
+}
+
+export function resolveAssistantReply(modelText: string, table: AssistantReferenceTable, bindings: readonly ServerReplyBinding[],
+  following: readonly AssistantReplyPart[] = []): readonly AssistantReplyPart[] {
   z.string().min(1).max(8000).parse(modelText);
   const facts = new Map<string, AssistantInline>();
   for (const binding of bindings) {
     if (facts.has(binding.reference)) refuse("ASSISTANT_INVALID");
     facts.set(binding.reference, bindingInline(binding, table));
   }
-  const runs = (text: string) => table.segments(text).map(segment => segment.kind === "text" ? { kind: "plain" as const, text: segment.text }
+  const runs = (text: string) => table.segments(text).map((segment): AssistantInline => segment.kind === "text" ? { kind: "plain", text: segment.text }
     : facts.get(segment.token) ?? refuse());
-  const lines = modelText.trim().split("\n").map(line => line.trim()).filter(Boolean);
-  const question = lines.at(-1), choices = lines.slice(0, -1);
-  if (question === "Which edit should I undo?" && choices.length >= 2 && choices.length <= 20
-    && new Set(choices).size === choices.length && choices.every(line => /^- \[\[U[1-9]\d{0,3}\.g[1-9]\d{0,8}\]\]$/u.test(line))) {
-    return parts([{ kind: "bullets", items: choices.map(line => runs(line.slice(2))) }, { kind: "text", runs: runs(question) }]);
-  }
-  return parts([{ kind: "text", runs: runs(modelText) }]);
+  const unchanged = parts([{ kind: "text", runs: runs(modelText) }]), laidOut = laidOutReply(modelText, runs), whole = [...laidOut, ...following];
+  return AssistantReplyPartsSchema.safeParse(whole).success
+    && Buffer.byteLength(JSON.stringify(whole)) <= LAID_OUT_REPLY_BYTES ? parts(laidOut) : unchanged;
 }
 
 export function assistantListParts(rows: readonly (readonly AssistantInline[])[], proof?: Readonly<{ complete: boolean; total: number; target: z.input<typeof AssistantDataTargetSchema> }>): readonly AssistantReplyPart[] {
@@ -125,9 +142,10 @@ export function assistantFailurePart(code: ErrorCatalogCode, text = ERROR_CATALO
   return deepFreeze(AssistantReplyPartSchema.parse({ kind: "text", runs: [{ kind: "failure", code, text: "Failed" }, { kind: "plain", text: `: ${text}` }] }));
 }
 
+const runTarget = ({ envelope }: RunRecord) => ({ kind: "run", runId: envelope.runId, day: searchPartitionDay(new Date(envelope.enqueuedAt)), section: "logs" });
+
 export function assistantSkippedRunLink(run: RunRecord, label: string): AssistantInline {
-  return AssistantInlineSchema.parse({ kind: "link", label,
-    target: { kind: "run", runId: run.envelope.runId, day: searchPartitionDay(new Date(run.envelope.enqueuedAt)), section: "logs" } });
+  return AssistantInlineSchema.parse({ kind: "link", label, target: runTarget(run) });
 }
 
 export function assistantAnsweredPart(turn: AssistantAcceptedTurn, command: z.input<typeof CommandEnvelopeSchema>, binding: z.input<typeof AssistantActionBindingSchema>, at: string) {
@@ -143,20 +161,15 @@ export function assistantSessionPart(row: RunRecord, workflowLabel: string) {
     label: protectedSubjectDisplay(row.input.parsed.protectedBindings, () => ({ title: row.displayName ?? workflowLabel })).title, meta: deriveRunStatus(row) }));
 }
 
-function sessionStop(row: RunRecord, surface: QueueSurfaceWire, stored: z.infer<typeof AssistantSessionPartSchema>) {
-  const eligible = surface.actions.filter(action => action.kind === "command" && action.command === "cancel");
-  if (eligible.length > 1 || eligible.some(action => action.kind !== "command" || action.expectedVersion !== row.version)) refuse("ASSISTANT_READ_STALE");
-  return row.lifecycle.state === "terminal" || row.cancelRequested === true || TERMINAL_QUEUE_STATUSES.has(surface.status) || surface.status === "cancelling" || eligible.length === 0
-    ? null : { runId: stored.runId, descriptor: eligible[0] };
-}
+type CurrentSession = Readonly<{ run: RunRecord; surface: QueueSurfaceWire; workflow: string }>;
 
-export function readAssistantSession(part: z.infer<typeof AssistantSessionPartSchema>, readCurrent: (runId: string) => Readonly<{ run: RunRecord; surface: QueueSurfaceWire }> | undefined) {
+export function readAssistantSession(part: z.infer<typeof AssistantSessionPartSchema>, readCurrent: (runId: string) => CurrentSession | undefined) {
   const stored = AssistantSessionPartSchema.parse(part), current = readCurrent(stored.runId);
-  if (current === undefined) return refuse();
+  if (current === undefined) return undefined;
   const row = current.run, surface = QueueSurfaceWireSchema.parse(current.surface);
   if (row.envelope.runId !== stored.runId || surface.runId !== stored.runId || surface.itemId !== row.envelope.itemId
-    || surface.workflowId !== (surface.workflowUnavailable === true ? UNAVAILABLE_WORKFLOW_ID : row.envelope.workflow) || surface.traceId !== row.envelope.traceId || Number(surface.rowRevision) !== Number(row.version)) refuse("ASSISTANT_READ_STALE");
-  const stop = sessionStop(row, surface, stored);
-  return deepFreeze(AssistantSessionViewSchema.parse({ runId: stored.runId, rowRevision: row.version,
-    label: protectedSubjectDisplay(row.input.parsed.protectedBindings, () => ({ title: surface.title })).title, meta: surface.status, state: surface.status, stop }));
+    || surface.workflowId !== (surface.workflowUnavailable === true ? UNAVAILABLE_WORKFLOW_ID : row.envelope.workflow)
+    || surface.traceId !== row.envelope.traceId || Number(surface.rowRevision) !== Number(row.version)) return undefined;
+  return deepFreeze(AssistantSessionViewSchema.parse({ runId: stored.runId, workflow: current.workflow,
+    label: protectedSubjectDisplay(row.input.parsed.protectedBindings, () => ({ title: surface.title })).title, target: runTarget(row) }));
 }

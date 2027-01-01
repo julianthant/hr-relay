@@ -7,8 +7,11 @@ import { DAY, runRecordOf } from "../../../support/helpers/backend/dashboard-har
 import { disposeHttpRouteHarness, harness } from "../../../support/helpers/backend/http-route-harness.js";
 import { chatGptStatusFixture } from "../../../support/helpers/chatgpt-status-fixture.js";
 import { STARTUP_READ_DEADLINE_MS } from "../../../../src/dashboard/app/startup/first-screen.js";
-import { ASSISTANT_FAILURES } from "../../../../src/models/dashboard/assistant.js";
 import { assistantOpen } from "../../../../src/dashboard/surfaces/shell/assistant-launcher-model.js";
+import { FIXTURE_DAY_WIRE } from "../../../support/helpers/dashboard/mock-world/fixture-queue.js";
+import { browseResult, selection } from "../../../support/helpers/dashboard/activity-wiring-fixtures.js";
+import { ActivityPopulationSelectedRequestSchema } from "../../../../src/models/dashboard/activity.js";
+import { parseRoute } from "../../../../src/dashboard/app/navigation/url-state.js";
 
 const ASSISTANT_PROFILE_ID = "00000000-0000-4000-8000-000000000001";
 import { active, dashboardServer, delayed, never, READ_DELAY_MS, start } from "./startup-harness.js";
@@ -16,6 +19,106 @@ import { active, dashboardServer, delayed, never, READ_DELAY_MS, start } from ".
 afterEach(disposeHttpRouteHarness);
 
 const servedAnalytics: typeof MOCK_WORKFLOW_COMPOSITION = workflows => ({ ...MOCK_WORKFLOW_COMPOSITION(workflows), useActivityReport: undefined });
+
+async function focusWorkflowMenu(app: ParentNode, toolbar: HTMLElement): Promise<HTMLElement> {
+  const trigger = [...app.querySelectorAll("button")].find(button => button.textContent === "All workflows");
+  assert(trigger);
+  await act(async () => {
+    trigger.focus();
+    trigger.dispatchEvent(new KeyboardEvent("keydown", { bubbles: true, cancelable: true, key: "ArrowDown" }));
+  });
+  const item = document.querySelector<HTMLElement>('[role="menuitemradio"][aria-checked="true"]');
+  assert(item);
+  assert.equal(toolbar.contains(item), false);
+  await act(async () => item.focus());
+  return item;
+}
+
+it.each([
+  ["HTTP 503 refusal", "results", 503],
+  ["HTTP 503 refusal with moved focus", "outside", 503],
+  ["HTTP 503 refusal with focus on Dates", "toolbar", 503],
+  ["malformed successful response", "results", 200],
+  ["HTTP 503 refusal with focus in the workflow menu", "menu", 503],
+] as const)("reveals a cold Analytics Failed runs link and recovers on Retry after %s", async (_case, moveFocus, status) => {
+  const selected = selection(undefined, "2026-08-04");
+  assert.ok(selected.report.from > FIXTURE_DAY_WIRE.day);
+  const browse = { metric: "failed", page: 0 } as const;
+  const at = `/?settings=activity&activity=${selected.report.from}..${selected.report.to}&view=${encodeURIComponent(JSON.stringify({ activityBrowse: browse }))}`;
+  const server = dashboardServer();
+  const retryResponse = Promise.withResolvers<Response>();
+  const populationPath = "/api/v1/reports/activity/population";
+  const browsePath = `${populationPath}/selected`;
+  const firstResponse = status === 503
+    ? Response.json({ state: "error", code: "DASHBOARD_READ_FAILED", message: "Synthetic read failure", retryable: true }, { status })
+    : Response.json({});
+  let reads = 0;
+  const app = await start({}, (url, init) => {
+    const request = new URL(url);
+    if (request.pathname === "/api/v1/profile/state") return Response.json(active);
+    if (request.pathname === populationPath) {
+      reads += 1;
+      return reads === 1 ? firstResponse : retryResponse.promise;
+    }
+    if (request.pathname === browsePath) {
+      assert.equal(init?.method, "POST");
+      assert.equal(request.search, "");
+      assert.ok(typeof init?.body === "string");
+      const { browse: requested } = ActivityPopulationSelectedRequestSchema.parse(JSON.parse(init.body));
+      assert.ok(requested);
+      assert.deepEqual(requested, browse);
+      return Response.json({ selection: selected, browse: browseResult(selected, requested) });
+    }
+    return server(url, init);
+  }, at, servedAnalytics);
+  try {
+    await vi.waitFor(() => assert.equal(app.frames.at(-1), "dashboard"), { timeout: 10_000, interval: 50 });
+    assert.deepEqual(app.frames, ["loading", "dashboard"]);
+    assert.match(app.firstDashboard(), /Could not load Analytics/u);
+    const region = app.host.querySelector<HTMLElement>('[aria-label="Analytics results"]');
+    assert.ok(region);
+    assert.equal(region.hasAttribute("aria-busy"), false);
+    assert.match(region.querySelector('[role="alert"]')?.textContent ?? "", /Could not load Analytics/u);
+    assert.doesNotMatch(region.textContent ?? "", /No runs/u);
+    assert.equal(reads, 1);
+    assert.equal(app.paths.includes(browsePath), false);
+    assert.deepEqual(parseRoute(window.location.search).view?.activityBrowse, browse);
+    const retry = [...region.querySelectorAll("button")].find(button => button.textContent === "Retry");
+    assert.ok(retry);
+    const outside = app.host.querySelector<HTMLButtonElement>('button[aria-label="Back to app, Close settings"]');
+    assert.ok(outside);
+    await act(async () => {
+      retry.focus();
+      retry.click();
+    });
+    assert.equal(document.activeElement === region, true);
+    assert.equal(region.getAttribute("aria-busy"), "true");
+    const period = app.host.querySelector<HTMLButtonElement>('button[aria-label$=" Dates"]');
+    assert.ok(period);
+    const toolbar = period.closest<HTMLElement>(".ds-toolbar-row");
+    assert(toolbar);
+    const destination = moveFocus === "menu" ? await focusWorkflowMenu(app.host, toolbar)
+      : { toolbar: period, outside, results: region }[moveFocus];
+    if (moveFocus !== "menu" && destination !== region) destination.focus();
+    assert.equal(document.activeElement === destination, true);
+    await act(async () => retryResponse.resolve(Response.json(selected)));
+    await vi.waitFor(() => {
+      assert.equal(region.hasAttribute("aria-busy"), false);
+      assert.ok(region.querySelector('table[aria-label="Failed runs"]')?.textContent?.includes("Person 2"));
+    }, { timeout: 10_000, interval: 50 });
+    assert.equal(region.querySelector('[role="alert"]') === null, true);
+    assert.equal(reads, 2);
+    assert.equal(app.paths.filter(path => path === browsePath).length, 1);
+    assert.deepEqual(parseRoute(window.location.search).view?.activityBrowse, browse);
+    assert.equal(parseRoute(window.location.search).settings, "activity");
+    assert.equal(period.isConnected, false);
+    if (moveFocus === "menu") assert.equal(destination.isConnected, false);
+    assert.equal(document.activeElement === (moveFocus === "outside" ? outside : region), true);
+    assert.ok(region.matches('section[tabindex="-1"].ds-focus'));
+    const search = region.querySelector<HTMLInputElement>('input[aria-label="Search runs"]');
+    assert.ok(search && search.tabIndex === 0 && !search.disabled);
+  } finally { await app.stop(); }
+}, 30_000);
 
 async function delayedStart(at: string) {
   const backend = await harness();
@@ -28,7 +131,7 @@ async function delayedStart(at: string) {
 }
 
 for (const [page, at, loaded] of [["the queue", "/", "Person Lookup queue"], ["a Settings URL", "/?settings=general", "Prevent sleep while running"],
-  ["an Analytics URL", `/?activity=${DAY}..${DAY}`, "Run results and typical run time over a period."]] as const) {
+  ["an Analytics URL", `/?activity=${DAY}..${DAY}`, "Custom date"]] as const) {
   it(`goes from the loader straight to the complete dashboard on ${page} when every read takes 2.5 s`, async () => {
     const app = await delayedStart(at);
     try {
@@ -37,7 +140,7 @@ for (const [page, at, loaded] of [["the queue", "/", "Person Lookup queue"], ["a
       console.log(`[frames ${at}] ${app.frames.join(" > ")}`);
       assert.deepEqual(app.frames, ["loading", "dashboard"]);
       assert.ok(app.firstDashboard().includes(loaded), `the first revealed frame lacks "${loaded}": ${app.firstDashboard().slice(0, 600)}`);
-      assert.doesNotMatch(app.firstDashboard(), /Couldn't load/u);
+      assert.doesNotMatch(app.firstDashboard(), /Could(?:n't| not) load/u);
     } finally { await app.stop(); }
   }, 60_000);
 }
@@ -135,9 +238,10 @@ it(`shows the date recovery, not an endless loader, for a cold link to a future 
     await vi.waitFor(() => assert.equal(app.frames.at(-1), "dashboard"), { timeout: 10_000, interval: 50 });
     assert.deepEqual(app.frames, ["loading", "dashboard"]);
     assert.match(app.firstDashboard(), /Choose a valid date/u);
+    assert.ok(app.host.querySelector(".dashboard-queue-column .lucide-calendar-days"));
     const bar = app.host.querySelector('[aria-label="Session actions"]')?.textContent ?? "";
     assert.doesNotMatch(bar, /Loading/u, `the Sessions bar is settled: ${bar}`);
-    if (view !== "") assert.match(app.host.querySelector('[aria-label="Sessions"]')?.textContent ?? "", /Sessions unavailable/u);
+    if (view !== "") assert.match(app.host.querySelector('[aria-label="Sessions"]')?.textContent ?? "", /Could not load sessions/u);
   } finally { await app.stop(); }
 }, 20_000);
 
@@ -171,7 +275,7 @@ it(`shows the dashboard while a startup chat history write is still unanswered, 
     const panelText = () => app.host.querySelector('[aria-label="Assistant panel"]')?.textContent ?? "";
     assert.doesNotMatch(panelText(), /chat history/u, "the write is still pending, not expired as a read failure");
     await act(async () => { answer(new Response("refused", { status: 500 })); });
-    await vi.waitFor(() => assert.match(panelText(), /Couldn't load chat history\./u), { timeout: 5_000, interval: 50 });
+    await vi.waitFor(() => assert.match(panelText(), /Could not load chat history/u), { timeout: 5_000, interval: 50 });
     await act(async () => { pressCommandJ(); });
     assert.equal(assistant()?.hidden, false, "Command+J opens the assistant once the dashboard shows");
     assert.deepEqual(app.frames, ["loading", "dashboard"]);
@@ -207,7 +311,7 @@ it("ends a bootstrap read that never answers in the Reload notice", async () => 
   try {
     await act(async () => { await new Promise(resolve => setTimeout(resolve, STARTUP_READ_DEADLINE_MS - 1_000)); });
     assert.deepEqual(app.frames, ["loading"], "the loader holds while bootstrap is pending");
-    await vi.waitFor(() => assert.match(app.host.textContent ?? "", /Couldn't start Relay\./u), { timeout: 5_000, interval: 50 });
+    await vi.waitFor(() => assert.match(app.host.textContent ?? "", /Could not start Relay/u), { timeout: 5_000, interval: 50 });
     assert.equal(app.host.querySelector("[data-startup-loading]") === null, true);
     assert.ok(app.host.querySelector('button')?.textContent?.includes("Reload"));
   } finally { await app.stop(); }
@@ -218,17 +322,20 @@ it("shows the unsaved chat history notice, not a skeleton, when an old history i
   sessionStorage.setItem(`relay-assistant-history:${ASSISTANT_PROFILE_ID}`, JSON.stringify({ format: 1, profileId: ASSISTANT_PROFILE_ID,
     chats: [{ id: chat, title: "Old chat", minutes: 0, group: "Today" }], transcripts: {} }));
   const server = dashboardServer();
+  const connected = chatGptStatusFixture({ state: "connected", name: "Synthetic", email: "synthetic@example.com", expiresAt: "2099-01-01T00:00:00.000Z", planUsage: "enabled" });
   const app = await start({}, (url, init) => {
     const path = new URL(url).pathname;
     return path === "/api/v1/profile/state" ? Response.json(active)
+      : path === "/api/v1/settings/chatgpt-account" || path === "/api/v1/settings/chatgpt-account/check" ? Response.json(connected)
       : path === "/api/v1/assistant/history" && init?.method === "POST" ? new Response("refused", { status: 500 }) : server(url, init);
   });
   try {
     await vi.waitFor(() => assert.equal(app.frames.at(-1), "dashboard"), { timeout: 10_000, interval: 50 });
     assert.deepEqual(app.frames, ["loading", "dashboard"]);
     const panel = app.host.querySelector('[aria-label="Relay assistant"]');
-    assert.ok(panel?.textContent?.includes(ASSISTANT_FAILURES.ASSISTANT_HISTORY_UNSAVED), panel?.textContent ?? "no panel");
-    assert.equal(panel?.querySelector<HTMLButtonElement>('button[title="Rename chat"]')?.disabled, true);
+    assert.equal(panel?.querySelector(".hub-chat-notice-copy")?.getAttribute("data-hover-label"), "Chat not saved. Sending is paused.", panel?.textContent ?? "no panel");
+    assert.equal(panel?.querySelector("[data-slot='skeleton']") === null, true);
+    assert.equal(panel?.querySelector<HTMLButtonElement>('button.hub-chat-title')?.disabled, true);
   } finally { await app.stop(); sessionStorage.clear(); }
 }, 20_000);
 

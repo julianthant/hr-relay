@@ -2,10 +2,10 @@ import type { z } from "zod";
 import type { DebugEventSchema } from "../../models/events/timeline.js";
 import type { AssistantModelCatalog } from "../../models/dashboard/assistant.js";
 import type { ChatGptAccountStatus } from "../../models/dashboard/chatgpt-account.js";
-import { type ChatGptCredentialRecord, createChatGptCredentialRepository, type ChatGptCredentialTransaction } from "../storage/configuration/chatgpt-credential-repository.js";
+import { type ChatGptCredentialRecord, createChatGptCredentialRepository, type ChatGptCredentialTransaction, forgotten } from "../storage/configuration/chatgpt-credential-repository.js";
 import { hasUnprovedSourceClosure } from "../storage/source-closure.js";
 import type { ChatGptAccountServiceOptions } from "./chatgpt-account-service.js";
-import { forgotten, type ChatGptLifecycle, type ChatGptAccountAuthority } from "./chatgpt-lifecycle.js";
+import { type ChatGptLifecycle, type ChatGptAccountAuthority } from "./chatgpt-lifecycle.js";
 import type { StatusCheck } from "./chatgpt-status.js";
 
 export function createAccountContext(options: ChatGptAccountServiceOptions, resolveTransport: () => {
@@ -29,12 +29,13 @@ export function createAccountContext(options: ChatGptAccountServiceOptions, reso
       try { return credentialRepository.read(); }
       catch (error) { retainCredentialClosure(error); throw error; }
     },
-    async withLock<T>(operation: (transaction: ChatGptCredentialTransaction) => Promise<T>): Promise<T> {
+    async withLock<T>(operation: (transaction: ChatGptCredentialTransaction, clearedSignIn: boolean) => Promise<T>): Promise<T> {
       try {
         return await credentialRepository.withLock(transaction => {
           const current = transaction.read();
-          if (current !== undefined && current.registration !== null && current.session === null) transaction.replace(forgotten(current), current.revision);
-          return operation(transaction);
+          const lapsed = current !== undefined && current.registration !== null && current.session === null;
+          if (lapsed) transaction.replace(forgotten(current), current.revision);
+          return operation(transaction, lapsed);
         });
       }
       catch (error) { retainCredentialClosure(error); throw error; }

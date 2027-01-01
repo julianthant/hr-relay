@@ -12,6 +12,10 @@ export const DASHBOARD_SCENARIO_FILE_PATTERN =
   /^tests\/scenario\/dashboard\/[a-z0-9-]+\/[a-z0-9-]+\.scenario\.test\.ts$/u;
 
 export const INTEGRATION_SCENARIO_FILES = [
+  "tests/workflows/process-eid/workflow.test.ts",
+  "tests/workflows/oath-upload/workflow.integration.test.ts",
+  "tests/workflows/oath-signature/workflow.integration.test.ts",
+  "tests/workflows/oath-signature/workflow.reference-check.integration.test.ts",
   "tests/backend/processing/providers/ocr-approved-snapshot-adapter.integration.test.ts",
   "tests/workflows/emergency-contact-member/workflow.integration.test.ts",
   "tests/workflows/emergency-contact-member/workflow.save.integration.test.ts",
@@ -20,6 +24,7 @@ export const INTEGRATION_SCENARIO_FILES = [
   "tests/workflows/person-lookup/workflow.scenarios.integration.test.ts",
   "tests/workflows/person-lookup/workflow.reference-check.integration.test.ts",
   "tests/workflows/ucpath-check/workflow.test.ts",
+  "tests/workflows/ucpath-transaction-lookup/workflow.test.ts",
   "tests/workflows/work-study/workflow.reference-check.integration.test.ts",
   "tests/workflows/separations/workflow.reference-check.integration.test.ts",
   "tests/workflows/onboarding/workflow.reference-check.integration.test.ts",
@@ -57,6 +62,21 @@ const PERSON_LOOKUP_FILE = workflowStructuralScenarioPath("person-lookup", defin
 const I9_LOOKUP_FILE = workflowStructuralScenarioPath("i9-lookup", defineWorkflowRole({ kind: "standalone" }));
 
 export const DECLARED_SCENARIO_MANIFEST = deepFreeze(ExecutableScenarioSpecSchema.array().parse([
+  { scenarioId: "process-eid/roster", file: "tests/workflows/process-eid/workflow.test.ts" },
+  { scenarioId: "process-eid/match", file: "tests/workflows/process-eid/workflow.test.ts" },
+  { scenarioId: "process-eid/mismatch", file: "tests/workflows/process-eid/workflow.test.ts" },
+  { scenarioId: "process-eid/transaction", file: "tests/workflows/process-eid/workflow.test.ts" },
+  { scenarioId: "process-eid/duplicate", file: "tests/workflows/process-eid/workflow.test.ts" },
+
+  { scenarioId: "oath-upload/inquiry", file: "tests/workflows/oath-upload/workflow.integration.test.ts" },
+  { scenarioId: "oath-upload/unknown", file: "tests/workflows/oath-upload/workflow.integration.test.ts" },
+  { scenarioId: "oath-signature/reference-check", file: "tests/workflows/oath-signature/workflow.reference-check.integration.test.ts" },
+  { scenarioId: "oath-signature/crm", file: "tests/workflows/oath-signature/workflow.integration.test.ts" },
+  { scenarioId: "oath-signature/saved", file: "tests/workflows/oath-signature/workflow.integration.test.ts" },
+  { scenarioId: "oath-signature/existing", file: "tests/workflows/oath-signature/workflow.integration.test.ts" },
+  { scenarioId: "oath-signature/conflict", file: "tests/workflows/oath-signature/workflow.integration.test.ts" },
+  { scenarioId: "oath-signature/dry-run", file: "tests/workflows/oath-signature/workflow.integration.test.ts" },
+  { scenarioId: "oath-signature/unknown", file: "tests/workflows/oath-signature/workflow.integration.test.ts" },
   { scenarioId: "ocr/approved-snapshot", file: "tests/backend/processing/providers/ocr-approved-snapshot-adapter.integration.test.ts" },
   { scenarioId: "emergency-contact/unambiguous-addition", file: "tests/workflows/emergency-contact-member/workflow.integration.test.ts" },
   { scenarioId: "emergency-contact/exact-existing-effect", file: "tests/workflows/emergency-contact-member/workflow.integration.test.ts" },
@@ -88,6 +108,7 @@ export const DECLARED_SCENARIO_MANIFEST = deepFreeze(ExecutableScenarioSpecSchem
   { scenarioId: "onbase/prepare", file: "tests/backend/systems/onbase/driver/interpreter.test.ts" },
   { scenarioId: "onbase/keyset-miss", file: "tests/backend/systems/onbase/driver/interpreter.test.ts" },
   { scenarioId: "onbase/identity-mismatch", file: "tests/backend/systems/onbase/driver/interpreter.test.ts" },
+  { scenarioId: "onbase-lookup/presence", file: "tests/backend/systems/onbase/driver/interpreter.test.ts" },
   { scenarioId: "onbase/saved-effect", file: "tests/backend/systems/onbase/driver/interpreter.test.ts" },
   { scenarioId: "onbase/committed", file: "tests/workflows/onbase/workflow.integration.test.ts" },
   { scenarioId: "onbase/unknown", file: "tests/workflows/onbase/workflow.integration.test.ts" },
@@ -100,6 +121,7 @@ export const DECLARED_SCENARIO_MANIFEST = deepFreeze(ExecutableScenarioSpecSchem
   { scenarioId: "i9-lookup/ambiguous", file: I9_LOOKUP_FILE },
   { scenarioId: "i9-lookup/read-failed", file: I9_LOOKUP_FILE },
   { scenarioId: "ucpath-check/job-row", file: "tests/workflows/ucpath-check/workflow.test.ts" },
+  { scenarioId: "ucpath-transaction-lookup/search", file: "tests/workflows/ucpath-transaction-lookup/workflow.test.ts" },
   { scenarioId: "ucpath-check/transaction", file: "tests/workflows/ucpath-check/workflow.test.ts" },
   { scenarioId: "ucpath-check/emergency-contacts", file: "tests/workflows/ucpath-check/workflow.test.ts" },
 

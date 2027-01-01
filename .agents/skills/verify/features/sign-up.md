@@ -1,26 +1,12 @@
-# Sign-up
+# Workspace and Duo
 
-Creating a Relay profile: Duo enrollment of Touch ID and Security key at the institutional sign-in page, then Finish. Not the Onboarding workflow.
+Use [the selected copy](../SKILL.md#open-the-workspace). On an isolated fresh installation,
+confirm that the dashboard opens directly and **Settings → Account** offers university access.
+On a prepared copy, confirm the existing workspace opens and the expected Duo status appears.
+Keep all evidence masked. A seeded screen proves presentation only.
 
-## Sub-features
-
-- Two required enrollments; Finish unavailable until both verify; Unknown shows as Unknown.
-- Reopen browser refocuses the owned setup window without a new attempt.
-- Cancel sign-up (confirmed) removes the unfinished profile.
-
-## How to get to it (user POV)
-
-Fresh dashboard with no profile, or the profile menu's sign-up entry.
-
-## Driving it with playwright-cli
-
-Reach the sign-up Details and Duo screens and screenshot each. Enrollment, login and Duo are the operator's. Never press Finish or create a profile in a store the operator owns unless they say so in this session; Cancel sign-up leaves nothing behind.
-
-## Passing dry run
-
-Both method chips show their state on one line; Finish is disabled until both read Verified; Cancel confirms, then the dashboard returns to signed-out with no profile left.
-
-## Gotchas
-
-- Hardware-unavailable shows Chromium's virtual platform authenticator for Touch ID; it never substitutes for Security key.
-- A lost cancellation response blocks another attempt for that draft; restart the runtime.
+Leave credential entry, enrollment, approval, cancellation and recovery to the operator.
+Do not inspect private files or capture the setup window. Saving credentials alone does not
+verify university access. After operator setup, check that Account lists the security key.
+Report missing, refused or unknown state and stop. Never retry an uncertain operation,
+erase data to prepare a fresh installation or use a workflow subject as a credential.

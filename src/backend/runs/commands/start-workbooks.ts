@@ -14,16 +14,23 @@ type StartRequest = Extract<CommandRequest, { family: "start" }>;
 type Capture = ReturnType<typeof createWorkbookReferenceCapture>;
 type Bound = NonNullable<StartPlanRecord["planned"][number]["workbookReferences"]>[number];
 
-function refreshSource(descriptor: AnyWorkflowDescriptor, bound: Bound, captureReference: Capture) {
-  const requirement = descriptor.workbookReference, check = descriptor.workbookCheck;
+function currentSource(bound: Bound) {
   const reference = parseCurrentRunWorkbookReference(bound);
   const worksheet = reference?.snapshot.worksheets[0];
   if (reference === undefined || worksheet === undefined) throw new WorkbookLibraryError("WORKBOOK_VERSION_CONFLICT");
+  return { reference, worksheet };
+}
+
+function refreshSource(descriptor: AnyWorkflowDescriptor, bound: Bound, captureReference: Capture) {
+  const requirement = descriptor.workbookReference, check = descriptor.workbookCheck;
+  const { reference, worksheet } = currentSource(bound);
   const snapshot = reference.snapshot;
   if (check !== undefined && reference.request.typeId === check.id) {
+    if ("mode" in reference.request) throw new WorkbookLibraryError("WORKBOOK_INVALID");
     const recaptured = captureReference({ kind: "selected-source", typeId: check.id, keyFieldId: check.keyFieldId,
-      fields: [check.keyFieldId], writableFields: [], mode: "keys", keys: [], libraryId: snapshot.libraryId,
-      sheetId: worksheet.sheetId, expectedVersion: snapshot.version });
+      fields: [check.keyFieldId], writableFields: [], mode: "keys", keys: reference.request.keys, libraryId: snapshot.libraryId,
+      sheetId: worksheet.sheetId, expectedVersion: snapshot.version,
+      ...(reference.request.selectedRow === undefined ? {} : { selectedRow: reference.request.selectedRow }) });
     if (canonicalJsonStringify(bindRunWorkbookReference(reference.request, recaptured)) !== canonicalJsonStringify(bound))
       throw new WorkbookLibraryError("WORKBOOK_VERSION_CONFLICT");
     return undefined;
@@ -32,6 +39,7 @@ function refreshSource(descriptor: AnyWorkflowDescriptor, bound: Bound, captureR
   const refreshed = captureReference({
     kind: "selected-source", typeId: requirement.id, keyFieldId: requirement.keyFieldId,
     fields: descriptor.requiredWorkbookFields, writableFields: requirement.writableFields,
+    ...(requirement.optionalFields === undefined ? {} : { optionalFields: requirement.optionalFields }),
     mode: requirement.mode, keys: "mode" in reference.request ? [] : reference.request.keys,
     libraryId: snapshot.libraryId, sheetId: worksheet.sheetId,
     expectedVersion: snapshot.version,

@@ -85,7 +85,9 @@ it("delivers one seeded park from schema 52 after the run resumes and the profil
       try {
         const watched = watcher(upgraded);
         assert.deepEqual(watched.view(), { events: [], needsYou: 1 });
+        assert.deepEqual(upgraded.authority.assistantRunWatches.runStates(now()), [{ conversationId, runId, state: "parked-gate", watching: 1 }]);
         assert.equal(upgraded.authority.runs.transition({ runId, expectedVersion: parked.version, now: now(), lifecycle: { state: "queued" } }).state, "applied");
+        assert.deepEqual(upgraded.authority.assistantRunWatches.runStates(now()), [{ conversationId, runId, state: "queued", watching: 1 }]);
         const pending = upgraded.authority.assistantRunWatches.pending(now());
         assert.deepEqual(pending.map(event => [event.runId, event.conversationId, event.state, event.at, event.version]),
           [[runId, conversationId, "needs-you", parkedAt, parked.version]]);

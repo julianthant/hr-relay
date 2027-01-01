@@ -1,3 +1,4 @@
+import { launchRefusal } from "../start/launch-modes.js";
 import type { z } from "zod";
 import type { RunExistence } from "../../../models/config/authority.js";
 import { nextAttemptEnvelope } from "../../../models/run/envelope.js";
@@ -32,20 +33,16 @@ import { assertOcrChildRetryCurrent, assertOcrRecoverySnapshotCurrent } from "./
 import { runRuntimeMatches } from "./run-claim-admission.js";
 import { journalRun, refused, requireLifecycleApplied } from "./run-lifecycle-outcome.js";
 import type {
-  RelatedRunChange,
-  RunMutationOutcome,
-  RunQueuedPublication,
-  RunRecordOperationPort,
+  RelatedRunChange, RunMutationOutcome, RunQueuedPublication, RunRecordOperationPort,
   RunRecordServiceDependencies,
   RunRecoveryOutcome,
 } from "./run-record-service.js";
 type RecoveryDependencies = Pick<RunRecordServiceDependencies,
-  "clock" | "ids" | "admitQueuedRun" | "publishQueued" | "resolveDescriptor"> & {
+  "clock" | "ids" | "admitQueuedRun" | "inquiryReceipt" | "publishQueued" | "resolveDescriptor"> & {
   readonly database: Pick<AuthorityDatabase, "authority" | "withAuthorityTransaction"> & Readonly<{ runLifecycle: Pick<AuthorityDatabase["runLifecycle"], "evidenceSchemaHash"> }>;
 };
 type RecoveryPort = Pick<RunRecordOperationPort,
   "read" | "inspectJournal" | "recordJournal" | "replayRun" | "transitionRun" | "enqueue" | "pause">;
-
 export function requeue(dependencies: RecoveryDependencies, port: RecoveryPort, input: unknown): RunRecoveryOutcome {
   const request = CanonicalRequeueRequestSchema.parse(input);
   return dependencies.database.withAuthorityTransaction((repositories): RunRecoveryOutcome => {
@@ -95,10 +92,8 @@ export function requeue(dependencies: RecoveryDependencies, port: RecoveryPort, 
     return { state: "applied", run: result.run };
   });
 }
-
 type RequeueRequest = z.infer<typeof CanonicalRequeueRequestSchema>;
 type Held = ReturnType<typeof runClaim>;
-
 function requeueRefusal(run: RunRecord, request: RequeueRequest, held: Held) {
   if (held !== undefined) {
     if (request.claim !== undefined
@@ -114,7 +109,6 @@ function requeueRefusal(run: RunRecord, request: RequeueRequest, held: Held) {
         message: "a claimed run requires its claim fence",
       });
     }
-
   } else if (!(run.lifecycle.state === "terminal" && run.lifecycle.outcome === "interrupted")) {
     return refused({
       reason: "illegal-transition",
@@ -124,7 +118,6 @@ function requeueRefusal(run: RunRecord, request: RequeueRequest, held: Held) {
     });
   }
 }
-
 function parkUnfinished(repositories: AuthorityRepositories, port: RecoveryPort, context: {
   run: RunRecord; request: RequeueRequest; held: Held; now: string;
   journal: Extract<ReturnType<RecoveryPort["inspectJournal"]>, { state: "new" }>;
@@ -158,9 +151,7 @@ function parkUnfinished(repositories: AuthorityRepositories, port: RecoveryPort,
       intentGeneration: unfinished.generation, parked: true, message };
   }
 }
-
 type SuccessorRequest = { input: unknown; descriptor: AnyWorkflowDescriptor; publication?: RunQueuedPublication };
-
 export function retry(
   dependencies: RecoveryDependencies,
   port: RecoveryPort,
@@ -277,7 +268,6 @@ function recoverAttempt(source: AttemptSource, request: z.infer<typeof Canonical
     continuationOwner: request.continuationOwner, appVersion: request.appVersion, publication,
   });
 }
-
 type SuccessorAttempt = {
   command: z.infer<typeof RunLifecycleCommandRecordSchema>;
   delegation: ReturnType<typeof prepareDelegationRetry> | undefined;
@@ -291,23 +281,15 @@ type SuccessorAttempt = {
     continuationOwner: z.infer<typeof DelegationRetryRequestSchema>["continuationOwner"];
   }
 );
-
-function enqueueSuccessorAttempt(source: AttemptSource, attempt: SuccessorAttempt): RunMutationOutcome {
-  const { dependencies, port, repositories, run, descriptor } = source;
-  const { command, delegation, continuation, appVersion, publication } = attempt;
+function successorRecord({ dependencies, repositories, run, descriptor }: AttemptSource, attempt: SuccessorAttempt, runId: string, now: string) {
+  const { delegation, continuation, appVersion } = attempt;
   const { workflow, itemId } = run.envelope;
   const item = { workflow, itemId };
-  if (descriptor.enqueue === "reject-active" && repositories.runs.listByItem(item)
-    .some(entry => entry.lifecycle.state !== "terminal")) return refused({ reason: "policy-refused" });
-  const runId = RunIdSchema.parse(dependencies.ids.uuid());
-  if (repositories.deletedRuns.get(runId) !== undefined) return refused({ reason: "tombstoned" });
-  if (repositories.runs.get(runId) !== undefined) return refused({ reason: "identity-conflict", field: "runId" });
-  const now = dependencies.clock.now().toISOString();
   const envelope = nextAttemptEnvelope(run.envelope, repositories.runs.nextItemAttempt(item));
   delete envelope.recovery;
   delete envelope.sourceBound;
   delete envelope.continuation;
-  const next = RunRecordSchema.parse({
+  return RunRecordSchema.parse({
     envelope: {
       ...(delegation === undefined ? selectNewRunIdentity(repositories, envelope) : envelope),
       runId, traceId: deriveTraceId(descriptor.code, runId, dependencies.clock),
@@ -321,6 +303,24 @@ function enqueueSuccessorAttempt(source: AttemptSource, attempt: SuccessorAttemp
     ...(appVersion === undefined ? {} : { appVersion }),
     version: 1, createdAt: now, updatedAt: now,
   });
+}
+function enqueueSuccessorAttempt(source: AttemptSource, attempt: SuccessorAttempt): RunMutationOutcome {
+  const { dependencies, port, repositories, run, descriptor } = source;
+  const { command, delegation, publication } = attempt;
+  const { workflow, itemId } = run.envelope;
+  const message = launchRefusal(descriptor, run.envelope.dryRun, { reader: dependencies.inquiryReceipt, edgeId: run.envelope.parent?.edgeId, inputs: [run.input.parsed.value] });
+  if (message !== undefined) {
+    const registeredRetry = attempt.kind === "retry" && dependencies.resolveDescriptor?.(workflow) === descriptor;
+    return refused({ reason: "policy-refused", ...(registeredRetry ? { message } : {}) });
+  }
+  const item = { workflow, itemId };
+  if (descriptor.enqueue === "reject-active" && repositories.runs.listByItem(item)
+    .some(entry => entry.lifecycle.state !== "terminal")) return refused({ reason: "policy-refused" });
+  const runId = RunIdSchema.parse(dependencies.ids.uuid());
+  if (repositories.deletedRuns.get(runId) !== undefined) return refused({ reason: "tombstoned" });
+  if (repositories.runs.get(runId) !== undefined) return refused({ reason: "identity-conflict", field: "runId" });
+  const now = dependencies.clock.now().toISOString();
+  const next = successorRecord(source, attempt, runId, now);
   if (next.envelope.parent === undefined) dependencies.admitQueuedRun?.(next);
   port.enqueue(repositories, next);
   recordAdmission(repositories, next, publication);

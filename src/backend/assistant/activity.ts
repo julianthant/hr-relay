@@ -16,7 +16,7 @@ const ActivityCountSchema = z.strictObject({ action: ActivityActionSchema, statu
 export const AssistantActivityCountsSchema = z.array(ActivityCountSchema).max(ActivityActionSchema.options.length * ActivityStatusSchema.options.length);
 type ActivityRow = AssistantActivityWire["rows"][number] & Omit<z.infer<typeof ActivityCountSchema>, "count">;
 const statusLabel = { approved: "Approved", declined: "Declined", proposed: "Proposed", refused: "Refused", reviewed: "Reviewed", unknown: "Outcome unknown" } as const;
-const runVerbs = { pause: "Pause", resume: "Resume", cancel: "Cancel", rerun: "Rerun", "recheck-write": "Verify the saved write for" } as const;
+const runVerbs = { pause: "Pause", resume: "Resume", cancel: "Cancel", rerun: "Rerun", "recheck-write": "Answer Saved for" } as const;
 
 function runTarget(run: RunRecord): AssistantDataTarget {
   return { kind: "run", runId: run.envelope.runId, day: LocalDateSchema.parse(searchPartitionDay(new Date(run.envelope.enqueuedAt))), section: "logs" };
@@ -143,6 +143,7 @@ function appendNotifications(ctx: ActivityContext, rows: ActivityRow[]) {
       "notification-unsnooze": [`Unsnoozed ${noun}`, `Unsnooze ${noun}`],
       "notification-unsnooze-all": [`Unsnoozed ${noun}`, `Unsnooze ${noun}`],
       "notification-clear": [`Cleared ${noun}`, `Clear ${noun}`],
+      "notification-read-listed": [`Marked ${noun} read`, `Mark ${noun} read`],
     } as const;
     const [applied, requested] = labels[activity.operation];
     const status = activity.outcome === "applied" || activity.outcome === "already-applied" ? "applied" : "refused";
@@ -196,7 +197,7 @@ export function createAssistantActivityQuery(options: ActivityOptions) {
       const rows = historyRows(ctx);
       const chainStatus = {
         running: ["Chain in progress", "started"], "waiting-for-yes": ["Chain waiting for yes", "proposed"],
-        stopped: ["Chain stopped", "declined"], failed: ["Chain failed", "refused"], done: ["Chain completed", "applied"],
+        stopped: ["Chain stopped", "declined"], failed: ["Chain failed", "refused"], done: ["Chain done", "applied"],
       } as const;
       for (const chain of options.database.authority.assistantChains.activity(since, now)) {
         if (dayOf(chain.updated_at) !== day) continue;

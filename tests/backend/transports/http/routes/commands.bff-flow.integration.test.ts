@@ -552,9 +552,11 @@ afterEach(disposeHttpRouteHarness);
 
 it("validates the worker command ID and preserves the unavailable result", async () => {
   const h = await harness();
+  const before = faultAuthoritySnapshot(h);
   const valid = await h.app.request(`/api/v1/worker-commands/${RUN_ID}`);
   assert.equal(valid.status, 200);
   assert.equal(await valid.text(), '{"state":"unavailable"}');
+  assertHttpFaultOnly(h, before, 0);
   const malformed = await h.app.request("/api/v1/worker-commands/malformed");
   assert.equal(malformed.status, 400);
   assert.match(await malformed.text(), /"code":"SCHEMA_INVALID".*commandId/u);

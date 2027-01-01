@@ -3,11 +3,18 @@
   "onboarding": "served",
   "person-lookup": "served",
   "ucpath-check": "assistant-only",
+  "ucpath-transaction-lookup": "served",
   "i9-lookup": "hidden",
   "work-study": "served",
   "ocr": "hidden",
   "emergency-contact": "served",
+  "oath-signature": "served",
+  "oath-upload": "served",
   "onbase": "hidden",
+  "onbase-lookup": "served",
   "i9-check-start": "served",
-  "crm-doc-download": "hidden"
+  "crm-doc-download": "hidden",
+  "process-eid": "served",
+  "process-eid-row": "hidden",
+  "process-eid-results": "hidden"
 }

@@ -42,6 +42,18 @@ describe("workflow definition validation refusals", () => {
     })).toThrow('workflow empty-group timeline group "verify" has no entries');
   });
 
+  it("refuses a substep whose dependency is listed later in the same step", () => {
+    const definition = fixtureWorkflow("reversed-substeps", ({ task, result }) => {
+      const first = task({ id: "first", contract: SearchPersonOrg, replay: "checkpoint" }, [], lookupInput);
+      const second = task({ id: "second", contract: SearchPersonOrg, replay: "checkpoint" }, [first], lookupInput);
+      return {
+        steps: [[{ key: "lookup", label: "Lookup" }, [second, first]]],
+        result: result(z.strictObject({ value: z.string() }), [], () => ({ value: "done" })),
+      };
+    });
+    expect(() => compileWorkflow(definition)).toThrow(/step "lookup".*"second".*later substep "first"/u);
+  });
+
   it("refuses a repeated reference to an admitted entry", () => {
     expect(() => fixtureWorkflow("repeated-reference", ({ task, result }) => {
       const search = task({ id: "search", contract: SearchPersonOrg, replay: "checkpoint" }, [], lookupInput);
@@ -56,7 +68,8 @@ describe("workflow definition validation refusals", () => {
 
 it("projects the compiled Work-Study run timeline with reference comparisons and review gates", () => {
   const { descriptor } = compileWorkflow(workStudyWorkflow);
-  const timeline = projectRunTimeline(descriptor.timeline);
+  const timeline = projectRunTimeline(descriptor);
+  expect(projectRunTimeline(structuredClone({ timeline: descriptor.timeline, nodes: descriptor.nodes.map(({ id }) => ({ id })) }))).toEqual(timeline);
 
   expect(timeline.map(({ key, label, system, nodes, referenceCheck }) => ({
     key, label, system, nodes, referenceCheck,
@@ -67,16 +80,16 @@ it("projects the compiled Work-Study run timeline with reference comparisons and
         "label": "Sign in to UCPath",
         "nodes": [
           {
-            "id": "paypath-position",
-            "label": "Open PayPath Actions for the employee",
-          },
-          {
             "id": "reference-fields-start",
             "label": "Compare reference fields",
           },
           {
             "id": "reference-field-review-start",
             "label": "Review reference spreadsheet differences",
+          },
+          {
+            "id": "paypath-position",
+            "label": "Open PayPath Actions for the employee",
           },
           {
             "id": "reference-fields-paypath-position",

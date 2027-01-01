@@ -15,7 +15,7 @@ import { deriveSchemaHash } from "../../../../src/models/validation/schema-bound
 import { RunCheckpointRecordSchema } from "../../../../src/models/workflow/checkpoint.js";
 import { capturedInstantClock } from "../../../../src/rules/time/clock.js";
 import { TransactionOutcomeSchema, WriteIntentRecordSchema, deriveWriteAuthorityReason } from "../../../../src/rules/write-safety/write-safety.js";
-import { NO_INTAKE_PROJECTIONS, UNWIRED_INTAKE_PARSER } from "../../../support/fixtures/intake-kernel-seams.js";
+
 import { COMMITTED_OUTCOME, CONFIG_SNAPSHOT, LATER, LATEST, LEDGER_PAYLOAD, NOW, SPAN_OUTBOX_PAYLOAD, UUID_5, UUID_6, WRITE_ATTEMPT, WRITE_INTENT_ATTEMPTING } from "../../../support/fixtures/phase1c-contract-fixtures.js";
 import { QUEUED_RUN, sequentialIdFactory } from "../../../support/fixtures/phase1f-run-fixtures.js";
 import { testAdmittedWorker } from "../../../support/fixtures/run-lifecycle-fixtures.js";
@@ -163,7 +163,8 @@ function parkedAbsence(getDatabase: () => AuthorityDatabase, seeded: SeededParke
     requestRead();
     if(fault === "run")throw new Error("resolution-fault");
     const active=claimRead();
-    const result=getDatabase().writes.settleResolvedParkedAbsence({writeIntentId:parked.writeIntentId,generation:1,expectedIntentVersion:3,settlement,resolution,claim:active.claim});
+    const result=getDatabase().writes.settleResolvedParkedAbsence({writeIntentId:parked.writeIntentId,generation:1,
+      expectedIntentVersion:3, observedRunVersion:active.run.version, settlement, resolution, claim:active.claim});
     if(fault === "intent")throw new Error("resolution-fault");
     expect(result).toEqual({...base,status:"retryable",settlement,resolvedAt:LATER,updatedAt:LATER,version:4,resolution});
     return active.run;
@@ -204,7 +205,7 @@ export async function fixture(faultStep?:string) {
 export function positive(f:Awaited<ReturnType<typeof fixture>>) {
   const resolution={...f.resolution,decision:"present" as const};
   const proof=LEDGER_PAYLOAD.proof;
-  const command={...f.command,type:"recheck-write",payload:{occurrenceKeyDigest:f.parked.idempotencyKeyDigest}};
+  const command={...f.command,type:"recheck-write",payload:{operatorConfirmedSaved:true,occurrenceKeyDigest:f.parked.idempotencyKeyDigest}};
   const audit={...f.audit,request:command};
   const outcome={...COMMITTED_OUTCOME,proofSource:"recovery-probe"};
   const transaction={...LEDGER_PAYLOAD,traceId:f.run.envelope.traceId,proofSource:"recovery-probe"};
@@ -218,8 +219,8 @@ export function positive(f:Awaited<ReturnType<typeof fixture>>) {
     repositories.commands.insert(command);repositories.commandAudits.insert(audit);
     f.requestRead();
     const {claim}=writeFenceFixtureInput(f.db,{intent:WRITE_INTENT_ATTEMPTING,attempt:WRITE_ATTEMPT});
-    const report=f.db.writes.commitRecheckedParkedWrite({commit,checkpoint,expectedIntentVersion:3,resolution,claim});
     const running=repositories.runs.get(f.run.envelope.runId)!;
+    const report=f.db.writes.commitRecheckedParkedWrite({commit,checkpoint,expectedIntentVersion:3, observedRunVersion:running.version, resolution, claim});
     repositories.runs.transition({runId:f.run.envelope.runId,expectedVersion:running.version,claim,lifecycle:{state:"queued"},now:LATER});
     return report;
   });
@@ -245,7 +246,7 @@ export function kernel(f:Awaited<ReturnType<typeof fixture>>,fault?:"audit"|"mis
   const instance=createCommandKernel({authority:f.db,lifecycle,clock:capturedInstantClock(LATER),ids:sequentialIdFactory(),appVersion:"1.0.0",
     descriptors:{resolve:id=>id === f.run.envelope.workflow ? {...separationsDescriptor,id:f.run.envelope.workflow} : undefined},
     configIdentity:{configSnapshotId:CONFIG_SNAPSHOT.configSnapshotId,configFingerprint:CONFIG_SNAPSHOT.fingerprint},
-    intakeParser:UNWIRED_INTAKE_PARSER,intakeProjections:NO_INTAKE_PROJECTIONS,
+
     workerRuntime:{pool:unusedWorkerPool(unused)},
     writeResolution:{recheck:present ? prepare : unused,resolveAbsent:present ? unused : prepare}});
   return {instance,preparations:()=>preparations};

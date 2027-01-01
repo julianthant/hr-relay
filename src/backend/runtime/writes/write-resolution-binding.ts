@@ -1,3 +1,4 @@
+import { cancelledSave } from "../../storage/sqlite/cancelled-save.js";
 import { hasProtectedTransactionInput } from "../../../models/write-safety/protected-input.js";
 import { z } from "zod";
 import { descriptorRuntimeNodes, type AnyWorkflowDescriptor } from "../../../workflow-kit/workflow.js";
@@ -12,15 +13,21 @@ import type { WriteResolutionContext } from "../../runs/commands/write-resolutio
 import type { RuntimeFlowNode } from "../../../models/workflow/graph.js";
 import type { AuthorityRepositories } from "../../storage/sqlite/authority-repositories.js";
 import { WriteBindingStateSchema } from "../../../models/write-safety/write-resolution.js";
-import { WriteCommitInputRebuildFailureSchema, WriteCommitInputRebuildError, UnprovedRetiredTargetError, sameContractAndBuild, rebuildCommitInput, matchesFencedKey } from "./write-input-rebuild.js";
+import { WriteCommitInputRebuildFailureSchema, WriteCommitInputRebuildError, UnprovedRetiredTargetError, sameContractAndBuild,
+  rebuildCommitInput, rebuildPrepareInput, rebuildScope } from "./write-input-rebuild.js";
 
 export type TransactionRuntimeNode = Extract<RuntimeFlowNode, { kind: "transaction" }>;
 
-export type WriteBindingRepositories = Pick<AuthorityRepositories, "runCheckpoints" | "gateResults" | "runs">;
+export type WriteBindingRepositories = Pick<AuthorityRepositories, "runCheckpoints" | "gateResults"> & {
+  readonly runs: Pick<AuthorityRepositories["runs"], "get">;
+  readonly timelineEvents: Pick<AuthorityRepositories["timelineEvents"], "page">;
+  readonly runStateFacts: Pick<AuthorityRepositories["runStateFacts"], "list">;
+};
 
 export const WriteResolutionArmSchema = z.enum([
   "recovery-probe",
   "recheck",
+  "operator-confirmed-saved",
   "operator-confirmed-absent",
 ]);
 export type WriteResolutionArm = z.infer<typeof WriteResolutionArmSchema>;
@@ -35,7 +42,7 @@ export const WriteBindingCheckSchema = z.enum([
 ]);
 export type WriteBindingCheck = z.infer<typeof WriteBindingCheckSchema>;
 
-export { WriteCommitInputRebuildError, WriteCommitInputRebuildFailureSchema, rebuildCommitInput, matchesFencedKey };
+export { WriteCommitInputRebuildError, WriteCommitInputRebuildFailureSchema, rebuildCommitInput, rebuildPrepareInput, rebuildScope };
 export type WriteCommitInputRebuildFailure = z.infer<typeof WriteCommitInputRebuildFailureSchema>;
 
 export const WriteBindingCheckResultSchema = z.strictObject({
@@ -88,12 +95,14 @@ function lookupTransactionNode(
   run: RunRecord,
 ): TransactionRuntimeNode | undefined {
   const nodeId = intent.status === "observed-present" ? undefined : intent.occurrence?.nodeId;
-  return descriptorRuntimeNodes(descriptor).find((candidate): candidate is TransactionRuntimeNode => {
-    if (candidate.kind !== "transaction" || candidate.commit.uses.id !== intent.taskId) return false;
-    if (nodeId !== undefined && nodeId !== candidate.id) return false;
-    return intent.status !== "parked" || !candidate.commit.uses.writeSafety.idempotency.retiredKeys?.length
-      || intent.bindingProof.afterPrepareSpanPath === `${run.envelope.traceId}/${candidate.id}/prepare`;
-  });
+  const matches = descriptorRuntimeNodes(descriptor).filter((candidate): candidate is TransactionRuntimeNode =>
+    candidate.kind === "transaction" && candidate.commit.uses.id === intent.taskId && (nodeId === undefined || nodeId === candidate.id));
+  const retired = intent.status === "parked"
+    && matches.some(candidate => candidate.commit.uses.writeSafety.idempotency.retiredKeys?.length);
+  const preparedAt = "bindingProof" in intent ? intent.bindingProof.afterPrepareSpanPath : undefined;
+  const bound = matches.length > 1 || retired
+    ? matches.filter(candidate => preparedAt === `${run.envelope.traceId}/${candidate.id}/prepare`) : matches;
+  return bound.length === 1 ? bound[0] : undefined;
 }
 
 function held(check: WriteBindingCheck, detail: string): WriteBindingCheckResult {
@@ -311,25 +320,28 @@ export function requireWriteResolutionBinding(
   return Object.freeze({ node: binding.node, binding });
 }
 
-export function requireParkedWriteCheckTarget(repositories: Pick<AuthorityRepositories, "runs" | "writeIntents" | "writeAttempts" | "runCheckpoints" | "gateResults">,
+export function requireParkedWriteCheckTarget(repositories: WriteBindingRepositories & Pick<AuthorityRepositories, "writeIntents" | "writeAttempts">,
   target: ParkedWriteCheckTarget, descriptor: AnyWorkflowDescriptor | undefined) {
   const run = repositories.runs.get(target.runId), intent = repositories.writeIntents.get(target.writeIntentId);
   const attempt = repositories.writeAttempts.get(target.writeAttemptId);
   if (run === undefined || intent?.status !== "parked" || attempt?.outcome.state !== "parked" || descriptor === undefined) throw new WorkerControlRefusal("parked-check-authority-changed");
-  requireParkedRun(run, target);
+  requireParkedRun(run, target, cancelledSave(repositories, run)?.intent.writeIntentId === target.writeIntentId);
   requireParkedIntent(intent, target);
-  if (attempt.writeIntentId !== target.writeIntentId || attempt.generation !== target.intentGeneration || attempt.runId !== target.runId
+  const wrongAttempt = () => attempt.writeIntentId !== target.writeIntentId || attempt.generation !== target.intentGeneration || attempt.runId !== target.runId
     || attempt.runAttempt !== target.runAttempt || attempt.bindingProofDigest !== target.bindingProofDigest
-    || intent.bindingProof.afterPrepareSpanPath !== `${target.traceId}/${target.nodeId}/prepare`) throw new WorkerControlRefusal("parked-check-authority-changed");
+    || intent.bindingProof.afterPrepareSpanPath !== `${target.traceId}/${target.nodeId}/prepare`;
+  if (wrongAttempt()) throw new WorkerControlRefusal("parked-check-authority-changed");
   const { node } = requireWriteResolutionBinding({ arm: "recovery-probe", descriptor, run, intent, repositories });
   if (node.id !== target.nodeId || descriptor.id !== target.workflowId) throw new WorkerControlRefusal("parked-check-node-changed");
   return { run, intent, node, commitInput: rebuildCommitInput(repositories, descriptor, node, { run, intent }) };
 }
 
-function requireParkedRun(run: RunRecord, target: ParkedWriteCheckTarget) {
-  if (run.lifecycle.state !== "parked-write" || run.version !== target.runVersion || run.envelope.workflow !== target.workflowId
+function requireParkedRun(run: RunRecord, target: ParkedWriteCheckTarget, cancelled: boolean) {
+  const held = run.lifecycle.state === "parked-write" && run.lifecycle.writeIntentId === target.writeIntentId
+    && run.lifecycle.intentGeneration === target.intentGeneration;
+  if ((!held && !cancelled) || run.version !== target.runVersion || run.envelope.workflow !== target.workflowId
     || run.envelope.itemId !== target.itemId || run.envelope.attempt !== target.runAttempt || run.envelope.traceId !== target.traceId
-    || run.lifecycle.writeIntentId !== target.writeIntentId || run.lifecycle.intentGeneration !== target.intentGeneration) throw new WorkerControlRefusal("parked-check-authority-changed");
+  ) throw new WorkerControlRefusal("parked-check-authority-changed");
 }
 
 function requireParkedIntent(intent: Extract<WriteResolutionContext["intent"], { status: "parked" }>, target: ParkedWriteCheckTarget) {

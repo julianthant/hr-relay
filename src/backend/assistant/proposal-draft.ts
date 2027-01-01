@@ -6,7 +6,7 @@ import type { AssistantProposalDraft } from "./plugins/plugin.js";
 import { assistantFailurePart } from "./replies.js";
 import { activeProposalConflict, guardsStart, proposalDuplicates, proposalSubject, type ProposalDuplicate } from "./proposal-guard.js";
 import type { AssistantTypedProposalPorts } from "./typed-proposals.js";
-import { plannedRowDisplay, startEffect, rowRuns, skippedRuns, type TypedProposalDraft, rosterMissing } from "./proposal-display.js";
+import { plannedRowDisplay, startEffect, rowRuns, skippedRuns, rosterMissing } from "./proposal-display.js";
 import { refuse, same, type PdfRoster, type StartEntry, duplicateReview, unreviewedDuplicate, startBinding, ActiveStartRefusal, planOne } from "./proposal-planning.js";
 
 export type OnbaseFiling = z.infer<typeof EmergencyContactInputSchema.shape.onbaseFiling>;
@@ -69,10 +69,8 @@ function draftDetails(request: StartRequest, review: Review) {
   const { descriptor, title, dryRun, pdf, admitted = [] } = request;
   const { skipped, skippedMatches } = review;
   const excluded = [...skipped, ...(pdf?.excluded ?? [])];
-  const filingOption = pdf?.onbaseFiling !== "file" ? "Skip OnBase filing."
-    : dryRun ? "OnBase filing selected. This dry run will not file to OnBase." : "File to OnBase.";
   return { label: title, dryRun, effect: startEffect(descriptor, dryRun),
-    ...(pdf === undefined ? {} : { pdfReview: [`Roster · ${pdf.roster.names.join(", ")}`, filingOption] }),
+    ...(pdf === undefined ? {} : { pdfReview: { filesToOnbase: pdf.onbaseFiling === "file", roster: pdf.roster.names } }),
     ...(excluded.length === 0 ? {} : { skipped: excluded }),
     ...(skipped.length === 0 ? {} : { include: async (nextSignal: AbortSignal, nextCheck: () => void) => {
       nextCheck();
@@ -110,7 +108,7 @@ function reviewedRows(descriptor: AnyWorkflowDescriptor, review: Review, planned
   return { rows, priorities };
 }
 
-export async function prepareStart(ports: AssistantTypedProposalPorts, request: StartRequest): Promise<TypedProposalDraft> {
+export async function prepareStart(ports: AssistantTypedProposalPorts, request: StartRequest): Promise<AssistantProposalDraft> {
   const { check, descriptor, signal, pdf, dryRun } = request;
   check();
   const review = reviewEntries(ports, request);
@@ -143,7 +141,7 @@ export async function prepareStart(ports: AssistantTypedProposalPorts, request: 
   return finishDraft(request, review, options, plannedEntries);
 }
 
-function finishDraft(request: StartRequest, review: Review, options: Omit<AssistantProposalOptions, "priority">, plannedEntries: PlannedEntry[]): TypedProposalDraft {
+function finishDraft(request: StartRequest, review: Review, options: Omit<AssistantProposalOptions, "priority">, plannedEntries: PlannedEntry[]): AssistantProposalDraft {
   const { descriptor } = request;
   const draft = () => draftDetails(request, review);
   if (plannedEntries.length === 0) return { ...draft(), options: null, rows: [] };

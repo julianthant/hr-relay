@@ -1,5 +1,5 @@
 import { z } from "zod";
-import { RunIdSchema, WorkflowIdSchema, PositiveIntSchema, TraceIdSchema, NodeIdSchema,
+import { WorkerIdSchema, FingerprintSchema, RunIdSchema, WorkflowIdSchema, PositiveIntSchema, TraceIdSchema, NodeIdSchema,
   WriteIntentIdSchema, WriteAttemptIdSchema, IsoInstantSchema } from "../../rules/identity/ids.js";
 
 export const RecoveryActivitySchema = z.strictObject({
@@ -14,6 +14,8 @@ export const RecoveryActivitySchema = z.strictObject({
   generation: PositiveIntSchema,
   writeAttemptId: WriteAttemptIdSchema,
   openedAt: IsoInstantSchema,
+  cancelledSave: z.strictObject({ commandId: z.uuid(), auditId: z.uuid(), runVersion: PositiveIntSchema,
+    workerId: WorkerIdSchema, nonce: z.uuid(), auditDigest: FingerprintSchema }).optional(),
 });
 export type RecoveryActivity = z.infer<typeof RecoveryActivitySchema>;
 

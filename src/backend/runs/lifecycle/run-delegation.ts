@@ -57,7 +57,7 @@ export abstract class RunDelegation extends RunAdmission {
     });
   }
 
-  terminalize(input: unknown, descriptor: AnyWorkflowDescriptor, factoryAuthorization?: object): RunMutationOutcome {
+  terminalize(input: unknown, descriptor: AnyWorkflowDescriptor | undefined, factoryAuthorization?: object): RunMutationOutcome {
     return terminalizeRun(this.dependencies, this.#operationPort, { input, descriptor, factoryAuthorization });
   }
 

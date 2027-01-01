@@ -4,14 +4,12 @@ import { startTransition, useId } from "react";
 import type { InputRunSurface, TypedDateControl, TypedInputDraft } from "../../../models/workflow/ingress.js";
 import { cn } from "../../lib/class-names.js";
 import { DateInput, IconButton, Textarea } from "../../ds/ui.js";
-import { dsIcon } from "../../ds/theme/tokens.js";
+import { dsIcon, dsText } from "../../ds/theme/tokens.js";
 import { FailureNotice } from "../../ds/primitives/failure-notice.js";
 import { RunList, RunListRow, RunSection } from "../../ds/primitives/run-list.js";
 import { RunChoice, RunSwitchRow } from "./run-launch-layout.js";
-import { typedInputMode, typedInputDefaults } from "./run-start-typed-draft.js";
+import { typedDateControls, typedInputMode, typedInputDefaults } from "./run-start-typed-draft.js";
 import { inputRunFieldLabel, type RunInputPreview } from "./run-start-input-preview.js";
-
-const INPUT_NOTES: Readonly<Record<string, string>> = { "Lookup mode": "Search by ID or name, or match on details.", crmCheck: "Cross-check each person against CRM.", effectiveDate: "The day the change takes effect." };
 
 type TypedDeclaration = NonNullable<InputRunSurface["typedInput"]>;
 type TypedMode = ReturnType<typeof typedInputMode>;
@@ -29,8 +27,9 @@ function entrySeparator(parser: ReturnType<typeof editableParserOf>, declaration
   return tupleDelimiter ?? (delimiters.includes("\n") ? "\n" : delimiters[0]);
 }
 
-function typedPlaceholder(surface: InputRunSurface, mode: TypedMode): string {
-  return mode?.placeholder ?? (inputRunFieldLabel(surface.parser) === "Kuali ID" ? surface.placeholder.replaceAll("Kuali document numbers", "Kuali IDs") : surface.placeholder);
+function typedPlaceholder(surface: InputRunSurface, mode: TypedMode, label: string): string {
+  const own = mode?.placeholder ?? (inputRunFieldLabel(surface.parser) === "Kuali ID" ? surface.placeholder.replaceAll("Kuali document numbers", "Kuali IDs") : surface.placeholder);
+  return own || label;
 }
 
 function LookupControls({ declaration, mode, values, locked, onValue }: {
@@ -39,13 +38,13 @@ function LookupControls({ declaration, mode, values, locked, onValue }: {
   const switches = declaration.controls.filter(control => control.placement === "input" && control.modes.includes(mode?.value ?? "") && !("kind" in control));
   if (declaration.submitsMode === false && switches.length === 0) return null;
   return <RunList title="Lookup">
-    {declaration.submitsMode !== false && <RunListRow title={declaration.modeLabel} description={INPUT_NOTES[declaration.modeLabel]}>
+    {declaration.submitsMode !== false && <RunListRow title={declaration.modeLabel}>
       <RunChoice locked={locked} label={declaration.modeLabel} value={mode?.value ?? ""}
         options={declaration.modes.map(candidate => ({ value: candidate.value, label: candidate.label }))}
         onChange={value => onValue?.(declaration.modeField, value)} />
     </RunListRow>}
     {switches.map(control =>
-      <RunSwitchRow key={control.field} label={control.label} description={INPUT_NOTES[control.field]} locked={locked} checked={values[control.field] === true}
+      <RunSwitchRow key={control.field} label={control.label} locked={locked} checked={values[control.field] === true}
         onChange={value => onValue?.(control.field, value)} />)}
   </RunList>;
 }
@@ -55,7 +54,7 @@ function DateControlRow({ control, errorBase, values, preview, locked, onValue }
 }) {
   const problem = preview.dateProblems?.[control.field];
   const errorId = `${errorBase}-${control.field}`;
-  return <RunListRow title={control.label} description={INPUT_NOTES[control.field]}>
+  return <RunListRow title={control.label}>
     <div className="w-[var(--ds-w-body-control-standard)]"><DateInput className="w-full" disabled={locked} label={{ text: control.label, hidden: true }} required={control.required}
       value={typeof values[control.field] === "string" ? String(values[control.field]) : ""} onChange={next => onValue?.(control.field, next)}
       text={{ entry: true, ...(problem === undefined ? {} : { errorId }) }} />
@@ -71,28 +70,30 @@ function ParsedInput({ preview, editable, locked, onRemove }: {
   preview: RunInputPreview; editable: boolean; locked: boolean; onRemove: (index: number) => void;
 }) {
   if (preview.entries.length === 0) return null;
-  return <RunList title="Parsed input" label="Parsed input" aside={`${preview.entries.length} ${preview.entries.length === 1 ? "run" : "runs"}`}>
-    {preview.entries.map(entry => <RunListRow key={entry.index} title={<span className={cn("font-mono", refusedEntry(preview, entry.index) && "text-ui-danger")}>{entry.sourceText}</span>}>
+  const count = preview.entries.length;
+  const noun = preview.problem ? (count === 1 ? "entry" : "entries") : (count === 1 ? "run" : "runs");
+  return <RunList title="Parsed input" label="Parsed input" aside={`${count} ${noun}`}>
+    {preview.entries.map(entry => <RunListRow key={entry.index} title={<span className={cn(dsText.nums, refusedEntry(preview, entry.index) && "text-ui-danger")}>{entry.sourceText}</span>}>
       {preview.problem !== null && preview.refusedIndexes?.includes(entry.index) === true && <span className="flex items-center gap-2 text-body text-ui-secondary"><CircleAlert aria-hidden className={`${dsIcon.md} text-ui-danger`} />Not valid</span>}
       {editable && <IconButton size="xs" label={`Remove ${entry.sourceText}`} disabled={locked} icon={<X aria-hidden className={dsIcon.md} />} onClick={() => onRemove(entry.index)} />}
     </RunListRow>)}
   </RunList>;
 }
 
-function dateControlsOf(declaration: TypedDeclaration | undefined, mode: TypedMode): TypedDateControl[] {
-  return declaration?.controls.filter((control): control is TypedDateControl => control.placement === "input" && control.modes.includes(mode?.value ?? "") && "kind" in control) ?? [];
+function inputFields(surface: InputRunSurface, mode: TypedMode, preview: RunInputPreview, errorBase: string) {
+  const inputError = preview.dateProblems === undefined ? preview.problem : null;
+  const inputErrorId = inputError === null ? undefined : `${errorBase}-input`;
+  const inputLabel = mode?.inputLabel ?? inputRunFieldLabel(surface.parser);
+  const dates = surface.typedInput && mode ? typedDateControls(surface.typedInput, mode.value).filter(control => control.placement === "input") : [];
+  return { inputError, inputErrorId, inputLabel, dates };
 }
 
-function inputLabelOf(surface: InputRunSurface, mode: TypedMode): string {
-  return mode?.inputLabel ?? inputRunFieldLabel(surface.parser);
-}
-
-export function TypedInput({ surface, workflowId, text, onText, preview, inputRef, draft = {}, locked = false, onValue, rows }: {
+export function TypedInput({ surface, text, onText, preview, inputRef, footerErrorId, draft = {}, locked = false, onValue, rows }: {
   surface: InputRunSurface;
-  workflowId: string;
   text: string;
   onText: (next: string) => void;
   preview: RunInputPreview;
+  footerErrorId?: string | undefined;
   inputRef?: RefObject<HTMLTextAreaElement | null>;
   draft?: TypedInputDraft;
   locked?: boolean;
@@ -100,16 +101,13 @@ export function TypedInput({ surface, workflowId, text, onText, preview, inputRe
   rows?: Readonly<{ input: ReactNode; ownNotice: boolean }> | undefined;
 }) {
   const errorBase = useId();
-  const inputError = preview.dateProblems === undefined ? preview.problem : null;
-  const inputErrorId = inputError === null ? undefined : `${errorBase}-input`;
   const declaration = surface.typedInput;
   const values = declaration === undefined ? draft : { ...typedInputDefaults(declaration), ...draft };
   const mode = declaration === undefined ? undefined : typedInputMode(declaration, values);
-  const dates = dateControlsOf(declaration, mode);
+  const { inputError, inputErrorId, inputLabel, dates } = inputFields(surface, mode, preview, errorBase);
   const editableParser = editableParserOf(surface, mode);
   const separator = entrySeparator(editableParser, declaration);
   const entryText = (entries: RunInputPreview["entries"]) => entries.map(entry => entry.sourceText).join(separator);
-  const inputLabel = inputLabelOf(surface, mode);
   const normalize = () => {
     if (editableParser === undefined || preview.problem !== null) return;
     const normalized = entryText(preview.entries);
@@ -127,13 +125,13 @@ export function TypedInput({ surface, workflowId, text, onText, preview, inputRe
       </RunList>}
     </>}
     {rows === undefined
-      ? <RunSection title="Input" description={`${inputLabel}.`}>
-        <Textarea key={workflowId} ref={inputRef} autoFocus rows={4} value={text} disabled={locked} aria-label={inputLabel}
-          aria-invalid={inputErrorId !== undefined || undefined} aria-describedby={inputErrorId}
-          placeholder={typedPlaceholder(surface, mode)} onChange={event => onText(event.target.value)} onBlur={normalize} />
-        {inputError !== null && <p id={inputErrorId} role="alert" className="m-0 text-caption text-ui-danger">{inputError}</p>}
+      ? <RunSection title="Input">
+        <Textarea ref={inputRef} autoFocus rows={4} value={text} disabled={locked} aria-label={inputLabel}
+          aria-invalid={inputErrorId !== undefined || undefined} aria-describedby={footerErrorId ?? inputErrorId}
+          placeholder={typedPlaceholder(surface, mode, inputLabel)} onChange={event => onText(event.target.value)} onBlur={normalize} />
+        {inputError !== null && footerErrorId === undefined && <div id={inputErrorId}><FailureNotice form="row" sentence={inputError.replace(/\.$/u, "")} /></div>}
       </RunSection>
-      : <>{rows.input}{preview.problem !== null && !rows.ownNotice && <FailureNotice sentence={preview.problem} />}</>}
+      : <>{rows.input}{preview.problem !== null && !rows.ownNotice && <FailureNotice form="row" sentence={preview.problem} />}</>}
     {rows === undefined && <ParsedInput preview={preview} editable={editableParser !== undefined} locked={locked} onRemove={removeEntry} />}
   </>;
 }

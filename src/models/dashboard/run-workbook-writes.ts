@@ -8,7 +8,7 @@ import { z } from "zod";
 import { FingerprintSchema, IsoInstantSchema, PositiveIntSchema, RunIdSchema } from "../../rules/identity/ids.js";
 import { NativeRunEventWireSchema } from "./run-detail/timeline.js";
 import { refineDecisionActions } from "./run-detail/decision-actions.js";
-import { WorkbookRowResolutionReasonSchema } from "../processing/workbooks/read-result.js";
+import { WorkbookRowResolutionReasonSchema } from "./workbook-vocabulary.js";
 
 export const WorkbookReferenceRowCandidateWireSchema = z.strictObject({
   sheetId: z.string().min(1), rowId: z.string().min(1), label: z.string().min(1),
@@ -24,7 +24,7 @@ export const RunWorkbookReferenceChoiceWireSchema = z.strictObject({
   libraryId: z.string().min(1), typeId: z.string().min(1), referenceDigest: FingerprintSchema,
   key: z.string().min(1), reason: WorkbookRowResolutionReasonSchema,
   resolution: z.discriminatedUnion("state", [
-    z.strictObject({ state: z.literal("unavailable"), code: z.literal("WORKBOOK_ROW_CHOICE_UNAVAILABLE"), candidates: z.tuple([]) }),
+    z.strictObject({ state: z.literal("unavailable"), code: z.enum(["WORKBOOK_ROW_CHOICE_UNAVAILABLE", "WORKBOOK_RUN_OUTDATED"]), candidates: z.tuple([]) }),
     z.strictObject({ state: z.literal("available"), target: WorkbookReferenceRowChoiceTargetSchema,
       action: ActionDescriptorWireSchema, candidates: z.array(WorkbookReferenceRowCandidateWireSchema).min(1), decision: RunDecisionWireSchema.optional() }),
     z.strictObject({ state: z.literal("resolved"), workbookVersion: z.number().int().positive(), resolvedAt: IsoInstantSchema,

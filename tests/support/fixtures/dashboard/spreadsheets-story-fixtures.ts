@@ -14,16 +14,18 @@ export type SheetsCatalogRead = "answer" | "never" | "fail" | "fail-once";
 export type SheetsOpenRead = "answer" | "never" | "fail";
 export type SheetsAction = "applied" | "refused" | "lost";
 export type SheetsSave = "applied" | "refused";
-export type SheetsSeed = "mixed" | "few" | "none" | "no-match";
+export type SheetsSeed = "mixed" | "few" | "none" | "no-match" | "formulas" | "many";
 
 export interface SheetsStoryServerOptions {
   readonly seed?: SheetsSeed;
+  readonly workflows?: readonly WorkflowWorkbookRequirementInput[];
   readonly catalog?: SheetsCatalogRead;
   readonly open?: SheetsOpenRead;
   readonly action?: SheetsAction;
   readonly sync?: "fail";
   readonly save?: SheetsSave;
-  readonly add?: "refused";
+  readonly add?: "refused" | "lost" | "duplicate";
+  readonly beforeRequest?: (url: URL, init?: RequestInit) => void;
 }
 
 export interface SheetsStoryServer {
@@ -39,6 +41,7 @@ interface Seed {
   readonly sharePoint?: boolean;
   readonly mapped?: boolean;
   readonly sheets?: number;
+  readonly formulas?: boolean;
   readonly contentRevision?: number;
   readonly rows?: number;
   readonly sync?: WorkbookLibrarySyncStatus;
@@ -52,9 +55,13 @@ const TYPE: WorkbookType = { id: "local", name: "Local", keyFieldId: null, field
 const WORKFLOWS: readonly WorkflowWorkbookRequirementInput[] = [{ id: "person-lookup", label: "Person Lookup", requiredWorkbookFields: ["eid"],
   workbookReference: { id: "roster", keyFieldId: "eid", mode: "keys", writableFields: [] } }];
 
+const LONG_WORKSHEET = 11;
+const worksheetName = (sheet: number): string => sheet === LONG_WORKSHEET ? "Fall quarter onboarding, Graduate Division" : `Sheet${sheet + 1}`;
+
 function workbookOf(seed: Seed, version: number): EditableWorkbookWire {
   const rows = seed.rows ?? 4;
-  return { name: seed.name, libraryId: seed.id, themes: [], hasFormulas: false, sheets: Array.from({ length: seed.sheets ?? 1 }, (_, sheet) => ({ id: `sheet-${sheet + 1}`, name: `Sheet${sheet + 1}`, width: HEADERS.length, hidden: [], headerRow: 1,
+  return { name: seed.name, libraryId: seed.id, themes: [], hasFormulas: seed.formulas === true,
+    sheets: Array.from({ length: seed.sheets ?? 1 }, (_, sheet) => ({ id: `sheet-${sheet + 1}`, name: worksheetName(sheet), width: HEADERS.length, hidden: [], headerRow: 1,
     columnBindings: HEADERS.map((sourceHeader, column) => { const mapped = seed.mapped !== false && sheet === 0 && FIELDS[column] !== null;
       return { id: `sheet-${sheet + 1}-column-${column}`, sourceColumn: column, sourceHeader, fieldId: mapped ? FIELDS[column] : null, basis: mapped ? "header" as const : "unmapped" as const }; }),
     rows: [{ id: "header", cells: HEADERS.map(value => ({ value })) },
@@ -86,6 +93,8 @@ const SEEDS: Readonly<Record<SheetsSeed, readonly Seed[]>> = {
   ],
   few: [{ id: "plain", name: "Onboarding list.xlsx" }],
   none: [],
+  formulas: [{ id: "plain", name: "Onboarding list.xlsx", sheets: 3, formulas: true }],
+  many: [{ id: "plain", name: "Onboarding list.xlsx", tags: ["HR", "Onboarding"], sheets: 20 }],
   "no-match": [{ id: "plain", name: "Onboarding list.xlsx" }],
 };
 
@@ -101,7 +110,7 @@ function sheetsState(options: SheetsStoryServerOptions) {
   let created = 0;
 
   const entries = (): WorkbookLibraryEntry[] => [...libraries.values()].map(library => library.entry);
-  const compatibility = () => projectWorkbookCompatibility(WORKFLOWS, entries().map(entry => ({ libraryId: entry.libraryId, version: entry.version,
+  const compatibility = () => projectWorkbookCompatibility(options.workflows ?? WORKFLOWS, entries().map(entry => ({ libraryId: entry.libraryId, version: entry.version,
     origin: entry.state.origin, removed: entry.state.removed,
     sheets: libraries.get(entry.libraryId)!.workbook.sheets.map(sheet => ({ id: sheet.id, name: sheet.name,
       mappings: (sheet.columnBindings ?? []).flatMap(binding => binding.fieldId === null || binding.basis === "unmapped" || binding.sourceColumn === null ? []
@@ -130,7 +139,9 @@ export function sheetsStoryServer(options: SheetsStoryServerOptions = {}): Sheet
   const state = sheetsState(options);
   const { actions } = state;
   const fetchImpl = async (url: string, init?: RequestInit): Promise<Response> => {
-    const { pathname } = new URL(url);
+    const request = new URL(url);
+    options.beforeRequest?.(request, init);
+    const { pathname } = request;
     const method = init?.method ?? "GET";
     const body: unknown = typeof init?.body === "string" ? JSON.parse(init.body) : undefined;
     const catalog = catalogResponse(state, pathname);
@@ -168,7 +179,7 @@ function catalogResponse(state: SheetsState, pathname: string) {
   if (pathname === "/api/v1/workbooks/catalog") {
     state.catalogReads += 1;
     if (catalog === "never") return never();
-    if (catalog === "fail" || (catalog === "fail-once" && state.catalogReads === 1)) return refusal("DASHBOARD_READ_FAILED", "Couldn't read the library.", 500);
+    if (catalog === "fail" || (catalog === "fail-once" && state.catalogReads === 1)) return refusal("DASHBOARD_READ_FAILED", "Could not read the library", 500);
     return json(entries());
   }
   if (pathname === "/api/v1/workbooks/compatibility") return catalog === "never" ? never() : json(compatibility());
@@ -177,27 +188,31 @@ function catalogResponse(state: SheetsState, pathname: string) {
   return undefined;
 }
 
-function addWorkbook(state: SheetsState, pathname: string, body: unknown) {
-  const { options, libraries, addLibrary, saved } = state;
-  if (pathname === "/api/v1/workbooks/import") {
-    const request = WorkbookLibraryImportRequestSchema.parse(body);
-    if ('workbook' in request) {
-      if (options.add === "refused") return refusal("WORKBOOK_INVALID", "The library refused the spreadsheet.");
-      const id = request.importId === undefined ? undefined : workbookLocalImportLibraryId(request.importId);
-      const original = id === undefined ? undefined : libraries.get(id);
-      if (original) return json({ workbook: saved(original) });
-      const library = addLibrary(request.workbook.name, undefined, id);
-      const { entry } = library;
-      library.workbook = { ...request.workbook, libraryId: entry.libraryId };
-      library.entry = { ...entry, state: { ...entry.state, tags: request.tags ?? [] },
-        rowCount: request.workbook.sheets.reduce((count, sheet) => count + sheet.rows.length - (sheet.headerRow ?? 1), 0),
-        worksheets: request.workbook.sheets.map(({ id, name }) => ({ id, name })) };
-      return json({ workbook: saved(library) });
-    }
-    if (options.add === "refused") return refusal("WORKBOOK_SYNC_IMPORT_FAILED", "The downloaded file is not a supported workbook.");
-    const library = addLibrary(request.name);
+function importWorkbook({ options, libraries, addLibrary, saved }: SheetsState, body: unknown) {
+  const request = WorkbookLibraryImportRequestSchema.parse(body);
+  if (options.add === "lost") throw new TypeError("Failed to fetch");
+  if (options.add === "duplicate") return refusal("WORKBOOK_NAME_EXISTS", "The name is in use.");
+  if ('workbook' in request) {
+    if (options.add === "refused") return refusal("WORKBOOK_INVALID", "The library refused the spreadsheet.");
+    const id = request.importId === undefined ? undefined : workbookLocalImportLibraryId(request.importId);
+    const original = id === undefined ? undefined : libraries.get(id);
+    if (original) return json({ workbook: saved(original) });
+    const library = addLibrary(request.workbook.name, undefined, id);
+    const { entry } = library;
+    library.workbook = { ...request.workbook, libraryId: entry.libraryId };
+    library.entry = { ...entry, state: { ...entry.state, tags: request.tags ?? [] },
+      rowCount: request.workbook.sheets.reduce((count, sheet) => count + sheet.rows.length - (sheet.headerRow ?? 1), 0),
+      worksheets: request.workbook.sheets.map(({ id, name }) => ({ id, name })) };
     return json({ workbook: saved(library) });
   }
+  if (options.add === "refused") return refusal("WORKBOOK_SYNC_IMPORT_FAILED", "The downloaded file is not a supported workbook.");
+  const library = addLibrary(request.name);
+  return json({ workbook: saved(library) });
+}
+
+function addWorkbook(state: SheetsState, pathname: string, body: unknown) {
+  if (pathname === "/api/v1/workbooks/import") return importWorkbook(state, body);
+  const { options, libraries, addLibrary, saved } = state;
   if (pathname === "/api/v1/workbooks") {
     const { workbook } = body as { workbook: EditableWorkbookWire };
     if (options.add === "refused") return refusal("WORKBOOK_INVALID", "The library refused the spreadsheet.");
@@ -248,7 +263,7 @@ function workbookContent(state: SheetsState, pathname: string, method: string, b
   if (read !== null && method === "GET") {
     if (open === "never") return never();
     const library = libraries.get(decodeURIComponent(read[1]));
-    if (open === "fail" || library === undefined) return refusal("DASHBOARD_READ_FAILED", "Couldn't open the spreadsheet.", 500);
+    if (open === "fail" || library === undefined) return refusal("DASHBOARD_READ_FAILED", "Could not open the spreadsheet", 500);
     return json(saved(library));
   }
   return json({ code: "NOT_SERVED" }, 404);

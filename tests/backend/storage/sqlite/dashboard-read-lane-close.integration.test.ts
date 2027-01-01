@@ -182,20 +182,20 @@ it("keeps the module load visible when close overlaps the load or its checkpoint
 
 it.each([
   { phase: "targets", stopAt: 2 },
-  { phase: "rows", stopAt: 11 },
+  { phase: "rows", stopAt: 7 },
   { phase: "assembly", stopAt: 403 },
 ])("closes during notification-list $phase without publishing a partial frame", ({ phase, stopAt }) => closeDuringRender(phase, stopAt));
 
 it.each([
-  { phase: "collections read", stopAt: 199 },
-  { phase: "collections unread", stopAt: 200 },
+  { phase: "snooze expiry", stopAt: 199 },
+  { phase: "row preparation", stopAt: 200 },
 ])("interrupts $phase before another synchronous pass while the close message is pending", ({ phase, stopAt }) => closeDuringRender(phase, stopAt));
 
 async function closeDuringRender(phase: string, stopAt: number) {
   const fixture = await openBoundDatabaseFixture("model-close");
   cleanups.push(() => fixture.close());
-  const collection = phase.startsWith("collections");
-  const large = phase === "assembly" || collection;
+  const synchronous = phase === "snooze expiry" || phase === "row preparation";
+  const large = phase === "assembly" || synchronous;
   if (large) fixture.database.authority.runtimeConfig.initialize(CONFIG_SNAPSHOT);
   const lastSeenAt = systemClock.now().toISOString();
   fixture.database.withAuthorityTransaction(repositories => {
@@ -233,7 +233,7 @@ async function closeDuringRender(phase: string, stopAt: number) {
     ...notificationView,
     render(entities, native, history, read) {
       if (read.key !== "notification-list") return notificationView.render(entities, native, history, read);
-      if (collection) {
+      if (synchronous) {
         const notices = [...entities.globals.notices];
         const first = notices[0];
         Object.defineProperty(notices, 0, { get() {
@@ -248,7 +248,7 @@ async function closeDuringRender(phase: string, stopAt: number) {
           read.phase(name);
           if (checks !== stopAt - 1 || closing) return;
           interrupted = readLaneActivity(activity);
-          if (collection) {
+          if (synchronous) {
             port2.once("message", () => { delivered = true; });
             setImmediate(() => { turned = true; });
           }
@@ -256,7 +256,7 @@ async function closeDuringRender(phase: string, stopAt: number) {
           closing = closeReadLane({ name: "model", worker, ready: true, exited, activity }, error => { forced.push(error); });
         },
         checkClosing() {
-          if (closing && collection) {
+          if (closing && synchronous) {
             pending = !turned && !delivered;
           }
           checks++;
@@ -272,7 +272,7 @@ async function closeDuringRender(phase: string, stopAt: number) {
   await closing;
   assert.ok(performance.now() - started < 2_000);
   assert.deepEqual(forced, []);
-  if (collection) {
+  if (synchronous) {
     assert.ok(pending);
     assert.ok(delivered);
     process.stderr.write(`Model lane close queued behind synchronous notification render at ${interrupted}, no event loop turn, first notice reads after close ${readsAfterClose}\n`);

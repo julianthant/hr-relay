@@ -173,9 +173,9 @@ function matchingPrimaryRow(country: string): UcpathContactPageSnapshot["rows"][
   };
 }
 
-it("previews Save and filing when the form omits the country of an exact US primary", async () => {
+it("previews Save and filing when the operator approves the country of an exact US primary", async () => {
   assert.ok(desired.address.kind === "explicit");
-  assert.equal(desired.address.fields.country, null);
+  assert.equal(desired.address.fields.country, "United States");
   const f = await memberFixture({ rows: [matchingPrimaryRow("United States")] });
   assert.deepEqual(f.failures.map(failure => ({ code: failure.code, node: failure.nodeId })), []);
   const preview = f.preview();
@@ -189,7 +189,9 @@ it("previews Save and filing when the form omits the country of an exact US prim
 it("refuses to stage a contact plan whose country is missing before changing any row", async () => {
   const page = UcpathContactPageSnapshotSchema.parse(fixture.page);
   const port = createDeterministicUcpathContactPage({ initial: page });
-  const plan = planEmergencyContact(interpretContactPage(page, contact), desired);
+  assert.ok(desired.address.kind === "explicit");
+  const incomplete = { ...desired, address: { ...desired.address, fields: { ...desired.address.fields, country: null } } };
+  const plan = planEmergencyContact(interpretContactPage(page, contact), incomplete);
   assert.ok(plan.state === "prepare" && plan.effect.address.kind === "explicit");
   assert.equal(plan.effect.address.fields.country, null);
   await assert.rejects(stageContactPlanWithPort(port, contact, plan), /contact-plan-refused/u);
@@ -200,7 +202,7 @@ it.each([
   { label: "two possible matches", reason: "ambiguous-contact", rows: [matchingPrimaryRow("United States"),
     { ...matchingPrimaryRow("United States"), rowIndex: 1, primary: false }] },
   { label: "a different phone", reason: "contact-conflict", rows: [{ ...matchingPrimaryRow("United States"), phone: "2025550101" }] },
-])("refuses a saved contact set with $label when the form omits the country", async ({ rows, reason }) => {
+])("refuses a saved contact set with $label with an explicitly approved country", async ({ rows, reason }) => {
   const f = await memberFixture({ rows });
   assert.equal(f.failures[0]?.code, "CONTACT_PLAN_REFUSED");
   assert.equal(f.failures[0]?.nodeId, "contact-plan");

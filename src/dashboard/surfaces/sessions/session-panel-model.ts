@@ -45,7 +45,7 @@ export function workerBrowserView(card: WorkerCardWire): Readonly<{
   if (requirements === undefined) {
     return {
       slots: open.map((browser) => ({ state: "open" as const, browser })),
-      unavailableReason: "Browser requirements were not served by this dashboard snapshot",
+      unavailableReason: "Browser details unavailable",
     };
   }
   if (requirements.state === "unavailable") {

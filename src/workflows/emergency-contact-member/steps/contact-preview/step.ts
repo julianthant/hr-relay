@@ -60,7 +60,7 @@ export const CONTACT_PREVIEW_STEP = Object.freeze({ ...defineWorkflowStep({ key:
             label: "Address choice",
             example: "Use this contact's address",
             transactionFields: [{ nodeId: "contact-preview", kind: "input", fieldPath: "plan.effect.address.kind" }],
-            source: { origin: "Approved contact plan", detail: "The approved explicit, employee or unspecified address choice.", chain: [] }
+            source: { origin: "Approved contact plan", detail: "The approved explicit or same-as-employee address choice. Unspecified requires review.", chain: [] }
           },
           {
             id: "emergency-contacts-address",

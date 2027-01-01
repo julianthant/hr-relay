@@ -1,8 +1,15 @@
 import assert from "node:assert/strict";
 import { describe, it } from "vitest";
-import { GateDecisionArmSchema, GATE_DECISIONS, GateDecisionDeclarationSchema, gateDecisionFor } from "../../../src/models/trust/gate-decisions.js";
+import { DecisionEvidenceSchema } from "../../../src/models/trust/evidence.js";
+import { GateDecisionOutcomeSchema, GateDecisionArmSchema, GATE_DECISIONS, GateDecisionDeclarationSchema, gateDecisionFor } from "../../../src/models/trust/gate-decisions.js";
 
 describe("gate resolution declarations", () => {
+  it("shares the exact gate outcomes with decision receipts and refuses unknown outcomes", () => {
+    assert.ok(DecisionEvidenceSchema.shape.outcome === GateDecisionOutcomeSchema);
+    assert.deepEqual(GateDecisionOutcomeSchema.options, ["taken", "not-taken", "blocked", "approved", "rejected"]);
+    assert.equal(DecisionEvidenceSchema.shape.outcome.safeParse("unknown").success, false);
+  });
+
   it("declares the private workbook source and exact pending input binding for every roster proof", () => {
     for (const declaration of GATE_DECISIONS.filter(value => value.gateId === "roster-choice")) {
       assert.deepEqual(declaration.resolution, { source: "workbook-reference", boundInputPath: "roster.binding.referenceDigest",
@@ -17,6 +24,22 @@ describe("gate resolution declarations", () => {
     const { resolution: _policy, ...declaration } = gateDecisionFor("onboarding", "roster-choice");
     assert.equal(GateDecisionDeclarationSchema.safeParse(declaration).success, false);
     assert.equal(GateDecisionDeclarationSchema.safeParse({ ...declaration, resolution: { source: "unverified" } }).success, false);
+  });
+  it("requires a matching batch selection and captured source binding for every registered row gate", () => {
+    const batches = GATE_DECISIONS.filter(value => value.gateId === "worksheet-row-choice" || value.gateId === "document-row-choice");
+    assert.ok(batches.length > 0);
+    for (const declaration of batches) {
+      const { rowSelection: _selection, ...missing } = declaration;
+      assert.equal(GateDecisionDeclarationSchema.safeParse(missing).success, false);
+      assert.equal(GateDecisionDeclarationSchema.safeParse({ ...declaration, resolution: { source: "operator" } }).success, false);
+      assert.equal(GateDecisionDeclarationSchema.safeParse({ ...declaration, rowSelection: declaration.rowSelection === "crm-documents" ? "i9-retention" : "crm-documents" }).success, false);
+    }
+  });
+  it("limits a first row-choice version to the I-9 registrations and refuses one without a row selection", () => {
+    assert.deepEqual(GATE_DECISIONS.filter(value => value.rowSelectionFromVersion !== undefined).map(value => [value.workflowId, value.rowSelectionFromVersion]),
+      [["i9-check-start", 2], ["i9-check-start-roster-reference", 2], ["i9-check-start-retention", 2]]);
+    const unselected = { ...gateDecisionFor("separations", "identity-approval"), rowSelectionFromVersion: 2 };
+    assert.equal(GateDecisionDeclarationSchema.safeParse(unselected).success, false);
   });
   it("binds every CRM row-choice gate to its retained resolution checkpoint", () => {
     for (const workflow of ["crm-doc-download", "crm-doc-download-reference", "crm-doc-download-package-worksheets"]) {

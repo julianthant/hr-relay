@@ -1,4 +1,3 @@
-/** Shell smoke: every sidebar destination, the collapsed sidebar, search, notifications and browser history on the seeded backend. */
 import { test as browserTest, type Page, type Request } from "@playwright/test";
 import { DATA_PAGE_LABELS, DESKTOP_VIEWPORTS, WORKFLOW_LABELS } from "../support/helpers/dashboard/smoke/dashboard-page.js";
 import { expect, SEEDED_PREFERENCE_WRITE, test, watchPageDiagnostics } from "../support/helpers/dashboard/smoke/smoke-fixtures.js";
@@ -10,7 +9,6 @@ browserTest("navigating away from a pending read produces no page diagnostic", a
   const origin = "http://smoke.test";
   const readUrl = `${origin}/pending-read`;
   await page.route(`${origin}/page-*`, route => route.fulfill({ contentType: "text/html", body: "<h1>Smoke page</h1>" }));
-  // Leave the read pending so replacing the document has to cancel it.
   await page.route(readUrl, () => undefined);
   await page.goto(`${origin}/page-before`);
   const started = page.waitForRequest(readUrl);
@@ -39,7 +37,6 @@ browserTest("HTTP 500 and connection failures on reads produce page diagnostics"
   expect(seen).toContain(`requestfailed: ${resetUrl} net::ERR_CONNECTION_RESET`);
 });
 
-/** Search reads each query after a pause, and closing or retyping cancels the read still open; a step waits for the read it started. */
 function nextSearchRead(page: Page): Promise<Request> {
   return page.waitForEvent("requestfinished", request => new URL(request.url()).pathname === "/api/v1/search");
 }
@@ -62,7 +59,7 @@ test("the themed shell places notifications at the top center and clips its desk
   expect(await viewport.evaluate(element => {
     const { x, y, width } = element.getBoundingClientRect();
     return { center: x + width / 2, top: y, width };
-  })).toEqual({ center: 640, top: 12, width: 320 });
+  })).toEqual({ center: 640, top: 12, width: 400 });
 
   await expect(root).toHaveCSS("height", "800px");
   await page.setViewportSize({ width: 900, height: 650 });
@@ -99,9 +96,24 @@ test("the collapsed sidebar still opens a workflow and a data page", async ({ da
   await expect(page.getByRole("tooltip", { name: "Collapse sidebar" })).toBeAttached();
   await collapse.click();
   await expect(page.getByRole("button", { name: "Expand sidebar" })).toBeVisible();
-  await dashboard.openWorkflow("Separations");
-  await dashboard.openDataPage("Explorer");
-  await page.getByRole("button", { name: "Close settings" }).click();
+  await expect(dashboard.workflows).toBeHidden();
+  await page.getByRole("button", { name: "Expand sidebar" }).click();
+  const separations = dashboard.workflows.getByRole("button", { name: "Separations", exact: true });
+  await separations.click();
+  await expect(separations).toHaveAttribute("aria-current", "page");
+  await expect(dashboard.pageHeading("Separations queue")).toBeVisible();
+  await collapse.click();
+  await expect(dashboard.workflows).toBeHidden();
+  await page.getByRole("button", { name: "Expand sidebar" }).press("Enter");
+  const lookup = dashboard.workflows.getByRole("button", { name: "Person Lookup", exact: true });
+  await lookup.press("Enter");
+  await expect(lookup).toHaveAttribute("aria-current", "page");
+  await expect(dashboard.pageHeading("Person Lookup queue")).toBeVisible();
+  await collapse.click();
+  await page.getByRole("button", { name: "Settings", exact: true }).press("Enter");
+  await page.getByRole("link", { name: "Explorer", exact: true }).press("Enter");
+  await expect(dashboard.pageHeading("Explorer")).toBeVisible();
+  await page.getByRole("button", { name: "Back to app, Close settings" }).click();
   await page.getByRole("button", { name: "Expand sidebar" }).click();
   await expect(page.getByRole("button", { name: "Collapse sidebar" })).toBeVisible();
 });
@@ -132,8 +144,12 @@ test("search shows the empty state for a query with no match", async ({ dashboar
   await dashboard.open();
   await openSearch(page);
   const query = page.getByRole("combobox", { name: "Search Relay" });
+  const dialog = page.getByRole("dialog", { name: "Search Relay" });
+  const before = await dialog.boundingBox();
+  expect(before).not.toBeNull();
   await query.fill("no such thing anywhere");
   await expect(page.getByRole("status").filter({ hasText: "No matches" })).toBeVisible();
+  expect(await dialog.boundingBox()).toEqual(before);
 });
 
 test("Escape closes search when the query is empty", async ({ dashboard, page }) => {
@@ -168,7 +184,6 @@ test("the bell opens notifications in a popover and the sidebar keeps its workfl
   await page.getByRole("button", { name: /^Notifications, \d+ unread$/ }).click();
   const popover = page.getByRole("dialog", { name: "Notifications" });
   await expect(popover).toBeVisible();
-  // The popover is modal, so the sidebar leaves the accessibility tree while it is open; it must still be drawn.
   await expect(page.locator(".workflow-rail")).toBeVisible();
   await page.keyboard.press("Escape");
   await expect(popover).toBeHidden();
@@ -182,7 +197,6 @@ test("Back, Forward and Reload follow the URL", async ({ dashboard, failures, pa
   await dashboard.openDataPage("Analytics");
   const exportReport = page.getByRole("button", { name: "Export", exact: true });
   await expect(exportReport).toBeEnabled();
-  // Opening Settings lands on General, then the section link adds its own entry.
   await dashboard.settleReads();
   await page.goBack();
   await expect(dashboard.pageHeading("General")).toBeVisible();

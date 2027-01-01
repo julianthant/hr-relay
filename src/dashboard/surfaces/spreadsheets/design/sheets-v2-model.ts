@@ -1,10 +1,13 @@
-import { useSyncExternalStore, type ChangeEvent, type SetStateAction } from 'react';
+import { useMemo, useRef, useState, useSyncExternalStore, type ChangeEvent, type RefObject, type SetStateAction } from 'react';
 import { useDashboardCommandBinding } from '../../../state/client-context-model.js';
 import type { WorkbookCompatibility, WorkbookLibraryEntry, WorkbookLibrarySyncStatus } from '../../../../models/dashboard/workbook-library.js';
-import { ERROR_CATALOG } from '../../../../models/failures/error-catalog.js';
+import { workbookFailure } from './sheets-v2-sentences.js';
 import { spreadsheetField } from '../../../../models/fields/workbook-fields.js';
 import type { EditableWorkbook } from '../../../../rules/spreadsheets/workbook-io.js';
 import { formatDayTime } from '../../../lib/date-format.js';
+import type { ReconcileSaveResult } from '../../../state/spreadsheet-save.js';
+import type { Adapter, SheetToasts } from './sheets-v2-library-model.js';
+import { reloadSavedMapping } from './sheets-v2-writes.js';
 
 export interface Field { readonly key: string; readonly label: string }
 export interface Sheet {
@@ -14,7 +17,10 @@ export interface Sheet {
   readonly sync?: WorkbookLibrarySyncStatus;
   readonly updatedAt: string; readonly version: number;
 }
-export interface ImportDraft { readonly id: string; readonly name: string; readonly tags: readonly string[]; readonly document?: EditableWorkbook; readonly adding?: boolean }
+export interface ImportDraft {
+  readonly id: string; readonly name: string; readonly tags: readonly string[];
+  readonly document?: EditableWorkbook; readonly adding?: boolean; readonly edited?: boolean; readonly pendingNote?: string;
+}
 
 function createImportDraftStore() {
   let draft: ImportDraft | undefined;
@@ -51,12 +57,7 @@ export const sheetOf = ({ libraryId, metadata, state: { origin, pinned, tags }, 
     workflow: source?.workflowLabel, run: source && { id: source.runId, day: source.partitionDay }, sync, updatedAt, version };
 };
 
-const SYNC_WHY = ['WORKBOOK_SYNC_FAILED', 'WORKBOOK_SYNC_NOT_APPLIED', 'WORKBOOK_VERSION_CONFLICT', 'WORKBOOK_METADATA_UNSUPPORTED'] as const;
-export function syncFailureWhy(sheet: Sheet): string | undefined {
-  if (sheet.sync?.lastResult !== 'failed') return undefined;
-  const code = SYNC_WHY.find(known => known === sheet.sync?.lastFailureCode) ?? 'WORKBOOK_SYNC_FAILED';
-  return ERROR_CATALOG[code].text;
-}
+export const syncFailureWhy = ({ sync }: Sheet) => sync?.lastResult === 'failed' ? workbookFailure(sync.lastFailureCode) : undefined;
 
 export const tableOf = (sheet: Sheet): 'Pinned' | 'Spreadsheets' => sheet.pinned ? 'Pinned' : 'Spreadsheets';
 export const newestFirst = (sheets: readonly Sheet[]): readonly Sheet[] => sheets.toSorted((a, b) => b.updatedAt.localeCompare(a.updatedAt));
@@ -71,5 +72,74 @@ export function addTag(tags: readonly string[], text: string): readonly string[]
   return [...tags, tag];
 }
 
-export const fieldsOf = (compatibility: WorkbookCompatibility): readonly Field[] =>
-  [...new Set(compatibility.workflows.flatMap(workflow => workflow.requiredWorkbookFields))].map(key => ({ key, label: spreadsheetField(key).label }));
+export const fieldsOf = (ids: readonly WorkbookCompatibility['workflows'][number]['requiredWorkbookFields'][number][]): readonly Field[] =>
+  [...new Set(ids)].map(key => ({ key, label: spreadsheetField(key).label }));
+
+type DiscardOffer = Extract<ReconcileSaveResult, { state: 'discard-available' }>;
+
+function clearMappingReload(
+  reloadRequest: RefObject<object | undefined>,
+  pending: RefObject<object | undefined>,
+  setOffer: (offer: undefined) => void,
+) {
+  reloadRequest.current = undefined;
+  pending.current = undefined;
+  setOffer(undefined);
+}
+
+function reportReload(result: Exclude<ReconcileSaveResult, DiscardOffer>, { added, failed }: SheetToasts, key: string) {
+  if (result.state === 'draft-retained') failed('Later column changes are still unsaved', { key });
+  else if (result.state === 'confirmed') added('Column save confirmed', { key });
+  else if (result.state === 'reloaded') added(`Opened library version ${result.version}`, { key });
+}
+
+export function useMappingReload(adapter: Adapter, openId: string | null, canEdit: () => boolean, toasts: SheetToasts) {
+  const [standing, setStanding] = useState<{ id: string; result: 'unproven' | 'unsettled' }>();
+  if (standing !== undefined && standing.id !== openId) setStanding(undefined);
+  const selection = useMemo(() => ({ adapter, openId }), [adapter, openId]);
+  const selected = useRef(selection);
+  selected.current = selection;
+  const [offer, setOffer] = useState<{ result: DiscardOffer; confirming: boolean }>();
+  const reloadRequest = useRef<object | undefined>(undefined);
+  const pending = useRef<object | undefined>(undefined);
+  const active = offer?.result.current() ? offer : undefined;
+  const receipt = `sheets-save-${openId}`;
+  const reload = () => {
+    if (!openId || selected.current !== selection || !canEdit()) return;
+    const request = {};
+    reloadRequest.current = request;
+    const current = () => reloadRequest.current === request && selected.current === selection && canEdit();
+    pending.current = undefined;
+    setOffer(undefined);
+    setStanding(undefined);
+    void reloadSavedMapping(adapter, openId, current).then(result => {
+      if (!result || !current()) return;
+      if (result.state === 'reloaded') setStanding({ id: openId, result: 'unproven' });
+      if (result.state === 'uncertain') setStanding({ id: openId, result: 'unsettled' });
+      if (result.state === 'discard-available') setOffer({ result, confirming: false });
+      else reportReload(result, toasts, receipt);
+    });
+  };
+  const discard = active && {
+    open: active.confirming,
+    setOpen: (confirming: boolean) => {
+      if (!confirming) pending.current = undefined;
+      setOffer(held => held === active ? { ...held, confirming } : held);
+    },
+    confirm: () => {
+      if (pending.current || !active.confirming) return;
+      const attempt = {};
+      pending.current = attempt;
+      const confirming = () => pending.current === attempt && selected.current === selection && canEdit();
+      void active.result.discard(confirming).then(discarded => {
+        if (pending.current !== attempt) return;
+        pending.current = undefined;
+        if (selected.current !== selection || !canEdit()) return;
+        setOffer(undefined);
+        if (openId) setStanding({ id: openId, result: discarded ? 'unproven' : 'unsettled' });
+        if (discarded) toasts.added('Opened saved columns', { key: receipt });
+      });
+    },
+  };
+  return { reload, discard, standing: standing?.result, leave: () => clearMappingReload(reloadRequest, pending, setOffer) };
+}

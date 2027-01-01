@@ -7,7 +7,8 @@ const contextSchema = z.object({
   workflow: workflowSchema, event: z.enum(["pull_request", "push", "workflow_dispatch"]),
   landing: z.boolean().optional(),
   base: z.string(), head: z.string(), draft: z.boolean(), filters: z.record(z.string(), z.string()),
-  affected: z.object({ core: z.boolean(), allPastCap: z.boolean().optional(), shardCount: z.number().int().nonnegative(),
+  affected: z.object({ core: z.boolean(), underfilled: z.boolean().optional(), shardCount: z.number().int().nonnegative(),
+    pastCapCount: z.number().int().nonnegative().optional(),
     shards: z.array(z.array(z.string().startsWith("tests/")).min(1)) }).optional(),
 });
 const matrixSchema = z.object({ include: z.array(z.object({
@@ -54,10 +55,14 @@ function validateRelease(context: Context, manual: boolean, release: boolean) {
 function affectedShards(context: Context, fast: boolean) {
   if (!fast && context.affected === undefined) return [];
   if (fast && context.affected !== undefined) {
-    const { shards, shardCount } = context.affected;
-    if (context.affected.allPastCap) {
-      if (context.landing || !context.affected.core || !shardCount || shards.length) throw new Error("Invalid omitted shard plan.");
-    } else if (shards.length !== Math.min(shardCount, context.landing ? 6 : 1)) {
+    const { shards, shardCount, pastCapCount } = context.affected;
+    const expected = Math.min(shardCount, context.landing ? 6 : 2);
+    if (context.affected.underfilled) {
+      if (context.landing || !context.affected.core || shards.length >= expected
+        || pastCapCount === undefined || pastCapCount < shardCount - shards.length) {
+        throw new Error("Invalid omitted shard plan.");
+      }
+    } else if (shards.length !== expected) {
       throw new Error("Affected shard count does not match the push cap.");
     }
     return shards;
@@ -80,8 +85,8 @@ function selectSuites(context: Context, manual: boolean, fast: boolean, coverage
 
 function buildMatrix({ selected, affected }: ReturnType<typeof selectSuites>, fast: boolean, fullRelease: boolean, landing: boolean) {
   const ubuntu = [
-    ...(selected.unit ? jobs("unit", fast ? 2 : 3) : []),
-    ...(selected.architecture ? jobs("architecture", fast && !landing ? 1 : 2) : []),
+    ...(selected.unit ? jobs("unit", fast ? (landing ? 2 : 5) : 3) : []),
+    ...(selected.architecture ? jobs("architecture", fast && !landing ? 3 : 2) : []),
     ...(fast ? affected.map((files, i) => ({ suite: "integration" as const, shard: i + 1, shards: affected.length, files }))
       : selected.integration ? jobs("integration", 30) : []),
   ];
@@ -107,7 +112,7 @@ export function createCiPlan(input: unknown): CiPlan {
   const suites = selectSuites(context, manual, fast, coverage);
   const landing = context.landing === true;
   const { ubuntu, macos } = buildMatrix(suites, fast, fullRelease, landing);
-  return ciPlanSchema.parse({ ...suites.selected, workflow: context.workflow, fullRelease, coverage,
+  const plan = ciPlanSchema.parse({ ...suites.selected, workflow: context.workflow, fullRelease, coverage,
     ...(fast ? { fastShards: { landing, integration: suites.affected.length } } : {}),
     redOnBase: fast && context.head.startsWith("task/"), lint: true,
     perf: !fast && !manual && !context.draft,
@@ -115,6 +120,8 @@ export function createCiPlan(input: unknown): CiPlan {
     ubuntu: { include: ubuntu }, macos: { include: macos },
     testJobs: ubuntu.length + macos.length,
   });
+  if (fast) verifyFastMatrix(plan);
+  return plan;
 }
 
 const resultsSchema = z.record(z.string(), z.object({ result: z.enum(["success", "failure", "cancelled", "skipped"]) }));
@@ -149,13 +156,14 @@ function verifyTestJobs(plan: CiPlan, results: Results) {
 
 function verifyFastMatrix(plan: CiPlan) {
   const expected = plan.fastShards;
-  if (!expected || expected.integration > (expected.landing ? 6 : 1) || plan.integration !== (expected.integration > 0)
+  if (!expected || expected.integration > (expected.landing ? 6 : 2) || plan.integration !== (expected.integration > 0)
     || (!expected.landing && plan.smoke) || plan.macos.include.length > 0) {
     throw new Error("Invalid fast shard plan.");
   }
-  const architectureShards = expected.landing ? 2 : 1;
+  const architectureShards = expected.landing ? 2 : 3;
+  const unitShards = expected.landing ? 2 : 5;
   const rows = [
-    ...jobs("unit", plan.unit ? 2 : 0),
+    ...jobs("unit", plan.unit ? unitShards : 0),
     ...jobs("architecture", plan.architecture ? architectureShards : 0),
     ...jobs("integration", expected.integration),
   ];

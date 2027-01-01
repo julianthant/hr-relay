@@ -20,7 +20,7 @@ import { COMMAND_FAMILY_REGISTRY,CommandRequestSchema,CommandResultSchema } from
 import { PositiveIntSchema } from "../../../../src/rules/identity/ids.js";
 import { manualClock } from "../../../../src/rules/time/clock.js";
 import { fixtureDescriptor } from "../../../support/fixtures/descriptor-fixtures.js";
-import { NO_INTAKE_PROJECTIONS,UNWIRED_INTAKE_PARSER } from "../../../support/fixtures/intake-kernel-seams.js";
+
 import { COMMAND_FIXTURES } from "../../../support/fixtures/phase1c-command-fixtures.js";
 import { HASH_B, NOW, UUID_2, UUID_4 } from "../../../support/fixtures/phase1c-contract-fixtures.js";
 import { QUEUED_RUN,sequentialIdFactory } from "../../../support/fixtures/phase1f-run-fixtures.js";
@@ -84,7 +84,6 @@ const CURRENT_COMMAND_FIXTURES: readonly unknown[] = Object.freeze([
   },
 ]);
 
-
 const profileFixtures: Awaited<ReturnType<typeof createBoundProfileFixture>>[] = [];
 const openDatabases: AuthorityDatabase[] = [];
 
@@ -119,11 +118,12 @@ async function createHarness(wrap?: RepositoryWrap): Promise<GuardHarness> {
     throw new Error(`${seam} process seam was reached before authority validation`);
   };
   const kernel = createCommandKernel({
-    lifecycle: new RunRecordService({ database: database, clock: clock, ids: sequentialIdFactory("e"), publishQueued: () => {} }),
+    lifecycle: new RunRecordService({
+      resolveDescriptor: id => [fixtureDescriptor, personLookupDescriptor].find(descriptor => descriptor.id === id),
+      database: database, clock: clock, ids: sequentialIdFactory("e"), publishQueued: () => {} }),
     appVersion: "0.1.0",
     configIdentity: database.authority.runtimeConfig.get()!,
-    intakeParser: UNWIRED_INTAKE_PARSER,
-    intakeProjections: NO_INTAKE_PROJECTIONS,
+
     workbookRows: createRunWorkbookService({ database, clock }),
     authority: {
       withAuthorityTransaction: (work) => database.withAuthorityTransaction(
@@ -229,7 +229,12 @@ describe("control-command-single-path", () => {
       if (request.type === "fail-read-back") {
         assert.ok(result.state === "rejected" && result.code === "target-not-found", key);
       }
-      if (result.state === "rejected") {
+      if (request.family === "intake") {
+        assert.deepEqual(result, { state: "rejected", commandId: request.commandId, code: "capability-unavailable",
+          message: "Spreadsheet intake is no longer available" }, key);
+        assert.deepEqual(harness.database.authority.commands.get(request.commandId), request);
+        assert.deepEqual(harness.database.authority.commandAudits.findByCommand(request.commandId)?.result, result);
+      } else if (result.state === "rejected") {
         assert.notEqual(result.code, "capability-unavailable", `${key} must execute`);
       }
     }
@@ -237,7 +242,6 @@ describe("control-command-single-path", () => {
       actions.filter(action => action !== "recover-run").map((action) => `${family}/${action}`));
     assert.deepEqual([...new Set(seen)].sort(), [...registry].sort(), "the fixture corpus must cover every current family/action");
   });
-
 
   it("refuses new Recover commands and reads historical Recover authority", async () => {
     const h = await sourceBoundHarness(failedSourceReadDescriptor, world => sourceBoundReadStores(world, [2]));
@@ -350,6 +354,14 @@ describe("control-command-single-path", () => {
     let shouldFail = false;
     const harness = await createHarness((repositories) => ({
       ...repositories,
+      commandAudits: {
+        ...repositories.commandAudits,
+        insert(input) {
+          assert.equal(repositories.commandAudits.findByCommand(command.commandId), undefined);
+          assert.equal(harness.database.getMeta().authorityGeneration, generationBefore + 1);
+          return repositories.commandAudits.insert(input);
+        },
+      },
       runs: {
         ...repositories.runs,
         listByItem: (input: unknown) => {
@@ -366,8 +378,12 @@ describe("control-command-single-path", () => {
     assert.deepEqual(harness.database.authority.runs.listByWorkflow(plan.workflowId), []);
     assert.equal(harness.database.authority.startPlans.get(plan.startPlanId)?.consumedBy, undefined);
     assert.equal(harness.database.authority.commands.get(command.commandId)?.commandId, command.commandId);
-    assert.equal(harness.database.authority.commandAudits.findByCommand(command.commandId), undefined);
-    assert.equal(harness.database.getMeta().authorityGeneration, generationBefore + 1);
+    const audit = harness.database.authority.commandAudits.findByCommand(command.commandId);
+    assert.ok(audit?.result.state === "rejected");
+    assert.equal(audit.result.code, "RUN_START_FAILED");
+    assert.deepEqual(audit.versionChanges, []);
+    assert.equal(harness.database.getMeta().authorityGeneration, generationBefore + 2);
+    assert.deepEqual(harness.kernel.execute(command), audit.result);
   });
 
   it("commands are idempotent: byte-exact replay returns already-applied; a different body on the same id fails loud", async () => {

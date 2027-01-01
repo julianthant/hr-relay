@@ -5,10 +5,10 @@ recorded error and write state, and diagnostic captures bind their metadata to v
 Local evidence can contain complete HR values. Provider requests and desktop notifications are
 separate boundaries; a local classification does not authorize sending a value outside Relay.
 
-This reference owns evidence, diagnostics, receipts, and notification trust. [Write safety](write-safety.md)
+This reference owns evidence, diagnostics, receipts, and notification trust, including a cancelled run’s later answer. [Write safety](write-safety.md)
 owns external-write admission and recovery. [Clock, config, and secrets](clock-config-secrets.md)
-owns credentials and runtime authority. [Dashboard surfaces](dashboard-surfaces.md) owns the rendered
-operator views. [Workflow model](workflow-model.md) owns the registered workflow definition.
+owns credentials and runtime authority. [Dashboard surfaces](dashboard-surfaces.md) owns the rendered operator views, including Logs after Cancel.
+[Workflow model](workflow-model.md) owns the registered workflow definition.
 
 ## Local evidence and redaction
 
@@ -90,6 +90,12 @@ and URLs, and record the omission count. These summaries do not substitute for a
 `FailureRecordSchema` in `src/models/trust/failure.ts` carries run, trace, attempt, workflow, optional
 node/task, code, summary, cause chain, remediation, fingerprint, and occurrence time. Its write states
 are `not-attempted`, `prepared`, `attempting`, `committed`, `verified`, and `unknown`.
+A run stopped by another run's unresolved save records `EARLIER_SAVE_UNRESOLVED` and that save's intent ID.
+`EARLIER_SAVE_NOT_REVIEWED` does the same for a possible hire match outside the approved review.
+`EARLIER_HIRE_UNREADABLE` covers unreadable UCPath listings, publication evidence, plans and attempts.
+`EARLIER_SAVE_UNREADABLE` covers a failed earlier-save read for another write.
+Both use fixed diagnostics without the decoder error or its cause and identify the intent when Relay
+has a valid ID. Neither identifies a person or confirms a previous Submit.
 
 The schema requires exactly one primary cause, and the record's `transient` flag must match that
 cause. A subject, page, or action block cannot be empty. `attempting` and `unknown` require an action
@@ -180,6 +186,17 @@ in `src/backend/runtime/browser/browser-session-factory.ts` supplies the bytes. 
 support or failed persistence remains a failure, and combined failures remain an `AggregateError`.
 Diagnostic screenshots do not create a phone upload or remote capture service.
 
+### Saved answers for parked writes
+
+When you answer Saved, Relay can settle an eligible parked write after a fresh read finds exactly
+one record matching the original attempt. History, receipts and notifications identify your
+confirmation. A later run that reuses the receipt keeps that source. Activity ledger totals include
+both Relay-verified and operator-confirmed settlements.
+
+A write parked by an earlier Relay build stays parked after Saved. I-9 profile creation, remote I-9
+record creation, pending termination removal and PayPath also stay parked because their current
+reads cannot confirm a single matching saved record. Relay submits nothing when processing Saved.
+
 ### Verified readback and downloads
 
 `src/backend/runs/queries/diagnostic-bundle.ts` owns `readDiagnosticBundle`,
@@ -211,8 +228,17 @@ reason and no purge deadline.
 `createDiagnosticRetentionSweep` in `src/backend/logs/diagnostics/diagnostic-retention.ts` reads due
 records, re-evaluates their disposition at one instant, and delegates purge to the canonical
 lifecycle service. It reports purged records, vanished records, and artifact ids without a remaining
-diagnostic reference. Dashboard timeline composition sweeps at startup and every 24 hours. It
-keeps bundle associations while shared or pending attachment bytes still need them.
+diagnostic reference. Relay keeps bundle associations while shared or pending attachment bytes still need them.
+
+The dashboard starts cleanup after its first finished HTTP response, including an error response.
+Event streams do not count. Cleanup also runs every 24 hours. If the daily timer fires first, the
+next response does not start another sweep. Each sweep fixes its cutoff at the start and processes
+one expired capture per turn, ordered by deadline and then ID. Shutdown stops the next turn.
+
+Relay checks that the run has ended and all saves have committed before removing files and again
+under the lock that removes the row. It reports a failed capture once and continues with the next.
+If Relay cannot read the list, it reports the failure and ends the sweep. The next dashboard start
+or daily sweep retries any remaining due captures.
 
 `src/backend/storage/sqlite/migrations.ts` creates `diagnostic_snapshots`, `diagnostic_files`,
 `run_failures`, and `run_receipts`. The repository API retains names such as `diagnosticBundles` and
@@ -228,7 +254,7 @@ output, reuse, warnings, confidence, and result.
 
 `src/backend/runs/provenance/evidence-receipt.ts` derives those facts from the canonical run,
 immutable terminal result or failure, checkpoints and provenance, durable gate results, write
-intents, and write attempts. `src/backend/runs/trust/receipt-service.ts` supplies these records
+intents, and write attempts. `src/backend/runs/trust/receipt-service.ts` supplies these records and verifies a cancelled run’s original receipt after a later answer.
 inside an authority transaction. It uses the run's retained contract and config fingerprints.
 It does not claim the current checkout executed an older run.
 
@@ -244,6 +270,10 @@ changes can change a receipt even when a descriptor’s contract fingerprint doe
 The compatibility checks compare workflow identity, descriptor version, canonical input, evidence
 graph, terminal dependency set, and declared evidence. Each reports `held`, `moved`, or
 `not-evaluated`; no waiver authorizes replacing an incompatible receipt.
+
+A cancelled run keeps the receipt issued before a later save answer. Relay authenticates the
+[answer and its evidence](write-safety.md#attempt-attribution) before comparing the original
+intent, attempts and checkpoints. The answer and its time appear in Logs.
 
 ### Facts, decisions, and write proof
 
@@ -277,7 +307,8 @@ The receipt schema enforces these combinations:
 
 | Result | Required evidence |
 | --- | --- |
-| `verified-done` | `verified` confidence, no unresolved mandatory facts or unknown/ambiguous mandatory verification, no warnings, and no failure |
+| `verified-done` | `verified` confidence, independent verification with no operator attestation, no unresolved mandatory facts or unknown/ambiguous mandatory verification, no warnings, and no failure |
+| `operator-confirmed` | `partial` confidence and a write action proved by operator attestation |
 | `done-with-warnings` | At least one warning, no load-bearing warning, and no unresolved mandatory facts or unknown/ambiguous mandatory verification |
 | `failed` | A failure identity |
 | `cancelled`, `partial` | No failure identity |
@@ -367,8 +398,11 @@ queue; it does not make the external address query local evidence.
 
 ## Notifications and delivery
 
-`src/rules/notifications/notification-triggers.ts` validates events with `NotificationTriggerEventSchema`
-and projects them with `projectNotificationTrigger`. Events carry IDs, closed codes, counts and typed storage concerns.
+`src/rules/notifications/notification-triggers.ts` validates events with
+`NotificationTriggerEventSchema` and projects them with `projectNotificationTrigger`.
+Standing parks come from
+`src/rules/notifications/notification-run-park.ts`, which keeps a save notice while a cancelled run
+still holds the unresolved intent. Events carry IDs, closed codes, counts and typed storage concerns.
 `src/rules/notifications/notification-content.ts` derives the event identity, title and summary.
 The projection accepts no captured form prose.
 The event-to-inbox mapping is:
@@ -381,6 +415,7 @@ The event-to-inbox mapping is:
 | `repeating-failure` | `repeating` | `ping` |
 | `storage-degraded` | `storage` | `ping` |
 | `verified-done` | `verified-done` | `inbox` |
+| `operator-confirmed` | `operator-confirmed` | `inbox` |
 | `backfill-gap` | `backfill-gap` | `ping` |
 
 `src/backend/runs/notifications/inbox.ts` creates or folds the row and records its publication
@@ -414,6 +449,7 @@ gate parks, write parks, repeating failures and qualifying stored receipts.
 
 A verified-done notification requires a non-dry-run terminal `done` run and a
 `verified-done` receipt with `verified` confidence.
+An operator-confirmed notification requires a non-dry-run terminal `done` run whose receipt records a write proved by operator attestation.
 
 Repeating failures group retained live failures by workflow, node or task, and code. The third
 distinct failure crosses the threshold; later distinct failures fold it. The reader does not include
@@ -453,8 +489,8 @@ and observation recipes. Verification records name both fixture and read-only li
 `src/models/ui/driver.ts` defines the typed driver boundary, and
 each system's semantic UI registry declares effects and sensitivity.
 Tasks use registered driver operations instead of inventing selectors. The system driver owns raw
-browser access. [Task contract](task-contract.md) and [write safety](write-safety.md) own the task
-context and commit capability.
+browser access. [Task contract](task-contract.md) and [write safety](write-safety.md) own the task context
+and commit capability, including a cancelled save answer.
 
 `src/backend/systems/ui-task-links.ts` derives Explorer links from the semantic registries.
 There is no generated UI catalog, catalog endpoint, or selector-search command.

@@ -16,7 +16,7 @@ it("a toast is text only and times out unless sticky", async () => {
   function Producer() {
     const { toast } = useToasts();
     return createElement("div", {},
-      createElement("button", { onClick: () => toast({ tone: "warning", title: "Needs attention in Settings: Network ports.", description: WATCHER_LINE }) }, "Plain"),
+      createElement("button", { onClick: () => toast({ tone: "warning", title: WATCHER_LINE }) }, "Plain"),
       createElement("button", { onClick: () => toast({ tone: "danger", sticky: true, title: "Your disk is full." }) }, "Sticky"));
   }
   const host = document.createElement("div");

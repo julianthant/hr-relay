@@ -1,6 +1,9 @@
+import { assertSettledLogoutSource } from "../database-identity.js";
 import { join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
+import type { ArtifactRef } from "../../../../models/artifacts/artifacts.js";
 import type { LogoutOperation } from "../../../../models/profiles/profile.js";
+import { ArtifactIdSchema } from "../../../../rules/identity/ids.js";
 import { authorityUpgradeJournalOf } from "../../../../rules/storage/upgrade-journal.js";
 import { systemClock, type Clock } from "../../../../rules/time/clock.js";
 import { canonicalJsonStringify } from "../../../../rules/validation/canonical-json.js";
@@ -8,20 +11,19 @@ import type { RuntimeAdmission } from "../../admission/admission.js";
 import type { InstallationLease } from "../../admission/installation.js";
 import type { OfflineMaintenanceOperation } from "../../admission/lifetime-lock.js";
 import { reclaimDiagnosticStages } from "../../artifacts/content-addressed-artifact-writer.js";
-import { withOperationProof } from "../../configuration/credential-safe-file.js";
 import { readFixedLayoutIntent, type FixedLayoutActivation } from "../../maintenance/fixed-layout.js";
 import { retainAuthoritySourceClosure } from "../../source-closure.js";
 import { existingDatabaseLocation, readIntPragma } from "../authority-connection.js";
-import { authorityContentFingerprint, inspectNativeAuthority, inspectNormalAuthority } from "../authority-inspection.js";
-import { readManagedArtifactReferencesFromDatabase, requireStoppedUpgradeSource, withDirectReaderAdmission } from "../authority-stopped-reads.js";
+import { authorityContentFingerprint, inspectNativeAuthority, inspectNormalAuthority, type NativeInspection } from "../authority-inspection.js";
+import { readManagedArtifactReferencesFromDatabase, requireStoppedUpgradeSource } from "../authority-stopped-reads.js";
 import { convertedLogoutOperation, migrateStoppedAuthority, readAuthorityUpgradeJournal, readAuthorityUpgradeRecords, startupLogoutConversionBrand,
-  startupLogoutConversions, type StartupLogoutConversion } from "../authority-upgrades.js";
-import type { VerifiedBackup } from "../backup-service.js";
+  type StartupLogoutConversion } from "../authority-upgrades.js";
+import { verifyStoppedBackupManifestAtPath, type VerifiedBackup } from "../stopped-backup-verification.js";
 import { CURRENT_AUTHORITY_SCHEMA_VERSION, UPGRADEABLE_AUTHORITY_SCHEMA_VERSIONS, deriveAuthorityUpgradePlanDigest } from "../migrations.js";
-import { withAuthorityDatabaseReadOnly, withReadonlyAuthoritySnapshot } from "../readonly-authority-snapshot.js";
+import { withAuthorityDatabaseReadOnly } from "../readonly-authority-snapshot.js";
 
 type VerifyBackup = (admission: RuntimeAdmission, path: string) => VerifiedBackup;
-type ConvertLogout = (admission: RuntimeAdmission, operation: LogoutOperation, verifyBackup: VerifyBackup) => LogoutOperation | undefined;
+type ConvertLogout = (admission: RuntimeAdmission, operation: LogoutOperation) => LogoutOperation | undefined;
 type OpenLayoutSource = (path: string, clock: Clock) => Readonly<{
   resource: object;
   close: () => void;
@@ -29,15 +31,7 @@ type OpenLayoutSource = (path: string, clock: Clock) => Readonly<{
   fingerprint: () => string;
 }>;
 type StoppedSource = Readonly<{ admission: RuntimeAdmission; path: string; processLockRoot: string; clock: Clock }>;
-type InspectStopped = (source: StoppedSource) => ReturnType<typeof inspectStoppedUpgrade>;
-
-export function inspectStoppedUpgrade(input: StoppedSource & { snapshotLifetime?: "operation" | "reader" }) {
-  const { admission, path, processLockRoot, clock, snapshotLifetime = "operation" } = input;
-  return withDirectReaderAdmission(admission, () => withOperationProof(() => {
-    requireStoppedUpgradeSource(admission, path, processLockRoot, clock, true);
-    return withReadonlyAuthoritySnapshot(path, database => inspectNativeAuthority(database, readIntPragma(database, "user_version")), undefined, snapshotLifetime);
-  }));
-}
+type InspectStopped = (source: StoppedSource) => NativeInspection;
 
 export function upgradeStopped(input: StoppedSource & { expectedFingerprint?: string | undefined; backup?: VerifiedBackup | undefined; verifyBackup?: VerifyBackup | undefined }, inspect: InspectStopped) {
   const { admission, path, processLockRoot, clock, expectedFingerprint, backup, verifyBackup } = input;
@@ -88,23 +82,69 @@ export function readUpgradePhases(database: DatabaseSync) {
   return { state: "available" as const, phases };
 }
 
+function publicationReference(database: DatabaseSync, root: string, candidate: ArtifactRef, stages: readonly ArtifactRef[]): boolean | "unresolved" {
+  const ids = new Set([candidate.id, ...stages.map(stage => stage.id)]);
+  const related = (ref: ArtifactRef) => ref.sha256 === candidate.sha256 || ids.has(ref.id);
+  let matched = false;
+  let retained = false;
+  let conflict = false;
+  const references = readManagedArtifactReferencesFromDatabase(database, root, candidate, {
+    stages,
+    observeId(value) {
+      const id = ArtifactIdSchema.parse(value);
+      if (id !== candidate.id && ids.has(id)) conflict = true;
+    },
+    observe(ref, source) {
+      if (!related(ref)) return;
+      if (ref.sha256 !== candidate.sha256 || ref.id !== candidate.id || ref.bytes !== candidate.bytes || ref.mediaType !== candidate.mediaType) conflict = true;
+      else if (source === "stored") matched = true;
+      else retained = true;
+    },
+  });
+  if (conflict) return "unresolved";
+  if (matched) return true;
+  return retained || references.some(related) ? "unresolved" : false;
+}
+
 export function reclaimStoppedDiagnostics(input: StoppedSource & { operation: OfflineMaintenanceOperation }): number {
   const { admission, path, processLockRoot, clock, operation } = input;
   requireStoppedUpgradeSource(admission, path, processLockRoot, clock);
   admission.machine.assertOfflineMaintenance(operation);
+  return reclaimProfileDiagnostics(admission, operation);
+}
+
+export function reclaimDatabaseDiagnostics(database: DatabaseSync, admission: RuntimeAdmission, operation: OfflineMaintenanceOperation) {
+  return reclaimDiagnosticStages(admission, (ref, stages) => publicationReference(database, admission.artifactRoot, ref, stages), operation);
+}
+
+export function reclaimProfileDiagnostics(admission: RuntimeAdmission, operation: OfflineMaintenanceOperation, expected?: LogoutOperation | string) {
+  const path = join(admission.stateRoot, "state.db");
+  admission.checks.assertExclusive();
   return withAuthorityDatabaseReadOnly(admission, path, database => {
-    const inspection = inspectNormalAuthority(database), binding = admission.profileBinding;
+    if (typeof expected === "object") assertSettledLogoutSource(path, expected);
+    const version = admission.upgrade.profileMaintenanceSchemaVersion();
+    const inspection = version === CURRENT_AUTHORITY_SCHEMA_VERSION ? inspectNormalAuthority(database) : inspectNativeAuthority(database, version);
+    const fingerprint = typeof expected === "string" ? expected : expected?.settlement?.after;
+    if (expected !== undefined && inspection.authorityContentFingerprint !== fingerprint) {
+      throw new Error(typeof expected === "string" ? "profile-stopped-upgrade-source-changed" : "profile-logout-completion-source-changed");
+    }
+    const binding = admission.profileBinding;
     if (inspection.installationId !== binding.installationId || inspection.profileId !== binding.profileId) throw new Error("profile-maintenance-binding-mismatch");
-    return reclaimDiagnosticStages(admission, ref => readManagedArtifactReferencesFromDatabase(database, admission.artifactRoot, ref).some(reference => reference.id === ref.id || reference.sha256 === ref.sha256), operation);
+    return reclaimDatabaseDiagnostics(database, admission, operation);
   });
 }
 
+const startupLogoutConversions = new WeakMap<StartupLogoutConversion, {
+  admission: RuntimeAdmission;
+  operation: LogoutOperation;
+  next: LogoutOperation;
+}>();
+
 export async function prepareStartupLogoutConversion(admission: RuntimeAdmission, operation: LogoutOperation, convert: ConvertLogout): Promise<StartupLogoutConversion | undefined> {
-  const { verifyStoppedBackupManifestAtPath } = await import("../backup-service.js");
-  const next = convert(admission, operation, verifyStoppedBackupManifestAtPath);
+  const next = convert(admission, operation);
   if (next === undefined) return undefined;
   const conversion: StartupLogoutConversion = Object.freeze({ [startupLogoutConversionBrand]: true });
-  startupLogoutConversions.set(conversion, { admission, operation, next, verifyBackup: verifyStoppedBackupManifestAtPath });
+  startupLogoutConversions.set(conversion, { admission, operation, next });
   return conversion;
 }
 
@@ -112,19 +152,19 @@ export function consumeStartupLogoutConversion(conversion: StartupLogoutConversi
   const source = startupLogoutConversions.get(conversion);
   if (source === undefined) throw new Error("profile-startup-logout-conversion-unissued");
   source.admission.upgrade.assertStartupUpgradeLease(lease);
-  if (canonicalJsonStringify(convert(source.admission, source.operation, source.verifyBackup)) !== canonicalJsonStringify(source.next)) throw new Error("profile-startup-logout-source-changed");
+  if (canonicalJsonStringify(convert(source.admission, source.operation)) !== canonicalJsonStringify(source.next)) throw new Error("profile-startup-logout-source-changed");
   startupLogoutConversions.delete(conversion);
   return { expected: source.operation, next: source.next };
 }
 
 export function convertStartupUpgradeLogout(admission: RuntimeAdmission, operation: LogoutOperation,
-  verifyBackup: VerifyBackup, openLayoutSource: OpenLayoutSource): LogoutOperation | undefined {
+  openLayoutSource: OpenLayoutSource): LogoutOperation | undefined {
   if (canonicalJsonStringify(admission.upgrade.stoppedUpgradeLogout()) !== canonicalJsonStringify(operation)) throw new Error("profile-startup-upgrade-required");
   const context = admission.readInstallationContext();
   if (context === undefined) throw new Error("profile-startup-installation-required");
   const layout = readFixedLayoutIntent(context.workspace), plan = layout?.phase === "complete" ? layout.profiles.find(plan => plan.profileId === operation.profileId) : undefined;
   if (plan?.logout?.settlement !== undefined && canonicalJsonStringify(plan.logout) === canonicalJsonStringify(operation)) {
-    return convertFixedLayoutLogout({ admission, operation, plan, verifyBackup, openLayoutSource });
+    return convertFixedLayoutLogout({ admission, operation, plan, openLayoutSource });
   }
   return withAuthorityDatabaseReadOnly(admission, join(admission.stateRoot, "state.db"), database => {
     const inspection = inspectNativeAuthority(database), journal = readAuthorityUpgradeJournal(database);
@@ -134,7 +174,7 @@ export function convertStartupUpgradeLogout(admission: RuntimeAdmission, operati
     const settlement = operation.settlement;
     if (record.toSchemaVersion !== CURRENT_AUTHORITY_SCHEMA_VERSION || !UPGRADEABLE_AUTHORITY_SCHEMA_VERSIONS.includes(record.fromSchemaVersion)
       || settlement === undefined || record.startupLogout.postimage !== authorityContentFingerprint(database, record.recordKey)) throw new Error("profile-startup-logout-postimage-changed");
-    const backup = verifyBackup(admission, record.backup.manifestPath);
+    const backup = verifyStoppedBackupManifestAtPath(admission, record.backup.manifestPath);
     if (backup.manifest.sha256 !== record.backup.sha256 || backup.manifest.authorityContentFingerprint !== record.upgradeId
       || record.planDigest !== deriveAuthorityUpgradePlanDigest(record.fromSchemaVersion, record.upgradeId)) throw new Error("profile-startup-logout-backup-changed");
     return convertedLogoutOperation(operation, record.upgradeId, inspection.authorityContentFingerprint);
@@ -145,13 +185,12 @@ type FixedLayoutLogout = Readonly<{
   admission: RuntimeAdmission;
   operation: LogoutOperation;
   plan: FixedLayoutActivation;
-  verifyBackup: VerifyBackup;
   openLayoutSource: OpenLayoutSource;
 }>;
 
-function convertFixedLayoutLogout({ admission, operation, plan, verifyBackup, openLayoutSource }: FixedLayoutLogout): LogoutOperation {
+function convertFixedLayoutLogout({ admission, operation, plan, openLayoutSource }: FixedLayoutLogout): LogoutOperation {
   const backupPath = join(admission.stateRoot, "backups", "authority", plan.backupFileName), manifestPath = `${backupPath}.manifest.json`;
-  const backup = verifyBackup(admission, manifestPath);
+  const backup = verifyStoppedBackupManifestAtPath(admission, manifestPath);
   if (backup.manifest.sha256 !== plan.backupSha256 || backup.manifest.authorityContentFingerprint !== plan.preAuthorityContentFingerprint) throw new Error("profile-startup-layout-backup-changed");
   const database = openLayoutSource(join(admission.stateRoot, "state.db"), systemClock);
   let result: LogoutOperation | undefined, primary: { error: unknown } | undefined;

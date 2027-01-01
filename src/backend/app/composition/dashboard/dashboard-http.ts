@@ -6,7 +6,7 @@ import { AuthoritySourceClosureUnprovedError } from "../../../storage/source-clo
 import { CHATGPT_OCR_MODEL, createChatGptOcrPageTest } from "../../../processing/providers/chatgpt-ocr-adapter.js";
 import { createWorkerCommandResultQuery } from "../../../runs/queries/worker-command-result.js";
 import { createResumeCommandResultQuery } from "../../../runs/queries/resume-command-result.js";
-import { createIntakeCommandResultQuery } from "../../../runs/queries/intake-command-result.js";
+import { createStartCommandResultQuery } from "../../../runs/queries/start-command-result.js";
 import { createPreflightReportService } from "../../../runtime/preflight/report-service.js";
 import { startDashboardHttpServer, type DashboardHttpServer } from "../../../transports/http/http-server.js";
 import { createSoloRequestIdentityCheckpoint } from "../../../transports/http/request-identity.js";
@@ -50,8 +50,18 @@ function accountRoutes(ctx: Http) {
   return routes;
 }
 
+function commandResultRoutes({ database, descriptors, commands }: Pick<Http, "database" | "descriptors" | "commands">) {
+  return {
+    workerCommandResult: createWorkerCommandResultQuery(database, descriptors),
+    resumeCommandResult: createResumeCommandResultQuery(database),
+    startCommandResult: createStartCommandResultQuery(database, descriptors, commands.heldStart),
+  };
+}
+
 export function dashboardApp(ctx: Http) {
-  const { shell, projection, runDetailDeps, dataQueries, trustReads, commands, composedAssistant, database, samples, protectedSettingsAuthority, assertCurrent, startPlans, applicationLifecycle, intake, ocrSources, descriptors, workbookLibrary, workbookReadPosition, settingsBoundary, context, admission, repoRoot, stateRoot, backupDirectory, clock, backupServiceState, runHistory, confirmedHistoryCommand, explorerBoundary, activity, activityPopulation } = ctx;
+  const { shell, projection, runDetailDeps, dataQueries, trustReads, commands, composedAssistant, database, samples, protectedSettingsAuthority, assertCurrent, startPlans,
+    applicationLifecycle, ocrSources, workbookLibrary, workbookReadPosition, settingsBoundary, context, admission, repoRoot, stateRoot, backupDirectory, clock,
+    backupServiceState, runHistory, confirmedHistoryCommand, explorerBoundary, activity, activityPopulation } = ctx;
   const app = createDashboardApp({
     ...accountRoutes(ctx),
     ...shell,
@@ -80,11 +90,8 @@ export function dashboardApp(ctx: Http) {
     },
     startPlans,
     applicationLifecycle,
-    intake,
     ocr: ocrSources,
-    intakeCommandResult: createIntakeCommandResultQuery(database),
-    workerCommandResult: createWorkerCommandResultQuery(database, descriptors),
-    resumeCommandResult: createResumeCommandResultQuery(database),
+    ...commandResultRoutes(ctx),
     workbooks: { library: workbookLibrary, workflows: shell.bootstrap.modules.map(module => module.descriptor),
       withReadPosition: serve => database.withAuthorityReadSnapshot(() => {
         assertCurrent(); const response = serve(workbookReadPosition()); assertCurrent(); return response; }),
@@ -120,10 +127,10 @@ export function recoverWatches(ctx: Mounted) {
   return reconcileWatches;
 }
 
-export async function listen(ctx: Mounted) {
+export async function listen(ctx: Mounted, onResponseFinished: () => void) {
   const { input, clock, debugEvents, app, reportDashboardTransferFault, custody, startupCleanups, requiredClosure, dashboardPreflightRunners } = ctx;
   const startHttpServer = input.httpServerStarter ?? startDashboardHttpServer;
-  const observation = { clock, debugEvents };
+  const observation = { clock, debugEvents, onResponseFinished };
   const server: DashboardHttpServer = input.applicationTransport === undefined ? await startHttpServer({
     app,
     port: input.backendPortOverride ?? input.isolation.backendPort,

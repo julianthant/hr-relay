@@ -109,13 +109,17 @@ describe("a task that throws", () => {
     const h = await executorHarness({ stores: registryWithUcpathSearch(thrownTask("declared")) });
     const { database, clock, profile, path, stateRoot } = h.authority;
     const emitter = createTimelineEmitter({ repository: database.authority.timelineEvents, clock });
-    const claimed = enqueueAndClaim(database, personLookupQueuedRun({ dryRun: true }), clock.now().toISOString());
+    const claimed = enqueueAndClaim(database, personLookupQueuedRun({ dryRun: false }), clock.now().toISOString());
     const publish = (run: typeof claimed.run) => emitter.emit(runQueuedSpanEvent({
       run, actorId: ActorIdSchema.parse("local-operator"), title: "Person lookup fixture",
     }));
     publish(claimed.run);
     const outcome = await executeClaimedRun(h.deps, { ...claimed, signal: SIGNAL });
     assert.equal(outcome.state, "failed");
+    const failure = database.authority.failures.listByRun(claimed.run.envelope.runId)[0];
+    assert.ok(failure);
+    assert.equal(failure.code, "PERSON_LOOKUP_UCPATH_SEARCH_FAILED");
+    assert.equal(failure.summary, "[ucpath/search-person-org] PERSON_LOOKUP_UCPATH_SEARCH_FAILED: UCPath search stopped");
 
     const { runId, itemId: _item, traceId: _trace, attempt: _attempt, enqueuedAt: _enqueued, buildId: _build,
       contractFingerprint, configFingerprint, configSnapshotId, ...start } = claimed.run.envelope;
@@ -135,11 +139,13 @@ describe("a task that throws", () => {
         return { check, kind: spec.runner, async run() { return { check, state: "healthy", summary: "Fixture check passed" }; } };
       }),
     });
-    const service = new RunRecordService({ database, clock, ids: sequentialIdFactory("a"), publishQueued: publish,
+    const service = new RunRecordService({
+      resolveDescriptor: id => id === h.deps.descriptor.id ? h.deps.descriptor : undefined,
+      database, clock, ids: sequentialIdFactory("a"), publishQueued: publish,
       admitQueuedRun: () => preflight.assertReady(scope) });
     await preflight.prepare(scope, SIGNAL);
     const next = service.create(CreateRunRequestSchema.parse({
-      ...start, configSnapshotId, configFingerprint, contractFingerprint,
+      ...start, dryRun: false, configSnapshotId, configFingerprint, contractFingerprint,
       commandId: "99999999-9999-4999-8999-999999999999", code: "pl", matchKey: "next-fixture",
       runtimeConfig: selectRunRuntime(database.authority), input: claimed.run.input,
     }));

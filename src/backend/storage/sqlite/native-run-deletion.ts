@@ -5,7 +5,7 @@ import { generatedArtifactFromRow } from "./generated-artifacts.js";
 import { extractedArtifactFromRow } from "./extracted-artifact-row.js";
 import type { DatabaseSync } from "node:sqlite";
 import { z } from "zod";
-import { DeletedRunRecordSchema, type RunDeleteInput } from "../../../models/run/deleted-run.js";
+import { DeletedRunRecordSchema, sourceRunIdOf, type RunDeleteInput } from "../../../models/run/deleted-run.js";
 import { AUTHORITY_TABLE_REGISTRY } from "../../../models/config/authority.js";
 import { artifactReferencesIn, deletionArtifactReferenceMatcher } from "./artifact-references.js";
 import { DiagnosticBundleSchema } from "../../../models/trust/diagnostic.js";
@@ -63,13 +63,9 @@ export function prepareNativeRunDeletion(database: DatabaseSync, run: Predecesso
   captureFile: (ref: ArtifactRef) => Omit<FileEvidence,"disposition">, phase: "execution" | "preflight" = "execution",
   schemaVersion = z.object({ user_version: z.number() }).parse(database.prepare("PRAGMA user_version").get()).user_version) {
   const strictRun = schemaVersion < BUILD_ID_ENVELOPE_SCHEMA_VERSION ? predecessorRunRecordFromRow : runRecordFromRow;
-  // Below the custody schema, worker lifetimes and worker history are read only through the predecessor reader.
   const predecessorCustody = schemaVersion < WORKER_CUSTODY_SCHEMA_VERSION;
   const readRun = predecessorCustody ? (raw: unknown) => strictRun(predecessorCustodyRunRow(raw)) : strictRun;
-  // Below the command-row schema, a command row is read as the image migration 33 gives it.
-  // Migrations before 39 delete runs from stores whose timeline still holds debug rows.
   const readTimeline = schemaVersion < DEBUG_EVENTS_MIGRATION.version ? predecessorTimelineEventFromRow : timelineEventFromRow;
-  // Run evidence moved to its own table at the log cutover; a predecessor store still keeps it among its timeline rows.
   const evidenceTable = runEvidenceTable(database);
   const commandRow = (raw: unknown) => schemaVersion < COMMAND_ROW_STATE_SCHEMA_VERSION ? convertPredecessorCommandRowState("commands", raw) : raw;
   const readCommand = (raw: unknown) => (predecessorCustody ? predecessorCommandFromRow : commandFromRow)(commandRow(raw));
@@ -119,7 +115,6 @@ export function prepareNativeRunDeletion(database: DatabaseSync, run: Predecesso
   const checkRetained = (value: unknown): void => {
     sharedCheckpoint ||= checkpoints.length !== 0 && containsReference(value,checkpoints,runId);
   };
-  // Other runs and commands can retain checkpoints owned by this run.
   if (!history) for (const raw of database.prepare("SELECT * FROM runs").iterate()) {
     if (!currentCascade.has(z.string().parse(raw.id))) checkRetained(readRun(raw));
   }
@@ -207,7 +202,8 @@ export function prepareNativeRunDeletion(database: DatabaseSync, run: Predecesso
     }
   }
   const files = [...candidates.values()].map(ref => ({ ...captureFile(ref), disposition: retainedDigests.has(ref.sha256) ? "retain" as const : "remove" as const }));
-  const receipt = DeletedRunRecordSchema.parse({runId,workflow:run.envelope.workflow,itemId:run.envelope.itemId,attempt:run.envelope.attempt,
+  const sourceRunId = sourceRunIdOf(run.envelope);
+  const receipt = DeletedRunRecordSchema.parse({...(sourceRunId === undefined ? {} : {sourceRunId}),runId,workflow:run.envelope.workflow,itemId:run.envelope.itemId,attempt:run.envelope.attempt,
     runNumber:run.runNumber ?? null,traceId:run.envelope.traceId,ordinalSource:"tombstone",origin:request.origin,commandId:request.commandId,
     deletedAt:request.now,tallyVersion:3,removed:plan.filter(step => step.keys.length > 0).map(step => ({table:step.table,rows:step.keys.length}))});
   return {receipt,files:DeletionFilesSchema.parse(files),plan};

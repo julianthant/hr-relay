@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import { describe, it } from "vitest";
 import { pdfRunOcrFooter, pdfRunOfferedFields, previewPdfRun, restorePdfRun } from "../../../../src/dashboard/surfaces/run-start/run-start-pdfs.js";
+import { planRefusalNotice } from "../../../../src/dashboard/surfaces/run-start/run-start-model.js";
 import { EmergencyContactInputSchema } from "../../../../src/models/workflows/emergency-contact/input.js";
 import { I9CheckStartInput } from "../../../../src/models/workflows/i9-check/start.js";
 import { emergencyContactWorkflow } from "../../../../src/workflows/emergency-contact/workflow.js";
@@ -76,4 +77,13 @@ describe("the original PDF input of a rerun", () => {
     const { submissions } = previewPdfRun(i9, { ...restored.draft, files: [added] });
     assert.deepEqual(I9CheckStartInput.parse(submissions[0]).documents.map(({ reading }) => reading), [{ kind: "subscription" }]);
   });
+});
+
+it("uses PDF numbers for active-run refusals and keeps the Queue link", () => {
+  const restored = restorePdfRun(contact, contactRun, ACTOR);
+  assert.ok(restored);
+  const { entries } = previewPdfRun(contact, { ...restored.draft, files: [...restored.draft.files, ...restored.draft.files] });
+  assert.deepEqual(entries, [{ index: 0, sourceText: "PDF 1" }, { index: 1, sourceText: "PDF 2" }]);
+  assert.deepEqual(planRefusalNotice([{ entry: 2, code: "active-run-exists", message: "Already running" }], entries),
+    { name: "PDF 2", sentence: "already has a run in progress", queue: true });
 });

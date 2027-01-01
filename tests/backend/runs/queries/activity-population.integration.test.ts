@@ -464,7 +464,7 @@ describe("selected Analytics population", () => {
     f.add(507, { lifecycle: done(1000), displayName: "Zebra 10" });
     f.add(508, { lifecycle: done(2000), displayName: "Zebra 2" });
     f.add(509, { lifecycle: done(-1), displayName: "Zebra 1" });
-    f.add(510, { lifecycle: { state: "terminal", outcome: "interrupted", endedAt: at } });
+    f.add(510, { displayName: "Interrupted", lifecycle: { state: "terminal", outcome: "interrupted", endedAt: at } });
     f.publish();
     const selected = f.service.read(range);
     expect(selected.population).toHaveLength(510);
@@ -473,6 +473,18 @@ describe("selected Analytics population", () => {
     expect(outstanding).toMatchObject({ total: 507, totalMatches: 507, start: 500 });
     expect(outstanding?.rows).toHaveLength(7);
     expect(outstanding?.rows).toContainEqual(expect.objectContaining({ runId: uuidOf(510), status: "interrupted" }));
+    for (const column of ["name", "duration"]) {
+      const sorts = vi.spyOn(Array.prototype, "sort");
+      try {
+        const sorted = f.service.readSelected(range, selected.snapshot.token, {
+          metric: "outstanding", query: "person", page: 1, sort: { column, direction: "descending" }, run: uuidOf(1),
+        }).browse;
+        const sizes = sorts.mock.contexts.filter(Array.isArray).map(rows => rows.length);
+        expect(Math.max(...sizes)).toBe(40);
+        expect(sorted).toMatchObject({ total: 507, totalMatches: 506, start: 20, run: { runId: uuidOf(1) } });
+        expect(sorted?.rows.map(row => row.runId)).toEqual(Array.from({ length: 20 }, (_, i) => uuidOf(column === "name" ? 486 - i : 21 + i)));
+      } finally { sorts.mockRestore(); }
+    }
     const request = { metric: "completed", page: 0, query: "  ZEBRA  ", sort: { column: "name", direction: "ascending" }, run: uuidOf(508) };
     const browse = f.service.readSelected(range, selected.snapshot.token, request).browse;
     expect(browse?.rows.map(row => row.title)).toEqual(["Zebra 1", "Zebra 2", "Zebra 10"]);
@@ -527,7 +539,7 @@ describe("selected Analytics population", () => {
     const exported = f.service.exportSelected(range, selected.snapshot.token);
     expect(exported.selection).toEqual(selected);
     const rows: string[][] = parse(exported.csv, { relax_column_count: true, skip_empty_lines: true });
-    expect(rows.find(row => row[0] === "Read back")).toEqual(["Read back", "1"]);
+    expect(rows.find(row => row[0] === "Read back or operator-confirmed")).toEqual(["Read back or operator-confirmed", "1"]);
     expect(rows.find(row => row[0] === "Warnings")).toEqual(["Warnings", "1"]);
     expect(rows.find(row => row[0] === "Warnings unread")).toEqual(["Warnings unread", "2"]);
     expect(rows.find(row => row[0] === "person-lookup")?.slice(4, 8)).toEqual(["4", "1", "1", "2"]);
@@ -535,6 +547,27 @@ describe("selected Analytics population", () => {
       [uuidOf(1), "true", "verified-done", "0"], [uuidOf(2), "false", "done-with-warnings", "1"],
       [uuidOf(3), "Unavailable", "Unavailable", "Unavailable"], [uuidOf(4), "false", "partial", "0"],
     ]);
+  });
+
+  it.each(["operator-confirmed", "partial"] as const)("counts warning-free operator confirmations with %s receipts in the combined completion bucket", async result => {
+    const f = await fixture();
+    f.add(1, { lifecycle: done(1000) });
+    const receipt = RunEvidenceReceiptSchema.parse({ ...cleanReceiptOf({ seed: 1 }),
+      confidence: result === "partial" ? "unknown" : "partial", result, actions: [{
+        id: uuidOf(7001), taskId: "ucpath/submit-write-fixture", kind: "commit", writeState: "operator-confirmed", occurredAt: HISTORY_NOW,
+        proved: { system: "ucpath", idempotencyKeyDigest: "a".repeat(64), completion: "receipt", proofSource: "operator-attestation", recordedAt: HISTORY_NOW,
+          values: [{ key: "record", state: "allowed", classification: "safe-diagnostic", transform: "allow", value: "Synthetic record" }] },
+      }],
+    });
+    f.raw.prepare(`INSERT INTO run_receipts(id,run_id,settlement_version,workflow,attempt,result,confidence,failure_id,payload_json,created_at)
+      VALUES(?,?,(SELECT settlement_version FROM run_results WHERE run_id=?),?,?,?,?,NULL,?,?)`)
+      .run(receipt.receiptId, receipt.runId, receipt.runId, receipt.workflowId, receipt.attempt, receipt.result, receipt.confidence, canonicalJsonStringify(receipt), receipt.generatedAt);
+    f.publish();
+    const selected = f.service.read(range);
+    expect(selected.report.completion).toEqual({ readBack: 1, warnings: 0, warningsUnknown: 0 });
+    expect(selected.report.workflows[0]?.completion).toEqual(selected.report.completion);
+    expect(selected.population[0]).toMatchObject({ readback: false, receiptResult: result, warningCount: 0 });
+    expect(f.service.exportSelected(range, selected.snapshot.token).csv).toContain("Read back or operator-confirmed,1");
   });
 
   it("keeps independently confirmed production and test transactions separate from runs", async () => {

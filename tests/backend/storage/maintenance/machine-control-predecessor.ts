@@ -76,10 +76,13 @@ export async function stoppedControlFixture() {
     held.upgrade = upgrade;
     retainedStoppedControlSetupOwners.delete(held);
     return { ...fixture, stateRoot: fixture.profileRoot, path: fixture.databasePath, upgrade, restore,
-      async close() {
-        restore.assertHeld(); upgrade.release();
+      async close(afterRelease?: () => Promise<void>) {
+        restore.assertHeld();
+        upgrade.release();
         assert.throws(() => restore.assertHeld(), /offline-maintenance-unissued/u);
-        restore.release(); await fixture.close();
+        restore.release();
+        try { await afterRelease?.(); }
+        finally { await fixture.close(); }
       } };
   } catch (error) { held.primary = error; throw retainAuthoritySourceClosure([error], { admission: held }); }
 }

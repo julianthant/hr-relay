@@ -12,7 +12,7 @@ const { evaluated, pendingYields, stage } = vi.hoisted(() => {
     },
   };
 });
-vi.mock("../../../src/models/processing/workbooks/reference-fields.js", stage("reference-fields", "CompareReferenceFields"));
+vi.mock("../../../src/models/processing/workbooks/reference-identity.js", stage("reference-identity", "REFERENCE_CHECK_ID"));
 vi.mock("../../../src/models/trust/evidence-classification.js", stage("workflow-registry", "EvidenceFieldClassificationSchema"));
 vi.mock("../../../src/models/trust/evidence-field.js", stage("evidence-field", "EvidenceFieldClassificationSchema"));
 vi.mock("../../../src/models/dashboard/run-detail.js", stage("run-detail", "sectionsForPanelKind"));
@@ -31,7 +31,7 @@ it("evaluates the dashboard graph one stage per task and boots last", async () =
   vi.stubGlobal("MessageChannel", HeldMessageChannel);
   let loaded = false;
   const entry = import("../../../src/dashboard/app/main.js").then(() => { loaded = true; });
-  const order = ["reference-fields", "evidence-field", "run-detail", "client", "dashboard-app", "boot"];
+  const order = ["evidence-field", "run-detail", "client", "dashboard-app"];
   for (const [index, name] of order.entries()) {
     await vi.waitFor(() => assert.equal(pendingYields.length, 1));
     assert.deepEqual(evaluated, order.slice(0, index + 1), `task ${String(index + 1)} evaluates only ${name}`);
@@ -42,5 +42,6 @@ it("evaluates the dashboard graph one stage per task and boots last", async () =
   }
   await entry;
   assert.equal(loaded, true);
-  assert.deepEqual(evaluated, order);
+  assert.deepEqual(evaluated, [...order, "boot"]);
+  assert.equal(pendingYields.length, 0);
 });

@@ -1,10 +1,9 @@
 import type { ReactNode } from "react";
-import { Field, ResultRow, SectionLabel, Skeleton, Table, TBody, TD, TH, THead, TR } from "../../../ds/ui.js";
-import { dsBorder, dsRadius, dsSurface, dsText } from "../../../ds/theme/tokens.js";
+import { Field, ResultRow, Skeleton } from "../../../ds/ui.js";
+import { dsBorder, dsRadius, dsText } from "../../../ds/theme/tokens.js";
 import { useSkeletonWait } from "../../../ds/primitives/skeleton-wait-model.js";
 import { cn } from "../../../lib/class-names.js";
 
-/** A placeholder region: mounted at once with the settled size, invisible until the read has been slow. */
 export function LoadingRegion({ label, children, className }: { label: string; children: ReactNode; className?: string }) {
   const waiting = useSkeletonWait();
   return <div role="status" aria-label={label} aria-busy="true" data-loading-layout className={cn(className, waiting && "invisible")}>{children}</div>;
@@ -27,45 +26,36 @@ export function SettingsRowsSkeleton({ rows = 3, wide = false, presentation = "f
   })}</>;
 }
 
-/** One queue band label, drawn exactly as the loaded queue draws it: caps word, count pill, rule. */
-function QueueBandSkeleton({ label }: { label: string }) {
-  return <div className={cn(dsText.caps, "mx-[var(--ds-space-cozy)] mt-[var(--ds-space-loose)] mb-[var(--ds-space-snug)] flex items-center gap-[var(--ds-space-base)] text-[color:var(--ds-fg-muted)]")}>
-    {label}<Skeleton className="h-[var(--ds-h-xs)] w-6 rounded-full" /><span aria-hidden className="h-px flex-1 bg-[var(--ds-border-subtle)]" />
-  </div>;
+function QueueBandSkeleton() {
+  return <SkeletonText className={cn(dsText.meta, "mx-[var(--ds-space-loose)] mb-[var(--ds-space-tight)] mt-[var(--ds-space-section)] w-20 flex-none")} />;
 }
 
-/** One queue card with the loaded card's padding, title row, optional subline and footer. */
-function QueueCardSkeleton({ subline }: { subline: boolean }) {
-  return <div className="flex items-start gap-[var(--ds-space-base)] px-[var(--ds-space-cozy)] pt-[var(--ds-space-snug)] first:pt-[var(--ds-space-cozy)]">
-    <div className={cn("flex min-w-0 flex-1 flex-col overflow-hidden border", dsRadius.lg, dsBorder.base, dsSurface.card)}>
-      <div className="flex min-w-0 flex-col gap-[var(--ds-space-base)] px-[var(--ds-space-cozy)] pb-[var(--ds-space-cozy)] pt-[var(--ds-space-queue-top)]">
-        <div className="flex min-w-0 items-center gap-x-[var(--ds-space-base)]"><SkeletonText className={cn(dsText.title, "w-1/2 flex-none")} /><Skeleton className="ml-auto h-[var(--ds-h-xs)] w-16" /></div>
-        {subline && <SkeletonText className={cn(dsText.meta, "w-3/4")} />}
+function QueueRowSkeleton({ subline }: { subline: boolean }) {
+  return <div className={cn("mx-[var(--ds-space-cozy)] mb-[var(--ds-space-base)] border", dsRadius.lg, dsBorder.base)}>
+    <div className="flex flex-col gap-[var(--ds-space-tight)] px-[var(--ds-space-cozy)] py-2.5">
+      <div className="flex min-h-5 items-center gap-[var(--ds-space-base)]">
+        <Skeleton className="size-3.5 rounded-full" />
+        <SkeletonText className={cn(dsText.title, "w-1/2 flex-none")} />
+        <SkeletonText className={cn(dsText.meta, "ml-auto w-12 flex-none")} />
       </div>
-      <div className="flex items-center gap-[var(--ds-space-base)] border-t border-[color:var(--ds-border-subtle)] bg-[var(--ds-recess-bg)] px-[var(--ds-space-cozy)] py-[var(--ds-space-tight)]">
-        <div className="flex min-h-[var(--ds-h-sm)] min-w-0 flex-1 items-center gap-[var(--ds-space-base)]"><SkeletonText className={cn(dsText.meta, "w-12 flex-none")} /><SkeletonText className={cn(dsText.meta, "w-20 flex-none")} /><SkeletonText className={cn(dsText.meta, "w-24 flex-none")} /></div>
-        <Skeleton className="size-4" />
-      </div>
+      {subline && <SkeletonText className={cn(dsText.meta, "ml-6 w-3/5")} />}
     </div>
   </div>;
 }
 
-/** The queue while it loads: the loaded queue's bands and cards, no heading of its own. */
 export function QueueSkeleton() {
-  return <section aria-label="Queue" className={cn("flex min-h-0 flex-col overflow-hidden border", dsRadius.lg, dsBorder.base, dsSurface.card)}>
+  return <section aria-label="Queue" className="flex min-h-0 flex-col overflow-hidden">
     <LoadingRegion label="Loading queue" className="min-h-0 flex-1 overflow-hidden pb-3">
-      <QueueBandSkeleton label="Needs you" /><QueueCardSkeleton subline /><QueueCardSkeleton subline={false} />
-      <QueueBandSkeleton label="Active" /><QueueCardSkeleton subline /><QueueCardSkeleton subline={false} />
+      <QueueBandSkeleton /><QueueRowSkeleton subline /><QueueRowSkeleton subline />
+      <QueueBandSkeleton /><QueueRowSkeleton subline /><QueueRowSkeleton subline={false} />
     </LoadingRegion>
   </section>;
 }
 
-/** The loaded feed's padding and box, for log rows drawn outside the feed: it never grows past the panel. */
 export function LogFeedPadding({ children }: { children: ReactNode }) {
   return <div className="min-w-0 flex-1 overflow-hidden px-4 pb-6 pt-5">{children}</div>;
 }
 
-/** The timeline strip's band while the run loads: the loaded strip's height. */
 export function LogTimelineSkeleton() {
   return <div aria-hidden className="shrink-0 border-b border-ui-stroke px-4 py-3"><div className="grid grid-cols-4 gap-1">{Array.from({ length: 4 }, (_, index) => <div key={index}><Skeleton className="h-1.5" /><div className="mt-2"><SkeletonText className="w-2/3 text-caption" /></div></div>)}</div></div>;
 }
@@ -82,31 +72,10 @@ export function LogSkeleton() {
   </LoadingRegion>;
 }
 
-/** The run panel while the queue loads: the loaded panel's header and padded feed. */
 export function RunPanelSkeleton() {
   return <section aria-label="Selected run logs" className="flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden rounded-lg border border-ui-stroke bg-ui-panel">
     <header className="shrink-0 border-b border-ui-stroke bg-ui-table px-4 py-3"><div className="flex min-h-6 min-w-0 items-center"><SkeletonText className="w-60 text-heading" /></div></header>
     <LogTimelineSkeleton />
     <div className="min-h-0 flex-1 overflow-hidden"><LogFeedPadding><LogSkeleton /></LogFeedPadding></div>
   </section>;
-}
-
-export function IntakeSkeleton() {
-  return <LoadingRegion label="Loading intake session" className="flex min-h-0 flex-1 flex-col gap-[var(--ds-space-loose)]">
-    <section className="flex flex-col gap-[var(--ds-space-base)]"><SectionLabel>Source file</SectionLabel>
-      <div className="flex items-center gap-[var(--ds-space-base)]"><Skeleton className="size-5 shrink-0" /><div className="flex flex-1 flex-col"><SkeletonText className="w-1/3 text-control" /><SkeletonText className="w-2/3 text-caption" /></div><Skeleton className="h-6 w-20" /></div>
-      <Field label="Header row" description={<SkeletonText className="w-60" />} className="w-[var(--ds-w-side-panel)] max-w-full"><Skeleton className="h-9" /></Field>
-    </section>
-    <div className="flex min-h-11 items-center gap-6 border-b border-ui-stroke">{["Mapping", "Review", "Manifest", "Rerun diff"].map(label => <span key={label} className="text-control">{label}</span>)}</div>
-    <div aria-hidden className="overflow-x-auto"><Table label="Column mapping loading"><THead><TR><TH>Target field</TH><TH>Bound column</TH><TH>Suggestion</TH></TR></THead>
-      <TBody>{Array.from({ length: 5 }, (_, row) => <TR key={row}><TD className="align-top"><SkeletonText className="w-36 text-body" /><SkeletonText className="mt-1 w-48 text-caption" /></TD><TD className="align-top"><Skeleton className="h-9 w-full" /></TD><TD className="align-top"><SkeletonText className="w-40 text-body" /><SkeletonText className="mt-1 w-48 text-caption" /></TD></TR>)}</TBody>
-    </Table></div>
-  </LoadingRegion>;
-}
-
-export function IntakeOutcomeSkeleton() {
-  return <LoadingRegion label="Loading intake actions" className="sticky bottom-0 flex flex-wrap items-center gap-[var(--ds-space-base)] border-t border-[color:var(--ds-border)] bg-[var(--ds-surface-1)] px-[var(--ds-space-loose)] py-[var(--ds-space-base)]">
-    <div className="flex min-w-0 flex-1 flex-col gap-[var(--ds-space-hair)]"><SkeletonText className={cn(dsText.body, "w-96 max-w-full")} /><SkeletonText className={cn(dsText.meta, "w-80 max-w-full")} /><SkeletonText className={cn(dsText.meta, "w-60 max-w-full")} /></div>
-    <Skeleton className="h-[var(--ds-h-md)] w-20" /><Skeleton className="h-[var(--ds-h-md)] w-24" /><Skeleton className="h-[var(--ds-h-md)] w-16" />
-  </LoadingRegion>;
 }

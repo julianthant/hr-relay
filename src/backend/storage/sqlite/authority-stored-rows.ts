@@ -20,7 +20,7 @@ import { readAppSettings, readSettingsRecordConversion } from "./settings-storag
 import { DEBUG_EVENTS_MIGRATION, debugEventFromRow, predecessorTimelineEventFromRow, timelineEventFromRow } from "./timeline-repository.js";
 import { PredecessorAssistantAppliedEditRowSchema } from "./assistant-applied-edits.js";
 import { WORKBOOK_NO_VERSIONS_SCHEMA_VERSION } from "../../../models/config/authority-schema-versions.js";
-import { validateWorkbookLibrary } from "./workbook-library-repository.js";
+import { validateWorkbookLibrary, type WorkbookCheckScope } from "./workbook-library-repository.js";
 import { RunEvidenceReceiptSchema } from "../../../models/trust/evidence.js";
 import { IsoInstantSchema } from "../../../rules/identity/ids.js";
 import { canonicalJsonStringify } from "../../../rules/validation/canonical-json.js";
@@ -37,7 +37,7 @@ import { ASSISTANT_HISTORY_PAYLOAD_SCHEMA_VERSION, ASSISTANT_PHASE_ONE_SCHEMA_VE
 import { AUTHORITY_RECORD_SCHEMA_REGISTRY } from "./storage-records.js";
 import { assertRunStateFactOwner, runStateFactFromRow } from "./run-state-facts.js";
 import { readIntPragma, CountRowSchema, errorMessage, readMetaRow } from "./authority-connection.js";
-import { authorityIntegrityError } from "./authority-errors.js";
+import { authorityIntegrityError, markStoredRunFailure } from "./authority-errors.js";
 import { type StoredReaders, PREDECESSOR_CUSTODY_READERS, CURRENT_READERS, inspectionRunReader, readTimelineRun, assertTimelineOwner, assertTerminalEvidenceOwner, assertRefreshedReceiptSettlement, authenticateStoredWriteResolution, assertConfirmationPublication, authenticateStoredResolutionAudit } from "./authority-run-evidence.js";
 
 export function unreleasedQuitHoldSql(indexed = false): string { return `held.family='application'
@@ -330,10 +330,10 @@ export function validateAuthorityRecordSchemas(database: DatabaseSync, validateS
 }
 
 export function validateAuthorityFamilies(context: StoredRowContext, workbookPayloads = true, families: ReadonlySet<AuthorityFamily> = ALL_AUTHORITY_FAMILIES,
-  payloadDigests?: ReadonlySet<string>): number {
+  scope?: WorkbookCheckScope): number {
   const { database, expectedSchemaVersion, convertPreferences } = context;
   let validated = 0;
-  if (families.has("workbook") && workbookPayloads && expectedSchemaVersion >= 4) validated += validateWorkbookLibrary(database, { version: expectedSchemaVersion, payloadDigests });
+  if (families.has("workbook") && workbookPayloads && expectedSchemaVersion >= 4) validated += validateWorkbookLibrary(database, { version: expectedSchemaVersion, scope });
   if (families.has("assistant-preference") && expectedSchemaVersion >= ASSISTANT_EFFORT_SCALE_VERSION) createAssistantModelPreferenceRepository({ database, read: work => work(), mutate: () => { throw new Error("assistant-preference-readonly"); } }).get();
   if (families.has("settings")) try{readAppSettings(database, convertPreferences);}catch(error){throw new Error(`authority table settings failed native record validation: ${errorMessage(error)}`,{cause:error});}
   return validated;
@@ -468,7 +468,7 @@ export function validateStoredRow(context: StoredRowContext, table: RowValidated
               throw authorityIntegrityError("command-audit-settlement-mismatch");
           }
         } else throw new Error("native row admission is undefined");
-      } catch (error) { throw new Error(`authority table ${table} failed native record validation: ${errorMessage(error)}`,{cause:error}); }
+      } catch (error) { throw markStoredRunFailure(new Error(`authority table ${table} failed native record validation: ${errorMessage(error)}`, { cause: error }), table, raw); }
 }
 
 type AuthorityFamily = "workbook" | "assistant-preference" | "settings";

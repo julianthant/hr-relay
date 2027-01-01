@@ -7,7 +7,7 @@ import { describe, expect, it } from "vitest";
 import { balance, durationsFromReports, LINUX_NATIVE_FILES, NATIVE_FILES, SERIAL_FILES, SERIAL_STORAGE_FILES, selectCiFiles } from "../../../scripts/test/ci-files.js";
 import { namedNativeRefusal, nativeRunExcludes } from "../../../vitest.config.js";
 
-const linuxNativeReport = [
+const linuxNativeBackendReport = [
   "tests/backend/app/composition/storage-compose.predecessor-logout.integration.test.ts",
   "tests/backend/storage/maintenance/protected-settings-upgrade.integration.test.ts",
   "tests/backend/app/composition/storage-compose.clean-shutdown.integration.test.ts",
@@ -77,7 +77,10 @@ describe("CI file selection", () => {
   it("runs the Linux-passing native files on Ubuntu and keeps serial files off it", () => {
     expect(LINUX_NATIVE_FILES.every(file => NATIVE_FILES.includes(file))).toBe(true);
     expect(LINUX_NATIVE_FILES.some(file => SERIAL_FILES.includes(file) || SERIAL_STORAGE_FILES.includes(file))).toBe(false);
-    expect([...LINUX_NATIVE_FILES].sort()).toEqual([...linuxNativeReport].sort());
+    const forcedStop = "tests/electron/forced-stop.integration.test.ts";
+    expect([...LINUX_NATIVE_FILES].sort()).toEqual([...linuxNativeBackendReport, forcedStop].sort());
+    expect(run(integration, "integration", "ubuntu", 3)).toContain(forcedStop);
+    expect(run(integration, "integration", "native", 5)).toContain(forcedStop);
     expect(run(integration, "integration", "native", 5)).toContain("tests/backend/storage/maintenance/protected-settings-upgrade.integration.test.ts");
   });
 

@@ -114,43 +114,31 @@ function proofContract() {
 }
 
 function parkedActions(PARKED_WRITE_TARGET: ReturnType<typeof parkedIntent>["PARKED_WRITE_TARGET"]) {
+  const recheck = {
+    key: "recheck-write", label: "Check again", detail: "Files nothing.", intent: "warning", icon: "resolve",
+    placement: ["banner", "footer"], kind: "command", command: "recheck-write", expectedVersion: PARKED_WRITE_REVISION,
+    confirm: { title: "Check the target system again", body: "Reads ucpath; submits nothing.", confirmLabel: "Check again", tone: "neutral" },
+    writeTarget: PARKED_WRITE_TARGET,
+  } as const;
   return [
-      {
-        key: "recheck-write",
-        label: "Check again",
-        detail: "Files nothing.",
-        intent: "warning",
-        icon: "resolve",
-        placement: ["banner", "footer"],
-        kind: "command",
-        command: "recheck-write",
-        expectedVersion: PARKED_WRITE_REVISION,
-        confirm: {
-          title: "Check the target system again",
-          body: "Reads ucpath; submits nothing.",
-          confirmLabel: "Check again",
-          tone: "neutral",
-        },
-        writeTarget: PARKED_WRITE_TARGET,
-      },
-      {
-        key: "resolve-write-absent",
-        label: "I confirmed it is NOT there",
-        detail: "Relay checks the system before filing again.",
-        intent: "primary",
-        icon: "resolve",
-        placement: ["banner", "footer"],
-        kind: "command",
-        command: "resolve-write-absent",
-        expectedVersion: PARKED_WRITE_REVISION,
-        confirm: {
-          title: "Confirm the transaction is absent",
-          body: `Relay reads ${PARKED_WRITE_SYSTEM} again and files only if the write is absent.`,
-          confirmLabel: "It is not there",
-          tone: "destructive",
-        },
-        writeTarget: PARKED_WRITE_TARGET,
-      },
+    recheck,
+    { ...recheck, key: "confirm-write-saved", label: "Saved", detail: "Saved leaves the save unresolved",
+      placement: ["review"], confirmsSaved: true,
+      confirm: { title: "Confirm the write saved", body: "Submits nothing. Saved leaves the save unresolved",
+        confirmLabel: "It saved", tone: "neutral" },
+    },
+    { ...recheck, key: "resolve-write-absent", label: "I confirmed it is NOT there", detail: "Relay checks the system before filing again.",
+      intent: "primary", command: "resolve-write-absent",
+      confirm: { title: "Confirm the transaction is absent", body: `Relay reads ${PARKED_WRITE_SYSTEM} again and files only if the write is absent.`,
+        confirmLabel: "It is not there", tone: "destructive" },
+    },
+    { key: "fail-read-back", label: "Mark as failed", intent: "destructive", icon: "resolve", placement: ["review"], kind: "command",
+      command: "fail-read-back", expectedVersion: PARKED_WRITE_REVISION,
+      confirm: { title: "Mark the run as failed",
+        body: "Ends the run as failed. Relay cannot save this record again, so finish it in the target system.",
+        confirmLabel: "Mark as failed", tone: "destructive" },
+      writeTarget: PARKED_WRITE_TARGET,
+    },
   ] as const;
 }
 

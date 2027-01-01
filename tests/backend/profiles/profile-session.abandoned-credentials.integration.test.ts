@@ -1,3 +1,4 @@
+import { composeHistoricalRuntime } from "../../support/helpers/backend/historical-runtime.js";
 import assert from "node:assert/strict";
 import { generateKeyPairSync, randomBytes, randomUUID } from "node:crypto";
 import nativeFs, { copyFileSync, existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
@@ -8,7 +9,6 @@ import { it, onTestFinished, vi } from "vitest";
 import { z } from "zod";
 import { createDuoCredentialStore } from "../../../src/backend/storage/configuration/duo-credential-store.js";
 import { acquireEntrypointAdmission } from "../../../src/backend/storage/admission/bootstrap-admission.js";
-import { composeProfileRuntime } from "../../../src/backend/app/composition/profile-runtime.js";
 import { initializeRegisteredPersonStores } from "../../../src/backend/app/composition/startup-person-stores.js";
 import { CanonicalCredentialHeadSchema } from "../../../src/backend/storage/configuration/canonical-credential-store.js";
 import { rebuildRuntimeIsolation } from "../../../src/backend/app/config/runtime-isolation.js";
@@ -23,7 +23,7 @@ async function fixture() {
   const lifetime = await runtimeLifetimeLock();
   const machine = acquireEntrypointAdmission(root, "exclusive", lifetime);
   mkdirSync(join(root, rebuildRuntimeIsolation.processLockRoot), { recursive: true, mode: 0o700 });
-  const profile = composeProfileRuntime({ admission: machine, hostFacts: { primaryDisplay: null }, clock: systemClock,
+  const profile = composeHistoricalRuntime({ admission: machine, hostFacts: { primaryDisplay: null }, clock: systemClock,
     onboardingDuo: syntheticOnboardingDuo() });
   let stopped = false;
   const stop = async () => {
@@ -31,7 +31,7 @@ async function fixture() {
     await profile.logout.close(); machine.release(); await lifetime.close(); stopped = true;
   };
   onTestFinished(async () => { await stop(); rmSync(root, { recursive: true }); });
-  const draft = profile.storage.session.signUp(withFixtureUcpath({ email: "abandoned-fixture@ucsd.edu", firstName: "Synthetic", lastName: "Operator",
+  const draft = profile.historical.signUp(withFixtureUcpath({ email: "abandoned-fixture@ucsd.edu", firstName: "Synthetic", lastName: "Operator",
     password: "synthetic-disposable-password", createdAt: systemClock.now().toISOString() }));
   assert.equal(draft.state, "onboarding");
   if (draft.state !== "onboarding") throw new Error("synthetic draft required");

@@ -1,14 +1,14 @@
 import { readStoredGateRecords, readStoredRunWorkflow } from "./stored-run-read.js";
 import { runDetailDecisions } from "../decisions/decision-answer.js";
-import { availableSections } from "./run-detail/availability.js";
+import { availableSections, cancelledLogsIntent } from "./run-detail/availability.js";
 import { serveRunProjection, type ServedRunProjection } from "../projections/served-run-projection.js";
 import { buildRunGate } from "./run-detail/gate-park.js";
 import { readRunCaptureAvailability } from "./run-captures.js";
 import { childRunControls } from "./emergency-contact-filing-presentation.js";
-import { endedUnfinished, hostedOcrRun, offeredOcrReview } from "./ocr-record-members.js";
+import { offeredOcrReview } from "./ocr-record-members.js";
 import { RunDetailWireSchema, type RunDetailWire, type RunCaptureAvailabilityWire } from "../../../models/dashboard/run-detail.js";
 import type { RunCheckpointRecord } from "../../../models/workflow/checkpoint.js";
-import type { SubjectCheckpointSource } from "../projections/run-subject-title.js";
+import { checkpointPresentation } from "../projections/run-state-presentation.js";
 import type { RunRecord } from "../../../models/run/record.js";
 import { deriveRunStatus, panelKindOf } from "../../../rules/runs/run-status.js";
 import type { RunDetailQueryDeps } from "./run-detail-types.js";
@@ -21,7 +21,7 @@ import { readPanel } from "./run-detail-reads.js";
 export { readRunAttemptHistoryBody } from "./run-detail/read-lane.js";
 export { availableSections } from "./run-detail/availability.js";
 export { buildRunSection, readRunSection } from "./run-sections.js";
-export { resolveGateArmAnswer, resolveIdentityGateAnswer } from "./run-detail/gate-park.js";
+export { resolveGateArmAnswer, resolveIdentityGateAnswer, resolveSavedWriteAnswer } from "./run-detail/gate-park.js";
 export type { RunLogScanEntry, RunNoteScanEntry, RunNoteScanCache } from "./run-logs.js";
 export type {
   RunDetailTrustDeps,
@@ -36,22 +36,7 @@ function checkpointSource(deps: RunDetailQueryDeps, authority: RunRecord, runId:
   let retainedCheckpoints: readonly RunCheckpointRecord[] | undefined;
   const readCheckpoints = () => retainedCheckpoints ??= workflowAvailable
     ? deps.authority.listCheckpoints(authority.envelope.workflow, authority.envelope.itemId, runId) : [];
-  let latestByNode: Map<string, RunCheckpointRecord> | undefined;
-  const checkpoints: SubjectCheckpointSource = {
-    latestCheckpoint: (_workflowId, _itemId, nodeId) => {
-      if (latestByNode === undefined) {
-        latestByNode = new Map();
-        for (const checkpoint of readCheckpoints()) {
-          const latest = latestByNode.get(checkpoint.nodeId);
-          if (latest === undefined || checkpoint.attempt > latest.attempt
-            || checkpoint.attempt === latest.attempt && checkpoint.claimGeneration > latest.claimGeneration) {
-            latestByNode.set(checkpoint.nodeId, checkpoint);
-          }
-        }
-      }
-      return latestByNode.get(nodeId);
-    },
-  };
+  const checkpoints = checkpointPresentation(readCheckpoints);
   return { readCheckpoints, checkpoints };
 }
 
@@ -59,15 +44,16 @@ export type DetailFacts = ReturnType<typeof detailFacts>;
 
 function detailFacts(deps: RunDetailQueryDeps, runId: string) {
   const { row, authority } = requireCanonicalRun(deps, runId);
-  const delegationWait = deps.authority.delegationWait?.(runId);
+  const delegationWait = deps.authority.delegationWait?.(runId, "timeline");
   const status = deriveRunStatus({ ...authority, delegationWait });
+  const displayStatus = delegationWait?.consumedHandoff === true ? "queued" : status;
   const storedWorkflow = readStoredRunWorkflow(deps, authority);
   const workflowAvailable = storedWorkflow.state === "registered";
   const descriptorView = workflowAvailable ? deps.descriptors.resolve(authority.envelope.workflow) : undefined;
   const { readCheckpoints, checkpoints } = checkpointSource(deps, authority, runId, workflowAvailable);
   const timelineFacts = readDetailTimeline({ deps, authority, row, descriptorView,
     evidence: { listCheckpoints: readCheckpoints, listGateResults: () => readStoredGateRecords(deps, authority, storedWorkflow) } });
-  return { deps, runId, row, authority, delegationWait, status, storedWorkflow, workflowAvailable, descriptorView,
+  return { deps, runId, row, authority, delegationWait, status, displayStatus, storedWorkflow, workflowAvailable, descriptorView,
     checkpoints, readCheckpoints, ...timelineFacts };
 }
 
@@ -75,11 +61,8 @@ function reviewControls(facts: DetailFacts) {
   const { deps, runId, authority, workflowAvailable, descriptorView, status } = facts;
   const { canonical } = deps;
   const { lifecycle } = authority;
-  const review = !workflowAvailable || canonical === undefined ? undefined : canonical.database.withAuthorityReadSnapshot(() => {
-    const ocr = authority.envelope.workflow === "ocr" ? authority : hostedOcrRun(canonical.database.authority, authority);
-    return ocr === undefined || endedUnfinished(authority) ? undefined : offeredOcrReview(canonical.database.authority, canonical.reader, ocr,
-      id => canonical.descriptors.resolve(id));
-  });
+  const review = !workflowAvailable || canonical === undefined ? undefined : canonical.database.withAuthorityReadSnapshot(() =>
+    offeredOcrReview(canonical.database.authority, canonical.reader, authority, id => canonical.descriptors.resolve(id)));
   const reviewAvailable = review !== undefined;
   const { filingAttempts, retryAvailable } = childRunControls(descriptorView === undefined ? undefined : canonical, authority);
   const childRetry = retryAvailable ? {
@@ -112,8 +95,12 @@ export function buildRunDetail(
   runId: string,
   captures?: RunCaptureAvailabilityWire,
 ): ServedRunProjection<RunDetailWire> {
-  const facts = detailFacts(deps, runId);
-  const { row, authority, workflowAvailable } = facts;
+  const read = () => projectRunDetail(detailFacts(deps, runId), captures);
+  return deps.canonical === undefined ? read() : deps.canonical.database.withAuthorityReadSnapshot(read);
+}
+
+function projectRunDetail(facts: DetailFacts, captures?: RunCaptureAvailabilityWire): ServedRunProjection<RunDetailWire> {
+  const { deps, runId, row, authority, workflowAvailable } = facts;
   const omittedSteps = [...new Set(
     (authority.envelope.stepOmissions ?? []).map((entry) => String(entry.step)),
   )].sort();
@@ -136,11 +123,10 @@ export function buildRunDetail(
     context: detailContext(facts),
     ...(captures === undefined ? {} : { captures }),
     ...(omittedSteps.length === 0 ? {} : { omittedSteps }),
-    availableSections: availableSections(workflowAvailable, authority, deps.trust, { captures, review: reviewAvailable }),
+    availableSections: availableSections(workflowAvailable, authority, deps.trust, { captures, review: reviewAvailable, cancelled: cancelledLogsIntent(deps, authority) !== undefined }),
   }, authority, id => deps.authority.getRun(id));
 }
 
-export { runLevelDecision } from "./run-detail-content.js";
 
 export async function readRunDetailBody(deps: RunDetailQueryDeps, runId: string, signal?: AbortSignal, tab?: string): Promise<string> {
   const captures = await readRunCaptureAvailability(deps, runId, signal);

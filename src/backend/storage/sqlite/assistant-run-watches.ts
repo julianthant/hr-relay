@@ -12,16 +12,19 @@ const WatchSnapshotSchema = z.strictObject({ workflow: WorkflowIdSchema, runNumb
 const WatchParkSchema = WatchSnapshotSchema.extend({ at: IsoInstantSchema, outcome: z.literal("parked") });
 export type RunWatchObservation = z.infer<typeof WatchSnapshotSchema> & Readonly<{ id: string; conversationId: string; runId: string;
   version: number; at: string; state: AssistantRunWatchEvent["state"] }>;
+const LinkedRunStateSchema = z.strictObject({ conversationId: z.uuid(), runId: RunIdSchema, state: z.string().min(1),
+  watching: z.literal([0, 1]) });
+type LinkedRunState = z.infer<typeof LinkedRunStateSchema>;
 export interface RunWatchStore {
   runIdByNumber(number: number): string | undefined;
   change(input: Readonly<{ conversationId: string; scope: RunWatchScope; at: string; action: "add" | "remove";
     members: readonly Readonly<{ runId: string; version: number; park: z.input<typeof WatchParkSchema> | null }>[] }>): void;
   pending(now: string): readonly RunWatchObservation[];
   delivered(event: AssistantRunWatchEvent): void;
+  runStates(now: string): readonly LinkedRunState[];
   view(now: string): Readonly<{ events: readonly AssistantRunWatchEvent[]; needsYou: number }>;
 }
 
-// A start's audit version anchors the automatic watch to the run it actually created.
 const sources = `SELECT conversation_id, run_id, cycle, run_version FROM assistant_run_watches WHERE event_json IS NULL
   UNION ALL
   SELECT claims.conversation_id, json_extract(v.value,'$.target.runId'), 0, json_extract(v.value,'$.after')
@@ -77,7 +80,6 @@ export const ASSISTANT_RUN_WATCHES_STATEMENTS = Object.freeze([
       AND NEW.id=OLD.id AND NEW.conversation_id=OLD.conversation_id AND NEW.kind=OLD.kind AND NEW.target_id=OLD.target_id
       AND NEW.run_id=OLD.run_id AND NEW.at=OLD.at AND NEW.cycle=OLD.cycle AND NEW.run_version=OLD.run_version)
     BEGIN SELECT RAISE(ABORT,'assistant-run-watch-immutable'); END`,
-  // The run and its observation commit together, including writes from worker processes.
   `CREATE TRIGGER assistant_run_watches_observe AFTER UPDATE OF state ON runs
     WHEN NEW.state<>OLD.state AND NEW.state IN ${observableStates} BEGIN
     ${insertObservations("NEW", "", "s.run_id=NEW.id AND c.expires_at>NEW.updated_at")};
@@ -110,7 +112,7 @@ interface Ports {
   mutate<T>(table: typeof ASSISTANT_RUN_WATCHES_TABLE, work: () => Readonly<{ result: T; changes: number }>): T;
 }
 
-const WatchCount = z.strictObject({ count: z.number().int().nonnegative() });
+const PARKED_STATES: ReadonlySet<string> = new Set(["parked-gate", "parked-write"]);
 
 export function createAssistantRunWatchRepository(ports: Ports): RunWatchStore {
   const { database } = ports;
@@ -119,6 +121,10 @@ export function createAssistantRunWatchRepository(ports: Ports): RunWatchStore {
     JOIN assistant_conversations c ON c.id=w.conversation_id WHERE c.profile_id=? AND c.expires_at>?
       AND w.event_json IS NOT NULL AND w.message_id IS ${delivery === "pending" ? "NULL" : "NOT NULL"}
     ORDER BY w.run_version,w.id`).all(ports.profileId(), now).map(raw => AssistantRunWatchRowSchema.parse(raw));
+  const runStates = (now: string) => database.prepare(`SELECT DISTINCT s.conversation_id AS conversationId, s.run_id AS runId, r.state AS state, ${openCycle} AS watching
+    FROM (${sources}) s JOIN assistant_conversations c ON c.id=s.conversation_id JOIN runs r ON r.id=s.run_id
+    WHERE c.profile_id=? AND c.expires_at>? ORDER BY s.conversation_id,s.run_id,watching`)
+    .all(ports.profileId(), now).map(row => LinkedRunStateSchema.parse(row));
   return Object.freeze<RunWatchStore>({
     runIdByNumber: number => ports.read(() => {
       const rows = database.prepare("SELECT id FROM runs WHERE run_number=? LIMIT 2").all(number);
@@ -165,12 +171,10 @@ export function createAssistantRunWatchRepository(ports: Ports): RunWatchStore {
         return { result: undefined, changes };
       });
     },
+    runStates: now => ports.read(() => runStates(now)),
     view: now => ports.read(() => ({ events: events(now, "delivered").map(row => {
       if (row.event === null) throw new Error("assistant-run-watch-event-missing");
       return row.event;
-    }), needsYou: WatchCount.parse(database.prepare(`SELECT count(DISTINCT s.run_id) AS count FROM (${sources}) s
-      JOIN assistant_conversations c ON c.id=s.conversation_id JOIN runs r ON r.id=s.run_id
-      WHERE c.profile_id=? AND c.expires_at>? AND r.state IN ('parked-gate','parked-write') AND ${openCycle}`)
-      .get(ports.profileId(), now)).count })),
+    }), needsYou: new Set(runStates(now).filter(({ state, watching }) => watching === 1 && PARKED_STATES.has(state)).map(({ runId }) => runId)).size })),
   });
 }

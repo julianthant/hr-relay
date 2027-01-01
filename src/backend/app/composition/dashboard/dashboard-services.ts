@@ -22,7 +22,6 @@ import { createWorkbookLibraryService } from "../../../workbooks/workbook-librar
 
 import { createAssistantSessionRead } from "./queue.js";
 import { composeDataQueries } from "./data.js";
-import { composeIntake } from "./intake.js";
 import { composeNotificationRoutes, createHistoryNotificationTarget, notificationDescriptors } from "./notification-wiring.js";
 import type { composeShell } from "./shell.js";
 import type { CommandDashboard } from "./dashboard-commands.js";
@@ -93,7 +92,8 @@ function proposalGuard(ctx: CommandDashboard) {
 function dashboardQueries(ctx: CommandDashboard) {
   const { history, reader, clock, assertCurrent, notificationObserver, notificationReads, readLanes, debugEvents, runDetailDeps, samples, database, lifecycle, artifacts, artifactReader } = ctx;
   const notificationTarget = createHistoryNotificationTarget(history, reader, notificationDescriptors);
-  const notifications = composeNotificationRoutes({ database: history, clock, lifecycle: reader, descriptors: notificationDescriptors, assertCurrent, notificationObserver, notificationTarget, notificationReads, readLanes,
+  const notifications = composeNotificationRoutes({ database: history, clock, lifecycle: reader, descriptors: notificationDescriptors, notificationObserver,
+    notificationTarget, notificationReads, readLanes,
     reportListReadFailure: () => { emitOptionalDiagnostic(() => debugEvents.emit({ category: "sse", phase: "failed",
       correlationId: randomUUID(), area: "notification-list", reason: "poll-read-failed" })); } });
   const nativeDataQueries = composeDataQueries(runDetailDeps);
@@ -117,7 +117,7 @@ function serveAssistant(ctx: Queries, links: Links) {
   const assistantActivity = createAssistantActivityQuery({ database, clock, assertCurrent,
     workflowLabel: workflowId => readableDescriptors.resolve(workflowId)?.label });
   const composedAssistant: ReturnType<typeof composeAssistant> = composeAssistant({ database, workbooks: links.workbooks, executeEditCommand: command => commands.execute(command),
-    crossCheck: { workbooks: links.workbooks, cancel: command => commands.submit(command) },
+    crossCheck: { workbooks: links.workbooks, cancel: command => commands.submit(command), filingRuns: lifecycle },
     chainStore: database.authority.assistantChains,
     watchStore: database.authority.assistantRunWatches,
     onRunChange: (runId, listener) => projection.onChange(change => {
@@ -142,10 +142,9 @@ function serveAssistant(ctx: Queries, links: Links) {
 }
 
 export function dashboardServices(ctx: CommandDashboard, search: Links["search"]) {
-  const { database, artifacts, intakeParser, intakeProjections, descriptors, clock, ids, admission, acquireLogin, assertCurrent, debugEvents, profile, startupCleanups, requiredClosure, selected, protectedSecrets, context, selectedModelEpoch } = ctx;
+  const { database, clock, admission, acquireLogin, assertCurrent, debugEvents, profile, startupCleanups, requiredClosure, selected, protectedSecrets, context, selectedModelEpoch } = ctx;
   const queries = dashboardQueries(ctx);
   const { composedAssistant, assistant } = serveAssistant({ ...ctx, ...queries }, { workbooks: () => workbookLibrary, search });
-  const intake = composeIntake({ database, artifacts, parser: intakeParser, projections: intakeProjections, descriptors, clock, ids });
   const workbookCommands = createCommandBrowserManager({ admission, acquireLogin, leases: database.authority.duoCeremonyLeases,
     clock, scheduler: createTimeoutDeadlineScheduler(clock), recordEvidence: () => {
       assertCurrent();
@@ -176,6 +175,6 @@ export function dashboardServices(ctx: CommandDashboard, search: Links["search"]
     "workbook_library", "workbook_library_state", "workbook_payloads",
     "workbook_types", "workflow_workbook_selections",
   ]);
-  return { ...queries, composedAssistant, assistant, intake, workbookLibrary, workbookReadPosition };
+  return { ...queries, composedAssistant, assistant, workbookLibrary, workbookReadPosition };
 }
 export type DashboardServices = CommandDashboard & ReturnType<typeof dashboardServices>;

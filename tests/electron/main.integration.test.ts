@@ -14,9 +14,7 @@ const ORIGIN = /^http:\/\/127\.0\.0\.1:3941\//u;
 const QUESTION = "relay-test-quit-question:";
 
 let root: string;
-// The shell copy and private backend bundle every launch runs: the real shell would start the shared dist/backend on the real workspace.
 let checkout: Awaited<ReturnType<typeof electronCheckout>>;
-// The launched processes, kept apart from the apps because Playwright drops an app's process once it closes.
 let opened: ChildProcess[];
 const questions = new WeakMap<ElectronApplication, string[]>();
 
@@ -77,22 +75,18 @@ async function dashboard(app: ElectronApplication): Promise<Page> {
   assert.ok(existsSync(join(root, "Relay-staging", ".tracker")), "the backend must run on the disposable workspace");
   return page;
 }
-
-/** Answers the quit dialog at Electron's dialog module and prints each question it was asked. */
 async function answerQuitDialog(app: ElectronApplication, button: "Quit" | "Cancel"): Promise<void> {
   await app.evaluate(({ dialog }, { answer, marker }) => {
     dialog.showMessageBox = (async (_window: unknown, options: Electron.MessageBoxOptions) => {
-      process.stdout.write(`${marker}${options.message}\n`);
+      process.stdout.write(`${marker}${String(options.detail)}\n`);
       return { response: options.buttons?.indexOf(answer) ?? -1, checkboxChecked: false };
     }) as typeof dialog.showMessageBox;
   }, { answer: button, marker: QUESTION });
 }
-
-/** Holds the quit dialog open until answerHeldDialog, printing its question. */
 async function holdQuitDialog(app: ElectronApplication): Promise<void> {
   await app.evaluate(({ dialog }, marker) => {
     dialog.showMessageBox = (async (_window: unknown, options: Electron.MessageBoxOptions) => {
-      process.stdout.write(`${marker}${options.message}\n`);
+      process.stdout.write(`${marker}${String(options.detail)}\n`);
       const answer = await new Promise<string>(resolve => { Object.assign(globalThis, { relayAnswerHeldDialog: resolve }); });
       return { response: options.buttons?.indexOf(answer) ?? -1, checkboxChecked: false };
     }) as typeof dialog.showMessageBox;
@@ -106,8 +100,6 @@ async function answerHeldDialog(app: ElectronApplication, button: "Quit" | "Canc
 function command(pid: number): string {
   return execFileSync("ps", ["-o", "command=", "-p", String(pid)], { encoding: "utf8" }).trim();
 }
-
-/** Quits, answering Quit, and returns the questions the shell asked over the app's life. */
 async function quitWithoutOrphans(app: ElectronApplication, backend: boolean): Promise<string[]> {
   const main = app.process().pid;
   assert.ok(main !== undefined);
@@ -120,8 +112,6 @@ async function quitWithoutOrphans(app: ElectronApplication, backend: boolean): P
   await vi.waitFor(() => { assert.deepEqual([main, ...tree].filter(alive), []); }, { timeout: scaledMs(30_000) });
   return questions.get(app) ?? [];
 }
-
-// Drives the real Electron shell on the staging profile ports over a disposable signed-out workspace.
 describe.skipIf(process.platform !== "darwin")("Electron shell", { timeout: scaledMs(300_000) }, () => {
   beforeAll(async () => { checkout = await electronCheckout(); }, scaledMs(120_000));
   afterAll(() => { rmSync(checkout.root, { recursive: true, force: true }); });
@@ -156,7 +146,7 @@ describe.skipIf(process.platform !== "darwin")("Electron shell", { timeout: scal
     const backend = await backendPid(app);
     await answerQuitDialog(app, "Cancel");
     await app.evaluate(({ app: electron }) => { electron.quit(); });
-    const unconfirmed = "Relay could not confirm that no run is active.";
+    const unconfirmed = "Relay cannot tell if a run is in progress. If one is, it stops after its current step.";
     await vi.waitFor(() => { assert.deepEqual(questions.get(app), [unconfirmed]); });
     await new Promise(resolve => { setTimeout(resolve, 1000); });
     assert.ok(alive(backend));
@@ -222,7 +212,7 @@ describe.skipIf(process.platform !== "darwin")("Electron shell", { timeout: scal
     await page.getByText("The backend did not stop cleanly.").waitFor({ timeout: scaledMs(30_000) });
     await page.getByText(`Boot log: ${join(root, "electron", "backend.log")}`).waitFor();
     assert.equal(app.process().exitCode, null);
-    assert.deepEqual(await quitWithoutOrphans(app, false), ["Relay could not confirm that no run is active."]);
+    assert.deepEqual(await quitWithoutOrphans(app, false), ["Relay cannot tell if a run is in progress. If one is, it stops after its current step."]);
   });
 
   it("asks the unknown-state question when the lifecycle read stalls, then quits on the next Quit", async () => {
@@ -236,7 +226,7 @@ describe.skipIf(process.platform !== "darwin")("Electron shell", { timeout: scal
     });
     await answerQuitDialog(app, "Cancel");
     await app.evaluate(({ app: electron }) => { electron.quit(); });
-    const unconfirmed = "Relay could not confirm that no run is active.";
+    const unconfirmed = "Relay cannot tell if a run is in progress. If one is, it stops after its current step.";
     await vi.waitFor(() => { assert.deepEqual(questions.get(app), [unconfirmed]); }, { timeout: scaledMs(15_000) });
     assert.equal(await app.evaluate(() => (globalThis as unknown as { stalledReads: number }).stalledReads), 1);
     assert.deepEqual(await quitWithoutOrphans(app, true), [unconfirmed, unconfirmed]);

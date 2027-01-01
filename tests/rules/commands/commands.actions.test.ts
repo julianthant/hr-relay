@@ -237,6 +237,13 @@ const actionCases = {
     },
     invalid: { target: emptyNotificationTarget },
   },
+  "notification-read-listed": {
+    valid: {
+      family: "notification",
+      target: { actorId: envelope.requestedBy, members: [notificationMember], matchingCount: 1 },
+    },
+    invalid: { target: emptyNotificationTarget },
+  },
 } satisfies Record<(typeof CommandActionSchema.options)[number], ActionCase>;
 
 describe.each(CommandActionSchema.options)("%s command", (action) => {

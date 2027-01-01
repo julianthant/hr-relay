@@ -1,0 +1,15 @@
+{
+  "storage": {
+    "backend/storage/admission/admission/acquisition.ts": {
+      "backend/storage/admission/admission/predecessor-repair.ts": 1
+    },
+    "backend/storage/admission/admission/predecessor-repair.ts": {
+      "backend/storage/admission/installation-runtime.ts": 1
+    },
+    "backend/storage/admission/installation/control-upgrade-browser-plan.ts": {
+      "backend/storage/admission/admission.ts": 1
+    }
+  },
+  "dashboard": {},
+  "other": {}
+}

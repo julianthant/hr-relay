@@ -60,7 +60,12 @@ export const DuoCredentialRecordSchema = z.strictObject({
 });
 export type DuoCredentialRecord = z.infer<typeof DuoCredentialRecordSchema>;
 
+export const FirstDuoBindingSchema = z.strictObject({
+  operationId: z.uuid(), epoch: z.number().int().safe().positive(), protectedRevision: z.number().int().safe().positive(),
+});
+
 export const DuoReenrolCommitIntentSchema = z.strictObject({
+  first: FirstDuoBindingSchema.extend({ proofDigest: z.string().regex(/^[a-f0-9]{64}$/u) }).optional(),
   commitId: z.uuid(), accountId: z.uuid(), duoRevision: z.number().int().safe().positive(),
   stagedIds: z.array(CredentialIdSchema).min(1).max(1000), retireIds: z.array(CredentialIdSchema).max(1000),
   mac: z.string().regex(/^[a-f0-9]{64}$/u),

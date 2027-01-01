@@ -10,6 +10,8 @@ import { EnvironmentLabel } from "./environment-label.js";
 import { activeTakeover, parseRoute, shellViewOf } from "./navigation/url-state.js";
 import { resolveDateSelection } from "./navigation/date-state-model.js";
 import { systemClock } from "../../rules/time/clock.js";
+import { inMacWindow, MacWindowContext } from "../surfaces/shell/mac-window-model.js";
+import "../surfaces/shell/mac-window.css";
 import "./index.css";
 
 const container = document.getElementById("root");
@@ -66,7 +68,9 @@ hot?.dispose(() => { disposeErrorReports(); });
 createRoot(container).render(
   <StrictMode>
     <DashboardClientProvider client={client}>
-      <EnvironmentLabel><DashboardApp /></EnvironmentLabel>
+      <MacWindowContext.Provider value={inMacWindow(navigator.userAgent)}>
+        <EnvironmentLabel><DashboardApp /></EnvironmentLabel>
+      </MacWindowContext.Provider>
     </DashboardClientProvider>
   </StrictMode>,
 );

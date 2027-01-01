@@ -1,10 +1,13 @@
 import { spawn, spawnSync, type SpawnSyncReturns } from "node:child_process";
 import { lstatSync, type BigIntStats } from "node:fs";
 import { platform } from "node:os";
+import { join } from "node:path";
 import { backup as sqliteBackup, type DatabaseSync } from "node:sqlite";
 import { z } from "zod";
 import { workerBootstrapEnvironment } from "../../../../models/config/secrets.js";
 import type { RuntimeAdmission } from "../../admission/admission.js";
+import type { OfflineMaintenanceOperation } from "../../admission/lifetime-lock.js";
+import { privatePathRejects } from "../../private-path.js";
 import { fileStatus, sameDirectory, type DirectoryIdentity } from "../../file-identity.js";
 import { assertMaintenanceCustodyAvailable } from "../../maintenance/custody-availability.js";
 import { retainAuthoritySourceClosure } from "../../source-closure.js";
@@ -13,7 +16,7 @@ import { optimizeAuthorityPlanner } from "../authority-connection.js";
 import { authoritySourceDatabaseIdentity } from "../database-identity.js";
 import type { AuthorityImageOwner } from "../readonly-authority-snapshot.js";
 import { captureClosingCheckpoint, publishClosingCheckpoint, type StartupOwner } from "./startup-checkpoints.js";
-import { readUpgradePhases } from "./stopped-upgrades.js";
+import { readUpgradePhases, reclaimDatabaseDiagnostics } from "./stopped-upgrades.js";
 import { isWorkerExecutionLost } from "../authority-repositories/write-intent-rows.js";
 import type { SessionReader } from "./session.js";
 
@@ -248,6 +251,22 @@ export function bindNativeClosure(session: SessionReader<"admission" | "admitMut
       session().runSummaryConnection.state.summaries = undefined;
     },
     isOwnerLost: isWorkerExecutionLost,
+  };
+}
+
+export function bindShutdownDiagnostics(
+  session: SessionReader<"admission" | "database" | "path" | "openedFileIdentity" | "assertOpen">,
+) {
+  return (owner: RuntimeAdmission, admission: RuntimeAdmission, operation: OfflineMaintenanceOperation) => {
+    const current = session();
+    const { database, path, openedFileIdentity } = current;
+    admission.checks.assertExclusive();
+    current.assertOpen();
+    const file = fileStatus(path);
+    if (current.admission !== owner || path !== join(admission.stateRoot, "state.db") || database.isTransaction || openedFileIdentity === undefined
+      || !file.isFile() || (file.nlink !== 1 && file.nlink !== 1n) || privatePathRejects(path, file, "owner")
+      || file.dev !== openedFileIdentity.device || file.ino !== openedFileIdentity.inode) throw new Error("profile-shutdown-source-changed");
+    return reclaimDatabaseDiagnostics(database, admission, operation);
   };
 }
 

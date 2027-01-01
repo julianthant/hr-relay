@@ -39,10 +39,10 @@ test.each([
     leaves: [
       ["wire/run-detail-section", "payload.notes[].message"],
       ["wire/stream-envelope", "rows[].value.sections[].payload.notes[].message"],
-      ["wire/stream-envelope", "rows[].value.logs.notes[].message"],
+      ["wire/stream-envelope", "rows[].value.logs.rows[].note.message"],
       ["wire/stream-envelope", "notes[].message"],
       ["wire/run-panel-batch", "[].sections[].payload.notes[].message"],
-      ["wire/run-panel-batch", "[].logs.notes[].message"],
+      ["wire/run-panel-batch", "[].logs.rows[].note.message"],
     ],
   },
   {
@@ -73,7 +73,6 @@ test.each([
     name: "notification target's corrected intake value",
     origin: "captured-hr-value",
     leaves: [
-      ["wire/intake-command-result", "request.payload.correctedValue"],
       ["wire/stream-envelope", "target.request.payload.correctedValue"],
     ],
   },
@@ -86,6 +85,20 @@ test.each([
     const dispositions = SURFACE_LEAF_ORIGINS.filter((entry) => entry.surface === surface && entry.path === path);
     assert.deepEqual(dispositions, [{ surface, path, origin }], key);
   }
+});
+
+test.each([
+  ["wire/stream-envelope", "rows[].value.logs."],
+  ["wire/run-panel-batch", "[].logs."],
+] as const)("keeps every audited note origin on %s log rows", (surface, prefix) => {
+  const source = "payload.notes[].";
+  const notes = SURFACE_LEAF_ORIGINS.filter(entry => entry.surface === "wire/run-detail-section" && entry.path.startsWith(source));
+  assert.ok(notes.length >= 6);
+  for (const { path, origin } of notes) {
+    const target = prefix + "rows[].note." + path.slice(source.length);
+    assert.deepEqual(SURFACE_LEAF_ORIGINS.filter(entry => entry.surface === surface && entry.path === target), [{ surface, path: target, origin }]);
+  }
+  assert.equal(SURFACE_LEAF_ORIGINS.some(entry => entry.surface === surface && entry.path.startsWith(prefix + "notes[]")), false);
 });
 
 test("reports every raw producer assignment when several share one source line", () => {

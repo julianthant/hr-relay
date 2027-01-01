@@ -1,5 +1,38 @@
 import { expect, it } from "vitest";
-import { runCloseInterleavings } from "./interleaving-harness.js";
+import { runCloseInterleavings, walkFinishSteps } from "./interleaving-harness.js";
+
+it("rejects a finish that does not await work", async () => {
+  await expect(walkFinishSteps(["work"], hold => {
+    void hold("work", async () => {})();
+    return async () => {};
+  })).rejects.toThrow("finish settled during work");
+});
+
+it.each([
+  { fault: "skips the last release", calls: ["runtime"], message: "finish settled before profile" },
+  { fault: "reverses release order", calls: ["profile", "runtime"], message: "expected runtime, reached profile" },
+])("rejects a body that $fault", async ({ calls, message }) => {
+  await expect(walkFinishSteps(["runtime", "profile"], hold => {
+    const work = async () => {
+      for (const name of calls) await hold(name, async () => {})();
+    };
+    const finished = work();
+    return () => finished;
+  })).rejects.toThrow(message);
+});
+
+it("rejects a repeated finish that settles while the last release is held", async () => {
+  await expect(walkFinishSteps(["runtime", "profile"], hold => {
+    let releasingProfile = false;
+    const work = async () => {
+      await hold("runtime", async () => {})();
+      releasingProfile = true;
+      await hold("profile", async () => {})();
+    };
+    const finished = work();
+    return () => releasingProfile ? Promise.resolve() : finished;
+  })).rejects.toThrow("finish settled during profile");
+});
 
 it("reports the first dependency where close misses a resource held by an in-flight open", async () => {
   await expect(runCloseInterleavings(hold => {
