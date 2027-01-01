@@ -14,6 +14,7 @@ type ElementTarget = { selector: string; text?: string };
 type Scene = {
   pendingRegion?: string;
   bounds?: { pending: string; settled: string };
+  rows?: readonly { name: string; pending: string; settled: string }[];
   keep?: ElementTarget;
   focus?: string;
   checkSessionBar?: boolean;
@@ -79,6 +80,9 @@ async function startFrames(page: Page, trigger: Awaited<ReturnType<Locator["elem
         at, skeletons: skeletons.length, outside: outside.length,
         outsideRegions: [...new Set(outside.map(element => element.closest('[data-loading-layout], section[aria-label], aside[aria-label]')?.getAttribute('aria-label') ?? 'unnamed'))],
         pendingBounds: rect(find(scene.bounds?.pending)), settledBounds: rect(find(scene.bounds?.settled)),
+        rows: scene.rows?.map(row => ({
+          name: row.name, pending: rect(find(row.pending)), settled: rect(find(row.settled)),
+        })),
         kept: currentFixedElement !== undefined && currentFixedElement === fixedElement,
         focused: scene.focus !== undefined && document.activeElement?.matches(scene.focus) === true,
         sessionText,
@@ -188,14 +192,21 @@ function checkHold(result: Result, scene: Scene, start: number, timing: Timing) 
 }
 
 function checkRegionBounds(samples: Result["frames"], releasedAt: number) {
-  const pending = samples.findLast(frame => frame.skeletons > 0 && frame.at < releasedAt)?.pendingBounds;
-  const loaded = samples.at(-1)?.settledBounds;
-  expect.soft(pending, "pending region bounds").toBeDefined();
-  expect.soft(loaded, "settled region bounds").toBeDefined();
-  if (pending !== undefined && loaded !== undefined) {
-    for (const key of ["x", "y", "width", "height"] as const) {
-      expect.soft(Math.abs(pending[key] - loaded[key]), `region ${key} within one CSS pixel`).toBeLessThanOrEqual(1);
-    }
+  const held = samples.findLast(frame => frame.skeletons > 0 && frame.at < releasedAt);
+  const settled = samples.at(-1);
+  compareBounds("region", held?.pendingBounds, settled?.settledBounds, ["x", "y", "width", "height"]);
+  held?.rows?.forEach(({ name, pending }, index) => {
+    compareBounds(name, pending, settled?.rows?.[index]?.settled, ["y", "height"]);
+  });
+}
+
+type Bounds = Result["frames"][number]["pendingBounds"];
+function compareBounds(name: string, pending: Bounds, loaded: Bounds, keys: readonly (keyof NonNullable<Bounds>)[]) {
+  expect.soft(pending, `pending ${name} bounds`).toBeDefined();
+  expect.soft(loaded, `settled ${name} bounds`).toBeDefined();
+  if (pending === undefined || loaded === undefined) return;
+  for (const key of keys) {
+    expect.soft(Math.abs(pending[key] - loaded[key]), `${name} ${key} within one CSS pixel`).toBeLessThanOrEqual(1);
   }
 }
 
