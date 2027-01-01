@@ -87,15 +87,24 @@ export function useShellChats(chatsPort: HubChatsPort | undefined, history: Assi
   return [model, assistant] as const;
 }
 
-export function useChatEditing() {
+export function useChatEditing(model: ChatModel, surface: string | undefined) {
   const [editing, setEditing] = useState<readonly [kind: EditKind, id: string, precondition: AssistantEditPrecondition | null]>();
   const [title, setTitle] = useState("");
   const [announcement, setAnnouncement] = useState("");
   const returnFocus = useRef<HTMLElement | null>(null);
+  const scope = useMemo(() => ({ surface, selection: model.selection }), [surface, model.selection]);
+  const pending = useRef<{ scope: typeof scope; trigger: HTMLElement | null } | undefined>(undefined);
+  if (pending.current?.scope !== scope) pending.current = undefined;
   const edit: EditChat = (kind, chat) => {
-    returnFocus.current = document.activeElement instanceof HTMLElement ? document.activeElement : null;
-    setTitle(chat.title);
-    setEditing([kind, chat.id, chat.edit ?? null]);
+    if (surface === undefined || editing !== undefined) return;
+    const trigger = document.activeElement instanceof HTMLElement ? document.activeElement : null;
+    const request = { scope, trigger };
+    pending.current = request;
+    void model.prepareEdit(chat, () => pending.current === request, precondition => {
+      returnFocus.current = request.trigger;
+      setTitle(chat.title);
+      setEditing([kind, chat.id, precondition]);
+    });
   };
   return [[editing, setEditing, title, setTitle, returnFocus] as const, edit, announcement, setAnnouncement] as const;
 }

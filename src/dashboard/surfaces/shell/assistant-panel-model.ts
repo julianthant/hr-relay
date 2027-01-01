@@ -165,7 +165,11 @@ export function useAssistantPanel({ conversationPort, ports, served, onOpenTarge
       onReceived?.();
     };
     const failures: unknown[] = [];
-    await perform(() => sendWork({ value, conversation, served, ports, isCurrent, progress, onReceived: received }), cause => { failures.push(cause); });
+    await perform(async () => {
+      const next = await sendWork({ value, conversation, served, ports, isCurrent, progress, onReceived: received });
+      if (progress.result === 'settled') onReceived?.();
+      return next;
+    }, cause => { failures.push(cause); });
     reportSend({ failure: failures[0], progress, shown: isShown(), current: isCurrent() }, { notSent, notSentClosed, setError, setUnsentFile, draft });
     return progress.result;
   }

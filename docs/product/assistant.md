@@ -72,6 +72,8 @@ dialog, pressing the Open assistant shortcut sets the dialog
 aside while keeping my run and opens the Assistant; closing the Assistant or choosing Back to run
 restores the dialog and focus. Assistant turns continue when I close the panel or hide the window.
 
+Rename and Delete wait for this window to save the chat’s draft before opening the dialog.
+If that save fails, Relay keeps my draft and leaves the dialog closed.
 If I confirm Rename or Delete after the chat changed in another window, Relay reloads Chat History
 and tells me the chat changed. This includes a saved draft or a changed waiting message. I review
 the updated chat and open Rename or Delete again.

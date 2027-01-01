@@ -23,17 +23,24 @@ async function followList(store: HistoryStore): Promise<void> {
   changed(store);
 }
 
-async function flushDraft(store: HistoryStore, id: string, entry: DraftEntry): Promise<void> {
-  entry.inFlight = true;
+async function flushDraft(store: HistoryStore, id: string, entry: DraftEntry): Promise<boolean> {
   try {
     while (entry.next !== undefined) {
       const next = entry.next;
       entry.next = undefined;
-      await write(store, { operation: 'draft', conversationId: id, ...next });
+      const result = await write(store, { operation: 'draft', conversationId: id, ...next });
+      if (result.state !== 'saved' || result.conversationId !== id) throw Error('ASSISTANT_HISTORY_UNSAVED');
     }
-    if (store.notice === ASSISTANT_FAILURES.ASSISTANT_HISTORY_UNSAVED && !store.blocked) flagNotice(store, '');
-  } catch { flagUnsaved(store); }
-  finally { entry.inFlight = false; }
+    entry.state = 'saved';
+    if (store.notice === ASSISTANT_FAILURES.ASSISTANT_HISTORY_UNSAVED && !store.blocked
+      && ![...store.drafts.values()].some(draft => draft.state === 'failed')) flagNotice(store, '');
+    return true;
+  } catch {
+    entry.state = 'failed';
+    entry.next = undefined;
+    flagUnsaved(store);
+    return false;
+  }
 }
 
 function saveDraft(store: HistoryStore, id: string, draft: string, composer: string): void {
@@ -41,10 +48,14 @@ function saveDraft(store: HistoryStore, id: string, draft: string, composer: str
   const conversation = conversations.get(id);
   if (store.readOnlyReason !== undefined || blocked || conversation === undefined || conversation.draft === draft && conversation.composer === composer) return;
   conversations.set(id, { ...conversation, draft, composer });
-  const entry = drafts.get(id) ?? { inFlight: false };
-  entry.next = { draft, composer };
+  const latest = { draft, composer };
+  const saving = drafts.get(id);
+  if (saving?.state === 'saving') {
+    saving.latest = saving.next = latest;
+    return;
+  }
+  const entry: DraftEntry = { latest, next: latest, state: 'saving', drain: Promise.resolve().then(() => flushDraft(store, id, entry)) };
   drafts.set(id, entry);
-  if (!entry.inFlight) void flushDraft(store, id, entry);
 }
 
 function replyIdOf(rows: AssistantM1ConversationWire['messages'], turn: AssistantM1ConversationWire['messages'][number]): string | undefined {

@@ -10,7 +10,13 @@ import { createHistoryWatch } from './assistant-history-watch.js';
 
 export type HistoryClient = Required<Pick<AssistantQueries, 'assistantHistory' | 'assistantConversation' | 'assistantHistoryWrite'>>;
 export type FreshRead = Readonly<{ changes: AssistantChanges | undefined }>;
-export type DraftEntry = { inFlight: boolean; next?: { draft: string; composer: string } };
+type DraftText = Readonly<{ draft: string; composer: string }>;
+export type DraftEntry = {
+  latest: DraftText;
+  next: DraftText | undefined;
+  drain: Promise<boolean>;
+  state: 'saving' | 'saved' | 'failed';
+};
 
 export interface HistoryStore {
   readonly client: HistoryClient;
@@ -74,9 +80,14 @@ export function observe(store: HistoryStore, conversation: AssistantM1Conversati
   const { id, revision } = conversation;
   const known = conversations.get(id);
   if (known !== undefined && (known.revision > revision || (known.turnQueue?.revision ?? 0) > (conversation.turnQueue?.revision ?? 0))) return false;
-  conversations.set(id, known !== undefined && store.drafts.get(id)?.inFlight === true
-    ? { ...conversation, draft: known.draft, composer: known.composer } : conversation);
+  cacheConversation(store, conversation);
   return true;
+}
+
+function cacheConversation(store: HistoryStore, conversation: AssistantM1ConversationWire): void {
+  const draft = store.drafts.get(conversation.id);
+  store.conversations.set(conversation.id, draft?.state === 'saving' || draft?.state === 'failed'
+    ? { ...conversation, ...draft.latest } : conversation);
 }
 
 export const readBounded = <Value>({ signal }: HistoryStore, read: (signal: AbortSignal) => Promise<Value>): Promise<Value> =>
@@ -107,7 +118,7 @@ async function readChats(store: HistoryStore, all: boolean): Promise<void> {
   const loaded = await Promise.all(wanted.map(({ id }) => readBounded(store, current => client.assistantConversation(id, current))));
   signal.throwIfAborted();
   for (const id of conversations.keys()) if (!chats.some(chat => chat.id === id)) conversations.delete(id);
-  for (const conversation of loaded) conversations.set(conversation.id, conversation);
+  for (const conversation of loaded) cacheConversation(store, conversation);
   if (!store.blocked && store.notice === ASSISTANT_FAILURES.ASSISTANT_HISTORY_UNAVAILABLE) store.notice = '';
   changed(store);
 }

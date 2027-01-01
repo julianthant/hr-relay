@@ -6,6 +6,7 @@ export interface HubChat { readonly id: string; readonly title: string; readonly
 export interface HubChatsPort {
   readonly source: "local";
   read(this: void): readonly HubChat[];
+  prepareEdit?(chat: HubChat, automatic?: boolean): Promise<AssistantEditPrecondition>;
   rename(id: string, title: string, edit?: AssistantEditPrecondition | null): Promise<void>;
   remove(id: string, edit?: AssistantEditPrecondition | null): Promise<void>;
   create(): Promise<HubChat>;
@@ -51,31 +52,51 @@ function refusalText(result: Attempt, fallback: string): string {
   if (result.saved) return '';
   return result.cause instanceof Error ? result.cause.message : fallback;
 }
-export function useHubChats(supplied?: HubChatsPort) {
-  const port = useMemo(() => supplied ?? createLocalHubChatsPort(), [supplied]);
-  useSyncExternalStore(port.subscribe ?? noSubscribe, port.version ?? noVersion);
-  const [, setSettled] = useState(0);
-  const chats = port.read();
-  const [openId, setCurrentId] = useState<string | undefined>(() => port.selectedId?.() ?? chats[0]?.id);
-  const currentId = chats.some(chat => chat.id === openId) ? openId : port.selectedId?.() ?? chats[0]?.id;
+function useChatActions(port: HubChatsPort, currentId: string | undefined, setCurrentId: (id: string) => void) {
   const [error, setError] = useState('');
+  const [, setSettled] = useState(0);
+  const selection = useMemo(() => ({ port, currentId }), [port, currentId]);
+  const selected = useRef(selection);
+  selected.current = selection;
+  const prepare = async (chat: HubChat, automatic = false) => port.prepareEdit?.(chat, automatic) ?? chat.edit ?? null;
   const settle = async (work: () => Promise<void>, fallback: string) => {
     const result = await attempt(work);
     setError(refusalText(result, fallback));
     setSettled(count => count + 1);
     return result.saved;
   };
-  return { chats, currentId, error, source: port.source,
+  return { error, selection,
+    prepareEdit: async (chat: HubChat, active: () => boolean, open: (edit: AssistantEditPrecondition | null) => void) => {
+      const result = await attempt(async () => {
+        const edit = await prepare(chat);
+        if (active() && selected.current === selection) open(edit);
+      });
+      if (active() && selected.current === selection) setError(refusalText(result, 'Chat could not be opened for editing.'));
+    },
     select: (id: string) => settle(async () => { await port.select?.(id); setCurrentId(id); }, 'Chat could not be opened.'),
     rename: (id: string, title: string, edit?: AssistantEditPrecondition | null) => settle(() => port.rename(id, title, edit), 'Chat could not be renamed.'),
     nameAutomatically: async (id: string, title: string) => {
-      const result = await attempt(() => port.rename(id, title));
-      if (!result.saved && !changedElsewhere(result)) setError(refusalText(result, 'Chat could not be renamed.'));
-      setSettled(count => count + 1);
+      const chat = port.read().find(row => row.id === id);
+      if (chat?.title !== 'New chat' || currentId !== id) return;
+      const result = await attempt(async () => {
+        const edit = await prepare(chat, true);
+        if (selected.current === selection) await port.rename(id, title, edit ?? undefined);
+      });
+      if (selected.current === selection && !result.saved && !changedElsewhere(result)) setError(refusalText(result, 'Chat could not be renamed.'));
+      if (selected.current === selection) setSettled(count => count + 1);
     },
     remove: (id: string, edit?: AssistantEditPrecondition | null) => settle(() => port.remove(id, edit), 'Chat could not be deleted.'),
     create: () => settle(async () => { const chat = await port.create(); setCurrentId(chat.id); }, 'Chat could not be created.'),
   };
+}
+
+export function useHubChats(supplied?: HubChatsPort) {
+  const port = useMemo(() => supplied ?? createLocalHubChatsPort(), [supplied]);
+  useSyncExternalStore(port.subscribe ?? noSubscribe, port.version ?? noVersion);
+  const chats = port.read();
+  const [openId, setCurrentId] = useState<string | undefined>(() => port.selectedId?.() ?? chats[0]?.id);
+  const currentId = chats.some(chat => chat.id === openId) ? openId : port.selectedId?.() ?? chats[0]?.id;
+  return { chats, currentId, source: port.source, ...useChatActions(port, currentId, setCurrentId) };
 }
 
 export function useHubPanelPosition(inset: number, altKeyOnly = false) {

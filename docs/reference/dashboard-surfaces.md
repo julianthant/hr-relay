@@ -940,9 +940,13 @@ when the panel opens and when the window returns with the panel open or a change
 keeps its own open chat. If that chat was deleted, the window opens the last selected chat. The list
 leaves out a chat whose served expiry has passed. An expired open chat stays until the next list read.
 
-Rename and Delete use the chat ID, revision and opaque edit token from the row that opened the
-dialog. A list refresh keeps those values fixed. A change to the saved draft, composer or waiting
-messages can invalidate the token at the same conversation revision. If the service refuses the
+Rename and Delete wait for the target chat’s local draft saves to settle before opening a dialog.
+If the draft changed, Relay checks the saved chat against the displayed chat before capturing its
+revision and opaque edit token. A failed save leaves the dialog closed. Other chats can still be
+edited. The dialog keeps its captured values through submission. Automatic naming also waits for
+the first send’s composer clear and captures the pair before it attempts the rename once.
+A change to the saved draft, composer or waiting messages can invalidate the token at the same
+conversation revision. If the service refuses the
 edit as stale, the dialog closes and History reloads with a conflict message. The operator must
 reopen the dialog to act on the updated chat.
 
