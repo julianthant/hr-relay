@@ -28,7 +28,7 @@ Paths under `app/`, `state/`, `surfaces/` and `kit/` are relative to `src/dashbo
 | Sessions | `surfaces/sessions/session-panel.tsx`, `surfaces/sessions/sessions-view.tsx` | The served day through `createSessionPreviewPort`; the harness supplies `sessionsSampleHarness` |
 | Settings | `surfaces/settings/settings.tsx` | Typed editor, protected authority, readiness, storage, and local preferences |
 | ChatGPT account | `surfaces/settings/general/chatgpt-account.tsx` | `ChatGptAccountContext` with the served account port |
-| Spreadsheets | `surfaces/spreadsheets/design/sheets-v2.tsx` | Served library, revision-bound mapping saves and explicit setup of missing worksheet bindings through `state/spreadsheet-wiring-adapter.ts`; the mock library lives in `tests/support/fixtures/dashboard/spreadsheet-mock-model.ts` |
+| Spreadsheets | `surfaces/spreadsheets/design/sheets-v2.tsx` | Visibility-bound library reads, revision-bound mapping saves and explicit setup of missing worksheet bindings through `state/spreadsheet-wiring-adapter.ts`; the mock library lives in `tests/support/fixtures/dashboard/spreadsheet-mock-model.ts` |
 | Records | `surfaces/spreadsheets/design/daily-records.tsx` | Read-only workflow records, search and exports through `client/queries/daily-records-queries.ts`; the search text stays in memory and never enters the route |
 | Analytics | `surfaces/activity/activity.tsx`, `surfaces/activity/activity-view.tsx` | AP1 population and selected browse through `state/activity-wiring-adapter.ts`; the harness supplies `useActivitySampleReport` |
 | Explorer | `surfaces/explorer/explorer.tsx`, `surfaces/explorer/explorer-spec-view.tsx` | The served review spec, options and source drawer |
@@ -128,11 +128,11 @@ Today is chosen from its day in the grid. A future or invalid
 date produces Choose a valid date. Date changes clear the served run selection. Live elapsed
 values use `state/served-clock.ts`, calibrated from the bootstrap server instant with monotonic
 browser time. A completed duration uses its terminal bound rather than advancing with now.
-The clock stops while hidden. On return it immediately adds elapsed monotonic time.
-If that timer paused during sleep across midnight, Today can still show yesterday until the
-server answers. When the clock finds itself 5 seconds
-or more apart from the browser's wall time, it reads the server instant again. A failed read keeps the
-old instant and is tried again when the window next becomes visible or gets the focus.
+The clock stops ticking while hidden. On return it immediately adds elapsed monotonic time.
+A gap of at least five seconds between monotonic elapsed time and the wall clock triggers one check of
+the server instant. During the check, Queue and Logs keep their mounted state and wait to show implicit
+Today. Queue shortcuts wait with them, and any open Queue calendar closes. A refusal offers Retry. The next visible focus, return, or restored
+day stream can also retry. An explicitly selected day remains available under its date.
 
 `app/navigation/url-state.ts` is the single public route owner. Top-level coordinates include
 `day`, `run`, `section`, `start`, `explore`, `activity`, and `settings`. `view` serializes
@@ -1091,6 +1091,15 @@ Origin-wide browser preferences are never read or adopted.
 
 ## Spreadsheets
 
+Spreadsheets pauses unfinished list, catalog and preview reads when the window hides. Leaving Settings or choosing
+another workbook cancels the affected reads. On return, the library requests the current selection once if needed.
+A preview can join a workbook that another action is opening. If that action switches workbooks, the preview resumes
+its own read. Import, mapping confirmation and explicit Retry can finish while the window is hidden.
+
+Search, Settings and the Start workbook picker share a catalog read while any of them still needs it. Start and
+Settings also share the compatibility check. After a catalog error, Search keeps old results unavailable until a
+current read succeeds. A retry can satisfy an unfinished compatibility check only if the workbook versions match.
+
 Spreadsheets lists the served library and workflow outputs. The list supports search, tag filters and pinning. An opened workbook shows one row with the search and the worksheet picker above the grid, and a Columns panel beside it. A read-only workbook, including one with formulas or formatting Relay cannot edit, has Columns in that row instead of the panel. For formulas or formatting, the Columns popover states the reason, and the region around the grid describes it to screen readers. With write access, the popover also points to importing the worksheet as a CSV file, which has neither. Mapping edits use revision-bound saves, and eligible worksheets with matching headers can copy a mapping. The view retains the workbook header while serving the opening, loaded or failed grid.
 In the Columns panel, Tab moves from the worksheet to Email, Legal name, Lived name, Employee ID and Transaction Number.
 The panel skips fields outside the current roster, shows each field once and keeps the remaining fields in their served order.
@@ -1279,7 +1288,12 @@ returns to the run list with its search, order and page. Long names truncate and
 reachable. A cut name shows in full on hover, and on keyboard focus for a parent, without covering
 Logs.
 
-The displayed label is Analytics. Its source folder and route IDs are `activity`. Keyboard Retry keeps
+The displayed label is Analytics. Its source folder and route IDs are `activity`. The default report
+waits for the served date after a clock gap. It can then open even while the Queue reconnects.
+Analytics keeps the active search in memory while the date is checked. An explicit range can
+still load and search during the check. While the window is hidden, overlapping day changes can invalidate the report. Analytics
+asks for the latest range and drilldown on return. Closing the page cancels its reads. Reopening
+starts a replacement read for an unfinished selection. Keyboard Retry keeps
 focus in the report results during recovery and returns to Retry on a repeated refusal of the same
 report read. The named results section accepts scripted focus and stays outside the Tab order.
 A same-authority reset keeps the population refusal and Retry mounted. A successful passive read
