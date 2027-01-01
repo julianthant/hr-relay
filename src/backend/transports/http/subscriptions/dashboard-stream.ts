@@ -1,4 +1,4 @@
-import { subscribeModelStream, type ModelStream } from "./stream-model.js";
+import { modelPanelRecovery, subscribeModelStream, type ModelStream } from "./stream-model.js";
 import { onProjectionChange, replayHandoff, subscribePublications, unstampedChange } from "./stream-changes.js";
 import { z } from "zod";
 import { DashboardStreamEnvelopeSchema, type DashboardStreamEnvelope, type NotificationArrival, type NotificationPublicationWire } from "../../../../models/dashboard/subscription.js";
@@ -91,6 +91,7 @@ export class DashboardStreamHub {
       schedule: deps.schedule,
       readDiagnostics: deps.readDiagnostics,
       clock: deps.clock ?? systemClock,
+      ...(deps.modelStream === undefined ? {} : { recoverPanel: modelPanelRecovery(deps.modelStream) }),
       change: position => unstampedChange({ cursor: this.#projection.takeCursor(), position: position ?? this.#projection.position() }),
     };
     this.#runPanels = new StreamRunPanels(deps.runPanels, this.#projection, rows);

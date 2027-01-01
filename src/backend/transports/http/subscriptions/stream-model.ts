@@ -14,6 +14,20 @@ export interface ModelStream extends Pick<DashboardReadLanes, "model" | "onModel
   panel?(id: RunId, body: string, signal: AbortSignal): ReturnType<DashboardStreamRunPanels["read"]>;
 }
 
+export function modelPanelRecovery({ model, panel }: ModelStream): DashboardStreamRunPanels["read"] {
+  return async (id, signal) => {
+    if (model === undefined || panel === undefined || model.position().state === "degraded") throw new DashboardReadModelError();
+    const key = `run-panel:${id}` as const;
+    const cached = model.body(key);
+    if (cached !== undefined) return panel(id, cached.body, signal);
+    const owner = new AbortController();
+    try {
+      const body = await model.open(key, AbortSignal.any([owner.signal, signal]));
+      return await panel(id, body, signal);
+    } finally { owner.abort(); }
+  };
+}
+
 function snapshot(sources: Sources, day: string, view: ViewBody, position: number) {
   const { projection } = sources;
   const { dayJson, facts } = decodeLaneDay(view.body);
@@ -46,10 +60,11 @@ function changed(frame: Live, pin: Pinned | undefined) {
   if (view === undefined) return undefined;
   const seq = view.bodySeq ?? frame.seq;
   if (seq < pin.seq) return undefined;
-  if (pin.processRevision !== undefined && (view.processRevision ?? -1) < pin.processRevision) return undefined;
-  const value = pin.key.startsWith("queue-day:") ? view.processRevision : view.body;
+  const day = pin.key.startsWith("queue-day:");
+  if (day && pin.processRevision !== undefined && (view.processRevision ?? -1) < pin.processRevision) return undefined;
+  const value = day ? view.processRevision : view.body;
   const updated = pin.replayBaseline === true || seq > pin.seq || (pin.value !== undefined && pin.value !== value);
-  if (view.processRevision !== undefined) pin.processRevision = view.processRevision;
+  if (day && view.processRevision !== undefined) pin.processRevision = view.processRevision;
   delete pin.replayBaseline;
   pin.value = value;
   pin.seq = seq;

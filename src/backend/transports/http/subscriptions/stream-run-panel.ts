@@ -22,6 +22,7 @@ export interface StreamRowContext {
   readonly schedule: ((delayMs: number, task: () => void) => () => void) | undefined;
   readonly clock: Pick<Clock, "monotonicMs">;
   readonly readDiagnostics?: StreamReadDiagnostics | undefined;
+  readonly recoverPanel?: DashboardStreamRunPanels["read"];
 }
 
 interface RunPanelProjection {
@@ -54,7 +55,6 @@ function describeRow(error: unknown, describe: typeof failureStatus): { wire: z.
     return { wire: readFailed(), retry: true };
   }
 }
-
 function refusedRow(key: RunId, error: z.infer<typeof WireErrorSchema>): RunPanelRow {
   return { model: "run-panel", key, value: { state: "refused", error } };
 }
@@ -113,11 +113,11 @@ export class StreamRunPanels {
   }
 
   publishRows(runIds: readonly RunId[], position: number): void {
-    const owed = [...this.#context.subscribers].filter(subscriber => subscriber.isOpen
+    const owed = [...this.#context.subscribers].filter(subscriber => subscriber.isOpen && !subscriber.rebuilding
       && subscriber.run !== undefined && runIds.includes(subscriber.run));
     if (owed.length === 0) return;
     const change = this.#context.change(position);
-    const readsFor = this.readsFor(owed);
+    const readsFor = this.readsFor(owed, this.#context.recoverPanel);
     for (const subscriber of owed) subscriber.push({ kind: "change", change, rows: [], sync: [], reads: readsFor(subscriber) });
   }
 
