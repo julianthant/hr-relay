@@ -56,8 +56,8 @@ describe("ReadModel", () => {
     const first = new AbortController(), second = new AbortController();
     const issuedFirst = vi.fn(), issuedSecond = vi.fn(), settledSecond = vi.fn();
     publish({ state: "live", seq: 3, views: [row], removed: [], acknowledged: 0 });
-    const opened = readModel.open(key, first.signal, undefined, issuedFirst);
-    const pending = readModel.open(key, second.signal, undefined, issuedSecond).then(settledSecond);
+    const opened = readModel.open(key, first.signal, undefined, { onIssued: issuedFirst });
+    const pending = readModel.open(key, second.signal, undefined, { onIssued: issuedSecond }).then(settledSecond);
     const drained = Promise.allSettled([opened, pending]);
     try {
       expect(issuedFirst.mock.calls).toEqual([[1]]);

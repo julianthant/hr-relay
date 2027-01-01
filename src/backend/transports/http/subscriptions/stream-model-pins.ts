@@ -77,7 +77,7 @@ export function panelFence(owners: TopicOwners["owners"], run: StreamOutbox["run
 }
 
 function openPin(model: ReadModel, pin: Pinned, signal: AbortSignal, queue?: QueueInput) {
-  return model.open(pin.key, signal, queue, request => { pin.openRequest = request; });
+  return model.open(pin.key, signal, queue, { onIssued: request => { pin.openRequest = request; } });
 }
 
 export type OpeningBaseline = { position: number; resumed: boolean; processRevision: number | undefined; panelRevision: number | undefined };
@@ -122,7 +122,7 @@ function refreshView(model: ReadModel, key: ViewKey, owner: StreamOutbox, option
 }): void {
   const controller = new AbortController();
   const signal = AbortSignal.any([controller.signal, owner.monthCountRead.signal]);
-  void model.open(key, signal, options.queue, options.onIssued)
+  void model.open(key, signal, options.queue, { onIssued: options.onIssued })
     .catch((error: unknown) => { if (!signal.aborted) options.fail(owner, error); })
     .finally(() => controller.abort());
 }

@@ -627,7 +627,9 @@ current pinned body. A fresh Queue compares its opening snapshot's worker revisi
 pinned body. New worker facts can advance the Queue and open run panels at the same storage sequence.
 A panel update waits for the frame that acknowledges the refreshed facts. When worker facts advance
 during the opening handoff, the panel takes the first body acknowledged by its new pin. Once a pin
-has its baseline, an unchanged body adds no envelope.
+has its baseline, an unchanged body adds no envelope. Panel recovery checks both the panel position
+and its acknowledged request. If worker facts change while a recovery read waits, that same read
+waits for a body that reflects the newer facts.
 
 A change at or below the held cursor is ignored. A change whose `after` is above the held cursor is
 a gap. Missing baseline, gaps, and invalid row application trigger a resnapshot. A reconnect is

@@ -19,27 +19,20 @@ export interface ModelStream extends Pick<DashboardReadLanes, "model" | "onModel
 
 type PanelFence = ReturnType<typeof panelFence>;
 
-function recoveryBody(model: NonNullable<ModelStream["model"]>, key: ViewKey, fence: PanelFence, opened = 0) {
-  if (fence === undefined && opened === 0) return undefined;
-  const body = model.body(key, Math.max(opened, fence?.request ?? 0));
-  return body !== undefined && body.seq >= (fence?.position ?? 0) ? body : undefined;
-}
-
 export function modelPanelRecovery({ model, panel, runFacts }: ModelStream,
   fenceFor: (run: RunId) => PanelFence): DashboardStreamRunPanels["read"] {
   return async (id, signal) => {
     if (model === undefined || panel === undefined || model.position().state === "degraded") throw new DashboardReadModelError();
     const key = `run-panel:${id}` as const;
-    const cached = recoveryBody(model, key, fenceFor(id));
+    const minimum = () => fenceFor(id);
+    const fence = minimum();
+    const cached = fence === undefined ? undefined : model.body(key, fence);
     if (cached !== undefined) return panel(id, cached.body, signal);
     const owner = new AbortController();
-    let opened: number | undefined;
     try {
       if (runFacts !== undefined) setRunViewFacts(model, runFacts());
-      await model.open(key, AbortSignal.any([owner.signal, signal]), undefined, request => { opened = request; });
-      const body = opened === undefined ? undefined : recoveryBody(model, key, fenceFor(id), opened);
-      if (body === undefined) throw new DashboardReadModelError();
-      return await panel(id, body.body, signal);
+      const body = await model.open(key, AbortSignal.any([owner.signal, signal]), undefined, { minimum });
+      return await panel(id, body, signal);
     } finally { owner.abort(); }
   };
 }

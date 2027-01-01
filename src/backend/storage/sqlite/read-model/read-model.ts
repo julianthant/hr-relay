@@ -10,11 +10,14 @@ interface ModelPosition {
 }
 type ReadyBody = Readonly<Omit<ViewBody, "key" | "pinned" | "bodySeq"> & { generation: number; seq: number }>;
 type CachedBody = Readonly<{ body: string; ready: ReadyBody; acknowledged: number }>;
+type ViewFloor = Readonly<{ request: number; position: number }>;
+type OpenOptions = { onIssued?: ((request: number) => void) | undefined; minimum?: () => ViewFloor | undefined };
+
 export interface ReadModel {
   position(): ModelPosition;
-  body(view: ViewKey, minimumRequest?: number): ReadyBody | undefined;
+  body(view: ViewKey, minimum?: ViewFloor): ReadyBody | undefined;
   whenAt(seq: number, signal: AbortSignal): Promise<void>;
-  open(view: ViewKey, signal: AbortSignal, queue?: QueueInput, onIssued?: (request: number) => void): Promise<string>;
+  open(view: ViewKey, signal: AbortSignal, queue?: QueueInput, options?: OpenOptions): Promise<string>;
 }
 
 const runFacts = new WeakMap<ReadModel, string>();
@@ -26,8 +29,7 @@ export function setRunViewFacts(model: ReadModel, facts: string): void {
 type RequestBody = { readonly kind: "model-tick" } | { readonly kind: "model-release"; readonly key: ViewKey; readonly openId: number }
   | { readonly kind: "model-open"; readonly reopen?: number; readonly key: ViewKey; readonly queue?: QueueInput };
 type Refusals = ReadonlyMap<number, RefusalCause>;
-type OpenObserver = ((request: number) => void) | undefined;
-type HeldOpen = { request: number; readonly onIssued: OpenObserver };
+type HeldOpen = { request: number; readonly onIssued: OpenOptions["onIssued"] };
 interface Host {
   position: ModelPosition;
   degradedBy?: RefusalCause | undefined;
@@ -40,10 +42,11 @@ interface Host {
   readonly send: (request: ModelRequest) => void;
 }
 
-function bodyOf(host: Host, view: ViewKey, minimumRequest = 0): ReadyBody | undefined {
+function bodyOf(host: Host, view: ViewKey, minimum?: ViewFloor, opened = 0): ReadyBody | undefined {
   if (host.position.state !== "live") return undefined;
   const cached = host.bodies.get(view);
-  if (cached === undefined || cached.acknowledged < minimumRequest) return undefined;
+  if (cached === undefined || cached.acknowledged < Math.max(opened, minimum?.request ?? 0)
+    || cached.ready.seq < (minimum?.position ?? 0)) return undefined;
   host.send({ kind: "model-touch", key: view });
   return cached.ready;
 }
@@ -103,9 +106,8 @@ function openRequest(host: Host, key: ViewKey, reopen?: number): RequestBody {
   return { kind: "model-open", key, ...(reopen === undefined ? {} : { reopen }), ...(queue === undefined ? {} : { queue }) };
 }
 
-function openView(host: Host, key: ViewKey, signal: AbortSignal, { queue, onIssued }: {
-  queue: QueueInput | undefined; onIssued: OpenObserver;
-}): Promise<string> {
+function openView(host: Host, key: ViewKey, signal: AbortSignal,
+  { queue, onIssued, minimum }: OpenOptions & { queue: QueueInput | undefined }): Promise<string> {
   if (!signal.aborted && host.position.state !== "degraded") {
     if (queue !== undefined) host.queue = queue;
     const token = host.issued + 1;
@@ -114,7 +116,7 @@ function openView(host: Host, key: ViewKey, signal: AbortSignal, { queue, onIssu
     host.opens.set(key, opens);
     signal.addEventListener("abort", () => { release(host, key, token); }, { once: true });
   }
-  return wait(host, request => bodyOf(host, key, request)?.body, signal, openRequest(host, key));
+  return wait(host, request => bodyOf(host, key, minimum?.(), request)?.body, signal, openRequest(host, key));
 }
 
 function refuseOpens(host: Host, { key, cause }: ViewRefusal, acknowledged: number, refused: Map<number, RefusalCause>): void {
@@ -156,10 +158,10 @@ export function createReadModel(send: (request: ModelRequest) => void, maxBodyBy
     bodies: createModelBodyCache<CachedBody>(maxBodyBytes), pending: new Set(), opens: new Map(), facts: () => runFacts.get(readModel), send };
   const readModel: ReadModel = Object.freeze({
     position: () => host.position,
-    body: (view: ViewKey, minimumRequest?: number) => bodyOf(host, view, minimumRequest),
+    body: (view: ViewKey, minimum?: ViewFloor) => bodyOf(host, view, minimum),
     whenAt: (seq: number, signal: AbortSignal) => wait(host, () => host.position.state === "live" && host.position.seq >= seq ? true : undefined,
       signal, { kind: "model-tick" }).then(() => undefined),
-    open: (key: ViewKey, signal: AbortSignal, queue?: QueueInput, onIssued?: OpenObserver) => openView(host, key, signal, { queue, onIssued }),
+    open: (key: ViewKey, signal: AbortSignal, queue?: QueueInput, options?: OpenOptions) => openView(host, key, signal, { queue, ...options }),
   });
   return { readModel, publish: (frame: ModelFrame) => { publish(host, frame); }, reopen: () => { reopen(host); }, tick: () => { issue(host, { kind: "model-tick" }); } };
 }
