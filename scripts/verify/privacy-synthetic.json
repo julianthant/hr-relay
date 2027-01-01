@@ -141,6 +141,10 @@
       "sha256": "d03f8e503870565735cefa6ebcd76b42fa3861e11e61d70603e40221628e7ed5"
     },
     {
+      "path": "src/dashboard/ds/theme/relay-title.woff2",
+      "sha256": "cd3e2dc3bbafa66868881812749c5fe4ab06a0fad5c0d57660e84feb29dce2c2"
+    },
+    {
       "path": "tests/support/fixtures/documents/synthetic-sample.pdf",
       "sha256": "e1b051ce61d6164f44a8cf16b65c3fb14e3786446e785c9b9d299a680e9c5e23"
     },
@@ -179,6 +183,7 @@
     "src/models/systems/ucpath/read-pending-termination-set.ts",
     "src/models/systems/ucpath/read-transaction-findings.ts",
     "src/models/systems/ucpath/search-person-org.ts",
+    "src/models/systems/ucpath/search-transactions.ts",
     "src/models/systems/ucpath/stage-paypath-work-study.ts",
     "src/models/systems/ucpath/stage-pending-termination-sweep.ts",
     "src/models/systems/ucpath/stage-termination.ts",
@@ -192,6 +197,7 @@
     "src/models/workflows/separations/match-separation-subject.ts",
     "src/models/workflows/separations/verify-identity-approval.ts",
     "src/models/workflows/separations/verify-termination-receipt.ts",
+    "src/models/workflows/ucpath-transaction-lookup/input.ts",
     "src/models/workflows/work-study/input.ts",
     "src/models/workflows/work-study/read-transaction-plan.ts",
     "src/workflows/person-lookup/workflow.ts",
@@ -209,7 +215,9 @@
     "src/workflows/separations/steps/identity-check/identity-check-input.ts",
     "src/workflows/separations/steps/kronos-timecard/kronos-timecard-input.ts",
     "src/workflows/separations/steps/kuali-extraction/kuali-extraction-display.ts",
-    "src/workflows/separations/steps/kuali-finalization/kuali-finalization-input.ts"
+    "src/workflows/separations/steps/kuali-finalization/kuali-finalization-input.ts",
+    "src/models/systems/ucpath/read-transaction-employee.ts",
+    "src/models/workflows/process-eid-row/match-employee.ts"
   ],
   "eid": [
     "01839dc846761db26d645d18cd524ca4e789f0e3ed1f7c55279b60fc6fa73215",
@@ -522,7 +530,6 @@
         "tests/dashboard/surfaces/shell/onboarding-model.duo.test.ts",
         "tests/dashboard/surfaces/shell/onboarding-model.restart.test.ts",
         "tests/dashboard/surfaces/shell/onboarding-model.test.ts",
-        "tests/dashboard/surfaces/shell/onboarding.signup-served.integration.test.ts",
         "tests/dashboard/surfaces/shell/onboarding.test.ts",
         "tests/scripts/profiles/seed-copy.integration.test.ts",
         "tests/support/fixtures/storage/historical-incomplete-profile-fixture.ts",
@@ -844,13 +851,6 @@
     },
     {
       "rule": "account-email",
-      "sha256": "cbb7718f6d5b016767af1fbd50931910a12bad46b4ea1a2c232d91622a4b665b",
-      "paths": [
-        "tests/dashboard/surfaces/shell/onboarding.signup-served.integration.test.ts"
-      ]
-    },
-    {
-      "rule": "account-email",
       "sha256": "cbd02650bb505c28542abaf53466a94682235da605e823f1f5839d0273f2debf",
       "paths": [
         "tests/backend/assistant/references.test.ts"
@@ -1157,7 +1157,8 @@
         "tests/support/fixtures/sign-in-refusal-probes.ts",
         "tests/support/helpers/browser/fake-ucpath-hire-page.ts",
         "tests/support/helpers/browser/fake-ucpath-paypath-page.ts",
-        "tests/support/helpers/browser/session-factory-fixtures.ts"
+        "tests/support/helpers/browser/session-factory-fixtures.ts",
+        "src/backend/systems/ucpath/driver/transaction-employee-operation.ts"
       ]
     },
     {
@@ -1758,6 +1759,36 @@
       "sha256": "08e50f3292e79795426a4d868cba748095ef3ded030826a2ccc3b45f45f6618c",
       "paths": [
         "tests/rules/spreadsheets/reference-rows.test.ts"
+      ]
+    },
+    {
+      "rule": "subject-name",
+      "sha256": "8a8429ddb677089a7d9ec3a6edf954363d62cf583d1de054b43055b447feec1f",
+      "paths": [
+        "tests/backend/workbooks/reference-capture.optional.test.ts"
+      ]
+    },
+    {
+      "rule": "subject-name",
+      "sha256": "073606ede0a83efff1385e2f385e70e42af78aa6e21d7f7372e5d0a6c872e62c",
+      "paths": [
+        "tests/rules/process-eid/name-match.test.ts",
+        "tests/workflows/process-eid/workflow.test.ts"
+      ]
+    },
+    {
+      "rule": "subject-name",
+      "sha256": "040f1b51af85b7727bead7a9e8b2e7218d190f0d14db7870ff236f29592dd8e3",
+      "paths": [
+        "tests/rules/process-eid/name-match.test.ts"
+      ]
+    },
+    {
+      "rule": "subject-name",
+      "sha256": "6b6a0c1069bc734a134ce8e6080413c03d28bab317cac5f0898d3bb677c01fa1",
+      "paths": [
+        "tests/rules/process-eid/roster.test.ts",
+        "tests/support/fixtures/process-eid.ts"
       ]
     }
   ]

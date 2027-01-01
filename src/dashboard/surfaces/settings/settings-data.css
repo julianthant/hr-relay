@@ -1,5 +1,14 @@
 .settings-data-section { min-width: 0; }
 
+.settings-content:has(.settings-pane-path) { container-type: inline-size; }
+.settings-content > .settings-tab-body:has(.settings-pane-path) { container-type: normal; }
+.settings-content .settings-pane-path {
+  position: relative;
+  top: calc(var(--ds-space-loose) - var(--ds-space-page));
+  margin-inline: calc(50% - 50cqi);
+}
+[data-mac-window] .settings-content .settings-pane-path { top: calc(var(--ds-space-loose) - 8px); }
+
 .settings-heading-actions { align-items: center; }
 .settings-heading-actions > .ds-page-heading-actions { margin-left: auto; }
 .settings-takeover .ds-page-heading { display: flex; align-items: center; }
@@ -7,9 +16,7 @@
 .settings-takeover .ds-page-heading-description { margin-top: 0; }
 .settings-heading-select { width: var(--ds-w-body-control-standard); }
 .settings-tab-body .settings-group-heading h2,
-.settings-tab-body .settings-group h3,
-.settings-tab-body h2.text-section,
-.settings-tab-body h3.text-section { font-size: var(--ds-text-title); line-height: var(--ds-lh-title); font-weight: 400; }
+.settings-tab-body .settings-group h3 { font-size: var(--ds-text-title); line-height: var(--ds-lh-title); font-weight: 400; }
 .settings-tab-body .ds-field-label,
 .settings-tab-body .ds-result-row-copy .ds-field-label,
 .settings-tab-body .ds-switch-copy .ds-text-ui,
@@ -18,10 +25,7 @@
 
 .settings-takeover .ds-result-row { align-items: center; }
 .settings-takeover .ds-result-row-side { align-self: center; }
-.settings-data-section table thead th { height: var(--ds-row-head-h); padding-block: 0; }
-.settings-data-section table tbody :is(th, td) { height: var(--ds-row-h-1); padding-block: var(--ds-row-pad-y-1); }
 
-/* The saving spinner is the last item of its own row, inside the card; the row's control makes room while it shows. */
 .settings-takeover [data-settings-path]:has(> .settings-row-saving) { display: flex; flex-wrap: nowrap; align-items: center; gap: var(--ds-space-base); }
 .settings-takeover [data-settings-path]:has(> .settings-row-saving) > :first-child { min-width: 0; flex: 1; }
 .settings-row-saving { flex: none; width: 0.75rem; height: 0.75rem; }

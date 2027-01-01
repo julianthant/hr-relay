@@ -1,4 +1,4 @@
-import { TERMINAL_QUEUE_STATUSES, UNAVAILABLE_WORKFLOW_ID, UNAVAILABLE_WORKFLOW_LABEL, type QueueSurfaceWire } from "../../../../models/dashboard/projection.js";
+import { TERMINAL_QUEUE_STATUSES, UNAVAILABLE_WORKFLOW_ID, UNAVAILABLE_WORKFLOW_LABEL, type QueueRecordMembers, type QueueSurfaceWire } from "../../../../models/dashboard/projection.js";
 import type { QueueParent } from "../../../../models/dashboard/queue-parent.js";
 import { searchPartitionDay } from "../../../../models/dashboard/search-calendar.js";
 import { runClaim, type RunRecord } from "../../../../models/run/record.js";
@@ -6,6 +6,9 @@ import { projectReceiptForOperator, type OperatorReceiptProjection } from "../..
 import { LocalDateSchema } from "../../../../rules/identity/ids.js";
 import { deriveRunStatus, panelKindOf } from "../../../../rules/runs/run-status.js";
 import { ProjectionDegradedError } from "../../commands/refusals.js";
+import { OcrReviewRefusedError } from "../../../processing/ocr/review-authority.js";
+import { isStoredRecordIntegrityFailure } from "../../../storage/sqlite/authority-errors.js";
+import { readDisplayEvidence } from "../../../storage/sqlite/preview-result.js";
 import { readStoredRunTitle, storedWorkflowView } from "../../queries/stored-run-read.js";
 import { runStatePresentation } from "../run-state-presentation.js";
 import { resolveResultTitle, resolveSubjectTitle } from "../run-subject-title.js";
@@ -14,6 +17,18 @@ import type { QueueProjectionReadDeps } from "./projection-types.js";
 
 type LinkedRunView = QueueSurfaceWire["linkedRuns"][number];
 type Presentation = ReturnType<typeof runStatePresentation>;
+type ReviewAvailability = boolean | "unavailable";
+
+function reviewUnavailable(error: unknown) {
+  return error instanceof OcrReviewRefusedError || isStoredRecordIntegrityFailure(error);
+}
+
+export function queueReview(available: ReviewAvailability, read: () => QueueRecordMembers | undefined) {
+  const records = available === "unavailable" ? undefined : readDisplayEvidence(read, reviewUnavailable);
+  return { reviewAvailable: available === true && records?.state === "available", recordMembers: records?.value,
+    recordsUnavailable: records?.state !== "available" };
+}
+
 type RowReadSource = Pick<QueueProjectionReadDeps, "descriptors"> & Readonly<{
   reader: Pick<QueueProjectionReadDeps["reader"], "read">;
   authority: Pick<QueueProjectionReadDeps["authority"], "delegationWait" | "getReceipt" | "heldDuoLeases"
@@ -35,13 +50,14 @@ export function servedWorkflowId(descriptors: RowReadSource["descriptors"], work
 export type { QueueRowRead };
 
 class QueueRowRead {
+  readonly earlierSaveRuns = new Map<string, string>();
   readonly #runs: Map<string, RunRecord>;
   readonly #parents: Map<string, QueueParent | null>;
   readonly #links = new Map<string, LinkedRunView>();
   readonly #receipts = new Map<string, OperatorReceiptProjection | undefined>();
   readonly #titles = new Map<string, string>();
   readonly #presentation = new Map<string, Presentation>();
-  readonly #reviewAvailability: Map<string, boolean> | undefined;
+  readonly #reviewAvailability: Map<string, ReviewAvailability> | undefined;
   readonly #deps: RowReadSource;
 
   constructor(deps: RowReadSource, runs: readonly RunRecord[], parents: ReadonlyMap<string, QueueParent | null> | undefined,
@@ -103,21 +119,26 @@ class QueueRowRead {
     return parent;
   }
 
-  reviewAvailable(runId: string): boolean {
+  reviewAvailable(runId: string): ReviewAvailability {
     const cached = this.#reviewAvailability?.get(runId);
     if (cached !== undefined) return cached;
-    const available = this.#deps.authority.reviewAvailable?.(runId) === true;
+    const result = readDisplayEvidence(() => this.#deps.authority.reviewAvailable?.(runId) === true, reviewUnavailable);
+    const available = result.state === "available" ? result.value : "unavailable";
     this.#reviewAvailability?.set(runId, available);
     return available;
   }
 
-  runLink(run: RunRecord): LinkedRunView {
-    const known = this.#links.get(run.envelope.runId);
+  runLink(run: RunRecord, waitView?: "timeline"): LinkedRunView {
+    const key = `${waitView ?? "canonical"}:${run.envelope.runId}`;
+    const known = this.#links.get(key);
     if (known !== undefined) return known;
+    const wait = this.#deps.authority.delegationWait?.(run.envelope.runId, waitView);
+    const status = this.status(run, wait);
     const link: LinkedRunView = { runId: run.envelope.runId, partitionDay: LocalDateSchema.parse(searchPartitionDay(new Date(run.envelope.enqueuedAt))),
       workflowId: servedWorkflowId(this.#deps.descriptors, run.envelope.workflow), label: this.#deps.descriptors.resolve(run.envelope.workflow)?.label ?? UNAVAILABLE_WORKFLOW_LABEL,
-      panelKind: panelKindOf(run.envelope.shape, this.reviewAvailable(run.envelope.runId)), status: this.status(run) };
-    this.#links.set(run.envelope.runId, link);
+      panelKind: panelKindOf(run.envelope.shape, this.reviewAvailable(run.envelope.runId) === true),
+      status: waitView === "timeline" && status === "running" && wait?.consumedHandoff === true ? "queued" : status };
+    this.#links.set(key, link);
     return link;
   }
 

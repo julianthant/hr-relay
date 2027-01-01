@@ -2,7 +2,7 @@ import { createErrorCatalogFailure, formatErrorCatalogFailure } from "../../../m
 import type { DashboardDayWire } from "../../../models/dashboard/projection.js";
 import type { QueueSurfaceWire } from "../shell/shell-model.js";
 import type { WorkflowCatalogEntry } from "../workflows/workflow-catalog-model.js";
-import { SYSTEM_NAME } from "../shared/status/system-chip-model.js";
+import { SYSTEM_NAME } from "../../../models/dashboard/status-vocabulary.js";
 import { workerBrowserView, workerDirectiveNote, workerElapsedSeconds, type WorkerBrowserSlot } from "./session-panel-model.js";
 import { formatDuration } from "../../lib/date-format.js";
 
@@ -30,7 +30,7 @@ export type SessionWorker = Readonly<{
   browsersNote?: string;
   browsers: readonly Readonly<{ id: string; label: string; name?: string; state: SessionBrowserState; reason?: string }>[];
 }>;
-export type SessionsViewState = Readonly<{ state: "ready"; workers: readonly SessionWorker[]; stale?: true }>
+export type SessionsViewState = Readonly<{ state: "ready"; workers: readonly SessionWorker[]; stale?: true; readOnlyReason?: string }>
   | Readonly<{ state: "loading" }> | Readonly<{ state: "unavailable"; reason: string; diagnostic?: unknown }>;
 export function sessionsUnavailable(diagnostic?: unknown): SessionsViewState {
   return { state: "unavailable", reason: formatErrorCatalogFailure(createErrorCatalogFailure("SESSIONS_UNAVAILABLE", {})).text,
@@ -42,20 +42,21 @@ export const SESSION_STATE_LABELS: Readonly<Record<SessionWorkerState, string>> 
 const SYSTEM_NICKNAME: Readonly<Record<string, string>> = { servicenow: "SNow", sharepoint: "SP" };
 const systemLabel = (system: keyof typeof SYSTEM_NAME) => SYSTEM_NICKNAME[system] === undefined ? { label: SYSTEM_NAME[system] } : { label: SYSTEM_NICKNAME[system], name: SYSTEM_NAME[system] };
 const UNAVAILABLE_LINE: Readonly<Record<UnavailableWorkerCard["availability"]["reason"], string>> = {
-  "worker-member-authority-unavailable": "Relay can't confirm this worker exists.", "worker-current-owner-unavailable": "Relay can't confirm who runs this worker.",
-  "worker-browser-closure-or-health-unavailable": "Relay can't confirm this worker's browsers.", "worker-current-run-authority-unavailable": "Relay can't read this worker's run.",
-  "worker-lifetime-unavailable": "Relay can't read how long this worker ran.", "worker-current-phase-unavailable": "Relay can't read what this worker is doing.", "worker-card-unavailable": "Relay can't read this worker right now.",
+  "worker-member-authority-unavailable": "Relay cannot confirm this worker exists.", "worker-current-owner-unavailable": "Relay cannot confirm who runs this worker.",
+  "worker-browser-closure-or-health-unavailable": "Relay cannot confirm this worker's browsers.", "worker-current-run-authority-unavailable": "Relay cannot read this worker's run.",
+  "worker-lifetime-unavailable": "Relay cannot read how long this worker ran.", "worker-current-phase-unavailable": "Relay cannot read what this worker is doing.", "worker-card-unavailable": "Relay cannot read this worker right now.",
 };
 const RUNLESS_LINE: Readonly<Record<WorkerCardWire["state"], string>> = {
   idle: "Ready for the next run", starting: "Preparing worker", waiting: "Preparing worker", paused: "Paused between runs", running: "Run in progress", failed: "Last step unknown",
 };
 const LAST_RUN_LINE: Readonly<Record<NonNullable<Extract<WorkerCardWire["lastRun"], { state: "present" }>["outcome"]>, string>> = {
-  done: "Last run finished.", failed: "Last run failed.", cancelled: "Last run was cancelled.", discarded: "Last run was discarded.", interrupted: "Last run was interrupted.", superseded: "Last run was replaced.",
+  done: "Last run · Done", failed: "Last run failed.", cancelled: "Last run was cancelled.",
+  discarded: "Last run was discarded.", interrupted: "Last run was interrupted.", superseded: "Last run was replaced.",
 };
 const WAITING_LINE: Readonly<Record<NonNullable<WorkerCardWire["waitingActivity"]>, string>> = { acquiring: "Opening browser sessions", authenticating: "Signing in", closing: "Closing browser sessions" };
 const TIMELINE_REASON: Readonly<Record<NonNullable<Extract<WorkerCardWire["timeline"], { state: "unavailable" }>["reason"]>, string>> = {
-  "run-not-in-day": "Run timeline is not served on this day", "run-unavailable": "Run timeline is not served on this day",
-  "no-steps-recorded": "No steps are served for this run", "timeline-incompatible": "The current timeline contains states unavailable in this view",
+  "run-not-in-day": "Timeline unavailable", "run-unavailable": "Timeline unavailable",
+  "no-steps-recorded": "No steps recorded", "timeline-incompatible": "Timeline cannot be shown here",
 };
 export function sessionStateColor(state: SessionWorkerState): string {
   return state === "failed" ? "text-ui-danger" : state === "waiting" || state === "starting" || state === "unavailable" ? "text-ui-warning"

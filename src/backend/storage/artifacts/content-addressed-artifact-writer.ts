@@ -1,4 +1,5 @@
-import type { OfflineMaintenanceOperation } from "../admission/lifetime-lock.js";
+import { RuntimeLifetimeLock, type OfflineMaintenanceOperation } from "../admission/lifetime-lock.js";
+import { assertMaintenanceCustodyAvailable } from "../maintenance/custody-availability.js";
 import { ArtifactIdSchema } from "../../../rules/identity/ids.js";
 import { createHash, randomUUID } from "node:crypto";
 import { constants, openSync, closeSync, lstatSync, unlinkSync, fsyncSync, readdirSync } from "node:fs";
@@ -12,7 +13,7 @@ import { ArtifactPutMetadataSchema, ArtifactRefSchema, type ArtifactPutMetadata,
 import { StoredArtifactSchema, type ContentAddressedArtifactWriterOptions, rejectSymlink, initializeArtifactRoot, readStoredArtifact, syncDirectory, assertMatchingMediaType } from "./stored-artifact.js";
 import { inspectDeletionFile, forgetDeletionProof } from "./artifact-deletion-proof.js";
 import { deadArtifactTemp } from "./artifact-temp-owners.js";
-import { syncArtifactDirectory, inspectStoredFile, inspectDiagnosticStage, assertDiagnosticStage, stageDiagnostic } from "./diagnostic-stage.js";
+import { assertDiagnosticPublication, diagnosticGroup, inspectDiagnosticStage, assertDiagnosticStage, removeDiagnosticGroup, stageDiagnostic } from "./diagnostic-stage.js";
 
 export { ArtifactReadClosureUnprovedError, decodeStoredArtifact, type ArtifactWriteFaultStep, type ContentAddressedArtifactWriterOptions } from "./stored-artifact.js";
 export { inspectArtifactDeletionFile } from "./artifact-deletion-proof.js";
@@ -92,52 +93,59 @@ export function pendingDiagnosticArtifacts(admission: RuntimeAdmission, ordinary
   });
 }
 
-export function reclaimDiagnosticStages(admission: RuntimeAdmission, referenced: (ref: ArtifactRef) => boolean, operation?: OfflineMaintenanceOperation): number {
+export function reclaimDiagnosticStages(admission: RuntimeAdmission,
+  referenced: (ref: ArtifactRef, stages: readonly ArtifactRef[]) => boolean | "unresolved", operation?: OfflineMaintenanceOperation): number {
   const assertOwner = () => {
     admission.checks.assertExclusive();
+    if (activeWrites.has(admission.artifactRoot)) throw new Error("diagnostic-stage-writers-active");
     if (operation === undefined) admission.assertWritable();
-    else admission.machine.assertOfflineMaintenance(operation);
+    else {
+      const lifetime = admission.lifetime;
+      const context = admission.readInstallationContext();
+      if (!(lifetime instanceof RuntimeLifetimeLock) || context === undefined) throw new Error("diagnostic-stage-controller-required");
+      lifetime.assertOfflineMaintenance(operation, context.workspace);
+    }
   };
   assertOwner();
   let names: string[];
   try { names = readdirSync(admission.artifactRoot); }
   catch (error) { if (error instanceof Error && "code" in error && error.code === "ENOENT") return 0; throw error; }
   if (admission.readInstallationContext() === undefined) throw new Error("diagnostic-stage-cleanup-installation-required");
-  const stages = names.filter(name => name.endsWith(".diagnostic.tmp"))
-    .map(name => inspectDiagnosticStage(admission, join(admission.artifactRoot, name)));
-  const pinnedDigests = new Set(stages.filter(stage => stage.retention === "pinned").map(stage => stage.ref.sha256));
-  const inventory = stages.map(stage => {
-    const finalPath = join(admission.artifactRoot, `${stage.ref.sha256}.artifact`);
-    let final: ReturnType<typeof inspectStoredFile> | undefined;
-    try { final = inspectStoredFile(admission, finalPath, stage.ref.sha256, "reclaim"); }
-    catch (error) { if (!(error instanceof Error && "code" in error && error.code === "ENOENT")) throw error; }
-    const retained = referenced(final?.ref ?? stage.ref);
-    const protectedPending = !retained && pinnedDigests.has(stage.ref.sha256);
-    if (final !== undefined && !retained && !protectedPending && !stages.some(owner => owner.device === final.device
-      && owner.inode === final.inode && owner.storedDigest === final.storedDigest)) {
-      throw new Error("diagnostic-stage-shared-publication-unresolved");
-    }
-    return { stage, final, finalPath, retained, protectedPending };
-  });
-  for (const { stage } of inventory) assertDiagnosticStage(admission, stage);
-  const removedFinals = new Set<string>();
+  const candidates = names.filter(name => name.endsWith(".diagnostic.tmp"));
+  if (candidates.length === 0) return 0;
+  assertMaintenanceCustodyAvailable("diagnostic-cleanup");
+  const stages = candidates.map(name => inspectDiagnosticStage(admission, join(admission.artifactRoot, name), "stage"));
+  const inventory = Array.from(Map.groupBy(stages, stage => stage.ref.sha256).values(), siblings => diagnosticGroup(admission, siblings, referenced));
+  for (const stage of stages) assertDiagnosticStage(admission, stage);
+  for (const { final, retained } of inventory) if (final !== undefined) assertDiagnosticPublication(admission, final, retained === true);
   let removed = 0;
-  for (const { stage, final, finalPath, retained, protectedPending } of inventory) {
-    if (protectedPending) continue;
-    if (final !== undefined && !retained && !removedFinals.has(finalPath)) {
-      const current = inspectStoredFile(admission, finalPath, stage.ref.sha256, "reclaim");
-      if (current.device !== final.device || current.inode !== final.inode || current.storedDigest !== final.storedDigest) throw new Error("diagnostic-final-custody-changed");
-      assertOwner();
-      unlinkSync(finalPath);
-      removedFinals.add(finalPath);
-    }
-    assertDiagnosticStage(admission, stage);
-    assertOwner();
-    unlinkSync(stage.path);
-    syncArtifactDirectory(admission.artifactRoot);
-    removed++;
-  }
+  for (const group of inventory) removed += removeDiagnosticGroup(admission, group, assertOwner);
   return removed;
+}
+
+const activeWrites = new Map<string, Map<Promise<void>, RuntimeAdmission>>();
+const closedWriters = new WeakSet<RuntimeAdmission>();
+
+function beginWrite(admission: RuntimeAdmission) {
+  if (closedWriters.has(admission)) throw new Error("artifact-writer-closed");
+  const root = admission.artifactRoot;
+  const pending = activeWrites.get(root) ?? new Map<Promise<void>, RuntimeAdmission>();
+  const { promise, resolve } = Promise.withResolvers<void>();
+  pending.set(promise, admission);
+  activeWrites.set(root, pending);
+  return () => {
+    if (pending.delete(promise) && pending.size === 0) activeWrites.delete(root);
+    resolve();
+  };
+}
+
+export async function closeArtifactWrites(admission: RuntimeAdmission, purpose: "shutdown" | "logout" = "shutdown") {
+  closedWriters.add(admission);
+  const pending = activeWrites.get(admission.artifactRoot);
+  if (pending === undefined) return;
+  const owned = [...pending].filter(([, owner]) => owner === admission);
+  if (purpose === "logout" && owned.length > 0) throw new Error("diagnostic-stage-writers-active");
+  await Promise.all(owned.map(([write]) => write));
 }
 
 export function createContentAddressedArtifactWriter(
@@ -155,9 +163,20 @@ export function createContentAddressedArtifactWriter(
     get ready(): Promise<void> {
       return inspectRoot().then(() => { admission.assertReadable(); });
     },
-    stageDiagnostic: (source: Uint8Array, metadata: ArtifactPutMetadata, retention: "ordinary" | "pinned") =>
-      stageDiagnostic(admission, options, { source, metadataInput: metadata, retention }),
-    put: (source: Uint8Array | Readable, metadata: ArtifactPutMetadata) => putArtifact(admission, options, source, metadata),
+    async stageDiagnostic(source: Uint8Array, metadata: ArtifactPutMetadata, retention: "ordinary" | "pinned") {
+      const finish = beginWrite(admission);
+      try {
+        return await stageDiagnostic(admission, options, { source, metadataInput: metadata, retention, finish });
+      } catch (error) {
+        finish();
+        throw error;
+      }
+    },
+    async put(source: Uint8Array | Readable, metadata: ArtifactPutMetadata) {
+      const finish = beginWrite(admission);
+      try { return await putArtifact(admission, options, source, metadata); }
+      finally { finish(); }
+    },
     async open(refInput: ArtifactRef) {
       admission.assertReadable();
       const ref = ArtifactRefSchema.parse(refInput);

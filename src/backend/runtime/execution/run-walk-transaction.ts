@@ -5,12 +5,12 @@ import { DryRunSampleSchema, type DryRunBinding } from "../../../models/workflow
 import { z } from "zod";
 import { TaskError } from "../../../workflow-kit/errors.js";
 import type { TaskLogger } from "../../../workflow-kit/task.js";
-import { JsonValueSchema, canonicalJsonStringify } from "../../../rules/validation/canonical-json.js";
+import { JsonValueSchema, canonicalJsonStringify, type JsonValue } from "../../../rules/validation/canonical-json.js";
 import { TransactionDryRunPreviewSchema, TransactionOutcomeSchema, type TransactionDryRunPreview } from "../../../rules/write-safety/write-safety-primitives.js";
 import type { RuntimeFlowNode, RuntimeScope } from "../../../models/workflow/graph.js";
 import { rethrowIfOwnerLost } from "../../runs/lifecycle/run-record-service.js";
 import { RunAbandonedError, RunExecutionOutcomeSchema } from "./run-execution-outcome.js";
-import { WriteParkedError } from "./run-execution-write.js";
+import { isUnreadableSave, readEarlierSave, WriteParkedError } from "./run-execution-write.js";
 import { VerifiedWriteDispositionSchema, WriteProofSourceSchema } from "../../../models/write-safety/write-resolution.js";
 import type { Walk } from "./run-walk-state.js";
 
@@ -18,7 +18,7 @@ function verifyTransaction(walk: Walk, node: Extract<RuntimeFlowNode, { kind: "t
   const { deps, envelope, runId } = walk.context;
   const { boundAt, sourceScopeFor, reachesChild } = walk.preparedPlan;
   if (!envelope.dryRun && envelope.continuation !== undefined) {
-    const settled = readRunCheckpoint(deps.authority.authority, envelope, String(node.id), true);
+    const settled = readEarlierSave(node.commit.uses.id, () => readRunCheckpoint(deps.authority.authority, envelope, String(node.id), true));
     const checkpoint = settled?.runId === runId && envelope.injected === undefined && !reachesChild(node.dependsOn) ? undefined : settled;
     if (checkpoint !== undefined) {
       const originalScope = sourceScopeFor(checkpoint.runId, node.dependsOn, boundAt(checkpoint), { reader: node.id });
@@ -43,7 +43,7 @@ async function previewTransaction(walk: Walk, node: Extract<RuntimeFlowNode, { k
   }, getRun());
   let preview: TransactionDryRunPreview;
   try {
-    preview = TransactionDryRunPreviewSchema.parse(await runTransactionOperation(node.commit.uses.id, () => deps.writeSequencer!.executeDryRun({
+    preview = TransactionDryRunPreviewSchema.parse(await runTransactionOperation(node, () => deps.writeSequencer!.executeDryRun({
       descriptor, node, run: getRun(), claim,
       scope: transactionScope,
       dryRun: true, captureLog,
@@ -75,7 +75,7 @@ async function settleTransaction(walk: Walk, node: Extract<RuntimeFlowNode, { ki
   const { deps, claim, descriptor, envelope, runId, getRun, input } = walk.context;
   const { outputs, checkpointRecords } = walk.state;
   const { runTransactionOperation } = walk;
-  const raw = await runTransactionOperation(node.commit.uses.id, () => deps.writeSequencer!.executeTransaction({
+  const raw = await runTransactionOperation(node, () => deps.writeSequencer!.executeTransaction({
     descriptor, node, run: getRun(), claim,
     scope: transactionScope,
     dryRun: false, captureLog,
@@ -90,7 +90,7 @@ async function settleTransaction(walk: Walk, node: Extract<RuntimeFlowNode, { ki
   const settled = JsonValueSchema.parse(OutcomeSchema.parse(raw));
   outputs[String(node.id)] = settled;
 
-  const stored = readRunCheckpoint(deps.authority.authority, envelope, String(node.id));
+  const stored = readEarlierSave(node.commit.uses.id, () => readRunCheckpoint(deps.authority.authority, envelope, String(node.id)));
   if (stored === undefined) {
     throw new Error(
       `transaction node "${node.id}" settled but run ${runId} has no durable checkpoint for it; `
@@ -98,13 +98,16 @@ async function settleTransaction(walk: Walk, node: Extract<RuntimeFlowNode, { ki
     );
   }
   const record = stored;
-  const storedOutcome = TransactionOutcomeSchema.parse(record.output.value);
-  const projected = JsonValueSchema.parse(OutcomeSchema.parse({
-    disposition: storedOutcome.disposition,
-    proofSource: storedOutcome.proofSource,
-    output: storedOutcome.output.value,
-    proof: storedOutcome.proof.value,
-  }));
+  const decode = () => {
+    const storedOutcome = TransactionOutcomeSchema.parse(record.output.value);
+    return JsonValueSchema.parse(OutcomeSchema.parse({
+      disposition: storedOutcome.disposition,
+      proofSource: storedOutcome.proofSource,
+      output: storedOutcome.output.value,
+      proof: storedOutcome.proof.value,
+    }));
+  };
+  const projected = record.runId === runId || envelope.continuation !== undefined ? decode() : readEarlierSave(node.commit.uses.id, decode);
   if (canonicalJsonStringify(projected) !== canonicalJsonStringify(settled)) {
     throw new Error(
       `transaction node "${node.id}" durable checkpoint does not carry the settlement `
@@ -150,6 +153,31 @@ async function transactionFailure(walk: Walk, node: Extract<RuntimeFlowNode, { k
   return await failNode(node, node.commit.uses.id, error);
 }
 
+function readFacts(value: JsonValue | undefined) {
+  if (value === null || typeof value !== "object" || Array.isArray(value)) return canonicalJsonStringify(value ?? null);
+  return canonicalJsonStringify(Object.fromEntries(Object.entries(value).filter(([field]) => field !== "observedAt")));
+}
+
+async function repeatExpiredReads(walk: Walk, confirmed: RuntimeFlowNode) {
+  const { transitionTo, runningLifecycle, checkCancellation } = walk.context;
+  const { outputs, scopeFor } = walk.state;
+  const { startAt, repeatedReads } = walk.preparedPlan;
+  if (confirmed.id !== startAt) return;
+  for (const node of repeatedReads) {
+    if (node.kind !== "task") throw new Error(`expired read "${node.id}" is not a task`);
+    walk.interruptBeforeFence(node.id);
+    checkCancellation();
+    const filedWith = readFacts(outputs[node.id]);
+    await transitionTo(runningLifecycle(node.id));
+    const outcome = await walk.executeTaskNode(node, scopeFor(node.dependsOn));
+    if (outcome !== undefined) return outcome;
+    if (readFacts(outputs[node.id]) !== filedWith) {
+      return await walk.failNode(node, node.uses.id, new TaskError(node.uses.id, "RESUME_VALIDATION_FAILED",
+        `"${node.id}" changed after "${confirmed.id}" was filed; later steps were not started`));
+    }
+  }
+}
+
 export async function executeTransaction(walk: Walk, node: Extract<RuntimeFlowNode, { kind: "transaction" }>) {
   const { deps, descriptor, envelope, runId, getRun, transitionTo, runningLifecycle } = walk.context;
   const { scopeFor, previewOnly } = walk.state;
@@ -164,7 +192,12 @@ export async function executeTransaction(walk: Walk, node: Extract<RuntimeFlowNo
     ));
   }
   const transactionScope = scopeFor(node.dependsOn);
-  verifyTransaction(walk, node, transactionScope);
+  try {
+    verifyTransaction(walk, node, transactionScope);
+  } catch (error) {
+    if (!isUnreadableSave(error)) throw error;
+    return transactionFailure(walk, node, error);
+  }
   let previewBinding: DryRunBinding | undefined;
   if (envelope.dryRun) {
     try {
@@ -193,4 +226,5 @@ export async function executeTransaction(walk: Walk, node: Extract<RuntimeFlowNo
   } catch (error) {
     return transactionFailure(walk, node, error);
   }
+  return repeatExpiredReads(walk, node);
 }

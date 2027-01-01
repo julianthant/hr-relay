@@ -1,3 +1,4 @@
+// @vitest-environment jsdom
 import { servedFixtureSources } from "../../../support/helpers/dashboard/mock-world/workflow-composition.js";
 import { FIXTURE_START_PICKER_BOOTSTRAP as SERVED_CATALOG_BOOTSTRAP } from "../../../support/helpers/dashboard/mock-world/fixture-start.js";
 import { launchWorkflows as launchServedWorkflows } from "../../../../src/dashboard/surfaces/run-start/run-launch-model.js";
@@ -5,7 +6,6 @@ import { parseWorkflows as parseServedWorkflows } from "../../../../src/dashboar
 import { buildWorkflowCatalog as buildServedCatalog } from "../../../../src/dashboard/surfaces/workflows/workflow-catalog-model.js";
 const SERVED_FIXTURE = launchServedWorkflows(parseServedWorkflows(SERVED_CATALOG_BOOTSTRAP.workflows));
 const SERVED_CATALOG = buildServedCatalog(SERVED_FIXTURE, servedFixtureSources(SERVED_FIXTURE));
-// @vitest-environment jsdom
 import assert from 'node:assert/strict';
 import { act,createElement } from 'react';
 import { createRoot } from 'react-dom/client';
@@ -15,6 +15,7 @@ import type { SessionPreviewRequest } from "../../../../src/dashboard/surfaces/s
 import { sessionsSample } from '../../../support/fixtures/dashboard/sessions-sample.js';
 import type { SessionsViewState } from '../../../../src/dashboard/surfaces/sessions/sessions-view-model.js';
 import { TooltipProvider } from '../../../../src/dashboard/ds/ui.js';
+import { createServedClock, ServedClockContext } from '../../../../src/dashboard/state/served-clock.js';
 import { WorkerCard } from '../../../../src/dashboard/surfaces/sessions/worker-card.js';
 import { manualClock } from '../../../../src/rules/time/clock.js';
 
@@ -33,6 +34,15 @@ it('waits five minutes, refreshes only idle ready sessions, and rearms only afte
   schedule.confirm(request, IDLE_REFRESH_MS * 11);
   assert.deepEqual(schedule.view(IDLE_REFRESH_MS * 11), {});
 });
+it("never schedules idle refreshes for read-only sample workers", () => {
+  const schedule = new IdleSessionSchedule();
+  const data = sessionsSample("idle");
+  assert.ok(data.state === "ready");
+  schedule.sync({ ...data, readOnlyReason: "Sample dashboard is read-only." }, 0);
+  assert.deepEqual(schedule.countdowns(), {});
+  assert.deepEqual(schedule.due(IDLE_REFRESH_MS * 10, () => false), []);
+});
+
 it('removes the ring on use, and discards countdowns for replaced or unavailable browser sessions', () => {
   const schedule = new IdleSessionSchedule(); const idle = sessionsSample('idle'); assert(idle.state === 'ready');
   schedule.sync(idle, 0);
@@ -130,7 +140,8 @@ it('ticks only the ring while a countdown runs: no panel or worker card re-rende
   }
   const host = document.createElement('div'), root = createRoot(host);
   try {
-    await act(async () => root.render(createElement(Panel)));
+    const clock = createServedClock('2026-08-20T15:03:32.000Z');
+    await act(async () => root.render(createElement(ServedClockContext.Provider, { value: clock }, createElement(Panel))));
     const [panelAfterMount, cardAfterMount] = [panel, card];
     const ring = () => host.querySelector('[role="img"]')?.getAttribute('aria-label');
     const before = ring(); assert(before?.startsWith('Refreshes in'));
@@ -138,4 +149,49 @@ it('ticks only the ring while a countdown runs: no panel or worker card re-rende
     assert.notEqual(ring(), before, 'the ring counts down');
     assert.deepEqual([panel, card], [panelAfterMount, cardAfterMount]);
   } finally { await act(async () => root.unmount()); }
+});
+
+it('runs its timer only while a session counts down, and never after it unmounts', async () => {
+  vi.useFakeTimers({ toFake: ['setInterval', 'clearInterval'] });
+  vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true);
+  const clock = manualClock(new Date('2026-10-08T12:00:00Z'));
+  const requests: SessionPreviewRequest[] = [];
+  let idle: ReturnType<typeof useIdleSessionRefresh> | undefined;
+  function Harness({ data }: { data: SessionsViewState }) {
+    idle = useIdleSessionRefresh(data, {}, async request => { requests.push(request); }, clock);
+    return null;
+  }
+  const root = createRoot(document.createElement('div'));
+  const show = (data: SessionsViewState) => act(async () => root.render(createElement(Harness, { data })));
+  const counting = sessionsSample('active');
+  const visibility = vi.spyOn(document, 'visibilityState', 'get');
+  const change = (state: DocumentVisibilityState) => act(async () => {
+    visibility.mockReturnValue(state);
+    document.dispatchEvent(new Event('visibilitychange'));
+  });
+  try {
+    await show(sessionsSample('empty'));
+    assert.equal(vi.getTimerCount(), 0);
+    await show(counting);
+    assert.equal(vi.getTimerCount(), 1);
+    await change('hidden');
+    assert.equal(vi.getTimerCount(), 0);
+    clock.advanceWall(IDLE_REFRESH_MS);
+    await act(async () => { vi.advanceTimersByTime(IDLE_REFRESH_MS); });
+    assert.equal(requests.length, 0);
+    await change('visible');
+    assert.equal(requests.length, 1);
+    assert.equal(vi.getTimerCount(), 0, 'an unanswered refresh is not repeated');
+    await act(async () => idle?.confirmed(requests[0]));
+    assert.equal(vi.getTimerCount(), 1);
+    clock.advanceWall(IDLE_REFRESH_MS);
+    await act(async () => { vi.advanceTimersByTime(1000); });
+    assert.equal(requests.length, 2);
+    await act(async () => idle?.confirmed(requests[1]));
+    await act(async () => root.unmount());
+    assert.equal(vi.getTimerCount(), 0);
+  } finally {
+    visibility.mockRestore();
+    await act(async () => root.unmount());
+  }
 });

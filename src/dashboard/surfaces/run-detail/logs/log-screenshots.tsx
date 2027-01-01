@@ -1,47 +1,80 @@
-import { useCallback, useEffect, useRef, useState, type CSSProperties } from "react";
+import { useCallback, useContext, useEffect, useRef, useState, type CSSProperties } from "react";
 import { ChevronLeft, ChevronRight, Columns2, Expand, ImageOff, LockKeyhole, Minus, Monitor, Plus, RotateCw } from "lucide-react";
 import { Select, Button, Dialog, DialogBody, DialogContent, DialogTrigger, IconButton, SegmentedChoice } from "../../../ds/ui.js";
 import { cn } from "../../../lib/class-names.js";
 import { useAuthenticatedImage } from "../../shared/authenticated-image.js";
+import { DASHBOARD_LOGS_REGION_ID } from "../../settings/settings-model.js";
 import type { LogScreenshot } from "./log-feed-model.js";
-import { captureGeometry, captureKindLabel, captureLoadProblem, captureSourceDimensions } from "./log-screenshots-model.js";
-import { useCaptureViewer, type CaptureViewer } from "./log-capture-viewer-model.js";
+import { captureGeometry, captureKindLabel, captureLoadProblem, captureSourceDimensions, FULL_FORM_HINT } from "./log-screenshots-model.js";
+import { canTakeFocus, CaptureReadsSuspendedContext, LogsHiddenContext, useCaptureViewer, useNearView, type CaptureViewer } from "./log-capture-viewer-model.js";
 import "./log-presentation.css";
 
-function CaptureImage({ screenshot, className, style, eager = false, onFailure, retryable = false }: { screenshot: LogScreenshot; className?: string; style?: CSSProperties; eager?: boolean; onFailure?: () => void; retryable?: boolean }) {
+const LOAD_FAILED = "Could not load screenshot";
+const FOCUS_HOMES = [':is([aria-label="Run logs"], [aria-label="Run data"])[role="region"]', `#${DASHBOARD_LOGS_REGION_ID}`];
+
+type CaptureImageProps = Readonly<{
+  screenshot: LogScreenshot; className?: string; style?: CSSProperties; eager?: boolean; onFailure?: () => void; retryable?: boolean; near?: boolean; withheld?: boolean;
+}>;
+
+function CaptureImage({ screenshot, className, style, eager = false, onFailure, retryable = false, near = true, withheld = false }: CaptureImageProps) {
   const [problem, setProblem] = useState<string>();
   const [attempt, setAttempt] = useState(0);
-  const image = useAuthenticatedImage(screenshot.src, attempt);
-  const failure = problem ?? (image.failed ? "Screenshot could not be loaded." : undefined);
+  const suspended = useContext(CaptureReadsSuspendedContext);
+  const image = useAuthenticatedImage(near ? screenshot.src : undefined, attempt, withheld || suspended);
+  const failure = problem ?? (image.failed ? LOAD_FAILED : undefined);
   useEffect(() => { if (image.failed) onFailure?.(); }, [image.failed, onFailure]);
-  if (failure) return <div role="alert" className="log-image-error"><ImageOff aria-hidden className="size-4" /><span>{failure}</span>{retryable && <Button size="sm" variant="secondary" onClick={() => { setProblem(undefined); setAttempt(value => value + 1); }}>Retry screenshot</Button>}</div>;
+  const fail = (reason: string) => {
+    setProblem(reason);
+    onFailure?.();
+  };
+  const retry = () => {
+    setProblem(undefined);
+    setAttempt(value => value + 1);
+  };
+  if (failure) return <div role="alert" className="log-image-error">
+    <ImageOff aria-hidden className="size-4 text-ui-muted" /><span>{failure}</span>
+    {retryable && <Button size="sm" variant="secondary" onClick={retry}>Retry</Button>}
+  </div>;
   if (image.src === undefined) return <div role="status" aria-label="Loading screenshot" className={className} style={{ ...style, aspectRatio: `${screenshot.width} / ${screenshot.height}` }} />;
   const loaded = image.src;
-  return <img key={attempt} src={loaded} alt={screenshot.alt} width={screenshot.width} height={screenshot.height} loading={eager ? "eager" : "lazy"} className={className} style={style} onError={() => { setProblem("Screenshot could not be loaded."); onFailure?.(); }} onLoad={event => {
-    const element = event.currentTarget;
-    void captureSourceDimensions(loaded).then(actual => {
-      if (!element.isConnected) return;
-      const failure = captureLoadProblem(screenshot, actual);
-      if (failure) { setProblem(failure); onFailure?.(); }
-    }, () => { if (element.isConnected) { setProblem("Screenshot could not be loaded."); onFailure?.(); } });
-  }} />;
+  return <img key={attempt} src={loaded} alt={screenshot.alt} width={screenshot.width} height={screenshot.height} loading={eager ? "eager" : "lazy"}
+    className={className} style={style} onError={() => fail(LOAD_FAILED)} onLoad={event => {
+      const element = event.currentTarget;
+      void captureSourceDimensions(loaded).then(actual => {
+        if (!element.isConnected) return;
+        const failure = captureLoadProblem(screenshot, actual);
+        if (failure) fail(failure);
+      }, () => { if (element.isConnected) fail(LOAD_FAILED); });
+    }} />;
 }
 function CaptureThumb({ src }: { src: string }) {
-  const image = useAuthenticatedImage(src);
+  const suspended = useContext(CaptureReadsSuspendedContext);
+  const image = useAuthenticatedImage(src, 0, suspended);
   return image.src === undefined ? <span aria-hidden /> : <img src={image.src} alt="" loading="lazy" />;
 }
-function CapturePreview({ screenshot, onChoose, submit = false }: { screenshot: LogScreenshot; submit?: boolean; onChoose: (button: HTMLButtonElement) => void }) {
+type CapturePreviewProps = Readonly<{ screenshot: LogScreenshot; near: boolean; timed: boolean; submit?: boolean; onChoose: (button: HTMLButtonElement) => void }>;
+
+function CapturePreview({ screenshot, onChoose, near, timed, submit = false }: CapturePreviewProps) {
+  const withheld = useContext(LogsHiddenContext);
   const [failed, setFailed] = useState(false);
   const [attempt, setAttempt] = useState(0);
   const onFailure = useCallback(() => setFailed(true), []);
+  const retry = () => {
+    setFailed(false);
+    setAttempt(value => value + 1);
+  };
   return <figure className={cn("log-capture", submit && "log-capture--submit")} data-kind={screenshot.kind} data-log-capture-id={screenshot.logId}>
     {!submit && <div className="log-capture-header"><span><Monitor aria-hidden className="size-3.5" />{screenshot.system ?? "Capture"}</span><span>{captureKindLabel(screenshot.kind)}</span></div>}
     <DialogTrigger asChild><button type="button" onClick={event => onChoose(event.currentTarget)} className="log-capture-open" aria-label={`Enlarge screenshot captured at ${screenshot.time}`}>
-      <div className="log-capture-viewport"><CaptureImage key={`${screenshot.src}-${screenshot.width}-${screenshot.height}-${attempt}`} screenshot={screenshot} onFailure={onFailure} /></div>
+      <div className="log-capture-viewport"><CaptureImage key={`${screenshot.src}-${screenshot.width}-${screenshot.height}-${attempt}`} screenshot={screenshot} near={near} withheld={withheld} onFailure={onFailure} /></div>
       {!failed && <span className="log-capture-expand"><Expand aria-hidden className="size-3.5" /></span>}
-      {screenshot.kind === "form" && !failed && <span className="log-form-hint">Full form · open to scroll</span>}
+      {screenshot.kind === "form" && !failed && <span className="log-form-hint">{FULL_FORM_HINT}</span>}
     </button></DialogTrigger>
-    <figcaption><span className={screenshot.label === "Failed action" ? "text-ui-danger" : undefined}>{screenshot.label ?? screenshot.time}</span>{submit && !failed && <time className="tabular-nums text-ui-muted">{screenshot.time}</time>}{failed && <Button size="sm" variant="ghost" onClick={() => { setFailed(false); setAttempt(value => value + 1); }}>Retry screenshot</Button>}</figcaption>
+    <figcaption>
+      <span className={screenshot.label === "Failed action" ? "text-ui-danger" : undefined}>{screenshot.label ?? screenshot.time}</span>
+      {timed && !failed && <time className="tabular-nums text-ui-muted">{screenshot.time}</time>}
+      {failed && <Button size="sm" variant="ghost" onClick={retry}>Retry</Button>}
+    </figcaption>
   </figure>;
 }
 function ImagePane({ capture, viewer, pane }: { capture: LogScreenshot; viewer: CaptureViewer; pane: CaptureViewer["main"] }) {
@@ -110,19 +143,49 @@ function CaptureWorkspace({ screenshots, selected, choose }: { screenshots: read
     <div className="log-image-workspace">{viewerToolbar(viewer, selected, screenshots.length)}{viewerPanes(viewer, screenshots)}{viewerCaption(viewer, screenshots, selected)}</div>
   </div>;
 }
-export function LogScreenshots({ screenshots, presentation }: { screenshots: readonly LogScreenshot[]; presentation?: "submit" }) {
+export function LogScreenshots({ screenshots, presentation, deferred = false }: { screenshots: readonly LogScreenshot[]; presentation?: "submit"; deferred?: boolean }) {
   const [selected, setSelected] = useState(0);
   const opener = useRef<HTMLButtonElement>(null);
+  const homes = useRef<readonly (HTMLElement | null)[]>([]);
+  const [near, watchNear] = useNearView(deferred);
   if (!screenshots.length) return null;
   const capture = screenshots[selected];
   if (!capture) throw new Error("log-screenshot-selection-missing");
   const browsers = screenshots.length > 1 && screenshots.every(item => item.kind === "browser");
-  return <Dialog><div className={cn("log-capture-group", browsers && "log-capture-group--browsers", screenshots.length === 1 && "log-capture-group--single", presentation === "submit" && "log-capture-group--submit")} aria-label="Screenshots">{screenshots.map((item, index) => <CapturePreview key={`${item.src}-${item.width}-${item.height}-${index}`} screenshot={item} submit={presentation === "submit"} onChoose={button => { opener.current = button; setSelected(index); }} />)}</div>
-    <DialogContent className="ui-theme-scope log-viewer-dialog font-ui text-ui-primary" title={`${capture.system ?? "Capture"} · ${capture.label ?? captureKindLabel(capture.kind)}`} description={<span className="sr-only">Captured screenshot viewer</span>} size="lg" onCloseAutoFocus={event => { event.preventDefault(); opener.current?.focus(); }}><DialogBody><CaptureWorkspace screenshots={screenshots} selected={selected} choose={setSelected} /></DialogBody></DialogContent>
+  const open = (button: HTMLButtonElement, index: number) => {
+    opener.current = button;
+    homes.current = FOCUS_HOMES.map(home => button.closest<HTMLElement>(home));
+    setSelected(index);
+  };
+  return <Dialog>
+    <div ref={watchNear} className={cn("log-capture-group", browsers && "log-capture-group--browsers", screenshots.length === 1 && "log-capture-group--single", presentation === "submit" && "log-capture-group--submit")} aria-label="Screenshots">
+      {screenshots.map((item, index) => <CapturePreview key={`${item.src}-${item.width}-${item.height}-${index}`} screenshot={item} near={near} timed={presentation === "submit" || deferred && item.label !== undefined}
+        submit={presentation === "submit"} onChoose={button => open(button, index)} />)}
+    </div>
+    <DialogContent className="log-viewer-dialog font-ui text-ui-primary" size="lg"
+      title={`${capture.system ?? "Capture"} · ${capture.label ?? captureKindLabel(capture.kind)}`}
+      description={<span className="sr-only">Captured screenshot viewer</span>}
+      onCloseAutoFocus={event => {
+        event.preventDefault();
+        if (canTakeFocus(opener.current)) opener.current.focus();
+        else homes.current.find(canTakeFocus)?.focus({ preventScroll: true });
+      }}>
+      <DialogBody><CaptureWorkspace screenshots={screenshots} selected={selected} choose={setSelected} /></DialogBody>
+    </DialogContent>
   </Dialog>;
 }
 
 export function RequiredCaptureStatus({ state, position }: { state: "required" | "pre-submit-failed" | "post-submit-unknown" | "post-submit-proved"; position?: "Before submit" | "After submit" }) {
   if (state === "required") return <div className="required-capture-row"><div><span className="font-medium">Screenshots</span><p className="text-caption text-ui-muted">Required by this workflow.</p></div><span className="flex items-center gap-2 text-caption"><LockKeyhole aria-hidden className="size-3.5 text-ui-muted" />Always on</span></div>;
-  return <figure className="log-capture log-capture--submit log-capture--unavailable" role="status"><div className="log-capture-missing"><ImageOff aria-hidden className="size-5" /><span>Not captured</span></div><figcaption><span>{position ?? (state === "pre-submit-failed" ? "Before submit" : "After submit")}</span><span>{state === "pre-submit-failed" ? "Submit not clicked" : state === "post-submit-unknown" ? "Write outcome unknown" : "Browser closed first"}</span></figcaption><span className="sr-only">{state === "pre-submit-failed" ? "Stopped before submit. No submit was clicked." : state === "post-submit-unknown" ? "The write outcome is unknown; check UCPath without submitting again." : "The separately proved write outcome is preserved; do not submit again."}</span></figure>;
+  return <figure className="log-capture log-capture--submit log-capture--unavailable" role="status">
+    <div className="log-capture-missing"><ImageOff aria-hidden className="size-5" /><span>Not captured</span></div>
+    <figcaption>
+      <span>{position ?? (state === "pre-submit-failed" ? "Before submit" : "After submit")}</span>
+      <span>{state === "pre-submit-failed" ? "Submit not clicked" : state === "post-submit-unknown" ? "Write outcome unknown" : "Browser closed first"}</span>
+    </figcaption>
+    <span className="sr-only">
+      {state === "pre-submit-failed" ? "Stopped before submit. No submit was clicked."
+        : state === "post-submit-unknown" ? "The write outcome is unknown; check UCPath without submitting again." : "The write is confirmed. Do not submit again."}
+    </span>
+  </figure>;
 }

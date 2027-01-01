@@ -24,7 +24,7 @@ import { restoreEligibilityOf, type RestoreEligibility, type RestoreEligibilityF
 import { inspectAuthorityUpgradeStatus } from "./upgrade-status.js";
 import { changeLogBaseline, readAuthorityChanges, validateAuthorityChanges } from "./authority-change-admission.js";
 import { inspectReadinessSpans, withReadinessRows } from "./authority-readiness-rows.js";
-import { inspectDoctorOffThread, type AuthorityIdentityRead, type AuthorityReadIdentity, type ReadinessSnapshotRequest } from "./storage-doctor-worker.js";
+import { inspectDoctorOffThread, type AuthorityIdentityRead, type AuthorityReadIdentity, type ReadinessSnapshotRequest } from "./storage-doctor-client.js";
 import { inspectAuthorityReadIdentityReadOnly, inspectExistingDatabaseReadOnly, inspectSpanRunAuthorityReadOnly, withDirectReaderAdmission } from "./authority-stopped-reads.js";
 import { foldedCause, spanSourceFailure, authorityIdentityOf, authorityIdentityState, inspectAuthorityIdentity, sameAuthorityIdentity, reconcileSpanAuthority, displacedAuthorityProblems, readIsolatedSpanCorpus, timelineAuthorityCorpus, inspectPreservedDirectory, assertDirectAuthorityName, STORAGE_HEALTH_CAUSE_RULES, storageHealthCauseOf, StorageDoctorObservationChangedError } from "./storage-span-reconciliation.js";
 export { STORAGE_HEALTH_CAUSE_RULES, storageHealthCauseOf, StorageDoctorObservationChangedError };

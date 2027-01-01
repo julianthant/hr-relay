@@ -14,9 +14,11 @@ checks when generation moves between Windows, macOS and Linux.
 
 `compileWorkflow` computes `descriptor.contractFingerprint` in memory from the declared shapes only: the
 workflow-kit version (`WORKFLOW_KIT_VERSION`), id, version, input, canonical input and result schema
-hashes, the entry graph, and each task contract's id, effect and schema hashes. `taskImplFingerprint`
-derives a checkpoint's `implFingerprint` the same way. No file is generated and no source is read, so
-compilation stays browser-safe, and shared code edits never invalidate Retry, Recover or claims.
+hashes, the entry graph, each task contract's id, effect and schema hashes, and the execution sequence
+when it differs from dependency order. `taskImplFingerprint` derives a checkpoint's `implFingerprint`
+the same way. Task titles, labels and source paths stay outside those declared shapes. No file is
+generated and no source is read, so compilation stays browser-safe, and shared code edits never
+invalidate Retry, Recover or claims.
 
 The bundled backend does not hash at startup. `scripts/build/backend.ts` compiles every registered workflow while it
 builds and passes the `{ workflowId: fingerprint }` table to the bundle as the `RELAY_WORKFLOW_FINGERPRINTS` define.
@@ -138,11 +140,11 @@ in place. Generator behavior is exercised in scratch directories so parallel
 readers cannot observe temporary corruption or silently repaired inputs.
 
 Only the operator runs `npm run speed:profile` and the other
-[bench commands](../../scripts/bench/README.md#timing-window) on the main Mac under Fleet custody of `timing-window`.
+[bench commands](../../scripts/bench/README.md#operator-speed-profile) on the main Mac.
 A ticket pins speed work with tests in task CI.
 The [speed profile](../../scripts/bench/README.md#operator-speed-profile) reports each target
 on a private clone or seeded store. The `operator-speed-profile` architecture guard keeps the
-command out of workflows, tests, hooks, Fleet configuration and other npm scripts. Task CI
+command out of workflows, tests, hooks and other npm scripts. Task CI
 exercises the measurement library on seeded data without enforcing host timing targets.
 
 The dashboard checkpoint (`scripts/bench/dashboard-checkpoint.ts`, described in `scripts/bench/README.md`)
@@ -195,18 +197,36 @@ The worker default belongs to the root configuration so CLI limits apply to ever
 Project/file/suite and full behavior or refusal titles remain visible. Short units do not emit
 per-assertion progress messages. Multi-stage harnesses may emit stable phase markers.
 `development.yml` (`Development`) runs the fast plan on every [working branch push](../engineering/branches-and-checks.md#workflows-and-checks).
-The [full-suite runner](#full-suite-runner) covers pushes to `development`.
-The fast plan combines lint, static and privacy in `checks`. A coder push selects two unit shards,
-one architecture shard and at most one affected integration shard, with no smoke. A landing head
+The fast plan combines lint, static and privacy in `checks`. A coder push selects five unit shards,
+three architecture shards and up to two affected integration shards, with no smoke. A landing head
 is a pushed merge commit whose second parent is an ancestor of or equal to the pinned
 `development` commit. It selects two unit shards, two architecture shards and up to six affected
 integration shards. Browser-facing changes on landing heads also select smoke outside that cap.
-Path filters determine which suites run. The coder shard keeps every eligible changed integration
-test and every test the selector explicitly requires for the changed sources, even when their
-estimated total exceeds 300 seconds. Other affected files fill the remaining time in dependency
-order. A file that does not fit leaves room for a smaller one. Landing runs pack files in order
-with a 300-second target per shard. Both plans list files past the cap and native or serial
-exclusions in the run summary. The job deadline is 20 minutes.
+Path filters determine which suites run, and the plan omits empty shards. Both plans keep every
+eligible changed integration test and every test the selector explicitly requires for the changed
+sources, even over budget. Other affected files fill the remaining time in order of import distance,
+nearest first. A file that does not fit leaves room for a smaller one. The run summary lists files
+past the cap and native or serial exclusions. The Staging to Production pull request runs the full suite.
+
+Coder jobs budget 300 seconds each. If Development finds a newer successful report, it sets
+`INTEGRATION_RUN` to the run ID and merges the times into
+`$RUNNER_TEMP/integration-times/ci-durations.json`. After selection, the planner reads that
+file only when the run ID is present and at least two files were selected, including one under
+`tests/dashboard/`. With no newer report, it keeps the original split.
+If a job exceeds 300 estimated seconds, it assigns the selected files longest first to the
+lighter of two jobs. It keeps the new assignment only if it lowers the largest estimate.
+Files past the cap and native or serial exclusions stay put.
+
+Landing jobs budget 1,800 seconds of file time each
+(`landingJobSeconds`). Three workers took about 17.5 minutes to run 45 minutes of file time
+in [a wide dashboard run](https://github.com/julianthant/hr-relay/actions/runs/51488766069).
+At that rate, 30 minutes of file time takes about 12 minutes, leaving room for setup and
+variation within the 20-minute job deadline. A missing landing time counts as the mean of
+positive integration times, or one second if none exist.
+
+Landing runs use the 300-second target to choose up to six shards for the files that fit.
+They assign those files longest first to the lightest shard. Each shard gets at most its
+rounded-up share of files without a time.
 The `development` gate requires checks, docs, every selected proof and
 a skipped result for each omitted job. All development PRs use the result from the head push.
 `pr.yml` runs only `PR metadata`. It checks names, branch scope and the workflow allowlist on
@@ -221,18 +241,18 @@ manual starts with a required title. `codeql.yml` supplies the separate required
 The workflows share local actions and the typed selection, result and timing policy in
 `scripts/test/ci-plan.ts`, retaining explicit budgets.
 The root check rules own platform placement and release authorization.
-`scripts/test/ci-files.ts` names the native
-files: `NATIVE_FILES` (storage closure, backup and restore proofs requiring native runners, unit and
-integration) and `SERIAL_FILES` (native browser process proofs that require file isolation). `scripts/test/ci-run.sh` lists a project through
+`scripts/test/ci-files.ts` lists desktop forced shutdown, storage closure, backup and restore tests
+in `NATIVE_FILES`. Browser process tests that require file isolation belong in `SERIAL_FILES`. `scripts/test/ci-run.sh` lists a project through
 Vitest, selects the job's files with that script, and passes the paths explicitly. Local unit and integration projects exclude every
 `NATIVE_FILES`, `SERIAL_FILES` and `SERIAL_STORAGE_FILES` entry unless `RELAY_TEST_NATIVE=1`.
 `ci-run.sh` sets that variable before it lists, so each slice still selects the same files. Naming
 an excluded file on the Vitest command line prints that the variable is required and does not run
-the file. `npm run test:pc` sets `RELAY_TEST_NATIVE=1` for its Vitest listing and run.
+the file.
 Selection refuses when a named file is no longer
-listed. Files are packed longest first onto the least-loaded job using
-the preceding successful run's `ci-timings` artifact, seeded by `scripts/test/ci-durations.json`
-when none is retained; unmeasured files count as the positive median, or one second.
+listed. Development, Staging and Production start with `scripts/test/ci-durations.json`.
+The latest retained successful full-check `ci-timings` artifact overrides only the files it
+contains. Each merge drops files that no longer exist. CI packs files longest first onto the
+least-loaded job. Unmeasured files count as the positive median, or one second.
 Zero-rounded measurements still receive positive work. Native proofs and `SERIAL_STORAGE_FILES`
 count their full time and run in separate single-worker invocations. The padded-receipt upgrade
 and startup-upgrade fixture run in the storage group: their stopped backups and real native
@@ -257,73 +277,24 @@ also refresh the committed seed from a successful run:
 `gh run download <run-id> -n ci-timings -D <dir>` then copy its generated `ci-durations.json` to
 `scripts/test/ci-durations.json`. Corrupt reports and download failures fail CI.
 A new test file requiring native platform proofs belongs in `NATIVE_FILES`, outside Ubuntu shards.
-`LINUX_NATIVE_FILES` names the `NATIVE_FILES` members that pass on Linux (27 files, never a serial or storage file; the READY-bound upgrade proof is four files that share `tests/support/helpers/storage/ready-bound-upgrade.ts`): Ubuntu shards run them because `ci-run.sh` sets `RELAY_TEST_NATIVE=1`, and the macOS native shards still run them. The full-suite runner runs them too. `tests/scripts/test/ci-files.test.ts` pins the list.
+`LINUX_NATIVE_FILES` names the `NATIVE_FILES` members that pass on Linux (28 files, never a serial or storage file; the READY-bound upgrade proof is four files that share `tests/support/helpers/storage/ready-bound-upgrade.ts`): Ubuntu shards run them because `ci-run.sh` sets `RELAY_TEST_NATIVE=1`, and the macOS native shards still run them. `tests/scripts/test/ci-files.test.ts` pins the list.
 Both platforms select from this one list; platform refusals remain failures until their proof is implemented.
 
-### Full-suite runner
-
-The WSL host is a dedicated full-suite runner driven by the Fleet loop, so a failing test that no change selects shows up on `development`. It is not a GitHub runner or a required check and blocks nothing. The loop compares results, reruns newly red files and files Bugs. The [root test instructions](../../AGENTS.md#testing-instructions) still require agents to use GitHub Actions for tests, typecheck and lint.
-
-[Fleet configuration](../../fleet.toml) enables the suite for development merges. Before enabling
-a runner checkout, verify a clean `npm ci`, Chromium's shared libraries and a parseable full-suite
-result at a `development` SHA on that checkout.
-
-Run the command in the checkout whose HEAD is the commit under test:
-
-```sh
-npm run test:pc -- --sha <full-sha>
-npm run test:pc -- --sha <full-sha> --files tests/<path>.test.ts tests/<path>.integration.test.ts
-```
-
-`--sha` may come before or after `--files`. `FLEET_RESULT_FILE` names the result path. Before preparation, `test:pc` refuses a Node version below the `engines.node` floor in `package.json`, prints both versions and exits with code 2. The command runs `npm ci`, installs Chromium, builds the dashboard and runs Vitest with three workers. It takes `RELAY_TEST_RAM_MB` and `RELAY_TEST_TIME_SCALE` from `scripts/test/test-settings.json`, refuses to run when either key is missing, and keeps test temp in `/dev/shm`. The CI test jobs load the same file into their environment through `scripts/test/test-settings.ts`, so the runner and CI cannot disagree. The host also needs Git, one initial `npm ci` and Chromium's libraries (`npx playwright install --with-deps chromium`).
-
-The suite is every unit, integration and architecture file outside `NATIVE_FILES`, `SERIAL_FILES` and `SERIAL_STORAGE_FILES`. `LINUX_NATIVE_FILES` stay in, as on the Ubuntu shards. `--files` runs only the named suite files. For automatic confirmation, Fleet sets `FLEET_RERUN_FILES` to the path of a nonempty JSON array of suite paths and passes only `--sha`. Both selectors reject paths outside the suite, and the command accepts only one selector per invocation.
-
-| Exit | Meaning | Result file |
-| --- | --- | --- |
-| 0 | every file passed | written |
-| 1 | at least one file is red | written |
-| 2 | the run could not start or finish (arguments, HEAD mismatch, preparation, a missing or inconsistent report) | absent |
-
-Confirmation and red-on-base use [one Vitest adapter](../../scripts/test/vitest-api.ts) to match
-each path to a single project and run exact specifications. Confirmation rejects duplicate or
-missing results and files with no collected cases. A skipped or unstarted case counts as a platform
-skip only when its file and full title are in [the platform-skip list](../../scripts/test/platform-skips.json)
-and the listed platform is not the host's. Every other skipped, todo or pending case is a run error
-named by file and title, and so is a listed case that is not collected or that runs on another host.
-Add each new platform-gated case to the list with the one platform it runs on. A unit test
-over [the skip-list loader](../../scripts/test/platform-skips.ts) fails task CI when an entry names
-a missing file or a title that no declared test in that file produces, so a rename or removal
-updates the list in the same PR. The skip summary and
-every error print even when a file fails. Errors only in red files keep the red receipt; any other
-error prevents a receipt. Cases a failed `beforeAll` stopped stay under their file's red row.
-Failed files retain the first diagnostic, including nested suite and hook failures.
-The [adapter guard](../../tests/architecture/tooling/vitest-api.test.ts) keeps runner discovery and
-report parsing there, including summary counts and the JSON success flag. The existing duration
-artifact reader retains its current fields.
-
-The result is strict JSON (`pcResultSchema` in `scripts/test/pc.ts`):
-
-```json
-{
-  "sha": "<full-sha>",
-  "counts": { "files": 2, "passed": 1, "failed": 1 },
-  "files": [
-    { "path": "tests/a.test.ts", "status": "pass", "error": null, "fingerprint": null },
-    { "path": "tests/b.test.ts", "status": "fail", "error": "<first error>", "fingerprint": "<sha-256>" }
-  ]
-}
-```
-
-`error` is the first reported error in the file's task tree, including nested suites and tests, with checkout and temp paths replaced by `<root>` and `<tmp>`. `fingerprint` hashes the message without its stack, temp names, identifiers and numbers, so one cause keeps one value across runs and files. The runner requires exactly one result per selected file and clears any old result before validating the request. A Vitest unhandled error that names a file makes that file red with the error. Vitest names the file in a crashed worker's `while running test file` cause or in the error's `VITEST_TEST_PATH`. An unhandled error that names no file, or a file Vitest left unfinished, gives exit 2 with the errors on stderr.
+The [Vitest adapter](../../scripts/test/vitest-api.ts) matches exact specifications to projects
+for red-on-base and the accounts upgrade proof. The [adapter guard](../../tests/architecture/tooling/vitest-api.test.ts)
+keeps runner discovery and report parsing in that module.
+Update the [platform-skip list](../../scripts/test/platform-skips.json) when a platform-gated
+case changes. CI checks each listed file and title against [test declarations](../../scripts/test/platform-skips.ts).
 
 ### CI scheduling
 
+Development runs `plan`, `checks` and the final `development` job on `ubuntu-latest`.
 On working branches, `checks` runs lint and typecheck first. When the plan selects architecture,
 the same job runs the formatting and exception-growth checks, touched-file comments and
 deleted-comment obligations, child-process imports and private-module imports. It runs the
 original Vitest files with their planted cases. The architecture shards exclude those four files.
-All test shards and platform proofs wait for `checks` to pass. The docs job can run alongside it.
+Ubuntu test shards start after planning and run alongside `checks` and the docs job. Smoke,
+red-on-base and platform proofs wait for `checks` to pass.
 Staging and Production keep the four files in their architecture shards.
 
 On Task pushes, the [Development workflow](../../.github/workflows/development.yml) compares the merged
@@ -414,7 +385,7 @@ Red-On-Base-Exception: {"all":true,"reason":"Moves tests with no behavior change
 ```
 
 CI reads trailers from every non-merge commit in `<merge-base>..HEAD`. An exception remains in
-effect after Fleet merges development into the task branch. Malformed trailers or exceptions
+effect after a merge from development into the task branch. Malformed trailers or exceptions
 that match no planned case fail the job and name the commit.
 
 Development metadata runs in a separate group from fast checks, so edits do not cancel fast checks.
@@ -432,15 +403,30 @@ success. Expected omissions must be exactly skipped; malformed selectors, matrix
 missing outputs fail. Each portable or release plan uses one checkout/install to check proofs,
 merge durations, publish timings only after all proofs pass, and perform final verification. It has no separate timings job.
 
-Fast plans reuse full-check timings without publishing an artifact. Timing discovery enumerates
-registered IDs for Staging and Production, orders their
-successful histories together and uses the newest retained artifact. Valid no-history or
-no-retained-artifact cases use the committed seed. API and download errors fail CI.
+Development uses the committed
+seed immediately when the repository search for `ci-timings` returns zero total and an empty
+artifact list. Any other result or a failed search continues to timing discovery. Discovery
+enumerates registered IDs for Staging and Production, orders their successful histories together
+and uses the newest retained artifact. Valid no-history or no-retained-artifact cases use the
+committed seed. A failed discovery API request also uses the committed seed. Download errors
+fail CI.
+
+Coder pushes use those full-check timings for file selection. Development also looks for a newer
+successful Development run among the latest 100 successful runs with a retained report in the
+latest 100 `ci-timings` artifacts. Development overlays those times last for `ci-balancing`.
+Files missing from the newer report keep their full-check time or, if neither report includes
+them, their committed time.
+Only landing runs use the combined map for affected file selection. If either Development lookup
+fails, the plan warns and keeps the full-check or committed map.
+Each affected integration shard writes a compact Vitest JSON report.
+After all proofs pass, the Development gate merges those reports into `ci-balancing`
+and publishes `ci-timings`. Files that did not run keep their times. Runs without affected
+integration shards publish no timing map.
 
 Membership verification compares an unsharded `vitest list --filesOnly --json` for unit,
 integration and architecture with the union of the exact CI selections.
-`tests/scripts/test/ci-files.test.ts` checks that each file lands in one job per shard plan without
-further Vitest sharding. It verifies that Windows selects both native and serial Windows proofs
+`tests/scripts/test/ci-files.test.ts` checks that each file lands in one job per shard plan and that
+Ubuntu and macOS both select the forced shutdown test. It verifies that Windows selects both native and serial Windows proofs
 and rejects a Windows proof without an eligible runner.
 `tests/scripts/test/ci-plan.test.ts` tests the shared typed plan, proof and timing policy.
 `tests/scripts/test/ci-files.workflow.test.ts` checks triggers, gates, local action calls and sparse checkout paths.
@@ -467,8 +453,9 @@ private directory. Test child commands use `testProcessImport()` instead of tsx.
 loads cached JavaScript while retaining source URLs, direct-execution checks, IPC and scratch
 checkout resolution. Each module is keyed by its TypeScript/TSX loader and source bytes; changed
 or test-created sources are compiled on first use. A new run rebuilds the cache with the current
-compiler and configuration. Product launch commands and the explicit tsx serialization test keep
-tsx.
+compiler and configuration. Worker threads and child processes started by `workerExecArgv` use the
+loader file their parent runs on, so a dashboard in a test child does not compile its modules again.
+Product launch commands and the explicit tsx serialization test keep tsx.
 
 On macOS, `scripts/test/ram-tmp.sh <mebibytes>` formats an APFS RAM disk with `newfs_apfs` as
 the current user, enables volume ownership with `sudo -n /usr/sbin/diskutil enableOwnership`,
@@ -536,15 +523,15 @@ The [root check rules](../../AGENTS.md#testing-instructions) own focused work, d
 pre-review checks and release gates. The assigned brief supplies exact paths and commands.
 
 Before review, commit the task changes and check the draft from the worktree root.
-Supply the ticket number and the path to the main checkout’s draft.
+Supply the ticket number and the path to the draft in the session temp folder.
 
 ```sh
 npm run names:check -- --issue "$issue" --draft "$draft" --owned 'scripts/ci/names-check*.ts'
 ```
 
-Repeat `--owned` for each ticket pathspec and each always-allowed pattern in `fleet.toml`.
+Repeat `--owned` for each ticket pathspec and each [implicitly owned path](../../AGENTS.md#pr-instructions).
 A directory includes its descendants.
-Quote globs so Git receives the same pattern Fleet uses. The command compares
+Quote globs so Git receives them unchanged. The command compares
 `HEAD` with its merge base with `origin/development`. It lists every changed path outside those
 patterns, including both sides of a move. Omit the patterns to list all paths. The draft needs
 one standalone `Closes #<issue>` line starting in column one in a top-level paragraph.
@@ -759,8 +746,8 @@ A schema version on `development` is frozen. Use a new migration for shape chang
 `names-check` (`tests/architecture/tooling/names-check.test.ts`) runs the shipped `names:check`
 command over the shared table in `tests/support/helpers/names-check-cases.ts`. A wrong name was
 reaching CI and spending a full run. Allowed branches are `main`, `staging`, `development`, `dependabot/*`,
-`task/<kebab>/<kebab>`, `landing/<kebab>`, `design/<kebab>`, and `<prefix>/<kebab>-<kebab>` for `feat`, `fix`, `chore`, `ci`, `docs`, `refactor`, `perf`, `test`, `deps`, `revert`, `hotfix` and `spike`. A development pull request head must be
-`task/<kebab>/<kebab>`, [`landing/<kebab>`](../engineering/branches-and-checks.md#branch-protection), `dependabot/*`, or one of those prefixes other than `hotfix` and `spike`. Only `development` (or `main`, the release sync) targets `staging`. A pull request title must be `<Area>: <text>`. A conventional title such as
+`task/<kebab>/<kebab>`, `design/<kebab>`, and `<prefix>/<kebab>-<kebab>` for `feat`, `fix`, `chore`, `ci`, `docs`, `refactor`, `perf`, `test`, `deps`, `revert`, `hotfix` and `spike`. A development pull request head must be
+`task/<kebab>/<kebab>`, `dependabot/*`, or one of those prefixes other than `hotfix` and `spike`. Only `development` (or `main`, the release sync) targets `staging`. A pull request title must be `<Area>: <text>`. A conventional title such as
 `feat(ci): add names check` is rejected. An origin branch that already matches
 `task/<feature>/<lane>` stays valid when its lane is an older name. A worktree folder is
 `.worktrees/<feature>` or `.worktrees/<feature>.<lane>`. Staging runs that command in its first
@@ -776,7 +763,7 @@ The approved paths under `.github/workflows/` are `codeql.yml`,
 the pull request and a reviewed update to the exact workflow layout assertion. Applying or
 removing a label reruns the metadata check on development PRs.
 
-Before every `fleet done --pushed` or `fleet done --prepare-metadata`, run the [draft metadata check](../../AGENTS.md#setup-commands) on the exact head you hand off.
+Before handoff, run the [draft metadata check](../../AGENTS.md#setup-commands) on the exact head you hand off.
 The `docs-impact` check compares committed changes since the merge base with `origin/development`
 to paths and links in `docs/reference/`. It reports references on lines Git retains in the page diff,
 including references to deleted files and both names of a renamed file. Each reference resolves to
@@ -870,7 +857,6 @@ development pull request through `scripts/ci/branch-scope.ts`. The scope check v
 
 | Prefix | Rule |
 | --- | --- |
-| `landing/` | A Fleet batch may combine paths from several members. Each member keeps its own prefix rules. |
 | `ci/` | The pull request carries the `needs-human` label. |
 | `docs/` | Every changed file is Markdown or sits under `docs/`. |
 | `test/` | No file under `src/` changes. |
@@ -893,10 +879,34 @@ and its own violating scratch fixture. The scanners are not separate inventory g
 | `wait-for-timeout-allowlist` | `src/backend/systems`, `src/backend/processing`, `src/workflows` | `waitForTimeout` calls. |
 | `inline-selectors-workflows` | The preceding roots, paths containing `/tasks/` | Raw page/locator operations or types inside tasks. Driver recipe anchors own the separate driver selector boundary. |
 | `evaluate-named-fn` | Systems, processing, workflows | Named functions passed to `evaluate` or `evaluateAll`. |
-| `import-cycles` | `src` | Runtime import cycles. Erased type imports are excluded; value, mixed-value, side-effect imports and exports remain covered. |
+| `import-cycles` | `src` | Static and lazy runtime import cycles. Include values, mixed-value declarations, side effects and re-exports. Exclude erased types. |
 | `control-layering` | `src` | Lower-to-higher imports against its current layer classification, including type imports; backend imports from workflow files outside `tasks/` and from the dashboard; dashboard imports from the backend; cross-workflow imports except the listed parent-to-child delegations. |
 | `code-conventions` | `src` | Disallowed default exports, filenames, non-dashboard TSX, console calls, and raw control bytes. |
 | `frontend-tailwind-compliance` | `src/dashboard` | Palette literals, raw hex colors, arbitrary z-index, motion without reduced-motion handling, and images without alt text. `#245d9e` and `#ffffff` are allowed only in `src/dashboard/surfaces/shell/app-logo.ts`: they are the Baton app icon's fixed plate and white glyph. Any other hex there, or either color in another dashboard file, still fails. |
+
+The cycle check rejects every static cycle. For each executable `import()` with a known
+relative path, it looks for a runtime path back to the caller. It reads string literals,
+templates without substitutions and concatenations of those strings through parentheses,
+`as`, `satisfies`, non-null assertions and `await`. A new cyclic call reports a shortest return path.
+
+The [lazy cycle inventory](../../tests/architecture/tooling/helpers/lazy-import-cycles.json)
+records the exact number of cyclic calls by owner, importer and lazy target. Paths start
+under `src/`. The importer assigns ownership to storage (`backend/storage/`), dashboard
+(`dashboard/`) or other. An existing count can never rise. A one-to-one rename detected
+by Git keeps the previous ceiling under the same owner. Copies receive no credit.
+A new pair requires an operator decision recorded in the exception ledger. When the development merge base has
+no inventory, the check measures the allowed pairs and counts from that commit’s source
+graph. Otherwise it uses that commit’s inventory. When a call stops participating in a
+cycle, lower its count or remove the entry at zero. Stale entries fail. The inventory
+cannot authorize static cycles.
+
+Type imports, type exports and `typeof import()` stay in the layering check only.
+
+Resolution uses an existing relative path, a `.js` to `.ts` or `.tsx` substitution, or
+`index.ts` under the relative path. Only scanned source files enter the graph.
+Computed paths the reader cannot resolve, including variables and interpolated templates,
+stay outside the graph. The check skips aliases, packages, loader hooks and CommonJS
+`require`. It does not infer extensionless file names or resolve query strings and fragments.
 
 The catch scanner's reviewed exceptions live in
 `tests/architecture/tooling/helpers/reviewed-catch-defaults.ts`. Each file keeps its reviewed reason

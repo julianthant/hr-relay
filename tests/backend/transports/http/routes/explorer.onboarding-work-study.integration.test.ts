@@ -202,8 +202,8 @@ it("explains the roster-row and existing-person picks with fictional rows and th
   assert.match(roster.question.context, /Agreeing rows proceed as one hire/u);
   const [person] = visible(blocks(spec, "hire-review", "pick"), walk(spec, { mode: "rehire" }).values); assert.ok(person);
   assert.equal(person.title, "UCPath matches");
-  assert.deepEqual(person.columns, ["Name", "Employee ID", "UCPath check"]);
-  assert.deepEqual(person.rows[0], { cells: ["Morrow, Bea", "10000001", "Name needs your confirmation"], warning: true });
+  assert.deepEqual(person.columns, ["Name", "UCPath check", "Employee ID"]);
+  assert.deepEqual(person.rows[0], { cells: ["Morrow, Bea", "Name needs your confirmation", "10000001"], warningCell: 1 });
   assert.match(person.question.context, /confirm/u);
   assert.equal(person.other, undefined);
   assert.equal(visible(blocks(spec, "hire-review", "pick"), walk(spec).values).length, 0);
@@ -301,7 +301,7 @@ it("lists every declared task failure deliberately; only undeclared failures use
         assert.equal(outcome.label, operatorFailureLabel(failureCodeFromTaskCode(code)));
       }
     });
-    assert.equal(spec.unlistedFailure, "Anything not listed stops the run with a failure card.");
+    assert.equal(spec.unlistedFailure, "If a run meets anything not listed here, it stops and shows a failure card.");
     for (const mode of id === "onboarding" ? ["new-hire", "rehire"] : [""]) for (const dryRun of ["true", "false"]) {
       assert.ok(walk(spec, { mode, "dry-run": dryRun }).steps.length > 0);
     }

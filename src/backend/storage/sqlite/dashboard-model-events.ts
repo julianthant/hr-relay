@@ -16,8 +16,8 @@ export function dashboardModelEvents() {
       connection.publish(frame);
       for (const listener of listeners) listener(frame);
     },
-    detach(state: "rebuilding" | "degraded") {
-      connection.detach(state);
+    detach(state: "rebuilding" | "degraded", failure: Error) {
+      connection.detach(state, failure);
       for (const listener of listeners) listener({ state });
     },
   };

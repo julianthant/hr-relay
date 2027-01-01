@@ -6,6 +6,11 @@ import { requireLifecycleApplied } from "../../../../../src/backend/runs/lifecyc
 import { selectRunRuntime } from "../../../../../src/backend/runs/settings/run-settings.js";
 import { testAdmittedWorker } from "../../../../support/fixtures/run-lifecycle-fixtures.js";
 import { settingsFixture } from "../../../../support/helpers/backend/settings-activation-fixture.js";
+import { resolveInstances } from "../../../../../src/backend/runs/start/plan.js";
+import { workflowPlanning, workflowProjections } from "../../../../../src/workflow-kit/workflow.js";
+import { separationsDescriptor } from "../../../../support/helpers/registered-workflows.js";
+import { compositionQueuedRun } from "../../../../support/helpers/separations-composition-fixtures.js";
+import { RunRecordSchema } from "../../../../../src/models/run/record.js";
 
 const clone = vi.hoisted((): { workspace: string | undefined } => ({ workspace: undefined }));
 vi.mock("../../../../../src/backend/app/config/runtime-isolation.js", async importOriginal => {
@@ -27,18 +32,23 @@ it("refuses a hold on another workspace and keeps its queued job available", asy
 it("holds copied queued jobs before a worker can claim them and allows a fresh dry run", async () => {
   const f = await settingsFixture();
   try {
-    const copied = f.create({ dryRun: false }), queued = f.create(), stopped = f.create();
+    const { id: workflow, code, version: descriptorVersion, contractFingerprint } = separationsDescriptor;
+    const { input } = RunRecordSchema.parse(compositionQueuedRun());
+    const matchKey = workflowPlanning(separationsDescriptor).matchKey(input.parsed.value);
+    const resolvedInstance = resolveInstances(separationsDescriptor, undefined);
+    const create = (dryRun: boolean) => f.create({ workflow, code, descriptorVersion, contractFingerprint, matchKey, resolvedInstance, input, dryRun });
+    const copied = create(false), queued = create(true), stopped = create(true);
     const stoppedPause = requireLifecycleApplied(f.service.pause({ commandId: randomUUID(), runId: stopped.envelope.runId,
       expectedVersion: stopped.version, origin: "shutdown" }));
     const worker = testAdmittedWorker(f.database, f.clock,
-      { path: f.path, workflow: "person-lookup", poolIndex: 1, browserSystems: ["ucpath", "crm"] });
+      { path: f.path, workflow, poolIndex: 1, browserSystems: workflowProjections(separationsDescriptor).systems });
     const claim = () => f.service.claimNext({ commandId: randomUUID(), workerId: worker.workerId,
-      workflow: "person-lookup", runtimeConfig: selectRunRuntime(f.database.authority) });
+      workflow, runtimeConfig: selectRunRuntime(f.database.authority) });
     clone.workspace = f.root;
     prepareDashboardStartupQueue(f.root, f.database, f.service);
     prepareDashboardStartupQueue(f.root, f.database, f.service);
     assert.deepEqual(claim(), { state: "refused", refusal: { reason: "none-eligible" } });
-    const started = f.create();
+    const started = create(true);
     const claimed = requireLifecycleApplied(claim());
     assert.equal(claimed.envelope.runId, started.envelope.runId);
     assert.equal(claimed.envelope.dryRun, true);

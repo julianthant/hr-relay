@@ -4,7 +4,7 @@ import { act, createElement, useState } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, it } from "vitest";
 import { useGlobalKeys } from "../../../../src/dashboard/app/navigation/global-keys.js";
-import { queueDisplayGroups } from "../../../../src/dashboard/surfaces/queue/queue-bands-model.js";
+import { rowBand, statusGroups } from "../../../../src/dashboard/surfaces/queue/queue-bands-model.js";
 import { attentionQueueKeys, visibleQueueKeys } from "../../../../src/dashboard/surfaces/queue/queue-keyboard-model.js";
 import type { QueueSurfaceWire } from "../../../../src/dashboard/surfaces/queue/queue-model.js";
 import { createAwaitingQueueFixtures } from "../../../support/helpers/dashboard/awaiting-queue-fixtures.js";
@@ -62,7 +62,7 @@ it("steps j through the drawn queue order, members included", async () => {
   assert.deepEqual(await pressThrough([operation, ...members], "j", 4), [runId(9), runId(5), runId(3), runId(1)]);
 });
 
-it("steps n through every row the Needs you band draws, failed and blocked rows included", async () => {
+it("steps n through every row the Needs you and Failed bands draw, blocked rows included", async () => {
   const surfaces = [
     row(1, { status: "running" }),
     row(2, { status: "awaiting-approval" }),
@@ -70,8 +70,8 @@ it("steps n through every row the Needs you band draws, failed and blocked rows 
     row(4, { status: "blocked" }),
     row(5, { status: "failed", endedAt: ENDED }),
   ];
-  const band = queueDisplayGroups(surfaces, "attention", NOW).find(group => group.key === "attention");
-  const drawn = band?.rows.map(drawnRow => String(drawnRow.runId));
+  const bands = statusGroups(surfaces, { sort: "attention", order: "newest", nowIso: NOW }, row => rowBand(row)).filter(group => group.key === "attention" || group.key === "failed");
+  const drawn = bands.flatMap(group => group.rows.map(drawnRow => String(drawnRow.runId)));
   assert.deepEqual(drawn, [runId(2), runId(4), runId(5)]);
   assert.deepEqual(await pressThrough(surfaces, "n", 4), [runId(2), runId(4), runId(5), runId(2)]);
 });

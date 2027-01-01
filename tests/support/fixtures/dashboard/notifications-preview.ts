@@ -1,7 +1,7 @@
 import { useMemo, useState, type Dispatch, type SetStateAction } from "react";
 import { formatErrorCatalogFailure, createErrorCatalogFailure } from "../../../../src/models/failures/error-catalog.js";
 import { routeWithoutTakeovers } from "../../../../src/dashboard/app/navigation/url-state.js";
-import { resolveRunNavigation, type RunNavigation } from "../../../../src/dashboard/app/navigation/run-navigation.js";
+import type { RunNavigation } from "../../../../src/dashboard/app/navigation/run-navigation.js";
 import type { InboxHarnessInput, RunNavigationContext } from "../../../../src/dashboard/app/workflow-sources.js";
 import type { InboxWiring } from "../../../../src/dashboard/state/inbox-wiring-adapter.js";
 import type { NotificationTarget } from "../../../../src/models/notifications/notification-target.js";
@@ -26,8 +26,22 @@ export function useWorkspaceNotifications(scenario: string, input: PreviewInput)
   }), [scenario, day, anchorIso, minute, rows, workflowLabel, eventTimes, unavailable]);
 }
 
+const eventInstant = (row: QueueSurfaceWire): string | undefined =>
+  row.status === "awaiting-approval" && row.gateOpenedAt.state === "present" ? row.gateOpenedAt.value : row.endedAt.state === "present" ? row.endedAt.value : undefined;
+
+function runEvent(row: QueueSurfaceWire): Pick<NotificationItem, "event" | "first" | "mode" | "at"> {
+  const at = eventInstant(row), told = { ...(at === undefined ? {} : { at }), mode: row.dryRun ? "dry-run" as const : "live" as const };
+  switch (row.status) {
+    case "failed": return { ...told, event: { kind: "run-failed", text: runDetail(row).replace(/\.$/u, "") } };
+    case "awaiting-approval": return { ...told, first: true, event: { kind: "gate-opened", text: "Waiting for review" } };
+    case "blocked": return { ...told, first: true, event: { kind: "write-parked", text: "Save not confirmed" } };
+    case "done": return { ...told, event: { kind: "verified-done", text: "Done" } };
+    default: return told;
+  }
+}
+
 function runAge(row: QueueSurfaceWire, nowIso: string): string {
-  const instant = row.status === "awaiting-approval" && row.gateOpenedAt.state === "present" ? row.gateOpenedAt.value : row.endedAt.state === "present" ? row.endedAt.value : undefined;
+  const instant = eventInstant(row);
   if (!instant) return "";
   const elapsed = Date.parse(nowIso) - Date.parse(instant);
   if (!Number.isFinite(elapsed)) throw new Error("NOTIFICATION_PREVIEW_TIME_INVALID");
@@ -48,7 +62,7 @@ function runItem(row: QueueSurfaceWire, read: boolean, input: PreviewInput): Not
   const partial = row.status === "partial";
   return { id: `queue:${input.day}:${row.runId}`, kind: "run" as const, subject: row.title, workflow: input.workflowLabel(row.workflowId), read, priority: failed || waiting || parked,
     title: failed ? "Run failed" : waiting ? "Approval waiting" : parked ? "Write parked" : partial ? "Run completed with issues" : "Run completed",
-    detail: runDetail(row),
+    detail: runDetail(row), ...runEvent(row),
     tone: failed ? "danger" : waiting || parked || partial ? "warning" : "positive", age: runAge(row, input.nowIso),
     action: waiting ? "Review run" : "Open log", destination: { kind: "run", runId: row.runId, day: input.day } };
 }
@@ -77,14 +91,19 @@ export function sampleInbox(state: NotificationsState, base: NotificationsState,
     canAct: () => true,
     canClear: () => true,
     onPublication: () => () => undefined,
-    async control(id, action) { if (action !== "read" && action !== "unread") return false; setReads(current => ({ ...current, [id]: action === "read" })); return true; },
     async readAll() { if (base.state === "ready") setReads(current => ({ ...current, ...Object.fromEntries(base.items.map(item => [item.id, true])) })); },
     async clear() { return false; },
     async clearAll() {},
-    open(item, navigate, opened, refused) {
+    open(item, { navigate, opened, refused, current, ignored, signal }) {
       const markRead = () => setReads(current => ({ ...current, [item.id]: true }));
-      if (item.destination.kind === "none") markRead();
-      else navigate(item.destination, () => { markRead(); opened(); }, refused);
+      if (item.destination.kind === "none") {
+        markRead();
+        ignored();
+      } else navigate(item.destination, () => {
+        if (!current()) return;
+        markRead();
+        opened();
+      }, refused, { current, ignored, signal });
     },
   };
 }
@@ -97,7 +116,7 @@ export function useNotificationsSampleInbox(input: InboxHarnessInput): InboxWiri
 }
 
 export async function resolveSampleRun(target: NotificationTarget, route: AppRouteState, context: RunNavigationContext): Promise<RunNavigation> {
-  if (target.kind !== "run") return resolveRunNavigation(context.client, target, route, context.canOpenRegisteredWorkflow);
+  if (target.kind !== "run") return context.resolveServed();
   const refusal = notificationDestinationRefusal(target, context);
   if (refusal) return { state: "refused", message: refusal };
   const row = context.rows.find(item => item.runId === target.runId);

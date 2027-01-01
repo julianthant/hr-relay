@@ -42,6 +42,18 @@ describe("notification composition and canonical navigation", () => {
     expect(result.route.archive).toBeUndefined();
     expect(result.route.view?.records).toBeUndefined();
   });
+  it("refuses when workflow eligibility changes during the run detail read", async () => {
+    const client = clients();
+    const read = Promise.withResolvers<typeof detail>();
+    client.runDetail.mockReturnValueOnce(read.promise);
+    let eligible = true;
+    const result = resolveRunNavigation(client, target, origin, () => eligible);
+    await Promise.resolve();
+    expect(client.runDetail).toHaveBeenCalledWith(runId);
+    eligible = false;
+    read.resolve(detail);
+    expect((await result).state).toBe("refused");
+  });
   it("preserves exact failure focus through history serialization", async () => {
     const result = await resolveRunNavigation(clients(), { ...target, kind: "failure", failureId }, origin, () => true);
     expect(result.state).toBe("ready");

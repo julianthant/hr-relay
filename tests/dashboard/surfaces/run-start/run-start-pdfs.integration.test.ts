@@ -1,9 +1,9 @@
-import { SavedWorkbookSchema } from "../../../../src/models/dashboard/workbooks.js";
 // @vitest-environment jsdom
+import { SavedWorkbookSchema } from "../../../../src/models/dashboard/workbooks.js";
 import { emergencyContactModule, i9CheckStartModule } from "../../../support/helpers/registered-workflows.js";
 import assert from "node:assert/strict";
-import { act } from "react";
-import { afterEach, expect, it } from "vitest";
+import { act, createElement, useMemo, type ReactNode } from "react";
+import { afterEach, expect, it, vi } from "vitest";
 import { createRunStartDialogHarness } from "../../../support/helpers/dashboard/run-start-dialog-harness.js";
 import { FIXTURE_CHATGPT_OCR_SIGNED_OUT } from "../../../support/fixtures/dashboard/fixture-chatgpt-account.js";
 import { I9CheckStartInput, I9_CHECK_REFERENCE } from "../../../../src/models/workflows/i9-check/start.js";
@@ -20,6 +20,10 @@ import type { DashboardClient } from "../../../../src/dashboard/client/index.js"
 import { compileWorkflow } from "../../../../src/workflow-kit/workflow-definition.js";
 import { emergencyContactWorkflow } from "../../../../src/workflows/emergency-contact/workflow.js";
 import { EmergencyContactInputSchema } from "../../../../src/models/workflows/emergency-contact/input.js";
+import { DashboardCommandBindingProvider } from "../../../../src/dashboard/state/client-context.js";
+import { DashboardAccessContext, useDashboardCommandBinding } from "../../../../src/dashboard/state/client-context-model.js";
+import { READ_ONLY_REASONS, type DashboardAccess } from "../../../../src/dashboard/state/dashboard-access-model.js";
+import { runDialogUpload } from "../../../support/fixtures/dashboard/run-dialog-story-fixtures.js";
 
 const h = createRunStartDialogHarness();
 afterEach(h.cleanup);
@@ -172,7 +176,7 @@ it("offers the Dry run switch for the PDF workflow and plans and confirms a dry 
   const dryRunSwitch = [...document.querySelectorAll<HTMLElement>('[role="switch"]')].find(node => node.closest("label")?.textContent?.includes("Dry run"));
   assert.ok(dryRunSwitch, "Dry run switch is missing");
   expect(dryRunSwitch.closest(".ds-run-row")?.textContent).toContain("Dry run");
-  expect(dryRunSwitch.closest(".ds-run-row")?.textContent).toContain("Fill and check every step without submitting or saving.");
+  expect(dryRunSwitch.closest(".ds-run-row")?.textContent).toContain("No submission or saving");
   await act(async () => dryRunSwitch.click()); await h.settle();
   expect(dialog.text()).toContain("Start dry run");
   await dialog.press("Start dry run");
@@ -241,12 +245,11 @@ it("keeps the accepted selection and refuses invalid PDFs before planning or upl
   expect(dialog.text()).toContain("No PDFs selected"); expect(dialog.disabled("Next")).toBe(true);
 });
 
-/** The failure strip (8580181254) shows the first sentence on one line and keeps the full catalog text as its title. */
 function expectFailureStrip(full: string): void {
   const strip = document.querySelector<HTMLElement>('[role="alert"]');
   expect(strip).not.toBeNull();
-  expect(strip?.querySelector("span[title]")?.getAttribute("title")).toBe(full);
-  expect(strip?.textContent).toContain(full.split(/(?<=[.!?])\s/u)[0]);
+  expect(strip?.querySelector("span")?.textContent).toBe(full);
+  expect(strip?.querySelector("[title]")).toBeNull();
 }
 
 it("refuses the same PDF bytes under another filename without replacing the accepted draft", async () => {
@@ -331,7 +334,6 @@ it("plans one Emergency Contact run per uploaded PDF", async () => {
   await dialog.press("Next");
   const dryRun = [...document.querySelectorAll<HTMLElement>('[role="checkbox"], [role="switch"]')].find(node => node.closest("label")?.textContent?.startsWith("Dry run"));
   assert.ok(dryRun); await act(async () => dryRun.click());
-  // File to OnBase has no default: no choice is selected, and the plan cannot be asked for until one is.
   const picks = [...document.querySelectorAll<HTMLInputElement>('input[type="radio"][name^="File to OnBase-"]')];
   expect(picks.map(radio => [radio.value, radio.checked])).toEqual([["file", false], ["skip", false]]);
   expect(picks[0]?.closest(".ds-run-row")?.textContent).toContain("File to OnBase");
@@ -346,7 +348,6 @@ it("plans one Emergency Contact run per uploaded PDF", async () => {
   expect(request.submissions).toHaveLength(2);
   expect(request.submissions.map(submission => EmergencyContactInputSchema.parse(submission).fileName)).toEqual(uploads);
   expect(request.submissions.map(submission => EmergencyContactInputSchema.parse(submission).onbaseFiling)).toEqual(["skip", "skip"]);
-  // The last stage shows the pick before Start.
   expect(dialog.text()).toContain("File to OnBase");
   expect(dialog.text()).toContain("Do not file");
 });
@@ -432,7 +433,7 @@ it("shows a plain upload failure in the notice slot with one Retry that sends th
       artifact: { id: "00000000-0000-4000-8000-000000000001", mediaType: "application/pdf", bytes: request.bytes.length, sha256: createHash("sha256").update(request.bytes).digest("hex") } });
   } }), { workflows: [workflow], panelWorkflowId: workflow.workflowId });
   await attach([pdf("report.pdf", "%PDF report")]);
-  expectFailureStrip(ERROR_CATALOG.OCR_UPLOAD_FAILED.text);
+  expectFailureStrip("Could not upload the PDF");
   for (const raw of ["ENOSPC", "/var/relay", "PDF selection refused"]) expect(dialog.text()).not.toContain(raw);
   await dialog.press("Retry");
   expect(calls).toBe(2);
@@ -454,6 +455,146 @@ it("reads dropped PDFs and ignores a drop while it is still reading", async () =
   };
   expect((await drop(pdf("first.pdf", "%PDF first"))).defaultPrevented).toBe(true);
   expect(uploads).toEqual(["first.pdf"]);
-  await drop(pdf("second.pdf", "%PDF second"));
+  expect((await drop(pdf("second.pdf", "%PDF second"))).defaultPrevented).toBe(true);
   expect(uploads).toEqual(["first.pdf"]);
+});
+
+it("lists five PDFs of a large pick until the rest are asked for", async () => {
+  const dialog = await h.openDialog(client({
+    uploadOcrSource: async request => {
+      const sha256 = createHash("sha256").update(request.bytes).digest("hex");
+      return OcrSourceUploadSchema.parse({
+        fileName: request.fileName, uploadedBy: "local-operator", uploadedAt: "2026-08-03T00:00:00.000Z",
+        artifact: { id: `${sha256.slice(0, 8)}-0000-4000-8000-000000000001`, mediaType: "application/pdf", bytes: request.bytes.length, sha256 },
+      });
+    },
+  }), { workflows: [workflow], panelWorkflowId: workflow.workflowId });
+  const listed = () => document.querySelectorAll('button[aria-label^="Remove file-"]').length;
+  await attach(Array.from({ length: 7 }, (_, index) => pdf(`file-${index}.pdf`, `%PDF ${index}`)));
+  await act(async () => vi.waitFor(() => expect(dialog.text()).toContain("7 PDFs selected")));
+  expect(listed()).toBe(5);
+  await dialog.press("Show 2 more");
+  expect(listed()).toBe(7);
+});
+
+function BoundAccess({ access, children }: { access: DashboardAccess; children: ReactNode }) {
+  const binding = useDashboardCommandBinding();
+  assert.ok(binding);
+  const bound = useMemo(() => ({ ...binding, scope: Object.freeze({ ...binding.scope,
+    ...(access === "installed" ? {} : { readOnlyReason: READ_ONLY_REASONS[access] }) }) }), [binding, access]);
+  return createElement(DashboardCommandBindingProvider, { binding: bound, children });
+}
+
+type AccessSource = "environment" | "command binding";
+async function openWithAccess(source: AccessSource, opened: DashboardAccess, uploadOcrSource: DashboardClient["uploadOcrSource"]) {
+  let access = opened;
+  const from = (owner: AccessSource) => owner === source ? access : "installed";
+  const dialog = await h.openDialog(client({ uploadOcrSource }), { workflows: [workflow], panelWorkflowId: workflow.workflowId,
+    bind: child => createElement(BoundAccess, { access: from("command binding"), children: child }) }, undefined,
+  child => createElement(DashboardAccessContext.Provider, { value: from("environment") }, child));
+  return { dialog, change: (next: DashboardAccess) => {
+    access = next;
+    return dialog.rerender({});
+  } };
+}
+function readablePdf(name: string, read: () => Promise<ArrayBuffer>) {
+  return Object.defineProperty(new File(["%PDF"], name, { type: "application/pdf" }), "arrayBuffer", { value: read });
+}
+const addPdfs = () => h.buttons().find(button => button.textContent === "Add PDFs");
+const alerts = () => [...document.querySelectorAll('[role="alert"]')].map(node => node.textContent);
+const timesShown = (sentence: string) => (document.body.textContent ?? "").split(sentence).length - 1;
+function expectSampleInput(): void {
+  expect(timesShown("Sample dashboard is read-only.")).toBe(1);
+  for (const absent of ["Drop PDFs here", "Reading PDFs", "Could not upload"]) expect(timesShown(absent)).toBe(0);
+  expect(alerts()).toEqual([]);
+  expect(h.buttons().some(button => h.buttonName(button) === "Retry")).toBe(false);
+  expect(addPdfs()?.disabled).toBe(true);
+  expect(addPdfs()?.getAttribute("aria-description")).toBe("Sample dashboard is read-only.");
+  expect(document.querySelector<HTMLInputElement>('input[type="file"]')?.disabled).toBe(true);
+}
+
+it.each(["environment", "command binding"] as const)("reads and uploads no PDF while the %s is a read-only sample", async source => {
+  const upload = vi.fn(runDialogUpload);
+  const { dialog, change } = await openWithAccess(source, "sample", upload);
+  expectSampleInput();
+  const read = vi.fn(async () => new ArrayBuffer(4));
+  const late = readablePdf("late.pdf", read);
+  await attach([late]);
+  const files = vi.fn(() => [late]);
+  const transfer = Object.defineProperty({ dropEffect: "copy" }, "files", { get: files });
+  const target = document.querySelector('input[type="file"]')?.parentElement;
+  for (const type of ["dragover", "drop"]) {
+    const event = Object.assign(new Event(type, { bubbles: true, cancelable: true }), { dataTransfer: transfer });
+    await act(async () => { target?.dispatchEvent(event); });
+    expect(event.defaultPrevented).toBe(true);
+  }
+  await h.settle();
+  expect(transfer.dropEffect).toBe("none");
+  expect([files.mock.calls, read.mock.calls, upload.mock.calls]).toEqual([[], [], []]);
+  expectSampleInput();
+  await h.chooseReference("Action History.xlsx", "Action History");
+  expect(dialog.text()).toContain("Action History.xlsx");
+  await change("installed");
+  expect(dialog.text()).toContain("Drop PDFs here");
+  expect(addPdfs()?.hasAttribute("aria-description")).toBe(false);
+  await attach([late]);
+  expect(upload).toHaveBeenCalledTimes(1);
+  expect(dialog.text()).toContain("1 PDF selected");
+});
+
+it.each(["environment", "command binding"] as const)("drops Retry, a file read and an upload when the %s becomes a sample", async source => {
+  const upload = vi.fn(runDialogUpload);
+  const { dialog, change } = await openWithAccess(source, "installed", upload);
+  const recover = async (uploads: number) => {
+    await change("installed");
+    expect(alerts()).toEqual([]);
+    expect(dialog.text()).toContain("No PDFs selected");
+    expect(upload).toHaveBeenCalledTimes(uploads);
+  };
+  const file = pdf("report.pdf", "%PDF report");
+  upload.mockRejectedValueOnce(new DashboardClientError({ kind: "network", message: "offline", retryable: true }));
+  await attach([file]);
+  expectFailureStrip("Could not upload the PDF");
+  await change("sample");
+  expectSampleInput();
+  await recover(1);
+
+  const reading = Promise.withResolvers<ArrayBuffer>();
+  await attach([readablePdf("slow.pdf", () => reading.promise)]);
+  expect(dialog.text()).toContain("Reading PDFs");
+  await change("sample");
+  expectSampleInput();
+  await act(async () => reading.resolve(new ArrayBuffer(4)));
+  await recover(1);
+
+  const sending = Promise.withResolvers<Awaited<ReturnType<typeof runDialogUpload>>>();
+  upload.mockReturnValueOnce(sending.promise);
+  await attach([file]);
+  await change("sample");
+  expectSampleInput();
+  expect(upload.mock.calls.at(-1)?.[1]?.aborted).toBe(true);
+  const bytes = new Uint8Array(await file.arrayBuffer());
+  await act(async () => sending.resolve(await runDialogUpload({ fileName: file.name, bytes })));
+  await recover(2);
+  await attach([file]);
+  expect(dialog.text()).toContain("1 PDF selected");
+});
+
+it("keeps chosen PDFs removable and each access reason in its own place", async () => {
+  const { dialog, change } = await openWithAccess("environment", "installed", runDialogUpload);
+  await attach([pdf("kept.pdf", "%PDF kept")]);
+  await change("sample");
+  expectSampleInput();
+  for (const [access, shown] of [["loading", []], ["unavailable", ["Dashboard environment is unavailable."]]] as const) {
+    await change(access);
+    expect(alerts()).toEqual(shown);
+    expect(timesShown(READ_ONLY_REASONS[access])).toBe(shown.length);
+    expect(timesShown("Sample dashboard is read-only.")).toBe(0);
+    expect(addPdfs()?.disabled).toBe(true);
+    expect(addPdfs()?.getAttribute("aria-description")).toBe(READ_ONLY_REASONS[access]);
+    expect(dialog.text()).toContain("1 PDF selected");
+  }
+  await dialog.press("Remove kept.pdf");
+  expect(dialog.text()).toContain("No PDFs selected");
+  expect(timesShown("Drop PDFs here")).toBe(0);
 });

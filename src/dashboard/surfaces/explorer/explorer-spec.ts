@@ -1,5 +1,5 @@
 import type { ExplorerReviewSpec, ExplorerSpecGate, ExplorerSpecValue } from "../../../models/dashboard/explorer-review-spec.js";
-import { SYSTEM_NAME } from "../shared/status/system-chip-model.js";
+import { SYSTEM_NAME } from "../../../models/dashboard/status-vocabulary.js";
 
 export type SpecStep = ExplorerReviewSpec["steps"][number];
 export type SpecBlock = SpecStep["blocks"][number];

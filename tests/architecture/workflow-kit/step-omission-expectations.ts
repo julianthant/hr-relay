@@ -18,6 +18,7 @@ import { CRM_DOCUMENT_SEARCH_MANUAL } from "../../../src/workflows/crm-doc-downl
 import { CRM_DOCUMENT_REFERENCE_MANUAL } from "../../../src/workflows/crm-doc-download/steps/reference/step.js";
 import { CRM_DOCUMENT_READ_IDOCS_MANUAL } from "../../../src/workflows/crm-doc-download/steps/read-idocs/step.js";
 import { CRM_DOCUMENT_PACKAGE_MANUAL } from "../../../src/workflows/crm-doc-download/steps/package-worksheets/step.js";
+import { SIGNATURE_SAVE_STEP } from "../../../src/workflows/oath-signature/steps/signature-save/step.js";
 import { TRANSACTION_STEP } from "../../../src/workflows/work-study/steps/transaction/step.js";
 import { UCPATH_AUTH_STEP } from "../../../src/workflows/work-study/steps/ucpath-auth/step.js";
 import { DOCUMENTS_STEP } from "../../../src/workflows/i9-check-start/steps/documents/step.js";
@@ -129,6 +130,9 @@ export const PRODUCTION_DECLARATIONS: readonly Readonly<{
     descriptor: WORK_STUDY_ID, step: "transaction", declaration: TRANSACTION_STEP.manual,
     fieldKeys: [], produces: [],
   },
+  { descriptor: "oath-signature", step: "reference-check", declaration: { form: REFERENCE_RESULT_FORM, produces: { "reference-fields-signature-profile": manualReferenceReview } },
+    fieldKeys: ["referenceResult"], produces: ["reference-fields-signature-profile"] },
+  { descriptor: "oath-signature", step: "signature-save", declaration: SIGNATURE_SAVE_STEP.manual, fieldKeys: [], produces: [] },
   ...[DOCUMENTS_STEP, ROSTER_REFERENCE_STEP, RETENTION_STEP, PUBLICATION_STEP]
     .map(step => ({ descriptor: I9_CHECK_START_ID, step: step.key, declaration: step.manual, fieldKeys: [], produces: [] })),
   { descriptor: EC_ID, step: MEMBERS_STEP.key, declaration: MEMBERS_STEP.manual, fieldKeys: [], produces: [] },
@@ -170,6 +174,8 @@ export const PRODUCTION_CASCADE_ROWS: Readonly<Record<string, StepOmissionCascad
   "onboarding::master-results": { state: "omittable", forces: [] },
   "work-study::ucpath-auth": { state: "omittable", forces: [] },
   "work-study::transaction": { state: "omittable", forces: [] },
+  "oath-signature::reference-check": { state: "omittable", forces: [] },
+  "oath-signature::signature-save": { state: "omittable", forces: [] },
   "i9-check-start::documents": { state: "omittable", forces: ["roster-reference", "retention", "publication"] },
   "i9-check-start::roster-reference": { state: "omittable", forces: ["retention", "publication"] },
   "i9-check-start::retention": { state: "omittable", forces: ["publication"] },
@@ -206,13 +212,15 @@ export const PRODUCTION_PLANS: Readonly<Record<string, Readonly<{ asserted: read
   "onboarding::crm-data": { asserted: ["crm-source"], omitted: [] },
   "onboarding::ucpath-search": { asserted: [], omitted: ["hire-subject", "ucpath-source"] },
   "onboarding::i9-search": { asserted: [], omitted: ["i9-lookup", "i9-lookup-child"] },
-  "onboarding::hire-review": { asserted: [], omitted: ["hire-findings", "hire-review"] },
+  "onboarding::hire-review": { asserted: [], omitted: ["hire-findings", "hire-review", "other-hires"] },
   "onboarding::reference-check": { asserted: [], omitted: ONBOARDING_REFERENCE_NODES },
   "onboarding::i9-creation": { asserted: [], omitted: [], manual: ["i9-profile-plan", "i9-profile-save", "i9-remote-create", "i9-route", "write-plan"] },
   "onboarding::ucpath-hire": { asserted: [], omitted: [], manual: ["concurrent-hire-create", "concurrent-hire-receipt", "hire-create", "hire-receipt"] },
   "onboarding::master-results": { asserted: [], omitted: [], manual: ["concurrent-master-results", "master-results"] },
   "work-study::ucpath-auth": { asserted: ["paypath-position"], omitted: [] },
   "work-study::transaction": { asserted: [], omitted: ["save-transaction", "transaction-plan"] },
+  "oath-signature::reference-check": { asserted: ["reference-fields-signature-profile"], omitted: ["reference-field-review-start", "reference-fields-start"] },
+  "oath-signature::signature-save": { asserted: [], omitted: [], manual: ["signature-profile", "signature-save"] },
   "i9-check-start::documents": { asserted: [], omitted: ["read-approved-records", "read-documents", "read-people"] },
   "i9-check-start::roster-reference": { asserted: [], omitted: ["read-reference", "read-reference-conflicts", "read-requests", "worksheet-row-choice"] },
   "i9-check-start::retention": { asserted: [], omitted: ["check-people", "read-rows"] },
@@ -240,10 +248,12 @@ export const PRODUCTION_WHOLE_DESCRIPTOR_PLANS: Readonly<Record<string, Readonly
   },
   [ONBOARDING_ID]: {
     asserted: ["crm-source"],
-    omitted: sorted(["hire-findings", "hire-review", "hire-subject", "i9-lookup", "i9-lookup-child", ...ONBOARDING_REFERENCE_NODES, "ucpath-source"]),
+    omitted: sorted(["hire-findings", "other-hires", "hire-review", "hire-subject", "i9-lookup", "i9-lookup-child", ...ONBOARDING_REFERENCE_NODES, "ucpath-source"]),
     manual: ["concurrent-hire-create", "concurrent-hire-receipt", "concurrent-master-results", "hire-create", "hire-receipt", "i9-profile-plan",
       "i9-profile-save", "i9-remote-create", "i9-route", "master-results", "write-plan"],
   },
+  "oath-signature": { asserted: ["reference-fields-signature-profile"], omitted: ["reference-field-review-start", "reference-fields-start"],
+    manual: ["signature-profile", "signature-save"] },
   [WORK_STUDY_ID]: {
     asserted: ["paypath-position"],
     omitted: ["save-transaction", "transaction-plan"],

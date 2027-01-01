@@ -2,6 +2,7 @@ import type { Clock } from "../../../rules/time/clock.js";
 import type { IdFactory } from "../../../rules/identity/identifiers.js";
 import type { MonotonicDeadlineScheduler } from "../scheduling/deadline-scheduler.js";
 import { RunControlAbortError } from "../execution/run-execution-outcome.js";
+import { WorkerLogChannelError } from "../../storage/events/log-mutations.js";
 import type { RunRecord } from "../../../models/run/record.js";
 import { WorkerPreflightRefusalSchema, WorkerRefusalStandingSchema, type WorkerPreflightRefusal } from "../../../models/preflight/preflight-contract.js";
 import { descriptorRuntimeNodes } from "../../../workflow-kit/workflow.js";
@@ -83,7 +84,8 @@ function monitor(worker: WorkerLoop, run: RunRecord, current: RunRecord) {
 
   const runController = new AbortController();
   const onStop = (): void => {
-    runController.abort(new Error(`worker ${workerId} received its stop signal mid-run`));
+    runController.abort(deps.stopSignal.reason instanceof WorkerLogChannelError
+      ? deps.stopSignal.reason : new Error(`worker ${workerId} received its stop signal mid-run`));
   };
   deps.stopSignal.addEventListener("abort", onStop, { once: true });
   let workPoll = { cancel: (): void => undefined };

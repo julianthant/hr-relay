@@ -44,7 +44,7 @@ it.skipIf(process.platform !== "linux")("captures stopped installation credentia
   const profileId = f.admission.profileBinding.profileId;
   await f.closeController();
   const lease = acquireInstallation(f.workspace, "exclusive", lifetime);
-  const restore = forceExactFileMetadata(path => path.includes("/credential-keys/") || path.includes("/credentials/") || path.endsWith("/profile-pepper"));
+  const restore = forceExactFileMetadata(path => path.includes("/credential-keys/") || path.includes("/credentials/") || path.endsWith("/authority-seal-key"));
   try {
     const witness = lease.captureStoppedProfileUpgrade(profileId, "manual"); witness.assertHeld();
     assert.ok(restore.observations.some(observation => observation.source === "descriptor" && observation.inode > 2n ** 53n));

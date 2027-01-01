@@ -6,18 +6,23 @@ import type { Clock } from "../../../../rules/time/clock.js";
 import { ChatGptAccountError, type ChatGptAccountService, type ChatGptAuthorization } from "../../../accounts/chatgpt-account-service.js";
 import { ChatGptCredentialError } from "../../../storage/configuration/chatgpt-credential-repository.js";
 import { ERROR_CATALOG, type ErrorCatalogCode } from "../../../../models/failures/error-catalog.js";
-import { AssistantAccessChangeSchema, AssistantAccessViewSchema, type AssistantAccessView, ChatGptAccountStatusSchema, ChatGptAttemptIdSchema, ChatGptCancelResultSchema, ChatGptConnectionCheckRequestSchema, ChatGptEmptyRequestSchema,
+import { AssistantAccessChangeSchema, AssistantAccessViewSchema, type AssistantAccessView, AssistantKeyChangeSchema, type AssistantKeyChange,
+  ChatGptAccountStatusSchema, ChatGptAttemptIdSchema, ChatGptCancelResultSchema, ChatGptConnectionCheckRequestSchema, ChatGptEmptyRequestSchema,
   ChatGptOcrTestResultSchema, ChatGptSignInCompletionSchema, ChatGptSignOutResultSchema, ChatGptSignInRequestSchema, ChatGptSignInStartResultSchema,
   type ChatGptAccountStatus, type ChatGptSignInCompletion } from "../../../../models/dashboard/chatgpt-account.js";
 import { operatorMutationIngressGuard } from "./operator-mutation-ingress.js";
 import type { DashboardApp } from "./api-types.js";
 import type { ShellRouteDeps } from "./shell-types.js";
+import { readBoundedUpload } from "./bounded-upload.js";
 import { wireError } from "./failure-status.js";
+
+const KEY_REQUEST_MAX_BYTES = 8 * 1024;
 
 export interface ChatGptAccountRouteDeps {
   readonly debugEvents?: ShellRouteDeps["debugEvents"];
   readonly chatGptAccount?: Pick<ChatGptAccountService, "checkStatus" | "signIn" | "signOut" | "readStatus">;
-  readonly assistantAccess?: { read(): AssistantAccessView; set(input: z.infer<typeof AssistantAccessChangeSchema>): AssistantAccessView | undefined };
+  readonly assistantAccess?: { read(): AssistantAccessView; set(input: z.infer<typeof AssistantAccessChangeSchema>): AssistantAccessView | undefined;
+    changeKey(change: AssistantKeyChange, signal?: AbortSignal): Promise<AssistantAccessView> };
   readonly chatGptOcrModel?: string;
   readonly chatGptOcrTest?: ChatGptOcrTestService;
 }
@@ -83,6 +88,8 @@ export function registerChatGptAccountRoutes(app: DashboardApp, deps: AccountDep
   });
   app.use("/api/v1/settings/chatgpt-account/assistant-access", operatorMutationIngressGuard);
   app.post("/api/v1/settings/chatgpt-account/assistant-access", c => saveAccess(c, deps));
+  app.use("/api/v1/settings/chatgpt-account/assistant-key", operatorMutationIngressGuard);
+  app.post("/api/v1/settings/chatgpt-account/assistant-key", c => changeKey(c, deps));
   app.use("/api/v1/settings/chatgpt-account/check", operatorMutationIngressGuard);
   app.post("/api/v1/settings/chatgpt-account/check", c => checkConnection(c, deps, session));
   app.post("/api/v1/settings/chatgpt-account/sign-in", c => signIn(c, deps, session));
@@ -127,6 +134,25 @@ async function saveAccess(c: Context, deps: AccountDeps) {
   const saved = deps.assistantAccess.set(parsed.data);
   return saved === undefined ? c.json(wireError("CHATGPT_AUTH_UNAVAILABLE", ERROR_CATALOG.CHATGPT_AUTH_UNAVAILABLE.text, false), 409)
     : c.json(AssistantAccessViewSchema.parse(saved));
+}
+
+async function changeKey(c: Context, deps: AccountDeps) {
+  c.header("Cache-Control", "no-store");
+  if (deps.assistantAccess === undefined) return c.notFound();
+  const unreadable = wireError("CHATGPT_KEY_REFUSED", ERROR_CATALOG.CHATGPT_KEY_REFUSED.text, false);
+  try {
+    const bytes = await readBoundedUpload(c.req.raw.body, KEY_REQUEST_MAX_BYTES);
+    if (bytes === undefined) return c.json(unreadable, 400);
+    let input: unknown;
+    try { input = JSON.parse(new TextDecoder("utf-8", { fatal: true }).decode(bytes)); }
+    catch { return c.json(unreadable, 400); }
+    const change = AssistantKeyChangeSchema.safeParse(input);
+    if (!change.success) throw new ChatGptAccountError("CHATGPT_KEY_REFUSED");
+    return c.json(AssistantAccessViewSchema.parse(await deps.assistantAccess.changeKey(change.data, c.req.raw.signal)));
+  } catch (error) {
+    const { code, message } = failure(error, false, "CHATGPT_KEY_UNSAVED");
+    return c.json(wireError(code, message, false), code === "CHATGPT_KEY_REFUSED" ? 422 : 503);
+  }
 }
 
 async function checkConnection(c: Context, deps: AccountDeps, session: AccountSession) {

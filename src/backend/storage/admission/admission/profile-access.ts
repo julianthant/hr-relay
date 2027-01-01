@@ -20,8 +20,8 @@ export interface ProfileAccess {
 
 function operationIdentity(operation: SignUpOperation) {
   return { operationId: operation.operationId, profileId: operation.profileId,
-    commandId: operation.commandId, writeId: operation.writeId, emailKey: operation.emailKey, firstName: operation.firstName,
-    lastName: operation.lastName, createdAt: operation.createdAt, commandFingerprint: operation.commandFingerprint,
+    commandId: operation.commandId, writeId: operation.writeId, firstName: operation.firstName ?? null,
+    lastName: operation.lastName ?? null, createdAt: operation.createdAt, commandFingerprint: operation.commandFingerprint, workspace: operation.workspace ?? null,
     credentials: { operationId: operation.credentials.operationId, keyId: operation.credentials.keyId, generation: operation.credentials.generation } };
 }
 
@@ -67,7 +67,7 @@ function assertCurrentSession(machine: RuntimeAdmission, current: ProfileRegistr
     : operation.kind === "duo-reenrol" ? purpose === "repair" && operation.profileId === id && operation.commit !== undefined
     : phase === "runtime" && (purpose !== "repair" || operation.profileId === id))
     || (phase === "setup" ? current.activeProfileId !== null && current.activeProfileId !== id
-      : registered?.lifecycle !== "ready" || registered.credentialState !== "saved" || registered.registration.onboardingCompletion === undefined)) {
+      : registered?.lifecycle !== "ready" || registered.credentialState !== "saved" || (registered.registration.onboardingCompletion === undefined && !registered.registration.workspace))) {
     throw new Error("profile-storage-claim-unavailable");
   }
 }

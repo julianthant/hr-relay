@@ -16,7 +16,7 @@ export interface CheckSheet {
 export type ReferenceWorksheet = SheetWorksheet;
 
 export interface RunReferenceSheet {
-  readonly requiredLabel: string; readonly sheets: readonly ReferenceSheet[];
+  readonly requiredFields: readonly string[]; readonly optionalFields?: readonly string[] | undefined; readonly sheets: readonly ReferenceSheet[];
   readonly chosenLibraryId?: string | undefined; readonly chosenSheetIds: readonly string[]; readonly several: boolean;
   readonly worksheets: readonly ReferenceWorksheet[];
   readonly onPick: (libraryId: string) => void; readonly onWorksheets: (sheetIds: readonly string[]) => void; readonly onRemove: () => void;
@@ -24,12 +24,16 @@ export interface RunReferenceSheet {
 
 type CheckControls = { readonly sheets: readonly CheckSheet[] } & CheckCallbacks;
 
+function missingFields({ requiredFields }: RunReferenceSheet): string {
+  return requiredFields.length === 1 ? `No worksheet has ${requiredFields[0]}` : "No worksheet has all required fields";
+}
+
 function referenceOptionsOf(reference: RunReferenceSheet | undefined): PickerOption[] {
   if (reference === undefined) return [];
   return reference.sheets.map((sheet): PickerOption => {
     const disabled = sheet.worksheets.length === 0;
     return { libraryId: sheet.libraryId, name: sheet.name, pinned: sheet.pinned === true, disabled,
-      ...(disabled ? { description: `No worksheet has ${reference.requiredLabel}` } : {}) };
+      ...(disabled ? { description: missingFields(reference), tooltip: [sheet.name, reference.requiredFields.join(", ")].join(" · ") } : {}) };
   });
 }
 
@@ -58,6 +62,11 @@ function rowsShown(reference: RunReferenceSheet | undefined, chosen: ReferenceSh
   return reference !== undefined && chosen !== undefined || check?.sheets.some(sheet => sheet.pickedSheetIds !== undefined) === true;
 }
 
+function referenceDescription(reference: RunReferenceSheet | undefined) {
+  if (!reference?.optionalFields?.length) return undefined;
+  return `${reference.requiredFields.join(", ")} · Optional: ${reference.optionalFields.join(", ")}`;
+}
+
 export function RunSpreadsheets({ reference, check, busy: reading, locked = false, catalogError, onRefresh, inspectWorksheets = false }: {
   reference?: RunReferenceSheet | undefined; check?: CheckControls | undefined;
   busy: boolean; locked?: boolean; catalogError: string | null; onRefresh: () => void; inspectWorksheets?: boolean;
@@ -66,16 +75,24 @@ export function RunSpreadsheets({ reference, check, busy: reading, locked = fals
   const chosen = reference?.sheets.find(sheet => sheet.libraryId === reference.chosenLibraryId);
   useNewestWorksheetPick(reference);
   const title = "References";
-  const description = reference === undefined ? "Optional." : "";
-  if (catalogError) return <div className="flex min-w-0 flex-col gap-3"><RunSection title={title} description={description}><RetryNotice sentence="Couldn't load spreadsheets." onRetry={locked ? undefined : onRefresh} /></RunSection></div>;
+  const optional = reference === undefined;
+  if (catalogError) {
+    return <div className="flex min-w-0 flex-col gap-3">
+      <RunSection title={title} optional={optional}>
+        <RetryNotice sentence="Could not load spreadsheets" onRetry={locked ? undefined : onRefresh} />
+      </RunSection>
+    </div>;
+  }
   return <div className="flex min-w-0 flex-col gap-3">
-    <SpreadsheetSection title={title} description={description} picker={inspectWorksheets ? null : <ReferencePicker reference={reference} check={check} chosen={chosen} busy={busy} />}>
+    <SpreadsheetSection title={title} optional={optional}
+      description={referenceDescription(reference)}
+      picker={inspectWorksheets ? null : <ReferencePicker reference={reference} check={check} chosen={chosen} busy={busy} />}>
       {rowsShown(reference, chosen, check) && <>
       {reference !== undefined && chosen && <ChosenReferenceRow reference={reference} name={chosen.name} reading={reading} locked={locked} inspectWorksheets={inspectWorksheets} />}
       {check !== undefined && <CheckPickedRows busy={busy} locked={locked} {...check} />}
       </>}
     </SpreadsheetSection>
-    {chosen && reference?.worksheets.length === 0 && <p role="status" className="m-0 text-caption text-ui-muted">No worksheets in this spreadsheet have {reference.requiredLabel}.</p>}
+    {chosen && reference?.worksheets.length === 0 && <p role="status" className="m-0 text-caption text-ui-muted">{missingFields(reference)}.</p>}
   </div>;
 }
 

@@ -12,7 +12,7 @@ import { beginBoundedTask, RunnableTaskSchema, taskCtx, type BoundedTaskDeps } f
 import type { RuntimeProbeVerdict } from "../idempotency-probe.js";
 import { runMandatorySavedVerification } from "../mandatory-saved-verification.js";
 import type { createTransactionTaskSteps } from "./transaction-task-steps.js";
-import { authorityReason, containsSchemaFailure, PostFenceWriteFailure, postFenceTaskFailure } from "./write-failure.js";
+import { authorityReason, containsSchemaFailure, PostFenceWriteFailure, postFenceTaskFailure, requireMatchingProof } from "./write-failure.js";
 
 type AttemptingIntent = Extract<WriteIntentRecord, { status: "attempting" }>;
 type Completion = AnyCommitTaskContract["writeSafety"]["completion"];
@@ -82,11 +82,13 @@ function prepareOutput(input: ProofCapture): JsonValue {
 function callbackProof(input: ProofCapture, completion: Completion, outputValue: JsonValue): JsonValue {
   try {
     const raw: unknown = Reflect.apply(completion.proofFromOutput, undefined, [outputValue]);
-    return JsonValueSchema.parse(completion.proofSchema.parse(raw));
+    const proof = completion.proofSchema.parse(raw);
+    requireMatchingProof(input, proof, input.intent);
+    return JsonValueSchema.parse(proof);
   } catch (error) {
     throw postFence(input, {
       parkCode: "unknown",
-      message: `${input.commitContract.id} clicked, but its receipt fails the proof schema — refusing to report success`,
+      message: `${input.commitContract.id} clicked, but its receipt failed validation — refusing to report success`,
       code: "commit-receipt-proof-schema-failure",
       kind: "exception",
       evidence: error,
@@ -157,6 +159,7 @@ function projectVerifiedEffect(
   try {
     const proofRaw: unknown = Reflect.apply(completion.proofFromPresentProbe, undefined, [verdict]);
     const proof = completion.proofSchema.parse(proofRaw);
+    requireMatchingProof(input, proof, input.intent);
     const proofValue = JsonValueSchema.parse(proof);
     const identity = (value: JsonValue): string => canonicalJsonStringify(completion.effectIdentity === undefined
       ? value : Reflect.apply(completion.effectIdentity, undefined, [value]));

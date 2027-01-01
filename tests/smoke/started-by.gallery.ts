@@ -1,4 +1,3 @@
-/** The assistant's attribution line shows whole in the Queue row and the Logs header at the supported widths, and a dashboard-started row has none. */
 import { mkdirSync } from "node:fs";
 import { join } from "node:path";
 import { expect, STATE_FRAMES_DIR, test } from "../support/helpers/dashboard/smoke/gallery-fixtures.js";
@@ -31,7 +30,7 @@ for (const width of [1280, 1600]) {
 for (const width of [1024, 1280]) {
   test.describe(`a long operator name with dry-run chips at ${String(width)}px`, () => {
     test.use({ viewport: { width, height: 720 } });
-    test("the Logs header keeps the whole line on its own line under the run name", async ({ mount, page }) => {
+    test("the Logs header keeps the attribution on one line under the run name", async ({ mount, page }) => {
       await mount("run-panel/log-header/assistant-started-long");
       const line = page.locator("[data-started-by]");
       await expect(line).toHaveText(/^Started by the assistant for Alexandria Montgomery-Rivera.+ · read only$/);
@@ -43,7 +42,12 @@ for (const width of [1024, 1280]) {
         expect(text.y, "under the run name").toBeGreaterThanOrEqual(title.y + title.height - 1);
         expect(text.x + text.width, "inside the header").toBeLessThanOrEqual(box.x + box.width + 0.5);
       }
-      expect(await line.evaluate(element => element.scrollWidth <= element.clientWidth), "the line is not clipped").toBe(true);
+      await expect(line).toHaveCSS("white-space", "nowrap");
+      await expect(line).toHaveCSS("text-overflow", "ellipsis");
+      if (width === 1024 || await line.evaluate(element => element.scrollWidth > element.clientWidth)) {
+        await line.hover();
+        await expect(page.getByRole("tooltip")).toHaveText(await line.innerText());
+      }
       mkdirSync(STATE_FRAMES_DIR, { recursive: true });
       await page.screenshot({ path: join(STATE_FRAMES_DIR, `started-by-log-header-long-${String(width)}.png`), animations: "disabled" });
     });

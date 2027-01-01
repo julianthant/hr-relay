@@ -17,9 +17,9 @@ afterEach(() => { act(() => { root?.unmount(); }); host?.remove(); root = undefi
 const snapshot = { state: "connected", name: "Operator", email: "operator@example.com", planUsage: "enabled" } as const;
 const port: ChatGptAccountPort = { mode: "live", getSnapshot: () => snapshot, subscribe: () => () => undefined,
   signIn: () => Promise.resolve(), cancelSignIn: () => Promise.resolve(), signOut: () => Promise.resolve(undefined) };
-async function mount() {
+async function mount(mode: "preview" | "sample" = "preview") {
   host = document.createElement("div"); document.body.append(host); root = createRoot(host);
-  const preferences = createPersonPreferences("preview");
+  const preferences = createPersonPreferences(mode);
   await act(async () => root?.render(createElement(PersonPreferencesContext.Provider, { value: preferences },
     createElement(ChatGptAccountContext.Provider, { value: port, children: createElement(AssistantSettings) }))));
   return host;
@@ -31,6 +31,16 @@ describe("General Assistant group", () => {
     assert.match(host!.textContent ?? "", /Assistant/u);
     assert.match(host!.textContent ?? "", /operator@example\.com/u);
     assert.ok(host!.querySelector('[data-settings-path="assistant.fullAccess"]'));
+  });
+  it("disables sample Full access with its read-only explanation", async () => {
+    const host = await mount("sample");
+    const toggle = host.querySelector<HTMLInputElement>('input[name="preferences.assistantFullAccess"]');
+    assert.ok(toggle);
+    assert.equal(toggle.disabled, true);
+    assert.equal(toggle.checked, false);
+    await act(async () => toggle.click());
+    assert.equal(toggle.checked, false);
+    assert.match(host.textContent ?? "", /Sample dashboard is read-only/u);
   });
   it("has no Model or Effort row", async () => {
     await mount();

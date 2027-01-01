@@ -36,7 +36,10 @@ it('keeps drafts on refused or failed sends, clears successful sends and forgets
   let outcome: 'refused' | 'failed' | 'sent' = 'refused';
   function Harness() {
     model = useHubAssistant(() => {});
-    composer = useComposer({ draft: model.session('chat').draft, async onSend() { if (outcome === 'failed') throw Error('Fixture send failed'); return outcome === 'sent'; } });
+    composer = useComposer({ draft: model.session('chat').draft, async onSend() {
+      if (outcome === 'failed') throw Error('Fixture send failed');
+      return outcome === 'sent' ? 'settled' : 'stopped';
+    } });
     return null;
   }
   const host = document.createElement('div'); document.body.append(host); root = createRoot(host);
@@ -52,7 +55,7 @@ it('keeps drafts on refused or failed sends, clears successful sends and forgets
   outcome = 'sent';
   await act(async () => { await composer.send(); });
   assert.deepEqual(model.session('chat').draft.read(), { text: '', files: [] });
-  model.session('chat').draft.retain(draft);
+  await act(async () => model.session('chat').draft.retain(draft));
   const deleted = model.session('chat');
   model.forgetSession('chat');
   assert.notEqual(model.session('chat'), deleted);

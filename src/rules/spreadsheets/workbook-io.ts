@@ -5,7 +5,7 @@ import { assertSpreadsheetWithinInflateLimit, SpreadsheetInflateLimitError } fro
 import { cellText } from './cell-text.js';
 export { cellText };
 import { defaultCellFont, fillBackground, fromLibraryFill, toLibraryFill } from './workbook-color.js';
-import { MAX_WORKBOOK_GRID_CELLS, MAX_WORKBOOK_POPULATED_CELLS, populatedSpreadsheetValue, workbookSizeIssue } from './workbook-size.js';
+import { MAX_WORKBOOK_FILE_BYTES, MAX_WORKBOOK_FILE_MEGABYTES, MAX_WORKBOOK_GRID_CELLS, MAX_WORKBOOK_POPULATED_CELLS, populatedSpreadsheetValue, workbookSizeIssue } from './workbook-size.js';
 import { hasUnsupportedMetadata } from './workbook-metadata.js';
 import { spreadsheetValueInput } from './workbook-input.js';
 export { spreadsheetColor } from './workbook-color.js';
@@ -70,7 +70,7 @@ function sheetSizes(workbook: Workbook, input: Awaited<ReturnType<typeof spreads
 }
 
 export async function importWorkbook(name: string, data: ArrayBuffer): Promise<EditableWorkbook> {
-  if (data.byteLength > 20 * 1024 * 1024) throw new Error('SPREADSHEET_TOO_LARGE: maximum file size is 20 MB.');
+  if (data.byteLength > MAX_WORKBOOK_FILE_BYTES) throw new Error(`SPREADSHEET_TOO_LARGE: maximum file size is ${MAX_WORKBOOK_FILE_MEGABYTES} MB.`);
   if (/\.csv$/i.test(name)) {
     const values: string[][] = parse(new TextDecoder().decode(data), { bom: true, relax_column_count: true, skip_empty_lines: false });
     const width = values.reduce((max, row) => Math.max(max, row.length), 1);
@@ -84,7 +84,7 @@ export async function importWorkbook(name: string, data: ArrayBuffer): Promise<E
   try {
     await assertSpreadsheetWithinInflateLimit(data);
   } catch (cause) {
-    if (cause instanceof SpreadsheetInflateLimitError) throw new Error('SPREADSHEET_TOO_LARGE: maximum file size is 20 MB.', { cause });
+    if (cause instanceof SpreadsheetInflateLimitError) throw new Error(`SPREADSHEET_TOO_LARGE: maximum file size is ${MAX_WORKBOOK_FILE_MEGABYTES} MB.`, { cause });
     throw cause;
   }
   const input = await spreadsheetValueInput(data);

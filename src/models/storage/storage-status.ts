@@ -1,7 +1,5 @@
-/** The one storage status definition: the backend doctor report and the dashboard wire are both built from these schema objects. */
 import { z } from "zod";
-import { AuthorityUpgradePhaseSchema } from "../config/authority.js";
-import { CURRENT_AUTHORITY_SCHEMA_VERSION } from "../config/authority-schema-versions.js";
+import { AuthorityUpgradePhaseSchema, CURRENT_AUTHORITY_SCHEMA_VERSION } from "../config/authority-schema-versions.js";
 import { ProtectedSettingsPresenceEntriesSchema } from "../config/protected-settings.js";
 import { DeletedRunOriginSchema } from "../run/deleted-run.js";
 import { CommandIdSchema, IsoInstantSchema, PositiveIntSchema, RunIdSchema, TraceIdSchema, WorkflowIdSchema } from "../../rules/identity/ids.js";
@@ -77,7 +75,6 @@ export const RestoreCandidateSchema = z.discriminatedUnion("state", [
 ]);
 export type RestoreCandidate = z.infer<typeof RestoreCandidateSchema>;
 
-/** `invalid` keeps any cause: the doctor forwards the newest candidate's own cause. */
 export const BackupHealthSchema = z.discriminatedUnion("state", [
   z.strictObject({ state: z.literal("current"), latest: VerifiedRestoreCandidateSchema }),
   z.strictObject({ state: z.literal("stale"), latest: VerifiedRestoreCandidateSchema, cause: causeWithCode("backup-stale") }),
@@ -85,7 +82,6 @@ export const BackupHealthSchema = z.discriminatedUnion("state", [
   z.strictObject({ state: z.literal("invalid"), cause: StorageHealthCauseSchema }),
 ]);
 
-/** What the live backup service last did: a failed run leaves no manifest, so the on-disk doctor cannot infer it. */
 export const BackupServiceStateSchema = z.discriminatedUnion("state", [
   z.strictObject({ state: z.literal("never-run"), reason: DiagnosticTextSchema }),
   z.strictObject({ state: z.literal("ok"), finishedAt: IsoInstantSchema, finalGeneration: NonNegativeIntSchema }),
@@ -93,7 +89,6 @@ export const BackupServiceStateSchema = z.discriminatedUnion("state", [
 ]);
 export type BackupServiceState = z.infer<typeof BackupServiceStateSchema>;
 
-/** A span root whose run was deleted: the tombstone is what accounts for it. */
 export const DeletedSpanAuthoritySchema = z.strictObject({
   runId: RunIdSchema,
   workflow: WorkflowIdSchema,
@@ -116,7 +111,6 @@ export const MalformedAuthorityRecordSchema = z.strictObject({
   summary: DiagnosticTextSchema,
 });
 
-/** `deleted` is accounted, so it is never a problem arm. */
 const SpanAuthorityProblemSchema = z.discriminatedUnion("state", [
   MissingSpanAuthorityRunSchema,
   z.strictObject({ state: z.literal("restore-loss"), runId: RunIdSchema, possibleExternalWrite: z.literal(true).optional() }),
@@ -172,14 +166,12 @@ export const DoctorCountsSchema = z.discriminatedUnion("state", [
   z.strictObject({ state: z.literal("unavailable"), cause: StorageHealthCauseSchema }),
 ]);
 
-/** The copy-inspection fields the dashboard may see; the backend inspection is built from these same field schemas. */
 export const AuthorityInspectionSummarySchema = z.strictObject({
   schemaVersion: z.literal(CURRENT_AUTHORITY_SCHEMA_VERSION),
   authorityGeneration: NonNegativeIntSchema,
   pageCount: PositiveIntSchema,
 });
 
-/** The one doctor-authority vocabulary: the backend report and the wire build their arms from these. */
 export const StorageAuthorityStateSchema = z.enum(["healthy", "degraded"]);
 export const HealthyAuthorityStateSchema = StorageAuthorityStateSchema.extract(["healthy"]);
 export const DegradedDoctorAuthoritySchema = z.strictObject({ state: StorageAuthorityStateSchema.extract(["degraded"]), cause: StorageHealthCauseSchema });
@@ -189,7 +181,6 @@ export const DoctorAuthorityWireSchema = z.discriminatedUnion("state", [
   DegradedDoctorAuthoritySchema,
 ]);
 
-/** Whether the bootstrap could read authority metadata: a different fact from doctor health. */
 export const StorageAuthoritySummarySchema = z.strictObject({
   authority: z.enum(["healthy", "unavailable"]),
 });

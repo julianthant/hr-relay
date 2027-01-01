@@ -7,18 +7,12 @@ export interface AppRoute {
   readonly section?: string;
   readonly start?: boolean;
 
-  readonly intake?: string;
-  /** A workflow id — the read-only Workflow Explorer takeover (2i-G). */
   readonly explore?: string;
 
   readonly catalog?: string;
-  /** A legacy Archive link shown as a removal notice. */
   readonly archive?: string;
-  /** A legacy Archive view named by a deep link. */
   readonly archiveView?: "runs" | "versions";
-  /** `from..to`; `""` opens the report on its default range (2i-G). */
   readonly activity?: string;
-  /** A settings section id; `""` opens the gear on its first section. */
   readonly settings?: string;
   readonly logPreview?: "selected";
 }
@@ -29,7 +23,6 @@ export function routeUrl(baseUrl: string, route: AppRoute): string {
   if (route.run !== undefined) url.searchParams.set("run", route.run);
   if (route.section !== undefined) url.searchParams.set("section", route.section);
   if (route.start === true) url.searchParams.set("start", "1");
-  if (route.intake !== undefined) url.searchParams.set("intake", route.intake);
   if (route.archive !== undefined) url.searchParams.set("archive", route.archive);
   if (route.archiveView !== undefined) url.searchParams.set("archiveView", route.archiveView);
   if (route.activity !== undefined) url.searchParams.set("activity", route.activity);
@@ -40,7 +33,6 @@ export function routeUrl(baseUrl: string, route: AppRoute): string {
   return url.toString();
 }
 
-// Freeze the browser monotonic clock before navigation so elapsed labels remain deterministic.
 export async function installFrozenMonotonic(page: Page): Promise<void> {
   await page.addInitScript(() => {
     const scope = window as unknown as { __mockMonotonicFrozen?: true };
@@ -52,12 +44,10 @@ export async function installFrozenMonotonic(page: Page): Promise<void> {
       writable: true,
       value: () => frozen,
     });
-    // An animation that advances by the frame timestamp stays at rest on a frozen one.
     const frame = window.requestAnimationFrame.bind(window);
     window.requestAnimationFrame = callback => frame(() => callback(frozen));
   });
 }
-
 
 export async function assertMonotonicFrozen(page: Page): Promise<void> {
   const observed = await page.evaluate(async () => {
@@ -74,25 +64,19 @@ export async function assertMonotonicFrozen(page: Page): Promise<void> {
   }
 }
 
-/** Navigates and waits for the app's own readiness statement. */
 export async function gotoAppState(page: Page, baseUrl: string, route: AppRoute): Promise<void> {
   await installFrozenMonotonic(page);
   await page.goto(routeUrl(baseUrl, route), { waitUntil: "domcontentloaded" });
-  // Observe readiness each frame before the assertion's retry backoff.
   await page.waitForFunction(() => document.querySelector("[data-mock-ready='true']") !== null, undefined, { timeout: 30_000 });
   await expect(page.locator("[data-mock-ready='true']")).toBeVisible({ timeout: 30_000 });
-  // Enter transitions are one frame of opacity/translate; settle them so a
-  // capture is of the resting state rather than of the animation.
   await page.waitForTimeout(250);
   await assertMonotonicFrozen(page);
 }
-
 
 export function rowOf(page: Page, runId: string) {
   return page.locator(`[data-demo-row-id='${runId}']`);
 }
 
-/** A rail row has no visible count; it describes its running runs as "N running". */
 export async function expectRunningPill(row: Locator, running: number): Promise<void> {
   if (running > 0) await expect(row).toHaveAttribute("aria-description", `${running} running`);
   else await expect(row).not.toHaveAttribute("aria-description");

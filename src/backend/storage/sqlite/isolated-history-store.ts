@@ -16,7 +16,8 @@ import { createTimelineEmitter } from "../events/timeline-emitter.js";
 import type { ProfileDatabaseBinding } from "../../../models/profiles/profile.js";
 import { deriveStableUuid } from "../../../rules/identity/stable-uuid.js";
 import { sha256Hex } from "../../../rules/validation/sha256.js";
-import { CURRENT_AUTHORITY_SCHEMA_VERSION, OCR_SEARCH_TERMS_COLUMN_SQL, RUN_PAUSE_ORIGIN_BACKFILL_SQL, RUN_SEARCH_ADMISSION_BACKFILL_SQL, RUN_STATE_FACTS_BACKFILL_SELECT } from "./migrations.js";
+import { CURRENT_AUTHORITY_SCHEMA_VERSION, INTEGRITY_CHECK_NOTICES_DELETE_SQL, OCR_SEARCH_TERMS_COLUMN_SQL,
+  RUN_PAUSE_ORIGIN_BACKFILL_SQL, RUN_SEARCH_ADMISSION_BACKFILL_SQL, RUN_STATE_FACTS_BACKFILL_SELECT } from "./migrations.js";
 import { initialFailureColumns, initialNotificationColumns } from "./native-record-row.js";
 import { backupReadOnlyDatabase, openReadOnlyDatabase } from "./readonly-authority-snapshot.js";
 import { runRecordColumns, runRecordFromRow } from "./run-record-row.js";
@@ -28,10 +29,10 @@ import { changeLogHighWater, readAuthorityChanges } from "./authority-change-adm
 import { readIntPragma } from "./authority-connection.js";
 import type { RunAdmissionFact, RunStateFact } from "./run-state-facts.js";
 import { checkHistoryIdentities } from "./isolated-history-identities.js";
-import { archiveFormat, ArchiveHeaderSchema, assertArchiveFile, readArchiveVersion } from "./history-archive-admission.js";
+import { archiveFormat, ArchiveHeaderSchema, assertArchiveFile, readArchiveVersion, upgradeArchivedWorkbooks } from "./history-archive-admission.js";
 import { copySeedCheckpointRow } from "./copy-history-seed-checkpoints.js";
+export { copySeedCheckpointRow };
 export { historyArchivePath, readPreviewArchive } from "./history-archive-admission.js";
-
 const commandFamilies = "family IN ('run-lifecycle','run','start','bulk-parent','bulk-child','failure-resolution','ocr-review','gate','workflow-batch') OR (family='worker-browser' AND json_extract(request_json,'$.type')='check-parked-write')";
 const dashboardEvidenceTables = {
   run_requests: " WHERE id IN (SELECT json_extract(payload_json,'$.origin.startPlanId') FROM run_batches WHERE id IN (SELECT session_id FROM runs))",
@@ -340,9 +341,7 @@ export function checkStagedHistory(localPath: string, archivePath: string, bindi
     checkIdentities(local, false);
   } finally { local.close(); }
 }
-
 type ArchiveAttach = "upgrade" | "validate";
-
 function attach(database: DatabaseSync, path: string, binding: ProfileDatabaseBinding, mode: ArchiveAttach = "upgrade") {
   assertArchiveFile(path);
   if (mode === "upgrade") upgradeHistoryArchive(database, path, binding);
@@ -371,8 +370,7 @@ export const ARCHIVE_UPGRADES: Readonly<Record<number, (archive: DatabaseSync, f
     backfillRunSearchOcrSubjects(archive);
   },
   41: upgradeArchivedSettings,
-  42: () => undefined,
-  43: () => undefined,
+  42: () => undefined, 43: () => undefined,
   44: upgradeArchivedSettings,
   45: archive => { for (const statement of RUN_SEARCH_FTS_MIGRATION.statements) archive.exec(statement); },
   46: () => undefined,
@@ -398,10 +396,9 @@ export const ARCHIVE_UPGRADES: Readonly<Record<number, (archive: DatabaseSync, f
     archive.exec(`INSERT INTO run_evidence SELECT ${columns.join(",")} FROM timeline_events
       WHERE ${RUN_EVIDENCE_SQL} ORDER BY cursor`);
   },
-  57: () => undefined,
-  58: () => undefined,
+  57: () => undefined, 58: () => undefined,
   59: archive => archive.exec(RUN_PAUSE_ORIGIN_BACKFILL_SQL),
-  60: () => undefined, 61: () => undefined, 62: upgradeArchivedSettings,
+  60: () => undefined, 61: () => undefined, 62: upgradeArchivedSettings, 63: () => undefined, 64: upgradeArchivedWorkbooks,
 };
 function archiveIsCurrent(native: DatabaseSync, path: string, binding: ProfileDatabaseBinding): boolean {
   const probe = new DatabaseSync(path, { readOnly: true });
@@ -411,9 +408,12 @@ function archiveIsCurrent(native: DatabaseSync, path: string, binding: ProfileDa
       && missingNativeIndexes(native, probe).length === 0;
   } finally { probe.close(); }
 }
-
 function upgradeHistoryArchive(native: DatabaseSync, path: string, binding: ProfileDatabaseBinding): void {
-  if (archiveIsCurrent(native, path, binding)) return;
+  try {
+    if (archiveIsCurrent(native, path, binding)) return;
+  } catch (error) {
+    if (typeof error !== "object" || error === null || !("errcode" in error) || error.errcode !== 776) throw error;
+  }
   const archive = new DatabaseSync(path);
   try {
     archive.exec("BEGIN IMMEDIATE");
@@ -431,13 +431,13 @@ function upgradeHistoryArchive(native: DatabaseSync, path: string, binding: Prof
           createHistoryTable(archive, name, columns);
         }
       }
+      if (start.format !== archiveFormat) archive.exec(INTEGRITY_CHECK_NOTICES_DELETE_SQL);
       for (const index of missingNativeIndexes(native, archive)) archive.exec(index);
       archive.prepare("UPDATE history_header SET schema_version=?,format=?").run(version, archiveFormat);
       archive.exec("COMMIT");
     } catch (error) { archive.exec("ROLLBACK"); throw error; }
   } finally { archive.close(); }
 }
-
 export function attachHistoryArchive(database: DatabaseSync, path: string, binding: ProfileDatabaseBinding, mode: ArchiveAttach = "upgrade") {
   attach(database, path, binding, mode);
   const { offset } = z.strictObject({ offset: z.number().int().nonnegative() }).parse(

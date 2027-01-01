@@ -92,7 +92,9 @@ async function fixture(changeCheckpoint?: (row: RunCheckpointRecord) => RunCheck
   const stored = h.database.authority.runCheckpoints.latest(WRITE_FIXTURE_WORKFLOW_ID, source.envelope.itemId, WRITE_FIXTURE_NODE_ID);
   assert.ok(stored);
   const checkpoint = changeCheckpoint?.(stored) ?? stored;
-  const lifecycle = new RunRecordService({ database: h.database, clock: h.clock, ids: sequentialIdFactory("f"), publishQueued: () => {} });
+  const lifecycle = new RunRecordService({
+    resolveDescriptor: id => id === writeFixtureDescriptor.id ? writeFixtureDescriptor : undefined,
+    database: h.database, clock: h.clock, ids: sequentialIdFactory("f"), publishQueued: () => {} });
   const intent = h.database.authority.writeIntents.listByRun(source.envelope.runId)[0]; assert.ok(intent);
   const sourceBound = SourceBoundRunSchema.parse({ source: { runId: source.envelope.runId, expectedVersion: source.version,
     intent: "rerun", selectedStepKeys: [WRITE_FIXTURE_NODE_ID] },
@@ -267,6 +269,29 @@ describe("authenticated completed transaction continuation", () => {
       assert.deepEqual(effects(f.h), before);
     });
   }
+
+  it.each(["returned", "published"] as const)("refuses a substituted %s receipt with a valid output schema", async source => {
+    function substitute(row: RunCheckpointRecord) {
+      const outcome = TransactionOutcomeSchema.parse(row.output.value);
+      const value = WriteFixtureCommit.output.parse({ transactionId: "T234567" });
+      return RunCheckpointRecordSchema.parse({ ...row, output: { ...row.output, value: {
+        ...outcome, output: { ...outcome.output, value },
+      } } });
+    }
+    const f = await fixture(source === "returned" ? substitute : undefined);
+    const before = effects(f.h);
+    const { writeIntents } = f.repositories;
+    const repositories = source === "returned" ? f.repositories : { ...f.repositories, writeIntents: { ...writeIntents,
+      getPublication: (...args: Parameters<typeof writeIntents.getPublication>) => {
+        const publication = writeIntents.getPublication(...args);
+        assert.ok(publication);
+        return { ...publication, checkpoint: substitute(publication.checkpoint) };
+      },
+    } };
+    await assert.rejects(f.execute(repositories), source === "returned" ? /disagrees with its confirmation publication/
+      : /confirmation publication must preserve the complete committed outcome/);
+    assert.deepEqual(effects(f.h), before);
+  });
 
   it("refuses changed commit mapping rather than relabelling a completed write", async () => {
     const f = await fixture(); const before = effects(f.h);

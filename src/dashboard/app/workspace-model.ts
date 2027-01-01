@@ -35,6 +35,6 @@ export function useWorkspace(input: WorkspaceInput) {
   usePreflightAttention(commandScope.client, toast);
   useWindowSignals(pageName(takeover, route, catalog.workflows.find(flow => flow.id === rows.activeWorkflowId)?.label), priorityUnread(opening.inbox));
   return { ...base, ...opening, revealed, recovery, takeover, closeTakeoverTo, sessionsOpen, setSessionsOpen, assistantIsOpen,
-    pageCovered: takeover !== "none" && takeover !== "intake", activeLabel: workflow.labelOf(rows.activeWorkflowId), queueView: input.queueView,
+    pageCovered: takeover !== "none", activeLabel: workflow.labelOf(rows.activeWorkflowId), queueView: input.queueView,
     destinationProblem: destinationProblem(route, catalog), ready: !catalog.servesRuns || !dayView.loading };
 }

@@ -4,6 +4,7 @@ import { IconActionButton } from "./icon-action-button.js";
 import { dsIcon } from "../../../ds/theme/tokens.js";
 import type { ActionDescriptorWire, ActionIconKey, ActionIntent } from "../../../../models/dashboard/actions.js";
 import type { ActionTarget, DashboardActionHandler } from "./actions.js";
+import { useDashboardReadOnlyReason } from "../../../state/client-context-model.js";
 import { isToggle } from "./action-toggle-model.js";
 
 export type Pressed = { key: string; version: number } | null;
@@ -35,20 +36,11 @@ const INTENT_TONE: Record<ActionIntent, "destructive" | "warning" | "primary" | 
   warning: "warning",
 };
 
-const CANCEL_TREE_KEY = "cancel-tree";
-const CANCEL_TREE_TITLE =
-  "Cancels this group, its delegated review and every member. Final — there is no undo.";
-
 const unconfirmedCommand = (action: ActionDescriptorWire): boolean => action.kind === "command" && !action.confirm;
 
 function shownAction(action: ActionDescriptorWire, isFlipped: boolean): { key: string; label: string; icon?: ActionIconKey } {
   if (!isFlipped) return { key: action.key, label: action.label, icon: action.icon };
   return action.key === "pause" ? { key: "resume", label: "Resume", icon: "resume" } : { key: "pause", label: "Pause", icon: "pause" };
-}
-
-function actionTitle(action: ActionDescriptorWire, label: string): string {
-  if (action.key === CANCEL_TREE_KEY) return CANCEL_TREE_TITLE;
-  return action.kind === "command" && action.confirm ? `${label} — asks first` : label;
 }
 
 type FooterButtonProps = Readonly<{
@@ -98,12 +90,15 @@ function press(event: MouseEvent<HTMLButtonElement>, props: FooterButtonProps): 
 export function FooterActionButton(props: FooterButtonProps) {
   const { action, target, flipped, pressed } = props;
   const shown = shownAction(action, flipped);
+  const reason = useDashboardReadOnlyReason();
+  const disabled = action.kind === "command" && reason !== undefined;
   return <IconActionButton
     pending={pressed?.key === action.key && pressed.version === target.expectedVersion}
     tone={INTENT_TONE[action.intent]}
     icon={ICONS[shown.icon ?? "external"]}
     label={shown.label}
-    title={actionTitle(action, shown.label)}
+    title={disabled ? reason : shown.label}
+    disabled={disabled}
     onClick={event => press(event, props)}
   />;
 }

@@ -5,7 +5,7 @@ import type { DashboardCommandBinding } from "../app/dashboard-app-model.js";
 import { runCommandState, type RunCommandAttempt, type RunCommandOwner } from "./run-command-model.js";
 import { commandApplies, matchesDecision, type RunDecisionFacts } from "./run-decision-match.js";
 
-const RUN_DECISION_TYPES: readonly string[] = ["recheck-write", "resolve-write-absent", "fail-read-back", "retry", "resolve-workbook-row", "resolve-workbook-reference-row"];
+const RUN_DECISION_TYPES: readonly string[] = ["answer-parked-write", "recheck-write", "resolve-write-absent", "fail-read-back", "retry", "resolve-workbook-row", "resolve-workbook-reference-row"];
 interface RetainedDecision { readonly attempt: RetainedCommandAttempt; readonly envelope: DashboardCommandRequest }
 
 function decidesRun(envelope: DashboardCommandRequest, { row, corrections }: RunDecisionFacts): boolean {
@@ -31,7 +31,8 @@ export function retainedDecision(newest: RetainedDecision | undefined, facts: Ru
   const { attempt, envelope } = newest, { outcome } = attempt;
   const view = commandAttemptView(attempt);
   const kept = attemptUnresolved(attempt) || outcome !== undefined && (view.view !== "landed" || envelope.family === "start") && matchesDecision(facts, envelope);
-  return kept ? { envelope, state: runCommandState(view), feedback: outcome !== undefined && "feedback" in outcome ? outcome.feedback.text : undefined } : undefined;
+  return kept ? { envelope, state: runCommandState(view), replaying: view.view === "pending" && outcome !== undefined,
+    feedback: outcome !== undefined && "feedback" in outcome ? outcome.feedback.text : undefined } : undefined;
 }
 
 function sampleRefused(newest: RetainedDecision | undefined): boolean {

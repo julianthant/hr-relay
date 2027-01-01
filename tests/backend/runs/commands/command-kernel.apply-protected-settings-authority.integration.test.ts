@@ -138,11 +138,11 @@ describe("apply-protected-settings authority", () => {
     assert.deepEqual(readFileSync(protectedPath), committedBytes);
   });
 
-  it("saves UCPath credentials without changing the Relay verifier", async () => {
+  it("saves UCPath credentials without changing the authority seal", async () => {
     const harness = await createHarness();
     const profile = profiles.find(candidate => candidate.stateRoot === harness.stateRoot);
     assert.ok(profile);
-    const path = join(profile.machine.stateRoot, "machine", "profile-verifiers.json");
+    const path = join(profile.machine.stateRoot, "machine", "authority-seal-key");
     const before = readFileSync(path);
     const revision = harness.credentials.read().revision;
     const command = ProtectedSettingsCommandRequestSchema.parse({

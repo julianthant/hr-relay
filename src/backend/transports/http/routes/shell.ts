@@ -5,13 +5,15 @@ import { sha256Hex } from "../../../../rules/validation/sha256.js";
 import { SectionUnavailableError } from "../../../runs/commands/refusals.js";
 import { registerShellEventRoute, registerShellReadRoutes } from "./shell-reads.js";
 
+import { registerDailyRecordsRoute } from "./daily-records.js";
 import type { DashboardApp } from "./api-types.js";
 import type { ShellRouteDeps } from "./shell-types.js";
 
 export function registerShellRoutes(app: DashboardApp, deps: ShellRouteDeps): void {
   app.get("/api/v1/application-lifecycle", async c => {
     if (deps.applicationLifecycle === undefined) throw new SectionUnavailableError("Application lifecycle is unavailable");
-    try { return c.json(await deps.applicationLifecycle.snapshot(c.req.raw.signal)); }
+    const { snapshot, quitCheck } = deps.applicationLifecycle;
+    try { return c.json(await (c.req.query("quit") === "1" ? quitCheck : snapshot)(c.req.raw.signal)); }
     catch (error) {
       if (!(error instanceof Error) || error.name !== "DashboardReadModelError"
         || !("code" in error) || error.code !== "DASHBOARD_READ_MODEL_UNAVAILABLE") throw error;
@@ -19,6 +21,7 @@ export function registerShellRoutes(app: DashboardApp, deps: ShellRouteDeps): vo
     }
   });
   registerShellReadRoutes(app, deps);
+  registerDailyRecordsRoute(app, deps.dailyRecords);
 
   app.post("/api/v1/exports/search", async c=>{
     if(deps.searchMetadataExports===undefined)throw new SectionUnavailableError("search metadata export is unavailable");

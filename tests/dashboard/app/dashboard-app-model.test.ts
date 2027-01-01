@@ -1,9 +1,8 @@
+// @vitest-environment jsdom
 import { CommandExecutor, type CommandExecutionScope } from "../../../src/dashboard/app/commands/command-executor.js";
 import { createDashboardClient } from "../../../src/dashboard/client/index.js";
 import { CommandRequestSchema } from "../../../src/rules/commands/commands.js";
 import { verifyShellCommandEffect } from "../../../src/dashboard/app/commands/command-dispatch.js";
-// @vitest-environment jsdom
-
 import assert from "node:assert/strict";
 import { act } from "react";
 import { type Root } from "react-dom/client";
@@ -39,11 +38,16 @@ afterEach(async () => {
 
 describe("closing a route-backed takeover restores its toolbar door", () => {
 
-  it("uses the persistent main region when a deep link has no matching door", () => {
+  it.each(["missing", "disabled"] as const)("uses the persistent main region when the door is %s", state => {
     const main = document.createElement("main");
     main.id = "fixture-main-region";
     main.tabIndex = -1;
     document.body.append(main);
+    if (state === "disabled") {
+      const door = main.appendChild(document.createElement("button"));
+      door.id = RUN_START_DOOR_ID;
+      door.disabled = true;
+    }
 
     restoreDashboardTakeoverFocus(document, RUN_START_DOOR_ID, main.id);
     assert.equal(document.activeElement === main, true);

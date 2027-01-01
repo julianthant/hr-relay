@@ -3,7 +3,79 @@ import assert from "node:assert/strict";
 import { act } from "react";
 import { describe, it, vi } from "vitest";
 import { createDashboardClient } from "../../../../src/dashboard/client/index.js";
-import { DOCUMENT, button, mountSettingsPage, overlayButton, root, settingsClient } from "./settings.editor-harness.js";
+import { ProtectedSettingsCommandRequestSchema } from "../../../../src/rules/commands/commands.js";
+import { syntheticSettingsAuthority } from "../../../support/helpers/dashboard/settings-harness.js";
+import { DOCUMENT, authorities, button, mountSettingsPage, overlayButton, root, settingsClient } from "./settings.editor-harness.js";
+
+it.each([
+  ["ucpathPassword", "ucpathUserId", "refused"],
+  ["ucpathUserId", "ucpathPassword", "refused"],
+  ["ucpathPassword", "ucpathUserId", "conflict"],
+  ["ucpathUserId", "ucpathPassword", "conflict"],
+] as const)("sends only the active Account field when saving %s then %s after %s", async (first, second, failure) => {
+  const authority = await syntheticSettingsAuthority();
+  authorities.push(authority);
+  const initial = authority.credentials.read().revision;
+  const labels = { ucpathUserId: "UCSD username", ucpathPassword: "UCSD password" };
+  const values = { ucpathUserId: "synthetic-operator", ucpathPassword: "synthetic-pencil-secret" };
+  const entries: unknown[] = [];
+  let reads = 0;
+  const client = createDashboardClient({ baseUrl: "http://127.0.0.1:43210", fetchImpl: async (url, init) => {
+    if (url.endsWith("/settings/editable")) {
+      reads += 1;
+      return Response.json(authority.read());
+    }
+    if (url.endsWith("/commands") && typeof init?.body === "string") {
+      const request = ProtectedSettingsCommandRequestSchema.parse(JSON.parse(init.body));
+      entries.push(request.payload.entries);
+      if (entries.length > 2) return Response.json(authority.execute(request));
+      return failure === "conflict"
+        ? Response.json({ state: "conflict", commandId: request.commandId, currentVersion: initial, message: "Revision changed." }, { status: 409 })
+        : Response.json({ state: "rejected", commandId: request.commandId, code: "not-editable", message: "This setting cannot be changed." }, { status: 422 });
+    }
+    throw new Error("unexpected-settings-editor-request");
+  } });
+  const page = await mountSettingsPage(client, "account", { accountPage: {
+    values: {}, details: async () => ({ state: "refused", code: "PROFILE_INITIALS_REFUSED" }),
+  } });
+  const open = async (name: keyof typeof labels) => {
+    const pencil = page.querySelector<HTMLButtonElement>(`button[aria-label="Edit ${labels[name]}"]`);
+    assert.ok(pencil);
+    await vi.waitFor(() => assert.equal(pencil.disabled, false));
+    await act(async () => pencil.click());
+    const input = document.body.querySelector<HTMLInputElement>(`[role="dialog"] input[name="${name}"]`);
+    assert.ok(input);
+    return input;
+  };
+  for (const name of [first, second]) {
+    const input = await open(name);
+    await act(async () => {
+      Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")?.set?.call(input, values[name]);
+      input.dispatchEvent(new Event("input", { bubbles: true }));
+    });
+    await act(async () => overlayButton("Save").click());
+  }
+  const firstPatch = { [first]: { set: values[first] } };
+  const secondPatch = { [second]: { set: values[second] } };
+  assert.deepEqual(entries, [firstPatch, secondPatch]);
+  assert.equal(authority.credentials.read().revision, initial);
+  assert.doesNotMatch(page.textContent ?? "", /synthetic-operator|synthetic-pencil-secret/u);
+
+  for (const name of [second, first]) {
+    const input = await open(name);
+    assert.equal(input.value === values[name], true, "the failed field remains available for explicit retry");
+    const before = reads;
+    await act(async () => overlayButton("Save").click());
+    await vi.waitFor(() => {
+      assert.ok([...page.querySelectorAll('[role="status"]')].some(status => status.textContent === "Saved"));
+    });
+    assert.ok(reads > before);
+    assert.equal(authority.credentials.read().entries[name]?.value === values[name], true);
+  }
+  assert.deepEqual(entries, [firstPatch, secondPatch, secondPatch, firstPatch]);
+  assert.equal(authority.credentials.read().revision, initial + 2);
+  assert.doesNotMatch(document.body.textContent ?? "", /synthetic-pencil-secret/u);
+});
 
 describe("editable Settings surface", () => {
   it("shows the served profile name and per-word initials without editable or removal controls", async () => {
@@ -22,7 +94,7 @@ describe("editable Settings surface", () => {
     assert.equal(host.querySelectorAll("input").length, 3, "navigation search and the two UCPath credentials remain editable");
   });
 
-  it("guards a credentials draft, then settles a lost write by reading it back", async () => {
+  it("releases the draft guard but holds a saved username without a reply", async () => {
     let guard: ((proceed: () => void) => void) | undefined;
     let exited = 0;
     const applied: unknown[] = [];
@@ -31,10 +103,10 @@ describe("editable Settings surface", () => {
     const host = await mountSettingsPage(transport.client, "credentials", { onExitGuardChange: next => { guard = next; } });
     const input = host.querySelector<HTMLInputElement>('input[name="ucpathUserId"]');
     assert.ok(input);
-    await act(async () => { // eslint-disable-next-line @typescript-eslint/unbound-method -- Reflect.apply calls the native value setter with the input as receiver.
-      const setter = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")?.set;
-      if (setter === undefined) throw new Error("input setter unavailable");
-      Reflect.apply(setter, input, ["synthetic-local"]); input.dispatchEvent(new Event("input", { bubbles: true })); });
+    await act(async () => {
+      Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")?.set?.call(input, "synthetic-local");
+      input.dispatchEvent(new Event("input", { bubbles: true }));
+    });
     assert.ok(guard);
     await act(async () => guard?.(() => { exited += 1; }));
     assert.equal(exited, 0);
@@ -45,13 +117,16 @@ describe("editable Settings surface", () => {
       await act(async () => undefined);
       assert.equal(applied.length, 1);
       assert.equal(transport.authority.credentials.read().revision, initialRevision + 1);
-      assert.equal(input.disabled, false);
+      assert.equal(host.querySelector(".settings-save-problem")?.textContent, "Could not confirm the save");
+      assert.equal(window.dispatchEvent(new Event("beforeunload", { cancelable: true })), true);
+      assert.equal(input.disabled, true);
       assert.equal(input.value, "synthetic-local", "the served username replaces the draft");
     }, { timeout: 8000, interval: 100 });
+    assert.equal(host.querySelector('[aria-label="Retry"]') === null, true);
     assert.equal(applied.length, 1, "read-back does not resend the write");
     assert.doesNotMatch(host.textContent ?? "", /unconfirmed|Retry exact attempt|outcome is uncertain/u);
     await act(async () => guard?.(() => { exited += 1; }));
-    assert.equal(exited, 1, "nothing is left to guard once the save settles");
+    assert.equal(exited, 1, "the submitted draft is gone even while the save is held");
     assert.doesNotMatch(host.textContent ?? "", /Provider keys|Add key/u);
   });
 
@@ -85,7 +160,7 @@ describe("editable Settings surface", () => {
     const transport = await settingsClient([]);
     const host = await mountSettingsPage(transport.client, "credentials", { backToRun: true, searchTarget: "profile.displayName" });
     await act(async () => { await new Promise(resolve => setTimeout(resolve, 100)); });
-    assert.ok(host.querySelector(".settings-fix-banner"));
+    assert.match(host.querySelector(".settings-notices")?.textContent ?? "", /: change the highlighted setting$/u);
     const row = host.querySelector('[data-settings-path="profile.displayName"]');
     assert.equal(row?.getAttribute("data-held"), "true");
     await act(async () => { await new Promise(resolve => setTimeout(resolve, 1600)); });
@@ -193,20 +268,20 @@ describe("editable Settings surface", () => {
     assert.ok(date.querySelector('button[aria-label="Choose job end date"]'));
   });
 
-  it("shows the served Relay username and the saved UCPath username each in its own row, with no password in the page", async () => {
+  it("shows only the saved UCPath username even with a legacy Relay username, with no password in the page", async () => {
     const transport = await settingsClient([], "lost");
     assert.equal(transport.authority.protectedApply({ ucpathUserId: { set: "ucpath.person@ucsd.edu" }, ucpathPassword: { set: "saved-ucpath-secret" } }).state, "applied");
     const client = transport.client;
-    const values = { name: "Synthetic Operator", initials: "SO", timekeeper: "Synthetic Operator", timekeeperInitials: "SO", lastSignedInAt: "2026-08-28T08:00:00-08:00" };
-    const page = (username?: string) => ({ values: { ...values, ...(username === undefined ? {} : { username }) }, details: async () => ({ state: "refused", code: "PROFILE_INITIALS_REFUSED" }) as never, login: { changePassword: async () => ({ state: "changed" }) as never, changeUsername: async () => ({ state: "changed" }) as never } });
+    const values = { name: "Synthetic Operator", initials: "SO", timekeeper: "Synthetic Operator", timekeeperInitials: "SO" };
+    const page = (username?: string) => ({ values: { ...values, ...(username === undefined ? {} : { username }) }, details: async () => ({ state: "refused", code: "PROFILE_INITIALS_REFUSED" }) as never });
     let host = await mountSettingsPage(client, "account", { accountPage: page("relay.person@ucsd.edu") });
-    assert.match(host.textContent ?? "", /Usernamerelay\.person@ucsd\.edu/u);
-    assert.match(host.textContent ?? "", /Usernameucpath\.person@ucsd\.edu/u);
+    assert.doesNotMatch(host.textContent ?? "", /UCSD usernamerelay\.person@ucsd\.edu/u);
+    assert.match(host.textContent ?? "", /UCSD usernameucpath\.person@ucsd\.edu/u);
     assert.doesNotMatch(document.body.innerHTML, /saved-ucpath-secret/u);
     act(() => root?.unmount()); host.remove();
     host = await mountSettingsPage(client, "account", { accountPage: page() });
-    assert.match(host.textContent ?? "", /UsernameShown after your next sign-in/u);
-    assert.match(host.textContent ?? "", /Usernameucpath\.person@ucsd\.edu/u);
+    assert.doesNotMatch(host.textContent ?? "", /UCSD usernameShown after your next sign-in/u);
+    assert.match(host.textContent ?? "", /UCSD usernameucpath\.person@ucsd\.edu/u);
     assert.doesNotMatch(document.body.innerHTML, /saved-ucpath-secret/u);
   });
 
@@ -215,10 +290,10 @@ describe("editable Settings surface", () => {
     const applied: unknown[] = [];
     const transport = await settingsClient(applied);
     const host = await mountSettingsPage(transport.client, "account", { accountPage:
-      { values: { name: "Synthetic Operator", initials: "SO", timekeeper: "Synthetic Operator", timekeeperInitials: "SO", lastSignedInAt: "2026-08-28T08:00:00-08:00" },
-        details: async () => ({ state: "refused", code: "PROFILE_INITIALS_REFUSED" }), login: { changePassword: async () => ({ state: "changed" }), changeUsername: async () => ({ state: "changed" }) } } });
+      { values: { name: "Synthetic Operator", initials: "SO", timekeeper: "Synthetic Operator", timekeeperInitials: "SO" },
+        details: async () => ({ state: "refused", code: "PROFILE_INITIALS_REFUSED" }) } });
     const open = async (): Promise<HTMLInputElement> => {
-      const pencil = host?.querySelector<HTMLButtonElement>('button[aria-label="Edit UCPath username"]');
+      const pencil = host?.querySelector<HTMLButtonElement>('button[aria-label="Edit UCSD username"]');
       assert.ok(pencil);
       await act(async () => pencil.click());
       const field = document.body.querySelector<HTMLInputElement>('[role="dialog"] input[name="ucpathUserId"]');

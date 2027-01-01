@@ -118,6 +118,13 @@ function historicalEvents(record: TimelineEventRecord, workflow: StoredRunWorkfl
   return [];
 }
 
+export function readLogOrder(deps: Pick<RunDetailQueryDeps, "timeline">, runId: string) {
+  const { records, cursor: through } = readTimelineRecords(deps.timeline, 0, runId);
+  const cursors = new Map(records.map(record => [record.eventId, record.cursor]));
+  return <Native extends { eventId: string; order: number }>(native: Native): Native =>
+    ({ ...native, order: cursors.get(native.eventId) ?? through + native.order });
+}
+
 type HistoricalSpan = Extract<TimelineEventRecord["payload"], { kind: "span" }>["event"];
 
 function historicalGate(record: TimelineEventRecord, gateEvent: Extract<HistoricalSpan, { t: "gate.opened" | "gate.resolved" }>, run: RunRecord): TimelineEventRecord[] {

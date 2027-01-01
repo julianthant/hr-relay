@@ -1,17 +1,23 @@
 import { useEffect, useRef, useState, type RefObject } from "react";
 import { ERROR_CATALOG } from "../../../../models/failures/error-catalog.js";
-import type { ChatGptAccountPort, ChatGptAccountSnapshot } from "./chatgpt-account-model.js";
+import { useAccountChecking, type ChatGptAccountPort, type ChatGptAccountSnapshot } from "./chatgpt-account-model.js";
 
 export type PendingAction = "sign-in" | "cancel" | "sign-out";
+type Question = Exclude<PendingAction, "cancel">;
 export type AccountActions = Readonly<{
   pending: PendingAction | undefined;
+  checking: boolean;
   error: string | undefined;
   disconnectError: string | undefined;
   signIn: () => void;
   cancel: () => void;
   disconnect: () => void;
-  confirm: () => void;
+  confirm: (question: Question) => void;
 }>;
+
+export function renewalRefused(account: ChatGptAccountSnapshot): boolean {
+  return account.state === "unavailable" && account.code === "CHATGPT_RENEWAL_REFUSED" && account.account?.state === "expired";
+}
 
 function useMounted() {
   const mounted = useRef(false);
@@ -35,10 +41,19 @@ function useRestoredFocus(accountState: string, pending: PendingAction | undefin
   }, [accountState, pending, region, actionFocus]);
 }
 
-export function useAccountActions(port: ChatGptAccountPort, accountState: ChatGptAccountSnapshot["state"]) {
+function useQuestion(port: ChatGptAccountPort, account: ChatGptAccountSnapshot, readOnly: boolean) {
+  const [confirming, setConfirming] = useState<Question>();
+  const checking = useAccountChecking(port, !readOnly);
+  const reconnectClosed = confirming === "sign-in" && (checking || !renewalRefused(account));
+  if (confirming !== undefined && (readOnly || reconnectClosed)) setConfirming(undefined);
+  return [checking, confirming, setConfirming] as const;
+}
+
+export function useAccountActions(port: ChatGptAccountPort, account: ChatGptAccountSnapshot, readOnly: boolean) {
+  const accountState = account.state;
   const [pending, setPending] = useState<PendingAction>();
   const [error, setError] = useState<string>();
-  const [confirming, setConfirming] = useState(false);
+  const [checking, confirming, setConfirming] = useQuestion(port, account, readOnly);
   const [disconnectError, setDisconnectError] = useState<string>();
   const [seenState, setSeenState] = useState(accountState);
   const mounted = useMounted();
@@ -55,11 +70,12 @@ export function useAccountActions(port: ChatGptAccountPort, accountState: ChatGp
     }
   }
   const run = async (action: PendingAction, work: () => Promise<void>, failed: (current: boolean) => void) => {
-    if (locked.current) return;
+    setConfirming(undefined);
+    if (readOnly || locked.current) return;
     locked.current = true;
     const request = ++actionEpoch.current;
     const active = document.activeElement;
-    if (action !== "sign-out") actionFocus.current = active instanceof HTMLElement && region.current?.contains(active) ? active : null;
+    if (action !== "sign-out" && confirming === undefined) actionFocus.current = active instanceof HTMLElement && region.current?.contains(active) ? active : null;
     setPending(action);
     setError(undefined);
     try { await work(); }
@@ -71,11 +87,10 @@ export function useAccountActions(port: ChatGptAccountPort, accountState: ChatGp
       }
     }
   };
-  const actions: AccountActions = { pending, error, disconnectError, confirm: () => setConfirming(true),
+  const actions: AccountActions = { pending, checking, error, disconnectError, confirm: question => { if (!readOnly) setConfirming(question); },
     signIn: () => void run("sign-in", () => port.signIn({ usePlan: true }), current => { if (current) setError(ERROR_CATALOG.CHATGPT_CONNECT_FAILED.text); }),
     cancel: () => void run("cancel", () => port.cancelSignIn(), current => { if (current) setError("Sign-in cancellation could not be confirmed. Try again."); }),
     disconnect: () => {
-      setConfirming(false);
       void run("sign-out", async () => {
         setDisconnectError(undefined);
         const code = await port.signOut();

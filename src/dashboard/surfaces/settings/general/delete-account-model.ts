@@ -3,3 +3,5 @@ export type DeleteAccountPresentation =
   | { state: "ready"; onConfirm: () => void }
   | { state: "deleting" }
   | { state: "refused" | "uncertain"; message: string };
+
+export type AccountDeletionControl = Readonly<{ owner: string; presentation: DeleteAccountPresentation }>;

@@ -16,6 +16,7 @@ import { createNoteTimelineWriter } from "../../../../../src/backend/storage/eve
 import { createTimelineEmitter } from "../../../../../src/backend/storage/events/timeline-emitter.js";
 import { openTimelineLogReader } from "../../../../../src/backend/storage/sqlite/profile-local-databases.js";
 import { createReadModel } from "../../../../../src/backend/storage/sqlite/read-model/read-model.js";
+import { CatalogedError } from "../../../../../src/models/failures/cataloged-error.js";
 import { ERROR_CATALOG } from "../../../../../src/models/failures/error-catalog.js";
 import * as modelBodies from "../../../../../src/backend/runs/queries/run-detail/model-bodies.js";
 import { ItemAttemptHistoryResponseSchema } from "../../../../../src/models/dashboard/item-attempt-history.js";
@@ -202,7 +203,12 @@ it("serves run routes and the stream panel through the composed read model and n
       const body = await latest.text();
       const panels = RunPanelBatchSchema.parse(JSON.parse(body));
       assert.deepEqual(panels.map(panel => panel.detail.runId), [canary.envelope.runId, runId]);
-      assert.deepEqual(panels[0]?.logs.notes, canaryLogs.payload.notes);
+      const [panel] = panels;
+      assert.deepEqual(panel.logs.rows, canaryLogs.payload.rows);
+      assert.deepEqual(panel.logs.rows.flatMap(row => row.kind === "note" ? [row.note] : []), canaryLogs.payload.notes);
+      assert.equal(body.split(authored).length - 1, 1);
+      assert.equal(Object.hasOwn(panel.logs, "notes"), false);
+      assert.equal(RunPanelBatchSchema.safeParse([{ ...panel, logs: canaryLogs.payload }]).success, false);
       assert.doesNotMatch(body, /saffrin/iu);
       const superseded = await first;
       assert.equal(superseded.status, 409);
@@ -262,7 +268,7 @@ it("serves run routes and the stream panel through the composed read model and n
     const queued = queue.queueSurfaces.find(row => row.runId === canary.envelope.runId);
     assert.ok(queued);
     assert.equal(queued.title, "Protected test subject");
-    assert.deepEqual(queued.facts, { state: "absent", reason: "run is queued and has not produced a terminal result" });
+    assert.deepEqual(queued.facts, { state: "absent", reason: "no finished step of this run has recorded a key fact" });
   };
   for (const [index, lastName] of ["Hand", "Page", "Run", "Step", "Logs", "Search"].entries()) {
     await assertProtectedRun(index, lastName);
@@ -466,6 +472,41 @@ describe("recorded operation display data", () => {
 
 });
 
+
+it("keeps model failures retryable across Queue, Run Detail sections and notifications", async () => {
+  const code = "DASHBOARD_READ_MODEL_UNAVAILABLE";
+  const paths = ["/api/v1/dashboard?day=2026-09-09", `/api/v1/runs/${UUID_5}/logs`, "/api/v1/notifications",
+    `/api/v1/notifications/${UUID_5}/target`];
+  const { readModel, publish } = createReadModel(() => {});
+  let failure: Error;
+  const refuse = (): never => { throw failure; };
+  const { app, projection } = await harness({ notifications: () => ({
+    snapshot: refuse, target: refuse, status: () => ({ state: "ready", pending: 0 }),
+  }) });
+  const queue = vi.spyOn(projection, "servedDashboardDay").mockImplementation(refuse);
+  const section = vi.spyOn(runDetails, "readRunSectionBody").mockImplementation(refuse);
+  try {
+    for (const state of ["rebuilding", "degraded", "missing"]) {
+      if (state === "degraded") publish({ state: "degraded" });
+      const signal = state === "rebuilding" ? AbortSignal.abort(new DOMException("deadline", "TimeoutError")) : undefined;
+      const opened = modelBodies.openRunBodies(state === "missing" ? undefined : readModel,
+        { kind: "detail", runId: UUID_5, captures: { state: "absent", reason: "no-captures" } }, "{}",
+        { signal, unwrap: body => body, panel: refuse });
+      const rejected = await opened.catch((error: unknown) => error);
+      assert.ok(rejected instanceof CatalogedError, state);
+      failure = rejected;
+      for (const path of paths) {
+        const response = await app.request(path);
+        assert.equal(response.status, 503, path);
+        assert.deepEqual(await response.json(), { state: "error", code, message: ERROR_CATALOG[code].text, retryable: true }, path);
+      }
+    }
+  } finally {
+    queue.mockRestore();
+    section.mockRestore();
+    await disposeHttpRouteHarness();
+  }
+});
 
 describe("run detail HTTP parameters", () => {
   afterEach(disposeHttpRouteHarness);

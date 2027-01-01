@@ -9,15 +9,12 @@ import { manualClock } from "../../../../src/rules/time/clock.js";
 import { createBoundProfileFixture } from "../admission-fixture.js";
 import { healthyRuntimePreflightRunners } from "../../fixtures/preflight-seams.js";
 
-/** A signed-in dashboard whose worker spawner counts and refuses every spawn; `realDoctor` lets a test race the authority doctor.
- * `startupFaults` lists each supervisor fault caused by a worker startup that failed after its command replied.
- * `holdWorkerPreflight` holds every worker-start preflight until its signal aborts, as a slow real detector would. */
 export async function startAdmissionFixture(realDoctor = false, options: Readonly<{ holdWorkerPreflight?: boolean }> = {}) {
   const profile = await createBoundProfileFixture();
   const clock = manualClock(new Date("2026-10-21T12:00:00.000Z"));
   for (const name of ["package.json", "package-lock.json"]) copyFileSync(name, join(profile.workspace, name));
   const runtime = composeProfileRuntime({ admission: profile.machine, clock, hostFacts: { primaryDisplay: null } });
-  const active = runtime.storage.session.signIn({ email: "fixture@ucsd.edu", password: "disposable-fixture-password", at: clock.now().toISOString() });
+  const active = runtime.storage.session.openInstallationPerson({ at: clock.now().toISOString() });
   assert.equal(active.state, "active");
   if (active.state !== "active") throw new Error("profile activation required");
   const context = runtime.storage.selectedContext(active.token);

@@ -10,17 +10,20 @@ function guardCommit(control: Element, expiresAt: number) {
   if (!view) throw new Error("commit control has no active window");
   const verdict = Promise.withResolvers<Dispatch>();
   const listen = new AbortController();
-  const now = () => new Event("click").timeStamp;
   let pending = true;
-  function expire() {
-    pending = false;
-    verdict.resolve("expired");
-  }
-  const timer = view.setTimeout(expire, Math.max(0, expiresAt - now()));
+  const commit = {
+    now() {
+      return new Event("click").timeStamp;
+    },
+    expire() {
+      pending = false;
+      verdict.resolve("expired");
+    },
+  };
+  const timer = view.setTimeout(() => commit.expire(), Math.max(0, expiresAt - commit.now()));
   view.addEventListener("click", event => {
     if (!event.composedPath().includes(control)) return;
-    // Sample at dispatch. The input event itself may have spent time in the renderer queue.
-    if (pending && !(now() < expiresAt)) expire();
+    if (pending && !(commit.now() < expiresAt)) commit.expire();
     if (pending && event.isTrusted) {
       pending = false;
       view.clearTimeout(timer);
@@ -40,16 +43,13 @@ async function guardedClick(
   capability: MutationCapability, control: Control, timeout?: number, actionSignal?: AbortSignal,
 ): Promise<void> {
   actionSignal?.throwIfAborted();
-  // The browser samples first, so transport time can only shorten the original probe window.
   const sampledAt = await control.evaluate(() => new Event("click").timeStamp);
   if (!Number.isFinite(sampledAt)) throw new Error("commit control has no valid browser timestamp");
-  // Round toward the earlier millisecond on the browser's coarsened timestamp.
   const expiresAt = Math.floor(sampledAt) + remainingMutationProbeMs(capability) - 1;
   actionSignal?.throwIfAborted();
   const guard = await control.evaluateHandle(guardCommit, expiresAt);
   const cancel = new AbortController();
   let dispatch: Dispatch | undefined;
-  // Observe in the original document before starting input. A timely click retains Playwright's navigation wait.
   const verdict = guard.evaluate(state => state.verdict).then(result => {
     dispatch = result;
     if (result === "expired") cancel.abort();
@@ -67,7 +67,6 @@ async function guardedClick(
     try {
       await guard.evaluate(state => state.stop());
     } catch (error) {
-      // A confirmed click may have replaced the document that owned the listener.
       if (dispatch !== "accepted" || !(error instanceof Error)
         || !/Execution context was destroyed|Cannot find context with specified id/u.test(error.message)) throw error;
     }
@@ -91,7 +90,6 @@ export async function clickWithMutationCapability(
 ): Promise<void> {
   const remaining = remainingMutationProbeMs(capability);
   if (!("elementHandle" in target)) return guardedClick(capability, target, timeout);
-  // The page applies its effective action timeout (including context defaults) once for the whole operation.
   const finished = new AbortController();
   const lifetime = target.page().waitForEvent("close", { timeout, signal: finished.signal }).then(() => {
     throw new Error("page closed during the commit click");
@@ -110,7 +108,6 @@ export async function clickWithMutationCapability(
     await Promise.race([lifetime, operation]);
   } finally {
     finished.abort();
-    // The first failure stays primary. Fenced custody ends only after the input and its handles have drained.
     await Promise.allSettled([operation, lifetime]);
   }
 }

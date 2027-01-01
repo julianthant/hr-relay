@@ -7,6 +7,7 @@ import { cpSync, mkdtempSync, realpathSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { backup, DatabaseSync } from "node:sqlite";
+import type { AdmittedRecord } from "../../../../src/models/ocr/extraction.js";
 import type { RunRecord } from "../../../../src/models/run/record.js";
 import { createDeterministicContactPersistence } from "../../../../src/backend/systems/ucpath/driver/contact-fake.js";
 import { UcpathContactPageSnapshotSchema } from "../../../../src/models/ui/ucpath-emergency-contact.js";
@@ -73,7 +74,9 @@ type OcrFixture = Awaited<ReturnType<ReturnType<typeof createOcrReviewWorld>["fi
 function approveFixtureRecords(f: OcrFixture, supplyNamesInReview: boolean, pages: typeof facts) {
   for (const [index, fact] of pages.entries()) {
     const command = f.command("correct-ocr-record", index + 1, index);
-    const payload = { ...command.payload, assertedEid: String(10800000 + facts.indexOf(fact)) };
+    const payload: Omit<typeof command.payload, "assertedEid" | "fields"> & { assertedEid: string; fields?: AdmittedRecord } = {
+      ...command.payload, assertedEid: String(10800000 + facts.indexOf(fact)),
+    };
     if (supplyNamesInReview) {
       assert.ok(payload.fields);
       const extraction = { ...f.reading.extraction, record: payload.fields };
@@ -104,12 +107,12 @@ function seedSecondMember(f: OcrFixture, live: ReturnType<typeof pieces>) {
     displayedEid: input.emplId, displayedName: input.expectedName, rows }), live.now));
 }
 
-function retryScenario(failedMemberOnly = false): { pages: typeof facts; onbaseFiling: "skip" | "file" } {
-  return failedMemberOnly ? { pages: facts.slice(1), onbaseFiling: "skip" } : { pages: facts, onbaseFiling: "file" };
+function retryScenario({ failedMemberOnly, singleContact }: { failedMemberOnly?: boolean; singleContact?: boolean }): { pages: typeof facts; onbaseFiling: "skip" | "file" } {
+  return failedMemberOnly ? { pages: facts.slice(1), onbaseFiling: "skip" } : { pages: singleContact ? facts.slice(0, 1) : facts, onbaseFiling: "file" };
 }
 
-async function build({ world, starts }: RetryWorld, options: RetryOptions & { failedMemberOnly?: boolean }, startSteps?: OcrFixtureStartSteps, dryRun = false) {
-  const { pages, onbaseFiling } = retryScenario(options.failedMemberOnly);
+async function build({ world, starts }: RetryWorld, options: RetryOptions & { failedMemberOnly?: boolean; singleContact?: boolean }, startSteps?: OcrFixtureStartSteps, dryRun = false) {
+  const { pages, onbaseFiling } = retryScenario(options);
   const live = pieces({ ...options, onFencedSave: undefined }, await onbaseFilingFixture(pages.length));
   live.filing.next.unavailable = options.filingFailures ?? 0;
   const ids = sequentialIdFactory("b");
@@ -161,7 +164,8 @@ function present({ templates }: RetryWorld, f: OcrFixture, live: ReturnType<type
   const snapshot = async () => {
     const checkpoint = await capture({ ...f, live, mintedIds: mintedIds() }); templates.set(checkpoint.workspace, checkpoint); return checkpoint;
   };
-  return { ...f, snapshot, raw: f.canonical, canonical: { ...f.canonical, step }, facts, persistence: live.persistence, control: live.control, hooks: live.hooks, approvedReader: live.approvedReader, current, runCommand: command, children, filing: live.filing };
+  return { ...f, snapshot, raw: f.canonical, canonical: { ...f.canonical, step }, facts, persistence: live.persistence, control: live.control, hooks: live.hooks,
+    approvedReader: live.approvedReader, current, runCommand: command, children, filing: live.filing, sessionOpens: live.sessions.opens };
 }
 
 async function capture(built: Awaited<ReturnType<typeof build>>): Promise<MemberStageTemplate> {
@@ -263,8 +267,8 @@ export function createEmergencyContactRetryWorld() {
     await profile.closeController();
     startProfile = location;
   }, async startWithSteps(startSteps: OcrFixtureStartSteps,
-    { dryRun = false, failApprovedRecordOnce = false } = {}) {
-    const { live, ...started } = await build(state, { failures: 0, failApprovedRecordOnce }, startSteps, dryRun);
+    { dryRun = false, failApprovedRecordOnce = false, singleContact = false } = {}) {
+    const { live, ...started } = await build(state, { failures: 0, failApprovedRecordOnce, singleContact }, startSteps, dryRun);
     return present(state, started, live, () => started.mintedIds);
   }, async startAfterMemberFailure({ failedMemberOnly = false } = {}) {
     const { live, ...started } = await build(state, { failures: 1, failedMemberOnly });

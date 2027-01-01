@@ -1,9 +1,5 @@
-import { fileURLToPath } from "node:url";
-import { DEVELOPMENT_DEBUG_MIRROR_ENV, workerBootstrapEnvironment } from "../../../../models/config/secrets.js";
-import { backendEntry, workerExecArgv } from "../../host/backend-entry.js";
-import { currentBuildId, PARENT_BUILD_ID_ENV } from "../../../runtime/build-id.js";
-import { type ChildProcess } from "node:child_process";
-import { WorkerControlRefusal, type WorkerSetupRefusalCode } from "../../../../models/run/worker-control.js";
+import type { ChildProcess } from "node:child_process";
+import { WORKER_REQUEST_DEADLINE_MS, WorkerControlRefusal, type WorkerSetupRefusalCode } from "../../../../models/run/worker-control.js";
 import type { PreflightAdmission, PreflightAdmissionScope } from "../../../../rules/preflight/preflight-admission.js";
 import type { Clock } from "../../../../rules/time/clock.js";
 import { BrowserSessionIdSchema } from "../../../../rules/identity/ids.js";
@@ -14,17 +10,16 @@ import type { MonotonicDeadlineScheduler } from "../../../runtime/scheduling/dea
 import { createWorkerPool, WorkerPoolError, type WorkerMemberView, type WorkerPool, type WorkerPoolMember } from "../../../runtime/workers/worker-pool.js";
 import { RuntimeAdmission } from "../../../storage/admission/admission.js";
 import { AuthorityDatabase } from "../../../storage/sqlite/authority-database.js";
-import { claimFailure, createWorkerDemand, openWorkerSlots, prepareWorkerLaunch, type SignInHoldCancellationInput } from "./worker-process-capacity.js";
+import { claimFailure, coldCapacityLifecycle, createWorkerDemand, openWorkerSlots } from "./worker-process-capacity.js";
+import { prepareWorkerLaunch, trackWorkerStarts } from "./worker-process-start.js";
 import { profileCleanup, type WorkerCliLaunchSpec, type WorkerProcessSpawner } from "./worker-spawner.js";
-
-export const WORKER_REQUEST_DEADLINE_MS = 120_000;
-
 export interface WorkerPoolCompositionInput {
   readonly admission: RuntimeAdmission;
   readonly sessionGeneration: number;
   readonly profileRoot: string;
   readonly database: AuthorityDatabase;
-  readonly clock: Clock; readonly lifecycle: SignInHoldCancellationInput["lifecycle"];
+  readonly clock: Clock;
+  readonly lifecycle: Parameters<typeof coldCapacityLifecycle>[0];
   readonly scheduler: MonotonicDeadlineScheduler;
   readonly maxWorkers: number;
   readonly ids: IdFactory;
@@ -44,17 +39,7 @@ function workerFault(error: unknown): Error {
   return error instanceof Error ? error : new Error("worker pool fault", { cause: error });
 }
 
-export function productionWorkerLaunch(repoRoot: string, environment?: NodeJS.ProcessEnv, development = false): WorkerCliLaunchSpec {
-  return Object.freeze({
-    command: process.execPath,
-    environment: Object.freeze({ ...workerBootstrapEnvironment(environment), [PARENT_BUILD_ID_ENV]: currentBuildId(),
-      ...(development ? { [DEVELOPMENT_DEBUG_MIRROR_ENV]: "1" } : {}) }),
-    prefixArgs: Object.freeze([...workerExecArgv(development ? ["--conditions=development"] : []),
-      fileURLToPath(backendEntry(new URL("../../../../../scripts/dev/secure-env-bootstrap.js", import.meta.url))), "cli"]),
-    cwd: repoRoot,
-  });
-}
-
+export { productionWorkerLaunch } from "./worker-process-start.js";
 export { realWorkerProcessSpawner, type WorkerCliLaunchSpec, type WorkerSpawnRequest, type WorkerProcessSpawner } from "./worker-spawner.js";
 
 function poolState(input: WorkerPoolCompositionInput) {
@@ -71,31 +56,41 @@ function poolState(input: WorkerPoolCompositionInput) {
   };
   return { profileId, children, respawned, waiting, claimedAtExit, control, starts, owned, ownedFailures, assertStartsOpen, own, lifecycle };
 }
-
 type PoolState = ReturnType<typeof poolState>;
 type Demand = ReturnType<typeof createWorkerDemand>;
 
-function openPool(input: WorkerPoolCompositionInput, state: PoolState, work: {
-  demand(): Demand; serviceWaiting: () => void; settleProfiles: ReturnType<typeof profileCleanup>["settleProfiles"];
-}) {
+type PoolWork = { demand(): Demand; serviceWaiting: () => void; settleProfiles: ReturnType<typeof profileCleanup>["settleProfiles"] };
+
+function settlePending(input: WorkerPoolCompositionInput, work: PoolWork, member: WorkerMemberView["member"], exit?: WorkerMemberView["exit"]) {
+  const { workflowId, workerId } = member;
+  try { work.demand().settleRechecks(workflowId, exit); }
+  catch (error) { input.onFault(workerFault(error), { workerId }); }
+}
+
+function openPool(input: WorkerPoolCompositionInput, state: PoolState, work: PoolWork) {
   const { profileId, children, claimedAtExit, waiting, respawned, own, assertStartsOpen, lifecycle } = state;
   const { serviceWaiting, settleProfiles } = work;
   const queuedWork = (workflowId: string): boolean => work.demand().queuedWorkflows([workflowId]).length !== 0;
   const respawn = ({ member, member: { workerId, workflowId } }: WorkerMemberView): void => {
     if ((!claimedAtExit.delete(workerId) && respawned.has(workerId)) || !queuedWork(workflowId)) return;
-    respawned.add(workerId); own(pool.start(member).then(() => undefined, (error: unknown) => { input.onFault(workerFault(error), { workerId }); }));
+    respawned.add(workerId);
+    own(pool.start(member).then(() => undefined, (error: unknown) => {
+      input.onFault(workerFault(error), { workerId });
+      settlePending(input, work, member);
+    }));
   };
   const onMemberChange = (view: WorkerMemberView): void => {
     input.onChange?.(view);
     if (!lifecycle.respawnOpen || view.state !== "exited" || view.exit?.settlement !== "settled") return;
     const reason = view.exit.outcome === "stopped" ? view.exit.reason : view.exit.outcome;
     const { workflowId } = view.member;
-    if (reason === "idle" && view.directive === "run" && queuedWork(workflowId)) waiting.add(workflowId);
     if (["operator", "remove", "setup-refused", "crashed"].includes(reason ?? "")) waiting.delete(workflowId);
     if (reason === "crashed") try { work.demand().settleCrash(view, respawn); } catch (error) { input.onFault(workerFault(error), { workerId: view.member.workerId }); }
+    settlePending(input, work, view.member, view.exit);
+    if (reason === "idle" && (view.directive === "run" ? queuedWork(workflowId) : work.demand().hasQueuedCheck(workflowId))) waiting.add(workflowId);
     if (reason !== "reset") serviceWaiting();
   };
-  const pool: WorkerPool = createWorkerPool({
+  const pool: ReturnType<typeof trackWorkerStarts> = trackWorkerStarts(createWorkerPool({
     profileId, sessionGeneration: input.sessionGeneration, clock: input.clock, scheduler: input.scheduler, ids: input.ids,
     platform: input.platform ?? process.platform,
     hasQueuedWork: queuedWork,
@@ -115,10 +110,9 @@ function openPool(input: WorkerPoolCompositionInput, state: PoolState, work: {
     onChange: onMemberChange,
     onFault: (member, error, pid) => { input.onFault(workerFault(error), { workerId: member.workerId, ...(pid === undefined ? {} : { pid }) }); },
     onStopChannelClosed: (_member, error) => { input.onStopChannelClosed?.(workerFault(error)); },
-  });
+  }));
   return { pool, queuedWork };
 }
-
 function memberTargets(pool: WorkerPool) {
   const viewOf = (workerId: string): WorkerMemberView | undefined => pool.snapshot().find(view => view.member.workerId === workerId);
   const targetOf = (view: WorkerMemberView) => ({ workerId: view.member.workerId, lifetimeId: view.lifetimeId, expectedVersion: view.version });
@@ -224,7 +218,8 @@ export function composeWorkerPool(input: WorkerPoolCompositionInput): Readonly<{
     ...memberCommands(input, state, pool, work),
     ...workerControls(input, state, opened, work.demand),
   };
-  const demand = createWorkerDemand({ database: input.database, lifecycle: input.lifecycle, clock: input.clock, maxWorkers: input.maxWorkers, pool, waiting,
+  const demand = createWorkerDemand({ database: input.database, lifecycle: coldCapacityLifecycle(input.lifecycle), clock: input.clock,
+    maxWorkers: input.maxWorkers, pool, waiting, signal: starts.signal,
     preflight: () => prepareWorkerLaunch(input.preflight, starts.signal, true), ensure: member => seam.ensure(member) });
   function serviceWaiting(): void {
     if (!lifecycle.respawnOpen || openWorkerSlots(input.maxWorkers, pool.snapshot()) <= 0) return;

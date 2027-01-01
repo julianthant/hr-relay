@@ -1,10 +1,17 @@
 // @vitest-environment jsdom
 import assert from "node:assert/strict";
-import { act } from "react";
-import { afterEach, describe, it } from "vitest";
+import { act, createElement, useState } from "react";
+import { afterEach, describe, it, vi } from "vitest";
+import { createRoot } from "react-dom/client";
+import { useRunLaunch } from "../../../../src/dashboard/surfaces/run-start/run-launch-model.js";
+import { RunLaunchHost } from "../../../../src/dashboard/surfaces/run-start/run-launch.js";
+import { SettingsPage } from "../../../../src/dashboard/surfaces/settings/settings.js";
+import { DashboardClientProvider } from "../../../../src/dashboard/state/client-context.js";
+import { ToastProvider } from "../../../../src/dashboard/ds/ui.js";
+import { FixtureCommandBinding } from "../../../support/helpers/dashboard/command-binding.js";
+import { settingsStoryServer } from "../../../support/fixtures/dashboard/settings-story-fixtures.js";
 import type { DashboardClient } from "../../../../src/dashboard/client/index.js";
 import type { RunStartWorkflow } from "../../../../src/dashboard/surfaces/run-start/run-start.js";
-import { readLaunchRecovery } from "../../../../src/dashboard/surfaces/run-start/run-launch-recovery.js";
 import { buildWorkflowCatalog } from "../../../../src/dashboard/surfaces/workflows/workflow-catalog-model.js";
 import { RerunValuesSnapshotSchema } from "../../../../src/models/dashboard/rerun-values.js";
 import { RerunWarningRequestSchema, RerunWarningWireSchema } from "../../../../src/models/dashboard/rerun-warning.js";
@@ -21,16 +28,153 @@ const drawn = () => document.querySelector(".launch-dialog") !== null;
 async function openOneClick(served: Partial<DashboardClient>, extra: Readonly<{ rerunInOneClick?: boolean; workflow?: RunStartWorkflow; source?: typeof snapshot; warns?: boolean }> = {}) {
   const { rerunInOneClick = true, workflow = typed, source = finished, warns = false } = extra;
   const plans: StartPlanRequest[] = [], commands: unknown[] = [], drawnAtCommand: boolean[] = [], applied: string[] = [];
+  const previews: ReturnType<typeof RerunWarningRequestSchema.parse>[] = [];
   const dialog = await h.openDialog(h.stubClient({
     submitStartPlan: async request => { plans.push(StartPlanRequestSchema.parse(request)); return planFor(request); },
     executeCommand: async command => { commands.push(command); drawnAtCommand.push(drawn()); return h.APPLIED; },
     rerunValues: async () => ({ state: "available", snapshot: source }),
-    previewRerunWarnings: async request => RerunWarningWireSchema.parse({ workflowId: workflow.workflowId, rerun: { source: RerunWarningRequestSchema.parse(request).source, warningDigest: h.HASH,
-      warnings: warns ? [{ nodeId: workflow.steps[0].key, taskId: "ucpath/save-row", system: "ucpath", businessKeyDigest: h.HASH, writeIntentId: "d1000000-0000-4000-8000-000000000001", evidenceDigest: h.HASH }] : [] } }),
+    previewRerunWarnings: async request => {
+      const preview = RerunWarningRequestSchema.parse(request);
+      previews.push(preview);
+      return RerunWarningWireSchema.parse({ workflowId: workflow.workflowId, rerun: { source: preview.source, warningDigest: h.HASH,
+        warnings: warns ? [{ nodeId: workflow.steps[0].key, taskId: "ucpath/save-row", system: "ucpath", businessKeyDigest: h.HASH,
+          writeIntentId: "d1000000-0000-4000-8000-000000000001", evidenceDigest: h.HASH }] : [] } });
+    },
     ...served,
   }), { workflows: [workflow], panelWorkflowId: workflow.workflowId, rerunSource: RUN_DIALOG_RERUN_SOURCE, rerunInOneClick }, workflowId => applied.push(workflowId));
-  return { dialog, plans, commands, drawnAtCommand, applied };
+  return { dialog, plans, commands, drawnAtCommand, applied, previews };
 }
+
+it("starts Rerun directly under its stage tabs and keeps the Options group named", async () => {
+  const { dialog } = await openOneClick({}, { rerunInOneClick: false });
+  const next = () => document.querySelector('[aria-label="Run configuration path"]')?.nextElementSibling;
+  assert.equal(next()?.getAttribute("data-slot"), "dialog-body");
+  await dialog.press("Next");
+  assert.equal(next()?.getAttribute("data-slot"), "dialog-body");
+  assert.ok(document.querySelector('[role="region"][aria-label="Options"]'));
+});
+
+it.each([true, false])("returns from missing Duo to explicit rerun review with one-click eligibility %s", async rerunInOneClick => {
+  const pending = Promise.withResolvers<typeof h.READY>();
+  const refreshed = Promise.withResolvers<typeof h.READY>();
+  let read = pending;
+  const { dialog, plans, commands, previews } = await openOneClick({ readPreflight: () => read.promise }, { rerunInOneClick });
+  const fixes: unknown[] = [];
+  const props = { settingsFix: { duoNotSetUp: true, open: (section: string, target?: string) => fixes.push([section, target]) } };
+  await dialog.rerender(props);
+  if (!rerunInOneClick) await dialog.press("Next");
+  await act(async () => pending.resolve(h.readiness([{ check: "browser.duo-key", status: "fail" }])));
+  await settleAll();
+  assert.deepEqual(fixes, [["account", "security.duo"]]);
+  assert.equal(previews.length, 0);
+  await dialog.rerender({ ...props, hidden: true });
+  read = refreshed;
+  await dialog.rerender({ settingsFix: { ...props.settingsFix, duoNotSetUp: false } });
+  assert.equal(dialog.stage(), "Start");
+  assert.equal(await dialog.enter({ on: document.body }), false);
+  await act(async () => refreshed.resolve(h.READY));
+  await settleAll();
+  assert.deepEqual([plans.length, commands.length, h.closed.length], [0, 0, 0]);
+  assert.equal(previews.length, 0);
+  assert.equal(dialog.disabled("Start live run"), false);
+  await dialog.press("Start live run");
+  await settleLong();
+  assert.deepEqual([plans.length, commands.length], [1, 1]);
+  assert.deepEqual(previews, [{ workflowId: typed.workflowId, source: {
+    runId: finished.source.runId, expectedVersion: finished.source.version, intent: "rerun",
+    selectedStepKeys: plans[0].rerunSource?.selectedStepKeys,
+  } }]);
+});
+
+function AccountRoundTrip({ launcher, account }: { launcher: DashboardClient; account: DashboardClient }) {
+  const [destination, setDestination] = useState<{ section: string; target?: string }>();
+  const controller = useRunLaunch(false, "main", undefined, destination !== undefined);
+  const launch = createElement(RunLaunchHost, {
+    controller, catalog: buildWorkflowCatalog([typed], servedFixtureSources([typed])), panelWorkflowId: typed.workflowId,
+    actorId: h.ACTOR_ID, hidden: destination !== undefined,
+    settingsFix: { open: (section, target) => setDestination({ section, target }) },
+  });
+  const settings = destination === undefined ? null : createElement(DashboardClientProvider, { client: account,
+    children: createElement(FixtureCommandBinding, { actorId: h.ACTOR_ID, children: createElement(SettingsPage, {
+      navigation: { section: destination.section, searchTarget: destination.target, backToRun: true,
+        onClose: () => setDestination(undefined), onSection: (section, target) => setDestination({ section, target }) },
+      profile: { actorId: h.ACTOR_ID, profileName: "Synthetic Operator", descriptorFingerprint: h.HASH,
+        accountPage: { values: {}, details: async () => { throw new Error("unexpected profile edit"); } } },
+    }) }) });
+  return createElement(ToastProvider, null, createElement(DashboardClientProvider, { client: launcher,
+    children: createElement(FixtureCommandBinding, { actorId: h.ACTOR_ID, children: createElement("main", { id: "main" },
+      createElement("button", { onClick: () => controller.openRerun(RUN_DIALOG_RERUN_SOURCE, undefined, true) }, "Rerun source"),
+      launch, settings,
+    ) }) }));
+}
+
+function mountedButton(name: string) {
+  const button = h.buttons().find(entry => h.buttonName(entry) === name);
+  assert.ok(button, name);
+  return button;
+}
+
+async function clickMounted(name: string) {
+  const button = mountedButton(name);
+  assert.equal(button.disabled, false, name);
+  await act(async () => button.click());
+}
+
+it("returns from mounted SSO Account to the same Rerun and waits for a fresh explicit Start", async () => {
+  const story = settingsStoryServer({ credentials: "username-only" });
+  const refreshed = Promise.withResolvers<typeof h.READY>();
+  const failed = h.readiness([{ check: "secrets.ucpath-sso", status: "fail" }]);
+  const readPreflight = vi.fn<() => Promise<typeof h.READY>>().mockResolvedValueOnce(failed).mockImplementation(() => refreshed.promise);
+  const plan = vi.fn(async (request: StartPlanRequest) => planFor(request));
+  const execute = vi.fn(async () => h.APPLIED);
+  const launcher = h.stubClient({
+    readPreflight, launchSettings: options => story.client.launchSettings(options),
+    rerunValues: async () => ({ state: "available", snapshot: finished }),
+    previewRerunWarnings: async request => {
+      const { source } = RerunWarningRequestSchema.parse(request);
+      return RerunWarningWireSchema.parse({ workflowId: typed.workflowId, rerun: { source, warnings: [], warningDigest: h.HASH } });
+    },
+    submitStartPlan: plan, executeCommand: execute,
+  });
+  const root = createRoot(document.body.appendChild(document.createElement("div")));
+  try {
+    await act(async () => root.render(createElement(AccountRoundTrip, { launcher, account: story.client })));
+    await clickMounted("Rerun source");
+    await settleLong();
+    assert.ok(document.querySelector(".settings-account-page"));
+    assert.equal(readPreflight.mock.calls.length, 1);
+    assert.deepEqual([plan.mock.calls.length, execute.mock.calls.length], [0, 0]);
+    await clickMounted("Edit UCSD password");
+    const input = document.querySelector<HTMLInputElement>('input[name="ucpathPassword"]');
+    assert.ok(input);
+    await act(async () => {
+      Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")?.set?.call(input, "synthetic-round-trip-password");
+      input.dispatchEvent(new Event("input", { bubbles: true }));
+    });
+    await clickMounted("Save");
+    await vi.waitFor(async () => {
+      const status = await story.client.launchSettings();
+      assert.equal(status.protectedSettings.state, "available");
+      assert.equal(status.protectedSettings.entries.find(entry => entry.name === "ucpathPassword")?.present, true);
+    });
+    await settleLong();
+    await clickMounted("Back to app, Close settings");
+    assert.equal(readPreflight.mock.calls.length, 2);
+    assert.equal(mountedButton("Start live run").disabled, true);
+    await act(async () => refreshed.resolve(h.READY));
+    await settleLong();
+    assert.equal(mountedButton("Start live run").disabled, false);
+    assert.deepEqual([plan.mock.calls.length, execute.mock.calls.length], [0, 0]);
+    await clickMounted("Start live run");
+    await settleLong();
+    assert.deepEqual([plan.mock.calls.length, execute.mock.calls.length], [1, 1]);
+    const [request] = plan.mock.calls[0];
+    const { runId, expectedVersion } = RUN_DIALOG_RERUN_SOURCE;
+    assert.deepEqual(request.rerunSource, { runId, expectedVersion, intent: "rerun", copiedFrom: [], selectedStepKeys: typed.steps.map(step => step.key) });
+  } finally {
+    await act(async () => root.unmount());
+  }
+});
 
 describe("a one-click rerun", () => {
   it("queues a finished run once, undrawn, and Enter meanwhile asks for nothing", async () => {
@@ -69,7 +213,7 @@ describe("a one-click rerun", () => {
       await settleLong();
       assert.deepEqual(calls, { loading: 1, checking: 1, planning: 1, submitting: 1 });
       assert.deepEqual([applied, h.closed], [[typed.workflowId], [false]]);
-      assert.equal(readLaunchRecovery(window.sessionStorage, h.ACTOR_ID), null, "no readback is left behind");
+      assert.equal(window.sessionStorage.length, 0, "nothing is left behind");
     });
 
   it("reads its source again when the workflow it was restored for changed", async () => {
@@ -122,6 +266,8 @@ describe("a one-click rerun", () => {
     const { dialog, plans } = await openOneClick({}, extra);
     await settleLong();
     assert.equal(dialog.stage(), "Steps");
+    assert.doesNotMatch(dialog.text(), /Status is from the earlier run/u);
+    assert.equal(document.querySelector('[data-status="completed"]')?.textContent, "Done");
     assert.deepEqual(plans, []);
   });
 });
@@ -138,7 +284,7 @@ describe("what a rerun keeps of its source", () => {
     assert.ok(descriptor?.surfaces.inputRun);
     const { dialog, plans } = await openOneClick({}, { source: dry, workflow: { ...typed, inputRun: { state: "present", surface: { ...descriptor.surfaces.inputRun, supportsDryRun: false } } } });
     await settleLong();
-    assert.match(dialog.text(), /No dry run here; use Start run\./u);
+    assert.match(dialog.text(), /Dry run is unavailable, use Start run for a live run/u);
     assert.equal(dialog.disabled("Start run"), true);
     assert.deepEqual(plans, []);
   });
@@ -177,7 +323,7 @@ describe("what a rerun keeps of its source", () => {
   it("sends the operator to Start run when the original PDF is gone", async () => {
     const { dialog, plans } = await openOneClick({}, { workflow: pdf, source: pdfSource({ fileName: "one.pdf" }) });
     await settleLong();
-    assert.match(dialog.text(), /The original input can't be reused; use Start run\./u);
+    assert.match(dialog.text(), /The original input cannot be reused; use Start run\./u);
     assert.deepEqual(plans, []);
   });
 
@@ -213,7 +359,7 @@ describe("what a rerun keeps of its source", () => {
       spreadsheets: [{ typeId: workflow.workbookReference?.id, libraryId: "gone", sheetId: "s1" }] });
     const { dialog, plans } = await openOneClick(RUN_DIALOG_REFERENCE_READS, { workflow, source: value, rerunInOneClick: false });
     await settleLong();
-    assert.match(dialog.text(), /The original input can't be reused; use Start run\./u);
+    assert.match(dialog.text(), /The original input cannot be reused; use Start run\./u);
     assert.equal(dialog.disabled("Next"), true);
     assert.deepEqual(plans, []);
   });

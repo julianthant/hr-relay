@@ -18,12 +18,16 @@ it("names every demo run after a made-up person and records the values its finis
   demoPlan(copy);
   expect(JSON.stringify(copy)).toBe(before);
   expect(copy.runs.every(row => row.run.displayName?.startsWith("Synthetic ") === true)).toBe(true);
+  for (const { run, events } of copy.runs) {
+    expect(names).toContain(run.displayName);
+    expect(events.find(event => event.t === "run.queued")).toMatchObject({ title: "Run queued" });
+  }
   expect(copy.runs.flatMap(row => row.events).some(event => event.t === "data.observed")).toBe(false);
   expect(demo.runs.map(row => row.run.envelope.runId)).toEqual(copy.runs.map(row => row.run.envelope.runId));
   for (const row of demo.runs) {
     expect(names).toContain(row.run.displayName);
     expect(row.run.displayName).toMatch(/^Synthetic [A-Z][a-z]+$/u);
-    expect(row.events.find(event => event.t === "run.queued")).toMatchObject({ title: row.run.displayName });
+    expect(row.events.find(event => event.t === "run.queued")).toMatchObject({ title: "Run queued" });
     expect(row.events.map(event => SpanEventWireSchema.parse(event))).toEqual(row.events);
   }
   const lookup = demo.runs.find(row => "live" in row && row.workflow.id === "person-lookup" && row.state === "succeeded");
@@ -55,4 +59,22 @@ it("records write-free preview runs as real headless runs and leaves notificatio
   expect(separations.some(row => row.write !== undefined && row.run.envelope.dryRun === false)).toBe(true);
   expect(separations.filter(row => row.write === undefined).every(row => row.run.envelope.dryRun === true)).toBe(true);
   expect(preview.runs.every(row => row.run.envelope.browserMode === "headless" && row.run.displayName?.startsWith("Synthetic ") === true)).toBe(true);
+});
+
+it("plans an Oath Upload PDF preview without a ticket write or an approved signer", () => {
+  const modules = WORKFLOW_MODULES.filter(({ descriptor }) => descriptor.id === "oath-upload");
+  expect(modules).toHaveLength(1);
+  const preview = previewSeedPlan(demoPlan(planCopySeed({ ...seed, modules, inputFor: demoRunInput })));
+  expect(preview.runs.length).toBeGreaterThan(0);
+  expect(preview.readOnlyWorkflows).not.toContain("oath-upload");
+  expect(preview.runs.some(row => row.state === "succeeded")).toBe(true);
+  for (const { run, write, events, state } of preview.runs) {
+    if (state === "succeeded") expect(run.lifecycle).toMatchObject({ state: "terminal", outcome: "done" });
+    else expect(run.lifecycle).not.toMatchObject({ state: "terminal", outcome: "done" });
+    expect(events.some(event => event.t === "span.started" && event.name === "File the HR inquiry")).toBe(false);
+    expect(run.envelope.dryRun).toBe(true);
+    expect(write).toBeUndefined();
+    expect(run.input.parsed.value).toMatchObject({ fileName: "Oaths.pdf", roster: null, reading: { kind: "subscription" } });
+    expect(run.input.parsed.value).not.toHaveProperty("approval");
+  }
 });

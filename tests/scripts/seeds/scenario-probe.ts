@@ -1,9 +1,10 @@
 import assert from "node:assert/strict";
 import { lstatSync, readFileSync } from "node:fs";
 import { join } from "node:path";
+import { DatabaseSync } from "node:sqlite";
 import { fileURLToPath } from "node:url";
 import { seedScenarios } from "../../../scripts/seeds/scenarios.js";
-import { demoDuo } from "../../../scripts/seeds/seed-profile.js";
+import { syntheticOnboardingDuo } from "../../support/helpers/fixture-onboarding.js";
 import { isDirectExecution } from "../../../scripts/test/scope-files.js";
 import { composeDashboardApplication } from "../../../src/backend/app/composition/dashboard/compose.js";
 import { SEEDED_FOLDER_MARKERS } from "../../../src/backend/app/config/launch-workspace.js";
@@ -12,7 +13,6 @@ import { acquireEntrypointAdmission } from "../../../src/backend/storage/admissi
 import { acquireRuntimeLifetimeLock } from "../../../src/backend/storage/admission/lifetime-lock.js";
 import { createCredentialStore } from "../../../src/backend/storage/configuration/credential-store.js";
 import { withOperationProof } from "../../../src/backend/storage/configuration/credential-safe-file.js";
-import { createProfileVerifiers } from "../../../src/backend/storage/configuration/verifier-store.js";
 import { createDashboardClient } from "../../../src/dashboard/client/index.js";
 import { searchPartitionDay } from "../../../src/models/dashboard/search-calendar.js";
 import { manualClock } from "../../../src/rules/time/clock.js";
@@ -21,13 +21,12 @@ export const scenarioProbePath = fileURLToPath(import.meta.url);
 
 const now = new Date("2026-11-24T20:00:00.000Z");
 
-async function readProfile(origin: string, proof: string) {
-  const client = createDashboardClient({ baseUrl: origin, async fetchImpl(url, init) {
-    const headers = new Headers(init?.headers);
-    if (new URL(url).pathname === "/api/v1/profile/resume") headers.set("x-relay-resume", proof);
-    return fetch(url, { ...init, headers });
-  } });
-  if ((await client.resumeProfile()).state !== "active") throw new Error("scenario profile did not resume");
+async function readProfile(origin: string, profileId: string) {
+  const client = createDashboardClient({ baseUrl: origin });
+  const state = await client.readProfileSession();
+  assert.ok(state.state === "active" && state.profileId === profileId);
+  assert.equal(state.duoState, "not-set-up");
+  assert.deepEqual(state.account, {});
   const day = await client.dashboardDay(searchPartitionDay(now));
   const workbooks = await client.workbookCatalog();
   assert.ok(client.assistantHistory !== undefined && client.assistantConversation !== undefined);
@@ -47,7 +46,16 @@ async function readProfile(origin: string, proof: string) {
   return { rows, workbooks, messages, notices, environment, search, referenceGate };
 }
 
-const emptyReadback = { loginCleared: null, rows: [], workbooks: [], messages: [], notices: [], search: [], referenceGate: null,
+function storeSaves(path: string): number {
+  const database = new DatabaseSync(path, { readOnly: true });
+  try {
+    const row = database.prepare("SELECT authority_generation AS saves FROM database_states WHERE id=1").get();
+    assert.ok(typeof row?.saves === "number");
+    return row.saves;
+  } finally { database.close(); }
+}
+
+const emptyReadback = { loginCleared: null, saves: null, rows: [], workbooks: [], messages: [], notices: [], search: [], referenceGate: null,
   environment: { kind: "installed" as const, profile: "development" as const } };
 
 async function readDashboard(directory: string) {
@@ -57,12 +65,18 @@ async function readDashboard(directory: string) {
   try {
     const machine = acquireEntrypointAdmission(directory, "exclusive", lifetime);
     try {
-      const { activeProfileId: profileId, installationId, sessionGeneration: epoch, profiles } = machine.readProfileRegistry();
+      const { activeProfileId: profileId, profiles } = machine.readProfileRegistry();
       if (profiles.length === 0 && profileId === null) return emptyReadback;
-      if (profiles.length !== 1 || profileId === null) throw new Error("scenario did not complete sign-up");
+      if (profiles.length !== 1 || profileId === null) throw new Error("scenario has no unique active workspace");
+      const [row] = profiles;
+      assert.ok(row?.registration.workspace && row.profileId === profileId);
+      assert.equal(row.registration.credentialRevision, 1);
+      assert.equal(row.registration.onboardingCompletion, undefined);
+      assert.deepEqual(machine.machine.readProfileOperations(), []);
       const profile = machine.profiles.admitProfile(profileId);
-      let loginCleared: boolean;
+      let loginCleared: boolean, saves: number;
       try {
+        saves = storeSaves(join(profile.stateRoot, "state.db"));
         loginCleared = withOperationProof(() => {
           const { entries } = createCredentialStore({ admission: profile, stateRoot: profile.stateRoot }).read();
           return entries.ucpathUserId === undefined && entries.ucpathPassword === undefined;
@@ -70,13 +84,12 @@ async function readDashboard(directory: string) {
       } finally { profile.release(); }
       const app = await composeDashboardApplication({ admission: machine, lifetimeLock: lifetime, isolation: rebuildRuntimeIsolation,
         backendPortOverride: 0, frontendPortOverride: 0, env: {}, clock, loopDelay: false,
-        preflightRunnerFactory: healthyRuntimePreflightRunners, onboardingDuo: demoDuo,
+        preflightRunnerFactory: healthyRuntimePreflightRunners, onboardingDuo: syntheticOnboardingDuo(),
         shutdownBackup: async () => {},
         workerProcess: { spawn() { throw new Error("scenario tried to start a worker"); } } });
       try {
         const origin = `http://127.0.0.1:${String(app.port)}`;
-        const proof = createProfileVerifiers(machine.stateRoot).issueResumeProof({ installationId, profileId, epoch, origin });
-        return { ...await readProfile(origin, proof), loginCleared };
+        return { ...await readProfile(origin, profileId), loginCleared, saves };
       } finally { await app.stop(); }
     } finally { machine.release(); }
   } finally { await lifetime.close(); }
@@ -88,11 +101,11 @@ if (isDirectExecution(import.meta.url)) {
   if (seed === undefined || directory === undefined) throw new Error("scenario probe requires a scenario and directory");
   await seed(name, directory, now);
   const marker = readFileSync(join(directory, SEEDED_FOLDER_MARKERS.store), "utf8");
-  const { rows, workbooks, messages, notices, environment, search, referenceGate, loginCleared } = await readDashboard(directory);
+  const { rows, workbooks, messages, notices, environment, search, referenceGate, loginCleared, saves } = await readDashboard(directory);
   process.stdout.write(`scenario-result ${JSON.stringify({
     rows: rows.map(({ runId, workflowId, status, displayName }) => ({ runId, workflowId, status, displayName })),
     workbooks: workbooks.map(book => book.name),
     messageKinds: messages.map(row => row.kind),
-    notices, marker, environment, search, referenceGate, loginCleared,
+    notices, marker, environment, search, referenceGate, loginCleared, saves,
   })}\n`);
 }

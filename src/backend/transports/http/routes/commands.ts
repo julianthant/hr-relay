@@ -10,7 +10,7 @@ import type { HonoRequest } from "hono";
 import type { DashboardApp } from "./api-types.js";
 import type { CommandsRouteDeps } from "./commands-types.js";
 
-const WorkerCommandPathSchema = z.strictObject({ commandId: CommandIdSchema });
+const CommandPathSchema = z.strictObject({ commandId: CommandIdSchema });
 
 async function readCommandJson(request: HonoRequest): Promise<unknown> {
   const text = await request.text();
@@ -22,6 +22,24 @@ async function readCommandJson(request: HonoRequest): Promise<unknown> {
   }
 }
 
+export function registerCommandResultReads(app: DashboardApp, deps: Pick<CommandsRouteDeps, "workerCommandResult" | "resumeCommandResult" | "startCommandResult">): void {
+  app.get("/api/v1/worker-commands/:commandId", c => {
+    const { commandId } = CommandPathSchema.parse(c.req.param());
+    if (deps.workerCommandResult === undefined) throw new Error("worker-command-result-unavailable");
+    return c.json(deps.workerCommandResult(commandId));
+  });
+  app.get("/api/v1/run-commands/:commandId/resume-result", c => {
+    const { commandId } = CommandPathSchema.parse(c.req.param());
+    if (deps.resumeCommandResult === undefined) throw new Error("resume-command-result-unavailable");
+    return c.json(deps.resumeCommandResult(commandId));
+  });
+  app.get("/api/v1/start-commands/:commandId", c => {
+    const { commandId } = CommandPathSchema.parse(c.req.param());
+    if (deps.startCommandResult === undefined) throw new Error("start-command-result-unavailable");
+    return c.json(deps.startCommandResult(commandId));
+  });
+}
+
 export function registerCommandsRoutes(app: DashboardApp, deps: CommandsRouteDeps): void {
   const operatorCommands = createOperatorCommandIngress({
     clock: deps.clock,
@@ -30,6 +48,7 @@ export function registerCommandsRoutes(app: DashboardApp, deps: CommandsRouteDep
     bulkAcceptances: deps.bulkCommandAcceptances,
     resolveIdentityGateAnswer: deps.resolveIdentityGateAnswer,
     resolveGateArmAnswer: deps.resolveGateArmAnswer,
+    ...(deps.resolveSavedWriteAnswer === undefined ? {} : { resolveSavedWriteAnswer: deps.resolveSavedWriteAnswer }),
   });
 
   app.post("/api/v1/commands", async (c) => {
@@ -41,7 +60,6 @@ export function registerCommandsRoutes(app: DashboardApp, deps: CommandsRouteDep
     const result = await operatorCommands.submit(body, async (accepted) => {
       try {
         const resolved = deps.resolveWriteCommand(accepted);
-        await deps.intake.prepare(resolved);
         return await deps.commands.submit(resolved);
       } catch (error) {
         if (error instanceof CommandRefusal) return error.result;
@@ -50,19 +68,6 @@ export function registerCommandsRoutes(app: DashboardApp, deps: CommandsRouteDep
     });
     const status = result.state === "conflict" ? 409 : result.state === "rejected" ? 422 : 200;
     return c.json(result, status);
-  });
-
-
-  // Outside /api/v1/commands/: a read must not cross the mutation ingress guard.
-  app.get("/api/v1/worker-commands/:commandId", c => {
-    const { commandId } = WorkerCommandPathSchema.parse(c.req.param());
-    if (deps.workerCommandResult === undefined) throw new Error("worker-command-result-unavailable");
-    return c.json(deps.workerCommandResult(commandId));
-  });
-  app.get("/api/v1/run-commands/:commandId/resume-result", c => {
-    const { commandId } = WorkerCommandPathSchema.parse(c.req.param());
-    if (deps.resumeCommandResult === undefined) throw new Error("resume-command-result-unavailable");
-    return c.json(deps.resumeCommandResult(commandId));
   });
 
   app.post("/api/v1/commands/bulk", async (c) => {

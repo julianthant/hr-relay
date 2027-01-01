@@ -4,12 +4,11 @@ import { checkpointsFor } from "./startup-checkpoints.js";
 import { convertEvidenceSchemas } from "./evidence-schema-conversion.js";
 import { inspectEvidenceSchemaUpgrade } from "./evidence-schema-inspection.js";
 import { classifyStartupFailure, inspectRegisteredPersonAtStartup, issueShutdownStartupReceipt, removeShutdownStartupReceipt, registeredPersonEvidencePlans, takeShutdownEvidencePlan, repairMissingRunSearchProjection, sealRegisteredPersonEvidencePlan, startupRecoveryIdle } from "./registered-person-startup.js";
-import { compactStopped, consumeStartupLogoutConversion, inspectStoppedUpgrade, prepareStartupLogoutConversion, reclaimStoppedDiagnostics, upgradeStopped } from "./stopped-upgrades.js";
-import { readFlatArchiveInventory } from "./flat-archive-inventory.js";
+import { stoppedUpgradeInspection } from "./stopped-upgrade-inspection.js";
+import { compactStopped, consumeStartupLogoutConversion, prepareStartupLogoutConversion,
+  reclaimProfileDiagnostics, reclaimStoppedDiagnostics, upgradeStopped } from "./stopped-upgrades.js";
+import * as inventory from "./stopped-inventory-reads.js";
 import { cancelQueuedRunsNative6, readFlatQueuedRunCancellation } from "./flat-queued-run-cancellation.js";
-import { readIncompleteOnboardingInventory, readProfileMaintenanceInventory, readProfileRestoreBrowserInventory, readProfileSessionLeases,
-  readRestoreCandidateInventory, readStoppedBrowserInventory,
-} from "./stopped-inventories.js";
 import type { TimelineAuthorityVisit } from "../authority-doctor-reads.js";
 import { type LogoutOperation } from "../../../../models/profiles/profile.js";
 import { type RuntimeAdmission } from "../../admission/admission.js";
@@ -37,28 +36,12 @@ async function stoppedWithUpgradeInspections<T>(work: () => Promise<T>, shutdown
   finally { scope.active = false; scope.images.clear(); scope.backupCopies.clear(); }
 }
 
-function stoppedReadIncompleteOnboardingInventory(admission: RuntimeAdmission) {
-  return readIncompleteOnboardingInventory(admission);
-}
-
 function stoppedReadProfileMaintenanceInventory(admission: RuntimeAdmission) {
-  return readProfileMaintenanceInventory(admission);
-}
-
-function stoppedReadProfileSessionLeases(admission: RuntimeAdmission) {
-  return readProfileSessionLeases(admission);
+  return inventory.stoppedReadProfileMaintenanceInventory(admission);
 }
 
 function stoppedReadProfileRestoreBrowserInventory(admission: RuntimeAdmission, processLockRoot: string, restore: OfflineMaintenanceOperation) {
-  return readProfileRestoreBrowserInventory(admission, processLockRoot, restore);
-}
-
-function stoppedReadRestoreCandidateInventory(owner: RuntimeAdmission, copy: RuntimeAdmission, path: string, operation: OfflineMaintenanceOperation) {
-  return readRestoreCandidateInventory(owner, copy, path, operation);
-}
-
-function stoppedReadStoppedBrowserInventory(admission: RuntimeAdmission, processLockRoot: string, clock: Clock) {
-  return readStoppedBrowserInventory(admission, processLockRoot, clock);
+  return inventory.stoppedReadProfileRestoreBrowserInventory(admission, processLockRoot, restore);
 }
 
 async function stoppedReadFlatQueuedRunCancellation(path: string) {
@@ -69,10 +52,6 @@ async function stoppedCancelQueuedRunsNative6(options: { browserClosure: Profile
   lease: InstallationLease, restore: OfflineMaintenanceOperation, expectedDigest: string, clock: Clock }) {
   const { browserClosure, lease, restore, expectedDigest, clock } = options;
   return cancelQueuedRunsNative6({ browserClosure, lease, restore, expectedDigest, clock });
-}
-
-function stoppedReadFlatArchiveInventory(path: string, restore: OfflineMaintenanceOperation) {
-  return readFlatArchiveInventory(path, restore);
 }
 
 function stoppedSourceDatabaseIdentity(source: AuthorityBackupExpectedSource): string {
@@ -117,7 +96,7 @@ function stoppedConvertEvidenceSchemas(inspectEvidence: typeof inspectEvidenceSc
 
 function inspectBoundStoppedUpgrade(options: { admission: RuntimeAdmission, path: string, processLockRoot: string, clock: Clock, snapshotLifetime?: "operation" | "reader" }) {
   const { admission, path, processLockRoot, clock, snapshotLifetime = "operation" } = options;
-  return inspectStoppedUpgrade({ admission, path, processLockRoot, clock, snapshotLifetime });
+  return stoppedUpgradeInspection.inspectStoppedUpgrade({ admission, path, processLockRoot, clock, snapshotLifetime });
 }
 
 function stoppedUpgradeStopped(inspectUpgrade: typeof inspectBoundStoppedUpgrade, options: { admission: RuntimeAdmission, path: string,
@@ -163,15 +142,14 @@ export function bindStoppedFacet(opened: OpenedStoppedAuthority) {
   const stopped = {
     ...opened,
     withUpgradeInspections: stoppedWithUpgradeInspections,
-    readIncompleteOnboardingInventory: stoppedReadIncompleteOnboardingInventory,
+    readIncompleteOnboardingInventory: inventory.stoppedReadIncompleteOnboardingInventory,
     readProfileMaintenanceInventory: stoppedReadProfileMaintenanceInventory,
-    readProfileSessionLeases: stoppedReadProfileSessionLeases,
+    readProfileSessionLeases: inventory.stoppedReadProfileSessionLeases,
     readProfileRestoreBrowserInventory: stoppedReadProfileRestoreBrowserInventory,
-    readRestoreCandidateInventory: stoppedReadRestoreCandidateInventory,
-    readStoppedBrowserInventory: stoppedReadStoppedBrowserInventory,
+    readRestoreCandidateInventory: inventory.stoppedReadRestoreCandidateInventory,
+    readStoppedBrowserInventory: inventory.stoppedReadStoppedBrowserInventory,
     readFlatQueuedRunCancellation: stoppedReadFlatQueuedRunCancellation,
     cancelQueuedRunsNative6: stoppedCancelQueuedRunsNative6,
-    readFlatArchiveInventory: stoppedReadFlatArchiveInventory,
     sourceDatabaseIdentity: stoppedSourceDatabaseIdentity,
     inspectExistingReadOnly: stoppedInspectExistingReadOnly,
     classifyStartupFailure: stoppedClassifyStartupFailure,
@@ -195,6 +173,7 @@ export function bindStoppedFacet(opened: OpenedStoppedAuthority) {
     inspectTimelineReadOnly: stoppedInspectTimelineReadOnly,
     inspectPreservedRecoveryEvidenceReadOnly: stoppedInspectPreservedRecoveryEvidenceReadOnly,
     reclaimStoppedDiagnostics: stoppedReclaimStoppedDiagnostics,
+    reclaimProfileDiagnostics,
   } as const;
   return stopped;
 }

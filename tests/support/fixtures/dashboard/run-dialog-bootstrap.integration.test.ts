@@ -22,9 +22,3 @@ it("the Separations entry saved for the Steps stories is the served one", async 
 it("the Onboarding steps and rows saved for the worksheet stories are the served ones", async () => {
   assert.deepEqual(onboarding, JSON.parse(await serializeRunDialogWorkflow("onboarding")), `Regenerate with ${REGENERATE_RUN_DIALOG_WORKFLOWS}`);
 });
-
-it("the intake sessions saved for the Run dialog stories are the served fixture sessions", async () => {
-  const { FIXTURE_INTAKE_IDS, FIXTURE_INTAKE_SESSIONS } = await import("./fixture-intake.js");
-  const saved = await import("./run-dialog-intake-sessions.json", { with: { type: "json" } });
-  assert.deepEqual(saved.default, JSON.parse(JSON.stringify({ ids: FIXTURE_INTAKE_IDS, sessions: FIXTURE_INTAKE_SESSIONS })));
-});

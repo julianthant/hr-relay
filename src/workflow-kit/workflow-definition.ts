@@ -1,7 +1,7 @@
 import { WorkflowStepReviewSchema } from "../models/workflow/review-spec.js";
 import { deepFreeze } from "../rules/validation/immutability.js";
 import type { Fingerprint } from "../rules/identity/ids.js";
-import type { z } from "zod";
+import { z } from "zod";
 import type { IntakeProjection } from "../models/intake/projection.js";
 import type { AnyCommitTaskContract, AnyPrepareTaskContract, AnyReadTaskContract } from "../models/task/task-contract.js";
 import type { CompletionProgram } from "../models/workflow/completion.js";
@@ -22,16 +22,22 @@ import {
 import { flattenEntries, validateSteps, entryNodeIds } from "./workflow-entry-graph.js";
 import { workflowAuthor } from "./workflow-entry-author.js";
 import { REFERENCE_CHECK_STEP, referenceStages } from "./workflow-reference-stages.js";
-import { definitionFingerprint, compileFlow, referenceBindings, compileTimeline } from "./workflow-graph-compiler.js";
+import { definitionFingerprint, compileFlow, referenceBindings, compileTimeline, executionEntries } from "./workflow-graph-compiler.js";
 
 export { defineStepEntries } from "./workflow-entry-author.js";
-export { REFERENCE_CHECK_STEP, projectRunTimeline } from "./workflow-reference-stages.js";
+export { flattenEntries } from "./workflow-entry-graph.js";
+export { REFERENCE_CHECK_STEP, projectRunTimeline, referenceStageSource } from "./workflow-reference-stages.js";
 export type {
   WorkflowEntryKind, WorkflowTimelineGroup, WorkflowGroupOptions, WorkflowEntry, AnyWorkflowEntry,
   WorkflowEntryScope, TaskEntryIdentity, BranchEntryIdentity, GateEntryIdentity, TransactionEntryIdentity,
   ParallelEntryIdentity, ParallelBranchDeclaration, ParallelEntryOutput, DelegateEntryIdentity,
   DelegateEntryOutput, WorkflowTimelineTuple, WorkflowResultDeclaration, WorkflowAuthor,
 } from "./workflow-entries.js";
+
+const RequiredDelegationSchema = z.strictObject({
+  edgeId: z.string().regex(/^[a-z0-9]+(?:-[a-z0-9]+)*$/u),
+  reason: z.string().trim().min(1),
+});
 
 type CompiledState = Readonly<Record<string, AnyNodeEntry>>;
 export type WorkflowDefinitionPresentation<
@@ -48,7 +54,10 @@ export type WorkflowDefinitionPresentation<
     readonly string[]
   >,
   "flow" | "timeline" | "contractFingerprint"
->;
+> & {
+  readonly requiredDelegation?: Readonly<z.infer<typeof RequiredDelegationSchema>>;
+  readonly modeSkipsTransaction?: Readonly<{ mode: string; nodeId: string; commit: AnyCommitTaskContract }>;
+};
 
 export interface WorkflowDefinitionSpec<
   InputSchema extends z.ZodType,
@@ -206,6 +215,8 @@ export function defineWorkflow<
   Object.freeze(result.references);
   return Object.freeze({
     ...presentation,
+    presentation: deepFreeze(spec.presentation),
+    ...(spec.requiredDelegation === undefined ? {} : { requiredDelegation: Object.freeze(RequiredDelegationSchema.parse(spec.requiredDelegation)) }),
     ...referenceNodePurposes(spec.nodePurposes, reference),
     ...(rows === undefined ? {} : { rows }),
     requiredWorkbookFields,
@@ -269,19 +280,22 @@ export function compileWorkflow<
   if (definition.kind !== "workflow-definition") {
     throw new Error("compileWorkflow requires a value produced by defineWorkflow");
   }
-  const { kind, input, role, intake, steps, result, referenceCheck, ...presentation } = definition;
+  const { kind, input, role, intake, steps, result, referenceCheck, modeSkipsTransaction, requiredDelegation, ...presentation } = definition;
+  void modeSkipsTransaction;
+  void requiredDelegation;
   void kind;
   void input;
   void role;
   void intake;
   void result;
-  const dependencies = referenceBindings(steps, referenceCheck);
+  const order = executionEntries(definition);
+  const dependencies = referenceBindings(order, referenceCheck);
   const { timeline, usesDefaultTimeline } = compileTimeline(steps, referenceCheck);
   const contracts = Object.freeze(flattenEntries(steps).flatMap(({ contracts: owned }) => owned));
   const descriptor = defineWorkflowDescriptor({
     ...presentation,
-    contractFingerprint: precomputed === undefined ? definitionFingerprint(definition, dependencies, contracts) : precomputed.contractFingerprint,
-    flow: compileFlow(definition, dependencies),
+    contractFingerprint: precomputed === undefined ? definitionFingerprint(definition, order, dependencies, contracts) : precomputed.contractFingerprint,
+    flow: compileFlow(definition, order, dependencies),
     ...(usesDefaultTimeline ? {} : { timeline }),
   });
   assertCompiledWorkflowReview(descriptor, definition);

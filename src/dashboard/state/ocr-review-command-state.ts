@@ -8,7 +8,7 @@ import { createRowWait } from "./row-wait.js";
 export type ReviewDraft = { revision: number; fields: Record<string, Record<string, string>>; includes: Record<string, boolean> };
 export type ReviewCapture = Pick<ReviewDraft, "fields" | "includes">;
 type ReviewAttempt = { actedOn?: number; request?: CommandRequest; captured?: ReviewCapture;
-  state: "pending" | "uncertain" | "conflict" | "refused"; text: string };
+  state: "editing" | "pending" | "uncertain" | "conflict" | "refused"; text: string };
 type RowWatch = { readonly dayState: DashboardDayState; readonly resume: () => void; readonly stop: () => void;
   owed?: { readonly revision: number; due: boolean; readonly stop: () => void } };
 export interface ReviewMemory {
@@ -52,7 +52,6 @@ export function reviewMemory(owner: ReviewOwner): ReviewMemory {
       memory.listeners.add(notify);
       return () => {
         memory.listeners.delete(notify);
-        // StrictMode can unsubscribe and resubscribe within the same commit.
         queueMicrotask(memory.prune);
       };
     },

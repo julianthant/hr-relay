@@ -1,3 +1,4 @@
+import { lookupDocumentsTask } from "./tasks/read-documents.js";
 import { defineBrowserStore } from "../../../workflow-kit/task-registry.js";
 import { onbaseDriver } from "./driver-declaration.js";
 import { onbaseSession } from "./session.js";
@@ -9,5 +10,5 @@ import { verifyImportTask } from "./tasks/verify-import.js";
 
 export const onbaseStore = defineBrowserStore("onbase", onbaseDriver, onbaseSession, {
   readSourcePage: readSourcePageTask, prepareImport: prepareImportTask, commitImport: commitImportTask,
-  matchImport: matchImportTask, verifyImport: verifyImportTask,
+  lookupDocuments: lookupDocumentsTask, matchImport: matchImportTask, verifyImport: verifyImportTask,
 });

@@ -28,6 +28,14 @@ export function dashboardErrorReported(error: unknown): boolean {
   return error instanceof Error && (reportedErrors.has(error) || error.cause instanceof Error && reportedErrors.has(error.cause));
 }
 
+const cancelledRequests = new WeakSet<Error>();
+export function markDashboardRequestCancelled(error: unknown): void {
+  if (error instanceof Error) cancelledRequests.add(error);
+}
+export function dashboardRequestCancelled(error: unknown): boolean {
+  return error instanceof Error && (cancelledRequests.has(error) || error.cause instanceof Error && cancelledRequests.has(error.cause));
+}
+
 export class DashboardClientError extends Error {
   readonly kind: DashboardClientErrorKind;
   readonly status?: number;

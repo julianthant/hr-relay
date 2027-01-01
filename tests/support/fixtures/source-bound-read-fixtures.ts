@@ -16,6 +16,14 @@ export const sourceBoundReadContract = defineTaskContract({ id: taskId("ocr/extr
   input: Input, output: Output, errorCodes: ["provider-unavailable"], subject: { kind: "none", reason: "synthetic read-only source proof" },
   scenarios: [scenario], freshness: { defaultMaxAgeMs: Number.POSITIVE_INFINITY, defaultOverride: "forbidden" },
   provenance: { default: "live" }, example: { eid: "10812345" } });
+function eligibilityContract() {
+  return defineTaskContract({ id: sourceBoundReadContract.id, title: sourceBoundReadContract.title, effect: "read",
+  input: Input, output: Output, errorCodes: sourceBoundReadContract.errorCodes, subject: sourceBoundReadContract.subject,
+  scenarios: [scenario], freshness: { defaultMaxAgeMs: 30000, defaultOverride: "forbidden" },
+  provenance: { default: "live" }, example: sourceBoundReadContract.example });
+}
+export const eligibilityRead = eligibilityContract();
+export const retryingRead = eligibilityContract();
 export const sourceBoundReadDescriptor = defineWorkflowDescriptor({ id: "source-read", version: 1,
   contractFingerprint: "a".repeat(64), code: "sr", label: "Source read", icon: "Search", category: "operations",
   canonicalInput: defineCanonicalInput(Input, z.strictObject({ eid: EidSchema, memo: z.string().optional() }), [{ eid: "10812345" }]),
@@ -32,12 +40,18 @@ export function failSourceBoundReadCalls(world: WriteFixtureWorld, calls: readon
 export function sourceBoundReadStores(world: WriteFixtureWorld, failOnCall?: number | readonly number[], onRead?: () => void,
   contract: typeof sourceBoundReadContract = sourceBoundReadContract) {
   let calls = 0;
-  const task = defineTask(contract, { sessions: [], async run({ input, ctx }) {
+  const retry = contract === retryingRead ? { attempts: 2, backoffMs: 17, retryOn: "transient" } as const : undefined;
+  const task = defineTask(contract, { sessions: [], ...(retry ? { retry } : {}), async run({ input, ctx }) {
     calls += 1;
+    if (retry && calls === 2) ctx.fail("provider-unavailable", "Synthetic temporary read failure", { transient: true });
     if ((typeof failOnCall === "number" ? calls === failOnCall : failOnCall?.includes(calls)) || failedReadCalls.get(world)?.includes(calls)) throw new Error("fixture downstream failure");
-    ctx.recordData({ direction: "read", field: "eid", value: input.eid });
-    onRead?.(); world.onRead?.();
-    world.events.push(`read:${input.memo ?? "absent"}`); return { eid: input.eid };
+    if (contract === eligibilityRead && input.memo === "alias") ctx.recordData({ direction: "read", field: "eid", value: input.eid,
+      aliases: [{ path: [], source: { kind: "dependency", nodeId: "confirmed", path: ["eid"] } }] });
+    else ctx.recordData({ direction: "read", field: "eid", value: input.eid });
+    onRead?.();
+    world.onRead?.();
+    world.events.push(`read:${input.memo ?? "absent"}`);
+    return { eid: input.eid };
   } });
   return defineTaskStoreRegistry([defineServiceStore("ocr", { read: task })], {
     scenarioIds: [scenario], tasks: [{ id: sourceBoundReadContract.id, effect: sourceBoundReadContract.effect }],

@@ -18,6 +18,7 @@ loadCheckpoint,
 import { NodeIdSchema } from "../../../src/rules/identity/ids.js";
 import { descriptorRuntimeNodes } from "../../../src/workflow-kit/workflow.js";
 import { fixtureDescriptor } from "../../support/fixtures/descriptor-fixtures.js";
+import { separationsDescriptor } from "../../support/helpers/registered-workflows.js";
 
 const HASH_A = "a".repeat(64);
 const HASH_B = "b".repeat(64);
@@ -333,6 +334,21 @@ it("reports each expired field at a scheduled sink", () => {
   assert.match(messages[0], /field "eid"/u);
   assert.match(messages[1], /field "present"/u);
   assert.deepEqual(auditCheckpointFreshness(walkInput({ replayed, scheduled: [] })), []);
+});
+
+it.each([
+  { read: "pending-set", settled: ["clear-pending", "file-termination"], blocked: false, why: "every route passes a settled write" },
+  { read: "pending-set", settled: ["file-termination"], blocked: false, why: "the only route passes a later settled write" },
+  { read: "pending-set", settled: [], blocked: true, why: "no write on the route is settled" },
+  { read: "employment", settled: ["clear-pending", "file-termination"], blocked: true, why: "the next save uses the read directly" },
+])("$read blocks the Kuali save: $blocked, because $why", ({ read, settled, blocked }) => {
+  const violations = auditCheckpointFreshness(walkInput({
+    nodes: descriptorRuntimeNodes(separationsDescriptor),
+    replayed: [{ ...walkInput().replayed[0], nodeId: NodeIdSchema.parse(read), provenance: [provenance("2026-07-31T17:00:00.000Z")] }],
+    scheduled: [NodeIdSchema.parse("finalize-kuali")],
+    settled: settled.map(id => NodeIdSchema.parse(id)),
+  }));
+  assert.equal(violations.length > 0, blocked, violations.join("\n"));
 });
 
 it("separates attempt and generation in checkpoint keys", () => {

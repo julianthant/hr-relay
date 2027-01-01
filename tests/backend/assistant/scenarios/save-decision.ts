@@ -97,7 +97,7 @@ function decisionService(account: Account, storage: Storage, scenario: Scenario,
     const store = createAssistantChainRepository({ database: storage.database, profileId: storage.profileId,
       read: work => work(), mutate: (_table, work) => storage.outer(() => work().result) });
     const proposals = storage.proposals();
-    Object.assign(fixture.ports, { chainStore: store, chainAnswerTurn: proposals.answerTurn });
+    Object.assign(fixture.ports, { chainStore: store, chainAnswerTurn: proposals.answerTurn, chainHistory: storage.history });
     chains = createAssistantChains({ store, proposals: fixture.owner, readClaim: id => proposals.sessions.byAction(id),
       runs: { read: id => id === checked.run.envelope.runId ? { state: "present", disposition: "live", run: checked.run } : fixture.ports.runs.read(id) },
       session: { async start(_turn, request) { assert.equal(request.workflowId, identity.id); sessions++; return [checked.run]; } },
@@ -111,7 +111,8 @@ function decisionService(account: Account, storage: Storage, scenario: Scenario,
     debugEvents: { emit() {} } });
   const request = (message: string) => ({ conversationId, messageId: randomUUID(), message, expectedRevision: storage.revision(conversationId) });
   const send = (message: ReturnType<typeof request>) => service.respond(message, new AbortController().signal);
-  return { chains, sessions: () => sessions, request, send };
+  const marks = async () => (await service.conversation(conversationId))?.proposals?.map(({ from, state }) => ({ from, state }));
+  return { chains, sessions: () => sessions, request, send, marks };
 }
 
 function scriptDecision(account: Account, scenario: Scenario) {
@@ -166,14 +167,14 @@ async function assertAnswer(decision: Decision) {
     assert.equal(command.payload.assistantEvidence?.runId, checked.run.envelope.runId);
     assert.equal(command.payload.assistantEvidence?.resultDigest, checked.proof.resultDigest);
     if (scenario === "chain") assert.deepEqual(chains?.latest(conversationId)?.steps.map(step => step.state), ["done", "done"]);
-    else assert.match(JSON.stringify(answer.result.reply.parts), /once Relay verifies the save/u);
+    else assert.match(JSON.stringify(answer.result.reply.parts), /once Relay verifies the selected transaction number and records your answer/u);
   } else assert.equal(command, undefined);
   assert.equal((await send(answerRequest)).kind, "delivery");
   assert.equal(fixture.submitted.length, submits ? 1 : 0);
 }
 
 function refusalText(scenario: Scenario) {
-  if (scenario === "unbound") return "I can’t prove which UCPath transaction belongs to this decision.";
+  if (scenario === "unbound") return "I cannot prove which UCPath transaction belongs to this decision.";
   if (scenario === "no-proof" || scenario === "failed-check") return "I don’t have a finished check that proves this record saved in UCPath.";
   if (scenario === "conflicting-proof" || scenario === "Error" || scenario === "Pushed Back" || scenario === "wrong-person")
     return "The UCPath check conflicts with the waiting record. I left the decision unanswered.";
@@ -203,9 +204,10 @@ async function assertProposal(decision: Decision) {
     assert.equal(fixture.owner.open(conversationId), undefined);
   } else {
     assert.deepEqual(parts, [{ kind: "bullets", items: [[{ kind: "plain", text: "UCPath shows T1234567 saved 10/12. " },
-        { kind: "link", label: "Check in UCPath", target: { kind: "run", runId: checked.run.envelope.runId, day: "2026-10-12", section: "logs" } }],
-      [{ kind: "plain", text: "Reply yes to answer ‘Saved in UCPath’." }]] }]);
+        { kind: "link", label: "Check in UCPath", target: { kind: "run", runId: checked.run.envelope.runId, day: "2026-10-12", section: "logs" } }]] },
+      { kind: "text", runs: [{ kind: "plain", text: "Reply yes to answer ‘Saved in UCPath’." }] }]);
     assert.ok(fixture.owner.open(conversationId));
+    assert.deepEqual(await decision.marks(), [{ from: 0, state: "open" }]);
     await assertAnswer(decision);
   }
   return parts;

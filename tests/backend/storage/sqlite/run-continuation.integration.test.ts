@@ -4,19 +4,22 @@ import { DatabaseSync } from "node:sqlite";
 import { afterEach, it } from "vitest";
 import { sourceBoundHarness } from "../../../support/fixtures/integration/source-bound-fixtures.js";
 import { failedSourceReadDescriptor, sourceBoundReadStores } from "../../../support/fixtures/source-bound-read-fixtures.js";
-import { originalCheckpoint, readRunCheckpoint, captureRunContinuation, continuationEvidenceDigest, validateRunContinuation, RunContinuationRefusedError } from "../../../../src/backend/storage/sqlite/run-continuation.js";
+import { originalCheckpoint, readAttemptOrContinuationCheckpoint, readRunCheckpoint, captureRunContinuation, continuationEvidenceDigest, validateRunContinuation, RunContinuationRefusedError } from "../../../../src/backend/storage/sqlite/run-continuation.js";
 import { RunRecordSchema } from "../../../../src/models/run/record.js";
 import { RunCheckpointRecordSchema } from "../../../../src/models/workflow/checkpoint.js";
 import { requireLifecycleApplied } from "../../../../src/backend/runs/lifecycle/run-record-service.js";
 import { randomUUID } from "node:crypto";
 import { mappedReadDescriptor } from "../../../support/fixtures/rerun-values-fixtures.js";
 import { deriveSchemaHash } from "../../../../src/models/validation/schema-bound-value.js";
-import { descriptorRuntimeNodes } from "../../../../src/workflow-kit/workflow.js";
+import { descriptorRuntimeNodes, workflowPlanning } from "../../../../src/workflow-kit/workflow.js";
 import { PositiveIntSchema, RunIdSchema } from "../../../../src/rules/identity/ids.js";
 import { bindRunWorkbookReference } from "../../../../src/models/dashboard/workbooks.js";
 import { CompareReferenceFields } from "../../../../src/models/processing/workbooks/reference-fields.js";
 import { taskImplFingerprint } from "../../../../src/workflow-kit/fingerprints.js";
 import { settingsFixture } from "../../../support/helpers/backend/settings-activation-fixture.js";
+import { resolveInstances } from "../../../../src/backend/runs/start/plan.js";
+import { separationsDescriptor } from "../../../support/helpers/registered-workflows.js";
+import { compositionQueuedRun } from "../../../support/helpers/separations-composition-fixtures.js";
 
 const cleanups: (() => void | Promise<void>)[] = [];
 afterEach(async () => { for (const close of cleanups.splice(0).reverse()) await close(); });
@@ -25,12 +28,18 @@ it("offers the dry run's reference checkpoint only for the same captured workboo
   const f = await settingsFixture();
   cleanups.push(f.close);
   const typeId = "reference-check";
+  const { input } = RunRecordSchema.parse(compositionQueuedRun());
+  const descriptor = separationsDescriptor;
+  const matchKey = workflowPlanning(descriptor).matchKey(input.parsed.value);
   const start = (version: number, dryRun: boolean) => {
     const reference = bindRunWorkbookReference({ libraryId: "roster", sheetId: "sheet", expectedVersion: version, typeId, keys: [], fields: ["eid"] }, {
       libraryId: "roster", version, worksheets: [{ sheetId: "sheet", name: "People" }], rows: [],
       type: { id: typeId, name: "Roster", keyFieldId: "eid", fields: ["eid"], defaultWorkbookId: null },
     });
-    return f.create({ dryRun, input: { ...f.request().input, workbookReferences: [reference] } });
+    return f.create({
+      workflow: descriptor.id, code: descriptor.code, descriptorVersion: descriptor.version, contractFingerprint: descriptor.contractFingerprint,
+      resolvedInstance: resolveInstances(descriptor, undefined), matchKey, dryRun, input: { ...input, workbookReferences: [reference] },
+    });
   };
   const dry = start(1, true);
   const { runId, workflow, itemId, attempt, descriptorVersion, contractFingerprint } = dry.envelope;
@@ -41,8 +50,12 @@ it("offers the dry run's reference checkpoint only for the same captured workboo
   const authority = f.database.authority;
   authority.runCheckpoints.insert(row);
   assert.deepEqual(authority.runCheckpoints.latest(workflow, itemId, "reference-fields-start"), row);
-  assert.deepEqual(readRunCheckpoint(authority, start(1, false).envelope, "reference-fields-start", true, typeId), row);
-  assert.equal(readRunCheckpoint(authority, start(2, false).envelope, "reference-fields-start", true, typeId), undefined);
+  const same = start(1, false), changed = start(2, false);
+  assert.deepEqual(readRunCheckpoint(authority, same.envelope, "reference-fields-start", true, typeId), row);
+  assert.equal(readRunCheckpoint(authority, changed.envelope, "reference-fields-start", true, typeId), undefined);
+  assert.deepEqual(readAttemptOrContinuationCheckpoint(authority, dry.envelope, "reference-fields-start"), row);
+  assert.equal(readAttemptOrContinuationCheckpoint(authority, same.envelope, "reference-fields-start"), undefined);
+  assert.equal(readAttemptOrContinuationCheckpoint(authority, changed.envelope, "reference-fields-start"), undefined);
 });
 
 function recover(h: Awaited<ReturnType<typeof sourceBoundHarness>>, source: ReturnType<typeof h.fresh>) {
@@ -83,6 +96,7 @@ it("reuses a completed always-rerun task after downstream failure and does not i
   const next = recover(h, failed);
   const retained = readRunCheckpoint(h.database.authority, next.envelope, "read", true); assert.ok(retained);
   assert.equal(retained.runId, source.envelope.runId);
+  assert.deepEqual(readAttemptOrContinuationCheckpoint(h.database.authority, next.envelope, "read"), retained);
   assert.equal((await h.execute(next)).state, "done");
   assert.deepEqual(h.world.events, ["read:absent", "read:absent"]);
 });
@@ -92,7 +106,9 @@ it("rejects serialized continuation without exact durable issuance before readin
   const source = h.start(h.proposal()); await h.execute(source);
   const failed = h.fresh(source);
   const forged = { ...failed.envelope, continuation: captureRunContinuation(h.database.authority, failed) };
-  assert.throws(() => validateRunContinuation({ ...h.database.authority, runs: { get: () => ({ ...failed, envelope: forged }) } }, forged), RunContinuationRefusedError);
+  const repositories = { ...h.database.authority, runs: { get: () => ({ ...failed, envelope: forged }) } };
+  assert.throws(() => validateRunContinuation(repositories, forged), RunContinuationRefusedError);
+  assert.throws(() => readAttemptOrContinuationCheckpoint(repositories, forged, "read"), RunContinuationRefusedError);
 });
 
 for (const change of ["deleted", "version", "attempt", "workflow", "input", "config"] as const) it(`refuses ${change} source before retained evidence lookup`, async () => {
@@ -115,6 +131,7 @@ for (const change of ["deleted", "version", "attempt", "workflow", "input", "con
   } }, runCheckpoints: { ...authority.runCheckpoints,
     listByAttempt: (...args: Parameters<typeof authority.runCheckpoints.listByAttempt>) => { lookups += 1; return authority.runCheckpoints.listByAttempt(...args); } } };
   assert.throws(() => readRunCheckpoint(repositories, next.envelope, "read", true), RunContinuationRefusedError);
+  assert.throws(() => readAttemptOrContinuationCheckpoint(repositories, next.envelope, "read"), RunContinuationRefusedError);
   assert.equal(lookups, 0);
   assert.deepEqual(h.world.events, ["read:absent"]);
 });

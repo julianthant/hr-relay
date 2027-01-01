@@ -52,7 +52,7 @@ export class StorageBackupSourceChangedError extends Error {
   constructor() { super(ERROR_CATALOG.STORAGE_BACKUP_SOURCE_CHANGED.text); this.name = "StorageBackupSourceChangedError"; }
 }
 
-export function existingDataFileLabel(inventoryPath: string): "lock" | "authority database" | "managed data" {
+function existingDataFileLabel(inventoryPath: string): "lock" | "authority database" | "managed data" {
   if (/^profile\/state\.db(?:-wal|-shm|-journal)?$/u.test(inventoryPath) || /^profile\/backups\/authority\/.+\.sqlite$/u.test(inventoryPath)) return "authority database";
   if (/^profile\/(?:browsers|artifacts|logs|scratch|files\/(?:reports|downloads|onboarding))\/(?!\.runtime-owner\.json$)/u.test(inventoryPath)
     || /^workspace-data\/(?:reports|downloads|onboarding)\//u.test(inventoryPath)) return "managed data";
@@ -174,7 +174,7 @@ export function flatArchiveFiles(source: FlatArchiveSource): z.infer<typeof File
     ? [{ path: member.path, digest: member.digest, size: member.size, mode: member.mode }] : []);
 }
 
-export function flatArchiveMemberPath(workspace: string, stateRoot: string, path: string): string {
+function flatArchiveMemberPath(workspace: string, stateRoot: string, path: string): string {
   RelativePathSchema.parse(path);
   const [namespace, ...parts] = path.split("/");
   const root = namespace === "profile" ? stateRoot : namespace === "workspace-data" ? join(workspace, "data") : namespace === "control" ? join(workspace, ".tracker", "control") : undefined;

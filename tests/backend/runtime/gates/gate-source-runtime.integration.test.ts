@@ -23,7 +23,9 @@ import { STANDARD_WORKFLOW_ACTIONS } from "../../../../src/models/workflow/prese
 import { PositiveIntSchema, WorkflowIdSchema } from "../../../../src/rules/identity/ids.js";
 import { manualClock, type TestClock } from "../../../../src/rules/time/clock.js";
 import { flow } from "../../../../src/workflow-kit/flow.js";
-import { defineWorkflowDescriptor } from "../../../../src/workflow-kit/workflow.js";
+import { deriveGateResultCheckpointFingerprint, SourceGateResultRecordSchema } from "../../../../src/models/workflow/gates.js";
+import { authenticateRecheckGate } from "../../../../src/backend/runtime/execution/recheck-evidence.js";
+import { defineWorkflowDescriptor, descriptorRuntimeNodes } from "../../../../src/workflow-kit/workflow.js";
 import { UUID_7 } from "../../../support/fixtures/phase1c-contract-fixtures.js";
 import { QUEUED_RUN, RUN_ID, WORKFLOW_ID, sequentialIdFactory } from "../../../support/fixtures/phase1f-run-fixtures.js";
 import { AuthorityDatabase } from "../../../support/helpers/admission-fixture.js";
@@ -188,21 +190,37 @@ describe("worker-loop source gate composition", () => {
         assert.equal(results.length, 1);
         const [stored] = results;
         assert.ok(stored !== undefined && "source" in stored);
-        if (stored !== undefined && "source" in stored) {
-          assert.deepEqual(stored.source, {
-            kind: sourceKind,
-            sourceId,
-            eventId: UUID_7,
-            eventDigest: sha256Hex(canonicalJsonStringify(event.event)),
-            correlationKey: "ticket",
-            correlationDigest: sha256Hex(canonicalJsonStringify("synthetic-ticket-10873698")),
-            attempt: parked.envelope.attempt,
-          });
-          assert.deepEqual(stored.result, {
-            schemaHash: deriveSchemaHash(SOURCE_GATE_RESULT, "output"),
-            value: { complete: true },
-          });
+        const node = descriptorRuntimeNodes(descriptor).find(candidate => candidate.id === stored.nodeId);
+        assert.ok(node?.kind === "gate");
+        const context = { initial: settledRun, deps: { authority: database, gateSources: sourceRuntime } };
+        const evidence = { fencedAt: Date.parse(stored.resolvedAt), scope: { input: sourceGateQueuedRun(descriptor).input.parsed.value, outputs: {} } };
+        authenticateRecheckGate(context, node, stored, evidence);
+        const result = { ...stored.result, value: SOURCE_GATE_RESULT.parse({ complete: false }) };
+        const substituted = SourceGateResultRecordSchema.parse({ ...stored, result,
+          checkpointFingerprint: deriveGateResultCheckpointFingerprint(result) });
+        assert.throws(() => authenticateRecheckGate(context, node, substituted, evidence), /recheck-gate-source-unproved/u);
+        for (const altered of [{ ...stored, source: { ...stored.source, eventId: "other-event" } },
+          { ...stored, expectedVersion: PositiveIntSchema.parse(stored.expectedVersion + 1) }]) {
+          assert.throws(() => authenticateRecheckGate(context, node, altered, evidence), /recheck-gate-source-unproved/u);
         }
+        for (const change of [{ sourceId: "other" }, { kind: mode === "external" ? "workflow" as const : "external" as const },
+          { correlationKey: "other" }, { correlationDigest: stored.source.eventDigest }, { attempt: PositiveIntSchema.parse(stored.source.attempt + 1) }]) {
+          assert.throws(() => authenticateRecheckGate(context, node, { ...stored, source: { ...stored.source, ...change } }, evidence),
+            /recheck-gate-source-mismatch/u);
+        }
+        assert.deepEqual(stored.source, {
+          kind: sourceKind,
+          sourceId,
+          eventId: UUID_7,
+          eventDigest: sha256Hex(canonicalJsonStringify(event.event)),
+          correlationKey: "ticket",
+          correlationDigest: sha256Hex(canonicalJsonStringify("synthetic-ticket-10873698")),
+          attempt: parked.envelope.attempt,
+        });
+        assert.deepEqual(stored.result, {
+          schemaHash: deriveSchemaHash(SOURCE_GATE_RESULT, "output"),
+          value: { complete: true },
+        });
 
         const sourceResolutions = database.authority.timelineEvents.page({ workflow: WORKFLOW_ID })
           .flatMap((record) => record.payload.kind === "span" ? [record.payload.event] : [])

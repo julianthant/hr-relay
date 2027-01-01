@@ -1,9 +1,8 @@
 import type { ActionDescriptorWire } from "../../../models/dashboard/actions.js";
 import type { QueueSurfaceWire } from "../../../models/dashboard/projection.js";
-import type { ParkedWriteDetailWire, RunDetailWire, RunWorkbookWritesWire } from "../../../models/dashboard/run-detail.js";
+import type { ParkedWriteDetailWire, RunDetailSectionResponse, RunDetailWire, RunWorkbookWritesWire } from "../../../models/dashboard/run-detail.js";
 import type { CommandRequest } from "../../../rules/commands/commands.js";
 import { systemClock } from "../../../rules/time/clock.js";
-import type { IdentityGateAnswer, IdentityGatePayload } from "../../surfaces/run-detail/identity/identity-ceremony.js";
 import type { ActionTarget } from "../../surfaces/shared/actions/actions.js";
 import { refused, type ComposeInput } from "./command-compose.js";
 import { composeGateAnswer } from "./command-compose-gate.js";
@@ -13,6 +12,8 @@ import { composeParkedCheck, composeReferenceRowChoice, composeWorkbookRowChoice
 export { verifyShellCommandEffect } from "./command-effect.js";
 export { batchMemberRetryAction, batchMemberRetrySourceMatches, childRetrySourceMatches } from "./retry-source.js";
 export { composeStopWorkerCommand, composePlanWorkerCountCommand, composeSpawnWorkerCommand } from "./worker-command-dispatch.js";
+
+export type IdentityGatePayload = Extract<RunDetailSectionResponse, { section: "identity-gate" }>["payload"];
 
 export type CommandAction = Extract<ActionDescriptorWire, { kind: "command" }>;
 
@@ -34,7 +35,6 @@ export interface CommandContext {
   readonly workbookAnswer?: Extract<CommandRequest, { type: "resolve-workbook-row" }>["payload"];
   readonly workbookReferenceChoice?: NonNullable<RunWorkbookWritesWire["referenceChoices"]>[number];
   readonly workbookReferenceAnswer?: Extract<CommandRequest, { type: "resolve-workbook-reference-row" }>["payload"];
-  readonly gateAnswer?: IdentityGateAnswer | undefined;
   readonly renameAnswer?: string | undefined;
   readonly commandId?: string | undefined;
   readonly requestedAt?: string | undefined;

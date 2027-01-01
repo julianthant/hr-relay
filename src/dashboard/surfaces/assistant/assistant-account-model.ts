@@ -1,26 +1,33 @@
+import { useDashboardReadOnlyReason } from "../../state/client-context-model.js";
+import { READ_ONLY_REASONS } from "../../state/dashboard-access-model.js";
 import { useContext, useSyncExternalStore } from 'react';
-import { ASSISTANT_API_KEY_UNAVAILABLE, ChatGptAccountContext, useAssistantAccess, useChatGptAccount, type ChatGptAccountPort, type ChatGptAccountSnapshot } from '../settings/general/chatgpt-account-model.js';
+import { ASSISTANT_API_KEY_UNAVAILABLE, ChatGptAccountContext, type ChatGptAccountPort, type ChatGptAccountSnapshot } from '../settings/general/chatgpt-account-model.js';
 import { ASSISTANT_FAILURES } from '../../../models/dashboard/assistant.js';
 import { ERROR_CATALOG } from '../../../models/failures/error-catalog.js';
 import type { AssistantAccessView } from '../../../models/dashboard/chatgpt-account.js';
 
+const noSubscribe = () => () => undefined;
+const noAccess = () => undefined;
 const ACCOUNT_NOT_CONNECTED = 'Connect ChatGPT to use the assistant.';
 const ACCOUNT_READ_FAILED = 'Relay could not check your ChatGPT account.';
 
 export type AccountAccess = Readonly<{
   accountPort: ChatGptAccountPort; account: ChatGptAccountSnapshot; usingApiKey: boolean; apiKeyAvailable: boolean;
-  accountBinding: AssistantAccessView | ChatGptAccountSnapshot | undefined; readChecking: () => boolean; checking: boolean;
+  readOnlyReason?: string; accountBinding: AssistantAccessView | ChatGptAccountSnapshot | undefined; readChecking: () => boolean; checking: boolean;
 }>;
 
 export function useAccountAccess(): AccountAccess {
   const accountPort = useContext(ChatGptAccountContext);
-  const account = useChatGptAccount(accountPort);
-  const access = useAssistantAccess(accountPort);
+  const readOnlyReason = useDashboardReadOnlyReason();
+  const subscribe = readOnlyReason === undefined ? accountPort.subscribe : noSubscribe;
+  const account = useSyncExternalStore(subscribe, accountPort.getSnapshot, accountPort.getSnapshot);
+  const readAccess = accountPort.getAssistantAccess ?? noAccess;
+  const access = useSyncExternalStore(subscribe, readAccess, readAccess);
   const usingApiKey = access?.mode === 'api-key';
   const readChecking = () => accountPort.getAssistantAccess?.()?.mode !== 'api-key' && (accountPort.getChecking?.() ?? false);
-  const checking = useSyncExternalStore(accountPort.subscribe, readChecking, readChecking);
+  const checking = useSyncExternalStore(subscribe, readChecking, readChecking);
   return {
-    accountPort, account, usingApiKey, apiKeyAvailable: usingApiKey && access.apiKeyAvailable, accountBinding: usingApiKey ? access : account, readChecking, checking,
+    readOnlyReason, accountPort, account, usingApiKey, apiKeyAvailable: usingApiKey && access.apiKeyAvailable, accountBinding: usingApiKey ? access : account, readChecking, checking,
   };
 }
 
@@ -58,13 +65,15 @@ function accountNotice(account: ChatGptAccountSnapshot, usingApiKey: boolean, fa
 }
 
 export function accountPresentation(access: AccountAccess) {
-  const { accountPort, account, usingApiKey, apiKeyAvailable, checking } = access;
+  const { readOnlyReason, accountPort, account, usingApiKey, apiKeyAvailable, checking } = access;
+  if (readOnlyReason !== undefined) return { readOnlyReason, accountAvailable: false,
+    accountAction: readOnlyReason === READ_ONLY_REASONS.loading ? undefined : 'settings' as const,
+    accountNotice: readOnlyReason };
   const { usageUnread, failure } = accountResource(accountPort);
   const accountAvailable = accountPort.mode === 'live' && !checking && (usingApiKey ? apiKeyAvailable : account.state === 'connected' && account.planUsage === 'enabled' || usageUnread);
   return {
     accountAvailable,
     accountAction: accountAction(access),
-    accountHeading: usingApiKey ? 'Assistant API key unavailable' : account.state === 'connected' ? 'ChatGPT plan usage unavailable' : 'ChatGPT connection unavailable',
     accountNotice: accountNotice(account, usingApiKey, failure),
   };
 }

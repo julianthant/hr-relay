@@ -11,7 +11,9 @@ import { DashboardClientProvider } from "../../../src/dashboard/state/client-con
 import { createPersonPreferences } from "../../../src/dashboard/state/person-preferences-model.js";
 import { assistantOpen } from "../../../src/dashboard/surfaces/shell/assistant-launcher-model.js";
 import { newEditableWorkbook } from "../../../src/dashboard/surfaces/spreadsheets/spreadsheet-editor-model.js";
-import { AssistantHistoryOperationSchema, AssistantM1RequestSchema, type AssistantDataTargetSchema, type AssistantReplyPart } from "../../../src/models/dashboard/assistant.js";
+import {
+  AssistantHistoryOperationSchema, AssistantM1RequestSchema, type AssistantDataTargetSchema, type AssistantReplyPart, type AssistantWorksheetScope,
+} from "../../../src/models/dashboard/assistant.js";
 import { CrossDateSearchPageSchema } from "../../../src/models/dashboard/search.js";
 import { projectWorkbookCompatibility } from "../../../src/models/dashboard/workbook-library.js";
 import { encodeSavedWorkbook } from "../../../src/models/dashboard/workbooks.js";
@@ -57,7 +59,7 @@ const PARTS: AssistantReplyPart[] = [
 ];
 
 type Navigation = z.input<typeof AssistantDataTargetSchema>;
-type NavigationReply = Navigation | ((message: string) => Navigation);
+type NavigationReply = Navigation | ((message: string, worksheet?: AssistantWorksheetScope) => Navigation);
 type HistoryServer = ReturnType<typeof assistantHistoryServer>;
 
 async function assistantResponse(server: HistoryServer, request: { path: string; get: boolean; init: RequestInit | undefined; navigation: NavigationReply | undefined }): Promise<Response | undefined> {
@@ -78,14 +80,14 @@ async function assistantResponse(server: HistoryServer, request: { path: string;
   const revision = server.repository.settle(accepted, { delivery: "answered", usage, reply: { id: randomUUID(), kind: "answer", parts, modelText: "Opened." } }, server.now());
   assert.ok(revision);
   return json({ kind: "result", result: { state: "answered", reply: { parts, acceptedTurn: accepted.acceptedTurn, usage,
-    navigation: typeof navigation === "function" ? navigation(input.message) : navigation } },
+    navigation: typeof navigation === "function" ? navigation(input.message, input.worksheet) : navigation } },
     receipt: { conversationId: CHAT, messageId: input.messageId, ordinal: accepted.ordinal, revision, delivery: "answered" } });
 }
 
 function workbookCatalogResponse(path: string, get: boolean): Response | undefined {
   if (!get) return undefined;
   if (path === "/api/v1/workbooks/catalog") return json(BOOKS.map(([libraryId, name]) => ({ libraryId, version: 1, name, updatedAt: WORKBOOK_DATE,
-    rowCount: 1, worksheets: [{ id: "sheet-1", name: "Sheet 1" }], metadata: { typeId: "tracker", sharePoint: null }, type: WORKBOOK_TYPE,
+    rowCount: 2, worksheets: [{ id: "sheet-1", name: "Sheet 1" }], metadata: { typeId: "tracker", sharePoint: null }, type: WORKBOOK_TYPE,
     state: { libraryId, revision: 1, removed: false, pinned: false, tags: [], origin: { kind: "local" } } })));
   if (path === "/api/v1/workbooks/compatibility") return json(compatibility);
   if (path === "/api/v1/workbooks/types") return json([WORKBOOK_TYPE]);
@@ -93,10 +95,17 @@ function workbookCatalogResponse(path: string, get: boolean): Response | undefin
   return undefined;
 }
 
+function libraryWorkbook(libraryId: string, name: string) {
+  const document = newEditableWorkbook();
+  const sheet = document.sheets[0], [header, row] = sheet.rows;
+  return encodeSavedWorkbook({ libraryId, version: 1, createdAt: WORKBOOK_DATE, savedAt: WORKBOOK_DATE, workbook: { ...document, libraryId, name, sheets: [{
+    ...sheet, rows: [header, row, { ...row, id: "row-2" }],
+    columnBindings: sheet.columnBindings?.map(binding => binding.fieldId === "roster.notes" ? { ...binding, fieldId: null, basis: "unmapped" } : binding) }] } });
+}
+
 async function workbookFileResponse(path: string, get: boolean, beforeSave: ((libraryId: string) => Promise<void> | undefined) | undefined): Promise<Response | undefined> {
   for (const [libraryId, name] of BOOKS) {
-    if (get && path === `/api/v1/workbooks/${libraryId}`) return json(encodeSavedWorkbook({ libraryId, version: 1, createdAt: WORKBOOK_DATE, savedAt: WORKBOOK_DATE,
-      workbook: { ...newEditableWorkbook(), libraryId, name } }));
+    if (get && path === `/api/v1/workbooks/${libraryId}`) return json(libraryWorkbook(libraryId, name));
     if (!get && path === `/api/v1/workbooks/${libraryId}/save`) {
       await beforeSave?.(libraryId);
       return json({ state: "error", code: "WORKBOOK_VERSION_CONFLICT", message: "Read the current version before saving.", retryable: false }, 409);
@@ -272,6 +281,42 @@ it("keeps the edited import draft when the assistant opens Analytics and the ope
   assert.match(sheets()?.textContent ?? "", /Jordan Lee/u);
 });
 
+it("opens from the floating button over an open sheet and sends the rows selected there", async () => {
+  const sent: (AssistantWorksheetScope | undefined)[] = [];
+  const mounted = await mount((_message, worksheet) => {
+    sent.push(worksheet);
+    return { kind: "workbook", libraryId: BOOK };
+  }, SPREADSHEETS);
+  await mounted.send(`Open ${BOOK_NAME}.`);
+  await act(async () => assistantOpen.set(false));
+  const panel = mounted.host.querySelector<HTMLElement>("#hub-shell-assistant");
+  assert.ok(panel);
+  const closed = () => panel.hidden;
+  assert.equal(closed(), true);
+  const sheet = () => mounted.host.querySelector('section[aria-label="Spreadsheets"]');
+  assert.ok(sheet()?.querySelector("[data-assistant-launcher]") === null, "the sheet has no Assistant button of its own");
+  const launcher = mounted.host.querySelector<HTMLButtonElement>("button.assistant-launcher");
+  const captured = () => panel.querySelector("[data-worksheet-scope]")?.textContent;
+  await clickElement(launcher);
+  assert.equal(closed(), false);
+  assert.equal(captured(), `All 2 rows in Sheet 1, ${BOOK_NAME}`);
+  assert.ok(document.activeElement === mounted.composer(), "the composer takes keyboard focus");
+  assert.equal(mounted.params().get("settings"), "spreadsheets");
+  assert.equal(sheet()?.querySelector("h1")?.textContent, BOOK_NAME);
+  const cells = sheet()?.querySelectorAll<HTMLElement>(".sv2-grid tbody tr:last-child td");
+  await act(async () => { cells?.[1]?.dispatchEvent(new MouseEvent("mousedown", { bubbles: true })); });
+  assert.equal(captured(), `1 selected row in Sheet 1, ${BOOK_NAME}`);
+  await mounted.send("Check these rows.");
+  assert.deepEqual(sent.at(-1), { kind: "selected", libraryId: BOOK, sheetId: "sheet-1", version: 1, rowIds: ["row-2"] });
+  assert.equal(sheet()?.querySelector("h1")?.textContent, BOOK_NAME);
+  await act(async () => { mounted.composer().dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true, cancelable: true })); });
+  assert.equal(closed(), true);
+  assert.ok(document.activeElement === launcher, "closing returns focus to the floating button");
+  await clickElement(launcher);
+  assert.equal(closed(), false);
+  assert.equal(captured(), `1 selected row in Sheet 1, ${BOOK_NAME}`, "cells selected before opening are named");
+});
+
 it.each([false, true])("keeps each workbook's dirty columns until its own Back warning (late save: %s)", async late => {
   const saving = Promise.withResolvers<void>();
   const beforeSave = vi.fn((id: string) => late && id === BOOK ? saving.promise : undefined);
@@ -279,12 +324,16 @@ it.each([false, true])("keeps each workbook's dirty columns until its own Back w
   const mounted = await mount(navigation, SPREADSHEETS, beforeSave);
   const sheets = () => mounted.host.querySelector('section[aria-label="Spreadsheets"]');
   const heading = () => sheets()?.querySelector("h1")?.textContent;
-  const warning = /Column changes aren't saved/u;
+  const warning = /Discard unsaved column edits/u;
   const back = () => clickElement(sheets()?.querySelector<HTMLButtonElement>('nav[aria-label="Breadcrumb"] button'));
   const changeColumns = async () => {
-    const column = (name: string) => sheets()?.querySelector<HTMLButtonElement>(`button[aria-label="Employee ID column, ${name}"]`);
+    const column = (name: string) => sheets()?.querySelector<HTMLButtonElement>(`aside[aria-label="Columns"] button[aria-label="Employee ID column, ${name}"]`);
+    await vi.waitFor(() => assert.ok(column("Employee ID")));
     await clickElement(column("Employee ID"));
-    await clickElement([...document.body.querySelectorAll<HTMLElement>('[role="menuitemradio"]')].find(item => item.textContent?.startsWith("Notes")));
+    const notes = () => [...document.body.querySelectorAll<HTMLElement>('[data-slot="dropdown-menu-content"][data-open] [role="menuitemradio"]')]
+      .find(item => item.textContent?.trim().startsWith("Notes"));
+    await vi.waitFor(() => assert.ok(notes()));
+    await clickElement(notes());
     assert.ok(column("Notes"));
   };
 
@@ -297,22 +346,32 @@ it.each([false, true])("keeps each workbook's dirty columns until its own Back w
   assert.deepEqual(beforeSave.mock.calls, [[OTHER_BOOK], [BOOK]]);
   await back();
   assert.equal(heading(), BOOK_NAME);
-  if (!late) assert.match(mounted.host.textContent ?? "", warning);
+  if (!late) assert.match(document.body.textContent ?? "", warning);
 
   await mounted.send(`Open ${OTHER_BOOK_NAME}.`);
   assert.equal(heading(), OTHER_BOOK_NAME);
   await act(async () => saving.resolve());
   await settle();
-  if (late) assert.doesNotMatch(mounted.host.textContent ?? "", warning);
+  if (late) assert.doesNotMatch(document.body.textContent ?? "", warning);
   await back();
   assert.equal(heading(), OTHER_BOOK_NAME);
   assert.ok(sheets()?.querySelector('button[aria-label="Employee ID column, Notes"]'));
-  await back();
+  await clickElement([...document.body.querySelectorAll<HTMLElement>("button")].find(button => button.textContent === "Discard edits"));
   assert.equal(heading(), "Spreadsheets");
 
   await mounted.send(`Open ${BOOK_NAME}.`);
   assert.equal(heading(), BOOK_NAME);
   assert.ok(sheets()?.querySelector('button[aria-label="Employee ID column, Notes"]'));
+  const page = (section: string) => clickElement(mounted.host.querySelector<HTMLElement>(`a[href="?settings=${section}"]`));
+  await page("spreadsheets");
+  assert.equal(heading(), BOOK_NAME);
+  assert.match(document.body.textContent ?? "", warning);
+  await clickElement([...document.body.querySelectorAll<HTMLElement>("button")].find(button => button.textContent === "Discard edits"));
+  assert.equal(heading(), "Spreadsheets");
+  await mounted.send(`Open ${OTHER_BOOK_NAME}.`);
+  await page("records");
+  await page("spreadsheets");
+  assert.equal(heading(), "Spreadsheets");
 });
 
 it("reads the chat again without reopening its last destination", async () => {

@@ -5,7 +5,7 @@ import type { QueueParent } from "../../../../models/dashboard/queue-parent.js";
 import type { DashboardDayPatchSchema } from "../../../../models/dashboard/subscription.js";
 import type { RunRecord } from "../../../../models/run/record.js";
 import type { RunSessionRecord } from "../../../../models/run/session.js";
-import type { DelegationWaitState, RunSummary } from "../../../../models/run/summary.js";
+import type { RunSummary } from "../../../../models/run/summary.js";
 import type { WorkerPoolRecord } from "../../../../models/run/worker-pool.js";
 import type { WorkerSlotRecord } from "../../../../models/run/worker-slot.js";
 import type { RunEvidenceReceipt } from "../../../../models/trust/evidence.js";
@@ -18,6 +18,7 @@ import type { WorkerMemberView } from "../../../runtime/workers/worker-pool.js";
 import type { AuthorityDatabase } from "../../../storage/sqlite/authority-database.js";
 import type { AuthorityRepositories } from "../../../storage/sqlite/authority-repositories.js";
 import type { RunRecordService } from "../../lifecycle/run-record-service.js";
+import type { ReplayEvidenceSource } from "../run-state-presentation.js";
 
 export interface ServedSummaryQueries {
   withSnapshot<T>(read: () => T): T;
@@ -33,14 +34,16 @@ export interface ServedSummaryQueries {
 type CheckQueueDaySources = AuthorityDatabase["dashboard"]["checkQueueDaySources"];
 
 export interface QueueProjectionReadDeps {
-  readonly reader: Pick<RunRecordService, "read" | "list" | "withRunTreeSnapshot"> & { readonly summaries?: ServedSummaryQueries; readonly dayDependencies?: Set<string>; readonly dayRuns?: (day: string) => readonly RunRecord[] };
-  readonly authority: {
+  readonly reader: Pick<RunRecordService, "read" | "list" | "withRunTreeSnapshot"> & { readonly summaries?: ServedSummaryQueries; readonly dayRuns?: (day: string) => readonly RunRecord[] };
+  readonly authority: ReplayEvidenceSource & {
+    earlierSave?(failure: FailureRecord): { runId?: string; blocksRetry: boolean };
     batchMemberRetryAvailable?(run: RunRecord): boolean;
     aggregateMemberRetryAvailable?(run: RunRecord): boolean;
     resumeAwaitsRetriedMembers?(runId: string): boolean;
+    failedStarts?(day: string): NonNullable<DashboardDayWire["failedStarts"]>;
     queueParents(envelopes: readonly RunRecord["envelope"][]): ReadonlyMap<string, QueueParent | null>;
     readonly requiresDaySnapshot?: (run: RunRecord) => boolean;
-    delegationWait?(runId: string): DelegationWaitState | null;
+    delegationWait?: AuthorityRepositories["dependencies"]["waitState"];
     reviewAvailable?(runId: string): boolean;
     recordMembers?(run: RunRecord, children: readonly RunRecord[]): QueueRecordMembers | undefined;
     listCheckpoints(workflowId: string, itemId: string, runId?: string): readonly RunCheckpointRecord[];
@@ -53,7 +56,11 @@ export interface QueueProjectionReadDeps {
     workerMembers?(): readonly WorkerMemberView[];
     workerStartupPending?(workflowId: string): boolean;
     heldDuoLeases?(workerId: string): readonly { system: BrowserSystemId; since: IsoInstant }[];
+    queuedCheckControl?(run: RunRecord): "ending" | "resume" | "held";
+    unreadableEnding?(run: RunRecord): boolean;
     writeInFlight?(runId: string): boolean;
+    needsSaveAnswer?(run: RunRecord): boolean;
+    writeUnresolved?(runId: string): boolean;
     changeKey?(): number | undefined;
     workerTablesKey?(): number | undefined;
     checkDaySources?: CheckQueueDaySources;

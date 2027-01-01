@@ -25,7 +25,10 @@ async function openDemo() {
     const at = now.toISOString(), { chats } = authority.assistantHistory.list(at);
     return { chats, kinds: chats.flatMap(({ id }) => authority.assistantHistory.conversation(id, at)?.messages ?? []).map(row => row.kind) };
   };
-  return { authority, profileId, chat, seed: (now: Date, target = authority) => seedDemoContent(target, { now, profileId }) };
+  const seed = (now: Date, target = authority) => {
+    seedDemoContent({ authority: target, withAuthorityTransaction: work => fixture.database.withAuthorityTransaction(work) }, { now, profileId });
+  };
+  return { authority, profileId, chat, seed };
 }
 
 it("replaces the workbooks and chat an earlier demo seed left", async () => {
@@ -49,7 +52,11 @@ it("replaces the workbooks and chat an earlier demo seed left", async () => {
   const { chats, kinds } = chat(day);
   expect(chats.map(({ id }) => id)).not.toContain(oldChat);
   expect(kinds).toEqual(["turn", "answer", "turn", "proposal"]);
+  const transcript = JSON.stringify(authority.assistantHistory.conversation(chats[0]?.id ?? "", at));
   expect(JSON.stringify(authority.assistantHistory.conversation(chats[0]?.id ?? "", at))).toContain(current?.libraryId);
+  expect(transcript).toContain("Stops before the commit: Clear Pending Terminations.");
+  expect(transcript).toContain("Reply yes to start this dry run, or tell me what to change.");
+  expect(transcript).not.toContain("Reply yes to file it");
 });
 
 it("binds the lookup workbook to the run a next-day refresh keeps", async () => {

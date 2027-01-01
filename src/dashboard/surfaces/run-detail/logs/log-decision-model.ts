@@ -1,6 +1,8 @@
+import { exactVerified, type UcpathFoundPresentation } from "./ucpath-found-model.js";
 import type { CandidateTableWire, DecisionAnswerWire, DecisionOptionWire, RunDecisionWire } from "../../../../models/dashboard/run-decision.js";
 import type { FailureDisplaySchema } from "../../../../models/dashboard/failure-display.js";
 import type { LogScreenshot } from "./log-feed-model.js";
+import type { RosterComparison } from "./roster-comparison-model.js";
 import type { z } from "zod";
 import { createContext, useContext, useState } from "react";
 
@@ -8,12 +10,16 @@ type FailureDisplayWire = z.infer<typeof FailureDisplaySchema>;
 
 export type LogDecisionAnswer = Readonly<{ candidate?: string; typed?: string; date?: string; text?: string }>;
 
-type ServedDraft = Readonly<{ selected: string | undefined; answers: Readonly<Record<string, LogDecisionAnswer>> }>;
+type ServedDraft = Readonly<{ checkId?: string; selected: string | undefined; answers: Readonly<Record<string, LogDecisionAnswer>> }>;
 export const ServedDraftsContext = createContext<Map<string, ServedDraft> | undefined>(undefined);
 export type LogDecision = Readonly<{
   title: string;
   state: "parked" | "failed" | "review" | "held" | "unconfirmed" | "loading" | "recorded" | "resolved";
   message?: string;
+  findings?: UcpathFoundPresentation;
+  writeKey?: string;
+  attempt?: number;
+  checkId?: string;
   attemptedAction?: string;
   lastCompleted?: string;
   field?: Readonly<{ label: string; value: string; outcome: string }>;
@@ -23,6 +29,8 @@ export type LogDecision = Readonly<{
   unavailableCapture?: string;
   footer?: string;
   served?: RunDecisionWire;
+  preview?: true;
+  rosterComparison?: RosterComparison;
   answered?: DecisionAnswerWire;
   answerNoun?: string;
   answeredInput?: string;
@@ -37,22 +45,20 @@ export const isCancelOption = (option: DecisionOptionWire): boolean => option.se
 export const choiceOptions = (decision: RunDecisionWire): readonly DecisionOptionWire[] => decision.options.filter(option => !isCancelOption(option));
 export const recommendedOption = (decision: RunDecisionWire): DecisionOptionWire | undefined => {
   const choices = choiceOptions(decision);
-  return choices.find(option => option.recommended) ?? choices[0];
+  const recommendation = choices.find(option => option.recommended);
+  if (decision.type === "write-parked" || decision.type === "write-unknown" || decision.type === "read-back-failed") return recommendation;
+  return recommendation ?? choices[0];
 };
 
-export function typedPickRow(table: CandidateTableWire, typed: string): CandidateTableWire["rows"][number] | undefined {
+function typedPickRow(table: CandidateTableWire, typed: string): CandidateTableWire["rows"][number] | undefined {
   const value = typed.trim();
   if (table.typed === undefined || !new RegExp(table.typed.pattern, "u").test(value)) return undefined;
   return table.rows.find(row => row.eid === value || row.rowNumber === Number(value));
 }
-export function lookupTyped(table: CandidateTableWire, typed: string): string | undefined {
-  const value = typed.trim();
-  return table.typed?.lookup === true && new RegExp(table.typed.pattern, "u").test(value) ? value : undefined;
-}
 function candidateAnswerValid(table: CandidateTableWire, answer: LogDecisionAnswer): boolean {
   const picked = answer.candidate !== undefined && table.rows.some(row => row.id === answer.candidate);
   const typed = answer.typed !== undefined && answer.typed.trim() !== ""
-    && (typedPickRow(table, answer.typed) !== undefined || lookupTyped(table, answer.typed) !== undefined);
+    && typedPickRow(table, answer.typed) !== undefined;
   return picked !== typed;
 }
 function dateAnswerValid(value: string | undefined): boolean {
@@ -79,12 +85,16 @@ export function answeredRow(option: DecisionOptionWire, answer: LogDecisionAnswe
   return answer.typed === undefined ? undefined : typedPickRow(table, answer.typed);
 }
 
-export function useServedDraft(served: RunDecisionWire) {
+function eligible(findings: LogDecision["findings"], picked: string) {
+  return findings?.state === "found" && findings.authoritative && findings.rows.some(row => row.transactionNumber === picked && exactVerified(row));
+}
+
+export function useServedDraft(served: RunDecisionWire, draftKey: string, { findings, checkId }: LogDecision) {
   const drafts = useContext(ServedDraftsContext);
-  const draftKey = JSON.stringify(served);
+  const [picked, setPicked] = useState<string>();
   const [draft, setDraft] = useState<ServedDraft>(() => {
     const stored = drafts?.get(draftKey);
-    return { selected: stored?.selected ?? recommendedOption(served)?.id, answers: stored?.answers ?? {} };
+    return { checkId, selected: stored?.selected ?? recommendedOption(served)?.id, answers: stored?.checkId === checkId ? stored?.answers ?? {} : {} };
   });
   const choices = choiceOptions(served);
   const option = choices.find(candidate => candidate.id === draft.selected) ?? recommendedOption(served);
@@ -94,9 +104,13 @@ export function useServedDraft(served: RunDecisionWire) {
     setDraft(next);
     drafts?.set(draftKey, next);
   };
-  return [choices, option, answer,
+  if (picked && (option?.id !== "saved" || !eligible(findings, picked))) setPicked(undefined);
+  return [choices, option, picked ? { text: picked } : answer,
     (selected: string) => save({ ...draft, selected }),
-    (next: LogDecisionAnswer) => { if (option !== undefined) save({ ...draft, answers: { ...draft.answers, [option.id]: next } }); },
+    (next: LogDecisionAnswer, row?: string) => {
+      setPicked(row);
+      if (option !== undefined) save({ ...draft, selected: option.id, answers: { ...draft.answers, [option.id]: next } });
+    },
   ] as const;
 }
 

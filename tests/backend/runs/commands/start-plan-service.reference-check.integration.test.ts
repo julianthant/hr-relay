@@ -2,6 +2,7 @@ import { afterAll, afterEach, describe, it } from "vitest";
 import assert from "node:assert/strict";
 import { z } from "zod";
 import { createProfileFixtureSet, boundProfileCredentials } from "../../../support/helpers/admission-fixture.js";
+import { workflowModuleOf } from "../../../../src/backend/app/registries/workflow-registry.js";
 import { createStartPlanService } from "../../../../src/backend/runs/commands/start-plan-service.js";
 import { AuthorityDatabase } from "../../../../src/backend/storage/sqlite/authority-database.js";
 import { createWorkbookLibraryService } from "../../../../src/backend/workbooks/workbook-library-service.js";
@@ -54,7 +55,7 @@ const requiredAndCheck = compileWorkflow(defineWorkflow({ ...base, requiredWorkb
   workbookReference: { id: "plan-roster", keyFieldId: "eid", mode: "keys", writableFields: [] }, referenceKeys: () => [], workbookCheck: CHECK })).descriptor;
 const neither = compileWorkflow(defineWorkflow(base)).descriptor;
 
-async function harnessFor(descriptor: AnyWorkflowDescriptor) {
+async function harnessFor(descriptor: AnyWorkflowDescriptor, submissions: readonly unknown[] = [{ value: "fixture" }]) {
   const profile = await profileFixtures.create(); profiles.push(profile);
   const database = AuthorityDatabase.open(profile.admission, { path: profile.path, busyTimeoutMs: 250, migrationOwner: "unit-test" },
     { clock: CLOCK, credentials: boundProfileCredentials(profile.admission) });
@@ -64,13 +65,14 @@ async function harnessFor(descriptor: AnyWorkflowDescriptor) {
   const service = createStartPlanService({ authority: database, authorityRead: database, workbooks: library,
     descriptors: { resolve: workflowId => workflowId === String(descriptor.id) ? descriptor : undefined },
     clock: CLOCK, ids: sequentialIdFactory("b"), planTtlMs: 600_000, configFingerprint: CONFIG_SNAPSHOT.fingerprint, configSnapshotId: UUID_4, plannedBy: "local-operator" });
-  const sheet = (name: string, fields: readonly string[]) => {
+  const sheet = (name: string, fields: readonly string[], eids: readonly string[] = []) => {
     const saved = library.create({ name, themes: [], hasFormulas: false, sheets: [{ id: "people", name: "People", width: fields.length, hidden: [], headerRow: 1,
       columnBindings: fields.map((fieldId, index) => ({ id: fieldId, sourceColumn: index, sourceHeader: fieldId, fieldId, basis: "manual" as const })),
-      rows: [{ id: "header", cells: fields.map(value => ({ value })) }] }] });
+      rows: [{ id: "header", cells: fields.map(value => ({ value })) },
+        ...eids.map((eid, index) => ({ id: `row-${index}`, cells: fields.map(field => ({ value: field === "eid" ? eid : "" })) }))] }] });
     return { libraryId: saved.libraryId, sheetId: "people", expectedVersion: library.read(saved.libraryId).version };
   };
-  const plan = (workbookReferences?: readonly Record<string, unknown>[]) => service.plan({ workflowId: String(descriptor.id), submissions: [{ value: "fixture" }], dryRun: false,
+  const plan = (workbookReferences?: readonly Record<string, unknown>[]) => service.plan({ workflowId: String(descriptor.id), submissions, dryRun: false,
     ...(workbookReferences === undefined ? {} : { workbookReferences }) });
   const save = (libraryId: string) => {
     const current = library.read(libraryId);
@@ -99,6 +101,32 @@ describe("optional reference check picks in a start plan", () => {
     const wire = h.plan();
     assert.equal(wire.refused.length, 0, JSON.stringify(wire.refused));
     assert.deepEqual(types(wire), [[]]);
+  });
+
+  it("plans the registered OnBase lookup by employee ID with or without a mapped roster", async () => {
+    const h = await harnessFor(workflowModuleOf("onbase-lookup").descriptor, [{ emplId: "10000001" }]);
+    const direct = h.plan();
+    assert.deepEqual(direct.refused, []);
+    assert.equal(direct.planned.length, 1);
+    assert.deepEqual(types(direct), [[]]);
+    const roster = h.sheet("Fixture roster", ["eid", "fullName"]);
+    const selected = h.plan([{ entry: 1, typeId: "reference-check", ...roster }]);
+    assert.deepEqual(selected.refused, []);
+    assert.deepEqual(types(selected), [[["reference-check", "Fixture roster", ["eid"]]]]);
+    assert.equal(selected.planned[0]?.workbookReferences?.[0]?.version, roster.expectedVersion);
+  });
+
+  it("binds OnBase worksheet launches to the submitted employee and refuses mismatched or duplicate rows", async () => {
+    const h = await harnessFor(workflowModuleOf("onbase-lookup").descriptor, [{ emplId: "10000001" }]);
+    const roster = h.sheet("Fixture roster", ["eid"], ["10000001", "10000002"]);
+    const pick = { entry: 1, typeId: "reference-check", ...roster, selectedRow: { sheetId: "people", rowId: "row-0" } };
+    assert.deepEqual(h.plan([pick]).refused, []);
+    assert.deepEqual(h.plan([pick]).planned[0]?.workbookReferences?.[0]?.selectedRow, pick.selectedRow);
+    assert.deepEqual(h.plan([{ ...pick, selectedRow: { sheetId: "people", rowId: "row-1" } }]).refused.map(refusal => refusal.code), ["capability-unavailable"]);
+    const duplicate = h.sheet("Duplicate roster", ["eid"], ["10000001", "10000001"]);
+    assert.deepEqual(h.plan([{ ...pick, ...duplicate }]).refused.map(refusal => refusal.code), ["capability-unavailable"]);
+    h.save(roster.libraryId);
+    assert.deepEqual(h.plan([pick]).refused.map(refusal => refusal.code), ["capability-unavailable"]);
   });
 
   it("captures each picked check spreadsheet by its Employee ID column, with or without a name column", async () => {

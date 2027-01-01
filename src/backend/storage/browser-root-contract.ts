@@ -8,6 +8,10 @@ export const WORKFLOW_BROWSER_DIRECTORY = "workflow-host";
 export const WORKFLOW_UCPATH_BROWSER_DIRECTORY = "workflow-host-ucpath";
 export const WORKFLOW_BROWSER_DIRECTORIES = Object.freeze([WORKFLOW_BROWSER_DIRECTORY, WORKFLOW_UCPATH_BROWSER_DIRECTORY]);
 
+export function isRetainedBrowserRegistryStage(name: string): boolean {
+  return name.startsWith("browser-roots.json.") || (name.startsWith(".browser-roots.") && name !== ".browser-roots.lock");
+}
+
 const Integer = z.number().int().safe().nonnegative();
 const Generation = Integer.positive();
 export const BrowserRootHandleSchema = Generation;

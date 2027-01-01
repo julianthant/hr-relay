@@ -1,6 +1,9 @@
 import { readFileSync } from "node:fs";
-import { systemIdFactory } from "../../../../rules/identity/identifiers.js";
+import { ConfigSchema } from "../../../../models/config/schema.js";
+import type { ProfileAccount } from "../../../../models/profiles/public-profile.js";
+import { LocalOperatorActorSchema } from "../../../../rules/identity/ids.js";
 import { systemClock } from "../../../../rules/time/clock.js";
+import { cancelledAnswerAudit } from "../../../runs/commands/command-kernel.js";
 import { BackfillGapObservationSchema } from "../../../runs/notifications/backfill-gap.js";
 import { createActivityPopulationService } from "../../../runs/queries/activity-population.js";
 import { createFailureResolutionQuery } from "../../../runs/queries/failure-resolution.js";
@@ -11,6 +14,7 @@ import { createTransactionHistory } from "../../../storage/sqlite/transaction-hi
 import { createSoloRequestIdentityCheckpoint } from "../../../transports/http/request-identity.js";
 import type { DashboardApp } from "../../../transports/http/routes/api.js";
 import { registerActivityRoutes } from "../../../transports/http/routes/activity.js";
+import { registerDailyRecordsReadRoute } from "../../../transports/http/routes/daily-records-reads.js";
 import { registerNotificationRoutes } from "../../../transports/http/routes/notifications.js";
 import { registerPreflightReadRoutes } from "../../../transports/http/routes/preflight-reads.js";
 import { registerQueueReadRoutes } from "../../../transports/http/routes/queue-reads.js";
@@ -32,6 +36,12 @@ import { composeShellReads } from "./shell-reads.js";
 import { mountSeededSectionReads } from "./seeded-section-reads.js";
 
 const observerUnavailable = (): never => { throw new Error("seeded-notification-observer-unavailable"); };
+const contractActorLabel = ConfigSchema.shape.actor.parse(undefined).label;
+
+export function seededActorLabel(account: Pick<ProfileAccount, "name">): string {
+  const recorded = account.name;
+  return LocalOperatorActorSchema.shape.label.parse(recorded === undefined ? contractActorLabel : recorded);
+}
 
 function rebuildSeededProjection(projection: ReturnType<typeof composeDashboardReads>["projection"]): void {
   projection.rebuildFromAuthority();
@@ -50,7 +60,7 @@ function mountSeededIdentity(app: DashboardApp, label: string): void {
 
 export function mountSeededReads(app: DashboardApp, store: SeededStore, cleanups: StartupCleanup[]): void {
   const { database, history, admission, account, presentationTimeline, activityTiming } = store;
-  const { stateRoot, artifactRoot, profileBinding: binding } = admission;
+  const { stateRoot, profileBinding: binding } = admission;
   const { authority } = history;
   const clock = systemClock;
   const appVersion = PackageVersionSchema.parse(JSON.parse(readFileSync(new URL("../../../../../package.json", import.meta.url), "utf8"))).version;
@@ -65,20 +75,20 @@ export function mountSeededReads(app: DashboardApp, store: SeededStore, cleanups
   const { projection, workerMembers, notificationReads } = composeDashboardReads({ database, history, reader, ledger, reports,
     clock, stateRoot: store.lane.start.stateRoot, appVersion, setHash, binding, timeline: presentationTimeline });
   rebuildSeededProjection(projection);
-  const actorLabel = () => account.name;
+  const actorLabel = () => seededActorLabel(account);
   const runDetail = createOperatorRunDetail({ stateRoot, projection, database: history, workerMembers, operatorName: () => account.timekeeper,
-    timeline: presentationTimeline, runReader: reader, canonical: { reader, database: history, descriptors: detailDescriptors }, trust: retainedSeededTrust(authority) });
+    timeline: presentationTimeline, runReader: reader, canonical: { reader, database: history, descriptors: detailDescriptors }, trust: retainedSeededTrust(authority), cancelledAnswerAudit });
   bindSeededRunRead(runDetail, store);
   const notifications = composeNotificationRoutes({ database: history, clock, lifecycle: reader, descriptors: notificationDescriptors,
-    assertCurrent: () => admission.assertProfileRuntime(), notificationReads,
+    notificationReads,
     notificationObserver: { status: () => ({ state: "stopped", pending: 0 }), healthDueAt: observerUnavailable, observe: observerUnavailable,
       observeSources: observerUnavailable, onStatusChange: observerUnavailable, stop: observerUnavailable },
     notificationTarget: createHistoryNotificationTarget(history, reader, notificationDescriptors),
   });
-  const preflight = composeSeededPreflight({ database, clock, ids: systemIdFactory, stateRoot, artifactRoot, setHash });
+  const preflight = composeSeededPreflight();
   const { routes } = composeShellReads({ database: history, sourceIdentity, projection, clock, actorLabel, appVersion, descriptorSetHash: setHash,
     workbookCompatibility: workflows => projectWorkbookCompatibilityFromRepository(database.authority.workbooks, workflows),
-    preflightReport: preflight.dashboard,
+    preflightReport: undefined,
   });
   const hub = createDashboardStreamHub({ projection, clock, notificationList: notifications.streamList,
     notificationStatus: { read: () => ({ state: "ready", pending: 0 }), onChange: () => () => undefined },
@@ -93,6 +103,7 @@ export function mountSeededReads(app: DashboardApp, store: SeededStore, cleanups
   registerTrustRoutes(app, { runDetail });
   registerNotificationRoutes(app, { notifications });
   registerShellReadRoutes(app, routes);
+  registerDailyRecordsReadRoute(app, routes.dailyRecords);
   registerShellEventRoute(app, { hub });
   registerPreflightReadRoutes(app, { preflight });
   registerActivityRoutes(app, { activityPopulation, activity: reports });

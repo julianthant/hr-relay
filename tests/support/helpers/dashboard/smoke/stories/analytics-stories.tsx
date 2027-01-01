@@ -1,15 +1,11 @@
-/** Analytics surface stories: the report's read, the periods and workflow filter, the sections it shows, every run list the drilldown
- * opens, a run's logs, and the export. The real page runs on the sample report; the drilldown is the page's own model over it. */
 import type { Page } from "@playwright/test";
 import { useState } from "react";
-import { ERROR_CATALOG } from "../../../../../../src/models/failures/error-catalog.js";
 import { ActivityReport } from "../../../../../../src/dashboard/surfaces/activity/activity.js";
 import type { ActivityBrowse, ActivityDrilldownData } from "../../../../../../src/dashboard/surfaces/activity/activity-drilldown-model.js";
 import type { ActivityViewState } from "../../../../../../src/dashboard/surfaces/activity/activity-view-model.js";
 import type { ViewRoute } from "../../../../../../src/dashboard/app/navigation/view-route-model.js";
 import { ANALYTICS_STORY_RANGE, ANALYTICS_STORY_TODAY, analyticsStoryReport, type AnalyticsStoryOptions } from "../../../../fixtures/dashboard/analytics-story-fixtures.js";
 import type { ActivitySampleState } from "../../../../fixtures/dashboard/activity-sample.js";
-import { withKnownBreaks } from "../known-breaks.js";
 import { defineSurface, type Story } from "../story-catalogue.js";
 import { StoryFrame } from "./story-frame.js";
 import { ViewNavigationHost } from "./view-navigation-host.js";
@@ -36,8 +32,13 @@ function scene(title: string, input: Scene = {}): Story {
   return { title, render: () => <AnalyticsStoryPage scene={input} />, ready: READY, ...(input.play === undefined ? {} : { play: input.play }), ...input.story };
 }
 
-/** The period choice is a visually hidden radio inside its label, so a person presses the label. */
-const period = (name: string) => async (page: Page): Promise<void> => { await page.locator("label", { hasText: name }).first().click(); };
+const openMenu = (name: string | RegExp) => async (page: Page): Promise<void> => {
+  await page.getByRole("button", { name, exact: typeof name === "string" }).press("Enter");
+};
+const period = (name: string) => async (page: Page): Promise<void> => {
+  await page.getByRole("button", { name: / Dates$/u }).click();
+  await page.getByRole("menuitemradio", { name, exact: true }).click();
+};
 const click = (name: string | RegExp, role: "button" | "link" | "radio" | "menuitemradio" = "button") => async (page: Page): Promise<void> => {
   await page.getByRole(role, { name, exact: typeof name === "string" }).first().click();
 };
@@ -50,7 +51,7 @@ const drill = (title: string, selection: Partial<ActivityBrowse>, ready: string,
 const VIEW = {
   loaded: scene("The report for the week"),
   loading: scene("The report being read", { report: { scenario: "loading" }, story: { ready: 'text="Analytics"', slowFetch: { region: '[aria-label="Loading analytics report"]' } } }),
-  unavailable: scene("The report could not be read", { report: { scenario: "unavailable" }, story: { ready: 'text="Couldn\'t load Analytics."' } }),
+  unavailable: scene("The report could not be read", { report: { scenario: "unavailable" }, story: { ready: 'text="Could not load Analytics"' } }),
 } satisfies Record<ActivityViewState["state"], Story>;
 
 type ReportContents = Exclude<ActivitySampleState, "normal" | "loading" | "unavailable">;
@@ -59,19 +60,22 @@ const CONTENTS = {
   incomplete: scene("A report with no times or evidence", { report: { scenario: "incomplete" }, story: { ready: 'text="Runs"' } }),
 } satisfies Record<ReportContents, Story>;
 
-/** Combinations a person meets choosing a period, a workflow or a row. */
-type View = "range-30d" | "range-90d" | "range-refused" | "period-updating" | "one-workflow" | "workflow-details";
+type View = "dates" | "custom" | "workflows" | "focus" | "range-30d" | "range-90d" | "range-refused" | "period-updating" | "one-workflow" | "workflow-details";
 const PICK = {
-  "range-30d": scene("The last 30 days", { play: period("30d"), story: { ready: 'text="Runs"' } }),
-  "range-90d": scene("The last 90 days", { play: period("90d"), story: { ready: 'text="Runs"' } }),
-  "range-refused": scene("An address with a date range that is not valid", { range: "later..earlier", story: { ready: 'text="That date range is not valid. Pick a period above."' } }),
+  dates: scene("Date presets", { play: openMenu(/ Dates$/u), story: { ready: "role=menu" } }),
+  custom: scene("Custom date fields", { play: period("Custom date"), story: { ready: 'button[aria-label^="Choose end date"]' } }),
+  workflows: scene("Workflow menu", { play: openMenu("All workflows"), story: { ready: "role=menu" } }),
+  focus: scene("Focused workflow", { play: async page => page.getByRole("button", { name: "Show Separations details" }).focus(), story: { ready: "tbody button:focus" } }),
+  "range-30d": scene("The last 30 days", { play: period("Last 30 days"), story: { ready: 'text="Runs"' } }),
+  "range-90d": scene("The last 90 days", { play: period("Last 90 days"), story: { ready: 'text="Runs"' } }),
+  "range-refused": scene("An address with a date range that is not valid", { range: "later..earlier", story: { ready: 'text="Choose both dates"' } }),
   "period-updating": scene("The next period read while the last one stays", { range: "2026-08-28..2026-09-26", report: { held: true }, story: { ready: '[data-analytics-reading] > *' } }),
   "one-workflow": scene("One workflow chosen", { play: then(click("All workflows"), click("Separations", "menuitemradio")), story: { ready: 'button:has-text("Separations")' } }),
   "workflow-details": scene("A workflow row opened", { play: click("Show Separations details"), story: { ready: 'text="Open runs"' } }),
 } satisfies Record<View, Story>;
 
 const METRIC = {
-  completed: drill("Completed runs of a workflow", { workflow: "sample-separations" }, '[aria-label="Search runs"]'),
+  completed: drill("Done runs of a workflow", { workflow: "sample-separations" }, '[aria-label="Search runs"]'),
   outstanding: drill("Outstanding runs", { metric: "outstanding" }, '[aria-label="Search runs"]'),
   failed: drill("Failed runs", { metric: "failed" }, '[aria-label="Search runs"]'),
   timed: drill("Runs with a recorded time", { metric: "timed" }, '[aria-label="Search runs"]'),
@@ -79,19 +83,18 @@ const METRIC = {
 
 const LIST = {
   loaded: drill("A page of runs", { workflow: "sample-person-lookup" }, '[aria-label="Search runs"]'),
-  unavailable: drill("A workflow with no runs in the period", { workflow: "nowhere" }, 'text="This workflow has no runs in the selected period."'),
+  unavailable: drill("A workflow with no runs in the period", { workflow: "nowhere" }, 'text="This workflow has no runs in the selected period"'),
 } satisfies Record<ActivityDrilldownData["state"], Story>;
 
-/** Combinations a person meets browsing a list: searching, ordering, paging, opening a run, and waiting. */
 type Browse = "search" | "search-none" | "ordered" | "second-page" | "run-open" | "run-missing" | "page-missing" | "reading" | "outstanding-status";
 const BROWSE = {
   search: drill("A search that matches some runs", { query: "morgan" }, 'text=/ of \\d+ runs/'),
-  "search-none": drill("A search that matches nothing", { query: "zzz" }, 'text="No runs match your search."'),
+  "search-none": drill("A search that matches nothing", { query: "zzz" }, 'text="No runs match your search"'),
   ordered: drill("Runs ordered by duration, longest first", { sort: { column: "duration", direction: "descending" } }, '[aria-label="Run order"]'),
   "second-page": drill("The second page of runs", { page: 1 }, 'text=/21–\\d+ of/'),
   "run-open": drill("One run's logs", { workflow: "sample-person-lookup", run: "activity-sample-29" }, 'text="Run input"'),
-  "run-missing": drill("A run that is not in the result", { run: "nowhere" }, 'text="This run is not part of the selected Analytics result."'),
-  "page-missing": scene("A page past the last one", { browse: browse({ page: 9 }), story: { ready: 'text="This page is unavailable."' } }),
+  "run-missing": drill("A run that is not in the result", { run: "nowhere" }, 'text="This run is not part of the selected Analytics result"'),
+  "page-missing": scene("A page past the last one", { browse: browse({ page: 9 }), story: { ready: 'text="This list is gone"' } }),
   reading: scene("A list being read", { browse: browse({}), report: { browsePending: true }, story: { ready: '[aria-label="Loading Analytics runs"]', slowFetch: { region: '[aria-label="Loading Analytics runs"]' } } }),
   "outstanding-status": drill("Outstanding runs show their status", { metric: "outstanding" }, 'text="Status"'),
 } satisfies Record<Browse, Story>;
@@ -99,28 +102,7 @@ const BROWSE = {
 type Export = "exporting" | "failed";
 const EXPORT = {
   exporting: scene("An export waiting on its file", { report: { export: "never" }, play: click("Export"), story: { ready: 'button[aria-busy="true"]' } }),
-  failed: scene("An export that did not complete", { report: { export: "fail" }, play: click("Export"), story: { ready: `text="${ERROR_CATALOG.DASHBOARD_READ_FAILED.text}"` } }),
+  failed: scene("An export that did not complete", { report: { export: "fail" }, play: click("Export"), story: { ready: `text="Could not export report"` } }),
 } satisfies Record<Export, Story>;
 
-const AUDIT_FIXES = "#532";
-const BREAK_SETS = {
-  /** A control on the report shows no visible focus ring on its keyboard stop: the period choice, or in a drilldown its search and order. */
-  FOCUS: ["named-and-focusable"],
-} as const;
-
-/** By `<state type>/<member>`. */
-const KNOWN_BREAKS = {
-  "contents/incomplete": BREAK_SETS.FOCUS,
-  "export/exporting": BREAK_SETS.FOCUS,
-  "export/failed": BREAK_SETS.FOCUS,
-  "pick/one-workflow": BREAK_SETS.FOCUS,
-  "pick/period-updating": BREAK_SETS.FOCUS,
-  "pick/range-30d": BREAK_SETS.FOCUS,
-  "pick/range-90d": BREAK_SETS.FOCUS,
-  "view/loaded": BREAK_SETS.FOCUS,
-  "pick/workflow-details": BREAK_SETS.FOCUS,
-} as const;
-
-export const ANALYTICS_STORIES = withKnownBreaks(
-  defineSurface("analytics", { view: VIEW, contents: CONTENTS, pick: PICK, metric: METRIC, list: LIST, browse: BROWSE, export: EXPORT }),
-  "analytics", AUDIT_FIXES, KNOWN_BREAKS);
+export const ANALYTICS_STORIES = defineSurface("analytics", { view: VIEW, contents: CONTENTS, pick: PICK, metric: METRIC, list: LIST, browse: BROWSE, export: EXPORT });

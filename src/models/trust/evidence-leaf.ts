@@ -1,24 +1,6 @@
 import { z } from "zod";
 import { JsonValueSchema } from "../../rules/validation/canonical-json.js";
-import { GateIdSchema, TaskIdSchema, WorkflowIdSchema } from "../../rules/identity/ids.js";
-
-export const EvidenceValueScopeSchema = z.discriminatedUnion("kind", [
-  z.strictObject({ kind: z.literal("workflow-input"), workflowId: WorkflowIdSchema }),
-  z.strictObject({ kind: z.literal("workflow-result"), workflowId: WorkflowIdSchema }),
-  z.strictObject({ kind: z.literal("task-output"), taskId: TaskIdSchema }),
-  z.strictObject({
-    kind: z.literal("gate-result"),
-    workflowId: WorkflowIdSchema,
-    gateId: GateIdSchema,
-  }),
-  z.strictObject({ kind: z.literal("write-proof"), taskId: TaskIdSchema }),
-]);
-export type EvidenceValueScope = z.infer<typeof EvidenceValueScopeSchema>;
-
-export const EvidenceLeafPathSchema = z.string().regex(
-  /^[a-z][A-Za-z0-9]*(?:\.[a-z][A-Za-z0-9]*)*$/,
-  "evidence leaf path must be a dot-delimited camelCase object path",
-);
+import { EvidenceLeafPathSchema } from "./evidence-field.js";
 
 const EvidenceLeafSchema = z.strictObject({
   path: EvidenceLeafPathSchema,

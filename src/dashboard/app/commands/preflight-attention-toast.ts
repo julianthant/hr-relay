@@ -5,9 +5,9 @@ const DATA_STORE_CHECK = "authority.health";
 export interface PreflightAttentionToast {
   readonly tone: "warning";
   readonly title: string;
+  readonly name?: string;
 }
 
-/** Fail rows other than data-store readiness, named from the readiness copy. Nothing when that is the only failure. */
 export function preflightAttentionToast(report: {
   readonly results: readonly { readonly check: string; readonly status: string }[];
 }): PreflightAttentionToast | undefined {
@@ -15,6 +15,8 @@ export function preflightAttentionToast(report: {
     const name = row.status === "fail" && row.check !== DATA_STORE_CHECK ? CHECK_COPY[row.check]?.name : undefined;
     return name === undefined ? [] : [name];
   });
-  if (names.length === 0) return undefined;
-  return { tone: "warning", title: `Needs attention in Settings: ${names.join(", ")}.` };
+  const [name] = names;
+  if (name === undefined) return undefined;
+  if (names.length > 1) return { tone: "warning", title: `${String(names.length)} checks need attention in Settings` };
+  return { tone: "warning", title: `${name} needs attention in Settings`, name };
 }

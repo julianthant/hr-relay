@@ -40,7 +40,7 @@ function workflows() {
           start.inputRun === undefined
             ? { state: "absent", reason: START_DOOR_ABSENCE["no-typed-input"] }
             : { state: "present", surface: start.inputRun },
-        spreadsheetIntake: start.spreadsheetIntake, requiredWorkbookFields: start.requiredWorkbookFields,
+        requiredWorkbookFields: start.requiredWorkbookFields,
         workbookReference: start.workbookReference,
       };
     },
@@ -153,6 +153,7 @@ function clientFor(served: Partial<DashboardClient>, READY: PreflightReadinessWi
         { family: "start", ...command.target }, ...rows.map(row => ({ family: "run", runId: row.runId })),
       ] });
     } }),
+    startCommandResult: served.startCommandResult ?? (async () => ({ state: "unavailable" })),
     itemAttemptHistory: served.itemAttemptHistory ?? (async runId => {
       assert.ok(readback, "fixture history requires an admitted command");
       const row = readback.queueSurfaces.find(row => row.runId === runId);

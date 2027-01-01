@@ -11,8 +11,8 @@ type Request = (Target & { kind: "detail" | "panel" }) | { kind: "panels"; targe
 export function verifiedDetail(detail: RunDetailWire, target: Target) {
   if (detail.runId !== target.runId) throw new Error("dashboard-model-detail-identity-mismatch");
   if (target.captures.state !== "available") {
-    const { omittedSteps, decision, settledSaveDecision, availableSections, ...prefix } = detail;
-    return { ...prefix, captures: target.captures, omittedSteps, decision, settledSaveDecision, availableSections };
+    const { omittedSteps, decision, settledSaveDecisions, availableSections, ...prefix } = detail;
+    return { ...prefix, captures: target.captures, omittedSteps, decision, settledSaveDecisions, availableSections };
   }
   const availableSections = [...detail.availableSections];
   const index = availableSections.findIndex(name => name === "parked-write" || name === "identity-gate");
@@ -66,7 +66,7 @@ export async function openRunBodies(model: ReadModel | undefined, request: Reque
   unwrap: (body: string) => string | undefined;
   panel: (input: unknown) => { detail: RunDetailWire };
 }) {
-  if (model === undefined) throw new Error("dashboard-run-model-missing");
+  if (model === undefined) throw new DashboardReadModelError(new Error("dashboard-run-model-missing"));
   const controller = new AbortController();
   const signals = [controller.signal, AbortSignal.timeout(5_000)];
   if (options.signal !== undefined) signals.push(options.signal);

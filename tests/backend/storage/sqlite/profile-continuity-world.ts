@@ -5,7 +5,7 @@ import { createProfileRegistry } from "../../../../src/backend/profiles/registry
 import { reconcileStoppedLogout } from "../../../../src/backend/runs/lifecycle/startup-crash-recovery.js";
 import { profileBrowserClosure } from "../../../../src/backend/runtime/browser/profile-browser-closure.js";
 import { rebuildRuntimeIsolation } from "../../../../src/backend/app/config/runtime-isolation.js";
-import { createProfileSession } from "../../../../src/backend/profiles/profile-session.js";
+import { createProfileSessionPorts } from "../../../../src/backend/profiles/profile-session.js";
 import { createCredentialStore } from "../../../../src/backend/storage/configuration/credential-store.js";
 import { AuthorityDatabase } from "../../../../src/backend/storage/sqlite/authority-database.js";
 import { AuthorityBackupService } from "../../../../src/backend/storage/sqlite/backup-service.js";
@@ -16,7 +16,7 @@ import { createBoundProfileFixture } from "../../../support/helpers/admission-fi
 import { scaledMs } from "../../../support/time-scale.js";
 
 type BoundProfile = Awaited<ReturnType<typeof createBoundProfileFixture>>;
-type ProfileSession = ReturnType<typeof createProfileSession>;
+type ProfileSession = ReturnType<typeof createProfileSessionPorts>;
 type WorldState = {
   readonly fixture: BoundProfile;
   readonly profileId: string;
@@ -29,7 +29,7 @@ type WorldState = {
 
 function newSession(state: Omit<WorldState, "session">): ProfileSession {
   const { fixture, profileId, clock, sources, completed } = state;
-  return createProfileSession({ admission: fixture.machine, machineRoot: fixture.machine.stateRoot,
+  return createProfileSessionPorts({ admission: fixture.machine, machineRoot: fixture.machine.stateRoot,
     activity: { hasUnquiescedWork: () => false },
     prepareLogout(id, owner) {
       const database = AuthorityDatabase.open(owner, { path: fixture.path, busyTimeoutMs: 250, migrationOwner: "restore-continuity-logout" },
@@ -51,7 +51,7 @@ function renewAdmission(state: WorldState, select = false) {
 
 async function logOutThrough(state: WorldState, token: string) {
   const { fixture, profileId } = state;
-  const result = state.session.logOut(token, { at: "2026-10-21T12:01:00.000Z" });
+  const result = state.session.settlement.beginErasure(token, { at: "2026-10-21T12:01:00.000Z" });
   assert.equal(result.state, "cancelling");
   if (result.state !== "cancelling") throw new Error("fixture logout did not produce its actual operation");
   const operation = LogoutOperationSchema.parse(JSON.parse(readFileSync(join(fixture.machine.stateRoot, "machine", "operations", `${result.operationId}.json`), "utf8")));
@@ -61,12 +61,12 @@ async function logOutThrough(state: WorldState, token: string) {
   await stopped.complete();
   state.completed.set(operation.operationId, { profileId, epoch: operation.sessionGeneration + 1 });
   stopped.dispose();
-  return state.session.resumeLogout(operation.operationId);
+  return state.session.settlement.resumeLogout(operation.operationId);
 }
 
 function signInThrough(state: WorldState) {
   state.session = newSession(state);
-  const result = state.session.signIn({ email: "fixture@ucsd.edu", password: "disposable-fixture-password", at: "2026-10-21T12:00:00.000Z" });
+  const result = state.session.session.openInstallationPerson({ at: "2026-10-21T12:00:00.000Z" });
   assert.equal(result.state, "active");
   if (result.state !== "active") throw new Error("fixture-sign-in-refused");
   renewAdmission(state);
@@ -101,8 +101,8 @@ function restoreService({ state, processLockRoot, projection, replace }: Restore
 function controllerCloser(state: WorldState): () => Promise<void> {
   let controllerClosure: Promise<void> | undefined;
   return () => controllerClosure ??= (async () => {
-    await state.session.closeOnboarding();
-    state.session.close();
+    await state.session.session.closeOnboarding();
+    state.session.session.close();
     await state.fixture.closeController();
   })();
 }
@@ -118,7 +118,7 @@ export async function world(clock: Clock = systemClock) {
   return { ...fixture, profileId, headPath, processLockRoot,
     renew: (select = false) => renewAdmission(state, select),
     store: () => credentialStore(state),
-    session: () => state.session,
+    session: () => state.session.session,
     signIn: () => signInThrough(state),
     logout: (token: string) => logOutThrough(state, token),
     backup: () => backUp(state),

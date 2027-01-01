@@ -8,7 +8,8 @@ import type { LogWriter } from "../../../storage/events/log-writer.js";
 import { defineLaneRead, type DashboardReadLanes, type LaneReadContext, type LaneReadDefinition } from "../../../storage/sqlite/dashboard-read-host.js";
 import { serveRunProjection, type ServedRunProjection } from "../../projections/served-run-projection.js";
 import { RunDetailWireSchema, RunCaptureAvailabilityWireSchema, RunDetailSectionResponseSchema, RunLogSearchQuerySchema,
-  RunLogSearchResponseSchema, NotePageSchema, type RunDetailWire, type RunDetailSectionResponse } from "../../../../models/dashboard/run-detail.js";
+  RunLogSearchResponseSchema, type RunDetailWire, type RunDetailSectionResponse } from "../../../../models/dashboard/run-detail.js";
+import { PanelLogsSchema } from "../../../../models/dashboard/subscription.js";
 import { RUN_PANEL_BATCH_LIMIT } from "../../../../models/dashboard/run-panel-batch.js";
 import { ProjectionDegradedError, LogIdentityRefusedError, LogDisplayRefusedError, DiagnosticBundleCorruptError,
   DiagnosticBundleBytesMissingError, TargetNotFoundError, SectionUnavailableError } from "../../commands/refusals.js";
@@ -60,7 +61,7 @@ type LaneReply = z.infer<typeof LaneReplySchema>;
 
 export class MissingLaneReceipt extends Error {}
 
-type ServedLanePanel = { detail: ServedRunProjection<RunDetailWire>; logs: ServedRunProjection<z.output<typeof NotePageSchema>>;
+type ServedLanePanel = { detail: ServedRunProjection<RunDetailWire>; logs: ServedRunProjection<z.output<typeof PanelLogsSchema>>;
   logsPosition: number; sections: readonly ServedRunProjection<RunDetailSectionResponse>[] };
 type ServedLaneProjection = ServedRunProjection<RunDetailWire | RunDetailSectionResponse | z.output<typeof RunLogSearchResponseSchema> | ItemAttemptHistoryResponse>
   | ServedLanePanel | readonly ServedLanePanel[];
@@ -101,7 +102,7 @@ function composedResources(laneResources: WeakMap<AuthorityDatabase, ComposedLan
   compose: (context: LaneComposeContext, facts: ProcessFacts) => RunDetailLaneResources): ComposedLaneResources {
   const held = laneResources.get(context.history);
   if (held !== undefined) return held;
-  const facts: ProcessFacts = { operatorName: "", workers: [] };
+  const facts: ProcessFacts = { workers: [] };
   const resources = { ...compose(context, facts), noteScanCache: createRunNoteScanCache(), facts };
   laneResources.set(context.history, resources);
   return resources;
@@ -207,7 +208,8 @@ export async function requestRunRead(
   await binding.waitForRunLogs?.(runIds, signal);
   signal?.throwIfAborted();
   if (deps.operatorName === undefined) throw new Error("run-read-lane-operator-name-missing");
-  const facts = { operatorName: deps.operatorName(), workers: needsWorkers(parsed) ? workersOf(deps) : [] };
+  const operatorName = deps.operatorName();
+  const facts = { ...(operatorName === undefined ? {} : { operatorName }), workers: needsWorkers(parsed) ? workersOf(deps) : [] };
   const key = JSON.stringify(facts);
   if (key !== binding.facts) {
     binding.facts = key;
@@ -266,10 +268,12 @@ export function buildModelPanel(deps: RunDetailQueryDeps, detail: ServedRunProje
 
 export function readWholePanelLogs(deps: RunDetailQueryDeps, runId: string, detail: RunDetailWire) {
   if (!detail.availableSections.includes("logs")) throw new SectionUnavailableError(`section logs is not available for run ${runId}`);
-  return buildRunLogsWhole(deps, runId, deps.projection.runFold(runId), requireTrustRun(deps.runReader, runId)).payload;
+  const { notes: _notes, rows, ...page } = buildRunLogsWhole(deps, runId, deps.projection.runFold(runId), requireTrustRun(deps.runReader, runId)).payload;
+  if (rows === undefined) throw new LogIdentityRefusedError("run panel logs require live rows");
+  return { ...page, rows };
 }
 
 export const LanePanelSchema = z.strictObject({
-  detail: RunDetailWireSchema, logs: NotePageSchema, logsPosition: z.number().int().nonnegative(), sections: z.array(RunDetailSectionResponseSchema),
+  detail: RunDetailWireSchema, logs: PanelLogsSchema, logsPosition: z.number().int().nonnegative(), sections: z.array(RunDetailSectionResponseSchema),
 });
 export const LanePanelsSchema = z.array(LanePanelSchema).min(1).max(RUN_PANEL_BATCH_LIMIT);

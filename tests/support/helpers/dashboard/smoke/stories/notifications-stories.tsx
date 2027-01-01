@@ -1,14 +1,19 @@
 import { useEffect, useState } from "react";
 import { PanelLeft, Search } from "lucide-react";
-import { EmptyState, IconButton, Panel, PanelBody } from "../../../../../../src/dashboard/ds/ui.js";
+import { deletionNoticeText } from "../../../../../../src/dashboard/app/deletion-notice-model.js";
+import { EmptyState, FailureNotice, IconButton, Panel, PanelBody } from "../../../../../../src/dashboard/ds/ui.js";
+import { dsText } from "../../../../../../src/dashboard/ds/theme/tokens.js";
 import { NotificationsPopover, type NotificationsShow } from "../../../../../../src/dashboard/surfaces/notifications/notifications-popover.js";
+import { MacSidebar } from "../../../../../../src/dashboard/surfaces/shell/mac-window.js";
 import { WorkflowRail } from "../../../../../../src/dashboard/surfaces/shell/workflow-rail.js";
 import { useNotificationAlert } from "../../../../../../src/dashboard/surfaces/notifications/notification-rail-model.js";
-import { itemClearable, type NotificationItem, type NotificationKind, type NotificationsState } from "../../../../../../src/dashboard/surfaces/notifications/notifications-view-model.js";
+import { itemSweepable, type NotificationItem, type NotificationKind, type NotificationsState } from "../../../../../../src/dashboard/surfaces/notifications/notifications-view-model.js";
 import {
-  NOTICE_BY_KIND, NOTICE_BY_TONE, POPOVER_DONE, POPOVER_FAILED, POPOVER_FEW, POPOVER_GONE, POPOVER_LONG_NOTICES, POPOVER_MANY, notificationsReady,
+  NOTICE_BY_KIND, NOTICE_BY_TONE, POPOVER_DONE, POPOVER_FAILED, POPOVER_FEW, POPOVER_GONE, POPOVER_LONG_NOTICES, POPOVER_MANY,
+  POPOVER_PEOPLE, POPOVER_UNKNOWN, POPOVER_WAITING_PEOPLE, notificationsReady,
 } from "../../../../fixtures/dashboard/sessions-notifications-story-fixtures.js";
 import { SHELL_STORY_COUNTS_IDLE, SHELL_STORY_WORKFLOWS } from "../../../../fixtures/dashboard/shell-story-fixtures.js";
+import { DashboardAccessContext } from "../../../../../../src/dashboard/state/client-context-model.js";
 import { defineSurface, type Story } from "../story-catalogue.js";
 import { StoryFrame } from "./story-frame.js";
 
@@ -25,29 +30,39 @@ const toast = (item: NotificationItem, ready: string, extra: Partial<Story> = {}
 const TOAST = {
   danger: toast(NOTICE_BY_TONE.danger, 'text=/^Run failed/'),
   warning: toast(NOTICE_BY_TONE.warning, 'text=/^Run waiting for you/'),
-  positive: toast(NOTICE_BY_TONE.positive, 'text=/^Run completed/'),
+  positive: toast(NOTICE_BY_TONE.positive, 'text=/^Done:/'),
   info: toast(NOTICE_BY_TONE.info, 'text=/^Relay repaired a saved file/'),
 } satisfies Record<NotificationItem["tone"], Story>;
 
-function PopoverScene({ state: initialState, show: initial = "all", open = true, notice, collapsed = false }: { state: NotificationsState; show?: NotificationsShow; open?: boolean; notice?: string; collapsed?: boolean }) {
+function PopoverScene({ state: initialState, show: initial = "all", open = true, notice, openError, collapsed = false, mac = false, deletion }: { mac?: boolean; deletion?: boolean;
+  state: NotificationsState; show?: NotificationsShow; open?: boolean; notice?: string; openError?: string; collapsed?: boolean }) {
   const [show, setShow] = useState(initial);
   const [state, setState] = useState(initialState);
   const keep = (kept: (item: NotificationItem) => boolean) => setState(current => current.state === "ready" ? { ...current, items: current.items.filter(kept) } : current);
   const emptyPanel = (title: string, description?: string) => <Panel className="min-h-0 flex-1"><PanelBody className="grid place-items-center p-[var(--ds-space-page)]"><EmptyState title={title} description={description} /></PanelBody></Panel>;
-  return <StoryFrame>
-    <aside aria-label="Workspace" className="workspace-rail ui-theme-scope" data-collapsed={collapsed || undefined}><header className="workspace-rail-header"><h2>Relay</h2><div className="workspace-rail-actions">
-      <IconButton variant="ghost" size="sm" label="Collapse sidebar" title="" icon={<PanelLeft aria-hidden className="size-4" />} />
-      <NotificationsPopover state={state} view={{ open, onOpenChange: noop, show, onShow: setShow }} {...(notice === undefined ? {} : { notice })}
-        actions={{ onReadAll: noop, onOpen: noop, onControl: noop, canAct: () => true, canClear: () => true,
-          onClear: id => keep(item => item.id !== id), onClearAll: () => keep(item => !itemClearable(item) || (show === "unread" && item.read)) }} />
+  const bellNode = <NotificationsPopover state={state} view={{ open, onOpenChange: noop, show, onShow: setShow }} {...(notice === undefined ? {} : { notice })}
+        {...(openError === undefined ? {} : { openError: { message: openError, revision: 0 } })}
+        actions={{ onReadAll: noop, onOpen: noop, canAct: () => true, canClear: () => true,
+          onClear: (...ids) => keep(item => !ids.includes(item.id)), onClearAll: () => keep(item => !itemSweepable(item) || (show === "unread" && item.read)) }} />;
+  const rail = <aside aria-label="Workspace" className="workspace-rail" data-collapsed={!mac && collapsed || undefined}><header className="workspace-rail-header">
+      <h2 className={dsText.brand}>Relay</h2><div className="workspace-rail-actions">
+      {!mac && <IconButton variant="ghost" size="sm" label={collapsed ? "Expand sidebar" : "Collapse sidebar"} title="" icon={<PanelLeft aria-hidden className="size-4" />} />}
+      {!mac && bellNode}
       <IconButton variant="ghost" size="sm" label="Search" title="" icon={<Search aria-hidden className="size-4" />} />
-    </div></header><div className="workspace-rail-body"><WorkflowRail workflows={SHELL_STORY_WORKFLOWS} counts={SHELL_STORY_COUNTS_IDLE} active="person-lookup" onSelect={noop} collapsed={collapsed} /></div></aside>
-    <main className="flex min-h-0 flex-1 flex-col"><div className="dashboard-panel-columns"><div className="dashboard-queue-column"><h1 className="sr-only">Person Lookup queue</h1>{emptyPanel("No runs on this day")}</div>
-      <div className="dashboard-log-column">{emptyPanel("No run open", "Select a run from the queue to open its logs.")}</div></div></main>
+    </div></header><div className="workspace-rail-body"><WorkflowRail workflows={SHELL_STORY_WORKFLOWS} counts={SHELL_STORY_COUNTS_IDLE} active="person-lookup" onSelect={noop} /></div></aside>;
+  return <StoryFrame mac={mac}>
+    {mac ? <MacSidebar hidden={collapsed} onHide={noop} bell={bellNode}>{rail}</MacSidebar> : rail}
+    <main className="flex min-h-0 flex-1 flex-col">
+      {deletion && <div className="flex flex-col gap-2 px-[var(--ds-space-base)] pt-[var(--ds-space-base)]">
+        <FailureNotice form="row" {...deletionNoticeText({ noticeId: "00000000-0000-4000-8000-000000000001", reason: "storage-full", assistant: "unconfirmed" })} onDismiss={noop} />
+      </div>}
+      <div className="dashboard-panel-columns"><div className="dashboard-queue-column"><h1 className="sr-only">Person Lookup queue</h1>{emptyPanel("No runs on this day")}</div>
+      <div className="dashboard-log-column">{emptyPanel("Select a run")}</div></div></main>
   </StoryFrame>;
 }
 const POPOVER_SURFACE = '[aria-label="Notifications"][role="dialog"]';
-const popover = (title: string, state: NotificationsState, extra: Partial<Story> = {}, scene: { show?: NotificationsShow; notice?: string } = {}): Story => ({ title, ready: POPOVER_SURFACE, render: () => <PopoverScene state={state} {...scene} />, ...extra });
+const popover = (title: string, state: NotificationsState, extra: Partial<Story> = {}, scene: { show?: NotificationsShow; notice?: string; openError?: string } = {}): Story => ({
+  title, ready: POPOVER_SURFACE, render: () => <PopoverScene state={state} {...scene} />, ...extra });
 const POPOVER_STATE = {
   ready: popover("The popover with a few notifications", POPOVER_FEW),
   loading: popover("The popover while notifications load", { state: "loading" }, { slowFetch: { region: '[aria-label="Loading notifications"]' } }),
@@ -86,21 +101,39 @@ const hoverKeepsText: NonNullable<Story["play"]> = async page => {
   }));
   const before = await boxes();
   await row.hover();
-  await row.getByRole("button", { name: "Clear notification" }).waitFor();
+  await row.getByRole("button", { name: "Erase" }).waitFor();
   const after = await boxes();
   if (before.length === 0 || JSON.stringify(before) !== JSON.stringify(after)) throw new Error(`hover moved the row's text: ${JSON.stringify(before)} -> ${JSON.stringify(after)}`);
 };
+const openFirst: NonNullable<Story["play"]> = async page => {
+  await page.locator(".notice-row > .notice-line > button.notice-main").first().click();
+  await page.locator(".notice-person").first().waitFor();
+};
 const COMBINATION = {
+  focus: popover("Keyboard focus on a notice", POPOVER_FEW, { play: page => page.locator("button.notice-main").first().focus() }),
+  people: popover("One event with five people", POPOVER_PEOPLE),
+  opened: popover("One event opened: every person with their own run and Erase", POPOVER_PEOPLE, { play: openFirst }),
+  waiting: popover("One event with two people still waiting, opened: the row has no Erase, each person has one", POPOVER_WAITING_PEOPLE, { play: openFirst }),
+  unknown: popover("An unknown kind keeps its own title", notificationsReady(POPOVER_UNKNOWN)),
   empty: popover("The popover with no notifications", notificationsReady()),
   grouped: popover("The popover with many grouped notifications", POPOVER_MANY),
   long: popover("The popover with a long name, wrapped", POPOVER_LONG_NOTICES, {}),
-  hover: popover("A row hovered: the read toggle and Clear take the time's place and nothing moves", POPOVER_MANY, { play: async page => { await filterAtRest(page); await hoverKeepsText(page); } }),
-  standing: popover("A notice still waiting on you, hovered: Clear removes the notice only", POPOVER_FEW, { play: async page => { await filterAtRest(page); await page.locator('.notice-row[data-id="popover-waiting"]').hover(); } }),
-  cleared: popover("Everything cleared: only the notice still waiting on you stays", POPOVER_FEW, { play: page => page.getByRole("button", { name: "Clear all" }).click() }),
+  hover: popover("A row hovered: Erase takes the time's place and nothing moves", POPOVER_MANY, { play: async page => { await filterAtRest(page); await hoverKeepsText(page); } }),
+  standing: popover("A notice still waiting on you, hovered: Erase removes the notice only", POPOVER_FEW, { play: async page => { await filterAtRest(page); await page.locator('.notice-row[data-id="popover-waiting"]').hover(); } }),
+  cleared: popover("Everything cleared: only the notice still waiting on you stays", POPOVER_FEW, { play: async page => {
+    await page.getByRole("button", { name: "Clear all" }).click();
+    await page.locator('.notice-row[data-id="popover-waiting"]:only-child').waitFor();
+  } }),
   "cleared-empty": popover("Everything cleared: the empty panel", notificationsReady(POPOVER_FAILED, POPOVER_DONE), { play: async page => { await page.getByRole("button", { name: "Clear all" }).click(); await filterAtRest(page); } }),
   unread: popover("Only unread notifications", POPOVER_MANY, {}, { show: "unread" }),
   "all-read": popover("Unread chosen with everything read", notificationsReady(NOTICE_BY_TONE.positive), {}, { show: "unread" }),
+  "read-only": popover("A read-only dashboard: Clear all is off", POPOVER_FEW, {
+    render: () => <DashboardAccessContext value="sample"><PopoverScene state={POPOVER_FEW} /></DashboardAccessContext> }),
+  "local-loading": popover("A command notice while the inbox loads", { state: "loading", local: [NOTICE_BY_KIND.command] },
+    { slowFetch: { region: '[aria-label="Loading notifications"]' } }),
+  "local-unavailable": popover("A command notice when the inbox cannot be read", { state: "unavailable", reason: "Try again in a moment.", local: [NOTICE_BY_KIND.command] }),
   gone: popover("A notice whose run was deleted", notificationsReady(POPOVER_GONE)),
+  "open-failed": popover("A run failed to open from Notifications", POPOVER_FEW, {}, { openError: "Could not open this run" }),
   "history-gap": popover("Notification history is incomplete", POPOVER_FEW, {}, { notice: "Some earlier notifications could not be loaded." }),
 } satisfies Record<string, Story>;
 
@@ -109,24 +142,31 @@ const BELL_STATE: Readonly<Record<BellState, NotificationsState>> = { read: noti
 const BELL_LABEL: Readonly<Record<BellState, string>> = { read: "Notifications, 0 unread", unread: "Notifications, 2 unread", loading: "Notifications loading", unavailable: "Notifications unavailable" };
 const bell = (title: string, state: BellState): Story => ({ title, ready: `button[aria-label="${BELL_LABEL[state]}"]`, render: () => <PopoverScene state={BELL_STATE[state]} open={false} /> });
 const BELL = {
-  read: bell("The bell, everything read", "read"), unread: bell("The bell with its unread count", "unread"),
+  read: bell("The bell, everything read", "read"), unread: bell("The bell with unread notifications", "unread"),
   loading: bell("The bell while notifications load", "loading"), unavailable: bell("The bell when notifications cannot be read", "unavailable"),
 } satisfies Record<BellState, Story>;
 
-const countClearOfSearch: NonNullable<Story["play"]> = async page => {
-  const count = await page.locator(".notice-bell-count").boundingBox();
-  const search = await page.getByRole("button", { name: "Search", exact: true }).boundingBox();
-  if (count === null || search === null) throw new Error("the bell's count or the search button is not drawn");
-  if (count.x < search.x + search.width && search.x < count.x + count.width && count.y < search.y + search.height && search.y < count.y + count.height) {
-    throw new Error("the bell's count covers the search button");
-  }
-};
-const counted = (unread: number, collapsed: boolean): Story => ({
-  title: `The bell with ${String(unread)} unread, sidebar ${collapsed ? "minimized" : "open"}`, ready: `button[aria-label="Notifications, ${String(unread)} unread"]`, play: countClearOfSearch,
-  render: () => <PopoverScene state={notificationsReady(...Array.from({ length: unread }, (_, index) => ({ ...NOTICE_BY_TONE.info, id: `unread-${String(index)}`, read: false })))} open={false} collapsed={collapsed} />,
-});
-type BellCount = 1 | 14 | 66 | 140;
-const BELL_COUNT = { 1: counted(1, false), 14: counted(14, false), 66: counted(66, false), 140: counted(140, false) } satisfies Record<BellCount, Story>;
-const BELL_COUNT_COLLAPSED = { 1: counted(1, true), 14: counted(14, true), 66: counted(66, true), 140: counted(140, true) } satisfies Record<BellCount, Story>;
+const BELL_COLLAPSED = {
+  deletion: { title: "Hidden sidebar above the account notice", render: () => <PopoverScene state={BELL_STATE.unread} open={false} collapsed deletion /> },
+  unread: { ...BELL.unread, title: "The bell with unread notifications, sidebar minimized", render: () => <PopoverScene state={BELL_STATE.unread} open={false} collapsed /> },
+} satisfies Record<"unread" | "deletion", Story>;
 
-export const NOTIFICATIONS_STORIES = defineSurface("notifications", { popover: POPOVER_STATE, tone: TONE, kind: KIND, combination: COMBINATION, bell: BELL, "bell-count": BELL_COUNT, "bell-count-collapsed": BELL_COUNT_COLLAPSED, toast: TOAST });
+const macHidden = () => <PopoverScene state={POPOVER_FEW} mac collapsed open={false} />;
+const MAC = {
+  open: { title: "Bell in the Relay row", render: () => <PopoverScene state={POPOVER_FEW} mac open={false} /> },
+  hidden: { title: "Window controls over Queue", render: macHidden },
+  peek: { title: "Keyboard focus inside the floating sidebar", render: macHidden, ready: ".window-sidebar button:focus:not(.window-edge)",
+    play: async page => {
+      await page.getByRole("button", { name: "Show sidebar" }).focus();
+      await page.keyboard.press("Tab");
+    } },
+  pointer: { title: "Floating sidebar at the window edge", render: macHidden, ready: ".window-sidebar[data-peek] .workspace-rail",
+    play: async page => {
+      await page.locator(".window-edge").waitFor();
+      await page.mouse.move(700, 400);
+      await page.mouse.move(2, 400);
+    } },
+} satisfies Record<string, Story>;
+
+export const NOTIFICATIONS_STORIES = defineSurface("notifications", { popover: POPOVER_STATE, tone: TONE, kind: KIND, combination: COMBINATION, bell: BELL,
+  "bell-collapsed": BELL_COLLAPSED, toast: TOAST, mac: MAC });

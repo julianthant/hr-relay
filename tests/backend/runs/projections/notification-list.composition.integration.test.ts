@@ -40,7 +40,7 @@ it("serves the same storage group through the inbox route and stream row, keepin
     healthDueAt: () => Infinity,
   };
   const input = { database, clock, lifecycle, descriptors };
-  const routes = composeNotificationRoutes({ ...input, assertCurrent: () => undefined, notificationObserver: observer,
+  const routes = composeNotificationRoutes({ ...input, notificationObserver: observer,
     notificationTarget: () => ({ kind: "storage" }) });
   const publications = composeNotificationPublications({ ...input, notificationInbox: inbox, target: routes.target });
   const emitted: NotificationPublication[] = [];
@@ -216,7 +216,7 @@ it("refreshes a streamed storage notice when only its concern's health clears", 
   let listFailed = false;
   const reportListReadFailure = vi.fn();
   const routes = composeNotificationRoutes({ database, clock, lifecycle, descriptors,
-    assertCurrent: () => undefined, notificationObserver: observer, notificationTarget: () => ({ kind: "storage" }), reportListReadFailure,
+    notificationObserver: observer, notificationTarget: () => ({ kind: "storage" }), reportListReadFailure,
     notificationReads: { ...reads, list: actor => {
       if (listFailed) throw new Error("synthetic inbox read failure");
       return reads.list(actor);
@@ -273,7 +273,7 @@ it("publishes a retired workflow's gate notice neutral beside a registered one",
     healthDueAt: () => Infinity,
   };
   const input = { database, clock, lifecycle, descriptors };
-  const routes = composeNotificationRoutes({ ...input, assertCurrent: () => undefined, notificationObserver: observer,
+  const routes = composeNotificationRoutes({ ...input, notificationObserver: observer,
     notificationTarget: () => ({ kind: "storage" }) });
   const publications = composeNotificationPublications({ ...input, notificationInbox: inbox, target: routes.target });
   const emitted: NotificationPublication[] = [];

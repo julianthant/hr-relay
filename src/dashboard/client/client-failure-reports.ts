@@ -1,6 +1,6 @@
 import { ZodError } from "zod";
 import { DASHBOARD_REQUEST_REPORT_MESSAGE, DashboardErrorReportSchema, debugFailureOutcome, type DashboardErrorReport } from "../../models/events/debug-report.js";
-import { DashboardClientError, DashboardReportDeliveryError, dashboardErrorReported } from "./errors.js";
+import { DashboardClientError, DashboardReportDeliveryError, dashboardErrorReported, dashboardRequestCancelled } from "./errors.js";
 import type { ProfileSession } from "./profile-session.js";
 import type { DashboardTransport, DashboardTransportFailure } from "./transport.js";
 
@@ -34,7 +34,7 @@ function failureReason(error: unknown): string | undefined {
 }
 
 function reportClientFailure(report: ReportFailure, error: unknown, method: string): never {
-  if (dashboardErrorReported(error)) throw error;
+  if (dashboardErrorReported(error) || dashboardRequestCancelled(error)) throw error;
   const reason = failureReason(error);
   if (reason !== undefined) {
     const failure = debugFailureOutcome({ state: "error", code: error instanceof DashboardClientError ? error.code : undefined });

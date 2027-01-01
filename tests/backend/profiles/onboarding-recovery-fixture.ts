@@ -1,3 +1,4 @@
+import { composeHistoricalRuntime } from "../../support/helpers/backend/historical-runtime.js";
 import { captureProfileCredentialFixture, installPredecessorProfileCredentials } from "../../support/helpers/predecessor-profile-credentials.js";
 import { StartupCrashRecoveryRefusedError } from "../../../src/backend/runs/lifecycle/startup-crash-recovery.js";
 import { ProfileRestoreBrowserCustodyUnprovedError } from "../../../src/backend/storage/maintenance/profile-inventory.js";
@@ -15,8 +16,7 @@ import { join } from "node:path";
 import { vi } from "vitest";
 import { z } from "zod";
 import { runtimeLifetimeLock } from "../../support/helpers/backend/runtime-lifetime.js";
-import { signUpWithLegacyOperation } from "../../support/helpers/backend/profile-session-world.js";
-import { ProfileRegistryDocumentSchema, ProfileVerifierDocumentSchema, SignUpOperationSchema } from "../../../src/models/profiles/profile.js";
+import { ProfileRegistryDocumentSchema, SignUpOperationSchema } from "../../../src/models/profiles/profile.js";
 import { acquireEntrypointAdmission } from "../../../src/backend/storage/admission/bootstrap-admission.js";
 import { composeProfileRuntime } from "../../../src/backend/app/composition/profile-runtime.js";
 import { initializeRegisteredPersonStores } from "../../../src/backend/app/composition/startup-person-stores.js";
@@ -39,20 +39,25 @@ export async function closeOrphanWorker(worker: Parameters<RuntimeLifetimeLock["
   await requireOwnedBrowserExit(browserPid);
 }
 
-export async function privateDraftFixture(onboardingDuo?: ProfileOnboardingDuoProvider, legacy = false, clock = systemClock) {
+export async function privateDraftFixture(onboardingDuo?: ProfileOnboardingDuoProvider, clock = systemClock) {
   const root = realpathSync(mkdtempSync(join(tmpdir(), "draft-duo-recovery-")));
   for (const name of ["package.json", "package-lock.json"]) copyFileSync(name, join(root, name));
   const lifetime = await runtimeLifetimeLock();
   const machine = acquireEntrypointAdmission(root, "exclusive", lifetime), processLockRoot = join(root, rebuildRuntimeIsolation.processLockRoot);
   mkdirSync(processLockRoot, { recursive: true, mode: 0o700 });
-  const profile = composeProfileRuntime({ admission: machine,  hostFacts: { primaryDisplay: null }, clock,
+  const profile = composeHistoricalRuntime({ admission: machine,  hostFacts: { primaryDisplay: null }, clock,
     ...(onboardingDuo === undefined ? {} : { onboardingDuo }) });
-  const fields = { firstName: "Recovery", lastName: "Fixture", email: "draft-recovery@ucsd.edu",
-    password: "disposable-draft-recovery", createdAt: clock.now().toISOString() };
-  const signup = { ...fields, ucpathUsername: "draft-recovery-sso@ucsd.edu", ucpathPassword: "disposable-draft-ucpath" };
-  const draft = legacy ? signUpWithLegacyOperation(machine.stateRoot, profile.storage.session, fields) : profile.storage.session.signUp(signup);
+  const signup = { firstName: "Recovery", lastName: "Fixture", createdAt: clock.now().toISOString(),
+    ucpathUsername: "draft-recovery-sso@ucsd.edu", ucpathPassword: "disposable-draft-ucpath" };
+  const draft = profile.historical.signUp(signup);
   if (draft.state !== "onboarding") throw new Error("fixture genuine draft required");
   return { root, lifetime, machine, machineRoot: machine.stateRoot, profile, draft, processLockRoot };
+}
+
+export function assertSeparateWorkspace(session: ReturnType<typeof composeProfileRuntime>["storage"]["session"], previousProfileIds: readonly string[]) {
+  const fresh = session.openInstallationPerson({ at: systemClock.now().toISOString(), createWorkspace: true });
+  assert.ok(fresh.state === "active");
+  assert.equal(previousProfileIds.includes(fresh.profileId), false);
 }
 
 export function retainDraftBrowserDirectory(f: Awaited<ReturnType<typeof privateDraftFixture>>, operationId = f.draft.operationId) {
@@ -65,7 +70,7 @@ export function retainDraftBrowserDirectory(f: Awaited<ReturnType<typeof private
   mkdirSync(profileDirectory, { recursive: true, mode: 0o700 });
 }
 
-export async function readyFixture(legacy = false) {
+export async function readyFixture() {
   let active = false, starts = 0, cancels = 0, browserCloses = 0;
   const remoteEnrollments: string[] = [];
   const provider: ProfileOnboardingDuoProvider = {
@@ -86,13 +91,13 @@ export async function readyFixture(legacy = false) {
     },
     async cancel() { active = false; cancels++; return { state: "closed" }; },
   };
-  const f = await privateDraftFixture(provider, legacy);
+  const f = await privateDraftFixture(provider);
   const pending = await f.profile.storage.session.startOnboardingDuo(f.draft.token, f.draft.operationId, "key");
   const attemptId = pending.methods.key.attemptId; assert.ok(attemptId);
   f.profile.storage.session.confirmOnboardingDuo({ token: f.draft.token, operationId: f.draft.operationId, method: "key", attemptId });
   assert.equal(f.profile.storage.session.readOnboarding(f.draft.token, f.draft.operationId).step, "ready");
   assert.equal(f.machine.readProfileRegistry().profiles.length, 0);
-  assert.equal(ProfileVerifierDocumentSchema.parse(JSON.parse(readFileSync(join(f.machine.stateRoot, "machine", "profile-verifiers.json"), "utf8"))).profiles.length, 0);
+  assert.equal(existsSync(join(f.machine.stateRoot, "machine", "profile-verifiers.json")), false);
   const owner = f.machine.profiles.admitProfile(f.draft.profileId);
   let credentialFixture: ReturnType<typeof captureProfileCredentialFixture>;
   try { credentialFixture = captureProfileCredentialFixture(owner); } finally { owner.release(); }
@@ -106,26 +111,24 @@ export function installPredecessorRegistration(f: Awaited<ReturnType<typeof read
     const owner = f.machine.profiles.admitProfile(draft.profileId);
     try { source = captureProfileCredentialFixture(owner); } finally { owner.release(); }
   }
+  assert.ok(operation.firstName !== undefined && operation.lastName !== undefined);
   installPredecessorProfileCredentials(source, `${operation.firstName.charAt(0)}${operation.lastName.charAt(0)}`.toUpperCase());
 }
 
-type FinishBoundary = "phase" | "intent" | "verifier" | "registry" | "continuity" | "unlink" | "operation-consume";
+type FinishBoundary = "phase" | "intent" | "registry" | "continuity" | "unlink" | "operation-consume";
 
 function assertPublication(
   { intentPath, verifierPath, registryPath }: { intentPath: string; verifierPath: string; registryPath: string },
-  boundary: "verifier" | "registry",
-  legacy: boolean,
 ) {
-  const persisted = z.looseObject({ operation: SignUpOperationSchema, document: ProfileRegistryDocumentSchema, verifiers: ProfileVerifierDocumentSchema })
+  const persisted = z.looseObject({ operation: SignUpOperationSchema, document: ProfileRegistryDocumentSchema })
     .parse(JSON.parse(readFileSync(intentPath, "utf8")));
-  assert.equal(persisted.operation.relay === undefined, legacy);
-  assert.equal(persisted.document.profiles[0]?.relayEmail, legacy ? undefined : "draft-recovery@ucsd.edu");
-  assert.deepEqual(ProfileVerifierDocumentSchema.parse(JSON.parse(readFileSync(verifierPath, "utf8"))), persisted.verifiers);
-  assert.equal(ProfileRegistryDocumentSchema.parse(JSON.parse(readFileSync(registryPath, "utf8"))).profiles.length, boundary === "registry" ? 1 : 0);
+  assert.equal(existsSync(verifierPath), false);
+  assert.ok(!("relay" in persisted.operation) && !("emailKey" in persisted.operation));
+  assert.equal(ProfileRegistryDocumentSchema.parse(JSON.parse(readFileSync(registryPath, "utf8"))).profiles.length, 1);
 }
 
-async function interruptFinish(boundary: FinishBoundary, predecessor: boolean, legacy: boolean) {
-  const f = await readyFixture(legacy), operationPath = join(f.machine.stateRoot, "machine", "operations", `${f.draft.operationId}.json`);
+async function interruptFinish(boundary: FinishBoundary, predecessor: boolean) {
+  const f = await readyFixture(), operationPath = join(f.machine.stateRoot, "machine", "operations", `${f.draft.operationId}.json`);
   const verifierPath = join(f.machine.stateRoot, "machine", "profile-verifiers.json"), registryPath = join(f.machine.stateRoot, "machine", "profiles.json");
   const intentPath = join(f.root, ".tracker", "control", "profile-publication.json"), continuityPath = join(f.root, ".tracker", "control", "profile-registry.json");
   const rename = nativeFs.renameSync, unlink = nativeFs.unlinkSync, failure = new Error("fixture Finish boundary");
@@ -136,7 +139,7 @@ async function interruptFinish(boundary: FinishBoundary, predecessor: boolean, l
     const target = String(destination), op = existsSync(operationPath) ? JSON.parse(readFileSync(operationPath, "utf8")) as { phase: string; onboarding?: { finish?: { finishId: string } } } : undefined;
     const intent = existsSync(intentPath) ? JSON.parse(readFileSync(intentPath, "utf8")) as { kind: string } : undefined;
     if (op?.onboarding?.finish !== undefined) finishId = op.onboarding.finish.finishId;
-    const publicationTargets = { intent: intentPath, verifier: verifierPath, registry: registryPath, continuity: continuityPath };
+    const publicationTargets = { intent: intentPath, registry: registryPath, continuity: continuityPath };
     const hit = interruptedBoundary === "phase"
       ? target === operationPath && op?.phase === "publishing"
       : intent?.kind === "onboarding-finish" && Object.entries(publicationTargets).some(([step, path]) => step === interruptedBoundary && path === target);
@@ -153,8 +156,8 @@ async function interruptFinish(boundary: FinishBoundary, predecessor: boolean, l
   try { await assert.rejects(f.profile.storage.session.completeOnboarding(f.draft.token, f.draft.operationId)); }
   finally { renameSpy.mockRestore(); unlinkSpy.mockRestore(); syncBuiltinESMExports(); }
   assert.equal(fired, true); assert.ok(finishId);
-  if (boundary === "verifier" || boundary === "registry") {
-    assertPublication({ intentPath, verifierPath, registryPath }, boundary, legacy);
+  if (boundary === "registry") {
+    assertPublication({ intentPath, verifierPath, registryPath });
   }
   await f.profile.logout.close(); f.machine.release();
   if (predecessor) {
@@ -179,7 +182,7 @@ async function checkWindowsStartup(f: ReadyFixture, predecessor: boolean) {
     const machine = acquireEntrypointAdmission(f.root, "shared", f.lifetime);
     const profile = composeProfileRuntime({ admission: machine, hostFacts: { primaryDisplay: null }, clock: systemClock });
     try {
-      assert.throws(() => profile.storage.session.signIn({ email: "draft-recovery@ucsd.edu", password: "disposable-draft-recovery", at: systemClock.now().toISOString() }),
+      assert.throws(() => profile.storage.session.openInstallationPerson({ at: systemClock.now().toISOString() }),
         (error: unknown) => error instanceof Error && "code" in error && error.code === "PROFILE_STARTUP_CONVERSION_REFUSED" && error.cause instanceof StorageMaintenanceCustodyUnavailableError);
     } finally { await profile.logout.close("shutdown"); machine.release(); }
   } else await assert.rejects(initializeRegisteredPersonStores(f.root, f.lifetime, { primaryDisplay: null }, systemClock), (error: unknown) => {
@@ -192,7 +195,6 @@ function assertUpgradedCredentials(
   machine: ReturnType<typeof acquireEntrypointAdmission>,
   profileId: ReadyFixture["draft"]["profileId"],
   predecessor: boolean,
-  legacy: boolean,
 ) {
   const owner = machine.profiles.admitProfile(profileId);
   try {
@@ -200,34 +202,36 @@ function assertUpgradedCredentials(
     const upgraded = authenticateDocument(frame.value);
     assert.equal(upgraded.history[0]?.receipt.protectedSchemaHash, predecessor ? STOPPED_PROTECTED_SETTINGS_SCHEMA_HASH : upgraded.record.protectedSchemaHash);
     assert.equal(Object.hasOwn(upgraded.record.entries, "timekeeperName"), false);
-    assert.equal(upgraded.record.entries.ucpathUserId?.value, legacy ? "draft-recovery@ucsd.edu" : "draft-recovery-sso@ucsd.edu");
+    assert.equal(upgraded.record.entries.ucpathUserId?.value, "draft-recovery-sso@ucsd.edu");
   } finally { owner.release(); }
 }
 
 export async function recoverFinishBoundary(boundary: FinishBoundary,
-  { startup = false, predecessor = false, legacy = false } = {}) {
-  const { f, operationPath, verifierPath, intentPath, interruptedBoundary, finishId } = await interruptFinish(boundary, predecessor, legacy);
+  { startup = false, predecessor = false } = {}) {
+  const { f, operationPath, verifierPath, intentPath, finishId } = await interruptFinish(boundary, predecessor);
   if (startup) {
     if (process.platform === "win32") return checkWindowsStartup(f, predecessor);
     await initializeRegisteredPersonStores(f.root, f.lifetime, { primaryDisplay: null }, systemClock);
+    assert.equal(existsSync(operationPath), false);
+    assert.equal(existsSync(intentPath), false);
     await initializeRegisteredPersonStores(f.root, f.lifetime, { primaryDisplay: null }, systemClock);
   }
   const machine = acquireEntrypointAdmission(f.root, "exclusive", f.lifetime), profile = composeProfileRuntime({ admission: machine,
      hostFacts: { primaryDisplay: null }, clock: systemClock });
   const published = machine.readProfileRegistry().profiles.find(row => row.profileId === f.draft.profileId);
+  if (startup) assert.equal(published?.registration.onboardingCompletion?.finishId, finishId);
   if (published === undefined) {
-    assert.equal(ProfileVerifierDocumentSchema.parse(JSON.parse(readFileSync(verifierPath, "utf8"))).profiles.length, interruptedBoundary === "verifier" ? 1 : 0);
+    assert.equal(existsSync(verifierPath), false);
   }
-  await profile.storage.session.recoverOnboarding();
-  const signedIn = profile.storage.session.signIn({ email: "draft-recovery@ucsd.edu", password: "disposable-draft-recovery", at: new Date().toISOString() });
+  if (!startup) await profile.storage.session.recoverOnboarding();
+  const signedIn = profile.storage.session.openInstallationPerson({ at: new Date().toISOString() });
   assert.equal(signedIn.state, "active");
   if (startup) {
-    assertUpgradedCredentials(machine, f.draft.profileId, predecessor, legacy);
+    assertUpgradedCredentials(machine, f.draft.profileId, predecessor);
   }
   const row = machine.readProfileRegistry().profiles.find(entry => entry.profileId === f.draft.profileId);
   assert.equal(row?.registration.onboardingCompletion?.finishId, finishId);
-  assert.equal(row?.relayEmail, "draft-recovery@ucsd.edu");
-  assert.equal(ProfileVerifierDocumentSchema.parse(JSON.parse(readFileSync(verifierPath, "utf8"))).profiles.length, 1);
+  assert.equal(existsSync(verifierPath), false);
   assert.equal(existsSync(operationPath), false); assert.equal(existsSync(intentPath), false);
   await profile.logout.close(); machine.release(); rmSync(f.root, { recursive: true });
 }

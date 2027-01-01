@@ -18,7 +18,7 @@ import { assistantHistoryServer } from '../../../support/helpers/dashboard/assis
 import { MeasurementFreeResizeObserver } from '../../../support/helpers/settings-storage-doctor-fixtures.js';
 import { useAssistantController } from '../../../../src/dashboard/surfaces/assistant/assistant-controller-model.js';
 import { ChatGptAccountContext, createPreviewChatGptAccountPort, createServedChatGptAccountPort, type ChatGptAccountPort, type ChatGptAccountSnapshot } from '../../../../src/dashboard/surfaces/settings/general/chatgpt-account-model.js';
-import { type ComposerDraft, useComposer } from '../../../../src/dashboard/surfaces/shell/composer-model.js';
+import { createSessionDraft, useComposer } from '../../../../src/dashboard/surfaces/shell/composer-model.js';
 
 Reflect.set(globalThis, 'IS_REACT_ACT_ENVIRONMENT', true);
 let root: Root | undefined;
@@ -81,8 +81,11 @@ it('clears only the submitted composer version on a valid reply and retains newe
   let controller!: ReturnType<typeof useAssistantController>, composer!: ReturnType<typeof useComposer>;
   function Harness({ chat, authority }: { chat: string; authority: number }) {
     controller = useAssistantController(client, authority, { shellMounted: false, chatId: chat });
-    composer = useComposer({ settlementKey: controller.state.messages.findLast(message => message.role === 'assistant')?.id,
-      async onSend(value) { controller.onAction({ type: 'edit', value: value.text }); controller.onAction({ type: 'send' }); return false; } });
+    composer = useComposer({ async onSend(value, received) {
+      controller.onAction({ type: 'edit', value: value.text });
+      controller.onAction({ type: 'send', onDispatch: () => received });
+      return 'waiting';
+    } });
     return null;
   }
   const host = document.createElement('div'); document.body.append(host); root = createRoot(host);
@@ -130,6 +133,10 @@ it('clears only the submitted composer version on a valid reply and retains newe
   await act(async () => composer.setFiles(typedFiles));
   await send('Old chat'); await render("typed-authority-change-case", 2); await act(async () => composer.setText('Other chat draft'));
   await act(async () => replies[8].resolve({ state: 'answered', text: 'Late chat' })); assert.equal(composer.text, 'Other chat draft');
+  await render('refusal');
+  await send('Refused before acceptance');
+  await act(async () => replies[9].resolve({ state: 'no-reply', reason: 'ASSISTANT_UNAVAILABLE' }));
+  assert.equal(composer.text, 'Refused before acceptance');
 });
 
 it('gives the automatic chat title only after the first reply settles, never racing the send', async () => {
@@ -145,7 +152,7 @@ it('gives the automatic chat title only after the first reply settles, never rac
       served: current, controls: { title: 'New chat', onAutomaticTitle: title => { titles.push(title); } } });
   }
   const host = document.createElement('div'); document.body.append(host); root = createRoot(host);
-  await act(async () => root?.render(createElement(ChatGptAccountContext.Provider, { value: account, children: createElement(Harness) })));
+  await act(async () => root?.render(createElement(ChatGptAccountContext.Provider, { value: account, children: createElement(TooltipProvider, { children: createElement(Harness) }) })));
   await act(async () => { current.onAction({ type: 'edit', value: 'Who ran today?' }); current.onAction({ type: 'send' }); });
   assert.deepEqual(titles, [], 'no rename while the send is in flight');
   await act(async () => { reply.resolve({ state: 'answered', text: 'Nobody yet.' }); await reply.promise; });
@@ -185,13 +192,32 @@ it('reads the model list again for each account the guarded check settles, inclu
     signIn: async () => {}, cancelSignIn: async () => {}, signOut: async () => undefined };
   const client = resultClient({ async assistantRespond(): Promise<ScriptedReply> { return { state: 'answered', text: 'Unused' }; },
     async assistantModels() { reads++; if (!observed) throw new Error('synthetic unobserved catalog'); return { models: [{ slug: 'synthetic-model', displayName: 'Synthetic model' }] }; } });
-  function Harness() {
-    current = useAssistantController(client, 'profile', { shellMounted: false });
+  const readModels = client.assistantModels;
+  const accessModels = vi.fn(() => readModels);
+  Object.defineProperty(client, 'assistantModels', { get: accessModels });
+  using shown = vi.spyOn(document, 'visibilityState', 'get').mockReturnValue('visible');
+  function Harness({ panelOpen }: { panelOpen: boolean }) {
+    current = useAssistantController(client, 'profile', { shellMounted: false, panelOpen });
     return null;
   }
-  const host = document.createElement('div'); document.body.append(host); root = createRoot(host);
-  await act(async () => root?.render(createElement(ChatGptAccountContext.Provider, { value: account, children: createElement(Harness) })));
-  assert.equal(reads, 1); assert.equal(current.models, undefined);
+  const host = document.createElement('div');
+  document.body.append(host);
+  root = createRoot(host);
+  const render = (panelOpen: boolean) => act(async () => root?.render(
+    createElement(ChatGptAccountContext.Provider, { value: account, children: createElement(Harness, { panelOpen }) })));
+  await render(false);
+  assert.equal(accessModels.mock.calls.length, 0);
+  shown.mockReturnValue('hidden');
+  await render(true);
+  assert.equal(accessModels.mock.calls.length, 0);
+  assert.equal(reads, 0);
+  await act(async () => {
+    shown.mockReturnValue('visible');
+    document.dispatchEvent(new Event('visibilitychange'));
+  });
+  assert.equal(accessModels.mock.calls.length, 1);
+  assert.equal(reads, 1);
+  assert.equal(current.models, undefined);
   observed = true;
   await act(async () => { snapshot = { ...connected }; for (const listener of listeners) listener(); });
   assert.equal(reads, 2); assert.deepEqual(current.models, [{ slug: 'synthetic-model', displayName: 'Synthetic model' }]);
@@ -234,8 +260,11 @@ it('holds composing through the expiry check and shows only the accepted account
     assert.equal(preferenceReads, 0);
     assert.equal(current.canCompose, false); assert.equal(current.accountAvailable, false); assert.equal(current.accountAction, undefined);
     await act(async () => { current.onAction({ type: 'edit', value: 'Held request' }); current.onAction({ type: 'send' }); });
-    assert.equal(requests, 0); assert.equal(current.state.draft, 'Held request'); assert.equal(current.state.turn.state, 'idle');
+    assert.equal(requests, 0);
+    assert.equal(current.state.turn.state, 'idle');
     await account.resolve(1, connected('Second', '2026-10-12T14:00:00.000Z'));
+    assert.equal(requests, 0);
+    assert.equal(current.state.draft, 'Held request');
     assert.equal(current.canCompose, true); assert.equal(current.models === undefined, true); assert.equal(lists.length, 2);
     lists[1].resolve({ models: [{ slug: 'second-model', displayName: 'Second model' }] }); await account.settle();
     assert.deepEqual(current.models?.map(model => model.slug), ['second-model']);
@@ -269,21 +298,21 @@ it('refuses setup attachments before send callbacks, file readers and registrati
   for (const text of [ASSISTANT_MODEL_COMMAND, ASSISTANT_MODEL_COMMAND + ' fixture-selected ' + ASSISTANT_DEFAULT_EFFORT]) {
     const account = setupAccount(); let requests = 0, sends = 0, registrations = 0, reads = 0, attachments = 0;
     let current!: ReturnType<typeof useAssistantController>;
+    const toast = vi.fn<(input: { title: string }) => string>(() => 'toast');
     const file: AssistantFile = { id: 'fixture-file', name: 'fixture.txt', status: "Attached" };
     Object.defineProperty(file, 'workbook', { get() { reads++; throw new Error('unexpected-file-read'); } });
-    let retained: ComposerDraft = { text, files: [file] };
-    const draft = { read: () => retained, retain(value: ComposerDraft) { retained = value; } };
+    const draft = createSessionDraft(text, undefined, [file]);
     const producer = { initial: () => ({ id: 'chat', title: 'New chat', files: [] }) };
     const client = resultClient({ async assistantRespond(): Promise<ScriptedReply> { requests++; return { state: 'answered', text: 'Unexpected' }; } });
     function Harness() {
-      current = useAssistantController(client, 'profile', { shellMounted: false });
+      current = useAssistantController(client, 'profile', { shellMounted: false, toast });
       return createElement(ShellAssistantPanel, { conversationPort: producer, served: current, draft,
         async onSendMessage() { sends++; }, async onRegisterSpreadsheet() { registrations++; },
         async onAttachFile() { attachments++; return null; } });
     }
     const host = document.createElement('div'); document.body.append(host); root = createRoot(host);
     try {
-      await act(async () => root?.render(createElement(ChatGptAccountContext.Provider, { value: account.port, children: createElement(Harness) })));
+      await act(async () => root?.render(createElement(ChatGptAccountContext.Provider, { value: account.port, children: createElement(TooltipProvider, { children: createElement(Harness) }) })));
       await vi.waitFor(() => assert.equal(current.canCompose, true));
       await act(async () => current.onAction({ type: "edit", value: text }));
       const input = host.querySelector<HTMLInputElement>('input[type="file"]'); assert.ok(input);
@@ -292,7 +321,8 @@ it('refuses setup attachments before send callbacks, file readers and registrati
       const send = host.querySelector<HTMLButtonElement>('button[type="submit"]'); assert.ok(send); assert.equal(send.disabled, false);
       await act(async () => { send.click(); await Promise.resolve(); });
       assert.equal(sends, 0); assert.equal(registrations, 0); assert.equal(requests, 0); assert.equal(reads, 0); assert.equal(attachments, 0);
-      assert.ok(host.textContent?.includes('text only'));
+      assert.deepEqual(toast.mock.calls.map(([{ title }]) => title), ['Message not sent']);
+      assert.match(host.textContent ?? '', /Assistant setup commands accept text only/u);
     } finally { await act(async () => root?.unmount()); root = undefined; host.remove(); account.port.dispose(); }
   }
 });
@@ -314,7 +344,7 @@ it('shows one retryable failure after a lost chat response', async () => {
   assert.match(document.body.textContent ?? '', /Reply unavailable\./u);
   assert.equal(document.body.textContent?.includes('lost workflow proposal response'), false);
   assert.equal(calls, 1);
-  await act(async () => { [...document.querySelectorAll('button')].find(button => button.textContent === 'Retry')?.click(); });
+  await act(async () => { document.querySelector<HTMLButtonElement>('button[aria-label="Retry"]')?.click(); });
   assert.equal(calls, 2);
 });
 
@@ -332,7 +362,7 @@ it('offers no Retry for a recorded refusal the server marked not resendable, so 
   await act(async () => root?.render(createElement(ChatGptAccountContext.Provider, { value: account, children: createElement(TooltipProvider, { children: createElement(Harness) }) })));
   await act(async () => { current.onAction({ type: 'edit', value: 'check UCPath for 10000001' }); current.onAction({ type: 'send' }); });
   assert.match(document.body.textContent ?? '', /The assistant could not reply\./u);
-  assert.equal([...document.querySelectorAll('button')].some(button => button.textContent === 'Retry'), false);
+  assert.equal([...document.querySelectorAll('button')].some(button => [button.textContent, button.ariaLabel].includes('Retry')), false);
   assert.equal(calls, 1);
 });
 
@@ -401,7 +431,7 @@ it('shows a failed activity read as one notice, not "No activity today", and Ret
   const read = async () => { reads++; if (reads === 1) throw Error('activity raw failure'); return { rows: [] } as never; };
   const host = document.createElement('div'); document.body.append(host); root = createRoot(host);
   await act(async () => root?.render(createElement(AssistantServedActivity, { query: '', read })));
-  assert.match(host.textContent ?? '', /Couldn't load activity\./u);
+  assert.match(host.textContent ?? '', /Could not load activity/u);
   assert.equal(host.textContent?.includes('No activity today'), false);
   assert.equal(host.textContent?.includes('activity raw failure'), false);
   await act(async () => { [...host.querySelectorAll('button')].find(button => button.textContent === 'Retry')?.click(); });

@@ -2,7 +2,6 @@ import { GATE_PARK_WATCH_MS } from "./timeline.js";
 import { startStartupObservation } from "./startup-observation.js";
 import { createNotificationObserver } from "../../../runs/notifications/observation.js";
 import { createModelNotificationSourceReader } from "./notification-sources.js";
-import { NOTIFICATION_SOURCE_TABLES } from "../../../runs/projections/read-model/notification-view.js";
 import type { DashboardReadLanes } from "../../../storage/sqlite/dashboard-read-host.js";
 import { createNotificationHealthObserver, readNotificationHealth } from "./notification-health.js";
 import { RunRecordService } from "../../../runs/lifecycle/run-record-service.js";
@@ -81,6 +80,8 @@ export function composeTrustNotifications(input: NotificationInput,
     } });
   return { observer, inbox, backfillGapNotifier: createBackfillGapNotifier({ inbox }), gateParkNotifier: createGateParkNotifier({ inbox }), readParks: () => readGateParks(database, input.reader) };
 }
+
+export const NOTIFICATION_SOURCE_TABLES = Object.freeze(["runs", "deleted_runs", "run_failures", "run_receipts", "run_results", "notifications"] as const);
 
 export function startNotificationPolling(database: AuthorityDatabase, clock: Clock, observation: ReturnType<typeof createTrustNotifications>["observer"],
   pollList?: () => void) {

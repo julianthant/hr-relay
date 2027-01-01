@@ -3,7 +3,7 @@ import { createHash, randomUUID } from "node:crypto";
 import { PDFDocument } from "@cantoo/pdf-lib";
 import { expect, it, onTestFinished, vi } from "vitest";
 import { createAssistantReferenceTable } from "../../../src/backend/assistant/references.js";
-import { assistantProposalParts, createAssistantTypedProposals, type AssistantTypedProposalPorts } from "../../../src/backend/assistant/typed-proposals.js";
+import { assistantProposalParts, createAssistantTypedProposals, latestAssistantPdfBatch, type AssistantTypedProposalPorts } from "../../../src/backend/assistant/typed-proposals.js";
 import { AssistantAttachmentRecordSchema } from "../../../src/models/dashboard/assistant.js";
 import { OcrSourceUploadSchema } from "../../../src/models/ocr/review.js";
 import { assistantM1HistoryFixture } from "../../support/helpers/assistant-m1-history-fixture.js";
@@ -29,7 +29,7 @@ function fixture(operatorText = "Use Emergency Contact. Skip OnBase.") {
     pdfBatch: () => ({ attachments, operatorText }), pdfRoster });
   const tool = owner.plugin.tools.find(entry => entry.name === "propose_workflow_start");
   assert.ok(tool?.kind === "proposal");
-  const prepare = (entries: readonly string[]) => tool.prepare({ workflow: "emergency-contact", entries, dryRun: false }, {
+  const prepare = (entries: readonly string[], dryRun = false) => tool.prepare({ workflow: "emergency-contact", entries, dryRun }, {
     signal: new AbortController().signal, references, actorId: "local-operator", conversationId, operatorText,
     assertCurrent() {}, assertRetainedCurrent() {},
   });
@@ -92,4 +92,55 @@ it("shows roster names in the PDF review and sends only roster references to pla
     expect.objectContaining({ workbookReferences: references }), expect.objectContaining({ workbookReferences: references }),
   ]);
   expect(JSON.stringify(f.plan.mock.calls)).not.toContain(name);
+});
+
+it("describes the selected OnBase filing option in a PDF dry run without promising a filing", async () => {
+  const f = fixture("Use Emergency Contact. File to OnBase.");
+  await attachPdfs(f);
+  f.pdfRoster.mockReturnValue({ references: [{ entry: 1, libraryId: randomUUID(), sheetId: "people", expectedVersion: 3 }], names: ["Sample roster"] });
+  const draft = await f.prepare([f.first, f.second], true);
+  const rendered = JSON.stringify(assistantProposalParts(draft));
+  expect(rendered).toContain("OnBase filing selected. This dry run will not file to OnBase.");
+  expect(rendered).toContain("Reply yes to start all 2 dry runs");
+  expect(f.plan.mock.calls.map(([request]) => request)).toEqual([
+    expect.objectContaining({ dryRun: true }), expect.objectContaining({ dryRun: true }),
+  ]);
+});
+
+function chosenPdfs({ kept, marked }: Readonly<{ kept: boolean; marked: boolean }>) {
+  const storage = assistantM1HistoryFixture({ now: at, acceptedAt: at });
+  onTestFinished(() => storage.database.close());
+  const conversationId = storage.create();
+  const send = (names: readonly string[], leftOut: boolean) => {
+    const attachments = names.map(name => {
+      const id = randomUUID();
+      storage.history.stage({ id, conversationId, mediaType: "application/pdf", name, bytes: new TextEncoder().encode(name), now: at });
+      return id;
+    });
+    const attempt = storage.history.accept({ ...storage.input(conversationId), attachments, ...(leftOut && { attachmentsLeftOut: true as const }) });
+    assert.ok(attempt.state === "accepted");
+    return () => storage.history.settle(attempt, { delivery: "answered", usage: { state: "measured", callCount: 1, inputTokens: 4, outputTokens: 2, totalTokens: 6 } }, at);
+  };
+  const batchNames = () => {
+    const messages = storage.history.conversation(conversationId, at)?.messages ?? [];
+    const names = new Map(messages.flatMap(message => message.attachments.map(file => [file.id, file.name] as const)));
+    return latestAssistantPdfBatch(messages)?.attachments.map(id => names.get(id));
+  };
+  send(["earlier.pdf"], false)();
+  const settle = send(kept ? ["kept.pdf"] : [], marked);
+  const chosen = batchNames();
+  settle();
+  send([], false);
+  return { chosen, afterNextMessage: batchNames() };
+}
+
+it("chooses no PDF for a message that lost its only PDF, nor for the message after it", () => {
+  expect(chosenPdfs({ kept: false, marked: true })).toEqual({ chosen: undefined, afterNextMessage: undefined });
+});
+
+it.each([
+  { name: "a stored message without a mark uses the earlier PDF", kept: false, marked: false, pdfs: ["earlier.pdf"] },
+  { name: "a marked message uses only the PDF it kept", kept: true, marked: true, pdfs: ["kept.pdf"] },
+])("chooses the PDFs of a start: $name", ({ kept, marked, pdfs }) => {
+  expect(chosenPdfs({ kept, marked })).toEqual({ chosen: pdfs, afterNextMessage: pdfs });
 });

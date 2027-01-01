@@ -1,3 +1,9 @@
+import assert from "node:assert/strict";
+import type { AuthorityRepositories } from "../../../../src/backend/storage/sqlite/authority-repositories.js";
+import { TransactionOutcomeSchema } from "../../../../src/rules/write-safety/write-safety-primitives.js";
+import { taskImplFingerprint } from "../../../../src/workflow-kit/fingerprints.js";
+import { descriptorRuntimeNodes } from "../../../../src/workflow-kit/workflow.js";
+import { separationsDescriptor } from "../../helpers/registered-workflows.js";
 import { runSettlementColumns } from "../../../../src/backend/storage/sqlite/run-settlement-row.js";
 import { runRecordColumns } from "../../../../src/backend/storage/sqlite/run-record-row.js";
 import { createRunSearchIndex } from "../../../../src/backend/storage/sqlite/run-search-index.js";
@@ -29,6 +35,7 @@ import {
   COMPOSITION_SEPARATION_DATE,
   COMPOSITION_UCPATH_NAME,
   compositionQueuedRun,
+  SWEEP_NODE,
 } from "../../helpers/separations-composition-fixtures.js";
 
 
@@ -184,4 +191,30 @@ export function seedTerminalSeparationsResult(
   result: RunResultRecord = separationsRunResultRecord(run),
 ): void {
   seedSeparationsRunAuthority(database, path, run, result);
+}
+
+export function seedTerminationDependencies(repositories: Pick<AuthorityRepositories, "runCheckpoints">, run: RunRecord,
+  sweep: "matching" | "mismatching" | "omitted") {
+  const { envelope, claimGeneration } = run;
+  for (const node of descriptorRuntimeNodes(separationsDescriptor)) {
+    const id = String(node.id);
+    const base = { workflowId: envelope.workflow, itemId: envelope.itemId, nodeId: id, attempt: envelope.attempt,
+      claimGeneration, runId: envelope.runId, descriptorVersion: envelope.descriptorVersion, contractFingerprint: envelope.contractFingerprint,
+      provenance: [], writtenAt: run.createdAt };
+    if (node.kind === "task" && (id === "approval" || id === "termination-type" || id === "employment" || id === "dates")) {
+      repositories.runCheckpoints.insert({ ...base, implFingerprint: taskImplFingerprint(node.uses),
+        output: { schemaHash: deriveSchemaHash(node.uses.output, "output"), value: COMPOSITION_SCOPE_OUTPUTS[id] } });
+    }
+    if (node.kind !== "transaction" || id !== SWEEP_NODE || sweep === "omitted") continue;
+    const sweepResult = CURRENT_SEPARATIONS_RESULT.pendingSweep;
+    assert.ok("proof" in sweepResult);
+    const { proof } = sweepResult;
+    repositories.runCheckpoints.insert({ ...base, implFingerprint: taskImplFingerprint(node.commit.uses),
+      output: { schemaHash: deriveSchemaHash(TransactionOutcomeSchema, "output"), value: TransactionOutcomeSchema.parse({
+        disposition: "committed", proofSource: "normal-output", confirmedAt: run.createdAt,
+        proof: { schemaHash: deriveSchemaHash(node.commit.uses.writeSafety.completion.proofSchema, "output"), value: proof },
+        output: { schemaHash: sweep === "mismatching" ? "a".repeat(64) : deriveSchemaHash(node.commit.uses.output, "output"),
+          value: { cleared: proof } },
+      }) } });
+  }
 }

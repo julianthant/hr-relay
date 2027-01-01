@@ -6,7 +6,6 @@ import { type AssistantModelPreferenceCommandRequestSchema, type commandAssistan
 import type { IdFactory } from "../../../rules/identity/identifiers.js";
 import type { PreflightAdmission } from "../../../rules/preflight/preflight-admission.js";
 import type { Clock } from "../../../rules/time/clock.js";
-import type { IntakeParser } from "../../../workflow-kit/intake-parser.js";
 import type { AuthorityRepositories } from "../../storage/sqlite/authority-repositories.js";
 import { withCanonicalRunCommandScope } from "../../storage/sqlite/command-record-row.js";
 import type { executeFailureResolution } from "../lifecycle/failure-resolution.js";
@@ -14,19 +13,19 @@ import { reviseOcrReview } from "../lifecycle/ocr-review-authority.js";
 import { runTarget, type TargetReference } from "../lifecycle/run-fan-out.js";
 import { lifecycleCommandId, type RunRecordService } from "../lifecycle/run-record-service.js";
 import type { NotificationInbox } from "../notifications/inbox.js";
-import { applied, applyAdministrative, rollbackSettings, bulkChildFailure, commandRefusal, commandTime, type CommandApplication } from "./command-application.js";
+import { applied, applyAdministrative, rollbackSettings, failedStart, unexpectedStartFailure, bulkChildFailure,
+  commandRefusal, commandTime, type CommandApplication } from "./command-application.js";
 import { CommandRefusal, conflict, reject } from "./command-refusal.js";
 import { isAdmittedUnsettled, replay } from "./command-replay.js";
 import { executeResolveGate } from "./gate-command.js";
-import { executeIntake, type IntakeProjectionResolver } from "./intake-commands.js";
 import { executeNotification, notificationCommandReceipt } from "./notification-commands.js";
-import { pauseApplication, lifecycleRun, editableReview, reviewRefusalText, requireRun, requireStoredRunWorkflow, type WorkflowDescriptorResolver } from "./run-command-context.js";
+import { pauseApplication, lifecycleRun, editableReview, reviewRefusalText, requireRun, requireStoredRunContract, requireStoredRunWorkflow, type WorkflowDescriptorResolver } from "./run-command-context.js";
 import { executeBump, executeCancel, executeDelete, executePauseResume, executeRetry } from "./run-lifecycle-commands.js";
 import { executePresentation } from "./run-rename-command.js";
 import { executeSettings, executeSettingsCommand, type SettingsApplicationExecutor, type SettingsCommitted } from "./settings-command.js";
 import { executeStartRun, startPreparation, refusePreflight, type RunConfigIdentity } from "./start-command.js";
 import { executeWorkerPoolCommand, type WorkerPoolRuntimeAdoption, workerPoolSerializationKey } from "./worker-pool-commands.js";
-import { executeWriteResolution, type WriteResolutionExecutor } from "./write-resolution-command.js";
+import { executeWriteResolution, validateRecheckNumber, type WriteResolutionExecutor } from "./write-resolution-command.js";
 import type { z } from "zod";
 import { createSerialization, type Serialize } from "./command-serialization.js";
 import { assistantManifest, availability, executePreference } from "./command-assistant.js";
@@ -38,6 +37,7 @@ export interface CommandAuthority {
 }
 
 export interface CommandKernelDependencies {
+  readonly inquiryReceipt?: import("../../systems/servicenow/driver-declaration.js").InquiryReceiptReader;
   readonly ensureReceipt?: (runId: string) => unknown;
   readonly workbookRows?: Readonly<{
     resolve(repositories: AuthorityRepositories, command: Extract<CommandRequest, { type: "resolve-workbook-row" }>): unknown;
@@ -57,8 +57,6 @@ export interface CommandKernelDependencies {
   readonly readableDescriptors?: WorkflowDescriptorResolver;
   readonly writeResolution: WriteResolutionExecutor;
   readonly workerRuntime: WorkerPoolRuntimeAdoption;
-  readonly intakeParser: IntakeParser;
-  readonly intakeProjections: IntakeProjectionResolver;
   readonly configIdentity: RunConfigIdentity;
   readonly settings?: SettingsApplicationExecutor;
   readonly settingsCommitted?: SettingsCommitted;
@@ -89,7 +87,7 @@ function resolveWorkbook(dependencies: CommandKernelDependencies, repositories: 
   switch (request.type) {
     case "resolve-workbook-reference-row": {
       if (dependencies.workbookRows?.resolveReference === undefined) return reject(request, "capability-unavailable", "Workbook reference row choices are unavailable.");
-      requireStoredRunWorkflow(dependencies, request, requireRun(repositories, request, request.target.runId));
+      requireStoredRunContract(dependencies, request, requireRun(repositories, request, request.target.runId));
       const result = dependencies.workbookRows.resolveReference(repositories, request, now);
       if ("state" in result) return applied(request, [{ family: "gate", runId: request.target.runId, gateId: request.target.gateId }, runTarget(request.target.runId)], []);
       return executeResolveGate(dependencies, repositories, {
@@ -124,7 +122,7 @@ function dispatchRun(dependencies: CommandKernelDependencies, repositories: Auth
     case "recheck-write":
     case "resolve-write-absent":
     case "fail-read-back":
-      return executeWriteResolution(dependencies, repositories, request, { now, auditId });
+      return executeWriteResolution(dependencies, repositories, request, { now, auditId, receipt: dependencies.ensureReceipt, auditFor: cancelledAnswerAudit });
   }
   throw new Error("command dispatch fell through an exhaustive family/action switch");
 }
@@ -175,9 +173,7 @@ function dispatchOperator(dependencies: CommandKernelDependencies, repositories:
     case "run": return dispatchRun(dependencies, repositories, request, time);
     case "notification":
       return executeNotification(repositories, request, now);
-    case "intake":
-      if (request.type === "enqueue-intake-manifest") requireAdmission(repositories, request);
-      return executeIntake(dependencies, repositories, request, now);
+    case "intake": return reject(request, "capability-unavailable", "Spreadsheet intake is no longer available");
     case "settings":
       return executeSettings(dependencies, repositories, request);
   }
@@ -192,6 +188,7 @@ const admitCommand = (dependencies: CommandKernelDependencies, request: CommandR
       || repositories.assistantAuthorization.actionByCommand(request.commandId) !== undefined)) {
       reject(request, "invalid-state", "assistant-preference-operator-only");
     }
+    if (request.family === "run" && request.type === "recheck-write") validateRecheckNumber(repositories, request);
     repositories.commands.assertIdentity(request, parentCommandId);
     repositories.commands.insert(request, parentCommandId);
     if (repositories.commandAudits.findByCommand(request.commandId) === undefined) return undefined;
@@ -210,9 +207,8 @@ const failCommand = (dependencies: CommandKernelDependencies, error: unknown, re
     throw error;
   }
   try {
-    settleUnsettled(dependencies, request, refusal ?? (parentCommandId === undefined ? undefined
-      : bulkChildFailure(request)),
-    parentCommandId);
+    const outcome = refusal ?? unexpectedStartFailure(request, error);
+    settleUnsettled(dependencies, request, outcome ?? (parentCommandId === undefined ? undefined : bulkChildFailure(request)), parentCommandId);
   } catch (settlementError) {
     throw new AggregateError([error, settlementError], `command ${request.commandId} failed and its outcome could not be recorded`, { cause: settlementError });
   }
@@ -242,6 +238,7 @@ const applyCommand = (dependencies: CommandKernelDependencies, request: CommandR
         completedAt: now,
         versionChanges: application.versionChanges,
         affectedDependencyIds: application.affectedDependencyIds,
+        ...(application.cancelledSave === undefined ? {} : { cancelledSave: application.cancelledSave }),
         ...(application.writeResolution === undefined ? {} : {writeResolution:application.writeResolution}),
       });
       preferenceCurrent?.();
@@ -292,6 +289,16 @@ const settleUnsettled = (dependencies: CommandKernelDependencies, request: Comma
     }
   });
 };
+
+export function refuseInterruptedStarts(repositories: AuthorityRepositories, clock: Clock) {
+  for (const request of repositories.commands.listStarts("admitted")) {
+    if (!isAdmittedUnsettled(repositories, request)) continue;
+    repositories.commandAudits.insert({
+      auditId: lifecycleCommandId("interrupted-start", request.commandId), request, result: failedStart(request.commandId),
+      completedAt: clock.now().toISOString(), versionChanges: [], affectedDependencyIds: [],
+    });
+  }
+}
 
 function startCommands(dependencies: CommandKernelDependencies, withCommandSerialization: Serialize): Pick<CommandKernel, "executeStart"> {
   return {
@@ -378,4 +385,8 @@ export function createCommandKernel(dependencies: CommandKernelDependencies): Co
       (request, parent, current) => executeSync(dependencies, request, parent, current)),
     ...workerCommands(dependencies, serialize),
   });
+}
+
+export function cancelledAnswerAudit(repositories: AuthorityRepositories, commandId: string) {
+  return repositories.commandAudits.findByCommand(commandId);
 }

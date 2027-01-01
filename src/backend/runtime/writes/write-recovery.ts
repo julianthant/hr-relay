@@ -9,16 +9,17 @@ import { ParkedWriteCheckResultSchema, type ParkedWriteCheckTarget, type ParkedW
 import { WorkerControlRefusal } from "../../../models/run/worker-control.js";
 import type { ParkedWriteCheckAcknowledgement } from "../../../rules/commands/commands.js";
 import { sha256Hex } from "../../../rules/validation/sha256.js";
-import { isFailedReadBack } from "../../../rules/write-safety/write-authority-reason.js";
-import { descriptorRuntimeNodes, type AnyWorkflowDescriptor } from "../../../workflow-kit/workflow.js";
+import { confirmsSavedWrite, isRunningParkedCheck, savedAnswerFenceRefusal } from "../../../rules/write-safety/parked-resolution.js";
+import type { AnyWorkflowDescriptor } from "../../../workflow-kit/workflow.js";
 import { canonicalJsonStringify, JsonValueSchema } from "../../../rules/validation/canonical-json.js";
 import type { IdFactory } from "../../../rules/identity/identifiers.js";
-import { PositiveIntSchema } from "../../../rules/identity/ids.js";
+import { NodeIdSchema, PositiveIntSchema } from "../../../rules/identity/ids.js";
 import { deriveSchemaHash } from "../../../models/validation/schema-bound-value.js";
 import { WriteIntentRecordSchema } from "../../../rules/write-safety/write-safety.js";
 import type { AuthorityRepositories } from "../../storage/sqlite/authority-repositories.js";
 import { taskImplFingerprint } from "../../../workflow-kit/fingerprints.js";
 import { rejectCommandRequest } from "../../runs/commands/command-refusal.js";
+import { MARK_READ_BACK_FAILED, savedRecordSystem } from "../../runs/decisions/decision-catalog.js";
 import { lifecycleCommandId, type RunContinuationPort } from "../../runs/lifecycle/run-record-service.js";
 import type { WriteResolutionContext, WriteResolutionExecutor } from "../../runs/commands/write-resolution-command.js";
 import type { WorkflowDescriptorResolver } from "../../runs/commands/run-command-context.js";
@@ -28,10 +29,12 @@ import type { RunConfigFingerprintBinding } from "../workers/worker-sessions.js"
 
 import {
   requireParkedWriteCheckTarget,
-  requireWriteResolutionBinding,
+  evaluateWriteResolutionBinding,
   type TransactionRuntimeNode,
+  type WriteBindingCheck,
   type WriteBindingRepositories,
   type WriteResolutionArm,
+  type WriteResolutionBinding,
 } from "./write-resolution-binding.js";
 
 export { requireParkedWriteCheckTarget };
@@ -148,24 +151,59 @@ export interface WriteResolutionDependencies {
   readonly hooks?: WriteSequencerHooks;
 }
 
+const CHANGED_WORKFLOW_CHECKS: readonly WriteBindingCheck[] = ["descriptor-version", "transaction-node", "canonical-input"];
+
+function markFailedStep(taskId: string): string {
+  return `The write remains parked. Check ${savedRecordSystem(taskId)}, then choose ${MARK_READ_BACK_FAILED.label}.`;
+}
+
+function refuseMovedTarget({ command, intent }: WriteResolutionContext, binding: Extract<WriteResolutionBinding, { state: "incompatible" }>): never {
+  const nextStep = markFailedStep(intent.taskId);
+  if (binding.checks.some(check => check.rederiveFailure?.unprovedGate !== undefined)) {
+    return rejectCommandRequest(command, "invalid-state",
+      `Relay cannot prove what the review step of this run decided, so it cannot use this answer. ${nextStep}`);
+  }
+  if (binding.storedContractFingerprint !== binding.currentContractFingerprint && CHANGED_WORKFLOW_CHECKS.includes(binding.moved)) {
+    return rejectCommandRequest(command, "invalid-state",
+      `This workflow changed in a Relay update after the save, so Relay cannot use this answer. ${nextStep}`);
+  }
+  throw new Error(binding.message);
+}
+
 function requireResolutionTarget(
   deps: WriteResolutionDependencies,
   repositories: WriteBindingRepositories,
   context: WriteResolutionContext,
   arm: WriteResolutionArm,
-): Readonly<{ descriptor: AnyWorkflowDescriptor; node: TransactionRuntimeNode }> {
+): Readonly<{ descriptor: AnyWorkflowDescriptor; node: TransactionRuntimeNode; sameBuild: boolean }> {
   const descriptor = deps.descriptors.resolve(context.run.envelope.workflow);
   if (descriptor === undefined) {
     throw new Error(`workflow ${context.run.envelope.workflow} is not registered; the parked write cannot resolve`);
   }
-  const { node } = requireWriteResolutionBinding({
+  const binding = evaluateWriteResolutionBinding({
     arm,
     descriptor,
     run: context.run,
     intent: context.intent,
     repositories,
   });
-  return Object.freeze({ descriptor, node });
+  const { command } = context;
+  if (context.run.lifecycle.state === "terminal" && binding.state !== "identical") {
+    rejectCommandRequest(command, "policy-refused", "This save belongs to an earlier Relay build.");
+  }
+  if (binding.state === "incompatible") return refuseMovedTarget(context, binding);
+  const { node } = binding;
+  if (command.type === "recheck-write") {
+    const completion = node.commit.uses.writeSafety.completion;
+    const acceptsId = completion.kind !== "receipt" && completion.verify.taskId === "ucpath/verify-termination";
+    if (command.payload.transactionId !== undefined && !acceptsId) {
+      rejectCommandRequest(command, "invalid-value", "This write does not support checking one transaction ID");
+    }
+    if (command.payload.operatorConfirmedSaved === true && command.payload.transactionId === undefined && acceptsId) {
+      rejectCommandRequest(command, "invalid-value", "Enter the transaction number to confirm this save");
+    }
+  }
+  return Object.freeze({ descriptor, node, sameBuild: binding.state === "identical" });
 }
 
 function requireResolvableIntent(context: WriteResolutionContext): void {
@@ -177,18 +215,26 @@ function requireResolvableIntent(context: WriteResolutionContext): void {
   }
 }
 
-function requestResolution(deps: WriteResolutionDependencies, repositories: AuthorityRepositories, context: WriteResolutionContext, node: TransactionRuntimeNode) {
+function requestResolution(deps: WriteResolutionDependencies, repositories: AuthorityRepositories, context: WriteResolutionContext, nodeId: string) {
   const intent = context.intent;
   if (intent.status !== "parked") throw new Error("parked-write-resolution-required");
   const transactionId = context.command.type === "recheck-write" ? context.command.payload.transactionId : undefined;
   const recheck = {
-    nodeId: String(node.id), commandId: context.command.commandId, auditId: context.auditId,
+    nodeId, commandId: context.command.commandId, auditId: context.auditId,
     expectedRunVersion: context.run.version, requestedAt: context.now,
     ...(transactionId === undefined ? {} : { transactionId })
   };
   const requested = WriteIntentRecordSchema.parse({ ...intent, recheck, version: intent.version + 1, updatedAt: context.now });
+  if (context.run.lifecycle.state === "terminal") {
+    if (context.run.lifecycle.outcome !== "cancelled" || context.command.type === "fail-read-back") throw new Error("cancelled-save-required");
+    const outcome = { run: context.run, intent: requested };
+    return { outcome, applyAfterAudit: () => outcome };
+  }
+  const { cancelRequested: _stop, cancelSummary: _summary, ...resumingWrite } = context.run;
+  const { pause } = resumingWrite;
   const run = RunRecordSchema.parse({
-    ...context.run, envelope: { ...context.run.envelope, startAt: node.id },
+    ...resumingWrite, envelope: { ...resumingWrite.envelope, startAt: nodeId },
+    ...(pause?.state === "requested" ? { pause: { ...pause, state: "paused", pausedAt: context.now } } : {}),
     lifecycle: { state: "queued" }, version: context.run.version + 1, updatedAt: context.now
   });
   return {
@@ -199,7 +245,7 @@ function requestResolution(deps: WriteResolutionDependencies, repositories: Auth
       });
       const actual = deps.continuation.transition({
         commandId: lifecycleCommandId("write-recheck", context.command.commandId),
-        runId: run.envelope.runId, expectedVersion: context.run.version, lifecycle: { state: "queued" }, startAt: node.id,
+        runId: run.envelope.runId, expectedVersion: context.run.version, lifecycle: { state: "queued" }, startAt: nodeId,
         writeResolution: {
           kind: "recheck", commandId: context.command.commandId, writeIntentId: intent.writeIntentId,
           generation: intent.generation, writeAttemptId: intent.currentAttemptId, bindingProofDigest: intent.bindingProofDigest
@@ -212,36 +258,38 @@ function requestResolution(deps: WriteResolutionDependencies, repositories: Auth
   };
 }
 
+function waitingSaveNode(repositories: AuthorityRepositories, { command, intent, run, now }: WriteResolutionContext): string {
+  const { runId, traceId, workflow, itemId, attempt, dryRun } = run.envelope;
+  const refuse = () => rejectCommandRequest(command, "invalid-state", "This save is not waiting for an answer.");
+  if (intent.status !== "parked") return refuse();
+  const node = NodeIdSchema.safeParse(intent.bindingProof.afterPrepareSpanPath.slice(traceId.length + 1, -"/prepare".length));
+  if (repositories.writeAttempts.get(intent.currentAttemptId)?.outcome.state !== "parked" || dryRun || !node.success
+    || intent.workflowId !== workflow || intent.itemId !== itemId || intent.runAttempt !== attempt
+    || intent.bindingProof.afterPrepareSpanPath !== `${traceId}/${node.data}/prepare`) return refuse();
+  if (command.source.startsWith("assistant")) rejectCommandRequest(command, "policy-refused", "Only you can mark a run as failed.");
+  if (repositories.commands.listUnsettledParkedChecks(runId).some(check => isRunningParkedCheck(check, intent.currentAttemptId, now))) {
+    rejectCommandRequest(command, "invalid-state", "A check is still running. Try again when it ends.");
+  }
+  return node.data;
+}
+
 export function createWriteResolutionExecutor(deps: WriteResolutionDependencies): WriteResolutionExecutor {
   return Object.freeze({
     recheck(repositories: AuthorityRepositories, context: WriteResolutionContext) {
       if (context.command.type === "fail-read-back") {
-        const { command, intent, run } = context;
-        if (intent.status !== "parked") throw new Error("parked-write-resolution-required");
-        const attempt = repositories.writeAttempts.get(intent.currentAttemptId);
-        if (attempt?.outcome.state !== "parked" || !isFailedReadBack(attempt.outcome.authorityReason.code)) {
-          rejectCommandRequest(command, "invalid-state", "The parked write has no failed read-back to close.");
-        }
-        const descriptor = deps.descriptors.resolve(run.envelope.workflow);
-        if (descriptor === undefined || descriptor.version !== run.envelope.descriptorVersion
-          || descriptor.contractFingerprint !== run.envelope.contractFingerprint) {
-          rejectCommandRequest(command, "capability-unavailable", "The workflow for this read-back failure is unavailable.");
-        }
-        const node = descriptorRuntimeNodes(descriptor).find((candidate): candidate is TransactionRuntimeNode =>
-          candidate.kind === "transaction" && candidate.commit.uses.id === intent.taskId
-          && intent.bindingProof.afterPrepareSpanPath === `${run.envelope.traceId}/${candidate.id}/prepare`);
-        if (node === undefined) rejectCommandRequest(command, "capability-unavailable", "The original write step is unavailable.");
-        return requestResolution(deps, repositories, context, node);
+        return requestResolution(deps, repositories, context, waitingSaveNode(repositories, context));
       }
       if (context.command.type !== "recheck-write") throw new Error("write-recheck-command-required");
       requireResolvableIntent(context);
       const { node } = requireResolutionTarget(deps, repositories, context, "recheck");
-      const completion = node.commit.uses.writeSafety.completion;
-      if (context.command.payload.transactionId !== undefined
-        && (completion.kind === "receipt" || completion.verify.taskId !== "ucpath/verify-termination")) {
-        rejectCommandRequest(context.command, "invalid-value", "This write does not support checking one transaction ID");
+      if (context.run.lifecycle.state === "terminal" && context.intent.status === "parked") {
+        const refusal = savedAnswerFenceRefusal({ writeSafety: node.commit.uses.writeSafety, intent: context.intent,
+          probePolicy: node.probePolicy, sourceBound: context.run.envelope.sourceBound !== undefined });
+        if (confirmsSavedWrite(context.command) && refusal !== undefined) {
+          rejectCommandRequest(context.command, "policy-refused", refusal);
+        }
       }
-      return requestResolution(deps, repositories, context, node);
+      return requestResolution(deps, repositories, context, String(node.id));
     },
 
     resolveAbsent(repositories: AuthorityRepositories, context: WriteResolutionContext) {
@@ -252,8 +300,19 @@ export function createWriteResolutionExecutor(deps: WriteResolutionDependencies)
       if (context.intent.status !== "parked" || context.command.payload.occurrenceKeyDigest !== context.intent.idempotencyKeyDigest) {
         rejectCommandRequest(context.command, "invalid-state", "Resolution must attest the exact new write occurrence");
       }
-      const { node } = requireResolutionTarget(deps, repositories, context, "operator-confirmed-absent");
-      return requestResolution(deps, repositories, context, node);
+      const { node, sameBuild } = requireResolutionTarget(deps, repositories, context, "operator-confirmed-absent");
+      if (context.run.lifecycle.state === "terminal" && node.onAbsence === "stay-parked") {
+        rejectCommandRequest(context.command, "policy-refused", "Relay cannot confirm absence for this save. Check the system by hand.");
+      }
+      const policy = node.commit.uses.writeSafety.idempotency.recoveryAbsence;
+      if (policy.kind === "unprovable") {
+        const { taskId } = context.intent;
+        const nextStep = sameBuild
+          ? `The write remains parked. If the record is in ${savedRecordSystem(taskId)}, answer Saved. Otherwise choose ${MARK_READ_BACK_FAILED.label}.`
+          : markFailedStep(taskId);
+        rejectCommandRequest(context.command, "policy-refused", `${policy.reason} ${nextStep}`);
+      }
+      return requestResolution(deps, repositories, context, String(node.id));
     },
   });
 }

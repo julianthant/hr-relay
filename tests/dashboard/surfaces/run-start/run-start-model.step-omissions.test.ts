@@ -72,6 +72,16 @@ describe("a complete draft reads as the facts the declared schema produces", () 
   });
 });
 
+describe("a typed date with a year below 1000", () => {
+  it.each(["us-date", "iso-date"] as const)("is refused on its own %s field", (kind) => {
+    const form = StepOmissionFormSchema.parse({ fields: [{ key: "day", label: "Day", kind }] });
+    const fold = foldStepOmissionFacts(form, { day: "08/03/0020" });
+    assert.equal(fold.state, "invalid");
+    if (fold.state !== "invalid") return;
+    assert.deepEqual(Object.keys(fold.errors), ["day"]);
+  });
+});
+
 describe("every kind's refusal is the declared schema's own", () => {
   const cases: readonly (readonly [string, string, string | boolean])[] = [
     ["note", "an empty text field", "   "],

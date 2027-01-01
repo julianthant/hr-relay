@@ -22,7 +22,7 @@ import { RunRecordSchema } from "../../../../src/models/run/record.js";
 import { FingerprintSchema } from "../../../../src/rules/identity/ids.js";
 import { manualClock } from "../../../../src/rules/time/clock.js";
 import { workflowDefinitionRegistry } from "../../../../src/workflow-kit/validation/workflow-module-audit.js";
-import { projectRunTimeline, workflowDefinitionOf, type AnyWorkflowDefinition } from "../../../../src/workflow-kit/workflow-definition.js";
+import { projectRunTimeline, referenceStageSource, workflowDefinitionOf, type AnyWorkflowDefinition } from "../../../../src/workflow-kit/workflow-definition.js";
 import { workflowProjections } from "../../../../src/workflow-kit/workflow.js";
 import { personLookupWorkflow } from "../../../../src/workflows/person-lookup/workflow.js";
 import { explorerQueryDeps, readFixtureExplorer } from "../../../support/fixtures/explorer-seams.js";
@@ -80,6 +80,8 @@ describe("workflow definition registry conformance", () => {
         label: group.label,
         nodes: group.nodes.map(({ id }) => String(id)),
       })), String(descriptor.id)).toEqual(expectedGroups);
+      expect(projectRunTimeline(descriptor).flatMap(step => step.nodes.map(node => node.id)), String(descriptor.id))
+        .toEqual(descriptor.nodes.map(({ id }) => id));
       expect(descriptor.nodes.map(({ id }) => String(id)).toSorted(), String(descriptor.id))
         .toEqual(expectedTaskIds.toSorted());
       expect([...new Set(workflowProjections(descriptor).steps.map(({ nodeId }) => String(nodeId)))]
@@ -147,6 +149,22 @@ describe("workflow definition registry conformance", () => {
           authority: world.authority,
           descriptors: { resolve: (workflowId) => workflowId === id ? descriptor : undefined },
         }, uuidOf(seed));
+        const positions = new Map(descriptor.nodes.map((node, index) => [String(node.id), index]));
+        const expectedMembers = (category: ReturnType<typeof projectRunTimeline>[number]) => {
+          const visible = category.nodes.filter(node => referenceComparisonForGate(node.id) === undefined)
+            .toSorted((a, b) => (positions.get(a.id) ?? Infinity) - (positions.get(b.id) ?? Infinity));
+          const checks = visible.filter(node => category.referenceCheck?.nodeIds.includes(node.id));
+          const start = visible.findIndex(node => node.id === checks[0]?.id);
+          const combine = checks.length > 1 && checks.every((node, index) => node.id === visible[start + index]?.id);
+          return visible.flatMap(node => {
+            if (category.referenceCheck?.nodeIds.includes(node.id) !== true) return [{ label: node.label, nodeIds: [node.id] }];
+            if (combine) return node.id === checks[0]?.id
+              ? [{ label: category.referenceCheck.label, nodeIds: checks.map(check => check.id) }] : [];
+            const source = referenceStageSource(node.id);
+            const named = source === undefined ? undefined : category.nodes.find(item => item.id === source)?.label;
+            return [{ label: `${category.referenceCheck.label}: ${named ?? category.label}`, nodeIds: [node.id] }];
+          });
+        };
         expect(detail.timeline.steps?.map(step => ({
           key: step.key,
           label: step.label,
@@ -154,11 +172,7 @@ describe("workflow definition registry conformance", () => {
         })), id).toEqual(projectRunTimeline(descriptor.timeline).map(({ key, label, nodes, referenceCheck }) => ({
           key,
           label,
-          members: nodes.flatMap(node => {
-            if (referenceComparisonForGate(node.id) !== undefined) return [];
-            if (referenceCheck?.nodeIds.includes(node.id)) return node.id === referenceCheck.nodeIds[0] ? [referenceCheck] : [];
-            return [{ label: node.label, nodeIds: [node.id] }];
-          }),
+          members: expectedMembers({ ...(key === undefined ? {} : { key }), label, nodes, ...(referenceCheck === undefined ? {} : { referenceCheck }) }),
         })));
       }
     } finally {

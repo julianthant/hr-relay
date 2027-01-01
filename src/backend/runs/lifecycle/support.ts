@@ -1,4 +1,3 @@
-// Use a namespaced SHA-256 seed in a UUID v5 shape; this is deterministic identity, not a random UUID.
 import { createHash } from "node:crypto";
 import { NodeIdSchema, TraceIdSchema } from "../../../rules/identity/ids.js";
 
@@ -18,17 +17,15 @@ export function errorText(error: unknown): string {
   return error instanceof Error ? error.message : String(error);
 }
 
-
 export function nodeIdOfTaskSpanPath(spanPath: string): string | undefined {
   const segments = spanPath.split("/");
   const segment = segments.at(-1);
-  if (segments.length === 3 && /^(?:probe|prepare|commit|verify)(?:#\d+)?$/u.test(segment ?? "")) {
+  if (segments.length === 3 && /^(?:probe|reuse-probe|prepare|commit|verify)(?:#\d+)?$/u.test(segment ?? "")) {
     return TraceIdSchema.safeParse(segments[0]).success && NodeIdSchema.safeParse(segments[1]).success ? segments[1] : undefined;
   }
   return segment?.includes("#") === true ? segment.slice(0, segment.lastIndexOf("#")) : undefined;
 }
 
-// Malformed browser span identities refuse; silently losing a live-session card would misreport ownership.
 export function browserSessionOfSpanPath(
   spanPath: string,
   declaredSystem?: string,

@@ -3,6 +3,7 @@ import { createReadModel } from "../../../../../src/backend/storage/sqlite/read-
 import { notificationReadsOnModel } from "../../../../../src/backend/app/composition/dashboard/notification-sources.js";
 import { ERROR_CATALOG } from "../../../../../src/models/failures/error-catalog.js";
 import assert from "node:assert/strict";
+import { request } from "node:http";
 import { Hono } from "hono";
 import { afterAll, afterEach, it, vi } from "vitest";
 import { z } from "zod";
@@ -11,11 +12,11 @@ import { createComposedDashboardReadHost } from "../../../../../src/backend/app/
 import { RunRecordService } from "../../../../../src/backend/runs/lifecycle/run-record-service.js";
 import { createNotificationInbox } from "../../../../../src/backend/runs/notifications/inbox.js";
 import { createNotificationObserver } from "../../../../../src/backend/runs/notifications/observation.js";
+import { DashboardClientDisconnectedError, startDashboardHttpServer } from "../../../../../src/backend/transports/http/http-server.js";
 import type { DashboardApp } from "../../../../../src/backend/transports/http/routes/api-types.js";
 import { registerNotificationRoutes } from "../../../../../src/backend/transports/http/routes/notifications.js";
 import { NotificationWireSchema } from "../../../../../src/models/dashboard/notification-wire.js";
 import { NotificationTargetSchema } from "../../../../../src/models/notifications/notification-target.js";
-import { NotificationCollectionTargetSchema } from "../../../../../src/models/notifications/notifications.js";
 import { ActorIdSchema } from "../../../../../src/rules/identity/ids.js";
 import { createProfileFixtureSet, findProfileFixtureAdmission } from "../../../../support/helpers/admission-fixture.js";
 import { DAY, uuidOf } from "../../../../support/helpers/backend/dashboard-harness.js";
@@ -26,51 +27,16 @@ import { disposeHttpRouteHarness, harness } from "../../../../support/helpers/ba
 
 afterEach(disposeHttpRouteHarness);
 
-const collectionPath = "/api/v1/notifications/collection";
 const notificationReads = {
   snapshot: () => [],
   status: () => ({ state: "ready" as const, pending: 0 }),
   target: () => { throw new Error("unexpected notification target read"); },
 };
 
-it("returns an unavailable error when notification collection support is absent", async () => {
+it("leaves the notification collection route unregistered", async () => {
   const { app } = await harness({ notifications: () => notificationReads });
-  const response = await app.request(`${collectionPath}?operation=read`);
-
-  assert.equal(response.status, 409);
-  assert.deepEqual(await response.json(), {
-    state: "error", code: "SECTION_UNAVAILABLE", message: "Notification collection is unavailable", retryable: false,
-  });
+  assert.equal((await app.request("/api/v1/notifications/collection?operation=read")).status, 404);
 });
-
-it("refuses an invalid collection operation before querying notification authority", async () => {
-  const { app, database } = await harness({
-    notifications: database => ({
-      ...notificationReads,
-      collection: (actor, operation) => database.withAuthorityReadSnapshot(() => database.authority.notifications.collection(actor, operation)),
-    }),
-  });
-  const authorityRead = vi.spyOn(database, "withAuthorityReadSnapshot");
-  const response = await app.request(`${collectionPath}?operation=invalid`);
-
-  assert.equal(response.status, 400);
-  const { state, code, retryable } = WireErrorSchema.parse(await response.json());
-  assert.deepEqual({ state, code, retryable }, { state: "error", code: "SCHEMA_INVALID", retryable: false });
-  assert.equal(authorityRead.mock.calls.length, 0);
-});
-
-it.each(["operation=read&operation=unread", "operation=read&extra=true"])(
-  "refuses ambiguous collection query %s before querying notification authority", async query => {
-    const collection = vi.fn(() => { throw new Error("unexpected collection read"); });
-    const { app } = await harness({ notifications: () => ({ ...notificationReads, collection }) });
-    const response = await app.request(`${collectionPath}?${query}`);
-
-    assert.equal(response.status, 400);
-    const { state, code, retryable } = WireErrorSchema.parse(await response.json());
-    assert.deepEqual({ state, code, retryable }, { state: "error", code: "SCHEMA_INVALID", retryable: false });
-    assert.equal(collection.mock.calls.length, 0);
-  },
-);
 
 const profiles = createProfileFixtureSet();
 afterAll(() => profiles.close());
@@ -92,7 +58,7 @@ it("serves notification reads and stream refreshes on a lane with the main read 
   try {
     const readLanes = { ...lanes, read: vi.fn(() => { throw new Error("unexpected navigation read"); }) };
     const routes = composeNotificationRoutes({ database, clock, lifecycle, descriptors: { resolve: () => personLookupDescriptor },
-      assertCurrent: () => undefined, notificationObserver: observer,
+      notificationObserver: observer,
       notificationTarget: createHistoryNotificationTarget(database, lifecycle, { resolve: () => personLookupDescriptor }), readLanes });
     await inbox.publish({ kind: "storage-degraded", concern: "backup", state: "failed", diagnosticFingerprint: "1".repeat(64) });
     const app: DashboardApp = new Hono();
@@ -111,7 +77,6 @@ it("serves notification reads and stream refreshes on a lane with the main read 
       const row = rows[0];
       assert.ok(row?.kind === "notification");
       assert.deepEqual(row.context, { state: "storage", concern: "backup" });
-      NotificationCollectionTargetSchema.parse(await read(`${collectionPath}?operation=read`));
       NotificationTargetSchema.parse(await read(`/api/v1/notifications/${row.notificationId}/target`));
       assert.deepEqual(await routes.streamList.read(), rows);
       const changed = vi.fn();
@@ -131,15 +96,15 @@ it("serves observation status only through the dashboard stream", async () => {
   assert.equal((await app.request("/api/v1/notifications/status")).status, 404);
 });
 
-it.each(["/api/v1/notifications", `${collectionPath}?operation=read`, `/api/v1/notifications/${uuidOf(1)}/target`])(
+it.each(["/api/v1/notifications", `/api/v1/notifications/${uuidOf(1)}/target`])(
   "returns a retryable model error when rebuilding exceeds the deadline on %s", async path => {
     const deadline = new AbortController();
     const { readModel, publish } = createReadModel(request => {
       if (request.kind === "model-open") deadline.abort();
     });
     publish({ state: "rebuilding" });
-    const { app } = await harness({ notifications: () => ({ ...notificationReads, collection: notificationReads.target,
-      lane: notificationReadsOnModel(readModel, () => {}) }) });
+    const { app } = await harness({ notifications: () => ({ ...notificationReads,
+      lane: notificationReadsOnModel(readModel) }) });
     const timeout = vi.spyOn(AbortSignal, "timeout").mockReturnValue(deadline.signal);
     try {
       const response = await app.request(path);
@@ -148,6 +113,57 @@ it.each(["/api/v1/notifications", `${collectionPath}?operation=read`, `/api/v1/n
       assert.deepEqual(await response.json(), { state: "error", code, message: ERROR_CATALOG[code].text, retryable: true });
     } finally { timeout.mockRestore(); }
   });
+
+it("releases the linked target view when its socket closes and serves the next request", async () => {
+  const id = uuidOf(102), key = `notification-target:${id}` as const;
+  const path = `/api/v1/notifications/${id}/target`;
+  const target = NotificationTargetSchema.parse({ kind: "storage" });
+  const pending = Promise.withResolvers<number>(), released = Promise.withResolvers<number>();
+  let opens = 0;
+  const model = createReadModel(message => {
+    if (message.kind === "model-release") {
+      assert.equal(message.key, key);
+      released.resolve(message.openId);
+    }
+    if (message.kind !== "model-open") return;
+    assert.equal(message.key, key);
+    if (++opens === 1) {
+      pending.resolve(message.request);
+      return;
+    }
+    model.publish({ state: "live", seq: 1, acknowledged: message.request, removed: [],
+      views: [{ key, body: JSON.stringify(target), pinned: false }] });
+  });
+  const signals: AbortSignal[] = [];
+  const { app } = await harness({ notifications: () => ({ ...notificationReads, lane: notificationReadsOnModel({
+    ...model.readModel, open(view, signal) {
+      signals.push(signal);
+      return model.readModel.open(view, signal);
+    },
+  }) }) });
+  const server = await startDashboardHttpServer({ app, port: 0 });
+  const client = request({ hostname: "127.0.0.1", port: server.port, path }, response => {
+    pending.reject(new Error(`target responded before its model view was released: ${String(response.statusCode)}`));
+    response.resume();
+  });
+  client.once("error", error => pending.reject(error));
+  client.end();
+  try {
+    const openId = await pending.promise;
+    assert.equal(signals[0]?.aborted, false);
+    client.destroy();
+    assert.equal(await released.promise, openId);
+    assert.ok(signals[0]?.reason instanceof DashboardClientDisconnectedError);
+    const response = await fetch(`http://127.0.0.1:${String(server.port)}${path}`);
+    assert.equal(response.status, 200);
+    assert.deepEqual(NotificationTargetSchema.parse(await response.json()), target);
+    assert.equal(opens, 2);
+    assert.notEqual(signals[1], signals[0]);
+  } finally {
+    client.destroy();
+    await server.close();
+  }
+});
 
 it("distinguishes a model refusal from a plain error with the same message", async () => {
   const code = "DASHBOARD_READ_MODEL_UNAVAILABLE";
@@ -165,13 +181,12 @@ it("distinguishes a model refusal from a plain error with the same message", asy
 
 it.each([
   ["/api/v1/notifications", "notification-list", "[ ]\n"],
-  [collectionPath + "?operation=read", "notification-collection:read", '{ "members": [], "actorId": "local-operator", "matchingCount": 0 }'],
   [`/api/v1/notifications/${uuidOf(1)}/target`, `notification-target:${uuidOf(1)}`, '{ "kind": "storage" }'],
 ])("passes the model body through byte for byte on %s", async (path, key, body) => {
   const { readModel } = createReadModel(() => {});
   const open = vi.fn<typeof readModel.open>(async () => body);
-  const { app } = await harness({ notifications: () => ({ ...notificationReads, collection: notificationReads.target,
-    lane: notificationReadsOnModel({ ...readModel, open }, () => {}) }) });
+  const { app } = await harness({ notifications: () => ({ ...notificationReads,
+    lane: notificationReadsOnModel({ ...readModel, open }) }) });
   const response = await app.request(path);
   assert.equal(response.status, 200);
   assert.equal(await response.text(), body);

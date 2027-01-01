@@ -13,17 +13,18 @@ import type { AnyTask, BrowserDriver } from "../../../../workflow-kit/task.js";
 import { descriptorRuntimeNodes } from "../../../../workflow-kit/workflow.js";
 import type { z } from "zod";
 import { rethrowIfOwnerLost } from "../../../runs/lifecycle/run-record-service.js";
-import type { WriteSequencerContext } from "../../execution/run-execution-write.js";
+import { refuseOpenSubjectWrite } from "./open-subject-write.js";
+import { readEarlierSave, unresolvedSaveRefusal, type WriteSequencerContext } from "../../execution/run-execution-write.js";
 import type { RuntimeProbeVerdict } from "../idempotency-probe.js";
-import { requiresI9ReuseProof, type createTransactionProbe } from "./transaction-probe.js";
+import { parseMatchingProof, type createTransactionProbe, indeterminateProbeError } from "./transaction-probe.js";
 import type { createTransactionTaskSteps } from "./transaction-task-steps.js";
 import { authorityReason } from "./write-failure.js";
-import type { TransactionSessionHost, WriteSequencerDependencies } from "./write-sequencer-ports.js";
+import { requireEarlierSavesSettled, type TransactionSessionHost, type WriteSequencerDependencies } from "./write-sequencer-ports.js";
 import { observeStagedSubject, stageWritePage } from "./write-staging.js";
 
 type PreviewDeps = Pick<WriteSequencerDependencies, "authority" | "clock" | "ids" | "log" | "scheduler" | "taskDeadlineMs">;
 type PreviewServices = Readonly<{
-  probe: Pick<ReturnType<typeof createTransactionProbe>, "runLiveProbe" | "requireFreshI9ReuseProof" | "requireHistoricalContactPresent">;
+  probe: Pick<ReturnType<typeof createTransactionProbe>, "runLiveProbe" | "requireCurrentPresence">;
   steps: Pick<ReturnType<typeof createTransactionTaskSteps>, "bufferTaskStep" | "preserveTaskFailure">;
   systemOf: (taskId: string) => BrowserSystemId;
   resolveInstance: (context: WriteSequencerContext, system: string) => string;
@@ -35,6 +36,7 @@ type PreviewServices = Readonly<{
     system: BrowserSystemId;
     key: string;
     protectedTransaction: boolean;
+    runId: string;
   }>) => void;
 }>;
 
@@ -92,33 +94,36 @@ function readPreviewState(deps: PreviewDeps, services: PreviewServices, input: P
   const keyRaw: unknown = Reflect.apply(commitContract.writeSafety.idempotency.key, undefined, [commitInput]);
   const key = IdempotencyKeySchema.parse(keyRaw);
   const keyDigest = deriveIdempotencyKeyDigest(system, key);
-  services.requireCurrentPermanentKey({ commitContract, commitInput, system, key, protectedTransaction: hasProtectedTransactionInput(context.run) });
+  services.requireCurrentPermanentKey({ commitContract, commitInput, system, key, protectedTransaction: hasProtectedTransactionInput(context.run), runId: envelope.runId });
+  refuseOpenSubjectWrite(deps.authority.authority, { commitContract, commitInput, system, key });
   const source = envelope.sourceBound;
   const repeatBindings = source?.protectedBindings ?? retainedRunProtectedBindings(context.run);
   const consent = source?.warnings.filter((warning) => warning.nodeId === node.id && warning.taskId === commitContract.id
     && warning.system === system && warning.businessKeyDigest === keyDigest);
-  const siblings = deps.authority.authority.writeIntents.listByBusinessKey(system, keyDigest);
-  if (siblings.some((intent) => intent.idempotencyKey !== key
-    && intent.status !== "committed" && intent.status !== "observed-present")) {
-    throw new Error("business key has an unresolved write occurrence");
+  const siblings = readEarlierSave(commitContract.id, () => deps.authority.authority.writeIntents.listByBusinessKey(system, keyDigest));
+  const unresolved = siblings.filter((intent) => intent.idempotencyKey !== key
+    && intent.status !== "committed" && intent.status !== "observed-present");
+  if (unresolved.length > 0) {
+    throw unresolvedSaveRefusal({ taskId: commitContract.id, runId: envelope.runId }, unresolved, "business key has an unresolved write occurrence");
   }
   if (source !== undefined && siblings.some((intent) => (intent.status === "committed" || intent.status === "observed-present")
     && (source.acknowledgment !== source.warningDigest || !consent?.some((warning) => warning.writeIntentId === intent.writeIntentId
       && warning.evidenceDigest === repeatEvidenceDigest(intent, repeatBindings))))) {
     throw new Error("confirmation-required: preview completion evidence changed");
   }
-  const durable = deps.authority.authority.writeIntents.findByPermanentKey(system, key);
+  const durable = readEarlierSave(commitContract.id, () => deps.authority.authority.writeIntents.findByPermanentKey(system, key));
   return { ...input, completion, proofSchemaHash, outputSchemaHash, keyDigest, source, repeatBindings, consent, durable };
 }
 
 type PreviewState = ReturnType<typeof readPreviewState>;
 
 function presentFromProof(
-  completion: PreviewState["completion"],
-  commitContract: AnyCommitTaskContract,
+  state: PreviewState,
   proofRaw: unknown,
+  durable?: SettledIntent,
 ): Readonly<{ proof: JsonValue; output: JsonValue }> {
-  const proof = completion.proofSchema.parse(proofRaw);
+  const { completion, commitContract } = state;
+  const proof = parseMatchingProof(state, proofRaw, durable);
   const outputRaw: unknown = Reflect.apply(completion.outputFromProof, undefined, [proof]);
   return Object.freeze({
     proof: JsonValueSchema.parse(proof),
@@ -127,18 +132,21 @@ function presentFromProof(
 }
 
 function presentFromProbe(
-  completion: PreviewState["completion"],
-  commitContract: AnyCommitTaskContract,
+  state: PreviewState,
   verdict: PresentVerdict,
 ): Readonly<{ proof: JsonValue; output: JsonValue }> {
-  return presentFromProof(completion, commitContract, Reflect.apply(completion.proofFromPresentProbe, undefined, [verdict]));
+  return presentFromProof(state, Reflect.apply(state.completion.proofFromPresentProbe, undefined, [verdict]));
 }
 
-function refusePendingPreview(state: PreviewState): void {
+function refuseUnsafePreview(state: PreviewState): void {
   const { context, node, keyDigest, durable } = state;
   if (durable === undefined) return;
+  if (state.source !== undefined && state.commitContract.writeSafety.matchesRetainedProof !== undefined
+    && (durable.status === "committed" || durable.status === "observed-present")) {
+    throw new TaskError(state.commitContract.id, "capability-unavailable", "Rerun cannot repeat a one-time transaction. Check the original receipt.");
+  }
   if (durable.status === "attempting") {
-    throw new Error(
+    throw unresolvedSaveRefusal({ taskId: state.commitContract.id, runId: state.envelope.runId }, [durable],
       `preview of "${node.id}" found ${idempotencyKeyDigestReference(keyDigest, hasProtectedTransactionInput(context.run))} mid-submit under run `
       + `${durable.runId} attempt `
       + `${String(durable.runAttempt)}; a preview may not run recovery, and reporting a settlement `
@@ -146,7 +154,7 @@ function refusePendingPreview(state: PreviewState): void {
     );
   }
   if (durable.status === "parked") {
-    throw new Error(
+    throw unresolvedSaveRefusal({ taskId: state.commitContract.id, runId: state.envelope.runId }, [durable],
       `preview of "${node.id}" found ${idempotencyKeyDigestReference(keyDigest, hasProtectedTransactionInput(context.run))} parked `
       + `(${durable.parkedCode}); stored detail is retained only in authority. `
       + "only the typed operator resolutions may release it, so there is nothing to rehearse",
@@ -166,9 +174,8 @@ async function previewFromDurable(
       + `${proofSchemaHash.slice(0, 12)}…; refusing to rehearse a drifted proof`,
     );
   }
-  const settled = presentFromProof(state.completion, commitContract, stored.value);
-  if (requiresI9ReuseProof(commitContract.id)) await services.probe.requireFreshI9ReuseProof({ context, commitContract, commitInput, durable });
-  await services.probe.requireHistoricalContactPresent({ context, commitContract, commitInput, durable });
+  const settled = presentFromProof(state, stored.value, durable);
+  await services.probe.requireCurrentPresence({ context, commitContract, commitInput, durable });
   return TransactionDryRunPreviewSchema.parse({
     kind: "transaction-dry-run-preview",
     nodeId: String(node.id),
@@ -203,7 +210,7 @@ async function readPreviewProbe(
     const detail = verdict.state === "ambiguous"
       ? `found ${String(verdict.matches)} matches`
       : "is indeterminate";
-    throw new WriteSafetyAuthorityError(
+    throw indeterminateProbeError(verdict, new WriteSafetyAuthorityError(
       `preview probe for ${commitContract.id} ${idempotencyKeyDigestReference(keyDigest, hasProtectedTransactionInput(context.run))} ${detail}; `
       + "the real run would refuse to "
       + "fence or click here, so the preview refuses too rather than staging a page it could not use",
@@ -212,13 +219,13 @@ async function readPreviewProbe(
         "probe",
         verdict,
       ),
-    );
+    ));
   }
   return verdict;
 }
 
 function previewExistingEffect(deps: PreviewDeps, state: PreviewState, verdict: PresentVerdict): TransactionDryRunPreview {
-  const { context, node, commitContract, durable, keyDigest, proofSchemaHash, outputSchemaHash } = state;
+  const { context, node, durable, keyDigest, proofSchemaHash, outputSchemaHash } = state;
   if (durable !== undefined) {
     throw new Error(
       `preview probe found ${idempotencyKeyDigestReference(keyDigest, hasProtectedTransactionInput(context.run))} present, but its permanent intent `
@@ -226,7 +233,7 @@ function previewExistingEffect(deps: PreviewDeps, state: PreviewState, verdict: 
       + `${durable.status}; a settled-absent key that now reads present needs the operator, not a guess`,
     );
   }
-  const settled = presentFromProbe(state.completion, commitContract, verdict);
+  const settled = presentFromProbe(state, verdict);
   return TransactionDryRunPreviewSchema.parse({
     kind: "transaction-dry-run-preview",
     nodeId: String(node.id),
@@ -241,8 +248,8 @@ function previewExistingEffect(deps: PreviewDeps, state: PreviewState, verdict: 
 }
 
 function previewRepeatEffect(state: PreviewState, verdict: PresentVerdict, source: NonNullable<PreviewState["source"]>): ProbeObservation {
-  const { completion, commitContract, consent, repeatBindings, proofSchemaHash, outputSchemaHash } = state;
-  const settled = presentFromProbe(completion, commitContract, verdict);
+  const { consent, repeatBindings, proofSchemaHash, outputSchemaHash } = state;
+  const settled = presentFromProbe(state, verdict);
   const proof = { schemaHash: proofSchemaHash, value: settled.proof };
   if (source.acknowledgment !== source.warningDigest
     || !consent?.some((warning) => warning.evidenceDigest === repeatProofDigest(proof, repeatBindings))) {
@@ -346,9 +353,10 @@ export async function executeTransactionPreview(
   deps: PreviewDeps, services: PreviewServices, context: WriteSequencerContext,
 ): Promise<TransactionDryRunPreview> {
   const input = bindPreviewInput(context);
+  requireEarlierSavesSettled(deps.authority.authority, context);
   const state = readPreviewState(deps, services, input);
   const { source, durable, usesSamples, node, envelope } = state;
-  refusePendingPreview(state);
+  refuseUnsafePreview(state);
   if (source === undefined && (durable?.status === "committed" || durable?.status === "observed-present")) {
     return previewFromDurable(deps, services, state, durable);
   }

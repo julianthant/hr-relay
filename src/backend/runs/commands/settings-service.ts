@@ -108,5 +108,6 @@ function applyOrdinary(
     capturedAt: command.requestedAt, capturedBy: command.requestedBy });
   repositories.runtimeConfig.activate({ settingsRevision: revision, settingsFingerprint,
     configSnapshotId, configFingerprint: resolved.fingerprint, activatedAt: command.requestedAt });
+  if (current.settings.preferences?.assistantFullAccess !== settings.preferences?.assistantFullAccess) repositories.assistantHistory.withdrawFullAccess(command.requestedAt);
   return { state: "applied", revision, settings, restartRequired: false, settingsFingerprint };
 }

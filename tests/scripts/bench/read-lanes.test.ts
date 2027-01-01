@@ -140,7 +140,7 @@ it("counts a recovered change-page failure before render even when the next publ
   expect(summarizeG4("A", [{ ...run, metrics: { ...run.metrics, scanFailures } }], admitG2Evidence(receipt, commit, "development")).verdict).toBe("inconclusive");
 });
 it("installs worker exit diagnostics in the compiled G4 worker launch and bootstrap", () => {
-  const launch = withG4WorkerDiagnostics(compiled("../../../src/backend/app/composition/dashboard/worker-process.ts"));
+  const launch = withG4WorkerDiagnostics(compiled("../../../src/backend/app/composition/dashboard/worker-process-start.ts"));
   expect(launch).toMatch(/\.\.\.workerExecArgv\([^)]*\),"--import","file:[^"]+read-lanes-worker-diagnostics\.ts",/u);
   const bootstrap = bindG4WorkerExitDiagnostics(compiled("../../../src/backend/app/bootstrap/secure-env-bootstrap.ts"));
   expect(bootstrap).toContain('globalThis[Symbol.for("relay.read-lanes.g4.worker-log")](error);');
@@ -392,8 +392,8 @@ it("keeps the admission copy when the backend fails to start and its shutdown is
 });
 
 it("does not retain the admission copy when the backend fails to start and stops cleanly", async () => {
-  const { events, retained, run } = workload(rowsFor([], []), { startupFailure: new Error("read-lanes-g4-admission-sign-in-refused") });
-  await expect(run()).rejects.toThrow("read-lanes-g4-admission-sign-in-refused");
+  const { events, retained, run } = workload(rowsFor([], []), { startupFailure: new Error("read-lanes-g4-admission-workspace-refused") });
+  await expect(run()).rejects.toThrow("read-lanes-g4-admission-workspace-refused");
   expect(events).toEqual(["admit copy-1", "backend start copy-1"]);
   expect(retained).toEqual([]);
 });

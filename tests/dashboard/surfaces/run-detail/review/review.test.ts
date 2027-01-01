@@ -1,12 +1,28 @@
+// @vitest-environment jsdom
 import type { RecordReviewProps } from "../../../../../src/dashboard/surfaces/run-detail/review/review-record-model.js";
 import { mockReviewProps } from "../../../../support/fixtures/dashboard/workflow-mocks/workflow-review-model.js";
-import { createElement } from "react";
+import { act, createElement } from "react";
+import { createRoot } from "react-dom/client";
 import { renderToStaticMarkup } from "react-dom/server";
-import { describe,expect,it } from "vitest";
+import { describe,expect,it,onTestFinished,vi } from "vitest";
+import { stubEditorGlobals } from "../../../../support/helpers/dashboard/ocr-review-editor-world.js";
 import { approveMockRun,initialMockDraft,mockRunsForDraft } from "../../../../support/fixtures/dashboard/workflow-mocks/workflow-mock-model.js";
 import { RecordReview } from "../../../../../src/dashboard/surfaces/run-detail/review/review.js";
 
 const preparation = (id: "emergency-contact" | "onbase" | "oath-upload") => mockRunsForDraft(id, { ...initialMockDraft(id), files: [{ name: "fictional.pdf", size: 1024, digest: "fixture" }] }, 1);
+async function mountReview(view: RecordReviewProps) {
+  stubEditorGlobals();
+  const host = document.body.appendChild(document.createElement("div"));
+  const root = createRoot(host);
+  onTestFinished(() => {
+    act(() => root.unmount());
+    host.remove();
+    vi.unstubAllGlobals();
+  });
+  await act(async () => root.render(createElement(RecordReview, view)));
+  return host;
+}
+
 describe("complete workflow presentation mocks", () => {
   it("renders an empty OCR result without an editor or enabled approval", () => {
     const runs = preparation("onbase"), source = { ...runs[1], records: [] };
@@ -46,13 +62,50 @@ it("keeps the include box on a settled card, checked and not editable, and marks
   expect(discarded).not.toContain("data-settled");
 });
 
-it("marks an unconfirmed card and names each blocking record beside the disabled Approve", () => {
+it.each([[true, ">Selected<"], [false, ">Not selected<"]] as const)("shows selection %s as text while an address repair is unfinished", (selected, text) => {
+  const view: RecordReviewProps = { runId: "synthetic-run", subject: "Synthetic document", readOnly: false, discarded: false, actionsDisabled: true,
+    approval: { selectedCount: 1 }, cards: [{ name: "Example, Avery", pages: [], selectionHeld: true, record: { id: "synthetic-record", page: 1, kind: "emergency-contact", selected, warnings: [], fields: [] } }] };
+  const markup = renderToStaticMarkup(createElement(RecordReview, view));
+  expect(markup).toContain(text);
+  const described = /data-ocr-review-heading="true" aria-describedby="([^"]+)"/u.exec(markup)?.[1];
+  expect(markup).toContain(`Record 1 · <span id="${String(described)}"${text}/span>`);
+  expect(markup).not.toContain('role="checkbox"');
+});
+
+it("marks an unconfirmed card and identifies each blocking record beside the disabled Approve", async () => {
   const view: RecordReviewProps = { runId: "synthetic-run", subject: "Synthetic document", readOnly: false, discarded: false, approval: { selectedCount: 0, error: "Resolve the selected records before approval." },
     actions: { onApprove: () => {} },
     cards: [{ name: "Example, Avery", pages: [], record: { id: "synthetic-record", page: 3, kind: "emergency-contact", selected: true, warnings: [],
       unconfirmed: "No UCPath match", blockers: ["No UCPath match"], fields: [] } }] };
   const markup = renderToStaticMarkup(createElement(RecordReview, view));
-  expect(markup).toContain("Unconfirmed");
+  expect(markup).not.toContain(">Unconfirmed<");
   expect(markup).toContain("Identity not confirmed: No UCPath match");
-  expect(markup).toContain("Page 3 · Example, Avery: No UCPath match");
+  expect(markup).toContain(">Record 1</p>");
+  expect(markup).toContain("Record 1 needs review");
+  expect(markup).not.toContain("Page 3 · Example, Avery");
+  const host = await mountReview(view);
+  const approve = [...host.querySelectorAll("button")].find(button => button.textContent === "Approve records");
+  const link = host.querySelector<HTMLButtonElement>('[aria-label="Blocking records"] button');
+  const heading = host.querySelector<HTMLElement>("[data-ocr-review-heading]");
+  expect(approve?.disabled).toBe(true);
+  expect(link?.textContent).toBe("Record 1 needs review");
+  heading?.blur();
+  expect(document.activeElement).toBe(document.body);
+  act(() => link?.click());
+  expect(document.activeElement).toBe(heading);
+});
+
+it.each([
+  { kind: "text", field: { kind: undefined }, readOnly: false },
+  { kind: "yes or no", field: { kind: "boolean" }, readOnly: false },
+  { kind: "read-only", field: { readOnly: true }, readOnly: false },
+  { kind: "settled", field: { kind: undefined }, readOnly: true },
+] as const)("says what is wrong at a $kind field and counts it under the name", ({ field, readOnly }) => {
+  const view: RecordReviewProps = { runId: "synthetic-run", subject: "Synthetic document", readOnly, discarded: false, approval: { selectedCount: 1 },
+    cards: [{ name: "Example, Avery", pages: [], record: { id: "synthetic-record", page: 1, kind: "emergency-contact", selected: true, warnings: ["Operator-added record"],
+      fields: [{ key: "contact.cellPhone", label: "Cell Phone", value: "", problem: "Illegible", ...field }] } }] };
+  const markup = renderToStaticMarkup(createElement(RecordReview, view));
+  expect(markup).toContain(">Illegible</span>");
+  expect(markup).toContain("1 field to check");
+  expect(markup).toContain("Operator-added record");
 });

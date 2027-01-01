@@ -23,6 +23,28 @@ import { restoreSchema56LogTables } from "../../../support/fixtures/storage/hist
 
 const capture = (database: DatabaseSync) => captureRestoreWriteFenceProof(read => read(database));
 
+function countedRows(database: DatabaseSync) {
+  const rows = new Map<string, number>();
+  const source = {
+    prepare(sql: string) {
+      const statement = database.prepare(sql);
+      const table = / FROM (\w+)/u.exec(sql)?.[1] ?? "";
+      return {
+        all: (...values: (string | number)[]) => statement.all(...values),
+        get: (...values: (string | number)[]) => statement.get(...values),
+        columns: () => statement.columns(),
+        *iterate(...values: (string | number)[]) {
+          for (const row of statement.iterate(...values)) {
+            rows.set(table, (rows.get(table) ?? 0) + 1);
+            yield row;
+          }
+        },
+      };
+    },
+  };
+  return { rows, source };
+}
+
 function authority(resultKey: "id" | "run_id" = "id") {
   const database = new DatabaseSync(":memory:");
   for (const table of ["settings_snapshots", "run_batches", "run_requests", "run_delegations", "delegation_dependencies",
@@ -305,4 +327,110 @@ it("preserves the indexed digest when a protected table exceeds the in-memory bu
   db.exec("DELETE FROM run_results");
   const after = advanceRestoreFenceDigest(db, new Set(["run_results"]), before);
   assert.equal(after.digest, sha256Hex(canonicalJsonStringify(readRestoreWriteFences(db))));
+});
+
+it.each([
+  ["row text", "x".repeat(1024 * 1024), 6],
+  ["encoded bytes", "\u8a9e".repeat(1024 * 1024), 3],
+])("reads a table once when its %s exceed the in-memory budget", (_size, text, count) => {
+  using db = authority();
+  retainEvidence(db);
+  const insert = db.prepare("INSERT INTO run_checkpoints VALUES (?,?)");
+  for (let row = 0; row < count; row++) insert.run(`checkpoint-${row}`, text);
+  const { rows, source } = countedRows(db);
+  const { digest } = advanceRestoreFenceDigest(source, new Set());
+  assert.equal(rows.get("run_checkpoints"), count);
+  assert.equal(rows.get("commands"), 2);
+  assert.equal(digest, sha256Hex(canonicalJsonStringify(readRestoreWriteFences(db))));
+});
+
+function retainWrites(db: DatabaseSync) {
+  const intent = WRITE_INTENT_ATTEMPTING, attempt = WRITE_ATTEMPT;
+  db.prepare("INSERT INTO write_intents VALUES (?,?,?,?,?)").run(
+    intent.writeIntentId, intent.status, intent.generation, intent.runId, JSON.stringify(intent));
+  db.prepare("INSERT INTO write_attempts VALUES (?,?,?,?,?)").run(
+    attempt.writeAttemptId, attempt.writeIntentId, attempt.generation, attempt.runId, JSON.stringify(attempt));
+}
+
+it("reads only the runs again for a second save that changes one run", () => {
+  using db = authority();
+  retainEvidence(db);
+  retainWrites(db);
+  const insert = db.prepare("INSERT INTO runs VALUES (?,'queued',?)");
+  for (const id of ["one", "two", "three"]) insert.run(id, JSON.stringify({ lifecycle: { state: "queued" } }));
+  const { rows, source } = countedRows(db);
+  const first = advanceRestoreFenceDigest(source, new Set());
+  for (const table of ["write_intents", "write_attempts", "timeline_events", "runs"]) assert.ok(rows.has(table), table);
+  db.prepare("UPDATE runs SET state='parked-write', lifecycle_json=? WHERE id='two'")
+    .run(JSON.stringify({ lifecycle: { state: "parked-write", writeIntentId: UUID_5 } }));
+  rows.clear();
+  const second = advanceRestoreFenceDigest(source, new Set(["runs"]), first);
+  assert.deepEqual(Object.fromEntries(rows), { runs: 6, deleted_runs: 1 });
+  assert.notEqual(second.digest, first.digest);
+  assert.equal(second.digest, sha256Hex(canonicalJsonStringify(readRestoreWriteFences(db))));
+});
+
+it("reads an unchanged large table once for a second save and follows it across the in-memory budget", () => {
+  using db = authority();
+  retainEvidence(db);
+  db.prepare("INSERT INTO runs VALUES ('run','queued',?)").run(JSON.stringify({ lifecycle: { state: "queued" } }));
+  const insert = db.prepare("INSERT INTO run_checkpoints VALUES (?,?)");
+  const fill = (from: number) => {
+    for (let row = from; row < 6; row++) insert.run(`checkpoint-${row}`, "x".repeat(1024 * 1024));
+  };
+  const { rows, source } = countedRows(db);
+  let prior: ReturnType<typeof advanceRestoreFenceDigest> | undefined;
+  const save = (changed: readonly string[], checkpointReads: number | undefined) => {
+    rows.clear();
+    prior = advanceRestoreFenceDigest(source, new Set(changed), prior);
+    assert.equal(rows.get("run_checkpoints"), checkpointReads);
+    assert.equal(prior.digest, sha256Hex(canonicalJsonStringify(readRestoreWriteFences(db))));
+  };
+  const changeRun = (state: string) => {
+    db.prepare("UPDATE runs SET state=?, lifecycle_json=?").run(state, JSON.stringify({ lifecycle: { state } }));
+  };
+  fill(0);
+  save([], 6);
+  changeRun("running");
+  save(["runs"], 6);
+  db.exec("DELETE FROM run_checkpoints WHERE id>='checkpoint-3'");
+  save(["run_checkpoints"], 3);
+  changeRun("queued");
+  save(["runs"], undefined);
+  fill(3);
+  save(["run_checkpoints"], 6);
+});
+
+it("follows a change in every table that decides what the digest protects", () => {
+  using db = authority();
+  holdLease(db);
+  let prior = advanceRestoreFenceDigest(db, new Set());
+  const follow = (table: string, change: () => void) => {
+    change();
+    const next = advanceRestoreFenceDigest(db, new Set([table]), prior);
+    using proof = capture(db);
+    assert.equal(next.digest, proof.digest, table);
+    assert.notEqual(next.digest, prior.digest, table);
+    prior = next;
+  };
+  const parked = JSON.stringify({ lifecycle: { state: "parked-write", writeIntentId: UUID_5 } });
+  for (const [table, sql] of [
+    ["exclusive_session_leases", "UPDATE exclusive_session_leases SET released_at=acquired_at"],
+    ["artifacts", "INSERT INTO artifacts VALUES ('receipt','generated','{}')"],
+    ["artifacts", "DELETE FROM artifacts"],
+    ["timeline_events", `INSERT INTO timeline_events VALUES (1,NULL,'{"t":"transaction.fenced"}')`],
+    ["timeline_events", "DELETE FROM timeline_events"],
+    ["runs", `INSERT INTO runs VALUES ('run','parked-write','${parked}')`],
+    ["runs", "DELETE FROM runs"],
+    ["deleted_runs", "INSERT INTO deleted_runs VALUES ('tombstone','{}')"],
+  ] as const) follow(table, () => { db.exec(sql); });
+  const intent = WRITE_INTENT_ATTEMPTING, attempt = WRITE_ATTEMPT;
+  follow("write_attempts", () => {
+    db.prepare("INSERT INTO write_attempts VALUES (?,?,?,?,?)").run(
+      attempt.writeAttemptId, attempt.writeIntentId, attempt.generation, attempt.runId, JSON.stringify(attempt));
+  });
+  follow("write_intents", () => {
+    db.prepare("INSERT INTO write_intents VALUES (?,?,?,?,?)").run(
+      intent.writeIntentId, intent.status, intent.generation, intent.runId, JSON.stringify(intent));
+  });
 });

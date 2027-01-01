@@ -2,6 +2,7 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import { profileBrowserClosure } from "../../../../src/backend/runtime/browser/profile-browser-closure.js";
 import { startLogWriter } from "../../../../src/backend/storage/events/log-writer.js";
 import { createSessionBackups } from "../../../../src/backend/storage/maintenance/session-backups.js";
+import * as stoppedInventory from "../../../../src/backend/storage/sqlite/authority-database/stopped-inventory-reads.js";
 import { AuthorityDatabase } from "../../../../src/backend/storage/sqlite/authority-database.js";
 import { backupLogPaths, verifyBackupManifestAtPath } from "../../../../src/backend/storage/sqlite/backup-service.js";
 import { manualClock } from "../../../../src/rules/time/clock.js";
@@ -80,7 +81,7 @@ describe("stopped upgrade admission with an in-session backup", () => {
 
   it("reads the store's maintenance facts once while admitting", async () => {
     const { admit } = await retainedSessionBackup();
-    const reads = vi.spyOn(AuthorityDatabase.stopped, "readProfileMaintenanceInventory");
+    const reads = vi.spyOn(stoppedInventory, "stoppedReadProfileMaintenanceInventory");
     try {
       await admit();
       expect(reads).toHaveBeenCalledTimes(1);

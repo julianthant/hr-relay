@@ -43,7 +43,7 @@ describe("older typed Rerun backend prefill through mounted current form", () =>
           return StartPlanWireSchema.parse({ ...h.planResponse("5a000000-0000-4000-8000-000000000001"), rerun: { source: parsed.rerunSource, warnings: [], warningDigest: h.HASH, acknowledgment: parsed.warningAcknowledgment } }); },
       }), { workflows: [workflow], panelWorkflowId: descriptor.id, rerunSource: { runId: run.envelope.runId, expectedVersion: run.version } });
       if (kind === "padded-name") {
-        assert.match(dialog.text(), /The original input can't be reused; use Start run\./u);
+        assert.match(dialog.text(), /The original input cannot be reused; use Start run\./u);
         assert.equal(dialog.disabled("Next"), true); assert.equal(request, undefined);
         return;
       }

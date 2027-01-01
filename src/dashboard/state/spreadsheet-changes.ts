@@ -1,13 +1,14 @@
 import type { DashboardClientError } from '../client/errors.js';
-import type { SavedWorkbook, WorkbookType } from '../../models/dashboard/workbooks.js';
+import type { ErrorCatalogCode } from '../../models/failures/error-catalog.js';
+import type { WorkbookType } from '../../models/dashboard/workbooks.js';
 import type { WorkbookLibraryAction, WorkbookLibraryActionResult, WorkbookLibraryEntry } from '../../models/dashboard/workbook-library.js';
 import { canonicalJsonStringify } from '../../rules/validation/canonical-json.js';
 import { refreshCatalog } from './spreadsheet-catalog.js';
 import { draftHasUnsavedWork, draftHoldsSave, draftTransition } from './spreadsheet-draft.js';
 import { closeFile, listFiles, openFile } from './spreadsheet-files.js';
-import { draftKey, errorMessage, moveDraft, publishLibrary, refusedRequest, showDraft, stepDraft, type SpreadsheetLibrary } from './spreadsheet-library.js';
+import { draftKey, errorMessage, publishLibrary, refusedRequest, refusedResult, unconfirmedMessage, type SpreadsheetLibrary } from './spreadsheet-library.js';
 
-export type LibraryChangeResult = Readonly<{ state: 'confirmed' }> | Readonly<{ state: 'refused' | 'uncertain' | 'recorded'; message: string }>;
+export type LibraryChangeResult = Readonly<{ state: 'confirmed' }> | Readonly<{ state: 'refused' | 'uncertain' | 'recorded'; message: string; code?: ErrorCatalogCode }>;
 
 const DATA_CHANGES: ReadonlySet<WorkbookLibraryAction['change']['kind']> = new Set(['link', 'unlink', 'sync', 'remove', 'rename', 'metadata']);
 const same = (left: unknown, right: unknown) => canonicalJsonStringify(left) === canonicalJsonStringify(right);
@@ -39,7 +40,7 @@ export async function saveType(library: SpreadsheetLibrary, type: WorkbookType):
     library.typeIntents.delete(type.id);
     showPendingTypes(library);
     return { state: 'confirmed' };
-  } catch (error) { return { state: 'uncertain', message: `The type change is unconfirmed. ${errorMessage(error)}` }; }
+  } catch (error) { return { state: 'uncertain', message: unconfirmedMessage('The type change is unconfirmed.', error) }; }
 }
 
 function changeShows({ change }: WorkbookLibraryAction, { result }: WorkbookLibraryActionResult, current: WorkbookLibraryEntry | undefined): boolean {
@@ -88,14 +89,14 @@ export async function settleLibrary(library: SpreadsheetLibrary, libraryId: stri
   try {
     const record = known ?? await retainedRecord(library, change);
     return 'state' in record ? record : await confirmRecord(library, change, record);
-  } catch (error) { return { state: 'uncertain', message: `The library change is unconfirmed. ${errorMessage(error)}` }; }
+  } catch (error) { return { state: 'uncertain', message: unconfirmedMessage('The library change is unconfirmed.', error) }; }
 }
 
 function changeRefusal(library: SpreadsheetLibrary, entry: WorkbookLibraryEntry, change: WorkbookLibraryAction['change']): string | undefined {
   const { snapshot, drafts } = library, current = snapshot.catalog.find(candidate => candidate.libraryId === entry.libraryId);
-  if (snapshot.catalogLoading || snapshot.catalogRefreshing || snapshot.catalogError || current?.state.revision !== entry.state.revision || current.version !== entry.version) return 'The library changed. Refresh it and review the action again.';
+  if (snapshot.catalogLoading || snapshot.catalogRefreshing || snapshot.catalogError || current?.state.revision !== entry.state.revision || current.version !== entry.version) return 'The library changed, try again';
   const draft = drafts.get(draftKey(library, entry.libraryId));
-  return DATA_CHANGES.has(change.kind) && draft && (draftHasUnsavedWork(draft) || draftHoldsSave(draft)) ? 'Save or close the open draft before changing this spreadsheet.' : undefined;
+  return DATA_CHANGES.has(change.kind) && draft && (draftHasUnsavedWork(draft) || draftHoldsSave(draft)) ? 'Save or close the open draft first.' : undefined;
 }
 
 async function settleRefusedChange(library: SpreadsheetLibrary, libraryId: string, operationId: string, refusal: DashboardClientError): Promise<LibraryChangeResult> {
@@ -106,7 +107,7 @@ async function settleRefusedChange(library: SpreadsheetLibrary, libraryId: strin
     library.libraryIntents.delete(libraryId);
     showPendingLibraries(library);
     await refreshCatalog(library);
-    return { state: 'refused', message: errorMessage(refusal) };
+    return refusedResult(refusal);
   } catch { return { state: 'uncertain', message: 'Library change not confirmed.' }; }
 }
 
@@ -127,23 +128,10 @@ export async function changeLibrary(library: SpreadsheetLibrary, entry: Workbook
 export async function addLibrary(library: SpreadsheetLibrary, write: () => Promise<unknown>): Promise<LibraryChangeResult> {
   try { await write(); }
   catch (error) {
-    if (refusedRequest(error) && error.code) return { state: 'refused', message: errorMessage(error) };
-    return { state: 'uncertain', message: `The spreadsheet may not have been added. Check the list before trying again. ${errorMessage(error)}` };
+    if (refusedRequest(error) && error.code) return refusedResult(error);
+    return { state: 'uncertain', message: unconfirmedMessage('The spreadsheet may not have been added. Check the list before trying again.', error) };
   }
   await refreshCatalog(library);
   await listFiles(library);
-  return { state: 'confirmed' };
-}
-
-export async function copyMapping(library: SpreadsheetLibrary, id: string, worksheetId: string): Promise<LibraryChangeResult> {
-  const key = draftKey(library, id), draft = library.drafts.get(key);
-  if (draft?.phase !== 'saved') return { state: 'refused', message: 'Wait for the column changes to save.' };
-  let saved: SavedWorkbook;
-  try { saved = await library.client.workbookCopyMapping(draft.opened.libraryId, draft.opened.version, worksheetId); }
-  catch (error) { return { state: refusedRequest(error) ? 'refused' : 'uncertain', message: errorMessage(error) }; }
-  if (library.drafts.get(key) !== draft) return { state: 'uncertain', message: 'The columns changed while they were copied. Open the spreadsheet again.' };
-  moveDraft(library, key, { type: 'closed' });
-  showDraft(library, key, stepDraft(library, key, { type: 'opened', opened: saved }));
-  await refreshCatalog(library);
   return { state: 'confirmed' };
 }

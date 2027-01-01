@@ -1,3 +1,4 @@
+import { settleCancelledSave } from "./cancelled-save-settlement.js";
 import type { z } from "zod";
 import { ConfirmationPublicationSchema, confirmedOperationTimeline, reconstructConfirmedOperation, type ConfirmationPublication } from "../../../../models/events/confirmed-operation.js";
 import type { RunRecord } from "../../../../models/run/record.js";
@@ -5,7 +6,7 @@ import type { RunClaimTokenSchema } from "../../../../models/run/worker.js";
 import { RunCheckpointRecordSchema } from "../../../../models/workflow/checkpoint.js";
 import type { CommandAuditRecord } from "../../../../rules/commands/commands.js";
 import { canonicalJsonStringify } from "../../../../rules/validation/canonical-json.js";
-import { authenticateParkedWriteRecheck } from "../../../../rules/write-safety/parked-resolution.js";
+import { authenticateParkedWriteRecheck, confirmsSavedWrite } from "../../../../rules/write-safety/parked-resolution.js";
 import { WriteAttemptRecordSchema, WriteIntentRecordSchema, type WriteIntentRecord, type WriteAttemptRecord } from "../../../../rules/write-safety/write-safety.js";
 import type { AuthorityRepositories, AuthorityWriteCommitHooks } from "../authority-repositories.js";
 import type { WriteEvent } from "../../../../rules/write-safety/write-transitions.js";
@@ -40,7 +41,6 @@ type Commit = z.infer<typeof AtomicWriteCommitInputSchema>;
 type Checkpoint = z.infer<typeof RunCheckpointRecordSchema>;
 type FencedIntent = Exclude<WriteIntentRecord, { status: "observed-present" }>;
 type ParkedIntent = Extract<WriteIntentRecord, { status: "parked" }>;
-
 function assertCommitCheckpointOwner(run: RunRecord | undefined, checkpoint: Checkpoint, currentIntent: FencedIntent, traceId: string): void {
   if(run===undefined || checkpoint.runId!==currentIntent.runId || checkpoint.workflowId!==currentIntent.workflowId
     || checkpoint.itemId!==currentIntent.itemId || checkpoint.attempt!==currentIntent.runAttempt
@@ -49,7 +49,6 @@ function assertCommitCheckpointOwner(run: RunRecord | undefined, checkpoint: Che
     || run.envelope.descriptorVersion!==checkpoint.descriptorVersion || run.envelope.contractFingerprint!==checkpoint.contractFingerprint
     || run.envelope.traceId!==traceId)throw new Error("confirmed-history-checkpoint-owner-mismatch");
 }
-
 function assertRecheckedCheckpointOwner(
   input: Readonly<{ run: RunRecord; current: ParkedIntent; nodeId: string }>, checkpoint: Checkpoint, commit: Commit,
 ): void {
@@ -61,7 +60,6 @@ function assertRecheckedCheckpointOwner(
     || checkpoint.contractFingerprint !== run.envelope.contractFingerprint || commit.transaction.traceId !== run.envelope.traceId
     || canonicalJsonStringify(checkpoint.output.value) !== canonicalJsonStringify(commit.outcome)) throw new Error("parked-write-resolution-checkpoint-mismatch");
 }
-
 function publishCommittedWrite(
   connection: Pick<WriteConfirmationConnection, "now" | "rows" | "afterStorageStep" | "insertCheckpoint" | "reconstruct" | "appendTimeline" | "assertPublication">,
   { parsed, checkpoint, committedIntent, committedAttempt }: Readonly<{
@@ -87,7 +85,6 @@ function publishCommittedWrite(
   connection.afterStorageStep("timeline-event");
   connection.assertPublication(history.payload.kind === "operation-confirmed" ? history.payload.facts.writeIntentId : "");
 }
-
 function commitWriteAttempt(connection: WriteConfirmationConnection, input: unknown, checkpointInput: unknown): AtomicWriteCommitReport {
   const parsed = AtomicWriteCommitInputSchema.parse(input);
   const checkpoint = RunCheckpointRecordSchema.parse(checkpointInput);
@@ -132,50 +129,65 @@ function commitWriteAttempt(connection: WriteConfirmationConnection, input: unkn
     });
   });
 }
-
+function requireParkedReadRun(connection: WriteConfirmationConnection, intent: WriteIntentRecord, observedRunVersion: number) {
+  if (intent.status !== "parked") throw new Error("parked-write-resolution-run-cas-mismatch");
+  const run = connection.readRun(intent.runId);
+  if (run?.lifecycle.state !== "running" || run.cancelRequested === true
+    || run.version !== observedRunVersion || run.envelope.attempt !== intent.runAttempt) {
+    throw new Error("parked-write-resolution-run-cas-mismatch");
+  }
+  return { ...run, lifecycle: run.lifecycle };
+}
 function commitRecheckedParkedWrite(connection: WriteConfirmationConnection, input: unknown): AtomicWriteCommitReport {
   const request = ResolvedParkedWriteCommitInputSchema.parse(input);
   const {commit,checkpoint,resolution} = request;
   return connection.transaction(()=>{
     const next = connection.rows.transitionWrite(commit.writeIntentId,{generation:commit.generation,version:request.expectedIntentVersion},{type:"resolve-present",resolution});
     const {intent:current,attempt} = next;
-    const run = connection.readRun(current.runId);
-    if (current.status !== "parked" || run === undefined || run.lifecycle.state !== "running" || current.recheck?.commandId !== resolution.commandId
-      || run.envelope.attempt !== current.runAttempt || commit.outcome.proofSource !== "recovery-probe") throw new Error("parked-write-recheck-run-mismatch");
+    const run = requireParkedReadRun(connection, current, request.observedRunVersion);
+    if (current.status !== "parked" || current.recheck?.commandId !== resolution.commandId
+      || commit.outcome.disposition !== "committed" || commit.outcome.proofSource === "normal-output") {
+      throw new Error("parked-write-recheck-run-mismatch");
+    }
     connection.assertCurrentExecution(current.runId, request.claim);
-    authenticateParkedWriteRecheck(current, attempt, connection.readCommand(resolution.commandId), connection.readAudit(resolution.auditId));
+    const { command } = authenticateParkedWriteRecheck(current, attempt, connection.readCommand(resolution.commandId), connection.readAudit(resolution.auditId));
+    if (!confirmsSavedWrite(command) && (command.type === "recheck-write" || commit.outcome.proofSource === "operator-attestation")) {
+      throw new Error("parked-write-saved-answer-required");
+    }
     assertAtomicCommitMatchesIntent(commit,current);
     assertRecheckedCheckpointOwner({ run, current, nodeId: current.recheck.nodeId }, checkpoint, commit);
     const {parkedCode:_code,message:_message,authorityReason:_reason,status:_status,recheck:_recheck,...base} = current;
     const intent = WriteIntentRecordSchema.parse({...base,status:next.status,completionProof:commit.completionProof,
       confirmedAt:commit.confirmedAt,version:current.version+1,updatedAt:commit.confirmedAt,resolution});
     connection.authenticateStoredResolution(intent);
-    const history = confirmedOperationTimeline({ledger:commit.transaction,span:commit.committedSpan,checkpoint,
-      writeAttemptId:attempt.writeAttemptId,recordedAt:connection.now()});
-    const publication = ConfirmationPublicationSchema.parse({format:1,ledger:commit.transaction,span:commit.committedSpan,checkpoint,timeline:history});
-    connection.rows.replaceIntent(intent,publication);
-    connection.afterStorageStep("intent-state");
-    connection.insertCheckpoint(checkpoint);
-    connection.afterStorageStep("transaction-checkpoint");
-    const restored = connection.reconstruct(history);
-    if (canonicalJsonStringify(restored.ledger) !== canonicalJsonStringify(commit.transaction)
-      || canonicalJsonStringify(restored.span) !== canonicalJsonStringify(commit.committedSpan)) throw new Error("parked-write-resolution-history-mismatch");
-    connection.appendTimeline(history);
-    connection.afterStorageStep("timeline-event");
-    connection.assertPublication(history.payload.kind === "operation-confirmed" ? history.payload.facts.writeIntentId : "");
+    publishRechecked(connection, commit, checkpoint, { intent, attempt });
     if (canonicalJsonStringify(connection.rows.requireAttempt(attempt.writeAttemptId)) !== canonicalJsonStringify(attempt)) throw new Error("parked-write-resolution-original-attempt-changed");
     return AtomicWriteCommitReportSchema.parse({state:"committed",intent,attempt,transaction:commit.transaction,committedSpan:commit.committedSpan});
   });
 }
-
+function publishRechecked(connection: WriteConfirmationConnection, commit: Commit, checkpoint: Checkpoint,
+  { intent, attempt }: { intent: WriteIntentRecord; attempt: WriteAttemptRecord }) {
+  const history = confirmedOperationTimeline({ledger:commit.transaction,span:commit.committedSpan,checkpoint,
+    writeAttemptId:attempt.writeAttemptId,recordedAt:connection.now()});
+  const publication = ConfirmationPublicationSchema.parse({format:1,ledger:commit.transaction,span:commit.committedSpan,checkpoint,timeline:history});
+  connection.rows.replaceIntent(intent,publication);
+  connection.afterStorageStep("intent-state");
+  connection.insertCheckpoint(checkpoint);
+  connection.afterStorageStep("transaction-checkpoint");
+  const restored = connection.reconstruct(history);
+  if (canonicalJsonStringify(restored.ledger) !== canonicalJsonStringify(commit.transaction)
+    || canonicalJsonStringify(restored.span) !== canonicalJsonStringify(commit.committedSpan)) throw new Error("parked-write-resolution-history-mismatch");
+  connection.appendTimeline(history);
+  connection.afterStorageStep("timeline-event");
+  connection.assertPublication(history.payload.kind === "operation-confirmed" ? history.payload.facts.writeIntentId : "");
+}
 function settleResolvedParkedAbsence(connection: WriteConfirmationConnection, input: unknown): WriteIntentRecord {
   const request = ResolvedParkedWriteAbsenceInputSchema.parse(input);
   return connection.transaction(()=>{
     const next = connection.rows.transitionWrite(request.writeIntentId,{generation:request.generation,version:request.expectedIntentVersion},{type:"resolve-absent",resolution:request.resolution});
     const {intent:current,attempt} = next;
-    const run = connection.readRun(current.runId);
-    if (current.status !== "parked" || run?.lifecycle.state !== "running" || run.cancelRequested === true || run.envelope.dryRun
-      || run.envelope.attempt !== current.runAttempt || current.recheck?.commandId !== request.resolution.commandId
+    const run = requireParkedReadRun(connection, current, request.observedRunVersion);
+    if (current.status !== "parked" || run.envelope.dryRun || current.recheck?.commandId !== request.resolution.commandId
       || current.recheck.auditId !== request.resolution.auditId || current.recheck.nodeId !== run.envelope.startAt
       || current.recheck.nodeId !== run.lifecycle.currentNodeId) {
       throw new Error("parked-write-resolution-run-cas-mismatch");
@@ -197,7 +209,6 @@ function settleResolvedParkedAbsence(connection: WriteConfirmationConnection, in
     return intent;
   });
 }
-
 function assertAtomicCommitMatchesIntent(
   input: z.infer<typeof AtomicWriteCommitInputSchema>,
   intent: FencedIntent,
@@ -238,7 +249,6 @@ function assertAtomicCommitMatchesIntent(
   }
   assertConfirmationSubject(ledger.entry, intent);
 }
-
 function assertConfirmationSubject(entry: Commit["transaction"], intent: FencedIntent): void {
   if (intent.bindingProof.kind === "subject-match") {
     if (entry.subject.state !== "present"
@@ -268,8 +278,16 @@ export function bindWriteConfirmationConnection(session: SessionReader<"clock" |
   };
 }
 
-export function bindWrites(session: SessionReader<"writeConfirmationConnection">) {
+export function bindWrites(session: SessionReader<"writeConfirmationConnection" | "repositories">) {
   return {
+    settleCancelledSave: (input: unknown) => {
+      const connection = session().writeConfirmationConnection;
+      connection.transaction(() => settleCancelledSave(connection, session().repositories(), input, (answer, { commit, checkpoint }, intent) => {
+        assertAtomicCommitMatchesIntent(commit, answer.before);
+        assertRecheckedCheckpointOwner({ run: answer.run, current: answer.before, nodeId: answer.recheck.nodeId }, checkpoint, commit);
+        publishRechecked(connection, commit, checkpoint, { intent, attempt: answer.attempt });
+      }));
+    },
     commitWriteAttempt: (input: unknown, checkpointInput: unknown): AtomicWriteCommitReport => commitWriteAttempt(session().writeConfirmationConnection, input, checkpointInput),
     commitRecheckedParkedWrite: (input: unknown): AtomicWriteCommitReport => commitRecheckedParkedWrite(session().writeConfirmationConnection, input),
     settleResolvedParkedAbsence: (input: unknown): WriteIntentRecord => settleResolvedParkedAbsence(session().writeConfirmationConnection, input),

@@ -144,8 +144,8 @@ async function benchmark(profile: "staging" | "development", repetitions: number
   }, () => lock.close());
 
   async function measureProfile(owner: ReturnType<typeof composeProfileRuntime>, admission: ReturnType<typeof benchAdmission>, lock: Awaited<ReturnType<typeof acquireRuntimeLifetimeLock>>) {
-    const selected = owner.storage.session.resumeSignedInProfile({ at: systemClock.now().toISOString() });
-    if (selected.state !== "active") throw new Error("run-detail-bench-copy-sign-in-required");
+    const selected = owner.storage.session.openInstallationPerson({ at: systemClock.now().toISOString() });
+    if (selected.state !== "active") throw new Error("run-detail-bench-copy-workspace-required");
     const { database } = owner.storage.selectedContext(selected.token);
     const history = database.history.dashboardHistory();
     if (history === database) throw new Error("run-detail-bench-copy-history-required");

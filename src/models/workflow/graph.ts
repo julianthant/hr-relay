@@ -91,6 +91,7 @@ export interface TransactionNode<Scope, P extends AnyPrepareTaskContract, C exte
   readonly leaseScope: "transaction";
   readonly dryRun: "stop-after-prepare" | "unsupported";
   readonly probePolicy: "always" | "retries-and-recovery-only";
+  readonly onAbsence?: "stay-parked";
   readonly probeToFenceMaxMs: number;
   readonly retryBeforeFence?: RetryPolicy;
 }

@@ -1,23 +1,20 @@
 import { spawnSync } from "node:child_process";
 import { readFileSync } from "node:fs";
 import { z } from "zod";
-import { PositiveIntSchema } from "../../../rules/identity/ids.js";
 
 export const ProcessStartIdentitySchema = z.strictObject({
   platform: z.enum(["linux", "darwin", "win32"]),
   startToken: z.string().min(1),
 });
-export type ProcessStartIdentity = z.infer<typeof ProcessStartIdentitySchema>;
+type ProcessStartIdentity = z.infer<typeof ProcessStartIdentitySchema>;
 
-export type PidObservation =
+type PidObservation =
   | Readonly<{ state: "alive" }>
   | Readonly<{ state: "gone" }>;
 
-export type ProcessIdentityObservation =
+type ProcessIdentityObservation =
   | Readonly<{ state: "alive"; identity: ProcessStartIdentity }>
   | Readonly<{ state: "gone" }>;
-
-export type ProcessIdentityObserver = (pid: number) => ProcessIdentityObservation;
 
 function errnoOf(error: unknown): string | undefined {
   if (typeof error !== "object" || error === null) return undefined;
@@ -38,7 +35,7 @@ export function observePid(pid: number): PidObservation {
 }
 
 export function observeProcessIdentity(pid: number): ProcessIdentityObservation {
-  const parsedPid = PositiveIntSchema.parse(pid);
+  const parsedPid = z.number().int().positive().parse(pid);
   if (parsedPid === process.pid && selfProcessIdentity !== undefined) return selfProcessIdentity;
   const observed = observeUncachedProcessIdentity(parsedPid);
   if (parsedPid === process.pid) selfProcessIdentity = observed;
@@ -118,6 +115,8 @@ function observeLinuxIdentity(parsedPid: number): ProcessIdentityObservation {
 function observeDarwinIdentity(parsedPid: number): ProcessIdentityObservation {
   const result = spawnSync("/bin/ps", ["-o", "lstart=", "-p", String(parsedPid)], {
     encoding: "utf8",
+    timeout: 5000,
+    killSignal: "SIGKILL",
     env: { LANG: "C", LC_ALL: "C", TZ: "UTC" },
   });
   const rawStart = result.stdout.trim();

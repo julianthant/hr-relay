@@ -13,14 +13,14 @@ import type { AuthorityRepositories } from "../authority-repositories.js";
 import { readIntPragma } from "../authority-connection.js";
 import { readAuthorityUpgradeRecords } from "../authority-upgrades.js";
 import { exclusiveSessionLeaseFromRow } from "../exclusive-session-leases.js";
-import { failedReadBackWriteAttempts, type ApplicationActivity } from "./activity-reads.js";
+import { failedReadBackWriteAttempts, provedAbsentWriteAttempts, type ApplicationActivity } from "./activity-reads.js";
 import { sweepOrdinaryDiagnostics } from "./diagnostic-retention.js";
 import { withReadSnapshot } from "./read-snapshots.js";
 import { authorityWrite, type TransactionState } from "./transaction-scope.js";
 import { DiagnosticBundleSchema } from "../../../../models/trust/diagnostic.js";
 import { readManagedArtifactReferencesFromDatabase } from "../authority-stopped-reads.js";
 import type { SessionReader } from "./session.js";
-
+import { recordedEndingWriteAttempts } from "../write-answer-authority.js";
 
 export type ProfileCustodyConnection = Readonly<{
   ownsAdmission(admission: RuntimeAdmission): boolean;
@@ -31,7 +31,9 @@ export type ProfileCustodyConnection = Readonly<{
   unchangedStateKey(): CustodyStateKey | undefined;
   authorityReadSnapshot<T>(read: () => T): T;
   readActivity(): ApplicationActivity;
-  failedReadBackAttempts(activity: ApplicationActivity): string[];
+  failedReadBackAttempts(activity: ApplicationActivity, unreadable: Set<string>): string[];
+  provedAbsentAttempts(activity: ApplicationActivity): string[];
+  recordedEndingAttempts(activity: ApplicationActivity, unreadable: Set<string>): string[];
   authorityGeneration(): number;
   readUpgrades(): ReturnType<typeof readAuthorityUpgradeRecords>;
   listSlots: AuthorityRepositories["workerSlots"]["list"];
@@ -46,7 +48,7 @@ export type ProfileCustodyConnection = Readonly<{
 
 type CustodyStateKey = Readonly<{ database: DatabaseSync; dataVersion: number; totalChanges: number }>;
 type CustodyFactsConnection = Pick<ProfileCustodyConnection,
-  "readActivity" | "failedReadBackAttempts" | "authorityGeneration" | "readUpgrades" | "listSlots" | "prepare" | "readManagedReferences" | "parseConfigSnapshot">;
+  "readActivity" | "failedReadBackAttempts" | "provedAbsentAttempts" | "recordedEndingAttempts" | "authorityGeneration" | "readUpgrades" | "listSlots" | "prepare" | "readManagedReferences" | "parseConfigSnapshot">;
 const custodyReadings = new WeakMap<DatabaseSync, Readonly<{ key: CustodyStateKey; facts: ReturnType<typeof readCustodyFacts> }>>();
 
 function custodyStateKey(database: DatabaseSync, mode: TransactionState["mode"]): CustodyStateKey | undefined {
@@ -58,10 +60,16 @@ function custodyStateKey(database: DatabaseSync, mode: TransactionState["mode"])
 
 function readCustodyFacts(connection: CustodyFactsConnection) {
   const activity = connection.readActivity();
-  const failedReadBackWriteAttempts = connection.failedReadBackAttempts(activity);
+  const unreadable = new Set<string>();
+  const failedReadBackWriteAttempts = connection.failedReadBackAttempts(activity, unreadable);
+  const provedAbsentAttempts = connection.provedAbsentAttempts(activity);
+  const recordedEndingAttempts = connection.recordedEndingAttempts(activity, unreadable);
   return {
     ...activity,
+    ...(unreadable.size === 0 ? {} : { unreadableWriteRunIds: [...unreadable] }),
     ...(failedReadBackWriteAttempts.length === 0 ? {} : { failedReadBackWriteAttempts }),
+    ...(provedAbsentAttempts.length === 0 ? {} : { provedAbsentWriteAttempts: provedAbsentAttempts }),
+    ...(recordedEndingAttempts.length === 0 ? {} : { recordedEndingWriteAttempts: recordedEndingAttempts }),
     authorityGeneration: connection.authorityGeneration(),
     upgrades: connection.readUpgrades(),
     slots: connection.listSlots(),
@@ -157,7 +165,9 @@ export function bindProfileCustodyConnection(session: SessionReader<"activityRea
     unchangedStateKey: () => custodyStateKey(session().database, session().readSnapshotConnection.transactions.mode),
     authorityReadSnapshot: read => session().withAuthorityReadSnapshot(read),
     readActivity: () => session().readApplicationActivity(),
-    failedReadBackAttempts: activity => failedReadBackWriteAttempts(session().activityReadConnection, activity),
+    failedReadBackAttempts: (activity, unreadable) => failedReadBackWriteAttempts(session().activityReadConnection, activity, unreadable),
+    provedAbsentAttempts: ({ writeIntents }) => provedAbsentWriteAttempts(session().activityReadConnection, writeIntents),
+    recordedEndingAttempts: ({ writeIntents }, unreadable) => recordedEndingWriteAttempts(session().repositories(), writeIntents, unreadable),
     authorityGeneration: () => session().getMeta().authorityGeneration,
     readUpgrades: () => readAuthorityUpgradeRecords(session().database),
     listSlots: () => session().repositories().workerSlots.list(),
@@ -175,7 +185,7 @@ export function bindCustody(session: SessionReader<"admission" | "database" | "n
   return {
     readProfileResourceCustody: () => readProfileResourceCustody(session().profileCustodyConnection),
     readManagedArtifactReferences: (candidate?: ArtifactRef): readonly ArtifactRef[] => readManagedArtifactReferences(session().profileCustodyConnection, candidate),
-    sweepOrdinaryDiagnostics: (now: string): Readonly<{ purged: readonly string[]; retainedBytes: number }> => sweepOrdinaryDiagnostics({
+    sweepOrdinaryDiagnostics: (now: string, turn?: Parameters<typeof sweepOrdinaryDiagnostics>[2]) => sweepOrdinaryDiagnostics({
       admission: session().admission,
       prepare: sql => session().database.prepare(sql),
       readRun: id => session().repositories().runs.get(id),
@@ -184,7 +194,7 @@ export function bindCustody(session: SessionReader<"admission" | "database" | "n
       readBundle: bundleId => session().nativeRows.readRecord("diagnostic_snapshots", bundleId, DiagnosticBundleSchema),
       parseBundle: row => session().nativeRows.parseNativeRow("diagnostic_snapshots", row, DiagnosticBundleSchema),
       write: work => authorityWrite(session().transactionConnection, "diagnostic_snapshots", work),
-    }, now),
+    }, now, turn),
     canonicalPerson: (runId: string) => canonicalPerson(session().profileCustodyConnection, runId),
     assistantStartedRunIds: (): ReadonlySet<string> => assistantStartedRunIds(session().profileCustodyConnection),
     heldDuoLeases: (workerId: string) => heldDuoLeases(session().profileCustodyConnection, workerId),

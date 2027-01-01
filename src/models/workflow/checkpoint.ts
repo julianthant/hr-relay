@@ -177,6 +177,7 @@ export interface FreshnessWalkInput {
   readonly nodes: readonly RuntimeFlowNode[];
   readonly replayed: readonly ReplayedCheckpoint[];
   readonly scheduled: readonly NodeId[];
+  readonly settled?: readonly NodeId[];
   readonly now: Date;
   readonly attempt: number;
   readonly overrides?: readonly FreshnessOverride[];

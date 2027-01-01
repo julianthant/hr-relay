@@ -53,6 +53,15 @@ function decisionState(input: unknown) {
 }
 
 describe("stabilized negative-proof settlement", () => {
+  it("holds repeated negative reads when absence is unprovable", () => {
+    const policy = { kind: "unprovable", reason: "Only receipts are authoritative." };
+    const input = evaluation([absence(ABSENCE_1), absence(ABSENCE_2)], policy);
+    assert.deepEqual(decisionState(input), { state: "parked", code: "unprovable", observationsNeeded: undefined });
+    for (const invalid of [{ kind: policy.kind }, { ...policy, reason: " " }, { ...policy, consistentReads: 2 }]) {
+      assert.throws(() => evaluateNegativeSettlement({ ...input, policy: invalid }, CLOCK));
+    }
+  });
+
   it("authorizes retry only at the exact propagation and read-spacing boundaries", () => {
     const decision = evaluateNegativeSettlement(evaluation([
       absence(ABSENCE_1),

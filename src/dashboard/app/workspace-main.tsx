@@ -1,16 +1,19 @@
-import { Notice } from "../ds/ui.js";
+import type { ReactNode } from "react";
+import { useDsModalOpen } from "../ds/primitives/overlay-model.js";
+import { usePersonPreferences } from "../lib/person-preferences.js";
+import { FailureNotice, Notice } from "../ds/ui.js";
 import { BulkCommandFeedback } from "../surfaces/queue/queue-toolbar.js";
 import { SessionPanel } from "../surfaces/sessions/session-panel.js";
 import { DASHBOARD_MAIN_REGION_ID } from "../surfaces/settings/settings-model.js";
+import { AssistantLauncher } from "../surfaces/shell/assistant-launcher.js";
 import { StorageNotice } from "../surfaces/settings/storage/storage-settings.js";
 import { CommandResultFeed } from "../surfaces/shared/actions/actions.js";
-import { recoveryDetail, recoveryTitle } from "../surfaces/shared/actions/command-recovery-model.js";
+import { recoveryToastTitle } from "../surfaces/shared/actions/command-recovery-model.js";
 import { RunIdSchema } from "../../rules/identity/ids.js";
 import { stoppedWorkerToasts } from "./commands/worker-startup-toast.js";
 import { ConnectionNotices } from "./connection-notices.js";
 import { DashboardPageBoundary } from "./dashboard-page-boundary.js";
 import { DashboardTakeovers } from "./dashboard-takeovers.js";
-import { notificationTargetUnavailable } from "./navigation/run-navigation.js";
 import type { WorkspaceInput } from "./workspace-input.js";
 import { WorkspaceLogColumn } from "./workspace-log-column.js";
 import type { Workspace } from "./workspace-model.js";
@@ -18,12 +21,16 @@ import { WorkspaceQueueColumn } from "./workspace-queue-column.js";
 
 function WorkspaceNotices({ workspace: { route, takeover, boot, application, dayView, workflow } }: { workspace: Workspace }) {
   const day = dayView.state.day;
+  const { problem, state } = usePersonPreferences();
   return <>
-    <StorageNotice key={JSON.stringify([takeover, route.settings, route.run, route.intake, route.explore])} storage={boot.storage} />
+    {takeover !== "settings" && state !== "failed" && problem && <div className="fixed left-1/2 top-2 z-50 -translate-x-1/2 rounded-lg bg-background">
+      <FailureNotice form="row" sentence={problem} />
+    </div>}
+    <StorageNotice key={JSON.stringify([takeover, route.settings, route.run, route.explore])} storage={boot.storage} />
     {application.quitting && <Notice sticky tone="info" title="Relay quits after runs pause" />}
     <ConnectionNotices frozenIso={boot.serverClock.now} streamDown={dayView.streamDown} dayFailed={dayView.failed} lifecycleFailed={application.lifecycleFailed} />
     {day.state === "loaded" && stoppedWorkerToasts(day.value, workflow.labelOf)
-      .map(warning => <Notice key={warning.title} sticky tone={warning.tone} title={warning.title} />)}
+      .map(warning => <Notice key={warning.title} sticky tone={warning.tone} title={warning.title} name={warning.name} />)}
   </>;
 }
 
@@ -34,19 +41,22 @@ function WorkspaceFeedback({ workspace: { recovery, commands, bulk, navigation, 
       return;
     }
     const day = bulk.opened.days?.get(runId);
-    const refuse = (message: string) => toast({ tone: "danger", key: "run-unavailable", title: "Run unavailable", description: message });
-    if (day === undefined) { refuse(notificationTargetUnavailable()); return; }
+    const refuse = () => toast({ tone: "danger", key: "run-unavailable", title: "Could not open this run" });
+    if (day === undefined) {
+      refuse();
+      return;
+    }
     openNotification({ kind: "run", runId: RunIdSchema.parse(runId), day }, () => undefined, refuse);
   };
   return <>
-    {recovery.map(entry => <Notice key={entry.inFlightKey} tone="warning" sticky title={recoveryTitle(entry)} description={recoveryDetail(entry)} />)}
+    {recovery.map(entry => <Notice key={entry.inFlightKey} tone="warning" sticky title={recoveryToastTitle(entry)} />)}
     <BulkCommandFeedback bulkOutcome={bulk.opened ?? bulk.latest} reviewing={bulk.reviewing} onReviewed={bulk.finishReview} onSelectRun={selectBulkRun} />
     <CommandResultFeed results={commands.commandResults} />
   </>;
 }
 
 function WorkspaceColumns({ workspace }: { workspace: Workspace }) {
-  return <div className="flex min-h-0 flex-1">
+  return <div className="flex min-h-0 flex-1 flex-col">
     <div className="relative min-h-0 min-w-0 flex-1">
       <div className="dashboard-panel-columns">
         <WorkspaceQueueColumn workspace={workspace} />
@@ -56,10 +66,18 @@ function WorkspaceColumns({ workspace }: { workspace: Workspace }) {
   </div>;
 }
 
+function MainRegion({ searching, children }: { searching: boolean; children: ReactNode }) {
+  const covered = useDsModalOpen() || searching;
+  return <main id={DASHBOARD_MAIN_REGION_ID} tabIndex={-1} aria-hidden={covered || undefined} className="flex min-h-0 min-w-0 flex-1 flex-col">{children}</main>;
+}
+
 export function WorkspaceMain({ workspace, input }: { workspace: Workspace; input: WorkspaceInput }) {
-  const { route, setRoute, pageCovered, sessionsOpen, setSessionsOpen } = workspace;
-  return <main id={DASHBOARD_MAIN_REGION_ID} tabIndex={-1} className="flex min-h-0 min-w-0 flex-1 flex-col">
+  const { route, setRoute, revealed, takeover, pageCovered, sessionsOpen, setSessionsOpen } = workspace;
+  const profileId = input.profile.target?.profileId;
+  const assistantOffered = takeover === "none" || takeover === "settings" && route.settings === "spreadsheets";
+  return <MainRegion searching={revealed && route.view?.search === true}>
     <DashboardPageBoundary resetKey={JSON.stringify(route)} onRecover={() => setRoute({ start: false }, "replace")}>
+      {input.profile.deletionNotice}
       <WorkspaceNotices workspace={workspace} />
       <div className="flex min-h-0 flex-1">
         <div className="flex min-h-0 min-w-0 flex-1 flex-col">
@@ -67,9 +85,10 @@ export function WorkspaceMain({ workspace, input }: { workspace: Workspace; inpu
             <WorkspaceFeedback workspace={workspace} />
             <WorkspaceColumns workspace={workspace} />
           </DashboardTakeovers>
+          {assistantOffered && <AssistantLauncher key={profileId} profileId={profileId} />}
           {!pageCovered && <SessionPanel open={sessionsOpen} onOpenChange={setSessionsOpen} />}
         </div>
       </div>
     </DashboardPageBoundary>
-  </main>;
+  </MainRegion>;
 }

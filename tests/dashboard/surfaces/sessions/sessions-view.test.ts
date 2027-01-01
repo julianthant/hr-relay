@@ -4,6 +4,8 @@ import { act,createElement } from "react";
 import { createRoot,type Root } from "react-dom/client";
 import { afterEach,describe,it } from "vitest";
 import type { SessionPreviewOperation } from "../../../../src/dashboard/surfaces/sessions/session-preview-contract.js";
+import { SessionsView } from "../../../../src/dashboard/surfaces/sessions/sessions-view.js";
+import { sessionsSample } from "../../../support/fixtures/dashboard/sessions-sample.js";
 import { AddWorkers } from "../../../../src/dashboard/surfaces/sessions/add-workers.js";
 import { TooltipProvider } from "../../../../src/dashboard/ds/ui.js";
 
@@ -119,4 +121,33 @@ describe("Sessions confirmation focus", () => {
       assert.equal(harness.calls(), 0);
     });
   }
+});
+
+
+it("shows only one line when there are no workers", async () => {
+  const host = document.body.appendChild(document.createElement("div"));
+  root = createRoot(host);
+  await settle(() => root?.render(createElement(TooltipProvider, null, createElement(SessionsView, {
+    open: true, data: { state: "ready", workers: [] }, onOpenChange: () => undefined, onControl: () => undefined,
+  }))));
+  assert.equal(host.querySelector(".session-body-cards")?.textContent, "No workers yet");
+});
+
+it("disables Restart on a read-only session card without repeating the reason", async () => {
+  const sample = sessionsSample("attention");
+  assert.ok(sample.state === "ready");
+  const host = document.createElement("div");
+  document.body.append(host);
+  root = createRoot(host);
+  let controls = 0;
+  await settle(() => root?.render(createElement(TooltipProvider, null, createElement(SessionsView, {
+    open: true, data: { ...sample, readOnlyReason: "Sample dashboard is read-only." },
+    onOpenChange: () => undefined, onControl: () => { controls++; },
+  }))));
+  const restart = host.querySelector<HTMLButtonElement>('button[aria-label="Restart"]');
+  assert.ok(restart);
+  assert.equal(restart.disabled, true);
+  assert.doesNotMatch(host.querySelector(".session-body")?.textContent ?? "", /read-only/u);
+  await settle(() => restart.click());
+  assert.equal(controls, 0);
 });

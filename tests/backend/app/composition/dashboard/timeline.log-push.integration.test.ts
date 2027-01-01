@@ -95,7 +95,7 @@ it.each(["queued", "terminal"] as const)("delivers a committed worker note for a
     const panelLogs = () => {
       const panel = rows.runPanel(runId);
       assert.ok(panel?.state === "available", panel?.state === "refused" ? `Logs refused: ${panel.error.code}` : "Logs panel missing");
-      return panel.logs;
+      return { rows: panel.logs.rows, notes: panel.logs.rows.flatMap(row => row.kind === "note" ? [row.note] : []) };
     };
     const noteWriter = createNoteTimelineWriter({ repository: database.authority.timelineEvents, clock });
     const emit = (message: string) => noteWriter.emitNote({ workflow, address: { runId, traceId, attempt, spanPath: traceId },
@@ -103,7 +103,7 @@ it.each(["queued", "terminal"] as const)("delivers a committed worker note for a
     let began: number | undefined, receivedMs: number | undefined;
     const unsubscribe = rows.subscribe(() => {
       const panel = rows.runPanel(runId);
-      if (began !== undefined && receivedMs === undefined && panel?.state === "available" && panel.logs.notes.length === 1) {
+      if (began !== undefined && receivedMs === undefined && panel?.state === "available" && panel.logs.rows.filter(row => row.kind === "note").length === 1) {
         receivedMs = systemClock.monotonicMs() - began;
       }
     });

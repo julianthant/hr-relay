@@ -5,6 +5,7 @@ import { EidSchema } from "../../../../rules/identity/ids.js";
 import type { Eid, ElementId } from "../../../../rules/identity/ids.js";
 import { UcpathExactTransactionInput, UcpathExactTransactionResult } from "../../../../models/systems/ucpath/read-exact-transaction.js";
 import type { UcpathExactTransactionRead } from "../../../../models/systems/ucpath/read-exact-transaction.js";
+import { ucpathUnsupportedApprovalStatusScan } from "../../../../models/systems/ucpath/search-transactions.js";
 import { UcpathTransactionScanSchema } from "../../../../models/ui/ucpath-smart-hr-termination.js";
 import type { UcpathSsSmartHrSettlementDiagnostic, UcpathTransactionScan } from "../../../../models/ui/ucpath-smart-hr-termination.js";
 import {
@@ -42,7 +43,7 @@ import {
 } from "./transaction-search.js";
 
 const TRANSACTION_ID = /^T\d{6,}$/u;
-const SEARCH_CAP_REASON = "the SS Smart HR transaction search reached its 300-row cap";
+export const SEARCH_CAP_REASON = "the SS Smart HR transaction search reached its 300-row cap";
 export async function textOf(assertCurrent: () => void, locator: Locator): Promise<string> {
   assertCurrent();
   const isFormControl = await locator.evaluate(
@@ -82,7 +83,7 @@ async function readFindingCounter(assertCurrent: () => void, page: Page): Promis
   return { last, total };
 }
 
-async function ensureCompleteFindingList(assertCurrent: () => void, page: Page, expectedReported?: number): Promise<number> {
+export async function ensureCompleteFindingList(assertCurrent: () => void, page: Page, expectedReported?: number): Promise<number> {
   await waitForUcpathFindingState(assertCurrent, page, UCPATH_SS_SMART_HR_FINDINGS_LIST_READY);
   assertCurrent();
   if (await resolveUcpathElement(page, UCPATH_SS_SMART_HR_RECEIPT_DISPLAY).count() !== 0
@@ -226,8 +227,10 @@ async function readFindingDetail(assertCurrent: () => void, page: Page, binding:
   const action = await visibleText(assertCurrent, resolveUcpathFindingElement(page, UCPATH_SS_SMART_HR_DETAIL_ACTION));
   const startDate = await visibleText(assertCurrent, resolveUcpathFindingElement(page, UCPATH_SS_SMART_HR_DETAIL_START_DATE));
   await detail.assertIdentity();
+  const approvalStatus = UcpathApprovalStatusSchema.safeParse(status);
+  if (!approvalStatus.success) throw new FindingReadRefusal(ucpathUnsupportedApprovalStatusScan);
   return { transactionId: detail.transactionId, emplId: binding.emplId, displayedName: detail.displayedName,
-    approvalStatus: UcpathApprovalStatusSchema.parse(status), submittedAt: requested, action, startDate, detailVerified: true };
+    approvalStatus: approvalStatus.data, submittedAt: requested, action, startDate, detailVerified: true };
 }
 
 function unreadableFindings(

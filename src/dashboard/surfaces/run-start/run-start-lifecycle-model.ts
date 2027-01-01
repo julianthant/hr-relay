@@ -1,14 +1,15 @@
 import { useCallback, useEffect, useRef, useState, type RefObject } from "react";
 import { createErrorCatalogFailure, formatErrorCatalogFailure } from "../../../models/failures/error-catalog.js";
-import { runStartRefusalToast, sampleRunRefusalToast } from "../../app/commands/command-result.js";
+import { commandAttemptView } from "../../app/commands/command-outcome.js";
+import { sampleRunRefusalToast } from "../../app/commands/command-result.js";
 import { useRunDialogMachine } from "./run-dialog-machine.js";
 import type { AuthorityCheck, RunDialogEffects } from "./run-dialog-model.js";
 import { heldFingerprint, visibleRunDialog } from "./run-dialog-state.js";
 import * as launchDraft from "./run-launch-draft-model.js";
 import * as launchRestore from "./run-launch-draft-restore.js";
-import { readLaunchVerificationPlan, retainLaunchFinal, dismissLaunchRecovery } from "./run-launch-recovery.js";
+import { lookUpStart, startedEarlier, type StartLookup } from "./run-launch-lookup.js";
 import { useRunStartDraft, type RunStartLifecycleOptions } from "./run-start-lifecycle-draft.js";
-import { workflowById } from "./run-start-model.js";
+import { refuseHeldLaunch, workflowById } from "./run-start-model.js";
 import { openRunStartDialog, useOpenRefs, type OpenContext } from "./run-start-open-model.js";
 import { restorePdfRun } from "./run-start-pdfs.js";
 
@@ -17,7 +18,7 @@ export const RERUN_INPUT_GONE = formatErrorCatalogFailure(createErrorCatalogFail
 type Draft = ReturnType<typeof useRunStartDraft>;
 type Machine = ReturnType<typeof useRunDialogMachine>;
 type Refs = ReturnType<typeof useOpenRefs>;
-type WarningFacts = () => Readonly<{ snapshot: ReturnType<typeof lifecycleView>["snapshot"]; workflowId: string; selectedStepKeys: readonly string[] }>;
+type LaunchFacts = () => Readonly<{ snapshot: ReturnType<typeof lifecycleView>["snapshot"]; submissions: readonly unknown[]; workflowId: string; selectedStepKeys: readonly string[] }>;
 
 function restoreRerunSource(restored: Parameters<RunDialogEffects["restoreSource"]>[0], form: Draft, options: RunStartLifecycleOptions, refs: Refs): void {
   const sourceWorkflow = workflowById(form.workflows, restored.source.workflow);
@@ -34,8 +35,8 @@ function restoreRerunSource(restored: Parameters<RunDialogEffects["restoreSource
   form.setDraft(next);
 }
 
-function runDialogEffects(form: Draft, options: RunStartLifecycleOptions, refs: Refs, warningFacts: WarningFacts): Omit<RunDialogEffects, "autoStart"> {
-  const { launchService, toast, commandBindingRef } = form;
+function runDialogEffects(form: Draft, options: RunStartLifecycleOptions, refs: Refs, launchFacts: LaunchFacts): Omit<RunDialogEffects, "autoStart"> {
+  const { launchService, toast, commandBindingRef, workflowsRef } = form;
   const { onOpenChange } = options;
   return {
     loadSource: async source => {
@@ -48,27 +49,30 @@ function runDialogEffects(form: Draft, options: RunStartLifecycleOptions, refs: 
       return response.snapshot;
     },
     restoreSource: restored => restoreRerunSource(restored, form, options, refs),
-    requestPlan: planRequest => launchService.preview(planRequest),
+    requestPlan: async planRequest => {
+      refuseHeldLaunch(workflowsRef.current, planRequest, planRequest.submissions, launchFacts().snapshot);
+      return launchService.preview(planRequest);
+    },
     checkWarnings: () => {
-      const { snapshot, workflowId, selectedStepKeys } = warningFacts();
+      const { snapshot, workflowId, selectedStepKeys } = launchFacts();
       if (snapshot === null) return Promise.reject(new Error("RERUN_SOURCE_UNAVAILABLE"));
       return launchService.previewWarnings({ workflowId, source: { runId: snapshot.source.runId,
         expectedVersion: snapshot.source.version, intent: "rerun", selectedStepKeys } });
     },
-    retain: (command, planned) => {
-      retainLaunchFinal(window.sessionStorage, command, planned);
-      return readLaunchVerificationPlan(window.sessionStorage, command.requestedBy);
-    },
-    submit: (command, verification) => {
+    submit: async ({ command, plan, earlier }, wanted, unanswered) => {
+      const lookup: StartLookup = { binding: () => commandBindingRef.current, wanted, unanswered };
+      const started = earlier === undefined ? undefined : await startedEarlier(earlier, lookup);
+      if (started !== undefined) return started;
+      const { submissions, snapshot } = launchFacts();
+      refuseHeldLaunch(workflowsRef.current, plan, submissions, snapshot);
       const binding = commandBindingRef.current;
-      if (binding === undefined) return Promise.reject(new Error("RUN_LAUNCH_AUTHORITY_UNAVAILABLE"));
-      return launchService.submit(command, binding, verification);
+      if (!wanted() || binding === undefined || binding.scope.readOnlyReason !== undefined) throw new Error("RUN_LAUNCH_AUTHORITY_UNAVAILABLE");
+      const sent = await launchService.submit(command, binding, plan);
+      return commandAttemptView(sent).view === "unknown" ? await lookUpStart(command, lookup) ?? sent : sent;
     },
-    dismissRecovery: command => dismissLaunchRecovery(window.sessionStorage, command),
     feedback: outcome => commandBindingRef.current?.feedback(outcome),
     applied: (applied, count, _workerStartup, runId) => options.onApplied?.(applied, count, runId),
     closeDialog: () => onOpenChange(false),
-    refusalToast: () => toast(runStartRefusalToast(formatErrorCatalogFailure(createErrorCatalogFailure("RUN_START_READINESS_UNAVAILABLE", {})).text)),
   };
 }
 
@@ -80,21 +84,12 @@ function sourceFacts(view: DialogView) {
   return { snapshot: ready?.snapshot ?? null, sourceError: load?.state === "failed" ? load.message : null, acknowledgment: ready?.acknowledgment };
 }
 
-function recoveryFacts(view: DialogView) {
-  const retained = view.recovery.state === "retained" ? view.recovery : undefined;
-  return {
-    recovery: retained?.command ?? null,
-    recoveryError: view.recovery.state === "unreadable" ? view.recovery.message : null,
-    readback: retained !== undefined && retained.answer !== undefined,
-  };
-}
-
 function lifecycleView(machine: Machine["state"], requestFingerprint: string, requestProblem: string | null) {
   const fingerprint = heldFingerprint(machine, requestFingerprint);
   const view = visibleRunDialog(machine, fingerprint);
   return {
-    fingerprint, view, plan: view.shown?.plan ?? null, ...recoveryFacts(view), ...sourceFacts(view),
-    busy: view.activity.kind !== "idle", error: requestProblem ?? view.problem ?? null,
+    fingerprint, view, plan: view.shown?.plan ?? null, ...sourceFacts(view),
+    busy: view.activity.kind !== "idle", error: requestProblem ?? (typeof view.problem === "string" ? view.problem : null),
     sending: [view.activity, ...view.detached].some(request => request.kind === "submitting" || request.kind === "replanning"),
   };
 }
@@ -153,7 +148,7 @@ function useLifecycleMachine(form: Draft, options: RunStartLifecycleOptions, ref
     stage: form.currentStage,
     setStage: next => { if (!refs.live.suppressStage) form.setCurrentStage(next); },
     fingerprint: form.requestFingerprint,
-    effects: { ...runDialogEffects(form, options, refs, () => ({ ...form, snapshot: derived.snapshot })),
+    effects: { ...runDialogEffects(form, options, refs, () => ({ ...form, snapshot: derived.snapshot, submissions: derived.view.shown?.request.submissions ?? [] })),
       autoStart: () => {
         submitRef.current?.();
         send({ type: "attend" });
@@ -164,7 +159,13 @@ function useLifecycleMachine(form: Draft, options: RunStartLifecycleOptions, ref
     send({ type: "draft-changed" });
     setRequestProblem(null);
   }, [derived.fingerprint, send]);
-  useEffect(() => { send({ type: "binding-changed" }); }, [form.commandBinding?.scope, send]);
+  const scope = form.commandBinding?.scope;
+  const operator = useRef(options.actorId);
+  useEffect(() => {
+    const sameOperator = operator.current === options.actorId && (scope === undefined || scope.actorId === options.actorId);
+    operator.current = options.actorId;
+    send({ type: "binding-changed", sameOperator });
+  }, [scope, options.actorId, send]);
   return { ...derived, send, setRequestProblem };
 }
 
@@ -178,7 +179,7 @@ export function useRunStartLifecycle(options: RunStartLifecycleOptions, submitRe
   const { view, send, sending, sourceError } = machine;
   const authority = (): AuthorityCheck => {
     const binding = form.commandBindingRef.current;
-    return binding !== undefined && binding.scope.client === form.client && binding.scope.actorId === options.actorId ? { state: "ok" } : { state: "replaced" };
+    return binding !== undefined && binding.scope.readOnlyReason === undefined && binding.scope.client === form.client && binding.scope.actorId === options.actorId ? { state: "ok" } : { state: "replaced" };
   };
   const { selectWorkflow, pickWorkflow } = useWorkflowSelection(form, machine, refs, catalog);
   const { live } = refs;

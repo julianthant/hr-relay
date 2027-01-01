@@ -6,6 +6,7 @@ import { ProfileBrowserRootRefusalError,requireRuntimeAdmission } from "../admis
 import type { RuntimeAdmission } from "../admission/admission.js";
 import { privatePathRejects } from "../private-path.js";
 import type { AuthorityDatabase } from "../sqlite/authority-database.js";
+import { cancelledSave } from "../sqlite/cancelled-save.js";
 import { runClaim } from "../../../models/run/record.js";
 import { BrowserSystemIdSchema } from "../../../rules/identity/ids.js";
 import type { ProfileBrowserClosure,RetainedBrowserProfile } from "./profile-inventory.js";
@@ -69,7 +70,8 @@ export function assertStoppedProfileResourcesClosed(facts: Pick<ReturnType<Autho
 
 export function assertCredentialCopyResourcesClosed(facts: ReturnType<AuthorityDatabase["custody"]["readProfileResourceCustody"]>) {
   assertStoppedProfileResourcesClosed(facts);
-  if (facts.writeIntents.some(intent => intent.status !== "committed" && intent.status !== "observed-present") || facts.pendingArtifacts.length > 0
+  if (facts.unreadableWriteRunIds !== undefined
+    || facts.writeIntents.some(intent => intent.status !== "committed" && intent.status !== "observed-present") || facts.pendingArtifacts.length > 0
     || facts.runs.some(run => run.lifecycle.state !== "terminal")) throw new Error("credential-maintenance-custody-unproved");
 }
 
@@ -77,7 +79,32 @@ export function assertLogoutResourcesClosed(facts: ReturnType<AuthorityDatabase[
   assertCredentialCopyResourcesClosed({ ...facts, runs: facts.runs.filter(run => run.pause?.state !== "paused") });
 }
 
-export function assertShutdownResourcesClosed(facts: ReturnType<AuthorityDatabase["custody"]["readProfileResourceCustody"]>) {
+function endedWithProof(facts: Pick<CredentialMembershipCustody, "failedReadBackWriteAttempts" | "provedAbsentWriteAttempts">,
+  { lifecycle }: CredentialMembershipCustody["runs"][number], intent: CredentialMembershipCustody["writeIntents"][number]): boolean {
+  if (lifecycle.state !== "terminal") return false;
+  if (intent.status === "retryable") return facts.provedAbsentWriteAttempts?.includes(intent.currentAttemptId) === true;
+  return lifecycle.outcome === "failed" && intent.status === "parked" && intent.recheck === undefined
+    && facts.failedReadBackWriteAttempts?.includes(intent.currentAttemptId) === true;
+}
+
+function endsAtNextClaim(facts: Pick<CredentialMembershipCustody, "recordedEndingWriteAttempts">,
+  { lifecycle, pause }: CredentialMembershipCustody["runs"][number], intent: CredentialMembershipCustody["writeIntents"][number]): boolean {
+  return lifecycle.state === "queued" && pause?.state === "paused" && intent.status === "parked" && intent.recheck !== undefined
+    && facts.recordedEndingWriteAttempts?.includes(intent.currentAttemptId) === true;
+}
+
+function cancelledWithProof(authority: AuthorityDatabase["authority"] | undefined, run: CredentialMembershipCustody["runs"][number],
+  intent: CredentialMembershipCustody["writeIntents"][number]): boolean {
+  if (authority === undefined || run.lifecycle.state !== "terminal" || run.lifecycle.outcome !== "cancelled"
+    || intent.status !== "parked" || intent.recheck !== undefined) return false;
+  const current = authority.runs.get(run.envelope.runId);
+  if (current?.version !== run.version) return false;
+  const saved = cancelledSave(authority, current);
+  return saved?.intent.currentAttemptId === intent.currentAttemptId && saved.intent.writeIntentId === intent.writeIntentId
+    && saved.intent.generation === intent.generation && authority.dependencies.cancellationOutcome(intent.runId).cancelledBy === "operator";
+}
+
+export function assertShutdownResourcesClosed(facts: CredentialMembershipCustody, authority?: AuthorityDatabase["authority"]) {
   assertStoppedProfileResourcesClosed(facts);
   const unresolved = facts.writeIntents.filter(intent => intent.status !== "committed" && intent.status !== "observed-present");
   const owns = (run: typeof facts.runs[number], intent: typeof unresolved[number]) => "runId" in intent
@@ -85,9 +112,8 @@ export function assertShutdownResourcesClosed(facts: ReturnType<AuthorityDatabas
     && run.envelope.itemId === intent.itemId && run.envelope.attempt === intent.runAttempt
     && ((run.lifecycle.state === "parked-write" && run.lifecycle.writeIntentId === intent.writeIntentId
       && run.lifecycle.intentGeneration === intent.generation)
-      || (run.lifecycle.state === "terminal" && run.lifecycle.outcome === "failed" && intent.status === "parked"
-        && intent.recheck === undefined && facts.failedReadBackWriteAttempts?.includes(intent.currentAttemptId)));
-  if (facts.pendingArtifacts.length > 0 || facts.runs.some(run => runClaim(run) !== undefined
+      || endedWithProof(facts, run, intent) || endsAtNextClaim(facts, run, intent) || cancelledWithProof(authority, run, intent));
+  if (facts.unreadableWriteRunIds !== undefined || facts.pendingArtifacts.length > 0 || facts.runs.some(run => runClaim(run) !== undefined
     || run.lifecycle.state !== "terminal" && run.pause?.state !== "paused" && run.lifecycle.state !== "parked-write"
     || run.lifecycle.state === "parked-write" && !unresolved.some(intent => owns(run, intent)))
     || unresolved.some(intent => !facts.runs.some(run => owns(run, intent)))) {

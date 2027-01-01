@@ -18,7 +18,7 @@ const { WorkerRuntimeLifetimeLock, isOfflineMaintenanceOperationActive } = await
 const { acquireSharedRuntimeAdmission, RuntimeAdmission } = await import("../../../src/backend/storage/admission/admission.js");
 const { createCanonicalCredentials, captureStoppedCanonicalCredentialHead } = await import("../../../src/backend/storage/configuration/canonical-credential-store.js");
 const { hasUnprovedSourceClosure, retainAuthoritySourceClosure, AuthoritySourceClosureUnprovedError } = await import("../../../src/backend/storage/source-closure.js");
-const { createCredentialStore, CredentialStoreCommitUncertainError } = await import("../../../src/backend/storage/configuration/credential-store.js");
+const { createCredentialStore } = await import("../../../src/backend/storage/configuration/credential-store.js"), { CredentialStoreCommitUncertainError } = await import("../../../src/models/config/credential-commit-error.js");
 const { createChatGptCredentialRepository, ChatGptCredentialError } = await import("../../../src/backend/storage/configuration/chatgpt-credential-repository.js");
 const { createChatGptAccountService } = await import("../../../src/backend/accounts/chatgpt-account-service.js");
 const { ProtectedSettingsApplyInputSchema, PROTECTED_SETTINGS_SCHEMA_HASH } = await import("../../../src/models/config/protected-settings.js");
@@ -191,7 +191,7 @@ async function runWorkerNativeOpening() {
   let issued: RuntimeAdmissionType | undefined, credentialReads = 0, browsers = 0;
   AuthorityDatabase.open = (admission, ...args) => { issued = admission; return open(admission, ...args); };
   DatabaseSync.prototype.close = function (this: InstanceType<typeof DatabaseSync>) {
-    if (this.location() === f.path) { owner.native = this; throw source; }
+    if (issued !== undefined && this.location() === f.path) { owner.native = this; throw source; }
     return nativeClose.call(this);
   };
   fs.openSync = (...args) => { if (String(args[0]) === join(f.stateRoot, "credentials", "protected.json")) credentialReads++; return fileOpen(...args); };

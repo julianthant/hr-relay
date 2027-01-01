@@ -8,14 +8,14 @@ import { RunSpreadsheets } from "../../../../src/dashboard/surfaces/run-start/ru
 
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
 
-async function openFound(worksheets: string[]) {
+async function openFound(worksheets: string[], requiredFields = ["Email"]) {
   const onPick = vi.fn();
   const host = document.createElement("div");
   document.body.append(host);
   const root = createRoot(host);
   await act(async () => {
     root.render(createElement(RunSpreadsheets, { busy: false, catalogError: null, onRefresh: () => undefined, reference: {
-      requiredLabel: "Email", sheets: [{ libraryId: "roster", name: "Roster", worksheets }], chosenSheetIds: [], several: false,
+      requiredFields, sheets: [{ libraryId: "roster", name: "Roster", worksheets }], chosenSheetIds: [], several: false,
       worksheets: [], onPick, onWorksheets: () => undefined, onRemove: () => undefined } }));
   });
   const trigger = [...host.querySelectorAll("button")].find(button => button.textContent?.includes("Add spreadsheet"));
@@ -44,6 +44,18 @@ it("disables a spreadsheet with no compatible worksheet", async () => {
   const { item, onPick, close } = await openFound([]);
   expect(item.getAttribute("aria-disabled") ?? item.getAttribute("data-disabled")).not.toBeNull();
   expect(item.textContent).toContain("No worksheet has Email");
+  await act(async () => { item.click(); });
+  expect(onPick).not.toHaveBeenCalled();
+  await close();
+});
+
+it("keeps only the References heading and blocks the unavailable spreadsheet", async () => {
+  const { item, onPick, close } = await openFound([], ["Employee ID", "Legal name", "Union code"]);
+  const section = document.querySelector('[role="region"][aria-label="References"]');
+  expect(section?.querySelector("h4")?.parentElement?.parentElement?.parentElement?.textContent).toBe("References");
+  expect(item.textContent).toContain("No worksheet has all required fields");
+  expect(item.closest('[role="group"]')?.getAttribute("aria-label")).toBe("Roster · Employee ID, Legal name, Union code");
+  expect(item.getAttribute("aria-disabled") ?? item.getAttribute("data-disabled")).not.toBeNull();
   await act(async () => { item.click(); });
   expect(onPick).not.toHaveBeenCalled();
   await close();

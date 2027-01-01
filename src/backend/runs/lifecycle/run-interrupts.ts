@@ -1,3 +1,4 @@
+import { queuedCheckControl, queuedWriteRecheck, restoreColdPreflightRechecks } from "./held-write-recheck.js";
 import type { z } from "zod";
 import type { RunExistence } from "../../../models/config/authority.js";
 import { runClaim, runTransitionViolation, type RunRecord } from "../../../models/run/record.js";
@@ -5,18 +6,20 @@ import { interruptTransition, pendingInterruptOf } from "../../../rules/runs/run
 import { WorkerControlRefusal } from "../../../models/run/worker-control.js";
 import { CanonicalCrashRecoveryRequestSchema } from "../../../models/run/worker.js";
 import { lifecycleCommandId } from "../../../rules/identity/identifiers.js";
+import { deriveWriteAuthorityReason } from "../../../rules/write-safety/write-authority-reason.js";
 import { authorizeWorkflowDelegationRefresh, workflowDelegationAccounting } from "../../../workflow-kit/workflow.js";
 import { RuntimeLifetimeLock } from "../../storage/admission/lifetime-lock.js";
 import type { AuthorityRepositories } from "../../storage/sqlite/authority-repositories.js";
 import { authenticateDelegationResume, captureDelegationResume } from "../../storage/sqlite/delegation-retry-lineage.js";
 import { captureRunContinuation, RunContinuationRefusedError } from "../../storage/sqlite/run-continuation.js";
+import { canRestoreQueuedWrite } from "../../storage/sqlite/write-answer-authority.js";
 import { ApplicationAdmissionRefusedError, CanonicalAcknowledgePauseRequestSchema, CanonicalPauseRequestSchema, CanonicalWorkerTransitionRequestSchema } from "../../storage/sqlite/run-store-contracts.js";
 import { authenticateWorkbookReferenceExecution } from "../workbooks.js";
 import { journalRun, refused, RunLifecycleRefusedError } from "./run-lifecycle-outcome.js";
 import { cancelClaim } from "./run-terminalization.js";
 import { RunHistory } from "./run-history.js";
 import type { LifecycleJournalInspection } from "./run-journal.js";
-import type { RunMutationOutcome, RunRecordOperationPort } from "./run-record-service.js";
+import type { RunMutationOutcome, RunRecordOperationPort, RunRecordServiceDependencies } from "./run-record-service.js";
 
 export function ownerLostRefusal(error: unknown): unknown {
   return error instanceof WorkerControlRefusal && error.message === "worker-execution-lost"
@@ -29,6 +32,20 @@ export abstract class RunInterrupts extends RunHistory {
   constructor(port: RunRecordOperationPort, ...args: ConstructorParameters<typeof RunHistory>) {
     super(...args);
     this.#operationPort = port;
+  }
+
+  protected heldRecheckRestore(repositories: AuthorityRepositories, now: string) {
+    return { repositories, dependencies: this.dependencies, now, journal: {
+      inspectJournal: this.inspectJournal.bind(this), recordJournal: this.recordJournal.bind(this),
+      transitionRun: this.#operationPort.transitionRun.bind(this.#operationPort),
+    } };
+  }
+
+  static coldPreflightRecheckPort(service: RunInterrupts) {
+    const { database, clock } = service.dependencies;
+    return Object.freeze({ restoreColdPreflightRechecks: (candidates: readonly RunRecord[], homeWorkflow: string) =>
+      database.withAuthorityTransaction(repositories =>
+        restoreColdPreflightRechecks(service.heldRecheckRestore(repositories, clock.now().toISOString()), candidates, homeWorkflow)) });
   }
 
   assertCurrentExecution(input: unknown): void {
@@ -84,7 +101,7 @@ export abstract class RunInterrupts extends RunHistory {
         throw new Error("crash-recovery-claim-changed");
       }
       if (previous.run.cancelRequested === true && repositories.writeIntents.listByRun(request.runId)
-        .every(intent => intent.status === "committed" || intent.status === "observed-present")) {
+        .every(intent => intent.status === "committed" || intent.status === "observed-present" || intent.status === "retryable")) {
         const cancelled = cancelClaim(this.dependencies, this.#operationPort, repositories, { kind: "cancelled", commandId: request.commandId,
           runId: request.runId, expectedVersion: request.expectedVersion, claim: request.claim, endedAt: request.now });
         if (cancelled.state !== "applied") return cancelled;
@@ -94,6 +111,32 @@ export abstract class RunInterrupts extends RunHistory {
       const run = this.dependencies.database.runLifecycle.recoverCrashedRun(request, lock);
       this.recordJournal(repositories, journal.command, journalRun(run), previous.run.lifecycle);
       return { state: "applied", run };
+    });
+  }
+
+  recoverStoppedWrite(run: RunRecord, lock: RuntimeLifetimeLock): boolean {
+    if (!(lock instanceof RuntimeLifetimeLock)) throw new Error("stopped-write-recovery-lock-required");
+    lock.assertHeld();
+    const { runId } = run.envelope;
+    return this.dependencies.database.withAuthorityTransaction(repositories => {
+      const unresolved = repositories.writeIntents.listByRun(runId).filter(intent => intent.status === "parked" || intent.status === "attempting");
+      const [intent] = unresolved;
+      if (unresolved.length !== 1 || intent?.status !== "parked" || intent.recheck === undefined || !canRestoreQueuedWrite(repositories, run, intent)) return false;
+      const { writeIntentId, generation: intentGeneration } = intent;
+      const now = this.dependencies.clock.now().toISOString();
+      const commandId = lifecycleCommandId("recover-stopped-write", { runId, version: run.version });
+      const message = "The earlier stop prevented Relay from checking this save. Answer again to check it.";
+      const lifecycle = { state: "parked-write", writeIntentId, intentGeneration, parkedAt: now, code: "unknown", message } as const;
+      const request = { runId, expectedVersion: run.version, lifecycle };
+      const journal = this.inspectJournal(repositories, "transition", { ...request, commandId }, { kind: "version", expectedVersion: run.version });
+      if (journal.state !== "new") throw new Error("stopped-write-recovery-journal-conflict");
+      repositories.writeIntents.parkRecheck({ writeIntentId, generation: intentGeneration, expectedVersion: intent.version,
+        commandId: intent.recheck.commandId, code: lifecycle.code, message, now,
+        authorityReason: deriveWriteAuthorityReason("recovery-probe-unknown", "authority-row", "recheck-blocked-by-earlier-stop") });
+      const result = this.#operationPort.transitionRun(repositories, { ...request, now });
+      if (result.state !== "applied") throw new Error("stopped-write-recovery-version-conflict");
+      this.recordJournal(repositories, journal.command, journalRun(result.run), run.lifecycle);
+      return true;
     });
   }
 
@@ -117,10 +160,11 @@ export abstract class RunInterrupts extends RunHistory {
       if (source.state !== "present") return source;
       const current = source.run;
       if (current.version !== request.expectedVersion) return refused({ reason: "conflict", currentVersion: current.version });
+      if (checkInterruptBlocked(repositories, current, request, { operation, resolve: this.dependencies.resolveDescriptor })) return refused({ reason: "policy-refused" });
       const next = interruptTransition(current, { kind: operation });
       if (source.disposition !== "live" || next.state === "refused" && next.reason !== "not-paused") return refused({ reason: "invalid-state" });
-      const admission = repositories.runs.admission();
-      if (resumeBlocked(operation, admission)) return refused({ reason: "policy-refused" });
+      const admission = operation === "resume" ? repositories.runs.admission() : undefined;
+      if (resumeBlocked(admission)) return refused({ reason: "policy-refused" });
       if (next.state === "refused") return refused({ reason: "invalid-state" });
       if (next.interrupt === pendingInterruptOf(current)) {
         this.recordJournal(repositories, journal.command, journalRun(current));
@@ -131,14 +175,14 @@ export abstract class RunInterrupts extends RunHistory {
   }
 
   #applyInterrupt(repositories: AuthorityRepositories, request: PauseRequest, current: RunRecord,
-    context: { operation: "pause" | "resume"; withdrawn: boolean; admission: Admission;
+    context: { operation: "pause" | "resume"; withdrawn: boolean; admission: Admission | undefined;
       next: Extract<ReturnType<typeof interruptTransition>, { state: "applied" }>; journal: NewJournal }) {
     const { operation, withdrawn, admission, next, journal } = context;
     const evidence = resumeEvidence(repositories, request, operation, withdrawn);
     if (evidence === undefined) return refused({ reason: "policy-refused" });
     const now = this.dependencies.clock.now().toISOString();
     const { accountingResume, resumeAuthorization } = this.#resumeAccounting(repositories, current, request, operation === "resume" && evidence.length > 0);
-    if (operation === "resume" && admission.state !== "open") {
+    if (admission !== undefined && admission.state !== "open") {
       const runtime = repositories.runtimeConfig.get();
       if (runtime === undefined) throw new ApplicationAdmissionRefusedError("application-runtime-unavailable");
       repositories.runs.releaseQuitAdmission({ commandId: lifecycleCommandId("quit-admission-release", request.commandId),
@@ -195,8 +239,15 @@ type PauseRequest = z.infer<typeof CanonicalPauseRequestSchema>;
 type Admission = ReturnType<AuthorityRepositories["runs"]["admission"]>;
 type NewJournal = Extract<LifecycleJournalInspection, { state: "new" }>;
 
-function resumeBlocked(operation: string, admission: Admission) {
-  return operation === "resume" && admission.state !== "open" && admission.hold !== "quit";
+function checkInterruptBlocked(repositories: AuthorityRepositories, current: RunRecord, request: PauseRequest,
+  { operation, resolve }: { operation: "pause" | "resume"; resolve: RunRecordServiceDependencies["resolveDescriptor"] }) {
+  if (!queuedWriteRecheck(repositories, current)) return false;
+  if (operation === "resume") return queuedCheckControl(repositories, current, resolve?.(current.envelope.workflow)) !== "resume";
+  return request.origin !== "shutdown" && request.origin !== "sign-out";
+}
+
+function resumeBlocked(admission: Admission | undefined) {
+  return admission !== undefined && admission.state !== "open" && admission.hold !== "quit";
 }
 
 function isWithdrawal(operation: string, journaled: ReturnType<AuthorityRepositories["lifecycleJournal"]["getCommand"]>, source: RunExistence) {

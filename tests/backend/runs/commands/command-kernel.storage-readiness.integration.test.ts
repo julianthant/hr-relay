@@ -13,7 +13,7 @@ import { AuthorityHealthPreflightRunner } from "../../../../src/backend/storage/
 import { requiredPreflightChecks } from "../../../../src/models/preflight/preflight.js";
 import { PREFLIGHT_CHECKS } from "../../../../src/models/runtime/runtime-dependencies.js";
 import { createPreflightAdmission } from "../../../../src/rules/preflight/preflight-admission.js";
-import { NO_INTAKE_PROJECTIONS, UNSTORED_CONFIG_IDENTITY, UNWIRED_INTAKE_PARSER } from "../../../support/fixtures/intake-kernel-seams.js";
+import { UNSTORED_CONFIG_IDENTITY } from "../../../support/fixtures/intake-kernel-seams.js";
 import { createPreflightHarness } from "../../../support/fixtures/preflight-seams.js";
 import { findProfileFixtureAdmission } from "../../../support/helpers/admission-fixture.js";
 import { settingsFixture } from "../../../support/helpers/backend/settings-activation-fixture.js";
@@ -86,7 +86,7 @@ it("keeps the event loop responsive through Rerun readiness, stored plan and fir
       ids, descriptors, preflight, planTtlMs: 60_000, configFingerprint: f.snapshot.fingerprint,
       configSnapshotId: f.snapshot.configSnapshotId, plannedBy: "local-operator" });
     const kernel = createCommandKernel({ lifecycle: f.service, appVersion: "0.1.0", configIdentity: UNSTORED_CONFIG_IDENTITY,
-      intakeParser: UNWIRED_INTAKE_PARSER, intakeProjections: NO_INTAKE_PROJECTIONS, authority: f.database,
+      authority: f.database,
       clock: f.clock, ids, descriptors, preflight, workerRuntime: { pool: unusedWorkerPool() },
       writeResolution: { recheck: () => assert.fail("unexpected write"), resolveAbsent: () => assert.fail("unexpected write") },
     });

@@ -56,6 +56,7 @@ export interface ChildRunBatchContext extends Omit<ChildRunContext, "node" | "sc
 }
 
 export interface ChildRunExecutor {
+  verifyRetainedChild?(context: ChildRunContext, evidence: Extract<TerminalDependencyEvidence, { state: "delegation-resolved" }>): void;
   executeChildRuns(context: ChildRunBatchContext): Promise<unknown>;
 }
 export interface RunArtifactProjector {
@@ -63,6 +64,7 @@ export interface RunArtifactProjector {
 }
 
 export interface RunExecutorDependencies {
+  readonly inquiryReceipt?: import("../../systems/servicenow/driver-declaration.js").InquiryReceiptReader;
   readonly flushDiagnostics?: () => Promise<void>;
   readonly debugEvents?: Pick<ReturnType<typeof import("../../logs/debug-events.js").createDebugEventWriter>, "emit">;
   readonly publishCheckpoint?: (repositories: AuthorityRepositories, checkpoint: RunCheckpointRecord) => void;
@@ -123,6 +125,8 @@ export interface RunExecutionContext {
   readonly retainTaskStep: (step: PendingTaskStep) => void;
   readonly taskStepPending: () => boolean;
   readonly finishTaskStep: (outcome: TaskStepOutcome) => void;
+  readonly bindQueueRecords: (records: ReadonlyMap<string, RunCheckpointRecord>) => void;
+  readonly finishWithRecord: (record: RunCheckpointRecord, finish: () => void) => void;
   readonly recordSteps: (...facts: readonly RunStepFact[]) => void;
   readonly runningLifecycle: (currentNodeId?: NodeId) => RunLifecycle;
   readonly runSpanIdentity: Readonly<{

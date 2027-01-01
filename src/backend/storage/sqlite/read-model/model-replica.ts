@@ -6,13 +6,14 @@ import { AuthoritySnapshotChangedError } from "../authority-errors.js";
 import { createModelBodyCache } from "./body-cache.js";
 import { readColdModelPage, readModelChanges, startColdModel, type ModelEntities } from "./model-entities.js";
 import { applyPublications, ModelReadCancelled, type Publication } from "./model-publication.js";
-import { queueChanges } from "./queue-dependencies.js";
 import type { ModelFrame, ModelRequest, ViewKey } from "./model-protocol.js";
 import { activeRun, renderView, sourcePosition, type NotificationView, type QueueView, type SourcePosition, type ViewHost } from "./model-views.js";
 import { addActiveViews, discardView, invalidateObservedViews, invalidateRuns, nextViews, trackOpens } from "./model-invalidation.js";
+import { refusalCauseOf, type RefusalCause } from "./refusal-cause.js";
 import type { RunView } from "./run-views.js";
 
 const REBUILD_DEADLINE_MS = 120_000;
+const REBUILD_EXPIRED: RefusalCause = { detail: "rebuild-deadline-exceeded" };
 
 class ModelSourceMovedError extends Error {}
 
@@ -67,8 +68,9 @@ function publishViews(replica: Replica, model: ModelEntities, seq: number): void
   const removed = new Set(later), retry = new Set(later);
   replica.yielding = false;
   for (const key of now) {
+    if (replica.closing?.()) throw new ModelReadCancelled("model-lane-closing");
     const released = discardView(replica, model, key);
-    const item = released ? undefined : renderView(replica, model, key, seq);
+    const item = released ? undefined : renderView(replica, model, key, { seq, last: key === now.at(-1) });
     if (item !== undefined) {
       outcomes.set(key, item);
       if (replica.fresh.delete(key)) replica.yielding = alone;
@@ -80,14 +82,16 @@ function publishViews(replica: Replica, model: ModelEntities, seq: number): void
   for (const key of removed) {
     observed.delete(key);
     replica.reads.delete(key);
-    replica.dependencies.delete(key);
   }
   replica.repin.clear();
   for (const { key } of views) observed.add(key);
   dirty.clear();
   replica.releasing.clear();
   for (const key of retry) dirty.add(key);
-  if (rebuildExpired(replica)) { invalidate(replica, true); return; }
+  if (rebuildExpired(replica)) {
+    invalidate(replica, REBUILD_EXPIRED);
+    return;
+  }
   replica.emit({ state: "live", seq, views, removed: [...removed], ...(failed.length === 0 ? {} : { failed }), acknowledged: replica.acknowledged });
   replica.rebuildStartedAt = undefined;
 }
@@ -127,14 +131,14 @@ function follow(replica: Replica, model: ModelEntities, after: SourcePosition): 
   });
   const { current, changed, entries } = page;
   if (changed !== undefined) {
-    invalidateObservedViews(replica, model, changed, queueChanges(model, changed, entries));
+    invalidateObservedViews(replica, model, changed);
     for (const [id, entity] of changed.changed) {
       if (entity === undefined) {
         model.runs.delete(id);
         continue;
       }
       model.runs.set(id, entity);
-      if (runClaim(entity.run) !== undefined) addActiveViews(dirty, id);
+      if (changed.rows.has(id) && runClaim(entity.run) !== undefined) addActiveViews(dirty, id);
     }
     model.globals = changed.globals;
   }
@@ -164,16 +168,16 @@ function resetScan(replica: Replica): void {
   replica.observed.clear();
   replica.reads.clear();
   replica.repin.clear();
-  replica.dependencies.clear();
   replica.dirty.clear();
   replica.releasing.clear();
 }
 
-function invalidate(replica: Replica, degraded: boolean): boolean {
+function invalidate(replica: Replica, cause?: RefusalCause): boolean {
+  const degraded = cause !== undefined;
   resetScan(replica);
   replica.degraded = degraded;
   replica.rebuildStartedAt = degraded ? undefined : replica.clock.monotonicMs();
-  replica.emit({ state: degraded ? "degraded" : "rebuilding" });
+  replica.emit(degraded ? { state: "degraded", cause } : { state: "rebuilding" });
   return !degraded;
 }
 
@@ -184,15 +188,16 @@ function rebuildExpired(replica: Replica): boolean {
 function recover(replica: Replica, error: unknown): boolean {
   const expired = rebuildExpired(replica);
   if (error instanceof AuthoritySnapshotChangedError && !expired) return true;
-  if (replica.rebuildStartedAt === undefined) return invalidate(replica, false);
-  if (!(error instanceof ModelSourceMovedError) || expired) return invalidate(replica, true);
+  if (replica.rebuildStartedAt === undefined) return invalidate(replica);
+  if (!(error instanceof ModelSourceMovedError)) return invalidate(replica, refusalCauseOf(error));
+  if (expired) return invalidate(replica, REBUILD_EXPIRED);
   resetScan(replica);
   return true;
 }
 
 function step(replica: Replica): boolean {
   if (replica.degraded) return false;
-  if (rebuildExpired(replica)) return invalidate(replica, true);
+  if (rebuildExpired(replica)) return invalidate(replica, REBUILD_EXPIRED);
   const { entities, cursor, offset } = replica;
   try { return offset !== undefined || entities === undefined || cursor === undefined ? coldLoad(replica) : follow(replica, entities, cursor); }
   catch (error) { return !(error instanceof ModelReadCancelled) && recover(replica, error); }
@@ -206,7 +211,7 @@ export function createModelReplica(input: { readonly database: AuthorityDatabase
   const replica: Replica = { closing: input.closing, activity: input.activity, notifications: input.notifications, queueView: input.queueView,
     database: input.database, history: input.history, emit: input.emit, bodies: createModelBodyCache(input.limit), clock,
     runView: input.runView, reads: new Map(), repin: new Set(), fresh: new Set(), yielding: false,
-    dependencies: new Map(), observed: new Set(), opened: new Map(), dirty: new Set(), releasing: new Set(), entities: undefined, cursor: undefined, offset: undefined, degraded: false,
+    observed: new Set(), opened: new Map(), dirty: new Set(), releasing: new Set(), entities: undefined, cursor: undefined, offset: undefined, degraded: false,
     acknowledged: 0, rebuildStartedAt: clock.monotonicMs() };
   return { request: (message: ModelRequest) => request(replica, message), step: () => step(replica) };
 }

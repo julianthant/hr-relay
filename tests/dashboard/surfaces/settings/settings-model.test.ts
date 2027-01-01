@@ -8,7 +8,8 @@ import { afterEach, describe, it } from "vitest";
 import { restoreDashboardTakeoverFocus } from "../../../../src/dashboard/app/dashboard-app-model.js";
 import type { DashboardClient } from "../../../../src/dashboard/client/index.js";
 import { DashboardClientProvider } from "../../../../src/dashboard/state/client-context.js";
-import { DASHBOARD_MAIN_REGION_ID, SETTINGS_GEAR_ID, SETTINGS_KEYBOARD_SECTION_ID, buildSettingsNav, resolveSettingsSection } from "../../../../src/dashboard/surfaces/settings/settings-model.js";
+import { DashboardAccessContext } from "../../../../src/dashboard/state/client-context-model.js";
+import { DASHBOARD_MAIN_REGION_ID, SETTINGS_GEAR_ID, SETTINGS_KEYBOARD_SECTION_ID, SETTINGS_UI_CATALOG_SECTION_ID, buildSettingsNav, resolveSettingsSection } from "../../../../src/dashboard/surfaces/settings/settings-model.js";
 import { SettingsPage } from "../../../../src/dashboard/surfaces/settings/settings.js";
 import { SETTINGS_WORKFLOW_CAPABILITIES_SECTION_ID } from "../../../../src/models/dashboard/settings.js";
 import { fixtureSettingsDocument } from "../../../support/helpers/dashboard/mock-world/fixture-settings.js";
@@ -17,8 +18,8 @@ Reflect.set(globalThis, "IS_REACT_ACT_ENVIRONMENT", true);
 Reflect.set(globalThis, "ResizeObserver", MeasurementFreeResizeObserver);
 
 const APPROVED_NAV: [string, string[]][] = [
-  ["Personal", ["general", "account"]],
-  ["Data", ["spreadsheets", "explorer", "activity"]],
+  ["Workspace", ["general", "account"]],
+  ["Data", ["spreadsheets", "records", "explorer", "activity"]],
   ["Help", ["keyboard"]],
 ];
 const navOf = (groups: ReturnType<typeof buildSettingsNav>) => groups.map(group => [group.heading, group.entries.map(entry => entry.id)]);
@@ -33,7 +34,7 @@ afterEach(() => {
   host = undefined;
 });
 
-async function mountFailedRead(section: string): Promise<HTMLElement> {
+async function mountFailedRead(section: string, access: "installed" | "unavailable" = "installed"): Promise<HTMLElement> {
   const container = document.createElement("div");
   host = container;
   document.body.append(container);
@@ -49,14 +50,14 @@ async function mountFailedRead(section: string): Promise<HTMLElement> {
   });
   await act(async () => {
     root = createRoot(container);
-    root.render(element);
+    root.render(createElement(DashboardAccessContext.Provider, { value: access }, element));
     await new Promise(resolve => setTimeout(resolve, 0));
   });
   return container;
 }
 
 describe("canonical Settings navigation", () => {
-  it("serves Personal, Data and Help while the editable settings projection is unavailable", () => {
+  it("serves Workspace, Data and Help while the editable settings projection is unavailable", () => {
     const groups = buildSettingsNav();
     assert.deepEqual(navOf(groups), APPROVED_NAV);
     assert.ok(groups.flatMap(group => group.entries).every(entry => entry.source === "client"));
@@ -68,7 +69,7 @@ describe("canonical Settings navigation", () => {
 
   it("moves Spreadsheets into Data and has no Status group", () => {
     const groups = buildSettingsNav();
-    assert.ok(!groups.find(group => group.id === "personal")?.entries.some(entry => entry.id === "spreadsheets"));
+    assert.ok(!groups.find(group => group.id === "workspace")?.entries.some(entry => entry.id === "spreadsheets"));
     assert.ok(groups.find(group => group.id === "data")?.entries.some(entry => entry.id === "spreadsheets"));
     assert.ok(!groups.some(group => group.id === "status"));
   });
@@ -85,6 +86,8 @@ describe("canonical Settings navigation", () => {
       assert.equal(resolved.state, "open", legacy);
       if (resolved.state === "open") assert.equal(resolved.entry.id, canonical, legacy);
     }
+    assert.equal(SETTINGS_UI_CATALOG_SECTION_ID, "ui-catalog");
+    assert.ok(groups.every(group => group.entries.every(entry => entry.id !== SETTINGS_UI_CATALOG_SECTION_ID)));
     assert.deepEqual(resolveSettingsSection(groups, "ui-catalog"), { state: "unknown", requested: "ui-catalog" });
     assert.deepEqual(resolveSettingsSection(groups, "observed-host"), { state: "unknown", requested: "observed-host" });
   });
@@ -110,16 +113,24 @@ describe("canonical Settings navigation", () => {
     const page = await mountFailedRead("keyboard");
     assert.deepEqual([...page.querySelectorAll('a[href^="?settings="]')].map(link => link.getAttribute("href")),
       APPROVED_NAV.flatMap(([, ids]) => ids).map(id => `?settings=${id}`));
-    assert.ok(page.textContent?.includes("Couldn't load settings."), page.textContent ?? "");
+    assert.ok(page.textContent?.includes("Could not load settings"), page.textContent ?? "");
     assert.ok([...page.querySelectorAll("button")].some(button => button.textContent === "Retry"));
     assert.ok(![...page.querySelectorAll("button")].some(button => button.textContent?.includes("Try again")));
   });
 
+  it("shows one notice under the General title when the environment is unavailable and the read fails", async () => {
+    const page = await mountFailedRead("general", "unavailable");
+    assert.equal(page.querySelector("#dashboard-settings-content")?.getAttribute("aria-describedby"), "dashboard-environment-notice");
+    assert.equal(page.querySelectorAll("[data-notice]").length, 1);
+    assert.equal(page.querySelector(".ds-page-heading-title")?.textContent, "General");
+    assert.match(page.textContent ?? "", /Could not load settings/u);
+  });
+
   it("reports a credential read failure instead of leaving its loading spinner", async () => {
     const page = await mountFailedRead("credentials");
-    assert.ok(page.textContent?.includes("Credentials unavailable"), page.textContent ?? "");
-    assert.ok(page.textContent?.includes("reopen Settings to try again"), page.textContent ?? "");
-    assert.ok(page.textContent?.includes("Couldn't load settings."), page.textContent ?? "");
+    assert.ok(page.textContent?.includes("Could not load credentials"), page.textContent ?? "");
+    assert.equal(page.querySelectorAll("[data-notice]").length, 1);
+    assert.ok([...page.querySelectorAll("button")].some(button => button.getAttribute("aria-label") === "Retry"));
     assert.ok(![...page.querySelectorAll("button")].some(button => button.textContent?.includes("Try again")));
     assert.ok(!page.textContent?.includes("Reading settings authorities"), page.textContent ?? "");
   });
@@ -127,7 +138,7 @@ describe("canonical Settings navigation", () => {
   it("opens the first section for the retired Archive destination without hiding a load failure or rendering Archive", async () => {
     const page = await mountFailedRead("archive");
     assert.doesNotMatch(page.textContent ?? "", /Archive page removed/u);
-    assert.match(page.textContent ?? "", /Couldn't load settings\./u);
+    assert.match(page.textContent ?? "", /Could not load settings/u);
     assert.equal(page.querySelector('a[href="?settings=archive"]') === null, true);
     assert.equal(page.querySelector('[aria-label="Archive"]') === null, true);
   });

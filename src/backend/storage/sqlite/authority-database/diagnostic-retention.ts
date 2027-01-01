@@ -88,16 +88,53 @@ function removeMarkedDiagnostic(
   });
 }
 
-export function sweepOrdinaryDiagnostics(connection: DiagnosticRetentionConnection, now: string): Readonly<{ purged: readonly string[]; retainedBytes: number }> {
+type SweepTurn = {
+  after?: { purgeAfter: string; bundleId: string };
+  purgeRow(bundleId: string): void;
+};
+
+function finishDiagnostic(connection: DiagnosticRetentionConnection, bundle: DiagnosticBundle, turn: SweepTurn) {
+  return connection.write(() => {
+    const current = readOwned(connection, bundle.bundleId);
+    if (!evidenceSettled(connection, current.runId)) return { result: false, changes: 0 };
+    for (const attachment of current.attachments) {
+      try {
+        inspectArtifactDeletionFile(connection.admission, ArtifactRefSchema.parse({ id: attachment.artifactId,
+          sha256: attachment.digest, bytes: attachment.byteLength, mediaType: attachment.mediaType }));
+      } catch (error) {
+        if (error instanceof Error && "code" in error && error.code === "ENOENT") continue;
+        throw error;
+      }
+      return { result: false, changes: 0 };
+    }
+    turn.purgeRow(current.bundleId);
+    return { result: true, changes: 0 };
+  });
+}
+
+export function sweepOrdinaryDiagnostics(connection: DiagnosticRetentionConnection, now: string, turn?: SweepTurn) {
   const instant = IsoInstantSchema.parse(now);
-  const due = connection.prepare("SELECT * FROM diagnostic_snapshots WHERE retention_kind='ordinary' AND purge_after<=? ORDER BY purge_after,id").all(instant);
+  const after = turn?.after ?? { purgeAfter: "", bundleId: "" };
+  const due = connection.prepare(`SELECT * FROM diagnostic_snapshots
+    WHERE retention_kind='ordinary' AND purge_after<=? AND (purge_after,id)>(?,?)
+    ORDER BY purge_after,id LIMIT ?`).all(instant, after.purgeAfter, after.bundleId, turn ? 2 : -1);
   const purged: string[] = [];
+  const failed: string[] = [];
   const totals = { retainedBytes: 0 };
-  for (const raw of due) {
-    const bundle = connection.parseBundle(raw);
-    const marked = markDiagnosticForPurge(connection, bundle, instant);
-    if (marked === undefined) continue;
-    if (removeMarkedDiagnostic(connection, bundle, marked, totals)) purged.push(bundle.bundleId);
+  let next: SweepTurn["after"];
+  for (const raw of turn ? due.slice(0, 1) : due) {
+    const bundleId = z.string().parse(raw.id);
+    if (turn && due.length > 1) next = { purgeAfter: z.string().parse(raw.purge_after), bundleId };
+    try {
+      const bundle = connection.parseBundle(raw);
+      const marked = markDiagnosticForPurge(connection, bundle, instant);
+      if (marked === undefined || !removeMarkedDiagnostic(connection, bundle, marked, totals)) continue;
+      if (turn && !finishDiagnostic(connection, bundle, turn)) continue;
+      purged.push(bundle.bundleId);
+    } catch (error) {
+      if (!turn) throw error;
+      failed.push(bundleId);
+    }
   }
-  return Object.freeze({ purged: Object.freeze(purged), retainedBytes: totals.retainedBytes });
+  return Object.freeze({ purged: Object.freeze(purged), retainedBytes: totals.retainedBytes, failed: Object.freeze(failed), next });
 }

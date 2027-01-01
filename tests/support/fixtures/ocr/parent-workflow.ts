@@ -1,3 +1,4 @@
+import { z } from "zod";
 import { defineCanonicalInput } from "../../../../src/models/workflow/canonical-input.js";
 import { STANDARD_WORKFLOW_ACTIONS } from "../../../../src/models/workflow/presentation.js";
 import { OCR_INPUT_EXAMPLE, OcrCanonicalInputSchema, OcrInputSchema } from "../../../../src/models/workflows/ocr/input.js";
@@ -6,11 +7,13 @@ import { WorkflowIdSchema } from "../../../../src/rules/identity/ids.js";
 import { defineWorkflowRole } from "../../../../src/workflow-kit/validation/module-role.js";
 import { defineWorkflow } from "../../../../src/workflow-kit/workflow-definition.js";
 
+const ParentCanonicalInputSchema = OcrCanonicalInputSchema.extend({ rosterChoice: z.enum(["not-required", "required"]) });
+
 function parent(id: string, targetId: string) {
   return defineWorkflow({
     id, version: 1, code: "fop", label: "PDF parent fixture", icon: "FileScan", category: "documents",
     input: OcrInputSchema,
-    canonicalInput: defineCanonicalInput(OcrInputSchema, OcrCanonicalInputSchema, [OCR_INPUT_EXAMPLE]),
+    canonicalInput: defineCanonicalInput(OcrInputSchema, ParentCanonicalInputSchema, [OCR_INPUT_EXAMPLE]),
     inputSubject: "document", surface: { shape: "single" }, enqueue: "reject-active",
     actions: STANDARD_WORKFLOW_ACTIONS, surfaces: {}, details: [], scenarios: ["fixture-ocr-parent/admission"],
     role: defineWorkflowRole({ kind: "composition" }),

@@ -39,9 +39,10 @@ it("admits only stable data targets and inert stored session parts", () => {
   const turn = { profileId: id, epoch: 1, conversationId: id, messageId: id, ordinal: 1, acceptedRevision: 2, acceptedAt: "2026-11-08T12:00:00.000Z", proposalAnswer: null };
   assert.equal(AssistantAcceptedTurnSchema.safeParse(turn).success, true);
   assert.equal(AssistantAcceptedTurnSchema.safeParse({ ...turn, createdAt: turn.acceptedAt }).success, false);
-  assert.equal(AssistantSessionViewSchema.safeParse({ runId: id, rowRevision: 1, label: "Lookup", meta: "done", state: "done", stop: null }).success, true);
-  assert.equal(AssistantSessionViewSchema.safeParse({ runId: id, rowRevision: 1, label: "Lookup", meta: "done", state: "done", stop: { runId: id,
-    descriptor: { kind: "command", key: "cancel", command: "cancel", label: "Cancel", expectedVersion: 1, intent: "destructive", placement: ["footer"] } } }).success, false);
+  const view = { runId: id, label: "Sample, Avery", workflow: "Person Lookup", target: { kind: "run", runId: id, day: "2026-11-08", section: "logs" } };
+  assert.equal(AssistantSessionViewSchema.safeParse(view).success, true);
+  assert.equal(AssistantSessionViewSchema.safeParse({ ...view, state: "running" }).success, false);
+  assert.equal(AssistantSessionViewSchema.safeParse({ ...view, target: { ...view.target, runId: "00000000-0000-4000-8000-000000000002" } }).success, false);
 });
 
 

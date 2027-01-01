@@ -60,6 +60,7 @@ const StandardNotificationWireSchema = z.strictObject({
   context: NotificationDisplayContextSchema,
   sourceEvent: NotificationSourceEventWireSchema.optional(),
   link: NotificationLinkWireSchema.optional(),
+  personKey: z.string().regex(/^(?:eid|email):[0-9a-f]{64}$/u).optional(),
 
   standing: z.literal(true).optional(),
 });

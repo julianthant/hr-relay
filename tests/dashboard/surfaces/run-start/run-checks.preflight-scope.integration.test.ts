@@ -1,7 +1,7 @@
 // @vitest-environment jsdom
 import assert from "node:assert/strict";
 import { Hono } from "hono";
-import { act, createElement } from "react";
+import { act, createElement, useLayoutEffect } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, it, vi } from "vitest";
 import { WORKFLOW_MODULES } from "../../../../src/backend/app/registries/workflow-registry.js";
@@ -12,6 +12,7 @@ import type { DashboardApp } from "../../../../src/backend/transports/http/route
 import { registerSettingsPreflightRoutes } from "../../../../src/backend/transports/http/routes/settings-preflight.js";
 import { createDashboardClient, type DashboardClient } from "../../../../src/dashboard/client/index.js";
 import { PREFLIGHT_RERUN_DEADLINE_MS, SETTINGS_READ_DEADLINE_MS } from "../../../../src/dashboard/client/read-deadline.js";
+import { DashboardAccessContext } from "../../../../src/dashboard/state/client-context-model.js";
 import { DashboardClientProvider } from "../../../../src/dashboard/state/client-context.js";
 import { runChecksBlocked, useRunChecks } from "../../../../src/dashboard/surfaces/run-start/run-checks-model.js";
 import { RunChecksStage } from "../../../../src/dashboard/surfaces/run-start/run-checks.js";
@@ -24,8 +25,9 @@ import { createPreflightAdmission } from "../../../../src/rules/preflight/prefli
 import { manualClock } from "../../../../src/rules/time/clock.js";
 import { ERROR_CATALOG } from "../../../../src/models/failures/error-catalog.js";
 import { FIXTURE_CHATGPT_OCR_AVAILABLE } from "../../../support/fixtures/dashboard/fixture-chatgpt-account.js";
+import { RUN_DIALOG_READY } from "../../../support/fixtures/dashboard/run-dialog-story-fixtures.js";
 import { FIXTURE_START_PICKER_BOOTSTRAP } from "../../../support/fixtures/dashboard/fixture-start.js";
-import { FIXTURE_EDITABLE_SETTINGS } from "../../../support/fixtures/dashboard/fixture-settings.js";
+import { FIXTURE_EDITABLE_SETTINGS, FIXTURE_LAUNCH_SETTINGS } from "../../../support/fixtures/dashboard/fixture-settings.js";
 import { createPreflightHarness } from "../../../support/fixtures/preflight-seams.js";
 import { FixtureCommandBinding } from "../../../support/helpers/dashboard/command-binding.js";
 import workflowSources from "../../../../config/dashboard-workflow-sources.json" with { type: "json" };
@@ -39,14 +41,18 @@ afterEach(async () => {
   vi.useRealTimers();
 });
 
+const SAMPLE_REASON = "Synthetic sample reason.";
+const sampleRows = () => [...document.querySelectorAll('[aria-label="Check results"] .ds-run-row')].map(row => row.textContent);
+
 interface ChecksHarnessOptions {
   failingCheck?: "config.valid" | "secrets.ucpath-sso" | false;
   beforeRerun?: () => Promise<void>;
   beforeRead?: () => Promise<void>;
+  sample?: boolean;
   firstAttempt?: Readonly<Record<string, "lost" | "silent">>;
 }
 
-function checksHarness(workflowId: string, { failingCheck = "config.valid", beforeRerun, beforeRead, firstAttempt = {} }: ChecksHarnessOptions = {}) {
+function checksHarness(workflowId: string, { failingCheck = "config.valid", beforeRerun, beforeRead, sample = false, firstAttempt = {} }: ChecksHarnessOptions = {}) {
   const descriptor = WORKFLOW_MODULES.find(module => module.descriptor.id === workflowId)?.descriptor;
   assert.ok(descriptor, `registered workflow ${workflowId}`);
   const clock = manualClock(new Date("2026-11-17T12:00:00Z"));
@@ -76,7 +82,10 @@ function checksHarness(workflowId: string, { failingCheck = "config.valid", befo
   const app: DashboardApp = new Hono();
   app.use("*", async (c, next) => { c.set("requestActorId", ActorIdSchema.parse("local-operator")); await next(); });
   app.get("/api/v1/bootstrap", () => Response.json(FIXTURE_START_PICKER_BOOTSTRAP));
-  app.get("/api/v1/settings/editable", () => Response.json(FIXTURE_EDITABLE_SETTINGS));
+  app.get("/api/v1/settings/editable", c => {
+    assert.equal(c.req.query("view"), "launch");
+    return c.json(FIXTURE_LAUNCH_SETTINGS);
+  });
   registerSettingsPreflightRoutes(app, { preflight: service });
   const requests: string[] = [];
   const reports: unknown[] = [];
@@ -90,19 +99,31 @@ function checksHarness(workflowId: string, { failingCheck = "config.valid", befo
       await new Promise<never>(() => undefined);
     }
     if (path === "/api/v1/preflight/rerun") await beforeRerun?.();
-    if (path === "/api/v1/preflight") await beforeRead?.();
+    if (path === "/api/v1/preflight") {
+      await beforeRead?.();
+      if (sample) return Response.json({ state: "unavailable", code: "PREFLIGHT_SAMPLE_READ_ONLY", reason: SAMPLE_REASON });
+    }
     return app.request(url, { ...init, headers: { ...init?.headers, host: "127.0.0.1:3938" } });
   } });
   return { client, clock, observations, reports, requests, scope };
 }
 
-const checksUnavailable = () => [...document.querySelectorAll("button")].some(button => button.textContent === "Check again");
+const checksRetry = () => document.querySelector<HTMLButtonElement>('section[aria-label="Checks"] [role="alert"] button[aria-label="Retry"]');
+const checksUnavailable = () => checksRetry() !== null;
 
-function Checks({ client, workflowId, requiresOcr }: { client: DashboardClient; workflowId: string; requiresOcr: boolean }) {
-  const checks = useRunChecks(client, { workflowId, active: true, prepare: true, open: true, requiresOcr });
+function Checks({ client, workflowId, requiresOcr, prepare = true, onCommit }: {
+  client: DashboardClient;
+  workflowId: string;
+  requiresOcr: boolean;
+  prepare?: boolean;
+  onCommit?: (blocked: boolean) => void;
+}) {
+  const checks = useRunChecks(client, { workflowId, active: true, prepare, open: true, requiresOcr });
+  const blocked = checks.readOnlyReason !== undefined || runChecksBlocked(checks.state);
+  useLayoutEffect(() => { onCommit?.(blocked); });
   return createElement("div", null,
     createElement(RunChecksStage, { checks: checks.state, onFix: () => undefined, onRecheck: checks.recheck }),
-    createElement("button", { disabled: runChecksBlocked(checks.state), "data-checks-start": true }, "Start dry run"));
+    createElement("button", { disabled: blocked, "data-checks-start": true }, "Start dry run"));
 }
 
 async function mount(client: DashboardClient, workflowId: string, requiresOcr = false) {
@@ -119,6 +140,184 @@ async function mount(client: DashboardClient, workflowId: string, requiresOcr = 
 async function settle() {
   for (let turn = 0; turn < 40; turn += 1) await act(async () => { await Promise.resolve(); });
 }
+
+it.each([false, true])("shows sample readiness without sending commands when OCR required = %s", async requiresOcr => {
+  const h = checksHarness("emergency-contact", { sample: true });
+  await mount(h.client, "emergency-contact", requiresOcr);
+  assert.deepEqual(sampleRows(), ["Not checked"]);
+  assert.equal(document.querySelectorAll('[aria-label="Passed"]').length, 0);
+  assert.equal(document.body.textContent?.includes(SAMPLE_REASON), false);
+  assert.equal(checksUnavailable(), false);
+  assert.ok(document.querySelector("[data-run-check-fix]") === null);
+  assert.equal(document.querySelector<HTMLButtonElement>("[data-checks-start]")?.disabled, true);
+  assert.deepEqual(h.requests.filter(request => request.startsWith("POST ")), []);
+  assert.deepEqual(h.observations, []);
+  assert.deepEqual(h.reports, []);
+});
+
+it.each(["unavailable", "sample"] as const)("waits for installed access before checking the OCR account from %s", async denied => {
+  const requests: string[] = [];
+  const client = createDashboardClient({ baseUrl: "http://127.0.0.1:3938", surface: () => "run-start", fetchImpl: async (url, init) => {
+    const request = `${init?.method ?? "GET"} ${new URL(url).pathname}`;
+    switch (request) {
+      case "GET /api/v1/preflight": return Response.json(RUN_DIALOG_READY);
+      case "POST /api/v1/settings/chatgpt-account/check":
+        assert.equal(init?.body, '{"fresh":true}');
+        requests.push(request);
+        return Response.json(FIXTURE_CHATGPT_OCR_AVAILABLE);
+      default: throw new Error(`Unexpected fixture request: ${request}`);
+    }
+  } });
+  const host = document.body.appendChild(document.createElement("div"));
+  root = createRoot(host);
+  const render = async (access: "installed" | typeof denied) => {
+    await act(async () => {
+      root?.render(createElement(DashboardClientProvider, { client,
+        children: createElement(FixtureCommandBinding, { actorId: "local-operator",
+          children: createElement(DashboardAccessContext.Provider, { value: access },
+            createElement(Checks, { client, workflowId: "emergency-contact", requiresOcr: true })) }),
+      }));
+    });
+    await settle();
+  };
+  await render(denied);
+  assert.ok(document.querySelector('[aria-label="Check results"]'));
+  assert.equal(checksUnavailable(), false);
+  assert.deepEqual(requests, []);
+  await render("installed");
+  assert.equal(document.querySelector<HTMLButtonElement>("[data-checks-start]")?.disabled, false);
+  assert.deepEqual(requests, ["POST /api/v1/settings/chatgpt-account/check"]);
+});
+
+it.each(["unavailable", "sample"] as const)("checks OCR once after deferred readiness recovers from %s", async denied => {
+  const h = checksHarness("emergency-contact", { failingCheck: false });
+  const checkChatGptAccount = vi.fn<DashboardClient["checkChatGptAccount"]>(async (_signal, options) => {
+    assert.equal(options?.fresh, true);
+    return FIXTURE_CHATGPT_OCR_AVAILABLE;
+  });
+  const client = { ...h.client, checkChatGptAccount };
+  root = createRoot(document.body.appendChild(document.createElement("div")));
+  const render = async (access: "installed" | typeof denied, prepare: boolean) => {
+    await act(async () => root?.render(createElement(DashboardClientProvider, { client,
+      children: createElement(FixtureCommandBinding, { actorId: "local-operator",
+        children: createElement(DashboardAccessContext.Provider, { value: access },
+          createElement(Checks, { client, workflowId: "emergency-contact", requiresOcr: true, prepare })) }),
+    })));
+    await settle();
+  };
+  const assertHeld = () => {
+    assert.equal(document.querySelector<HTMLButtonElement>("[data-checks-start]")?.disabled, true);
+    assert.deepEqual(checkChatGptAccount.mock.calls, []);
+    assert.deepEqual(h.requests.filter(request => request.startsWith("POST ")), []);
+  };
+  await render(denied, false);
+  assertHeld();
+  await render(denied, true);
+  assertHeld();
+  await render(denied, false);
+  await render("installed", false);
+  assertHeld();
+  await render("installed", true);
+  assert.equal(checkChatGptAccount.mock.calls.length, 1);
+  assert.deepEqual(h.requests.filter(request => request.startsWith("POST ")), ["POST /api/v1/preflight/rerun"]);
+  assert.equal(document.querySelector<HTMLButtonElement>("[data-checks-start]")?.disabled, false);
+});
+
+function heldProviderChecks(h: ReturnType<typeof checksHarness>) {
+  const answers: PromiseWithResolvers<Awaited<ReturnType<DashboardClient["checkChatGptAccount"]>>>[] = [];
+  const client: DashboardClient = { ...h.client, readPreflight: async () => RUN_DIALOG_READY, checkChatGptAccount: (_signal, options) => {
+    assert.equal(options?.fresh, true);
+    const answer = Promise.withResolvers<Awaited<ReturnType<DashboardClient["checkChatGptAccount"]>>>();
+    answers.push(answer);
+    return answer.promise;
+  } };
+  const commits: boolean[] = [];
+  root = createRoot(document.body.appendChild(document.createElement("div")));
+  const blockedCommits = async (access: "installed" | "unavailable" | "sample") => {
+    commits.length = 0;
+    await act(async () => root?.render(createElement(DashboardClientProvider, { client,
+      children: createElement(FixtureCommandBinding, { actorId: "local-operator",
+        children: createElement(DashboardAccessContext.Provider, { value: access },
+          createElement(Checks, { client, workflowId: "emergency-contact", requiresOcr: true, onCommit: blocked => commits.push(blocked) })) }),
+    })));
+    await settle();
+    assert.ok(commits.length > 0);
+    assert.deepEqual(commits.filter(blocked => !blocked), [], `launch stayed blocked in every ${access} commit`);
+  };
+  const answer = async (index: number, status: typeof FIXTURE_CHATGPT_OCR_AVAILABLE) => {
+    const held = answers[index];
+    assert.ok(held, `provider check ${String(index)}`);
+    await act(async () => held.resolve(status));
+    await settle();
+  };
+  return { answers, answer, blockedCommits };
+}
+
+it.each(["unavailable", "sample"] as const)("never reuses readiness read while %s before a held provider check answers", async denied => {
+  const h = checksHarness("emergency-contact", { failingCheck: false });
+  const { answers, answer, blockedCommits } = heldProviderChecks(h);
+  await blockedCommits(denied);
+  assert.equal(answers.length, 0);
+  await blockedCommits("installed");
+  assert.equal(answers.length, 1);
+  await answer(0, FIXTURE_CHATGPT_OCR_AVAILABLE);
+  assert.equal(document.querySelector<HTMLButtonElement>("[data-checks-start]")?.disabled, false);
+  assert.equal(answers.length, 1);
+  assert.deepEqual(h.requests.filter(request => request.startsWith("POST ")), []);
+});
+
+it("discards a provider answer from before a revocation and asks once more on each recovery", async () => {
+  const h = checksHarness("emergency-contact", { failingCheck: false });
+  const { answers, answer, blockedCommits } = heldProviderChecks(h);
+  await blockedCommits("installed");
+  assert.equal(answers.length, 1);
+  await blockedCommits("unavailable");
+  await answer(0, FIXTURE_CHATGPT_OCR_AVAILABLE);
+  assert.equal(document.querySelector<HTMLButtonElement>("[data-checks-start]")?.disabled, true);
+  await blockedCommits("installed");
+  assert.equal(answers.length, 2);
+  await answer(1, FIXTURE_CHATGPT_OCR_AVAILABLE);
+  assert.equal(document.querySelector<HTMLButtonElement>("[data-checks-start]")?.disabled, false);
+  await blockedCommits("unavailable");
+  await blockedCommits("installed");
+  assert.equal(answers.length, 3);
+  await answer(2, { ...FIXTURE_CHATGPT_OCR_AVAILABLE, ocrModelAvailable: false });
+  assert.equal(document.querySelector<HTMLButtonElement>("[data-checks-start]")?.disabled, true);
+  assert.equal(answers.length, 3);
+});
+
+it("announces sample readiness through the status region that announced checking", async () => {
+  const pending = Promise.withResolvers<void>();
+  const h = checksHarness("emergency-contact", { sample: true, beforeRead: () => pending.promise });
+  await mount(h.client, "emergency-contact");
+  const status = document.querySelector('[role="status"]');
+  assert.ok(status);
+  assert.ok(status.textContent?.includes("Checking"));
+  await act(async () => { pending.resolve(); });
+  await settle();
+  assert.ok(document.querySelector('[role="status"]') === status);
+  assert.equal(status.textContent, "Not checked");
+  assert.equal(document.querySelectorAll('[role="status"]').length, 1);
+});
+
+it("reads sample readiness instead of sending an earlier retry", async () => {
+  const h = checksHarness("emergency-contact");
+  let sample = false;
+  const client: DashboardClient = { ...h.client,
+    readPreflight: async selection => sample ? { state: "unavailable", code: "PREFLIGHT_SAMPLE_READ_ONLY", reason: SAMPLE_REASON } : h.client.readPreflight(selection),
+    launchSettings: async () => { throw new Error("Synthetic unavailable settings"); },
+  };
+  await mount(client, "emergency-contact");
+  const recheck = checksRetry();
+  assert.ok(recheck);
+  sample = true;
+  await act(async () => { recheck.click(); });
+  await settle();
+  assert.deepEqual(sampleRows(), ["Not checked"]);
+  assert.equal(document.querySelectorAll('[aria-label="Passed"]').length, 0);
+  assert.equal(checksUnavailable(), false);
+  assert.deepEqual(h.requests.filter(request => request.startsWith("POST ")), []);
+});
 
 it("produces Emergency Contact's exact-scope report and shows its real failed check with what to do", async () => {
   const h = checksHarness("emergency-contact");
@@ -185,7 +384,7 @@ it.each(Object.entries(WorkflowSourcePolicySchema.parse(workflowSources)).filter
   },
 );
 
-it.each([false, true])("Check again executes new exact-scope detectors with OCR required = %s", async requiresOcr => {
+it.each([false, true])("Retry executes new exact-scope detectors with OCR required = %s", async requiresOcr => {
   const h = checksHarness("emergency-contact", { failingCheck: false });
   let scopesUnavailable = true;
   const checkChatGptAccount: DashboardClient["checkChatGptAccount"] = async (_signal, options) => {
@@ -200,7 +399,7 @@ it.each([false, true])("Check again executes new exact-scope detectors with OCR 
     return h.client.preflightScopes();
   } };
   await mount(client, "emergency-contact", requiresOcr);
-  const recheck = [...document.querySelectorAll("button")].find(button => button.textContent === "Check again");
+  const recheck = checksRetry();
   assert.ok(recheck, document.body.textContent ?? "");
   assert.equal(document.querySelector<HTMLButtonElement>("[data-checks-start]")?.disabled, true);
   scopesUnavailable = false;
@@ -241,12 +440,12 @@ it.each([false, true])("enables OCR Start only when the connected account's fres
 
 it("does not execute a late check after the dialog has closed during settings acquisition", async () => {
   const h = checksHarness("emergency-contact", { failingCheck: false });
-  const settings = Promise.withResolvers<typeof FIXTURE_EDITABLE_SETTINGS>();
-  await mount({ ...h.client, editableSettings: () => settings.promise }, "emergency-contact");
+  const settings = Promise.withResolvers<typeof FIXTURE_LAUNCH_SETTINGS>();
+  await mount({ ...h.client, launchSettings: () => settings.promise }, "emergency-contact");
   assert.equal(document.querySelector<HTMLButtonElement>("[data-checks-start]")?.disabled, true);
   await act(async () => { root?.unmount(); });
   root = undefined;
-  settings.resolve(FIXTURE_EDITABLE_SETTINGS);
+  settings.resolve(FIXTURE_LAUNCH_SETTINGS);
   await settle();
   assert.deepEqual(h.observations, []);
   assert.equal(h.requests.filter(request => request === "POST /api/v1/preflight/rerun").length, 0);
@@ -331,7 +530,7 @@ it("bounds a stalled rerun response, ignores its late completion and permits an 
     assert.equal(document.querySelector<HTMLButtonElement>("[data-checks-start]")?.disabled, true);
     assert.ok(document.body.textContent?.includes("Checking"));
     await act(async () => { await vi.advanceTimersByTimeAsync(1); });
-    const recheck = [...document.querySelectorAll("button")].find(button => button.textContent === "Check again");
+    const recheck = checksRetry();
     assert.ok(recheck, document.body.textContent ?? "");
     assert.ok(checksUnavailable());
     assert.equal(document.querySelector<HTMLButtonElement>("[data-checks-start]")?.disabled, true);
@@ -349,4 +548,16 @@ it("bounds a stalled rerun response, ignores its late completion and permits an 
     await act(async () => { response.resolve(); });
     await settle();
   }
+});
+
+it.each(WORKFLOW_MODULES.map(module => module.descriptor.id))("lists the same four lines for %s while checking and once all checks passed", async workflowId => {
+  const pending = Promise.withResolvers<void>();
+  const h = checksHarness(workflowId, { failingCheck: false, beforeRead: () => pending.promise });
+  await mount(h.client, workflowId);
+  assert.deepEqual(sampleRows(), ["UCSD sign-in", "Browser tools", "Relay settings", "Other checks"]);
+  assert.equal(document.querySelectorAll('[aria-label="Passed"]').length, 0);
+  await act(async () => { pending.resolve(); });
+  await settle();
+  assert.deepEqual(sampleRows(), ["UCSD sign-in saved", "Browser tools", "Relay settings", "Other checks"]);
+  assert.equal(document.querySelectorAll('[aria-label="Passed"]').length, 4);
 });

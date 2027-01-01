@@ -12,7 +12,7 @@ import { rerunSubmission, rerunTypedSourceInput } from "./run-start-rerun-model.
 import type { useRunStartSpreadsheets, useRunStartWorkbookRows } from "./run-start-spreadsheets-model.js";
 import type { RunStartWorkflow } from "./run-start.js";
 import type { OpenStepRow, stepEntries } from "./run-steps-model.js";
-import { previewWorkbookRows } from "./run-workbook-rows-model.js";
+import { previewWorkbookRows, runnableWorkbookRows } from "./run-workbook-rows-model.js";
 
 type Spreadsheets = ReturnType<typeof useRunStartSpreadsheets>;
 type SavedRows = ReturnType<typeof useRunStartWorkbookRows>;
@@ -134,12 +134,12 @@ function copiedOmissionSources(copiedOmissions: launchDraft.LaunchDraft["copiedO
   });
 }
 
-function workbookReferencesOf(spreadsheets: Spreadsheets, { rowCapability, rowsToRun }: SavedRows, referenceSelections: launchDraft.LaunchDraft["referenceSelections"], count: number) {
+function workbookReferencesOf({ spreadsheets, savedRows: { rowCapability, rowsToRun }, preview, draft: { referenceSelections } }: PlanRequestFacts, count: number) {
   const { library, workbookCheck, requiredTypes, worksheetSources, checkSelections } = spreadsheets;
   if (!requiredTypes.length && !checkSelections.length) return {};
   return { workbookReferences: launchWorkbookReferences({ requiredTypes, catalog: library.catalog, selections: referenceSelections, submissionCount: count,
     eligibleSources: [...worksheetSources, ...checkSelections],
-    selectedRows: rowCapability !== undefined ? { typeId: rowCapability.typeId, rows: rowsToRun } : undefined,
+    selectedRows: rowCapability !== undefined ? { typeId: rowCapability.typeId, rows: runnableWorkbookRows(rowsToRun, preview) } : undefined,
     checks: workbookCheck === undefined ? undefined : { typeId: workbookCheck.id, picks: checkSelections } }) };
 }
 
@@ -154,7 +154,7 @@ export function runStartPlanRequest(facts: PlanRequestFacts): () => StartPlanReq
       ...planBase(facts),
       submissions: values === null ? submissions : [values.submission],
       ...(snapshot === null ? {} : rerunBase(snapshot, facts, { copiedFrom })),
-      ...workbookReferencesOf(facts.spreadsheets, facts.savedRows, draft.referenceSelections, values === null ? submissions.length : 1),
+      ...workbookReferencesOf(facts, values === null ? submissions.length : 1),
       ...(facts.customizeSteps && stepOmissions !== null && stepOmissions.length > 0 ? { stepOmissions } : {}),
     });
   };

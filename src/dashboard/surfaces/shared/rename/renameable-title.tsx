@@ -2,7 +2,6 @@ import { useRef, useState, type HTMLAttributes, type ReactNode } from "react";
 import { Input } from "../../../ds/ui.js";
 import { cn } from "../../../lib/class-names.js";
 
-/** Double-click renames in place. Enter or blur saves; Escape cancels; an empty name restores the default. */
 export function RenameableTitle({
   name,
   onRename,
@@ -19,8 +18,9 @@ export function RenameableTitle({
   inputClassName?: string;
 }) {
   const [draft, setDraft] = useState<string>();
-  // Enter and Escape unmount the field, which then blurs. One close owns the result.
   const closed = useRef(false);
+  const input = useRef<HTMLInputElement>(null);
+  if (draft !== undefined && onRename === undefined) setDraft(undefined);
   if (draft !== undefined && onRename !== undefined) {
     const finish = (save: boolean) => {
       if (closed.current) return;
@@ -30,6 +30,7 @@ export function RenameableTitle({
     };
     return (
       <Input
+        ref={input}
         autoFocus
         aria-label="Run name"
         value={draft}
@@ -37,7 +38,9 @@ export function RenameableTitle({
         onChange={(event) => setDraft(event.target.value)}
         onClick={(event) => event.stopPropagation()}
         onFocus={(event) => event.currentTarget.select()}
-        onBlur={() => finish(true)}
+        onBlur={(event) => {
+          if (input.current === event.currentTarget) finish(true);
+        }}
         onKeyDown={(event) => {
           event.stopPropagation();
           if (event.key === "Enter") {

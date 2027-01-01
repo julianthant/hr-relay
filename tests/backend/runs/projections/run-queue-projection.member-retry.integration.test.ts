@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import { afterAll, afterEach, beforeAll, describe, it } from "vitest";
 import { createEmergencyContactRetryWorld } from "../../../support/helpers/backend/emergency-contact-retry-world.js";
+import { earlierSave } from "../../../support/helpers/write-fence-fixture.js";
 import { createOperatorRunDetail } from "../../../../src/backend/app/composition/dashboard/run-detail.js";
 import { buildRunDetail } from "../../../../src/backend/runs/queries/run-detail.js";
 import { createOperatorProjection } from "../../../../src/backend/app/composition/dashboard/queue.js";
@@ -118,25 +119,87 @@ it("serves a native admitted failed-member Retry and withdraws it after replacem
   assert.equal(canonicalJsonStringify(f.current(successful.envelope.runId)), before);
 });
 
-for (const unknown of [false, true]) it(`withholds member Retry after ${unknown ? "an UNKNOWN write" : "a committed Save followed by failure"}`, async () => {
+it("withdraws Queue Retry from a failed aggregate member when the earlier save ends unresolved", async () => {
+  const f = await world.fixture();
+  const original = f.children().find(run => run.lifecycle.state === "terminal" && run.lifecycle.outcome === "failed");
+  assert.ok(original);
+  earlierSave.park(f.database);
+  assert.equal(f.canonical.kernel.execute(f.runCommand("retry", original)).state, "applied");
+  f.control.earlierWriteIntentId = earlierSave.writeIntentId;
+  const { run, outcome } = await f.canonical.step(f.parentRun, new AbortController().signal);
+  assert.ok(outcome.state === "failed");
+  assert.equal(f.database.authority.failures.get(outcome.failureId)?.earlierWriteIntentId, earlierSave.writeIntentId);
+  const projection = createOperatorProjection({ database: f.database, reader: f.canonical.lifecycle,
+    stateRoot: f.admission.stateRoot, clock: f.clock, appVersion: "0.1.0", descriptorSetHash: FingerprintSchema.parse("a".repeat(64)),
+    ledger: createTransactionHistory(f.database.authority), descriptors: { resolve: f.resolve } });
+  const retry = () => projection.queueSurface(run.envelope.runId)?.actions.some(action => action.key === "retry-member");
+  assert.equal(retry(), true);
+  earlierSave.end(f.database);
+  assert.equal(retry(), false);
+});
+
+it("offers no Queue Retry for a failed aggregate member whose source run was deleted", async () => {
+  const f = await world.fixture();
+  const original = f.children().find(run => run.lifecycle.state === "terminal" && run.lifecycle.outcome === "failed");
+  assert.ok(original);
+  assert.equal(f.canonical.kernel.execute(f.runCommand("retry", original)).state, "applied");
+  f.control.earlierRunDeleted = true;
+  const { run, outcome } = await f.canonical.step(f.parentRun, new AbortController().signal);
+  assert.ok(outcome.state === "failed");
+  assert.equal(f.database.authority.failures.get(outcome.failureId)?.code, "EARLIER_RUN_DELETED");
+  const projection = createOperatorProjection({ database: f.database, reader: f.canonical.lifecycle,
+    stateRoot: f.admission.stateRoot, clock: f.clock, appVersion: "0.1.0", descriptorSetHash: FingerprintSchema.parse("a".repeat(64)),
+    ledger: createTransactionHistory(f.database.authority), descriptors: { resolve: f.resolve } });
+  const row = projection.queueSurface(run.envelope.runId);
+  assert.ok(row);
+  assert.ok(!row.actions.some(action => action.key === "retry-member"));
+});
+
+it("withholds member Retry after a committed Save followed by failure", async () => {
   const f = await world.fixture();
   const failed = f.children().find(run => run.lifecycle.state === "terminal" && run.lifecycle.outcome === "failed");
   assert.ok(failed);
   assert.equal(f.canonical.kernel.execute(f.runCommand("retry", failed)).state, "applied");
-  f.control.unknownAfterSave = unknown;
-  f.control.failAfterSave = !unknown;
+  f.control.unknownAfterSave = false;
+  f.control.failAfterSave = true;
   const executed = await f.canonical.step(f.parentRun, new AbortController().signal);
-  assert.equal(executed.outcome.state, unknown ? "parked-write" : "failed");
+  assert.equal(executed.outcome.state, "failed");
   const target = f.current(executed.run.envelope.runId);
   const intents = f.database.authority.writeIntents.listByRun(target.envelope.runId);
-  assert.deepEqual(intents.map(intent => intent.status), [unknown ? "parked" : "committed"]);
+  assert.deepEqual(intents.map(intent => intent.status), ["committed"]);
   const projection = createOperatorProjection({ database: f.database, reader: f.canonical.lifecycle,
     stateRoot: f.admission.stateRoot, clock: f.clock, appVersion: "0.1.0", descriptorSetHash: FingerprintSchema.parse("a".repeat(64)),
     ledger: createTransactionHistory(f.database.authority), descriptors: { resolve: f.resolve } });
   const row = projection.queueSurface(target.envelope.runId);
   assert.ok(row);
   assert.ok(!row.actions.some(action => action.kind === "command" && action.command === "retry"));
-  if (unknown) assert.ok(!row.actions.some(action => action.kind === "command" && action.command === "cancel"));
+  const before = canonicalJsonStringify(f.children());
+  assert.equal(f.canonical.kernel.execute(f.runCommand("retry", target)).state, "rejected");
+  assert.equal(canonicalJsonStringify(f.children()), before);
+  assert.deepEqual(f.database.authority.writeIntents.listByRun(target.envelope.runId), intents);
+});
+
+it("withholds member Retry after an UNKNOWN write", async () => {
+  const f = await world.fixture();
+  const failed = f.children().find(run => run.lifecycle.state === "terminal" && run.lifecycle.outcome === "failed");
+  assert.ok(failed);
+  assert.equal(f.canonical.kernel.execute(f.runCommand("retry", failed)).state, "applied");
+  f.control.unknownAfterSave = true;
+  f.control.failAfterSave = false;
+  const executed = await f.canonical.step(f.parentRun, new AbortController().signal);
+  assert.equal(executed.outcome.state, "parked-write");
+  const target = f.current(executed.run.envelope.runId);
+  const intents = f.database.authority.writeIntents.listByRun(target.envelope.runId);
+  assert.equal(target.envelope.workflow, "emergency-contact-member");
+  assert.deepEqual(intents.map(intent => intent.status), ["parked"]);
+  assert.ok(intents.every(intent => intent.status === "parked" && intent.runId === target.envelope.runId));
+  const projection = createOperatorProjection({ database: f.database, reader: f.canonical.lifecycle,
+    stateRoot: f.admission.stateRoot, clock: f.clock, appVersion: "0.1.0", descriptorSetHash: FingerprintSchema.parse("a".repeat(64)),
+    ledger: createTransactionHistory(f.database.authority), descriptors: { resolve: f.resolve } });
+  const row = projection.queueSurface(target.envelope.runId);
+  assert.ok(row);
+  assert.ok(!row.actions.some(action => action.kind === "command" && action.command === "retry"));
+  assert.ok(row.actions.some(action => action.kind === "command" && action.command === "cancel"));
   const before = canonicalJsonStringify(f.children());
   assert.equal(f.canonical.kernel.execute(f.runCommand("retry", target)).state, "rejected");
   assert.equal(canonicalJsonStringify(f.children()), before);

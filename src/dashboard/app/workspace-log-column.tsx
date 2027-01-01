@@ -20,12 +20,11 @@ function WorkspaceRunLogs({ workspace, row }: { workspace: Workspace; row: Queue
 
 function absentRunText({ route, dayView, rows }: Workspace): Readonly<{ title: string; description?: string }> {
   if (route.run === undefined) {
-    return { title: "No run open", description: dayView.served !== undefined && rows.queueRows.length === 0 ? undefined : "Select a run from the queue to open its logs." };
+    return { title: dayView.served !== undefined && rows.queueRows.length === 0 ? "No run open" : "Select a run" };
   }
   const title = dayView.failed ? "No run open" : "Run unavailable";
   if (dayView.problem !== undefined) return { title, description: dayView.problem };
-  return { title, description: dayView.failed ? "Select a run once the queue loads."
-    : `Run ${route.run} is not in the loaded queue for ${dayView.day}. Select a run from this day.` };
+  return dayView.failed ? { title } : { title, description: `Run ${route.run} is not in the queue for ${dayView.day}.` };
 }
 
 function WorkspaceRun({ workspace }: { workspace: Workspace }) {
@@ -39,7 +38,7 @@ function WorkspaceRun({ workspace }: { workspace: Workspace }) {
 
 export function WorkspaceLogColumn({ workspace }: { workspace: Workspace }) {
   return <div className="dashboard-log-column">
-    <PanelBoundary resetKey={workspace.route.run ?? ""} sentence="Couldn't show this run.">
+    <PanelBoundary resetKey={workspace.route.run ?? ""} sentence="Could not show this run">
       <WorkspaceRun workspace={workspace} />
     </PanelBoundary>
   </div>;

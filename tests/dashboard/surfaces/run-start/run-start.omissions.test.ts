@@ -1,7 +1,7 @@
 // @vitest-environment jsdom
 import assert from "node:assert/strict";
 import { act } from "react";
-import { afterEach, describe, it, onTestFinished } from "vitest";
+import { afterEach, describe, it, onTestFinished, vi } from "vitest";
 import { StartPlanRequestSchema as StartPlanSubmissionSchema, type StartPlanWire as StartPlanResponse, StartPlanWireSchema as StartPlanResponseSchema } from "../../../../src/models/dashboard/start-plan.js";
 import { type CommandResult } from "../../../../src/rules/commands/commands.js";
 import { createRunStartDialogHarness } from "../../../support/helpers/dashboard/run-start-dialog-harness.js";
@@ -42,7 +42,7 @@ function separationsPlan(omittedSteps?: readonly string[]): StartPlanResponse {
   });
 }
 
-it("keeps staging's dry-run sentence for a typed workflow", async () => {
+it("shows the Dry run switch without a helper sentence", async () => {
   onTestFinished(cleanup);
   const base = SEPARATIONS_WORKFLOWS.find(workflow => workflow.workflowId === "separations");
   assert.ok(base?.inputRun.state === "present");
@@ -59,7 +59,7 @@ it("keeps staging's dry-run sentence for a typed workflow", async () => {
   assert.equal(dialog.stage(), "Start");
   const row = [...document.querySelectorAll(".ds-run-row")].find(node => node.textContent?.includes("Dry run"));
   assert.ok(row, "the typed dry-run row is missing");
-  assert.match(row.textContent ?? "", /Fill and check every step without submitting\./u);
+  assert.equal(row.textContent, "Dry runNo submissionDry run");
   assert.equal((row.textContent ?? "").includes("or saving"), false);
 });
 
@@ -374,6 +374,7 @@ describe("a forced step is unchecked and LOCKED while the choice that forces it 
     const request = StartPlanSubmissionSchema.parse(submitted);
     assert.deepEqual(request.stepOmissions?.map(({ step }) => step), ["kronos-timecard", "ucpath-transaction"]);
 
+    await vi.waitFor(() => assert.equal(dialog.disabled("Kronos timecard"), false), { timeout: 10_000 });
     await dialog.press("Kronos timecard");
     assert.ok(dialog.text().includes("8 of 8 included"), "undoing the choice left the forced step out");
     assert.equal(dialog.disabled("UCPath transaction"), false);

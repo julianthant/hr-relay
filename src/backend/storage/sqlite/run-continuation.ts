@@ -1,3 +1,6 @@
+import type { GateResultRecord } from "../../../models/workflow/gates.js";
+import { settledGateResume } from "../../../rules/runs/gate-settlement.js";
+import { validateNativeLifecycleRequest } from "./native-lifecycle-request.js";
 import { FingerprintSchema } from "../../../rules/identity/ids.js";
 import { parseRunWorkbookReference } from "../../../models/dashboard/workbooks.js";
 import { RunContinuationSchema } from "../../../models/run/continuation.js";
@@ -63,11 +66,16 @@ export function validateRunContinuation(repositories: ContinuationRepositories, 
 
 export function captureRunContinuation(repositories: ContinuationRepositories, run: RunRecord) {
   validateRunContinuation(repositories, run.envelope);
+  return continuationSnapshot(repositories, run);
+}
+
+export function continuationSnapshot(repositories: ContinuationRepositories, run: RunRecord, throughGeneration = Number.POSITIVE_INFINITY) {
   const sources = new Map(run.envelope.continuation?.sources.map(source => [source.runId, source]));
   sources.set(run.envelope.runId, { runId: run.envelope.runId, version: run.version, attempt: run.envelope.attempt,
     identityDigest: sourceIdentityDigest(run) });
   const checkpoints = new Map(run.envelope.continuation?.checkpoints.map(row => [row.nodeId, row]));
   for (const row of repositories.runCheckpoints.listByRunAttempt(run.envelope.workflow, run.envelope.itemId, run.envelope.runId, run.envelope.attempt)) {
+    if (row.claimGeneration > throughGeneration) continue;
     checkpoints.set(row.nodeId, { nodeId: row.nodeId, runId: row.runId, attempt: row.attempt,
       claimGeneration: row.claimGeneration, digest: continuationEvidenceDigest(row) });
   }
@@ -76,6 +84,31 @@ export function captureRunContinuation(repositories: ContinuationRepositories, r
     gates.set(row.nodeId, { nodeId: row.nodeId, gateId: row.gateId, runId: row.runId, digest: continuationEvidenceDigest(row) });
   }
   return RunContinuationSchema.parse({ sources: [...sources.values()], checkpoints: [...checkpoints.values()], gates: [...gates.values()] });
+}
+
+export function matchesGateSettlement(repositories: AuthorityRepositories, run: RunRecord, gate: GateResultRecord) {
+  const expected = settledGateResume(repositories.timelineEvents, run, gate);
+  if (expected === undefined) return false;
+  const { commandId } = expected;
+  const command = repositories.lifecycleJournal.getCommand(commandId);
+  if (command === undefined || !("kind" in command) || command.kind !== "run-lifecycle" || command.operation !== "transition"
+    || command.commandId !== commandId || command.recordedAt < gate.resolvedAt
+    || canonicalJsonStringify(command.request) !== canonicalJsonStringify(expected)) return false;
+  validateNativeLifecycleRequest(command);
+  const audit = repositories.lifecycleJournal.findAuditByCommand(commandId);
+  return matchesGateResumeAudit(audit, command, expected);
+}
+
+function matchesGateResumeAudit(
+  audit: ReturnType<AuthorityRepositories["lifecycleJournal"]["findAuditByCommand"]>,
+  command: Extract<ReturnType<AuthorityRepositories["lifecycleJournal"]["getCommand"]>, { kind: "run-lifecycle" }>,
+  expected: NonNullable<ReturnType<typeof settledGateResume>>,
+) {
+  const { commandId, runId, expectedVersion } = expected;
+  if (audit === undefined || !("kind" in audit) || audit.kind !== "run-lifecycle" || String(audit.auditId) !== commandId
+    || audit.completedAt < command.recordedAt || canonicalJsonStringify(audit.request) !== canonicalJsonStringify(command)) return false;
+  return audit.result.kind === "run" && audit.result.runId === runId
+    && audit.result.appliedVersion === expectedVersion + 1 && audit.result.terminal === undefined;
 }
 
 export function readContinuationGate(repositories: ContinuationRepositories, envelope: RunEnvelope, nodeId: string) {
@@ -101,8 +134,7 @@ export function retainedCheckpoint(repositories: Pick<AuthorityRepositories, "ru
 
 export function originalCheckpoint(repositories: Pick<AuthorityRepositories, "runCheckpoints"> & Pick<ContinuationRepositories, "lifecycleJournal">,
   source: RunRecord, nodeId: string, claimGeneration: number) {
-  const own = repositories.runCheckpoints.listByAttempt(source.envelope.workflow, source.envelope.itemId, nodeId, source.envelope.attempt)
-    .filter(row => row.runId === source.envelope.runId && row.claimGeneration <= claimGeneration).at(-1);
+  const own = ownRunCheckpoint(repositories, source.envelope, nodeId, claimGeneration);
   if (own !== undefined) return own;
   if (source.envelope.continuation === undefined) return undefined;
   if (repositories.lifecycleJournal === undefined) throw new RunContinuationRefusedError("run-continuation-authority-unavailable");
@@ -112,18 +144,27 @@ export function originalCheckpoint(repositories: Pick<AuthorityRepositories, "ru
   return reference === undefined ? undefined : retainedCheckpoint(repositories, source.envelope, reference);
 }
 
+export function ownRunCheckpoint(repositories: Pick<AuthorityRepositories, "runCheckpoints">, envelope: RunEnvelope, nodeId: string,
+  throughGeneration = Number.POSITIVE_INFINITY) {
+  return repositories.runCheckpoints.listByAttempt(envelope.workflow, envelope.itemId, nodeId, envelope.attempt)
+    .filter(row => row.runId === envelope.runId && row.claimGeneration <= throughGeneration).at(-1);
+}
+
+export function readAttemptOrContinuationCheckpoint(repositories: Parameters<typeof readRunCheckpoint>[0], envelope: RunEnvelope, nodeId: string) {
+  return envelope.continuation === undefined ? ownRunCheckpoint(repositories, envelope, nodeId)
+    : readRunCheckpoint(repositories, envelope, nodeId, true);
+}
+
 export function readRunCheckpoint(repositories: Pick<AuthorityRepositories, "runCheckpoints"> & { readonly runs?: Pick<AuthorityRepositories["runs"], "get">; readonly lifecycleJournal?: Pick<AuthorityRepositories["lifecycleJournal"], "findContinuationIssue">; readonly gateResults?: AuthorityRepositories["gateResults"] }, envelope: RunEnvelope, nodeId: string, freshTasks = false, referenceTypeId?: string) {
   if (envelope.continuation !== undefined) {
     if (repositories.runs === undefined || repositories.gateResults === undefined) throw new RunContinuationRefusedError("run-continuation-authority-unavailable");
     validateRunContinuation({ ...repositories, runs: repositories.runs, gateResults: repositories.gateResults }, envelope);
-    const own = repositories.runCheckpoints.listByAttempt(envelope.workflow, envelope.itemId, nodeId, envelope.attempt)
-      .filter(row => row.runId === envelope.runId).at(-1);
+    const own = ownRunCheckpoint(repositories, envelope, nodeId);
     if (own !== undefined) return own;
     const reference = envelope.continuation.checkpoints.find(row => row.nodeId === nodeId);
     return reference === undefined ? undefined : retainedCheckpoint(repositories, envelope, reference);
   }
-  const own = () => repositories.runCheckpoints.listByAttempt(envelope.workflow, envelope.itemId, nodeId, envelope.attempt)
-    .filter((checkpoint) => checkpoint.runId === envelope.runId).at(-1);
+  const own = () => ownRunCheckpoint(repositories, envelope, nodeId);
   if (envelope.sourceBound !== undefined || freshTasks && envelope.recovery === "restart-from-start") return own();
   const latest = repositories.runCheckpoints.latest(envelope.workflow, envelope.itemId, nodeId, envelope.runId);
   if (!freshTasks || latest === undefined || latest.runId === envelope.runId) return latest;

@@ -14,7 +14,7 @@ export function failureCorrectionSubmission(descriptor: AnyWorkflowDescriptor, r
   { request, sourceBrowserMode = run.envelope.browserMode }: { request: StartPlanIngress; sourceBrowserMode?: BrowserPresentationMode }) {
   const source = request.rerunSource;
   const correction = source?.failureCorrection;
-  if (source === undefined || correction === undefined || source.gateCorrection !== undefined) throw new RerunRefusedError("invalid-value", "Failure correction source is required");
+  if (source === undefined || correction === undefined) throw new RerunRefusedError("invalid-value", "Failure correction source is required");
   if (run.version !== source.expectedVersion) throw new RerunRefusedError("source-stale", "Failure source revision changed");
   if (!sourceMatches(descriptor, run, source.runId) || run.lifecycle.state !== "terminal" || run.lifecycle.outcome !== "failed"
     || run.lifecycle.failureId !== correction.failureId) throw new RerunRefusedError("invalid-state", "Failure correction source is unavailable");
@@ -33,19 +33,6 @@ function failureDeclaration(descriptor: AnyWorkflowDescriptor, run: RunRecord, f
     throw new RerunRefusedError("invalid-value", "Failure correction requires exactly its declared input value");
   }
   return declaration;
-}
-
-export function gateCorrectionSubmission(descriptor: AnyWorkflowDescriptor, run: RunRecord, request: StartPlanIngress,
-  sourceBrowserMode: BrowserPresentationMode | undefined = run.envelope.browserMode) {
-  const source = request.rerunSource;
-  const correction = source?.gateCorrection;
-  if (source === undefined || correction === undefined || source.failureCorrection !== undefined) throw new RerunRefusedError("invalid-value", "Gate correction source is required");
-  if (run.version !== source.expectedVersion) throw new RerunRefusedError("source-stale", "Gate source revision changed");
-  if (!sourceMatches(descriptor, run, source.runId) || run.lifecycle.state !== "parked-gate"
-    || String(run.lifecycle.gateId) !== correction.gateId) throw new RerunRefusedError("invalid-state", "Gate correction source is unavailable");
-  const declaration = descriptor.gateCorrections?.find(entry => entry.gateId === correction.gateId && entry.inputField === correction.inputField);
-  if (declaration === undefined) throw new RerunRefusedError("invalid-value", "Gate correction requires exactly its declared input value");
-  return correctedSubmission(descriptor, run, request, { declaration, sourceBrowserMode });
 }
 
 function sourceMatches(descriptor: AnyWorkflowDescriptor, run: RunRecord, runId: string): boolean {

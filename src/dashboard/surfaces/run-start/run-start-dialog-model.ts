@@ -1,6 +1,8 @@
+import type { DuoKeysPort } from "../settings/account/duo-key-change-model.js";
 import { useEffect, useMemo, useRef, type RefObject } from "react";
 import type { WorkflowCatalogEntry } from "../workflows/workflow-catalog-model.js";
-import { useRunChecks, type RunCheckRow } from "./run-checks-model.js";
+import { useRunCheckNavigation } from "./run-check-navigation-model.js";
+import { useRunChecks } from "./run-checks-model.js";
 import { useKeepFocusInDialog } from "./run-dialog-focus.js";
 import type { RerunLaunchSource } from "./run-launch-model.js";
 import { runStartDerived } from "./run-start-launch-view.js";
@@ -12,12 +14,17 @@ import { rowOpenFold, type OpenStepRow, type StepRow } from "./run-steps-model.j
 const offersOcrReadings = ({ form }: Pick<StepRow, "form">): boolean => form?.fields.some(field =>
   field.kind === "text-list" && field.format === "ocr-document-readings") === true;
 
-type Lifecycle = ReturnType<typeof useRunStartLifecycle>;
-type Checks = ReturnType<typeof useRunChecks>;
+export type Lifecycle = ReturnType<typeof useRunStartLifecycle>;
+export type Checks = ReturnType<typeof useRunChecks>;
 type SubmitRef = RefObject<(() => void) | null>;
-type RunStartRerun = Readonly<{ source: RerunLaunchSource; inputText?: string | undefined; oneClick?: boolean | undefined }>;
+type RunStartRerun = Readonly<{
+  source: RerunLaunchSource;
+  displayName?: string | undefined;
+  inputText?: string | undefined;
+  oneClick?: boolean | undefined;
+}>;
 
-const ENTER_SKIPS = 'a, button, select, input[type="radio"], input[type="checkbox"], [role="checkbox"], [role="switch"], [role="combobox"], [role="listbox"], [role="menu"], [role="option"]';
+const ENTER_SKIPS = 'a, button, select, input[type="radio"], input[type="checkbox"], [role="checkbox"], [role="switch"], [role="combobox"], [role="listbox"], [role="menu"], [role="option"], [data-run-check], [data-check-result]';
 
 function plainEnter(event: KeyboardEvent): boolean {
   return event.key === "Enter" && !event.repeat && !event.shiftKey && !event.altKey && !event.ctrlKey && !event.metaKey && !event.defaultPrevented && !event.isComposing;
@@ -46,43 +53,27 @@ function useEnterToSubmit(drawn: boolean, onLastStage: boolean, submitRef: Submi
   }, [drawn, submitRef]);
 }
 
-function useOneClickStart(oneClickReady: boolean, submitRef: SubmitRef, send: Lifecycle["send"]): void {
+function useOneClickStart(allowed: boolean, oneClickReady: boolean, submitRef: SubmitRef, { send, view }: Lifecycle) {
+  const continuing = useRef(false);
+  const waiting = view.unattended === "waiting";
   useEffect(() => {
-    if (!oneClickReady) return;
-    submitRef.current?.();
+    if (!allowed) continuing.current = false;
+    if (!waiting || (allowed && !oneClickReady)) return;
+    if (allowed) submitRef.current?.();
     send({ type: "attend" });
-  }, [oneClickReady, send, submitRef]);
-}
-
-function useFixedCheckFocus(checks: Checks, hidden: boolean, onFixCheck: ((section: string, target?: string) => void) | undefined) {
-  const fixedCheck = useRef<{ check: string; reread: boolean } | null>(null);
-  useEffect(() => {
-    const fixed = fixedCheck.current;
-    if (fixed === null || hidden) return;
-    if (checks.state.state === "checking") { fixed.reread = true; return; }
-    if (!fixed.reread) return;
-    const row = document.querySelector<HTMLElement>(`[data-run-check-fix="${fixed.check}"]`) ?? document.querySelector<HTMLElement>(`[data-run-check="${fixed.check}"]`);
-    if (row === null) return;
-    fixedCheck.current = null;
-    row.focus();
-  }, [checks.state, hidden]);
-  return (item: RunCheckRow) => {
-    if (item.fix === undefined || onFixCheck === undefined) return;
-    fixedCheck.current = { check: item.check, reread: false };
-    checks.prepareAfterFix();
-    onFixCheck(item.fix.section, item.fix.target);
-  };
+  }, [allowed, waiting, oneClickReady, send, submitRef]);
+  return continuing;
 }
 
 export type RunStartDialogProps = {
   open: boolean;
   onOpenChange: (open: boolean) => void;
   hidden?: boolean;
-  onFixCheck?: (section: string, target?: string) => void;
+  settingsFix?: Readonly<{ duoNotSetUp?: boolean | undefined; duoKeys?: Pick<DuoKeysPort, "read"> | undefined; open: (section: string, target?: string) => void }>;
   catalog: readonly WorkflowCatalogEntry[];
   panelWorkflowId: string;
   actorId: string;
-  onApplied?: (workflowId: string, count?: number, runId?: string) => void;
+  onApplied?: (workflowId: string, count: number, runId?: string) => void;
   onCloseAutoFocus?: (event: Event) => void;
   rerun?: RunStartRerun | undefined;
 };
@@ -96,35 +87,59 @@ function requiresOcrOf({ isRerun, customizeSteps, currentStage, rows, pdfSurface
   return !typedOcr && !ocrChoicePending && pdfSurface !== undefined && pdfRunRequiresOcr(pdfSurface, pdfInput.draft, pdfInput.picks, selectedStepKeys);
 }
 
-function oneClickReadyOf({ view, snapshot, workflowId }: Lifecycle, checks: Checks): boolean {
-  return view.unattended === "waiting" && snapshot !== null && snapshot.source.workflow === workflowId && checks.state.state !== "checking";
+function oneClickReadyOf({ snapshot, workflowId }: Lifecycle, checks: Checks): boolean {
+  return snapshot !== null && snapshot.source.workflow === workflowId && checks.state.state !== "checking";
+}
+
+function canRefuseStart({ open, hidden }: ReturnType<typeof lifecycleOptionsOf>, explicit: RefObject<boolean>, checks: Checks, derived: ReturnType<typeof runStartDerived>): boolean {
+  return open && !hidden && explicit.current && checks.readOnlyReason === undefined && derived.primaryInput.authority.state === "replaced";
+}
+
+function refusedStart(refusable: boolean, { dialogView, primaryInput }: ReturnType<typeof runStartDerived>, send: Lifecycle["send"]): (() => void) | null {
+  if (!refusable) return null;
+  return () => {
+    const event = dialogView.primary.event({ ...primaryInput, authority: { state: "replaced" } });
+    if (event.type === "start") send(event);
+  };
 }
 
 export function useRunStartDialog(props: RunStartDialogProps) {
-  const { onFixCheck, rerun } = props;
+  const { rerun } = props;
   const options = lifecycleOptionsOf(props);
   const { open, hidden } = options;
   const submitRef = useRef<(() => void) | null>(null);
-  const lifecycle = useRunStartLifecycle(options, submitRef);
+  const autoStart = useRef<(() => void) | null>(null);
+  const lifecycle = useRunStartLifecycle(options, autoStart);
   const { isRerun, currentStage, workflow, openRowDrafts, send } = lifecycle;
   const typedOcr = openRowDrafts.some(offersOcrReadings);
   const checksStage = currentStage === "Start" || (!isRerun && currentStage === "Steps");
-  const checks = useRunChecks(lifecycle.client, { workflowId: workflow?.workflowId, active: open && !hidden, prepare: checksStage, open, requiresOcr: requiresOcrOf(lifecycle, typedOcr) });
-  const fixCheck = useFixedCheckFocus(checks, hidden, onFixCheck);
+  const { duoNotSetUp, duoKeys } = props.settingsFix ?? {};
+  const checks = useRunChecks(lifecycle.client, { workflowId: workflow?.workflowId, active: open && !hidden, duoNotSetUp, duoKeys,
+    prepare: checksStage, open, requiresOcr: requiresOcrOf(lifecycle, typedOcr) });
+  const { fixCheck, recheck, releaseReviewFocus, settleReview } = useRunCheckNavigation(checks, props, lifecycle);
+  useEffect(settleReview);
   const typedInputRef = useRef<HTMLTextAreaElement>(null);
   const preview = useRunStartInputPreview(lifecycle, rerun?.source);
   const { submissions } = preview;
   const openRows: readonly OpenStepRow[] = useMemo(() => openRowDrafts.map(({ row, form, draft }) => rowOpenFold(row, form, draft, { submissions })),
     [openRowDrafts, submissions]);
   const derived = runStartDerived({ lifecycle, checks, preview, openRows, typedOcr, typedInputRef });
-  const submit = !derived.dialogView.primary.enabled ? null : () => {
-    try { send(derived.dialogView.primary.event(derived.primaryInput)); }
-    catch (caught) { lifecycle.setRequestProblem(caught instanceof Error ? caught.message : String(caught)); }
+  const allowed = open && !hidden && checks.eligible;
+  const oneClickReady = !derived.spreadsheetsReading && oneClickReadyOf(lifecycle, checks);
+  useKeepFocusInDialog(lifecycle.drawn, releaseReviewFocus);
+  const continuing = useOneClickStart(allowed, oneClickReady, submitRef, lifecycle);
+  const explicit = useRef(false);
+  const submit = hidden || !derived.dialogView.primary.enabled ? null : () => {
+    try {
+      const event = derived.dialogView.primary.event(derived.primaryInput);
+      if (event.type === "start") continuing.current = allowed;
+      explicit.current = event.type === "start" && lifecycle.view.unattended === undefined;
+      send(event);
+    } catch (caught) { lifecycle.setRequestProblem(caught instanceof Error ? caught.message : String(caught)); }
   };
   submitRef.current = submit;
-  const oneClickReady = open && !hidden && !derived.spreadsheetsReading && oneClickReadyOf(lifecycle, checks);
-  useKeepFocusInDialog(lifecycle.drawn);
-  useOneClickStart(oneClickReady, submitRef, send);
+  const refusable = canRefuseStart(options, explicit, checks, derived);
+  autoStart.current = allowed && continuing.current ? submit : refusedStart(refusable && submit !== null, derived, send);
   useEnterToSubmit(lifecycle.drawn, derived.dialogView.onLastStage, submitRef);
-  return { lifecycle, checks, fixCheck, submit, ...derived };
+  return { lifecycle, fixCheck, recheck, submit, ...derived };
 }

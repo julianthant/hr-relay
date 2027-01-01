@@ -37,7 +37,7 @@ function selectProfile(fixture: Awaited<ReturnType<typeof createBoundProfileFixt
   };
   profileClosures.push(close);
   runtime = composeProfileRuntime({ admission: machine, clock, hostFacts: { primaryDisplay: null } });
-  const active = runtime.storage.session.signIn({ email: "fixture@ucsd.edu", password: "disposable-fixture-password", at: clock.now().toISOString() });
+  const active = runtime.storage.session.openInstallationPerson({ at: clock.now().toISOString() });
   assert.equal(active.state, "active");
   if (active.state !== "active") throw new Error("fixture-profile-sign-in-required");
   const admission = machine.profiles.admitProfile(active.profileId);

@@ -6,8 +6,8 @@ import type { DatabaseSync as DatabaseSyncInstance } from "node:sqlite";
 import { WriteFenceRecordsSchema } from "../../../src/backend/storage/sqlite/write-commit-contracts.js";
 import { deriveIdempotencyKeyDigest } from "../../../src/rules/write-safety/write-safety.js";
 import { runClaim } from "../../../src/models/run/record.js";
-import { ATOMIC_WRITE_COMMIT } from "../fixtures/phase1c-contract-fixtures.js";
-import { seedAtomicWriteOwner } from "./timeline-write-fixture.js";
+import { ATOMIC_WRITE_COMMIT, NOW, WRITE_ATTEMPT, WRITE_INTENT_ATTEMPTING } from "../fixtures/phase1c-contract-fixtures.js";
+import { releaseSeededWriteOwners, seedAtomicWriteOwner } from "./timeline-write-fixture.js";
 import { syntheticDatabasePath, type AuthorityDatabase } from "./synthetic-database-admission.js";
 import { canonicalJsonStringify } from "../../../src/rules/validation/canonical-json.js";
 
@@ -64,6 +64,25 @@ export function fenceWriteFixture(database: AuthorityDatabase, input: unknown, p
   if (result.state === "refused") throw new Error(`fixture fence refused: ${result.refusal.reason}`);
   return result;
 }
+
+export const earlierSave = {
+  writeIntentId: WRITE_INTENT_ATTEMPTING.writeIntentId,
+  park(database: AuthorityDatabase) {
+    fenceWriteFixture(database, { intent: WRITE_INTENT_ATTEMPTING, attempt: WRITE_ATTEMPT });
+    releaseSeededWriteOwners(database, NOW);
+    assert.equal(database.authority.runs.get(WRITE_INTENT_ATTEMPTING.runId)?.lifecycle.state, "parked-write");
+    assert.equal(database.authority.writeIntents.get(this.writeIntentId)?.status, "parked");
+  },
+  end(database: AuthorityDatabase) {
+    const { runId } = WRITE_INTENT_ATTEMPTING;
+    const run = database.authority.runs.get(runId);
+    assert.ok(run?.lifecycle.state === "parked-write");
+    const ended = database.authority.runs.transition({ runId, expectedVersion: run.version, now: NOW,
+      lifecycle: { state: "terminal", outcome: "cancelled", endedAt: NOW } });
+    assert.equal(ended.state, "applied");
+    assert.equal(database.authority.writeIntents.get(this.writeIntentId)?.status, "parked");
+  },
+};
 
 export function seedCorruptWriteFenceFixture(database: AuthorityDatabase, input: unknown,
   DatabaseSync: new (location: string) => DatabaseSyncInstance): void {

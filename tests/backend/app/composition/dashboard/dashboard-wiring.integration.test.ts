@@ -122,7 +122,7 @@ it("serves the run panel before its deadline while an unrelated flush remains op
           }
           assert.equal(flushed, false, "the unrelated flush is still queued");
           assert.equal(panel.value.state, "available", JSON.stringify(diagnostics));
-          assert.deepEqual(panel.value.logs.notes.map(entry => entry.message), ["First committed line", "Second committed line"]);
+          assert.deepEqual(panel.value.logs.rows.flatMap(row => row.kind === "note" ? [row.note.message] : []), ["First committed line", "Second committed line"]);
         } finally { connection.close(); }
       });
     } finally {
@@ -170,7 +170,7 @@ it("asks the writer to flush and includes every line queued before the panel rea
     assert.equal(wiring.flushes, priorFlushes + 1, "the panel requests a flush of its pending log batch");
     assert.ok(body);
     const panel = LanePanelSchema.parse(JSON.parse(body));
-    assert.deepEqual(panel.logs.notes.map(entry => entry.message), ["First queued line", "Second queued line"]);
+    assert.deepEqual(panel.logs.rows.flatMap(row => row.kind === "note" ? [row.note.message] : []), ["First queued line", "Second queued line"]);
   } finally {
     await fixture.close();
   }

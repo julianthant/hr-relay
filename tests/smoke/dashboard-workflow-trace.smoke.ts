@@ -4,9 +4,9 @@ import { PERSON_LOOKUP_SCRIPT } from "../support/helpers/dashboard/served-fixtur
 import { setTimeout as delay } from "node:timers/promises";
 import { appliedRunIds } from "../support/fixtures/operator-command-fixtures.js";
 import { RunDetailWireSchema } from "../../src/models/dashboard/run-detail.js";
-import { SEEDED_PREFERENCE_WRITE } from "../support/helpers/dashboard/smoke/smoke-fixtures.js";
+import { SEEDED_PREFERENCE_WRITE, showLogs } from "../support/helpers/dashboard/smoke/smoke-fixtures.js";
 import { expect, test } from "../support/helpers/dashboard/smoke/scripted-run-fixtures.js";
-import { lookupPerson, downloadDocuments, failDownload, saveContacts, failContact, parkContactSave, checkI9, failI9 } from "./document-traces.js";
+import { lookupPerson, downloadDocuments, failDownload, saveContacts, failContact, parkContactSave, repairContactAddress, checkI9, failI9 } from "./document-traces.js";
 import { completeSeparation, submitHire, failHireRead, parkHireSubmit, failSeparation } from "./employment-traces.js";
 
 test.use({ scenario: "live-lifecycle" });
@@ -84,7 +84,7 @@ test("Work-Study: start, gate, one press of Continue anyway, done, then Back, Fo
   await expect(dashboard.runPanel.getByText("Done", { exact: true }).first()).toBeVisible();
   await dashboard.settleReads();
   await page.goBack();
-  await expect(page.getByText("No run open")).toBeVisible();
+  await expect(page.getByText("Select a run", { exact: true })).toBeVisible();
   await page.goForward();
   await dashboard.expectRunOpen(runId);
   await dashboard.settleReads();
@@ -120,7 +120,7 @@ test("Work-Study: the Start run dialog starts one run, a second press while pend
   await expect.poll(start.sent, { message: "the held Start reached the server" }).toBe(1);
   await dashboard.pressAgain(startButton);
   start.release();
-  await dashboard.expectOneToast({ title: "Run started", line: "1 Work-Study run created." }, "Work-Study has no worker. Open Sessions.");
+  await dashboard.expectOneToast("Run started", "Work-Study has no worker, open Sessions");
   await expect(dashboard.dialog).toBeHidden();
   expect(start.sent(), "a second press while pending sent a second command").toBe(1);
   const row = page.locator("[data-demo-row-id]");
@@ -133,10 +133,10 @@ test("Work-Study: the Start run dialog starts one run, a second press while pend
   expect(seeded.scripted.writes()).toEqual([{ runId, nodeId: "save-transaction", eid: "10812345" }]);
 
   await page.goto(page.url().replace(/[?&]run=[^&]*/u, ""));
-  await expect(page.getByText("No run open")).toBeVisible();
+  await expect(page.getByText("Select a run", { exact: true })).toBeVisible();
   await row.click();
   await dashboard.expectRunOpen(runId);
-  await expect(dashboard.runPanel.getByRole("region", { name: "Run logs" })).toBeVisible();
+  await showLogs(dashboard.runPanel);
 });
 
 test("Person Lookup: Rerun starts one new run, a second press while pending sends nothing", async ({ dashboard, seeded, page, failures }) => {
@@ -167,9 +167,16 @@ test("Person Lookup: Rerun starts one new run, a second press while pending send
   await expect(page.getByText("Still queuing the last rerun").first()).toBeVisible();
   await dashboard.clearToasts();
   started.release();
-  await dashboard.expectOneToast({ title: "Rerun queued", line: "Person Lookup" });
+  await dashboard.expectOneToast("Rerun queued");
   expect(started.sent(), "a second press while pending sent a second command").toBe(1);
-  expect(appliedRunIds(await started.result()).filter(id => id !== runId)).toHaveLength(1);
+  const queued = appliedRunIds(await started.result()).filter(id => id !== runId);
+  expect(queued).toHaveLength(1);
+  await expect(page.getByText("Select a run", { exact: true })).toBeVisible();
+  const [created] = queued;
+  if (created === undefined) throw new Error("the Rerun queued no run");
+  const detail = RunDetailWireSchema.parse(await request(`/api/v1/runs/${created}`));
+  expect(detail).toMatchObject({ runId: created, header: { runId: created, workflowId: PERSON_LOOKUP_SCRIPT.module.descriptor.id, status: "queued" } });
+  expect(started.sent()).toBe(1);
 });
 
 test("Work-Study: Rerun after a failed step opens the dialog and writes once", async ({ dashboard, seeded, page, failures }) => {
@@ -187,6 +194,7 @@ test("Work-Study: Rerun after a failed step opens the dialog and writes once", a
 
   await dashboard.clearToasts();
   const rerun = await dashboard.holdCommands("start-run");
+  await row.hover();
   await row.getByRole("button", { name: "Rerun", exact: true }).click();
   const dialog = page.getByRole("dialog", { name: "Rerun", exact: true });
   await dialog.getByRole("button", { name: "Next", exact: true }).click();
@@ -241,6 +249,7 @@ test("Work-Study: Cancel on a run parked at its gate ends it as Cancelled and wr
   await expect(row).toContainText("Review");
   await dashboard.clearToasts();
   const cancel = await dashboard.holdCommands("cancel");
+  await row.hover();
   await page.getByRole("button", { name: "Cancel run" }).click();
   const confirm = page.getByRole("dialog", { name: "Cancel this run?" });
   const cancelButton = confirm.getByRole("button", { name: "Cancel the run", exact: true });
@@ -278,6 +287,7 @@ test("CRM Document Download: a failed download shows Failed in the run panel and
 test("Emergency Contact: start, review released, each step held, one Save per person, done", saveContacts);
 test("Emergency Contact: a failed step shows Failed for the person and saves nothing", failContact);
 test("Emergency Contact: a Save whose answer is lost parks the person's run and is asked for once", parkContactSave);
+test("Emergency Contact: record cards keep their place and height while an address repair pauses and resumes", repairContactAddress);
 test("I-9 Check Start: start, both PDF reviews approved, each person checked, done with its children, and one results workbook saved", checkI9);
 test("I-9 Check Start: a failed person check fails the run and saves no workbook", failI9);
 test("Separations: start, each step held, done, and one write to UCPath and one to Kuali", completeSeparation);

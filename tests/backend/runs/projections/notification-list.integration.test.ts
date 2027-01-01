@@ -6,7 +6,7 @@ import { createRunQueueProjectionTestWorld } from "../../../support/helpers/back
 import { instantOffsetOf, uuidOf, type DashboardWorld } from "../../../support/helpers/backend/dashboard-harness.js";
 import { personLookupDescriptor } from "../../../support/helpers/registered-workflows.js";
 import { notificationListProjection } from "../../../../src/backend/runs/projections/notification-list.js";
-import { notificationDisplayContext } from "../../../../src/backend/runs/queries/notification-display.js";
+import { notificationDisplayContext, notificationPersonKey } from "../../../../src/backend/runs/queries/notification-display.js";
 import { NotificationWireSchema } from "../../../../src/models/dashboard/notification-wire.js";
 import { NotificationRecordSchema } from "../../../../src/models/notifications/notifications.js";
 import { NotificationTriggerEventSchema, projectNotificationTrigger } from "../../../../src/rules/notifications/notification-triggers.js";
@@ -33,6 +33,7 @@ function project(w: DashboardWorld, source: Parameters<typeof notificationListPr
       receipt: id => w.authority.getReceipt(id), presentation: w.authority, runStateFacts: w.authority.runStateFacts,
       checkpoints: { listByAttempt: (...args) => w.authority.listNotificationCheckpoints(...args) }, command: () => undefined,
     }),
+    person: record => notificationPersonKey(record, id => w.runReader.read(id)),
     standing: { noticePark: () => undefined, runPark: () => undefined, storageConcern: () => undefined,
       concernActive: () => undefined, commandSettled: () => undefined },
   });

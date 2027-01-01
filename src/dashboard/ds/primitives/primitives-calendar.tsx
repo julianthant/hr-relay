@@ -1,12 +1,12 @@
 import { Calendar as HeroCalendar, RangeCalendar as HeroRangeCalendar } from "@heroui/react";
 import type { CalendarDate } from "@internationalized/date";
 
-export function Calendar({ label, value, onChange, minValue, maxValue, autoFocus }: {
-  label: string; value?: CalendarDate | null; onChange?: (date: CalendarDate) => void;
+export function Calendar({ label, value, focusedValue, onChange, minValue, maxValue, autoFocus }: {
+  label: string; value?: CalendarDate | null; focusedValue?: CalendarDate | undefined; onChange?: (date: CalendarDate) => void;
   minValue?: CalendarDate; maxValue?: CalendarDate; autoFocus?: boolean;
 }) {
   return <HeroCalendar aria-label={label} className="ds-calendar" {...(autoFocus !== undefined ? { autoFocus } : {})}
-    {...(value !== undefined ? { value } : {})} {...(onChange ? { onChange } : {})}
+    {...(value !== undefined ? { value } : {})} {...(focusedValue ? { defaultFocusedValue: focusedValue } : {})} {...(onChange ? { onChange } : {})}
     {...(minValue ? { minValue } : {})} {...(maxValue ? { maxValue } : {})}>
     <HeroCalendar.Header>
       <HeroCalendar.YearPickerTrigger>
@@ -17,7 +17,7 @@ export function Calendar({ label, value, onChange, minValue, maxValue, autoFocus
       <HeroCalendar.NavButton slot="next" aria-label="Next month" />
     </HeroCalendar.Header>
     <HeroCalendar.Grid>
-      <HeroCalendar.GridHeader>{day => <HeroCalendar.HeaderCell>{day}</HeroCalendar.HeaderCell>}</HeroCalendar.GridHeader>
+      <HeroCalendar.GridHeader>{day => <HeroCalendar.HeaderCell>{day.slice(0, 2)}</HeroCalendar.HeaderCell>}</HeroCalendar.GridHeader>
       <HeroCalendar.GridBody>{date => <HeroCalendar.Cell date={date} />}</HeroCalendar.GridBody>
     </HeroCalendar.Grid>
     <HeroCalendar.YearPickerGrid>
@@ -31,20 +31,16 @@ export function RangeCalendar({ label, value, onChange, focusedValue, minValue, 
   onChange: (value: { start: CalendarDate; end: CalendarDate }) => void;
   focusedValue?: CalendarDate; minValue?: CalendarDate; maxValue?: CalendarDate; disabled?: boolean;
 }) {
-  return <HeroRangeCalendar aria-label={label} className="ds-calendar ds-range-calendar"
-    autoFocus
-    visibleDuration={{ months: 2 }} pageBehavior="single" value={value} onChange={onChange}
-    defaultFocusedValue={focusedValue} minValue={minValue} maxValue={maxValue} isDisabled={disabled}>
-    <div className="mx-auto flex w-max gap-8">{[0, 1].map(offset => <div className="w-64" key={offset}>
-      <HeroRangeCalendar.Header>
-        {offset === 0 ? <HeroRangeCalendar.NavButton slot="previous" aria-label="Previous month" /> : <div className="size-6" aria-hidden />}
-        <HeroRangeCalendar.Heading className="flex-none" offset={{ months: offset }} />
-        {offset === 1 ? <HeroRangeCalendar.NavButton slot="next" aria-label="Next month" /> : <div className="size-6" aria-hidden />}
-      </HeroRangeCalendar.Header>
-      <HeroRangeCalendar.Grid offset={{ months: offset }}>
-        <HeroRangeCalendar.GridHeader>{day => <HeroRangeCalendar.HeaderCell>{day}</HeroRangeCalendar.HeaderCell>}</HeroRangeCalendar.GridHeader>
-        <HeroRangeCalendar.GridBody>{date => <HeroRangeCalendar.Cell date={date} />}</HeroRangeCalendar.GridBody>
-      </HeroRangeCalendar.Grid>
-    </div>)}</div>
-  </HeroRangeCalendar>;
+  return <HeroRangeCalendar aria-label={label} className="ds-calendar" autoFocus
+    value={value} onChange={onChange} defaultFocusedValue={focusedValue} minValue={minValue} maxValue={maxValue} isDisabled={disabled}><div onBlur={event => event.stopPropagation()}>
+    <HeroRangeCalendar.Header>
+      <HeroRangeCalendar.NavButton slot="previous" aria-label="Previous month" />
+      <HeroRangeCalendar.Heading />
+      <HeroRangeCalendar.NavButton slot="next" aria-label="Next month" />
+    </HeroRangeCalendar.Header>
+    <HeroRangeCalendar.Grid>
+      <HeroRangeCalendar.GridHeader>{day => <HeroRangeCalendar.HeaderCell>{day.slice(0, 2)}</HeroRangeCalendar.HeaderCell>}</HeroRangeCalendar.GridHeader>
+      <HeroRangeCalendar.GridBody>{date => <HeroRangeCalendar.Cell date={date} />}</HeroRangeCalendar.GridBody>
+    </HeroRangeCalendar.Grid>
+  </div></HeroRangeCalendar>;
 }

@@ -131,7 +131,8 @@ describe("the run-detail route at Onboarding's hire review", () => {
     const [queued] = readTimelineRecords(f.database.authority.timelineEvents, 0, runId).records.flatMap(({ payload }) =>
       payload.kind === "span" && payload.event.t === "run.queued" ? [payload.event] : []);
     const title = protectedRun ? "Protected test subject" : `${lastName}, ${firstName}`;
-    assert.equal(queued?.title, title);
+    assert.equal(queued?.title, "Run queued");
+    assert.equal(queued.subtitle, undefined);
     assert.equal(projection.queueSurface(runId)?.title, title);
     const detail = await readRunDetail(deps, runId);
     assert.equal(detail.header.title, title);

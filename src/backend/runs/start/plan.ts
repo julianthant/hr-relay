@@ -1,5 +1,5 @@
 import { WorkbookActiveSelectionSchema } from "../../../models/dashboard/workbook-library.js";
-import { type ProtectedInputBinding } from "../../../models/write-safety/protected-input.js";
+import type { ProtectedInputBinding } from "../../../models/write-safety/protected-input.js";
 import { admitProtectedInput, hasProtectedSubject, protectedSubjectDisplay, protectedSubjectMatchKey } from "./protected-input.js";
 import { errorText } from "../lifecycle/support.js";
 import type { ProtectedSecretSource } from "../../../models/config/secrets.js";
@@ -29,9 +29,11 @@ import { z } from "zod";
 import { workbookInputBinding } from "../workbooks.js";
 import { assertStartStepOmissionInputs } from "./step-selection.js";
 
+import { checkPlanLaunch, launchRefusal } from "./launch-modes.js";
 import { planInput } from "./plan-input.js";
 
 export interface StartPlannerDeps {
+  readonly inquiryReceipt?: import("../../systems/servicenow/driver-declaration.js").InquiryReceiptReader | undefined;
   readonly workbooks?: Pick<WorkbookLibraryService, "createReferenceCapture">;
   readonly protectedSecrets?: ProtectedSecretSource;
 
@@ -63,7 +65,6 @@ export interface StartPlanRequest {
   readonly configSnapshotId: string;
   readonly plannedBy: string;
   readonly rerun?: RerunPlan;
-  readonly supersedeRunId?: string;
 }
 
 export type ActiveStartConflict = Pick<RunEnvelope, "itemId" | "runId">;
@@ -92,19 +93,9 @@ export function supportsDryRun(descriptor: AnyWorkflowDescriptor): boolean {
 }
 
 export function dryRunRefusalMessage(descriptor: AnyWorkflowDescriptor): string {
-  const support = workflowDryRunSupport(descriptor);
-  if (support.state === "supported") {
-    throw new Error(`${descriptor.id} supports a dry run; there is no refusal to describe`);
-  }
-  if (support.reason === "no-transaction-node") {
-    return `${descriptor.id} has no transaction node, so a dry run would be indistinguishable from a real `
-      + "run; start it for real or not at all";
-  }
-  if (support.reason === "descendant-declares-unsupported") {
-    return `${descriptor.id} reaches ${support.workflowId} transaction node "${support.nodeId}", which declares dryRun:"unsupported"; start it for real or not at all`;
-  }
-  return `${descriptor.id} transaction node "${support.nodeId}" declares dryRun:"unsupported"; `
-    + "start it for real or not at all";
+  const refusal = launchRefusal(descriptor, true);
+  if (refusal !== undefined) return refusal;
+  throw new Error(`${descriptor.id} supports a dry run; there is no refusal to describe`);
 }
 
 function applyTypedDates(descriptor: AnyWorkflowDescriptor, submissions: readonly JsonValue[]):
@@ -175,6 +166,9 @@ function prepareStart(deps: StartPlannerDeps, request: StartPlanRequest) {
   if (selections.some(selection => selection.entry > request.submissions.length)) throw new WorkbookLibraryError("WORKBOOK_INVALID");
 
   const rawSubmissions = readSubmissions(request);
+  const modeRefusal = checkPlanLaunch(descriptor, request.dryRun, {
+    inputs: interruptedRun === undefined ? rawSubmissions : [interruptedRun.input.parsed.value], testSubject: request.testSubject, reader: deps.inquiryReceipt,
+  });
   const typedDates = applyTypedDates(descriptor, rawSubmissions);
   const admittedSubmissions = interruptedRun === undefined
     ? admitProtectedInput(descriptor, "submissions" in typedDates ? typedDates.submissions : rawSubmissions,
@@ -187,7 +181,7 @@ function prepareStart(deps: StartPlannerDeps, request: StartPlanRequest) {
 
   const captureReference = interruptedRun === undefined ? deps.workbooks?.createReferenceCapture() : undefined;
   const inputBinding = workbookInputBinding(descriptor.canonicalInput);
-  return { request, deps, rawSubmissions, typedDates, admittedSubmissions, planning, now, ingressSchemaHash,
+  return { request, deps, modeRefusal, rawSubmissions, typedDates, admittedSubmissions, planning, now, ingressSchemaHash,
     canonicalSchemaHash, resolvedInstance, captureReference, inputBinding, selections, omittedSteps };
 }
 
@@ -202,11 +196,10 @@ function planEntry(context: StartContext, batch: StartBatch, index: number, rawI
   const refuse = (code: StartRefusal["code"], message: string): void => {
     refused.push({ entry, rawInput, code, message });
   };
-  if (request.dryRun && !supportsDryRun(descriptor)) {
-    refuse("dry-run-unsupported", dryRunRefusalMessage(descriptor));
+  if (context.modeRefusal !== undefined) {
+    refuse("dry-run-unsupported", context.modeRefusal);
     return;
   }
-
   const plannedInput = planInput(context, index, rawInput, refuse);
   if (plannedInput === undefined) return;
   const { input } = plannedInput;
@@ -216,21 +209,17 @@ function planEntry(context: StartContext, batch: StartBatch, index: number, rawI
   const matchKey = protectedSubject ? protectedSubjectMatchKey(bindings, canonicalInput) : planning.matchKey(canonicalInput);
   const itemId = deriveItemId(descriptor.id, matchKey);
   if (seenItemIds.has(itemId)) {
-    refuse("active-run-exists", `entry ${String(entry)} repeats ${matchKey}, which is already in this plan`);
+    refuse("active-run-exists", "This item is already in this plan");
     return;
   }
 
   const itemRuns = deps.authority.authority.runs.listByItem({ workflow: descriptor.id, itemId });
   const active = itemRuns.filter((run) => !isTerminalRunState(run.lifecycle));
-  if (request.supersedeRunId !== undefined && !active.some((run) => run.envelope.runId === request.supersedeRunId)) {
-    refuse("active-run-exists", `${matchKey} is not the item of the run this correction replaces`);
-    return;
-  }
-  const blocker = active.find((run) => run.envelope.runId !== request.supersedeRunId);
+  const blocker = active.at(0);
   if (descriptor.enqueue === "reject-active" && blocker !== undefined) {
     const { envelope } = blocker;
     onActiveConflict?.({ itemId: envelope.itemId, runId: envelope.runId });
-    refuse("active-run-exists", `${matchKey} already has an active run (${envelope.traceId})`);
+    refuse("active-run-exists", "This item already has an active run");
     return;
   }
 
@@ -246,6 +235,7 @@ function appendEntry(context: StartContext, { seenItemIds, planned }: StartBatch
   const { rawInput, plannedInput, itemId, matchKey, itemRuns } = entry;
   const { input, workbookReferences } = plannedInput;
   const { value: canonicalInput, protectedBindings: bindings = [] } = input;
+  checkPlanLaunch(descriptor, request.dryRun, { inputs: [canonicalInput], reader: context.deps.inquiryReceipt });
   const display = protectedSubjectDisplay(bindings, () => ({ title: planning.title(canonicalInput), subtitle: planning.subtitle(canonicalInput) }));
   const outputs = request.dryRun ? [] : planning.plannedOutputs(canonicalInput, workbookReferences.map(parseRunWorkbookReference)
     .filter(reference => reference.request.typeId === planning.workbookReference?.id), omittedSteps);
@@ -253,7 +243,7 @@ function appendEntry(context: StartContext, { seenItemIds, planned }: StartBatch
   planned.push(PlannedRunSchema.parse({
     ...(outputs.length === 0 ? {} : { outputs }),
     ...(workbookReferences.length === 0 ? {} : { workbookReferences }),
-    ...(descriptor.enqueue !== "supersede-active" && request.supersedeRunId === undefined ? {} : { supersedeTargets: startSupersedeTargets(itemRuns) }),
+    ...(descriptor.enqueue !== "supersede-active" ? {} : { supersedeTargets: startSupersedeTargets(itemRuns) }),
     itemId,
     ...display,
     rawInput,

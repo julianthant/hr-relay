@@ -5,7 +5,8 @@ import { readdirSync } from "node:fs";
 import type { Clock } from "../../rules/time/clock.js";
 import { join, relative, sep } from "node:path";
 import type { RuntimeAdmission } from "./admission/admission.js";
-import { requireStoppedControlProfileInventory, type StoppedControlProfileInventory } from "./admission/installation.js";
+import { requireRuntimeAdmission } from "./admission/admission-identity.js";
+import type { StoppedControlProfileInventory } from "./admission/installation.js";
 import { retainedBrowserProfiles, assertCredentialCopyResourcesClosed } from "./maintenance/profile-custody.js";
 import { resolveConfigWithProvenance } from "../app/config/resolve.js";
 import { initialSettingsFileRecord } from "../../models/config/settings.js";
@@ -42,8 +43,7 @@ export function planStoppedBrowserRoots(admission: RuntimeAdmission, claim: Stop
   plan: Readonly<{ nextGeneration: number; nextHandle: number; clock: Clock }>): BrowserRootsDocument {
   let { nextGeneration, nextHandle } = plan;
   const { clock } = plan;
-  const source = admission.stopped.readStoppedControlCredentialInventorySource(claim);
-  if (source !== requireStoppedControlProfileInventory(claim)) throw new BrowserRootUnavailableError();
+  const source = requireRuntimeAdmission(admission).stopped.readStoppedControlCredentialInventorySource(claim);
   source.assertHeld(); source.lifetime.assertSourceCustody();
   const custody = AuthorityDatabase.stopped.readProfileMaintenanceInventory(admission);
   assertCredentialCopyResourcesClosed(custody);
@@ -105,8 +105,7 @@ function stoppedProbe(source: ReturnType<RuntimeAdmission["stopped"]["readStoppe
 }
 
 export async function probeStoppedControlBrowserRoots(admission: RuntimeAdmission, claim: StoppedControlProfileInventory, options: BrowserProfileProbeOptions): Promise<void> {
-  const source = admission.stopped.readStoppedControlCredentialInventorySource(claim);
-  if (source !== requireStoppedControlProfileInventory(claim)) throw new BrowserRootUnavailableError();
+  const source = requireRuntimeAdmission(admission).stopped.readStoppedControlCredentialInventorySource(claim);
   const current = () => { source.assertHeld(); source.revalidateSource(); source.lifetime.assertSourceCustody(); };
   try {
     current();

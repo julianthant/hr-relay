@@ -9,11 +9,8 @@ export interface AnalyticsWorkflow {
 export interface AnalyticsData {
   running: number; typicalSeconds: number | null;
   workflows: readonly AnalyticsWorkflow[];
-  /** Per-day assistant use for the report's days, in order. Tool calls and approvals are not recorded, so no series exists for them. */
   assistant: { messages: readonly { date: string; count: number }[]; actions: readonly { date: string; proposed: number }[] };
 }
-
-/** `date` is the readable day or week the hover card names. */
 export interface AnalyticsBucket { date: string; label: string; start: string; end: string; step: number; done: number; failed: number; attention: number; seconds: Record<string, number | null> }
 
 const DAY = 86_400_000;
@@ -25,23 +22,10 @@ const iso = (time: number) => new Date(time).toISOString().slice(0, 10);
 export const shiftDate = (date: string, days: number) => iso(parse(date) + days * DAY);
 export const rangeDays = (range: ActivityDateRange) => (parse(range.to) - parse(range.from)) / DAY + 1;
 
-/** The range moved one whole period back or forward. */
-export function shiftRange(range: ActivityDateRange, direction: -1 | 1): ActivityDateRange {
-  const length = rangeDays(range) * direction;
-  return { from: shiftDate(range.from, length), to: shiftDate(range.to, length) };
-}
-
 export const finished = (counts: { done: number; failed: number; attention: number }) => counts.done + counts.failed + counts.attention;
-
-/** Height of the Runs plot; the loading skeleton draws the same block. */
 export const RUNS_CHART_HEIGHT = 160;
-/** Height of a small line's plot. */
 export const SMALL_LINE_HEIGHT = 48;
-
-/** A row's typical time describes the runs its counts describe: with no run in the period there is no time. */
 export const rowTypicalSeconds = (row: AnalyticsWorkflow): number | null => finished(row) === 0 ? null : row.typicalSeconds;
-
-/** One bar per day up to a month, then 7-day bars, then wider bars so a period never draws more than 32. Time per workflow is the mean of its daily typical times; a bucket with no timed run is null. */
 export function analyticsBuckets(range: ActivityDateRange, workflows: readonly AnalyticsWorkflow[]): AnalyticsBucket[] {
   const total = rangeDays(range);
   const step = total <= MAX_DAILY_BARS ? 1 : Math.max(7, Math.ceil(total / MAX_BARS));
@@ -61,12 +45,8 @@ export function analyticsBuckets(range: ActivityDateRange, workflows: readonly A
   }
   return buckets;
 }
-
-/** A per-day count summed into each bucket, so assistant charts share the run charts' bars. */
 export const bucketCounts = (buckets: readonly AnalyticsBucket[], rows: readonly { date: string; count: number }[]): number[] =>
   buckets.map(bucket => rows.reduce((total, row) => row.date >= bucket.start && row.date <= bucket.end ? total + row.count : total, 0));
-
-/** "Sep 20 – 26, 2026", or "Aug 28 – Sep 26, 2026" across months. */
 export function analyticsPeriodLabel(range: ActivityDateRange): string {
   const first = new Date(parse(range.from)), last = new Date(parse(range.to));
   if (range.from === range.to) return `${formatMonthDay(first, "UTC", "short")}, ${last.getUTCFullYear()}`;
@@ -75,8 +55,6 @@ export function analyticsPeriodLabel(range: ActivityDateRange): string {
 }
 
 export const analyticsClock = (seconds: number | null) => seconds === null ? "—" : formatDuration(seconds);
-
-/** Counts in multiples of 6 so four ticks fall on whole numbers. */
 export function countScale(max: number) {
   const top = Math.max(6, Math.ceil(max / 6) * 6);
   return { top, ticks: [top, top * 2 / 3, top / 3, 0].map(value => ({ value, label: String(value) })) };

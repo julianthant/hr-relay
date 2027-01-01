@@ -83,7 +83,7 @@ const TypedInputControlSchema = z.union([
 export type TypedInputControl = z.infer<typeof TypedInputControlSchema>;
 export type TypedDateControl = Extract<TypedInputControl, { kind: "date" }>;
 
-export { parseUsDateFact as parseTypedDate } from "./step-omission.js";
+export { parseTypedDate } from "./step-omission.js";
 const TypedInputModeSchema = z.strictObject({
   value: z.string().min(1), label: z.string().min(1),
   inputLabel: z.string().min(1), placeholder: z.string().min(1),
@@ -114,6 +114,7 @@ export type TypedInputSurface = z.infer<typeof TypedInputSurfaceSchema>;
 export type TypedInputDraft = Readonly<Record<string, string | boolean>>;
 
 export const InputRunSurfaceSchema = z.strictObject({
+  worksheetInput: z.literal("roster").optional(),
   placeholder: z.string().min(1),
   parser: InputParserSpecSchema,
   assistantOnly: z.literal(true).optional(),

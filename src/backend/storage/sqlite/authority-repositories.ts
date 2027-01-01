@@ -1,3 +1,4 @@
+import type { createTimelineRepository } from "./timeline-repository.js";
 import type { createWorkerSlotRepository } from "./worker-slots.js";
 import type { createRunStateFacts, RunAdmissionFact, RunStepFact } from "./run-state-facts.js";
 import type { RunClaimToken } from "../../../models/run/worker.js";
@@ -7,7 +8,7 @@ import type { ActiveRuntimeConfigRecord, RuntimeConfigClaimToken } from "../../.
 import type { SettingsCurrentRecord } from "../../../models/config/settings-current.js";
 import type { ConfigSnapshotRecordSchema } from "../../../models/config/snapshot.js";
 import type { ConfirmationPublication } from "../../../models/events/confirmed-operation.js";
-import type { TimelineEventRecord, TimelineRepository } from "../../../models/events/timeline.js";
+import type { TimelineEventRecord } from "../../../models/events/timeline.js";
 import type { IntakePlanManifestSchema } from "../../../models/intake/manifest.js";
 import type { IntakeSessionSchema } from "../../../models/intake/session.js";
 import type { NotificationCollectionOperation, NotificationCollectionTarget, NotificationRecord, NotificationRecordOutcome } from "../../../models/notifications/notifications.js";
@@ -41,12 +42,12 @@ import type { DryRunWriteSafetyCountsSchema } from "../../../models/trust/dry-ru
 import type { RunEvidenceReceipt } from "../../../models/trust/evidence.js";
 import type { FailureRecord } from "../../../models/trust/failure.js";
 import type { RunCheckpointRecord } from "../../../models/workflow/checkpoint.js";
-import type { GateResultRecordSchema } from "../../../models/workflow/gates.js";
+import type { GateResultRecordSchema, OperatorGateResultRecord } from "../../../models/workflow/gates.js";
 import type { DuoCeremonyLeaseTakeoverSchema, DuoCeremonyLeaseRecord, DuoCeremonyLeaseReleaseOutcome } from "../../../rules/sessions/duo-ceremony-lease.js";
 import type { WriteAttemptRecordSchema, WriteIntentRecordSchema, WriteIntentRecord } from "../../../rules/write-safety/write-safety.js";
 import type { DuoCeremonyLeaseToken } from "../../../workflow-kit/duo-ceremony-lease.js";
 import type { AnyWorkflowDescriptor } from "../../../workflow-kit/workflow.js";
-import type { DelegationAuthenticationMemo, authenticateDelegationGroup, readDelegationCancellation, readDelegationEvidence, readQueueParents, readDelegationWait, readDelegationWaitState } from "./delegation-authority.js";
+import type { DelegationAuthenticationMemo, authenticateDelegationGroup, readDelegationCancellation, readDelegationEvidence, readQueueParents, readDelegationWait } from "./delegation-authority.js";
 import type { createExclusiveSessionLeaseRepository } from "./exclusive-session-leases.js";
 import type { AssistantM1HistoryRepository } from "./assistant-history.js";
 import type { AssistantProposalRepository } from "./assistant-proposals.js";
@@ -56,9 +57,7 @@ import type { FailureTerminalizationStorageStep, SuccessTerminalizationStorageSt
 import type { ArtifactOutboxStorageRecord, ArtifactSinkHeadRecord, DiagnosticAttachmentStorageRecord } from "./storage-records.js";
 import type { AtomicWriteCommitStorageStep, PermanentWriteResolution } from "./write-commit-contracts.js";
 import type { AuthorityDatabase } from "./authority-database.js";
-
 export const ImmutableInsertDispositionSchema = z.enum(["inserted", "existing"]);
-
 export const DiagnosticPurgeDispositionSchema = z.enum(["purged", "absent"]);
 
 export type ImmutableInsertResult<RecordValue> = Readonly<{
@@ -71,9 +70,7 @@ type ImmutableRepository<RecordValue> = Readonly<{
   get(recordKey: string): RecordValue | undefined;
 }>;
 
-type ReadRepository<RecordValue> = Readonly<{
-  get(recordKey: string): RecordValue | undefined;
-}>;
+type ReadRepository<RecordValue> = Readonly<{ get(recordKey: string): RecordValue | undefined }>;
 
 type CommandNoticeRead = Readonly<{
   request: z.infer<typeof CommandRequestSchema>;
@@ -85,14 +82,18 @@ type CommandRepository = Readonly<{
   insert(input: unknown, parentCommandId?: string): ImmutableInsertResult<z.infer<typeof CommandRequestSchema>>;
   acceptBulk(input: unknown): ImmutableInsertResult<z.infer<typeof BulkRunCommandAcceptanceRecordSchema>>;
   getBulk(commandId: string): z.infer<typeof BulkRunCommandAcceptanceRecordSchema> | undefined;
+  matchesGateApproval(gate: OperatorGateResultRecord): boolean;
   readForNotice(commandId: string): CommandNoticeRead | undefined;
   listBulkChildren(bulkCommandId: string): readonly CommandNoticeRead[];
   parentId(commandId: string): string | null | undefined;
   get(commandId: string): z.infer<typeof CommandRequestSchema> | undefined;
   getSettingsHistory(commandId: string): z.infer<typeof CommandRequestSchema> | undefined;
   findProtectedSettingsCommandIdByWriteId(input: unknown): string | undefined;
-  listRunResumes(runId: string, expectedVersion: number): readonly z.infer<typeof CommandRequestSchema>[];
-  listRunBumpCommands(runId: string): readonly z.infer<typeof CommandRequestSchema>[]; listRunPauses(runId: string): readonly z.infer<typeof CommandRequestSchema>[];
+  listStarts(state: "admitted" | "refused"): readonly Extract<z.infer<typeof CommandRequestSchema>, { family: "start" }>[];
+  listRunRenames(runId: string, expectedVersion: number): readonly z.infer<typeof CommandRequestSchema>[];
+  listRunResumes(runId: string, expectedVersion: number, appliedOnly?: boolean): readonly z.infer<typeof CommandRequestSchema>[];
+  listRunBumpCommands(runId: string): readonly z.infer<typeof CommandRequestSchema>[]; listRunPauses(runId: string, version?: number, appliedOnly?: boolean): readonly CommandNoticeRead["request"][];
+  listRunWriteAnswers(runId: string): readonly z.infer<typeof CommandRequestSchema>[]; listUnsettledParkedChecks(runId: string): readonly z.infer<typeof CommandRequestSchema>[];
 }>;
 type CommandAuditRepository = Readonly<{
   insert(input: unknown): ImmutableInsertResult<z.infer<typeof CommandAuditRecordSchema>>;
@@ -102,15 +103,17 @@ type CommandAuditRepository = Readonly<{
   parkedWriteChecks(runId: string): readonly z.infer<typeof CommandAuditRecordSchema>[];
   parkedWriteSelections(runId: string, writeAttemptId: string): readonly z.infer<typeof CommandAuditRecordSchema>[];
 }>;
-
 type RunLifecycleJournalRepository = Readonly<{
   insertCommand(input: unknown): ImmutableInsertResult<z.infer<typeof RunLifecycleCommandRecordSchema>>;
   getCommand(commandId: string): z.infer<typeof AuthorityCommandRecordSchema> | undefined;
   insertAudit(input: unknown): ImmutableInsertResult<z.infer<typeof RunLifecycleCommandAuditRecordSchema>>;
   findAuditByCommand(commandId: string): z.infer<typeof AuthorityCommandAuditRecordSchema> | undefined;
   findContinuationIssue(runId: string, appliedVersion?: number): z.infer<typeof RunLifecycleCommandAuditRecordSchema> | undefined;
+  findRunPause(runId: string, version: number): z.infer<typeof RunLifecycleCommandAuditRecordSchema> | undefined;
   findRunResume(runId: string, throughVersion?: number): z.infer<typeof RunLifecycleCommandAuditRecordSchema> | undefined;
   findDelegationParentHold(runId: string, sourceCommandId: string, appliedVersion: number): z.infer<typeof RunLifecycleCommandRecordSchema> | undefined;
+  claimVersions(runId: string): readonly number[]; runRevisions(runId: string): readonly { commandId: string; operation: string; state: string | null; version: number; position: number | null }[];
+  findRunRevision(runId: string, version: number, pausedBefore?: boolean): z.infer<typeof RunLifecycleCommandRecordSchema> | undefined;
   findRunOrigin(runId: string): z.infer<typeof RunLifecycleCommandRecordSchema> | undefined;
   findGatePark(runId: string, gateId: string, throughVersion: number): z.infer<typeof RunLifecycleCommandRecordSchema> | undefined;
   findCancellation(runId: string): z.infer<typeof RunLifecycleCommandRecordSchema> | undefined;
@@ -121,7 +124,6 @@ type RunLifecycleJournalRepository = Readonly<{
   listDelegationAdmissions(runId: string, claimGeneration: number): readonly z.infer<typeof RunLifecycleCommandRecordSchema>[];
   findDelegationOwner(runId: string, claimGeneration: number, throughVersion: number): z.infer<typeof RunLifecycleCommandRecordSchema> | undefined;
 }>;
-
 type RuntimeConfigRepository = Readonly<{
   matchesClaim(input: unknown): boolean;
   matchesRun(configFingerprint: string, runFingerprint: string): boolean;
@@ -153,7 +155,7 @@ type DependencyRepository = Readonly<{
   settle(input: unknown): z.infer<typeof DependencyRecordSchema>;
   reconcile(parentRunId: string, now: string): void;
   members(manifestId: string): ReturnType<typeof authenticateDelegationGroup>["children"];
-  groups(parentRunId: string, selection?: "current" | "retained"): ReturnType<typeof continuationDelegationGroups>;
+  groups(parentRunId: string, selection?: "current" | "retained", display?: DelegationAuthenticationMemo): ReturnType<typeof continuationDelegationGroups>;
   childHistory(dependencyId: string): readonly string[];
   lifecycleEdgeForChild(parentRunId: string, childRunId: string): z.infer<typeof DependencyRecordSchema> | undefined;
   edgeForChild(parentRunId: string, childRunId: string): z.infer<typeof DependencyRecordSchema>;
@@ -161,7 +163,7 @@ type DependencyRepository = Readonly<{
   evidence(parentRunId: string, nodeId: string): ReturnType<typeof readDelegationEvidence>;
   continuedEvidence(parentRunId: string, nodeId: string, edgeId: string): ReturnType<AuthenticatedRunContinuation["delegation"]>;
   readiness(parentRunId: string, intent: "join" | "cancel"): DelegationReadiness;
-  waitState(parentRunId: string): ReturnType<typeof readDelegationWaitState>;
+  waitState(parentRunId: string, view?: "timeline"): (import("../../../models/run/summary.js").DelegationWaitState & { consumedHandoff?: true; childrenReady?: true }) | null;
   wait(parentRunId: string, descriptor: AnyWorkflowDescriptor): ReturnType<typeof readDelegationWait>;
 }>;
 
@@ -169,22 +171,22 @@ type WriteIntentRepository = Readonly<{
   getPublication(id:string): ConfirmationPublication | undefined;
   authenticatedDeletion(runId:string, publication:ConfirmationPublication): boolean;
   listByBusinessKey(system: unknown, digest: unknown): readonly z.infer<typeof WriteIntentRecordSchema>[];
-
+  listBySystem(system: string, settlement: "settled" | "unresolved" | "recorded", taskId?: string): readonly z.infer<typeof WriteIntentRecordSchema>[];
   listAttemptingByItem(input: unknown): readonly z.infer<typeof WriteIntentRecordSchema>[];
   recordObservedPresent(input: unknown): PermanentWriteResolution;
   fenceAttempt(input: unknown): PermanentWriteResolution;
-
   refenceRetryable(input: unknown): PermanentWriteResolution;
   requestRecheck(input: unknown): WriteIntentRecord;
   parkRecheck(input: unknown): WriteIntentRecord;
+  withdrawAbsence(input: unknown, lock: RuntimeLifetimeLock): WriteIntentRecord;
   parkAttempt(input: unknown): z.infer<typeof WriteIntentRecordSchema>;
   settleRetryable(input: unknown): z.infer<typeof WriteIntentRecordSchema>;
   get(writeIntentId: string): z.infer<typeof WriteIntentRecordSchema> | undefined;
   findByPermanentKey(system: unknown, idempotencyKey: unknown): z.infer<typeof WriteIntentRecordSchema> | undefined;
   listByRun(runId: string): readonly z.infer<typeof WriteIntentRecordSchema>[];
+  listUnresolved(): readonly Extract<WriteIntentRecord, { status: "attempting" | "parked" }>[];
   countDryRunEvidenceByRun(runId: string): z.infer<typeof DryRunWriteSafetyCountsSchema>;
 }>;
-
 export type PendingLogoutServices = Readonly<{
   browserClosure: ProfileBrowserClosure;
   recover(database: AuthorityDatabase, operation: LogoutOperation, lifetime: RuntimeLifetimeLock): void;
@@ -209,26 +211,26 @@ export interface AuthorityLifecycleHooks {
   }>): void;
 }
 
-export type SlowOperationHook = (operation: Readonly<{ name: string; durationMs: number }>) => void;
+export type SlowOperationHook = (operation: Readonly<{ name: string; durationMs: number; phase?: "failed" }>) => void;
 
 type RunCheckpointRepository = Readonly<{
+  listObservationsBefore(schemaHashes: readonly string[], fencedAt: string): readonly RunCheckpointRecord[];
   insert(input: unknown): ImmutableInsertResult<RunCheckpointRecord>;
   get(key: { workflowId: string, itemId: string, nodeId: string, attempt: number, claimGeneration: number, runId?: string }): RunCheckpointRecord | undefined;
   latest(workflowId: string, itemId: string, nodeId: string, runId?: string): RunCheckpointRecord | undefined;
-  listByAttempt(
-    workflowId: string,
-    itemId: string,
-    nodeId: string,
-    attempt: number,
+  listByAttempt(workflowId: string, itemId: string, nodeId: string, attempt: number): readonly RunCheckpointRecord[];
+  listByRunNodeAttempt(
+    key: Readonly<{
+      workflowId: string; itemId: string; runId: string; nodeId: string; attempt: number;
+    }>,
   ): readonly RunCheckpointRecord[];
   listByRunAttempt(workflowId: string, itemId: string, runId: string, attempt: number): readonly RunCheckpointRecord[];
   listByItem(workflowId: string, itemId: string, runId?: string): readonly RunCheckpointRecord[];
 }>;
 
-
-
 type DeletedRunRepository = Readonly<{
   get(runId: string): DeletedRunRecord | undefined;
+  listByItem(input: unknown): readonly DeletedRunRecord[];
   list(): readonly DeletedRunRecord[];
 }>;
 
@@ -239,7 +241,6 @@ export type RunRepository = Readonly<{
   releaseQuitAdmission(input: unknown): void;
   admission(): RunAdmission;
   quitAdmission(): string | undefined;
-
   enqueue(input: unknown): ImmutableInsertResult<RunRecord>;
 
   assertDeletionAllowed(input: unknown): void;
@@ -247,7 +248,6 @@ export type RunRepository = Readonly<{
   get(runId: string): RunRecord | undefined;
   search(input: unknown): RunSearchAuthorityPage;
   listByItem(input: unknown): readonly RunRecord[];
-
   nextItemAttempt(input: unknown): number;
 
   nextWorkflowRunNumber(workflow: string): number;
@@ -261,6 +261,7 @@ export type RunRepository = Readonly<{
   findByTrace(traceId: string): RunRecord | undefined;
 
   listByWorkflow(workflow: string): readonly RunRecord[];
+  listStartedFrom(workflow: string): readonly Readonly<{ sourceRunId: string; workflow: string; itemId: string }>[];
   listActiveOwners(workflow: string): readonly Readonly<{ workerId: string; runId: string }>[];
   listPage(input: Readonly<{ workflow?: string; offset: number; limit: number }>): readonly RunRecord[];
   listNonTerminal(): readonly RunRecord[];
@@ -281,7 +282,6 @@ export type RunRepository = Readonly<{
   updatePresentation(input: unknown): RunUpdateOutcome;
   requestCancellation(input: Readonly<{ runId: string; expectedVersion: number; now: string; errorSummary?: string; cancellationSource?: Readonly<{ commandId: string; rootRunId: string }> }>): RunUpdateOutcome;
   advanceRevision(input: Readonly<{ runId: string; expectedVersion: number; now: string }>): RunUpdateOutcome;
-
   setPause(input: unknown, accountingAuthorization?: object): RunUpdateOutcome;
   bumpPriority(input: unknown): RunUpdateOutcome;
 
@@ -435,9 +435,9 @@ export type AuthorityRepositories = Readonly<{
   assistantChains: AssistantChainRepository;
   assistantRunWatches: RunWatchStore;
   assistantAppliedEdits: import("./assistant-applied-edits.js").AssistantAppliedEditRepository;
-  timelineEvents: TimelineRepository;
+  timelineEvents: ReturnType<typeof createTimelineRepository>;
   runStateFacts: ReturnType<typeof createRunStateFacts> & {
-    changes(after?: number): { position: number; runIds: readonly string[] | null; evidenceRunIds: readonly string[] };
+    changes(after?: number): { position: number; failedStart?: boolean; runIds: readonly string[] | null; evidenceRunIds: readonly string[] };
     admit(runId: string, fact: RunAdmissionFact): void;
     step(runId: string, claim: RunClaimToken, fact: RunStepFact): void;
   };

@@ -207,10 +207,6 @@ export function verifiedEvidenceSchemaRecords(database: DatabaseSync, admission:
 
 export const startupLogoutConversionBrand: unique symbol = Symbol("startup-logout-conversion");
 export type StartupLogoutConversion = Readonly<{ [startupLogoutConversionBrand]: true }>;
-export const startupLogoutConversions = new WeakMap<StartupLogoutConversion, {
-  admission: RuntimeAdmission; operation: LogoutOperation; next: LogoutOperation;
-  verifyBackup: (admission: RuntimeAdmission, path: string) => VerifiedBackup;
-}>();
 
 export function convertedLogoutOperation(operation: LogoutOperation, sourceFingerprint: string, currentFingerprint: string): LogoutOperation {
   const settlement = operation.settlement;

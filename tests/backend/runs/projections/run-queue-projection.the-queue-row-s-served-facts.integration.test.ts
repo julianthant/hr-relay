@@ -1,5 +1,12 @@
 import { createRunQueueProjectionTestWorld } from "../../../support/helpers/backend/run-queue-projection-world.js";
 import { IsoInstantSchema } from "../../../../src/rules/identity/ids.js";
+import { RunPauseSchema } from "../../../../src/models/run/record.js";
+import { ErrorCatalogCodeSchema } from "../../../../src/models/failures/error-catalog.js";
+import { operatorFailureLabel } from "../../../../src/models/failures/failure-labels.js";
+import { QueueSurfaceWireSchema } from "../../../../src/models/dashboard/projection.js";
+import { READABLE_WORKFLOW_MODULES } from "../../../../src/backend/app/registries/workflow-bindings.js";
+import { referenceComparisonForGate } from "../../../../src/models/processing/workbooks/reference-fields.js";
+import { descriptorRuntimeNodes } from "../../../../src/workflow-kit/workflow.js";
 import assert from "node:assert/strict";
 import { afterEach, describe, it } from "vitest";
 import { claimEventOf, DAY, failureRecordOf, instantOffsetOf, receiptWithWarningsOf, taskEventsOf, traceOf, uuidOf, type DashboardWorld } from "../../../support/helpers/backend/dashboard-harness.js";
@@ -13,7 +20,6 @@ afterEach(cleanup);
 
 
 describe("the queue row's served facts", () => {
-  /** A terminal-failed run whose failure record authority holds. */
   function seedFailed(w: DashboardWorld, seed = 4): void {
     queuedEventOf(w, { seed });
     claimEventOf(w, seed);
@@ -53,9 +59,76 @@ describe("the queue row's served facts", () => {
     assert.notEqual(rowOf(w, 4).liveMessage, { state: "present", value: failure.summary });
   });
 
+  it("a failed row carries the failure's short title or points to Logs", async () => {
+    const w = await world();
+    seedFailed(w, 4);
+    seedFailed(w, 5);
+    const named = failureRecordOf({ seed: 4, code: "EMPLOYEE_NOT_FOUND" });
+    const unnamed = failureRecordOf({ seed: 5, code: "CRM_UNAVAILABLE" });
+    w.authority.failures.set(String(named.failureId), named);
+    w.authority.failures.set(String(unnamed.failureId), unnamed);
+    assert.equal(rowOf(w, 4).cardLine, "Employee not found");
+    assert.equal(rowOf(w, 4).liveMessage.state, "present");
+    assert.equal(rowOf(w, 5).cardLine, "Open Logs for the cause");
+  });
+
+  const PARKED_AT = "2026-08-03T17:05:00.000Z";
+  const gate = (gateId: string) => ({ state: "parked-gate", gateId, parkedAt: PARKED_AT, resumeAt: "cross-verify" });
+  const QUESTION_LINES = {
+    "approve-records": "Approve the records",
+    "document-row-choice": "Pick the rows",
+    "hire-review": "Review the hire",
+    "identity-approval": "Approve or reject the match",
+    "roster-choice": "Pick the roster row",
+    "worksheet-row-choice": "Pick the rows",
+  };
+
+  async function lineOf(lifecycle: object, extra: object = {}) {
+    const w = await world();
+    queuedEventOf(w, { seed: 1 });
+    w.authority.put({ ...runRecordOf({ seed: 1, lifecycle, version: 2 }), ...extra });
+    return QueueSurfaceWireSchema.parse(rowOf(w, 1)).cardLine;
+  }
+
+  it.each([
+    ...Object.entries(QUESTION_LINES).map(([gateId, line]) => ({ name: gateId, lifecycle: gate(gateId), line })),
+    { name: "a spreadsheet comparison", lifecycle: gate("reference-field-review-document"), line: "Review the spreadsheet differences" },
+    { name: "an unknown question", lifecycle: gate("some-other-question"), line: "Answer in Logs" },
+    { name: "a save that did not confirm", line: "Confirm the save",
+      lifecycle: { state: "parked-write", writeIntentId: uuidOf(700), intentGeneration: 1, parkedAt: PARKED_AT, code: "unknown", message: "The save did not confirm." } },
+    { name: "a queued run", lifecycle: { state: "queued" }, line: undefined },
+  ])("the short line for $name is $line", async ({ lifecycle, line }) => {
+    assert.equal(await lineOf(lifecycle), line);
+  });
+
+  it("the table above names every registered question", () => {
+    const gates = READABLE_WORKFLOW_MODULES.flatMap(({ descriptor }) => descriptorRuntimeNodes(descriptor))
+      .flatMap(node => node.kind === "gate" && referenceComparisonForGate(String(node.id)) === undefined ? [String(node.id)] : []);
+    assert.deepEqual([...new Set(gates)].sort(), Object.keys(QUESTION_LINES));
+  });
+
+  it.each([{ state: "queued" }, gate("identity-approval")])("a paused $state run carries no short line", async lifecycle => {
+    const pause = RunPauseSchema.parse({ origin: "operator", state: "paused", commandId: uuidOf(90), requestedAt: PARKED_AT, pausedAt: PARKED_AT });
+    assert.equal(await lineOf(lifecycle, { pause }), undefined);
+  });
+
+  it("every failure serves one short line", async () => {
+    const w = await world();
+    seedFailed(w);
+    const served = (seed: number) => {
+      const row = w.projection.queueSurface(uuidOf(seed));
+      assert.ok(row);
+      return QueueSurfaceWireSchema.parse(row).cardLine;
+    };
+    for (const code of ErrorCatalogCodeSchema.options) {
+      const failure = failureRecordOf({ seed: 4, code });
+      w.authority.failures.set(String(failure.failureId), failure);
+      assert.equal(served(4), operatorFailureLabel(code) ?? "Open Logs for the cause", code);
+    }
+  });
+
   it("a failure record authority does not hold is NAMED, never replaced by a guess", async () => {
     const w = await world();
-    // The failure id rides the lifecycle; nothing puts the record.
     seedFailed(w);
     const { liveMessage } = rowOf(w, 4);
     assert.equal(liveMessage.state, "absent");
@@ -100,7 +173,6 @@ describe("the queue row's served facts", () => {
     assert.equal(gated.status, "awaiting-approval");
     const openedAt = w.projection.runFold(uuidOf(9))?.openGates.at(-1)?.openedAt;
     assert.deepEqual(gated.gateOpenedAt, { state: "present", value: openedAt });
-    // …and it is NOT `updatedAt`, which moves on every patch.
     assert.notEqual(gated.gateOpenedAt.state === "present" ? gated.gateOpenedAt.value : "", gated.updatedAt);
     for (const seed of [1, 2, 3, 4]) {
       assert.equal(rowOf(w, seed).gateOpenedAt.state, "absent");

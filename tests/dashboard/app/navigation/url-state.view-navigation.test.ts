@@ -59,6 +59,13 @@ afterEach(resetNavigationHarness);
     assert.equal(parseRoute(savedLink({ ...retiredView, unknown: true })).viewInvalid, true);
   });
 
+  it("keeps a grouping it knows and refuses any other, like a bad sort", () => {
+    for (const queueGroup of ["none", "started-by", "fact:Department"]) assert.deepEqual(parseViewRoute(JSON.stringify({ queueGroup })), { queueGroup });
+    for (const queueGroup of ["time", "unknown", "fact:", 7]) assert.equal(parseViewRoute(JSON.stringify({ queueGroup, workflow: "person-lookup" })), null);
+    assert.equal(parseViewRoute('{"queueSort":"unknown"}'), null);
+    assert.equal(parseRoute(`?${new URLSearchParams({ view: JSON.stringify({ queueGroup: "time" }) })}`).viewInvalid, true);
+  });
+
   it("round-trips only bounded navigation metadata and refuses corrupt/private payloads", () => {
     const route = { start: true, settings: "spreadsheets", view: ViewRouteSchema.parse({ spreadsheetTab: "types", launchStage: "Start", search: true, reviewPages: { "record-1": 1 }, launchRerun: { runId: "00000000-0000-4000-8000-000000000001", expectedVersion: 1 }, queueOpen: ["batch-1"] }) };
     assert.deepEqual(parseRoute(routeToSearch(route)), route);

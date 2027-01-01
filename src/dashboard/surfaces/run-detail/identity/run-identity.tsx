@@ -1,19 +1,7 @@
 import { Info } from "lucide-react";
 import { useState } from "react";
 import type { z } from "zod";
-import {
-  BulletList,
-  Button,
-  Dialog,
-  DialogBody,
-  DialogContent,
-  DialogFooter,
-  Field,
-  IconButton,
-  Input,
-  MetaLine,
-  Well,
-} from "../../../ds/ui.js";
+import { Button, Dialog, DialogBody, DialogContent, DialogFooter, Field, IconButton, Input, MetaLine, Well, Tooltip } from "../../../ds/ui.js";
 import { dsIcon } from "../../../ds/theme/tokens.js";
 import type { ActionDescriptorWire } from "../../../../models/dashboard/actions.js";
 import {
@@ -26,9 +14,6 @@ import { runTiming } from "../../shared/status/format.js";
 
 export type QueueSurfaceWire = z.infer<typeof QueueSurfaceWireSchema>;
 
-/* ── rename ──────────────────────────────────────────────────────────────── */
-
-/** Carry the projected surface and shared clock into rename; do not reconstruct its identity separately. */
 export interface PendingRename {
   action: Extract<ActionDescriptorWire, { kind: "command" }>;
   target: ActionTarget;
@@ -40,25 +25,26 @@ export interface PendingRename {
   triggerElement?: HTMLElement | null | undefined;
 }
 
-/** Use a modal so virtualized row unmounts cannot lose name drafts or hide validation. */
 export function RenameRunDialog({
   pending,
   onCancel,
   onConfirm,
+  restoreFocus,
 }: {
   pending: PendingRename | null;
   onCancel: () => void;
   onConfirm: (pending: PendingRename, name: string) => void;
+  restoreFocus: (event: Event, trigger: PendingRename["triggerElement"]) => void;
 }) {
   return (
     <Dialog open={Boolean(pending)} onOpenChange={(open) => !open && onCancel()}>
       {pending && (
         <RenameDialogBody
-          // Remount per run so one row’s unfinished name cannot be offered for another.
           key={String(pending.surface.runId)}
           pending={pending}
           onCancel={onCancel}
           onConfirm={onConfirm}
+          restoreFocus={restoreFocus}
         />
       )}
     </Dialog>
@@ -69,17 +55,19 @@ function RenameDialogBody({
   pending,
   onCancel,
   onConfirm,
+  restoreFocus,
 }: {
   pending: PendingRename;
   onCancel: () => void;
   onConfirm: (pending: PendingRename, name: string) => void;
+  restoreFocus: (event: Event, trigger: PendingRename["triggerElement"]) => void;
 }) {
   const surface = pending.surface;
   const named = surface.displayName.state === "present";
   const [name, setName] = useState(named && surface.displayName.state === "present" ? surface.displayName.value : "");
   const [attempted, setAttempted] = useState(false);
   const [ruleOpen, setRuleOpen] = useState(false);
-  /* Show the shared rename refusal at the field and Enter path; never silently ignore invalid submission. */
+
   const problem = renameDraftProblem(name);
   const timing = runTiming(surface, pending.nowIso, isTerminalQueueStatus);
 
@@ -93,19 +81,13 @@ function RenameDialogBody({
     <DialogContent
       size="sm"
       title={named ? "Rename this run" : "Name this run"}
-      onCloseAutoFocus={(e) => {
-        if (pending.triggerElement?.isConnected) {
-          e.preventDefault();
-          pending.triggerElement.focus();
-        }
-      }}
+      onCloseAutoFocus={event => restoreFocus(event, pending.triggerElement)}
     >
       <DialogBody className="flex flex-col gap-[var(--ds-space-snug)]">
         <Field
           label={
             <span className="flex items-center gap-[var(--ds-space-tight)]">
               Name
-              {/* Dialog disclosures stay inside the dialog; lower portal layers would hide the opened content. */}
               <IconButton
                 size="xs"
                 label="What a name does"
@@ -115,7 +97,6 @@ function RenameDialogBody({
               />
             </span>
           }
-          // Show validation after attempted submission, not during the first typed character.
           error={attempted ? problem ?? null : null}
         >
           <Input
@@ -125,24 +106,16 @@ function RenameDialogBody({
             onKeyDown={(event) => {
               if (event.key === "Enter") submit();
             }}
-            /* The wire guarantees a title; invalid authority must refuse, never substitute a fixture name. */
             placeholder={surface.title}
           />
         </Field>
         {ruleOpen && (
           <Well>
-            <BulletList
-              items={[
-                "It appears on the queue row and in the Run Panel.",
-                "The subject and history are unchanged.",
-                "It is yours — nothing downstream reads it.",
-              ]}
-            />
+            <p className="m-0">Only changes the name shown in Relay.</p>
           </Well>
         )}
       </DialogBody>
 
-      {/* Show only served ordinals; schema-old runs must not receive an invented sequence number. */}
       <DialogFooter
         meta={
           <MetaLine
@@ -159,9 +132,9 @@ function RenameDialogBody({
         <Button variant="muted" onClick={onCancel}>
           Cancel
         </Button>
-        <Button variant="primary" disabled={problem !== undefined} title={problem} onClick={submit}>
+        <Tooltip content={problem} variant="wrap"><span className="inline-flex"><Button variant="primary" disabled={problem !== undefined} onClick={submit}>
           Save the name
-        </Button>
+        </Button></span></Tooltip>
       </DialogFooter>
     </DialogContent>
   );

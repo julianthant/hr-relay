@@ -1,16 +1,17 @@
 import { ERROR_CATALOG } from "../../../../models/failures/error-catalog.js";
+import { CatalogedError } from "../../../../models/failures/cataloged-error.js";
+import { UNREVIEWED_TRANSACTION } from "../../../../models/task/competing-write.js";
 import type { AnyCommitTaskContract } from "../../../../models/task/task-contract.js";
 import { hasProtectedTransactionInput } from "../../../../models/write-safety/protected-input.js";
 import type { TaskId } from "../../../../rules/identity/ids.js";
 import { idempotencyKeyDigestReference } from "../../../../rules/redaction/redaction.js";
-import { canonicalJsonStringify } from "../../../../rules/validation/canonical-json.js";
 import { WriteSafetyAuthorityError, type WriteIntentRecord } from "../../../../rules/write-safety/write-safety.js";
 import { TaskError } from "../../../../workflow-kit/errors.js";
 import { rethrowIfOwnerLost } from "../../../runs/lifecycle/run-record-service.js";
-import type { WriteSequencerContext } from "../../execution/run-execution-write.js";
+import { readEarlierSave, type WriteSequencerContext } from "../../execution/run-execution-write.js";
 import { executeIdempotencyProbe, type ProbeReadDeps, type RuntimeProbeVerdict } from "../idempotency-probe.js";
 import type { createTransactionTaskSteps, ProbeRole } from "./transaction-task-steps.js";
-import { authorityReason } from "./write-failure.js";
+import { authorityReason, requireMatchingProof } from "./write-failure.js";
 
 type ProbeServices = Readonly<{
   steps: Pick<ReturnType<typeof createTransactionTaskSteps>, "bufferTaskStep" | "preserveTaskFailure">;
@@ -34,15 +35,15 @@ type PrewriteProbeInput = ProbeInput & Readonly<{
   role?: ProbeRole;
 }>;
 
-type RetainedProbeInput = ProbeInput & Readonly<{ durable: WriteIntentRecord }>;
+type RetainedProbeInput = ProbeInput & Readonly<{ durable: Extract<WriteIntentRecord, { status: "committed" | "observed-present" }> }>;
 
-/** Beat ① live probe on a separate read lease. */
 async function runLiveProbe(
   deps: ProbeReadDeps,
   services: ProbeServices,
   input: LiveProbeInput,
 ): Promise<RuntimeProbeVerdict> {
   const { context, commitContract, commitInput, role = "probe", recheck } = input;
+  context.signal.throwIfAborted();
   const instance = services.resolveInstance(context, commitContract.id);
   const step = services.steps.bufferTaskStep(context, role);
   let verdict: RuntimeProbeVerdict;
@@ -57,11 +58,22 @@ async function runLiveProbe(
       screenshotOwner: { nodeId: String(context.node.id), attempt: context.run.envelope.attempt, log: context.captureLog ?? deps.log },
       onRecord: step.observe,
     });
+    context.signal.throwIfAborted();
   } catch (error) {
     throw services.steps.preserveTaskFailure(context, role, error, step.finish);
   }
   step.finish("done");
   return verdict;
+}
+
+export function isUnreviewedTransaction(verdict: RuntimeProbeVerdict): boolean {
+  return verdict.state === "unknown" && verdict.reason === UNREVIEWED_TRANSACTION;
+}
+
+export function indeterminateProbeError(verdict: RuntimeProbeVerdict, refusal: WriteSafetyAuthorityError): Error {
+  return isUnreviewedTransaction(verdict)
+    ? new CatalogedError("TRANSACTION_NOT_REVIEWED", { disposition: "refused", retryable: false, wireText: "catalog" }, refusal.message, { cause: refusal })
+    : refusal;
 }
 
 async function readPrewriteProbe(deps: ProbeReadDeps, services: ProbeServices, input: PrewriteProbeInput) {
@@ -82,7 +94,7 @@ async function readPrewriteProbe(deps: ProbeReadDeps, services: ProbeServices, i
     const detail = verdict.state === "ambiguous"
       ? `found ${String(verdict.matches)} matches`
       : "is indeterminate";
-    throw new WriteSafetyAuthorityError(
+    throw indeterminateProbeError(verdict, new WriteSafetyAuthorityError(
       `pre-write probe for ${commitContract.id} ${idempotencyKeyDigestReference(keyDigest, hasProtectedTransactionInput(context.run))} ${detail}; `
       + "refusing to fence or click — "
       + "verify in the target system, then retry",
@@ -91,7 +103,7 @@ async function readPrewriteProbe(deps: ProbeReadDeps, services: ProbeServices, i
         "probe",
         verdict,
       ),
-    );
+    ));
   }
   if (verdict.state === "absent" && verdict.evidence.idempotencyKeyDigest !== businessKeyDigest) {
     throw new WriteSafetyAuthorityError(
@@ -103,57 +115,46 @@ async function readPrewriteProbe(deps: ProbeReadDeps, services: ProbeServices, i
   return verdict;
 }
 
-async function requireHistoricalContactPresent(
-  deps: ProbeReadDeps,
-  services: ProbeServices,
-  input: RetainedProbeInput,
-): Promise<void> {
-  const { context, commitContract, durable } = input;
-  if (commitContract.id !== "ucpath/save-emergency-contact" || durable.status !== "committed"
-    || durable.runId === context.run.envelope.runId) return;
-  if (context.previewBinding !== undefined && context.previewBinding.samples.length > 0) {
-    throw new TaskError(commitContract.id, "DRY_RUN_SAMPLE_REFUSED", "Preview samples cannot confirm an earlier Save.");
-  }
-  const verdict = await readPrewriteProbe(deps, services, {
-    ...input, keyDigest: durable.idempotencyKeyDigest,
-    businessKeyDigest: durable.occurrence?.businessKeyDigest ?? durable.idempotencyKeyDigest,
-    role: "reuse-probe",
-  });
-  if (verdict.state === "absent") {
-    throw new TaskError(commitContract.id, "WRITE_COMMITTED_EFFECT_ABSENT", ERROR_CATALOG.WRITE_COMMITTED_EFFECT_ABSENT.text);
-  }
+export function parseMatchingProof(
+  input: Pick<ProbeInput, "commitContract" | "commitInput">,
+  raw: unknown,
+  intent?: WriteIntentRecord,
+) {
+  const decode = () => input.commitContract.writeSafety.completion.proofSchema.parse(raw);
+  const proof = intent === undefined ? decode() : readEarlierSave(input.commitContract.id, decode, intent.writeIntentId);
+  requireMatchingProof(input, proof, intent);
+  return proof;
 }
 
-export function requiresI9ReuseProof(taskId: TaskId): boolean {
-  return taskId === "i9/create-profile" || taskId === "i9/create-remote-record";
+export function proofFromPresentProbe(
+  input: Pick<ProbeInput, "commitContract" | "commitInput">,
+  verdict: Extract<RuntimeProbeVerdict, { state: "present" }>,
+  intent: WriteIntentRecord,
+) {
+  const raw: unknown = Reflect.apply(input.commitContract.writeSafety.completion.proofFromPresentProbe, undefined, [verdict]);
+  const proof = input.commitContract.writeSafety.completion.proofSchema.parse(raw);
+  requireMatchingProof(input, proof, intent);
+  return proof;
 }
 
-async function requireFreshI9ReuseProof(
-  deps: ProbeReadDeps,
-  services: ProbeServices,
-  input: RetainedProbeInput,
-): Promise<void> {
+async function requireCurrentPresence(deps: ProbeReadDeps, services: ProbeServices, input: RetainedProbeInput) {
   const { context, commitContract, durable } = input;
+  const { currentPresence } = commitContract.writeSafety;
+  if (currentPresence === undefined || (currentPresence.scope === "prior-run" && durable.status === "committed"
+    && durable.runId === context.run.envelope.runId)) return;
   if (context.previewBinding !== undefined && context.previewBinding.samples.length > 0) {
-    throw new TaskError(commitContract.id, "DRY_RUN_SAMPLE_REFUSED", "Preview samples cannot confirm a saved I-9 record.");
+    throw new TaskError(commitContract.id, "DRY_RUN_SAMPLE_REFUSED", "Preview samples cannot confirm a saved effect.");
   }
-  const stored = durable.status === "committed" ? durable.completionProof
-    : durable.status === "observed-present" ? durable.observedProof : undefined;
-  if (stored === undefined) throw new Error("I-9 reuse requires a settled write proof");
+  const stored = durable.status === "committed" ? durable.completionProof : durable.observedProof;
   const verdict = await readPrewriteProbe(deps, services, {
-    ...input, keyDigest: durable.idempotencyKeyDigest,
+    ...input, keyDigest: durable.idempotencyKeyDigest, role: "reuse-probe",
     businessKeyDigest: (durable.status === "committed" ? durable.occurrence?.businessKeyDigest : undefined) ?? durable.idempotencyKeyDigest,
-    role: "reuse-probe",
   });
-  if (verdict.state !== "present") {
-    throw new TaskError(commitContract.id, "I9_WRITE_REFUSED", ERROR_CATALOG.I9_WRITE_REFUSED.text,
-      { cause: new Error("i9-retained-effect-not-present") });
-  }
-  const completion = commitContract.writeSafety.completion;
-  const observed = completion.proofSchema.parse(Reflect.apply(completion.proofFromPresentProbe, undefined, [verdict]));
-  if (canonicalJsonStringify(observed) !== canonicalJsonStringify(stored.value)) {
-    throw new TaskError(commitContract.id, "I9_WRITE_REFUSED", ERROR_CATALOG.I9_WRITE_REFUSED.text,
-      { cause: new Error("i9-retained-proof-mismatch") });
+  const failure = (code = currentPresence.failureCode) => new TaskError(commitContract.id, code, ERROR_CATALOG[code].text);
+  if (verdict.state !== "present") throw failure();
+  const observed = proofFromPresentProbe(input, verdict, durable);
+  if (Reflect.apply(currentPresence.matches, undefined, [parseMatchingProof(input, stored.value, durable), observed]) !== true) {
+    throw failure(currentPresence.mismatchCode);
   }
 }
 
@@ -161,7 +162,6 @@ export function createTransactionProbe(deps: ProbeReadDeps, services: ProbeServi
   return {
     runLiveProbe: (input: LiveProbeInput) => runLiveProbe(deps, services, input),
     readPrewriteProbe: (input: PrewriteProbeInput) => readPrewriteProbe(deps, services, input),
-    requireHistoricalContactPresent: (input: RetainedProbeInput) => requireHistoricalContactPresent(deps, services, input),
-    requireFreshI9ReuseProof: (input: RetainedProbeInput) => requireFreshI9ReuseProof(deps, services, input),
+    requireCurrentPresence: (input: RetainedProbeInput) => requireCurrentPresence(deps, services, input),
   };
 }

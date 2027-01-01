@@ -1,5 +1,5 @@
 import { subscribeModelStream, type ModelStream } from "./stream-model.js";
-import { onProjectionChange, publicationFor, subscribePublications, unstampedChange } from "./stream-changes.js";
+import { onProjectionChange, replayHandoff, subscribePublications, unstampedChange } from "./stream-changes.js";
 import { z } from "zod";
 import { DashboardStreamEnvelopeSchema, type DashboardStreamEnvelope, type NotificationArrival, type NotificationPublicationWire } from "../../../../models/dashboard/subscription.js";
 import type { RunQueueProjectionChange } from "../../../runs/projections/run-queue-projection.js";
@@ -54,6 +54,7 @@ export interface DashboardStreamHubDeps extends StreamSyncRowSources {
   readonly readDiagnostics?: StreamRowContext["readDiagnostics"];
   readonly schedule?: NonNullable<StreamRowContext["schedule"]>;
   readonly clock?: Pick<Clock, "monotonicMs">;
+  readonly onFirstSnapshotSent?: () => void;
 }
 type ResumeDecision =
   | { readonly state: "resumable"; readonly presentedCursor: ProjectionCursor; readonly replay: readonly RetainedEntry[] }
@@ -77,12 +78,15 @@ export class DashboardStreamHub {
   #disposePublications?: () => void;
   readonly #model?: ReturnType<typeof subscribeModelStream>;
   #sourcesDisposed = false;
+  #onFirstSnapshotSent: DashboardStreamHubDeps["onFirstSnapshotSent"];
+
   constructor(deps: DashboardStreamHubDeps) {
     this.#projection = deps.projection;
     this.#replay = new StreamReplay(z.number().int().positive().parse(deps.retention ?? 256));
     this.#maxPending = z.number().int().positive().parse(deps.maxPending ?? 64);
     this.#backfillGaps = deps.backfillGaps;
     this.#diagnostics = deps.readDiagnostics;
+    this.#onFirstSnapshotSent = deps.onFirstSnapshotSent;
     const rows: StreamRowContext = {
       subscribers: this.#subscribers,
       schedule: deps.schedule,
@@ -197,16 +201,7 @@ export class DashboardStreamHub {
     } else if (resume === undefined) {
       await this.#frameInitialDay(subscriber, signal, deferMonthCounts);
     } else {
-      const handoff: OutboxEntry[] = [this.#health("live")];
-      for (const entry of resume.replay) {
-        if (entry.kind === "change" && (entry.day === day || entry.change.day?.operation === "advance-queue-revision")) handoff.push({ kind: "change", change: entry.change, rows: [], sync: [], reads: [] });
-        if (entry.kind === "publication") handoff.push({ kind: "ready", envelope: publicationFor(entry.publication, day) });
-      }
-      const change = () => unstampedChange({ cursor: this.#projection.takeCursor(), position: this.#projection.position() });
-      const { rows, sync } = this.#syncRows.readFor([subscriber]);
-      handoff.push({ kind: "change", change: change(), rows, sync: [], reads: this.#runPanels.readOne(subscriber) });
-      if (sync.length > 0) handoff.push({ kind: "change", change: change(), rows: [], sync, reads: [] });
-      subscriber.replay(resume.presentedCursor, handoff);
+      replayHandoff(subscriber, resume, { projection: this.#projection, syncRows: this.#syncRows, runPanels: this.#runPanels });
     }
     const initial: DashboardStreamEnvelope[] = [hello];
     const position = subscriber.entries?.find(entry => entry.kind === "snapshot")?.frame.position ?? this.#projection.position();
@@ -218,6 +213,10 @@ export class DashboardStreamHub {
     return Object.freeze({
       initial: Object.freeze(initial),
       next: async () => {
+        if (subscriber.pending === 0) {
+          this.#onFirstSnapshotSent?.();
+          this.#onFirstSnapshotSent = undefined;
+        }
         const value = await read();
         check?.();
         return value;

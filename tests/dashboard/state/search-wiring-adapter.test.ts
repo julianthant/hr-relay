@@ -180,7 +180,7 @@ it("drops a settlement when bootstrap workflow metadata changes under the same s
 
 const queued = (status: string, extra: object = {}) => ({ title: "EID 1", status, operatorWait: { state: "absent", reason: "none" }, liveMessage: { state: "absent", reason: "none" }, surfaceKind: "run", ...extra }) as unknown as QueueSurfaceWire;
 it("uses the queue badge word for a queued run and fills unknown subjects from queue titles", () => {
-  const row = (id: string, subject: string) => ({ id, subject, workflow: "W", day: "2026-08-03", state: "Running" });
+  const row = (id: string, subject: string) => ({ id, subject, workflow: "W", day: "2026-08-03", state: "Running", status: "running" as const });
   const missing = searchMessage("SEARCH_SUBJECT_UNAVAILABLE");
   const out = withQueueRows([row("a", missing), row("b", missing), row("c", "Kept"), row("d", "Kept"), row("e", "Kept"), row("f", "Kept")], new Map([
     ["a", queued("running", { operatorWait: { state: "present", value: {} } })], ["c", queued("done")],
@@ -188,6 +188,7 @@ it("uses the queue badge word for a queued run and fills unknown subjects from q
     ["f", queued("queued", { liveMessage: { state: "present", value: "Starting" } })]]));
   assert.deepEqual(out.map(result => result.subject), ["EID 1", missing, "Kept", "Kept", "Kept", "Kept"]);
   assert.deepEqual(out.map(result => result.state), ["Needs Duo", "Running", "Done", "Paused", "Pausing", "Starting"]);
+  assert.deepEqual(out.map(result => result.paused ? "paused" : result.status), ["waiting", "running", "verifiedDone", "paused", "running", "queued"]);
 });
 it("marks a run of a workflow without a dashboard page and lists library sheets", async () => {
   const snapshot = await readSearchSnapshot({ searchRuns: async () => CrossDateSearchPageSchema.parse({ ...zeroMatchSearchPage(), totalMatches: 2, results: [result(1), { ...result(2), workflowId: "check-in-ucpath" }] }) }, { q: "x" }, new AbortController().signal);

@@ -4,11 +4,12 @@ import { runInNewContext } from "node:vm";
 import type { Page } from "playwright";
 import { ONBASE_DOCUMENT_NAME, ONBASE_DOCUMENT_TYPE } from "../../../../src/models/systems/onbase/import-document.js";
 
-interface SavedOnbaseFixture { id: string; eid: string; bytes: Uint8Array; href?: string }
+interface SavedOnbaseFixture { id: string; eid: string; bytes: Uint8Array; href?: string; name?: string }
 
 type OnbaseOptions = { eid?: string; noMatch?: boolean; stalled?: boolean; blankDepartment?: boolean;
   saved?: SavedOnbaseFixture[]; incomplete?: boolean; lostClick?: boolean; queue?: number; foreignRoute?: boolean;
-  ignoredFilter?: string; staleResults?: boolean; changeDuringDownload?: boolean; unreadablePdf?: boolean };
+  ignoredFilter?: string; staleResults?: boolean; changeDuringDownload?: boolean; unreadablePdf?: boolean;
+  partialPdf?: boolean; shortPdf?: boolean; truncatedPdf?: boolean; omitContentLength?: boolean; encodedPdf?: boolean };
 
 function onbaseState(options: OnbaseOptions, getPage: () => Page) {
   const actions: string[] = [], fields = new Map<string, string>(), queued: { name: string; buffer: Buffer }[] = [];
@@ -27,7 +28,11 @@ function onbaseState(options: OnbaseOptions, getPage: () => Page) {
     queued.length = 0;
     if (options.lostClick) throw new Error("import acknowledgement lost");
   }
-  return { getPage, options, actions, fields, queued, saved, headers,
+  const visibleSaved = () => {
+    const name = fields.get("form:Document Name")?.trim() ?? "";
+    return saved.filter(row => name === "" || (row.name ?? ONBASE_DOCUMENT_NAME) === name);
+  };
+  return { getPage, options, actions, fields, queued, saved, headers, visibleSaved,
     get mode() { return mode; },
     visible({ name, index, text }: LocatorQuery) {
       if (name === "Employee Lookup") return modal;
@@ -92,9 +97,9 @@ class LocatorQuery {
   singleVisible() { return this.state.visible(this); }
   async waitFor(input: { state: string }) { assert.equal(this.visible(), input.state !== "hidden", `${this.name} did not become ${input.state}`); }
   async count() {
-    const { queued, mode, saved } = this.state;
+    const { queued, mode } = this.state;
     if (this.name === "Remove") return queued.length;
-    if (this.name === "row") return mode === "import" ? queued.filter(row => this.text.every(text => `Pending Import ${row.name}`.includes(text))).length : saved.length;
+    if (this.name === "row") return mode === "import" ? queued.filter(row => this.text.every(text => `Pending Import ${row.name}`.includes(text))).length : this.state.visibleSaved().length;
     return this.visible() ? 1 : 0;
   }
   async isVisible() { return this.visible(); }
@@ -130,20 +135,20 @@ class Locator extends LocatorQuery {
       dispose: async () => { this.state.actions.push(`dispose:${this.scope}:${this.name}`); },
     });
   }
-  async innerText() { return `${this.state.saved.length + (this.state.options.incomplete ? 1 : 0)} documents found`; }
+  async innerText() { return `${this.state.visibleSaved().length + (this.state.options.incomplete ? 1 : 0)} documents found`; }
   async allTextContents() {
     if (this.name.startsWith("selected:")) {
       const selected = this.state.fields.get(`${this.scope}:${this.name.slice(9)}`);
       return selected === undefined ? [] : [selected];
     }
     if (this.name === "columnheader") return this.state.headers;
-    const row = this.state.saved[this.index];
+    const row = this.state.visibleSaved()[this.index];
     assert.ok(row);
-    return [row.id, ONBASE_DOCUMENT_TYPE, row.eid, ONBASE_DOCUMENT_NAME, "Download"];
+    return [row.id, ONBASE_DOCUMENT_TYPE, row.eid, row.name ?? ONBASE_DOCUMENT_NAME, "Download"];
   }
   async getAttribute(name: string) {
     assert.equal(name, "href");
-    const row = this.state.saved[this.index];
+    const row = this.state.visibleSaved()[this.index];
     assert.ok(row);
     return row.href ?? `/251ids/download.pdf?id=${row.id}`;
   }
@@ -167,7 +172,15 @@ export function fakeOnbasePage(options: OnbaseOptions = {}) {
     context: () => ({ request: { async get(href: string) {
       const id = new URL(href).searchParams.get("id"), row = saved.find(value => value.id === id); assert.ok(row); actions.push(`download:${id}`);
       if (options.changeDuringDownload) fields.set("form:UCPath ID", "10800001");
-      return { ok: () => !options.unreadablePdf, headers: () => ({ "content-type": "application/pdf" }), body: async () => Buffer.from(row.bytes), dispose: async () => undefined };
+      const bytes = Buffer.from(row.bytes);
+      const body = options.truncatedPdf ? bytes.subarray(0, Math.max(0, bytes.length - 6))
+        : options.shortPdf ? bytes.subarray(0, Math.max(0, bytes.length - 4)) : bytes;
+      const status = options.unreadablePdf ? 500 : options.partialPdf ? 206 : 200;
+      const headers = { "content-type": "application/pdf",
+        ...(options.omitContentLength || options.truncatedPdf ? {} : { "content-length": String(options.encodedPdf ? 12 : options.shortPdf ? bytes.length : body.length) }),
+        ...(options.encodedPdf ? { "content-encoding": "gzip" } : {}) };
+      return { ok: () => status >= 200 && status < 300, status: () => status, headers: () => headers,
+        body: async () => body, dispose: async () => undefined };
     } } }),
   } as unknown as Page;
   return { page, actions, fields, queued, saved };

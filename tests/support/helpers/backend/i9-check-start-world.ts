@@ -48,7 +48,7 @@ import { ConfigSnapshotRecordSchema } from "../../../../src/models/config/snapsh
 import { PREFERENCES_SNAPSHOT } from "../../fixtures/phase1c-contract-fixtures.js";
 import type { z } from "zod";
 
-type StartOptions = Readonly<{ dryRun?: boolean; multiSheet?: true | "conflicting" | "blank-pps-id"; nameSearch?: "none" | "multiple"; personMatch?: "none"; singlePdf?: boolean;
+type StartOptions = Readonly<{ dryRun?: boolean; multiSheet?: true | "conflicting" | "two-conflicts" | "blank-pps-id"; nameSearch?: "none" | "multiple"; personMatch?: "none"; singlePdf?: boolean;
   selection?: Pick<Parameters<ReturnType<typeof canonicalChildExecution>["start"]>[2], "selectedStepKeys" | "stepOmissions">;
   checks?: readonly Readonly<{ name: string; sheet: string; fields: readonly string[]; rows: readonly (readonly string[])[] }>[] }>;
 async function openI9(world: ReturnType<typeof createRunExecutorTestWorld>, options: StartOptions) {
@@ -103,11 +103,11 @@ function createRoster({ database, clock, candidates }: OpenI9, options: StartOpt
     columnBindings: columns.map((fieldId, index) => ({ id: `column-${index}`, sourceColumn: index, sourceHeader: fieldId, fieldId, basis: "manual" as const })),
     rows: [{ id: "header", cells: columns.map(value => ({ value })) }, ...indices.map(index => {
       const ppsId = id === "history" && options.multiSheet === "blank-pps-id" ? null
-        : id === "archive" && index === 0 && typeof options.multiSheet === "string" ? "000067890" : "000012345";
+        : id === "archive" && (index === 0 || options.multiSheet === "two-conflicts") && typeof options.multiSheet === "string" ? "000067890" : "000012345";
       return { id: `person-${index}`, cells: [candidates[index].emplId, ppsId, "2024-01-01", "TER"].map(value => ({ value })) };
     })] });
   const saved = library.create({ name: "Action History", themes: [], hasFormulas: false, sheets: options.multiSheet !== undefined
-    ? [rosterSheet("history", "Action History", [0]), rosterSheet("archive", "Archive", [0, 1])]
+    ? [rosterSheet("history", "Action History", options.multiSheet === "two-conflicts" ? [0, 1] : [0]), rosterSheet("archive", "Archive", [0, 1])]
     : [rosterSheet("history", "Action History", [0, 1])] });
   database.authority.workbooks.putType({ id: I9_CHECK_REFERENCE.typeId, name: "Action History", keyFieldId: "eid", fields: columns, defaultWorkbookId: null });
   library.operatorOperation(saved.libraryId, "reference-type", { kind: "metadata", expectedVersion: 1, metadata: { typeId: I9_CHECK_REFERENCE.typeId, sharePoint: null } });

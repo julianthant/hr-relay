@@ -34,6 +34,7 @@ export function executionState(context: RunExecutionContext, accounting: RunExec
   const taskIndex = taskIndexOf(deps.stores);
   const outputs: Record<string, JsonValue> = {};
   const checkpointRecords = new Map<string, RunCheckpointRecord>();
+  context.bindQueueRecords(checkpointRecords);
   const childResultEvidence = new Map<string, Extract<TerminalDependencyEvidence, { state: "delegation-resolved" }>>();
   const gateResultEvidence = new Map<string, Extract<TerminalDependencyEvidence, { state: "gate-resolved" }>>();
   const skippedReasons = new Map<string, Exclude<TerminalNotRunReason, "operator-asserted">>();

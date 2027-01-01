@@ -4,7 +4,7 @@ import { runClaim, type RunRecord } from "../../../../../src/models/run/record.j
 import { BrowserSessionIdSchema, BrowserSystemIdSchema, IsoInstantSchema, WorkerIdSchema, WorkflowIdSchema } from "../../../../../src/rules/identity/ids.js";
 import { personLookupDescriptor } from "../../registered-workflows.js";
 import { SEEDED_NOW, WORKFLOW_ID } from "./seeded-identity.js";
-import { uuidOf, type SeedWorld, enqueueRun, startRunning, taskSpan, note, claimOf, reportWorker } from "./seeded-queue.js";
+import { uuidOf, type SeedWorld, enqueueRun, startRunning, taskFacts, taskSpan, note, claimOf, reportWorker } from "./seeded-queue.js";
 import { fenceAndParkWrite, terminalizeFailed, terminalizeDone } from "./seeded-outcomes.js";
 
 export { uuidOf, type SeedWorld };
@@ -190,6 +190,8 @@ export function finishRunningStep(world: SeedWorld): string {
     t: "span.ended", kind: "task", ts: SEEDED_NOW, workflow: WORKFLOW_ID, runId: run.envelope.runId, attempt: 1, traceId,
     spanPath: `${traceId}/searching#1`, outcome: "done",
   });
+  for (const node of ["matching", "reference-fields-matching"]) taskFacts(world, run, node, "skipped");
+  for (const node of ["reference-fields-start", "search-identity", "reference-fields-search-identity"]) taskFacts(world, run, node, "done");
   return run.envelope.runId;
 }
 

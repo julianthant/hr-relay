@@ -6,7 +6,7 @@ import {
   BulletList, Button, ContextMenu, ContextMenuContent, ContextMenuItem, ContextMenuSeparator, ContextMenuTrigger,
   DropdownMenu, DropdownMenuContent, DropdownMenuGroup, DropdownMenuItem, DropdownMenuItemCopy, DropdownMenuLabel,
   DropdownMenuRadioGroup, DropdownMenuRadioItem, DropdownMenuSeparator, DropdownMenuTrigger, IconButton, Kbd,
-  Popover, PopoverContent, PopoverTrigger, SearchInput, Select, Switch,
+  Popover, PopoverContent, PopoverTrigger, SearchInput, Select, Switch, Table, TBody, TD, TH, THead, TR,
 } from "../../ds/ui.js";
 import { dsBorder, dsFocus, dsIcon, dsRadius, dsText } from "../../ds/theme/tokens.js";
 
@@ -153,7 +153,12 @@ export function KitRows() {
       <RunListRow title="Two-line row" description="A grey line under the title."><Button variant="secondary">Action</Button></RunListRow>
       <RunListRow title="Two-line row with a switch" description="Controls are 28px."><Switch hideLabel label="Example" checked onCheckedChange={() => undefined} className="!min-h-0 !w-auto !py-0" /></RunListRow>
     </RunList>
-    <div className="ds-table-list-frame"><table aria-label="Rows example"><thead><tr><th>Name</th><th>Source</th><th>Version</th></tr></thead>
-      <tbody><tr><td>Contact roster</td><td>SharePoint</td><td>v6</td></tr><tr><td>I-9 tracker</td><td>Pinned</td><td>v3</td></tr></tbody></table></div>
+    <Table label="Rows example" on="page">
+      <THead><TR><TH>Name</TH><TH>Source</TH><TH>Version</TH></TR></THead>
+      <TBody>
+        <TR><TD>Contact roster</TD><TD>SharePoint</TD><TD>v6</TD></TR>
+        <TR><TD>I-9 tracker</TD><TD>Pinned</TD><TD>v3</TD></TR>
+      </TBody>
+    </Table>
   </div>;
 }

@@ -59,11 +59,11 @@ describe("Emergency Contact reference spreadsheet check", () => {
     assert.equal(blake.lifecycle.state, "parked-gate");
     const decision = f.card(blake);
     assert.deepEqual(decision.options.map(option => [option.id, option.label, option.send.via]), [["continue", "Continue anyway", "gate-arm"], ["cancel-run", "Cancel run", "row-action"]]);
-    const { title, context, strip } = decision;
+    const { title, spreadsheetDifferences } = decision;
     assert.deepEqual(
-      { title, context, strip },
-      { title: "Legal name differs from the spreadsheet", context: "Fall roster › Hires, row 3",
-        strip: { label: "Legal name", value: "Example, Blake", outcome: `Spreadsheet: ${ROW_ONLY_NAME}` } },
+      { title, spreadsheetDifferences },
+      { title: "Legal name differs from the spreadsheet",
+        spreadsheetDifferences: [{ source: "Fall roster › Hires, row 3", rows: [{ label: "Legal name", run: "Example, Blake", spreadsheet: ROW_ONLY_NAME }] }] },
     );
     assert.equal(JSON.stringify(f.events(blake)).includes(ROW_ONLY_NAME), false);
     assert.equal(f.saves(AVERY), 1);

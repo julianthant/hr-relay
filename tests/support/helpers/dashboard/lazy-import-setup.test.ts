@@ -21,9 +21,13 @@ const renameDialog = preloadable(async () => {
   return RenameRunDialog;
 });
 
+const restoreFocus = vi.fn<Parameters<typeof renameDialog.Component>[0]["restoreFocus"]>();
+
 afterAll(() => {
+  const focusCalls = restoreFocus.mock.calls.length;
   vi.restoreAllMocks();
   assert.ok(settled, "the shared teardown hook waited for the Rename dialog import");
+  assert.equal(focusCalls, 0);
 });
 
 it("unmounts the Rename dialog while its import is pending", async () => {
@@ -32,7 +36,7 @@ it("unmounts the Rename dialog while its import is pending", async () => {
   const root = createRoot(host);
   try {
     act(() => root.render(createElement(Suspense, { fallback: "Loading dialog" },
-      createElement(renameDialog.Component, { pending: null, onCancel() {}, onConfirm() {} }))));
+      createElement(renameDialog.Component, { pending: null, onCancel() {}, onConfirm() {}, restoreFocus }))));
     await started.promise;
     assert.equal(host.textContent, "Loading dialog");
   } finally {
@@ -42,7 +46,6 @@ it("unmounts the Rename dialog while its import is pending", async () => {
   assert.equal(host.textContent, "");
   assert.equal(settled, false);
 
-  // Release the import only when shared teardown starts, independent of runner timing.
   const settleImports = vi.dynamicImportSettled.bind(vi);
   vi.spyOn(vi, "dynamicImportSettled").mockImplementation(() => {
     release.resolve();

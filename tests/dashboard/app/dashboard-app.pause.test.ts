@@ -2,11 +2,13 @@
 import assert from "node:assert/strict";
 import { act, createElement } from "react";
 import { createRoot } from "react-dom/client";
-import { it } from "vitest";
+import { it, vi } from "vitest";
+import * as resources from "../../../src/dashboard/state/async-resource.js";
 import { DashboardApp } from "../../../src/dashboard/app/dashboard-app.js";
 import { createDashboardClient } from "../../../src/dashboard/client/index.js";
 import { DashboardClientProvider } from "../../../src/dashboard/state/client-context.js";
-import { ApplicationLifecycleSchema } from "../../../src/models/dashboard/application-lifecycle.js";
+import { DashboardClientError } from "../../../src/dashboard/client/errors.js";
+import { ApplicationLifecycleSchema, QuitCheckSchema, type QuitCheck } from "../../../src/models/dashboard/application-lifecycle.js";
 import { CommandRequestSchema, CommandResultSchema, type CommandRequest, type CommandResult } from "../../../src/rules/commands/commands.js";
 import { MOCK_WORKFLOW_COMPOSITION } from "../../support/helpers/dashboard/mock-world/workflow-composition.js";
 import { FIXTURE_DAY_WIRE } from "../../support/helpers/dashboard/mock-world/fixture-queue.js";
@@ -17,8 +19,9 @@ Reflect.set(globalThis, "IS_REACT_ACT_ENVIRONMENT", true);
 Reflect.set(globalThis, "ResizeObserver", class { observe() {} unobserve() {} disconnect() {} });
 
 const PAUSED_AT = "2026-08-03T00:00:00.000Z";
+type QuitCheckSource = QuitCheck | Error | ((signal?: AbortSignal) => Promise<QuitCheck>);
 
-async function mount(pause: "running" | "pause-pending" | "paused" = "running", day: typeof FIXTURE_DAY_WIRE = FIXTURE_DAY_WIRE) {
+async function mount(pause: "running" | "pause-pending" | "paused" = "running", day: typeof FIXTURE_DAY_WIRE = FIXTURE_DAY_WIRE, check?: QuitCheckSource) {
   const { app } = createFixtureBff();
   const transport = createDashboardClient({ baseUrl: "http://fixture.test", fetchImpl: async (url, init) => app.request(url, init) });
   let lifecycle = ApplicationLifecycleSchema.parse({ runtimeGeneration: 17, state: "ready", pause, update: "installer-unavailable",
@@ -28,6 +31,10 @@ async function mount(pause: "running" | "pause-pending" | "paused" = "running", 
   const reply = Promise.withResolvers<CommandResult>();
   const sent: CommandRequest[] = [];
   const client = { ...transport, applicationLifecycle: async () => lifecycle,
+    async quitCheck(signal?: AbortSignal) {
+      if (check instanceof Error) throw check;
+      return typeof check === "function" ? check(signal) : check ?? lifecycle;
+    },
     subscribeDay(input: Parameters<typeof transport.subscribeDay>[0]) {
       input.onDay(day); input.onState({ state: "live" }); return { select() {}, close() {} };
     },
@@ -102,8 +109,8 @@ it("shows a refused sample Pause as one toast and leaves the bell count alone", 
     await act(async () => f.reply.resolve(CommandResultSchema.parse({
       state: "rejected", commandId: request.commandId, code: "SAMPLE_RUN_REFUSED", message,
     })));
-    assert.deepEqual([...document.querySelectorAll('[data-slot="toast"]')].map(toast => toast.textContent), [message]);
-    assert.doesNotMatch(f.host.textContent ?? "", /Couldn't pause/u);
+    assert.deepEqual([...document.querySelectorAll('[data-slot="toast"]')].map(toast => toast.textContent), ["Sample run: nothing runs"]);
+    assert.doesNotMatch(f.host.textContent ?? "", /Could not pause/u);
     assert.equal(bell.getAttribute("aria-label"), previousCount);
   } finally { await f.close(); }
 });
@@ -121,5 +128,97 @@ it("quit stays disabled while a pause is pending", async () => {
   try {
     await act(async () => window.dispatchEvent(new KeyboardEvent("keydown", { key: "q", metaKey: true, cancelable: true })));
     assert.equal(f.button("Quit").disabled, true);
+  } finally { await f.close(); }
+});
+
+it("quit says that the saves could not be checked and stays disabled", async () => {
+  const f = await mount("running", FIXTURE_DAY_WIRE, new DashboardClientError({ kind: "network", message: "Synthetic quit check refusal" }));
+  try {
+    await act(async () => window.dispatchEvent(new KeyboardEvent("keydown", { key: "q", metaKey: true, cancelable: true })));
+    assert.equal(document.querySelector('[role="dialog"] [role="alert"]')?.textContent, "Could not check the saves");
+    assert.equal(f.button("Quit").disabled, true);
+  } finally { await f.close(); }
+});
+
+function requestQuit() {
+  return act(async () => window.dispatchEvent(new KeyboardEvent("keydown", { key: "q", metaKey: true, cancelable: true })));
+}
+
+it("keeps Quit disabled when an earlier save check succeeds after the latest check failed", async () => {
+  const first = Promise.withResolvers<QuitCheck>();
+  const latest = Promise.withResolvers<QuitCheck>();
+  const read = vi.fn(() => latest.promise).mockReturnValueOnce(first.promise);
+  const f = await mount("running", FIXTURE_DAY_WIRE, read);
+  try {
+    await requestQuit();
+    await requestQuit();
+    assert.equal(read.mock.calls.length, 2);
+    await act(async () => latest.reject(new DashboardClientError({ kind: "network", message: "Check failed" })));
+    assert.equal(f.button("Quit").disabled, true);
+    await act(async () => first.resolve(f.lifecycle));
+    assert.equal(f.button("Quit").disabled, true);
+    assert.equal(document.querySelector('[role="dialog"] [role="alert"]')?.textContent, "Could not check the saves");
+    await act(async () => f.button("Quit").click());
+    assert.equal(f.sent.length, 0);
+  } finally { await f.close(); }
+});
+
+it.each([
+  ["Keep working", "success"],
+  ["unmount", "success"],
+  ["unmount", "failure"],
+])("discards a pending save check after %s on late %s", async (action, outcome) => {
+  const pending = Promise.withResolvers<QuitCheck>();
+  const read = vi.fn<(signal?: AbortSignal) => Promise<QuitCheck>>(() => pending.promise);
+  const f = await mount("running", FIXTURE_DAY_WIRE, read);
+  const observe = resources.observeAsyncResource;
+  const published = vi.fn();
+  const spy = vi.spyOn(resources, "observeAsyncResource").mockImplementationOnce((load, settle) =>
+    observe(load, result => {
+      published(result);
+      settle(result);
+    }));
+  let closed = false;
+  try {
+    await requestQuit();
+    assert.ok(spy.mock.calls.length > 0);
+    assert.equal(read.mock.calls.length, 1);
+    assert.equal(f.button("Quit").disabled, true);
+    if (action === "unmount") {
+      await f.close();
+      closed = true;
+    } else await act(async () => f.button("Keep working").click());
+    await act(async () => {
+      if (outcome === "failure") pending.reject(new DashboardClientError({ kind: "network", message: "Check failed" }));
+      else pending.resolve(f.lifecycle);
+    });
+    assert.equal(published.mock.calls.length, 0);
+    assert.equal(read.mock.calls[0]?.[0]?.aborted, true);
+    assert.equal(document.querySelector('[role="dialog"]') === null, true);
+    assert.equal(f.sent.length, 0);
+  } finally {
+    spy.mockRestore();
+    if (!closed) await f.close();
+  }
+});
+
+it("quit names the run whose Mark as failed record is damaged and quits only on Quit anyway", async () => {
+  const runId = "00000000-0000-4000-8000-000000000099";
+  const f = await mount("running", FIXTURE_DAY_WIRE, QuitCheckSchema.parse({ unreadableWriteRunId: runId }));
+  const askToQuit = () => act(async () => window.dispatchEvent(new KeyboardEvent("keydown", { key: "q", metaKey: true, cancelable: true })));
+  try {
+    await askToQuit();
+    assert.equal(document.querySelector('[role="dialog"] [role="alert"]')?.textContent,
+      `Could not quit: the Mark as failed record for run ${runId} is damaged. If you quit, Relay cannot open this workspace again until the record is repaired.`);
+    assert.equal(document.activeElement === f.button("Keep working"), true);
+    await act(async () => f.button("Keep working").click());
+    assert.equal(document.querySelector('[role="dialog"]') === null, true);
+    await askToQuit();
+    await act(async () => document.activeElement?.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true, cancelable: true })));
+    assert.equal(document.querySelector('[role="dialog"]') === null, true);
+    assert.equal(f.sent.length, 0);
+    await askToQuit();
+    await act(async () => f.button("Quit anyway").click());
+    assert.deepEqual(f.sent.map(request => request.type), ["pause-all-and-quit"]);
   } finally { await f.close(); }
 });

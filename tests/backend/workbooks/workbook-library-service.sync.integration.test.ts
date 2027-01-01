@@ -53,6 +53,30 @@ it("settles a downloaded master only after browser closure, preserves operator c
   expect(downloads).toBe(1);
 });
 
+it("refuses a duplicate key at the saved header even when a data row looks like a replacement", async () => {
+  const f = fixture({ async withDownload(command, use) {
+    const csv = command.operationId === "ambiguous-header"
+      ? "EID,EID,Notes\nEID,Notes,Other\n001,wrong column,remote\n"
+      : "Preamble,,\nOther,EID,Notes\nx,001,remote\n";
+    return use({ name: "Roster.csv", bytes: new TextEncoder().encode(csv).buffer },
+      { signal: command.signal, assertCurrent: () => command.signal.throwIfAborted() });
+  } });
+  const initial = f.service.read(f.id), edited = structuredClone(initial.workbook);
+  edited.sheets[0].rows[1].cells[1].value = null;
+  const before = f.service.save(f.id, initial.version, edited);
+
+  expect(await f.service.sync(f.id, "ambiguous-header", signal())).toMatchObject({
+    state: "resolve-required", reason: "sync-ambiguous", version: before.version, changes: [],
+  });
+  expect(f.service.read(f.id)).toEqual(before);
+
+  expect(await f.service.sync(f.id, "shifted-header", signal())).toMatchObject({ state: "applied", version: before.version + 1 });
+  const sheet = f.service.read(f.id).workbook.sheets[0];
+  expect(sheet).toMatchObject({ headerRow: 2, sourceHeaderRow: 2 });
+  expect(sheet.columnBindings?.map(binding => binding.fieldId)).toEqual([null, "eid", "roster.notes"]);
+  expect(sheet.rows[2].cells.map(cell => cell.value)).toEqual(["x", "001", null]);
+});
+
 it("keeps concurrent metadata edits and settles a version conflict against the captured master", async () => {
   const f = fixture({ async withDownload(command, use) {
     f.service.operatorOperation(f.id, "unlink", { kind: "metadata", expectedVersion: 2, metadata: { typeId: "roster", sharePoint: null } });

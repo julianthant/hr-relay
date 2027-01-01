@@ -9,6 +9,7 @@ import { ReadOcrResult } from "../../../../src/models/workflows/ocr/read-result.
 import { OcrApprovalReferenceSchema } from "../../../../src/models/workflows/ocr/result.js";
 import { hydrateOcrReviewSeed } from "../../../../src/models/workflows/ocr/review-seed.js";
 import { compileWorkflow, composeWorkflowModule, defineWorkflow } from "../../../../src/workflow-kit/workflow-definition.js";
+import { workflowDelegatedDescriptor } from "../../../../src/workflow-kit/workflow.js";
 import { ocrPageWorkflow } from "../../../../src/workflows/ocr-page/workflow.js";
 import { buildOcr } from "../../../../src/workflows/ocr/steps/source-pages/step.js";
 import { ocrWorkflow } from "../../../../src/workflows/ocr/workflow.js";
@@ -69,6 +70,8 @@ it("publishes the reading and parent review when the manual checkpoint node is r
   assert.deepEqual(authority.ocrExtractions.get(f.reading.extractionId), { ...f.reading, binding: "source-bound" });
   assert.equal(authority.ocrReviews.latest(f.run.envelope.runId)?.sourceRunId, f.run.envelope.runId);
   assert.ok(f.result.run?.lifecycle.state === "terminal" && f.result.run.lifecycle.outcome === "done");
+  assert.equal(workflowDelegatedDescriptor(f.root.descriptor, "ocr-page") === ocrPage.descriptor, true);
+  assert.equal(workflowDelegatedDescriptor(ocrModule.descriptor, "ocr-page") === ocrPageModule.descriptor, true);
 });
 
 it("reads the canonical review published by a renamed parent result node", async () => {

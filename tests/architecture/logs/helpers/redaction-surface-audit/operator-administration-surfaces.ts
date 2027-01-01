@@ -7,7 +7,7 @@ import {
   ChatGptOcrTestResultSchema,
 } from "../../../../../src/models/dashboard/chatgpt-account.js";
 import { NativePathPickerResponseSchema } from "../../../../../src/models/dashboard/native-path-picker.js";
-import { EditableSettingsWireSchema } from "../../../../../src/models/dashboard/settings-editor.js";
+import { EditableSettingsWireSchema, LaunchSettingsWireSchema } from "../../../../../src/models/dashboard/settings-editor.js";
 import { StorageDoctorWireSchema, StorageDoctorLatestWireSchema } from "../../../../../src/models/dashboard/storage.js";
 import { ClearRunHistoryRequestSchema, ClearRunHistoryResultSchema } from "../../../../../src/models/dashboard/run-history.js";
 import type { RedactionSurface, SurfaceLeafOrigin } from "./surface-contract.js";
@@ -30,6 +30,7 @@ export const operatorAdministrationCatalog: {
       { id: "wire/clear-run-history-result", egress: "operator-loopback", module: "src/models/dashboard/run-history.ts", schema: ClearRunHistoryResultSchema },
       { id: "wire/storage-doctor-latest", egress: "operator-loopback", module: "src/models/dashboard/storage.ts", schema: StorageDoctorLatestWireSchema },
       { id: "wire/editable-settings", egress: "operator-loopback", module: "src/models/dashboard/settings-editor.ts", schema: EditableSettingsWireSchema },
+      { id: "wire/launch-settings", egress: "operator-loopback", module: "src/models/dashboard/settings-editor.ts", schema: LaunchSettingsWireSchema },
     ],
     profileAccountAndPicker: [
       { id: "wire/profile-first-run-check", egress: "operator-loopback", module: "src/models/profiles/public-profile.ts", schema: ProfileFirstRunCheckSchema },

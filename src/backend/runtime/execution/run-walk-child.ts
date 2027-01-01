@@ -10,9 +10,9 @@ import { deriveSchemaHash } from "../../../models/validation/schema-bound-value.
 import { resolveDelegationEvidenceOutput } from "../../../models/run/result.js";
 import { lifecycleCommandId, RunLifecycleRefusedError } from "../../runs/lifecycle/run-record-service.js";
 import { WorkerSessionClosureUnprovedError } from "../workers/worker-sessions.js";
-import { DelegationPendingSchema, resolveExecutableChildOutput } from "./durable-child-executor.js";
+import { resolveExecutableChildOutput } from "./durable-child-executor.js";
 import type { ChildRunRuntimeNode } from "./run-execution-contract.js";
-import { RunAbandonedError, RunExecutionOutcomeSchema } from "./run-execution-outcome.js";
+import { DelegationPendingSchema, RunAbandonedError, RunExecutionOutcomeSchema } from "./run-execution-outcome.js";
 import type { Walk, Entry } from "./run-walk-state.js";
 
 function childSourceEvidence(walk: Walk, node: ChildRunRuntimeNode) {
@@ -23,6 +23,12 @@ function childSourceEvidence(walk: Walk, node: ChildRunRuntimeNode) {
   if (entry.mode === "replay-child"
     && canonicalJsonStringify(completedOwnDelegation(node)) !== canonicalJsonStringify(entry.evidence)) {
     throw new RunContinuationRefusedError("run-gate-resume-child-authority-changed");
+  }
+  if (entry.mode === "replay-child" && entry.recheck) {
+    const { deps, descriptor, claim, getRun, input } = walk.context;
+    if (deps.childRuns?.verifyRetainedChild === undefined) throw new RunContinuationRefusedError("recheck-delegation-verifier-unavailable");
+    deps.childRuns.verifyRetainedChild({ descriptor, claim, node, run: getRun(), scope: walk.state.scopeFor(node.dependsOn), signal: input.signal }, entry.evidence);
+    return entry.evidence;
   }
   if (accounting?.plan.retain.includes(String(node.id)) && entry.mode === "replay-child") return entry.evidence;
   if (accounting?.plan.joinNodeId === node.id) return undefined;
@@ -170,7 +176,7 @@ export async function executeChild(walk: Walk, node: ChildRunRuntimeNode, entry:
     && candidate.branches.some(branch => branch.nodes.includes(node.id)));
   const owner = parallel?.kind === "parallel" ? parallel : node;
   await transitionTo(runningLifecycle(owner.id));
-  const recovery = recoverWrite(walk);
+  const recovery = entry.mode === "replay-child" && entry.recheck ? undefined : recoverWrite(walk);
   if (recovery !== undefined) return recovery;
   if (deps.childRuns === undefined) {
     return await failNode(owner, undefined, new Error(

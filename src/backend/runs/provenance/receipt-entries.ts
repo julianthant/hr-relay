@@ -63,8 +63,8 @@ export function protectReceiptAction(action: Action, protect: ProtectReceiptFiel
   return action.proved === undefined ? action : { ...action, proved: { ...action.proved, values: action.proved.values.map(protect) } };
 }
 
-export function receiptVerdict(outcome: string, { input, observations, output, verification, warnings }:
-  Pick<ReceiptInput, "input" | "observations" | "output" | "verification" | "warnings">): Pick<RunEvidenceReceipt, "confidence" | "result"> {
+export function receiptVerdict(outcome: string, { input, observations, output, verification, warnings, actions }:
+  Pick<ReceiptInput, "input" | "observations" | "output" | "verification" | "warnings" | "actions">): Pick<RunEvidenceReceipt, "confidence" | "result"> {
   const facts = [...input, ...observations, ...output];
   const unresolvedMandatoryFact = facts.some((fact) => fact.mandatory && fact.state === "unresolved");
   const unresolvedMandatoryObligation = verification.some((entry) => (
@@ -73,9 +73,10 @@ export function receiptVerdict(outcome: string, { input, observations, output, v
   const absentMandatoryObligation = verification.some((entry) => entry.mandatory && entry.verdict === "absent");
   const loadBearingWarning = warnings.some(({ loadBearing }) => loadBearing);
 
+  const attested = actions.some(action => action.proved?.proofSource === "operator-attestation");
   const confidence = unresolvedMandatoryFact || unresolvedMandatoryObligation || absentMandatoryObligation
     ? "unknown"
-    : warnings.length > 0
+    : warnings.length > 0 || attested
       ? "partial"
       : "verified";
 
@@ -87,7 +88,7 @@ export function receiptVerdict(outcome: string, { input, observations, output, v
         ? "verified-done"
         : loadBearingWarning || confidence === "unknown"
           ? "partial"
-          : "done-with-warnings";
+          : attested ? "operator-confirmed" : "done-with-warnings";
   return { confidence, result: receiptResult };
 }
 

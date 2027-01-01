@@ -1,5 +1,6 @@
-import { useCallback, useState, type KeyboardEvent } from "react";
+import { createContext, useCallback, useState, useSyncExternalStore, type KeyboardEvent } from "react";
 import type { LogScreenshot } from "./log-feed-model.js";
+import { NEAR_VIEW } from "./log-feed-window.js";
 import { captureGeometry, type CaptureMode } from "./log-screenshots-model.js";
 
 function viewerKey(event: KeyboardEvent, selected: number, count: number): string | undefined {
@@ -21,6 +22,44 @@ function useElementSize() {
     return () => observer.disconnect();
   }, []);
   return { size, attach };
+}
+
+export const canTakeFocus = (node: HTMLElement | null): node is HTMLElement => node !== null && node.isConnected && getComputedStyle(node).visibility === "visible";
+
+export const LogsHiddenContext = createContext(false);
+export const CaptureReadsSuspendedContext = createContext(false);
+
+function subscribeToWindowVisibility(changed: () => void): () => void {
+  document.addEventListener("visibilitychange", changed);
+  return () => document.removeEventListener("visibilitychange", changed);
+}
+
+function windowHidden(): boolean { return document.visibilityState === "hidden"; }
+
+export function useCaptureReadsSuspended(): boolean {
+  return useSyncExternalStore(subscribeToWindowVisibility, windowHidden, () => true);
+}
+
+
+export function useNearView(deferred: boolean) {
+  const [near, setNear] = useState(!deferred);
+  const watch = useCallback((element: HTMLElement | null) => {
+    const region = element?.closest<HTMLElement>('[role="region"]');
+    if (!element || !region) return undefined;
+    const measure = () => {
+      const box = element.getBoundingClientRect(), view = region.getBoundingClientRect();
+      if (box.top <= view.bottom + NEAR_VIEW && box.bottom >= view.top - NEAR_VIEW) setNear(true);
+    };
+    measure();
+    const observer = new ResizeObserver(measure);
+    for (const node of [region, ...region.children]) observer.observe(node);
+    region.addEventListener("scroll", measure, { passive: true });
+    return () => {
+      observer.disconnect();
+      region.removeEventListener("scroll", measure);
+    };
+  }, []);
+  return [near, near ? undefined : watch] as const;
 }
 
 export function useCaptureViewer({ screenshots, selected, choose }: { screenshots: readonly LogScreenshot[]; selected: number; choose: (index: number) => void }) {

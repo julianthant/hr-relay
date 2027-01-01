@@ -8,12 +8,27 @@ import { createModelReplica } from "./model-replica.js";
 import type { NotificationView, QueueView } from "./model-views.js";
 import { retainRunView } from "./run-views.js";
 
-const ModelLaneMessageSchema = z.union([RequestSchema, ModelRequestSchema]);
+const ModelLaneMessageSchema = z.union([RequestSchema, ModelRequestSchema, z.strictObject({ kind: z.literal("model-warm") })]);
 
-export function parseModelLaneMessage(message: unknown): Readonly<{ kind: "close" }> | ModelRequest {
+export function parseModelLaneMessage(message: unknown): Readonly<{ kind: "close" }> | Readonly<{ kind: "model-warm" }> | ModelRequest {
   const request = ModelLaneMessageSchema.parse(message);
   if (request.kind === "read" || request.kind === "cancel" || request.kind === "checkpoint") throw new Error("read-model-request-unexpected");
   return request;
+}
+
+function takeModelRequest(request: ModelRequest | Readonly<{ kind: "model-warm" }>, lane: {
+  renderer: ReturnType<typeof retainRunView>;
+  queue: ReturnType<typeof deferredQueue>;
+  model: ReturnType<typeof createModelReplica>;
+  schedule: () => void;
+}) {
+  if (request.kind === "model-warm") {
+    lane.renderer.warm();
+    return;
+  }
+  lane.queue.open(request);
+  lane.model.request(request);
+  if (request.kind !== "model-touch") lane.schedule();
 }
 
 export function provedModelStep(input: { readonly withProvedSource: <Result>(read: () => Result) => Result; readonly step: () => boolean;
@@ -92,9 +107,7 @@ export async function runModelLane(port: MessagePort, input: unknown, notificati
       noteLaneActivity(activity, "closed");
       return;
     }
-    queue.open(request);
-    model.request(request);
-    if (request.kind !== "model-touch") schedule();
+    takeModelRequest(request, { renderer: runs, queue, model, schedule });
   });
   port.postMessage({ kind: "ready" } satisfies LaneReply);
   schedule();

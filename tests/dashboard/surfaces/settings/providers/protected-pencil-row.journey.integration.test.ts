@@ -1,0 +1,277 @@
+// @vitest-environment jsdom
+import assert from "node:assert/strict";
+import { act, createElement, useMemo, type ReactNode } from "react";
+import { createRoot } from "react-dom/client";
+import { afterEach, it, vi } from "vitest";
+import { ToastProvider } from "../../../../../src/dashboard/ds/ui.js";
+import { DashboardClientProvider, DashboardCommandBindingProvider } from "../../../../../src/dashboard/state/client-context.js";
+import { DashboardAccessContext, useDashboardClient } from "../../../../../src/dashboard/state/client-context-model.js";
+import { protectedReadbackConfirms } from "../../../../../src/dashboard/surfaces/settings/editor/settings-attempt-model.js";
+import type { ProfileDetailsChangeResult } from "../../../../../src/dashboard/surfaces/settings/account/account-settings.js";
+import { SettingsPage } from "../../../../../src/dashboard/surfaces/settings/settings.js";
+import { CommandResultSchema, ProtectedSettingsCommandRequestSchema } from "../../../../../src/rules/commands/commands.js";
+import { FixtureCommandBinding } from "../../../../support/helpers/dashboard/command-binding.js";
+import { createRunJourneyWorld } from "../../../../support/helpers/dashboard/run-journey-world.js";
+import { useWorkspaceCatalog } from "../../../../../src/dashboard/app/workspace-catalog-model.js";
+import { useWorkspaceScope } from "../../../../../src/dashboard/app/workspace-command-scope-model.js";
+import { useWorkspaceDay } from "../../../../../src/dashboard/app/workspace-day-model.js";
+import { MOCK_WORKFLOW_COMPOSITION } from "../../../../support/helpers/dashboard/mock-world/workflow-composition.js";
+
+const world = createRunJourneyWorld();
+afterEach(world.cleanup, 60_000);
+
+const username = "synthetic-attended";
+const pencil = (field: string) => document.querySelector<HTMLButtonElement>(`button[aria-label="Edit UCSD ${field}"]`);
+const visible = () => document.body.textContent?.includes(username) === true;
+const input = () => document.querySelector<HTMLInputElement>('[role="dialog"] input[name="ucpathUserId"]');
+
+async function owner() {
+  const { client, origin } = await world.open();
+  const session = await client.readProfileSession();
+  assert.ok(session.state === "active");
+  const boot = await client.bootstrap();
+  const before = (await client.editableSettings()).protectedSettings;
+  assert.ok(before.state === "available" && before.entries.ucpathUserId?.value !== username);
+  return { client, origin, profileId: session.profileId, epoch: session.epoch, boot, before };
+}
+
+function holdSave(origin: string) {
+  const refresh = Promise.withResolvers<void>();
+  const reply = Promise.withResolvers<void>();
+  const send = globalThis.fetch;
+  let attempts = 0;
+  let reads = 0;
+  let receipt: { request: ReturnType<typeof ProtectedSettingsCommandRequestSchema.parse>; result: ReturnType<typeof CommandResultSchema.parse> } | undefined;
+  vi.stubGlobal("fetch", async (url: RequestInfo | URL, init?: RequestInit) => {
+    const route = new URL(url instanceof Request ? url.url : url);
+    if (route.pathname === "/api/v1/commands") {
+      attempts += 1;
+      assert.ok(route.origin === origin && typeof init?.body === "string");
+      const request = ProtectedSettingsCommandRequestSchema.parse(JSON.parse(init.body));
+      const response = await send(url, init);
+      const result = CommandResultSchema.parse(await response.clone().json());
+      receipt = { request, result };
+      await reply.promise;
+      return response;
+    }
+    if (route.origin === origin && route.pathname === "/api/v1/settings/editable") {
+      reads += 1;
+      if (reads === 2) await refresh.promise;
+    }
+    return send(url, init);
+  });
+  return { refresh, reply, attempts: () => attempts, reads: () => reads, receipt: () => receipt };
+}
+
+function SettingsWorkspace({ boot, profileTarget, children }: {
+  boot: Awaited<ReturnType<typeof owner>>["boot"]; profileTarget: { profileId: string; epoch: number }; children: ReactNode;
+}) {
+  const client = useDashboardClient();
+  const epoch = useMemo(() => Object.freeze({ client, bootstrap: boot, profileTarget }), [client, boot, profileTarget]);
+  const route = { start: false };
+  const catalog = useWorkspaceCatalog(boot, () => ({ ...MOCK_WORKFLOW_COMPOSITION([]), servedDay: false }));
+  const dayView = useWorkspaceDay(epoch, route, catalog);
+  const { binding } = useWorkspaceScope({ actorId: boot.actor.id, dayView, toast: () => "",
+    authority: { epoch, catalog: catalog.workflowCatalog, profileTarget, route, workflowId: "" } });
+  return createElement(DashboardCommandBindingProvider, { binding, children });
+}
+
+function accountMount(workspace = false) {
+  const host = document.createElement("div");
+  document.body.append(host);
+  const root = createRoot(host);
+  const render = async ({ client, boot, profileId, epoch }: Awaited<ReturnType<typeof owner>>, access: "installed" | "unavailable", open = true) => {
+    const actorId = boot.actor.id;
+    const page = open ? createElement(SettingsPage, {
+      navigation: { section: "account", onClose: () => undefined, onSection: () => undefined },
+      profile: { actorId, profileName: "Synthetic Operator", descriptorFingerprint: boot.descriptorHash,
+        accountPage: { values: {}, details: async () => ({ state: "refused", code: "PROFILE_INITIALS_REFUSED" } satisfies ProfileDetailsChangeResult) } },
+    }) : null;
+    const children = createElement(DashboardAccessContext, { value: access }, page);
+    const binding = workspace ? createElement(SettingsWorkspace, { boot, profileTarget: { profileId, epoch }, children })
+      : createElement(FixtureCommandBinding, { actorId, nowIso: boot.serverClock.now, children });
+    await act(async () => root.render(createElement(ToastProvider, { children: createElement(DashboardClientProvider, { client, children: binding }) })));
+  };
+  const dispose = async () => {
+    await act(async () => root.unmount());
+    host.remove();
+  };
+  return { render, dispose };
+}
+
+async function ready() {
+  await vi.waitFor(async () => {
+    await act(async () => undefined);
+    assert.ok(pencil("username")?.disabled === false && pencil("password")?.disabled === false);
+  }, { timeout: 30_000 });
+}
+
+async function press(label: string) {
+  const button = [...document.querySelectorAll("button")].find(item => item.getAttribute("aria-label") === label || item.textContent === label);
+  assert.ok(button && !button.disabled);
+  await act(async () => button.click());
+}
+
+function assertPencilsLocked() {
+  assert.ok(pencil("username")?.disabled && pencil("password")?.disabled);
+}
+
+async function saveUsername() {
+  await press("Edit UCSD username");
+  const field = input();
+  assert.ok(field);
+  await act(async () => {
+    Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")?.set?.call(field, username);
+    field.dispatchEvent(new Event("input", { bubbles: true }));
+  });
+  await press("Save");
+}
+
+async function assertReplacementProfile(screen: ReturnType<typeof accountMount>, next: Awaited<ReturnType<typeof owner>>) {
+  await screen.render(next, "installed");
+  assert.ok(!visible());
+  await ready();
+  assert.ok(!visible());
+  await press("Edit UCSD username");
+  const replacement = input();
+  assert.ok(replacement && replacement.value === (next.before.entries.ucpathUserId?.value ?? "") && replacement.value !== username);
+  vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+  await press("Cancel");
+  await act(async () => { await vi.advanceTimersByTimeAsync(2400); });
+  vi.useRealTimers();
+  const unchanged = (await next.client.editableSettings()).protectedSettings;
+  assert.ok(unchanged.state === "available" && unchanged.readback.revision === next.before.readback.revision);
+}
+
+it("settles one served Account Save across restored access and isolates the replacement profile", async () => {
+  const first = await owner();
+  const next = await owner();
+  assert.ok(first.profileId !== next.profileId && first.boot.actor.id === next.boot.actor.id);
+  const held = holdSave(first.origin);
+  const screen = accountMount();
+  try {
+    await screen.render(first, "installed");
+    await ready();
+    await screen.render(first, "installed", false);
+    await screen.render(first, "installed");
+    assert.equal(held.reads(), 2);
+    await saveUsername();
+    assert.ok(visible());
+    assertPencilsLocked();
+    assert.equal(held.attempts(), 0);
+    await act(async () => held.refresh.resolve());
+    await vi.waitFor(() => assert.ok(held.receipt()), { timeout: 30_000 });
+    const receipt = held.receipt();
+    assert.ok(receipt && receipt.result.state === "applied" && receipt.result.commandId === receipt.request.commandId);
+    assert.deepEqual(Object.keys(receipt.request.payload.entries), ["ucpathUserId"]);
+    assert.equal(held.attempts(), 1);
+    await screen.render(first, "unavailable");
+    assert.ok(!visible() && !input());
+    await screen.render(first, "installed");
+    assert.ok(!visible());
+    assertPencilsLocked();
+    await act(async () => held.reply.resolve());
+    await ready();
+    assert.ok(visible());
+    const saved = await first.client.editableSettings();
+    assert.ok(protectedReadbackConfirms(receipt.request, receipt.result, saved));
+    assert.ok(saved.protectedSettings.state === "available" && saved.protectedSettings.entries.ucpathUserId?.value === username);
+    assert.equal(saved.protectedSettings.readback.revision, first.before.readback.revision + 1);
+    assert.ok(saved.protectedSettings.entries.ucpathPassword?.valueId === first.before.entries.ucpathPassword?.valueId);
+    await assertReplacementProfile(screen, next);
+    assert.equal(held.attempts(), 1);
+  } finally {
+    vi.useRealTimers();
+    held.refresh.resolve();
+    held.reply.resolve();
+    await screen.dispose();
+  }
+}, 180_000);
+
+function loseAccountReply(origin: string, competing: boolean) {
+  const send = globalThis.fetch;
+  const gates = new Map([2, 4, 6].map(index => [index, Promise.withResolvers<void>()] as const));
+  let reads = 0;
+  let writes = 0;
+  let applied = false;
+  const signals = new Map<number, AbortSignal>();
+  vi.stubGlobal("fetch", async (url: RequestInfo | URL, init?: RequestInit) => {
+    const route = new URL(url instanceof Request ? url.url : url);
+    if (route.pathname === "/api/v1/commands") {
+      writes++;
+      assert.equal(route.origin, origin);
+      assert.ok(typeof init?.body === "string");
+      const request = ProtectedSettingsCommandRequestSchema.parse(JSON.parse(init.body));
+      const command = competing ? { ...request, commandId: crypto.randomUUID(), payload: { ...request.payload, writeId: crypto.randomUUID() } } : request;
+      const result = CommandResultSchema.parse(await (await send(url, { ...init, body: JSON.stringify(command) })).json());
+      assert.equal(result.commandId, command.commandId);
+      assert.equal(result.commandId !== request.commandId, competing);
+      applied = result.state === "applied";
+      throw new Error("lost synthetic command reply");
+    }
+    if (route.origin !== origin || route.pathname !== "/api/v1/settings/editable") return send(url, init);
+    const response = await send(url, init);
+    const gate = gates.get(++reads);
+    if (gate) {
+      assert.ok(init?.signal);
+      signals.set(reads, init.signal);
+      await gate.promise;
+    }
+    return response;
+  });
+  return { reads: () => reads, writes: () => writes, applied: () => applied, gates, signals };
+}
+
+it.each([false, true])("keeps a lost Account save private and locked across profiles with an identical competing write %s", async competing => {
+  const first = await owner();
+  const other = await owner();
+  assert.ok(first.profileId !== other.profileId && first.boot.actor.id === other.boot.actor.id);
+  const held = loseAccountReply(first.origin, competing);
+  const screen = accountMount(true);
+  const waitReads = async (count: number) => vi.waitFor(async () => {
+    await act(async () => undefined);
+    assert.equal(held.reads(), count);
+  }, { timeout: 30_000 });
+  const hidden = () => {
+    assertPencilsLocked();
+    assert.ok(!visible() && !input());
+    assert.ok(![...document.querySelectorAll("input")].some(field => field.value.includes(username)));
+    assert.equal(held.writes(), 1);
+  };
+  try {
+    await screen.render(first, "installed");
+    await ready();
+    await saveUsername();
+    await waitReads(2);
+    assert.ok(held.applied());
+    await screen.render(other, "installed");
+    await vi.waitFor(() => assertPencilsLocked(), { timeout: 30_000 });
+    hidden();
+    await act(async () => held.gates.get(2)?.resolve());
+    await screen.render(other, "installed", false);
+    await screen.render(other, "installed");
+    await vi.waitFor(() => assertPencilsLocked(), { timeout: 30_000 });
+    hidden();
+    await screen.render({ ...first, boot: await first.client.bootstrap() }, "installed");
+    await waitReads(4);
+    assertPencilsLocked();
+    await screen.render(other, "installed");
+    assert.equal(held.signals.get(4)?.aborted, true);
+    await act(async () => held.gates.get(4)?.resolve());
+    await vi.waitFor(() => assertPencilsLocked(), { timeout: 30_000 });
+    hidden();
+    await screen.render({ ...first, boot: await first.client.bootstrap() }, "installed");
+    await waitReads(6);
+    assertPencilsLocked();
+    await act(async () => held.gates.get(6)?.resolve());
+    assertPencilsLocked();
+    assert.ok(visible());
+    const stored = (await first.client.editableSettings()).protectedSettings;
+    assert.ok(stored.state === "available" && stored.entries.ucpathUserId?.value === username);
+    assert.equal(stored.readback.revision, first.before.readback.revision + 1);
+    assert.equal(held.writes(), 1);
+  } finally {
+    for (const gate of held.gates.values()) gate.resolve();
+    await screen.dispose();
+  }
+}, 180_000);

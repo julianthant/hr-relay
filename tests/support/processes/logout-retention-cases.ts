@@ -83,12 +83,10 @@ export async function runLogoutRetentionCase(input: LogoutRetentionInput): Promi
   return runLogoutFaultCase(world);
 }
 
-async function runLogoutCollisionCase({ scenario, workspace, profileId, nonce, path, fields, readOperation, retainedRegistry, protectedPath, runtime, machine }: LogoutRetentionWorld) {
+async function runLogoutCollisionCase({ scenario, workspace, profileId, nonce, path, readOperation, retainedRegistry, protectedPath, runtime, machine }: LogoutRetentionWorld) {
   const operation = readOperation(), before = fs.readFileSync(protectedPath);
   const marker = z.strictObject({ valueId: z.uuid(), collisionCommandId: z.uuid() }).parse(JSON.parse(fs.readFileSync(join(workspace, `.logout-predecessor-${nonce}.json`), "utf8")));
-  const authorized = runtime.storage.session.authorizeLogoutContinuation(fields);
-  assert.equal(authorized.state, "authorized"); if (authorized.state !== "authorized") throw new Error("collision-logout-verifier-refused");
-  assert.equal(authorized.resume().state, "cancelling");
+  assert.equal(runtime.storage.settlement.resumeLogout(operation.operationId).state, "cancelling");
   const { CommandIdentityConflictError } = await import("../../../src/rules/commands/commands.js");
   const collision = (error: unknown): boolean => error instanceof CommandIdentityConflictError || error instanceof Error
     && (collision(error.cause) || error instanceof AggregateError && error.errors.some(collision));
@@ -106,19 +104,17 @@ async function runLogoutCollisionCase({ scenario, workspace, profileId, nonce, p
 async function runLogoutWindowsRefusalCase({ scenario, workspace, profileId, root, fields, wall, controller, readOperation, predecessor, protectedPath, runtime, machine }: LogoutRetentionWorld) {
   assert.equal(process.platform, "win32"); assert.equal(predecessor, true);
   const source = fs.readFileSync(protectedPath), operation = readOperation();
-  const authorized = runtime.storage.session.authorizeLogoutContinuation(fields);
-  assert.equal(authorized.state, "authorized"); if (authorized.state !== "authorized") throw new Error("predecessor-logout-verifier-refused");
-  assert.equal(authorized.resume().state, "cancelling");
+  assert.equal(runtime.storage.settlement.resumeLogout(operation.operationId).state, "cancelling");
   const custodyUnavailable = (error: unknown): boolean => error instanceof Error
     && (("code" in error && error.code === "STORAGE_MAINTENANCE_CUSTODY_UNAVAILABLE") || custodyUnavailable(error.cause)
       || error instanceof AggregateError && error.errors.some(custodyUnavailable));
   await runtime.logout.awaitClosurePreparation(profileId);
-  assert.equal(runtime.storage.session.resumeLogout(operation.operationId).state, "signed-out");
+  assert.equal(runtime.storage.settlement.resumeLogout(operation.operationId).state, "signed-out");
   await runtime.logout.close(); machine.release();
   await initializeRegisteredPersonStores(workspace, controller, { primaryDisplay: null }, wall);
   machine = acquireEntrypointAdmission(workspace, "shared", controller);
   runtime = composeProfileRuntime({ admission: machine, clock: wall, hostFacts: { primaryDisplay: null } });
-  assert.throws(() => runtime.storage.session.signIn(fields), error => error instanceof Error
+  assert.throws(() => runtime.storage.session.openInstallationPerson(fields), error => error instanceof Error
     && "code" in error && error.code === "PROFILE_STARTUP_CONVERSION_REFUSED" && custodyUnavailable(error.cause));
   assert.deepEqual(fs.readFileSync(protectedPath), source);
   assert.equal(fs.existsSync(join(root, "machine", "erasures", `${profileId}.json`)), false);

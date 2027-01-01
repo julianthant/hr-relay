@@ -31,8 +31,8 @@ it("a failed lifecycle read has its own notice and never claims Relay is unreach
   const { host, close } = await mountApp({ applicationLifecycle: async () => { throw new DashboardClientError({ kind: "network", message: "lifecycle down" }); } });
   try {
     const text = host.ownerDocument.body.textContent ?? "";
-    assert.ok(text.includes("Pause and quit controls are unavailable"));
-    assert.ok(!text.includes("Can't reach Relay"));
+    assert.ok(text.includes("Reopen the app to pause or quit Relay"));
+    assert.ok(!text.includes("Could not reach Relay"));
   } finally { await close(); }
 });
 
@@ -47,6 +47,6 @@ it("an empty queue's Logs pane gives no select-a-run instruction", async () => {
   try {
     const text = host.ownerDocument.body.textContent ?? "";
     assert.ok(text.includes("No run open"));
-    assert.ok(!text.includes("Select a run from the queue to open its logs."));
+    assert.ok(!text.includes("Select a run"));
   } finally { await close(); }
 });

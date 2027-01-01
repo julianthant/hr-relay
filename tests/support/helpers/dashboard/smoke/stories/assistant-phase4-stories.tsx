@@ -1,8 +1,7 @@
-/** Phase 4 reply frames: failure patterns, cross-checks and PDF batches, in the operator-picked list form. */
 import { defineSurface, type Story } from "../story-catalogue.js";
+import { WORKSHEET_CHECK, WORKSHEET_SCOPE } from "./worksheet-check-stories.js";
 import { scene } from "./assistant-reply-parts-stories.js";
 
-const ID = "00000000-0000-4000-8000-0000000000c1";
 const DAY = "2026-11-28";
 const plain = (text: string) => ({ kind: "plain", text });
 const bold = (text: string) => ({ kind: "bold", text });
@@ -23,9 +22,6 @@ const DIFFS = [
 ] as const;
 const PDFS = [{ name: "separations-batch-1.pdf", pages: 42, rows: 18 }, { name: "separations-batch-2.pdf", pages: 97, rows: 41 }, { name: "scans-october.pdf", pages: 120, rows: 55 }] as const;
 const pdfRow = (file: typeof PDFS[number]) => [bold(file.name), plain(` · ${String(file.pages)} pages · ${String(file.rows)} rows`)];
-const chip = (label: string, meta: string) => ({ kind: "session", runId: ID, label, meta });
-const running = (label: string, meta: string) => ({ runId: ID, rowRevision: 1, label, meta, state: "running",
-  stop: { runId: ID, descriptor: { kind: "command", key: "cancel", command: "cancel", label: "Stop", expectedVersion: 1, intent: "destructive", placement: ["footer"] } } });
 
 const PATTERN = {
   list: scene("List: one bullet per step and reason", [say(plain("In the last 7 days "), bold("12 runs failed"), plain(", by step and reason:")),
@@ -35,8 +31,7 @@ const PATTERN_NONE = {
   list: scene("List: a sentence and the counts", [say(plain("Nothing failed in the last 7 days.")), list([plain("48 runs finished")], [plain("0 failed, 0 partial")])]),
 };
 const CROSSCHECK_RUNNING = {
-  list: scene("List: chip adds time left", [say(plain("Checking the October separations sheet against UCPath. I'll list only the rows that differ.")), chip("Cross-check · October separations", "60 of 200 rows · about 4 min left")],
-    running("Cross-check · October separations", "60 of 200 rows · about 4 min left")),
+  list: scene("List: what the check will say", [say(plain("Checking the October separations sheet against UCPath. I'll list only the rows that differ."))]),
 };
 const CROSSCHECK_DIFFS = {
   list: scene("List: one bullet per differing row", [say(plain("Checked 200 rows. "), bold("3 differ"), plain(" from UCPath:")),
@@ -50,7 +45,7 @@ const PDF_BATCH = {
     list(...Array.from({ length: 10 }, (_, index) => [
       { kind: "value", value: `scan-${String(index + 1)}.pdf` }, plain(` · ${String(index + 1)} ${index === 0 ? "page" : "pages"}`),
     ])), say(plain("Runs in a hidden browser, screenshots on.")), say(plain("Roster · Synthetic roster · People")),
-    say(plain("Skip OnBase filing.")), say(plain("Runs for real and saves.")), say(plain("Reply yes to start all 10 runs."))]),
+    say(plain("Skip OnBase filing.")), say(plain("Runs for real and saves.")), say(plain("Reply yes to start all 10 runs."))], undefined, { proposal: { from: 0, state: "open" } }),
 };
 const PDF_REFUSED = {
   list: scene("List: the refused PDF is the last bullet", [say(plain("I can start "), bold("2 of the 3 PDFs"), plain(":")),
@@ -58,4 +53,5 @@ const PDF_REFUSED = {
 };
 
 export const ASSISTANT_PHASE4_STORIES = defineSurface("assistant-phase4", { pattern: PATTERN, "pattern-none": PATTERN_NONE, "crosscheck-running": CROSSCHECK_RUNNING,
-  "crosscheck-diffs": CROSSCHECK_DIFFS, "crosscheck-clean": CROSSCHECK_CLEAN, "pdf-batch": PDF_BATCH, "pdf-refused": PDF_REFUSED } satisfies Record<string, Record<string, Story>>);
+  "crosscheck-diffs": CROSSCHECK_DIFFS, "crosscheck-clean": CROSSCHECK_CLEAN, "pdf-batch": PDF_BATCH, "pdf-refused": PDF_REFUSED,
+  "worksheet-check": WORKSHEET_CHECK, "worksheet-scope": WORKSHEET_SCOPE } satisfies Record<string, Record<string, Story>>);

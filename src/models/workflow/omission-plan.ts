@@ -10,11 +10,19 @@ import type {
   StepOmissionRefusal, StepOmissionSpec, StepOmissionEntry, StepOmissionField, StepOmissionInput,
 } from "./step-omission.js";
 
-export function stepOmissionFactsSchema(form: StepOmissionForm, input?: StepOmissionInput): z.ZodObject<Record<string, z.ZodType<JsonValue>>> {
+function factsSchema(form: StepOmissionForm, typed: boolean, input?: StepOmissionInput): z.ZodObject<Record<string, z.ZodType<JsonValue>>> {
   const parsed = StepOmissionFormSchema.parse(form);
   const shape: Record<string, z.ZodType<JsonValue>> = {};
-  for (const field of parsed.fields) shape[field.key] = stepOmissionFieldFactSchema(field, input);
+  for (const field of parsed.fields) shape[field.key] = stepOmissionFieldFactSchema(field, typed, input);
   return z.strictObject(shape).superRefine(refineFacts(parsed));
+}
+
+export function stepOmissionFactsSchema(form: StepOmissionForm) {
+  return factsSchema(form, false);
+}
+
+export function typedStepFactsSchema(form: StepOmissionForm, input?: StepOmissionInput) {
+  return factsSchema(form, true, input);
 }
 
 function planningState(graph: StepOmissionGraphView) {

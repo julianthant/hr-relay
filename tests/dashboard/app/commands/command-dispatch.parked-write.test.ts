@@ -1,8 +1,9 @@
 import assert from "node:assert/strict";
 import { describe, it } from "vitest";
 import { composeCommandRequest, verifyShellCommandEffect } from "../../../../src/dashboard/app/commands/command-dispatch.js";
+import { ActionDescriptorWireSchema, actionsAt } from "../../../../src/models/dashboard/actions.js";
 import { ParkedWriteDetailWireSchema } from "../../../../src/models/dashboard/run-detail.js";
-import { CommandRequestSchema, CommandResultSchema } from "../../../../src/rules/commands/commands.js";
+import { CommandRequestSchema, CommandResultSchema, DashboardCommandRequestSchema } from "../../../../src/rules/commands/commands.js";
 import { FIXTURE_PARKED_WRITE } from "../../../support/fixtures/dashboard/run-detail/gates-park.js";
 import type { DashboardClient } from "../../../../src/dashboard/client/index.js";
 
@@ -27,6 +28,30 @@ describe("parked-write command composition and projection", () => {
       assert.deepEqual("payload" in request && request.payload, { occurrenceKeyDigest, ...(transactionId === undefined ? {} : { transactionId: "T123456" }) });
     });
   }
+  it("uses served placement and refuses an unserved parked write action or missing target", () => {
+    const action = descriptor("recheck-write");
+    const served = [{ ...action, placement: ["banner"] as const }, { ...descriptor("resolve-write-absent"), placement: ["menu"] as const }];
+    const parsed = served.map(value => ActionDescriptorWireSchema.parse(value));
+    assert.deepEqual(actionsAt(parsed, "banner"), [parsed[0]]);
+    assert.deepEqual(actionsAt(parsed, "footer"), []);
+    assert.equal(ActionDescriptorWireSchema.safeParse({ ...action, writeTarget: undefined }).success, false);
+    assert.equal(composeCommandRequest({ ...action, key: "unserved" }, target, context).state, "refused");
+  });
+  it("marks only the served Saved action, so Check again never carries the answer", () => {
+    const check = descriptor("recheck-write");
+    const requestOf = (action: typeof check) => {
+      const composed = composeCommandRequest(action, target, { ...context, parkedWrite: { ...parked, actions: [action] } });
+      assert.equal(composed.state, "ready");
+      if (composed.state !== "ready") return undefined;
+      return DashboardCommandRequestSchema.parse(composed.request);
+    };
+    const plain = requestOf(check);
+    const saved = requestOf({ ...check, key: "confirm-write-saved", confirmsSaved: true });
+    assert.ok(plain?.type === "recheck-write");
+    assert.equal(plain.payload.operatorConfirmedSaved, undefined);
+    assert.ok(saved?.type === "answer-parked-write");
+    assert.deepEqual(saved.payload, { occurrenceKeyDigest: plain.payload.occurrenceKeyDigest, choice: "saved" });
+  });
   it("refuses stale version, generation, intent, attempt, binding and occurrence identities", () => {
     const action = descriptor("recheck-write"); assert.ok(action.writeTarget);
     for (const field of ["writeIntentId", "intentGeneration", "writeAttemptId", "bindingProofDigest", "occurrenceKeyDigest"] as const) {

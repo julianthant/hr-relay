@@ -1,4 +1,4 @@
-import { ApplicationLifecycleSchema, type ApplicationLifecycle } from "../../../models/dashboard/application-lifecycle.js";
+import { ApplicationLifecycleSchema, QuitCheckSchema, type ApplicationLifecycle, type QuitCheck } from "../../../models/dashboard/application-lifecycle.js";
 import { CalendarQuerySchema, CalendarWireSchema, type CalendarQuery, type CalendarWire } from "../../../models/dashboard/calendar.js";
 import { protocolError } from "../errors.js";
 import type { FrontendBootstrapWire } from "../../../models/dashboard/bootstrap.js";
@@ -17,17 +17,21 @@ import type { DashboardTransport } from "../transport.js";
 export interface ShellQueries {
   applicationLifecycle(): Promise<ApplicationLifecycle>;
 
+  quitCheck(signal?: AbortSignal): Promise<QuitCheck>;
+
   calendar(query: CalendarQuery): Promise<CalendarWire>;
 
   bootstrap(signal?: AbortSignal): Promise<FrontendBootstrapWire>;
 
-  environment(): Promise<DashboardEnvironment>;
+  environment(signal?: AbortSignal): Promise<DashboardEnvironment>;
 
   searchRuns(query: CrossDateSearchQueryInput, signal?: AbortSignal): Promise<CrossDateSearchPage>;
 }
 
 export function createShellQueries(transport: DashboardTransport): ShellQueries { return Object.freeze({
     async applicationLifecycle() { return parseOrThrow(ApplicationLifecycleSchema, "GET /api/v1/application-lifecycle", await transport.requestJson("/api/v1/application-lifecycle")); },
+
+    async quitCheck(signal?: AbortSignal) { return parseOrThrow(QuitCheckSchema, "GET /api/v1/application-lifecycle", await transport.requestJson("/api/v1/application-lifecycle?quit=1", { signal })); },
 
     async calendar(input: CalendarQuery): Promise<CalendarWire> {
       const query = CalendarQuerySchema.parse(input);
@@ -49,8 +53,8 @@ export function createShellQueries(transport: DashboardTransport): ShellQueries 
       }
     },
 
-    async environment(): Promise<DashboardEnvironment> {
-      return parseOrThrow(DashboardEnvironmentSchema, "GET /api/v1/environment", await transport.requestJson("/api/v1/environment"));
+    async environment(signal?: AbortSignal): Promise<DashboardEnvironment> {
+      return parseOrThrow(DashboardEnvironmentSchema, "GET /api/v1/environment", await transport.requestJson("/api/v1/environment", signal === undefined ? undefined : { signal }));
     },
 
     async searchRuns(input: CrossDateSearchQueryInput, signal?: AbortSignal): Promise<CrossDateSearchPage> {

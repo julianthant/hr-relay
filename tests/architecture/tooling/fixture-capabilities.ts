@@ -4,7 +4,7 @@ import { repoRelative, REPO_ROOT } from "../support/helpers/guard-files.js";
 import { walkSource } from "./helpers/runner-source-ast.js";
 
 export const FORBIDDEN_SHARED_IMPORTS: readonly RegExp[] = [
-  /src\/backend\/storage\/configuration\/credential-store\.js$/u,
+  /src\/backend\/storage\/configuration\/(?:credential-store|current-credential-document)\.js$/u,
   /secure-env-bootstrap/u,
   /^dotenv/u,
   /^playwright/u,
@@ -12,7 +12,7 @@ export const FORBIDDEN_SHARED_IMPORTS: readonly RegExp[] = [
 ];
 
 export const DEFERRED_CAPABILITIES = [
-  { importer: "tests/support/helpers/predecessor-profile-credentials.ts", module: "src/backend/storage/configuration/credential-store.js", symbol: "authenticateDocument" },
+  { importer: "tests/support/helpers/predecessor-profile-credentials.ts", module: "src/backend/storage/configuration/current-credential-document.js", symbol: "authenticateDocument" },
   { importer: "tests/support/helpers/exclusive-session-leases.ts", module: "node:sqlite", symbol: "DatabaseSync" },
   { importer: "tests/support/helpers/backend/storage-restore-world.ts", module: "node:sqlite", symbol: "DatabaseSync" },
   { importer: "tests/support/helpers/backend/emergency-contact-retry-world.ts", module: "node:sqlite", symbol: "DatabaseSync" },
@@ -20,6 +20,7 @@ export const DEFERRED_CAPABILITIES = [
   { importer: "tests/support/helpers/credential-source-retention.ts", module: "src/backend/storage/configuration/credential-store.js", symbol: "createCredentialStore" },
   { importer: "tests/support/helpers/credential-source-retention.ts", module: "node:sqlite", symbol: "DatabaseSync" },
   { importer: 'tests/support/helpers/backend/dashboard-port-world.ts', module: 'src/backend/storage/configuration/credential-store.js', symbol: 'createCredentialStore' },
+  { importer: "tests/support/helpers/backend/dashboard-journey-process.ts", module: "node:sqlite", symbol: "DatabaseSync" },
   { importer: "tests/support/helpers/credential-persistence-fixtures.ts", module: "src/backend/storage/configuration/credential-store.js", symbol: "createCredentialStore" },
   { importer: "tests/support/helpers/synthetic-database-admission.ts", module: "src/backend/storage/configuration/credential-store.js", symbol: "createCredentialStore" },
   { importer: "tests/support/fixtures/integration/separations-run-fixtures.ts", module: "node:sqlite", symbol: "DatabaseSync" },
@@ -38,7 +39,7 @@ export const DEFERRED_CAPABILITIES = [
   { importer: "tests/support/fixtures/storage/older-build-authority.ts", module: "node:sqlite", symbol: "DatabaseSync" },
   { importer: "tests/support/fixtures/storage/historical-flat-profile-fixture.ts", module: "node:sqlite", symbol: "DatabaseSync" },
   { importer: "tests/support/fixtures/storage/retained-historical-data.ts", module: "node:sqlite", symbol: "DatabaseSync" },
-  { importer: "tests/support/fixtures/storage/historical-incomplete-profile-fixture.ts", module: "src/backend/storage/configuration/credential-store.js", symbol: "authenticateDocument" },
+  { importer: "tests/support/fixtures/storage/historical-incomplete-profile-fixture.ts", module: "src/backend/storage/configuration/current-credential-document.js", symbol: "authenticateDocument" },
   { importer: "tests/support/fixtures/storage/historical-incomplete-profile-fixture.ts", module: "node:sqlite", symbol: "DatabaseSync" },
 ] as const;
 
@@ -127,6 +128,11 @@ function checkNamedImports(source: ts.SourceFile, clause: ts.ImportClause | unde
   }
 }
 
+function allowsWildcard(path: string, resolved: string): boolean {
+  return resolved === "node:sqlite" || (path === "tests/support/helpers/synthetic-storage-admission.ts"
+    && resolved === "src/backend/storage/configuration/credential-store.js");
+}
+
 function checkDeclaration(source: ts.SourceFile, declaration: ts.Statement, failures: string[]) {
   const path = source.fileName;
   if (!(ts.isImportDeclaration(declaration) || ts.isExportDeclaration(declaration))
@@ -138,7 +144,9 @@ function checkDeclaration(source: ts.SourceFile, declaration: ts.Statement, fail
   const allowed = DEFERRED_CAPABILITIES.filter((entry) => entry.importer === path && entry.module === resolved);
   if (allowed.length === 0) { failures.push(`${path} -> ${specifier}`); return; }
   if (ts.isExportDeclaration(declaration)) {
-    if (declaration.exportClause !== undefined || resolved === "playwright") failures.push(`${path}: unrecorded capability reexport`);
+    if (declaration.exportClause !== undefined || !allowsWildcard(path, resolved)) {
+      failures.push(`${path}: unrecorded capability reexport`);
+    }
     return;
   }
   checkNamedImports(source, declaration.importClause, allowed, failures);

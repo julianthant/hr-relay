@@ -60,17 +60,21 @@ export function requireCurrentSettings(record: SettingsFileRecord, repositories:
   }
 }
 
-export function readAdmittedProfileIdentity(machine: RuntimeAdmission, admission: RuntimeAdmission): ProfileIdentity {
+export function readAdmittedProfileIdentity(machine: RuntimeAdmission, admission: RuntimeAdmission): ProfileIdentity | undefined {
   admission.assertProfileRuntime();
   const registry = machine.readProfileRegistry(), profileId = admission.profileBinding.profileId;
   const person = registry.profiles.find(row => row.profileId === profileId);
   if (person === undefined || registry.activeProfileId !== profileId) throw new Error("PROFILE_AUTHORITY_UNAVAILABLE");
   admission.assertProfileRuntime();
+  if (person.registration.workspace && (person.timekeeperName === undefined || person.timekeeperInitials === undefined)) return undefined;
   return ProfileIdentitySchema.parse({ profileId, sessionEpoch: registry.sessionGeneration, displayName: person.timekeeperName, initials: person.timekeeperInitials });
 }
 
-export function createCredentialSecretSource(store: Pick<CredentialStore, "read">, identity?: () => ProfileIdentity) {
-  return Object.freeze({ read: () => ({ ...store.read(), ...(identity === undefined ? {} : { profileIdentity: identity() }) }) });
+export function createCredentialSecretSource(store: Pick<CredentialStore, "read">, identity?: () => ProfileIdentity | undefined) {
+  return Object.freeze({ read: () => {
+    const record = store.read(), profileIdentity = identity?.();
+    return { ...record, ...(profileIdentity === undefined ? {} : { profileIdentity }) };
+  } });
 }
 
 export interface ProtectedSettingsRuntimeSnapshot {

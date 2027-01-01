@@ -26,7 +26,7 @@ import { type UcpathPersonOrgDriver } from "../../../../../src/models/ui/ucpath-
 import contactFixture from "../../../fixtures/ui/ucpath/emergency-contact.fixture.json" with { type: "json" };
 import { catalogModule, childModule, type ScriptedWorkflow, type ScriptWorld } from "./scripted-catalog.js";
 
-const EC_PEOPLE: Readonly<Record<string, string>> = { "10800000": "Example, Avery", "10800001": "Example, Blake" };
+export const EC_PEOPLE: Readonly<Record<string, string>> = { "10800000": "Example, Avery", "10800001": "Example, Blake" };
 const PNG_PAGE = Buffer.from("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+jGvwAAAAASUVORK5CYII=", "base64");
 const renderedPages = new WeakMap<ScriptWorld, Map<string, z.output<typeof ExtractPdfPagesOutputSchema>>>();
 const pagesOf = (world: ScriptWorld): Map<string, z.output<typeof ExtractPdfPagesOutputSchema>> => {

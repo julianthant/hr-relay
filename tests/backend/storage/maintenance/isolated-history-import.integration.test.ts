@@ -46,8 +46,6 @@ import { personLookupDescriptor } from "../../../support/helpers/registered-work
 import { historyWorld } from "../../../support/helpers/storage/transaction-history-fixture.js";
 import { clock, cleanups, openCurrentWorld, takeBackup, queryIndexes, invocationPlan, initializeCopyConfig, openCopyDashboard, assertImportCloseFailure } from "./imported-history-fixture.js";
 
-const credentials = { email: "fixture@ucsd.edu", password: "disposable-fixture-password" };
-
 afterEach(async () => { try { for (const close of cleanups.splice(0).reverse()) await close(); } finally { vi.unstubAllGlobals(); } });
 
 it("preserves the migration error when closing the private import copy fails", async () => {
@@ -93,7 +91,7 @@ it.each([CURRENT_AUTHORITY_SCHEMA_VERSION, 36])("imports schema %i runs, history
   const privateFiles = () => {
     const folder = join(copy.stateRoot, "credentials");
     const paths = readdirSync(folder, { recursive: true, withFileTypes: true }).filter(entry => entry.isFile()).map(entry => join(entry.parentPath, entry.name));
-    paths.push(join(copy.machine.stateRoot, "machine", "profile-verifiers.json"), join(copy.machine.stateRoot, "machine", "profile-pepper"));
+    paths.push(join(copy.machine.stateRoot, "machine", "profiles.json"), join(copy.machine.stateRoot, "machine", "authority-seal-key"));
     return paths.sort().map(path => [path, createHash("sha256").update(readFileSync(path)).digest("hex")]);
   };
   const before = privateFiles();
@@ -163,7 +161,7 @@ it("serves archived notices as read alongside actionable copy notices", async ()
   copy.database.authority.notifications.create({ ...NOTIFICATION, notificationId: localId });
   copy.closeDatabase();
   const archivePath = join(copy.stateRoot, "files", "imported-history.sqlite"), archive = readFileSync(archivePath);
-  const { client } = await openCopyDashboard(copy, clock, credentials), day = searchPartitionDay(clock.now());
+  const { client } = await openCopyDashboard(copy, clock), day = searchPartitionDay(clock.now());
   const archived = { notificationId: archivedId, readState: "read", state: "read", readOnlyHistory: true };
   const streamRows = createRowStore(), ready = Promise.withResolvers<void>();
   let live = false;
@@ -177,14 +175,17 @@ it("serves archived notices as read alongside actionable copy notices", async ()
   try { await ready.promise; } finally { unsubscribe(); stream.close(); }
   const streamed = streamRows.notificationList(LOCAL_OPERATOR_ACTOR_ID)?.rows;
   assert.ok(streamed);
-  for (const rows of [await client.notificationSnapshot(), streamed]) {
+  const listed = await client.notificationSnapshot();
+  for (const rows of [listed, streamed]) {
     expect(rows.find(row => row.notificationId === archivedId)).toMatchObject(archived);
     const local = rows.find(row => row.notificationId === localId);
     expect(local).toMatchObject({ readState: "unread", state: "unread", revision: 1 });
     expect(local).not.toHaveProperty("readOnlyHistory");
   }
   const command = { requestedAt: now, requestedBy: LOCAL_OPERATOR_ACTOR_ID, source: "dashboard", family: "notification" };
-  const target = await client.notificationCollection?.("read");
+  const native = listed.filter(row => row.kind !== "backfill-gap").filter(row => row.readOnlyHistory !== true);
+  const members = native.map(row => ({ notificationId: row.notificationId, expectedVersion: row.revision }));
+  const target = { actorId: LOCAL_OPERATOR_ACTOR_ID, members, matchingCount: native.filter(row => row.readState === "unread").length };
   expect(target).toEqual({ actorId: LOCAL_OPERATOR_ACTOR_ID, members: [{ notificationId: localId, expectedVersion: 1 }], matchingCount: 1 });
   const readAll = NotificationCommandRequestSchema.parse({ ...command, commandId: randomUUID(), type: "notification-read-all", target });
   const applied = await client.executeCommand(readAll);
@@ -225,7 +226,7 @@ it.each([false, true])("records a refused command with an open run (imported arc
       configSnapshotId: config.configSnapshotId, configFingerprint: config.fingerprint } });
   }
   copy.closeDatabase();
-  const { client, baseUrl, debugRecords } = await openCopyDashboard(copy, clock, credentials);
+  const { client, baseUrl, debugRecords } = await openCopyDashboard(copy, clock);
   expect((await client.runDetail(runId)).runId).toBe(runId);
   const post = (path: string, body: unknown) => fetch(`${baseUrl}${path}`, {
     method: "POST", headers: { origin: baseUrl, "content-type": "application/json" }, body: JSON.stringify(body),
@@ -394,7 +395,7 @@ it("refreshes imported runs beside copy-created runs and starts the dashboard on
       DROP TABLE run_requests; DROP TABLE settings_snapshots; DROP TABLE artifacts; DROP TABLE run_state_facts;
       UPDATE history_header SET schema_version=39,format=1`);
   } finally { archive.close(); }
-  const { client, outbound, spawn } = await openCopyDashboard(copy, clock, credentials);
+  const { client, outbound, spawn } = await openCopyDashboard(copy, clock);
   expect((await client.runDetail(sourceRun.envelope.runId)).runId).toBe(sourceRun.envelope.runId);
   const logs = await client.runSection(sourceRun.envelope.runId, "logs");
   assert.ok(logs.section === "logs");
@@ -408,7 +409,7 @@ it("refreshes imported runs beside copy-created runs and starts the dashboard on
   const upgraded = new DatabaseSync(archivePath, { readOnly: true });
   try {
     expect(upgraded.prepare("SELECT schema_version FROM history_header").get()?.schema_version).toBe(CURRENT_AUTHORITY_SCHEMA_VERSION);
-    expect(upgraded.prepare("SELECT format FROM history_header").get()?.format).toBe(2);
+    expect(upgraded.prepare("SELECT format FROM history_header").get()?.format).toBe(3);
     expect(upgraded.prepare("SELECT count(*) AS count FROM pragma_table_info('delegation_dependencies') WHERE name='parent_run_id'").get()?.count).toBe(1);
     expect(upgraded.prepare("SELECT count(*) AS count FROM pragma_table_info('run_search') WHERE name='ocr_subject_terms'").get()?.count).toBe(1);
     expect(indexes.length).toBeGreaterThan(0);
@@ -566,7 +567,7 @@ it.each([41, 44])("loads every imported dashboard day with delegated runs and fa
   expect(copy.database.authority.runs.listNonTerminal()).toEqual([]);
   copy.closeDatabase();
 
-  const { client, outbound, spawn } = await openCopyDashboard(copy, sourceClock, credentials);
+  const { client, outbound, spawn } = await openCopyDashboard(copy, sourceClock);
   const visible = new Set<string>();
   for (const day of days) for (const row of (await client.dashboardDay(day)).queueSurfaces) visible.add(row.runId);
   expect(visible).toContain(parentRun.envelope.runId);

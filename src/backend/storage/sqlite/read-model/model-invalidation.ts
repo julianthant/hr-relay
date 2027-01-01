@@ -1,9 +1,8 @@
 import { runClaim } from "../../../../models/run/record.js";
-import { queueInvalidated } from "./queue-dependencies.js";
 import type { ModelEntities, readModelChanges } from "./model-entities.js";
 import type { ModelRequest, NotificationKey, ViewKey } from "./model-protocol.js";
 import type { Replica } from "./model-replica.js";
-import { runChanged } from "./run-views.js";
+import { readsChanged } from "./recorded-reads.js";
 
 export function runKey(key: ViewKey): string | undefined {
   return key.startsWith("run-detail:") || key.startsWith("run-panel:") ? key.slice(key.indexOf(":") + 1) : undefined;
@@ -11,14 +10,6 @@ export function runKey(key: ViewKey): string | undefined {
 
 export function notificationKey(key: ViewKey): key is NotificationKey {
   return key === "notifications" || key.startsWith("notification-");
-}
-
-function invalidated(key: ViewKey, changed: ReturnType<typeof readModelChanges>, keys: Set<string>, replica: Replica): boolean {
-  if (key === "lifecycle") return changed.lifecycleChanged;
-  if (key.startsWith("startup:")) return changed.changed.size > 0;
-  const id = runKey(key);
-  if (id !== undefined) return runChanged(replica.reads.get(key), changed);
-  return queueInvalidated(key, keys, replica.dependencies.get(key));
 }
 
 export function addActiveViews(dirty: Set<ViewKey>, id: string): void {
@@ -68,12 +59,17 @@ export function nextViews(replica: Replica, model: ModelEntities) {
   return { alone, now: [...opened, ...others.filter(key => !alone || !needsRender(key))], later: alone ? others.filter(needsRender) : [] };
 }
 
-export function invalidateObservedViews(replica: Replica, model: ModelEntities, changed: ReturnType<typeof readModelChanges>, keys: Set<string>): void {
+export function invalidateObservedViews(replica: Replica, model: ModelEntities, changed: ReturnType<typeof readModelChanges>): void {
   const { notifications, observed, dirty } = replica;
-  const noticesChanged = notifications?.update(model, changed);
+  notifications?.update(model, changed);
   for (const key of observed) {
-    if (!(notificationKey(key) ? noticesChanged === true : invalidated(key, changed, keys, replica))) continue;
+    const reads = replica.reads.get(key);
+    if (!reads) throw new Error("dashboard-model-view-reads-missing");
+    if (!readsChanged(reads, changed)) continue;
     replica.releasing.delete(key);
     dirty.add(key);
+  }
+  if ([...dirty].some(notificationKey)) {
+    for (const key of observed) if (notificationKey(key)) dirty.add(key);
   }
 }

@@ -23,7 +23,7 @@ import type { TimelineEventRecord } from "../../../../models/events/timeline.js"
 
 type ReadEvent = (eventId: string, runId: string) => TimelineEventRecord | undefined;
 type Stored = NonNullable<ReturnType<typeof readRunCheckpoint>>;
-type IdentityOption = Readonly<{ ref: string; eid: string; chosenFrom: "checked" | "name-search" | "manual"; displayName: string; maskedEid: string; origin: string }>;
+type IdentityOption = Readonly<{ ref: string; eid: string; chosenFrom: "checked"; displayName: string; maskedEid: string; origin: string }>;
 type IdentityArm = Readonly<{ outcome: string; label: string; hint?: string; rejectReason?: string }>;
 export type IdentityGateFacts = Readonly<{
   runId: string; gateId: string; label: string; parkedAt: string; version: number; resultSchemaHash: string;
@@ -108,22 +108,16 @@ function identityFacts(deps: RunDetailQueryDeps, authority: RunRecord, gate: Run
   if (packet.emplIdSource !== "name-resolved" && packet.emplIdSource !== "operator-entered") {
     return missing();
   }
-  const source = packet.emplIdSource;
-  const nameSearchEid = packet.nameSearch.status === "resolved" ? packet.nameSearch.candidate.eid : undefined;
+  if (packet.approvableEids.length !== 1 || packet.approvableEids[0] !== packet.emplId) return missing();
   const gateRef = identityGateRef(runId, gate.nodeId, authority.version, evidenceDigest);
-  const { origin, value: text } = IDENTITY_REVIEW_TEXT;
-  const options: IdentityOption[] = packet.approvableEids.map((eid) => ({
-    ref: identityOptionRef(evidenceDigest, eid),
-    eid,
-    chosenFrom: eid === packet.emplId ? "checked" : eid === nameSearchEid ? "name-search" : "manual",
-    displayName: eid === packet.emplId
-      ? packet.ucpathName
-      : eid === nameSearchEid && packet.nameSearch.status === "resolved"
-        ? packet.nameSearch.candidate.name
-        : text.unnamed,
-    maskedEid: maskedEid(eid),
-    origin: eid === packet.emplId ? origin[source] : eid === nameSearchEid ? origin["name-search"] : origin.manual,
-  }));
+  const options: IdentityOption[] = [{
+    ref: identityOptionRef(evidenceDigest, packet.emplId),
+    eid: packet.emplId,
+    chosenFrom: "checked",
+    displayName: packet.ucpathName,
+    maskedEid: maskedEid(packet.emplId),
+    origin: IDENTITY_REVIEW_TEXT.origin[packet.emplIdSource],
+  }];
   const order = gateOrder(deps, authority, gate);
   const arms = findGateDecision(authority.envelope.workflow, String(gate.nodeId))?.arms ?? [];
   return { state: "available", facts: {

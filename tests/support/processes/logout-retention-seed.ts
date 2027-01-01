@@ -9,14 +9,14 @@ import { workerPoolMember } from "../../../src/models/run/worker-slot.js";
 import type { LogoutRetentionContext } from "./logout-retention-cases.js";
 
 export async function runLogoutSeedCase({ scenario, workspace, profileId, nonce, machine, wall, path, fields, readOperation }: LogoutRetentionContext): Promise<never> {
-  const { createProfileSession } = await import("../../../src/backend/profiles/profile-session.js");
+  const { createProfileSessionPorts } = await import("../../../src/backend/profiles/profile-session.js");
   const { registerBoundProfile } = await import("../helpers/admission-fixture.js");
   const { startFixtureLogWriter } = await import("../helpers/storage/captured-logs.js");
-  const session = createProfileSession({ machineRoot: machine.stateRoot, admission: machine, clock: wall,
+  const { session, settlement } = createProfileSessionPorts({ machineRoot: machine.stateRoot, admission: machine, clock: wall,
     activity: { hasUnquiescedWork: () => true }, prepareLogout: () => {
       assert.ok(database); return { source: database.logout.capturePendingLogoutSource(), intentFailed(error: unknown): never { throw error; } };
     } });
-  const active = session.signIn(fields);
+  const active = session.openInstallationPerson(fields);
   assert.ok(active.state === "active", "source child sign-in refused");
   const admission = machine.profiles.admitProfile(profileId); registerBoundProfile(admission, machine);
   const context = composeSelectedProfileStorage({ machineAdmission: machine, admission,
@@ -41,7 +41,7 @@ export async function runLogoutSeedCase({ scenario, workspace, profileId, nonce,
   const { default: crypto } = await import("node:crypto");
   const uuid = crypto.randomUUID;
   if (collisionOperationId !== undefined) { crypto.randomUUID = () => collisionOperationId; syncBuiltinESMExports(); }
-  try { assert.equal(session.logOut(active.token, { at: fields.at }).state, "cancelling"); }
+  try { assert.equal(settlement.beginErasure(active.token, { at: fields.at }).state, "cancelling"); }
   finally { crypto.randomUUID = uuid; syncBuiltinESMExports(); }
   const operation = readOperation(); assert.equal(operation.sessionGeneration, active.epoch);
   if (collisionOperationId !== undefined) assert.equal(operation.operationId, collisionOperationId);
@@ -69,14 +69,16 @@ async function claimLogoutRun(database: LogoutSeedDatabase, { wall, path, fields
   const runtimeConfig = { generation: activeConfig.generation, settingsRevision: activeConfig.settingsRevision,
     settingsFingerprint: activeConfig.settingsFingerprint, configFingerprint: activeConfig.configFingerprint };
   const emitter = createTimelineEmitter({ repository: database.authority.timelineEvents, clock: wall });
-  const lifecycle = new RunRecordService({ database, clock: wall, ids: { uuid: randomUUID }, publishQueued: run => {
-    emitter.emit(runQueuedSpanEvent({ run, actorId: LOCAL_OPERATOR_ACTOR_ID,
-      ...protectedSubjectDisplay(retainedRunProtectedBindings(run), () => ({ title: "Synthetic logout run" })) }));
-  } });
+  const lifecycle = new RunRecordService({ database, clock: wall, ids: { uuid: randomUUID },
+    resolveDescriptor: id => id === personLookupDescriptor.id ? personLookupDescriptor : undefined,
+    publishQueued: run => {
+      emitter.emit(runQueuedSpanEvent({ run, actorId: LOCAL_OPERATOR_ACTOR_ID,
+        ...protectedSubjectDisplay(retainedRunProtectedBindings(run), () => ({ title: "Synthetic logout run" })) }));
+    } });
   const created = requireLifecycleApplied(lifecycle.create({ commandId: randomUUID(), code: "pl", matchKey: "logout-source-child",
     workflow: personLookupDescriptor.id, descriptorVersion: personLookupDescriptor.version, contractFingerprint: personLookupDescriptor.contractFingerprint,
     configFingerprint: activeConfig.configFingerprint, configSnapshotId: activeConfig.configSnapshotId, resolvedInstance: RunEnvelopeSchema.parse(QUEUED_RUN.envelope).resolvedInstance,
-    priority: "bulk", shape: "single", dryRun: true, input: QUEUED_RUN.input, runtimeConfig }));
+    priority: "bulk", shape: "single", dryRun: false, input: QUEUED_RUN.input, runtimeConfig }));
   const claimed = requireLifecycleApplied(lifecycle.claimNext({ commandId: randomUUID(), workflow: personLookupDescriptor.id,
     workerId: worker.workerId, runtimeConfig }));
   assert.equal(claimed.envelope.runId, created.envelope.runId);

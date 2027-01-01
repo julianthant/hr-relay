@@ -1,5 +1,4 @@
 import type { ErrorCatalogCode } from "../../../../models/failures/error-catalog.js";
-import { preflightRunnerTimeout, type PreflightRunnerTimeoutError } from "../../../../models/preflight/preflight.js";
 import type { RunRecord } from "../../../../models/run/record.js";
 import { WorkerControlRefusal, type WorkerSetupRefusalCode } from "../../../../models/run/worker-control.js";
 import { workerPoolMember } from "../../../../models/run/worker-slot.js";
@@ -7,46 +6,30 @@ import { PlannedWorkerCountSchema } from "../../../../rules/commands/commands.js
 import { PreflightAdmissionRefusal } from "../../../../rules/preflight/preflight-admission.js";
 import type { WorkerPoolRuntimeSeam } from "../../../runs/commands/worker-pool-commands.js";
 import { recordWorkerLaunchTimeout } from "../../../runtime/workers/worker-admission-refusal.js";
-import { WorkerPoolError, WorkerSetupRefusedError, type WorkerMemberView, type WorkerPool } from "../../../runtime/workers/worker-pool.js";
+import { WorkerPoolError, WorkerSetupRefusedError, type WorkerMemberView } from "../../../runtime/workers/worker-pool.js";
 import { isSignInHoldCode } from "../../../runtime/workers/worker-sign-in-hold.js";
 import { cancelSignInHeldRuns, type SignInHoldCancellationInput } from "../../../runs/lifecycle/sign-in-hold-cancellation.js";
 import type { AuthorityDatabase } from "../../../storage/sqlite/authority-database.js";
 import { authenticateDescendantHome } from "../../../storage/sqlite/delegation-authority.js";
-import type { WorkerPoolCompositionInput } from "./worker-process.js";
+import { cancelledAnswerWorkflows } from "../../../runs/commands/cancelled-save-demand.js";
+import { coldPreflightRecheckPort, type RunRecordService } from "../../../runs/lifecycle/run-record-service.js";
+import { parkedStartupError, settledWorkerCause, WorkerLaunchTimeoutRefusal, type trackWorkerStarts } from "./worker-process-start.js";
 
-export type { SignInHoldCancellationInput };
+type ColdCapacityLifecycle = SignInHoldCancellationInput["lifecycle"] & ReturnType<typeof coldPreflightRecheckPort>;
+
+export function coldCapacityLifecycle(service: RunRecordService): ColdCapacityLifecycle {
+  return Object.freeze({ transition: service.transition.bind(service), ...coldPreflightRecheckPort(service) });
+}
 
 interface DemandInput extends SignInHoldCancellationInput {
+  readonly pendingRechecks: Map<string, { candidates: readonly RunRecord[]; cause: unknown }>;
   readonly maxWorkers: number;
-  readonly pool: WorkerPool;
+  readonly pool: ReturnType<typeof trackWorkerStarts>;
   readonly waiting: Set<string>;
   readonly preflight: () => Promise<void>;
+  readonly signal: AbortSignal;
+  readonly lifecycle: ColdCapacityLifecycle;
   readonly ensure: WorkerPoolRuntimeSeam["ensure"];
-}
-
-class WorkerLaunchTimeoutRefusal extends WorkerControlRefusal {
-  constructor(timeout: PreflightRunnerTimeoutError, cause: unknown) {
-    super(`PREFLIGHT_TIMEOUT (${timeout.check}). Check Settings › Preflight.`, { cause });
-  }
-}
-
-export async function prepareWorkerLaunch(input: WorkerPoolCompositionInput["preflight"], signal: AbortSignal, retryTimeout: boolean): Promise<void> {
-  if (input === undefined) return;
-  const check = async (): Promise<void> => {
-    await input.admission.prepare(input.currentScope(), signal);
-    input.admission.assertReady(input.currentScope());
-  };
-  try {
-    await check().catch((error: unknown) => {
-      if (!retryTimeout || signal.aborted || preflightRunnerTimeout(error) === undefined) throw error;
-      return check();
-    });
-  } catch (error) {
-    const timeout = retryTimeout && !signal.aborted ? preflightRunnerTimeout(error) : undefined;
-    if (timeout !== undefined) throw new WorkerLaunchTimeoutRefusal(timeout, error);
-    if (error instanceof PreflightAdmissionRefusal) throw new WorkerControlRefusal(error.message, { cause: error });
-    throw error;
-  }
 }
 
 export function openWorkerSlots(maxWorkers: number, views: readonly WorkerMemberView[]): number {
@@ -64,6 +47,14 @@ export function claimFailure(view: WorkerMemberView | undefined, admittedSince?:
 function runnableRuns(input: DemandInput, workflowId: string): readonly RunRecord[] {
   const authority = input.database.authority;
   return input.database.withAuthorityReadSnapshot(() => authority.runs.listNonTerminal().filter(run => isRunnable(authority, run, workflowId)));
+}
+
+function cancelledAnswerDemand(input: DemandInput, workflowId: string): boolean {
+  return input.database.withAuthorityReadSnapshot(() => cancelledAnswerWorkflows(input.database.authority, input.clock.now().toISOString()).includes(workflowId));
+}
+
+function demandCount(input: DemandInput, workflowId: string): number {
+  return runnableRuns(input, workflowId).length + (cancelledAnswerDemand(input, workflowId) ? 1 : 0);
 }
 
 function admittedAfter(runs: readonly RunRecord[], at: string): boolean {
@@ -101,7 +92,7 @@ function available(input: DemandInput, workflowId: string) {
     return view?.state === "exited" && view.exit === undefined
       || view?.state === "stopping" && input.pool.waitForIdleStop(slot.workerId) !== undefined;
   }).length;
-  return { size: slots.length, shortfall: Math.max(0, runnable.length - free), stopped, held, closing, open: openWorkerSlots(input.maxWorkers, snapshot) };
+  return { runnable, size: slots.length, shortfall: Math.max(0, demandCount(input, workflowId) - free), stopped, held, closing, open: openWorkerSlots(input.maxWorkers, snapshot) };
 }
 
 function running(input: DemandInput, workflowId: string): boolean {
@@ -117,34 +108,94 @@ function setupRefusal(input: DemandInput, workflowId: string): WorkerSetupRefusa
   return undefined;
 }
 
-async function prepareColdCapacity(input: DemandInput, workflowId: string): Promise<void> {
+function pollingPossible(input: DemandInput, workflowId: string, includeUnsettled = true): boolean {
+  const active = input.database.authority.workerSlots.active(workflowId);
+  return input.pool.snapshot().some(view => {
+    if (view.member.workflowId !== workflowId) return false;
+    if (view.state === "stopping" || view.state === "exited") return includeUnsettled && view.exit?.settlement !== "settled";
+    return view.directive === "run" && active.some(slot => slot.workerId === view.member.workerId && !slot.paused);
+  });
+}
+
+function restoreRechecks(input: DemandInput, candidates: readonly RunRecord[], workflowId: string, cause: unknown): { restored: boolean; errors: readonly unknown[] } {
+  if (candidates.length === 0 || input.signal.aborted) return { restored: false, errors: [] };
+  try {
+    if (pollingPossible(input, workflowId)) {
+      const pending = candidates.filter(run => run.envelope.startAt !== undefined && !run.envelope.dryRun);
+      if (pending.length > 0) input.pendingRechecks.set(workflowId, { candidates: pending, cause });
+      return { restored: false, errors: [] };
+    }
+    input.pendingRechecks.delete(workflowId);
+    return { restored: input.lifecycle.restoreColdPreflightRechecks(candidates, workflowId), errors: [] };
+  } catch (restorationError) { return { restored: false, errors: [restorationError] }; }
+}
+
+function publishLaunchTimeout(input: DemandInput, error: unknown, workflowId: string): readonly unknown[] {
+  if (!(error instanceof WorkerLaunchTimeoutRefusal) || input.signal.aborted) return [];
+  try { if (!pollingPossible(input, workflowId)) recordWorkerLaunchTimeout(input, runnableRuns(input, workflowId), error); }
+  catch (publicationError) { return [publicationError]; }
+  return [];
+}
+
+function rethrowLaunch(error: unknown, failures: readonly unknown[]): never {
+  if (failures.length > 0) throw new AggregateError([error, ...failures], error instanceof Error ? error.message : String(error), { cause: error });
+  throw error;
+}
+
+async function prepareColdCapacity(input: DemandInput, workflowId: string, runnable: readonly RunRecord[]): Promise<void> {
   try { await input.preflight(); }
   catch (error) {
-    if (error instanceof WorkerLaunchTimeoutRefusal && !running(input, workflowId)) {
-      recordWorkerLaunchTimeout(input, runnableRuns(input, workflowId), error);
-    }
-    throw error;
+    const failures = publishLaunchTimeout(input, error, workflowId);
+    if (!(error instanceof WorkerLaunchTimeoutRefusal || error instanceof WorkerControlRefusal && error.cause instanceof PreflightAdmissionRefusal)) throw error;
+    const { restored, errors } = restoreRechecks(input, runnable, workflowId, error);
+    if (restored) throw parkedStartupError(failures.length ? new AggregateError([error, ...failures], error.message, { cause: error }) : error);
+    rethrowLaunch(error, [...failures, ...errors]);
   }
+}
+
+function hasQueuedCheck(input: DemandInput, runs: readonly RunRecord[]): boolean {
+  return runs.some(run => run.envelope.startAt !== undefined
+    && input.database.authority.writeIntents.listByRun(run.envelope.runId).some(intent => intent.status === "parked" && intent.recheck !== undefined));
+}
+
+function retainChecks(input: DemandInput, workflowId: string, runs: readonly RunRecord[], error: unknown) {
+  const candidates = runs.filter(run => !run.envelope.dryRun && run.envelope.startAt !== undefined && hasQueuedCheck(input, [run]));
+  if (candidates.length === 0 || input.signal.aborted) return false;
+  if (pollingPossible(input, workflowId)) input.pendingRechecks.set(workflowId, { candidates, cause: error ?? input.pendingRechecks.get(workflowId)?.cause });
+  return true;
 }
 
 async function ensureRunning(input: DemandInput, workflowId: string): Promise<void> {
   input.pool.wakeForWork(workflowId);
   let capacity = available(input, workflowId);
-  if (capacity.shortfall > 0 && capacity.stopped.length > 0 && capacity.open > 0) {
-    await prepareColdCapacity(input, workflowId);
+  if (Math.min(capacity.shortfall, capacity.stopped.length, capacity.open) > 0) {
+    await prepareColdCapacity(input, workflowId, capacity.runnable);
     capacity = available(input, workflowId);
   }
   const members = capacity.stopped.slice(0, Math.min(capacity.shortfall, Math.max(0, capacity.open)));
   const deferred = members.length < capacity.shortfall && members.length < capacity.stopped.length + capacity.closing;
   if (deferred) input.waiting.add(workflowId); else input.waiting.delete(workflowId);
-  const outcomes = await Promise.allSettled(members.map(slot => input.ensure(workerPoolMember(slot))));
-  if (deferred || capacity.shortfall === 0 || running(input, workflowId)) return;
-  const failed = outcomes.find(result => result.status === "rejected");
-  if (failed !== undefined) throw failed.reason;
-  if (capacity.held[0] !== undefined) throw new WorkerPoolError(capacity.held[0]);
-  const refusal = setupRefusal(input, workflowId);
-  if (refusal !== undefined) throw new WorkerSetupRefusedError(refusal);
-  throw new WorkerControlRefusal("worker-start-failed");
+  const failed = await input.pool.startMembers(workflowId, hasQueuedCheck(input, capacity.runnable), input.signal,
+    () => members.map(slot => input.ensure(workerPoolMember(slot))));
+  const check = retainChecks(input, workflowId, capacity.runnable, failed?.reason);
+  if (pollingPossible(input, workflowId, false)) return;
+  if (deferred && (!check || failed === undefined && members.length === 0)) return;
+  if (capacity.shortfall === 0 && failed === undefined && !check) return;
+  refuseCapacity(input, workflowId, capacity, failed);
+}
+function refuseCapacity(input: DemandInput, workflowId: string, capacity: ReturnType<typeof available>, failed: PromiseRejectedResult | undefined): never {
+  if (failed !== undefined) refuseStart(input, workflowId, capacity.runnable, failed.reason);
+  try {
+    if (capacity.held[0] !== undefined) throw new WorkerPoolError(capacity.held[0]);
+    const refusal = setupRefusal(input, workflowId);
+    if (refusal !== undefined) throw new WorkerSetupRefusedError(refusal);
+    throw new WorkerControlRefusal("worker-start-failed");
+  } catch (error) { refuseStart(input, workflowId, capacity.runnable, error); }
+}
+function refuseStart(input: DemandInput, workflowId: string, candidates: readonly RunRecord[], error: unknown): never {
+  const { restored, errors } = restoreRechecks(input, candidates, workflowId, error);
+  if (!restored) rethrowLaunch(error, errors);
+  throw parkedStartupError(error);
 }
 
 function releaseSignInHold(input: DemandInput, view: WorkerMemberView): readonly string[] {
@@ -153,9 +204,20 @@ function releaseSignInHold(input: DemandInput, view: WorkerMemberView): readonly
   return cancelSignInHeldRuns(input, runnableRuns(input, workflowId), { workerId, code: exit.failureCode, at: exit.at });
 }
 
-export function createWorkerDemand(input: DemandInput) {
+export function createWorkerDemand(options: Omit<DemandInput, "pendingRechecks">) {
+  const input: DemandInput = { ...options, pendingRechecks: new Map() };
   return {
-    running: (workflowId: string) => running(input, workflowId),
+    hasQueuedCheck: (workflowId: string) => hasQueuedCheck(input, runnableRuns(input, workflowId)),
+    settleRechecks: (workflowId: string, exit: WorkerMemberView["exit"]) => {
+      input.pool.recordExit(workflowId, exit);
+      const pending = input.pendingRechecks.get(workflowId);
+      if (pending === undefined) return;
+      const cause = settledWorkerCause(exit, pending.cause);
+      const { restored, errors } = restoreRechecks(input, pending.candidates, workflowId, cause);
+      if (restored) throw parkedStartupError(cause ?? new WorkerPoolError("WORKER_EXITED"));
+      if (errors.length > 0) throw errors[0];
+    },
+    running: (workflowId: string) => pollingPossible(input, workflowId, false),
     setupRefusal: (workflowId: string) => setupRefusal(input, workflowId),
     settleCrash: (view: WorkerMemberView, respawn: (view: WorkerMemberView) => void) => {
       if (claimFailure(view) === undefined) respawn(view); else releaseSignInHold(input, view);
@@ -165,7 +227,8 @@ export function createWorkerDemand(input: DemandInput) {
     queuedWorkflows: (workflowIds: readonly string[]) => input.database.withAuthorityReadSnapshot(() => {
       const authority = input.database.authority;
       const runs = authority.runs.listNonTerminal();
-      return workflowIds.filter(workflowId => runs.some(run => isRunnable(authority, run, workflowId)));
+      const answered = cancelledAnswerWorkflows(authority, input.clock.now().toISOString());
+      return workflowIds.filter(workflowId => answered.includes(workflowId) || runs.some(run => isRunnable(authority, run, workflowId)));
     }),
     nextRosterSize: (workflowId: string) => {
       const { size, shortfall, stopped, held, closing } = available(input, workflowId);

@@ -13,6 +13,7 @@ export {
   ASSISTANT_CHAT_TTL_MS,
   ASSISTANT_HISTORY_BODY_MAX_BYTES,
   ASSISTANT_HISTORY_METADATA_MAX_UNITS,
+  ASSISTANT_INPUT_ITEMS_MAX,
   ASSISTANT_M1_READ_RETRY_FAILURES,
   ASSISTANT_MAX_TOOLS,
   ASSISTANT_MESSAGES_MAX,
@@ -52,6 +53,9 @@ export {
   AssistantM1RespondEnvelopeSchema,
   type AssistantM1Settlement,
   AssistantM1SettlementSchema,
+  type AssistantProposalMark,
+  type AssistantProposalPlan,
+  AssistantProposalMarkSchema,
   type AssistantMessageRecord,
   AssistantMessageRecordSchema,
   type AssistantPlanStepState,
@@ -95,7 +99,10 @@ export {
 export {
   ASSISTANT_START_ROWS_MAX,
   AssistantProposalOperationSchema,
+  type AssistantProposalFact,
   type AssistantProposalOptions,
+  type AssistantProposalStep,
+  AssistantProposalStepSchema,
   type AssistantProposalRecord,
   AssistantProposalRecordSchema,
   type AssistantProposalRow,
@@ -113,6 +120,7 @@ export {
 } from "./assistant/proposals.js";
 export {
   ASSISTANT_TURN_QUEUE_MAX,
+  ASSISTANT_WORKSHEET_ROWS_MAX,
   type AssistantAcceptedTurn,
   AssistantAcceptedTurnSchema,
   type AssistantApprovalMode,
@@ -120,11 +128,14 @@ export {
   AssistantDeliverySchema,
   type AssistantM1Request,
   AssistantM1RequestSchema,
+  type AssistantScreen,
   type AssistantTurnOperation,
   type AssistantTurnOperationResult,
   AssistantTurnOperationResultSchema,
   AssistantTurnOperationSchema,
   type AssistantTurnQueue,
   AssistantTurnQueueSchema,
+  type AssistantWorksheetScope,
+  AssistantWorksheetScopeSchema,
 } from "./assistant/edits.js";
 export { ASSISTANT_FAILURES, type AssistantFailureCode } from "./assistant/vocabulary.js";

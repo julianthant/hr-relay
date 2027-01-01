@@ -116,6 +116,7 @@ export interface TransactionEntryIdentity<
   readonly commit: Commit;
   readonly dryRun: "stop-after-prepare" | "unsupported";
   readonly probePolicy: "always" | "retries-and-recovery-only";
+  readonly onAbsence?: "stay-parked";
   readonly probeToFenceMaxMs: number;
   readonly retryBeforeFence?: RetryPolicy;
 }
@@ -183,6 +184,7 @@ export interface TransactionEntry<Id extends string, Output> extends WorkflowEnt
   readonly label?: string;
   readonly dryRun: "stop-after-prepare" | "unsupported";
   readonly probePolicy: "always" | "retries-and-recovery-only";
+  readonly onAbsence?: "stay-parked";
   readonly probeToFenceMaxMs: number;
   readonly retryBeforeFence?: RetryPolicy;
   readonly previewBind?: (scope: unknown) => DryRunBinding | undefined;

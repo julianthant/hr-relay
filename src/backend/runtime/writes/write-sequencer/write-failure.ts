@@ -1,10 +1,23 @@
 import { z } from "zod";
+import type { AnyCommitTaskContract } from "../../../../models/task/task-contract.js";
 import type { RunRecord } from "../../../../models/run/record.js";
 import { retainedRunProtectedBindings, valueFreeProtectedData } from "../../../../models/write-safety/protected-input.js";
 import { sanitizeDebugText } from "../../../../rules/redaction/redaction.js";
 import { canonicalJsonStringify } from "../../../../rules/validation/canonical-json.js";
 import { deriveWriteAuthorityReason, type WriteAuthorityReason, type WriteAuthorityReasonCode, type WriteIntentRecord } from "../../../../rules/write-safety/write-safety.js";
 import type { WriteIntentParkCode } from "../../../storage/sqlite/write-commit-contracts.js";
+
+export function requireMatchingProof(
+  { commitContract, commitInput }: Readonly<{ commitContract: AnyCommitTaskContract; commitInput: unknown }>,
+  proof: unknown,
+  intent?: WriteIntentRecord,
+): void {
+  const matches = commitContract.writeSafety.matchesRetainedProof;
+  if (matches === undefined) return;
+  if ((intent !== undefined && intent.taskId !== commitContract.id) || Reflect.apply(matches, undefined, [commitInput, proof]) !== true) {
+    throw new Error(`${commitContract.id} retained proof does not match the current request`);
+  }
+}
 
 export function authorityExceptionDetail(error: unknown): string {
   const lines: string[] = [];
@@ -45,7 +58,6 @@ export function authorityReason(
   return deriveWriteAuthorityReason(code, kind, safeDetail);
 }
 
-/** Internal: a post-fence failure that must durably park before resurfacing. */
 export class PostFenceWriteFailure extends Error {
   readonly writeIntentId: string;
   readonly generation: number;
@@ -108,7 +120,6 @@ type CommitSettlement =
 export function postFenceTaskFailure(
   input: FencedFailureInput, detail: string, reasonCode: WriteAuthorityReasonCode, cause: unknown,
 ): PostFenceWriteFailure {
-  // The click may or may not have fired: post-fence uncertainty parks.
   return new PostFenceWriteFailure({
     writeIntentId: input.intent.writeIntentId,
     generation: input.intent.generation,

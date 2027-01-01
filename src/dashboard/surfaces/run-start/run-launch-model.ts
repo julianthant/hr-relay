@@ -1,3 +1,4 @@
+import { useDashboardReadOnlyReason } from "../../state/client-context-model.js";
 import { LAUNCH_CLEARED, useViewNavigation, useViewState } from "../../app/navigation/view-route-model.js";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { StartCommandRequestSchema, CommandIdentityConflictError, type DashboardCommandRequest, type BulkRunCommandOutcome, type CommandResult } from "../../../rules/commands/commands.js";
@@ -8,8 +9,7 @@ import { RerunValuesSnapshotSchema, type RerunValuesSnapshot } from "../../../mo
 import { StartPlanRequestSchema, StartPlanWireSchema, type StartPlanRequest } from "../../../models/dashboard/start-plan.js";
 import type { DashboardClient } from "../../client/index.js";
 import { launchPlanIdentityMismatch, previewPlan } from "./run-launch-plan-check.js";
-import { verifyRunLaunchReadback } from "./run-launch-readback.js";
-import type { LaunchVerificationPlan } from "./run-launch-recovery.js";
+import { verifyRunLaunchReadback, type LaunchVerificationPlan } from "./run-launch-readback.js";
 import { START_DOOR_ABSENCE } from "./run-start-model.js";
 import type { RunStartWorkflow } from "./run-start.js";
 import type { WorkflowBootstrapPrimitive } from "../shell/shell-model.js";
@@ -17,9 +17,10 @@ import { RUN_START_DOOR_ID, restoreDashboardTakeoverFocus } from "../../app/dash
 import type { RerunValuesRequestSchema } from "../../../models/dashboard/rerun-values.js";
 import type { z } from "zod";
 export type RerunLaunchSource = z.infer<typeof RerunValuesRequestSchema> & { readonly label?: string; readonly traceId?: string };
+type RerunApproval = { source: RerunLaunchSource; authority: object | undefined; origin: ReturnType<typeof useViewNavigation> };
 type RerunDraft = { source: RerunLaunchSource; text: string; authority: object | undefined };
 
-function sameRerun(left: RerunLaunchSource | undefined, right: RerunLaunchSource | undefined): boolean {
+export function sameRerun(left: RerunLaunchSource | undefined, right: RerunLaunchSource | undefined): boolean {
   return left !== undefined && left.runId === right?.runId && left.expectedVersion === right.expectedVersion;
 }
 
@@ -27,11 +28,19 @@ function draftTextFor(draft: RerunDraft | undefined, source: RerunLaunchSource |
   return draft?.authority === authority && sameRerun(draft?.source, source) ? draft?.text : undefined;
 }
 
-export function useRunLaunch(initialOpen: boolean, mainRegionId: string, authority?: object) {
+function keepsApproval(approval: RerunApproval, navigation: RerunApproval["origin"], authority: object | undefined, allowed: boolean): boolean {
+  if (!allowed || approval.authority !== authority) return false;
+  if (navigation === approval.origin) return true;
+  return navigation?.start === true && sameRerun(approval.source, navigation.view.launchRerun);
+}
+
+export function useRunLaunch(initialOpen: boolean, mainRegionId: string, authority?: object, settingsOpen = false) {
   const navigation = useViewNavigation();
   const [localOpen, setLocalOpen] = useState(initialOpen);
   const open = navigation?.start ?? localOpen;
-  const [oneClick, setOneClick] = useState<RerunLaunchSource>();
+  const allowOneClick = useDashboardReadOnlyReason() === undefined && !settingsOpen;
+  const [oneClick, setOneClick] = useState<RerunApproval>();
+  if (oneClick !== undefined && !keepsApproval(oneClick, navigation, authority, allowOneClick)) setOneClick(undefined);
   const routeSetStart = navigation?.setStart;
   const routeUpdate = navigation?.update;
   const setOpen = useCallback((next: boolean) => {
@@ -52,15 +61,18 @@ export function useRunLaunch(initialOpen: boolean, mainRegionId: string, authori
   }, []);
   const openStart = useCallback(() => {
     launcher.current = null;
+    setOneClick(undefined);
     setRerunSource(undefined);
     setOpen(true);
   }, [setOpen, setRerunSource]);
   const openRerun = useCallback((source: RerunLaunchSource, text?: string, inOneClick = false) => {
     rememberLauncher();
-    setOneClick(inOneClick ? source : undefined);
+    setOneClick(allowOneClick && inOneClick ? { source, authority, origin: navigation } : undefined);
     setRerunDraft(text === undefined ? undefined : { source, text, authority });
-    setRerunSource(source); setOpen(true);
-  }, [rememberLauncher, setOpen, setRerunSource, authority]);
+    if (navigation?.view.launchStage !== undefined) navigation.update({ launchStage: undefined }, "replace");
+    setRerunSource(source);
+    setOpen(true);
+  }, [rememberLauncher, setOpen, setRerunSource, authority, allowOneClick, navigation]);
   const closeFocus = useCallback((event: Event) => {
     event.preventDefault();
     if (!mounted.current) return;
@@ -68,7 +80,7 @@ export function useRunLaunch(initialOpen: boolean, mainRegionId: string, authori
     else restoreDashboardTakeoverFocus(document, RUN_START_DOOR_ID, mainRegionId);
   }, [mainRegionId]);
   const rerunInputText = draftTextFor(rerunDraft, rerunSource, authority);
-  const rerunInOneClick = open && sameRerun(oneClick, rerunSource);
+  const rerunInOneClick = allowOneClick && open && sameRerun(oneClick?.source, rerunSource);
   return { open, setOpen, openStart, rerunInOneClick, openRerun, rerunSource, rerunInputText, closeFocus, rememberLauncher };
 }
 
@@ -77,8 +89,8 @@ export function launchWorkflows(workflows: readonly WorkflowBootstrapPrimitive[]
     role: entry.role, icon: entry.icon, code: entry.code, ...(entry.start.summary === undefined ? {} : { summary: entry.start.summary }),
     enqueue: entry.start.enqueue, version: entry.start.version, steps: entry.start.steps,
     ...(entry.start.rows === undefined ? {} : { rows: entry.start.rows }),
-    spreadsheetIntake: entry.start.spreadsheetIntake,
     ...(entry.start.uploadRun === undefined ? {} : { uploadRun: entry.start.uploadRun }),
+    ...(entry.start.launchModes.state === "live" ? {} : { launchHold: entry.start.launchModes }),
     requiredWorkbookFields: entry.start.requiredWorkbookFields,
     workbookReference: entry.start.workbookReference,
     workbookCheck: entry.start.workbookCheck,
@@ -171,7 +183,7 @@ export function createRunLaunchService(client: Pick<DashboardClient, "rerunValue
   });
 }
 
-export function runLaunchAppliedToast(input: Readonly<{ label: string; count?: number; rerun: boolean }>) {
-  return { tone: "success" as const, title: input.count === undefined ? "Run submission confirmed" : input.rerun ? "Rerun queued" : "Run started",
-    description: input.count === undefined || input.rerun ? input.label : `${String(input.count)} ${input.label} ${input.count === 1 ? "run" : "runs"} created.` };
+export function runLaunchAppliedToast({ count, rerun }: Readonly<{ count: number; rerun: boolean }>) {
+  if (rerun) return { tone: "success" as const, title: "Rerun queued" };
+  return { tone: "success" as const, title: count === 1 ? "Run started" : `${String(count)} runs started` };
 }

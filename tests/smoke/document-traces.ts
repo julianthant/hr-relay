@@ -1,6 +1,9 @@
+import { checkRepairLayout, watchListTop } from "../support/helpers/dashboard/smoke/review-layout.js";
 import { SEEDED_NOW } from "../support/helpers/dashboard/served-fixtures/seeded-bff.js";
 import { seededRequestOver, startScriptedRun } from "../support/helpers/dashboard/served-fixtures/seeded-scripted-executor.js";
 import { CRM_DOC_DOWNLOAD_SCRIPT, crmDocEmail, EMERGENCY_CONTACT_SCRIPT, I9_CHECK_START_SCRIPT, PERSON_LOOKUP_SCRIPT } from "../support/helpers/dashboard/served-fixtures/scripted-workflows.js";
+import { EC_PEOPLE } from "../support/helpers/dashboard/served-fixtures/scripted-pdf-workflows.js";
+import type { Locator } from "@playwright/test";
 import { readdirSync } from "node:fs";
 import { join } from "node:path";
 import { RunDetailWireSchema } from "../../src/models/dashboard/run-detail.js";
@@ -77,26 +80,107 @@ async function startEmergencyContact(seeded: SeededServer, failures: TraceFixtur
   failures.allow(SEEDED_PREFERENCE_WRITE, "Choosing a workflow saves a preference; the seeded backend wires no settings executor.");
   const submission = await seeded.scripted.submission(EMERGENCY_CONTACT_SCRIPT, people);
   const runId = await startScriptedRun(request, SEEDED_NOW, people, { reference: seeded.scripted.ocrRosterReference(), script: EMERGENCY_CONTACT_SCRIPT, submission });
-  return { request, runId };
+  return runId;
 }
 
-async function releaseEmergencyContact(seeded: SeededServer, request: ReturnType<typeof seededRequestOver>, runId: string) {
+const CONTACT_ADDRESS = { "Address 1": "123 Example Street", "Address 2": "Unit 4", City: "Example City", State: "CA", "Postal code": "90001", Country: "United States" } as const;
+
+async function reviewContact(review: Locator, position: number, eid: string) {
+  const record = review.getByRole("region", { name: `Record ${String(position)}`, exact: true });
+  const enter = async (input: Locator, value: string) => {
+    await input.fill(value);
+    await expect(input).toHaveValue(value);
+  };
+  await expect(record.locator("[data-ocr-review-heading]"), `Record ${String(position)} belongs to ${eid}`).toHaveText(EC_PEOPLE[eid]);
+  await enter(record.getByRole("textbox", { name: "Employee ID (EID)", exact: true }), eid);
+  const address = record.getByRole("group", { name: "Reviewed contact address", exact: true });
+  const mode = address.getByRole("combobox", { name: "Contact address mode", exact: true });
+  await mode.click();
+  await review.page().getByRole("option", { name: "Separate contact address", exact: true }).click();
+  await expect(mode).toHaveAttribute("data-value", "explicit");
+  for (const [label, value] of Object.entries(CONTACT_ADDRESS)) await enter(address.getByRole("textbox", { name: label, exact: true }), value);
+}
+
+async function openRecords({ dashboard, page }: Pick<TraceFixtures, "dashboard" | "page">, count: number) {
+  await dashboard.runPanel.getByRole("button", { name: "More actions", exact: true }).click();
+  await page.getByRole("menuitem", { name: `Records (${String(count)})`, exact: true }).click();
+  return page.getByRole("dialog", { name: /^Review records/u });
+}
+
+async function approveContacts({ dashboard, page }: Pick<TraceFixtures, "dashboard" | "page">, people: readonly string[]) {
+  const review = await openRecords({ dashboard, page }, people.length);
+  const approve = review.getByRole("button", { name: "Approve records", exact: true });
+  await expect(approve, "an unreviewed contact cannot be approved").toBeDisabled();
+  for (const [index, eid] of people.entries()) await reviewContact(review, index + 1, eid);
+  await expect(review.getByText(`${String(people.length)} selected for approval`, { exact: true })).toBeVisible();
+  await expect(approve, "every reviewed contact is saved and can be approved").toBeEnabled();
+  await approve.click();
+  await expect(review.getByText("Approved", { exact: true })).toHaveCount(people.length);
+  await page.keyboard.press("Escape");
+  await expect(review).toHaveCount(0);
+}
+
+async function parkAtReview(seeded: SeededServer, runId: string) {
   const parked = await seeded.scripted.drive(runId);
   let position = parked.position;
   while (position.at === "step") position = await parked.advance();
   expect(position).toMatchObject({ at: "settled", outcome: { state: "parked-gate", gateId: "approve-records" } });
-  expect(await request("/api/v1/commands", seeded.scripted.ocrApproval(runId))).toMatchObject({ state: "applied" });
+}
+
+async function releaseEmergencyContact({ dashboard, seeded, page }: Pick<TraceFixtures, "dashboard" | "seeded" | "page">, runId: string, people: readonly string[]) {
+  await parkAtReview(seeded, runId);
+  await approveContacts({ dashboard, page }, people);
   return seeded.scripted.drive(runId);
+}
+
+export async function repairContactAddress({ dashboard, seeded, page, failures }: TraceFixtures) {
+  await dashboard.open();
+  await dashboard.openWorkflow("Emergency Contact");
+  const runId = await startEmergencyContact(seeded, failures, "10800000,10800001");
+  await expect(page.locator(`[data-demo-row-id="${runId}"]`)).toBeVisible();
+  await dashboard.openRun(runId);
+  await parkAtReview(seeded, runId);
+  const review = await openRecords({ dashboard, page }, 2);
+  const record = review.getByRole("region", { name: "Record 1", exact: true });
+  const address = record.getByRole("group", { name: "Reviewed contact address", exact: true });
+  const street = address.getByRole("textbox", { name: "Address 1", exact: true });
+  await expect(review.locator('section[aria-label="OCR records"]:first-child')).toBeVisible();
+  const second = review.getByRole("region", { name: "Record 2", exact: true });
+  const include = second.getByRole("group", { name: "Record selection" }).getByRole("checkbox");
+  await include.hover();
+  const checkTop = await watchListTop(review);
+  await include.uncheck();
+  await expect(include).toBeEnabled();
+  const states = review.getByText(/^(?:Selected|Not selected)$/u);
+  await address.getByRole("combobox", { name: "Contact address mode", exact: true }).click();
+  await page.getByRole("option", { name: "Separate contact address", exact: true }).click();
+  await record.getByRole("group", { name: "Emergency Information", exact: true }).getByRole("textbox", { name: "Street Address", exact: true }).fill("9 Sample Road");
+  await street.fill("123 Example Street");
+  await expect(states, "each record shows its selection while the repair waits").toHaveCount(2);
+  await checkRepairLayout(review, street, states);
+  await checkTop();
+  await page.setViewportSize({ width: 512, height: 420 });
+  const checkSmallTop = await watchListTop(review);
+  await street.press("s");
+  await expect(states).toHaveCount(2);
+  await checkRepairLayout(review, street, states);
+  const other = second.locator('input[name="contact.name"]');
+  await other.fill("Taylor Example");
+  await review.getByRole("button", { name: "Discard changes", exact: true }).click();
+  await expect(include).toBeEnabled();
+  await expect(other).toHaveValue("Taylor Example");
+  await checkSmallTop();
+  expect(seeded.scripted.writes()).toHaveLength(0);
 }
 
 export async function saveContacts({ dashboard, seeded, page, failures }: TraceFixtures) {
   await dashboard.open();
   await dashboard.openWorkflow("Emergency Contact");
-  const { request, runId } = await startEmergencyContact(seeded, failures, "10800000,10800001");
+  const runId = await startEmergencyContact(seeded, failures, "10800000,10800001");
   const row = page.locator(`[data-demo-row-id="${runId}"]`);
   await expect(row).toBeVisible();
   await dashboard.openRun(runId);
-  const run = await releaseEmergencyContact(seeded, request, runId);
+  const run = await releaseEmergencyContact({ dashboard, seeded, page }, runId, ["10800000", "10800001"]);
   expect(seeded.scripted.writes()).toHaveLength(0);
   const trail: string[] = [];
   let position = run.position;
@@ -108,7 +192,7 @@ export async function saveContacts({ dashboard, seeded, page, failures }: TraceF
   expect(trail).toEqual(Array.from({ length: 2 }, () => ["read-contacts", "contact-preview", "contact-preview", "contact-preview"]).flat());
   expect(position).toMatchObject({ at: "settled", outcome: { state: "done", runId } });
   await expect(row).toContainText("Done");
-  await expect(row).toContainText("2/2");
+  await expect(row).toContainText("2 of 2 done");
   const writes = seeded.scripted.writes();
   expect(writes.map(write => write.eid).sort()).toEqual(["10800000", "10800001"]);
   expect(new Set(writes.map(write => write.runId)).size).toBe(2);
@@ -121,13 +205,15 @@ export async function saveContacts({ dashboard, seeded, page, failures }: TraceF
 export async function failContact({ dashboard, seeded, page, failures }: TraceFixtures) {
   await dashboard.open();
   await dashboard.openWorkflow("Emergency Contact");
-  const { request, runId } = await startEmergencyContact(seeded, failures, "10800000");
+  const runId = await startEmergencyContact(seeded, failures, "10800000");
   const row = page.locator(`[data-demo-row-id="${runId}"]`);
   await expect(row).toBeVisible();
-  const run = await releaseEmergencyContact(seeded, request, runId);
+  await dashboard.openRun(runId);
+  const run = await releaseEmergencyContact({ dashboard, seeded, page }, runId, ["10800000"]);
   expect(run.position).toEqual({ at: "step", nodeId: "read-contacts" });
   expect(await run.fail()).toMatchObject({ at: "settled" });
-  await expect(row).toContainText("0/1");
+  await expect(row.locator('[data-queue-mark="failed"]')).toBeVisible();
+  await expect(row).toContainText("1 of 1 ended");
   await expect(row).toContainText("Failed");
   expect(seeded.scripted.writes()).toHaveLength(0);
 }
@@ -135,18 +221,19 @@ export async function failContact({ dashboard, seeded, page, failures }: TraceFi
 export async function parkContactSave({ dashboard, seeded, page, failures }: TraceFixtures) {
   await dashboard.open();
   await dashboard.openWorkflow("Emergency Contact");
-  const { request, runId } = await startEmergencyContact(seeded, failures, "10800000");
+  const runId = await startEmergencyContact(seeded, failures, "10800000");
   const row = page.locator(`[data-demo-row-id="${runId}"]`);
   await expect(row).toBeVisible();
   await dashboard.openRun(runId);
-  const run = await releaseEmergencyContact(seeded, request, runId);
+  const run = await releaseEmergencyContact({ dashboard, seeded, page }, runId, ["10800000"]);
   expect(await run.advance()).toEqual({ at: "step", nodeId: "contact-preview" });
   let parked = await run.parkWrite();
   while (parked.at === "step") parked = await run.advance();
   if (parked.at !== "settled" || parked.outcome.state !== "parked-write") throw new Error(`the Save did not park the run: ${JSON.stringify(parked)}`);
   expect(seeded.scripted.writes()).toEqual([{ runId: parked.outcome.runId, nodeId: "contact-preview", eid: "10800000" }]);
   await dashboard.reloadRun(runId);
-  await expect(page.locator(`[data-demo-row-id="${runId}"]`)).toContainText("0/1");
+  await expect(page.locator(`[data-demo-row-id="${runId}"]`)).toContainText("Write parked");
+  await expect(page.locator(`[data-demo-row-id="${runId}"]`)).toContainText("0 of 1 done");
   expect(seeded.scripted.writes()).toHaveLength(1);
 }
 

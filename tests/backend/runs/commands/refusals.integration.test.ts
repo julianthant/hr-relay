@@ -29,7 +29,10 @@ describe("canonical trust linkage", () => {
 afterEach(_afterEachFixture0);
 
   it("keeps independent retry receipts and notification replay, then refuses deleted live doors", async () => {
-    const f = await fixture(); const source = f.fail(f.create(10), 11); const id = source.envelope.runId;
+    const f = await fixture();
+    const source = f.fail(f.createRead(10), 11);
+    const id = source.envelope.runId;
+    assert.equal(source.envelope.dryRun, false);
     const sourceReceipt = canonicalJsonStringify(f.receipts.ensureReceipt(id));
     const notifications = inbox(f);
     const failedEvent = (runId: string) => {
@@ -47,6 +50,7 @@ afterEach(_afterEachFixture0);
     const retryReceipt = f.receipts.ensureReceipt(retry.envelope.runId);
     assert.notEqual(retryReceipt.receiptId, f.receipts.ensureReceipt(id).receiptId);
     assert.equal(retryReceipt.attempt, source.envelope.attempt + 1);
+    assert.equal(retry.envelope.dryRun, false);
     assert.equal(canonicalJsonStringify(f.receipts.ensureReceipt(id)), sourceReceipt);
     await notifications.publish(failedEvent(retry.envelope.runId));
     assert.equal(notifications.list("local-operator").length, 2);
@@ -68,7 +72,6 @@ afterEach(_afterEachFixture0);
 
 {
 
-/** C completion contract: projection fixtures still carry a valid terminal settlement. */
 function runRecordOf(input: Parameters<typeof runRecordBase_m1>[0]) {
   const lifecycle = RunLifecycleSchema.parse(input.lifecycle ?? {state:"queued"});
   if (lifecycle.state !== "terminal" || !["done","failed"].includes(lifecycle.outcome)) return runRecordBase_m1(input);
@@ -104,8 +107,6 @@ afterEach(_afterEachFixture0);
   it("degrades the log projection on an unfoldable event and rebuilds while Queue keeps serving", async () => {
     const w = await world({ collectRebuilds: true });
     queuedEventOf(w, { seed: 1 });
-    // A claim for a run with no run.queued cannot fold; apply must not throw
-    // into the emitting path.
     w.projection.apply({
       t: "run.claimed", ts: w.clock.now().toISOString(), workflow: "person-lookup", pid: 4242,
       runId: uuidOf(60), attempt: 1, traceId: traceOf(60), spanPath: traceOf(60),

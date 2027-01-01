@@ -3,6 +3,7 @@ import assert from "node:assert/strict";
 import { readdirSync,readFileSync,statSync } from "node:fs";
 import { relative,resolve } from "node:path";
 import { describe,it } from "vitest";
+import { dsLayer } from "../../../../src/dashboard/ds/theme/tokens.js";
 
 const DASHBOARD = resolve(import.meta.dirname, "../../../../src/dashboard");
 const TOKENS_CSS = resolve(DASHBOARD, "ds/theme/tokens.css");
@@ -46,6 +47,16 @@ describe("dashboard design tokens", () => {
       for (const match of css.matchAll(/(?<![\w.])\d+\.\d+px/gu)) fractional.push(`${relative(DASHBOARD, file)}: ${match[0]}`);
     }
     assert.deepEqual(fractional, []);
+  });
+
+  it("stacks the assistant panel, the rail, the assistant button and then the drawers", () => {
+    const css = readFileSync(TOKENS_CSS, "utf8");
+    const layerOf = (name: string) => Number(new RegExp(`--ds-layer-${name}:\\s*(\\d+);`, "u").exec(css)?.[1]);
+    const drawer = Number(dsLayer.drawer.replace("z-", ""));
+    assert.equal(drawer, 30);
+    assert.ok(layerOf("assistant") < layerOf("rail"));
+    assert.ok(layerOf("rail") < layerOf("launcher"));
+    assert.ok(layerOf("launcher") < drawer);
   });
 
   it("holds the approved sidebar width and group label", () => {

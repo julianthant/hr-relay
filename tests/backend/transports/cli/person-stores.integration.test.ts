@@ -18,7 +18,7 @@ import { ConfigSnapshotRecordSchema } from "../../../../src/models/config/snapsh
 import { initialSettingsFileRecord } from "../../../../src/models/config/settings.js";
 import { manualClock } from "../../../../src/rules/time/clock.js";
 import { fixtureDescriptor } from "../../../support/fixtures/descriptor-fixtures.js";
-import { NO_INTAKE_PROJECTIONS, UNSTORED_CONFIG_IDENTITY, UNWIRED_INTAKE_PARSER } from "../../../support/fixtures/intake-kernel-seams.js";
+import { UNSTORED_CONFIG_IDENTITY } from "../../../support/fixtures/intake-kernel-seams.js";
 import { appliedRunIds } from "../../../support/fixtures/operator-command-fixtures.js";
 import { ledgerCommitFixture } from "../../../support/fixtures/ledger-projection-fixtures.js";
 import { CONFIG_SNAPSHOT, NOW, UUID_1 } from "../../../support/fixtures/phase1c-contract-fixtures.js";
@@ -84,11 +84,12 @@ function seedRunWithoutRoot(person: RuntimeAdmission, path: string, claim: boole
     const ids = sequentialIdFactory("c"), active = database.authority.runtimeConfig.get();
     assert.ok(active);
     const descriptors = { resolve: (workflow: string) => workflow === fixtureDescriptor.id ? fixtureDescriptor : undefined };
-    const lifecycle = new RunRecordService({ database, clock, ids: sequentialIdFactory("a"), publishQueued: () => undefined });
+    const lifecycle = new RunRecordService({ database, clock, ids: sequentialIdFactory("a"),
+      resolveDescriptor: descriptors.resolve, publishQueued: () => undefined });
     const unused = () => { throw new Error("unrequested runtime effect"); };
     const kernel = createCommandKernel({ authority: database, lifecycle, clock, ids, appVersion: "0.1.0", descriptors,
-      writeResolution: { recheck: unused, resolveAbsent: unused }, configIdentity: UNSTORED_CONFIG_IDENTITY, intakeParser: UNWIRED_INTAKE_PARSER,
-      intakeProjections: NO_INTAKE_PROJECTIONS, workerRuntime: { pool: unusedWorkerPool(unused) } });
+      writeResolution: { recheck: unused, resolveAbsent: unused }, configIdentity: UNSTORED_CONFIG_IDENTITY,
+      workerRuntime: { pool: unusedWorkerPool(unused) } });
     const planner = createStartPlanService({ authority: database, authorityRead: database, descriptors, clock, ids: sequentialIdFactory("b"),
       planTtlMs: 600000, configFingerprint: active.configFingerprint, configSnapshotId: active.configSnapshotId, plannedBy: "local-operator" });
     const plan = planner.plan({ workflowId: fixtureDescriptor.id, submissions: [{ eid: "10812345", mode: "write" }], dryRun: true,

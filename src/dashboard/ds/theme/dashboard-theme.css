@@ -1,44 +1,63 @@
-/* Canonical semantic palette shared by Tailwind and dashboard DS aliases. */
 :root, [data-demo-theme="light"] {
-  --ui-canvas: #f9f9f9;
-  --ui-panel: #fdfdfd;
-  --ui-table: #f6f6f6;
-  --ui-field: #ffffff;
-  --ui-hover: #efefef;
-  --ui-stroke: #e6e6e6;
-  --ui-stroke-control: #8a8a8a;
+  --ui-canvas: #f5f5f7;
+  --ui-panel: #ffffff;
+  --ui-raised: #ffffff;
+  --ui-fill: #efeff2;
+  --ui-selected: #e6e6ea;
+  --ui-stroke: #e1e1e5;
+  --ui-stroke-control: #86868c;
   --ui-primary: #1b1b1b;
-  --ui-secondary: #555555;
-  --ui-muted: #666666;
+  --ui-secondary: #4d4d52;
+  --ui-muted: #66666b;
   --ui-info: #245d9e;
   --ui-positive: #16764a;
   --ui-warning: #865609;
   --ui-danger: #ab3232;
+  --ui-on-color: #ffffff;
+  --ui-knob: #ffffff;
+  --ui-tint: 10%;
+  --ui-shadow: rgb(0 0 0 / 0.14);
+  --ui-scrim: rgb(0 0 0 / 0.4);
 }
 
 [data-demo-theme="dark"] {
   --ui-canvas: #0f0f11;
   --ui-panel: #18181b;
-  --ui-table: #1f1f23;
-  --ui-field: #1f1f23;
-  --ui-hover: #222226;
-  --ui-stroke: #26262a;
-  --ui-stroke-control: #6e6e76;
+  --ui-raised: #212125;
+  --ui-fill: #212125;
+  --ui-selected: #2a2a2f;
+  --ui-stroke: #2a2a2f;
+  --ui-stroke-control: #74747d;
   --ui-primary: #e3e4e6;
-  --ui-secondary: #9d9ea2;
-  --ui-muted: #95959b;
+  --ui-secondary: #bcbcc2;
+  --ui-muted: #9c9ca3;
   --ui-info: #9dc4ff;
   --ui-positive: #63d9a2;
   --ui-warning: #f0bd61;
   --ui-danger: #f18d8d;
+  --ui-on-color: #0f0f11;
+  --ui-knob: #e3e4e6;
+  --ui-tint: 14%;
+  --ui-shadow: rgb(0 0 0 / 0.45);
+  --ui-scrim: rgb(0 0 0 / 0.6);
+}
+
+[data-demo-theme="dark"] :is(.ds-elev-2, .ds-elev-3, .ds-menu-surface, .ds-tooltip, .hub-assistant-menu) {
+  --ui-panel: #212125;
+  --ui-fill: #2a2a2f;
+  --ui-selected: #333339;
+  --ui-stroke: #333339;
 }
 
 @theme inline {
   --color-ui-canvas: var(--ui-canvas);
   --color-ui-panel: var(--ui-panel);
-  --color-ui-table: var(--ui-table);
-  --color-ui-field: var(--ui-field);
-  --color-ui-hover: var(--ui-hover);
+  --color-ui-raised: var(--ui-raised);
+  --color-ui-fill: var(--ui-fill);
+  --color-ui-selected: var(--ui-selected);
+  --color-ui-table: var(--ui-panel);
+  --color-ui-field: var(--ui-fill);
+  --color-ui-hover: var(--ui-fill);
   --color-ui-stroke: var(--ui-stroke);
   --color-ui-stroke-control: var(--ui-stroke-control);
   --color-ui-primary: var(--ui-primary);
@@ -50,7 +69,6 @@
   --color-ui-danger: var(--ui-danger);
 
   --font-ui: -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
-  --font-data: "SFMono-Regular", Consolas, "Liberation Mono", monospace;
   --text-caption: 0.6875rem;
   --text-caption--line-height: 1rem;
   --text-body: 0.75rem;
@@ -72,15 +90,4 @@
   --spacing-log-time: 5rem;
   --spacing-log-label: 8rem;
   --container-log-capture: 28.75rem;
-}
-
-/* Existing DS controls inherit the new palette only inside migrated surfaces. */
-.ui-theme-scope {
-  --ds-fg: var(--ui-primary);
-  --ds-fg-secondary: var(--ui-secondary);
-  --ds-fg-muted: var(--ui-muted);
-  --ds-border: var(--ui-stroke);
-  --ds-border-subtle: var(--ui-stroke);
-  --ds-surface-1: var(--ui-panel);
-  --ds-surface-2: var(--ui-table);
 }

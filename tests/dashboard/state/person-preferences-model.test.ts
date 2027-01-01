@@ -8,6 +8,7 @@ import type { SettingsOverride } from "../../../src/models/config/schema.js";
 import { CommandExecutor, type CommandExecutionScope } from "../../../src/dashboard/app/commands/command-executor.js";
 import { createDashboardClient, createRowStore, type RowStoreWriter } from "../../../src/dashboard/client/index.js";
 import type { SubscriptionState } from "../../../src/dashboard/client/subscriptions/subscription.js";
+import { READ_ONLY_REASONS } from "../../../src/dashboard/state/dashboard-access-model.js";
 import { LOADING } from "../../../src/dashboard/state/async-resource.js";
 import { settingsReadResource } from "../../../src/dashboard/state/settings-read-model.js";
 import { canonicalJsonStringify } from "../../../src/rules/validation/canonical-json.js";
@@ -53,9 +54,11 @@ function world() {
     if (streamed) { const saved = people.get(id) ?? { settings: {}, revision: 1 }; stream.rows.apply([{ model: "settings", key: "editable", value: { state: "available", value: fixtureSettingsDocument(saved.settings, saved.revision) } }]); }
     const binding = () => ({ scope, executor, authority: { epoch, now: () => FIXTURE_BOOTSTRAP.serverClock.now,
       ...(streamed ? { dayState: { request: scope.dayRequest, day: LOADING, ...stream, queueRowRevision: () => undefined, subscribeQueueRows: () => () => undefined, subscribePublications: () => () => undefined, refresh: () => undefined } } : {}) } });
-    const close = owner.connect(client, binding(), binding);
+    const onConflict = vi.fn();
+    const close = owner.connect(client, binding(), binding, onConflict);
     const editor = settingsReadResource<EditableSettingsWire>(client, epoch, canonicalJsonStringify([scope.actorId, epoch.bootstrap.descriptorHash]), "editor");
-    return { owner, close, stream, editor, unresolved: () => executor.retainedAttempts().some(attempt => attempt.state === "pending" || attempt.outcome?.kind === "uncertain") };
+    return { owner, close, stream, editor, conflicts: () => onConflict.mock.calls.length,
+      unresolved: () => executor.retainedAttempts().some(attempt => attempt.state === "pending" || attempt.outcome?.kind === "uncertain") };
   }
   return { select, people, writes: () => writes, read: (value: typeof readOverride) => { readOverride = value; }, write: (value: typeof writeOverride) => { writeOverride = value; } };
 }
@@ -81,6 +84,12 @@ it("isolates A/B, restores saved settings after renderer restart and keeps signe
   assert.equal(await signedOut.change({ "preferences.theme": { set: "light" } }), false);
   assert.equal(w.writes(), 2);
 });
+it("stays loading and refuses changes while the environment is still being read", () => {
+  const { state, readOnlyReason } = createPersonPreferences("loading").snapshot();
+  assert.equal(state, "loading");
+  assert.equal(readOnlyReason, READ_ONLY_REASONS.loading);
+});
+
 it("ignores late A reads after A to B to A, with no reused renderer cache", async () => {
   const w = world(); const pending = Promise.withResolvers<ReturnType<typeof fixtureSettingsDocument>>();
   w.read(() => pending.promise); const a = w.select("A"); a.close(); a.owner.clear();
@@ -104,7 +113,7 @@ it("cannot publish an in-flight A save into B and settles an unknown outcome by 
   assert.equal(await again.owner.change({ "preferences.animations": { set: false } }), false);
   assert.equal(again.owner.snapshot().state, "ready", "the served value settles it; the control is enabled again");
   assert.equal(again.owner.snapshot().value.animations, NEUTRAL_PERSON_PREFERENCES.animations, "the previous value is back");
-  assert.equal(again.owner.snapshot().problem, "Settings weren't saved. The previous value is back.");
+  assert.equal(again.owner.snapshot().problem, "Settings not saved");
   assert.equal(w.writes(), 1); assert.equal(unknown.writes(), 1, "a lost reply is read back, never resent");
   unknown.write(undefined); await again.owner.change({ "preferences.animations": { set: false } });
   assert.equal(unknown.writes(), 2, "the read-back freed the lock: the next change reaches Relay"); again.close();
@@ -136,6 +145,26 @@ it("stores the send shortcut per person and serves it back after a renderer rest
   assert.equal(restarted.owner.snapshot().value.sendShortcut, "mod-enter"); restarted.close();
 });
 
+it("keeps the newer window document when an earlier preference readback finishes", async () => {
+  const w = world();
+  const a = w.select("A");
+  await ready(a.owner);
+  const reply = Promise.withResolvers<ReturnType<typeof fixtureSettingsDocument>>();
+  const started = Promise.withResolvers<void>();
+  w.read(() => {
+    started.resolve();
+    return reply.promise;
+  });
+  const saving = a.owner.change({ "preferences.animations": { set: false } });
+  await started.promise;
+  a.editor.accept(fixtureSettingsDocument({ preferences: { animations: true } }, 3));
+  reply.resolve(fixtureSettingsDocument({ preferences: { animations: false } }, 2));
+  await saving;
+  assert.equal(a.owner.snapshot().value.animations, true);
+  assert.equal(a.editor.snapshot().value?.revision, 3);
+  a.close();
+});
+
 it("ends a save unresolved at once when the stream stops while it waits for its row", async () => {
   const w = world(); const a = w.select("A", true); await ready(a.owner);
   const saving = a.owner.change({ "preferences.animations": { set: false } });
@@ -146,7 +175,7 @@ it("ends a save unresolved at once when the stream stops while it waits for its 
   assert.equal(await saving, false);
   assert.equal(a.owner.snapshot().state, "ready");
   assert.equal(a.owner.snapshot().value.animations, NEUTRAL_PERSON_PREFERENCES.animations);
-  assert.equal(a.owner.snapshot().problem, "Settings weren't saved. The previous value is back.");
+  assert.equal(a.owner.snapshot().problem, "Could not confirm the save");
   assert.equal(a.unresolved(), false, "the next change is not locked out"); a.close();
 });
 it("frees the lock of a save whose stream was replaced, even after its connection closed", async () => {
@@ -207,4 +236,46 @@ it("cancels a stalled settings read before trying to recover a lost preference s
     assert.equal(aborts, 1);
     assert.equal(w.writes(), 1);
   } finally { vi.useRealTimers(); selected.close(); }
+});
+
+
+it("keeps only sample workflow selection local and refuses other preference writes", async () => {
+  const owner = createPersonPreferences("sample");
+  assert.equal(await owner.change({ "preferences.selectedWorkflowId": { set: "separations" } }), true);
+  assert.equal(owner.snapshot().value.selectedWorkflowId, "separations");
+  assert.equal(await owner.change({ "preferences.assistantFullAccess": { set: true } }), false);
+  assert.equal(await owner.change({ "preferences.sendShortcut": { set: "mod-enter" } }), false);
+  assert.equal(owner.snapshot().value.assistantFullAccess, NEUTRAL_PERSON_PREFERENCES.assistantFullAccess);
+  assert.equal(owner.snapshot().value.sendShortcut, NEUTRAL_PERSON_PREFERENCES.sendShortcut);
+  assert.equal(owner.snapshot().readOnlyReason, "Sample dashboard is read-only.");
+});
+
+async function editLostToNewerRow(animations: boolean) {
+  const w = world();
+  const a = w.select("A", true);
+  await ready(a.owner);
+  const first = a.owner.change({ "preferences.animations": { set: false } });
+  const second = a.owner.change({ "preferences.sendShortcut": { set: "enter" } });
+  await vi.waitFor(() => assert.equal(w.people.get("A")?.revision, 2));
+  const row = fixtureSettingsDocument({ preferences: { animations, sendShortcut: "mod-enter" } }, 3);
+  a.stream.rows.apply([{ model: "settings", key: "editable", value: { state: "available", value: row } }]);
+  await first;
+  assert.equal(await second, false);
+  assert.equal(w.writes(), 1);
+  assert.equal(a.conflicts(), 1, "the rejected edit is reported once");
+  return a;
+}
+
+it("keeps a competing preference while another save waits for its row", async () => {
+  const a = await editLostToNewerRow(false);
+  assert.equal(a.owner.snapshot().value.sendShortcut, "mod-enter");
+  assert.equal(a.owner.snapshot().problem, undefined, "a settled rejection leaves no standing problem");
+  a.close();
+});
+
+it("keeps the standing problem of a failed save when the edit queued behind it is rejected", async () => {
+  const a = await editLostToNewerRow(true);
+  assert.equal(a.owner.snapshot().value.animations, true);
+  assert.equal(a.owner.snapshot().problem, "Settings not saved");
+  a.close();
 });

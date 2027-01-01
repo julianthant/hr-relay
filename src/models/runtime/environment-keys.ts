@@ -27,7 +27,7 @@ const SINGULAR_PROVIDER_MODEL_ENVIRONMENT_KEYS = [
 
 const TEST_ONLY_ENVIRONMENT_KEYS = [
   "TZ", "NODE_OPTIONS", "RELAY_TEST_KEYCHAIN", "RELAY_TEST_NATIVE", "RELAY_TEST_TIME_SCALE", "RELAY_TEST_PROCESS_IMPORT",
-  "FLEET_RESULT_FILE", "FLEET_RERUN_FILES", "PR_BODY",
+  "CI", "INTEGRATION_RUN", "RUNNER_TEMP", "PR_BODY",
   "TMPDIR", "TMP", "TEMP", "KEEP_TEST_TMP",
 ] as const;
 
@@ -50,7 +50,7 @@ const INERT_RETIRED_ENVIRONMENT_KEYS = [
 
 export const RETIRED_ENVIRONMENT_KEYS = deepFreeze([...MIGRATED_SETTINGS_ENVIRONMENT_KEYS]);
 
-const DOCUMENTED_ENVIRONMENT_KEYS: ReadonlySet<string> = new Set(["FLEET_RESULT_FILE", "FLEET_RERUN_FILES", "PR_BODY"]);
+const DOCUMENTED_ENVIRONMENT_KEYS: ReadonlySet<string> = new Set(["INTEGRATION_RUN", "RUNNER_TEMP", "PR_BODY"]);
 const TEST_ONLY_ENVIRONMENT_OWNERS = {
   PR_BODY: ["tests/architecture/tooling/exception-growth.test.ts"],
   NODE_OPTIONS: ["tests/support/duo-ceremony-setup.ts", "tests/support/helpers/credential-keychain-fake.ts"],
@@ -58,8 +58,9 @@ const TEST_ONLY_ENVIRONMENT_OWNERS = {
   RELAY_TEST_NATIVE: ["vitest.config.ts", "tests/architecture/tooling/guard-manifest.test.ts"],
   RELAY_TEST_TIME_SCALE: ["tests/support/time-scale.ts"],
   RELAY_TEST_PROCESS_IMPORT: ["tests/support/compiled-process.ts", "tests/support/compiled-process-setup.ts"],
-  FLEET_RESULT_FILE: ["scripts/test/pc.ts"],
-  FLEET_RERUN_FILES: ["scripts/test/pc.ts"],
+  CI: ["scripts/bench/speed-profile.ts"],
+  INTEGRATION_RUN: ["scripts/test/affected-tests.ts"],
+  RUNNER_TEMP: ["scripts/test/affected-tests.ts"],
   TMPDIR: [
     "tests/support/private-temp-setup.ts",
     "tests/backend/app/composition/dashboard/compose.public-profile-shell.integration.test.ts",

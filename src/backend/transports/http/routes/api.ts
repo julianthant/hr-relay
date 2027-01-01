@@ -52,13 +52,14 @@ function requestErrors(debugEvents: DebugEventEmitter): Parameters<DashboardApp[
         const debugReportFailed = c.req.method === "POST" && c.req.path === "/api/v1/debug/errors";
         const readCode = genericReadFailure(c.req.method, body.code, disconnected) ? ReadLaneReadError.causeCode(error) : undefined;
         const rowCode = debugReportFailed ? debugReportRowCode : requestRowCode;
+        const detail = ReadLaneReadError.causeDetail(error);
         afterRequestOutcome(c.req.raw, async correlationId => {
-          await Promise.all(causes.map(cause => {
+          await Promise.all(causes.map((cause, index) => {
             const reportCause = cause.token !== undefined && debugReportCauseTokens.has(cause.token) ? cause.token : cause.reason;
             const reason = debugReportFailed ? reportCause : "request-cause";
             return debugEvents.emit({ category: "http", phase: "failed", correlationId, area: "request", reason,
               ...(debugReportFailed ? { method: "POST", route: "/api/v1/debug/errors" } : {}),
-              ...(disconnected ? {} : { status }), code: readCode ?? rowCode(cause), message: cause.name, stack: cause.stack });
+              ...(disconnected ? {} : { status }), code: readCode ?? rowCode(cause), message: index > 0 || detail === undefined ? cause.name : `${cause.name}; ${detail}`, stack: cause.stack });
           }));
         });
       } catch {

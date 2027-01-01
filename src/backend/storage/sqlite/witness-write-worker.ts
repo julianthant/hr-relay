@@ -1,5 +1,6 @@
 import { join } from "node:path";
 import { z } from "zod";
+import { serializeTokenedErrorCauses } from "../../../models/failures/error-origins.js";
 import { useCopySigninFixtureWorkspace } from "../../app/config/runtime-isolation.js";
 import { isBackendEntrypoint } from "../../app/host/backend-entry.js";
 import { RuntimeAdmission } from "../admission/admission.js";
@@ -25,6 +26,7 @@ async function writeOnce(admission: RuntimeAdmission, write: Write) {
   const request = new Promise<unknown>(resolve => process.once("message", resolve));
   await reply({ kind: "ready", binding: admission.profileBinding });
   const payload = await request;
+  if (z.strictObject({ kind: z.literal("cancel") }).safeParse(payload).success) return;
   return database.withAuthorityTransaction(repos => {
     const generation = database.getMeta().authorityGeneration;
     write(repos, payload);
@@ -35,19 +37,30 @@ async function writeOnce(admission: RuntimeAdmission, write: Write) {
 async function serve(write: Write) {
   const [port, fixture] = z.tuple([z.coerce.number().int().positive(), z.literal("fixture").optional()]).parse(process.argv.slice(2));
   const lifetime = await receiveRuntimeLifetimeLock(port, () => process.exit(1));
+  const permission = new Promise<unknown>(resolve => process.once("message", resolve));
+  await reply({ kind: "request-admission" });
+  const grant = z.strictObject({ kind: z.literal("admit"), profileId: z.uuid() }).parse(await permission);
   if (fixture) useCopySigninFixtureWorkspace(lifetime.workspace);
   const machine = RuntimeAdmission.issue.acquireWorker(lifetime.workspace, lifetime);
   try {
     const { activeProfileId } = machine.readProfileRegistry();
     if (activeProfileId === null) throw new Error("witness-write-profile-required");
+    if (activeProfileId !== grant.profileId) throw new Error("witness-write-owner-mismatch");
     const admission = machine.profiles.admitProfile(activeProfileId);
     try { return await writeOnce(admission, write); }
     finally { admission.release(); }
   } finally { machine.release(); }
 }
 
+export function causeTokens(error: unknown): string[] {
+  return serializeTokenedErrorCauses(error).map(({ name, code, reason, token }) => token
+    ?? (reason === "cause-unavailable" ? `cause-${(code === "INTERNAL_FAILURE" ? name : code).toLowerCase().replaceAll("_", "-")}` : reason));
+}
+
 export function runWitnessWriteWorker(write: Write) {
-  void serve(write).then(generation => reply({ kind: "settled", generation })).then(() => process.exit(0), () => process.exit(1));
+  const refuse = () => process.exit(1);
+  void serve(write).then(generation => generation === undefined ? undefined : reply({ kind: "settled", generation }))
+    .then(() => process.exit(0), (error: unknown) => reply({ kind: "failed", causes: causeTokens(error) }).then(refuse, refuse));
 }
 
 if (isBackendEntrypoint(import.meta.url)) {

@@ -11,7 +11,7 @@ Installation admission owns the active storage roots. None of these authorities 
 | Wall time, monotonic elapsed time, local dates, and fiscal years | `src/rules/time/clock.ts` |
 | Configuration grammar and defaults | `src/models/config/schema.ts` |
 | Route keys, endpoint schemas and path fields | `src/models/config/config-fields.ts` |
-| Settings membership and source classification | `src/models/config/catalog.ts` |
+| Settings membership and source classification | `src/models/config/catalog-rows.ts` defines the rows. `src/models/config/catalog.ts` validates them. |
 | Settings resolution, provenance, and fingerprint | `src/backend/app/config/resolve.ts` |
 | Filesystem defaults | `src/backend/app/config/runtime-paths.ts` |
 | Saved settings, command and audit authentication | `src/backend/storage/sqlite/settings-storage.ts` |
@@ -226,13 +226,42 @@ mismatch, not a requirement on every ordinary save.
 
 ### Assistant model choice
 
-On development and staging copies, **Settings › ChatGPT › Assistant access** switches the next
-Assistant turn and OCR operation between Subscription and API key. At startup the dashboard reads `OPENAI_API_KEY` from the
-operator's `openai-api-key.env` under `~/.config/relay/`. The file must have mode `600`.
+On development and staging copies, **Settings › General › Assistant › Connection** switches the next
+Assistant turn and OCR operation between Subscription and API key. `OPENAI_API_KEY` in the
+operator's `openai-api-key.env` under `~/.config/relay/` is the key's only home. The file must have mode `600`.
 Each restart selects API key when the file contains a usable key and Subscription otherwise.
 The choice stays in dashboard process memory. A copy worker reads the current choice over its
 parent IPC channel and reads the key file locally when it needs the API key. The key stays in
 the process using it. Production uses the ChatGPT account service.
+
+`POST /api/v1/settings/chatgpt-account/assistant-key` saves, replaces or removes the key. It is
+write-only: replies carry the current choice, whether a usable key exists and whether the key file is refused, never
+the key, a part of it or a hash. A save trims both ends and refuses text with white space inside
+without a request to OpenAI. It then lists the models with the new key. A refused key (`CHATGPT_KEY_REFUSED`) and a check without
+an answer (`CHATGPT_KEY_UNCHECKED`) keep the earlier key. `CHATGPT_KEY_UNSAVED` means that the change was not
+confirmed. The earlier key stays when the write fails before the rename. When the folder sync or the readback
+fails after it, the file already holds the change. A body that is not JSON or is over 8 KiB gets status 400.
+
+`apiKeyProblem: "CHATGPT_KEY_FILE_REFUSED"` in the choice means that Relay cannot use the key file or its folder, so it
+never looks like a missing key. A linked or unsafe folder gives this code even when it holds no key file. A save then
+stops before the new key is checked. Removing works when the file is the operator's own regular file with one name,
+whatever its mode. Other lines move to a new file with mode `600`. A failed removal leaves the old file and its mode as
+they were, so Relay still refuses that key. The reply is then `CHATGPT_KEY_NOT_REMOVED`, and the operator deletes the key
+in `~/.config/relay/openai-api-key.env` by hand or repairs the folder.
+
+The file is replaced in one rename and keeps its other lines. The key line keeps its `export` and loses a comment
+after the key. A save stops when another copy changed the key during
+the check. When two copies write at the same moment, the last rename wins. A crash before the rename can leave the
+new key in a hidden draft with mode `600` beside the file, and the next save or removal deletes it. A key that runs
+over more than one line, and a file with bare carriage returns, are refused and stay unchanged, because an edit could
+leave a part of the key behind. Linked files, linked folders and other owners are
+refused, and a file with wider permissions can only have its key removed. A new folder gets mode `700`. An existing folder is accepted unless others can write to it.
+Saving selects API key and removing selects Subscription.
+
+The dashboard and its workers read the file at the start of each turn and OCR operation, so a change needs
+no restart and reaches every running copy. Work already running finishes with the key it started with. A copy using
+the API key moves to Subscription when the key is removed elsewhere, and refuses new work when the
+file exists but cannot be trusted.
 
 The `assistant_model_preference` singleton is separate from Settings, grants and account
 credentials. Its repository authenticates the current row against command/audit history. Only a
@@ -373,14 +402,14 @@ retired command/write/value identities, retires every removed value ID, and appe
 receipt. The scoped writer computes the authenticated conversion before publishing it. Its canonical
 replacement uses the existing authenticated revision CAS, exact stage custody
 and readback. Current schema-5 records are authenticated without another backup or mutation.
-Startup settles pending onboarding before converting ready profiles. A stopped exclusive capture
+Startup settles recorded legacy Finish operations before converting ready profiles. A stopped exclusive capture
 binds an explicit Finish to its exact operation, authenticated credential files, native identities and
 runtime lifetime. Finish publication rechecks that opaque proof, its original registration receipt,
-Duo evidence and verifier custody; it consumes the operation before conversion adds a receipt.
-Early storage initialization settles only explicit Finish operations. Other pending drafts and their
-owned browser roots remain for ordinary onboarding recovery, which retains its missing-root and
-owned-cleanup refusals. Stopped repair of a READY peer may coexist with another profile's pending
-sign-up; it retains registration, session-generation and maintenance-operation checks, and grants
+Duo evidence and key custody; it consumes the operation before conversion adds a receipt.
+Other pending drafts and their owned browser roots remain for application startup recovery before
+the dashboard listener binds. Recovery retains its missing-root and owned-cleanup refusals.
+Stopped repair of a READY peer may coexist with another profile's pending sign-up. It retains
+registration, session-generation and maintenance-operation checks, and grants
 no ordinary runtime access. Startup defers profile activation until conversion completes. Ordinary
 publication and credential reads remain current-format only.
 
@@ -393,7 +422,7 @@ does the controller acquire a new backed settings-conversion admission. UNKNOWN 
 operation pending and the original credentials unchanged.
 Startup attempts boot-observed logout settlement before that conversion, using the same native
 process, browser, source and SQL proofs. Busy settlement remains pending. Live shared dashboard
-continuation performs no credential conversion; a current-format profile can sign in immediately
+continuation performs no credential conversion; a current-format profile can open immediately
 after settlement. A schema-4 credential reader instead requests a restart for stopped conversion.
 An ordinary conversion failure refuses only its profile for the current runtime lifetime and retains
 its cause for local diagnostics. Successful stopped conversion clears that refusal; uncertain source
@@ -401,7 +430,60 @@ closure still stops startup and retains its owners.
 Ordinary readers accept only the current schema. Stopped conversion and flat-source inspection own
 the previous grammar; retained value-free receipts keep the catalog used by their original write.
 
-Registry document 5 binds immutable installation ID and safe revision, and each row stores its timekeeper initials apart from its timekeeper name. Control 7 binds logical registry digest/revision/epoch and operation membership; marker 10 selects the current tuple and external browser-root registry. Startup under stopped exclusive custody upgrades document 3 at marker 8 forward once, seeding each row's timekeeper initials from the letters of its timekeeper name; its control intent `registry-initials-upgrade.json` lets a stop at any step finish the same upgrade, and the conversion refuses while a publication, restore journal, control upgrade or account deletion is pending. Document 4 at marker 9 then upgrades to document 5 at marker 10 the same way (intent `security-key-only-upgrade.json`): stored sign-up and re-enrol operations drop their Touch ID attempts and ceremony mechanism fields, each completion drops its Touch ID receipt, and an open operation still holding a live Touch ID attempt refuses with `security-key-upgrade-touch-attempt-in-flight`. General persisted inode/device continuity and recertification are absent. Byte-identical closed replacement keeps logical ownership; a fresh open validates the current file. Exact operation sources, stages and open descriptors retain physical checks.
+Registry document 6 binds immutable installation ID and safe revision, and each row stores its timekeeper initials apart from its timekeeper name. Control 7 binds logical registry digest/revision/epoch and operation membership; marker 11 selects the current tuple and external browser-root registry. Startup under stopped exclusive custody upgrades document 3 at marker 8 forward once, seeding each row's timekeeper initials from the letters of its timekeeper name; its control intent `registry-initials-upgrade.json` lets a stop at any step finish the same upgrade, and the conversion refuses while a publication, restore journal, control upgrade or account deletion is pending. Document 4 at marker 9 then upgrades to document 5 at marker 10 the same way (intent `security-key-only-upgrade.json`): stored sign-up and re-enrol operations drop their Touch ID attempts and ceremony mechanism fields, each completion drops its Touch ID receipt, and an open operation still holding a live Touch ID attempt refuses with `security-key-upgrade-touch-attempt-in-flight`. General persisted inode/device continuity and recertification are absent. Byte-identical closed replacement keeps logical ownership; a fresh open validates the current file. Exact operation sources, stages and open descriptors retain physical checks.
+
+Stopped control admission converts document 5 at marker 10 before opening the workspace.
+It checks the registry and operation digests, installation, revision, generation and verifier
+membership. More than one ready person refuses with the count. Before publishing a registered
+installation's conversion, stopped maintenance verifies a credential-free SQL authority backup
+for each registered person against the bound source database's identity, generation and content
+fingerprint. It checks that the state and artifact roots remain the same and unused.
+The authenticated `login-removal.json` evidence binds the control source, root identities,
+verified person backup manifests and completed control archive identity. Before person backup,
+`control-upgrade-archive.ts` checks each retained operation group against its receipt, before
+files, authority manifests and exact member bytes and identities. Foreign, incomplete, changed
+or unknown entries and interrupted stages refuse. Login conversion rechecks that identity before
+journal publication, on resume and through final readback. An empty installation follows its own
+control proof, with any completed flat-start archive verified against the recorded source.
+
+Stopped admission accepts `.login-removal.stage` only when every byte matches the expected
+authenticated evidence. It refuses retained verifier stages and authenticates each profile's
+stopped-store witness with the captured seal bytes before publication and again during readback.
+Missing or changed evidence and conflicting journals stop recovery and preserve the evidence.
+When stopped login conversion allows first enrollment, it checks for an authenticated pin with a
+null current entry, a pending first enrollment for the exact store, and no replacement or upgrade.
+Any retained witness must match the pending image, and any enrollment record must name the same
+person. For that exact interrupted enrollment, conversion refuses with
+`stopped-store-witness-missing-initial-enrollment-interrupted` or
+`stopped-store-witness-stale-initial-enrollment-interrupted`, retains the original cause, and
+leaves the evidence in place. Conflicting evidence keeps its original refusal.
+Recovery accepts only a matching prefix of the planned changes. It removes local login fields
+from setup operations and registry rows, updates continuity evidence, moves the existing
+`profile-pepper` to `authority-seal-key` to preserve stopped-store seals, and removes
+`profile-verifiers.json`. Marker 11 publishes last. Verified readback precedes removal of the
+control journal. Person IDs, databases, protected credentials, native keys and Duo records stay in place.
+
+A marker-10 restore keeps its recorded document, operation inventory and original seal through
+session invalidation. Startup can capture a new restore for a registered READY person with saved
+credentials when the authority database is missing or unopenable and login conversion has yet to
+capture its backups. The finite stopped lease binds the predecessor registry, original seal,
+exact lost-store witness, canonical credential head and native browser closure. Its verified
+same-person backup must match the pinned evidence. Startup settles that restore before taking
+the conversion backup under a fresh stopped operation. A failed proof preserves the source.
+Stopped startup finishes a registry publication only when the intended
+document or operation is already on disk and the prior or published witness matches. A captured
+draft abort requires the recorded erasure evidence. A captured deletion must match the remaining
+files, credential custody, verifier change and browser closure before erasure continues.
+Competing journals stop with `profile-login-upgrade-conflicting-journals`. A new personal
+signup still in its marker-10 publication stops with `profile-login-upgrade-personal-signup-pending`.
+A workspace setup in its place stops
+with `profile-login-upgrade-publication-invalid`. A personal draft
+that still needs registration stops with `profile-login-upgrade-unfinished-draft`,
+`profile-login-upgrade-incomplete-personal-draft` or `profile-login-upgrade-registration-proof-required`.
+Keep the journal and original authority together for review. Startup cannot supply missing
+registration proof or create credentials. Marker 5 checks the digest of the entire version-1
+signup, including credential initialization, Duo continuity and any Touch ID ceremony.
+Pending setup stops with `profile-control-upgrade-operation-pending`.
 
 Browser-root registry schema 2 stores short numeric handles with complete owner bindings. Stopped startup
 runs `maintenance/browser-root-upgrade.ts` before ordinary admission. Its schema-1 forward conversion
@@ -414,13 +496,23 @@ finish under stopped custody with their original browser documents, paths and fi
 standalone conversion waits for that owner to finish. A captured automatic restore also finishes first:
 its exact stopped operation retains the original registry format, paths and browser membership proof
 through native closure and authority settlement. Its finite browser port expires with that journal;
-conversion follows settlement. New captures and ordinary readers stay current-only.
+conversion follows settlement. Ordinary readers require the current format. The startup-only
+marker-10 lost-store admission above can capture a restore with predecessor browser evidence.
 Unknown registry publication stages hold before conversion effects. Account deletion refuses retained
 browser-root archives containing that person, preserving shared verified bytes and other people.
 
-SQLite precommit proofs cover registry/verifier/control evidence, registry operations. Fixed-layout claims separately bind their exact external journal. Independent credential head and record publications retain their own authenticated writer checks and do not invalidate those registry proofs.
+SQLite precommit proofs cover registry/key/control evidence, registry operations. Fixed-layout claims separately bind their exact external journal. Independent credential head and record publications retain their own authenticated writer checks and do not invalidate those registry proofs.
 
-`storage upgrade --machine-control` uses the existing stopped three-file forward protocol. Supported settled prior tuples and bound SQL schemas 8 through 18 require genuine source inspection and durable verified credential-free SQL backup before canonical key/frame/control publication. One receipt records exact tuple backups, encrypted credential plans, source fingerprints and the verified SQL archive. Publication resumes only exact recorded source-or-published prefixes. Old credentials/key plaintext are not copied into the new archive. Old runtime readers are deleted. Unknown software Duo counter history or unsupported pending journals produce a named HOLD before mutation; no clock seed, inferred absence, key adoption or silent retirement is allowed. Completed historical artifacts remain exact preserved inventory.
+`storage upgrade --machine-control` uses the stopped three-file forward protocol. Adding `--plan`
+takes stopped inspection custody before startup layout or control conversion. A plan reports
+`current` or `planned` without taking backups or probing browsers. A pending conversion can
+require recovery instead. Applying the upgrade inspects supported settled prior tuples and bound
+SQL schemas 8 through 18 and verifies a credential-free SQL backup before canonical
+key/frame/control publication. Its receipt binds exact tuple backups, encrypted credential
+plans, source fingerprints and the verified SQL archive. Recovery accepts only exact recorded
+source-or-published prefixes. The same held operation reads back the archived receipt and
+published browser registry, registry, control and marker before reporting success. Unknown
+software Duo counter history and unsupported pending journals hold before mutation.
 
 Offline restore replaces SQLite only. It preserves current canonical head/key/generation/floors and credentials, and retains existing source/stage/suspect, settings and UNKNOWN-write proofs. Same-machine native key absence refuses. Same-person restore candidate checks bind immutable IDs, current paths, and verified manifest facts before replacement.
 
@@ -450,17 +542,19 @@ Native volume serial and 64-bit
 file IDs must agree with exact Node observations; unsafe numeric witnesses and unsupported 128-bit
 file-ID mappings refuse. Existing persisted numeric witness formats accept only exact safe-integer
 representations; capturing a higher identity refuses with `WINDOWS_PRIVATE_PATH_REFUSED` before
-persistence. Credential publication, pepper, control-upgrade and maintenance witnesses retain this
+persistence. Credential publication, authority seal key, control-upgrade and maintenance witnesses retain this
 limitation. Mixed numeric/bigint comparisons require exactly equal safe numeric witnesses.
 
 Both isolated SQLite observers import this same policy. Their source descriptors stay in the child;
 parent observations do not claim exclusive Windows source custody.
 
-`storage/maintenance/custody-availability.ts` refuses Windows backup/export, restore, backup
+On Windows, `storage/maintenance/custody-availability.ts` refuses backup/export, restore, backup
 retirement, schema/control upgrade, layout migration and ready-account deletion before their
 source capture or effects. Private-path admission does not establish custody of streams, namespace
 membership or external handles. This is the reason these maintenance boundaries share one refusal.
-Current-schema boot, ordinary reads, login/logout and unpublished signup cleanup remain available.
+Windows also refuses diagnostic cleanup when it finds a staging name. Without one, the check
+does not block current-schema boot or session settlement. Ordinary reads and unpublished signup
+cleanup remain available.
 No pending retirement, no upgrade/continuation and genuinely new layout creation are no-work cases.
 
 After the transport, selected runtime, onboarding, profile and machine all close successfully,
@@ -502,7 +596,7 @@ The seeded backend is its own composition root, `src/backend/app/bootstrap/seede
 It holds the lifetime lock and serves on loopback. An empty store serves the signed-out profile
 state. For an admitted stopped seed, the backend copies the databases and their WAL files into a
 private temporary directory. It opens the copies read-only and removes them on orderly shutdown.
-Queue, Run Detail, Notifications, Search, Calendar and Activity include the bound history archive when present.
+Queue, Run Detail, Notifications, Search, Calendar, Records and Activity include the bound history archive when present.
 The backend folds archived spans and retained timeline rows, and serves log search in its own
 process. It also serves profile state, shell bootstrap, the event stream, Preflight, Settings,
 Account, the workbook library, Explorer, the assistant, notification status and rerun values. It
@@ -563,6 +657,10 @@ launcher. The `host-programs` channel permits only those non-secret keys and the
 in `secrets.ts`. The launcher validates provided roots before locating Edge; neither key is copied
 into worker bootstrap inheritance.
 
+The environment registry limits reads of `INTEGRATION_RUN` and `RUNNER_TEMP` in TypeScript
+outside tests to `scripts/test/affected-tests.ts`. Both keys are test-only inputs to
+[CI scheduling](guards-and-tests.md#2-vitest-selection-and-commands).
+
 `config/test-data.json` owns public subject declarations and safe fixtures.
 Ignored `config/test-data.local.json` owns private canary values and private document paths.
 `src/models/config/test-data.ts`, `src/backend/app/registries/test-data.ts`, and
@@ -599,8 +697,14 @@ and disposable markers, and refuse pending removal. The runtime class stays `dev
 Each branch has its own frontend ownership file and browser session.
 
 Creation holds the development lifetime lock while copying its tracker and rebinding the
-installation and owner records. The disposable clone marker stays in place. The copy retains
-the source keychain references and the restrictions on keychain writes and Duo signing.
+installation and owner records. Before registration, the command takes the branch lifetime
+lock and checks for unfinished profile operations, account deletion and legacy credential
+conversion. Finish recovery in development before copying. The command upgrades the copied
+stores if needed, admits the copied workspace exclusively and rebases its active settings.
+The copy retains the source keychain references. During preparation the command blocks
+keychain writes and deletes, even when running as development. An attempted write prevents
+registration even if startup catches the error. A refusal removes the unpublished copy.
+The disposable clone marker continues to block Duo signing and re-enrolment.
 Preview stores, disposable workspaces and library import targets cannot overlap the branch
 directory. Repeating the command leaves the copy intact. `--remove` requires the registered
 folder's ownership marker and both branch locks. Each marker records the original ID and
@@ -645,7 +749,7 @@ the new receipt before returning.
 registered profile's setup or ready state and current session generation. `profiles.admitProfile(profileId)`
 issues setup or runtime access, `profiles.admitProfileSettlement(operationId)` binds the matching durable logout
 operation, and `profiles.admitStoppedProfile(profileId, operation)` requires the current ready profile and binds
-it to the exact live native maintenance operation. `profiles.admitStoppedProfileBackup(profileId, operation)` binds a READY saved current-format person to that operation independently of the active sign-in; it grants stopped read-only backup custody. Each validates its registration before opening
+it to the exact live native maintenance operation. `profiles.admitStoppedProfileBackup(profileId, operation)` binds a READY saved current-format person to that operation independently of the active session; it grants stopped read-only backup custody. Each validates its registration before opening
 profile paths or a database. `assertLive()` proves held custody; it does not authorize ordinary data access. SQLite
 repository reads and writes, credential metadata reads, and artifact callbacks check current readable,
 writable, or credential access. Root ordinary runtime access refuses while stopped maintenance is
@@ -655,8 +759,8 @@ drain, and restore paths retain their held custody after ordinary access is revo
 The kernel-held lifetime listener owns process exclusion. Bootstrap binds the dedicated configured
 loopback `lockPort` before installation admission and holds it through shutdown. A busy port refuses
 with `RUNTIME_ALREADY_RUNNING`, except that a starting dashboard and the quit-time backup finisher wait
-up to ten minutes while the port is busy, `.tracker/data/shutdown-backup.pending.json` exists and no
-dashboard serves on `backendPort`. Workers receive the listening handle over IPC before storage
+up to ten minutes while the port is busy, `.tracker/data/shutdown-backup.pending.json` exists without
+its `stopping` mark and no dashboard serves on `backendPort`. Workers receive the listening handle over IPC before storage
 admission. Each worker retains its copy through parent disconnect and its write-safe drain. Controller
 close waits for each owned child process's actual `close` event before closing the listener. Standalone
 and offline commands acquire the same port. Existing source-byte, closure, credential, profile-creation,
@@ -751,12 +855,16 @@ Each spreadsheet stores one current content revision, an immutable creation reco
 
 Fresh workbook storage contains one General type seed. Incomplete-profile inventory reports that row and treats only its exact initial payload as pristine, alongside either bare authority or authenticated Settings initialization. Extra or edited types and workbook masters, creations, operations or named versions remain activity that blocks withdrawal.
 
-The supported READY bound-profile upgrade sources are schemas 8 through 62, as listed in `UPGRADEABLE_AUTHORITY_SCHEMA_VERSIONS`. The existing stopped READY issuer, exact source/credential binding, backup and source-closure checks govern that upgrade. Preference writes require the operator-only command, request-local trusted profile/epoch/account/catalog preparation, exact expected revision and command/audit authentication. Same-command replay returns its authenticated historical result and never rewinds a newer preference. With the trusted producer absent the command is unavailable.
+The supported READY bound-profile upgrade sources are schemas 8 through 64, as listed in `UPGRADEABLE_AUTHORITY_SCHEMA_VERSIONS`.
+The existing stopped READY issuer, exact source/credential binding, backup and source-closure checks govern that upgrade.
+Preference writes require the operator-only command, request-local trusted profile/epoch/account/catalog preparation,
+exact expected revision and command/audit authentication.
+Same-command replay returns its authenticated historical result and never rewinds a newer preference. With the trusted producer absent the command is unavailable.
 
 Each schema bump moves the previous current version into `UPGRADEABLE_AUTHORITY_SCHEMA_VERSIONS`
 and adds its forward migration. The version-list and migration tests check that these stay aligned.
 
-`src/models/config/authority-schema-versions.ts` defines `CURRENT_AUTHORITY_SCHEMA_VERSION = 63` and
+`src/models/config/authority-schema-versions.ts` defines `CURRENT_AUTHORITY_SCHEMA_VERSION = 65` and
 `AUTHORITY_APPLICATION_ID = 1217249861`. `AuthorityDatabase` accepts only that current native layout.
 An existing database must match its application ID, `user_version`, metadata, and registered shape.
 `AuthoritySchemaVersionError` reports unsupported versions. Existing databases do not migrate during
@@ -785,6 +893,10 @@ version's promoted revision. Stores with the published schema 59 or 60 receive a
 An early layout containing `workbook_run_versions` at schema 59 or 60 fails native schema admission
 with `authority-native-schema-shape-mismatch`.
 
+Opening an imported history archive older than archive format 3 deletes its notifications whose
+publication event carries the retired `integrity-check` concern. One unreadable notice still refuses
+the whole notification list.
+
 Schema 62 deletes stored notification-health rows whose concern is `integrity-check` and
 notifications whose publication event carries that concern. Stopped upgrade and backup inspection
 validate the published predecessor records before cleanup. The dashboard health pass skips the
@@ -797,7 +909,26 @@ and leaves Open assistant unassigned where another action already uses Command-J
 
 Schema 58 admits the original write intent and confirmation publication IDs on a checkpoint that reuses a committed write. The stopped upgrade preserves existing checkpoint and receipt bytes.
 Before an upgrade from a supported split-log schema, stopped backup sealing verifies the copied log pair against the predecessor authority. Ordinary backup sealing checks the current schema.
-Stopped inspection recognizes schemas 1 through 62 and the current layout. Ordinary readers use the current layout. Stopped inspection projects the absent pre-v15 pause column as null only
+Schema 64 marks stores whose finished-step records may carry Queue facts. It changes no table and
+adds no fact to an earlier run, and it keeps an older build from opening records it cannot read.
+
+Schema 65 stores workbook payloads and retained run versions without a hidden SQLite row ID.
+Only the digest or version ID identifies a row. A repeated digest must carry identical bytes.
+The change log captures both keys on updates. Admission checks changed versions by ID and finds
+every version sharing a changed or removed digest through an index. Whole-store inspection and
+stopped upgrades still validate all retained versions and payloads. A reused payload must match
+its digest and canonical bytes. SQLite and the decoded version must agree on the digest and
+library ID, regardless of field order. New versions must name each of those fields exactly once.
+
+Isolated history normally carries workbook operation receipts only. If an archive also contains
+retained workbook tables, its schema 65 upgrade validates the payloads and versions and rebuilds
+both tables before advancing the archive header.
+
+When another connection changes the database without advancing the log, the reader checks the
+whole store. A contiguous log still permits scoped checks. If a writer bypasses capture for some
+changes and logs others between reads, the log alone cannot identify the omitted changes.
+
+Stopped inspection recognizes schemas 1 through 64 and the current layout. Ordinary readers use the current layout. Stopped inspection projects the absent pre-v15 pause column as null only
 after validating the predecessor's registered schema, including run/search/timeline/result owners.
 The native layout includes the pause scalar and its JSON-equality triggers, plus immutable OCR source uploads, review revisions and approved snapshots. The forward v18 migration adds library catalogue state, immutable named snapshots and action receipts under the same verified-backup upgrade boundary. The v19 guard checks every captured workbook reference in runs and retained start plans, including terminal runs and consumed plans, against the current derived output-schema hash. A mismatch refuses with `workbook_reference_schema_upgrade_unproved` before migration effects and preserves retained references, proofs and the source schema; it never rehashes or rebinds evidence. The v27 migration moves the assistant effort preference to light|medium|high|xhigh|max: a stored `low` becomes `light` in the preference, its commands (request digest recomputed) and their audits, with the audit and preference triggers dropped and recreated around the conversion. The v29 migration drops the empty `assistant_grants` table; a store that still holds a grant, an assistant action, or a command or audit carrying `assistantPermission` refuses the upgrade with `assistant-grant-history-unsupported` and keeps its version. The v30 migration marks every library state and recorded library action result unpinned with no manual tags, with the action-journal update trigger dropped and recreated around the conversion; stopped inspection of an earlier store reads its states as unpinned and untagged. The v31 migration adds the `authority_changes` log, the `run_references` link from JSON run ids to their source rows, their capture triggers and the indexes the scoped store check reads through; it backfills the links and rewrites no existing row. The v35 migration adds the assistant send shortcut (`preferences.sendShortcut`, `enter` by default) to every stored settings snapshot and moves settings rows, settings-initialization commands and their audits to the current settings schema, with the snapshot and audit triggers dropped and recreated around the conversion; stopped inspection of an earlier store reads its settings rows through the same conversion. The v36 migration adds a nullable `sync_json` column to `workbook_library_state` holding the last finished SharePoint sync of each entry (its link, finish time, result and failure catalog code); every existing row starts with no recorded sync, and stopped inspection of an earlier store validates no sync record.
 
@@ -833,7 +964,7 @@ actual owners are connected.
 
 Startup gives each registered person one standing for the runtime lifetime
 (`src/rules/storage/person-startup-standing.ts`): `unchecked`, `open`, or `held` at one step with the
-sign-in refusal code chosen where the hold is written. A held person's sign-in is refused with that
+refusal code chosen where the hold is written. Opening a held workspace returns that
 code and startup continues for everyone else; unproved closure and unavailable maintenance or browser
 custody stop startup instead. Empty, corrupt, unavailable, or incompatible existing authority does not
 become a replacement database. The storage doctor names a degraded authority's cause from its
@@ -866,8 +997,27 @@ SQLite transaction, then applies the required migrations. The settled record car
 and canonical plan digest.
 The record's `backup_digest` matches the backup SHA-256. A failed migration rolls back its database
 changes. For pending diagnostic stages it reclaims through `diagnostic-maintenance` and verifies
-unchanged authority generation and content fingerprint. Supported registered person schemas also
-upgrade automatically before dashboard runtime admission.
+unchanged authority generation and content fingerprint. A missing referenced publication,
+digest-only evidence or conflicting attachment keeps every stage for that digest in the retained
+count and raises the capacity warning. Cleanup can still remove unrelated orphans. When cleanup
+retains a published artifact, it verifies the stored ID, digest, byte length and media type, syncs
+the file and directory, then rechecks the file before unlinking each redundant stage.
+Shutdown, logout settlement and applied profile upgrades check for abandoned diagnostic stages
+before the strict file inventory. Shutdown waits for its own writes. Logout refuses an owned write
+that remains active after cancellation. A writer on another admission
+blocks repair without delaying a stop that has no stages. A candidate requires supported exclusive
+maintenance, an empty process lock directory and no active writers. Shutdown checks the database
+file identity and reads references from the open connection. Logout verifies the settled database
+identity and content fingerprint before cleanup and again at completion. Applied upgrades, including
+startup with a pending logout, compare the fingerprint from before the browser probe with the
+snapshot used to look up references. They check it again after inventory.
+An ordinary stage can lose both names only when it and the publication are the only two links
+to the same verified file and no reference or pin protects it. Relay removes the publication
+first and syncs the directory. If interrupted, the next cleanup can still identify the stage,
+verify that the publication is absent and check its references again before removing it.
+Upgrade plans leave the files untouched.
+
+Supported registered person schemas also upgrade automatically before dashboard runtime admission.
 `upgradeReadyProfileStorage` separately handles an already READY, saved profile bound to supported schema 8, 9, 10, 11 or 12.
 It acquires the actual machine workspace's restore admission before privately issuing a stopped
 purpose from that same exclusive machine and registered runtime claim. Issuance verifies native
@@ -906,8 +1056,21 @@ backup that cannot preserve the evidence, or corruption after the catalog and pr
 are readable holds the person with `STORAGE_AUTOMATIC_REPAIR_REFUSED` and leaves the source in place.
 
 The dashboard publishes notifications before submitting the health records as one transaction
-to a storage worker. The worker inherits the runtime listener, admits the selected profile and
-writes on its own connection. Other dashboard writes can acquire the SQLite write lock first.
+to a storage worker. The worker inherits the runtime listener and waits for permission before
+admitting the selected profile. Cancellation before permission stops the worker immediately.
+If cancellation arrives during admission, the dashboard waits for the worker to release the
+witness lock and report readiness, then sends only a cancellation. The dashboard verifies
+child closure in either case. The worker checks that the active person matches the grant.
+If the worker exits during admission, the observer keeps the failure. On the next regular
+health pass it can start one replacement only after proving that the child closed and
+the witness lock is free. It never removes a lock left behind. Under a newly acquired lock
+it checks enrollment, the authenticated witness, the absence of a pending transition and
+the live generation and schema before marking the failure proved. Only a successful health pass
+allows another recovery. A timeout, failed closure, missing proof or second consecutive
+admission exit blocks health writes and leaves shutdown uncertain.
+The error's causes carry the worker's exit code
+or signal and up to 16 bounded cause tokens from the worker, without messages, paths or record data.
+The worker writes on its own connection. Other dashboard writes can acquire the SQLite write lock first.
 The observer waits for witness settlement and worker closure before advancing its sample.
 A lost reply leaves the outcome unknown. The observer does not retry the transaction.
 
@@ -931,7 +1094,7 @@ unchanged; a failed rebuild is `STORAGE_PROFILE_PROJECTION_REPAIR_FAILED`. A rec
 parse, or a layout, invariant or foreign-key mismatch over intact SQLite, is version skew
 (`STORAGE_PROFILE_FORMAT_UNSUPPORTED`, or `STORAGE_PROFILE_NEWER_VERSION` for a newer schema) and
 never restores. A refused inspection, repair, upgrade or crash recovery holds only that person:
-their sign-in is refused with the hold's code and startup continues for everyone else. Unproved
+opening that workspace returns the hold's code and startup continues for everyone else. Unproved
 closure and unavailable maintenance or browser custody still stop startup.
 
 ### Fixed application-data startup
@@ -940,6 +1103,11 @@ Before taking the launcher lock or building, production starts through `relay.cm
 `npm run dashboard:prod` and `scripts/dev/relay-start.ts` require a clean
 [production worktree](../../scripts/release/README.md#move-production-to-its-own-checkout).
 HEAD must be detached at a dated release tag reachable from the local `origin/main` ref.
+`serve-release` also requires the approved tag, exact commit and tree, with local `origin/main`
+at that commit. It rechecks the pin across the build and generation handoff. This launch keeps
+IPC custody through the matching smoke acknowledgement. A lost verification channel before
+completion requests graceful shutdown. The [release procedure](../../scripts/release/README.md)
+owns approval and publication.
 `ProductionCheckoutError` identifies the checkout and HEAD. The check leaves stop commands,
 other profiles, the `Relay` data directory, credentials and ports unchanged.
 
@@ -1019,11 +1187,10 @@ in `storage/maintenance/isolated-library-import.ts` to seed one staging or devel
 the newest backup for the selected production person. `importIsolatedWorkbookLibrary` in the same
 module imports only the workbook library.
 
-- Sign up first. The person signs up in the isolated copy (Relay login and Duo), which issues that
-  installation's own installation and profile IDs and its own credentials. The import never creates
-  a person and never changes either identity.
+- Open the isolated dashboard first. Its blank workspace has its own installation and profile IDs.
+  The import never creates a person or changes either identity.
 - Call it from the copy's own staging or development controller with its lifetime lock held, after
-  stopping its dashboard: acquire the copy's exclusive entrypoint admission, admit the signed-up person
+  stopping its dashboard: acquire the copy's exclusive entrypoint admission, admit the workspace
   and open its `state.db` through `AuthorityDatabase.open` with that admission. Pass that admission and
   database with
   `{ source: { manifestPath, binding: { installationId, profileId } }, destination: { installationId, profileId } }`.
@@ -1146,14 +1313,14 @@ settlement is matched to the verified pre-upgrade image, with its continuation r
 in the upgrade journal. Before-image commit intent becomes prepared on the new image; an already
 committed result keeps its result and request identities. Publication resumes from the current
 verified image if startup stops between the SQL commit and operation publication. Layout continuation
-uses its exact completed activation plan and verified backup in the same way. Sign-in only authenticates a current person and never schedules an app restart or upgrade.
+uses its exact completed activation plan and verified backup in the same way. Opening a current workspace never schedules an app restart or upgrade.
 
 The migration purpose binds immutable person/installation IDs, exact source and sidecar evidence,
 canonical credential-head metadata and source fingerprints. It cannot read credentials or grant
 ordinary writes. Failed native or descriptor closure retains the actual owners and lifetime listener;
 no successor admission or automatic retry is permitted while closure remains uncertain.
 
-Fresh machine bootstrap owns the registry, verifier and installation-control evidence without a root database or selected profile. A supported pre-profile flat store starts clean through the verified startup migration below; unsupported unbound state remains refused. Normal boot never assigns a default profile. Canonical bound database metadata binds immutable installation and profile UUIDs before writable configuration or repository construction. A control-authenticated pending sign-up issues exact database-only setup; ready storage claims require canonical binding. Normal registry publication cannot add profiles: the credential owner captures exact canonical committed replay in an opaque value-free witness, and installation control revalidates its bounded document/journal/anchor evidence when publishing the ready row.
+Fresh machine bootstrap owns the registry, authority seal key and installation-control evidence without a root database or selected profile. A supported pre-profile flat store starts clean through the verified startup migration below; unsupported unbound state remains refused. An eligible dashboard state read can create one unnamed workspace under the profile lock after proving an empty registry and compatible operation custody. Creation uses the canonical credential key and an authenticated initial empty document. Publication uses the existing operation and registry journals and checks the exact initialized records before adding the workspace. The registry records workspace creation separately from a completed Duo onboarding. An interrupted creation can continue only its own recorded operation. If the blank workspace row is already published, stopped startup checks the exact registry witness, publishing operation and authenticated empty credential state before retiring the operation. Missing or changed evidence holds the operation before settings admission. A named draft or ambiguous store remains subject to its existing refusal and recovery. Canonical database metadata binds immutable installation and profile UUIDs before writable configuration or repository construction. Ready storage claims require canonical binding.
 
 Admission identity has one owner in `storage/admission/admission-identity.ts`; only the token-protected `RuntimeAdmission` constructor registers identities. Profile children depend on genuine installation custody and actual captured person/session epoch. Ordinary mutation transactions admit current selection and session epoch before BEGIN and revalidate that same owner before COMMIT. Open-database liveness checks retain cleanup and inspection custody after revocation; they do not refresh stale effect authority. Setup remains bound to its exact current Signup2 operation. Publishing Finish permits only its existing exact publication-read callback, not ordinary setup credential access. Flat runtime callers remain refused.
 
@@ -1161,15 +1328,23 @@ Fresh machine initialization creates the fixed private process-lock directory be
 
 Worker bootstrap acquires genuine machine admission, captures selection and takes exact profile-database process custody before issuing a child or opening SQLite. Protected access, worker effects and browser actions repeat current-owner checks. Unproved closure propagates retained `RUNTIME_CUSTODY_UNCERTAIN`; actual child CLOSE, not only exit or a closed browser context, controls native release.
 
-Only explicit Log out or Delete account ends a completed profile session, with one boot exception: when startup holds the selected person, boot clears the selection so that person never blocks another person's sign-in, and their next sign-in shows the hold. Failed sign-in or resume preserves the prior selection while refusing access with its failure code. Restart, crash, tab closure and cookie loss retain that selection. A new local browser resumes through the existing loopback, origin and mutation guards; an already mounted runtime is revalidated and reused. Logout revokes access for every browser.
+The dashboard opens the sole ready person on a local state read. A held person remains
+unavailable. A new browser obtains a session only through the loopback guard, and a mounted
+runtime is revalidated before reuse. Stale credentials cannot select a person. Erase Relay data
+revokes access for all browsers. Startup settles any interrupted session closure before opening the workspace.
+
+Account erasure resumes only the recorded deletion. It rechecks the registry, browser closure,
+remaining files and credential custody before advancing. Any retained stage must match the exact
+next journal state. Once erasure has advanced, recovery requires proof that the native key is
+already absent. A changed source or uncertain closure retains the deletion record.
 
 Registry publication spools each selection change through the existing local timeline log with a closed reason code, fixed caller path and old/new generations. It records the attempt before the registry write and settlement after it, without profile IDs or credential values. An unavailable log refuses the transition; a failed publication retains its existing recovery evidence.
 
-Logout retains all three canonical records and native key. The controller first blocks operator access and holds new-run admission for the active runtime generation, then cancels and awaits command and worker drainage, actual owned-child CLOSE and account closure under the current profile capability. UNKNOWN writes remain held and prevent logout. A process-local drain proof binds the original profile epoch and exact native custody snapshot; synchronous logout refuses a missing, pending or changed proof. Only then does the native database owner capture the logout source and the session publish its revoking operation and advance the epoch. A failed drain retains custody and leaves the epoch unchanged. The exact metadata prefixes normalize selection clear and cancelling state; stale epochs, another person or substituted source refuse. The controller then owns one stopped settlement operation. Its prepared→commit-intent→done evidence captures requests/time/IDs once and brackets one native SQL transaction with exact before/after images. Recovery reuses existing canonical receipts and preserves UNKNOWN fences; any third image holds. Native writer close precedes ready-row publication and operation removal. Stopped inspection copies come only from the fixed-source snapshot factory; generic copy delegation is refused. A subsequent dashboard activation issues a new runtime generation, so the previous generation's admission hold does not become an orphaned hold on fresh sign-in. No credentials are erased or restored by logout.
+Session settlement retains all three canonical records and the native key. The controller first blocks operator access and holds new-run admission for the active runtime generation, then cancels and awaits command and worker drainage, actual owned-child CLOSE and account closure under the current profile capability. UNKNOWN writes remain held and prevent settlement. A process-local drain proof binds the original profile epoch and exact native custody snapshot. The native database owner proves the logout source before Assistant revocation. Synchronous settlement refuses a missing, pending or changed proof, rechecks the source and publishes the revoking operation before advancing the epoch. A failed drain retains custody and leaves the epoch unchanged. The exact metadata prefixes normalize selection clear and cancelling state; stale epochs, another person or substituted source refuse. The controller then owns one stopped settlement operation. Its prepared→commit-intent→done evidence captures requests/time/IDs once and brackets one native SQL transaction with exact before/after images. Recovery reuses existing canonical receipts and preserves UNKNOWN fences; any third image holds. Native writer close precedes ready-row publication and operation removal. Stopped inspection copies come only from the fixed-source snapshot factory; generic copy delegation is refused. A subsequent dashboard activation issues a new runtime generation, so the previous generation's admission hold does not become an orphaned hold when the workspace reopens. Settlement alone never erases or restores credentials.
 
-Dashboard HTTP and SSE producers, timers and notification observation drain before logout revokes
+Dashboard HTTP and SSE producers, timers and notification observation drain before settlement revokes
 the profile epoch. Final subscription diagnostics finish under that original authority. Reconnecting
-subscriptions receive `PROFILE_SESSION_STALE` during the transition and after logout.
+subscriptions receive `PROFILE_SESSION_STALE` during the transition and after settlement.
 
 Cold continuation requires an immutable pending-operation/source observation captured during genuine one-shot native startup. The observation is retained by the root lifetime across maintenance leases and its verified fixed-layout transfer.
 A second composition on the same live controller cannot manufacture that fact. After new-controller closure proofs, readonly source snapshots and the same stopped settlement protocol handle exact metadata/SQL prefixes. Old ordinary handles remain revoked; stopped access grants no general epoch bypass or credential effects.
@@ -1189,34 +1364,98 @@ read-only history. Spawn attempts and unknown outcomes retain uncertainty.
 
 Automatic profile restore requires the exact workspace-bound `OfflineMaintenanceOperation` issued by the genuine root lifetime. Startup recovery issues that operation before admission and passes the same object into the exclusive installation lease. The automatic path consumes it once and retains it through validation, source IO and owned closure. Copies, foreign roots and expired operations refuse before effects. Older runtime lock artifacts produce `RUNTIME_OLD_BUILD_ARTIFACTS` without interpretation or deletion. Current credentials, native keys, counter floors and machine evidence stay outside the SQLite payload. Whole-machine rollback without an independent retained witness refuses before staging. Replay accepts only the captured prior or exact one-epoch successor registry/control pair and reuses that successor without advancing twice.
 
-Source snapshot removal, isolated binding/login-copy database close, authenticated source/control descriptors, stopped backup descriptors and actual restore/process-custody close paths are owned closure boundaries. Failed closure raises `AuthoritySourceClosureUnprovedError` from the pure `storage/source-closure.ts` and retains the exact failed resource privately for the failure lifetime. Validation failures remain ordinary when actual database and snapshot cleanup succeeds; an uncertain close never authorizes exclusive-admission release or automatic retry.
+Source snapshot removal, isolated binding and copy database closure, authenticated source/control descriptors, stopped backup descriptors and actual restore/process-custody close paths are owned closure boundaries. Failed closure raises `AuthoritySourceClosureUnprovedError` from the pure `storage/source-closure.ts` and retains the exact failed resource privately for the failure lifetime. Validation failures remain ordinary when actual database and snapshot cleanup succeeds; an uncertain close never authorizes exclusive-admission release or automatic retry.
 
 ### Account deletion
 
-The signed-out profile state reports `signUpRequired` for an empty installation. Sign-up creates a
-private draft and publishes the person only after both Duo methods and Finish are proved.
-It also reports `logoutIncomplete` while a registered profile is cancelling or a logout operation is
-unfinished, and Relay does not open the person at start until it settles. Log in continues that logout; sign-up names this next step. An existing installation opens
-Log in from a sign-up URL unless the operator chooses Sign up from the login page.
+A fresh installation opens an empty workspace on its first eligible profile state read.
+An interrupted closure blocks opening until settlement completes. Preserve unfinished setup
+evidence and report any refusal. After confirmed erasure the next eligible state read opens
+a fresh workspace. A lost reply never authorizes repeating the erasure.
 
 The confirmed `POST /api/v1/profile/delete-account` command requires the confirmation's
-`expectedProfileId` and `expectedEpoch`. The server compares both against the cookie-authenticated
+`expectedProfileId` and `expectedEpoch`. The server compares both against the session-authenticated
 selection before acquiring its transition lock, with no intervening await. A mismatch refuses before
-logout drainage, detach, backup or erasure. Pending deletion retains the original confirmed epoch for
-the same comparison on continuation. The command then uses the normal logout drain and native
-settlement. Only the completed exact-person logout can authorize deletion; ordinary logout
-continues to retain credentials. `maintenance/account-deletion.ts` owns the installation journal
-`account-deletion.json`, with exact file/directory membership, native key metadata, and prior/next
-registry, verifier and browser documents. Stopped custody and process closure precede erasure.
+draining work, detaching or erasing data. The command stops work and awaits native settlement.
+The route checks maintenance custody, retained upgrade archives and native process support
+before closing any open Duo re-enrolment. If any of these checks fails, Relay
+leaves the pending re-enrolment and its browser open. After closing re-enrolment, the route
+rechecks the session and drains work. The Assistant disconnect proves its resource closure,
+then holds credential custody while stopping the log writer and preparing any provider revocation,
+including discovery. It then rechecks native custody, session owner, confirmed epoch, protected
+registry and retained upgrade archives. A refusal before intent publication leaves an active
+Assistant connection and the session epoch intact. The `account-deletion.json` intent binds the
+installation, operation, person and confirmed epoch. Relay publishes it and starts any required
+revocation or local credential clearing without yielding. The workspace epoch advances after successful
+disconnect and account closure.
+The same checks and intent publication run when no Assistant session exists. Only that live attempt can replace the
+intent with a full erasure plan after native settlement at the next epoch. The plan captures exact
+file and directory membership, native key metadata and prior and next registry and browser
+documents. Stopped custody and process closure precede erasure.
 Unresolved or parked writes refuse before erasure, preserving their UNKNOWN/no-retry evidence.
+The refusal is `PROFILE_DELETION_SAVE_UNRESOLVED`. When no worker holds the save's run, it comes
+before Relay pauses or stops any work.
 The operation deletes the native key, the person's managed tree (including local backups, artifacts
 and browser profiles), and canonical machine credential files, then removes only that person's
-registry, verifier and browser rows. External exported files and remote Duo registrations are outside
-this local account operation. A retained installation-control upgrade backup for the person refuses
-deletion before effects; that shared verified archive is never silently edited or partially erased. An interrupted erasure blocks admission and resumes its captured
-prefix under the next startup lifetime. Changed or unknown members refuse; no deletion result is
-reported until the journal is removed. Settings General consumes the typed client command when its
-approved account surface is wired.
+registry and browser rows. External exported files and remote Duo registrations are outside
+local erasure. A retained installation-control or browser-root upgrade backup for the person
+refuses erasure during plan capture and replay, preserving the shared archive. Startup resumes
+only a published plan's exact captured prefix. Stopped recovery can retire
+an abandoned publication stage only after validating it against the current source and any
+retained intent. Changed or unknown
+members refuse.
+
+A full disk or a stop can cut a file off while Relay writes it. Startup removes a cut-off file only
+when its bytes begin exactly as this deletion writes them:
+
+| File | Startup |
+| --- | --- |
+| Intent stage without an intent | Removes it and opens the workspace |
+| Intent or plan stage beside an intent | Removes it and settles the intent |
+| Erasure progress stage | Writes it again and continues the erasure |
+| Registry publication of this deletion that changed nothing yet | Removes it and repeats the step |
+
+A complete record of another installation, person or operation refuses, and so do unexplained bytes.
+
+An intent without a plan proves that erasure did not begin. Dashboard startup settles the logout,
+then attempts the plan once. When the plan is published, startup finishes the erasure. When that
+attempt fails, the same startup withdraws the deletion. It first verifies the intent, registry row,
+workspace binding, credential head, native key and Duo file. If any of them is missing or changed,
+startup refuses with `PROFILE_ACCOUNT_DELETION_REFUSED`. A withdrawal
+removes the deletion's own unpublished stage to free its space, writes `account-deletion-notice.json`,
+returns the profile row to `ready`, removes the logout operation, clears the local Assistant sign-in and removes the intent. The notice records the decision, so a
+later start finishes an interrupted withdrawal and never returns to the deletion. Startup sends no
+provider request. Other entrypoints refuse while the intent exists.
+
+A logout that fails before it is committed can leave its database open, so the same startup cannot
+withdraw. That startup records the decision in the notice and refuses. The next startup skips the
+logout, withdraws and opens the workspace. Startup records the decision only when the logout
+operation is readable, belongs to the intent, has no settlement or a `prepared` one, and no registry
+publication is pending. Otherwise it records nothing and the logout runs again.
+
+A logout that reached `commit-intent` cannot prove that nothing was committed. While the cause of
+that failure lasts, every startup refuses. When it ends, the next startup finishes the deletion.
+
+Startup settles the deletion before it makes up a noted quit-time backup, so a deleted person leaves
+that note and a withdrawn deletion gets its backup.
+
+The intent records the Assistant disconnect as `not-needed`, `local`, `unconfirmed` or `confirmed`.
+`local` means that Relay cleared a stored sign-in that had nothing to revoke.
+Relay can clear a lapsed Assistant sign-in before a late busy check refuses deletion. It keeps
+only the resulting credential revision for retries of the held command in the same profile and
+epoch. If that revision still matches, the retry records `local` in the intent. If startup then
+withdraws the deletion, the notice asks the operator to sign back in to the Assistant.
+A replacement account changes the revision, so Relay discards the earlier reminder and records
+the replacement account's own disconnect result.
+Relay writes `unconfirmed` before it sends a revocation. The workspace shows the notice until the
+operator dismisses it with `POST /api/v1/profile/account/deletion-notice/dismiss`. A new deletion
+uses a new operation and removes the earlier notice.
+
+The command checks custody, retained archives and native process support before it stops work or
+records an intent. It then reports deletion only after journal removal. When it fails after the
+intent was recorded, its reply carries `deletionRecorded: true`. When Relay cannot read whether an
+intent exists, or the intent is gone after a failure, the reply carries `"unknown"`. Settings → Account
+issues the typed command once per confirmation.
 
 ### Private onboarding custody
 
@@ -1241,10 +1480,10 @@ Only a Playwright target-close poll failure whose worker did not close before it
 settle with context closing. Other poll failures retain their causes even if closing overtakes their
 asynchronous handlers. Closing status alone never proves closure: the context event,
 tracked pages, settled callbacks, native exclusion and profile cleanup are still required.
-An unproved setup-browser closure holds sign-up with `BROWSER_CLOSURE_UNPROVED`; reads and commands
+An unproved setup-browser closure holds setup recovery with `BROWSER_CLOSURE_UNPROVED`; reads and commands
 retain that refusal without reacquiring the held file locks. The dashboard preserves the draft and
-asks the operator to close and reopen Relay. Startup removes the unfinished sign-up only after
-proving the old process and its exact browser root unused.
+asks the operator to close and reopen Relay. Proving the old process and its exact browser root unused is required before
+cleanup. A draft without a proven settlement path stays protected.
 The provider carries uncertain browser-close results and their original cause through Cancel and
 Finish drains; an absent cause does not turn uncertainty into available authority.
 Show and Open focus the selected page and its owned Chromium window, restore a minimized
@@ -1273,21 +1512,48 @@ base64url in Duo custody and convert to standard base64 only at the Chromium pro
 Actual provider failures still retain their error and block Finish through the existing custody checks.
 The first open of a credential store retires any stored transport `internal` row and its head counter.
 
-Setting Duo up again for an active profile is a separate `duo-reenrol` operation beside the active session. The same draft owner
-runs its attempts under a fresh account, but a proved credential is staged, not confirmed, so workflows keep signing with the
-ready set. Commit requires both methods. Its fence proves the profile idle and sets an in-process commit hold in one authority
+Settings → Account starts a `duo-reenrol` operation beside the active session. An unnamed
+workspace with Duo not yet set up needs both saved UCSD fields and an authenticated empty Duo
+record. The first operation binds its draft account to the current session generation and protected
+Settings revision. Changing that revision requires cancelling the draft and starting again.
+Relay accepts a revision-zero empty record only after authenticating the file. A missing or damaged
+file blocks enrollment. Replacement still needs a ready key or the receipt
+for removing the last key.
+
+The draft owner stages the proved security key. Workflows can use only the existing ready set.
+Commit checks the ceremony and confirmation. For a first key the authenticated intent also covers
+the operation, session generation, protected revision and a digest of the draft and its attempts.
+Only one completed attempt may follow closed retries. Its generation, account, browser scope and
+credential must match the staged key. Duplicate attempts and unresolved outcomes block publication.
+Relay publishes the key, marks the same workspace
+ready for Duo and then removes the journal. Stopped recovery checks the same proof before completing
+an interrupted publication. If startup holds the workspace and retires its selection, exclusive
+registry publication records a digest of the exact recorded first-key operation atomically with
+the retirement. Only stopped reconciliation at that immediately succeeding unselected generation
+can use this evidence. A later selection change clears it. The authenticated credential and
+publication proofs remain required. Cancellation leaves the workspace and its history intact.
+
+The commit fence proves the profile idle and sets an in-process commit hold in one authority
 transaction; the intent, head and record then publish under that hold, and the hold clears only once they are proved. A failure
 after the intent gets one validated reconciliation, never a retry, and the result is reported uncertain; a recorded intent keeps
-every session of that profile stale until boot reconciles it under stopped custody or holds that person. Logout and delete
-account refuse while a draft is open; cancel and the internal close their callers run first abandon an uncommitted draft by
+every session of that profile stale until boot reconciles it under stopped custody or holds that person. Erasure refuses while a draft is open; cancel and the internal close their callers run first abandon an uncommitted draft by
 discarding only its rows. Boot proves every uncommitted draft's setup browser closed, closes its attempts and marks it aborted, so it
 can never be started, shown or committed again. Boot discards the rows and the operation at once for the profile it selects;
-otherwise that profile's next sign-in or resume does it before any credential read and before the session is returned, and a failed
-discard leaves the person signed out for the next sign-in to retry. An uncommitted draft does not refuse a stopped repair claim on
+otherwise the next workspace open uses the recorded uncommitted abort for that profile before the ordinary protected
+credential read and before the session is returned. Both discards hold the credential writer lock, refuse any re-enrolment
+stage not named for the draft account, and authenticate and validate the protected record against the current owner and key
+before they remove or publish anything. A protected record that is missing, damaged, bound to another owner or key, or at
+another revision refuses with `DUO_CREDENTIAL_UNAVAILABLE`; one that still needs conversion refuses with
+`CREDENTIAL_CONVERSION_REQUIRED`. Each refusal keeps the aborted operation, draft rows, stages and credential head for a retry
+once the record is valid. A failed discard blocks opening until the next attempt. An uncommitted draft does not refuse a stopped repair claim on
 its profile; a recorded commit intent does.
 
 Draft Duo publication resumes only its authenticated prior/next intent, including stopped recovery.
-The native onboarding Finish intent owns verifier and registry publication together; verifier preparation does not publish an account. Fresh database, key, protected credential, verifier-pepper file identity/digest and method witnesses precede that intent. Exact prior/next prefixes recover together, while a changed source remains HOLD.
+Under the registry mutation lock, setup refuses a new operation if a registered person or a
+sign-up operation already exists. Finish and restart check the same boundary before publishing
+a new person. They can continue the original operation for that person.
+The native onboarding Finish intent binds the registry change to database, key, protected credential
+and Duo evidence. Recovery validates the same evidence before completing an interrupted Finish.
 Finish recovery retains the exact Finish identity and immutable method receipts; it does not repeat
 enrollment or create a replacement generation. Whole-draft cancellation drains provider custody,
 retains its authenticated original encrypted apply as an explicitly owned transaction source, and
@@ -1296,7 +1562,7 @@ key and operation removal, in that order, then deletes the remaining profile dir
 
 Stopped incomplete-profile reclassification requires the exact original apply, key and never-Duo
 witnesses plus fresh canonical SQLite counts including deleted runs, write attempts, receipts and
-artifacts. It withdraws registry/verifier publication into a private draft while preserving the same
+artifacts. It withdraws registry publication into a private draft while preserving the same
 database and key during withdrawal. The resulting unfinished draft is removed by startup recovery. Eligibility requires genuinely empty storage or
 exact authenticated unsaved revision-one initialization, with every snapshot bound to the initial
 or current-active endpoint. Unbound or intermediate snapshots, saved or advanced settings, business,
@@ -1321,7 +1587,7 @@ key-bearing or unknown layouts refuse before browser preparation or erasure; no 
 is inferred from old HR data. Registered-person credential/key erasure stays with its canonical owner.
 
 After verification, schema2 `flat-start-clean.json` binds the archive operation, source digest and
-membership, planned private verifier-pepper digest, recorded probe timing and deletion cursor.
+membership, planned private authority seal key digest, recorded probe timing and deletion cursor.
 Each unlink or empty-directory removal first records the one pending member. Recovery accepts only
 that member's exact present/absent outcomes: prior members must be absent and later members must
 remain unchanged. New files, changed evidence or a substituted archive refuse. Fresh native and OS
@@ -1329,17 +1595,26 @@ closure precede recovery, even after the old database is gone; the saved operati
 and the physical census uses the remaining exact membership. An uncertain resource close retains
 its actual admission and lifetime.
 
-Empty registry publication reuses the exact prepared pepper and verifies every existing publication
-prefix. The completed registry digest remains in `flat-start-clean-complete.json`; normal bootstrap
-then uses current registry readers and sign-up creates a fresh private profile. Installation markers,
+Empty registry publication reuses the exact prepared seal key and verifies every existing publication
+prefix. A reset that already published marker 10 finishes its empty document 5, verifier file,
+key and continuity witness in that order. The reset retains the original registry digest in
+`flat-start-clean-complete.json` before stopped login removal begins. The receipt must match
+exactly one published key throughout the move from `profile-pepper` to `authority-seal-key`.
+Normal bootstrap then uses current registry readers and an eligible state read creates a fresh workspace. Installation markers,
 artifact-root identity and the empty fixed process-lock directory stay in place. Ordinary document
 and report roots outside the erased state are preserved.
 
 Backups are automatic. In-session retention stops without deleting any backups if a database or manifest is a symbolic link or has multiple hard links.
 
-After clean application resource closure, the `dashboard` command spawns a detached `storage finish-shutdown-backup <workspace> <profileId>...` finisher and exits; the finisher takes the lifetime lock the dashboard released, obtains stopped exclusive custody and verifies a SQLite backup for each handed READY saved person. Before spawning, the dashboard adds the handed people to `.tracker/data/shutdown-backup.pending.json`; whoever next holds the lifetime lock completes it, and only people backed up leave the record. The finisher backs up only recorded people and removes the record afterwards, and a starting dashboard that finds the record backs those people up before serving, keeping it if that fails, so an unfinished backup is never lost or counted. Its output goes to `.tracker/data/logs/shutdown-backup.log`. Other compositions take the backup in process before stop resolves. The shutdown backup reuses the stopped source's native authority inspection when the staged copy has the same normalized SQLite image digest and schema. A missing or different digest requires a full inspection of the copy. The copy always passes its own SQLite integrity, file and log checks before the manifest is published. A backup counts only once its manifest exists. Shutdown backups use the `.shutdown.sqlite` filename class. Each person's backup first removes that person's startup receipt. Its last step, after retention, issues a new receipt for the exact source image it fully inspected. The new receipt keeps the removed receipt's evidence-plan claim only when that receipt was authentic for the same build and the claim's input fingerprint matches the inspected source image. The pinned source witness is checked before and after that write, so a crash, kill or failed check leaves no receipt. Retention checks each manifest's binding and its copy's bytes and keeps this quit's verified backup. A shutdown pair can be retired only when this quit's backup and at least three verified backups in total are provably newer. A newer copy must have a creation time and authority generation at least as high as the older copy's, with at least one strictly higher. Ties and conflicting order can leave more than three retained copies. Restore inspects a backup fully before using it. Pre-upgrade backups and the pre-erase flat archive stay protected. Retirement first durably renames the obsolete manifest to `.retiring`. Startup and shutdown finish that exact same-person record before full backup inventory: three provably newer verified shutdown backups must remain even if their timestamps are ahead of the current clock. Before deleting any remaining file, replay verifies the remaining log copies and database, then rechecks their identities, the retirement record and the keepers. Replay accepts files already removed by an interrupted deletion. The record disappears only after copy deletion and directory sync.
+After clean application resource closure, the `dashboard` command spawns a detached `storage finish-shutdown-backup <workspace> <profileId>...` finisher and exits; the finisher takes the lifetime lock the dashboard released, obtains stopped exclusive custody and verifies a SQLite backup for each handed READY saved person. An accepted stop first adds the people due a backup to `.tracker/data/shutdown-backup.pending.json`, marked `stopping`, so a stop that skips or fails the backup leaves the record for the next start. A record an earlier quit left unfinished stays unmarked. A start never waits on a record marked `stopping`; handing the people to the finisher clears the mark. A record that cannot be written makes the stop report an error after it finishes. Whoever next holds the lifetime lock completes the record, and only people backed up or no longer in the profile registry leave it. An accepted stop also drops people who are no longer registered. Held and signed-out people stay, and so does every person when the registry cannot be read. The finisher backs up only recorded people and removes the record afterwards, and a starting dashboard that finds the record backs those people up before serving, keeping it if that fails, so an unfinished backup is never lost or counted. Its output goes to `.tracker/data/logs/shutdown-backup.log`. Other compositions take the backup in process before stop resolves. The shutdown backup reuses the stopped source's native authority inspection when the staged copy has the same normalized SQLite image digest and schema. A missing or different digest requires a full inspection of the copy. The copy always passes its own SQLite integrity, file and log checks before the manifest is published. A backup counts only once its manifest exists. Shutdown backups use the `.shutdown.sqlite` filename class. Each person's backup first removes that person's startup receipt. Its last step, after retention, issues a new receipt for the exact source image it fully inspected. The new receipt keeps the removed receipt's evidence-plan claim only when that receipt was authentic for the same build and the claim's input fingerprint matches the inspected source image. The pinned source witness is checked before and after that write, so a crash, kill or failed check leaves no receipt. Retention checks each manifest's binding and its copy's bytes and keeps this quit's verified backup. A shutdown pair can be retired only when this quit's backup and at least three verified backups in total are provably newer. A newer copy must have a creation time and authority generation at least as high as the older copy's, with at least one strictly higher. Ties and conflicting order can leave more than three retained copies. Restore inspects a backup fully before using it. Pre-upgrade backups and the pre-erase flat archive stay protected. Retirement first durably renames the obsolete manifest to `.retiring`. Startup and shutdown finish that exact same-person record before full backup inventory: three provably newer verified shutdown backups must remain even if their timestamps are ahead of the current clock. Before deleting any remaining file, replay verifies the remaining log copies and database, then rechecks their identities, the retirement record and the keepers. Replay accepts files already removed by an interrupted deletion. The record disappears only after copy deletion and directory sync.
 
-Shutdown admits each current profile through the sign-in-independent backup purpose under the held stopped machine owner, verifies worker, browser, Duo and control custody closed before and after backup, and repeats native browser closure against the exact source. Never-initialized settings and retained ordinary files keep their meaning; parked write evidence is copied without resubmission.
+Shutdown admits each current profile through the stopped backup purpose under the held stopped machine owner, verifies worker, browser, Duo and control custody closed before and after backup, and repeats native browser closure against the exact source. Never-initialized settings and retained ordinary files keep their meaning; parked write evidence is copied without resubmission.
+
+For an accepted quit, the release command clears its hold after it proves stopped custody and
+verifies exactly one new shutdown backup for the quit's installation, person and time window.
+Verification checks the manifest, database copy and retained logs. An ambiguous quit or failed
+verification retains the hold across invocations and blocks another launch through the release
+command.
 
 Shutdown pins the source database and its WAL, SHM and journal before the first custody read.
 Each person’s backup reuses one full inspection of that source while repeating browser and resource

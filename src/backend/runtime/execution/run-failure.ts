@@ -19,6 +19,7 @@ import {
 import type { NodeId, TaskId } from "../../../rules/identity/ids.js";
 import { RunRecordSchema } from "../../../models/run/record.js";
 import { sha256Hex } from "../../../rules/validation/sha256.js";
+import { deriveFailureFingerprint } from "../../../rules/runs/failure-fingerprint.js";
 import { ErrorCatalogCodeSchema, failureCodeFromTaskCode, catalogCodeForThrown, type ErrorCatalogCode } from "../../../models/failures/error-catalog.js";
 import {
   CURRENT_DIAGNOSTIC_SAFETY_VERSION,
@@ -38,19 +39,6 @@ function writeAuthorityReasonFrom(error: unknown): WriteAuthorityReason | undefi
   return undefined;
 }
 
-export function deriveFailureFingerprint(input: Readonly<{
-  workflowId: string;
-  nodeId?: string;
-  taskId?: string;
-  code: string;
-}>): string {
-  const nodePart = input.nodeId === undefined ? "absent-node" : input.nodeId;
-  const taskPart = input.taskId === undefined ? "absent-task" : input.taskId;
-  return FailureFingerprintSchema.parse(sha256Hex(
-    `hrauto:failure-class:v1\0${input.workflowId}\0${nodePart}\0${taskPart}\0${input.code}`,
-  ));
-}
-
 function subjectEvidence(subject: string) {
   return {
     kind: EidSchema.safeParse(subject).success ? ("eid" as const) : ("name" as const),
@@ -65,7 +53,7 @@ export interface NodeFailureInput {
   readonly taskId?: TaskId;
   readonly error: unknown;
   readonly occurredAt: unknown;
-  readonly writes: readonly Readonly<{ status: string }>[];
+  readonly writes: readonly Readonly<{ status: string }>[] | "unknown";
   readonly secondaryCauses?: readonly FailureEvidenceCause[];
 }
 
@@ -94,6 +82,22 @@ function failureSubject(taskError: TaskError | undefined, run: ReturnType<typeof
     : { subject: { expected: subjectEvidence(taskError.subject) } };
 }
 
+function failureWriteEvidence(writes: NodeFailureInput["writes"]) {
+  return writes === "unknown"
+    ? { writeState: "unknown", action: { operation: "commit" } }
+    : { writeState: settledWriteState(writes) };
+}
+
+function failureDiagnostic(error: unknown, nodeId: NodeId) {
+  if (!(error instanceof Error)) {
+    return { diagnosticSafetyVersion: CURRENT_DIAGNOSTIC_SAFETY_VERSION, summary: `node ${nodeId} threw a non-Error value` };
+  }
+  return {
+    summary: Buffer.from(sanitizeDebugText(error.message)).subarray(0, 32 * 1024).toString("utf8"),
+    debug: failureDebugDetails(error),
+  };
+}
+
 export function buildNodeFailureRecord(input: NodeFailureInput): FailureRecord {
   const run = RunRecordSchema.parse(input.run);
   const occurredAt = IsoInstantSchema.parse(input.occurredAt);
@@ -101,15 +105,12 @@ export function buildNodeFailureRecord(input: NodeFailureInput): FailureRecord {
   const taskId = input.taskId === undefined ? undefined : TaskIdSchema.parse(input.taskId);
   const taskError: TaskError | undefined = input.error instanceof TaskError ? input.error : undefined;
   const code = nodeFailureCode(input.error, taskError);
-  const summary = input.error instanceof Error
-    ? Buffer.from(sanitizeDebugText(input.error.message)).subarray(0, 32 * 1024).toString("utf8")
-    : `node ${nodeId} threw a non-Error value`;
+  const diagnostic = failureDiagnostic(input.error, nodeId);
+  const { summary } = diagnostic;
   const transient = taskError?.transient ?? false;
   const writeAuthorityReason = writeAuthorityReasonFrom(input.error);
   return FailureRecordSchema.parse({
-    ...(input.error instanceof Error
-      ? {}
-      : { diagnosticSafetyVersion: CURRENT_DIAGNOSTIC_SAFETY_VERSION }),
+    ...diagnostic,
     failureId: FailureIdSchema.parse(input.failureId),
     fingerprint: deriveFailureFingerprint({
       workflowId: run.envelope.workflow,
@@ -124,12 +125,10 @@ export function buildNodeFailureRecord(input: NodeFailureInput): FailureRecord {
     nodeId,
     ...(taskId === undefined ? {} : { taskId }),
     code,
-    summary,
-    ...(input.error instanceof Error ? { debug: failureDebugDetails(input.error) } : {}),
     transient,
-    writeState: settledWriteState(input.writes),
+    ...failureWriteEvidence(input.writes),
     ...failureSubject(taskError, run),
-causeChain: [{
+    causeChain: [{
       code,
       summary,
       role: "primary",
@@ -139,6 +138,7 @@ causeChain: [{
       ? { kind: "retry-when-served", message: `Retry once the underlying condition clears: ${summary}` }
       : { kind: "operator-action", message: `Investigate and correct at the source: ${summary}` }],
     ...(writeAuthorityReason === undefined ? {} : { writeAuthorityReason }),
+    ...(taskError?.earlierWriteIntentId === undefined ? {} : { earlierWriteIntentId: taskError.earlierWriteIntentId }),
     occurredAt,
   });
 }
@@ -209,7 +209,9 @@ export function failureDebugDetails(error: Error) {
   const seen = new Set<unknown>([error]);
   let cause: unknown = error.cause;
   while (cause instanceof Error && !seen.has(cause) && texts.length < 13) {
-    seen.add(cause); texts.push(`${cause.name}: ${cause.stack ?? cause.message}`); cause = cause.cause;
+    seen.add(cause);
+    texts.push(`${cause.name}: ${cause.stack ?? cause.message}`);
+    cause = cause.cause;
   }
   const safe = texts.map(sanitizeDebugText);
   const signInRefusal = signInRefusalFrom(error);

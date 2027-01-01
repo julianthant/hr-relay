@@ -115,7 +115,7 @@ it("never paints unknown or warning completion evidence as verified", async () =
         data: { state: "loaded", report }, period: { range: report.range, today: selected.report.to, onRange: () => {} },
         browsing: { selection: { metric: "outstanding", page: 0 }, onSelection: () => {}, browse: { state: "loaded", total: 1, totalMatches: 1, start: 0, rows: [run] } },
       })));
-      const statusTitles = [...host.querySelectorAll<HTMLElement>("[title]")].map(element => element.title);
+      const statusTitles = [...host.querySelectorAll("[data-hover-label]")].map(element => element.getAttribute("data-hover-label"));
       assert.equal(statusTitles.includes(DS_STATUS.verifiedDone.meaning), false);
       assert.equal(statusTitles.includes(DS_STATUS.doneWarnings.meaning), true);
       assert.match(host.textContent ?? "", /Done/);
@@ -256,11 +256,12 @@ it("keeps the exact report rendered while the first browse is held and gates exp
     assert.equal(vi.mocked(client.readActivityPopulation).mock.calls.length, 1);
     assert.deepEqual(state!.data, { state: "loaded", report: projectActivityPopulation(selected) });
     assert.ok(host.querySelector('section[aria-label="Analytics runs"]'));
-    assert.equal(host.querySelector('a[aria-label^="Open logs for"]') === null, true);
+    assert.equal(host.querySelector('a[aria-label^="Open run for"]') === null, true);
     assert.equal(state!.pending, true); assert.equal(state!.browse, undefined); assert.equal(state!.exportReady, false);
     await assert.rejects(state!.exportCsv());
     await act(async () => held.resolve({ selection: selected, browse: browseResult(selected, { metric: "completed", page: 0 }) }));
     assert.equal(state!.pending, false); assert.equal(state!.exportReady, true);
+    assert.equal(host.querySelectorAll('a[aria-label^="Open run for"]').length, 1);
     await state!.exportCsv();
   } finally { act(() => root.unmount()); host.remove(); }
 });
@@ -269,6 +270,7 @@ it("refuses an in-flight export after same-client authority replacement loads an
   const a = selection([{ status: "done", durationMs: 1000 }]);
   const b = selection([{ status: "done", durationMs: 4300 }, { status: "failed" }]);
   const client = clientOf(a);
+  const replacement = Promise.withResolvers<ActivityPopulationSelection>();
   const held = Promise.withResolvers<Awaited<ReturnType<ActivityClient["exportActivityPopulationCsv"]>>>();
   client.exportActivityPopulationCsv = vi.fn(() => held.promise);
   const root = createRoot(document.createElement("div"));
@@ -283,8 +285,11 @@ it("refuses an in-flight export after same-client authority replacement loads an
     assert.deepEqual(state!.data, { state: "loaded", report: projectActivityPopulation(a) });
     const exportingA = state!.exportCsv();
     const outcome = exportingA.then(() => undefined, (error: unknown) => error);
-    vi.mocked(client.activityPopulation).mockResolvedValueOnce(b);
+    vi.mocked(client.activityPopulation).mockReturnValueOnce(replacement.promise);
     await act(async () => root.render(render("2026-08-07T12:01:00.000Z")));
+    assert.equal(state!.data.state, "loading");
+    assert.equal(state!.exportReady, false);
+    await act(async () => replacement.resolve(b));
     assert.deepEqual(state!.data, { state: "loaded", report: projectActivityPopulation(b) });
     assert.equal(vi.mocked(client.activityPopulation).mock.calls.length, 2);
     await act(async () => held.resolve({ bytes: new ArrayBuffer(0), filename: "old-a.csv", mediaType: "text/csv" }));
@@ -344,11 +349,14 @@ it("retains a coherent completed report and browse across population refresh, fa
     assert.deepEqual(state!.data, firstReport); assert.deepEqual(state!.browse, firstBrowse);
     assert.equal(state!.notice, ERROR_CATALOG.DASHBOARD_READ_FAILED.text);
     assert.equal(state!.pending, false); assert.equal(state!.exportReady, false);
-    assert.ok(host.querySelector('a[aria-label^="Open logs for"][aria-disabled="true"]'));
+    assert.equal(host.querySelectorAll('a[aria-label^="Open run for"], table').length, 0);
+    assert.deepEqual([...host.querySelectorAll('[role="alert"]')].map(alert => alert.textContent),
+      [`Could not load Analytics ${ERROR_CATALOG.DASHBOARD_READ_FAILED.text}`]);
     await act(async () => root.render(render(false)));
     await act(async () => root.render(render(true)));
     assert.deepEqual(state!.data, { state: "loaded", report: projectActivityPopulation(b) });
     assert.equal(state!.browse?.state, "loaded"); assert.match(host.textContent ?? "", /Refreshed person/);
+    assert.equal(host.querySelectorAll('a[aria-label^="Open run for Refreshed person"]').length, 1);
     assert.equal(state!.exportReady, true);
     browse.page = -1;
     await act(async () => root.render(render(true)));

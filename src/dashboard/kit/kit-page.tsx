@@ -12,6 +12,7 @@ import { DisplaySection } from "./sections/display.js";
 import { ContainersSection } from "./sections/containers.js";
 import { FormsSection } from "./sections/forms.js";
 import { OverlaysSection } from "./sections/overlays.js";
+import { TablesSection } from "./sections/tables.js";
 import { FoundationsSection } from "./sections/foundations.js";
 
 const KIT_SECTIONS = [
@@ -19,6 +20,7 @@ const KIT_SECTIONS = [
   "Actions",
   "Display",
   "Containers",
+  "Tables",
   "Forms",
   "Overlays",
   "Foundations",
@@ -26,7 +28,7 @@ const KIT_SECTIONS = [
 
 export function KitPage() {
   return (
-    <TooltipProvider delayDuration={250}>
+    <TooltipProvider>
       <ToastProvider>
         <div className={cn("flex min-h-screen flex-col bg-[var(--ds-surface-page)]", dsFg.base)}>
           <KitHeader />
@@ -35,6 +37,7 @@ export function KitPage() {
             <ActionsSection />
             <DisplaySection />
             <ContainersSection />
+            <TablesSection />
             <FormsSection />
             <OverlaysSection />
             <FoundationsSection />
