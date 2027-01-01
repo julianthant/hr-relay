@@ -63,9 +63,11 @@ type PendingOpen = NonNullable<SpreadsheetLibrary['pendingOpen']>;
 
 async function waitForOpen(library: SpreadsheetLibrary, id: string | null, view: AbortController, held: PendingOpen): Promise<void> {
   const authority = library.readAuthority;
-  const replaced = await Promise.race([held.result.then(() => false), held.replacement.promise.then(() => true)]);
+  const { outcome } = held;
+  void held.result.then(() => outcome.resolve('finished'), outcome.reject);
+  const reason = await outcome.promise;
   if (view.signal.aborted || library.readAuthority !== authority) return;
-  if (id !== held.id || replaced) await openFile(library, id, view);
+  if (id !== held.id || reason === 'replaced') await openFile(library, id, view);
 }
 
 function startOpen(library: SpreadsheetLibrary, id: string | null, view?: AbortController): Promise<void> {
@@ -74,7 +76,7 @@ function startOpen(library: SpreadsheetLibrary, id: string | null, view?: AbortC
   const result = requestOpen(library, id, signal).finally(() => {
     if (library.pendingOpen?.result === result) library.pendingOpen = undefined;
   });
-  const held: PendingOpen = { result, view, id, interrupt, replacement: Promise.withResolvers<void>() };
+  const held: PendingOpen = { result, view, id, interrupt, outcome: Promise.withResolvers<'finished' | 'replaced'>() };
   library.pendingOpen = held;
   return view ? waitForOpen(library, id, view, held) : result;
 }
@@ -83,7 +85,7 @@ export function openFile(library: SpreadsheetLibrary, id: string | null, view?: 
   const held = library.pendingOpen;
   if (view && held && !held.view && id !== null) return waitForOpen(library, id, view, held);
   if (held) {
-    held.replacement.resolve();
+    held.outcome.resolve('replaced');
     if (view) held.view?.abort();
     else held.interrupt?.abort();
   }

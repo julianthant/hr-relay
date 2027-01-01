@@ -41,7 +41,7 @@ export interface SpreadsheetLibrary {
   listed: boolean;
   pendingList?: WorkbookRead<void>;
   opening: number;
-  pendingOpen?: WorkbookRead<void> & { id: string | null; interrupt?: AbortController; replacement: PromiseWithResolvers<void> };
+  pendingOpen?: WorkbookRead<void> & { id: string | null; interrupt?: AbortController; outcome: PromiseWithResolvers<'finished' | 'replaced'> };
   catalogRequest: number;
   pendingCatalog?: CatalogDemand & { signal?: AbortSignal; result: Promise<CatalogRefresh | undefined> };
   catalogRead?: CatalogFetch;

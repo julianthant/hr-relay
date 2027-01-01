@@ -113,6 +113,7 @@ it("holds a settled search at its first page while hidden and asks for the rest 
 
 it("keeps a renamed spreadsheet out of Search until its failed catalog read recovers", async () => {
   const relay = await world.open();
+  assert.equal((await relay.client.readProfileSession()).state, "active");
   const original = await relay.client.workbookCreate({ ...newEditableWorkbook(), name: "Garden list.xlsx" });
   const retry = Promise.withResolvers<void>();
   let catalogs = 0, compatibility = 0;

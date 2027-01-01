@@ -37,7 +37,11 @@ export function observeVisibleRead(read: (request: AbortController) => Promise<u
     active = request;
     const pending = read(request);
     if (pending === undefined) return stop();
-    void pending.finally(() => { if (active === request) { active = undefined; stop(); } });
+    void pending.finally(() => {
+      if (active !== request) return;
+      active = undefined;
+      stop();
+    });
   }
   document.addEventListener("visibilitychange", changed);
   changed();

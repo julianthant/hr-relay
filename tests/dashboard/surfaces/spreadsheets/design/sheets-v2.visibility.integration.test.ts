@@ -70,7 +70,10 @@ async function visibilityTransport() {
     return {
       served: heldGate.served,
       detach: () => { if (gates.get(path) === heldGate) gates.delete(path); },
-      release: () => act(async () => { held.resolve(); await held.promise; }),
+      release: () => act(async () => {
+        held.resolve();
+        await held.promise;
+      }),
     };
   } };
 }
