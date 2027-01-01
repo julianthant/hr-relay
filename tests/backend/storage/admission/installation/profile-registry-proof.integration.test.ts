@@ -4,6 +4,9 @@ import fs from "node:fs";
 import { syncBuiltinESMExports } from "node:module";
 import { join } from "node:path";
 import { afterEach, it, vi } from "vitest";
+import { noteWorkspaceStop } from "../../../../../src/backend/app/bootstrap/workspace-stop.js";
+import { noteShutdownBackup } from "../../../../../src/backend/app/composition/shutdown-backup.js";
+import { maintenanceCustodyAvailable } from "../../../../../src/backend/storage/maintenance/custody-availability.js";
 import { revalidateOperationProof, withOperationProof } from "../../../../../src/backend/storage/configuration/credential-safe-file.js";
 import { createBoundProfileFixture } from "../../../../support/helpers/admission-fixture.js";
 
@@ -104,4 +107,29 @@ it("keeps a registry proof during stopped-store staging and rejects unrelated ma
     fs.rmSync(stage + ".unexpected", { force: true });
     await f.close();
   }
+});
+
+it("keeps a held registry admission valid when shutdown publishes both markers", async () => {
+  const f = await createBoundProfileFixture();
+  const control = join(f.workspace, ".tracker", "control");
+  const names = ["stop-incomplete", "shutdown-backup.pending.json", "shutdown-backup.pending.json.stage"] as const;
+  const paths = (parent: string) => names.map(name => fs.existsSync(join(parent, name)));
+  const root = f.machine.stateRoot;
+  try {
+    withOperationProof(() => {
+      assert.equal(f.machine.readProfileRegistry().activeProfileId, f.admission.profileBinding.profileId);
+      assert.deepEqual(paths(control), [false, false, false]);
+      assert.deepEqual(paths(root), [false, false, false]);
+      const fail = (notice: string): never => { throw new Error(notice); };
+      noteWorkspaceStop(f.workspace, fail);
+      noteShutdownBackup(f.workspace, f.machine, f.lifetime);
+      revalidateOperationProof();
+      assert.deepEqual(paths(root), [false, false, false]);
+      assert.deepEqual(paths(control), [true, maintenanceCustodyAvailable(), false]);
+      if (maintenanceCustodyAvailable()) assert.deepEqual(
+        JSON.parse(fs.readFileSync(join(control, names[1]), "utf8")),
+        { people: [f.admission.profileBinding.profileId], stopping: true },
+      );
+    });
+  } finally { await f.close(); }
 });
