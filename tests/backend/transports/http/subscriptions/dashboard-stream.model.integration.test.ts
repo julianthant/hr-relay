@@ -8,7 +8,7 @@ import { RunIdSchema, type RunId } from "../../../../../src/rules/identity/ids.j
 import { changeOf, manualTimers, panelOf, panelRevisions } from "./dashboard-stream.panel-reader.js";
 import { DashboardReadModelError } from "../../../../../src/backend/storage/sqlite/authority-errors.js";
 import { createReadModel } from "../../../../../src/backend/storage/sqlite/read-model/read-model.js";
-import type { ModelFrame } from "../../../../../src/backend/storage/sqlite/read-model/model-protocol.js";
+import type { ModelFrame, ModelRequest } from "../../../../../src/backend/storage/sqlite/read-model/model-protocol.js";
 import assert from "node:assert/strict";
 import { it, vi } from "vitest";
 import { createOperatorProjection } from "../../../../../src/backend/app/composition/dashboard/queue.js";
@@ -322,7 +322,8 @@ it("holds every pinned Queue to the newest worker facts observed while a reply i
 
 it("delivers healthy topics in the same frame that refuses another pinned day", async () => {
   const world = await makeWorld();
-  const { emit, live, stream } = syntheticModel(world.projection.position());
+  const requests: ModelRequest[] = [];
+  const { emit, live, stream } = syntheticModel(world.projection.position(), request => requests.push(request));
   emit(live);
   const hub = createDashboardStreamHub({ projection: world.projection, backfillGaps: { detected: () => assert.fail("unexpected gap") }, modelStream: stream });
   try {
@@ -332,13 +333,86 @@ it("delivers healthy topics in the same frame that refuses another pinned day", 
     const refused = assert.rejects(bad.next(), DashboardReadModelError);
     const healthy = world.projection.buildLaneDay(healthyDay);
     const position = ++healthy.f.position;
-    emit({ ...live, seq: position, views: [{ key: `queue-day:${healthyDay}`, pinned: true, body: JSON.stringify(healthy) }],
+    const latest = requests.findLast(request => request.kind === "model-open");
+    assert.ok(latest?.kind === "model-open");
+    emit({ ...live, seq: position, acknowledged: latest.request, views: [{ key: `queue-day:${healthyDay}`, pinned: true, body: JSON.stringify(healthy) }],
       failed: [{ state: "refused", key: `queue-day:${DAY}`, code: "DASHBOARD_READ_MODEL_UNAVAILABLE", cause: { detail: "fixture view budget" } }] });
     await refused;
     assert.equal(hub.subscriberCount(), 1);
     const update = await good.next();
     assert.ok(update?.type === "snapshot" && update.position === position);
     assert.equal(update.payload.day, healthyDay);
+  } finally {
+    hub.close();
+    await world.dispose();
+  }
+});
+
+it("leaves a newer pin alive when a delayed refusal acknowledges only the older subscription", async () => {
+  const world = await makeWorld();
+  const requests: ModelRequest[] = [];
+  const { emit, live, stream } = syntheticModel(world.projection.position(), request => requests.push(request));
+  emit(live);
+  const hub = createDashboardStreamHub({ projection: world.projection, modelStream: stream,
+    backfillGaps: { detected: () => assert.fail("unexpected gap") } });
+  try {
+    const first = await hub.connect({ day: DAY });
+    const second = await hub.connect({ day: DAY });
+    const [prior, current] = requests.filter(request => request.kind === "model-open");
+    assert.ok(prior?.kind === "model-open" && current?.kind === "model-open" && prior.request < current.request);
+    const failed = assert.rejects(first.next(), DashboardReadModelError);
+    emit({ ...live, acknowledged: prior.request,
+      failed: [{ state: "refused", key: `queue-day:${DAY}`, code: "DASHBOARD_READ_MODEL_UNAVAILABLE", cause: { detail: "fixture view budget" } }] });
+    await failed;
+    assert.equal(hub.subscriberCount(), 1);
+    const day = world.projection.buildLaneDay(DAY);
+    const seq = ++day.f.position;
+    emit({ ...live, seq, acknowledged: current.request, views: [{ key: `queue-day:${DAY}`, pinned: true, body: JSON.stringify(day) }] });
+    const update = await second.next();
+    assert.ok(update?.type === "snapshot" && update.position === seq);
+  } finally {
+    hub.close();
+    await world.dispose();
+  }
+});
+
+it("refreshes the open run panel's worker facts at the same authority sequence", async () => {
+  const world = await makeWorld();
+  const run = RunIdSchema.parse(uuidOf(1));
+  const { projection } = world;
+  const requests: ModelRequest[] = [];
+  const { emit, live, stream } = syntheticModel(projection.position(), request => requests.push(request));
+  emit(live);
+  let revision = 1;
+  const changes = vi.spyOn(projection, "onChange");
+  const read = vi.fn(async () => panelOf(run, 1));
+  const panel = vi.fn(async (id: RunId, body: string) => panelOf(id, body === "updated-worker-lifetime" ? 2 : 99));
+  const runFacts = () => JSON.stringify({ operatorName: "Fixture Operator", workers: [{ lifetimeId: "owner-" + revision, version: revision }] });
+  const modelStream = { ...stream, panel, queueFacts: () => ({ revision, facts: {} }), runFacts };
+  const hub = createDashboardStreamHub({ projection, modelStream, backfillGaps: { detected: () => assert.fail("unexpected gap") },
+    runPanels: { read, describeRefusal: failureStatus } });
+  try {
+    const connection = await hub.connect({ day: DAY, run });
+    const snapshot = connection.initial.find(message => message.type === "snapshot") ?? await connection.next();
+    assert.ok(snapshot?.type === "snapshot");
+    assert.deepEqual(panelRevisions(snapshot.rows), [1]);
+    if (!connection.initial.some(message => message.type === "health")) assert.equal((await connection.next())?.type, "health");
+    const initialPanel = requests.find(request => request.kind === "model-open" && request.key === `run-panel:${run}`);
+    assert.ok(initialPanel?.kind === "model-open" && initialPanel.facts === runFacts());
+    read.mockClear();
+    const observe = changes.mock.calls[0]?.[0];
+    assert.ok(observe);
+    revision += 1;
+    observe({ kind: "snapshot", cursor: projection.takeCursor(), position: snapshot.position });
+    const panelOpen = requests.filter(request => request.kind === "model-open" && request.key === `run-panel:${run}`).at(-1);
+    assert.ok(panelOpen?.kind === "model-open" && panelOpen.request > initialPanel.request && panelOpen.facts === runFacts());
+    emit({ ...live, seq: snapshot.position, acknowledged: panelOpen.request, views: [{
+      key: `run-panel:${run}`, body: "updated-worker-lifetime", pinned: true,
+    }] });
+    const updated = changeOf(await connection.next());
+    assert.equal(updated.position, snapshot.position);
+    assert.deepEqual(panelRevisions(updated.rows), [2]);
+    assert.equal(read.mock.calls.length, 0);
   } finally {
     hub.close();
     await world.dispose();
