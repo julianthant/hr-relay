@@ -1,3 +1,10 @@
+import { Entry } from "@napi-rs/keyring";
+import assert from "node:assert/strict";
+import * as startup from "../../../src/backend/app/composition/startup-person-stores.js";
+import { createProfileSessionPorts } from "../../../src/backend/profiles/profile-session.js";
+import { osCredentialSecretStore } from "../../../src/backend/storage/configuration/credential-key-custody.js";
+import { createHistoricalIncompleteProfileFixture } from "../../support/fixtures/storage/historical-incomplete-profile-fixture.js";
+import { FakeKeyringEntry } from "../../support/helpers/credential-keychain-fake.js";
 import { DISPOSABLE_PROFILE_CLONE_MARKER } from "../../../src/backend/storage/configuration/duo-signing.js";
 import { randomUUID } from "node:crypto";
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
@@ -83,6 +90,76 @@ async function stoppedSource(reason: "shutdown" | "update" = "shutdown", predece
     return { ...setup, profileId: profile.admission.profileBinding.profileId, path: profile.path };
   } finally { await profile.closeController(); }
 }
+
+async function pendingLogout(workspace: string) {
+  const profile = await createBoundProfileFixture({ workspace });
+  let database: AuthorityDatabase | undefined, person: RuntimeAdmission | undefined;
+  const { session, settlement } = createProfileSessionPorts({
+    machineRoot: profile.machine.stateRoot, admission: profile.machine, clock: systemClock,
+    activity: { hasUnquiescedWork: () => true },
+    prepareLogout: () => {
+      assert.ok(database);
+      return { source: database.logout.capturePendingLogoutSource(), intentFailed(error) { throw error; } };
+    },
+  });
+  try {
+    const active = session.openInstallationPerson({ at: systemClock.now().toISOString() });
+    assert.ok(active.state === "active");
+    person = profile.machine.profiles.admitProfile(profile.admission.profileBinding.profileId);
+    database = openProfile(person);
+    const pending = settlement.beginErasure(active.token, { at: systemClock.now().toISOString() });
+    assert.ok(pending.state === "cancelling" && pending.operationId);
+  } finally {
+    database?.close();
+    person?.release();
+    session.close();
+    await profile.closeController();
+  }
+}
+
+async function expectReadOnlyRefusal({ source, root, registry, options }: ReturnType<typeof fixture>, code: string) {
+  const before = storageTree(source);
+  const set = vi.spyOn(FakeKeyringEntry.prototype, "setPassword");
+  const remove = vi.spyOn(FakeKeyringEntry.prototype, "deletePassword");
+  try {
+    await expect(runBranchCopy(options)).rejects.toThrow(code);
+    expect(set.mock.calls.length).toBe(0);
+    expect(remove.mock.calls.length).toBe(0);
+    expect(storageTree(source)).toEqual(before);
+    expect(existsSync(join(root, "branch-task-one"))).toBe(false);
+    expect(existsSync(registry)).toBe(false);
+  } finally { set.mockRestore(); remove.mockRestore(); }
+}
+
+it("refuses a pending logout without deleting the development key", async () => {
+  assert.equal(Entry, FakeKeyringEntry);
+  const setup = fixture();
+  await pendingLogout(setup.source);
+  await expectReadOnlyRefusal(setup, "branch-copy-credential-recovery-required");
+});
+
+it("refuses legacy inline credentials without creating a development key", async () => {
+  assert.equal(Entry, FakeKeyringEntry);
+  const setup = fixture();
+  const legacy = await createHistoricalIncompleteProfileFixture({ workspace: setup.source, keyFormat: "inline" });
+  try {
+    assert.ok(new FakeKeyringEntry("Relay", legacy.nativeKeyAccount).deletePassword());
+    await expectReadOnlyRefusal(setup, "branch-copy-credential-recovery-required");
+  } finally { await legacy.close(); }
+});
+
+it("refuses publication even when an upgrade catches both keychain write failures", async () => {
+  assert.equal(Entry, FakeKeyringEntry);
+  const setup = await stoppedSource();
+  const upgrade = vi.spyOn(startup, "upgradeRegisteredPersonStores").mockImplementationOnce(async () => {
+    assert.throws(() => osCredentialSecretStore.set("branch-test", "synthetic"));
+    assert.throws(() => osCredentialSecretStore.delete("branch-test"));
+  });
+  try {
+    await expectReadOnlyRefusal(setup, "branch-copy-keychain-write-refused");
+    expect(upgrade).toHaveBeenCalledOnce();
+  } finally { upgrade.mockRestore(); }
+});
 
 function checkBranchSettings(person: RuntimeAdmission, workspace: string) {
   const database = openProfile(person);
