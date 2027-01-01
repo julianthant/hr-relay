@@ -1,6 +1,6 @@
 import { createTrustRunReader } from "../../../../../src/backend/runs/trust/canonical-reader.js";
 import { pushedRunPanel } from "../../../../../src/backend/runs/queries/run-detail-reads.js";
-import { DAY, makeWorld, traceOf, uuidOf } from "../../../../support/helpers/backend/dashboard-harness.js";
+import { claimRunOf, DAY, makeWorld, queuedEventOf, traceOf, uuidOf } from "../../../../support/helpers/backend/dashboard-harness.js";
 import { TargetNotFoundError } from "../../../../../src/backend/runs/commands/refusals.js";
 import { createNoteTimelineWriter } from "../../../../../src/backend/storage/events/note-timeline-writer.js";
 import type { TimelineEventRecord } from "../../../../../src/models/events/timeline.js";
@@ -258,6 +258,8 @@ it.each([false, true])("won't release an overflow reset during rebuild (overflow
 
 it("recovers a pushed panel and a missing note target through the pinned model without a panel lane read", async () => {
   const world = await makeWorld();
+  queuedEventOf(world, { seed: 1 });
+  claimRunOf(world, 1);
   const run = RunIdSchema.parse(uuidOf(1));
   const { emit, live, stream } = syntheticModel(world.projection.position());
   const timers = manualTimers();
