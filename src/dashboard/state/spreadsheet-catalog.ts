@@ -29,6 +29,7 @@ function startCatalogFetch(library: SpreadsheetLibrary, signal?: AbortSignal) {
     controller?.abort();
   }
   const result = fetchCatalog(library, controller?.signal).then(settled => {
+    owner.pending = false;
     if (library.catalogRead !== owner) return settled;
     if (settled.state === 'ready') publishLibrary(library, { catalog: settled.catalog, catalogReadFailed: false });
     else {
@@ -38,7 +39,7 @@ function startCatalogFetch(library: SpreadsheetLibrary, signal?: AbortSignal) {
     }
     return settled;
   });
-  const owner = { result, retain };
+  const owner = { result, pending: true, retain };
   library.catalogRead = owner;
   signal?.addEventListener('abort', cancel, { once: true });
   if (signal?.aborted) cancel();
@@ -109,6 +110,9 @@ export function refreshCatalog(library: SpreadsheetLibrary, force = true): Promi
 export function loadCatalog(library: SpreadsheetLibrary, view?: AbortController): Promise<CatalogRefresh | undefined> | undefined {
   const { pendingCatalog: held, snapshot } = library;
   if (held && !held.view?.signal.aborted && (view || !held.view)) return held.result;
-  if (snapshot.compatibility === undefined || snapshot.typesError) return startCatalog(library, Boolean(snapshot.catalogError), view);
+  if (snapshot.compatibility === undefined || snapshot.typesError) {
+    const force = Boolean(snapshot.catalogError) && library.catalogRead?.pending !== true;
+    return startCatalog(library, force, view);
+  }
   return undefined;
 }
