@@ -80,8 +80,8 @@ function queryWith(database: AuthorityDatabase, patch: Partial<AuthorityDatabase
 }
 
 async function recordedStart() {
-  const { database, kernel, ...fixture } = await createHarness();
-  const harness = { database, kernel, ...fixture };
+  const harness = await createHarness();
+  const { database, kernel } = harness;
   const request = StartCommandRequestSchema.parse(startCommand(createPlan(harness, rejectActiveDescriptor, ["10800002"])));
   const result = kernel.execute(request);
   const runId = singleAppliedRunId(result);
@@ -166,7 +166,12 @@ it("keeps the exact recorded replies after supersession and deletion, without re
   const prior = database.authority.runs.get(singleAppliedRunId(original.result));
   assert.ok(prior?.lifecycle.state === "terminal" && prior.lifecycle.outcome === "superseded");
   const runId = prior.envelope.runId;
-  assert.equal(kernel.execute(runCommand("delete", runId, prior.version)).state, "applied");
+  const rename = runCommand("rename", runId, prior.version, { payload: { displayName: "Renamed synthetic run" } });
+  assert.equal(kernel.execute(rename).state, "applied");
+  const renamed = database.authority.runs.get(runId);
+  assert.equal(renamed?.displayName, "Renamed synthetic run");
+  assert.ok(renamed);
+  assert.equal(kernel.execute(runCommand("delete", runId, renamed.version)).state, "applied");
   assert.equal(database.authority.runs.get(runId), undefined);
   assert.ok(database.authority.deletedRuns.get(runId));
   const runs = { ...database.authority.runs, get: () => { throw new Error("current run lookup is unavailable"); } };

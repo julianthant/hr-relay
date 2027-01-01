@@ -55,6 +55,13 @@ function nativeRunReceipt(journal: Journal, id: string, operation: "create" | "r
   return { command, result: audit.result };
 }
 
+function assertStartSession(sessions: AuthorityRepositories["runSessions"], id: string, request: Start) {
+  const session = sessions.get(id);
+  if (session?.workflow !== request.target.workflowId || !same(session.origin, {
+    kind: "start-plan", startPlanId: request.target.startPlanId, actorId: request.requestedBy,
+  })) throw new Error("start-command-result-session-mismatch");
+}
+
 function createdRoots(repositories: AuthorityRepositories, request: Start, plan: StartPlanRecord, changes: ReadonlyMap<string, Version>) {
   const { lifecycleJournal, runSessions } = repositories;
   const roots = new Set<string>();
@@ -70,12 +77,7 @@ function createdRoots(repositories: AuthorityRepositories, request: Start, plan:
     sessionId = created.sessionId;
     roots.add(result.runId);
   }
-  if (sessionId !== undefined) {
-    const session = runSessions.get(sessionId);
-    if (session?.workflow !== plan.workflowId || !same(session.origin, {
-      kind: "start-plan", startPlanId: plan.startPlanId, actorId: request.requestedBy,
-    })) throw new Error("start-command-result-session-mismatch");
-  }
+  if (sessionId !== undefined) assertStartSession(runSessions, sessionId, request);
   return roots;
 }
 
