@@ -1,9 +1,7 @@
 import type { AnyWorkflowDescriptor } from "../../../workflow-kit/workflow.js";
 import { isLaunchRoot, type RunRecord } from "../../../models/run/record.js";
 import type { WorkerSlotRecord } from "../../../models/run/worker-slot.js";
-import { LOCAL_OPERATOR_ACTOR_ID } from "../../../rules/identity/ids.js";
 import { canonicalJsonStringify } from "../../../rules/validation/canonical-json.js";
-import { assertCanonicalRunCommandScope } from "../../storage/sqlite/command-record-row.js";
 import { appliedLifecycleCommand } from "./held-check-journal.js";
 import { lifecycleCommandId } from "../../../rules/identity/identifiers.js";
 import type { AuthorityRepositories } from "../../storage/sqlite/authority-repositories.js";
@@ -94,14 +92,4 @@ export function failedLaunchRetryAvailable(repositories: AuthorityRepositories, 
     && repositories.writeIntents.listByRun(runId).length === 0 && repositories.writeIntents.listAttemptingByItem({ workflowId: workflow, itemId }).length === 0
     && repositories.runs.nextItemAttempt({ workflow, itemId }) === run.envelope.attempt + 1
     && !repositories.runs.listByItem({ workflow, itemId }).some(other => other.lifecycle.state !== "terminal");
-}
-
-export function authorizeLaunchRetry(repositories: AuthorityRepositories, run: RunRecord, descriptor: AnyWorkflowDescriptor,
-  request: { sourceCommandId?: string; commandId: string }) {
-  const source = request.sourceCommandId === undefined ? undefined : repositories.commands.get(request.sourceCommandId);
-  if (source?.family !== "run" || source.type !== "retry" || source.requestedBy !== LOCAL_OPERATOR_ACTOR_ID
-    || source.target.runId !== run.envelope.runId || source.target.expectedVersion !== run.version
-    || request.commandId !== lifecycleCommandId("operator-retry", source.commandId)) return false;
-  assertCanonicalRunCommandScope(repositories, source);
-  return failedLaunchRetryAvailable(repositories, run, descriptor);
 }

@@ -3,6 +3,8 @@ import { assertCanonicalRunCommandScope } from "../../storage/sqlite/command-rec
 import { authenticateRootRun } from "../../storage/sqlite/delegation-root-authority.js";
 import { authenticateDelegationGroup, currentDelegationManifests } from "../../storage/sqlite/delegation-authority.js";
 import { prepareDelegationRetry } from "../../storage/sqlite/delegation-retry-authority.js";
+import { failedLaunchRetryAvailable } from "../lifecycle/failed-launch.js";
+import { LOCAL_OPERATOR_ACTOR_ID } from "../../../rules/identity/ids.js";
 import { lifecycleCommandId } from "../../../rules/identity/identifiers.js";
 import { CanonicalRecoverRunRequestSchema, CanonicalRetrySourceRequestSchema } from "../../storage/sqlite/run-store-contracts.js";
 import { retainedCheckpoint, validateRunContinuation, RunContinuationRefusedError } from "../../storage/sqlite/run-continuation.js";
@@ -18,6 +20,16 @@ import { canonicalJsonStringify } from "../../../rules/validation/canonical-json
 
 import { validateCompletedTransactionContinuations } from "./transaction-continuation.js";
 export { validateCompletedTransactionContinuations } from "./transaction-continuation.js";
+
+export function authorizeLaunchRetry(repositories: AuthorityRepositories, run: RunRecord, descriptor: AnyWorkflowDescriptor,
+  request: { sourceCommandId?: string; commandId: string }) {
+  const source = request.sourceCommandId === undefined ? undefined : repositories.commands.get(request.sourceCommandId);
+  if (source?.family !== "run" || source.type !== "retry" || source.requestedBy !== LOCAL_OPERATOR_ACTOR_ID
+    || source.target.runId !== run.envelope.runId || source.target.expectedVersion !== run.version
+    || request.commandId !== lifecycleCommandId("operator-retry", source.commandId)) return false;
+  assertCanonicalRunCommandScope(repositories, source);
+  return failedLaunchRetryAvailable(repositories, run, descriptor);
+}
 
 export function assertRunRecoveryCommandScope(repositories: AuthorityRepositories, sourceCommandId: string | undefined) {
   if (sourceCommandId === undefined) throw new RunContinuationRefusedError("run-recovery-command-scope-unavailable");

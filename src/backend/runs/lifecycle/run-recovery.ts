@@ -1,4 +1,3 @@
-import { authorizeLaunchRetry } from "./failed-launch.js";
 import { launchRefusal } from "../start/launch-modes.js";
 import type { z } from "zod";
 import type { RunExistence } from "../../../models/config/authority.js";
@@ -29,7 +28,7 @@ import {
 } from "../../storage/sqlite/run-store-contracts.js";
 import { runSettingsAvailable, selectNewRunIdentity } from "../settings/run-settings.js";
 import { protectedSubjectDisplay, ProtectedSubjectDisplayRefusedError } from "../start/protected-input.js";
-import { assertRunRecoveryCommandScope, planDelegatedRetry, planRunRecovery } from "../start/recovery-plan.js";
+import { assertRunRecoveryCommandScope, authorizeLaunchRetry, planDelegatedRetry, planRunRecovery } from "../start/recovery-plan.js";
 import { assertOcrChildRetryCurrent, assertOcrRecoverySnapshotCurrent } from "./ocr-review-authority.js";
 import { runRuntimeMatches } from "./run-claim-admission.js";
 import { journalRun, refused, requireLifecycleApplied } from "./run-lifecycle-outcome.js";
