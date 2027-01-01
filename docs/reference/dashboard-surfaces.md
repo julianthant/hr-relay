@@ -1262,7 +1262,7 @@ reachable. A cut name shows in full on hover, and on keyboard focus for a parent
 Logs.
 
 The displayed label is Analytics. Its source folder and route IDs are `activity`. The default report
-waits for the served date after a clock gap. While the window is hidden, overlapping day changes can
+waits for the served date after a clock gap and for the replacement day to open. While the window is hidden, overlapping day changes can
 invalidate the report. Analytics asks for the latest range and drilldown on return. Closing the page
 cancels its reads. Keyboard Retry keeps
 focus in the report results during recovery and returns to Retry on a repeated refusal of the same
