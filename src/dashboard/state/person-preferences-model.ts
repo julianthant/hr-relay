@@ -14,7 +14,7 @@ import { READ_ONLY_REASONS } from "./dashboard-access-model.js";
 import { settingsRowAt } from "../client/subscriptions/row-store.js";
 import { clearSettingsReads } from "./settings-read-model.js";
 import { dropKeptResults } from "./async-resource.js";
-import { editorResource, failInitialRead, patched, publishPreferences, recheckRows,
+import { editorResource, failInitialRead, observePreferenceReads, patched, publishPreferences, recheckRows,
   type PreferencesBinding, type PreferencesConnection, type PreferencesModel } from "./person-preferences-store.js";
 
 export function preferencesFromSettings(document: EditableSettingsWire) {
@@ -66,7 +66,10 @@ async function verifySave(model: PreferencesModel, save: PreferencesSave, reply:
 }
 
 async function recheckUnknown({ active, binding, command, patch, readback }: PreferencesSave): Promise<EditableSettingsWire | undefined> {
-  const served = await readBack(async signal => EditableSettingsWireSchema.parse(await active.client.editableSettings({ signal })), served => ordinaryReadbackConfirms(served, patch)) ?? readback;
+  const served = await readBack(
+    async signal => EditableSettingsWireSchema.parse(await active.client.editableSettings({ signal })),
+    served => ordinaryReadbackConfirms(served, patch),
+  ) ?? readback;
   binding.executor.resolve(command.commandId, served !== undefined && ordinaryReadbackConfirms(served, patch), binding.scope);
   return served;
 }
@@ -105,8 +108,10 @@ async function savePreferences(model: PreferencesModel, patch: SettingsPatch): P
 }
 
 function connectPreferences(model: PreferencesModel, connection: PreferencesConnection): () => void {
-  const { client, binding } = connection, started = ++model.generation;
-  const owns = () => started === model.generation;
+  const { client, binding } = connection;
+  model.generation += 1;
+  const started = model.generation;
+  const owns = () => started === model.generation && connection.current().scope === binding.scope;
   model.connection = connection;
   const resource = editorResource(client, binding);
   const accept = () => {
@@ -115,9 +120,9 @@ function connectPreferences(model: PreferencesModel, connection: PreferencesConn
     model.document = observed.value;
     publishPreferences(model, { value: preferencesFromSettings(observed.value), state: "ready" });
   };
-  const unsubscribe = resource.subscribe(accept);
-  accept();
   const rows = binding.authority.dayState?.rows;
+  const unsubscribe = rows === undefined ? observePreferenceReads(model, client, resource, { owns, accept }) : resource.subscribe(accept);
+  accept();
   const takeRow = () => {
     const held = rows?.settings();
     if (held?.unavailable === true && held.document === undefined && owns()) failInitialRead(model);
@@ -125,16 +130,14 @@ function connectPreferences(model: PreferencesModel, connection: PreferencesConn
     resource.accept(keepNewerProtected(held.document, resource.snapshot().value));
   };
   const unsubscribeRows = rows?.subscribe(takeRow);
-  if (rows === undefined) void resource.read(async () => EditableSettingsWireSchema.parse(await client.editableSettings()), "SETTINGS_INITIAL_READ_UNAVAILABLE")
-    .catch(() => { if (owns()) failInitialRead(model); });
-  else takeRow();
+  if (rows !== undefined) takeRow();
   return () => {
     unsubscribe();
     unsubscribeRows?.();
     model.generation += 1;
     model.connection = undefined;
     model.document = undefined;
-    resource.reset();
+    if (resource.idle() && resource.snapshot().state !== "loading") resource.reset();
     recheckRows(model);
     if (model.state.state === "saving") publishPreferences(model, { value: model.state.value, state: "loading" });
   };

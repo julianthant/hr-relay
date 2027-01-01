@@ -2,7 +2,10 @@ import { useCallback, useMemo, useRef, useState, useSyncExternalStore } from "re
 import { EditableSettingsWireSchema, type EditableSettingsWire } from "../../../../models/dashboard/settings-editor.js";
 import { createErrorCatalogFailure, formatErrorCatalogFailure } from "../../../../models/failures/error-catalog.js";
 import { canonicalJsonStringify } from "../../../../rules/validation/canonical-json.js";
-import { useSettingsRead, type SettingsRead } from "../../../state/settings-read-model.js";
+import { waitForVisibleOutcome } from "../../../lib/visible-read.js";
+import { readWithDeadline } from "../../../client/read-deadline.js";
+import { dashboardVisible } from "../../../state/served-clock.js";
+import { SettingsReadSuperseded, useSettingsRead, type SettingsRead } from "../../../state/settings-read-model.js";
 import type { useSettingsClient } from "./settings-client.js";
 import { settingsLeaves } from "./settings-draft-model.js";
 
@@ -28,7 +31,7 @@ function staleOrDivergent(previous: EditableSettingsWire, document: EditableSett
     || protectedDiverged(previous, document);
 }
 
-export async function currentDocument(client: Client, resource: Resource, signal: AbortSignal): Promise<EditableSettingsWire> {
+async function currentDocument(client: Pick<Client, "editableSettings">, resource: Resource, signal: AbortSignal): Promise<EditableSettingsWire> {
   const document = EditableSettingsWireSchema.parse(await client.editableSettings({ signal }));
   const previous = resource.snapshot().value;
   if (previous !== undefined && staleOrDivergent(previous, document)) throw new Error("settings-readback-stale-or-divergent");
@@ -37,7 +40,60 @@ export async function currentDocument(client: Client, resource: Resource, signal
 
 export const editorShowing = (document: EditableSettingsWire | undefined): EditableSettingsState => document === undefined ? { state: "loading" } : { state: "loaded", document };
 
-export function useEditorObservation(client: Client, input: Readonly<{ actorId: string; descriptorFingerprint: string }>, request: object) {
+export async function readEditorDocument(client: Pick<Client, "editableSettings">, resource: Resource,
+  { publish, signal, reset }: { publish: boolean; signal?: AbortSignal; reset?: number },
+): Promise<EditableSettingsWire> {
+  const read = (requestSignal: AbortSignal) => currentDocument(client, resource, requestSignal);
+  if (!publish) return readWithDeadline(read, INITIAL_READ_UNAVAILABLE, undefined, signal);
+  const started = resource.stale();
+  if (reset !== undefined && started !== reset) throw new SettingsReadSuperseded();
+  const snapshot = reset === undefined ? undefined : resource.snapshot();
+  if (snapshot?.state === "idle") throw new SettingsReadSuperseded();
+  if (snapshot?.state === "failed") throw snapshot.error;
+  const document = snapshot?.state === "loaded" ? snapshot.value : await resource.read(read, INITIAL_READ_UNAVAILABLE, undefined, "subscribers");
+  const current = resource.snapshot();
+  if (resource.stale() !== started || current.state !== "loaded" || current.value !== document) throw new SettingsReadSuperseded();
+  return document;
+}
+
+export function supersededRead(resource: Resource, error: unknown, publish: boolean): boolean {
+  return error instanceof SettingsReadSuperseded || publish && resource.snapshot().error !== error;
+}
+
+function refreshEditor(
+  resource: Resource, stale: number, refresh: () => Promise<EditableSettingsWire>, setEditor: (editor: EditableSettingsState) => void,
+): () => void {
+  const visit = new AbortController();
+  const read = () => {
+    void refresh().catch((error: unknown) => {
+      const snapshot = resource.snapshot();
+      if (!(error instanceof SettingsReadSuperseded) && !visit.signal.aborted && resource.stale() === stale && snapshot.state === "failed" && snapshot.value === undefined) {
+        setEditor({ state: "failed", message: failureText(INITIAL_READ_UNAVAILABLE) });
+      }
+    });
+  };
+  if (stale > 0 && resource.snapshot().state === "loading" && !dashboardVisible()) {
+    void waitForVisibleOutcome(visit.signal).then(() => {
+      if (!visit.signal.aborted && resource.stale() === stale) read();
+    });
+  } else read();
+  return () => visit.abort();
+}
+
+type EditorRefresh = (publish: boolean, signal?: AbortSignal, reset?: number) => Promise<EditableSettingsWire>;
+export type EditorVisit = { refresh: EditorRefresh; stale: number };
+
+export function startEditorRead(resource: Resource, visit: EditorVisit,
+  previous: { current: EditorVisit | undefined }, setEditor: (editor: EditableSettingsState) => void,
+): () => void {
+  const { stale, refresh } = visit;
+  const last = previous.current;
+  const reset = stale > 0 && (last?.refresh === refresh && last.stale !== stale || resource.snapshot().state === "loading");
+  previous.current = visit;
+  return refreshEditor(resource, stale, () => refresh(true, undefined, reset ? stale : undefined), setEditor);
+}
+
+export function useEditorObservation(client: Client, input: Readonly<{ actorId: string; descriptorFingerprint: string }>, request: object, isLive: () => boolean) {
   const resource = useSettingsRead<EditableSettingsWire>(client, "editor", input);
   const previousRead = useRef([request, resource] as const);
   const [previousRequest, previousResource] = previousRead.current;
@@ -45,7 +101,8 @@ export function useEditorObservation(client: Client, input: Readonly<{ actorId: 
     if (previousResource === resource) resource.supersede();
     previousRead.current = [request, resource];
   }
-  const observation = useSyncExternalStore(resource.subscribe, resource.snapshot, resource.snapshot);
+  const subscribe = useCallback((listener: () => void) => resource.subscribe(listener, isLive), [resource, isLive]);
+  const observation = useSyncExternalStore(subscribe, resource.snapshot, resource.snapshot);
   const stale = useSyncExternalStore(resource.subscribe, resource.stale, resource.stale);
   const held = observation.value;
   const [observed, setObserved] = useState<readonly [Resource, number, EditableSettingsState]>(() => [resource, stale, editorShowing(held)]);
