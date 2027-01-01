@@ -205,12 +205,12 @@ function visitChildren(walk: Walk, parent: Entry, insideBrowserProfile = false) 
   }
   const children = readdirSync(parent.path, { withFileTypes: true }).sort((a, b) => a.name < b.name ? -1 : a.name > b.name ? 1 : 0);
   const start = walk.identities.length;
+  const remaining: string[] = [];
   for (const child of children) {
     const path = join(parent.path, child.name);
-    if (visit(walk, path, insideBrowserProfile, child.isFile()) !== "missing") continue;
-    const remaining = children.filter(entry => entry !== child).map(entry => entry.name);
-    verifyRemoval(parent, remaining, walk.identities.slice(start));
+    if (visit(walk, path, insideBrowserProfile, child.isFile()) !== "missing") remaining.push(child.name);
   }
+  if (remaining.length !== children.length) verifyRemoval(parent, remaining, walk.identities.slice(start));
 }
 
 function verifyRemoval(parent: Entry, remaining: string[], previous: Entry[]) {
