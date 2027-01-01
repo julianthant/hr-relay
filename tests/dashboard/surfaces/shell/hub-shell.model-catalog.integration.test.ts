@@ -13,11 +13,13 @@ const trigger = () => panel()?.querySelector<HTMLButtonElement>("#hub-model-trig
 function observeCatalog() {
   const send = globalThis.fetch;
   const reads: { signal: AbortSignal | null | undefined; status?: number }[] = [];
+  const history = Promise.withResolvers<void>();
   const release = Promise.withResolvers<void>();
   const writes: string[] = [];
   vi.stubGlobal("fetch", async (input: RequestInfo | URL, init?: RequestInit) => {
     const { pathname } = new URL(input instanceof Request ? input.url : input);
     if (init?.method === "POST" && ["/api/v1/commands", "/api/v1/assistant/respond", "/api/v1/assistant/turns"].includes(pathname)) writes.push(pathname);
+    if (pathname === "/api/v1/assistant/model-preference") await history.promise;
     if (pathname !== "/api/v1/assistant/models") return send(input, init);
     const entry: typeof reads[number] = { signal: init?.signal };
     const held = reads.length < 2;
@@ -28,7 +30,7 @@ function observeCatalog() {
     if (held) await release.promise;
     return new Response(body, { status: response.status, headers: response.headers });
   });
-  return { reads, release, writes };
+  return { reads, history, release, writes };
 }
 
 it("reads the model catalog only while the Assistant and window are visible", async () => {
@@ -44,8 +46,11 @@ it("reads the model catalog only while the Assistant and window are visible", as
   const close = () => relay.press(panel, /^Close assistant$/u);
   try {
     await relay.show();
-    assert.deepEqual(traffic.reads, []);
+    assert.equal(traffic.reads.length, 0);
     await open();
+    await relay.waitFor(panel, "the visible Assistant while it restores chat history");
+    assert.equal(traffic.reads.length, 0);
+    await act(async () => { traffic.history.resolve(); });
     assert.equal(await relay.waitFor(() => traffic.reads[0]?.status, "the first model catalog response"), 200);
     assert.equal(traffic.reads.length, 1);
     await close();
@@ -79,6 +84,6 @@ it("reads the model catalog only while the Assistant and window are visible", as
     assert.equal(relay.stored.writeIntents(), 0);
     assert.deepEqual(relay.stored.writeAttempts(), []);
   } finally {
-    await act(async () => { traffic.release.resolve(); });
+    await act(async () => { traffic.history.resolve(); traffic.release.resolve(); });
   }
 });

@@ -84,7 +84,7 @@ function useModelCatalog(client: AssistantQueries, open: boolean, available: boo
   const selection = useMemo(() => ({ client, accountBinding, available, loaded: false }), [client, accountBinding, available]);
   const [catalog, setCatalog] = useState<{ selection: typeof selection; models: AssistantModelCatalog['models'] }>();
   useEffect(() => {
-    const read = selection.client.assistantModels;
+    const read = selection.client.assistantModels?.bind(selection.client);
     if (!open || !selection.available || selection.loaded || read === undefined) return;
     let request: AbortController | undefined;
     const followVisibility = () => {
@@ -96,7 +96,7 @@ function useModelCatalog(client: AssistantQueries, open: boolean, available: boo
       if (request !== undefined || selection.loaded) return;
       const current = new AbortController();
       request = current;
-      void read.call(selection.client, current.signal).then(({ models }) => {
+      void read(current.signal).then(({ models }) => {
         if (current.signal.aborted) return;
         selection.loaded = true;
         setCatalog({ selection, models });
