@@ -36,6 +36,18 @@ function observedClient(origin: string, read: (url: URL, forward: () => Promise<
   } });
 }
 
+function openAnalytics(search: string) {
+  return act(async () => {
+    const current = window.history.state;
+    assert.ok(current && typeof current === "object");
+    const cursor = Reflect.get(current, "hrDashboardRouteCursor");
+    assert.equal(typeof cursor, "number");
+    const next = { ...current, hrDashboardRouteCursor: Number(cursor) + 1 };
+    window.history.pushState(next, "", `/${search}`);
+    window.dispatchEvent(new PopStateEvent("popstate", { state: next }));
+  });
+}
+
 function retry() {
   const notice = [...document.querySelectorAll('[role="alert"]')].find(node => node.textContent?.includes("Could not check the date"));
   return notice?.querySelector<HTMLButtonElement>("button");
@@ -106,10 +118,7 @@ it("holds implicit Today through a failed wake and accepts one visible Retry", a
   assert.equal(retry(), undefined);
   assert.equal(readDays.filter(day => day === `dashboard-day:${today}`).length, 1);
   assert.deepEqual(reportEnds, []);
-  await act(async () => {
-    window.history.pushState(null, "", "/?settings=activity");
-    window.dispatchEvent(new PopStateEvent("popstate"));
-  });
+  await openAnalytics("?settings=activity");
   await loadLazyPages();
   await relay.waitFor(() => document.body.textContent?.includes("No runs in this period") || undefined, "Analytics on the confirmed day");
   assert.deepEqual(reportEnds, [today]);
@@ -140,10 +149,7 @@ it("coalesces terminal day updates into one visible Analytics population and bro
   const selection = encodeURIComponent(JSON.stringify({ activityBrowse: { metric: "completed", page: 0 } }));
   await screen.mountSurface(client, createElement(DashboardApp));
   await relay.waitFor(() => frameReceived || undefined, "the settled opening day");
-  await act(async () => {
-    window.history.pushState(null, "", `/?settings=activity&activity=${day}..${day}&view=${selection}`);
-    window.dispatchEvent(new PopStateEvent("popstate"));
-  });
+  await openAnalytics(`?settings=activity&activity=${day}..${day}&view=${selection}`);
   await loadLazyPages();
   const results = await relay.waitFor(() => document.querySelector<HTMLElement>('[aria-label="Analytics results"]'), "Analytics results");
   await relay.waitFor(() => browse.length === 1 && results.getAttribute("aria-busy") === null || undefined, "the initial Analytics browse");
