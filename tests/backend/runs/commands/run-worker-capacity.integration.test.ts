@@ -10,6 +10,7 @@ import { NOW as WRITE_TIME, LATER as COMMIT_TIME } from "../../../support/fixtur
 import { commitOwnedWrite } from "../../../support/helpers/backend/worker-lifetime-world.js";
 import { createDashboardPoolTestWorld } from "../../../support/helpers/backend/dashboard-pool-world.js";
 import { createOperatorCommandIngress } from "../../../../src/backend/runs/commands/operator-command-ingress.js";
+import { WORKER_IDLE_TIMEOUT_MS } from "../../../../src/backend/runtime/workers/worker-pool.js";
 import { RunWorkerStartupError } from "../../../../src/backend/runs/commands/run-worker-capacity.js";
 import { createOperatorProjection } from "../../../../src/backend/app/composition/dashboard/queue.js";
 import { DESCRIPTORS } from "../../../../src/backend/app/registries/workflow-registry.js";
@@ -277,15 +278,48 @@ describe("automatic Run capacity", () => {
     assertLaunchRetry(h, run, request, commands.startupPending);
   });
 
-  it("settles a failed single launch when the second stopped worker was not needed", async () => {
+  it("keeps a reported Duo setup refusal queued when the worker exceeds its ready deadline", async () => {
+    const h = await openControlHarness({ ready: false });
+    const commands = launchCommands(h);
+    const { request } = dashboardLaunch(h);
+    assert.equal((await replyWhileStartupHeld(h, commands, request)).state, "applied");
+    await vi.waitFor(() => assert.equal(h.children.length, 1));
+    const [original] = h.database.authority.runs.listByWorkflow(WORKFLOW);
+    assert.equal(original?.lifecycle.state, "queued");
+    h.children[0]?.emit({ kind: "worker-setup-refused", code: "DUO_READY_CREDENTIAL_REQUIRED" });
+    await failWorkerStartup(h, "timeout");
+    await waitForStartupSettled(h);
+    assert.equal(h.children.length, 1);
+    assert.deepEqual(h.database.authority.runs.listByWorkflow(WORKFLOW), [original]);
+    const exit = view(h).exit;
+    assert.ok(exit?.outcome === "setup-refused" && exit.settlement === "settled");
+    assert.equal(exit.failureCode, "DUO_READY_CREDENTIAL_REQUIRED");
+    assert.deepEqual(served(h, commands.startupPending).notStarting, ["DUO_READY_CREDENTIAL_REQUIRED"]);
+    assert.equal((await commands.submit(request)).state, "already-applied");
+    assert.equal(h.spawnRequests.length, 1);
+  });
+
+  it.each(["crash", "idle"] as const)("settles a failed single launch after both workers stopped through %s", async mode => {
     const h = await openControlHarness({ ready: false });
     const planned = planWorkers(h, 2);
     await vi.waitFor(() => assert.equal(h.children.length, 2));
     for (const child of h.children) child.ready();
     const roster = await planned;
     assert.equal(roster.length, 2);
-    for (const child of h.children) child.exit(null, "SIGKILL");
-    for (const member of roster) await waitForWorkerExit(h, member.workerId);
+    if (mode === "crash") {
+      for (const child of h.children) child.exit(null, "SIGKILL");
+    } else {
+      h.clock.advanceMonotonic(WORKER_IDLE_TIMEOUT_MS);
+      const deadline = h.scheduler.pending().find(entry => entry.deadlineMonotonicMs === h.clock.monotonicMs());
+      assert.ok(deadline);
+      deadline.fire();
+    }
+    for (const member of roster) {
+      await waitForWorkerExit(h, member.workerId);
+      const exit = view(h, member.workerId).exit;
+      if (mode === "idle") assert.ok(exit?.outcome === "stopped" && exit.reason === "idle");
+      else assert.equal(exit?.outcome, "crashed");
+    }
     const commands = launchCommands(h);
     const { request } = dashboardLaunch(h);
     assert.equal((await replyWhileStartupHeld(h, commands, request)).state, "applied");
