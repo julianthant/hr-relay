@@ -55,7 +55,7 @@ function RecordsToolbar({ model, dates }: { model: DailyRecordsViewModel; dates:
         onChange={values => change(workflowPatch(values, query.sort))} />
       <RecordFilter label="Result" plural="results" options={RESULTS} values={chosen(query.outcome, query.outcomes)}
         onChange={values => change({ outcome: values.length === 1 ? values[0] : undefined, outcomes: values.length > 1 ? values : undefined })} />
-      <RecordExport model={model} />
+      <RecordExport model={model} changed={dates.changed} />
     </div>
   </div>;
 }
@@ -73,12 +73,12 @@ function ExportChoices({ model }: { model: DailyRecordsViewModel }) {
     </DropdownMenuGroup>;
   });
 }
-function RecordExport({ model }: { model: DailyRecordsViewModel }) {
+function RecordExport({ model, changed }: { model: DailyRecordsViewModel; changed: boolean }) {
   const { snapshot: { exporting, failure, loading, value }, readOnly } = model;
   const nothingKept = !loading && !failure && value?.coverage.firstDay === null;
-  const unavailable = !model.query.workflow && exportWorkflows(model).length === 0;
-  const reason = nothingKept ? emptyRecordsTitle(value, model.today) : unavailable ? loading ? "Wait for records to load" : "No records to export" : readOnly;
-  const trigger = <DropdownMenuTrigger asChild><Button className="ds-menu-trigger" disabled={unavailable || exporting || readOnly !== undefined || nothingKept}
+  const unavailable = changed || (!model.query.workflow && exportWorkflows(model).length === 0);
+  const reason = changed ? "Finish editing dates" : nothingKept ? emptyRecordsTitle(value, model.today) : unavailable ? loading ? "Wait for records to load" : "No records to export" : readOnly;
+  const trigger = <DropdownMenuTrigger asChild><Button className="ds-menu-trigger" disabled={exporting || reason !== undefined}
       iconAfter={exporting ? <Spinner /> : <ChevronDown aria-hidden className={dsIcon.md} />}>Export</Button></DropdownMenuTrigger>;
   return <DropdownMenu key={String(unavailable)}>
     <Tooltip content={reason === READ_ONLY_REASONS.sample ? undefined : reason}>
@@ -242,6 +242,7 @@ export function DailyRecords({ onOpenRun }: { onOpenRun?: OpenRun }) {
       <div className="ml-auto flex shrink-0 items-center"><RecordsStatus model={model} failureProps={failureProps} /></div>
     </div>
     {snapshot.failure && <RecordsFailure failure={snapshot.failure} {...failureProps} />}
+    {model.searching && <p role="status" aria-label="Searching records" className="sr-only">Searching records…</p>}
     {snapshot.exporting && <p role="status" className="sr-only">Preparing download…</p>}
     {!snapshot.failure && <RecordsTable model={model} onOpenRun={onOpenRun} />}
     <RecordsPager model={model} />

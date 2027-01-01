@@ -68,12 +68,13 @@ export function useRecordDates(model: DailyRecordsViewModel) {
     cancelDownload();
     dates.edit(next);
   };
-  return { ...dates, edit, problem: dates.draft ? datesLine(dates.finished, model) : undefined };
+  const changed = dates.draft !== undefined && (dates.draft.from !== from || dates.draft.to !== to);
+  return { ...dates, changed, edit, problem: dates.draft ? datesLine(dates.finished, model) : undefined };
 }
 
-export function withDraftDates(model: DailyRecordsViewModel, { draft, problem }: ReturnType<typeof useRecordDates>): DailyRecordsViewModel {
-  const { query: { from, to }, snapshot } = model;
-  if (!draft || (draft.from === from && draft.to === to) || snapshot.loading || snapshot.failure) return model;
+export function withDraftDates(model: DailyRecordsViewModel, { changed, problem }: ReturnType<typeof useRecordDates>): DailyRecordsViewModel {
+  const { snapshot } = model;
+  if (!changed || snapshot.loading || snapshot.failure) return model;
   return { ...model, snapshot: { ...snapshot, value: undefined, loading: problem === undefined } };
 }
 
