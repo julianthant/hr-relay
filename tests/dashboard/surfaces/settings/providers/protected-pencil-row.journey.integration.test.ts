@@ -4,6 +4,7 @@ import { act, createElement, useMemo, type ReactNode } from "react";
 import { createRoot } from "react-dom/client";
 import { afterEach, it, vi } from "vitest";
 import { ToastProvider } from "../../../../../src/dashboard/ds/ui.js";
+import { dropKeptResults } from "../../../../../src/dashboard/state/async-resource.js";
 import { DashboardClientProvider, DashboardCommandBindingProvider } from "../../../../../src/dashboard/state/client-context.js";
 import { DashboardAccessContext, useDashboardClient } from "../../../../../src/dashboard/state/client-context-model.js";
 import { protectedReadbackConfirms } from "../../../../../src/dashboard/surfaces/settings/editor/settings-attempt-model.js";
@@ -26,13 +27,13 @@ const visible = () => document.body.textContent?.includes(username) === true;
 const input = () => document.querySelector<HTMLInputElement>('[role="dialog"] input[name="ucpathUserId"]');
 
 async function owner() {
-  const { client, origin } = await world.open();
+  const { client, origin, stored } = await world.open();
   const session = await client.readProfileSession();
   assert.ok(session.state === "active");
   const boot = await client.bootstrap();
   const before = (await client.editableSettings()).protectedSettings;
   assert.ok(before.state === "available" && before.entries.ucpathUserId?.value !== username);
-  return { client, origin, profileId: session.profileId, epoch: session.epoch, boot, before };
+  return { client, origin, profileId: session.profileId, epoch: session.epoch, boot, before, stored };
 }
 
 function holdSave(origin: string) {
@@ -115,6 +116,54 @@ async function press(label: string) {
 function assertPencilsLocked() {
   assert.ok(pencil("username")?.disabled && pencil("password")?.disabled);
 }
+
+it("defers hidden Account reset reads until return and drops the read when Account closes", async () => {
+  const current = await owner();
+  const held = holdSave(current.origin);
+  const screen = accountMount();
+  const visibility = vi.spyOn(document, "visibilityState", "get").mockReturnValue("visible");
+  const show = (state: DocumentVisibilityState) => act(async () => {
+    visibility.mockReturnValue(state);
+    document.dispatchEvent(new Event("visibilitychange"));
+  });
+  const reset = () => act(async () => { dropKeptResults(current.client); });
+  const loading = () => {
+    assert.ok(document.querySelector('[data-settings-loading="credentials"]'));
+    assert.equal(pencil("username"), null);
+    assert.equal(pencil("password"), null);
+  };
+  try {
+    await screen.render(current, "installed");
+    await ready();
+    assert.equal(held.reads(), 1);
+    await show("hidden");
+    await reset();
+    loading();
+    await reset();
+    assert.equal(held.reads(), 1);
+    await show("visible");
+    assert.equal(held.reads(), 2);
+    loading();
+    await act(async () => held.refresh.resolve());
+    await ready();
+
+    await show("hidden");
+    await reset();
+    loading();
+    await screen.render(current, "installed", false);
+    await show("visible");
+    assert.equal(held.reads(), 2);
+    assert.equal(pencil("username"), null);
+    assert.equal(held.attempts(), 0);
+    assert.deepEqual((await current.client.editableSettings()).protectedSettings, current.before);
+    assert.equal(current.stored.writeIntents(), 0);
+    assert.deepEqual(current.stored.writeAttempts(), []);
+  } finally {
+    visibility.mockRestore();
+    held.refresh.resolve();
+    await screen.dispose();
+  }
+}, 180_000);
 
 async function saveUsername() {
   await press("Edit UCSD username");

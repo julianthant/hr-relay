@@ -13,7 +13,7 @@ import { blurredSettingsPath, type SettingsBlurEvent } from "./settings-autosave
 import { useSettingsClient } from "./settings-client.js";
 import { useSettingsDrafts } from "./settings-editor-drafts.js";
 import { ordinaryCommand, orderedSave, runOrdinarySave, type EditorPorts } from "./settings-editor-save.js";
-import { currentDocument, editorShowing, failureText, INITIAL_READ_UNAVAILABLE, useEditorObservation, visibleEditor, type EditableSettingsState } from "./settings-editor-reads.js";
+import { currentDocument, editorShowing, failureText, INITIAL_READ_UNAVAILABLE, refreshEditor, useEditorObservation, visibleEditor, type EditableSettingsState } from "./settings-editor-reads.js";
 export type { SettingsSaveState } from "./settings-attempt-model.js";
 export type { EditableSettingsState } from "./settings-editor-reads.js";
 
@@ -92,11 +92,7 @@ function useEditorReads(input: EditorInput, binding: Binding, setCredentialsUnce
       throw new Error("settings-read-unavailable", { cause: error });
     }
   }, [client, resource, visitRead, isLive, accept, setCredentialsUncertain]);
-  useEffect(() => {
-    let active = true;
-    void refresh().catch(() => { if (active && resource.snapshot().value === undefined) setEditor({ state: "failed", message: failureText(INITIAL_READ_UNAVAILABLE) }); });
-    return () => { active = false; };
-  }, [refresh, resource, setEditor, stale]);
+  useEffect(() => refreshEditor(resource, stale, refresh, setEditor), [refresh, resource, setEditor, stale]);
   const keepProtected = useCallback((document: EditableSettingsWire) => keepNewerProtected(document, resource.snapshot().value), [resource]);
   useEffect(() => {
     const document = streamed?.document;
