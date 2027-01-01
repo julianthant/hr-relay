@@ -29,8 +29,8 @@ owns the profile authority and its stored credentials. `transport.ts` builds the
 requests, read deadlines and failure reports, and `transport-stream.ts` owns event streams. `errors.ts` owns
 `DashboardClientError`. `subscriptions/day-stream-session.ts` runs the day stream's connection phases and
 `subscriptions/day-stream-envelopes.ts` applies its envelopes. `subscriptions/day-stream-prestart.ts` opens the day stream for the
-window's predicted day alongside the first bootstrap read and hands it to the first matching day subscription,
-so the Queue does not wait for bootstrap. The client discards unclaimed frames when the stream ends,
+window's predicted day alongside the first bootstrap read. The first matching day subscription receives the
+stream and the frames that arrived before it. The client discards unclaimed frames when the stream ends,
 another stream opens, a new bootstrap starts, or the bootstrap request or schema validation fails.
 The startup owner closes an unclaimed stream after the first settled screen has had a chance to
 subscribe, including when an invalid link prevents the workspace from mounting. Cancelling the
@@ -803,7 +803,8 @@ and monotonic browser time. Terminal durations stop at `endedAt`. Missing timing
 ## Acceptance
 
 The checklist's acceptance files live under `tests/dashboard/`, grouped by source owner.
-`tests/dashboard/state/use-bootstrap.test.ts` checks session admission and superseded bootstrap replies.
+`tests/dashboard/state/use-bootstrap.test.ts` checks session admission and cancellation of superseded requests.
+`tests/dashboard/app/dashboard-screen.integration.test.ts` checks the predicted stream handoff and invalid-link recovery.
 `tests/dashboard/client/subscriptions/subscription.test.ts` checks cursor idempotence, stream failure
 classification and reconnect/resume. `tests/dashboard/app/dashboard-app.command-refusals.test.ts`
 checks refused commands through the mounted app. These checks do not establish live service admission.
