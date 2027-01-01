@@ -20,7 +20,7 @@ import { isAdmittedUnsettled, replay } from "./command-replay.js";
 import { executeResolveGate } from "./gate-command.js";
 import { executeNotification, notificationCommandReceipt } from "./notification-commands.js";
 import { pauseApplication, lifecycleRun, editableReview, reviewRefusalText, requireRun, requireStoredRunContract, requireStoredRunWorkflow, type WorkflowDescriptorResolver } from "./run-command-context.js";
-import { executeBump, executeCancel, executeDelete, executePauseResume, executeRetry } from "./run-lifecycle-commands.js";
+import { executeBump, executeCancel, executeDelete, executePauseResume, executeRetry, type RunBasicCommand } from "./run-lifecycle-commands.js";
 import { executePresentation } from "./run-rename-command.js";
 import { executeSettings, executeSettingsCommand, type SettingsApplicationExecutor, type SettingsCommitted } from "./settings-command.js";
 import { executeStartRun, parseRetry, startPreparation, refusePreflight, type RunConfigIdentity } from "./start-command.js";
@@ -75,7 +75,8 @@ export interface CommandKernel {
   assistantAvailability(): ReturnType<typeof commandAssistantAvailability>;
   assistantManifest(): z.infer<typeof AssistantActionManifestSchema>;
   execute(input: unknown, parentCommandId?: string): CommandResult;
-  executeStart(input: unknown, intent?: "retry"): Promise<CommandResult>;
+  executeStart(input: unknown): Promise<CommandResult>;
+  executeRetry(request: RunBasicCommand): Promise<CommandResult>;
   executeWorkerPool(input: unknown, planOnly?: boolean): Promise<CommandResult>;
   executeAssistantModelPreference(input: unknown): Promise<CommandResult>;
 }
@@ -304,7 +305,7 @@ export function refuseInterruptedStarts(repositories: AuthorityRepositories, clo
   }
 }
 
-function startCommands(dependencies: CommandKernelDependencies, withCommandSerialization: Serialize): Pick<CommandKernel, "executeStart"> {
+function startCommands(dependencies: CommandKernelDependencies, withCommandSerialization: Serialize) {
   return {
     async executeStart(input: unknown, intent?: "retry"): Promise<CommandResult> {
       const request = intent === "retry" ? parseRetry(input) : StartCommandRequestSchema.parse(input);
@@ -372,6 +373,7 @@ function workerCommands(dependencies: CommandKernelDependencies, withCommandSeri
 
 export function createCommandKernel(dependencies: CommandKernelDependencies): CommandKernel {
   const serialize = createSerialization();
+  const { executeStart } = startCommands(dependencies, serialize);
   return Object.freeze({
     assistantAvailability: () => availability(dependencies),
     assistantManifest: () => assistantManifest(dependencies),
@@ -385,7 +387,8 @@ export function createCommandKernel(dependencies: CommandKernelDependencies): Co
       if (Buffer.byteLength(JSON.stringify(request)) > 256 * 1024) throw new Error("command-envelope-size-exceeded");
       return executeSync(dependencies, request, parentCommandId);
     },
-    ...startCommands(dependencies, serialize),
+    executeStart: (input: unknown) => executeStart(input),
+    executeRetry: (request: RunBasicCommand) => executeStart(request, "retry"),
     executeAssistantModelPreference: (input: unknown) => executePreference(dependencies, input,
       (request, parent, current) => executeSync(dependencies, request, parent, current)),
     ...workerCommands(dependencies, serialize),

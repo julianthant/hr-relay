@@ -224,7 +224,7 @@ function submitRequest(context: CommandContext, request: CommandRequest): Comman
   }
   if (request.family === "run" && request.type === "retry") {
     const retry = async () => {
-      const result = await deps.kernel.executeStart(request, "retry");
+      const result = await deps.kernel.executeRetry(request);
       publish(context, request, result);
       return result;
     };
