@@ -37,6 +37,11 @@ export const speedTargets = {
 export type Metric = keyof typeof speedTargets;
 const MetricSchema = z.enum(Object.keys(speedTargets).filter((key): key is Metric => Object.hasOwn(speedTargets, key)));
 
+export function requireOperatorTerminal(platform: NodeJS.Platform, ci: string | undefined, interactive: boolean | undefined) {
+  if (platform !== "darwin") throw new Error("speed-profile-macos-required");
+  if (ci !== undefined || !interactive) throw new Error("speed-profile-operator-required");
+}
+
 export function speedOptions(args: string[]) {
   const { values } = parseArgs({ args, options: { ...SEEDED_OPTIONS, packaged: { type: "boolean" }, only: { type: "string", multiple: true } } });
   const mode = checkpointMode(["development"], values);
