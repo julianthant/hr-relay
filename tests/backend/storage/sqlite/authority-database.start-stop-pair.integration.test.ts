@@ -1,31 +1,24 @@
-import { readFenceTree } from "../../../../src/backend/storage/sqlite/restore-fence-digest.js";
 import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
 import { writeFileSync } from "node:fs";
-import { DatabaseSync, StatementSync } from "node:sqlite";
+import { DatabaseSync } from "node:sqlite";
 import { it, vi } from "vitest";
 import { composeProfileActivity } from "../../../../src/backend/profiles/profile-runtime.js";
 import { RunRecordService } from "../../../../src/backend/runs/lifecycle/run-record-service.js";
 import * as witness from "../../../../src/backend/storage/admission/stopped-store-witness.js";
 import { inspectStoppedStore, requireStoreWitness, storeOwner } from "../../../../src/backend/storage/admission/stopped-store-witness.js";
-import { deriveBulkChildCommand } from "../../../../src/rules/commands/command-groups.js";
-import { BulkRunCommandRequestSchema, deriveBulkRunCommandFingerprint } from "../../../../src/rules/commands/commands.js";
 import { systemClock } from "../../../../src/rules/time/clock.js";
 import { canonicalJsonStringify } from "../../../../src/rules/validation/canonical-json.js";
 import { WRITE_INTENT_ATTEMPTING } from "../../../support/fixtures/phase1c-contract-fixtures.js";
+import { ACCEPTANCE, CHILD, WAITING_CHILD, assertFullProof, assertSettlement, countReads, settleCommands } from "../../../support/fixtures/storage/authority-witness-settlement.js";
 import { registerProtectedExport, signedPredecessor } from "../../../support/fixtures/storage/stopped-store-witness.js";
 import { createBoundProfileFixture } from "../../../support/helpers/admission-fixture.js";
-import { accountingRecords } from "../../../support/helpers/backend/authority-accounting-records.js";
 import { runRecordOf, uuidOf } from "../../../support/helpers/backend/dashboard-run-seeds.js";
 import { openAuthorityHarness } from "../../../support/helpers/phase1f-executor-harness.js";
 import { AuthorityDatabase } from "../../../support/helpers/synthetic-database-admission.js";
 
 type Harness = Awaited<ReturnType<typeof openStore>>;
 
-const REQUEST = BulkRunCommandRequestSchema.parse({ ...accountingRecords().BULK_COMMAND_ACCEPTANCE.request,
-  targets: [{ runId: uuidOf(11), expectedVersion: 1 }, { runId: uuidOf(12), expectedVersion: 1 }] });
-const ACCEPTANCE = { bulkCommandId: REQUEST.bulkCommandId, request: REQUEST, requestFingerprint: deriveBulkRunCommandFingerprint(REQUEST) };
-const [CHILD, WAITING_CHILD] = REQUEST.targets.map(target => deriveBulkChildCommand(REQUEST, target));
 const RESERVED = /command-group child identity requires its parent/u;
 const CHANGED = /stopped-store-witness-generation/u;
 const LARGE_INPUT = "x".repeat(4_300_000);
@@ -67,49 +60,6 @@ function reopen(fixture: Harness) {
   const database = AuthorityDatabase.open({ path, busyTimeoutMs: 250, migrationOwner: "unit-test" }, { clock });
   fixture.replaceClosedDatabase(database);
   return database;
-}
-
-async function countReads(work: () => unknown, observe?: (sql: string, key: unknown) => void) {
-  const executed: string[] = [];
-  // eslint-disable-next-line @typescript-eslint/unbound-method -- called with the original statement.
-  const { all, get, iterate } = StatementSync.prototype;
-  const reads = [
-    vi.spyOn(StatementSync.prototype, "all").mockImplementation(function (this: StatementSync, ...parameters) {
-      executed.push(this.sourceSQL);
-      observe?.(this.sourceSQL, parameters[0]);
-      return Reflect.apply(all, this, parameters);
-    }),
-    vi.spyOn(StatementSync.prototype, "get").mockImplementation(function (this: StatementSync, ...parameters) {
-      executed.push(this.sourceSQL);
-      observe?.(this.sourceSQL, parameters[0]);
-      return Reflect.apply(get, this, parameters);
-    }),
-    vi.spyOn(StatementSync.prototype, "iterate").mockImplementation(function (this: StatementSync, ...parameters) {
-      executed.push(this.sourceSQL);
-      observe?.(this.sourceSQL, parameters[0]);
-      return Reflect.apply(iterate, this, parameters);
-    }),
-  ];
-  try {
-    await work();
-    const count = (start: string) => executed.filter(sql => sql.startsWith(start)).length;
-    return {
-      runProofs: count('SELECT * FROM runs ORDER BY "id" LIMIT 256'),
-      writeSummaries: count('SELECT * FROM write_intents ORDER BY "id" LIMIT 256'),
-      activity: executed.filter(sql => sql === "SELECT * FROM write_intents ORDER BY id").length,
-      bulkParents: count("SELECT request_json AS payload_json FROM commands WHERE family = 'bulk-parent'"),
-      admissions: count("SELECT id AS commandId,"),
-    };
-  } finally {
-    for (const read of reads) read.mockRestore();
-  }
-}
-
-function assertFullProof(store: ReturnType<typeof storeOwner>, path: string) {
-  using raw = new DatabaseSync(path, { readOnly: true });
-  const proof = readFenceTree(raw);
-  assert.equal(requireStoreWitness(store).fences, proof.digest);
-  return proof.digest;
 }
 
 function changeStoppedStore(path: string, change: (raw: DatabaseSync) => void) {
@@ -244,48 +194,6 @@ it("rebuilds the witness at a change-log gap and starts the next save cold", asy
     await fixture.dispose();
   }
 });
-
-function settleCommands(database: Harness["database"], first: number, count: number) {
-  database.withAuthorityTransaction(({ commands, commandAudits }) => {
-    for (let seed = first; seed < first + count; seed++) {
-      const commandId = uuidOf(seed), request = { ...CHILD, commandId };
-      assert.equal(commands.insert(request).state, "inserted");
-      assert.equal(commandAudits.insert({
-        auditId: uuidOf(seed + 1000), request, completedAt: request.requestedAt,
-        result: { state: "applied", commandId, affectedTargets: [{ family: "run", runId: REQUEST.targets[0].runId }] },
-        versionChanges: [], affectedDependencyIds: [],
-      }).state, "inserted");
-    }
-  });
-}
-
-async function assertSettlement(
-  { database, store, path }: { database: Harness["database"]; store: ReturnType<typeof storeOwner>; path: string },
-  first: number, cold = false,
-) {
-  const before = requireStoreWitness(store, path);
-  const reads: string[] = [];
-  const counts = await countReads(() => settleCommands(database, first, 2), (sql, key) => {
-    const table = /\bFROM\s+(commands|command_audits)\b/iu.exec(sql)?.[1];
-    if (!table || / WHERE id\s*=\s*\?$/u.test(sql) || sql.endsWith(" WHERE family = 'bulk-parent'")) return;
-    if (cold && sql === `SELECT * FROM ${table} ORDER BY "id" LIMIT 256`) {
-      reads.push(table);
-      return;
-    }
-    assert.equal(sql, `SELECT * FROM ${table} WHERE "id"=?`);
-    assert.equal(typeof key, "string");
-    reads.push(`${table}:${String(key)}`);
-  });
-  const scans = cold ? 1 : 0;
-  assert.deepEqual(counts, { runProofs: scans, writeSummaries: scans, activity: 0, bulkParents: 1, admissions: 0 });
-  const expected = [first, first + 1].flatMap(seed => [
-    `commands:${uuidOf(seed)}`, `command_audits:${uuidOf(seed + 1000)}`,
-  ]);
-  if (cold) expected.push("commands", "command_audits");
-  assert.deepEqual(reads.sort(), expected.sort());
-  assert.equal(requireStoreWitness(store, path).generation, before.generation + 1);
-  assert.notEqual(assertFullProof(store, path), before.fences);
-}
 
 it("settles fresh commands and audits twice on one writer after signed schema 65 v1 conversion", async () => {
   const fixture = await createBoundProfileFixture();

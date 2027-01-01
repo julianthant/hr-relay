@@ -27,6 +27,7 @@ import { AuthorityDatabase as FixtureAuthorityDatabase } from "../../../support/
 import { releaseSeededWriteOwners, seedAtomicWriteOwner } from "../../../support/helpers/timeline-write-fixture.js";
 import { fenceWriteFixture } from "../../../support/helpers/write-fence-fixture.js";
 import { ATOMIC_WRITE_COMMIT, WRITE_ATTEMPT, WRITE_INTENT_ATTEMPTING, CONFIG_SNAPSHOT, HASH_A, NOW } from "../../../support/fixtures/phase1c-contract-fixtures.js";
+import { assertFullProof, assertSettlement } from "../../../support/fixtures/storage/authority-witness-settlement.js";
 import { testRunService } from "../../../support/fixtures/run-lifecycle-fixtures.js";
 import { BOUND_FIXTURE_SIGN_IN, boundProfileCredentials, createBoundProfileFixture, signInBoundProfileFixture } from "../../../support/helpers/admission-fixture.js";
 import { runRecordOf } from "../../../support/helpers/backend/dashboard-harness.js";
@@ -318,14 +319,16 @@ function removeCheckpointedStore(path: string) {
   rmSync(path);
 }
 
-async function backupRecoveredStore(fixture: BoundFixture, profileId: string) {
+async function withRecoveredWriter<T>(fixture: BoundFixture, profileId: string,
+  work: (writer: AuthorityDatabase, admission: BoundFixture["admission"]) => Promise<T>,
+) {
   const machine = acquireEntrypointAdmission(fixture.workspace, "exclusive", fixture.lifetime);
   try {
     signInBoundProfileFixture(machine);
     const admission = machine.profiles.admitProfile(profileId);
     try {
       using writer = AuthorityDatabase.open(admission, { ...OPEN, path: fixture.path }, { clock });
-      return await backup({ admission, stateRoot: admission.stateRoot }, writer);
+      return await work(writer, admission);
     } finally { admission.release(); }
   } finally { machine.release(); }
 }
@@ -358,7 +361,8 @@ it("resumes the second checkpointed loss from the recovered backup without repla
     expect(assertReadableStore(store)).toEqual({ current: first, replaced: initial });
     expect(notice()).toMatchObject({ operationId: first.epoch, manifestFileName: original.backupFileName + ".manifest.json" });
     expectParkedAndDeleted(fixture.path, deleted);
-    const next = await backupRecoveredStore(fixture, profileId);
+    const next = await withRecoveredWriter(fixture, profileId, (writer, admission) =>
+      backup({ admission, stateRoot: admission.stateRoot }, writer));
     expect(next.backupFileName).not.toBe(original.backupFileName);
     expect(next.authorityGeneration).toBe(first.generation);
     expect(requireStoreWitness(store)).toEqual(first);
@@ -379,6 +383,24 @@ it("resumes the second checkpointed loss from the recovered backup without repla
     expect(assertReadableStore(store)).toEqual({ current: second, replaced: first });
     expect(startupStandingForProfile(fixture.lifetime, profileId)?.standing).toBe("open");
     expectParkedAndDeleted(fixture.path, deleted);
+
+    const { path } = fixture;
+    await withRecoveredWriter(fixture, profileId, async database => {
+      expect(requireStoreWitness(store, path)).toEqual(second);
+      await assertSettlement({ database, store, path }, 900, true);
+      const cold = requireStoreWitness(store, path);
+      expect(cold).toMatchObject({ epoch: second.epoch, generation: second.generation + 1 });
+      expect(cold.publication).not.toBe(second.publication);
+      expect(assertReadableStore(store)).toEqual({ current: cold });
+      await assertSettlement({ database, store, path }, 902);
+    });
+    const saved = requireStoreWitness(store, path);
+    expect(saved).toMatchObject({ epoch: second.epoch, generation: second.generation + 2, version: 2 });
+    expect(await bootAndCountRestores(fixture)).toBe(0);
+    expect(statSync(path).ino).toBe(inode);
+    expect(requireStoreWitness(store, path)).toEqual(saved);
+    expect(assertFullProof(store, path)).toBe(saved.fences);
+    expectParkedAndDeleted(path, deleted);
   } finally {
     census.mockRestore();
     await fixture.close();
