@@ -2,6 +2,7 @@ import { isTerminalQueueStatus, type QueueRecordMember } from "../../../models/d
 import { dsStatusOf, type ProposedStatus } from "../shared/status/status-model.js";
 import type { MemberNeed } from "./queue-bands-model.js";
 import { MEMBER_WELL_LINES } from "./layout-metrics.js";
+import { memberAttempt } from "./queue-items-model.js";
 import { memberLineStatus, queueMemberLines, queueMemberPresentation, queueMemberRollup, queueMemberStatus, type QueueMemberLine, type RecordMember } from "./queue-members-model.js";
 import { rowFacts } from "./queue-row-model.js";
 import { queueRowTitle, type OperationSurfaceWire, type QueueSurfaceWire } from "./queue-model.js";
@@ -32,7 +33,7 @@ export function memberTarget(member: QueueRecordMember, needsSaveAnswer = false)
 }
 
 export function memberRun(line: QueueMemberLine, runs: ReadonlyMap<string, QueueSurfaceWire>, selectedRunId?: string): QueueSurfaceWire | undefined {
-  if (line.kind === "run") return line.item.attempts.find(attempt => String(attempt.runId) === selectedRunId) ?? line.item.representative;
+  if (line.kind === "run") return memberAttempt(line.item, selectedRunId);
   const { member } = line;
   const owner = member.kind === "record" ? member.record.runId : member.ownerRunId;
   return member.target.runId === owner ? undefined : runs.get(member.target.runId);
@@ -83,7 +84,7 @@ function hasPreviewOrQueuedFiling(record: RecordMember | undefined): boolean {
 }
 
 export function memberWord(line: QueueMemberLine, groupWaits: boolean, label: string): string | undefined {
-  if (line.kind === "run" && line.item.representative.needsSaveAnswer) return label;
+  if (line.kind === "run" && memberAttempt(line.item).needsSaveAnswer) return label;
   if (unclearSave(line)) return "Unclear save";
   const record = recordOf(line);
   if (hasPreviewOrQueuedFiling(record)) return label;
@@ -136,6 +137,6 @@ export function memberNeed(surface: QueueSurfaceWire, members: readonly QueueSur
   const solo = soloMember(surface, members, membersOf);
   if (phase === undefined || !followsPeople(dsStatusOf(surface.status), phase, solo !== undefined && surface.pauseControl?.state !== "paused")) return undefined;
   const person = shownPerson(surface, phase, solo);
-  const needsSaveAnswer = lines.some(line => (line.kind === "run" ? line.item.representative : line).needsSaveAnswer);
+  const needsSaveAnswer = lines.some(line => (line.kind === "run" ? memberAttempt(line.item) : line).needsSaveAnswer);
   return { count: phases.filter(state => state === "parked" || state === "waiting").length, status: phase, needsSaveAnswer, ...(person === undefined ? {} : { person }) };
 }

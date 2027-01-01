@@ -6,7 +6,7 @@ import { cn } from "../../lib/class-names.js";
 import { dsStatusOf, PROPOSED_STATUS, statusAccessibleName, statusText, type ProposedStatus } from "../shared/status/status-model.js";
 import { MEMBER_WELL_LINES } from "./layout-metrics.js";
 import type { QueueBatch } from "./queue-batches-model.js";
-import { groupQueueAttempts } from "./queue-items-model.js";
+import { groupQueueAttempts, memberAttempt } from "./queue-items-model.js";
 import { queueWarningTitle } from "./queue-row-model.js";
 import { queuePauseLabel, queueRowTitle, type OperationSurfaceWire, type QueueItemGroup, type QueueSurfaceWire } from "./queue-model.js";
 
@@ -113,7 +113,7 @@ export function queueMemberStatus(member: QueueRecordMember, needsSaveAnswer = f
 }
 
 export function memberLineStatus(line: QueueMemberLine): QueueSurfaceWire["status"] {
-  if (line.kind === "run") return line.item.representative.needsSaveAnswer ? "blocked" : line.item.representative.status;
+  if (line.kind === "run") return memberAttempt(line.item).needsSaveAnswer ? "blocked" : line.item.representative.status;
   return queueMemberStatus(line.member, line.needsSaveAnswer).status;
 }
 
@@ -165,7 +165,7 @@ function recordPresentation(line: Extract<QueueMemberLine, { kind: "record" }>, 
 
 function runPresentation(line: Extract<QueueMemberLine, { kind: "run" }>, selectedRunId: string | undefined, workflowLabel: string) {
   const item = line.item;
-  const surface = item.attempts.find(attempt => attempt.runId === selectedRunId) ?? item.representative;
+  const surface = memberAttempt(item, selectedRunId);
   const pause = queuePauseLabel(surface), status = surface.needsSaveAnswer ? "parked" : dsStatusOf(surface.status), title = queueRowTitle(surface);
   const label = surface.needsSaveAnswer ? "Unclear save" : pause ?? surface.outcome?.label;
   return { key: String(surface.runId), title, preview: false, status: surface.status, paused: pause === "Paused",
@@ -184,10 +184,11 @@ export function queueMemberRollup(surface: MemberOwner, members: readonly QueueS
   OperationSurfaceWire["memberRollup"] & { cancelled?: number; interrupted?: number; partial?: boolean; skipped?: number; unavailable?: number } {
   const lines = queueMemberLines(surface, members, membersOf);
   const statuses = lines.map(line => {
-    if (line.kind === "run") return line.item.representative.status;
+    if (line.kind === "run") return memberAttempt(line.item).status;
     return line.needsSaveAnswer ? line.member.target.status : queueMemberStatus(line.member).status;
   });
-  if (!("kind" in surface) && surface.recordMembers === undefined && statuses.length !== surface.memberRollup.total) return surface.memberRollup;
+  if (!("kind" in surface) && surface.recordMembers === undefined && statuses.length !== surface.memberRollup.total
+    && lines.flatMap(line => line.kind === "run" ? line.item.attempts : []).length !== surface.memberRollup.total) return surface.memberRollup;
   const count = (state: "skipped" | "unavailable") => lines.filter(line =>
     line.kind === "record" && line.member.kind === "record" && line.member.previewState === state).length;
   return { total: statuses.length, terminal: statuses.filter(status => isTerminalQueueStatus(status)).length,

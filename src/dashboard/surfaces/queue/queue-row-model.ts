@@ -8,7 +8,6 @@ import type { QueueBatch } from "./queue-batches-model.js";
 import { CANCELLED_TEXT, DUO_TEXT, RETRIES_TEXT, said, STATE_TEXT, stated, type CardRollup, type CardText } from "./queue-row-text.js";
 
 const FACTS_SHOWN = 3;
-
 export type RowFact = Extract<QueueSurfaceWire["facts"], { state: "present" }>["value"][number];
 
 export function rowFacts(...surfaces: readonly (QueueSurfaceWire | undefined)[]): readonly RowFact[] {
@@ -67,7 +66,6 @@ function rehearsalChip(surface: QueueSurfaceWire, batch: QueueBatch | undefined)
 }
 
 export type RowView = ReturnType<typeof rowPresentation>;
-
 function markPresentation(surface: QueueSurfaceWire, shown: ProposedStatus, batch: QueueBatch | undefined) {
   const needsDuo = isNeedsDuo(surface);
   return {
@@ -78,7 +76,6 @@ function markPresentation(surface: QueueSurfaceWire, shown: ProposedStatus, batc
 }
 
 const ENDED_TIMING: Partial<Record<ProposedStatus, string>> = { verifiedDone: "in", doneWarnings: "in", failed: "after", interrupted: "after", cancelled: "after" };
-
 export function markTiming({ status, paused }: ReturnType<typeof markPresentation>, ended: boolean, duration: string | undefined): string | undefined {
   const word = ENDED_TIMING[status];
   if (duration === undefined || ended !== (word !== undefined)) return undefined;
@@ -131,6 +128,10 @@ function statusLine(surface: QueueSurfaceWire, status: ProposedStatus, { need, o
   if (need !== undefined) {
     const people = needLine(surface, status, need, outcome);
     if (surface.cardLine === undefined || need.person?.runId === surface.runId) return people;
+    if (need.needsSaveAnswer) {
+      if (surface.cardLine !== people[0]?.card) return [...plainLine(surface, status, message), ...people];
+      return message === undefined || message === surface.cardLine ? people : [...people, { card: "", full: message }];
+    }
     return [...plainLine(surface, status, message), ...people.map(({ full }) => ({ card: "", full }))];
   }
   if (status === "verifiedDone" || status === "doneWarnings") {
@@ -140,7 +141,6 @@ function statusLine(surface: QueueSurfaceWire, status: ProposedStatus, { need, o
 }
 
 const WORKING: ReadonlySet<ProposedStatus> = new Set(["queued", "running", "cancelling"]);
-
 function plainLine(surface: QueueSurfaceWire, status: ProposedStatus, message: string | undefined): readonly CardText[] {
   const word = stateText(surface, status);
   if (surface.cardLine === undefined && message !== undefined && WORKING.has(status)) return [said(message, word ?? "")];
@@ -164,7 +164,6 @@ function needLine(surface: QueueSurfaceWire, status: ProposedStatus, need: Membe
 }
 
 type Rollup = Readonly<{ total: number; terminal: number; failed: number; interrupted?: number; cancelled?: number; partial?: boolean; skipped?: number; unavailable?: number }>;
-
 export function rollupLine({ total, terminal, failed, interrupted = 0, cancelled, partial, skipped = 0, unavailable = 0 }: Rollup): CardRollup {
   const rest = [[failed, "failed"], [interrupted, "interrupted"], [cancelled ?? 0, "cancelled"], [skipped, "skipped"], [unavailable, "unavailable"]] as const;
   const done = cancelled === 0 && !failed && !interrupted && !partial;

@@ -55,19 +55,55 @@ it("counts a partial result as ended without claiming both people succeeded", as
   assert.equal(host.querySelector("[data-queue-member-count]")?.textContent, "2 of 2 ended");
 });
 
-it("keeps a cancelled run with an unanswered save visible in a folded group", async () => {
+it.each([
+  { cardLine: undefined, lead: "" },
+  { cardLine: "Could not load records", lead: "Could not load records · " },
+  { cardLine: "Save unclear", lead: "" },
+])("keeps a cancelled run's unanswered save visible with parent line $cardLine", async ({ cardLine, lead }) => {
   const [parent, first, second] = group(20, "August", "cancelled", [["Ann", "done"], ["Ben", "cancelled"]]);
   const pending = QueueSurfaceWireSchema.parse({ ...second, needsSaveAnswer: true, cardLine: "Save unclear" });
-  const warned = QueueSurfaceWireSchema.parse({ ...parent, warnings: { state: "present", count: 1, first: "Check the dates" } });
+  const warned = QueueSurfaceWireSchema.parse({ ...parent, cardLine, warnings: { state: "present", count: 1, first: "Check the dates" } });
   const rows = [warned, first, pending];
   await render(rows);
-  assert.equal(host.querySelector("[data-queue-line]")?.textContent, "Save unclear · 1 warning · 2 of 2 ended · 1 cancelled");
+  assert.equal(host.querySelector("[data-queue-line]")?.textContent, `${lead}Save unclear · 1 warning · 2 of 2 ended · 1 cancelled`);
   assert.match(host.querySelector("[data-queue-open]")?.getAttribute("aria-description") ?? "", /Check the dates/u);
+  assert.equal(host.querySelector("[data-queue-open]")?.getAttribute("aria-description"),
+    `${lead}Save unclear · 1 person to check · 1 warning: Check the dates · 2 of 2 ended · 1 cancelled`);
   assert.equal(host.querySelector("tbody")?.textContent, "BenUnclear save");
   assert.equal(host.querySelector("tbody button")?.getAttribute("aria-label"), "Ben, Sections fixture, unclear save");
   assert.deepEqual(attentionQueueKeys(rows), [pending.runId]);
   await render([parent, first, second]);
   assert.ok(host.querySelector("tbody") === null);
+});
+
+it("opens an older unanswered attempt from the folded member and counts the person once", async () => {
+  const [parent, first, second] = group(20, "August", "done", [["Ann", "done"], ["Ben", "cancelled"]]);
+  const pending = QueueSurfaceWireSchema.parse({ ...second, needsSaveAnswer: true, cardLine: "Save unclear" });
+  const newer = run(23, "Ben", "done", { parent: second.parent, itemId: second.itemId, attempt: 2, startedAt: NOW });
+  const card = QueueSurfaceWireSchema.parse({ ...parent, memberRunIds: [first.runId, second.runId, newer.runId],
+    memberRollup: { total: 3, terminal: 3, failed: 0 } });
+  const opened: string[] = [];
+  const rows = [card, first, pending, newer];
+  await show(createElement(QueuePanel, {
+    surfaces: rows, panel: { panelLabel: "Sections fixture" }, state: { nowIso: NOW, openWells: new Set<string>(), panelWorkflowId: "sections-fixture" },
+    handlers: { onSelect: runId => { opened.push(runId); } }, workflowLabelOf: () => "Sections fixture",
+  }));
+  assert.equal(host.querySelector("[data-queue-band]")?.textContent, "Needs you1");
+  assert.equal(host.querySelector("[data-queue-line]")?.textContent, "Save unclear · 2 of 2 ended · 1 cancelled");
+  assert.match(host.querySelector("[data-queue-open]")?.getAttribute("aria-description") ?? "", /1 person to check/u);
+  assert.equal(host.querySelectorAll("tbody tr").length, 1);
+  const button = host.querySelector<HTMLButtonElement>("tbody button");
+  assert.ok(button);
+  assert.equal(button.getAttribute("aria-label"), "Ben, Sections fixture, unclear save");
+  await act(async () => button.click());
+  assert.deepEqual(opened, [pending.runId]);
+  assert.deepEqual(attentionQueueKeys(rows), [pending.runId]);
+
+  const settled = [card, first, { ...second, cardLine: "Save unclear" }, newer];
+  await render(settled);
+  assert.equal(host.querySelector("[data-queue-line]")?.textContent, "2 of 2 done");
+  assert.ok(host.querySelector("tbody") === null);
+  assert.deepEqual(attentionQueueKeys(settled), []);
 });
 
 it.each(["none", "damaged", "failed", "retrying"])("keeps the exact cancelled record ahead of filing state %s until settlement", async state => {

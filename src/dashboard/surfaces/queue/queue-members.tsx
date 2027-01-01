@@ -9,6 +9,7 @@ import { plural } from "../shared/status/format.js";
 import { dsStatusOf, type ProposedStatus } from "../shared/status/status-model.js";
 import { CutTitleButton } from "./queue-focus.js";
 import { QueueAttemptSelector, RunLinks } from "./queue-chips.js";
+import { memberAttempt } from "./queue-items-model.js";
 import { allMembersKey, groupPhase, hasDamagedFiling, memberFactLabel, memberRun, memberTarget, memberWord, recordOf, shownMembers, type MembersFold } from "./queue-members-fold-model.js";
 import {
   canViewAllMembers, NO_ACTIONS, queueMemberKey, queueMemberLines, queueMemberPresentation, queueMemberRollup, type QueueActionsOf, type QueueMemberLine,
@@ -31,7 +32,8 @@ function MemberLine({ line, view, run, factColumn, groupWaits, selected, links, 
   actionsOf: QueueActionsOf;
   handlers: QueueHandlers;
 }) {
-  const word = run?.needsSaveAnswer ? view.statusLabel : memberWord(line, groupWaits, view.statusLabel);
+  const needsSaveAnswer = line.kind === "run" ? run?.needsSaveAnswer : line.needsSaveAnswer;
+  const word = needsSaveAnswer ? view.statusLabel : memberWord(line, groupWaits, view.statusLabel);
   const record = recordOf(line);
   const [fact] = rowFacts(run);
   const name = view.detail === undefined ? view.title : `${view.title} · ${view.detail}`;
@@ -57,7 +59,7 @@ function MemberLine({ line, view, run, factColumn, groupWaits, selected, links, 
     </td>
     {factColumn && <td data-queue-member-fact className="whitespace-nowrap px-[var(--ds-space-tight)] py-[var(--ds-space-hair)] tabular-nums text-[color:var(--ds-fg-muted)]"
       onClick={event => event.stopPropagation()}><span className="cursor-text select-text">{fact?.value}</span></td>}
-    <MemberStatusCell view={view} word={word} surface={run} actions={run === undefined ? [] : actionsOf(run)} onAction={handlers.onAction} />
+    <MemberStatusCell view={view} word={word} surface={run} needsSaveAnswer={needsSaveAnswer} actions={run === undefined ? [] : actionsOf(run)} onAction={handlers.onAction} />
   </tr>;
 }
 
@@ -69,11 +71,11 @@ export function SoloWord({ line }: { line: QueueMemberLine | undefined }) {
   return <span className={cn("shrink-0 whitespace-nowrap", view.tone)}>{view.statusLabel}</span>;
 }
 
-function MemberStatusCell({ view, word, surface, actions, onAction }: {
-  view: MemberView; word?: string; surface?: QueueSurfaceWire; actions: readonly ActionDescriptorWire[]; onAction: QueueHandlers["onAction"];
+function MemberStatusCell({ view, word, surface, needsSaveAnswer, actions, onAction }: {
+  view: MemberView; word?: string; surface?: QueueSurfaceWire; needsSaveAnswer?: boolean; actions: readonly ActionDescriptorWire[]; onAction: QueueHandlers["onAction"];
 }) {
   const Icon = view.icon;
-  const ordinary = view.warning === undefined && surface?.needsSaveAnswer !== true;
+  const ordinary = view.warning === undefined && !needsSaveAnswer;
   return <td className={cn(dsText.meta, "relative w-px whitespace-nowrap py-[var(--ds-space-hair)] pl-[var(--ds-space-tight)] pr-[var(--ds-space-cozy)] text-right", view.tone)}>
     <span className="queue-row-end">
       {word !== undefined && <Tooltip content={view.warning} variant="wrap"><span data-queue-member-word=""
@@ -107,7 +109,7 @@ function RecordMemberLine({ line, runs, actionsOf, factColumn, groupWaits, workf
 
 function ItemMemberLine({ line, actionsOf, factColumn, groupWaits, workflowLabel, state, handlers }: RowsProps & Readonly<{ line: ItemLine }>) {
   const item = line.item;
-  const visible = item.attempts.find(attempt => String(attempt.runId) === state.selectedRunId) ?? item.representative;
+  const visible = memberAttempt(item, state.selectedRunId);
   const selected = item.attempts.some(attempt => String(attempt.runId) === state.selectedRunId);
   const view = queueMemberPresentation(line, state.selectedRunId, workflowLabel, visible);
   return <MemberLine line={line} view={view} run={visible} factColumn={factColumn} groupWaits={groupWaits} selected={selected} actionsOf={actionsOf} handlers={handlers}
