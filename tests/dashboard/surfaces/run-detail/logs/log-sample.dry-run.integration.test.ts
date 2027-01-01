@@ -18,6 +18,36 @@ const previews = () => [...feed()?.querySelectorAll<HTMLElement>('[role="region"
 const heading = () => logs()?.querySelector("header h2")?.textContent;
 const queueTitle = (runId: string) => document.querySelector<HTMLElement>(`[data-demo-row-id="${runId}"] [data-demo-row-title]`);
 
+const runTimeline = () => logs()?.querySelector('[aria-label="Run timeline"]');
+const timelineStep = (startsWith: string) => [...runTimeline()?.querySelectorAll<HTMLElement>("[data-hover-label]") ?? []]
+  .find(step => (step.getAttribute("aria-label") ?? "").startsWith(startsWith));
+const stepRows = (label: string) => [...document.querySelectorAll<HTMLElement>(".log-step-card ol")]
+  .find(list => list.getAttribute("aria-label") === `${label} substeps`);
+
+it("shows the saved start without a finish on the ended run and preserves recorded outcomes", async () => {
+  const { endedLogsJourney } = await import("../../../../support/fixtures/dashboard/ended-logs-journey.js");
+  const { runId, prepare } = endedLogsJourney();
+  const relay = await world.open(undefined, undefined, prepare);
+  assert.equal((await relay.client.readProfileSession()).state, "active");
+  const before = await relay.client.runDetail(runId);
+  await relay.show(runId);
+  await relay.press(() => logs()?.querySelector("header") ?? null, /^View logs$/u);
+  const search = await relay.waitFor(() => timelineStep("Search for person"), "the saved Search for person step");
+  assert.match(search.ariaLabel ?? "", / · Partly recorded/u);
+  assert.equal(search.getAttribute("aria-current"), null);
+  assert.match(timelineStep("Cross-check identity")?.ariaLabel ?? "", / · Cancelled/u);
+  assert.match(timelineStep("Read employment status")?.ariaLabel ?? "", / · Upcoming/u);
+  await act(async () => search.focus());
+  const steps = await relay.waitFor(() => stepRows("Search for person"), "the search substeps");
+  assert.match(steps.textContent ?? "", /Resolve UCPath identityPartly recorded/u);
+  assert.match(feed()?.textContent ?? "", /Resolve UCPath identity · Partly recorded/u);
+  assert.doesNotMatch(feed()?.textContent ?? "", /Resolve UCPath identity · Running/u);
+  const after = await relay.client.runDetail(runId);
+  assert.deepEqual([after.timeline, after.outcome], [before.timeline, before.outcome]);
+  assert.equal(relay.stored.writeIntents(), 0);
+  assert.deepEqual(relay.stored.writeAttempts(), []);
+}, 180_000);
+
 async function dryRunSeparation(relay: Awaited<ReturnType<typeof world.open>>) {
   return relay.start(separationsDescriptor.id, { documentNumber: COMPOSITION_DOCUMENT }, {
     dryRun: true, stepOmissions: [KRONOS_DONE_BY_HAND],
@@ -34,6 +64,10 @@ describe("the logs of a separations dry run", () => {
     await relay.show(runId);
     const preview = await relay.waitFor(() => previews().at(0), "the dry-run result");
     assert.equal(previews().length, 1);
+    const transaction = await relay.waitFor(() => timelineStep("UCPath transaction"), "the UCPath transaction step");
+    await act(async () => transaction.focus());
+    const actions = await relay.waitFor(() => stepRows("UCPath transaction"), "the recorded transaction substeps");
+    assert.match(actions.textContent ?? "", /File TerminationPreviewed/iu);
     const text = preview.textContent ?? "";
     const [exercised = 0, skipped = 0, unavailable = 0] = (/(\d+) exercised · (\d+) skipped(?: · (\d+) unavailable)?/u.exec(text) ?? []).slice(1).map(value => Number(value ?? 0));
     assert.ok(exercised >= 3, text);

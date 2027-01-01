@@ -8,6 +8,7 @@ import { REPLACED_READING, typedValuesEntry, usesTypedEntry } from "../surfaces/
 import { ucpathFoundPresentation, type UcpathFoundPresentation } from "../surfaces/run-detail/logs/ucpath-found-model.js";
 import { plainStepLabel } from "./log-display.js";
 import { decisionEventIds, decisionSteps, unansweredParkedWrite } from "./run-log-decisions.js";
+import { endedStages } from "./run-log-ended-stages.js";
 import { requireNative, RunLogIdentityError, validateRunLogSnapshot, type CategoryOf, type RunLogSnapshot, type TimelineCategory, type TimelineEvent } from "./run-log-identity.js";
 import { cancelledEnding, entryWithSystem, heldSteps, reasoned, runDecisionStep, systemName, timelineState } from "./run-log-notes.js";
 import { passedStages } from "./run-log-passed-stages.js";
@@ -41,6 +42,9 @@ function eventEntry(event: TimelineEvent, detail: RunDetailWire, time: string, l
   const id = event.noteId, word = EVENT_STATE_WORD[event.state];
   if (detail.header.status === "interrupted" && (event.state === "active" || event.state === "blocked")) {
     return { kind: "note", id, time, message: `${label} · Interrupted here. The run stopped before this step finished.` };
+  }
+  if (detail.outcome.state === "terminal" && event.state === "active") {
+    return { kind: "note", id, time, message: `${label} · Partly recorded` };
   }
   if (event.state === "done" || event.state === "active" || event.state === "failed") {
     return { kind: "note", id, time, message: `${label} · ${word}`, state: event.state, ...(event.state === "failed" ? { tone: "danger" } : {}) };
@@ -159,6 +163,20 @@ function ucpathFindingsOf({ sections }: RunLogSnapshot): UcpathFindings | undefi
   return undefined;
 }
 
+function failedStageLabels(stages: readonly LogTimelineStage[], status: RunDetailWire["header"]["status"]): readonly LogTimelineStage[] {
+  if (status !== "failed") return stages;
+  const lastReached = stages.findLastIndex(stage => stage.state !== "pending"
+    || stage.substeps.some(step => step.state !== "pending"));
+  const stoppedAtFailure = stages[lastReached]?.state === "failed";
+  return stages.map((stage, index) => {
+    if (stoppedAtFailure && index > lastReached) return { ...stage, statusLabel: "Not reached" };
+    if (stage.state !== "failed") return stage;
+    const lastMember = stage.substeps.findLastIndex(step => step.state !== "pending");
+    return { ...stage, substeps: stage.substeps.map((step, position) => position > lastMember
+      ? { ...step, statusLabel: "Not reached" } : step) };
+  });
+}
+
 export type RunLogProjection = Readonly<{ steps: readonly LogStep[]; timeline: readonly LogTimelineStage[]; ucpathFindings?: UcpathFindings }>;
 
 export function projectRunLogs(snapshot: RunLogSnapshot, client: Pick<DashboardClient, "artifactUrl">): RunLogProjection {
@@ -167,17 +185,10 @@ export function projectRunLogs(snapshot: RunLogSnapshot, client: Pick<DashboardC
   const grouped = groupSteps([...rowSteps(snapshot, client), ...decisionSteps(detail, sections), ...eventSteps(snapshot)], categoryOf);
   const served = categories.map(category => timelineStage(category, grouped.find(({ nodeId }) => categoryOf(nodeId) === category)?.step));
   const stages = passedStages(served, detail, unansweredParkedWrite(detail, sections)?.nodeId);
-  const lastReached = stages.findLastIndex(stage => stage.state !== "pending"
-    || stage.substeps.some(step => step.state !== "pending"));
-  const stoppedAtFailure = detail.header.status === "failed" && stages[lastReached]?.state === "failed";
-  const timeline = stages.map((stage, index) => {
-    if (detail.header.status !== "failed") return stage;
-    if (stoppedAtFailure && index > lastReached) return { ...stage, statusLabel: "Not reached" };
-    if (stage.state !== "failed") return stage;
-    const lastMember = stage.substeps.findLastIndex(step => step.state !== "pending");
-    return { ...stage, substeps: stage.substeps.map((step, position) => position > lastMember
-      ? { ...step, statusLabel: "Not reached" } : step) };
-  });
+  const labels = failedStageLabels(stages, detail.header.status);
+  const { outcome } = detail;
+  const preview = outcome.state === "terminal" && outcome.rehearsal === true ? snapshot.logs.dryRunPreview : undefined;
+  const timeline = outcome.state === "terminal" ? endedStages(labels, categories, preview) : labels;
   const recorded = grouped.length > 0 ? grouped.map(placed => namedStep(placed, categoryOf)) : heldSteps(detail.heldBeforeStart);
   const ucpathFindings = ucpathFindingsOf(snapshot);
   return { steps: [...recorded, ...closingSteps(detail, recorded)], timeline, ...(ucpathFindings === undefined ? {} : { ucpathFindings }) };
