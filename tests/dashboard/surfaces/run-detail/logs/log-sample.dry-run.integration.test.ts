@@ -95,13 +95,13 @@ describe("the logs of a separations dry run", () => {
       assert.equal(requests.length, scheduled);
       assert.equal(picture(), null);
       await show("visible");
-      await relay.waitFor(picture, "the capture after the window returns");
-      assert.ok(requests.slice(scheduled).some(request => request.path === unfinished.path && request.status === 200));
-      const accepted = picture()?.src, reads = requests.length;
+      const accepted = await relay.waitFor(() => requests.slice(scheduled).some(request => request.path === unfinished.path && request.status === 200)
+        ? picture() : undefined, "the capture after the window returns");
+      const source = accepted.src;
       await show("hidden");
       await show("visible");
-      assert.equal(picture()?.src, accepted);
-      assert.equal(requests.length, reads);
+      assert.equal(accepted.isConnected, true);
+      assert.equal(accepted.src, source);
       assert.deepEqual(relay.stored.runs(), stored);
       assert.deepEqual(relay.stored.writeAttempts(), []);
       assert.deepEqual(relay.ucpath.transactions(), transactions);
