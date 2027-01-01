@@ -60,15 +60,20 @@ function regularAttachments(files: readonly AssistantFile[]) {
     ? [{ id, source: stage.source, cached: uploads.get(stage.source) }] : []);
 }
 
-export async function uploadFiles(files: readonly AssistantFile[], served: Served): Promise<AssistantUpload> {
+export async function uploadFiles(files: readonly AssistantFile[], served: Served, canDispatch: () => boolean): Promise<AssistantUpload | undefined> {
+  if (!canDispatch()) return undefined;
   const staged: string[] = [], checked: { source: File; id: string; read: ArrayBuffer | string }[] = [];
   for (const { id, source, cached } of regularAttachments(files)) {
     const bytes = await readBytes(source).catch((cause: unknown) => { throw new FileNotSent(id, cause); });
     checked.push({ id, source, read: cached ?? bytes });
   }
   for (const { id, source, read } of checked) {
-    staged.push(typeof read === 'string' ? read
-      : await uploadFile(source, read, served).catch((cause: unknown) => { throw new FileNotSent(id, cause); }));
+    if (typeof read === 'string') {
+      staged.push(read);
+      continue;
+    }
+    if (!canDispatch()) return undefined;
+    staged.push(await uploadFile(source, read, served).catch((cause: unknown) => { throw new FileNotSent(id, cause); }));
   }
   return { staged, sent: files.map(file => ({ ...file, preview: undefined })) };
 }
@@ -104,11 +109,11 @@ export async function enqueueUpload(queue: AssistantSendQueue, value: ComposerVa
   return { state: 'queued' };
 }
 
-export async function uploadForSend(value: ComposerValue, served: Served, tracking: SendPress & { onReceived: () => void }) {
+export async function uploadForSend(value: ComposerValue, served: Served, tracking: SendPress & { onReceived: () => void; canDispatch: () => boolean }) {
   const { queue } = served;
   const previous = tracking.atPress === undefined ? undefined : cachedUpload(value.files);
   try {
-    return { upload: await uploadFiles(value.files, served) };
+    return { upload: await uploadFiles(value.files, served, tracking.canDispatch) };
   } catch (error) {
     if (!(error instanceof FileNotSent) || queue === undefined || previous === undefined) throw error;
     const result = await enqueueUpload(queue, value, previous, { ...tracking, checked: {}, receiptOnly: true });

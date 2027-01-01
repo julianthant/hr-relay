@@ -46,9 +46,9 @@ type SendRound = Readonly<{ value: ComposerValue; conversation: AssistantConvers
 async function sendQueued(queue: AssistantSendQueue, { value, served, canDispatch, progress, onReceived }: SendRound, first: AssistantUpload,
   press: SendPress): Promise<AssistantUpload | undefined> {
   const tracking = { ...press, checked: {}, onReceived, canDispatch };
-  let upload = first;
+  let upload: AssistantUpload | undefined = first;
   let expired: Error | undefined;
-  while (canDispatch()) {
+  while (upload !== undefined && canDispatch()) {
     progress.requested = true;
     const outcome = await enqueueUpload(queue, value, upload, tracking);
     if (outcome.state === 'held') {
@@ -62,7 +62,7 @@ async function sendQueued(queue: AssistantSendQueue, { value, served, canDispatc
     if (expired !== undefined) throw expired;
     expired = outcome.cause;
     progress.requested = false;
-    if (canDispatch()) upload = await uploadFiles(value.files, served);
+    upload = await uploadFiles(value.files, served, canDispatch);
   }
   return undefined;
 }
@@ -83,7 +83,8 @@ async function sendWork(round: SendRound): Promise<AssistantConversation> {
   const { value, conversation, served, ports, canDispatch, progress } = round;
   if (!canDispatch()) return conversation;
   const press = { revision: served.queue?.displayedRevision(), atPress: served.queue?.unresolved() };
-  const { upload, reconciled } = await uploadForSend(value, served, { ...press, onReceived: round.onReceived });
+  const { upload, reconciled } = await uploadForSend(value, served, { ...press, onReceived: round.onReceived, canDispatch });
+  if (upload === undefined) return conversation;
   const next = ({ sent }: AssistantUpload) => ({ ...conversation, files: [...conversation.files, ...sent] });
   if (reconciled !== undefined) {
     progress.requested = true;
