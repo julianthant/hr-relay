@@ -10,7 +10,7 @@ import { attemptingOwnedWrite } from "../../../support/helpers/backend/worker-li
 import { RuntimeLifetimeLock } from "../../../../src/backend/storage/admission/lifetime-lock.js";
 import { reconcileStartupCrash, StartupCrashRecoveryRefusedError } from "../../../../src/backend/runs/lifecycle/startup-crash-recovery.js";
 import { LOCAL_OPERATOR_ACTOR_ID } from "../../../../src/rules/identity/ids.js";
-import { requireLifecycleApplied, resumeSystemPausedRuns } from "../../../../src/backend/runs/lifecycle/run-record-service.js";
+import { lifecycleCommandId, requireLifecycleApplied, resumeSystemPausedRuns } from "../../../../src/backend/runs/lifecycle/run-record-service.js";
 import { deriveIdempotencyKeyDigest, deriveWriteAuthorityReason } from "../../../../src/rules/write-safety/write-safety.js";
 import { assertLogoutResourcesClosed, assertShutdownResourcesClosed } from "../../../../src/backend/storage/maintenance/profile-custody.js";
 import { ABSENCE_1, ABSENCE_2, WRITE_ATTEMPT } from "../../../support/fixtures/phase1c-contract-fixtures.js";
@@ -21,7 +21,7 @@ import { testRunService } from "../../../support/fixtures/run-lifecycle-fixtures
 import { WRITE_FIXTURE_RUN_ID } from "../../../support/fixtures/write-sequencer-contracts.js";
 import { createParkedWriteRoundTripTestWorld } from "../../../support/helpers/backend/parked-write-round-trip-world.js";
 import { queueFor } from "../../../support/helpers/backend/parked-write-section.js";
-import { editStoredProof } from "../../../support/helpers/backend/stored-proof-edit.js";
+import { editOpenStore, editStoredProof } from "../../../support/helpers/backend/stored-proof-edit.js";
 
 const world = createRunRecordServiceTestWorld();
 const writes = createParkedWriteRoundTripTestWorld();
@@ -186,8 +186,8 @@ it.each(["attempting", "parked"] as const)("skips a settled system pause whose d
 });
 
 it.each((["recheck-write", "resolve-write-absent"] as const).flatMap(type =>
-  (["audit", "command and audit"] as const).map(missing => [type, missing] as const)))(
-  "resumes an eligible sibling when a %s answer lost its shutdown Pause %s", async (type, missing) => {
+  (["missing Pause audit", "missing Pause command and audit", "mismatched Pause audit", "mismatched answer audit"] as const).map(missing => [type, missing] as const)))(
+  "resumes an eligible sibling after a %s answer with a %s", async (type, missing) => {
   const h = await writes.roundTrip();
   await h.park();
   const intent = writes.parkedIntent(h.database);
@@ -210,18 +210,30 @@ it.each((["recheck-write", "resolve-write-absent"] as const).flatMap(type =>
   const attempts = h.database.authority.writeAttempts.listByIntent(intent.writeIntentId);
   const audit = h.database.authority.commandAudits.findByCommand(answer.commandId);
   assert.ok(audit);
-  {
+  if (missing === "missing Pause audit" || missing === "missing Pause command and audit") {
     using raw = new DatabaseSync(h.profile.path);
     editStoredProof(raw, "command_audits_retained", "DELETE FROM command_audits WHERE command_id=?", [held.pause.commandId]);
-    if (missing === "command and audit") editStoredProof(raw, undefined, "DELETE FROM commands WHERE id=?", [held.pause.commandId]);
+    if (missing === "missing Pause command and audit") editStoredProof(raw, undefined, "DELETE FROM commands WHERE id=?", [held.pause.commandId]);
   }
   const { database, resume } = h.restart();
+  if (missing === "mismatched Pause audit" || missing === "mismatched answer audit") {
+    const id = missing === "mismatched Pause audit" ? held.pause.commandId : lifecycleCommandId("write-recheck", answer.commandId);
+    editOpenStore(DatabaseSync, { ...h, database }, raw => {
+      editStoredProof(raw, "command_audits_immutable", "UPDATE command_audits SET payload_json=json_set(payload_json,'$.request.recordedAt',?) WHERE command_id=?",
+        ["2000-01-01T00:00:00.000Z", id]);
+    });
+  }
   const { authority } = database;
   const pauseRevision = authority.lifecycleJournal.findRunRevision(WRITE_FIXTURE_RUN_ID, held.version);
-  assert.equal(pauseRevision?.commandId, missing === "audit" ? held.pause.commandId : undefined);
-  if (missing === "audit") assert.throws(() => authority.lifecycleJournal.findRunPause(WRITE_FIXTURE_RUN_ID, held.version), /run-pause-audit-unavailable/u);
-  assert.deepEqual(database.custody.readProfileResourceCustody().recordedEndingWriteAttempts,
-    [{ runId: intent.runId, writeIntentId: intent.writeIntentId, currentAttemptId: intent.currentAttemptId }]);
+  assert.equal(pauseRevision?.commandId, missing === "missing Pause command and audit" ? undefined : held.pause.commandId);
+  const custody = database.custody.readProfileResourceCustody();
+  if (missing === "mismatched answer audit") {
+    assert.throws(() => assertShutdownResourcesClosed(custody), /profile-shutdown-custody-unproved/u);
+  } else {
+    if (missing !== "missing Pause command and audit")
+      assert.throws(() => authority.lifecycleJournal.findRunPause(WRITE_FIXTURE_RUN_ID, held.version), /run-pause-audit-unavailable/u);
+    assert.deepEqual(custody.recordedEndingWriteAttempts, [{ runId: intent.runId, writeIntentId: intent.writeIntentId, currentAttemptId: intent.currentAttemptId }]);
+  }
   const lifecycle = testRunService(database, h.clock);
   const { machine, admission, lifetime: lock } = h.profile;
   reconcileStartupCrash({ database, machine, admission, lock, clock: h.clock, lifecycle });

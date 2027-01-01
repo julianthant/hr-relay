@@ -149,7 +149,11 @@ export function shutdownAnswer(repositories: AuthorityRepositories, run: RunReco
   const { commandId, expectedRunVersion } = answer.recheck;
   const transition = { commandId: lifecycleCommandId("write-recheck", commandId), version: expectedRunVersion + 1 };
   const { lifecycleJournal } = repositories;
-  if (lifecycleJournal.findRunRevision(answer.runId, transition.version)?.commandId !== transition.commandId
+  const owner = lifecycleJournal.findRunRevision(answer.runId, transition.version);
+  const audit = lifecycleJournal.findAuditByCommand(transition.commandId);
+  if (owner?.commandId !== transition.commandId || audit === undefined || !("kind" in audit) || audit.kind !== "run-lifecycle"
+    || String(audit.auditId) !== transition.commandId || canonicalJsonStringify(audit.request) !== canonicalJsonStringify(owner)
+    || !lifecycleJournal.matchesOutcome(audit)
     || lifecycleJournal.hasCompetingWriteTransition(answer.runId, transition)) return undefined;
   return answer;
 }

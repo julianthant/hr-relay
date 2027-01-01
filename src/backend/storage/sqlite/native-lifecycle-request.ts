@@ -3,16 +3,23 @@ import { RunHistoryCommandSchema } from "../../../models/dashboard/run-history.j
 import { z } from "zod";
 import { DelegationAdmissionRequestSchema, DelegationInvocationRequestSchema, DelegationSettlementRequestSchema, DelegationRefreshRequestSchema, DelegationRetryRequestSchema } from "./delegation-contracts.js";
 import { PublicRerunPlanSchema, SourceBoundRunSchema } from "../../../models/run/rerun.js";
-import { RunLifecycleCommandRecordSchema } from "../../../rules/commands/commands.js";
+import { RunLifecycleCommandRecordSchema, type RunLifecycleCommandAuditRecordSchema } from "../../../rules/commands/commands.js";
 import { canonicalJsonStringify } from "../../../rules/validation/canonical-json.js";
 import { sha256Hex } from "../../../rules/validation/sha256.js";
 import { ApplicationAdmissionRequestSchema, CanonicalPauseRequestSchema, CanonicalAcknowledgePauseRequestSchema, CanonicalCreateRunRequestSchema, CanonicalClaimNextRequestSchema, CanonicalTransitionRequestSchema, CanonicalRenewClaimRequestSchema, CanonicalWorkerTransitionRequestSchema, CanonicalFailureTerminalizeRequestSchema, CanonicalSuccessTerminalizeRequestSchema, CanonicalCancellationTerminalizeRequestSchema, CanonicalRequeueRequestSchema, CanonicalRetrySourceRequestSchema, CanonicalRecoverRunRequestSchema, CanonicalDeleteRequestSchema, CanonicalPurgeRequestSchema } from "./run-store-contracts.js";
 
-export class MissingRunPauseAuditError extends Error {
+export class RunPauseAuditProofError extends Error {
   constructor(readonly runId: string) {
     super("run-pause-audit-unavailable");
-    this.name = "MissingRunPauseAuditError";
+    this.name = "RunPauseAuditProofError";
   }
+}
+
+const LifecycleOutcomeRowSchema = z.object({ state: z.string(), outcome_json: z.string().nullable() }).optional();
+
+export function matchesStoredLifecycleOutcome(row: unknown, audit: z.output<typeof RunLifecycleCommandAuditRecordSchema>): boolean {
+  const stored = LifecycleOutcomeRowSchema.parse(row);
+  return stored?.state === "succeeded" && stored.outcome_json === canonicalJsonStringify(audit);
 }
 
 const schemas = {

@@ -6,11 +6,11 @@ import { canonicalJsonStringify } from "../../../../rules/validation/canonical-j
 import { sqliteChanges } from "../authority-connection.js";
 import type { AuthorityRepositories } from "../authority-repositories.js";
 import { commandFromRow } from "../command-record-row.js";
-import { MissingRunPauseAuditError } from "../native-lifecycle-request.js";
+import { matchesStoredLifecycleOutcome, RunPauseAuditProofError } from "../native-lifecycle-request.js";
 import { CanonicalPauseRequestSchema } from "../run-store-contracts.js";
 import type { AuthorityConnection, AuthorityDelegationOperations, AuthorityNativeOperations, LifecycleLookupRow, RunResultRead } from "./connection.js";
 type JournalConnection = Pick<AuthorityConnection, "assertCommandIdentity" | "authorityWrite" | "hasCompetingWriteTransition" | "parseNativeRow" | "prepare" | "projectedLifecycleRows"
-  | "readDelegationInvocations" | "readProjectedAudit" | "readProjectedCommand" | "readRecord" | "revisionRows" | "runRevisions"> & Readonly<{
+  | "readCommandRow" | "readDelegationInvocations" | "readProjectedAudit" | "readProjectedCommand" | "readRecord" | "revisionRows" | "runRevisions"> & Readonly<{
   runQueries: Pick<AuthorityConnection["runQueries"], "historyOwned">; delegation: Pick<AuthorityDelegationOperations, "authenticateDelegationDependency" | "lifecycleJournal">;
   nativeOperations: Pick<AuthorityNativeOperations, "insertNativeCommand" | "readDelegationRefreshCommands" | "readRunSettlementRow" | "settleNativeCommand">;
 }>;
@@ -32,9 +32,8 @@ function findAuditByCommand(connection: JournalConnection, commandId: string) {
     return row === undefined ? undefined : connection.parseNativeRow("command_audits", row, AuthorityCommandAuditRecordSchema);
   });
 }
-function auditOfCommand(connection: JournalConnection, command: LifecycleCommand, pauseRunId?: string): LifecycleAudit | undefined {
+function auditOfCommand(connection: JournalConnection, command: LifecycleCommand): LifecycleAudit | undefined {
   const audit = findAuditByCommand(connection, command.commandId);
-  if (audit === undefined && pauseRunId !== undefined) throw new MissingRunPauseAuditError(pauseRunId);
   return audit !== undefined && "kind" in audit && audit.kind === "run-lifecycle"
     && canonicalJsonStringify(audit.request) === canonicalJsonStringify(command) ? audit : undefined;
 }
@@ -57,10 +56,10 @@ function findInterrupt(connection: JournalConnection, operation: "pause" | "resu
       .sort(lifecycleVersionOrder).slice(0, 2).map(entry => entry.row);
   const row = rows[0];
   if (row === undefined) return undefined;
-  const audit = auditOfCommand(connection, lifecycleCommandFromRow(row), operation === "pause" ? id : undefined);
-  if (audit === undefined
-    || z.object({ outcome_json: z.string() }).parse(row).outcome_json !== canonicalJsonStringify(audit)) throw new Error(`run-${operation}-audit-unavailable`);
-  if (rows[1] !== undefined) assertInterruptUnambiguous(connection, audit, rows[1]);
+  const audit = auditOfCommand(connection, lifecycleCommandFromRow(row));
+  if (audit !== undefined && rows[1] !== undefined) assertInterruptUnambiguous(connection, audit, rows[1]);
+  if (audit === undefined || z.object({ outcome_json: z.string() }).parse(row).outcome_json !== canonicalJsonStringify(audit))
+    throw operation === "pause" ? new RunPauseAuditProofError(id) : new Error("run-resume-audit-unavailable");
   return audit;
 }
 function findContinuationIssue(connection: JournalConnection, runId: string, appliedVersion?: number) {
@@ -296,5 +295,6 @@ export function createLifecycleJournalRepository(connection: JournalConnection):
     insertCommand: (input: unknown) => insertCommand(connection, input), getCommand: (commandId: string) => getCommand(connection, commandId),
     insertAudit: (input: unknown) => insertAudit(connection, input),
     findAuditByCommand: (commandId: string) => findAuditByCommand(connection, commandId),
+    matchesOutcome: (audit: LifecycleAudit) => matchesStoredLifecycleOutcome(connection.readCommandRow(audit.request.commandId), audit),
   });
 }

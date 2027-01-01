@@ -111,6 +111,7 @@ type RunLifecycleJournalRepository = Readonly<{
   findRunResume(runId: string, throughVersion?: number): z.infer<typeof RunLifecycleCommandAuditRecordSchema> | undefined;
   findDelegationParentHold(runId: string, sourceCommandId: string, appliedVersion: number): z.infer<typeof RunLifecycleCommandRecordSchema> | undefined;
   claimVersions(runId: string): readonly number[]; runRevisions(runId: string): readonly { commandId: string; operation: string; state: string | null; version: number; position: number | null }[];
+  matchesOutcome(audit: z.infer<typeof RunLifecycleCommandAuditRecordSchema>): boolean;
   hasCompetingWriteTransition(runId: string, current: Readonly<{ commandId: string; version: number }>): boolean;
   findRunRevision(runId: string, version: number, pausedBefore?: boolean): z.infer<typeof RunLifecycleCommandRecordSchema> | undefined;
   findRunOrigin(runId: string): z.infer<typeof RunLifecycleCommandRecordSchema> | undefined;
@@ -488,7 +489,6 @@ export type AuthorityRepositories = Readonly<{
   artifactOutbox: ArtifactOutboxRepository;
   artifactSinkHeads: ArtifactSinkHeadRepository;
 }>;
-
 export type EarlierRunEvents = (runId: string, beforeCursor: number, each: (record: TimelineEventRecord) => void) => void;
 
 export type RunSearchAuthorityPage = ReturnType<ReturnType<typeof createRunSearchIndex>["search"]>;

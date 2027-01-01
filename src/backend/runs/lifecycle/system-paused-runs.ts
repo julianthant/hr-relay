@@ -1,6 +1,6 @@
 import { startupResumeCommandId } from "../../../rules/commands/lifecycle-command-id.js";
 import { interruptTransition } from "../../../rules/runs/run-interrupt.js";
-import { MissingRunPauseAuditError } from "../../storage/sqlite/native-lifecycle-request.js";
+import { RunPauseAuditProofError } from "../../storage/sqlite/native-lifecycle-request.js";
 import type { AuthorityDatabase } from "../../storage/sqlite/authority-database.js";
 import type { AuthorityRepositories } from "../../storage/sqlite/authority-repositories.js";
 import { captureDelegationResume } from "../../storage/sqlite/delegation-retry-lineage.js";
@@ -41,6 +41,6 @@ function resumeCandidate(lifecycle: Pick<RunRecordService, "resumePaused">, runI
     if (outcome.state === "refused" && outcome.refusal.reason === "unresolved-write") return;
     requireLifecycleApplied(outcome);
   } catch (error) {
-    if (!(pendingWrite && error instanceof MissingRunPauseAuditError && error.runId === runId)) throw error;
+    if (!(pendingWrite && error instanceof RunPauseAuditProofError && error.runId === runId)) throw error;
   }
 }
