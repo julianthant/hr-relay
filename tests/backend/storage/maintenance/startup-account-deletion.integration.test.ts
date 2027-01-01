@@ -414,7 +414,7 @@ it.each(["logout request", "sign-out"] as const)("finishes the deletion after a 
   assert.deepEqual(f.machine.readProfileRegistry().profiles, []);
 });
 
-type LogoutFault = "rollback" | "intent" | "before" | "after" | "ready";
+type LogoutFault = "rollback" | "intent" | "before" | "after" | "changed-after" | "ready";
 type LogoutPhase = "prepared" | "commit-intent" | "done";
 
 function logoutRecord(f: Fixture) {
@@ -439,7 +439,7 @@ async function startWithFailingLogout(f: Fixture, record: string, phase: LogoutP
     assert.equal(report.rollbacks, start === 1 ? 1 : 0);
   }
   if (phase !== "prepared") assert.equal(report.hits, fault === "rollback" && start > 1 ? 0 : 1);
-  const committed = fault === "after" || (fault === "ready" && start === 1);
+  const committed = ["after", "changed-after"].includes(fault) || (fault === "ready" && start === 1);
   assert.equal(report.commits, committed ? 1 : 0);
   return report.result;
 }
@@ -501,7 +501,7 @@ it("withdraws after native rollback when logout commit intent cannot be publishe
 
 it("records no withdrawal when the logout may have been saved", () => checkLogoutRefusal("before"));
 
-it("records no withdrawal when the logout commit acknowledgement is lost", () => checkLogoutRefusal("after"));
+it.each(["after", "changed-after"] as const)("records no withdrawal when the logout commit acknowledgement is lost (%s)", checkLogoutRefusal);
 
 it("refuses deletion without recommitting when ready publication fails after durable logout", () => checkLogoutRefusal("ready"));
 
@@ -519,7 +519,7 @@ async function checkLogoutRefusal(fault: LogoutFault) {
   const { dev, ino } = fileStatus(path);
   const phase = fault === "ready" ? "done" : "commit-intent";
   const record = await refuseAtLogout(f, phase, fault);
-  const logoutText = readFileSync(record, "utf8");
+  const logoutText = readFileSync(record, "utf8"), registryText = readFileSync(registryPath, "utf8");
   const first = LogoutOperationSchema.parse(JSON.parse(logoutText));
   assert.deepEqual([first.operationId, first.profileId, first.sessionGeneration], [intent.operationId, active.profileId, active.epoch]);
   assert.ok(sameDirectory(first.source.database, { device: dev, inode: ino }));
@@ -529,7 +529,8 @@ async function checkLogoutRefusal(fault: LogoutFault) {
     assert.equal(deletion, deletionText);
     assert.deepEqual(AccountDeletionIntentSchema.parse(JSON.parse(deletion)), intent);
     assert.equal(existsSync(join(f.control, "profile-publication.json")), false);
-    const registry = ProfileRegistryDocumentSchema.parse(JSON.parse(readFileSync(registryPath, "utf8")));
+    assert.equal(readFileSync(registryPath, "utf8"), registryText);
+    const registry = ProfileRegistryDocumentSchema.parse(JSON.parse(registryText));
     assert.deepEqual([registry.installationId, registry.activeProfileId, registry.sessionGeneration], [intent.installationId, null, active.epoch + 1]);
     assert.deepEqual(registry.profiles.find(row => row.profileId === active.profileId), { ...account, lifecycle: "cancelling" });
     const current = readFileSync(record, "utf8");
@@ -537,14 +538,13 @@ async function checkLogoutRefusal(fault: LogoutFault) {
     const logout = LogoutOperationSchema.parse(JSON.parse(current));
     assert.deepEqual(logout, first);
     assert.ok(logout.settlement?.phase === phase);
-    assert.equal(logout.settlement.before, logout.settlement.after);
+    if (fault === "changed-after") assert.notEqual(logout.settlement.before, logout.settlement.after);
+    else assert.equal(logout.settlement.before, logout.settlement.after);
     const source = fileStatus(path);
     assert.ok(sameDirectory(logout.source.database, { device: source.dev, inode: source.ino }));
     const database = new DatabaseSync(path, { readOnly: true });
     try {
-      const fingerprint = authorityContentFingerprint(database);
-      assert.equal(fingerprint, logout.settlement.before);
-      assert.equal(fingerprint, logout.settlement.after);
+      assert.equal(authorityContentFingerprint(database), logout.settlement.after);
     } finally { database.close(); }
     assert.equal(readAccountDeletionNotice(f.control), undefined);
   }

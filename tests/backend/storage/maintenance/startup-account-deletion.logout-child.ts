@@ -14,7 +14,8 @@ export const failingStart = `
   const sourcePath = profileId => join(dirname(logout), "..", "..", "profiles", profileId, "state.db");
   let hits = 0, commits = 0, rollbacks = 0, writer, faultedWriter;
   const full = () => Object.assign(new Error("synthetic full disk"), { code: "ENOSPC" });
-  if (fault === "rollback") {
+  const changeFingerprint = fault === "rollback" || fault === "changed-after";
+  if (changeFingerprint) {
     const resume = AuthorityDatabase.stopped.resumePendingLogout;
     AuthorityDatabase.stopped.resumePendingLogout = input => resume({ ...input, services: {
       ...input.services, recover(...args) {
@@ -57,7 +58,7 @@ export const failingStart = `
       const operation = JSON.parse(readFileSync(logout, "utf8"));
       const result = exec.call(this, sql);
       if (this.location() === sourcePath(operation.profileId)) {
-        if (fault === "rollback") writer = this;
+        if (changeFingerprint) writer = this;
         if (fault !== "intent") writers.add(this);
         else if (operation.settlement?.phase === "prepared") writer = this;
       }
@@ -80,7 +81,7 @@ export const failingStart = `
     const current = intent?.settlement?.phase;
     if (current === phase || fault === "ready" && current === "commit-intent") {
       if (fault !== "ready") hits += 1;
-      if (fault === "after" || fault === "ready") {
+      if (fault === "after" || fault === "changed-after" || fault === "ready") {
         if (sql !== "COMMIT" || intent.operationId + ".json" !== basename(logout) || this.location() !== sourcePath(intent.profileId)) {
           throw new Error("unexpected logout intent");
         }
