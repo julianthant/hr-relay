@@ -117,6 +117,7 @@ its own sources. All reports both run and spreadsheet failures when both reads f
 read does not count as No matches. While results are listed, a failure or refusal takes its own row above
 them. Without a message that row takes no space.
 When a later page of runs fails, the loaded runs stay and the row says Could not load more runs, with Retry.
+The All tab hides Show all while Retry is available.
 Retry asks for the same page once and returns focus to the search field. Scrolling never retries a failed page.
 Enter on a filter selects it and returns focus to the search field.
 A refused run also returns focus there. Escape clears a query first, then closes Search and restores
@@ -1218,6 +1219,7 @@ An export sends the search text in its request body, never in the address. A pen
 Changing Records filters or order invalidates paging and downloads. Settings search leaves them intact. A failed read or
 a stale digest hides the previous results and disables exports until the operator reads again. A failed
 export keeps them. An unreadable run failure shows the short run ID and the workflow when available, with Open run.
+Editing dates cancels a pending download and closes the export menu. Export stays off until the dates match the loaded report.
 Export waits for current workflow choices. When several are checked, Export offers only those
 workflows. Picking one reads page one again before offering a file with the new digest. Reopening Records loads the current selection when the window is visible.
 Day and range downloads include every matching page and are disabled when the selection is empty.
@@ -1389,6 +1391,11 @@ Runs heading or the visible Logs region. Both targets show the keyboard focus ri
 When a population retry first reveals a retained Runs selection, focus stays on any control that
 remains mounted. If breadcrumbs replace the toolbar while focus is on one of its controls or in its
 workflow menu, focus moves to Analytics results. Tab can reach Search runs once the browse settles.
+When the server rejects a stale Runs or Logs selection, Analytics reads the same dates once.
+It resumes the current request only if the newer snapshot comes from the same source and matches
+the report contents and run population. A changed selection or a second refusal leaves Retry visible.
+If the refreshed selection has unavailable Logs, Analytics shows the reason and keeps the verified
+snapshot for Retry and CSV export.
 A cold link to a Runs selection reveals the Analytics failure and Retry when its population read
 fails. The dependent browse waits for a population snapshot and the selection remains in the route.
 If a reset interrupts the first selected Runs or Logs read and the population refresh fails,
@@ -1445,6 +1452,8 @@ mock workflow detail is explicitly unavailable; served detail requires exact day
 the existing run-detail/log reader. AS1 retains summary/summary CSV/XLSX exports through the same
 nested report authority. Export CSV downloads the snapshot-bound AP1 full population. The control stays
 pending until the download settles and reports refusal without starting another request.
+Analytics checks the current selection before sending the request and before offering the file.
+If a refresh replaces the snapshot during export, Analytics discards the download.
 Retrying the export clears the previous refusal.
 
 ## Explorer
