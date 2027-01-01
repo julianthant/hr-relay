@@ -26,7 +26,7 @@ it.each([
   const page = await browser.newPage();
   try {
     const body = processEidPageHtml("found").replace(processEidRow.livedName, ucpathName);
-    await page.route("**/*", route => route.fulfill({ contentType: "text/html", body }));
+    await page.route("**/*", route => route.fulfill({ contentType: "text/html; charset=utf-8", body }));
     const lookup = await readTransactionEmployeeOnPage(() => {}, page, { transactionNumber: processEidRow.transactionNumber });
     const input = matchEmployeeTask.contract.input.parse({ row: processEidRow, lookup });
     const result = await matchEmployeeTask.impl.run({ input, ctx: processEidContext() });
