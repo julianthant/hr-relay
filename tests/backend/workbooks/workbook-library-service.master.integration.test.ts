@@ -365,11 +365,16 @@ it('does not treat booleans, dates, blanks or null as canonical string keys', as
 });
 
 it.each([
-  { kind: 'malformed JSON', address: 'invalid-json-ownership', cause: SyntaxError },
-  { kind: 'invalid tuple', address: '["people","alice",42]', cause: z.ZodError },
-])('rolls back header Save settlement for $kind in a stored ownership address', ({ address, cause }) => {
+  { kind: 'malformed JSON', address: 'invalid-json-ownership', cause: SyntaxError, protection: 'none' },
+  { kind: 'invalid tuple', address: '["people","alice",42]', cause: z.ZodError, protection: 'none' },
+  { kind: 'malformed JSON', address: 'invalid-json-ownership', cause: SyntaxError, protection: 'owner' },
+  { kind: 'invalid tuple', address: '["people","alice",42]', cause: z.ZodError, protection: 'owner and witness' },
+])('rolls back header Save settlement for $kind in a stored ownership address with protection $protection', ({ address, cause, protection }) => {
   const f = fixture(undefined, true);
-  const ownership = JSON.stringify({ [address]: { owner: 'operator' } });
+  if (protection === 'owner and witness')
+    expect(f.repository.operation(f.id, f.patch('owned', '001', 'protected')).state).toBe('applied');
+  const valid = protection === 'none' ? {} : { '["people","alice","roster.notes"]': { owner: 'operator' } };
+  const ownership = JSON.stringify({ ...valid, [address]: { owner: 'operator' } });
   f.database.prepare('UPDATE workbook_library SET ownership_json=? WHERE id=?').run(ownership, f.id);
   const master = f.database.prepare('SELECT * FROM workbook_library WHERE id=?');
   const before = master.get(f.id);
