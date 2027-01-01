@@ -475,7 +475,7 @@ async function checkLogoutRollback(fault: "idle" | "rollback") {
   await f.restart();
   assertWithdrawn(f, active.profileId);
   assert.equal((await openWorkspace(await f.open())).active.profileId, active.profileId);
-});
+}
 it("withdraws after native rollback when logout commit intent cannot be published", async () => {
   const f = await deletionFixture(), active = await stopDeletion(f, "intent");
   const intent = AccountDeletionIntentSchema.parse(JSON.parse(readFileSync(f.journal, "utf8")));
