@@ -6,7 +6,7 @@ import { afterEach, it, vi } from "vitest";
 import { DashboardApp } from "../../../src/dashboard/app/dashboard-app.js";
 import type { DashboardClient, RowStoreWriter, SubscriptionState } from "../../../src/dashboard/client/index.js";
 import { deriveSettingsPatchFingerprint } from "../../../src/models/config/settings.js";
-import type { DashboardStreamEnvelope, StreamRow } from "../../../src/models/dashboard/subscription.js";
+import { DashboardStreamEnvelopeSchema, type DashboardStreamEnvelope, type StreamRow } from "../../../src/models/dashboard/subscription.js";
 import type { EditableSettingsWire } from "../../../src/models/dashboard/settings-editor.js";
 import { SettingsCommandRequestSchema } from "../../../src/rules/commands/commands.js";
 import { ProjectionCursorSchema } from "../../../src/rules/identity/ids.js";
@@ -36,7 +36,9 @@ function assertSuperseded({ signal }: PendingRead, message = "applying the row s
   assert.equal(reason.name, "AbortError");
 }
 
-function holdSettingsRows(store: RowStoreWriter) {
+type RowObserver = (rows: readonly StreamRow[]) => void;
+
+function holdSettingsRows(store: RowStoreWriter, applied: RowObserver) {
   const pending: Extract<StreamRow, { model: "settings" }>[] = [];
   let released = false;
   const writer: RowStoreWriter = {
@@ -46,9 +48,12 @@ function holdSettingsRows(store: RowStoreWriter) {
       store.reset();
     },
     apply(rows, revision) {
-      if (released) return store.apply(rows, revision);
-      pending.push(...rows.filter(row => row.model === "settings"));
-      store.apply(rows.filter(row => row.model !== "settings"), revision);
+      if (released) store.apply(rows, revision);
+      else {
+        pending.push(...rows.filter(row => row.model === "settings"));
+        store.apply(rows.filter(row => row.model !== "settings"), revision);
+      }
+      applied(rows);
     },
   };
   function deliver(read: PendingRead, document = read.document) {
@@ -82,6 +87,7 @@ function holdSettingsRows(store: RowStoreWriter) {
 function holdReads(client: DashboardClient, count: number, failFirst: boolean) {
   const reads: PendingRead[] = [];
   let started = 0;
+  let applied: RowObserver | undefined;
   let active: ReturnType<typeof holdSettingsRows> | undefined;
   let connection: SubscriptionState["state"] | undefined;
   let cursor: string | undefined;
@@ -109,7 +115,7 @@ function holdReads(client: DashboardClient, count: number, failFirst: boolean) {
     },
     subscribeDay(input) {
       assert.ok(input.rows);
-      const gate = holdSettingsRows(input.rows);
+      const gate = holdSettingsRows(input.rows, rows => applied?.(rows));
       active = gate;
       day = input.day;
       return client.subscribeDay({
@@ -138,6 +144,7 @@ function holdReads(client: DashboardClient, count: number, failFirst: boolean) {
     active.deliver(read, document);
   }
   return {
+    observeRows(callback?: RowObserver) { applied = callback; },
     observed, deliver, reads, day: () => day, cursor: () => cursor, connection: () => connection,
     ready: () => connection === "live" && active?.ready() || undefined,
     replacement: () => resume && active?.ready() || undefined,
@@ -159,12 +166,65 @@ function holdReads(client: DashboardClient, count: number, failFirst: boolean) {
 type Held = ReturnType<typeof holdReads>;
 type StreamControl = Extract<DashboardStreamEnvelope, { type: "reset-required" }>;
 
+type ResumePosition = { cursor: string; generation: string };
+
+type ProjectionChange = Extract<DashboardStreamEnvelope, { type: "change" }>;
+
+function rowsOnly(frame: ProjectionChange): boolean {
+  return !frame.day && !frame.monthCountResult && frame.rows.length > 0;
+}
+
+function throughFirstRows(receive: (frame: DashboardStreamEnvelope) => void) {
+  const decoder = new TextDecoder("utf-8", { fatal: true });
+  const encoder = new TextEncoder();
+  let buffer = "";
+  return (chunk: Uint8Array, controller: TransformStreamDefaultController<Uint8Array>) => {
+    const blocks = (buffer + decoder.decode(chunk, { stream: true })).split("\n\n");
+    buffer = blocks.pop() ?? "";
+    for (const block of blocks) {
+      const data = block.split("\n").find(line => line.startsWith("data: "));
+      const frame = data && DashboardStreamEnvelopeSchema.parse(JSON.parse(data.slice(6)));
+      if (frame) receive(frame);
+      controller.enqueue(encoder.encode(block + "\n\n"));
+      if (frame && frame.type === "change" && rowsOnly(frame)) return controller.terminate();
+    }
+  };
+}
+
+function observeResume(held: Held, headers: Headers, accepted: (position: ResumePosition) => void) {
+  const pending: ProjectionChange[] = [];
+  let cursor = headers.get("last-event-id");
+  assert.ok(cursor);
+  let generation: string | undefined;
+  held.observeRows(rows => {
+    const frame = pending.shift();
+    assert.ok(frame && generation);
+    assert.equal(frame.after, cursor);
+    assert.deepEqual(rows, frame.rows);
+    cursor = frame.cursor;
+    if (!rowsOnly(frame)) return;
+    assert.equal(pending.length, 0);
+    held.observeRows();
+    held.holdLive();
+    accepted({ cursor: frame.cursor, generation });
+  });
+  return throughFirstRows(frame => {
+    if (frame.type === "hello") {
+      generation = String(frame.projectionGeneration);
+      assert.equal(generation, headers.get("dashboard-projection-generation"));
+    }
+    assert.notEqual(frame.type, "snapshot", "the first reconnect must resume the existing projection");
+    if (frame.type === "change") pending.push(frame);
+  });
+}
+
 function observeTransport(origin: string, held: Held) {
   const attempts: unknown[] = [];
   const send = globalThis.fetch;
   const reconnect = Promise.withResolvers<void>();
-  let disconnected = false;
-  let lastEventId: string | null = null;
+  let resuming = false;
+  let expected: ResumePosition | undefined;
+  let handoff: { cursor: string | null; generation: string | null } | undefined;
   let stream: TransformStreamDefaultController<Uint8Array> | undefined;
   vi.stubGlobal("fetch", async (url: RequestInfo | URL, init?: RequestInit) => {
     const route = new URL(url instanceof Request ? url.url : url);
@@ -174,24 +234,35 @@ function observeTransport(origin: string, held: Held) {
       attempts.push(JSON.parse(init.body));
     }
     if (route.pathname !== "/events/v1" || route.searchParams.get("topics") !== `dashboard-day:${held.day()}`) return send(url, init);
-    if (disconnected) {
-      lastEventId = new Headers(init?.headers ?? (url instanceof Request ? url.headers : undefined)).get("last-event-id");
+    const headers = new Headers(init?.headers ?? (url instanceof Request ? url.headers : undefined));
+    if (expected) {
+      handoff = { cursor: headers.get("last-event-id"), generation: headers.get("dashboard-projection-generation") };
       await reconnect.promise;
     }
     const response = await send(url, init);
     assert.ok(response.body);
+    const inspect = resuming ? observeResume(held, headers, position => { expected = position; }) : undefined;
+    resuming = false;
     return new Response(response.body.pipeThrough(new TransformStream<Uint8Array, Uint8Array>({
       start(controller) { stream = controller; },
+      transform(chunk, controller) {
+        if (inspect) inspect(chunk, controller);
+        else controller.enqueue(chunk);
+      },
     })), response);
   });
   return {
     attempts,
     disconnect() {
       assert.ok(stream);
-      disconnected = true;
+      resuming = true;
       stream.terminate();
     },
-    handoff: () => lastEventId ?? undefined,
+    rowsOnly() {
+      assert.notEqual(held.connection(), "stopped", "the first resume must accept the queued frames in order");
+      return expected;
+    },
+    handoff: () => handoff,
     reconnect: () => reconnect.resolve(),
     emit(envelope: StreamControl) {
       assert.ok(stream);
@@ -241,9 +312,8 @@ async function refreshRetained(relay: Journey, held: Held, transport: Transport,
   const previous = control.checked;
   await relay.press(() => document.body, /^Back to app, Close settings$/);
   await relay.waitFor(() => toggle() === null || undefined, "Settings to close");
-  held.holdLive();
-  const cursor = ProjectionCursorSchema.parse(held.cursor());
   transport.disconnect();
+  const expected = await relay.waitFor(transport.rowsOnly, "the first reconnect to apply a rows-only change and disconnect");
   await relay.waitFor(() => held.connection() === "reconnecting" || undefined, "the reconnecting day stream");
   await relay.press(() => document.body, /^Settings$/);
   const refresh = await relay.waitFor(() => held.reads[1], "the retained Settings refresh");
@@ -251,7 +321,7 @@ async function refreshRetained(relay: Journey, held: Held, transport: Transport,
   assert.equal(toggle()?.checked, previous);
   await act(async () => held.deliverEqual(refresh));
   const newer = await advanceSettings(relay.client, refresh.document, !previous, transport.attempts);
-  assert.equal(await relay.waitFor(transport.handoff, "the resumed request’s Last-Event-ID"), cursor);
+  assert.deepEqual(await relay.waitFor(transport.handoff, "the final resume cursor and generation"), expected);
   transport.reconnect();
   await relay.waitFor(held.replacement, "the resumed row with live delivery held at the dashboard");
   assert.equal(held.connection(), "reconnecting");
