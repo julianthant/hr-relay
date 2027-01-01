@@ -342,7 +342,7 @@ describe("a blocked run's timeline while a write waits for its answer", () => {
     const parked = logsOf({ ...submitting("active"), events }, [parkedWrite()]);
     const running = logsOf({ ...submitting("active", "running"), events });
     assert.deepEqual([runningNotes(running).length, runningNotes(parked).length], [1, 0]);
-    assert.deepEqual(messagesOf(parked), ["Save · Start recorded in an earlier attempt", "Compare · Skipped", "Employee · Done", "Save · Write parked"]);
+    assert.deepEqual(messagesOf(parked), ["Save · Start recorded in an earlier attempt", "Skipped", "Employee · Done", "Save · Write parked"]);
     assert.deepEqual(messagesOf(running), [...messagesOf(parked).slice(0, -1), "Save · Running"]);
   });
 

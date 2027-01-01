@@ -63,11 +63,31 @@ async function checkRetainedGate(relay: Awaited<ReturnType<typeof world.open>>, 
   assert.ok(approval instanceof HTMLButtonElement, "the historical gate retains its feed link");
   await act(async () => approval.focus());
   const steps = await relay.waitFor(() => stepRows("Approve identity"), "the untouched identity review substeps");
-  assert.match(steps.textContent ?? "", /Identity ApprovalUpcoming/u);
+  assert.equal(steps.closest(".log-step-card")?.querySelector(".log-step-card-meta")?.textContent, "Upcoming");
+  const member = [...steps.querySelectorAll("li")].find(row => row.textContent?.startsWith("Identity Approval"));
+  assert.equal(member?.textContent, "Identity Approval");
   const text = feed()?.textContent ?? "";
   assert.match(text, /Identity approval · Wait recorded in an earlier attempt/u);
   assert.equal(/Identity approval · Done/u.test(text), resolved);
   assert.doesNotMatch(text, /Waiting|Identity approval · Partly recorded/u);
+  const after = await relay.client.runDetail(runId);
+  assert.deepEqual([after.timeline, after.outcome], [before.timeline, before.outcome]);
+}
+
+async function checkCancelledLookup(relay: Awaited<ReturnType<typeof world.open>>, runId: string, explicit: boolean) {
+  const before = await relay.client.runDetail(runId);
+  await relay.show(runId);
+  await relay.press(() => logs()?.querySelector("header") ?? null, /^View logs$/u);
+  const search = await relay.waitFor(() => timelineStep("Search for person"), "the saved Search for person step");
+  assert.match(search.ariaLabel ?? "", explicit ? / · Partly recorded/u : / · Cancelled/u);
+  assert.equal(search.getAttribute("aria-current"), null);
+  assert.match(timelineStep("Cross-check identity")?.ariaLabel ?? "", explicit ? / · Cancelled/u : / · Upcoming/u);
+  assert.match(timelineStep("Read employment status")?.ariaLabel ?? "", / · Upcoming/u);
+  await act(async () => search.focus());
+  const steps = await relay.waitFor(() => stepRows("Search for person"), "the search substeps");
+  assert.match(steps.textContent ?? "", /Resolve UCPath identityPartly recorded/u);
+  assert.match(feed()?.textContent ?? "", /Resolve UCPath identity · Partly recorded/u);
+  assert.doesNotMatch(feed()?.textContent ?? "", /Resolve UCPath identity · Running/u);
   const after = await relay.client.runDetail(runId);
   assert.deepEqual([after.timeline, after.outcome], [before.timeline, before.outcome]);
 }
@@ -77,23 +97,7 @@ it("shows the saved start without a finish on the ended run and preserves record
   const { runs, gateRuns, prepare } = endedLogsJourney();
   const relay = await world.open(undefined, undefined, prepare);
   assert.equal((await relay.client.readProfileSession()).state, "active");
-  for (const { runId, explicit } of runs) {
-    const before = await relay.client.runDetail(runId);
-    await relay.show(runId);
-    await relay.press(() => logs()?.querySelector("header") ?? null, /^View logs$/u);
-    const search = await relay.waitFor(() => timelineStep("Search for person"), "the saved Search for person step");
-    assert.match(search.ariaLabel ?? "", explicit ? / · Partly recorded/u : / · Cancelled/u);
-    assert.equal(search.getAttribute("aria-current"), null);
-    assert.match(timelineStep("Cross-check identity")?.ariaLabel ?? "", explicit ? / · Cancelled/u : / · Upcoming/u);
-    assert.match(timelineStep("Read employment status")?.ariaLabel ?? "", / · Upcoming/u);
-    await act(async () => search.focus());
-    const steps = await relay.waitFor(() => stepRows("Search for person"), "the search substeps");
-    assert.match(steps.textContent ?? "", /Resolve UCPath identityPartly recorded/u);
-    assert.match(feed()?.textContent ?? "", /Resolve UCPath identity · Partly recorded/u);
-    assert.doesNotMatch(feed()?.textContent ?? "", /Resolve UCPath identity · Running/u);
-    const after = await relay.client.runDetail(runId);
-    assert.deepEqual([after.timeline, after.outcome], [before.timeline, before.outcome]);
-  }
+  for (const { runId, explicit } of runs) await checkCancelledLookup(relay, runId, explicit);
   for (const { history, runId } of gateRuns) {
     if (history === "current") await checkCancelledGate(relay, runId);
     else await checkRetainedGate(relay, runId, history === "prior-resolved");

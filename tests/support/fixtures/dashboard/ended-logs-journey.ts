@@ -2,17 +2,19 @@ import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
 import { resolveConfigWithProvenance } from "../../../../src/backend/app/config/resolve.js";
 import { runQueuedSpanEvent } from "../../../../src/backend/runs/commands/run-queued-span.js";
+import { admitProtectedInput } from "../../../../src/backend/runs/start/protected-input.js";
+import { createCredentialSecretSource, readAdmittedProfileIdentity } from "../../../../src/backend/runtime/settings/settings-runtime.js";
 import { createTimelineEmitter } from "../../../../src/backend/storage/events/timeline-emitter.js";
 import { AuthorityDatabase } from "../../../../src/backend/storage/sqlite/authority-database.js";
-import type { RunRecord } from "../../../../src/models/run/record.js";
-import { LOCAL_OPERATOR_ACTOR_ID } from "../../../../src/rules/identity/ids.js";
+import type { RunInputStorage, RunRecord } from "../../../../src/models/run/record.js";
+import { deriveSchemaHash } from "../../../../src/models/validation/schema-bound-value.js";
+import { LOCAL_OPERATOR_ACTOR_ID, PositiveIntSchema } from "../../../../src/rules/identity/ids.js";
 import { systemClock } from "../../../../src/rules/time/clock.js";
-import { SeparationsInput } from "../../../../src/workflows/separations/workflow.js";
 import { boundProfileCredentials } from "../../helpers/admission-fixture.js";
 import type { PrepareJourney } from "../../helpers/backend/dashboard-journey-process.js";
 import { runRecordOf } from "../../helpers/backend/dashboard-run-seeds.js";
 import { personLookupDescriptor, separationsDescriptor } from "../../helpers/registered-workflows.js";
-import { COMPOSITION_DOCUMENT, COMPOSITION_TIMEKEEPER, COMPOSITION_TIMEKEEPER_INITIALS } from "../../helpers/separations-composition-data.js";
+import { COMPOSITION_DOCUMENT } from "../../helpers/separations-composition-data.js";
 import { CONFIG_SNAPSHOT, HASH_A } from "../phase1c-contract-fixtures.js";
 import { testRunService } from "../run-lifecycle-fixtures.js";
 
@@ -51,18 +53,34 @@ function seedEndedRun(store: AuthorityDatabase, run: RunRecord, explicit: boolea
 const GATE_HISTORIES = ["current", "prior-open", "prior-resolved"] as const;
 type GateHistory = (typeof GATE_HISTORIES)[number];
 
+function separationsRunInput({ machine, admission }: Parameters<PrepareJourney>[0],
+  credentials: ReturnType<typeof boundProfileCredentials>): RunInputStorage {
+  const { input, canonicalInput } = separationsDescriptor;
+  const source = createCredentialSecretSource(credentials, () => readAdmittedProfileIdentity(machine, admission));
+  const [admitted] = admitProtectedInput(separationsDescriptor, [{ documentNumber: COMPOSITION_DOCUMENT }], source);
+  assert.ok(admitted, "the synthetic Separations input was admitted");
+  return {
+    raw: admitted.raw,
+    parsed: {
+      schemaHash: deriveSchemaHash(canonicalInput, "output"),
+      value: canonicalInput.parse(input.parse(admitted.admitted)),
+      protectedBindings: [...admitted.bindings],
+    },
+    ingressSchemaHash: deriveSchemaHash(input, "input"),
+  };
+}
+
 function seedCancelledGate(store: AuthorityDatabase, run: RunRecord, history: GateHistory) {
   const { runId, workflow, traceId, attempt, enqueuedAt: at } = run.envelope;
-  const raw = { documentNumber: COMPOSITION_DOCUMENT, timekeeperName: COMPOSITION_TIMEKEEPER, timekeeperInitials: COMPOSITION_TIMEKEEPER_INITIALS };
-  const seeded = { ...run, input: { ...run.input, raw, parsed: { ...run.input.parsed, value: SeparationsInput.parse(raw) } } };
-  const writer = seedQueuedRun(store, seeded, "Separations", 1);
-  const first = { ts: at, runId, workflow, traceId, attempt: 1, spanPath: traceId };
+  const firstAttempt = PositiveIntSchema.parse(1);
+  const writer = seedQueuedRun(store, run, "Separations", firstAttempt);
+  const first = { ts: at, runId, workflow, traceId, attempt: firstAttempt, spanPath: traceId };
   writer.emit({ ...first, t: "gate.opened", gate: "identity-approval" });
   if (history === "prior-resolved") {
     writer.emit({ ...first, t: "gate.resolved", gate: "identity-approval", resolutionKey: "approved", resultHash: HASH_A });
   }
   if (attempt > 1) writer.emit({ ...first, t: "run.requeued", cause: "recovery", nextAttempt: attempt });
-  cancelSeededRun(store, seeded);
+  cancelSeededRun(store, run);
 }
 
 export function endedLogsJourney() {
@@ -74,14 +92,16 @@ export function endedLogsJourney() {
     run: runRecordOf({ seed: 3979 + index, workflow: separationsDescriptor.id, descriptor: separationsDescriptor,
       enqueuedAt: at, dryRun: true, attempt: history === "current" ? 1 : 2 }),
   }));
-  const prepare: PrepareJourney = ({ admission, path }) => {
+  const prepare: PrepareJourney = profile => {
+    const { admission, path } = profile;
     const credentials = boundProfileCredentials(admission);
     using store = AuthorityDatabase.open(admission, { path, busyTimeoutMs: 250, migrationOwner: "ended-logs-journey" }, { clock: systemClock, credentials });
     const config = resolveConfigWithProvenance({}, { primaryDisplay: null }, systemClock,
       { stateRoot: admission.stateRoot, artifactRoot: admission.artifactRoot });
     store.authority.runtimeConfig.initialize({ ...CONFIG_SNAPSHOT, ...config, capturedAt: at });
+    const input = separationsRunInput(profile, credentials);
     for (const { history, run } of gateRuns) {
-      seedCancelledGate(store, { ...run, envelope: { ...run.envelope, configFingerprint: config.fingerprint } }, history);
+      seedCancelledGate(store, { ...run, input, envelope: { ...run.envelope, configFingerprint: config.fingerprint } }, history);
     }
     for (const { explicit, run } of runs) {
       seedEndedRun(store, { ...run, envelope: { ...run.envelope, configFingerprint: config.fingerprint } }, explicit);
