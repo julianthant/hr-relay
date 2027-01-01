@@ -65,8 +65,7 @@ export function savedCheckDescriptors(state: string) {
   const startDefinition: typeof i9CheckStartWorkflow = { ...i9CheckStartWorkflow, steps: i9CheckStartWorkflow.steps.map(([group, entries]) =>
     [group, entries.map(entry => entry.kind === "delegate" && entry.id === "check-people"
       ? { ...entry, join: "all-settled", policy: { onChildFailed: "allow-partial", cascadeCancel: "cascade", afterChildRetry: "resume-parent", visibility: "inline" } } : entry)]) };
-  const original = compileWorkflow(startDefinition);
-  bindWorkflowDelegationTargets([original.descriptor, ...[ocrModule, ocrPageModule, i9CheckModule, i9LookupModule, personLookupModule].map(module => module.descriptor)]);
+  const original = currentPolicy ? compileWorkflow({ ...i9CheckStartWorkflow }, i9CheckStartModule.descriptor) : compileWorkflow(startDefinition);
   let person = i9CheckModule.descriptor;
   if (storedMiss) {
     const personDefinition: typeof i9CheckWorkflow = { ...i9CheckWorkflow, result: { ...i9CheckWorkflow.result, derive(scope: unknown) {
@@ -74,8 +73,8 @@ export function savedCheckDescriptors(state: string) {
       return output.identity.status === "not-found" ? { ...output, row: { ...output.row, action: "Shred" as const } } : output;
     } } };
     person = compileWorkflow(personDefinition).descriptor;
-    bindWorkflowDelegationTargets([person, personLookupModule.descriptor]);
   }
+  bindWorkflowDelegationTargets([original.descriptor, person, ...[ocrModule, ocrPageModule, i9LookupModule, personLookupModule].map(module => module.descriptor)]);
   return { original: original.descriptor, person, invalid, retry, freshMiss, currentPolicy, storedMiss };
 }
 

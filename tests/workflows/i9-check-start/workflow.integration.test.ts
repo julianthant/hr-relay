@@ -321,7 +321,7 @@ describe("I-9 saved checks", () => {
   afterEach(world.cleanup);
   async function prepareSavedGroup(state: string) {
     const { invalid, retry, freshMiss, currentPolicy, storedMiss, original, person: savedPerson } = savedCheckDescriptors(state);
-    let descriptor = currentPolicy ? i9CheckStartModule.descriptor : original, person = savedPerson;
+    let descriptor = original, person = savedPerson;
     const f = await world.fixture({ singlePdf: true, descriptor: () => descriptor, personDescriptor: () => person,
       failOnce: retry, missAt: freshMiss ? 2 : storedMiss ? 1 : undefined });
     return { f, invalid, retry, freshMiss, currentPolicy, useCurrent: () => {
