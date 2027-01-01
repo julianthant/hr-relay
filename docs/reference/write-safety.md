@@ -831,8 +831,9 @@ then stages the Employee Lookup keyset form. Preparation and commit read back th
 required keywords, document type and single-page upload queue. The write sequencer fences one
 Import action; dry runs stop after preparation.
 
-An already-admitted continuation with a pending OnBase Import reloads the source PDF in the
-current session even when the retained page checkpoint is still fresh. The executor authenticates
+An already-admitted continuation reloads the source PDF in the current session when its graph pairs
+the registered OnBase source-page read with a pending Import that depends on it. The read runs even
+when the retained page checkpoint is still fresh. The executor authenticates
 the checkpoint's recorded publication and compares the reloaded page target with retained
 evidence before recording a replacement checkpoint or reaching Import. Missing or changed PDF
 bytes, a changed page target or inconsistent retained evidence stop the pending filing.

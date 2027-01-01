@@ -203,9 +203,8 @@ function refuseRestart(p: Planning, node: TaskRuntimeNode, stored: ReturnType<ty
 
 function pendingPageReload(p: Planning, node: TaskRuntimeNode) {
   const { envelope, nodes, deps } = p.context;
-  if (node.uses.id !== OnbaseReadSourcePage.id || envelope.workflow !== "onbase"
-    || envelope.continuation === undefined || envelope.dryRun || p.retainedContext) return false;
-  const filing = nodes.find(candidate => candidate.kind === "transaction" && candidate.commit.uses.id === OnbaseCommitImport.id
+  if (node.uses !== OnbaseReadSourcePage || envelope.continuation === undefined || envelope.dryRun || p.retainedContext) return false;
+  const filing = nodes.find(candidate => candidate.kind === "transaction" && candidate.commit.uses === OnbaseCommitImport
     && candidate.dependsOn.includes(node.id) && p.pendingCommits.includes(candidate.id));
   if (filing === undefined) return false;
   if (deps.authority.withAuthorityTransaction === undefined) throw new RunContinuationRefusedError("run-continuation-authority-unavailable");

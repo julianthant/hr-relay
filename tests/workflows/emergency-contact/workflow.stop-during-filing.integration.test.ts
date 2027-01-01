@@ -266,6 +266,8 @@ it.each([["without a Stop", false], ["under a stopped batch", true]] as const)(
   });
 
 async function retryAfterLookupFailure(offset: number) {
+  const admittedAt = f.clock.nowMs();
+  if (offset < 0) f.clock.advanceWall(1 - offset);
   f.filing.next.page = { noMatch: true };
   const failed = await f.raw.step(f.parentRun, signal());
   assert.equal(failed.outcome.state, "failed");
@@ -277,7 +279,9 @@ async function retryAfterLookupFailure(offset: number) {
   assert.deepEqual(writeIntents.listByRun(runId), []);
   assert.equal(f.filing.imports(), 0);
   f.filing.next.page = {};
-  f.clock.setWall(new Date(Date.parse(source.writtenAt) + offset));
+  const retryAt = Date.parse(source.writtenAt) + offset;
+  assert.ok(retryAt >= admittedAt, "the clock reversal must keep Retry after existing delegation admission");
+  f.clock.setWall(new Date(retryAt));
   assert.equal(f.canonical.kernel.execute(f.runCommand("retry", f.current(runId))).state, "applied");
   const { filing } = people(f);
   assert.equal(filing.envelope.retryOf, runId);
@@ -292,6 +296,12 @@ it.each([0, -1000])("held Retry reloads the approved page at a clock offset of %
   const stepped = await f.raw.step(f.parentRun, signal());
   assert.deepEqual(stepped.outcome, { state: "done", runId: filing.envelope.runId });
   assert.equal(f.filing.pages.length, 2);
+  const { workflow, itemId, runId, attempt } = filing.envelope;
+  const [reloaded, ...extra] = f.database.authority.runCheckpoints.listByRunNodeAttempt({ workflowId: workflow, itemId, runId, attempt, nodeId: source.nodeId });
+  assert.ok(reloaded);
+  assert.deepEqual(extra, []);
+  assert.equal(Date.parse(reloaded.writtenAt) - Date.parse(source.writtenAt), offset);
+  assert.deepEqual(reloaded.output.value, target);
   const [saved] = f.filing.saved();
   assert.ok(saved);
   assert.equal(saved.eid, target.ucpathId);
