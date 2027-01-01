@@ -94,8 +94,33 @@ it("settles the hire once on Saved after a matching read", async () => {
   const expected = UcpathHireProofSchema.parse({ ...h.hire.rows[0], kind: "ucpath-hire", source: "ss-smart-hr-detail-read" });
   assert.equal(expected.action, "HIR");
   assert.ok(expected.profileId);
+  const attempts = () => authority.writeAttempts.listByIntent(intent.writeIntentId);
+  const originalAttempts = attempts();
+  assert.equal(originalAttempts.length, 1);
+  assert.equal(originalAttempts[0]?.outcome.state, "parked");
+  const beforeCheck = h.hire.events.length;
+  const check = answer("recheck-write");
+  assert.equal(check.state, "applied");
+  await h.rawExecution.execute(root, signal());
+
+  const held = parkedSaveOf(h.database, runId).intent;
+  assert.equal(held.writeIntentId, intent.writeIntentId);
+  assert.equal(held.currentAttemptId, intent.currentAttemptId);
+  assert.equal(held.generation, intent.generation);
+  assert.equal(held.bindingProofDigest, intent.bindingProofDigest);
+  assert.equal(held.recheck, undefined);
+  assert.deepEqual(attempts(), originalAttempts);
+  assert.equal(held.authorityReason.evidence.kind, "proof");
+  assert.equal(held.message, "Relay found a matching record in UCPath but cannot tell if this run saved it. Check UCPath, then answer again.");
+  assert.deepEqual(h.hire.events.slice(beforeCheck), ["probe:hire"]);
+  assert.equal(hireCommits(h), 1);
+  assert.equal(authority.writeIntents.getPublication(intent.writeIntentId), undefined);
+  assert.deepEqual(h.repository.runOperations(runId), []);
+
   const priorHireEvents = h.hire.events.length;
-  assert.equal(answer("Saved").state, "applied");
+  const saved = answer("Saved");
+  assert.equal(saved.state, "applied");
+  assert.notEqual(saved.commandId, check.commandId);
 
   const done = await h.rawExecution.execute(root, signal());
   assert.ok(done.run?.lifecycle.state === "terminal" && done.run.lifecycle.outcome === "done", JSON.stringify(done.run?.lifecycle));
