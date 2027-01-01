@@ -41,9 +41,6 @@ function isUnfinishedEvent(event: TimelineEvent, detail: RunDetailWire): boolean
 }
 
 function eventMessage(event: TimelineEvent, detail: RunDetailWire, label: string, word: string): string {
-  if (event.state === "blocked" && requireNative(event.native).attempt < detail.header.attempt) {
-    return `${label} · Wait recorded in an earlier attempt`;
-  }
   const category = detail.timeline.steps?.find(step => step.key === event.categoryKey);
   const reason = event.notRun.state === "present" ? event.notRun.reason : undefined;
   const message = skippedMessage(event, category, word);
@@ -53,8 +50,12 @@ function eventMessage(event: TimelineEvent, detail: RunDetailWire, label: string
 function eventEntry(event: TimelineEvent, detail: RunDetailWire, time: string, label: string): LogEntry | undefined {
   if (event.state === "pending") return undefined;
   const id = event.noteId, word = EVENT_STATE_WORD[event.state];
-  if (detail.header.status === "interrupted" && requireNative(event.native).attempt === detail.header.attempt
-    && (event.state === "active" || event.state === "blocked")) {
+  const open = event.state === "active" || event.state === "blocked";
+  if (open && requireNative(event.native).attempt < detail.header.attempt) {
+    if (event.state === "active") return { kind: "note", id, time, message: `${label} · Start recorded in an earlier attempt`, historicalStart: true };
+    return { kind: "note", id, time, message: `${label} · Wait recorded in an earlier attempt` };
+  }
+  if (open && detail.header.status === "interrupted" && requireNative(event.native).attempt === detail.header.attempt) {
     return { kind: "note", id, time, message: `${label} · Interrupted here. The run stopped before this step finished.` };
   }
   if (detail.outcome.state === "terminal" && isUnfinishedEvent(event, detail)) {

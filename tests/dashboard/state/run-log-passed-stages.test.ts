@@ -297,10 +297,15 @@ describe("a running run's timeline after it moves past a step with missing outco
     assert.deepEqual(labelsOf(shown), { check: "Partly recorded", ucpath: "Duo" });
     assert.deepEqual(shown.map(({ substeps }) => labelsOf(substeps)), [{ read: "Done", match: "Not recorded" }, { open: "Done", save: "Upcoming" }]);
   });
-
-  it("applies only while the run has not ended", () => {
+  it("keeps partial members recorded and only shows UCPath in progress while live", () => {
     const run = { steps: [APPROVE, TERMINATIONS, UCPATH], events: REACHED_UCPATH };
-    assert.deepEqual([false, true].map(ended => timelineOf({ ...run, ended })[0].state), ["unrecorded", "active"]);
+    const live = timelineOf(run), ended = timelineOf({ ...run, ended: true });
+    assert.deepEqual([live, ended].map(stages => stages.map(stage => stage.state)), [["unrecorded", "completed", "active"], ["unrecorded", "completed", "unrecorded"]]);
+    assert.deepEqual(labelsOf(live), { approve: "Partly recorded", terminations: "Done", ucpath: "In progress" });
+    assert.deepEqual(labelsOf(live[2].substeps), { open: "In progress", save: "Upcoming" });
+    assert.deepEqual(labelsOf(ended), { approve: "Partly recorded", terminations: "Done", ucpath: "Partly recorded" });
+    assert.deepEqual(ended.map(stage => labelsOf(stage.substeps)), [{ compare: "Skipped", approval: "Not recorded", employee: "Done" },
+      { pending: "Done" }, { open: "Partly recorded", save: "Not recorded" }]);
   });
 });
 
@@ -336,9 +341,9 @@ describe("a blocked run's timeline while a write waits for its answer", () => {
     const events: readonly ServedEvent[] = [["save", "active", 1], ...APPROVED, ["save", "active"]];
     const parked = logsOf({ ...submitting("active"), events }, [parkedWrite()]);
     const running = logsOf({ ...submitting("active", "running"), events });
-    assert.equal(runningNotes(running).length, 2);
-    assert.deepEqual(runningNotes(parked), runningNotes(running).slice(0, 1));
-    assert.equal(messagesOf(parked).length, messagesOf(running).length);
+    assert.deepEqual([runningNotes(running).length, runningNotes(parked).length], [1, 0]);
+    assert.deepEqual(messagesOf(parked), ["Save · Start recorded in an earlier attempt", "Compare · Skipped", "Employee · Done", "Save · Write parked"]);
+    assert.deepEqual(messagesOf(running), [...messagesOf(parked).slice(0, -1), "Save · Running"]);
   });
 
   it("does not leave another unfinished substep of the parked step in progress", () => {
