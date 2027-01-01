@@ -33,7 +33,7 @@ export function bandOf(status: ProposedStatus): QueueBandKey {
   return "finished";
 }
 
-export type MemberNeed = Readonly<{ count: number; status: "parked" | "waiting" | "failed" | "interrupted" | "running" | "queued"; person?: QueueSurfaceWire }>;
+export type MemberNeed = Readonly<{ count: number; status: "parked" | "waiting" | "failed" | "interrupted" | "running" | "queued"; person?: QueueSurfaceWire; needsSaveAnswer?: boolean }>;
 
 export function rowStatus(row: QueueSortRow, need?: MemberNeed): ProposedStatus {
   const status = dsStatusOf(row.status);

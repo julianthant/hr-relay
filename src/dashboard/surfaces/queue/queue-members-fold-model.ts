@@ -24,7 +24,8 @@ export function hasDamagedFiling(line: QueueMemberLine | undefined): boolean {
 
 const STOPPED_STATUSES: readonly string[] = ["failed", "interrupted", "awaiting-approval", "blocked"];
 
-export function memberTarget(member: QueueRecordMember): QueueRecordMember {
+export function memberTarget(member: QueueRecordMember, needsSaveAnswer = false): QueueRecordMember {
+  if (needsSaveAnswer) return member;
   if (member.kind !== "record" || member.filing === undefined || STOPPED_STATUSES.includes(member.status)) return member;
   if (!STOPPED_STATUSES.includes(queueMemberStatus(member).status)) return member;
   return { ...member, target: member.filing.current };
@@ -54,7 +55,7 @@ export function cardTitle(surface: QueueSurfaceWire, solo: QueueMemberLine | und
 
 function unclearSave(line: QueueMemberLine): boolean {
   if (dsStatusOf(memberLineStatus(line)) !== "parked") return false;
-  return line.kind === "run" || queueMemberStatus(line.member).label === line.member.statusLabel;
+  return line.kind === "run" || line.needsSaveAnswer === true || queueMemberStatus(line.member).label === line.member.statusLabel;
 }
 
 function waitsForOperator(line: QueueMemberLine): boolean {
@@ -82,6 +83,7 @@ function hasPreviewOrQueuedFiling(record: RecordMember | undefined): boolean {
 }
 
 export function memberWord(line: QueueMemberLine, groupWaits: boolean, label: string): string | undefined {
+  if (line.kind === "run" && line.item.representative.needsSaveAnswer) return label;
   if (unclearSave(line)) return "Unclear save";
   const record = recordOf(line);
   if (hasPreviewOrQueuedFiling(record)) return label;
@@ -106,9 +108,9 @@ function personPhase(surface: OperationSurfaceWire, line: QueueMemberLine): Pers
   return status === "queued" ? "queued" : "running";
 }
 
-export function openPersonStatuses(surface: QueueSurfaceWire): readonly QueueSurfaceWire["status"][] {
-  if (surface.surfaceKind !== "operation") return [];
-  return queueMemberLines(surface, []).filter(line => personPhase(surface, line) !== undefined).map(memberLineStatus);
+export function openPersonStatuses(surface: QueueSurfaceWire, members: readonly QueueSurfaceWire[]): readonly QueueSurfaceWire["status"][] {
+  if (surface.surfaceKind !== "operation" || surface.recordMembers === undefined) return [];
+  return queueMemberLines(surface, members).filter(line => line.kind === "record" && personPhase(surface, line) !== undefined).map(memberLineStatus);
 }
 
 function followsPeople(own: ProposedStatus, phase: PersonPhase, onlyPerson: boolean): boolean {
@@ -134,5 +136,6 @@ export function memberNeed(surface: QueueSurfaceWire, members: readonly QueueSur
   const solo = soloMember(surface, members, membersOf);
   if (phase === undefined || !followsPeople(dsStatusOf(surface.status), phase, solo !== undefined && surface.pauseControl?.state !== "paused")) return undefined;
   const person = shownPerson(surface, phase, solo);
-  return { count: phases.filter(state => state === "parked" || state === "waiting").length, status: phase, ...(person === undefined ? {} : { person }) };
+  const needsSaveAnswer = lines.some(line => (line.kind === "run" ? line.item.representative : line).needsSaveAnswer);
+  return { count: phases.filter(state => state === "parked" || state === "waiting").length, status: phase, needsSaveAnswer, ...(person === undefined ? {} : { person }) };
 }

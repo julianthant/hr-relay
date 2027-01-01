@@ -505,7 +505,11 @@ digest. Superseded choices refuse before dispatch.
 
 Cancel run ends a run waiting for a save answer. The cancelled row carries “Save unclear” in
 `cardLine` until the save is settled. A cancelled group member with an unresolved save carries
-`statusLabel` “Save unclear” and stays `cancelled`. A cancelled filing with an unresolved save is
+`statusLabel` “Save unclear” and stays `cancelled`. When the record targets a run with
+`needsSaveAnswer`, Queue keeps that person visible even in a folded group. The group shows
+“Save unclear” once and counts the cancellation. The person shows “Unclear save” and opens
+that run’s Logs until the answer settles. A filing for that person then follows its usual status
+and destination rules. A cancelled filing with an unresolved save is
 served as `verification`, the same filing state as a parked Import. Logs keep the question beside
 the cancellation. Answering it never restarts the run. The [save rules](write-safety.md#attempt-attribution)
 govern later runs.

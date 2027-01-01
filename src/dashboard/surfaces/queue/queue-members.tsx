@@ -31,7 +31,7 @@ function MemberLine({ line, view, run, factColumn, groupWaits, selected, links, 
   actionsOf: QueueActionsOf;
   handlers: QueueHandlers;
 }) {
-  const word = memberWord(line, groupWaits, view.statusLabel);
+  const word = run?.needsSaveAnswer ? view.statusLabel : memberWord(line, groupWaits, view.statusLabel);
   const record = recordOf(line);
   const [fact] = rowFacts(run);
   const name = view.detail === undefined ? view.title : `${view.title} · ${view.detail}`;
@@ -64,7 +64,7 @@ function MemberLine({ line, view, run, factColumn, groupWaits, selected, links, 
 type MemberView = ReturnType<typeof queueMemberPresentation>;
 
 export function SoloWord({ line }: { line: QueueMemberLine | undefined }) {
-  if (line === undefined || recordOf(line)?.filing === undefined) return null;
+  if (line?.kind !== "record" || line.needsSaveAnswer || recordOf(line)?.filing === undefined) return null;
   const view = queueMemberPresentation(line);
   return <span className={cn("shrink-0 whitespace-nowrap", view.tone)}>{view.statusLabel}</span>;
 }
@@ -102,7 +102,7 @@ function RecordMemberLine({ line, runs, actionsOf, factColumn, groupWaits, workf
   const run = memberRun(line, runs);
   return <MemberLine line={line} view={queueMemberPresentation(line, undefined, workflowLabel, run)} run={run} factColumn={factColumn} groupWaits={groupWaits}
     selected={selected} links={NO_LINKS} actionsOf={hasDamagedFiling(line) ? NO_ACTIONS : actionsOf} handlers={handlers}
-    onSelect={handlers.onOpenMember === undefined ? undefined : () => handlers.onOpenMember?.(memberTarget(line.member))} />;
+    onSelect={handlers.onOpenMember === undefined ? undefined : () => handlers.onOpenMember?.(memberTarget(line.member, line.needsSaveAnswer))} />;
 }
 
 function ItemMemberLine({ line, actionsOf, factColumn, groupWaits, workflowLabel, state, handlers }: RowsProps & Readonly<{ line: ItemLine }>) {

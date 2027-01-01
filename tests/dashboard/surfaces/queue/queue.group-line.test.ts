@@ -1,11 +1,15 @@
 // @vitest-environment jsdom
 import assert from "node:assert/strict";
+import { act, createElement } from "react";
 import { it } from "vitest";
-import { QueueSurfaceWireSchema } from "../../../../src/models/dashboard/projection.js";
+import { QueueSurfaceWireSchema, type QueueSurfaceWire } from "../../../../src/models/dashboard/projection.js";
 import { filterQueueSurfaces, queueCards, QUEUE_STATUS_FILTER_GROUPS } from "../../../../src/dashboard/surfaces/queue/queue-filter-model.js";
+import { attentionQueueKeys, queueKeyboardEntries } from "../../../../src/dashboard/surfaces/queue/queue-keyboard-model.js";
+import { memberTarget } from "../../../../src/dashboard/surfaces/queue/queue-members-fold-model.js";
+import { QueuePanel } from "../../../../src/dashboard/surfaces/queue/queue.js";
 import { group, NOW, run, uuid, queueSectionsHost } from "../../../support/helpers/dashboard/queue-sections-fixtures.js";
 
-const { host, render } = queueSectionsHost();
+const { host, render, show } = queueSectionsHost();
 
 const SENTENCE = "UCPath has no employee with this ID.";
 
@@ -49,6 +53,77 @@ it("finds an unloaded failed group under Failed and Needs you or failed only onc
 it("counts a partial result as ended without claiming both people succeeded", async () => {
   await render(group(10, "August", "partial", [["Ann", "partial"], ["Ben", "done"]]));
   assert.equal(host.querySelector("[data-queue-member-count]")?.textContent, "2 of 2 ended");
+});
+
+it("keeps a cancelled run with an unanswered save visible in a folded group", async () => {
+  const [parent, first, second] = group(20, "August", "cancelled", [["Ann", "done"], ["Ben", "cancelled"]]);
+  const pending = QueueSurfaceWireSchema.parse({ ...second, needsSaveAnswer: true, cardLine: "Save unclear" });
+  const warned = QueueSurfaceWireSchema.parse({ ...parent, warnings: { state: "present", count: 1, first: "Check the dates" } });
+  const rows = [warned, first, pending];
+  await render(rows);
+  assert.equal(host.querySelector("[data-queue-line]")?.textContent, "Save unclear · 1 warning · 2 of 2 ended · 1 cancelled");
+  assert.match(host.querySelector("[data-queue-open]")?.getAttribute("aria-description") ?? "", /Check the dates/u);
+  assert.equal(host.querySelector("tbody")?.textContent, "BenUnclear save");
+  assert.equal(host.querySelector("tbody button")?.getAttribute("aria-label"), "Ben, Sections fixture, unclear save");
+  assert.deepEqual(attentionQueueKeys(rows), [pending.runId]);
+  await render([parent, first, second]);
+  assert.ok(host.querySelector("tbody") === null);
+});
+
+it.each(["none", "damaged", "failed", "retrying"])("keeps the exact cancelled record ahead of filing state %s until settlement", async state => {
+  const [parent, first, second] = group(20, "August", "cancelled", [["Ann", "done"], ["Ben", "cancelled"]]);
+  const current = { runId: uuid(23), status: state === "damaged" ? "blocked" : state === "retrying" ? "running" : "failed",
+    partitionDay: "2026-08-03", panelKind: "member", section: "logs",
+    workflowId: "onbase", label: "OnBase Emergency Contact", attempt: 1, version: 1 };
+  const members = [first, second].map(({ runId, title, status }, index) => ({
+    kind: "record", record: { runId: parent.runId, recordId: `${"a".repeat(64)}#emergency-contact#${String(index + 1)}` },
+    title, status, statusLabel: index ? "Save unclear" : "Saved",
+    target: { runId, status, partitionDay: "2026-08-03", panelKind: "member", section: "logs", workflowId: "sections-fixture", label: "Contacts" },
+    childRunIds: index ? [runId, ...state === "none" ? [] : [current.runId]] : [runId, second.runId],
+    filing: index && state !== "none" ? { state, current } : undefined,
+  }));
+  const runIds = [first.runId, ...members[1].childRunIds];
+  const card = QueueSurfaceWireSchema.parse({ ...parent, memberRollup: { total: runIds.length, terminal: 2, failed: 0 },
+    memberRunIds: runIds, recordMembers: { members, runIds } });
+  const pending = QueueSurfaceWireSchema.parse({ ...second, needsSaveAnswer: true, cardLine: "Save unclear" });
+  const rows = [card, first, pending];
+  const opened: string[] = [];
+  const draw = (surfaces: QueueSurfaceWire[]) => show(createElement(QueuePanel, {
+    surfaces, panel: { panelLabel: "Sections fixture" }, state: { nowIso: NOW, openWells: new Set<string>(), panelWorkflowId: "sections-fixture" },
+    handlers: { onSelect: () => undefined, onOpenMember: member => { opened.push(member.target.runId); } }, workflowLabelOf: () => "Sections fixture",
+  }));
+  await draw(rows);
+  assert.equal(host.querySelector("[data-queue-band]")?.textContent, "Needs you1");
+  assert.equal(host.querySelector("[data-queue-line]")?.textContent, "Save unclear · 2 of 2 ended · 1 cancelled");
+  assert.equal(host.querySelector("tbody")?.textContent, "BenUnclear save");
+  const button = host.querySelector<HTMLButtonElement>("tbody button");
+  assert.equal(button?.getAttribute("aria-label"), "Ben, Sections fixture, unclear save");
+  assert.ok(button);
+  await act(async () => button.click());
+  assert.deepEqual(opened, [second.runId]);
+  const keys = attentionQueueKeys(rows);
+  assert.equal(keys.length, 1);
+  const entry = queueKeyboardEntries(rows).find(item => item.key === keys[0]);
+  assert.ok(entry?.kind === "record");
+  assert.equal(memberTarget(entry.member, entry.needsSaveAnswer).target.runId, second.runId);
+  const { counts, hidden } = filterQueueSurfaces(rows, ["queued"]);
+  assert.equal(hidden, 1);
+  assert.equal(counts.get("needsYou"), 1);
+  assert.equal(counts.get("cancelled"), 1);
+  assert.equal(counts.get("failed"), undefined);
+  assert.equal(counts.get("running"), undefined);
+  const settled = QueueSurfaceWireSchema.parse({ ...card, recordMembers: { runIds, members: [members[0], { ...members[1], statusLabel: "Cancelled" }] } });
+  await draw([settled, first, second]);
+  if (state === "damaged") {
+    assert.equal(host.querySelector("[data-queue-member-word]")?.textContent, "Mark as failed record is damaged");
+    await act(async () => host.querySelector<HTMLButtonElement>("tbody button")?.click());
+    assert.deepEqual(opened, [second.runId, current.runId]);
+  }
+  if (state === "none") {
+    assert.equal(host.querySelector("[data-queue-band]")?.textContent, "Cancelled1");
+    assert.ok(host.querySelector("tbody") === null);
+    assert.deepEqual(attentionQueueKeys([settled, first, second]), []);
+  }
 });
 
 const session = { state: "present", itemScope: "session", sessionId: uuid(90), presentation: { layout: "batch", groupInQueue: true, version: 1, startedAt: NOW } };
