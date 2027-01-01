@@ -6,6 +6,7 @@ import { DashboardClientError } from "../client/errors.js";
 import type { ActivityDrilldownData, ActivityRunRecord } from "../surfaces/activity/activity-drilldown-model.js";
 import type { RunSummary } from "../surfaces/run-detail/data/run-data-model.js";
 import { readWorkflowSource, storedRunWorkflowSource, type WorkflowSourcePolicy } from "../app/workflow-sources.js";
+import { SettingsReadSuperseded } from "./settings-read-model.js";
 import { readRunLogs } from "./run-log-adapter.js";
 import { projectRunLogs } from "./run-wiring-adapter.js";
 import { runRecord } from "./activity-population.js";
@@ -31,6 +32,7 @@ interface ActivityBrowseRead {
   readonly selection: ActivityPopulationSelection;
   readonly result: ActivityPopulationBrowseResult;
   readonly sources: WorkflowSourcePolicy;
+  readonly current?: () => boolean;
 }
 
 function browseSummary({ facts, status }: QueueSurfaceWire, workflowUnavailable: boolean): RunSummary {
@@ -38,7 +40,18 @@ function browseSummary({ facts, status }: QueueSurfaceWire, workflowUnavailable:
   return facts.state === "present" ? { facts: facts.value, ended } : { facts: [], factsUnavailable: workflowUnavailable, ended };
 }
 
-export async function projectActivityBrowse(client: ActivityBrowseClient, { selection, result, sources }: ActivityBrowseRead, signal: AbortSignal): Promise<ActivityDrilldownData> {
+function selectedLogReads(client: ActivityBrowseClient, current: ActivityBrowseRead["current"]): Pick<ActivityBrowseClient, "runSection" | "runDetail"> {
+  const owned = () => {
+    if (current?.() === false) throw new SettingsReadSuperseded();
+    return client;
+  };
+  return {
+    runSection: (...args) => owned().runSection(...args),
+    runDetail: (...args) => owned().runDetail(...args),
+  };
+}
+
+export async function projectActivityBrowse(client: ActivityBrowseClient, { selection, result, sources, current }: ActivityBrowseRead, signal: AbortSignal): Promise<ActivityDrilldownData> {
   signal.throwIfAborted();
   const rows = result.rows.map(row => runRecord(row, selection));
   const selected = result.run;
@@ -52,7 +65,7 @@ export async function projectActivityBrowse(client: ActivityBrowseClient, { sele
     const source = storedRunWorkflowSource(row, sources);
     const metadata = { ...runRecord(selected, selection),
       ...(source === "unavailable" ? { workflowLabel: UNAVAILABLE_WORKFLOW_LABEL } : {}) };
-    const logs = await readRunLogs(client, { row, workflowLabel: metadata.workflowLabel }, signal);
+    const logs = await readRunLogs(selectedLogReads(client, current), { row, workflowLabel: metadata.workflowLabel }, signal);
     run = { ...metadata, summary: browseSummary(row, source === "unavailable"), ...projectRunLogs(logs, client) };
   }
   const workflowId = result.identity.browse.workflow;

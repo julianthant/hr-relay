@@ -18,7 +18,6 @@ import { keptActivityRanges, subscribeRunData } from "./run-data-changes.js";
 import { SettingsReadSuperseded, useSettingsRead, type SettingsRead, type SettingsReadInvalidation } from "./settings-read-model.js";
 export type ActivityClient = Pick<DashboardClient, "activityPopulation" | "readActivityPopulation" | "exportActivityPopulationCsv" | "dashboardDay" | "runDetail" | "runSection" | "artifactUrl">;
 const unavailableActivityClient = {};
-type ActivityRequest = { client: ActivityClient | undefined; from: string; to: string; enabled: boolean };
 function useActivityRead<Value>(client: ActivityClient | undefined, name: string, invalidation: SettingsReadInvalidation) {
   const resource = useSettingsRead<Value>(client ?? unavailableActivityClient, name, { invalidation });
   return { resource, read: useSyncExternalStore(resource.subscribe, resource.snapshot, resource.snapshot), reset: resource.stale() };
@@ -30,7 +29,7 @@ function useActivityOwner(client: ActivityClient | undefined) {
   return useMemo(() => [authority, actor, client], [authority, actor, client]);
 }
 function useActivityRange(client: ActivityClient | undefined, range: ActivityDateRange, enabled: boolean, attempt: number) {
-  const request = useMemo<ActivityRequest>(() => ({ client, from: range.from, to: range.to, enabled }), [client, range.from, range.to, enabled]);
+  const request = useMemo(() => ({ client, from: range.from, to: range.to, enabled }), [client, range.from, range.to, enabled]);
   const { resource, read: base, reset } = useActivityRead<ActivityPopulationSelection>(client, `activity:${range.from}:${range.to}`, "retain-deferred");
   const selection = enabled ? base.value : undefined;
   const activeClient = enabled ? client : undefined;
@@ -59,10 +58,12 @@ function useActivityRange(client: ActivityClient | undefined, range: ActivityDat
     if (resource.snapshot().state === "loaded") return resource.invalidate();
     if (!shown) return;
     const controller = new AbortController();
+    const current = () => !controller.signal.aborted && dashboardVisible() && revision.version === version && resource.stale() === reset;
     queueMicrotask(() => {
-      if (controller.signal.aborted || !dashboardVisible() || revision.version !== version || resource.stale() !== reset) return;
+      if (!current()) return;
       const readAt = systemClock.monotonicMs();
-      void resource.read(signal => activeClient.activityPopulation(request.from, request.to, signal), "DASHBOARD_READ_FAILED", undefined, controller.signal).then(next => {
+      void resource.read(signal => activeClient.activityPopulation(request.from, request.to, signal), "DASHBOARD_READ_FAILED", undefined, { signal: controller.signal, current }).then(next => {
+        if (!current()) return;
         keptActivityRanges.keep(activeClient, owner, rangeKey, { value: { selection: next, revision, readVersion: version, readAt,
           lifetimeMs: Date.parse(next.snapshot.expiresAt) - Date.parse(next.snapshot.generatedAt) }, at: version });
       }, () => resource.snapshot());
@@ -114,7 +115,7 @@ function useActivityBrowse(range: ActivityRange, browse: ActivityBrowse | null, 
         const read = await client.readActivityPopulation(selection, browseInput.data, signal);
         if (!current()) throw new SettingsReadSuperseded();
         if (read.browse === null) throw refused();
-        const data = await projectActivityBrowse(client, { selection, result: read.browse, sources }, signal);
+        const data = await projectActivityBrowse(client, { selection, result: read.browse, sources, current }, signal);
         return { selection, data };
       }, "DASHBOARD_READ_FAILED", undefined, { signal: controller.signal, current }).then(value => settle(value.data), fail);
     });

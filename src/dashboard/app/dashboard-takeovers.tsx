@@ -49,16 +49,11 @@ function dataContentOf(workspace: Workspace, section: string | undefined): React
   const { catalog: { composition, workflowCatalog }, commandScope: { client }, dayView, route, setRoute, navigation: { selectRun } } = workspace;
   if (section === "records") return <DailyRecords onOpenRun={selectRun} />;
   if (section === "activity") {
-    const { today, dateCheck, clock, state, inboxState } = dayView;
+    const { today, dateCheck, clock } = dayView;
     const range = route.activity ?? "";
-    let hold: ReactNode = undefined;
-    if (range === "") {
-      if (dateCheck !== "idle") {
-        hold = <div className="grid min-h-32 place-items-center"><DateCheckNotice failed={dateCheck === "failed"} retry={clock.retry} /></div>;
-      } else if (workspace.revealed && (state.openingDay ?? inboxState.openingDay) === today) {
-        hold = <LoadingRegion label="Loading Analytics"><SettingsRowsSkeleton rows={4} /></LoadingRegion>;
-      }
-    }
+    const hold = range === "" && dateCheck !== "idle"
+      ? <div className="grid min-h-32 place-items-center"><DateCheckNotice failed={dateCheck === "failed"} retry={clock.retry} /></div>
+      : undefined;
     return <ActivityReport client={client} today={today} useReport={composition.useActivityReport} workflowSources={composition.sources} range={range} hold={hold}
       onRange={next => setRoute(current => ({ ...current, settings: "activity", activity: next }))} />;
   }
