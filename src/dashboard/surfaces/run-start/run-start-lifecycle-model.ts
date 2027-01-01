@@ -9,7 +9,7 @@ import * as launchDraft from "./run-launch-draft-model.js";
 import * as launchRestore from "./run-launch-draft-restore.js";
 import { lookUpStart, startedEarlier, type StartLookup } from "./run-launch-lookup.js";
 import { useRunStartDraft, type RunStartLifecycleOptions } from "./run-start-lifecycle-draft.js";
-import { refuseHeldLive, workflowById } from "./run-start-model.js";
+import { refuseHeldLaunch, workflowById } from "./run-start-model.js";
 import { openRunStartDialog, useOpenRefs, type OpenContext } from "./run-start-open-model.js";
 import { restorePdfRun } from "./run-start-pdfs.js";
 
@@ -18,7 +18,7 @@ export const RERUN_INPUT_GONE = formatErrorCatalogFailure(createErrorCatalogFail
 type Draft = ReturnType<typeof useRunStartDraft>;
 type Machine = ReturnType<typeof useRunDialogMachine>;
 type Refs = ReturnType<typeof useOpenRefs>;
-type WarningFacts = () => Readonly<{ snapshot: ReturnType<typeof lifecycleView>["snapshot"]; workflowId: string; selectedStepKeys: readonly string[] }>;
+type LaunchFacts = () => Readonly<{ snapshot: ReturnType<typeof lifecycleView>["snapshot"]; submissions: readonly unknown[]; workflowId: string; selectedStepKeys: readonly string[] }>;
 
 function restoreRerunSource(restored: Parameters<RunDialogEffects["restoreSource"]>[0], form: Draft, options: RunStartLifecycleOptions, refs: Refs): void {
   const sourceWorkflow = workflowById(form.workflows, restored.source.workflow);
@@ -35,7 +35,7 @@ function restoreRerunSource(restored: Parameters<RunDialogEffects["restoreSource
   form.setDraft(next);
 }
 
-function runDialogEffects(form: Draft, options: RunStartLifecycleOptions, refs: Refs, warningFacts: WarningFacts): Omit<RunDialogEffects, "autoStart"> {
+function runDialogEffects(form: Draft, options: RunStartLifecycleOptions, refs: Refs, launchFacts: LaunchFacts): Omit<RunDialogEffects, "autoStart"> {
   const { launchService, toast, commandBindingRef, workflowsRef } = form;
   const { onOpenChange } = options;
   return {
@@ -50,11 +50,11 @@ function runDialogEffects(form: Draft, options: RunStartLifecycleOptions, refs: 
     },
     restoreSource: restored => restoreRerunSource(restored, form, options, refs),
     requestPlan: async planRequest => {
-      refuseHeldLive(workflowsRef.current, planRequest);
+      refuseHeldLaunch(workflowsRef.current, planRequest, planRequest.submissions, launchFacts().snapshot);
       return launchService.preview(planRequest);
     },
     checkWarnings: () => {
-      const { snapshot, workflowId, selectedStepKeys } = warningFacts();
+      const { snapshot, workflowId, selectedStepKeys } = launchFacts();
       if (snapshot === null) return Promise.reject(new Error("RERUN_SOURCE_UNAVAILABLE"));
       return launchService.previewWarnings({ workflowId, source: { runId: snapshot.source.runId,
         expectedVersion: snapshot.source.version, intent: "rerun", selectedStepKeys } });
@@ -63,7 +63,8 @@ function runDialogEffects(form: Draft, options: RunStartLifecycleOptions, refs: 
       const lookup: StartLookup = { binding: () => commandBindingRef.current, wanted, unanswered };
       const started = earlier === undefined ? undefined : await startedEarlier(earlier, lookup);
       if (started !== undefined) return started;
-      refuseHeldLive(workflowsRef.current, plan);
+      const { submissions, snapshot } = launchFacts();
+      refuseHeldLaunch(workflowsRef.current, plan, submissions, snapshot);
       const binding = commandBindingRef.current;
       if (!wanted() || binding === undefined || binding.scope.readOnlyReason !== undefined) throw new Error("RUN_LAUNCH_AUTHORITY_UNAVAILABLE");
       const sent = await launchService.submit(command, binding, plan);
@@ -147,7 +148,7 @@ function useLifecycleMachine(form: Draft, options: RunStartLifecycleOptions, ref
     stage: form.currentStage,
     setStage: next => { if (!refs.live.suppressStage) form.setCurrentStage(next); },
     fingerprint: form.requestFingerprint,
-    effects: { ...runDialogEffects(form, options, refs, () => ({ ...form, snapshot: derived.snapshot })),
+    effects: { ...runDialogEffects(form, options, refs, () => ({ ...form, snapshot: derived.snapshot, submissions: derived.view.shown?.request.submissions ?? [] })),
       autoStart: () => {
         submitRef.current?.();
         send({ type: "attend" });

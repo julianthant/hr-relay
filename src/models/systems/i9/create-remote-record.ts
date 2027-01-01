@@ -9,7 +9,7 @@ export const I9CreateRemoteRecord = defineTaskContract({
   id: taskId("i9/create-remote-record"), title: "Create remote I-9 record", effect: "commit", launch: {
     state: "preview-only",
     reason: "Cannot verify remote I-9 creation",
-    stopPoint: "Stops before saving a new I-9 profile or submitting an existing person’s hire",
+    stopPoint: "Stops before saving an I-9 profile or submitting a hire",
   },
   input: I9RemoteTargetSchema, output: Output, errorCodes: ["I9_WRITE_REFUSED"],
   subject: { kind: "person", expected: { fromInput: ContractFieldPathSchema.parse("expectedName"), identity: "name" },

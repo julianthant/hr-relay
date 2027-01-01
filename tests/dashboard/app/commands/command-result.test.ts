@@ -1,7 +1,8 @@
 // @vitest-environment jsdom
 import assert from "node:assert/strict";
 import { describe, it } from "vitest";
-import { settleCommandResult } from "../../../../src/dashboard/app/commands/command-result.js";
+import { FIXTURE_START_PICKER_BOOTSTRAP } from "../../../support/helpers/dashboard/mock-world/fixture-day.js";
+import { retryLaunchReason, settleCommandResult } from "../../../../src/dashboard/app/commands/command-result.js";
 import { CommandRejectionCodeSchema, CommandResultSchema } from "../../../../src/rules/commands/commands.js";
 import { UNKNOWN_EFFECT_CODES } from "../../../../src/rules/commands/command-lifecycle.js";
 
@@ -114,4 +115,13 @@ describe("settleCommandResult", () => {
       ["applied", "applied", "refused", "refused", "refused"],
     );
   });
+});
+
+it("shows only a served launch reason for a Retry policy refusal", () => {
+  const { workflows } = FIXTURE_START_PICKER_BOOTSTRAP;
+  const reason = "Cannot verify remote I-9 creation";
+  const retry = (message: string) => CommandResultSchema.parse({ state: "rejected", code: "policy-refused", commandId: COMMAND_ID, message });
+  assert.equal(retryLaunchReason(retry(reason), workflows), reason);
+  assert.equal(retryLaunchReason(retry(reason), []), undefined);
+  assert.equal(retryLaunchReason(retry(reason + " with private context"), workflows), undefined);
 });

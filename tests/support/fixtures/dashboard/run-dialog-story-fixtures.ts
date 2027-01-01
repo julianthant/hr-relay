@@ -122,7 +122,10 @@ const omittableSteps = (flow: RunStartWorkflow): RunStartWorkflow => ({ ...flow,
 export const RUN_DIALOG_RERUN_CATALOG = catalogOf(omittableSteps);
 
 const heldLaunch = (flow: RunStartWorkflow, supportsDryRun: boolean): RunStartWorkflow => ({
-  ...typedInput(omittableSteps(flow), supportsDryRun), label: "Oath Upload", icon: "FileText", code: "ou", liveHold: "Oath Upload requires a dry run",
+  ...typedInput(omittableSteps(flow), supportsDryRun), label: "Oath Upload", icon: "FileText", code: "ou",
+  launchHold: supportsDryRun
+    ? { state: "preview-only", supportsDryRun, reason: "Oath Upload requires a dry run", stopPoint: "Stops before signer Save and inquiry submission" }
+    : { state: "unverified", supportsDryRun, reason: "Cannot verify how this workflow can start" },
 });
 export const RUN_DIALOG_HELD_CATALOG = catalogOf(flow => heldLaunch(flow, true));
 export const RUN_DIALOG_HELD_WITHOUT_DRY_RUN_CATALOG = catalogOf(flow => heldLaunch(flow, false));

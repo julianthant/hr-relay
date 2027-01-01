@@ -125,7 +125,7 @@ describe("bootstrap start-surface block", () => {
           launchModes: descriptor.id === "onboarding" ? {
             state: "preview-only", supportsDryRun: true, liveInputMode: "rehire",
             reason: "Cannot verify remote I-9 creation",
-            stopPoint: "Stops before saving a new I-9 profile or submitting an existing person’s hire",
+            stopPoint: "Stops before saving an I-9 profile or submitting a hire",
           } : descriptor.id === "oath-upload" ? {
             state: "preview-only", supportsDryRun: true, reason: "Oath Upload requires a dry run",
             stopPoint: "Stops before signer Save and inquiry submission",

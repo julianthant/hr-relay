@@ -43,6 +43,7 @@ type RunDialogViewInput = Readonly<{
   priority: StartPriority;
   typedOcr: boolean;
   browserMode: BrowserMode;
+  launchHold?: RunStartWorkflow["launchHold"];
   supportsDryRun: boolean;
   dryRun: boolean;
   launchFields: ReturnType<typeof runStartGates>["launchFields"];

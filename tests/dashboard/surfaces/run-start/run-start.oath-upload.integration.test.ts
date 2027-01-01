@@ -68,7 +68,7 @@ it("holds New hire at review and restores the live default only for an all-Rehir
   await relay.waitFor(() => buttonsIn(document).find(button => button.textContent === "Add spreadsheet" && !button.disabled), "the roster picker");
   await chooseReference("Hire roster");
   const reason = "Cannot verify remote I-9 creation";
-  const stop = "Stops before saving a new I-9 profile or submitting an existing person’s hire";
+  const stop = "Stops before saving an I-9 profile or submitting a hire";
   const count = (text: string) => dialogText().split(text).length - 1;
   assert.deepEqual([count(reason), count(stop)], [1, 1]);
   await relay.press(dialog, /^Next$/u);
