@@ -119,6 +119,15 @@ it("prepares expired failed-launch Retry once and preserves refusal, source, and
     const denied = retry(), initialProbes = h.probes.length;
     const initialCapacity = h.capacityCalls;
     const initialPublications = h.publications;
+    const direct = retry();
+    const expired = h.service.execute(direct);
+    assert.ok(expired.state === "rejected" && expired.code === "capability-unavailable");
+    assert.deepEqual(authority.commandAudits.findByCommand(direct.commandId)?.result, expired);
+    assert.deepEqual(authority.runs.listByWorkflow(plan.workflowId), [source]);
+    assert.equal(h.probes.length, initialProbes);
+    assert.equal(h.capacityCalls, initialCapacity);
+    assert.equal(h.publications, initialPublications);
+    assert.deepEqual(authority.writeIntents.listByRun(runId), []);
     h.faults.add("endpoint.ucpath.prod");
     const refusal = await h.service.submit(denied);
     assert.ok(refusal.state === "rejected" && refusal.code === "capability-unavailable");
@@ -141,6 +150,7 @@ it("prepares expired failed-launch Retry once and preserves refusal, source, and
     assert.deepEqual(h.probes.slice(blockedProbes).sort(), h.probes.slice(initialProbes, blockedProbes).sort());
     assert.equal(h.capacityCalls, initialCapacity + 1);
     assert.equal(h.publications, initialPublications + 1);
+    assert.deepEqual(h.service.execute(direct), expired);
     const successors = authority.runs.listByWorkflow(plan.workflowId).filter(run => run.envelope.retryOf === runId);
     assert.equal(successors.length, 1);
     const [next] = successors;

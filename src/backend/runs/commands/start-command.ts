@@ -41,14 +41,20 @@ export function parseRetry(input: unknown) {
   return request;
 }
 
+function retryReadiness(dependencies: CommandKernelDependencies, repositories: AuthorityRepositories, request: RunBasicCommand) {
+  const scope = failedLaunchRetryScope(dependencies, repositories, request);
+  if (scope === undefined) return undefined;
+  if (dependencies.preflight === undefined) throw new PreflightAdmissionRefusal("unavailable", "Preflight detectors could not verify readiness.");
+  return { scope, admission: dependencies.preflight };
+}
+
+export function assertRetryReady(dependencies: CommandKernelDependencies, repositories: AuthorityRepositories, request: RunBasicCommand): void {
+  const readiness = retryReadiness(dependencies, repositories, request);
+  readiness?.admission.assertReady(readiness.scope);
+}
+
 export function startPreparation(dependencies: CommandKernelDependencies, repositories: AuthorityRepositories, request: StartRequest | RunBasicCommand) {
-  if (request.family === "run") {
-    const scope = failedLaunchRetryScope(dependencies, repositories, request);
-    if (scope !== undefined && dependencies.preflight === undefined) {
-      throw new PreflightAdmissionRefusal("unavailable", "Preflight detectors could not verify readiness.");
-    }
-    return { scope, needsOcr: false };
-  }
+  if (request.family === "run") return { scope: retryReadiness(dependencies, repositories, request)?.scope, needsOcr: false };
   const { descriptor, plan } = readStartPlan(dependencies, repositories, request, dependencies.clock.now().toISOString());
   return { scope: workflowPreflightScope(descriptor, plan), needsOcr: dependencies.prepareOcrProvider !== undefined
     && requiresOcrForStart(repositories, descriptor, plan) };
