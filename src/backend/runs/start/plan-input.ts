@@ -1,4 +1,3 @@
-import { ProcessEidRosterLimitError } from "../../../rules/process-eid/roster.js";
 import type { WorkbookActiveSelectionSchema } from "../../../models/dashboard/workbook-library.js";
 import type { admitProtectedInput } from "./protected-input.js";
 import { errorText } from "../lifecycle/support.js";
@@ -164,7 +163,7 @@ export function planInput(context: InputContext, index: number, rawInput: JsonVa
     canonicalInput = planning.parseCanonicalInput(inputBinding === undefined
       ? parsed : inputBinding.bind(parsed, workbookReferences, now));
   } catch (error) {
-    if (error instanceof ProcessEidRosterLimitError) {
+    if (inputBinding?.refusalError !== undefined && error instanceof inputBinding.refusalError) {
       refuse("capability-unavailable", error.message);
       return;
     }

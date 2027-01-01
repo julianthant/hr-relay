@@ -1,5 +1,5 @@
 import { ProcessEidCanonicalInput, ProcessEidInput, ProcessEidCanonicalValue } from "../../models/workflows/process-eid/input.js";
-import { bindProcessEidRoster } from "../../rules/process-eid/roster.js";
+import { bindProcessEidRoster, ProcessEidRosterLimitError } from "../../rules/process-eid/roster.js";
 import type { z } from "zod";
 import type { SchemaBoundCanonicalValue } from "../../models/validation/schema-bound-value.js";
 import { WorkbookLibraryError } from "../workbooks/workbook-library-error.js";
@@ -45,6 +45,7 @@ const rosterInputBinding = Object.freeze({
   },
 });
 const processEidInputBinding = Object.freeze({
+  refusalError: ProcessEidRosterLimitError,
   sourceToIngress(source: unknown) {
     const { roster: _roster, ...input } = ProcessEidCanonicalValue.parse(source);
     return ProcessEidInput.parse(input);
@@ -59,6 +60,7 @@ const processEidInputBinding = Object.freeze({
   },
 });
 interface WorkbookInputBinding {
+  readonly refusalError?: new () => Error;
   sourceToIngress?(this: void, source: unknown): unknown;
   assertSubmission(input: unknown): void;
   bind(input: unknown, references: readonly SchemaBoundCanonicalValue[] | undefined, capturedAt: string): unknown;
