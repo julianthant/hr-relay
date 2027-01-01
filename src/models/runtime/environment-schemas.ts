@@ -65,7 +65,6 @@ const ComputedReaderBulkTargetSchema = z.strictObject({
   boundary: z.enum([
     "dashboard-child-processes",
     "secure-local-environment-admission",
-    "test-command-child",
     "xcode-tool-child",
   ]),
   reason: z.string().min(1),

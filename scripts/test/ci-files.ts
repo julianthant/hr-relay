@@ -174,7 +174,7 @@ export function selectCiFiles(listing: readonly string[], project: CiProject, ru
   return bin.filter(file => projectOf(file) === project && selected.includes(file));
 }
 
-export function readVitestListing(listing: string, root: string): string[] {
+function readVitestListing(listing: string, root: string): string[] {
   try {
     return vitestListingSchema.parse(JSON.parse(readFileSync(listing, "utf8"))).map(({ file }) => {
       const path = relative(root, file).replaceAll("\\", "/");

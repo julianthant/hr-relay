@@ -94,8 +94,8 @@ describe("runtime environment inventory", () => {
     ["another enclosing symbol", "scripts/dev/relay-start.ts", { enclosingSymbol: "gitInCheckout" }],
     ["another source", "scripts/dev/relay-start.ts", { path: "scripts/release/production.ts", owner: "scripts/release/production.ts" }],
     ["the former reader path", "scripts/dev/relay-start.ts", { path: "scripts/release/tooling-tree.ts", owner: "scripts/release/tooling-tree.ts" }],
-    ["another boundary", "scripts/dev/relay-start.ts", { targets: { kind: "bulk-pass-through", boundary: "test-command-child", reason: "sample" } }],
-    ["a test runner claim", "scripts/test/pc.ts", { classification: "release-tooling" }],
+    ["another boundary", "scripts/dev/relay-start.ts", { targets: { kind: "bulk-pass-through", boundary: "xcode-tool-child", reason: "sample" } }],
+    ["a dashboard launcher claim", "scripts/dev/dashboard.ts", { classification: "release-tooling" }],
   ] as const)("refuses release environment admission with %s", (_label, path, mutation) => {
     const changed = { ...RUNTIME_ENVIRONMENT_REGISTRY, computedReaders: RUNTIME_ENVIRONMENT_REGISTRY.computedReaders.map(reader =>
       reader.path === path ? { ...reader, ...mutation } : reader) };

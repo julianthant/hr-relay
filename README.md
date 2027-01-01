@@ -97,27 +97,12 @@ The [write safety reference](docs/reference/write-safety.md) has the full contra
 
 ## How it gets built
 
-I build Relay with a team of coding agents. I decide what gets built and I sign off on anything
-that touches a real record. The agents write, review and merge the code. Between late October and
-early December 2026 they merged more than 1,100 pull requests.
+I decide what gets built and sign off on changes to real records. My coordinator starts one
+Orca worker per worktree and one independent reviewer, on a different model where possible.
+The worker pushes the branch and reports the commit. The coordinator opens a draft pull request
+and enables auto-merge only after the reviewer approves that commit. Required checks must pass
+before merge. Each new commit needs fresh checks and review.
 
-![I tell the orchestrator what I want. The orchestrator opens a planner, and the planner writes the tickets on GitHub. A framework named fleet has three parts that stay in sync. Tracking is the only part that reads GitHub, about every three seconds, and it streams every project to the roadmap page. The ticket store holds tickets, stages and leases. The loop checks about once a minute, starts a coder on each ready ticket and restarts one whose lease has died. The coder writes the ticket's change and renews a 15-minute lease. It pushes and hands the round back to the loop. Task CI runs on every push, and a red run goes back to the coder. On a green commit the loop starts a reviewer agent, a different model, which judges that commit and answers FIX or PUSH. On a PUSH the loop merges development, opens a pull request that merges itself into development, and cleans up after the merge. After each merge into development, the full-suite runner runs every test file. A red run goes to the orchestrator, which files a fix ticket for each failure. A green one lets me preview staging and release to main. The release is tagged and signed, and the Electron app receives the update request.](docs/images/agent-loop.svg)
-
-- **I say what I want.** I tell the orchestrator, which is an agent. It opens a planner, and the
-  planner writes the tickets.
-- **One reader of GitHub.** Tracking polls GitHub about every three seconds. The loop, the agents
-  and the roadmap page all read from it.
-- **A loop starts the work.** About once a minute it starts a coder agent on each ready ticket, in
-  its own worktree, and restarts one whose lease has died. A ticket names the paths its coder
-  owns, so many tickets run in parallel.
-- **The coder writes the change.** It stays with the ticket from the first read until it pushes.
-  It renews a 15-minute lease, pushes its task branch and hands the round back to the loop.
-- **CI on every push.** The fast plan runs lint, typecheck, the privacy scan, unit and architecture
-  tests, and only the integration tests the change affects.
-- **A reviewer on a different model.** The loop starts it on a green commit. The reviewer judges that exact commit and answers PUSH or FIX. A new commit needs a new verdict unless Fleet carries the PUSH forward under the range-diff rule in `AGENTS.md`.
-- **Nobody merges by hand.** A pull request merges itself when its required checks pass.
-- **Every test after each merge.** The full-suite runner runs every test file on each `development`
-  merge. If it is red, the orchestrator files a fix ticket for each failure.
 - **Every suite before a release.** The pull request into `main` runs every suite, the native macOS
   proofs, the coverage floors, CodeQL and `npm audit`.
 - **A release reaches the app.** On my go, staging goes to `main`. The release is tagged and
@@ -132,11 +117,6 @@ request changes.
 [The agent loop](docs/engineering/agent-loop.md) walks through one ticket, and
 [code quality](docs/engineering/code-quality.md) lists the guards. The skills and instructions the
 agents load live in [`dot-agents`](https://github.com/julianthant/dot-agents).
-
-The loop, the ticket store and tracking are a framework named `fleet`, in
-[`agentic-loop`](https://github.com/julianthant/agentic-loop). It is the design I am building:
-13 of its 20 tickets are merged and it has not run against live GitHub yet. Until it takes over,
-an older script, the sweep, starts the coders.
 
 ## Tech stack
 

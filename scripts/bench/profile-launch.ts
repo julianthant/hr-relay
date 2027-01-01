@@ -98,12 +98,6 @@ export function benchGit(args: string[] = ["rev-parse", "HEAD"]): string {
   return execFileSync("git", args, { encoding: "utf8", stdio: "pipe", env: benchEnvironment() }).trim();
 }
 
-export function startOperatorTiming(resource: string) {
-  return execFileSync("fleet", ["custody", "started", resource, "--operator"], {
-    encoding: "utf8", stdio: ["ignore", "pipe", "pipe"], timeout: 10_000,
-  });
-}
-
 export function buildSpeedProfile(packaged: boolean) {
   const build = packaged ? ["app:package:mac", "--", process.arch] : ["web:build"];
   execFileSync("npm", ["run", ...build], { env: benchEnvironment(), stdio: "inherit" });

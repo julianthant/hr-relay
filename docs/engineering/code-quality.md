@@ -8,18 +8,17 @@ registered architecture guards.
 
 ## The gates a change passes
 
-![A coder pushes. Task CI runs lint, static checks, the privacy scan, tests, the architecture guards and the docs check on every push. A reviewer on a different model then judges that exact commit. The pull request merges itself on its required checks, and the full-suite runner runs every test file after each merge into development.](../images/quality-gates.svg)
+![Task CI checks the pushed commit. An independent reviewer approves that commit before auto-merge. The full suite runs on the pull request into main.](../images/quality-gates.svg)
 
 | Gate | What it checks |
 | --- | --- |
 | Lint | Oxlint with type-aware rules and zero warnings allowed. |
 | Static | Typecheck and build. |
 | Privacy | No personal data, local paths, account names or secrets in anything published. |
-| Unit and integration tests | Behavior. Task CI runs the integration shards the change affects; the full-suite runner runs all of them. |
+| Unit and integration tests | Behavior. Task CI runs the integration shards the change affects. |
 | Architecture guards | The structure rules below. |
 | Docs | Markdown lint and a link check over `README.md` and `docs/`. |
-| Review | A reviewer on a different model judges the exact commit. See [the agent loop](agent-loop.md). |
-| Full suite | Every test file after each merge into `development`, on the full-suite runner. |
+| Review | An independent reviewer judges the exact commit. See [the agent loop](agent-loop.md). |
 | Release check | Every suite on the pull request into `main`, plus perf, smoke, native macOS proofs, coverage floors, CodeQL and `npm audit`. |
 
 ## Ceilings that only go down
@@ -76,12 +75,10 @@ cannot grow unnoticed.
 
 ## Review rules
 
-- The reviewer is never the coder's model, and its verdict names one commit.
+- Use a different model for review where possible. The verdict names one commit.
 - Stale documentation is a finding. A change updates the pages that describe it in the same pull
   request.
-- After a merge from `development`, Fleet carries the verdict forward only as the
-  range-diff rule in [`AGENTS.md`](../../AGENTS.md) allows: the ticket's own diff is unchanged, apart
-  from conflict resolution in the three files that rule names.
+- Review every new head, including a merge from `development`.
 
 The [guards and tests reference](../reference/guards-and-tests.md) has the full rules, and
 [`AGENTS.md`](../../AGENTS.md) is what the agents read.
