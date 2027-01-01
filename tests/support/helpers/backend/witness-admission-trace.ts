@@ -18,7 +18,7 @@ const TraceEvent = z.enum([
 ]);
 
 export function installWitnessTraceLoader(directory: string, exitBeforeReady: boolean, dashboardEntry: string): string {
-  const fixture = pathToFileURL(join(process.cwd(), "tests", "support", "fixtures", "backend", "witness-admission-preload.mjs"));
+  const fixture = new URL("../../fixtures/backend/witness-admission-preload.mjs", import.meta.url);
   fixture.searchParams.set("directory", directory);
   fixture.searchParams.set("exitBeforeReady", String(exitBeforeReady));
   fixture.searchParams.set("dashboardEntry", dashboardEntry);
