@@ -95,9 +95,10 @@ async function queueCheck(origin: typeof origins[number]) {
   await harness.park(origin !== "read-back");
   const intent = parkedIntent(database);
   assert.ok(intent.status === "parked");
-  const check = (expectedVersion: number) => resolutionCommand("recheck-write", {
-    runId, expectedVersion, writeIntentId: intent.writeIntentId, intentGeneration: intent.generation,
-  }, {});
+  const check = (expectedVersion: number) => {
+    const request = resolutionCommand("recheck-write", { runId, expectedVersion, writeIntentId: intent.writeIntentId, intentGeneration: intent.generation }, {});
+    return { ...request, payload: { occurrenceKeyDigest: request.payload.occurrenceKeyDigest } };
+  };
   const first = database.authority.runs.get(runId);
   assert.ok(first?.lifecycle.state === "parked-write");
   world.events.length = 0;

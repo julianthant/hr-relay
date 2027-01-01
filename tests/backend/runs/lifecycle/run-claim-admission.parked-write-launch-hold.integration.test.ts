@@ -40,7 +40,7 @@ function renameParkedRun({ database, clock, kernel }: Awaited<ReturnType<typeof 
   return renameIds;
 }
 
-async function queueHeldRecheck(type: "recheck-write" | "resolve-write-absent" = "recheck-write", repark = false, renames = 0) {
+async function queueHeldRecheck(type: "recheck-write" | "resolve-write-absent" | "check-again" = "recheck-write", repark = false, renames = 0) {
   const descriptor = writeFixtureDescriptor;
   const harness = await roundTrip(descriptor, undefined, descriptor);
   const { database, clock, kernel } = harness;
@@ -71,10 +71,10 @@ async function queueHeldRecheck(type: "recheck-write" | "resolve-write-absent" =
   const parked = database.authority.runs.get(WRITE_FIXTURE_RUN_ID);
   const intent = parkedIntent(database);
   assert.ok(parked?.lifecycle.state === "parked-write" && intent.status === "parked");
-  const command = resolutionCommand(type, {
-    runId: WRITE_FIXTURE_RUN_ID, expectedVersion: parked.version,
-    writeIntentId: intent.writeIntentId, intentGeneration: intent.generation,
+  const request = resolutionCommand(type === "check-again" ? "recheck-write" : type, {
+    runId: WRITE_FIXTURE_RUN_ID, expectedVersion: parked.version, writeIntentId: intent.writeIntentId, intentGeneration: intent.generation,
   }, {});
+  const command = type === "check-again" ? { ...request, payload: { occurrenceKeyDigest: request.payload.occurrenceKeyDigest } } : request;
   assert.equal(kernel.execute(command).state, "applied");
   const queued = database.authority.runs.get(WRITE_FIXTURE_RUN_ID);
   assert.ok(queued?.lifecycle.state === "queued");
@@ -455,7 +455,7 @@ it("keeps a recorded failed read-back terminal under a launch hold without resen
   assert.deepEqual(world.events, events);
 });
 
-async function shutdownAndReopen(harness: Awaited<ReturnType<typeof roundTrip>>, ending: boolean) {
+async function shutdownAndReopen(harness: Awaited<ReturnType<typeof roundTrip>>, canClose: boolean) {
   const { database, clock, profile } = harness;
   const stopAll = vi.fn(async () => []);
   const activity = composeProfileActivity({ admission: profile.admission, database, clock, lifecycle: testRunService(database, clock),
@@ -465,7 +465,7 @@ async function shutdownAndReopen(harness: Awaited<ReturnType<typeof roundTrip>>,
   assert.equal(stopAll.mock.calls.length, 1);
   assert.equal(database.authority.runs.admission().state, "draining");
   const custody = database.custody.readProfileResourceCustody();
-  if (ending) assert.doesNotThrow(() => assertShutdownResourcesClosed(custody));
+  if (canClose) assert.doesNotThrow(() => assertShutdownResourcesClosed(custody));
   else assert.throws(() => assertShutdownResourcesClosed(custody), /profile-shutdown-custody-unproved/u);
   const reopened = harness.restart();
   const { runtimeConfig } = reopened.database.authority;
@@ -476,20 +476,19 @@ async function shutdownAndReopen(harness: Awaited<ReturnType<typeof roundTrip>>,
   return reopened;
 }
 
-it.each(["recheck-write", "resolve-write-absent"] as const)("holds %s through shutdown and restores only after an audited Resume", async type => {
+it.each(["check-again", "recheck-write", "resolve-write-absent"] as const)("restores the original park after shutdown and the permitted Resume for %s", async type => {
   const { harness, queued, command, parked, intent } = await queueHeldRecheck(type);
   const { clock, world, profile } = harness;
   const audit = harness.database.authority.commandAudits.findByCommand(command.commandId);
   const attempts = harness.database.authority.writeAttempts.listByIntent(intent.writeIntentId);
   const events = [...world.events];
-  const { database } = await shutdownAndReopen(harness, false);
+  const manual = type === "check-again";
+  const { database } = await shutdownAndReopen(harness, !manual);
   const { runs, lifecycleJournal } = database.authority;
   const runId = queued.envelope.runId;
   const paused = runs.get(runId);
   assert.ok(paused?.pause?.state === "paused" && paused.pause.origin === "shutdown");
-  const service = testRunService(database, clock);
-  resumeSystemPausedRuns(database, service);
-  assert.deepEqual(runs.get(runId), paused);
+  const { service } = heldService({ ...harness, database }, queued);
   const projection = createOperatorQueueProjection({ database, clock, reader: service, stateRoot: profile.stateRoot, appVersion: "0.1.0",
     descriptorSetHash: queued.envelope.contractFingerprint, ledger: createTransactionHistory(database.authority),
     descriptors: { resolve: id => id === writeFixtureDescriptor.id ? writeFixtureDescriptor : undefined } });
@@ -498,7 +497,13 @@ it.each(["recheck-write", "resolve-write-absent"] as const)("holds %s through sh
   assert.equal(row?.actions.some(action => ["pause", "rename", "bump"].includes(action.key)), false);
   const request = { commandId: randomUUID(), runId, expectedVersion: paused.version };
   assert.equal(service.resumePaused({ ...request, expectedVersion: queued.version }).state, "refused");
-  const resumed = resumeCheck(database, clock, paused);
+  resumeSystemPausedRuns(database, service);
+  if (manual) assert.deepEqual(runs.get(runId), paused);
+  const resumed = manual ? resumeCheck(database, clock, paused) : runs.get(runId);
+  assert.ok(resumed && resumed.pause === undefined);
+  assert.equal(resumed.version, paused.version + 1);
+  if (!manual) assert.equal(lifecycleJournal.findRunResume(runId, resumed.version)?.request.commandId,
+    lifecycleCommandId("startup-resume", { runId, pausedVersion: paused.version }));
   const port = coldPreflightRecheckPort(service);
   port.restoreColdPreflightRechecks([queued], queued.envelope.workflow);
   assert.deepEqual(runs.get(runId), resumed);
