@@ -121,18 +121,22 @@ function pausedLine(surface: QueueSurfaceWire, message: string | undefined): rea
   return [...stated(label), waits ? { card: RETRIES_TEXT, full: message } : said(message, "")];
 }
 
+function saveLine(surface: QueueSurfaceWire, status: ProposedStatus, message: string | undefined, people: readonly CardText[]): readonly CardText[] {
+  const label = people[0]?.card;
+  if (surface.cardLine !== undefined && surface.cardLine !== label) return [...plainLine(surface, status, message), ...people];
+  if (message === undefined || message === label) return people;
+  return surface.cardLine === undefined ? [said(message, ""), ...people] : [...people, { card: "", full: message }];
+}
+
 function statusLine(surface: QueueSurfaceWire, status: ProposedStatus, { need, outcome }: LineInput): readonly CardText[] {
   const message = surface.liveMessage.state === "present" ? surface.liveMessage.value : undefined;
   if (isNeedsDuo(surface)) return [{ card: DUO_TEXT, full: NEEDS_DUO_MEANING }];
   if (queuePauseLabel(surface) !== undefined) return pausedLine(surface, message);
   if (need !== undefined) {
     const people = needLine(surface, status, need, outcome);
-    if (surface.cardLine === undefined || need.person?.runId === surface.runId) return people;
-    if (need.needsSaveAnswer) {
-      if (surface.cardLine !== people[0]?.card) return [...plainLine(surface, status, message), ...people];
-      return message === undefined || message === surface.cardLine ? people : [...people, { card: "", full: message }];
-    }
-    return [...plainLine(surface, status, message), ...people.map(({ full }) => ({ card: "", full }))];
+    if (need.person?.runId === surface.runId) return people;
+    if (need.needsSaveAnswer) return saveLine(surface, status, message, people);
+    return surface.cardLine === undefined ? people : [...plainLine(surface, status, message), ...people.map(({ full }) => ({ card: "", full }))];
   }
   if (status === "verifiedDone" || status === "doneWarnings") {
     return [...stated(surface.cardLine ?? outcome?.label), ...warningLine(warningChip(surface, status, undefined))];
@@ -172,11 +176,7 @@ export function rollupLine({ total, terminal, failed, interrupted = 0, cancelled
 }
 
 export function rowPresentation(surface: QueueSurfaceWire, {
-  batch,
-  bandStatus,
-  need,
-  outcome = surface.outcome,
-  facts = rowFacts(surface),
+  batch, bandStatus, need, outcome = surface.outcome, facts = rowFacts(surface),
 }: {
   batch?: QueueBatch;
   bandStatus?: QueueStatus;

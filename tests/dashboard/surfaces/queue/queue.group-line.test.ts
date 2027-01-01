@@ -76,12 +76,28 @@ it.each([
   assert.ok(host.querySelector("tbody") === null);
 });
 
-it("opens an older unanswered attempt from the folded member and counts the person once", async () => {
-  const [parent, first, second] = group(20, "August", "done", [["Ann", "done"], ["Ben", "cancelled"]]);
+it("keeps a live parent message without a card line alongside the save and warning count", async () => {
+  const [parent, first, second] = group(20, "August", "cancelling", [["Ann", "done"], ["Ben", "cancelled"]]);
   const pending = QueueSurfaceWireSchema.parse({ ...second, needsSaveAnswer: true, cardLine: "Save unclear" });
-  const newer = run(23, "Ben", "done", { parent: second.parent, itemId: second.itemId, attempt: 2, startedAt: NOW });
+  const warned = QueueSurfaceWireSchema.parse({ ...parent, liveMessage: { state: "present", value: "Finishing the save first" },
+    warnings: { state: "present", count: 1, first: "Check the dates" } });
+  await render([warned, first, pending]);
+  const line = host.querySelector("[data-queue-line]");
+  const full = "Finishing the save first · Save unclear · 1 person to check · 1 warning: Check the dates · 2 of 2 ended · 1 cancelled";
+  assert.equal(line?.textContent, "Finishing the save first · Save unclear · 1 warning · 2 of 2 ended · 1 cancelled");
+  assert.equal(line?.getAttribute("data-hover-label"), full);
+  assert.equal(host.querySelector("[data-queue-open]")?.getAttribute("aria-description"), full);
+});
+
+it.each([
+  { status: "done", terminal: 3, count: "2 of 2 ended · 1 cancelled", settledCount: "2 of 2 done" },
+  { status: "running", terminal: 2, count: "1 of 2 done", settledCount: "1 of 2 done" },
+])("opens an older unanswered attempt and counts the person once when the newer attempt is $status", async ({ status, terminal, count, settledCount }) => {
+  const [parent, first, second] = group(20, "August", status, [["Ann", "done"], ["Ben", "cancelled"]]);
+  const pending = QueueSurfaceWireSchema.parse({ ...second, needsSaveAnswer: true, cardLine: "Save unclear" });
+  const newer = run(23, "Ben", status, { parent: second.parent, itemId: second.itemId, attempt: 2, startedAt: NOW });
   const card = QueueSurfaceWireSchema.parse({ ...parent, memberRunIds: [first.runId, second.runId, newer.runId],
-    memberRollup: { total: 3, terminal: 3, failed: 0 } });
+    memberRollup: { total: 3, terminal, failed: 0 } });
   const opened: string[] = [];
   const rows = [card, first, pending, newer];
   await show(createElement(QueuePanel, {
@@ -89,7 +105,7 @@ it("opens an older unanswered attempt from the folded member and counts the pers
     handlers: { onSelect: runId => { opened.push(runId); } }, workflowLabelOf: () => "Sections fixture",
   }));
   assert.equal(host.querySelector("[data-queue-band]")?.textContent, "Needs you1");
-  assert.equal(host.querySelector("[data-queue-line]")?.textContent, "Save unclear · 2 of 2 ended · 1 cancelled");
+  assert.equal(host.querySelector("[data-queue-line]")?.textContent, `Save unclear · ${count}`);
   assert.match(host.querySelector("[data-queue-open]")?.getAttribute("aria-description") ?? "", /1 person to check/u);
   assert.equal(host.querySelectorAll("tbody tr").length, 1);
   const button = host.querySelector<HTMLButtonElement>("tbody button");
@@ -101,9 +117,31 @@ it("opens an older unanswered attempt from the folded member and counts the pers
 
   const settled = [card, first, { ...second, cardLine: "Save unclear" }, newer];
   await render(settled);
-  assert.equal(host.querySelector("[data-queue-line]")?.textContent, "2 of 2 done");
+  assert.equal(host.querySelector("[data-queue-line]")?.textContent, settledCount);
   assert.ok(host.querySelector("tbody") === null);
   assert.deepEqual(attentionQueueKeys(settled), []);
+});
+
+it("opens the solo parent from the row and the older unanswered attempt from its link while the newer run is selected", async () => {
+  const [parent, first] = group(20, "August", "running", [["Ben", "cancelled"]]);
+  const pending = QueueSurfaceWireSchema.parse({ ...first, needsSaveAnswer: true, cardLine: "Save unclear" });
+  const newer = run(22, "Ben", "running", { parent: first.parent, itemId: first.itemId, attempt: 2, startedAt: NOW });
+  const card = QueueSurfaceWireSchema.parse({ ...parent, memberRunIds: [first.runId, newer.runId], memberRollup: { total: 2, terminal: 1, failed: 0 } });
+  const opened: string[] = [];
+  await show(createElement(QueuePanel, {
+    surfaces: [card, pending, newer], panel: { panelLabel: "Sections fixture" },
+    state: { selectedRunId: newer.runId, nowIso: NOW, openWells: new Set<string>(), panelWorkflowId: "sections-fixture" },
+    handlers: { onSelect: runId => { opened.push(runId); } }, workflowLabelOf: () => "Sections fixture",
+  }));
+  assert.equal(host.querySelector("[data-queue-line]")?.textContent, "Save unclear · 0 of 1 done");
+  const main = host.querySelector<HTMLButtonElement>("[data-queue-open]");
+  const link = host.querySelector<HTMLButtonElement>('[data-demo-row-link][aria-label="Open Sections fixture run, cancelled"]');
+  assert.ok(main && link);
+  assert.equal(link.disabled, false);
+  assert.equal(link.tabIndex, 0);
+  await act(async () => main.click());
+  await act(async () => link.click());
+  assert.deepEqual(opened, [parent.runId, pending.runId]);
 });
 
 it.each(["none", "damaged", "failed", "retrying"])("keeps the exact cancelled record ahead of filing state %s until settlement", async state => {
@@ -159,6 +197,13 @@ it.each(["none", "damaged", "failed", "retrying"])("keeps the exact cancelled re
     assert.equal(host.querySelector("[data-queue-band]")?.textContent, "Cancelled1");
     assert.ok(host.querySelector("tbody") === null);
     assert.deepEqual(attentionQueueKeys([settled, first, second]), []);
+    const shared = QueueSurfaceWireSchema.parse({ ...card, recordMembers: { runIds, members: [
+      { ...members[0], target: members[1].target }, members[1],
+    ] } });
+    await draw([shared, first, pending]);
+    assert.equal(host.querySelector("tbody")?.textContent, "BenUnclear save");
+    assert.equal(host.querySelector("[data-queue-line]")?.textContent, "Save unclear · 2 of 2 ended · 1 cancelled");
+    assert.match(host.querySelector("[data-queue-open]")?.getAttribute("aria-description") ?? "", /1 person to check/u);
   }
 });
 

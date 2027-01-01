@@ -129,7 +129,8 @@ export function queueMemberLines(surface: MemberOwner, members: readonly QueueSu
   const pending = surface.recordMembers && new Set(members.filter(run => run.status === "cancelled" && run.needsSaveAnswer).map(run => run.runId));
   const records: QueueMemberLine[] = (surface.recordMembers?.members ?? []).map(member => ({
     kind: "record", key: queueMemberKey(queueMemberSelection(member)), member,
-    needsSaveAnswer: member.kind === "record" && member.target.section === "logs" && member.target.status === "cancelled" && pending?.has(member.target.runId),
+    needsSaveAnswer: member.kind === "record" && member.status === "cancelled" && member.statusLabel === "Save unclear"
+      && member.target.section === "logs" && member.target.status === "cancelled" && pending?.has(member.target.runId),
   }));
   return [...new Map([...runs, ...nested, ...records].map(line => [line.key, line])).values()].sort(byTier);
 }
@@ -184,7 +185,7 @@ export function queueMemberRollup(surface: MemberOwner, members: readonly QueueS
   OperationSurfaceWire["memberRollup"] & { cancelled?: number; interrupted?: number; partial?: boolean; skipped?: number; unavailable?: number } {
   const lines = queueMemberLines(surface, members, membersOf);
   const statuses = lines.map(line => {
-    if (line.kind === "run") return memberAttempt(line.item).status;
+    if (line.kind === "run") return isTerminalQueueStatus(line.item.representative.status) ? memberAttempt(line.item).status : line.item.representative.status;
     return line.needsSaveAnswer ? line.member.target.status : queueMemberStatus(line.member).status;
   });
   if (!("kind" in surface) && surface.recordMembers === undefined && statuses.length !== surface.memberRollup.total
