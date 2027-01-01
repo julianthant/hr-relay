@@ -51,7 +51,8 @@ export function createSettingsRead<Value>(invalidation?: SettingsReadInvalidatio
       return value;
     }, (error: unknown) => {
       if (started !== sequence || signal?.aborted === true) throw new SettingsReadSuperseded();
-      publish({ state: "failed", value: snapshot.value, error });
+      if (error instanceof SettingsReadSuperseded) cancel();
+      else publish({ state: "failed", value: snapshot.value, error });
       throw error;
     }).finally(() => {
       signal?.removeEventListener("abort", cancel);

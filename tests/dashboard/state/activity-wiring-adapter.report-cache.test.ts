@@ -308,6 +308,7 @@ it("retains a coherent completed report and browse across population refresh, fa
   const client = clientOf(a);
   const browse = { metric: "completed" as const, page: 0 };
   const cancelled = Promise.withResolvers<Awaited<ReturnType<ActivityClient["readActivityPopulation"]>>>();
+  const hidden = Promise.withResolvers<Awaited<ReturnType<ActivityClient["readActivityPopulation"]>>>();
   const replacement = Promise.withResolvers<Awaited<ReturnType<ActivityClient["readActivityPopulation"]>>>();
   client.activityPopulation = vi.fn().mockResolvedValueOnce(a).mockResolvedValue(b);
   const bSignals: (AbortSignal | undefined)[] = [];
@@ -316,7 +317,8 @@ it("retains a coherent completed report and browse across population refresh, fa
     assert.equal(input, b);
     bSignals.push(signal);
     if (bSignals.length === 1) return cancelled.promise;
-    if (bSignals.length === 2) return replacement.promise;
+    if (bSignals.length === 2) return hidden.promise;
+    if (bSignals.length === 3) return replacement.promise;
     return { selection: b, browse: browseResult(b, browse) };
   });
   const host = document.createElement("div"); const root = createRoot(host);
@@ -358,6 +360,18 @@ it("retains a coherent completed report and browse across population refresh, fa
     assert.equal(host.querySelector("table")?.textContent, text);
     assert.equal(host.querySelector('[data-slot="skeleton"]') === null, true);
     await assert.rejects(state!.exportCsv());
+    {
+      using visibility = vi.spyOn(document, "visibilityState", "get").mockReturnValue("hidden");
+      assert.equal(bSignals[1]?.aborted, false);
+      await act(async () => hidden.resolve({ selection: b, browse: browseResult(b, browse) }));
+      assert.ok(visibility.mock.calls.length > 0);
+      await act(async () => root.render(render(false)));
+    }
+    await act(async () => root.render(render(true)));
+    assert.equal(bSignals.length, 3);
+    assert.equal(bSignals[2]?.aborted, false);
+    assert.equal(state!.pending, true);
+    assert.equal(state!.exportReady, false);
     await act(async () => replacement.reject(new Error("synthetic replacement browse failed")));
     assert.deepEqual(state!.data, firstReport); assert.deepEqual(state!.browse, firstBrowse);
     assert.equal(state!.notice, ERROR_CATALOG.DASHBOARD_READ_FAILED.text);
@@ -367,7 +381,7 @@ it("retains a coherent completed report and browse across population refresh, fa
       [`Could not load Analytics ${ERROR_CATALOG.DASHBOARD_READ_FAILED.text}`]);
     await act(async () => root.render(render(false)));
     await act(async () => root.render(render(true)));
-    assert.equal(bSignals.length, 3);
+    assert.equal(bSignals.length, 4);
     assert.deepEqual(state!.data, { state: "loaded", report: projectActivityPopulation(b) });
     assert.equal(state!.browse?.state, "loaded"); assert.match(host.textContent ?? "", /Refreshed person/);
     assert.equal(host.querySelectorAll('a[aria-label^="Open run for Refreshed person"]').length, 1);
