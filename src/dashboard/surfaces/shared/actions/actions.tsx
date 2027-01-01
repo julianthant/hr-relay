@@ -1,9 +1,9 @@
 import { useDashboardCommandBinding, useDashboardReadOnlyReason } from "../../../state/client-context-model.js";
-import { useEffect, useState } from "react";
+import { useContext, useEffect, useState } from "react";
 import { ArrowUpRight } from "lucide-react";
 import { cn } from "../../../lib/class-names.js";
 import { FooterActionButton, type Flip, type Pressed } from "./footer-action-button.js";
-import { isToggle } from "./action-toggle-model.js";
+import { isToggle, QueueDateCheckContext } from "./action-toggle-model.js";
 import {
   commandResultTitle,
   type CommandResultFeedEntry,
@@ -52,10 +52,11 @@ export function FooterActions({
     return () => clearTimeout(timer);
   }, [pressed]);
   const [flip, setFlip] = useState<Flip>(null);
+  const checking = useContext(QueueDateCheckContext);
   const scope = useDashboardCommandBinding()?.scope;
   const reason = useDashboardReadOnlyReason() ?? scope?.readOnlyReason;
   const servedToggle = footer.find(isToggle);
-  const current = reason === undefined && flip !== null && flip.press.scope === scope && flip.press.runId === target.runId ? flip : null;
+  const current = !checking && reason === undefined && flip !== null && flip.press.scope === scope && flip.press.runId === target.runId ? flip : null;
   const flipHolds = current !== null && servedToggle !== undefined && current.command === servedToggle.command
     && current.press.version === target.expectedVersion && servedToggle.expectedVersion === target.expectedVersion;
   useEffect(() => {

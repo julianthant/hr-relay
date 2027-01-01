@@ -8,6 +8,7 @@ import { DashboardClientProvider } from "../../../../../src/dashboard/state/clie
 import { FixtureCommandBinding } from "../../../../support/helpers/dashboard/command-binding.js";
 import { inertDashboardClient } from "../../../../support/fixtures/dashboard/shell-story-fixtures.js";
 import { FooterActions } from "../../../../../src/dashboard/surfaces/shared/actions/actions.js";
+import { QueueDateCheckContext } from "../../../../../src/dashboard/surfaces/shared/actions/action-toggle-model.js";
 import { ActionDescriptorWireSchema } from "../../../../../src/models/dashboard/actions.js";
 
 Reflect.set(globalThis, "IS_REACT_ACT_ENVIRONMENT", true);
@@ -23,7 +24,7 @@ function mount() {
   const client = inertDashboardClient();
   const sent: string[] = [];
   const pending: ((confirmed: boolean) => void)[] = [];
-  const draw = (runId: string, command: "pause" | "resume", version: number, options?: { access?: "sample"; actorId?: string }) => {
+  const draw = (runId: string, command: "pause" | "resume", version: number, options?: { access?: "sample"; actorId?: string; checking?: boolean }) => {
     const access = options?.access ?? "installed";
     const actorId = options?.actorId ?? "local-operator";
     const footer = createElement(FooterActions, {
@@ -33,7 +34,9 @@ function mount() {
         return new Promise<boolean>(resolve => pending.push(resolve));
       },
     });
-    const binding = createElement(FixtureCommandBinding, { actorId, children: footer });
+    const checking = options?.checking ?? false;
+    const queue = createElement(QueueDateCheckContext.Provider, { value: checking }, createElement("div", { inert: checking }, footer));
+    const binding = createElement(FixtureCommandBinding, { actorId, children: queue });
     const dashboard = createElement(DashboardClientProvider, { client, children: binding });
     return act(async () => root?.render(createElement(DashboardAccessContext.Provider, { value: access }, dashboard)));
   };
@@ -143,6 +146,22 @@ it.each(["read-only access", "a different operator"])("requires a fresh Resume a
   await m.click();
   await m.settle(true);
   await m.draw("a", "pause", 9);
+  assert.deepEqual(m.sent, ["pause@7", "resume@8"]);
+});
+
+it.each(["during", "after"])("requires a fresh Resume when the row and confirmation arrive %s a date recheck", async arrival => {
+  const m = mount();
+  await m.draw("a", "pause", 7);
+  await m.click();
+  await m.click();
+  await m.draw("a", "pause", 7, { checking: true });
+  if (arrival === "after") await m.draw("a", "pause", 7);
+  await m.draw("a", "resume", 8, { checking: arrival === "during" });
+  await m.settle(true);
+  assert.deepEqual(m.sent, ["pause@7"]);
+  await m.draw("a", "resume", 8);
+  assert.deepEqual(m.sent, ["pause@7"]);
+  await m.click();
   assert.deepEqual(m.sent, ["pause@7", "resume@8"]);
 });
 

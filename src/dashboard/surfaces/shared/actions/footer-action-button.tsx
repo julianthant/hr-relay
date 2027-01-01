@@ -71,9 +71,11 @@ function holdsPress(action: ActionDescriptorWire, flipped: boolean, flip: Flip, 
 function press(event: MouseEvent<HTMLButtonElement>, props: FooterButtonProps): void {
   const { action, target, onAction, setFlip, setPressed } = props;
   event.stopPropagation();
-  const row = event.currentTarget.closest<HTMLElement>('[data-demo-row-id]')?.querySelector<HTMLElement>("[data-queue-open]") ?? null;
+  const row = event.currentTarget.closest("[data-demo-row-id]");
+  const opener = row?.querySelector<HTMLButtonElement>("button[aria-pressed]:enabled");
   if (holdsPress(action, props.flipped, props.flip, target)) {
     setFlip(now => now === null || now.press !== props.flip?.press ? now : { ...now, queued: true });
+    opener?.focus({ preventScroll: true });
     return;
   }
   const pressed = { scope: props.scope, key: action.key, runId: target.runId, version: target.expectedVersion };
@@ -83,7 +85,7 @@ function press(event: MouseEvent<HTMLButtonElement>, props: FooterButtonProps): 
   const settled = onAction(action, target);
   if (toggle) settleToggle(settled, pressed, setFlip);
   else if (unconfirmedCommand(action)) settlePending(settled, pressed, setPressed);
-  if (toggle) row?.focus({ preventScroll: true });
+  if (toggle) opener?.focus({ preventScroll: true });
 }
 
 export function FooterActionButton(props: FooterButtonProps) {
