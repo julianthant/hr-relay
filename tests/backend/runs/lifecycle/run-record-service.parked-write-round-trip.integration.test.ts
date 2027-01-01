@@ -383,7 +383,7 @@ function answerAndPause({ database, clock, kernel }: Harness, runId: string, ans
   return intent;
 }
 
-async function secondAnswer(answer: "saved" | "check") {
+async function secondAnswer(answer: "saved" | "absent" | "check") {
   const harness = await roundTrip();
   const { database, clock, world } = harness;
   await harness.park();
@@ -450,8 +450,8 @@ it("keeps Not saved paused across restart when only the later Saved transition r
   assert.equal(authority.commandAudits.findByCommand(commandId), undefined);
 });
 
-it("resumes the later Saved answer after an unclear Not saved read", async () => {
-  const { harness, second } = await secondAnswer("saved");
+it.each(["saved", "absent"] as const)("resumes a later %s answer after an unclear Not saved read", async answer => {
+  const { harness, second } = await secondAnswer(answer);
   const { database, clock, world } = harness;
   assert.doesNotThrow(() => assertShutdownResourcesClosed(database.custody.readProfileResourceCustody()));
   const restarted = harness.restart();
