@@ -2,10 +2,11 @@ import { channel } from "node:diagnostics_channel";
 import { existsSync, mkdirSync, readdirSync, readFileSync, realpathSync, renameSync, statSync, unlinkSync, writeFileSync } from "node:fs";
 import { randomUUID } from "node:crypto";
 import { pathToFileURL } from "node:url";
-import { join } from "node:path";
+import { dirname, join } from "node:path";
 import { expect, it, vi } from "vitest";
 import { z } from "zod";
 import { verifyWindowsRuntime, windowsRuntimeDigest } from "../../../scripts/build/windows-integrity.js";
+import { verifyWindowsBrowser } from "../../../scripts/build/windows-browser.js";
 import { patchWindowsDashboard } from "../../../scripts/build/windows-runtime.js";
 import { fileHash } from "../../../scripts/build/windows-modules.js";
 import { filesUnder } from "../../../src/backend/runtime/source-digest.js";
@@ -344,6 +345,18 @@ it.skipIf(process.platform !== "win32")("runs the packaged Windows observers off
     expect(() => verifyWindowsRuntime(resources, digest, "0".repeat(64), "3.3.8")).toThrow(/WINDOWS_PRIVATE_PATH_REFUSED/u);
     expect((await run("authority.sqlite")).stdout).toBe("observers verified");
     await runSession(cwd, join(cwd, "dist", "backend", generation), { ...options, cwd: fixture.root });
+    expect(windowsRuntimeDigest(resources)).toBe(digest.inventory);
+    const chrome = verifyWindowsBrowser(join(cwd, "node_modules", "playwright-core", ".local-browsers"));
+    for (const asset of [join(dirname(chrome), "resources.pak"), join(cwd, "fast-duo", "relay-manifest.json")]) {
+      const saved = readFileSync(asset);
+      try {
+        writeFileSync(asset, Buffer.concat([saved, Buffer.from(" ")]));
+        await expectRefusal(captureWindowsTree(["--no-global-search-paths", "--no-warnings", backend], options),
+          /WINDOWS_PRIVATE_PATH_REFUSED[\s\S]*runtime-inventory-mismatch/u);
+      } finally {
+        writeFileSync(asset, saved);
+      }
+    }
     const shell = join(resources, "app", "main.mjs");
     const inventoryOnly = join(cwd, "extra.txt");
     writeFileSync(inventoryOnly, "extra", { flag: "wx" });

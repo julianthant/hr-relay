@@ -71,8 +71,10 @@ before the startup inventory hashes the browser files. The npm lock authenticate
 and revision metadata. The browser download relies on HTTPS and has no independent digest in
 the lock. The packaged backend uses this local copy.
 
-The trusted Electron entry checks the generation and all files under `node` and `relay` once at
-startup before importing the window. Each backend and worker checks its generation, module list
+The trusted Electron entry and the packaged `relay-backend.js` each check the startup inventory
+before importing their application code. It covers `node` and `relay`, including Chromium and Fast Duo.
+Each entry checks `relay/dist/backend` separately by generation hash. Workers skip the full inventory.
+Each backend and worker checks its generation, module list
 and observer files. A worker that needs job assignment waits first. Each process checks module paths
 and bytes when resolving dependencies, including nested CommonJS loads. The native loaders use
 the checked Windows x64 binaries. The backend pins the observer metadata digest. Each fresh SQLite

@@ -89,14 +89,19 @@ export function patchWindowsDashboard(url: string, source: string): string {
   return source;
 }
 
-async function windowsStubs(manifest: string) {
+async function windowsStubs(manifest: string, inventory: string) {
+  const backend = await prelude({ manifest, inventory });
   const verify = await prelude({ manifest });
   const source = readFileSync(join(root, BACKEND_ENTRIES["windows-worker-job"]), "utf8");
   for (const fd of [4, 5]) {
     if (source.split(`waitForAssignment(${fd});`).length !== 2) throw new Error("windows-job-gate-layout-changed");
   }
   const launcher = await prelude({ manifest }, undefined, source);
-  return (name: string) => name === "windows-worker-job" ? launcher : `${verify}\nprocess.env.PLAYWRIGHT_BROWSERS_PATH = "0";\nawait import("./app/${name}.js");\n`;
+  return (name: string) => {
+    if (name === "windows-worker-job") return launcher;
+    const startup = name === "relay-backend" ? backend : verify;
+    return `${startup}\nprocess.env.PLAYWRIGHT_BROWSERS_PATH = "0";\nawait import("./app/${name}.js");\n`;
+  };
 }
 
 export async function prepareWindowsRuntime(destination: string, additionalEntries: Readonly<Record<string, string>> = {}): Promise<string> {
@@ -121,7 +126,7 @@ export async function prepareWindowsRuntime(destination: string, additionalEntri
       const manifest = stageWindowsPackages(runtime, [window, metadata]);
       checkNativeModules(runtime);
       (await import("./windows-browser.js")).stageWindowsBrowser(runtime);
-      return await windowsStubs(manifest);
+      return await windowsStubs(manifest, windowsRuntimeDigest(resources));
     },
   });
   unlinkSync(join(backend, ".build.lock"));
