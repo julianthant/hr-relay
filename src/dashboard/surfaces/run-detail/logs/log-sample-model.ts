@@ -122,8 +122,9 @@ function placeCommand(steps: readonly LogStep[], entryId: string | undefined, co
   return placed ? { steps: marked, loose: undefined } : { steps, loose: command };
 }
 
-function unconfirmedAnswer(command: RunResource["command"], replay: RunResource["replay"]): UnconfirmedAnswer | undefined {
-  return command?.state === "uncertain" || command?.replaying ? { replay, replaying: command.replaying } : undefined;
+function unconfirmedAnswer(command: RunResource["command"], replay: RunResource["replay"], failedLaunch: boolean): UnconfirmedAnswer | undefined {
+  if (command === undefined || (command.state !== "uncertain" && !command.replaying)) return undefined;
+  return { replay, replaying: command.replaying, failedLaunchRetry: failedLaunch && command.envelope.type === "retry" };
 }
 
 function cancelRunOf(row: Row, writable: boolean, onAction: DashboardActionHandler | undefined, target: { runId: string; expectedVersion: number }) {
@@ -162,7 +163,7 @@ export function useRunCommands({ selection, resource, binding, onAction, steps }
   const visibleSteps = useMemo(() => writable ? disableRetry(steps, blocked) : disableCommands(steps, rerun === undefined ? undefined : failure?.failureId, sample),
     [steps, blocked, writable, sample, rerun, failure?.failureId]);
   const { command, commandEntryId, replay } = resource;
-  const unconfirmed = useMemo(() => unconfirmedAnswer(command, replay), [command, replay]);
+  const unconfirmed = useMemo(() => unconfirmedAnswer(command, replay, row.failedLaunch === true), [command, replay, row.failedLaunch]);
   const shown = useMemo(() => placeCommand(visibleSteps, commandEntryId, command === undefined || command.state === "uncertain" || command.replaying ? undefined
     : { state: command.state, feedback: command.feedback }),
     [visibleSteps, commandEntryId, command]);

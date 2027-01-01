@@ -5,6 +5,7 @@ import { act, createElement } from "react";
 import { afterEach, it, vi } from "vitest";
 import { DashboardApp } from "../../../src/dashboard/app/dashboard-app.js";
 import { DashboardDayWireSchema } from "../../../src/models/dashboard/projection.js";
+import { CommandRequestSchema, CommandResultSchema } from "../../../src/rules/commands/commands.js";
 import { createDashboardAppMount } from "../../support/helpers/dashboard/dashboard-app-mount.js";
 import { FIXTURE_DAY_WIRE, FIXTURE_IDS } from "../../support/helpers/dashboard/mock-world/fixture-queue.js";
 import { createDashboardClient } from "../../../src/dashboard/client/index.js";
@@ -144,6 +145,75 @@ it("offers Retry in Queue and Logs when a worker never starts and keeps the firs
   assert.equal((await relay.queueRow(id)).actions.some(action => action.kind === "command" && action.command === "retry"), false);
   assert.equal(relay.stored.writeIntents(), 0);
   assert.deepEqual(relay.stored.writeAttempts(), []);
+}, 180_000);
+
+it("reconciles a lost failed-launch Retry with the same command after its replacement completes", async () => {
+  vi.stubGlobal("crypto", webcrypto);
+  const relay = await world.open();
+  relay.breakWorkerLaunch();
+  const id = await relay.start("person-lookup", { mode: "search", crmCheck: true, keepNonHdh: false, includeCrmDates: true, emplId: EXECUTOR_EID });
+  await relay.ends(id, "interrupted");
+  await relay.show(id);
+  const logs = () => document.querySelector('[aria-label="Selected run logs"]');
+  const notice = () => logs()?.querySelector('[data-log-notices]');
+  const source = await relay.queueRow(id);
+  assert.ok(source.failedLaunch && source.session.state === "present");
+  assert.equal((await relay.client.readProfileSession()).state, "active");
+  relay.repairWorkerLaunch();
+
+  const transport = globalThis.fetch;
+  const release = Promise.withResolvers<void>();
+  const posts: string[] = [], replies: string[] = [];
+  const wired = vi.spyOn(globalThis, "fetch").mockImplementation(async (url, init) => {
+    const response = await transport(url, init);
+    if (init?.method !== "POST" || new URL(url instanceof Request ? url.url : url).pathname !== "/api/v1/commands" || typeof init.body !== "string") return response;
+    const request = CommandRequestSchema.parse(JSON.parse(init.body));
+    if (request.family !== "run" || request.type !== "retry" || request.target.runId !== id) return response;
+    posts.push(init.body);
+    const reply = CommandResultSchema.parse(await response.clone().json());
+    replies.push(reply.state);
+    if (posts.length !== 1) return response;
+    await release.promise;
+    throw new TypeError("synthetic lost Retry response");
+  });
+  try {
+    await relay.press(logs, /^Retry$/u);
+    const next = await relay.waitFor(() => relay.stored.runs().find(run => run.runId !== id), "the replacement from the original Retry");
+    await relay.ends(next.runId, "done");
+    await relay.waitFor(() => replies[0] === "applied" || undefined, "the accepted Retry reply held by the transport");
+    assert.equal(posts.length, 1);
+    const request = CommandRequestSchema.parse(JSON.parse(posts[0]));
+    assert.ok(request.family === "run" && request.type === "retry");
+    assert.deepEqual(request.target, { runId: id, expectedVersion: source.rowRevision });
+    const updated = await relay.queueRow(id);
+    assert.equal(updated.rowRevision, source.rowRevision);
+    assert.equal(updated.actions.some(action => action.kind === "command" && action.command === "retry"), false);
+    release.resolve();
+
+    await relay.waitFor(() => notice()?.textContent?.includes("Retry not confirmed yet") || undefined, "the unconfirmed Retry");
+    await relay.waitFor(() => logs() && !logs()?.querySelector('button[aria-label="Retry"]') || undefined, "the fresh Retry action to disappear from Logs");
+    await relay.press(() => notice() ?? null, /^Send the same Retry again$/u);
+    await relay.waitFor(() => replies.length === 2 && !notice() || undefined, "the exact Retry to reconcile");
+    assert.deepEqual(replies, ["applied", "already-applied"]);
+    assert.deepEqual(posts, [posts[0], posts[0]]);
+    assert.match(logs()?.textContent ?? "", /This run never began\./u);
+    assert.equal((await relay.client.runDetail(next.runId)).header.retryOf, id);
+    const replacement = await relay.queueRow(next.runId);
+    assert.ok(replacement.session.state === "present");
+    assert.equal(replacement.session.sessionId, source.session.sessionId);
+    assert.equal(replacement.itemId, source.itemId);
+    assert.equal(replacement.attempt, source.attempt + 1);
+    assert.deepEqual(relay.stored.runs(), [
+      { runId: id, state: "terminal", outcome: "interrupted" },
+      { runId: next.runId, state: "terminal", outcome: "done" },
+    ]);
+    assert.deepEqual(relay.stored.runCommands(id, "retry"), [{ commandId: request.commandId, state: "applied" }]);
+    assert.equal(relay.stored.writeIntents(), 0);
+    assert.deepEqual(relay.stored.writeAttempts(), []);
+  } finally {
+    release.resolve();
+    wired.mockRestore();
+  }
 }, 180_000);
 
 it.each([
