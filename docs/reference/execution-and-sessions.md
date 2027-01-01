@@ -192,8 +192,9 @@ the normal Resume lifecycle operation. Operator pauses, sign-out pauses and runs
 delegation Resume stay paused. A run with a parked write resumes here only with a verified
 [Mark as failed, Saved or Not saved answer](write-safety.md#41-parked-write-resolution). A cancelled run keeps its parked save answerable in Logs.
 Parked writes and unfinished submission attempts retain their intents and evidence. A resumed dry run keeps its dry-run setting.
-An answered save stays paused if its run revision proof is incomplete. Startup can still resume other eligible runs.
-Claim recovery recognizes the recorded startup Resume after a verified Saved or Not saved answer.
+A run with a Saved or Not saved answer stays paused if its run revision proof is incomplete.
+Startup can still resume other eligible runs. Claim recovery recognizes the recorded startup Resume
+after a verified Saved or Not saved answer.
 An already resumed run stays queued if Relay starts again before a worker claims it.
 That run skips the automatic Resume check, as does a run resumed manually.
 
