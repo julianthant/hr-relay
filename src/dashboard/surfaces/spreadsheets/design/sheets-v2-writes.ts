@@ -76,7 +76,7 @@ export function dropImport(adapter: Adapter): void {
 export function editMapping(
   adapter: Adapter,
   id: string,
-  { worksheet, patch, canEdit }: { worksheet: string; patch: Record<string, string | null> | null; canEdit: () => boolean },
+  { worksheet, patch, canEdit, ready = canEdit }: { worksheet: string; patch: Record<string, string | null> | null; canEdit: () => boolean; ready?: () => boolean },
 ): Promise<{ result?: SpreadsheetSaveResult; latest: boolean }> {
   if (!canEdit()) return Promise.resolve({ latest: true });
   const draft = adapter.draft(id);
@@ -103,7 +103,7 @@ export function editMapping(
       if (latest.phase === 'edited' && (latest.refused || latest.heldReason)) {
         if (writes.sentRefusals.delete(document)) return { latest: mine === writes.edits };
         result = { state: 'refused', reason: latest.heldReason ?? 'Columns not saved, reopen this spreadsheet' };
-      } else result = await adapter.save(id, document, canEdit);
+      } else result = await adapter.save(id, document, ready);
     }
     if (result && result.state !== 'confirmed' && result.sent) {
       const held = adapter.draft(id);

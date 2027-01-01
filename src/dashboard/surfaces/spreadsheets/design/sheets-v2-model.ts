@@ -54,6 +54,8 @@ export const searchProps = (value: string, change: (value: string) => void) =>
 
 export const stamp = (iso: string): string => formatDayTime(iso);
 
+export const visibleWorkbook = ({ state }: WorkbookLibraryEntry): boolean => state.origin.kind !== 'unavailable' && !state.removed;
+
 export const sheetOf = ({ libraryId, metadata, state: { origin, pinned, tags }, name, sync, updatedAt, version }: WorkbookLibraryEntry): Sheet => {
   const source = origin.kind === 'workflow' ? origin : undefined;
   return { id: libraryId, name, sharePoint: metadata.sharePoint?.url ?? null, pinned, tags,
@@ -101,19 +103,23 @@ function reportReload(result: Exclude<ReconcileSaveResult, DiscardOffer>, { adde
 }
 
 export function mappingDispatch(adapter: Adapter, id: string, { canMap, canEdit }: SheetAccess, failed: SheetToasts['failed']) {
-  let name: string | undefined;
+  const visibleName = () => adapter.snapshot().catalog.find(entry => entry.libraryId === id && visibleWorkbook(entry))?.name;
+  let name = visibleName();
   return {
     ready: () => {
       if (!canMap()) return false;
-      name = adapter.snapshot().catalog.find(entry => entry.libraryId === id)?.name;
-      return name !== undefined;
+      const current = visibleName();
+      if (current === undefined) return false;
+      name = current;
+      return true;
     },
     refused: (action: 'Save' | 'Copy', reason: string, failure: string, sent?: true) => {
-      if (canMap()) {
-        failed(refusalSentence(reason, { conflict: 'Changed elsewhere, reopen this spreadsheet', failure }));
-      } else if (sent && canEdit() && name !== undefined) {
+      const active = canMap();
+      if (name !== undefined && (active ? visibleName() === undefined : sent && canEdit())) {
         const outcome = reason === ERROR_CATALOG.WORKBOOK_VERSION_CONFLICT.text ? 'conflict' : 'refused';
         failed(`${action} ${outcome} for ${name}, reopen it`, { name });
+      } else if (active) {
+        failed(refusalSentence(reason, { conflict: 'Changed elsewhere, reopen this spreadsheet', failure }));
       }
     },
   };

@@ -3,7 +3,7 @@ import { closeDraft, copyMapping, dropImport, editMapping, changesUnavailable, i
 import { useToasts } from '../../../ds/primitives/toast-model.js';
 import type { useSpreadsheetWiringAdapter } from '../../../state/spreadsheet-wiring-adapter.js';
 import type { EditableWorkbook } from '../../../../rules/spreadsheets/workbook-io.js';
-import { fieldsOf, mappingDispatch, sheetOf, useImportDraft, type Field } from './sheets-v2-model.js';
+import { fieldsOf, mappingDispatch, sheetOf, useImportDraft, visibleWorkbook, type Field } from './sheets-v2-model.js';
 import { workbookFailure } from './sheets-v2-sentences.js';
 import type { SheetAccess } from './sheets-v2-access-model.js';
 import { MAX_WORKBOOK_FILE_BYTES, MAX_WORKBOOK_FILE_MEGABYTES } from '../../../../rules/spreadsheets/workbook-size.js';
@@ -30,7 +30,7 @@ type SetOpenId = Dispatch<SetStateAction<string | null>>;
 
 export function useSheetCatalog({ adapter, catalog, compatibility, mappingFieldIds, catalogLoading, catalogError }: Wiring) {
   const shownTags = useShownTags(adapter);
-  const sheets = useMemo(() => catalog.filter(entry => entry.state.origin.kind !== 'unavailable' && !entry.state.removed)
+  const sheets = useMemo(() => catalog.filter(visibleWorkbook)
     .map(sheetOf).map(sheet => ({ ...sheet, tags: shownTags.get(sheet.id) ?? sheet.tags })), [catalog, shownTags]);
   const fields = useMemo(() => fieldsOf(compatibility?.workflows.flatMap(workflow => workflow.requiredWorkbookFields) ?? []), [compatibility]);
   const retainedFields = useMemo(() => fieldsOf(mappingFieldIds ?? []), [mappingFieldIds]);
@@ -159,10 +159,11 @@ export function useOpenSheetActions(adapter: Adapter, openId: string | null, { s
   const { back, resetBack, discardOnBack } = useBackNavigation(adapter, openId, setOpenId, toasts);
   const onMap = (worksheet: string, patch: Record<string, string | null> | null) => {
     if (!canMap() || !openId) return;
-    if (patch !== null && mappingUnavailable(adapter.snapshot())) return;
+    const unavailable = mappingUnavailable(adapter.snapshot());
+    if (unavailable && (patch !== null || unavailable.catalogReadFailed)) return;
     resetBack();
     const dispatch = mappingDispatch(adapter, openId, access, failed);
-    void editMapping(adapter, openId, { worksheet, patch, canEdit: dispatch.ready }).then(({ result, latest }) => {
+    void editMapping(adapter, openId, { worksheet, patch, canEdit: canMap, ready: dispatch.ready }).then(({ result, latest }) => {
       if (!result || result.state === 'confirmed' || (!latest && !result.sent)) return;
       const held = adapter.draft(openId);
       if (held?.phase === 'unconfirmed' && !result.sent) return;

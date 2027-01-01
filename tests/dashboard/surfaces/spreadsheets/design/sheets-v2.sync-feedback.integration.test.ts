@@ -228,6 +228,7 @@ it.each(['switch', 'revisit'])('keeps a queued mapping unsaved after a workbook 
 it.each([
   { outcome: 'conflict', alert: 'Changed elsewhere, reopen this spreadsheet' },
   { outcome: 'omission', alert: 'The library changed, reopen this spreadsheet' },
+  { outcome: 'catalog omission', alert: 'Save refused for Roster.xlsx, reopen it' },
   { outcome: 'late list', alert: 'The library changed, reopen this spreadsheet' },
   { outcome: 'lost reply', alert: 'Later column changes are still unsaved' },
 ])('keeps the second mapping unsaved with one alert after a $outcome during the first save', async ({ outcome, alert }) => {
@@ -266,6 +267,15 @@ it.each([
     await click(named('Refresh list'));
     if (outcome === 'omission') await act(async () => list.resolve([]));
   }
+  if (outcome === 'catalog omission') {
+    assert.ok(document.querySelector('[role="group"][aria-label="Roster.xlsx"]'));
+    vi.spyOn(served, 'workbookCatalog').mockResolvedValueOnce([]);
+    const compatibility = await client.workbookCompatibility();
+    vi.spyOn(served, 'workbookCompatibility').mockResolvedValueOnce({ ...compatibility, libraries: [] });
+    await click(named('Refresh catalog'));
+    await relay.waitFor(() => !document.querySelector('[data-sheet][role="group"]') || undefined, 'the catalog omission');
+    assert.deepEqual(notifications(), []);
+  }
   await act(async () => reply.resolve());
   if (outcome === 'late list') {
     await relay.waitFor(() => read.mock.calls[1], 'the first save readback');
@@ -273,6 +283,10 @@ it.each([
     await act(async () => list.resolve(before));
   }
   await relay.waitFor(() => notifications()[0], 'the mapping alert');
+  if (outcome === 'catalog omission') {
+    await click(named('Refresh catalog'));
+    await relay.waitFor(() => field('Legal name column, not mapped'), 'the retained mapping after catalog refresh');
+  }
   assert.deepEqual(notifications(), [alert]);
   assert.ok(field('Legal name column, not mapped'));
   assert.match(document.querySelector('[data-column-save]')?.textContent ?? '', /Unsaved column changes|Columns not saved/u);
@@ -345,7 +359,27 @@ function twoSheets() {
   return { ...document, sheets: [first, second] };
 }
 
-async function sentRefusal(command: 'save' | 'copy', change: 'switch' | 'return' | 'edit' | 'sample', alerts: string[]) {
+type SentRefusalChange = 'current' | 'switch' | 'return' | 'edit' | 'sample';
+
+function assertPendingCopy() {
+  assert.match(document.querySelector('aside[aria-label="Columns"]')?.textContent ?? '', /Saving/u);
+  assert.equal(document.querySelector('[data-mapping-field]'), null);
+  assert.ok(named('Use for all 2 worksheets')?.matches(':disabled'));
+}
+
+function assertRefusedMapping(command: 'save' | 'copy', change: SentRefusalChange) {
+  if (change === 'edit') {
+    assert.ok(field('Legal name column, not mapped'));
+    assert.match(document.querySelector('[data-column-save]')?.textContent ?? '', /Columns not saved/u);
+  }
+  if (command === 'copy' && (change === 'current' || change === 'return')) {
+    assert.ok(field('Legal name column, Name'));
+    assert.ok(named('Use for all 2 worksheets')?.matches(':enabled'));
+    assert.equal(document.querySelector('[data-column-save]'), null);
+  }
+}
+
+async function sentRefusal(command: 'save' | 'copy', change: SentRefusalChange, alerts: string[]) {
   const relay = await world.open();
   const { client } = relay;
   await client.readProfileSession();
@@ -376,6 +410,7 @@ async function sentRefusal(command: 'save' | 'copy', change: 'switch' | 'return'
     await chooseMapping(relay, 'Employee ID column, Employee ID');
     await relay.waitFor(() => save.mock.calls[0], 'the sent save');
   } else {
+    assert.ok(field('Legal name column, Name'));
     await click(await relay.waitFor(() => named('Use for all 2 worksheets'), 'the copy control'));
     await relay.waitFor(() => copy.mock.calls[0], 'the sent copy');
   }
@@ -385,8 +420,11 @@ async function sentRefusal(command: 'save' | 'copy', change: 'switch' | 'return'
   assert.equal(refusal.code, 'WORKBOOK_VERSION_CONFLICT');
   assert.deepEqual(notifications(), []);
   if (command === 'save') await chooseMapping(relay, 'Legal name column, Name');
-  await select(other.libraryId, change === 'sample' ? 'sample' : 'installed');
-  await relay.waitFor(() => document.querySelector('[role="group"][aria-label="Other.xlsx"] [aria-label="Preview"]'), 'the other workbook');
+  else assertPendingCopy();
+  if (change !== 'current') {
+    await select(other.libraryId, change === 'sample' ? 'sample' : 'installed');
+    await relay.waitFor(() => document.querySelector('[role="group"][aria-label="Other.xlsx"] [aria-label="Preview"]'), 'the other workbook');
+  }
   if (change === 'return' || change === 'edit') {
     catalog.mockImplementation(display('Renamed.xlsx'));
     await click(named('Refresh catalog'));
@@ -396,6 +434,13 @@ async function sentRefusal(command: 'save' | 'copy', change: 'switch' | 'return'
       await chooseMapping(relay, 'Employee ID column, not mapped', 'Employee ID');
       assert.ok(field('Employee ID column, Employee ID'));
     }
+    if (command === 'copy') assertPendingCopy();
+  }
+  if (change === 'sample' && command === 'copy') {
+    await select(original.libraryId, 'sample');
+    await relay.waitFor(() => document.querySelector('[role="group"][aria-label="First.xlsx"] [aria-label="Preview"]'), 'the original workbook in sample access');
+    assert.equal(field('Legal name column, Name'), null);
+    assert.equal(named('Use for all 2 worksheets'), undefined);
   }
   assert.deepEqual(notifications(), []);
   const sent = (command === 'save' ? save : copy).mock.results[0];
@@ -410,10 +455,7 @@ async function sentRefusal(command: 'save' | 'copy', change: 'switch' | 'return'
   assert.equal(copy.mock.calls.length, command === 'copy' ? 1 : 0);
   assert.deepEqual(await client.workbookOpen(original.libraryId), newer);
   assert.deepEqual(await client.workbookOpen(other.libraryId), other);
-  if (change === 'edit') {
-    assert.ok(field('Legal name column, not mapped'));
-    assert.match(document.querySelector('[data-column-save]')?.textContent ?? '', /Columns not saved/u);
-  }
+  assertRefusedMapping(command, change);
 }
 
 it.each([
@@ -429,6 +471,10 @@ it.each([
 
 it('keeps a sent save refusal silent after switching to sample access with a queued edit', async () => {
   await sentRefusal('save', 'sample', []);
+}, 180_000);
+
+it('holds column pickers during a sent copy and reports one refusal on the current visit', async () => {
+  await sentRefusal('copy', 'current', ['Changed elsewhere, reopen this spreadsheet']);
 }, 180_000);
 
 it.each(['save', 'copy'])('retires a %s waiting for a list on switch without dispatching or alerting', async command => {
