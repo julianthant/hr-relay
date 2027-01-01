@@ -1,6 +1,6 @@
 import { readDuoKeyReadiness, type DuoSigningSource } from "../../storage/configuration/duo-signing.js";
 import type { CredentialStore } from "../../../models/config/credential-store.js";
-import { assertCredentialStoreOwner, readSettledCredential } from "../../storage/configuration/credential-store.js";
+import { assertCredentialStoreOwner } from "../../storage/configuration/credential-store.js";
 import { executePreflightRunner, requiredPreflightChecks } from "../../../models/preflight/preflight.js";
 import { dirname, join } from "node:path";
 import type { AnyWorkflowDescriptor } from "../../../workflow-kit/workflow.js";
@@ -45,8 +45,7 @@ type RuntimeInput = Readonly<{
 }>;
 
 function detectors(input: RuntimeInput) {
-  const { database, clock } = input;
-  const protectedSecrets = Object.freeze({ read: () => readSettledCredential(() => input.protectedSecrets.read()) });
+  const { database, clock, protectedSecrets } = input;
   const runtimeAdmission = requireRuntimeAdmission(input.admission);
   assertCredentialStoreOwner(input.credentials, runtimeAdmission);
   const stateRoot = runtimeAdmission.stateRoot;

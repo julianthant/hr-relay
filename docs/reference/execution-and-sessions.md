@@ -264,9 +264,15 @@ Claim admission refuses with `PREFLIGHT_BLOCKED`, `PREFLIGHT_OBSERVATION_CHANGED
 `PREFLIGHT_TIMEOUT` before claiming the queued run. A timeout uses the registered check name as its
 summary. A claim preparation refused as `PREFLIGHT_BLOCKED` with reason `unavailable` also logs one
 worker debug event whose code is the underlying cause's error code, without its message or stack.
-Preflight and run lifecycle command identity checks reread protected settings for up to 400 ms
-while another process takes or releases the credential lock. Only the read repeats. A store that
-stays busy raises `CREDENTIAL_BUSY`, which preflight reports as `unavailable`. The selected run's Logs
+Protected settings reads, worker Duo identity checks and ChatGPT account reads wait up to about
+400 ms for a busy credential store. Each attempt authenticates the current files. An atomic Settings
+save can settle during that wait. Missing or damaged records still fail immediately. Only the read
+repeats. Writes and lock acquisition keep their own refusal rules.
+
+Cancel, Pause, Retry and Delete can wait inside their database transaction while checking whether a
+command ID belongs to a protected settings change. The credential writer needs no database access
+to release its lock. Persistent contention raises `CREDENTIAL_BUSY` on protected reads, which
+preflight reports as `unavailable`. The selected run's Logs
 name the timeout and point to Settings › Preflight while the run is still queued. Consecutive identical refusals from one worker share one run note. Standing
 workers defer boot readiness to the selected claim and retry refusals with
 exponential backoff from the configured idle cadence, capped at one minute. Readiness gates browser

@@ -261,17 +261,29 @@ it("keeps the worker Duo identity when the writer releases its lock during sign-
 it("reads the OCR account when the writer releases its lock during observation", async () => {
   const f = await fixture();
   const repository = createChatGptCredentialRepository({ admission: f.admission, stateRoot: f.stateRoot });
-  assert.equal(acrossWriterRelease(f, () => repository.read()), undefined);
+  await repository.withLock(async transaction => {
+    transaction.replace({ schemaVersion: 1, revision: 1, hostId: `urn:uuid:${randomUUID()}`,
+      clientId: null, registration: null, session: null }, null);
+  });
+  assert.equal(acrossWriterRelease(f, () => repository.read())?.revision, 1);
+  await repository.withLock(async transaction => {
+    assert.equal(acrossWriterRelease(f, () => transaction.read())?.revision, 1);
+  });
 });
 
 it("reports persistent contention by name when the protected read exhausts its wait", async () => {
   const f = await fixture();
   const lock = join(f.machine.stateRoot, "machine", "credential-keys", `.${f.admission.profileBinding.profileId}.writer.lock`);
   writeFileSync(lock, "", { flag: "wx", mode: 0o600 });
+  const wait = vi.spyOn(Atomics, "wait");
   try {
     assert.throws(() => f.store.read(), { code: "CREDENTIAL_BUSY" });
+    assert.ok(wait.mock.calls.length > 0);
     assert.equal(fs.statSync(lock).size, 0);
-  } finally { unlinkSync(lock); }
+  } finally {
+    wait.mockRestore();
+    unlinkSync(lock);
+  }
 });
 
 it.each(["valid", "damaged"] as const)("authenticates a %s atomic replacement during a protected read", async kind => {

@@ -280,23 +280,22 @@ it("rolls back the worker claim without rereading a replaced protected record", 
   try {
     const h = await harness();
     const { original, request } = await queuedClaim(h);
-    const path = join(h.stateRoot, "credentials", "protected.json"), lstat = fs.lstatSync;
-    let reads = 0;
-    vi.spyOn(fs, "lstatSync").mockImplementation((source, options) => {
-      const status = lstat(source, options);
-      if (source === path && status && ++reads === 1) status.ino++;
-      return status;
-    });
-    syncBuiltinESMExports();
-    assert.throws(() => h.lifecycle.claimNext(request), { code: "CREDENTIAL_BUSY" });
-    assert.equal(reads, 2);
-    assert.deepEqual(h.database.authority.runs.get(original.envelope.runId), original);
-    assert.equal(h.database.authority.lifecycleJournal.getCommand(request.commandId), undefined);
-  } finally {
-    vi.restoreAllMocks();
-    syncBuiltinESMExports();
-    await dispose();
-  }
+    const path = join(h.stateRoot, "credentials", "protected.json");
+    const saved = fs.readFileSync(path);
+    const stage = join(h.stateRoot, "damaged-record");
+    fs.writeFileSync(stage, "{}", { flag: "wx", mode: 0o600 });
+    fs.renameSync(stage, path);
+    const wait = vi.spyOn(Atomics, "wait");
+    try {
+      assert.throws(() => h.lifecycle.claimNext(request), { code: "CREDENTIAL_UNAVAILABLE" });
+      assert.equal(wait.mock.calls.length, 0);
+      assert.deepEqual(h.database.authority.runs.get(original.envelope.runId), original);
+      assert.equal(h.database.authority.lifecycleJournal.getCommand(request.commandId), undefined);
+    } finally {
+      wait.mockRestore();
+      fs.writeFileSync(path, saved);
+    }
+  } finally { await dispose(); }
 });
 
 it("journals a worker claim renewal when a peer releases the Duo writer lock during command identity lookup", async () => {
@@ -332,7 +331,8 @@ it("claims the run when a peer's Duo readiness check releases the credential loc
     const result = await claimWithPreflight({ candidateCurrent: () => true, preflight: h.freshPreflight(), signal: signal(),
       onPreparationRefused: blockedClaimCause({ emit: event => { events.push(event); } }, undefined),
       claim: admit => h.lifecycle.claimNext(request, admit), prepareRun: async () => { preparations++; } });
-    assert.deepEqual(refusals, ["CREDENTIAL_BUSY"]);
+    assert.ok(contended);
+    assert.deepEqual(refusals, []);
     assert.equal(result.state, "applied", JSON.stringify(result));
     assert.deepEqual(events, []);
     assert.equal(preparations, 1);

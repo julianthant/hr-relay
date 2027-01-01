@@ -8,7 +8,6 @@ import { PROTECTED_SETTINGS_SCHEMA_HASH, ProtectedSettingsApplyInputSchema, Prot
   type ProtectedSettingsApplyInput, type ProtectedSettingsName, type ProtectedStoreRecord } from "../../../models/config/protected-settings.js";
 import { SettingsApplyRefusalSchema, type SettingsApplyRejectionCode } from "../../../models/config/settings.js";
 import { systemClock } from "../../../rules/time/clock.js";
-import { PrivateFileReadTransitionError } from "./credential-safe-file.js";
 import { deepFreeze } from "../../../rules/validation/immutability.js";
 import type { RuntimeAdmission } from "../admission/admission.js";
 import { requireRuntimeAdmission } from "../admission/admission-identity.js";
@@ -36,7 +35,6 @@ export function readSettledCredential<T>(read: () => T): T {
     try { return read(); }
     catch (error) {
       if (!(error instanceof CanonicalCredentialError) || error.code !== "CREDENTIAL_BUSY") throw error;
-      if (error.cause instanceof PrivateFileReadTransitionError && !error.cause.nonce) throw error;
       if (systemClock.monotonicMs() >= deadline) throw error;
     }
     Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, CREDENTIAL_REREAD_MS);
@@ -167,18 +165,19 @@ function credentialAccess(options: CredentialStoreOptions) {
 type CredentialAccess = ReturnType<typeof credentialAccess>;
 
 function credentialReads({ admission, readCurrent }: CredentialAccess): Omit<CredentialStore, "apply" | "verifyReplay"> {
+  const readDocument = () => readSettledCredential(readCurrent);
   return {
-    read(): ProtectedStoreRecord { return readCurrent().record; },
+    read(): ProtectedStoreRecord { return readDocument().record; },
     ownsCommandId(commandId: string): boolean {
       admission.checks.assertCredentialRead();
       const id = z.uuid().parse(commandId);
-      const document = readCurrent();
+      const document = readDocument();
       return document.retiredLegacy.commandIds.includes(id) || document.history.some(({ receipt }) => receipt.commandId === id);
     },
     lastEntryWriters() {
       admission.checks.assertCredentialRead();
       const writers: Partial<Record<ProtectedSettingsName, CredentialEntryWriter>> = {};
-      for (const { receipt, marked } of readCurrent().history) {
+      for (const { receipt, marked } of readDocument().history) {
         for (const name of ProtectedSettingsNameSchema.options) {
           const operation = marked[name];
           if (operation !== undefined) writers[name] = { commandFingerprint: receipt.commandFingerprint, operation: "set" in operation ? "set" : "clear" in operation ? "clear" : "erase" };
@@ -188,7 +187,7 @@ function credentialReads({ admission, readCurrent }: CredentialAccess): Omit<Cre
     },
     acceptedAt(commandId: string): string | undefined {
       admission.checks.assertCredentialRead();
-      const id = z.uuid().parse(commandId), latest = readCurrent().history.at(-1)?.receipt;
+      const id = z.uuid().parse(commandId), latest = readDocument().history.at(-1)?.receipt;
       return latest?.commandId === id ? latest.updatedAt : undefined;
     },
   };
@@ -225,7 +224,7 @@ export function createCredentialStore(options: CredentialStoreOptions): Credenti
       admission.checks.assertCredentialRead();
       const request = admit(input);
       if (!("commandId" in request)) return request;
-      return evaluateReplay(readCurrent(), request) ?? divergent();
+      return evaluateReplay(readSettledCredential(readCurrent), request) ?? divergent();
     },
   });
   registerCredentialStoreOwner(store, admission);
