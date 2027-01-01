@@ -1,13 +1,12 @@
 import type { RunDetailWire } from "../../models/dashboard/run-detail.js";
 import type { DashboardClient } from "../client/index.js";
 import { formatDuration, formatTimeWithSeconds } from "../lib/date-format.js";
-import type { LogDecision } from "../surfaces/run-detail/logs/log-decision-model.js";
 import type { LogEntry, LogStep } from "../surfaces/run-detail/logs/log-feed-model.js";
 import type { LogTimelineStage } from "../surfaces/run-detail/logs/log-timeline-model.js";
 import { REPLACED_READING, typedValuesEntry, usesTypedEntry } from "../surfaces/run-detail/logs/typed-values-model.js";
 import { ucpathFoundPresentation, type UcpathFoundPresentation } from "../surfaces/run-detail/logs/ucpath-found-model.js";
 import { plainStepLabel } from "./log-display.js";
-import { decisionEventIds, decisionSteps, unansweredParkedWrite } from "./run-log-decisions.js";
+import { decisionEventIds, decisionSteps, timelineGateDecision, unansweredParkedWrite } from "./run-log-decisions.js";
 import { recordedStages } from "./run-log-ended-stages.js";
 import { requireNative, RunLogIdentityError, validateRunLogSnapshot, type CategoryOf, type RunLogSnapshot, type TimelineCategory, type TimelineEvent } from "./run-log-identity.js";
 import { cancelledEnding, entryWithSystem, heldSteps, reasoned, runDecisionStep, systemName, timelineState } from "./run-log-notes.js";
@@ -15,12 +14,6 @@ import { passedStages } from "./run-log-passed-stages.js";
 import { rowSteps, type PlacedStep } from "./run-log-rows.js";
 
 const EVENT_STATE_WORD = { done: "Done", active: "Running", failed: "Failed", blocked: "Waiting", cancelled: "Cancelled", skipped: "Skipped" } as const;
-
-function gateCard(gate: RunDetailWire["gate"], event: TimelineEvent): LogDecision | undefined {
-  if (gate.state === "absent" || gate.nodeId === undefined || requireNative(event.native).nodeId !== gate.nodeId) return undefined;
-  if (gate.state === "open") return event.state === "blocked" && gate.decision !== undefined ? { state: "review", title: gate.decision.title, served: gate.decision } : undefined;
-  return gate.answer === undefined ? undefined : { state: "review", title: plainStepLabel(gate.label), answered: gate.answer };
-}
 
 function skippedMessage(event: TimelineEvent, category: TimelineCategory | undefined, word: string): string {
   const reason = event.notRun.state === "present" ? event.notRun.reason : undefined;
@@ -60,7 +53,8 @@ function eventMessage(event: TimelineEvent, detail: RunDetailWire, label: string
 function eventEntry(event: TimelineEvent, detail: RunDetailWire, time: string, label: string): LogEntry | undefined {
   if (event.state === "pending") return undefined;
   const id = event.noteId, word = EVENT_STATE_WORD[event.state];
-  if (detail.header.status === "interrupted" && (event.state === "active" || event.state === "blocked")) {
+  if (detail.header.status === "interrupted" && requireNative(event.native).attempt === detail.header.attempt
+    && (event.state === "active" || event.state === "blocked")) {
     return { kind: "note", id, time, message: `${label} · Interrupted here. The run stopped before this step finished.` };
   }
   if (detail.outcome.state === "terminal" && isUnfinishedEvent(event, detail)) {
@@ -82,17 +76,15 @@ function parkedEvent({ detail, sections }: RunLogSnapshot): TimelineEvent | unde
 
 function eventSteps(snapshot: RunLogSnapshot): PlacedStep[] {
   const { detail, sections } = snapshot, parked = parkedEvent(snapshot);
-  const { gate } = detail;
   const shown = decisionEventIds(detail, sections);
+  const gate = timelineGateDecision(detail, detail.timeline.events);
   const events = detail.timeline.events.filter(event => !shown.has(requireNative(event.native).eventId));
-  const gateEvent = events.find(event => gateCard(gate, event) !== undefined);
   return events.flatMap((event): PlacedStep[] => {
     const { order, nodeId } = requireNative(event.native);
     const time = formatTimeWithSeconds(event.at);
-    const decision = event === gateEvent ? gateCard(gate, event) : undefined;
-    if (decision !== undefined && gate.state !== "absent") {
-      const id = gate.gateId;
-      return [{ step: { id, time, title: plainStepLabel(gate.label), entries: [{ kind: "decision", id, time, decision }] }, order, nodeId }];
+    if (gate !== undefined && event === gate.event) {
+      const { id, title, decision } = gate;
+      return [{ step: { id, time, title, entries: [{ kind: "decision", id, time, decision }] }, order, nodeId }];
     }
     const title = actionLabel(event.label);
     const entry: LogEntry | undefined = event === parked ? { kind: "note", id: event.noteId, time, message: `${title} · Write parked` } : eventEntry(event, detail, time, title);

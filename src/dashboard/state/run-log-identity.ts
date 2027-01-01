@@ -30,6 +30,13 @@ export function requireOrder(value: number | undefined): number {
   return value;
 }
 
+export function matchesOpenGateEvent(detail: RunDetailWire, event: TimelineEvent): boolean {
+  const { gate, header } = detail;
+  if (gate.state !== "open" || gate.nodeId === undefined || event.state !== "blocked" || event.at !== gate.openedAt) return false;
+  const native = requireNative(event.native);
+  return native.nodeId === gate.nodeId && native.attempt === header.attempt;
+}
+
 export function gateTimelineOwner(detail: RunDetailWire, gate: IdentityGateDetailWire): TimelineEvent | undefined {
   return gate.order === undefined ? undefined : detail.timeline.events.find(event => event.native?.order === gate.order);
 }
@@ -134,7 +141,7 @@ function checkWorkbookWrites(check: IdentityCheck, { payload }: RunLogSection<"w
 
 function checkIdentityGate({ detail, orders }: IdentityCheck, gate: IdentityGateDetailWire): void {
   const owner = gateTimelineOwner(detail, gate);
-  if (gate.runId !== detail.runId || owner !== undefined && (detail.gate.state !== "open" || owner.native?.nodeId !== detail.gate.nodeId)) {
+  if (gate.runId !== detail.runId || owner !== undefined && (!matchesOpenGateEvent(detail, owner) || gate.parkedAt !== owner.at)) {
     throw new RunLogIdentityError("RUN_LOG_GATE_IDENTITY_MISMATCH");
   }
   if (owner !== undefined) return;
