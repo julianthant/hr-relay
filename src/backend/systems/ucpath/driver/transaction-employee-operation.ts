@@ -35,13 +35,15 @@ async function detailBinding(page: Page, transactionNumber: string, assertCurren
   assertCurrent();
   const routing = page.getByText(new RegExp(`^Transaction:\\s*${transactionNumber}\\s*,\\s*ID:`, "i"));
   const result = await routing.evaluateAll((strips, { selectors, noResultsPattern }) => {
-    const detail = { read(nodes: readonly Element[]) {
+    const detail = { read(nodes: readonly Element[], whitespace: "collapse" | "preserve" = "collapse") {
       const node = nodes[0];
       if (nodes.length !== 1 || !(node instanceof HTMLElement) || !node.getBoundingClientRect().height
         || !node.getBoundingClientRect().width || getComputedStyle(node).visibility !== "visible") {
         throw new Error("Process EID requires exactly one visible source value");
       }
-      return node.innerText.replace(/\s+/gu, " ").trim();
+      const text = node.innerText;
+      if (!text.trim()) return "";
+      return whitespace === "preserve" ? text : text.replace(/\s+/gu, " ").trim();
     } };
     if (document.querySelector(selectors.resultRows) || new RegExp(noResultsPattern, "iu").test(document.body.textContent ?? "")
       || [...document.querySelectorAll(selectors.processing)].some(node =>
@@ -49,7 +51,7 @@ async function detailBinding(page: Page, transactionNumber: string, assertCurren
       throw new Error("Process EID has conflicting detail states");
     }
     return { receipt: detail.read([...document.querySelectorAll(selectors.receipt)]),
-      ucpathName: detail.read([...document.querySelectorAll(selectors.hireNames)]),
+      ucpathName: detail.read([...document.querySelectorAll(selectors.hireNames)], "preserve"),
       approvalStatus: detail.read([...document.querySelectorAll(selectors.approval)]), routing: detail.read(strips) };
   }, { selectors: recipes, noResultsPattern: NO_RESULTS_MARKER.source });
   assertCurrent();
