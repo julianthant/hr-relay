@@ -13,7 +13,7 @@ import { decisionHeld, dispatchIfDecisionCurrent, sendRunCommand, type LiveRun, 
 import { answerDecision } from "./run-decision-answer.js";
 import { commandBlocksDecision, decisionEntryId, runDecisionFacts, type RunDecisionFacts } from "./run-decision-match.js";
 import { keepRunLogs, projectRunLogs, type RunLogAuthority } from "./run-log-adapter.js";
-import { newestDecision, retainedDecision, shownCommand } from "./run-retained-command.js";
+import { confirmRetainedSave, newestDecision, retainedDecision, shownCommand } from "./run-retained-command.js";
 import { streamedRunState, type RunWiringState } from "./run-streamed-logs.js";
 
 export { projectRunLogs };
@@ -73,14 +73,21 @@ function useCommandSession(client: DashboardClient, row: LogSelection["row"], bi
   return { session, command };
 }
 
-function useShownCommand(session: RunCommandSession, facts: RunDecisionFacts, command: RunCommandAttempt | undefined): RunCommandAttempt | undefined {
-  const { owner, binding } = session;
+function useShownCommand(session: RunCommandSession, facts: RunDecisionFacts, command: RunCommandAttempt | undefined, loaded: boolean): RunCommandAttempt | undefined {
+  const { owner, binding, setCommand } = session;
   const newest = newestDecision(binding, facts);
   const kept = retainedDecision(newest, facts);
   const envelope = kept?.envelope, state = kept?.state, replaying = kept?.replaying, feedback = kept?.feedback;
   const retained = useMemo<RunCommandAttempt | undefined>(() => envelope === undefined || state === undefined ? undefined : { owner, envelope, state, replaying, feedback },
     [owner, envelope, state, replaying, feedback]);
-  return shownCommand({ owner, command, retained, newest }, facts);
+  const shown = shownCommand({ owner, command, retained, newest }, facts);
+  const detail = loaded ? facts.detail : undefined;
+  useEffect(() => {
+    const settled = confirmRetainedSave(binding, shown, detail);
+    if (settled === undefined) return;
+    setCommand(current => current?.owner === owner && current.envelope.commandId !== settled.envelope.commandId ? current : settled);
+  }, [binding, shown, detail, owner, setCommand]);
+  return shown;
 }
 
 function useRetries(session: RunCommandSession, facts: RunDecisionFacts, loaded: boolean) {
@@ -133,7 +140,7 @@ export function useRunWiring(client: DashboardClient, selection: LogSelection, b
   const writable = binding?.scope.readOnlyReason === undefined;
   const answerable = writable && facts.workflowAvailable && loaded && facts.detail?.rowRevision.valueOf() === row.rowRevision.valueOf() && dayLoaded;
   live.current = { session, facts, answerable, command };
-  const shown = useShownCommand(session, facts, command);
+  const shown = useShownCommand(session, facts, command, loaded);
   const handlers = { ...useRetries(session, facts, loaded && writable), ...useDecisionAnswers({ session, facts, loaded, workflowLabel, confirm }) };
   const replay = useReplay(session, facts, shown, dayLoaded);
   const open = answerable && (shown === undefined || !commandBlocksDecision(facts, shown));

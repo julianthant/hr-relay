@@ -1,11 +1,14 @@
 import assert from "node:assert/strict";
 import { describe, it } from "vitest";
 import { composeCommandRequest, verifyShellCommandEffect } from "../../../../src/dashboard/app/commands/command-dispatch.js";
+import { CommandExecutor } from "../../../../src/dashboard/app/commands/command-executor.js";
+import { commandAttemptView } from "../../../../src/dashboard/app/commands/command-outcome.js";
 import { ActionDescriptorWireSchema, actionsAt } from "../../../../src/models/dashboard/actions.js";
-import { ParkedWriteDetailWireSchema } from "../../../../src/models/dashboard/run-detail.js";
+import { ParkedWriteDetailWireSchema, RunDetailWireSchema } from "../../../../src/models/dashboard/run-detail.js";
 import { CommandRequestSchema, CommandResultSchema, DashboardCommandRequestSchema } from "../../../../src/rules/commands/commands.js";
 import { FIXTURE_PARKED_WRITE } from "../../../support/fixtures/dashboard/run-detail/gates-park.js";
-import type { DashboardClient } from "../../../../src/dashboard/client/index.js";
+import { createDashboardClient, type DashboardClient } from "../../../../src/dashboard/client/index.js";
+import { createDashboardModelFixtures } from "../../../support/helpers/dashboard-model-fixtures.js";
 
 const parked = ParkedWriteDetailWireSchema.parse(FIXTURE_PARKED_WRITE);
 const context = { actorId: "local-operator", source: "run-detail", parkedWrite: parked } as const;
@@ -79,5 +82,51 @@ describe("parked-write command composition and projection", () => {
       const client = { runDetail: async () => ({ runId, rowRevision }) } as unknown as DashboardClient;
       assert.equal((await verifyShellCommandEffect(client, "2026-08-03", request, reply)).state, expected);
     }
+  });
+
+  it.each(["saved", "not-saved"] as const)("requires an exact cancelled save settlement for %s", async optionId => {
+    const action = optionId === "saved" ? { ...descriptor("recheck-write"), confirmsSaved: true as const } : descriptor("resolve-write-absent");
+    const composed = composeCommandRequest(action, target, { ...context, parkedWrite: { ...parked, actions: [action] } });
+    assert.ok(composed.state === "ready");
+    const request = DashboardCommandRequestSchema.parse(composed.request);
+    assert.ok(request.type === "answer-parked-write" || request.type === "resolve-write-absent");
+    const { DETAIL, NOW, NOTE_1, RECORD_1, RUN_2 } = createDashboardModelFixtures();
+    const { runId, writeAttemptId } = request.target;
+    const settlement = { runId, writeAttemptId, commandId: request.commandId, requestedBy: request.requestedBy, optionId };
+    const { header } = DETAIL;
+    const cancelled = { ...DETAIL, runId, rowRevision: target.expectedVersion, header: { ...header, runId, status: "cancelled" },
+      outcome: { state: "terminal", result: "cancelled", completedAt: NOW },
+      cancellation: { title: "Run cancelled", at: NOW, requestedBy: "operator", outcome: "You cancelled this run." } };
+    let detail = RunDetailWireSchema.parse(cancelled);
+    const reply = CommandResultSchema.parse({ state: "applied", commandId: request.commandId, affectedTargets: [{ family: "run", runId }] });
+    const client = {
+      ...createDashboardClient({ baseUrl: "http://fixture.test", fetchImpl: async () => { throw new Error("unexpected request"); } }),
+      runDetail: async () => detail, executeCommand: async () => reply,
+    };
+    const read = (command = request) => verifyShellCommandEffect(client, "2026-08-03", command, reply);
+    const scope = { client, actorId: context.actorId, authority: {}, dayRequest: {} };
+    const executor = new CommandExecutor(() => scope);
+    const outcome = await executor.execute(request, { scope, readback: () => read() });
+    assert.equal(commandAttemptView(outcome).view, "unknown");
+    detail = RunDetailWireSchema.parse({ ...cancelled, rowRevision: target.expectedVersion + 1 });
+    assert.equal((await read()).state, "mismatch", "a newer cancelled detail can still lack settlement");
+    for (const change of [{ commandId: NOTE_1 }, { writeAttemptId: RECORD_1 }, { optionId: optionId === "saved" ? "not-saved" : "saved" }]) {
+      detail = RunDetailWireSchema.parse({ ...cancelled, rowRevision: target.expectedVersion + 1, cancelledSaveSettlement: { ...settlement, ...change } });
+      assert.equal((await read()).state, "mismatch");
+      assert.equal(executor.confirmCancelledSave(detail, scope), false);
+    }
+    detail = RunDetailWireSchema.parse({ ...cancelled, runId: RUN_2, header: { ...cancelled.header, runId: RUN_2 },
+      cancelledSaveSettlement: { ...settlement, runId: RUN_2 } });
+    assert.equal((await read()).state, "mismatch");
+    detail = RunDetailWireSchema.parse({ ...cancelled, rowRevision: target.expectedVersion - 1, cancelledSaveSettlement: settlement });
+    assert.equal((await read()).state, "mismatch");
+    detail = RunDetailWireSchema.parse({ ...cancelled, cancelledSaveSettlement: settlement });
+    const otherOperator = DashboardCommandRequestSchema.parse({ ...request, requestedBy: "other-operator" });
+    assert.ok(otherOperator.type === "answer-parked-write" || otherOperator.type === "resolve-write-absent");
+    assert.equal((await read(otherOperator)).state, "mismatch");
+    assert.equal(executor.confirmCancelledSave(detail, { ...scope, dayRequest: {} }), false);
+    assert.equal(executor.confirmCancelledSave(detail, scope), true);
+    assert.equal(executor.confirmCancelledSave(detail, scope), false);
+    assert.deepEqual(await read(), { state: "matched", evidence: settlement });
   });
 });

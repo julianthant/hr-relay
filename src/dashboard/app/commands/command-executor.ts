@@ -1,16 +1,19 @@
 import type { ErrorCatalogMessage } from "../../../models/failures/error-catalog.js";
+import type { RunDetailWire } from "../../../models/dashboard/run-detail.js";
 import { allBulkChildrenRefusedAsSamples } from "../../../rules/commands/command-lifecycle.js";
 import { BulkRunCommandRequestSchema,DashboardCommandRequestSchema,type BulkRunCommandOutcome,type BulkRunCommandRequest,type BulkRunCommandResponse,type DashboardCommandRequest,type CommandResult } from "../../../rules/commands/commands.js";
 import { deepFreeze } from "../../../rules/validation/immutability.js";
 import { checkedBulkCommandResult,checkedCommandResult,type SharedCommands } from "../../client/commands/shared-commands.js";
-import { AttemptReservations,draftAttempt,enter,retainedAttempt,sameAuthority,sameScope,type Attempt } from "./command-attempt.js";
+import { AttemptReservations,draftAttempt,enter,resolveAttempt,retainedAttempt,sameAuthority,sameScope,type Attempt,type RetainedCommandAttempt,type RetainedCommandRequest } from "./command-attempt.js";
 import { commandsOf,lockKey } from "./command-lock.js";
 import { attemptTransition,bulkOutcome,commandAttemptView,uncertainOutcome } from "./command-outcome.js";
 import { commandFeedback,refusalFeedback,staleWorkerRefusal,unlandedOutcome } from "./command-reply.js";
 import { beforeEffectRefusal } from "./command-result.js";
 import type { EditableSettingsWire } from "../../../models/dashboard/settings-editor.js";
+import { cancelledSaveSettlementFor } from "./parked-write-effect.js";
 import { protectedResolution } from "./protected-settings-owner.js";
 
+export type { RetainedCommandAttempt, RetainedCommandRequest } from "./command-attempt.js";
 export interface CommandExecutionScope {
   readonly settingsOwner?: Readonly<{ profileId: string; epoch: number; descriptorHash: string }> | undefined;
   readonly actorId: string;
@@ -19,12 +22,12 @@ export interface CommandExecutionScope {
   readonly dayRequest: object;
   readonly readOnlyReason?: string;
 }
-export type RetainedCommandRequest = DashboardCommandRequest | BulkRunCommandRequest;
 export type CommandExecutionReply = CommandResult | BulkRunCommandResponse | BulkRunCommandOutcome;
 export type CommandReadbackVerification =
   | { readonly state: "matched"; readonly evidence: unknown }
   | { readonly state: "mismatch"; readonly evidence: unknown }
   | { readonly state: "conflict"; readonly evidence: unknown };
+
 type OutcomeData = Readonly<{
   commandId: string;
   reply?: CommandExecutionReply;
@@ -39,18 +42,10 @@ export type CommandOutcome = OutcomeData & (
   | { readonly kind: "uncertain"; readonly feedback: ErrorCatalogMessage }
   | { readonly kind: "failed"; readonly feedback: ErrorCatalogMessage }
 );
-
 export interface CommandExecutionOptions {
   readonly scope: CommandExecutionScope;
   readonly readback: (request: DashboardCommandRequest, reply: CommandResult | BulkRunCommandOutcome, scope: CommandExecutionScope) => Promise<CommandReadbackVerification>;
   readonly publish?: (outcome: CommandOutcome) => void;
-}
-export interface RetainedCommandAttempt {
-  readonly request: RetainedCommandRequest;
-  readonly body: string;
-  readonly scope: CommandExecutionScope;
-  readonly state: "pending" | "settled";
-  readonly outcome?: CommandOutcome;
 }
 
 const READ_ONLY_FAMILIES: ReadonlySet<RetainedCommandRequest["family"]> = new Set(["start", "run", "gate", "workflow-batch", "notification", "ocr-review", "failure-resolution", "worker-browser", "assistant-model-preference"]);
@@ -60,7 +55,6 @@ type CheckOptions = CommandExecutionOptions & { readonly observe: (request: Dash
 export class CommandExecutor {
   private readonly attempts = new Map<string, Attempt>();
   private readonly reservations = new AttemptReservations();
-
   constructor(private readonly currentScope: () => CommandExecutionScope | undefined) {}
   isCurrentAuthority(scope: CommandExecutionScope): boolean {
     return sameAuthority(this.currentScope(), scope);
@@ -116,6 +110,16 @@ export class CommandExecutor {
     return this.send(attempt, options, "replay");
   }
 
+  confirmCancelledSave(detail: RunDetailWire, scope: CommandExecutionScope): boolean {
+    const attempt = this.attempts.get(detail.cancelledSaveSettlement?.commandId ?? "");
+    if (attempt === undefined || "targets" in attempt.request || !sameScope(this.currentScope(), scope) || !sameScope(attempt.scope, scope)) return false;
+    const readback = cancelledSaveSettlementFor(attempt.request, detail);
+    if (readback === undefined) return false;
+    const reply = attempt.outcome?.reply;
+    const outcome: CommandOutcome = { kind: "confirmed", commandId: readback.commandId, readback, ...(reply === undefined ? {} : { reply }) };
+    return resolveAttempt(attempt, outcome, this.reservations) !== undefined;
+  }
+
   resolve(commandId: string, landed: boolean, scope: CommandExecutionScope, proof?: EditableSettingsWire): CommandOutcome | undefined {
     const attempt = this.attempts.get(commandId);
     if (attempt === undefined || "targets" in attempt.request || !RESOLVABLE.has(attempt.request.family) || attempt.request.type === "check-parked-write") return undefined;
@@ -125,11 +129,7 @@ export class CommandExecutor {
     const receipt = attempt.request.type === "apply-protected-settings" ? attempt.outcome?.reply : undefined;
     const outcome: CommandOutcome = landed ? { kind: "confirmed", commandId, readback: undefined, ...(receipt && { reply: receipt }) }
       : { kind: "refused", commandId, feedback: commandFeedback("COMMAND_REFUSED") };
-    const step = attemptTransition(attempt.state, { type: "resolve", retained: commandAttemptView(attempt), outcome });
-    if ("refused" in step) return undefined;
-    enter(attempt, step);
-    this.reservations.free(lockKey(attempt.request), attempt);
-    return attempt.outcome;
+    return resolveAttempt(attempt, outcome, this.reservations);
   }
 
   private refuse(commandId: string, reason: Extract<CommandOutcome, { kind: "refused" }>["reason"]): CommandOutcome {

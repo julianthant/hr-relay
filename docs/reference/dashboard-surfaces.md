@@ -503,7 +503,8 @@ and its proof. Match `runId`, `commandId`, the original `writeAttemptId`, `reque
 (`local-operator`) and `optionId` (`saved` or `not-saved`) to the submitted answer.
 The run version can stay the same. A pending answer can appear in the parked question
 before the worker finishes checking the save. Until the settlement matches, confirmation
-remains unresolved.
+remains unresolved. When the matching settlement reaches the open Logs panel, Relay clears
+“Answer not confirmed yet” and “Send the same answer again” in place.
 
 Mark as failed is the last choice while the run is open and is never recommended. It sends
 `fail-read-back`, and its confirmation says that Relay cannot save the record again and names the system
