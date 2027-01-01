@@ -479,7 +479,7 @@ it.each([false, true])("won't release an overflow reset during rebuild (overflow
   }
 });
 
-it("recovers a pushed panel and a missing note target through the pinned model without a panel lane read", async () => {
+it.each([false, true])("recovers a pushed panel and a missing note through the model without a panel lane read (refresh in flight %s)", async refresh => {
   const world = await makeWorld();
   queuedEventOf(world, { seed: 1 });
   claimRunOf(world, 1);
@@ -542,8 +542,23 @@ it("recovers a pushed panel and a missing note target through the pinned model w
     await Promise.resolve();
     await Promise.resolve();
     assert.equal(panel.mock.calls.length, 2);
-    emit({ ...frame, acknowledged: recovery.request });
+    const releases = () => requests.filter(item => item.kind === "model-release" && item.openId === recovery.request);
+    let current = recovery.request;
+    if (refresh) {
+      revision++;
+      observe({ kind: "snapshot", cursor: world.projection.takeCursor(), position: frame.seq });
+      const renewed = requests.findLast(item => item.kind === "model-open" && item.key === recovery.key);
+      assert.ok(renewed?.kind === "model-open" && renewed.request > current && renewed.facts === String(revision));
+      current = renewed.request;
+      emit({ ...older, acknowledged: recovery.request });
+      await Promise.resolve();
+      await Promise.resolve();
+      assert.equal(releases().length, 0);
+      assert.equal(panel.mock.calls.length, 2);
+    }
+    emit({ ...frame, acknowledged: current });
     assert.deepEqual(panelRevisions(changeOf(await connection.next()).rows), [2]);
+    assert.equal(releases().length, 1);
     assert.equal(panel.mock.calls.length, 3);
     assert.equal(read.mock.calls.length, 0);
   } finally {
