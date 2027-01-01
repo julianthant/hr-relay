@@ -94,8 +94,9 @@ describe("write fence claim admission", () => {
       });
     }
   }
-  for (const operation of ["fenceAttempt", "refenceRetryable"] as const) {
-    it(`${operation} unwinds a lost owner at its own savepoint when release faults`, async () => {
+  it.each(["fenceAttempt", "refenceRetryable"] as const)(
+    "%s unwinds a lost owner at its own savepoint when release faults",
+    async operation => {
       const h = await harness();
       const { run, claim } = claimRunning(h.database, h.clock);
       const original = attemptingIntentFixture(run.envelope.runId);
@@ -137,8 +138,8 @@ describe("write fence claim admission", () => {
         assert.ok(lost instanceof WorkerControlRefusal && lost.message === "worker-execution-lost");
         assert.equal(closure.errors[1], releaseFault);
       });
-    });
-  }
+    },
+  );
 
   it("keeps a worker transition's owner refusal through a slow faulted rollback, with no slow-operation event", async () => {
     const slowOperations: string[] = [];

@@ -5,6 +5,7 @@ import { join } from "node:path";
 import { backup as sqliteBackup, type DatabaseSync } from "node:sqlite";
 import { z } from "zod";
 import { workerBootstrapEnvironment } from "../../../../models/config/secrets.js";
+import { isWorkerExecutionLost } from "../../../../rules/write-safety/write-claim.js";
 import type { RuntimeAdmission } from "../../admission/admission.js";
 import type { OfflineMaintenanceOperation } from "../../admission/lifetime-lock.js";
 import { privatePathRejects } from "../../private-path.js";
@@ -17,7 +18,6 @@ import { authoritySourceDatabaseIdentity } from "../database-identity.js";
 import type { AuthorityImageOwner } from "../readonly-authority-snapshot.js";
 import { captureClosingCheckpoint, publishClosingCheckpoint, type StartupOwner } from "./startup-checkpoints.js";
 import { readUpgradePhases, reclaimDatabaseDiagnostics } from "./stopped-upgrades.js";
-import { isWorkerExecutionLost } from "../authority-repositories/write-intent-rows.js";
 import type { SessionReader } from "./session.js";
 
 export type NativeClosureState = { closed: boolean; optimizeOnClose: boolean; startupOwner?: StartupOwner };

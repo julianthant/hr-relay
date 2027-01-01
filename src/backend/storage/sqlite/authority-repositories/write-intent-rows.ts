@@ -1,11 +1,10 @@
 import type { RunRecordRefusal } from "../../../../models/config/authority.js";
 import { confirmationPublicationFromRow, type ConfirmationPublication } from "../../../../models/events/confirmed-operation.js";
-import { runClaim, type RunRecord } from "../../../../models/run/record.js";
 import { repeatEvidenceDigest } from "../../../../models/run/rerun.js";
 import { WorkerControlRefusal } from "../../../../models/run/worker-control.js";
-import type { RunClaimToken } from "../../../../models/run/worker.js";
 import { BrowserSystemIdSchema, FingerprintSchema } from "../../../../rules/identity/ids.js";
 import { canonicalJsonStringify } from "../../../../rules/validation/canonical-json.js";
+import { fenceRefusal } from "../../../../rules/write-safety/write-claim.js";
 import { WriteAttemptRecordSchema, WriteIntentRecordSchema, type WriteAttemptRecord, type WriteIntentRecord } from "../../../../rules/write-safety/write-safety.js";
 import type { WriteEvent } from "../../../../rules/write-safety/write-transitions.js";
 import { sqliteChanges } from "../authority-connection.js";
@@ -13,17 +12,10 @@ import { applyWriteTransition, PermanentWriteResolutionSchema, type PermanentWri
 import type { AuthorityConnection, AuthorityWriteReads, AuthorityWriteRows } from "./connection.js";
 
 type WriteRowConnection = Pick<AuthorityConnection, "authorityWrite" | "parseNativeRow" | "prepare" | "readRecord" | "withAuthorityTransaction"> & Readonly<{
-  /** Marks the open authority transaction as having changed rows outside `authorityWrite`. */
   markAuthorityDirty(): void;
   writeReads: Pick<AuthorityWriteReads, "assertCurrentExecution" | "authenticDescendantHome" | "readRun" | "workerSlot">;
 }>;
 type WriteExpectation = Readonly<{ generation?: number; version?: number }>;
-
-/** The owner check's refusal, or the typed refusal a caller raised from it with that refusal as its cause. */
-export function isWorkerExecutionLost(error: unknown): boolean {
-  const lost = (value: unknown) => value instanceof WorkerControlRefusal && value.message === "worker-execution-lost";
-  return lost(error) || error instanceof Error && !(error instanceof AggregateError) && lost(error.cause);
-}
 
 class WriteFenceLost extends WorkerControlRefusal {
   constructor(readonly resolution: PermanentWriteResolution) { super("worker-execution-lost"); }
@@ -35,7 +27,6 @@ function refuseFence(refusal: RunRecordRefusal): PermanentWriteResolution {
   return resolution;
 }
 
-/** A lost owner's fence unwinds its own savepoint, never releasing it, then returns the refusal. */
 function unwindLostFence(connection: WriteRowConnection, work: () => PermanentWriteResolution): PermanentWriteResolution {
   try { return connection.withAuthorityTransaction(work); }
   catch (error) { if (error instanceof WriteFenceLost) return error.resolution; throw error; }
@@ -68,36 +59,6 @@ function readWrite(connection: WriteRowConnection, writeIntentId: string, expect
 function transitionWrite(connection: WriteRowConnection, writeIntentId: string, expected: WriteExpectation, event: WriteEvent) {
   const { intent, attempt } = readWrite(connection, writeIntentId, expected);
   return applyWriteTransition(intent, attempt, event);
-}
-
-/** Whether the claim no longer holds the run, or a descendant run's worker slot no longer proves its home. */
-function claimLost(connection: WriteRowConnection, run: RunRecord | undefined, claim: RunClaimToken): boolean {
-  const held = run === undefined ? undefined : runClaim(run);
-  if (held === undefined || held.workerId !== claim.workerId || held.claimGeneration !== claim.claimGeneration) {
-    return true;
-  }
-  const slot = connection.writeReads.workerSlot(claim.workerId);
-  return run?.envelope.parent !== undefined && (slot === undefined || slot.retiredAt !== null
-    || !connection.writeReads.authenticDescendantHome(run, slot.workflow));
-}
-
-function fenceRefusal(
-  connection: WriteRowConnection,
-  intent: Extract<WriteIntentRecord, { status: "attempting" }>,
-  claim: RunClaimToken,
-): RunRecordRefusal | undefined {
-  const run = connection.writeReads.readRun(intent.runId);
-  if (claimLost(connection, run, claim)) return { reason: "lost" };
-  if (run?.lifecycle.state !== "running" || run.cancelRequested === true || run.pause?.state === "requested"
-    || run.envelope.attempt !== intent.runAttempt) {
-    return { reason: "invalid-state" };
-  }
-  try { connection.writeReads.assertCurrentExecution(intent.runId, claim); }
-  catch (error) {
-    if (isWorkerExecutionLost(error)) return { reason: "lost" };
-    throw error;
-  }
-  return undefined;
 }
 
 function listByBusinessKey(connection: WriteRowConnection, system: unknown, digest: unknown): readonly WriteIntentRecord[] {
@@ -196,14 +157,12 @@ function replaceAttempt(connection: WriteRowConnection, record: WriteAttemptReco
   connection.markAuthorityDirty();
 }
 
-/** Write intent and attempt row I/O with the fence checks, over the coordinator's connection. */
 export function createWriteIntentRows(connection: WriteRowConnection): AuthorityWriteRows {
-  // Typed before freezing so each arrow takes its parameter types from the contract.
   const rows: AuthorityWriteRows = {
     requireAttempt: (writeAttemptId) => requireAttempt(connection, writeAttemptId),
     readWrite: (writeIntentId, expected) => readWrite(connection, writeIntentId, expected),
     transitionWrite: (writeIntentId, expected, event) => transitionWrite(connection, writeIntentId, expected, event),
-    fenceRefusal: (intent, claim) => fenceRefusal(connection, intent, claim),
+    fenceRefusal: (intent, claim) => fenceRefusal(connection.writeReads, intent, claim),
     refuseFence,
     unwindLostFence: (work) => unwindLostFence(connection, work),
     assertBusinessAdmission: (intent) => { assertBusinessAdmission(connection, intent); },
