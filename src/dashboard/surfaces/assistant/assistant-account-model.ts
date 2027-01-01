@@ -34,9 +34,10 @@ export function useAccountAccess(foreground: boolean): AccountAccess {
 
 function accountResource(accountPort: ChatGptAccountPort) {
   const resource = accountPort.mode === 'live' ? accountPort.getResource?.() : undefined;
-  const code = resource !== undefined && 'code' in resource ? resource.code : undefined;
+  const problem = resource !== undefined && 'code' in resource ? resource : undefined;
+  const code = problem?.code;
   return {
-    usageUnread: code === 'CHATGPT_USAGE_UNAVAILABLE',
+    usageUnread: code === 'CHATGPT_USAGE_UNAVAILABLE' && problem?.account?.state !== 'expired',
     failure: code === undefined ? undefined : code === 'CHATGPT_AUTH_UNAVAILABLE' ? ACCOUNT_READ_FAILED : ERROR_CATALOG[code].text,
   };
 }

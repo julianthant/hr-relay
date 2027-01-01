@@ -941,7 +941,8 @@ General composes ChatGPT account, appearance, ordinary General fields and annual
 When the known ChatGPT session expires, Relay marks it expired locally. A visible General account card
 or an open Assistant conversation using the connected account can request one account check. The check
 waits while the dashboard tab is hidden or neither surface is open. Chat History and OCR availability
-observers do not request renewal.
+observers do not request renewal. If a usage check fails but retains a connected session, the same
+deadline applies. The Assistant waits for a successful check before offering Send again.
 
 **Erase** in Account uses the active ready profile's session owner and the typed delete client. Its confirmation
 is keyed to the profile and session epoch, and the request carries both as expected authority. The server

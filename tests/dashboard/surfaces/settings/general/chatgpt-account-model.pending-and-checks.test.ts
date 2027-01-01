@@ -335,3 +335,30 @@ it("does not replace a held Disconnect when the visible account expires", async 
     vi.useRealTimers();
   }
 });
+
+it("keeps an uncertain sign-in held through the known session deadline", async () => {
+  vi.useFakeTimers();
+  let reads = 0, starts = 0;
+  const f = setup({
+    chatGptAccount: async () => { reads++; return chatGptStatusFixture(account); },
+    startChatGptSignIn: async () => { starts++; return {
+      state: "uncertain", code: "CHATGPT_USAGE_UNAVAILABLE", message: ERROR_CATALOG.CHATGPT_USAGE_UNAVAILABLE.text,
+    }; },
+  });
+  const port: ChatGptAccountPort = f.port;
+  const stop = (port.subscribeForeground ?? port.subscribe)(() => undefined);
+  try {
+    await f.port.refresh();
+    await f.port.signIn({ usePlan: true });
+    assert.deepEqual(f.port.getResource(), { state: "uncertain", code: "CHATGPT_USAGE_UNAVAILABLE", account });
+    await vi.advanceTimersByTimeAsync(3_600_000);
+    assert.deepEqual(f.port.getResource(), { state: "uncertain", code: "CHATGPT_USAGE_UNAVAILABLE", account: { state: "expired" } });
+    await f.port.signIn({ usePlan: true });
+    assert.equal(reads, 2);
+    assert.equal(starts, 1);
+  } finally {
+    stop();
+    f.port.dispose();
+    vi.useRealTimers();
+  }
+});

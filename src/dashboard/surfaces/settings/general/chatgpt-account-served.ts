@@ -67,6 +67,7 @@ export function problem(m: ServedAccount, state: "failed" | "refused" | "uncerta
   m.resource = { state, code, ...held };
   m.snapshot = { state: "unavailable", code, message: ERROR_CATALOG[code].text, ...held };
   if (account?.state === "signing-in") scheduleSignInExpiry(m, account.expiresAt, m.epoch);
+  if (account?.state === "connected" && !markConnectedExpired(m)) scheduleConnectedExpiry(m, account.expiresAt);
   notifyAccount(m);
 }
 
@@ -103,7 +104,9 @@ export function signingIn(m: ServedAccount, { attemptId, expiresAt, authorizatio
 export function accept(m: ServedAccount, account: ChatGptAccountState): void {
   m.expiry();
   if (account.state === "unavailable") {
-    problem(m, "failed", account.code, account);
+    const prior = "account" in m.resource ? m.resource.account : undefined;
+    const held = account.code === "CHATGPT_USAGE_UNAVAILABLE" && prior?.state === "expired" ? prior : account;
+    problem(m, "failed", account.code, held);
     return;
   }
   m.expiryRefreshOwed = false;
@@ -121,20 +124,27 @@ function scheduleConnectedExpiry(m: ServedAccount, expiresAt: string): void {
   }, msUntil(m, expiresAt));
 }
 
-function markConnectedExpired(m: ServedAccount): void {
-  const account = m.snapshot;
-  if (account.state !== "connected" || account.expiresAt === undefined || msUntil(m, account.expiresAt) !== 0) return;
+function markConnectedExpired(m: ServedAccount): boolean {
+  const { snapshot, resource } = m;
+  const account = snapshot.state === "unavailable" ? snapshot.account : snapshot;
+  if (account?.state !== "connected" || account.expiresAt === undefined || msUntil(m, account.expiresAt) !== 0) return false;
   const expired = { state: "expired" } as const;
   m.expiry();
-  m.snapshot = expired;
-  m.resource = { state: "loaded", account: expired };
-  m.expiryRefreshOwed = m.refreshing === undefined;
-  notifyAccount(m);
+  const refreshable = snapshot.state === "connected" || resource.state === "failed" && resource.code === "CHATGPT_USAGE_UNAVAILABLE";
+  if (refreshable) {
+    m.snapshot = expired;
+    m.resource = { state: "loaded", account: expired };
+    m.expiryRefreshOwed = m.refreshing === undefined;
+  } else if (snapshot.state === "unavailable" && "code" in resource) {
+    m.snapshot = { ...snapshot, account: expired };
+    m.resource = { ...resource, account: expired };
+  }
+  return true;
 }
 
 export function refreshExpiredAccount(m: ServedAccount): void {
   if (m.disposed) return;
-  markConnectedExpired(m);
+  if (markConnectedExpired(m)) notifyAccount(m);
   if (!m.expiryRefreshOwed || m.busy || m.refreshing !== undefined || !m.foreground || globalThis.document?.visibilityState === "hidden") return;
   m.expiryRefreshOwed = false;
   void m.refresh();

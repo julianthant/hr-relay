@@ -1,7 +1,7 @@
 // @vitest-environment jsdom
 import { chatGptStatusFixture } from "../../../support/helpers/chatgpt-status-fixture.js";
 import { createDashboardClient } from '../../../../src/dashboard/client/index.js';
-import { ChatGptAccountStateSchema } from '../../../../src/models/dashboard/chatgpt-account.js';
+import { ChatGptAccountStateSchema, ChatGptAccountStatusSchema } from '../../../../src/models/dashboard/chatgpt-account.js';
 import { ERROR_CATALOG } from '../../../../src/models/failures/error-catalog.js';
 import { ASSISTANT_MODEL_COMMAND, ASSISTANT_DEFAULT_EFFORT, type AssistantM1Request } from '../../../../src/models/dashboard/assistant.js';
 import { AssistantPanel as ShellAssistantPanel } from '../../../../src/dashboard/surfaces/shell/assistant-panel.js';
@@ -268,6 +268,69 @@ it('holds composing through the expiry check and shows only the accepted account
     assert.equal(current.canCompose, true); assert.equal(current.models === undefined, true); assert.equal(lists.length, 2);
     lists[1].resolve({ models: [{ slug: 'second-model', displayName: 'Second model' }] }); await account.settle();
     assert.deepEqual(current.models?.map(model => model.slug), ['second-model']);
+  } finally { account.port.dispose(); vi.useRealTimers(); }
+});
+it('holds expired Assistant access after a hidden usage failure until one visible check settles', async () => {
+  vi.useFakeTimers();
+  using visibility = vi.spyOn(document, 'visibilityState', 'get').mockReturnValue('visible');
+  let now = Date.parse('2026-10-12T12:59:59.000Z'), requests = 0, current!: ReturnType<typeof useAssistantController>;
+  const account = delayedAccount(() => now);
+  const connected = { state: 'connected', name: 'Synthetic', email: 'synthetic@example.com', planUsage: 'enabled', expiresAt: '2026-10-12T13:00:00.000Z' };
+  const client = resultClient({ async assistantRespond(): Promise<ScriptedReply> { requests++; return { state: 'answered', text: 'Unexpected' }; } });
+  function Harness({ panelOpen }: { panelOpen: boolean }) {
+    current = useAssistantController(client, 'profile', { shellMounted: false, panelOpen });
+    return null;
+  }
+  root = createRoot(document.body.appendChild(document.createElement('div')));
+  const render = (panelOpen: boolean) => act(async () => root?.render(
+    createElement(ChatGptAccountContext.Provider, { value: account.port, children: createElement(Harness, { panelOpen }) })));
+  try {
+    await render(true);
+    await account.settle();
+    assert.equal(account.checks.length, 1);
+    const observed = chatGptStatusFixture(connected);
+    account.checks[0].resolve(ChatGptAccountStatusSchema.parse({ ...observed,
+      connection: { ...observed.connection, state: 'refused', failureCode: 'CHATGPT_USAGE_UNAVAILABLE' } }));
+    await account.settle();
+    assert.equal(current.canCompose, true);
+    assert.equal(current.accountAction, 'retry');
+    assert.deepEqual(account.port.getResource(), { state: 'failed', code: 'CHATGPT_USAGE_UNAVAILABLE', account: connected });
+
+    await act(async () => {
+      visibility.mockReturnValue('hidden');
+      document.dispatchEvent(new Event('visibilitychange'));
+      now += 1_000;
+      await vi.advanceTimersByTimeAsync(1_000);
+    });
+    assert.deepEqual(account.port.getSnapshot(), { state: 'expired' });
+    assert.equal(current.canCompose, false);
+    assert.equal(account.checks.length, 1);
+    await render(false);
+    await act(async () => {
+      visibility.mockReturnValue('visible');
+      document.dispatchEvent(new Event('visibilitychange'));
+    });
+    assert.equal(account.checks.length, 1);
+
+    await render(true);
+    await account.settle();
+    assert.equal(account.checks.length, 2);
+    assert.equal(current.canCompose, false);
+    await act(async () => { current.onAction({ type: 'edit', value: 'Held while expired' }); current.onAction({ type: 'send' }); });
+    assert.equal(requests, 0);
+    await account.resolve(1, { state: 'unavailable', code: 'CHATGPT_USAGE_UNAVAILABLE', message: ERROR_CATALOG.CHATGPT_USAGE_UNAVAILABLE.text });
+    assert.deepEqual(account.port.getResource(), { state: 'failed', code: 'CHATGPT_USAGE_UNAVAILABLE', account: { state: 'expired' } });
+    assert.equal(current.canCompose, false);
+    assert.equal(current.accountAction, 'retry');
+    await act(async () => { document.dispatchEvent(new Event('visibilitychange')); });
+    assert.equal(account.checks.length, 2);
+    await act(async () => { current.accountRetry(); });
+    await account.settle();
+    assert.equal(account.checks.length, 3);
+    await account.resolve(2, { ...connected, expiresAt: '2026-10-12T14:00:00.000Z' });
+    assert.equal(current.canCompose, true);
+    assert.equal(current.state.draft, 'Held while expired');
+    assert.equal(requests, 0);
   } finally { account.port.dispose(); vi.useRealTimers(); }
 });
 it('holds composing through a Retry check and offers Retry again when that check fails', async () => {
