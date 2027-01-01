@@ -15,18 +15,30 @@ function bindingNames(name: ts.BindingName): string[] {
   return ts.isIdentifier(name) ? [name.text] : name.elements.flatMap(element => ts.isBindingElement(element) ? bindingNames(element.name) : []);
 }
 
-function visitSetInput(node: ts.Expression, owner: readonly string[], entries: ListEntries): void {
+function visitConditional(node: ts.ConditionalExpression, owner: readonly string[], entries: ListEntries,
+  visitArm: (node: ts.Expression, owner: readonly string[], entries: ListEntries) => void): void {
+  const condition = unwrapListInput(node.condition);
+  const guard = entries.print(condition);
+  visitList(condition, [...owner, "<condition>"], entries);
+  visitArm(node.whenTrue, [...owner, "<when " + guard + ">"], entries);
+  visitArm(node.whenFalse, [...owner, "<unless " + guard + ">"], entries);
+}
+
+function isSet(node: ts.Node): node is ts.NewExpression {
+  return ts.isNewExpression(node) && node.expression.getText() === "Set";
+}
+
+function visitIterableInput(node: ts.Expression, owner: readonly string[], entries: ListEntries): void {
   const input = unwrapListInput(node);
-  if (ts.isConditionalExpression(input)) {
-    const condition = unwrapListInput(input.condition);
-    const guard = entries.print(condition);
-    visitList(condition, [...owner, "<condition>"], entries);
-    visitSetInput(input.whenTrue, [...owner, "<when " + guard + ">"], entries);
-    visitSetInput(input.whenFalse, [...owner, "<unless " + guard + ">"], entries);
-  } else if (ts.isArrayLiteralExpression(input)) {
-    visitList(input, owner, entries);
-  } else {
-    entries.record(owner, input);
+  if (ts.isConditionalExpression(input)) return visitConditional(input, owner, entries, visitIterableInput);
+  if (ts.isArrayLiteralExpression(input) || isSet(input)) return visitList(input, owner, entries);
+  entries.record([...owner, "<iterable>"], input);
+}
+
+function visitArray(node: ts.ArrayLiteralExpression, owner: readonly string[], entries: ListEntries) {
+  for (const element of node.elements) {
+    if (ts.isSpreadElement(element)) visitIterableInput(element.expression, owner, entries);
+    else entries.record(owner, element);
   }
 }
 
@@ -44,12 +56,9 @@ function visitList(node: ts.Node, owner: readonly string[], entries: ListEntries
     if (ts.isComputedPropertyName(node.name)) visitList(node.name.expression, [...owner, "<computed name>"], entries);
     return visitList(node.initializer, [...owner, node.name.getText()], entries);
   }
-  if (ts.isArrayLiteralExpression(node)) {
-    for (const element of node.elements) entries.record(owner, element);
-    return;
-  }
-  if (ts.isNewExpression(node) && node.expression.getText() === "Set") {
-    for (const arg of node.arguments ?? []) visitSetInput(arg, owner, entries);
+  if (ts.isArrayLiteralExpression(node)) return visitArray(node, owner, entries);
+  if (isSet(node)) {
+    for (const arg of node.arguments ?? []) visitIterableInput(arg, owner, entries);
     return;
   }
   if (ts.isCallExpression(node) && unwrapListInput(node) === node) {
@@ -57,10 +66,7 @@ function visitList(node: ts.Node, owner: readonly string[], entries: ListEntries
     node.arguments.forEach((arg, index) => visitList(arg, [...owner, "<argument " + (index + 1) + ">"], entries));
     return;
   }
-  if (ts.isConditionalExpression(node)) {
-    [node.condition, node.whenTrue, node.whenFalse].forEach((arm, index) => visitList(arm, [...owner, "<branch " + index + ">"], entries));
-    return;
-  }
+  if (ts.isConditionalExpression(node)) return visitConditional(node, owner, entries, visitList);
   ts.forEachChild(node, child => visitList(child, owner, entries));
 }
 

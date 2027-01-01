@@ -67,22 +67,37 @@ function mergeTopic(readGit: typeof git, topic: string) {
   readGit([...identity(), "merge", "-q", "--no-ff", "--no-edit", topic]);
 }
 
+function conditionalLists(condition: string, spreadMembers: string) {
+  return [
+    "const array = " + condition + ' ? ["member"] : [];',
+    "const set = " + condition + ' ? new Set(["member"]) : new Set();',
+    "const spreadOwner = [...(" + condition + ' ? ["member"] : [])];',
+    "const spread = [...(flag ? " + spreadMembers + " : [])];",
+    "const setSpread = new Set([...(flag ? " + spreadMembers + " : [])]);",
+  ].join("\n");
+}
+
 export function listDelta(landing: boolean, ruling: string) {
   return withRepository(({ write, commit, readGit, read }) => {
     const path = helpers + "sample.ts";
-    const ledger = helpers + "exception-rulings.json";
+    const ledger = helpers + "exception-rulings.json", conditional = helpers + "conditional.ts";
     const permit = { path, key: ["list", "list", '"new"'], count: 1, ruling };
     const earlier = { ...permit, key: ["list", "list", '"old"'], ruling: ruling + "1" };
     const added = { ...permit, path: helpers + "added.ts", ruling: ruling + "3",
       key: ["list", "<binding defaults>", "exemptions", "<default>", '"fresh"'] };
+    const conditions = ["array", "set", "spreadOwner"].map(owner => ({ ...permit, path: conditional,
+      key: ["list", owner, "<when external>", '"member"'], ruling: ruling + "4" }));
     write(ledger, JSON.stringify([earlier]));
     write(path, 'const list = new Set(["old", "keep"]);');
+    write(conditional, conditionalLists("internal", '["drop", "keep"]'));
     commit();
     readGit(["update-ref", "refs/remotes/origin/development", "HEAD"]);
     readGit(["checkout", "-qb", "topic-add"]);
     write(path, 'const list = new Set(["keep", "new"]);');
     write(added.path, 'export const { exemptions = ["fresh"] } = options;');
-    write(ledger, JSON.stringify([earlier, permit, added]));
+    write(conditional, conditionalLists("external", '["keep"]'));
+    const priorDecisions = [earlier, ...conditions];
+    write(ledger, JSON.stringify([...priorDecisions, permit, added]));
     commit();
     if (landing) {
       readGit(["checkout", "-q", "development"]);
@@ -93,18 +108,20 @@ export function listDelta(landing: boolean, ruling: string) {
     const audit = (rows?: typeof permit[]) => exceptionDelta(developmentRatchetBase(readGit),
       file => rows !== undefined && file === ledger ? JSON.stringify(rows) : read(file), readGit);
     const accepted = audit();
-    const addedMissing = audit([earlier, permit]);
-    const missing = audit([earlier, added]);
-    const wrong = audit([earlier, added, { ...permit, count: 2 }]);
-    const reused = audit([earlier, added, { ...permit, ruling: earlier.ruling }]);
-    const duplicate = audit([earlier, added, permit, permit]);
+    const conditionMissing = audit([earlier, permit, added]);
+    const addedMissing = audit([...priorDecisions, permit]);
+    const missing = audit([...priorDecisions, added]);
+    const wrong = audit([...priorDecisions, added, { ...permit, count: 2 }]);
+    const reused = audit([...priorDecisions, added, { ...permit, ruling: earlier.ruling }]);
+    const duplicate = audit([...priorDecisions, added, permit, permit]);
     if (landing) readGit(["checkout", "-qb", "topic-remove"]);
-    readGit(["rm", "-q", added.path]);
+    readGit(["rm", "-q", added.path, conditional]);
     write(path, 'const list = new Set(["keep"]);');
     write(ledger, JSON.stringify([]));
     commit();
     if (landing) mergeTopic(readGit, "topic-remove");
-    return { accepted, addedMissing, missing, wrong, reused, duplicate, removal: audit(), unused: audit([{ ...permit, ruling: ruling + "2" }]) };
+    return { accepted, conditionMissing, addedMissing, missing, wrong, reused, duplicate, removal: audit(),
+      unused: audit([{ ...permit, ruling: ruling + "2" }]) };
   });
 }
 
@@ -124,4 +141,8 @@ export function catchTransfer(kind: string, original: string) {
     delta.push({ path: "old.ts", before: original, after: "" });
     return auditCatchGrowth(helpers + "reviewed-catch-defaults.ts", { before, after: register(owners), delta }, []);
   };
+}
+
+export function sqlSource(tables: Record<string, number>) {
+  return JSON.stringify({ "src/backend/storage/sqlite/authority-inspection.ts": { reason: "Inspection", tables } });
 }
