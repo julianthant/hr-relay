@@ -29,6 +29,7 @@ export interface ActivityReportWiring {
 export type ActivityReportHook = (...inputs: Parameters<typeof useActivityWiring>) => ActivityReportWiring;
 
 function currentBrowse(wire: ActivityReportWiring) {
+  if (wire.screenData && wire.screenData.state !== "loaded") return null;
   return wire.browse ?? (wire.authoritativeBrowse ? null : undefined);
 }
 

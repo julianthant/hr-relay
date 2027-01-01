@@ -129,13 +129,16 @@ function useBrowseView(range: ActivityRange, view: ActivityBrowseState, browse: 
   return { current, retain, invalidBrowse, pending, completed, blocked: base.state !== "loaded" || pending || invalidBrowse || cachedBrowse.state === "failed" };
 }
 function usePairHistory(range: ActivityRange, completed: Completed | undefined, browse: ActivityBrowse | null, sources: WorkflowSourcePolicy) {
+  const [shown, setShown] = useState<Completed["browse"]>();
+  if (completed && shown !== completed.browse) setShown(completed.browse);
   const pairScope = canonicalJsonStringify([browse?.metric ?? null, browse?.workflow ?? null, browse?.run ?? null, sources]);
   const { resource: pairResource, read: pair } = useActivityRead<Completed>(range.request.client, `activity-pair:${range.request.from}:${range.request.to}:${pairScope}`, "retain");
   useEffect(() => {
     const held = pairResource.snapshot().value;
     if (completed !== undefined && (held?.selection !== completed.selection || held.browse !== completed.browse)) pairResource.accept(completed);
   }, [completed, pairResource]);
-  return range.request.enabled && pair.value?.resource === range.resource ? pair.value : undefined;
+  const pairForRange = range.request.enabled && pair.value?.resource === range.resource ? pair.value : undefined;
+  return { pairForRange, shown };
 }
 function useActivityExport(range: ActivityRange, blocked: boolean) {
   const { request, request: { client }, resource, selection } = range;
@@ -177,14 +180,17 @@ export function useActivityWiring(client: ActivityClient | undefined, range: Act
   const second = useActivityRange(client, slots.second);
   const reads = [first, second];
   const activityRange = reads[slots.primary];
-  const workflows = useReportData(reads[slots.workflows]);
+  const workflows = useReportData(reads[slots.workflows], undefined, browse === null);
   const assistant = useAssistantUsage(client, secondary?.assistant, reads[slots.assistant]);
   const view = useActivityBrowse(activityRange, browse, sources, attempt);
   const state = useBrowseView(activityRange, view, browse);
-  const pairHistory = usePairHistory(activityRange, state.completed, browse, sources);
-  const history = !state.invalidBrowse && !view.loaded ? pairHistory : undefined;
+  const { pairForRange, shown } = usePairHistory(activityRange, state.completed, browse, sources);
+  const history = !state.invalidBrowse && !view.loaded ? pairForRange : undefined;
+  const hidden = history !== undefined && history.browse !== shown;
   const exportCsv = useActivityExport(activityRange, state.blocked);
-  const report = useReportData(activityRange, history?.selection, browse === null);
-  return { ...report, workflows: { ...workflows, data: workflows.screenData }, assistant, browse: browseData(view, state, history), authoritativeBrowse: true, pending: state.pending,
+  const report = useReportData(activityRange, history?.selection, browse === null, hidden);
+  const screenData = hidden && view.currentFailure?.state === "unavailable" ? view.currentFailure : report.screenData;
+  return { ...report, screenData, workflows: { ...workflows, data: workflows.screenData }, assistant,
+    browse: browseData(view, state, history), authoritativeBrowse: true, pending: state.pending,
     exportReady: !state.blocked && enabled, notice: activityNotice(activityRange, view, state, history), exportCsv };
 }

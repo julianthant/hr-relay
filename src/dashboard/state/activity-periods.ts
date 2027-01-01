@@ -131,7 +131,7 @@ function canHold(range: ActivityRange, owner?: ActivityRange["owner"]) {
   return range.request.enabled && !range.refusal && owner?.every((part, index) => part === range.owner[index]);
 }
 
-export function useReportData(range: ActivityRange, history?: ActivityPopulationSelection, summary = true) {
+export function useReportData(range: ActivityRange, history?: ActivityPopulationSelection, summary = true, hideHistory = false) {
   const [last, setLast] = useState<{ owner: ActivityRange["owner"]; selection: ActivityPopulationSelection }>();
   const current = history ?? range.selection;
   const held = summary && canHold(range, last?.owner) ? last : undefined;
@@ -141,7 +141,7 @@ export function useReportData(range: ActivityRange, history?: ActivityPopulation
   const displayed = current ?? held?.selection;
   const projected = useMemo(() => displayed && projectActivityPopulation(displayed), [displayed]);
   const data = activityData(range, projected, summary);
-  const screenData = range.withheld ? activityData(range, undefined, summary) : data;
+  const screenData = range.withheld || hideHistory ? activityData(range, undefined, summary) : data;
   return { data, screenData, owner: range.resource, reading: populationReading(range), blocked: range.base.state !== "loaded" };
 }
 function activityData(range: ActivityRange, projected: ReturnType<typeof projectActivityPopulation> | undefined, summary: boolean): ActivityViewState {

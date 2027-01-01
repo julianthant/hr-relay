@@ -224,7 +224,7 @@ it.each(["pending", "failed"] as const)("holds only the default dates while the 
   }
 }, 180_000);
 
-async function routedAnalytics(view: ViewRoute, refuseMonth = false, initialCheck?: "pending" | "failed", pending?: () => Promise<Response | void>) {
+async function routedAnalytics(view: ViewRoute, refuseMonth = false, initialCheck?: "pending" | "failed", pending?: (pathname: string) => Promise<Response | void>) {
   const relay = await world.open(undefined, "2026-03-10T06:59:00.000Z");
   const reads: string[] = [];
   const client = createDashboardClient({ baseUrl: relay.origin, fetchImpl: async (url, init) => {
@@ -233,7 +233,7 @@ async function routedAnalytics(view: ViewRoute, refuseMonth = false, initialChec
       const from = searchParams.get("from");
       reads.push([pathname.split("/").at(-1), from, searchParams.get("to")].join(" "));
       if (pending && reads.length > 1) {
-        const response = await pending();
+        const response = await pending(pathname);
         if (response) return response;
       }
       if (refuseMonth && from === "2026-02-08") {
@@ -442,6 +442,45 @@ it("hides a cancelled reset on reopen through refusal until a new read confirms 
     await act(async () => retry.click());
     await relay.waitFor(loaded, "confirmed week");
     assert.deepEqual(reads, [weekRead, weekRead, weekRead, weekRead]);
+    assert.equal(relay.stored.writeIntents(), 0);
+  } finally {
+    release.resolve();
+    await screen.dispose();
+  }
+}, 180_000);
+
+it("keeps a previous drilldown hidden until its replacement rows arrive after reopening", async () => {
+  const release = Promise.withResolvers<void>();
+  const empty = "No matching runs in this period";
+  const frames: string[] = [];
+  let selections = 0;
+  try {
+    const { relay, reads, client, mount } = await routedAnalytics({
+      activityOrigin: { section: "Runs", period: "2026-03-03..2026-03-09" }, activityBrowse: { metric: "completed", page: 0 },
+    }, false, undefined, async pathname => {
+      if (!pathname.endsWith("/selected")) return;
+      selections++;
+      if (selections > 1) await release.promise;
+    });
+    const rows = () => document.querySelector('[aria-label="Analytics runs"]')?.textContent?.includes(empty) || undefined;
+    await relay.waitFor(rows, "the original empty drilldown");
+    await screen.dispose();
+    await act(async () => changeRunData(client, "2026-03-09"));
+    const capture = () => {
+      frames.push(document.body.textContent ?? "");
+    };
+    await mount(capture);
+    await relay.waitFor(() => selections === 2 || undefined, "the new population awaiting rows");
+    assert.ok(!rows());
+    await screen.dispose();
+    await mount(capture);
+    await relay.waitFor(() => selections === 3 || undefined, "the reopened population awaiting rows");
+    assert.ok(frames.length);
+    for (const frame of frames) assert.ok(!frame.includes(empty));
+    assert.ok(!rows());
+    release.resolve();
+    await relay.waitFor(rows, "the confirmed replacement rows");
+    assert.deepEqual(reads.filter(read => read.startsWith("population ")), [weekRead, weekRead]);
     assert.equal(relay.stored.writeIntents(), 0);
   } finally {
     release.resolve();
