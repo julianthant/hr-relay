@@ -58,8 +58,7 @@ function findInterrupt(connection: JournalConnection, operation: "pause" | "resu
   if (row === undefined) return undefined;
   const audit = auditOfCommand(connection, lifecycleCommandFromRow(row));
   if (audit !== undefined && rows[1] !== undefined) assertInterruptUnambiguous(connection, audit, rows[1]);
-  if (audit === undefined || z.object({ outcome_json: z.string() }).parse(row).outcome_json !== canonicalJsonStringify(audit))
-    throw new RunInterruptAuditProofError(id, operation);
+  if (audit === undefined || !matchesStoredLifecycleOutcome(row, audit)) throw new RunInterruptAuditProofError(id, operation);
   return audit;
 }
 function findContinuationIssue(connection: JournalConnection, runId: string, appliedVersion?: number) {
@@ -75,7 +74,8 @@ function findContinuationIssue(connection: JournalConnection, runId: string, app
       && (version === null || entry.version === version)).sort(lifecycleVersionOrder)[0]?.row;
   if (row === undefined) return undefined;
   const command = lifecycleCommandFromRow(row), audit = auditOfCommand(connection, command);
-  if (audit === undefined && command.operation === "resume") throw new RunInterruptAuditProofError(CanonicalPauseRequestSchema.parse(command.request).runId, "resume");
+  if (command.operation === "resume" && (audit === undefined || !matchesStoredLifecycleOutcome(row, audit)))
+    throw new RunInterruptAuditProofError(CanonicalPauseRequestSchema.parse(command.request).runId, "resume");
   if (audit === undefined) throw new Error("run-continuation-issue-unavailable");
   return audit;
 }
