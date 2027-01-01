@@ -5,7 +5,7 @@ import { it, vi } from "vitest";
 import { createDashboardClient } from "../../../../../src/dashboard/client/index.js";
 import type { ChatGptAccountQueries } from "../../../../../src/dashboard/client/queries/chatgpt-account-queries.js";
 import { createServedChatGptAccountPort, type ChatGptAccountPort } from "../../../../../src/dashboard/surfaces/settings/general/chatgpt-account-model.js";
-import { ChatGptAccountStateSchema, ChatGptSignInStartSchema, type ChatGptSignInCompletion } from "../../../../../src/models/dashboard/chatgpt-account.js";
+import { ChatGptAccountStateSchema, ChatGptAccountStatusSchema, ChatGptSignInStartSchema, type ChatGptSignInCompletion } from "../../../../../src/models/dashboard/chatgpt-account.js";
 import { ERROR_CATALOG } from "../../../../../src/models/failures/error-catalog.js";
 import { account, attemptId, started, setup } from "./chatgpt-account-model.served-fixture.js";
 
@@ -365,29 +365,30 @@ it("keeps an uncertain sign-in held through the known session deadline", async (
 
 it.each(["CHATGPT_USAGE_UNAVAILABLE", "CHATGPT_AUTH_UNAVAILABLE"] as const)(
   "keeps the cold status deadline when the first guarded check returns %s", async code => {
-  vi.useFakeTimers();
-  using visibility = vi.spyOn(document, "visibilityState", "get").mockReturnValue("hidden");
-  let checks = 0;
-  const f = setup({ chatGptAccount: async () => chatGptStatusFixture(account), checkChatGptAccount: async () =>
-    chatGptStatusFixture(++checks === 1
-      ? { state: "unavailable", code, message: ERROR_CATALOG[code].text }
-      : { ...account, expiresAt: "2026-10-12T14:00:00.000Z" }) });
-  const port: ChatGptAccountPort = f.port;
-  const stop = (port.subscribeForeground ?? port.subscribe)(() => undefined);
-  try {
-    await f.port.refresh();
-    assert.deepEqual(f.port.getResource(), { state: "failed", code, account });
-    await vi.advanceTimersByTimeAsync(3_600_000);
-    assert.deepEqual(f.port.getSnapshot(), { state: "expired" });
-    assert.equal(checks, 1);
-    visibility.mockReturnValue("visible");
-    document.dispatchEvent(new Event("visibilitychange"));
-    await vi.advanceTimersByTimeAsync(0);
-    assert.equal(checks, 2);
-    assert.deepEqual(f.port.getSnapshot(), { ...account, expiresAt: "2026-10-12T14:00:00.000Z" });
-  } finally {
-    stop();
-    f.port.dispose();
-    vi.useRealTimers();
-  }
-});
+    vi.useFakeTimers();
+    using visibility = vi.spyOn(document, "visibilityState", "get").mockReturnValue("hidden");
+    let checks = 0;
+    const refused = chatGptStatusFixture({ state: "unavailable", code, message: ERROR_CATALOG[code].text });
+    const status = ChatGptAccountStatusSchema.parse({ ...refused, connection: { ...refused.connection, failureCode: code } });
+    const f = setup({ chatGptAccount: async () => chatGptStatusFixture(account), checkChatGptAccount: async () =>
+      ++checks === 1 ? status : chatGptStatusFixture({ ...account, expiresAt: "2026-10-12T14:00:00.000Z" }) });
+    const port: ChatGptAccountPort = f.port;
+    const stop = (port.subscribeForeground ?? port.subscribe)(() => undefined);
+    try {
+      await f.port.refresh();
+      assert.deepEqual(f.port.getResource(), { state: "failed", code, account });
+      await vi.advanceTimersByTimeAsync(3_600_000);
+      assert.deepEqual(f.port.getSnapshot(), { state: "expired" });
+      assert.equal(checks, 1);
+      visibility.mockReturnValue("visible");
+      document.dispatchEvent(new Event("visibilitychange"));
+      await vi.advanceTimersByTimeAsync(0);
+      assert.equal(checks, 2);
+      assert.deepEqual(f.port.getSnapshot(), { ...account, expiresAt: "2026-10-12T14:00:00.000Z" });
+    } finally {
+      stop();
+      f.port.dispose();
+      vi.useRealTimers();
+    }
+  },
+);

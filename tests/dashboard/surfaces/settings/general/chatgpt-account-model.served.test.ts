@@ -5,7 +5,7 @@ import { it, vi } from "vitest";
 import { createDashboardClient } from "../../../../../src/dashboard/client/index.js";
 import type { ChatGptAccountQueries } from "../../../../../src/dashboard/client/queries/chatgpt-account-queries.js";
 import { createServedChatGptAccountPort, type ChatGptAccountPort } from "../../../../../src/dashboard/surfaces/settings/general/chatgpt-account-model.js";
-import { type AssistantAccessView, type ChatGptAccountView, type ChatGptSignInCompletion } from "../../../../../src/models/dashboard/chatgpt-account.js";
+import { ChatGptAccountStatusSchema, type AssistantAccessView, type ChatGptAccountView, type ChatGptSignInCompletion } from "../../../../../src/models/dashboard/chatgpt-account.js";
 import { ERROR_CATALOG } from "../../../../../src/models/failures/error-catalog.js";
 import { account, attemptId, started, setup } from "./chatgpt-account-model.served-fixture.js";
 
@@ -343,7 +343,10 @@ it.each([
   const stop = (port.subscribeForeground ?? port.subscribe)(() => undefined);
   const fail = () => {
     if (failure === undefined) held.reject(new Error("Synthetic status rejection"));
-    else held.resolve(chatGptStatusFixture({ state: "unavailable", code: failure, message: ERROR_CATALOG[failure].text }));
+    else {
+      const unavailable = chatGptStatusFixture({ state: "unavailable", code: failure, message: ERROR_CATALOG[failure].text });
+      held.resolve(ChatGptAccountStatusSchema.parse({ ...unavailable, connection: { ...unavailable.connection, failureCode: failure } }));
+    }
   };
   try {
     await f.port.refresh();

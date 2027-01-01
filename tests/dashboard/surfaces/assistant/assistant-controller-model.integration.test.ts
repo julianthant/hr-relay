@@ -271,7 +271,7 @@ it('holds composing through the expiry check and shows only the accepted account
     assert.deepEqual(current.models?.map(model => model.slug), ['second-model']);
   } finally { account.port.dispose(); vi.useRealTimers(); }
 });
-it('holds expired Assistant access after a hidden usage failure until one visible check settles', async () => {
+it.each(['CHATGPT_USAGE_UNAVAILABLE', 'CHATGPT_AUTH_UNAVAILABLE'] as const)('holds expired Assistant access after a hidden usage failure and %s', async recoveryCode => {
   vi.useFakeTimers();
   using visibility = vi.spyOn(document, 'visibilityState', 'get').mockReturnValue('visible');
   let now = Date.parse('2026-10-12T12:59:59.000Z'), requests = 0, current!: ReturnType<typeof useAssistantController>;
@@ -322,8 +322,11 @@ it('holds expired Assistant access after a hidden usage failure until one visibl
     assert.equal(current.canCompose, false);
     assert.equal(account.checks.length, 2);
     assert.equal(replySignal.aborted, false);
-    await act(async () => { reply.resolve({ state: 'answered', text: 'Delivered after expiry' }); });
-    assert.equal(current.state.messages.at(-1)?.text, 'Delivered after expiry');
+    const deliverReply = async () => {
+      await act(async () => { reply.resolve({ state: 'answered', text: 'Delivered after expiry' }); });
+      assert.equal(current.state.messages.at(-1)?.text, 'Delivered after expiry');
+    };
+    if (recoveryCode === 'CHATGPT_USAGE_UNAVAILABLE') await deliverReply();
     await render(false);
     await act(async () => {
       visibility.mockReturnValue('visible');
@@ -337,10 +340,16 @@ it('holds expired Assistant access after a hidden usage failure until one visibl
     assert.equal(current.canCompose, false);
     await act(async () => { current.onAction({ type: 'edit', value: 'Held while expired' }); current.onAction({ type: 'send' }); });
     assert.equal(requests, 1);
-    await account.resolve(2, unread);
-    assert.deepEqual(account.port.getResource(), { state: 'failed', code: 'CHATGPT_USAGE_UNAVAILABLE', account: { state: 'expired' } });
+    const recovery = chatGptStatusFixture({ state: 'unavailable', code: recoveryCode, message: ERROR_CATALOG[recoveryCode].text });
+    await account.resolveStatus(2, ChatGptAccountStatusSchema.parse({ ...recovery,
+      connection: { ...recovery.connection, state: 'refused', failureCode: recoveryCode } }));
+    assert.deepEqual(account.port.getResource(), { state: 'failed', code: recoveryCode, account: { state: 'expired' } });
     assert.equal(current.canCompose, false);
     assert.equal(current.accountAction, 'retry');
+    if (recoveryCode === 'CHATGPT_AUTH_UNAVAILABLE') {
+      assert.equal(replySignal.aborted, false);
+      await deliverReply();
+    }
     await act(async () => { document.dispatchEvent(new Event('visibilitychange')); });
     assert.equal(account.checks.length, 3);
     await act(async () => { current.accountRetry(); });
@@ -556,19 +565,7 @@ it('retires an admitted reply when renewal replaces the served Assistant authori
     assert.equal(replySignal.aborted, false);
     assert.equal(current.canCompose, false);
 
-    const failure = 'CHATGPT_AUTH_UNAVAILABLE';
-    const unavailable = chatGptStatusFixture({ state: 'unavailable', code: failure, message: ERROR_CATALOG[failure].text });
-    await account.resolveStatus(1, ChatGptAccountStatusSchema.parse({ ...unavailable,
-      connection: { ...unavailable.connection, state: 'refused', failureCode: failure } }));
-    assert.equal(current.canCompose, false);
-    assert.equal(current.accountAction, 'retry');
-    assert.equal(replySignal.aborted, false);
-    assert.deepEqual(account.port.getResource(), { state: 'failed', code: failure, account: { state: 'expired' } });
-
-    await act(async () => { current.accountRetry(); });
-    await account.settle();
-    assert.equal(account.checks.length, 3);
-    await account.resolve(2, { ...connected, expiresAt: '2026-10-12T14:00:00.000Z' });
+    await account.resolve(1, { ...connected, expiresAt: '2026-10-12T14:00:00.000Z' });
     assert.equal(current.canCompose, true);
     assert.equal(replySignal.aborted, true);
     await act(async () => { reply.resolve({ state: 'answered', text: 'Late old-grant reply' }); });
