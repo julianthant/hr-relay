@@ -327,3 +327,31 @@ it('keeps the selected preview while Start joins for workbook compatibility', ()
     await vi.waitFor(() => assert.match(preview(host)?.textContent ?? '', /First sample row/u));
     assert.equal(sent.filter(request => request.path === path).length, 1);
   }));
+
+it('keeps the reopened Search retry when Settings remounts and cancels its own reads', () =>
+  withSpreadsheetView(async ({ host, sent, mount, show, hold }) => {
+    await show('visible');
+    const unavailable = hold(CATALOG, true);
+    await mount(true, true);
+    unavailable.detach();
+    await unavailable.release();
+    await vi.waitFor(() => {
+      assert.ok(button(host, 'Retry'));
+      assert.match(palette(host), /unavailable/iu);
+    });
+    await mount(false);
+    const retry = hold(CATALOG);
+    await mount(false, true);
+    const request = sent.at(-1);
+    assert.equal(request?.path, CATALOG);
+    await mount(true, true);
+    assert.equal(sent.filter(entry => entry.path === CATALOG).length, 2);
+    await show('hidden');
+    await mount(false, true);
+    assert.equal(request?.signal?.aborted, false);
+    retry.detach();
+    await retry.release();
+    await vi.waitFor(() => assert.match(palette(host), /First fixture\.xlsx/u));
+    assert.deepEqual(retry.served, [request]);
+    assert.equal(sent.filter(entry => entry.path === CATALOG).length, 2);
+  }));
