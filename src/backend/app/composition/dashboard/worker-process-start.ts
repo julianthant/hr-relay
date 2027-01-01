@@ -83,8 +83,8 @@ export function trackWorkerStarts(pool: WorkerPool) {
       return { reason, failed: cause === failed?.reason ? failed : { status: "rejected" as const, reason: new WorkerPoolError("WORKER_EXITED", { cause }) } };
     } finally { observers.delete(observer); }
   }
-  function custodySettled(workflowId: string) {
-    return startsFor(workflowId).length === 0 && pool.snapshot().every(view => view.member.workflowId !== workflowId
+  function custodySettled(workflowId: string, signal: AbortSignal, deferred: boolean) {
+    return !signal.aborted && !deferred && startsFor(workflowId).length === 0 && pool.snapshot().every(view => view.member.workflowId !== workflowId
       || view.state === "exited" && view.exit?.settlement === "settled"
         && (view.exit.outcome !== "stopped" || view.exit.reason === "fault"));
   }

@@ -60,6 +60,15 @@ const RunRecordBaseSchema = z.strictObject({
   updatedAt: IsoInstantSchema,
 });
 type RefinedRunRecord = Omit<z.infer<typeof RunRecordShapeSchema>, "envelope"> & { envelope: { enqueuedAt: string } };
+function refineLaunchFailure(record: RefinedRunRecord, context: z.RefinementCtx): void {
+  if (record.lifecycle.state === "terminal" && record.lifecycle.launchFailure !== undefined
+    && (record.version <= record.lifecycle.launchFailure.queuedVersion || record.claimGeneration !== 0
+      || record.pause !== undefined || record.cancelRequested !== undefined || record.delegationRefresh !== undefined
+      || (record.version === 2 && record.updatedAt !== record.lifecycle.endedAt))) {
+    context.addIssue({ code: "custom", path: ["lifecycle", "launchFailure"], message: "failed launch must bind an unclaimed attempt" });
+  }
+}
+
 function refineRunRecord(record: RefinedRunRecord, context: z.RefinementCtx): void {
   if (Date.parse(record.updatedAt) < Date.parse(record.createdAt)) {
     context.addIssue({ code: "custom", path: ["updatedAt"], message: "run record updatedAt precedes createdAt" });
@@ -72,12 +81,7 @@ function refineRunRecord(record: RefinedRunRecord, context: z.RefinementCtx): vo
     });
   }
   refineRunCompletion(record, context);
-  if (record.lifecycle.state === "terminal" && record.lifecycle.launchFailure !== undefined
-    && (record.version <= record.lifecycle.launchFailure.queuedVersion || record.claimGeneration !== 0
-      || record.pause !== undefined || record.cancelRequested !== undefined || record.delegationRefresh !== undefined
-      || (record.version === 2 && record.updatedAt !== record.lifecycle.endedAt))) {
-    context.addIssue({ code: "custom", path: ["lifecycle", "launchFailure"], message: "failed launch must bind an unclaimed attempt" });
-  }
+  refineLaunchFailure(record, context);
   if (!isClaimedRunState(record.lifecycle.state) || !("heartbeatAt" in record.lifecycle)) return;
   if (record.claimGeneration === 0) {
     context.addIssue({

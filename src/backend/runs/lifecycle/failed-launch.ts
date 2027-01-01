@@ -10,6 +10,7 @@ import type { AuthorityRepositories } from "../../storage/sqlite/authority-repos
 import { launchFailureTransition } from "../../storage/sqlite/launch-failure-transition.js";
 import { commandAudit, createdByStart } from "../commands/command-replay.js";
 import type { SubmittedStart } from "../commands/run-worker-capacity.js";
+import { reviewedRunSettingsCurrent } from "../settings/run-settings.js";
 import { journalRun } from "./run-lifecycle-outcome.js";
 import type { RunRecordOperationPort } from "./run-record-service.js";
 
@@ -86,10 +87,10 @@ function launchEvidence(repositories: AuthorityRepositories, run: RunRecord) {
 }
 
 export function failedLaunchRetryAvailable(repositories: AuthorityRepositories, run: RunRecord, descriptor: AnyWorkflowDescriptor | undefined) {
-  const { runId, workflow, itemId, contractFingerprint, descriptorVersion, configFingerprint } = run.envelope;
+  const { runId, workflow, itemId, contractFingerprint, descriptorVersion } = run.envelope;
   return descriptor?.id === workflow && descriptor.version === descriptorVersion && descriptor.contractFingerprint === contractFingerprint
     && descriptor.actions.enabled.includes("retry") && repositories.runs.admission().state === "open" && launchEvidence(repositories, run)
-    && repositories.runtimeConfig.get()?.configFingerprint === configFingerprint
+    && reviewedRunSettingsCurrent(repositories, run.envelope)
     && repositories.writeIntents.listByRun(runId).length === 0 && repositories.writeIntents.listAttemptingByItem({ workflowId: workflow, itemId }).length === 0
     && !repositories.runs.listByItem({ workflow, itemId }).some(other => other.envelope.retryOf === runId || other.lifecycle.state !== "terminal");
 }

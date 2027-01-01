@@ -144,12 +144,17 @@ function describe(command: ServedCommand, facts: QueueRowActionFacts): unknown {
 const SERVED_ORDER: readonly ServedCommand[] = ["bump", "cancel", "rename", "delete"];
 
 
-function retryActions(policy: WorkflowActionPolicy, facts: QueueRowActionFacts) {
-  if (facts.unresolvedWrite === true) return [];
-  if (facts.launchRetry && facts.status === "interrupted" && !facts.isChild && !facts.damaged && !facts.writeInFlight && policyEnables(policy, "retry", facts)) {
+function launchRetryActions(policy: WorkflowActionPolicy, facts: QueueRowActionFacts) {
+  if (facts.status === "interrupted" && !facts.isChild && !facts.damaged && !facts.writeInFlight && policyEnables(policy, "retry", facts)) {
     return [ActionDescriptorWireSchema.parse({ key: "retry-launch", label: "Retry", kind: "command", command: "retry",
       expectedVersion: facts.rowRevision, intent: "primary", icon: "retry", placement: ["footer", "menu"] })];
   }
+  return [];
+}
+
+function retryActions(policy: WorkflowActionPolicy, facts: QueueRowActionFacts) {
+  if (facts.unresolvedWrite === true) return [];
+  if (facts.launchRetry) return launchRetryActions(policy, facts);
   const memberRetry = facts.aggregateMemberRetryAvailable === true && facts.status === "failed" && facts.isChild && !facts.parkedWrite
     && policyEnables(policy, "retry", facts)
     ? [ActionDescriptorWireSchema.parse({ key: "retry-member", label: "Retry failed member", kind: "command", command: "retry",
