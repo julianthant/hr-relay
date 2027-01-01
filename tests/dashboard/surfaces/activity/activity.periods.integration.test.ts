@@ -109,7 +109,7 @@ it("exports all Runs while a filtered workflow opens its own month and returns t
   const runId = await relay.start("person-lookup", { mode: "search", crmCheck: true, keepNonHdh: false, includeCrmDates: true, emplId: EXECUTOR_EID });
   await relay.ends(runId, "done");
   const exports: string[] = [];
-  const selections: string[] = [];
+  const selections: { from: string; browse: unknown }[] = [];
   const refresh = Promise.withResolvers<void>();
   const refreshing: string[] = [];
   let resetting = false;
@@ -124,8 +124,7 @@ it("exports all Runs while a filtered workflow opens its own month and returns t
       const body = init?.body;
       assert.ok(typeof body === "string", "Expected a JSON string for the selected population");
       const input = ActivityPopulationSelectedRequestSchema.parse(JSON.parse(body));
-      assert.deepEqual(input.browse, { workflow: "person-lookup", metric: "completed", page: 0 });
-      selections.push(input.from);
+      selections.push({ from: input.from, browse: input.browse });
     }
     const headers = new Headers(init?.headers);
     headers.set("origin", relay.origin);
@@ -190,15 +189,18 @@ it("exports all Runs while a filtered workflow opens its own month and returns t
     assert.ok(open);
     await act(async () => open.click());
     await relay.waitFor(() => document.querySelector('[aria-label="Analytics runs"] tbody tr'), "matching runs");
-    assert.deepEqual(selections, [shiftDate(today, -29)]);
+    const from = shiftDate(today, -29);
+    const browse = { workflow: "person-lookup", metric: "completed", page: 0 };
+    assert.deepEqual(selections, [{ from, browse }]);
     const period = () => section("Analytics report").querySelector("[data-analytics-period]")?.textContent;
     assert.equal(period(), monthLabel);
     const run = document.querySelector<HTMLAnchorElement>('a[aria-label^="Open run for"]');
     assert.ok(run);
-    await act(async () => run.click());
+    await act(async () => run.dispatchEvent(new MouseEvent("click", { bubbles: true, cancelable: true })));
     await relay.waitFor(() => document.querySelector('[aria-label="Selected run logs"]'), "run detail");
     assert.equal(period(), monthLabel);
-    const list = buttonsIn(document).find(button => button.textContent?.includes("Person Lookup"));
+    assert.deepEqual(selections, [{ from, browse }, { from, browse: { ...browse, run: runId } }]);
+    const list = buttonsIn(section("Analytics report")).find(button => button.textContent === "Person Lookup · done runs");
     assert.ok(list);
     await act(async () => list.click());
     await relay.waitFor(() => document.querySelector('[aria-label="Analytics runs"] tbody tr'), "restored runs");
