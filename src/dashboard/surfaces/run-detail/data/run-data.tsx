@@ -6,8 +6,9 @@ import { DashboardClientContext } from "../../../state/client-context-model.js";
 import { FieldRow, FieldRows } from "../../shared/steps/field-row.js";
 import { PageCard } from "../../shared/steps/page-card.js";
 import type { LogStep } from "../logs/log-feed-model.js";
+import { CaptureNamesContext } from "../logs/log-capture-viewer-model.js";
 import { LogScreenshots } from "../logs/log-screenshots.js";
-import { submitPresentation } from "../logs/log-screenshots-model.js";
+import { captureNames, submitPresentation } from "../logs/log-screenshots-model.js";
 import { RosterRows } from "../logs/pick-table.js";
 import { emptyDataTitle, runDataGroups, type RunDataGroup, type RunDataMemory, type RunSummary } from "./run-data-model.js";
 
@@ -34,13 +35,14 @@ type RunDataProps = Readonly<{ steps: readonly LogStep[]; covered: boolean; summ
 
 export function RunData({ steps, covered, summary, memory }: RunDataProps) {
   const groups = useMemo(() => runDataGroups(steps), [steps]);
+  const names = useMemo(() => captureNames(groups.map(({ screenshots }) => screenshots)), [groups]);
   const empty = summary.facts.length === 0 && groups.length === 0;
   return <DashboardClientContext.Provider value={memory.client}><div ref={memory.attach} role="region" aria-label="Run data" tabIndex={0}
     className={cn("@container absolute inset-0 overflow-y-auto bg-ui-panel px-4 py-5 focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-ui-info", !covered && "visible")}>
     {empty ? <EmptyState icon={<ClipboardList aria-hidden />} className="h-full" title={emptyDataTitle(summary, steps)} />
       : <div className="flex flex-col gap-4">
         {keyFacts(summary)}
-        {groups.map(stepCard)}
+        <CaptureNamesContext.Provider value={names}>{groups.map(stepCard)}</CaptureNamesContext.Provider>
       </div>}
   </div></DashboardClientContext.Provider>;
 }

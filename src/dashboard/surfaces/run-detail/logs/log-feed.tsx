@@ -4,9 +4,10 @@ import { ArrowDownToLine, ClipboardList } from "lucide-react";
 import { Button, EmptyState } from "../../../ds/ui.js";
 import { cn } from "../../../lib/class-names.js";
 import { keepUnchanged, logPlainText, openingStep, visualLogSteps, type DecisionArrival, type FeedOpening, type KeptLog, type LogStep } from "./log-feed-model.js";
-import { CapturePreviewsWithheldContext } from "./log-capture-viewer-model.js";
+import { CaptureNamesContext, CapturePreviewsWithheldContext } from "./log-capture-viewer-model.js";
 import { ServedDraftsContext } from "./log-decision-model.js";
-import { BLOCK_ENTRIES, screenshotBlocks } from "./log-feed-text.js";
+import { BLOCK_ENTRIES, screenshotBlocks, screenshotsOf } from "./log-feed-text.js";
+import { captureNames } from "./log-screenshots-model.js";
 import { EVERY_BLOCK, type Near } from "./log-feed-window.js";
 import { FeedStep, type LogDecisionHandler, type StepFeed } from "./log-feed-entry.js";
 import { useLogScroll } from "./log-feed-scroll.js";
@@ -116,10 +117,14 @@ export function LogFeed({ onCancelRun, steps, afterStep, timeNote, area = NO_ARE
   const [query, setQuery] = useState("");
   const [copyState, setCopyState] = useState<LogTools["copyState"]>("idle");
   const [{ drafts, kept }] = useState<FeedMemory>(() => ({ drafts: new Map(), kept: { entries: new Map(), steps: new Map() } }));
-  const { visual, opening, starts, stops, long } = useMemo(() => {
+  const { visual, opening, starts, stops, long, names } = useMemo(() => {
     const visual = keepUnchanged(visualLogSteps(steps), kept);
     return { visual, opening: openingStep(visual), starts: blockStarts(visual), stops: screenshotBlocks(visual),
-      long: visual.reduce((count, step) => count + step.entries.length, 0) > LOG_WINDOW_FROM };
+      long: visual.reduce((count, step) => count + step.entries.length, 0) > LOG_WINDOW_FROM,
+      names: captureNames(visual.flatMap(({ entries }) => entries.flatMap(entry => {
+        const shots = screenshotsOf(entry);
+        return shots === undefined ? [] : [shots];
+      }))) };
   }, [steps, kept]);
   const needle = query.trim();
   const { covered = false, data, arrival } = area;
@@ -152,7 +157,7 @@ export function LogFeed({ onCancelRun, steps, afterStep, timeNote, area = NO_ARE
       onScroll={scroll.onScroll} onKeyDown={scroll.onKeyDown}
       onFocus={scroll.onFocus} ref={scroll.attachScroller} role="region" aria-label="Run logs" tabIndex={0}>
       <CapturePreviewsWithheldContext.Provider value={covered || data !== undefined}>
-        {feedSteps(visual, windowed, scroll, ctx)}
+        <CaptureNamesContext.Provider value={names}>{feedSteps(visual, windowed, scroll, ctx)}</CaptureNamesContext.Provider>
         {feedEnd(area, visual.length === 0)}
       </CapturePreviewsWithheldContext.Provider>
       <div />

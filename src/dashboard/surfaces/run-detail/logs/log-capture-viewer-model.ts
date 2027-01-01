@@ -2,7 +2,7 @@ import { createContext, useCallback, useContext, useState, useSyncExternalStore,
 import { useAuthenticatedImage } from "../../shared/authenticated-image.js";
 import type { LogScreenshot } from "./log-feed-model.js";
 import { NEAR_VIEW } from "./log-feed-window.js";
-import { captureGeometry, type CaptureMode } from "./log-screenshots-model.js";
+import { captureGeometry, type CaptureMode, type CaptureNames } from "./log-screenshots-model.js";
 
 function viewerKey(event: KeyboardEvent, selected: number, count: number): string | undefined {
   if (event.target instanceof HTMLSelectElement || event.altKey || event.ctrlKey || event.metaKey) return undefined;
@@ -29,6 +29,7 @@ export const canTakeFocus = (node: HTMLElement | null): node is HTMLElement => n
 
 export const CapturePreviewsWithheldContext = createContext(false);
 export const CaptureReadsSuspendedContext = createContext(false);
+export const CaptureNamesContext = createContext<CaptureNames | undefined>(undefined);
 
 const LOAD_FAILED = "Could not load screenshot";
 
@@ -78,23 +79,38 @@ export function useNearView(deferred: boolean) {
   return [near, near ? undefined : watch] as const;
 }
 
-export function useCaptureViewer({ screenshots, selected, choose }: { screenshots: readonly LogScreenshot[]; selected: number; choose: (index: number) => void }) {
+type CaptureSelection = Readonly<{
+  screenshots: readonly LogScreenshot[]; keys: readonly string[]; selected: number; choose: (index: number) => void;
+}>;
+
+export function useCaptureViewer({ screenshots, keys, selected, choose }: CaptureSelection) {
   const [mode, setMode] = useState<CaptureMode>("width");
   const [zoom, setZoom] = useState<number>();
   const [rotation, setRotation] = useState(0);
-  const [compare, setCompare] = useState(false);
-  const [other, setOther] = useState(selected === 0 ? 1 : 0);
+  const [comparing, setCompare] = useState(false);
+  const alternate = selected === 0 ? 1 : 0;
+  const [partner, setPartner] = useState<string | undefined>(keys[alternate]);
+  const matched = partner === undefined ? -1 : keys.indexOf(partner);
+  const other = matched === -1 || matched === selected ? alternate : matched;
+  const compare = comparing && keys.length > 1;
   const main = useElementSize();
   const second = useElementSize();
   const capture = screenshots[selected];
   if (!capture) throw new Error("log-screenshot-selection-missing");
   const scale = captureGeometry(capture, main.size, { mode, zoom, rotation }).scale;
   const reset = (next: CaptureMode) => { setMode(next); setZoom(undefined); };
-  const switchCapture = (index: number) => { choose(index); reset("width"); setRotation(0); if (index === other) setOther(index === 0 ? 1 : 0); };
+  const setOther = (index: number) => setPartner(keys[index]);
+  const switchCapture = (index: number) => {
+    choose(index);
+    reset("width");
+    setRotation(0);
+    setOther(index === other ? (index === 0 ? 1 : 0) : other);
+  };
   const zoomBy = (amount: number) => setZoom(Math.max(.1, Math.min(4, Math.round((zoom ?? scale) * 100 + amount * 25) / 100)));
   const rotate = () => setRotation(value => (value + 90) % 360);
   const toggleCompare = () => {
-    setCompare(value => !value);
+    setCompare(!compare);
+    setOther(other);
     reset("whole");
   };
   const onKeyDown = (event: KeyboardEvent) => {
@@ -106,7 +122,8 @@ export function useCaptureViewer({ screenshots, selected, choose }: { screenshot
     else if (key === "r") rotate();
     else zoomBy(key === "-" ? -1 : 1);
   };
-  return { mode, zoom, rotation, compare, other, setOther, capture, scale, main, second, reset, switchCapture, zoomBy, rotate, toggleCompare, onKeyDown };
+  return { mode, zoom, rotation, compare, other, setOther, capture, scale, main, second, reset, switchCapture, zoomBy, rotate, toggleCompare, onKeyDown,
+    partnerMissing: comparing && partner !== undefined && matched === -1 };
 }
 
 export type CaptureViewer = ReturnType<typeof useCaptureViewer>;

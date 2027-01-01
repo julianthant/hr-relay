@@ -118,12 +118,12 @@ function assistantCatalogControls(controls: string, enabled: boolean) {
   return { assistantArgs, setAssistantCatalog };
 }
 
-export type PrepareJourney = (profile: Awaited<ReturnType<typeof createBoundProfileFixture>>) => void;
+export type PrepareJourney = (profile: Awaited<ReturnType<typeof createBoundProfileFixture>>) => void | Promise<void>;
 
 async function prepareJourneyProfile(cleanups: (() => Promise<void> | void)[], prepare: PrepareJourney | undefined) {
   const profile = await createBoundProfileFixture();
   cleanups.push(() => profile.close());
-  prepare?.(profile);
+  await prepare?.(profile);
   for (const name of ["package.json", "package-lock.json"]) copyFileSync(name, join(profile.workspace, name));
   await profile.closeController();
   return profile;

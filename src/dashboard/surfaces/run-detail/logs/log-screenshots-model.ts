@@ -33,5 +33,47 @@ export const FULL_FORM_HINT = "Full form · open to scroll";
 
 export const captureIdentity = ({ logId, src }: LogScreenshot): string => JSON.stringify([logId, src]);
 
+export function captureKeys(screenshots: readonly LogScreenshot[]): readonly string[] {
+  const counts = new Map<string, number>();
+  return screenshots.map(shot => {
+    const identity = captureIdentity(shot), occurrence = (counts.get(identity) ?? 0) + 1;
+    counts.set(identity, occurrence);
+    return `${identity}:${occurrence}`;
+  });
+}
+
+const captureLabel = (shot: LogScreenshot): string => shot.label ?? captureKindLabel(shot.kind);
+
+const captureTitle = (shot: LogScreenshot): string => `${shot.system ?? "Capture"} · ${captureLabel(shot)}`;
+
+export type CaptureName = Readonly<{ moment: string; title: string; detail: string; ordinal?: number }>;
+export type CaptureNames = ReadonlyMap<readonly LogScreenshot[], readonly CaptureName[]>;
+
+export function captureNames(groups: readonly (readonly LogScreenshot[])[]): CaptureNames {
+  const names = new Map<readonly LogScreenshot[], CaptureName[]>();
+  const refs = [...new Set(groups)].flatMap(shots => {
+    const group: CaptureName[] = [];
+    names.set(shots, group);
+    const titles = Map.groupBy(shots, captureTitle);
+    return shots.map((shot, index) => ({ shot, index, group, repeatedTitle: titles.get(captureTitle(shot))?.[1] !== undefined }));
+  });
+  for (const [time, together] of Map.groupBy(refs, ({ shot }) => shot.time)) {
+    for (const [title, alike] of Map.groupBy(together, ({ shot }) => captureTitle(shot))) {
+      alike.forEach(({ shot, index, group, repeatedTitle }, position) => {
+        const ordinal = alike.length > 1 ? position + 1 : undefined;
+        const suffix = ordinal === undefined ? "" : ` · Capture ${ordinal}`;
+        const detailSuffix = repeatedTitle || ordinal !== undefined ? ` · ${time}${suffix}` : "";
+        group[index] = {
+          moment: together.length === 1 ? time : `${time}, ${title}${suffix}`,
+          title: `${title}${detailSuffix}`,
+          detail: `${captureLabel(shot)}${detailSuffix}`,
+          ...(ordinal === undefined ? {} : { ordinal }),
+        };
+      });
+    }
+  }
+  return names;
+}
+
 export const submitPresentation = (screenshots: readonly LogScreenshot[]) =>
   screenshots.some(shot => shot.boundary === "before-submit" || shot.boundary === "after-submit") ? "submit" as const : undefined;

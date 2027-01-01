@@ -28,6 +28,9 @@ async function mount(screenshots = captures) {
   root = createRoot(host);
   await act(async () => root?.render(createElement(LogScreenshots, { screenshots })));
 }
+
+const refresh = (screenshots: readonly LogScreenshot[]) =>
+  act(async () => root?.render(createElement(LogScreenshots, { screenshots })));
 function button(name: string): HTMLButtonElement {
   const match = [...document.querySelectorAll("button")].find(node => node.getAttribute("aria-label") === name || node.textContent === name);
   assert.ok(match, `missing button: ${name}`);
@@ -42,6 +45,42 @@ async function pick(name: string) { await act(async () => choice(name).click());
 async function click(name: string) { await act(async () => button(name).click()); }
 
 describe("classified log screenshot viewer", () => {
+  it("distinguishes repeated thumbnail references and keeps the selected and compared images on refresh", async () => {
+    const [first, other] = captures;
+    const second = { ...first, src: other.src, alt: other.alt };
+    const title = (ordinal: number) => `UCPath · Termination · 09:32:38 · Capture ${ordinal}`;
+    await mount([first, second, first]);
+    assert.deepEqual([...document.querySelectorAll(".log-capture-open")].map(node => node.getAttribute("aria-label")),
+      [1, 2, 3].map(index => `Enlarge screenshot captured at 09:32:38, UCPath · Termination · Capture ${index}`));
+    await click("Enlarge screenshot captured at 09:32:38, UCPath · Termination · Capture 2");
+    const dialog = document.querySelector('[role="dialog"]');
+    assert.ok(dialog);
+    const dialogTitle = () => document.getElementById(dialog.getAttribute("aria-labelledby") ?? "")?.textContent;
+    const panes = () => [...dialog.querySelectorAll(".log-image-viewport")].map(node => node.getAttribute("aria-label"));
+    const images = () => [...dialog.querySelectorAll(".log-viewer-image")].map(node => node.getAttribute("alt"));
+    const tabs = () => [...dialog.querySelectorAll(".log-capture-tab")].map(node => [node.getAttribute("aria-label"), node.getAttribute("aria-pressed")]);
+    assert.equal(dialogTitle(), title(2));
+    assert.deepEqual(tabs(), [[title(1), "false"], [title(2), "true"], [title(3), "false"]]);
+    await click("Compare captures");
+    const choices = dialog.querySelector<HTMLSelectElement>('[aria-label="Comparison capture"]');
+    assert.ok(choices);
+    assert.deepEqual([...choices.options].map(option => option.textContent), [title(1), title(3)]);
+    await act(async () => {
+      choices.value = choices.options[1].value;
+      choices.dispatchEvent(new Event("change", { bubbles: true }));
+    });
+    assert.deepEqual(panes(), [title(2), title(3)].map(name => `${name}, screenshot image`));
+    assert.deepEqual(images(), ["Second form", "First form"]);
+
+    await refresh([{ ...second }, { ...first }, first]);
+    assert.equal(dialogTitle(), title(1));
+    assert.deepEqual(tabs(), [[title(1), "true"], [title(2), "false"], [title(3), "false"]]);
+    assert.deepEqual(panes(), [title(1), title(3)].map(name => `${name}, screenshot image`));
+    assert.deepEqual(images(), ["Second form", "First form"]);
+    await click("Next screenshot");
+    assert.deepEqual(panes(), [title(2), title(3)].map(name => `${name}, screenshot image`));
+  });
+
   it("switches captures in order, bounds navigation and resets zoom for the selected form", async () => {
     await mount();
     await click("Enlarge screenshot captured at 09:32:38");

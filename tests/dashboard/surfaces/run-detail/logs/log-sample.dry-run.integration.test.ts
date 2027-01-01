@@ -3,6 +3,7 @@ import assert from "node:assert/strict";
 import { act } from "react";
 import { afterEach, describe, it, vi } from "vitest";
 import * as resourceClient from "../../../../../src/dashboard/client/resource-client.js";
+import { formatTimeWithSeconds } from "../../../../../src/dashboard/lib/date-format.js";
 import { DashboardStreamEnvelopeSchema } from "../../../../../src/models/dashboard/subscription.js";
 import { ERROR_CATALOG } from "../../../../../src/models/failures/error-catalog.js";
 import { systemClock } from "../../../../../src/rules/time/clock.js";
@@ -113,6 +114,33 @@ it("shows the saved start without a finish on the ended run and preserves record
   }
   assert.equal(relay.stored.writeIntents(), 0);
   assert.deepEqual(relay.stored.writeAttempts(), []);
+}, 180_000);
+
+it("distinguishes served screenshots with the same time and label in Logs", async () => {
+  const { endedLogsJourney } = await import("../../../../support/fixtures/dashboard/ended-logs-journey.js");
+  const { runs, prepare, at } = endedLogsJourney({ captures: true });
+  const run = runs.find(({ explicit }) => explicit);
+  assert.ok(run);
+  const relay = await world.open(undefined, undefined, prepare);
+  const stored = relay.stored.runs();
+  await relay.show(run.runId);
+  await relay.press(() => logs()?.querySelector("header") ?? null, /^View logs$/u);
+  const buttons = await relay.waitFor(() => {
+    const current = [...feed()?.querySelectorAll<HTMLButtonElement>(captureButton) ?? []];
+    return current.length === 2 ? current : undefined;
+  }, "both recorded screenshots in Logs");
+  const time = formatTimeWithSeconds(at);
+  assert.deepEqual(buttons.map(button => button.getAttribute("aria-label")), [1, 2].map(
+    index => `Enlarge screenshot captured at ${time}, UCPath · Browser · Capture ${index}`));
+  await act(async () => buttons[1].click());
+  const dialog = await relay.waitFor(() => document.querySelector('[role="dialog"]'), "the second screenshot viewer");
+  const title = `UCPath · Browser · ${time} · Capture 2`;
+  assert.equal(document.getElementById(dialog.getAttribute("aria-labelledby") ?? "")?.textContent, title);
+  assert.equal(dialog.querySelector('.log-image-viewport')?.getAttribute("aria-label"), `${title}, screenshot image`);
+  assert.equal(dialog.querySelector('.log-dimensions')?.textContent, "3 × 2");
+  assert.deepEqual(relay.stored.runs(), stored);
+  assert.deepEqual(relay.stored.writeAttempts(), []);
+  assert.equal(relay.stored.writeIntents(), 0);
 }, 180_000);
 
 async function dryRunSeparation(relay: Awaited<ReturnType<typeof world.open>>) {
