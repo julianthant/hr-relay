@@ -41,7 +41,7 @@ This map names the current source, test, and documentation owners. Relay runs lo
 | `tests/` | Tests, fixtures, helpers, and process entrypoints. |
 | `tests/support/helpers/scripts/` | `affected-plan-world.ts` builds temporary Git histories for affected-file selection and landing shard tests. |
 | `tests/support/helpers/backend/` | `held-check-renewal.ts` interrupts a Check at node entry, replay or the boundary before a park and supplies damaged claim and transaction evidence. `held-check-boundaries.ts` checks interruptions at successive steps of one stored run. `held-check-interrupts.ts` exercises Queue, Resume and restoration. `tests/backend/runs/lifecycle/held-check-steps.integration.test.ts` owns the SQLite mutation that restores a development Pause request. `held-check-replays.ts` checks refusals against altered evidence. `held-stop-evidence.ts` alters the audit of a cascading Stop. `http-route-harness.ts` exposes HTTP fixtures backed by `http-route-storage.ts`, `http-route-app.ts` and `http-route-requests.ts`. `ocr-review-world.ts` uses `ocr-review-runtime.ts` for setup and `ocr-review-input.ts` for documents and review commands. `emergency-contact-retry-world.ts` uses `emergency-contact-retry-sessions.ts` for simulated systems and `emergency-contact-retry-workspace.ts` for profile copies. `onboarding-run-world.ts` builds on `onboarding-roster.ts` for roster choices and start plans. |
-| `tests/support/fixtures/` | The [fixture map](../../tests/support/fixtures/README.md) lists command, contract, write sequencer and cancelled-save fixtures. In `storage/`, `historical-recent-schema.ts` restores schemas 37 through 56 and workbook layouts. `historical-run-schema.ts` handles earlier versions. `retired-integrity-notice.ts` plants a storage notice with the retired concern. `historical-authority-archive.ts` builds backup fixtures for incomplete profiles. |
+| `tests/support/fixtures/` | The [fixture map](../../tests/support/fixtures/README.md) lists command, contract, write sequencer and cancelled-save fixtures, including the synthetic I-9 launch contract for Hire review. In `storage/`, `historical-recent-schema.ts` restores schemas 37 through 56 and workbook layouts. `historical-run-schema.ts` handles earlier versions. `retired-integrity-notice.ts` plants a storage notice with the retired concern. `historical-authority-archive.ts` builds backup fixtures for incomplete profiles. |
 | `tests/support/processes/` | The credential source retention worker validates the fake keychain and IPC before loading its private case modules. Startup upgrade cases use `startup-upgrade-faults.ts` to inject failures and observe retained resources. Logout cases delegate to fixture seeding, fault injection, and restart readback. The nested logout process reuses the guarded worker entry. |
 
 `npm run build:observer-policy` prepares the ignored Windows observer policy artifact under
@@ -701,8 +701,11 @@ In `tests/support/helpers/`, `phase1f-executor-harness.ts` uses the scheduler an
 
 Shared composition setup lives in `tests/support/helpers/backend/{capability-wiring-world,write-recovery-world,dashboard-child-world,worker-loop-world}.ts`
 and `tests/support/helpers/dashboard/mounted-rerun-world.ts`; each test owns its allocation, hooks, and cleanup.
-`tests/support/helpers/dashboard/run-journey-world.ts` stubs `IntersectionObserver` for logs in jsdom and mounts the dashboard
-against the real backend process that `tests/support/helpers/backend/dashboard-journey-process.ts` starts over a temporary store.
+`tests/support/helpers/dashboard/run-journey-world.ts` mounts the dashboard in jsdom and lets
+the Hire and roster review suites select the synthetic I-9 launch contract.
+`tests/support/helpers/backend/dashboard-journey-process.ts` starts the real backend over a
+temporary store and uses `tests/support/helpers/backend/onboarding-journey-preload.mjs` to load
+the synthetic contract for those journeys, their read lanes and their fixture worker.
 The journey reads the stored runs, answers and write intents.
 `tests/support/helpers/backend/journey-worker-controls.ts` holds a search or a Duo sign-in open and starts a worker with Duo not set up.
 One journey file runs at a time, because each one starts a dashboard with its own workers.
