@@ -365,8 +365,6 @@ describe("Separations composition with a reference spreadsheet", () => {
       itemId: source.envelope.itemId, system: "ucpath", taskId: id, idempotencyKey: key, idempotencyKeyDigest: deriveIdempotencyKeyDigest("ucpath", key),
       status: "observed-present", generation: 1, version: 1, observedProof, observedAt, createdAt: observedAt, updatedAt: observedAt });
     assert.equal(authority.writeIntents.recordObservedPresent(intent).state, "recorded-observed-present");
-    assert.throws(() => previewRerunWarnings(authority, separationsDescriptor, rerunSource),
-      error => error instanceof RerunRefusedError && error.code === "schema-mismatch");
     const refused = await c.execute(queued);
     assert.ok(refused.lifecycle.state === "terminal" && refused.lifecycle.outcome === "failed");
     assert.deepEqual(authority.failures.listByRun(refused.envelope.runId).map(({ nodeId }) => nodeId), ["clear-pending"]);
@@ -374,6 +372,8 @@ describe("Separations composition with a reference spreadsheet", () => {
     assert.deepEqual(authority.writeAttempts.listByIntent(intent.writeIntentId), []);
     assert.deepEqual(c.ucpath.rows.map(({ transactionId }) => transactionId), [row.transactionId]);
     assert.deepEqual(c.commits(), []);
+    assert.throws(() => previewRerunWarnings(authority, separationsDescriptor, rerunSource),
+      error => error instanceof RerunRefusedError && error.code === "schema-mismatch");
   });
 
   it("settles a saved Kuali finalization behind a committed UCPath termination", async () => {

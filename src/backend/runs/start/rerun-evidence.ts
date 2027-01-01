@@ -6,6 +6,7 @@ import type { RuntimeFlowNode } from "../../../models/workflow/graph.js";
 import { checkpointRecordKey } from "../../../models/workflow/checkpoint.js";
 import type { WriteIntentRecord } from "../../../rules/write-safety/write-safety.js";
 import type { RunRecord } from "../../../models/run/record.js";
+import { writeProofEffect } from "../../../models/run/rerun.js";
 import { deriveSchemaHash } from "../../../models/validation/schema-bound-value.js";
 import { TransactionOutcomeSchema } from "../../../rules/write-safety/write-safety-primitives.js";
 import { projectTransactionOutcome } from "../../../models/workflow/graph.js";
@@ -47,13 +48,15 @@ export function isRetiredRunInput(descriptor: AnyWorkflowDescriptor, run: RunRec
 export function boundNaturalKey(node: Extract<RuntimeFlowNode, { kind: "transaction" }>, input: JsonValue, outputs: Readonly<Record<string, JsonValue>>, retired: boolean) {
   const system = BrowserSystemIdSchema.parse(node.commit.uses.id.split("/")[0]);
   const keyOf = (commitInput: unknown) => IdempotencyKeySchema.parse(Reflect.apply(node.commit.uses.writeSafety.idempotency.key, undefined, [commitInput]));
-  let key: string;
-  if (!retired) key = keyOf(node.commit.uses.input.parse(node.commit.bind({ input, outputs })));
-  else {
-    try { key = keyOf(node.commit.bind({ input, outputs })); }
+  let key: string, commitInput: unknown;
+  if (!retired) {
+    commitInput = node.commit.uses.input.parse(node.commit.bind({ input, outputs }));
+    key = keyOf(commitInput);
+  } else {
+    try { commitInput = node.commit.bind({ input, outputs }); key = keyOf(commitInput); }
     catch { throw new RerunRefusedError("schema-mismatch", "Rerun transaction source input is invalid"); }
   }
-  return { system, key, digest: deriveIdempotencyKeyDigest(system, key) };
+  return { system, key, digest: deriveIdempotencyKeyDigest(system, key), commitInput };
 }
 
 export function recordedGateSkipLookup(repositories: AuthorityRepositories, descriptor: AnyWorkflowDescriptor, run: RunRecord) {
@@ -143,7 +146,7 @@ function checkpointOutput(dependency: RuntimeFlowNode | undefined, stored: RunCh
     "Rerun transaction dependency", { checkpoint: stored, schemaReader })) : stored.output.value;
 }
 
-export function matchesKey(intent: WriteIntentRecord, { system, key, digest }: ReturnType<typeof boundNaturalKey>) {
+export function matchesKey(intent: WriteIntentRecord, { system, key, digest }: Omit<ReturnType<typeof boundNaturalKey>, "commitInput">) {
   return intent.system === system
     && (("occurrence" in intent ? intent.occurrence?.businessKeyDigest : undefined) ?? intent.idempotencyKeyDigest) === digest
     && (("occurrence" in intent && intent.occurrence !== undefined) || intent.idempotencyKey === key);
@@ -160,13 +163,17 @@ export function validateRerunTransactionEvidence(input: TransactionEvidence) {
   catch { throw new RerunRefusedError("schema-mismatch", "Rerun transaction proof is invalid"); }
   const outcome = TransactionOutcomeSchema.parse(checkpoint.output.value), nodes = descriptorRuntimeNodes(descriptor);
   const outputs = dependencyOutputs(input, nodes);
-  const { system, key, digest } = boundNaturalKey(node, run.input.parsed.value, outputs, retired);
+  const { system, key, digest, commitInput } = boundNaturalKey(node, run.input.parsed.value, outputs, retired);
   const intents = repositories.writeIntents.listByBusinessKey(system, digest).filter(intent => {
     if (intent.taskId !== node.commit.uses.id || intent.workflowId !== descriptor.id || intent.itemId !== run.envelope.itemId
       || !matchesKey(intent, { system, key, digest }) || intent.status !== "committed" && intent.status !== "observed-present") return false;
     if (outcome.disposition === "committed" && (intent.status !== "committed" || intent.runId !== run.envelope.runId
       || intent.bindingProof.afterPrepareSpanPath !== `${run.envelope.traceId}/${node.id}/prepare`)) return false;
-    return canonicalJsonStringify(validateRerunWriteProof(node.commit.uses, intent, schemaReader)) === canonicalJsonStringify(outcome.proof);
+    const proof = validateRerunWriteProof(node.commit.uses, intent, schemaReader);
+    if (writeProofEffect(node.commit.uses, commitInput, proof.value, intent) === "mismatch") {
+      throw new RerunRefusedError("schema-mismatch", "Rerun transaction proof does not match the bound input");
+    }
+    return canonicalJsonStringify(proof) === canonicalJsonStringify(outcome.proof);
   });
   if (intents.length === 0) throw new RerunRefusedError("schema-mismatch", "Rerun transaction permanent proof link is invalid");
   return intents;

@@ -1,6 +1,6 @@
 import type { RunCheckpointRecord } from "../../../../models/workflow/checkpoint.js";
 import { RunRecordSchema } from "../../../../models/run/record.js";
-import { neededNoWrite, observedWithoutWrite, RepeatOccurrenceSchema, repeatEvidenceDigest, repeatOccurrenceKey, repeatProofDigest } from "../../../../models/run/rerun.js";
+import { writeProofEffect, observedWithoutWrite, RepeatOccurrenceSchema, repeatEvidenceDigest, repeatOccurrenceKey, repeatProofDigest } from "../../../../models/run/rerun.js";
 import type { AnyCommitTaskContract } from "../../../../models/task/task-contract.js";
 import { deriveSchemaHash } from "../../../../models/validation/schema-bound-value.js";
 import { containsDryRunSample } from "../../../../models/workflow/dry-run.js";
@@ -180,7 +180,7 @@ function assertOccurrenceConsent(deps: ReplayDeps, input: ReplayBinding, identit
     for (const intent of siblings) {
       if (intent.idempotencyKey === key && "runId" in intent && intent.runId === envelope.runId) continue;
       if (intent.status !== "committed" && intent.status !== "observed-present") continue;
-      if (observedWithoutWrite(input.commitContract, intent)) continue;
+      if (observedWithoutWrite(input.commitContract, input.commitInput, intent)) continue;
       if (!consent?.some((warning) => warning.writeIntentId === intent.writeIntentId
         && warning.evidenceDigest === repeatEvidenceDigest(intent, repeatBindings))) {
         throw new Error("confirmation-required: fresh transaction facts require renewed warning acknowledgment");
@@ -312,12 +312,12 @@ function settleAlreadyDiscovered(
   verdict: PresentVerdict,
 ) {
   const { input, identity, durable } = state;
-  const { context, commitContract, sourceBound } = input;
+  const { context, commitContract, commitInput, sourceBound } = input;
   const { keyDigest } = identity;
   const completion = commitContract.writeSafety.completion;
   const proofRaw: unknown = Reflect.apply(completion.proofFromPresentProbe, undefined, [verdict]);
   const proof = parseMatchingProof(input, proofRaw);
-  if (sourceBound !== undefined && !neededNoWrite(commitContract, proof)) throw new Error("confirmation-required: a newly discovered completed transaction requires acknowledgment");
+  if (sourceBound !== undefined && writeProofEffect(commitContract, commitInput, proof) !== "no-write") throw new Error("confirmation-required: a newly discovered completed transaction requires acknowledgment");
   if (durable !== undefined) {
     throw new Error(
       `live probe found ${idempotencyKeyDigestReference(keyDigest, hasProtectedTransactionInput(context.run))} present, but its permanent intent `

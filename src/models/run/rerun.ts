@@ -4,8 +4,11 @@ import { z } from "zod";
 import { CommandIdSchema, FingerprintSchema, NodeIdSchema, PositiveIntSchema, RunIdSchema, TaskIdSchema, WriteIntentIdSchema, BrowserSystemIdSchema } from "../../rules/identity/ids.js";
 import { canonicalJsonStringify } from "../../rules/validation/canonical-json.js";
 import { sha256Hex } from "../../rules/validation/sha256.js";
-import type { SchemaBoundCanonicalValue } from "../validation/schema-bound-value.js";
+import { deriveIdempotencyKeyDigest } from "../../rules/write-safety/write-binding-proof.js";
+import type { WriteIntentRecord } from "../../rules/write-safety/write-safety.js";
+import { deriveSchemaHash, type SchemaBoundCanonicalValue } from "../validation/schema-bound-value.js";
 import { ContractFieldPathSchema, type AnyCommitTaskContract } from "../task/task-contract.js";
+import type { WriteProofEffect } from "../task/write-safety.js";
 import { ValueFieldPathSchema } from "../workflow/rerun-values.js";
 import { RunContinuationSchema } from "./continuation.js";
 
@@ -88,13 +91,27 @@ export function repeatProofDigest(proof: SchemaBoundCanonicalValue, bindings?: r
   return sha256Hex(canonicalJsonStringify(valueFreeProtectedData(proof, bindings)));
 }
 
-export function neededNoWrite({ writeSafety: { completion } }: AnyCommitTaskContract, proof: unknown): boolean {
-  if (completion.noWriteNeeded === undefined) return false;
-  const parsed = completion.proofSchema.safeParse(proof);
-  return parsed.success && Reflect.apply(completion.noWriteNeeded, undefined, [parsed.data]) === true;
+function observedKeyMatches(contract: AnyCommitTaskContract, input: unknown,
+  intent: Extract<WriteIntentRecord, { status: "observed-present" }>): boolean {
+  const key: unknown = Reflect.apply(contract.writeSafety.idempotency.key, undefined, [input]);
+  return contract.id.startsWith(`${intent.system}/`) && key === intent.idempotencyKey
+    && deriveIdempotencyKeyDigest(intent.system, intent.idempotencyKey) === intent.idempotencyKeyDigest
+    && intent.observedProof.schemaHash === deriveSchemaHash(contract.writeSafety.completion.proofSchema, "output");
 }
 
-export function observedWithoutWrite(contract: AnyCommitTaskContract,
-  intent: Readonly<{ status: string; observedProof?: SchemaBoundCanonicalValue }>): boolean {
-  return intent.status === "observed-present" && neededNoWrite(contract, intent.observedProof?.value);
+export function writeProofEffect(contract: AnyCommitTaskContract, commitInput: unknown, proof: unknown, intent?: WriteIntentRecord): WriteProofEffect {
+  const { completion, proofEffect } = contract.writeSafety;
+  if (proofEffect === undefined) return "possible-write";
+  const input = contract.input.safeParse(commitInput), parsed = completion.proofSchema.safeParse(proof);
+  if (!input.success || !parsed.success || (intent !== undefined && intent.taskId !== contract.id)
+    || (intent?.status === "observed-present" && !observedKeyMatches(contract, input.data, intent))) return "mismatch";
+  const effect: unknown = Reflect.apply(proofEffect, undefined, [input.data, parsed.data]);
+  return effect === "no-write" || effect === "possible-write" ? effect : "mismatch";
+}
+
+export function observedWithoutWrite(contract: AnyCommitTaskContract, commitInput: unknown, intent: WriteIntentRecord): boolean {
+  if (intent.status !== "observed-present") return false;
+  const effect = writeProofEffect(contract, commitInput, intent.observedProof.value, intent);
+  if (effect === "mismatch") throw new Error(`${contract.id} retained proof does not match the current request`);
+  return effect === "no-write";
 }

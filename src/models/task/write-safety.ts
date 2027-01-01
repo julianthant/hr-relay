@@ -25,7 +25,6 @@ export type ReadTaskReference = z.infer<typeof ReadTaskReferenceSchema>;
 export interface ProofCheck<Output extends z.ZodType, Proof extends z.ZodType> {
   readonly proofSchema: CanonicalJsonSchema<Proof>;
   readonly effectIdentity?: (proof: z.output<Proof>) => JsonValue;
-  readonly noWriteNeeded?: (proof: z.output<Proof>) => boolean;
   readonly proofFromOutput: (output: z.output<Output>) => z.input<Proof>;
   readonly proofFromPresentProbe: (
     verdict: Extract<ProbeVerdict<Proof>, { readonly state: "present" }>,
@@ -84,12 +83,15 @@ export function savedObservationSource<Schema extends z.ZodType>(schema: Schema,
   return { schema, identify: value => identify(schema.parse(value)) };
 }
 
+export type WriteProofEffect = "no-write" | "possible-write" | "mismatch";
+
 export interface WriteSafety<
   Input extends z.ZodType,
   Output extends z.ZodType,
   Proof extends z.ZodType,
 > {
   readonly completion: CompletionCheck<Output, Proof>;
+  readonly proofEffect?: (input: z.output<Input>, proof: z.output<Proof>) => WriteProofEffect;
   readonly matchesRetainedProof?: (input: z.output<Input>, proof: z.output<Proof>) => boolean;
   readonly attemptAttribution?: (evidence: Readonly<{
     input: z.output<Input>;
@@ -125,7 +127,6 @@ const RuntimeExampleSchema = z.custom<unknown>(() => true);
 const RuntimeProofCheckShape = {
   proofSchema: RuntimeZodTypeSchema,
   effectIdentity: RuntimeFunctionSchema.optional(),
-  noWriteNeeded: RuntimeFunctionSchema.optional(),
   proofFromOutput: RuntimeFunctionSchema,
   proofFromPresentProbe: RuntimeFunctionSchema,
   outputFromProof: RuntimeFunctionSchema,
@@ -152,6 +153,7 @@ export const CompletionCheckRuntimeSchema = z.discriminatedUnion("kind", [
 
 export const WriteSafetyRuntimeSchema = z.strictObject({
   completion: CompletionCheckRuntimeSchema,
+  proofEffect: RuntimeFunctionSchema.optional(),
   matchesRetainedProof: RuntimeFunctionSchema.optional(),
   attemptAttribution: RuntimeFunctionSchema.optional(),
   savedRecovery: z.strictObject({
