@@ -126,7 +126,7 @@ function latestAnswer(repositories: AuthorityRepositories, intent: Answered, ans
     const audit = repositories.commandAudits.findByCommand(command.commandId);
     if (audit === undefined || (audit.result.state !== "rejected" && audit.result.state !== "conflict")
       || audit.result.commandId !== command.commandId || audit.versionChanges.length !== 0 || audit.affectedDependencyIds.length !== 0
-      || !repositories.commands.matchesRefusal(command.commandId, audit)) return false;
+      || !repositories.commands.matchesOutcome(command.commandId, audit, "refused")) return false;
   }
   return true;
 }
@@ -147,6 +147,8 @@ export function shutdownAnswer(repositories: AuthorityRepositories, run: RunReco
   const answer = linkedShutdownAnswer(repositories, run, answers);
   if (answer === undefined || counts.get(answer.currentAttemptId) !== 1 || !latestAnswer(repositories, answer, answers)) return undefined;
   const { commandId, expectedRunVersion } = answer.recheck;
+  const selectedAudit = repositories.commandAudits.findByCommand(commandId);
+  if (selectedAudit?.result.state !== "applied" || !repositories.commands.matchesOutcome(commandId, selectedAudit, "succeeded")) return undefined;
   const transition = { commandId: lifecycleCommandId("write-recheck", commandId), version: expectedRunVersion + 1 };
   const { lifecycleJournal } = repositories;
   const owner = lifecycleJournal.findRunRevision(answer.runId, transition.version);

@@ -8,10 +8,10 @@ import { canonicalJsonStringify } from "../../../rules/validation/canonical-json
 import { sha256Hex } from "../../../rules/validation/sha256.js";
 import { ApplicationAdmissionRequestSchema, CanonicalPauseRequestSchema, CanonicalAcknowledgePauseRequestSchema, CanonicalCreateRunRequestSchema, CanonicalClaimNextRequestSchema, CanonicalTransitionRequestSchema, CanonicalRenewClaimRequestSchema, CanonicalWorkerTransitionRequestSchema, CanonicalFailureTerminalizeRequestSchema, CanonicalSuccessTerminalizeRequestSchema, CanonicalCancellationTerminalizeRequestSchema, CanonicalRequeueRequestSchema, CanonicalRetrySourceRequestSchema, CanonicalRecoverRunRequestSchema, CanonicalDeleteRequestSchema, CanonicalPurgeRequestSchema } from "./run-store-contracts.js";
 
-export class RunPauseAuditProofError extends Error {
-  constructor(readonly runId: string) {
-    super("run-pause-audit-unavailable");
-    this.name = "RunPauseAuditProofError";
+export class RunInterruptAuditProofError extends Error {
+  constructor(readonly runId: string, operation: "pause" | "resume") {
+    super(`run-${operation}-audit-unavailable`);
+    this.name = "RunInterruptAuditProofError";
   }
 }
 

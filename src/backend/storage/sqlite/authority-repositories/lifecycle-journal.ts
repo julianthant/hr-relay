@@ -6,7 +6,7 @@ import { canonicalJsonStringify } from "../../../../rules/validation/canonical-j
 import { sqliteChanges } from "../authority-connection.js";
 import type { AuthorityRepositories } from "../authority-repositories.js";
 import { commandFromRow } from "../command-record-row.js";
-import { matchesStoredLifecycleOutcome, RunPauseAuditProofError } from "../native-lifecycle-request.js";
+import { matchesStoredLifecycleOutcome, RunInterruptAuditProofError } from "../native-lifecycle-request.js";
 import { CanonicalPauseRequestSchema } from "../run-store-contracts.js";
 import type { AuthorityConnection, AuthorityDelegationOperations, AuthorityNativeOperations, LifecycleLookupRow, RunResultRead } from "./connection.js";
 type JournalConnection = Pick<AuthorityConnection, "assertCommandIdentity" | "authorityWrite" | "hasCompetingWriteTransition" | "parseNativeRow" | "prepare" | "projectedLifecycleRows"
@@ -59,7 +59,7 @@ function findInterrupt(connection: JournalConnection, operation: "pause" | "resu
   const audit = auditOfCommand(connection, lifecycleCommandFromRow(row));
   if (audit !== undefined && rows[1] !== undefined) assertInterruptUnambiguous(connection, audit, rows[1]);
   if (audit === undefined || z.object({ outcome_json: z.string() }).parse(row).outcome_json !== canonicalJsonStringify(audit))
-    throw operation === "pause" ? new RunPauseAuditProofError(id) : new Error("run-resume-audit-unavailable");
+    throw new RunInterruptAuditProofError(id, operation);
   return audit;
 }
 function findContinuationIssue(connection: JournalConnection, runId: string, appliedVersion?: number) {

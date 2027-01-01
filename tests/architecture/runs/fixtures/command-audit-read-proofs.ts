@@ -190,8 +190,12 @@ export const DELEGATION_AUDIT_READS: Readonly<Record<string, readonly Delegation
       bindings: { audit: "repositories.commandAudits.findByCommand(command.commandId)" },
       guards: ["audit===undefined", 'audit.result.state!=="rejected"&&audit.result.state!=="conflict"',
         "audit.result.commandId!==command.commandId", "audit.versionChanges.length!==0", "audit.affectedDependencyIds.length!==0",
-        "!repositories.commands.matchesRefusal(command.commandId,audit)"],
-      calls: ["repositories.commands.matchesRefusal(command.commandId,audit)"] },
+        '!repositories.commands.matchesOutcome(command.commandId,audit,"refused")'],
+      calls: ['repositories.commands.matchesOutcome(command.commandId,audit,"refused")'] },
+    { owner: "shutdownAnswer", id: "commandId",
+      bindings: { selectedAudit: "repositories.commandAudits.findByCommand(commandId)" },
+      guards: ['selectedAudit?.result.state!=="applied"', '!repositories.commands.matchesOutcome(commandId,selectedAudit,"succeeded")'],
+      calls: ['repositories.commands.matchesOutcome(commandId,selectedAudit,"succeeded")'] },
   ],
   "src/backend/runs/commands/ocr-source-service.ts": [
     { owner: "readOcrCommandResult", id: "commandId", guards: [

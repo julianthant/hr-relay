@@ -79,7 +79,7 @@ type CommandRepository = Readonly<{
   insert(input: unknown, parentCommandId?: string): ImmutableInsertResult<z.infer<typeof CommandRequestSchema>>;
   acceptBulk(input: unknown): ImmutableInsertResult<z.infer<typeof BulkRunCommandAcceptanceRecordSchema>>;
   getBulk(commandId: string): z.infer<typeof BulkRunCommandAcceptanceRecordSchema> | undefined;
-  matchesRefusal(commandId: string, audit: z.infer<typeof CommandAuditRecordSchema>): boolean;
+  matchesOutcome(commandId: string, audit: z.infer<typeof CommandAuditRecordSchema>, state: "refused" | "succeeded"): boolean;
   matchesGateApproval(gate: OperatorGateResultRecord): boolean;
   readForNotice(commandId: string): CommandNoticeRead | undefined;
   listBulkChildren(bulkCommandId: string): readonly CommandNoticeRead[];
