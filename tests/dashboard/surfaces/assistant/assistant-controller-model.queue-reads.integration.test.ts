@@ -5,9 +5,11 @@ import { act, createElement } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import type { DashboardCommandBinding } from '../../../../src/dashboard/app/dashboard-app-model.js';
-import { createRowStore } from '../../../../src/dashboard/client/index.js';
-import { useAssistantController } from '../../../../src/dashboard/surfaces/assistant/assistant-controller-model.js';
-import { createAssistantHistory } from '../../../../src/dashboard/surfaces/assistant/assistant-history-model.js';
+import { createRowStore, type AssistantQueries } from '../../../../src/dashboard/client/index.js';
+import { createAssistantController, useAssistantController } from '../../../../src/dashboard/surfaces/assistant/assistant-controller-model.js';
+import { createChatReads } from '../../../../src/dashboard/surfaces/assistant/assistant-chat-reads-model.js';
+import { historyFor } from '../../../../src/dashboard/surfaces/assistant/assistant-controller-state.js';
+import { createAssistantHistory, type AssistantHistory } from '../../../../src/dashboard/surfaces/assistant/assistant-history-model.js';
 import {
   ASSISTANT_DEFAULT_EFFORT, ASSISTANT_DEFAULT_MODEL, ASSISTANT_MODEL_COMMAND,
   type AssistantM1ConversationWire, type AssistantM1Request, type AssistantTurnOperation,
@@ -21,6 +23,7 @@ let server: ReturnType<typeof assistantHistoryServer>;
 let root: Root;
 let current: ReturnType<typeof useAssistantController>;
 let chatId: string;
+let servedChat: { client: AssistantQueries; history: AssistantHistory };
 let reads = 0;
 let listReads = 0;
 let steerId: string | undefined;
@@ -52,7 +55,7 @@ function servedRows() {
   const report = (change: number) => act(async () => {
     rows.apply([{ model: 'assistant', key: 'chats', value: { state: 'available', value: { serverId, change, chats: [{ id: chatId, change }] } } }]);
   });
-  return { commands, report };
+  return { commands, report, rows };
 }
 
 beforeEach(async () => {
@@ -106,6 +109,7 @@ beforeEach(async () => {
   } };
   const portal = { getItem: () => null, removeItem() {} };
   const history = await createAssistantHistory(client, portal, server.profileId, new AbortController().signal);
+  servedChat = { client, history };
   let directHistory: typeof history | undefined;
   const selected = history.chats.selectedId?.();
   if (selected === undefined) throw new Error('missing chat');
@@ -280,6 +284,39 @@ it('pauses direct progress while hidden or closed and lets the original reply fi
   expect(await readsDuring(4_000)).toBe(0);
 });
 
+it('discards a direct poll response that lands before the hide listener runs', async () => {
+  await render(true, undefined, true);
+  reply = Promise.withResolvers<ScriptedReply>();
+  const answer = reply;
+  await act(async () => {
+    current.onAction({ type: 'edit', value: 'Check this' });
+    current.onAction({ type: 'send' });
+  });
+  heldRead = Promise.withResolvers<void>();
+  const late = heldRead;
+  restoredChain = { id: randomUUID(), state: 'running', parts: [{ kind: 'text', runs: [{ kind: 'plain', text: 'Hidden poll progress' }] }] };
+  try {
+    expect(await readsDuring(500)).toBe(1);
+    visibility = 'hidden';
+    await act(async () => { late.resolve(); });
+    expect(current.state.messages.map(message => message.text)).toEqual(['Earlier reply', 'Check this']);
+    await show('hidden');
+    expect(await readsDuring(4_000)).toBe(0);
+    heldRead = undefined;
+    restoredChain = undefined;
+    const before = reads;
+    await show('visible');
+    expect(reads - before).toBe(1);
+    await act(async () => { answer.resolve({ state: 'answered', text: 'Original reply' }); });
+    expect(current.state.messages.map(message => message.text)).toEqual(['Earlier reply', 'Check this', 'Original reply']);
+    expect(replySignals).toHaveLength(1);
+    expect(await readsDuring(4_000)).toBe(0);
+  } finally {
+    late.resolve();
+    answer.resolve({ state: 'answered', text: 'Original reply' });
+  }
+});
+
 it.each([
   { order: 'hide listener first', responseFirst: false },
   { order: 'response before the hide listener', responseFirst: true },
@@ -444,6 +481,41 @@ it('defers a pushed chat update through reopening until the model command releas
   expect(idle).toHaveBeenCalledTimes(1);
   expect(await readsDuring(4_000)).toBe(0);
   expect(shown()).toBe(true);
+});
+
+it('catches up a pushed chat once when its closed controller aborts a held model read', async () => {
+  const { client, history } = servedChat, { commands, rows, report } = servedRows();
+  const controller = createAssistantController(client, { authority: server.profileId, commands }, historyFor(history, chatId));
+  controller.showProgress(false);
+  const stop = createChatReads({
+    chatId, snapshot: controller.snapshot, subscribe: controller.subscribe, responsePending: controller.responsePending,
+    timer: run => setTimeout(run, 2_000), read: signal => controller.followQueue(signal),
+  })(false, rows);
+  try {
+    controller.action({ type: 'edit', value: ASSISTANT_MODEL_COMMAND });
+    controller.action({ type: 'send' });
+    expect(controller.responsePending()).toBe(true);
+    const stored = server.repository.conversation(chatId, server.now());
+    assert.ok(stored);
+    server.repository.apply({ operation: 'local', conversationId: chatId, expectedRevision: stored.revision,
+      messageId: randomUUID(), text: 'Stored while the command waited' }, server.now());
+    const before = reads;
+    await report(1);
+    expect(reads).toBe(before);
+    expect(await readsDuring(4_000)).toBe(0);
+    await act(async () => { controller.abort(); });
+    expect(controller.responsePending()).toBe(false);
+    expect(reads - before).toBe(1);
+    const settled = () => controller.snapshot().messages.map(message => message.text);
+    expect(settled()).toEqual(['Stored while the command waited']);
+    await act(async () => { preference.reject(new Error('synthetic late model refusal')); });
+    expect(settled()).toEqual(['Stored while the command waited']);
+    expect(await readsDuring(4_000)).toBe(0);
+    expect(reads - before).toBe(1);
+  } finally {
+    stop();
+    controller.retire();
+  }
 });
 
 it('reads back the selected message after steering', async () => {

@@ -71,7 +71,7 @@ export function watchProgress(ctx: ControllerContext, lifetime: AbortSignal, tim
     if (!admitted() || reading !== undefined) return;
     const request = new AbortController();
     reading = request;
-    void refreshProgress(ctx, request.signal, current).then(() => {
+    void refreshProgress(ctx, request.signal, admitted).then(() => {
       if (reading !== request) return;
       reading = undefined;
       schedule();
