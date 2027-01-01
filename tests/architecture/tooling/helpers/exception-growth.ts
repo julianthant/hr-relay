@@ -2,6 +2,7 @@ import { createHash } from "node:crypto";
 import ts from "typescript";
 import { z } from "zod";
 import { assertionGrowth, exceptionEntries, moduleEntries, rulings, rulingUrl, type SourceChange } from "./exception-entries.js";
+import { listEntries } from "./exception-list-entries.js";
 
 export function auditGrowth(path: string, before: string, after: string, ledger: unknown): string[] {
   if (path.endsWith("/loosened-assertion-rulings.json")) return assertionGrowth(before, after);
@@ -205,64 +206,6 @@ export function auditShapeDelta(changes: readonly SourceChange[]) {
     return added.map(finding => ({ path, finding }));
   });
   return additions.filter(({ finding }) => !consume(removed, finding)).map(({ path, finding }) => path + ": " + finding);
-}
-
-function setInput(node: ts.Expression): ts.Expression {
-  if (ts.isAsExpression(node) || ts.isSatisfiesExpression(node) || ts.isParenthesizedExpression(node)) return setInput(node.expression);
-  if (ts.isCallExpression(node) && node.expression.getText() === "Object.freeze" && node.arguments.length === 1) {
-    return setInput(node.arguments[0]);
-  }
-  return node;
-}
-
-function listEntries(path: string, source: string) {
-  const tree = ts.createSourceFile(path, source, ts.ScriptTarget.Latest, true);
-  const entries = new Map<string, number>();
-  const printer = ts.createPrinter({ removeComments: true });
-  function record(owner: string[], entry: ts.Node) {
-    const text = printer.printNode(ts.EmitHint.Unspecified, entry, tree);
-    const key = JSON.stringify(["list", ...owner, text]);
-    entries.set(key, (entries.get(key) ?? 0) + 1);
-  }
-  function visit(node: ts.Node, owner: string[]): void {
-    if (ts.isFunctionLike(node) || ts.isClassLike(node)) return;
-    if (ts.isPropertyAssignment(node)) {
-      if (ts.isComputedPropertyName(node.name)) visit(node.name.expression, [...owner, "<computed name>"]);
-      return visit(node.initializer, [...owner, node.name.getText()]);
-    }
-    if (ts.isArrayLiteralExpression(node)) {
-      for (const element of node.elements) record(owner, element);
-      return;
-    }
-    if (ts.isNewExpression(node) && node.expression.getText() === "Set") {
-      for (const arg of node.arguments ?? []) {
-        const input = setInput(arg);
-        if (ts.isArrayLiteralExpression(input)) visit(input, owner);
-        else record(owner, input);
-      }
-      return;
-    }
-    if (ts.isCallExpression(node) && setInput(node) === node) {
-      visit(node.expression, [...owner, "<callee>"]);
-      node.arguments.forEach((arg, index) => visit(arg, [...owner, "<argument " + (index + 1) + ">"]));
-      return;
-    }
-    if (ts.isConditionalExpression(node)) {
-      [node.condition, node.whenTrue, node.whenFalse].forEach((arm, index) => visit(arm, [...owner, "<branch " + index + ">"]));
-      return;
-    }
-    ts.forEachChild(node, child => visit(child, owner));
-  }
-  for (const statement of tree.statements) {
-    if (ts.isExportAssignment(statement)) visit(statement.expression, ["default"]);
-    if (!ts.isVariableStatement(statement)) continue;
-    for (const declaration of statement.declarationList.declarations) {
-      const name = declaration.name.getText();
-      if (path.endsWith("/reviewed-catch-defaults.ts") && name === "REVIEWED_CATCH_DEFAULTS") continue;
-      if (declaration.initializer) visit(declaration.initializer, [name]);
-    }
-  }
-  return entries;
 }
 
 function approvedLinks(path: string, body: string) {

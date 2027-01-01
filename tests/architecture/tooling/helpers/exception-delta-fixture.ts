@@ -73,13 +73,16 @@ export function listDelta(landing: boolean, ruling: string) {
     const ledger = helpers + "exception-rulings.json";
     const permit = { path, key: ["list", "list", '"new"'], count: 1, ruling };
     const earlier = { ...permit, key: ["list", "list", '"old"'], ruling: ruling + "1" };
+    const added = { ...permit, path: helpers + "added.ts", ruling: ruling + "3",
+      key: ["list", "<binding defaults>", "exemptions", "<default>", '"fresh"'] };
     write(ledger, JSON.stringify([earlier]));
     write(path, 'const list = new Set(["old", "keep"]);');
     commit();
     readGit(["update-ref", "refs/remotes/origin/development", "HEAD"]);
     readGit(["checkout", "-qb", "topic-add"]);
     write(path, 'const list = new Set(["keep", "new"]);');
-    write(ledger, JSON.stringify([earlier, permit]));
+    write(added.path, 'export const { exemptions = ["fresh"] } = options;');
+    write(ledger, JSON.stringify([earlier, permit, added]));
     commit();
     if (landing) {
       readGit(["checkout", "-q", "development"]);
@@ -90,16 +93,18 @@ export function listDelta(landing: boolean, ruling: string) {
     const audit = (rows?: typeof permit[]) => exceptionDelta(developmentRatchetBase(readGit),
       file => rows !== undefined && file === ledger ? JSON.stringify(rows) : read(file), readGit);
     const accepted = audit();
-    const missing = audit([earlier]);
-    const wrong = audit([earlier, { ...permit, count: 2 }]);
-    const reused = audit([earlier, { ...permit, ruling: earlier.ruling }]);
-    const duplicate = audit([earlier, permit, permit]);
+    const addedMissing = audit([earlier, permit]);
+    const missing = audit([earlier, added]);
+    const wrong = audit([earlier, added, { ...permit, count: 2 }]);
+    const reused = audit([earlier, added, { ...permit, ruling: earlier.ruling }]);
+    const duplicate = audit([earlier, added, permit, permit]);
     if (landing) readGit(["checkout", "-qb", "topic-remove"]);
+    readGit(["rm", "-q", added.path]);
     write(path, 'const list = new Set(["keep"]);');
     write(ledger, JSON.stringify([]));
     commit();
     if (landing) mergeTopic(readGit, "topic-remove");
-    return { accepted, missing, wrong, reused, duplicate, removal: audit(), unused: audit([{ ...permit, ruling: ruling + "2" }]) };
+    return { accepted, addedMissing, missing, wrong, reused, duplicate, removal: audit(), unused: audit([{ ...permit, ruling: ruling + "2" }]) };
   });
 }
 

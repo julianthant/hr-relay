@@ -292,7 +292,6 @@ describe("exception growth", () => {
     const text = "x".repeat(250);
     assert.deepEqual(auditShapeChanges("src/example.ts", "", "const value = `" + text + "\n" + text + "`;"), []);
   });
-
   it("registers itself and executable CI guards but excludes ordinary helpers", () => {
     const sources = new Map([
       ["tests/architecture/tooling/exception-growth.test.ts", ""],
@@ -308,7 +307,6 @@ describe("exception growth", () => {
     assert.deepEqual(auditInventory(files, [], command).sort(), guards.sort());
     assert.deepEqual(auditInventory(files, guards, command + "\nnode scripts/ci/helper.ts"), ["scripts/ci/helper.ts"]);
   });
-
   it("uses inventory entries and package executables without counting script arguments", () => {
     const files = ["scripts/ci/check.ts", "scripts/ci/helper.ts", "scripts/ci/full-run.ts"];
     const command = "npx tsx scripts/ci/check.ts scripts/ci/helper.ts";
@@ -316,13 +314,14 @@ describe("exception growth", () => {
     assert.deepEqual(auditInventory(files, [files[2], files[0]], command), []);
     assert.deepEqual(auditInventory(files, ["scripts/ci/missing.ts"], ""), ["scripts/ci/missing.ts"]);
   });
-
   it.each([false, true])("requires exact list decisions without PR text (landing %s)", landing => {
     const path = helpers + "sample.ts";
     const missing = path + ": " + JSON.stringify(["list", "list", '"new"']) + " 0 -> 1 requires a ruling";
     const unused = (link: string) => path + ": unused ruling " + link;
+    const addedKey = JSON.stringify(["list", "<binding defaults>", "exemptions", "<default>", '"fresh"']);
     assert.deepEqual(listDelta(landing, ruling), {
-      accepted: [], missing: [missing], wrong: [missing, unused(ruling)], reused: ["Changed ruling " + ruling + "1", missing],
+      accepted: [], addedMissing: [helpers + "added.ts: " + addedKey + " 0 -> 1 requires a ruling"],
+      missing: [missing], wrong: [missing, unused(ruling)], reused: ["Changed ruling " + ruling + "1", missing],
       duplicate: [unused(ruling)], removal: [], unused: [unused(ruling + "2")],
     });
   });
@@ -331,10 +330,13 @@ describe("exception growth", () => {
     ['const list = new Set(["new"]);', "list"],
     ['export default Object.freeze(["new"]);', "default"],
     ['const map = { file: ["new"] };', "map/file"],
+    ['export const { exemptions = ["keep", "new"] } = options;', "<binding defaults>/exemptions/<default>", 'export const { exemptions = ["keep"] } = options;'],
+    ['const list = new Set(Object.freeze((flag ? ["new"] : ["keep"]) as string[]));', "list/<when flag>", 'const list = new Set(flag ? [] : ["keep"]);'],
+    ['const list = new Set(flag ? ["keep"] : (["new"] satisfies string[])!);', "list/<unless flag>", 'const list = new Set(flag ? ["keep"] : []);'],
     ['const list = [\n  "new",\n];', "list"],
-  ])("checks list additions in %s even when a PR declaration is supplied", (source, owner) => {
+  ])("checks list additions in %s even when a PR declaration is supplied", (source, owner, before = "") => {
     const path = helpers + "sample.tsx";
-    const change = { path, before: "", after: source };
+    const change = { path, before, after: source };
     const permit = { path, key: ["list", ...owner.split("/"), '"new"'], count: 1, ruling };
     const missing = [path + ": " + JSON.stringify(permit.key) + " 0 -> 1 requires a ruling"];
     const declaration = path + " Ruling: " + ruling;
@@ -357,6 +359,8 @@ describe("exception growth", () => {
   });
   it.each([
     ['const a = new Set(["a", "b"] as const);', 'const a = new Set(Object.freeze(["b"]));', helpers + "sample.ts"],
+    ['const a = new Set(flag ? ["a", "b"] : ["x", "y"]);', 'const a = new Set(Object.freeze((flag ? ["b"] : ["x"]) as string[]));', helpers + "sample.ts"],
+    ['const { a = ["a", "b"] } = options;', 'const { a = ["b"] } = options;', helpers + "sample.ts"],
     ["", "function f() { return [1]; }", helpers + "sample.ts"],
     ["", "class C { values = [1]; }", helpers + "sample.ts"],
     ["const a = [];", "const a = [];\nconst b = 1;", helpers + "sample.ts"],
@@ -364,7 +368,6 @@ describe("exception growth", () => {
   ])("ignores out-of-scope changes and removals from %s to %s in %s", (before, after, path) => {
     assert.deepEqual(auditListGrowth({ path, before, after }, []), []);
   });
-
   it.each([
     "const a = 1; const b = 2;",
     "function f() { first(); second(); }",
@@ -374,14 +377,12 @@ describe("exception growth", () => {
   ])("rejects a new fixture workaround %s", source => {
     assert.ok(auditShapeChanges("tests/support/fixtures/demo.ts", "", source).length);
   });
-
   it("permits local exports, long literals, and unchanged existing debt", () => {
     const file = "tests/support/fixtures/demo.ts";
     const source = 'export * from "./fixture.js";';
     assert.deepEqual(auditShapeChanges(file, source, source), []);
     assert.deepEqual(auditShapeChanges(file, "", `const value = "${"x; ".repeat(150)}";\nexport { value };`), []);
   });
-
   it("reconciles architecture and CI entry points with the guard inventory", () => {
     const files = gitVisibleFiles(["tests/architecture", "scripts/ci"]);
     const entries = [...inventory.guards, ...inventory.repositoryChecks];
@@ -391,7 +392,6 @@ describe("exception growth", () => {
     const commands = Object.values(scripts).join("\n");
     assert.deepEqual(auditInventory(files, [...inventory.guards.map(row => row.file), ...registered], commands), []);
   });
-
   it.skipIf(developmentRatchetTarget() !== "development")("checks the merge-base delta including its own files", () => {
     const base = developmentRatchetBase(git);
     const violations = exceptionDelta(base, read);
