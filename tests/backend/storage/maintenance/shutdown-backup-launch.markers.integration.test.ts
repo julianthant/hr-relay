@@ -5,6 +5,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import { it, onTestFinished, vi } from "vitest";
+import * as fileIdentity from "../../../../src/backend/storage/file-identity.js";
 import * as privatePaths from "../../../../src/backend/storage/private-path.js";
 import { shutdownBackupPendingBeforeLock } from "../../../../src/backend/storage/maintenance/shutdown-markers.js";
 import { acquireEntrypointAdmission } from "../../../../src/backend/storage/admission/bootstrap-admission.js";
@@ -54,6 +55,44 @@ it("waits for the pending backup rewrite while its publisher still holds the lif
     assert.equal(shutdownBackupPendingBeforeLock(workspace), false);
   } finally {
     vi.restoreAllMocks();
+    admission.release();
+    await lifetime.close();
+    rmSync(workspace, { recursive: true, force: true });
+  }
+});
+
+it.each([
+  { next: "pending", eligible: true },
+  { next: "stopping", eligible: false },
+  { next: "malformed", eligible: undefined },
+] as const)("rechecks $next debt replaced during a launcher read", async ({ next, eligible }) => {
+  const workspace = realpathSync(mkdtempSync(join(tmpdir(), "shutdown-publication-read-")));
+  const lifetime = await RuntimeLifetimeLock.acquire(0);
+  const admission = acquireEntrypointAdmission(workspace, "exclusive", lifetime);
+  const path = join(workspace, ".tracker", "control", "shutdown-backup.pending.json");
+  const stage = path + ".stage";
+  const people = ["00000000-0000-4000-8000-000000000001"];
+  const bytes = next === "malformed" ? "{" : JSON.stringify({ people, ...(next === "stopping" ? { stopping: true } : {}) });
+  try {
+    writePendingShutdownBackup(workspace, people, next === "pending" ? true : undefined);
+    assert.equal(existsSync(stage), false);
+    let published = false;
+    const status = fileIdentity.fileStatus;
+    using _status = vi.spyOn(fileIdentity, "fileStatus").mockImplementation((target, absent?: true) => {
+      if (!published && target === path && absent === undefined) {
+        lifetime.assertHeld();
+        published = true;
+        privatePaths.writePrivateStage(stage, Buffer.from(bytes));
+        privatePaths.replacePrivateFile(stage, path);
+      }
+      return absent ? status(target, true) : status(target);
+    });
+    if (eligible === undefined) assert.throws(() => shutdownBackupPendingBeforeLock(workspace), SyntaxError);
+    else assert.equal(shutdownBackupPendingBeforeLock(workspace), eligible);
+    assert.equal(published, true);
+    assert.equal(existsSync(stage), false);
+    assert.equal(readFileSync(path, "utf8"), bytes);
+  } finally {
     admission.release();
     await lifetime.close();
     rmSync(workspace, { recursive: true, force: true });

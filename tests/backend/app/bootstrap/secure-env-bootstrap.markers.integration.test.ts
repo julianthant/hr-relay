@@ -6,6 +6,7 @@ import { afterEach, it, vi } from "vitest";
 import { initializeDashboard, runSecureEnvironmentBootstrap } from "../../../../src/backend/app/bootstrap/secure-env-bootstrap.js";
 import * as isolation from "../../../../src/backend/app/config/runtime-isolation.js";
 import * as display from "../../../../src/backend/app/host/primary-display.js";
+import * as stores from "../../../../src/backend/app/composition/startup-person-stores.js";
 import { RuntimeLifetimeLock, RuntimeLifetimeLockReleasedError } from "../../../../src/backend/storage/admission/lifetime-lock.js";
 import { acquireEntrypointAdmission } from "../../../../src/backend/storage/admission/bootstrap-admission.js";
 import { openShutdownMarkers } from "../../../../src/backend/storage/maintenance/shutdown-markers.js";
@@ -202,6 +203,41 @@ it("keeps the current owner's stop when it arrives at the startup consumption bo
     assert.deepEqual(stderr.mock.calls, []);
   } finally {
     await lock.close();
+    rmSync(workspace, { recursive: true, force: true });
+  }
+});
+
+it("refuses malformed pending backup evidence before any startup mutation", async () => {
+  const workspace = realpathSync(mkdtempSync(join(tmpdir(), "shutdown-malformed-debt-")));
+  const lifetime = await RuntimeLifetimeLock.acquire(0);
+  const initial = acquireEntrypointAdmission(workspace, "exclusive", lifetime);
+  initial.release();
+  const control = join(workspace, ".tracker", "control");
+  const pending = join(control, "shutdown-backup.pending.json");
+  const stop = join(control, "stop-incomplete");
+  const stderr = selectWorkspace(workspace);
+  const argv = [...process.argv];
+  const runCli = vi.fn(async () => undefined);
+  using prepare = vi.spyOn(stores, "prepareApplicationDataWorkspace");
+  using initialize = vi.spyOn(stores, "initializeRegisteredPersonStores");
+  try {
+    writeFileSync(pending, "{", { mode: 0o600 });
+    writeFileSync(stop, "", { mode: 0o600 });
+    await assert.rejects(runSecureEnvironmentBootstrap(["cli", "dashboard"], {
+      acquireLifetimeLock: async () => lifetime,
+      assertEnvironment: () => undefined,
+      installCrashHandlers: () => undefined,
+      runCli,
+    }), SyntaxError);
+    assert.deepEqual(prepare.mock.calls, []);
+    assert.deepEqual(initialize.mock.calls, []);
+    assert.deepEqual(runCli.mock.calls, []);
+    assert.deepEqual(stderr.mock.calls, []);
+    assert.equal(readFileSync(pending, "utf8"), "{");
+    assert.equal(readFileSync(stop, "utf8"), "");
+  } finally {
+    process.argv.splice(0, process.argv.length, ...argv);
+    await lifetime.close();
     rmSync(workspace, { recursive: true, force: true });
   }
 });
