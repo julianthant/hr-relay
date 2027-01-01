@@ -639,9 +639,9 @@ Queue and Logs retain all loaded records in the DOM. Offscreen layout deferral a
 reduce layout work without bounding memory. Backend cursor pages must preserve complete
 search/copy/jump behavior and distinguish loaded rows from authoritative total counts. Analytics
 serves snapshot-bound filtering and sorting before slicing 20-row pages; the browser consumes that page without slicing it again. The Spreadsheets grid searches the selected worksheet. Archive is unmounted.
-Served shell search reads the backend cross-date index through every signed `sc1` page before
-publishing results. Pages must share query, facets, snapshot and authority total; the footer uses
-`totalMatches`. Stale responses cannot replace a newer query. Historical evidence and stored
+Served shell search reads the backend cross-date index one signed `sc1` page at a time. Pages must
+share query, facets, snapshot and authority total; the count of all runs uses `totalMatches`. A failed
+page adds no rows, and its Retry sends the same cursor. Stale responses cannot replace a newer query. Historical evidence and stored
 reports keep their identity and migration authority.
 
 `useDashboardDay` opens one day subscription only when its composition needs served data. The

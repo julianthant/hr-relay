@@ -108,14 +108,16 @@ A catalog label is presentation; backend admission still requires registered cap
 ## Search, dates, and navigation
 
 [`state/search-wiring-adapter.ts`](../../src/dashboard/state/search-wiring-adapter.ts) pages
-`searchRuns` across the served search corpus and checks snapshot consistency and result count
-before displaying results. Each result carries workflow, subject, status, and an exact run/day
+`searchRuns` across the served search corpus on demand and checks each later page for the same
+snapshot, result count and order before adding its rows. Each result carries workflow, subject, status, and an exact run/day
 destination. Missing destinations refuse with a message.
 
 Search shows run loading and paging only under All and Runs. Each filter shows failures for
 its own sources. All reports both run and spreadsheet failures when both reads fail. A failed
 read does not count as No matches. While results are listed, a failure or refusal takes its own row above
 them. Without a message that row takes no space.
+When a later page of runs fails, the loaded runs stay and the row says Could not load more runs, with Retry.
+Retry asks for the same page once and returns focus to the search field. Scrolling never retries a failed page.
 Enter on a filter selects it and returns focus to the search field.
 A refused run also returns focus there. Escape clears a query first, then closes Search and restores
 focus to its opener. In the search field, Enter opens the selected result. A spreadsheet result opens that exact sheet after the Settings leave check.
