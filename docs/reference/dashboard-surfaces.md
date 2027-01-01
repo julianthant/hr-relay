@@ -1044,6 +1044,11 @@ the same initial read, refresh or retry. Either can finish a pending read after 
 The last reader leaving cancels it. Preferences with day rows receive updates from the stream
 and the editor, but their subscription alone cannot keep a read open.
 
+When preferences finish the editor’s first read from the stream, the open editor accepts the
+document only if its current day stream still holds that exact document and is available.
+The late reply cannot replace it. A later refresh keeps the fields editable and waits for a
+loaded document before sending a save.
+
 A day-stream reset clears the document. An open editor or preferences connection without day rows
 reads again immediately while visible. Hidden resets share one read on return while a reader remains.
 Closing and reopening Account while hidden keeps credentials unavailable until that read succeeds.
