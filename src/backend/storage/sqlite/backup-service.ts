@@ -6,6 +6,7 @@ import { authoritySourceDatabaseIdentity, type AuthorityBackupExpectedSource } f
 import { privatePathRejects } from "../private-path.js";
 import { AuthoritySourceClosureUnprovedError, retainAuthoritySourceClosure } from "../source-closure.js";
 import { createHash, randomUUID } from "node:crypto";
+import { withVerifiedBackupCopy } from "./verified-backup-copy.js";
 import {
   chmodSync,
   closeSync,
@@ -205,9 +206,8 @@ export async function verifyBackupManifestAtPath(
   await verifyBackupBytesAtPath(backupPath, manifest);
   await verifyBackupLogFiles(backupPath, manifest);
   const copyAdmission = admission.copies.verifiedReadOnlyCopy(backupPath, manifest.sha256);
-  let inspection: BackupCopyInspection;
-  try { inspection = inspectVerifiedBackupCopyReadOnly(copyAdmission, backupPath, manifest.schemaVersion); }
-  finally { copyAdmission.release(); }
+  const inspection = withVerifiedBackupCopy(copyAdmission, copy =>
+    inspectVerifiedBackupCopyReadOnly(copy, backupPath, manifest.schemaVersion));
   removeReadOnlyInspectionCompanions(backupPath);
   assertBackupInspection(manifest, inspection, expected);
   return Object.freeze({ manifestPath, backupPath, manifest });

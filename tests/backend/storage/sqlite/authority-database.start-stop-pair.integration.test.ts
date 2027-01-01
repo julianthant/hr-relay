@@ -1,27 +1,25 @@
 import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
+import { writeFileSync } from "node:fs";
 import { DatabaseSync, StatementSync } from "node:sqlite";
 import { it, vi } from "vitest";
 import { composeProfileActivity } from "../../../../src/backend/profiles/profile-runtime.js";
 import { RunRecordService } from "../../../../src/backend/runs/lifecycle/run-record-service.js";
+import * as witness from "../../../../src/backend/storage/admission/stopped-store-witness.js";
 import { inspectStoppedStore, requireStoreWitness, storeOwner } from "../../../../src/backend/storage/admission/stopped-store-witness.js";
-import { captureRestoreWriteFenceProof } from "../../../../src/backend/storage/sqlite/restore-write-fences.js";
-import { deriveBulkChildCommand } from "../../../../src/rules/commands/command-groups.js";
-import { BulkRunCommandRequestSchema, deriveBulkRunCommandFingerprint } from "../../../../src/rules/commands/commands.js";
+import { systemClock } from "../../../../src/rules/time/clock.js";
 import { canonicalJsonStringify } from "../../../../src/rules/validation/canonical-json.js";
 import { WRITE_INTENT_ATTEMPTING } from "../../../support/fixtures/phase1c-contract-fixtures.js";
+import { ACCEPTANCE, CHILD, WAITING_CHILD, assertFullProof, assertSettlement, countReads, settleCommands } from "../../../support/fixtures/storage/authority-witness-settlement.js";
+import { registerProtectedExport, signedPredecessor } from "../../../support/fixtures/storage/stopped-store-witness.js";
 import { createBoundProfileFixture } from "../../../support/helpers/admission-fixture.js";
-import { accountingRecords } from "../../../support/helpers/backend/authority-accounting-records.js";
 import { runRecordOf, uuidOf } from "../../../support/helpers/backend/dashboard-run-seeds.js";
 import { openAuthorityHarness } from "../../../support/helpers/phase1f-executor-harness.js";
 import { AuthorityDatabase } from "../../../support/helpers/synthetic-database-admission.js";
 
+const nativeWitnessReads = { DatabaseSync, StatementSync };
 type Harness = Awaited<ReturnType<typeof openStore>>;
 
-const REQUEST = BulkRunCommandRequestSchema.parse({ ...accountingRecords().BULK_COMMAND_ACCEPTANCE.request,
-  targets: [{ runId: uuidOf(11), expectedVersion: 1 }, { runId: uuidOf(12), expectedVersion: 1 }] });
-const ACCEPTANCE = { bulkCommandId: REQUEST.bulkCommandId, request: REQUEST, requestFingerprint: deriveBulkRunCommandFingerprint(REQUEST) };
-const [CHILD, WAITING_CHILD] = REQUEST.targets.map(target => deriveBulkChildCommand(REQUEST, target));
 const RESERVED = /command-group child identity requires its parent/u;
 const CHANGED = /stopped-store-witness-generation/u;
 const LARGE_INPUT = "x".repeat(4_300_000);
@@ -65,45 +63,6 @@ function reopen(fixture: Harness) {
   return database;
 }
 
-async function countReads(work: () => unknown) {
-  const executed: string[] = [];
-  // eslint-disable-next-line @typescript-eslint/unbound-method -- called with the original statement.
-  const { all, get, iterate } = StatementSync.prototype;
-  const reads = [
-    vi.spyOn(StatementSync.prototype, "all").mockImplementation(function (this: StatementSync, ...parameters) {
-      executed.push(this.sourceSQL);
-      return Reflect.apply(all, this, parameters);
-    }),
-    vi.spyOn(StatementSync.prototype, "get").mockImplementation(function (this: StatementSync, ...parameters) {
-      executed.push(this.sourceSQL);
-      return Reflect.apply(get, this, parameters);
-    }),
-    vi.spyOn(StatementSync.prototype, "iterate").mockImplementation(function (this: StatementSync, ...parameters) {
-      executed.push(this.sourceSQL);
-      return Reflect.apply(iterate, this, parameters);
-    }),
-  ];
-  try {
-    await work();
-    const count = (start: string) => executed.filter(sql => sql.startsWith(start)).length;
-    return {
-      runProofs: count('SELECT * FROM runs ORDER BY "id" LIMIT 256'),
-      writeSummaries: count("SELECT id, status, generation, run_id, payload_json FROM write_intents ORDER BY"),
-      bulkParents: count("SELECT request_json AS payload_json FROM commands WHERE family = 'bulk-parent'"),
-      admissions: count("SELECT id AS commandId,"),
-    };
-  } finally {
-    for (const read of reads) read.mockRestore();
-  }
-}
-
-function assertFullProof(store: ReturnType<typeof storeOwner>, path: string) {
-  using raw = new DatabaseSync(path, { readOnly: true });
-  using proof = captureRestoreWriteFenceProof(read => read(raw));
-  assert.equal(requireStoreWitness(store).fences, proof.digest);
-  return proof.digest;
-}
-
 function changeStoppedStore(path: string, change: (raw: DatabaseSync) => void) {
   using raw = new DatabaseSync(path);
   change(raw);
@@ -130,43 +89,43 @@ it("keeps the save proof and the reserved ids right from the first save through 
     const database = reopen(fixture);
     reopened = database;
 
-    assert.deepEqual(await countReads(() => database.withAuthorityTransaction(({ commands }) => {
+    assert.deepEqual(await countReads(nativeWitnessReads, () => database.withAuthorityTransaction(({ commands }) => {
       commands.acceptBulk(ACCEPTANCE);
       commands.insert(command());
       commands.insert(command());
-    })), { runProofs: 1, writeSummaries: 1, bulkParents: 2, admissions: 0 });
-    assertFullProof(store, path);
+    })), { runProofs: 1, writeSummaries: 1, activity: 0, bulkParents: 2, admissions: 0 });
+    assertFullProof(nativeWitnessReads, store, path);
 
-    const laterSave = { runProofs: 0, writeSummaries: 0, bulkParents: 1, admissions: 0 };
-    assert.deepEqual(await countReads(() => database.authority.commands.insert(command())), laterSave);
-    assertFullProof(store, path);
+    const laterSave = { runProofs: 0, writeSummaries: 0, activity: 0, bulkParents: 1, admissions: 0 };
+    assert.deepEqual(await countReads(nativeWitnessReads, () => database.authority.commands.insert(command())), laterSave);
+    assertFullProof(nativeWitnessReads, store, path);
 
-    assert.deepEqual(await countReads(() => database.withAuthorityTransaction(({ commands }) => {
+    assert.deepEqual(await countReads(nativeWitnessReads, () => database.withAuthorityTransaction(({ commands }) => {
       assert.throws(() => commands.assertIdentity(CHILD), RESERVED);
       assert.equal(commands.insert(CHILD, ACCEPTANCE.bulkCommandId).state, "inserted");
     })), laterSave);
-    const beforeRollback = assertFullProof(store, path);
+    const beforeRollback = assertFullProof(nativeWitnessReads, store, path);
 
     const undone = command();
     assert.throws(() => database.withAuthorityTransaction(({ commands }) => {
       commands.insert(undone);
       throw new Error("undo-transaction");
     }), /undo-transaction/u);
-    assert.equal(assertFullProof(store, path), beforeRollback);
-    assert.deepEqual(await countReads(() => {
+    assert.equal(assertFullProof(nativeWitnessReads, store, path), beforeRollback);
+    assert.deepEqual(await countReads(nativeWitnessReads, () => {
       assert.equal(database.authority.commands.insert(undone).state, "inserted");
     }), laterSave);
     database.withAuthorityTransaction(({ commands }) => {
       assert.throws(() => commands.insert(WAITING_CHILD), RESERVED);
       commands.insert(command());
     });
-    const beforeStop = assertFullProof(store, path);
+    const beforeStop = assertFullProof(nativeWitnessReads, store, path);
     assert.notEqual(beforeStop, beforeRollback);
 
     const lifecycle = lifecycleOf(fixture);
-    assert.deepEqual(await countReads(() => stop(fixture, lifecycle)), { runProofs: 1, writeSummaries: 0, bulkParents: 1, admissions: 2 });
+    assert.deepEqual(await countReads(nativeWitnessReads, () => stop(fixture, lifecycle)), { runProofs: 0, writeSummaries: 0, activity: 1, bulkParents: 1, admissions: 2 });
     assert.deepEqual(pausedRuns(database), OPEN.map(uuidOf));
-    assert.notEqual(assertFullProof(store, path), beforeStop);
+    assert.notEqual(assertFullProof(nativeWitnessReads, store, path), beforeStop);
     database.close();
     inspectStoppedStore(store, "stop");
 
@@ -184,11 +143,12 @@ it("keeps the save proof and the reserved ids right from the first save through 
     const restarted = reopen(fixture);
     reopened = restarted;
     assert.deepEqual(pausedRuns(restarted), OPEN.map(uuidOf));
-    assert.deepEqual(await countReads(() => restarted.withAuthorityTransaction(({ commands }) => {
+    assert.deepEqual(await countReads(nativeWitnessReads, () => restarted.withAuthorityTransaction(({ commands }) => {
       assert.throws(() => commands.assertIdentity(WAITING_CHILD), RESERVED);
       commands.insert(command());
-    })), { runProofs: 1, writeSummaries: 1, bulkParents: 1, admissions: 0 });
-    assertFullProof(store, path);
+    })), { runProofs: 1, writeSummaries: 1, activity: 0, bulkParents: 1, admissions: 0 });
+    assertFullProof(nativeWitnessReads, store, path);
+    await assertSettlement(nativeWitnessReads, { database: restarted, store, path }, 500);
     restarted.close();
     inspectStoppedStore(store, "stop");
 
@@ -202,6 +162,83 @@ it("keeps the save proof and the reserved ids right from the first save through 
     assert.throws(() => inspectStoppedStore(store, "stop"), CHANGED);
   } finally {
     reopened?.close();
+    await fixture.dispose();
+  }
+});
+
+it("rebuilds the witness at a change-log gap and starts the next save cold", async () => {
+  const fixture = await openStore();
+  const { database, profile, path } = fixture;
+  const store = storeOwner(profile.admission, profile.admission.profileBinding.profileId);
+  const begin = vi.spyOn(witness, "beginStoreWitness");
+  try {
+    seedRuns(fixture);
+    const before = assertFullProof(nativeWitnessReads, store, path);
+    const gap = await countReads(nativeWitnessReads, () => database.withAuthorityTransaction(({ commands }) => {
+      const call = begin.mock.calls.at(-1);
+      assert.ok(call);
+      const [{ database: raw }, cursor] = call;
+      commands.insert(command());
+      commands.insert(command());
+      assert.equal(raw.prepare("DELETE FROM authority_changes WHERE seq=?").run(cursor + 1).changes, 1);
+    }));
+    assert.equal(gap.runProofs, 1);
+    assert.equal(gap.writeSummaries, 1);
+    assert.notEqual(assertFullProof(nativeWitnessReads, store, path), before);
+    const save = () => countReads(nativeWitnessReads, () => database.authority.commands.insert(command()));
+    assert.equal((await save()).runProofs, 1);
+    assertFullProof(nativeWitnessReads, store, path);
+    assert.equal((await save()).runProofs, 0);
+    assertFullProof(nativeWitnessReads, store, path);
+  } finally {
+    begin.mockRestore();
+    await fixture.dispose();
+  }
+});
+
+it("settles fresh commands and audits twice on one writer after signed schema 65 v1 conversion", async () => {
+  const fixture = await createBoundProfileFixture();
+  try {
+    const { admission, path } = fixture;
+    const store = storeOwner(admission, admission.profileBinding.profileId);
+    const image = requireStoreWitness(store, path);
+    {
+      using raw = new DatabaseSync(path);
+      registerProtectedExport(raw, randomUUID());
+    }
+    const { predecessor, files, replay, startup, expected } = signedPredecessor(fixture, store, image, DatabaseSync);
+    assert.equal(predecessor.schemaVersion, 65);
+    writeFileSync(files.enrolled, image.profileId);
+    replay(predecessor);
+    assert.deepEqual(requireStoreWitness(store, path), predecessor);
+    startup();
+    const current = requireStoreWitness(store, path);
+    assert.equal(current.version, 2);
+    assert.equal(current.generation, predecessor.generation);
+    assert.equal(current.fences, expected);
+    assert.equal(current.schemaVersion, 65);
+    using database = AuthorityDatabase.open({ path, busyTimeoutMs: 250, migrationOwner: "unit-test" }, { clock: systemClock });
+    assert.deepEqual(requireStoreWitness(store, path), current);
+    await assertSettlement(nativeWitnessReads, { database, store, path }, 600, true);
+    await assertSettlement(nativeWitnessReads, { database, store, path }, 602);
+  } finally { await fixture.close(); }
+});
+
+it("reads each changed command and audit once without scanning short or long settled histories", async () => {
+  const fixture = await openStore();
+  const { database, path, profile } = fixture;
+  const store = storeOwner(profile.admission, profile.admission.profileBinding.profileId);
+  try {
+    seedRuns(fixture);
+    let next = 100;
+    for (const added of [1, 256]) {
+      settleCommands(database, next, added);
+      const first = next + added;
+      next = first + 2;
+      assertFullProof(nativeWitnessReads, store, path);
+      await assertSettlement(nativeWitnessReads, { database, store, path }, first);
+    }
+  } finally {
     await fixture.dispose();
   }
 });

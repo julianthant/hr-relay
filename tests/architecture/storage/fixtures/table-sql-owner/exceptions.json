@@ -687,6 +687,10 @@
     },
     "dynamic": "858a002db145f363a2586cbefc0b67c13aec5e0ef88a4a971d411ecd087c5210"
   },
+  "src/backend/storage/sqlite/restore-fence-digest.ts": {
+    "reason": "Tracks old and new protected keys and reads the corresponding rows for the stopped-store witness.",
+    "dynamic": "920bd0c944333f9aed2e3cdb90a9ef91f0c753768f8a5ade2ea37b53ee90d08e"
+  },
   "src/backend/storage/sqlite/restore-write-fences.ts": {
     "reason": "Verifies that offline restore preserves required run, artifact, and write evidence.",
     "tables": {

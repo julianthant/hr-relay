@@ -14,6 +14,7 @@ import { retainAuthoritySourceClosure } from "../../source-closure.js";
 import type { ChangeLogReader } from "../authority-change-admission.js";
 import { optimizeAuthorityPlanner } from "../authority-connection.js";
 import { authoritySourceDatabaseIdentity } from "../database-identity.js";
+import { closeFenceWriter } from "../restore-fence-digest.js";
 import type { AuthorityImageOwner } from "../readonly-authority-snapshot.js";
 import { captureClosingCheckpoint, publishClosingCheckpoint, type StartupOwner } from "./startup-checkpoints.js";
 import { readUpgradePhases, reclaimDatabaseDiagnostics } from "./stopped-upgrades.js";
@@ -75,6 +76,8 @@ export function closeNativeAuthority(connection: NativeClosure): void {
   if (connection.historyReadersOpen()) throw new Error("dashboard-background-reader-open");
   if (connection.transactionDepth() !== 0) throw new Error("cannot close authority database during a transaction");
   const database = connection.database();
+  try { closeFenceWriter(database); }
+  catch (error) { failNativeClosure(connection, [error]); }
   const plannerFailure = optimizeClosingPlanner(connection, database);
   const owner = takeStartupOwner(connection.state);
   const checkpoint = owner === undefined ? undefined : captureClosingCheckpoint(database, owner, connection.path(), connection.changeReader());

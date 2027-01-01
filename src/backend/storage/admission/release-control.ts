@@ -9,7 +9,7 @@ import { proveProfileRootsUnused } from "../maintenance/process-closure.js";
 import { readIntPragma } from "../sqlite/authority-connection.js";
 import { inspectNativeAuthority } from "../sqlite/authority-inspection.js";
 import { withReadonlyAuthoritySnapshot } from "../sqlite/readonly-authority-snapshot.js";
-import { captureRestoreWriteFenceProof } from "../sqlite/restore-write-fences.js";
+import { witnessDigest } from "../sqlite/restore-fence-digest.js";
 import { assertLoginMembership, ProfileVerifierDocumentSchema, type StoppedRegistryV5Schema } from "../stopped-login-formats.js";
 import { CONTROL, fail, readLocator, type InstallationLocator } from "./installation-locator.js";
 import { assertAccountDeletionPublicationClear } from "./installation/account-deletion-intent.js";
@@ -85,9 +85,8 @@ function assertReleaseStore(store: Parameters<typeof assertConversionStoreWitnes
     if (!isOpenableAuthoritySchemaVersion(version)) fail("release-authority-schema-unsupported");
     const inspection = inspectNativeAuthority(database, version);
     if (inspection.installationId !== installationId || inspection.profileId !== profileId) fail("release-authority-membership-mismatch");
-    using fences = captureRestoreWriteFenceProof(readSource => readSource(database));
     if (inspection.schemaVersion !== witness.schemaVersion || inspection.authorityGeneration !== witness.generation
-      || fences.digest !== witness.fences) fail("release-authority-witness-mismatch");
+      || witnessDigest(database, witness.version) !== witness.fences) fail("release-authority-witness-mismatch");
   });
 }
 

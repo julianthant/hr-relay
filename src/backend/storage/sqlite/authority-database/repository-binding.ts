@@ -24,6 +24,11 @@ import { bindNativeRepositories, type NativeRepositoryBinding } from "./native-r
 
 type BoundMethods = "bulkReservations" | "nativeOperations" | "assertCommandIdentity" | "mintCeremonyToken" | "retireCeremonyToken";
 
+export function bindStoppedLayoutParentsOf(prepare: AuthorityConnection["prepare"]) {
+  const reservations = createBulkReservationReads({ prepare, savepointRollbacks: () => 0 });
+  return (childId: string) => reservations.parentsOf(childId);
+}
+
 export function bindAuthorityConnection(database: DatabaseSync, ports: Omit<AuthorityConnection, BoundMethods> & Readonly<{ savepointRollbacks(): number }>): AuthorityConnection {
   const access = { ...ports, bulkReservations: createBulkReservationReads(ports) };
   const connection: AuthorityConnection = {

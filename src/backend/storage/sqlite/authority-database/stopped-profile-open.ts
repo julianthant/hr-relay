@@ -1,7 +1,7 @@
 import { resumePendingLogout } from "./pending-logout.js";
 import { type LogoutContext, type LogoutCustody } from "./pending-logout-custody.js";
 import { type NativeOpenPurpose, type ReadLaneImage } from "./native-open.js";
-import { publishFixedLayoutActivation } from "./fixed-layout-activation.js";
+import { inspectLayoutPrefix, inspectCommittedLayout, inspectMovingLayout, inspectLayoutActivation, publishFixedLayoutActivation } from "./fixed-layout-activation.js";
 import { convertStartupUpgradeLogout } from "./stopped-upgrades.js";
 import type { LogMutation } from "../../events/log-mutations.js";
 import { existsSync } from "node:fs";
@@ -55,7 +55,8 @@ function openFixedLayoutSource(access: StoppedOpenAccess, options: { machine: Ru
 
 function stoppedPublishFixedLayoutActivation(access: StoppedOpenAccess, admission: RuntimeAdmission) {
   return publishFixedLayoutActivation(admission, (path, clock) => {
-    const resource = access.open(admission, { path, busyTimeoutMs: 250, migrationOwner: "fixed-layout-target" }, { clock, purpose: "stopped-layout-target" });
+    const resource = access.open(admission, { path, busyTimeoutMs: 250, migrationOwner: "fixed-layout-target",
+      openMode: "read-write" }, { clock, purpose: "stopped-layout-target" });
     return {
       resource, close: () => resource.close(), classify: (intent, backupPath) => access.classify(resource, intent, backupPath),
       readApp: () => fixedLayoutAppSettings(access.native(resource)), withPublication: work => resource.withAuthorityTransaction(work),
@@ -134,6 +135,10 @@ export function bindStoppedOpens(access: StoppedOpenAccess) {
       openReadLaneNative: openLane.bind(undefined, access),
       openStoppedStartupRecovery: openStoppedStartupRecovery.bind(undefined, access),
       openFixedLayoutSource: openFixedLayoutSource.bind(undefined, access),
+      inspectLayoutPrefix,
+      inspectCommittedLayout,
+      inspectMovingLayout,
+      inspectFixedLayoutActivation: inspectLayoutActivation,
       publishFixedLayoutActivation: stoppedPublishFixedLayoutActivation.bind(undefined, access),
       openStoppedRestoreProjection: openStoppedRestoreProjection.bind(undefined, access),
       openStoppedSpanRootRepair: openStoppedSpanRootRepair.bind(undefined, access),

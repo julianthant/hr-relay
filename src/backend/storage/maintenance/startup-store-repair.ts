@@ -45,6 +45,7 @@ export async function inspectAndUpgradeRegisteredPersonStores(context: StartupCo
     const profiles = await withStoppedMachineStorage(workspace, lifetime, async machine => {
       if (machine.machine.requiresFlatStoreMigration()) return [];
       return machine.machine.readStartupProfileIds().flatMap(profileId => {
+        if (isStartupHeld(standings, profileId)) return [];
         const pending: string[] = [];
         try {
           const inspection = AuthorityDatabase.stopped.inspectRegisteredPersonAtStartup(machine, profileId);

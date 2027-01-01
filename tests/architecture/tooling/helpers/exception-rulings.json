@@ -796,5 +796,6 @@
   {"path":"tests/architecture/tooling/fixtures/dashboard-presentation-file-set.json","key":["src/dashboard/surfaces/shared/date-range-choice.css"],"count":1,"ruling":"https://github.com/julianthant/hr-relay/issues/3687#issuecomment-8015335279"},
   {"path":"tests/architecture/tooling/fixtures/dashboard-presentation-file-set.json","key":["src/dashboard/surfaces/shared/date-range-choice.tsx"],"count":1,"ruling":"https://github.com/julianthant/hr-relay/issues/3687#issuecomment-8015335279"},
   {"path":"tests/architecture/tooling/fixtures/dashboard-presentation-file-set.json","key":["src/dashboard/surfaces/run-detail/data/run-data.tsx"],"count":1,"ruling":"https://github.com/julianthant/hr-relay/issues/3392#issuecomment-8173826165"},
-  {"path":"tests/architecture/tooling/fixtures/dashboard-presentation-file-set.json","key":["src/dashboard/surfaces/run-detail/run-view-switch.tsx"],"count":1,"ruling":"https://github.com/julianthant/hr-relay/issues/3392#issuecomment-8173826165"}
+  {"path":"tests/architecture/tooling/fixtures/dashboard-presentation-file-set.json","key":["src/dashboard/surfaces/run-detail/run-view-switch.tsx"],"count":1,"ruling":"https://github.com/julianthant/hr-relay/issues/3392#issuecomment-8173826165"},
+  {"path":"tests/architecture/storage/fixtures/table-sql-owner/exceptions.json","key":["src/backend/storage/sqlite/restore-fence-digest.ts","dynamic","920bd0c944333f9aed2e3cdb90a9ef91f0c753768f8a5ade2ea37b53ee90d08e"],"count":1,"ruling":"https://github.com/julianthant/hr-relay/issues/3899#issuecomment-8163319063"}
 ]

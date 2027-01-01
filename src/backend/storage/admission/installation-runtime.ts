@@ -12,45 +12,46 @@ import { assertNoOldBuildRuntimeArtifacts, assertNoSymlinkComponents } from "./p
 import { assertInstallationLease, assertStoppedMachineMaintenance, inspectFlatOfflineRunMaintenance } from "./installation-recovery.js";
 import { fixedLayoutAdmits, readFixedLayoutIntent, type FixedLayoutIntent } from "../maintenance/fixed-layout.js";
 import { createAuthorityRestore } from "./installation/authority-restore-lease.js";
-import { fixedLayoutBindings as readFixedLayoutBindings, prepareFixedLayoutPublication as prepareLayoutPublication, type FixedLayoutPublication } from "./installation/fixed-layout-publication.js";
+import { assertLayoutMembers, recoverFixedLayoutPublication as recoverLayout,
+  fixedLayoutBindings as readFixedLayoutBindings, prepareFixedLayoutPublication as prepareLayoutPublication, type FixedLayoutPublication } from "./installation/fixed-layout-publication.js";
 import type { ExclusiveInstallationLease, InstallationLease, InstallationMode, StoppedControlInspection } from "./installation/installation-types.js";
 import { adoptInstallation, prepareInstallationControl, type AuthorityVerifier, type FreshInitializer } from "./installation/installation-adoption.js";
-import { createStoppedProfileUpgrade } from "./installation/stopped-profile-upgrade.js";
+import { createStoppedProfileUpgrade, movingProfileIds } from "./installation/stopped-profile-upgrade.js";
 import { createFlatStartClean } from "./installation/flat-start-clean.js";
-import { initializeInstallationWorkspace, settleLoginControl } from "./installation/startup-control-recovery.js";
+import { initializeInstallationWorkspace, layoutWitnessLockOwners, settleLoginControl } from "./installation/startup-control-recovery.js";
 import { openStoppedProfileControlUpgrade, type StoppedProfileControlUpgradeAdmission } from "./installation/stopped-control-upgrade.js";
 import { assertLoginUpgradeCustody, assertRestoreHeld, hasLocalAdmission, issueInstallationLease, openLeaseCustody, withInstallationControl } from "./installation/lease-custody.js";
-import { CONTROL, equalLocator, fail, fixedLockRoot, readLocator, type RuntimePair } from "./installation-locator.js";
-import { convertStoppedLogin, readMachineRegistry, prepareLeaseMethods, observeColdLogoutLifetime,
+import { CONTROL, equalLocator, fail, fixedLockRoot, readLocator, type InstallationLocator, type RuntimePair } from "./installation-locator.js";
+import { convertStoppedLogin, layoutRegistry, readMachineRegistry, prepareLeaseMethods, observeColdLogoutLifetime,
   preflightProfileFormats, prepareRegistryWrite, hasPublishedWorkspace, settlePublishedWorkspace } from "./installation-registry.js";
 import { bindWorkspaceRegistration } from "./workspace-registration-custody.js";
 import { openPredecessorRestore, type PredecessorRestoreClaim } from "./installation/predecessor-restore.js";
-
 export type { ExclusiveInstallationLease, InstallationLease, StoppedControlInspection } from "./installation/installation-types.js";
 export type { StoppedProfileControlUpgradeAdmission } from "./installation/stopped-control-upgrade.js";
 export type { PredecessorRestoreClaim } from "./installation/predecessor-restore.js";
 export type { ExistingAuthorityEvidence, FreshInitializationWitness } from "./installation/installation-adoption.js";
-export { recoverFixedLayoutPublication, type FixedLayoutPublication } from "./installation/fixed-layout-publication.js";
+export const recoverFixedLayoutPublication = (workspace: string, lifetime: RuntimeLifetimeLock) => recoverLayout(movingProfileIds, workspace, lifetime);
+export const layoutProfileIds = (intent: FixedLayoutIntent, mode: "original" | "later" | "lock-owners", restoreSource?: InstallationLocator) =>
+  mode === "lock-owners" ? layoutWitnessLockOwners(intent, restoreSource) : mode === "original" ? assertLayoutMembers(movingProfileIds, intent)
+  : movingProfileIds(join(intent.targetWorkspace, ".tracker", "data"), join(intent.targetWorkspace, CONTROL), intent.installationId, layoutRegistry);
+export type { FixedLayoutPublication };
 export function fixedLayoutBindings(lease: InstallationLease, targetWorkspace: string): FixedLayoutIntent["bindings"] {
   return readFixedLayoutBindings({ lease, readLocator: () => lease.locator }, targetWorkspace);
 }
 export function prepareFixedLayoutPublication(options: Readonly<{
-  lease: InstallationLease;
-  machine: RuntimeAdmission;
-  operation: OfflineMaintenanceOperation;
-  input: FixedLayoutIntent;
+  lease: InstallationLease; machine: RuntimeAdmission;
+  operation: OfflineMaintenanceOperation; input: FixedLayoutIntent;
   sources: readonly Readonly<{ admission: RuntimeAdmission; closure: StoppedBackupClosure }>[];
 }>): Promise<FixedLayoutPublication> {
   const { lease } = options;
-  return prepareLayoutPublication({ ...options, readLocator: () => lease.locator });
+  return prepareLayoutPublication({ ...options, movingProfileIds, readLocator: () => lease.locator });
 }
 type InstallationLifetime = RuntimeLifetimeLock | WorkerRuntimeLifetimeLock;
 type SharedOptions = Readonly<{ machine?: true; readonlyControl?: true; inspectOnly?: never }>;
 type ExclusiveOptions = SharedOptions & Readonly<{
   offlineOperation?: OfflineMaintenanceOperation; stoppedControlForward?: true; defaultPair?: RuntimePair;
   verifyExisting?: AuthorityVerifier; initializeFresh?: FreshInitializer;
-  recoverAuthorityRestore?: { operationId: string; restoreAdmission: OfflineMaintenanceOperation };
-}>;
+  recoverAuthorityRestore?: { operationId: string; restoreAdmission: OfflineMaintenanceOperation } }>;
 type LeaseInput = Readonly<{
   control: string; workspace: string; mode: InstallationMode; lifetime: InstallationLifetime; options: ExclusiveOptions | undefined;
   coldLogoutObservations: ReturnType<typeof observeColdLogoutLifetime>;

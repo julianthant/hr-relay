@@ -1,3 +1,4 @@
+import { witnessDigest } from "./restore-fence-digest.js";
 import { join,resolve } from "node:path";
 import { requireRuntimeAdmission } from "../admission/admission-identity.js";
 import { type RuntimeAdmission } from "../admission/admission.js";
@@ -55,8 +56,7 @@ export function captureSnapshotWriteFences(path: string, loss: ProfileRestoreCon
   if (!loss) return captureRestoreWriteFenceProof(read => withReadonlyAuthoritySnapshot(path, read));
   const digest = loss.witness.fences;
   const check: RestoreWriteFenceProof["assertPreservedBy"] = database => {
-    using proof = captureRestoreWriteFenceProof(read => read(database));
-    if (proof.digest !== digest) refuse("backup differs from stopped-store fences");
+    if (witnessDigest(database, loss.witness.version) !== digest) refuse("backup differs from stopped-store fences");
   };
   return { digest, assertPreservedBy: check, assertCurrent: check, [Symbol.dispose]() {} };
 }

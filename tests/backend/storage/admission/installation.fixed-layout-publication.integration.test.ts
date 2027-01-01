@@ -7,7 +7,7 @@ import { it, onTestFinished, vi } from "vitest";
 import { prepareApplicationDataWorkspace } from "../../../../src/backend/app/composition/startup-person-stores.js";
 import { acquireEntrypointAdmission } from "../../../../src/backend/storage/admission/bootstrap-admission.js";
 import { RuntimeLifetimeLock } from "../../../../src/backend/storage/admission/lifetime-lock.js";
-import { readFixedLayoutIntent } from "../../../../src/backend/storage/maintenance/fixed-layout.js";
+import { fixedLayoutEntries, readFixedLayoutIntent } from "../../../../src/backend/storage/maintenance/fixed-layout.js";
 import * as processClosure from "../../../../src/backend/storage/maintenance/process-closure.js";
 import { assertRuntimeLifetimeHeld, runtimeLifetimeLock } from "../../../support/helpers/backend/runtime-lifetime.js";
 
@@ -110,4 +110,93 @@ it("recovers after the data rename and fences the former source against fresh ad
   const formerSource = await runtimeLifetimeLock();
   assert.throws(() => acquireEntrypointAdmission(source, "exclusive", formerSource), /retained source fence without locator/u);
   assert.equal(existsSync(join(sourceTracker, "control", "installation.json")), false);
+});
+
+it.each(["locator", "premature", "out of order", "leftover", "unknown source", "replacement"])("binds only the next layout stage (%s)", async point => {
+  const { source, target, sourceTracker, targetTracker, lifetime, installationId } = await stoppedLayout();
+  const stateRoot = join(sourceTracker, "data"), control = join(targetTracker, "control");
+  fs.writeFileSync(join(sourceTracker, "control", "locator.json"), JSON.stringify({
+    schemaVersion: 2, installationId, generation: 0, stateRootGeneration: 0, artifactRootGeneration: 0, stateRoot, artifactRoot: join(stateRoot, "artifacts"),
+  }));
+  const rename = fs.renameSync;
+  const interrupt = vi.spyOn(fs, "renameSync").mockImplementation((from, to) => {
+    if (point === "premature" && from === stateRoot) throw new Error("pause layout");
+    if (point === "out of order" && to === join(control, "installation.json")) throw new Error("pause layout");
+    if (to === join(control, "locator.json") && point !== "replacement") {
+      if (point === "unknown source") rename(from, to);
+      if (point === "leftover") {
+        rename(from, to);
+        fs.writeFileSync(from, fs.readFileSync(to), { mode: 0o600 });
+      }
+      throw new Error("pause layout");
+    }
+    rename(from, to);
+  });
+  const sync = fs.fsyncSync;
+  let exchanged = false;
+  const swap = vi.spyOn(fs, "fsyncSync").mockImplementation(fd => {
+    sync(fd);
+    if (point !== "replacement" || exchanged || !existsSync(control)) return;
+    const name = fs.readdirSync(control).find(entry => entry.endsWith(".stage"));
+    if (!name || fs.fstatSync(fd).ino !== statSync(join(control, name)).ino) return;
+    exchanged = true;
+    rename(join(control, name), join(target, "saved"));
+    fs.writeFileSync(join(control, name), fs.readFileSync(join(target, "saved")), { mode: 0o600 });
+  });
+  syncBuiltinESMExports();
+  try {
+    await assert.rejects(prepareApplicationDataWorkspace(source, target, lifetime, { hostFacts }), point === "replacement" ? /stage-changed/u : /pause layout/u);
+  } finally {
+    interrupt.mockRestore();
+    swap.mockRestore();
+    syncBuiltinESMExports();
+  }
+  const intent = readFixedLayoutIntent(target);
+  assert.ok(intent && intent.phase === "moving");
+  if (point === "replacement") {
+    assert.equal(exchanged, true);
+    assert.equal(existsSync(join(control, `.fixed-layout-${intent.operationId}.stage`)), true);
+    return;
+  }
+  const locator = intent.bindings.find(binding => binding.role === "locator");
+  assert.ok(locator);
+  if (point === "unknown source") {
+    const entries = intent.control.map(row => row.path === "locator.json" ? { ...row, digest: "0".repeat(64) } : row);
+    fs.writeFileSync(join(targetTracker, "fixed-layout.json"), JSON.stringify({ ...intent, control: entries }) + "\n");
+  }
+  if (point === "premature") fs.writeFileSync(join(targetTracker, `.fixed-layout-${intent.operationId}-configuring.stage`),
+    JSON.stringify({ ...intent, phase: "configuring" }) + "\n", { mode: 0o600 });
+  if (point === "out of order") fs.writeFileSync(join(control, `.fixed-layout-${intent.operationId}.stage`), locator.content);
+  await lifetime.close();
+  const restarted = await runtimeLifetimeLock();
+  const resume = () => prepareApplicationDataWorkspace(source, target, restarted, { hostFacts });
+  if (point === "locator") {
+    const stage = join(control, `.fixed-layout-${intent.operationId}.stage`);
+    const original = statSync(stage);
+    const fault = vi.spyOn(fs, "fsyncSync").mockImplementation(fd => {
+      if (fs.fstatSync(fd).ino === original.ino) throw new Error("resume sync fault");
+      sync(fd);
+    });
+    syncBuiltinESMExports();
+    const evidence = () => [sourceTracker, targetTracker].map(root => fixedLayoutEntries(root));
+    const before = evidence();
+    try { await assert.rejects(resume(), /resume sync fault/u); }
+    finally {
+      fault.mockRestore();
+      syncBuiltinESMExports();
+    }
+    assert.deepEqual(evidence(), before);
+    await assertRuntimeLifetimeHeld(restarted);
+    await resume();
+    const current = statSync(join(control, "locator.json"));
+    assert.deepEqual([current.dev, current.ino], [original.dev, original.ino]);
+    assert.equal(readFixedLayoutIntent(target)?.phase, "complete");
+    assert.equal(fs.readFileSync(join(control, "locator.json"), "utf8"), locator.content);
+  } else {
+    const evidence = () => [sourceTracker, targetTracker].map(root => fixedLayoutEntries(root));
+    const before = evidence();
+    await assert.rejects(resume());
+    assert.deepEqual(evidence(), before);
+  }
+  await assertRuntimeLifetimeHeld(restarted);
 });

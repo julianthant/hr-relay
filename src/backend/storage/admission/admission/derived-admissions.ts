@@ -24,6 +24,12 @@ function fixedLayoutSource(self: RuntimeAdmission) {
   return requireFixedLayoutProfileClaim(r.layoutClaim, r.profileParent);
 }
 
+export function layoutWitness(self: RuntimeAdmission) {
+  if (recordOf(self).scope !== "profile-layout") return undefined;
+  const { activation, files } = fixedLayoutSource(self);
+  return { activation, files };
+}
+
 function fixedLayoutActivation(self: RuntimeAdmission): FixedLayoutActivation {
   return fixedLayoutSource(self).activation;
 }

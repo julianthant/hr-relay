@@ -76,7 +76,7 @@ function layoutFixture() {
   const intent = FixedLayoutIntentSchema.parse({ schemaVersion: 1, operationId, installationId, sourceWorkspace, targetWorkspace, phase: "moving",
     bindings, profiles: [], data: fixedLayoutEntries(join(sourceWorkspace, ".tracker", "data")), control: fixedLayoutEntries(join(sourceWorkspace, ".tracker", "control")) });
   const journal = join(targetWorkspace, ".tracker", "fixed-layout.json");
-  writeFileSync(journal, JSON.stringify(intent), { mode: 0o600 });
+  writeFileSync(journal, JSON.stringify(intent) + "\n", { mode: 0o600 });
   return { ...f, intent, journal, sourceTracker: join(sourceWorkspace, ".tracker"), targetTracker: join(targetWorkspace, ".tracker") };
 }
 
@@ -98,6 +98,13 @@ it("classifies every data/fence/control/binding publication prefix without accep
   assertFixedLayoutMove(f.intent);
   renameSync(join(f.sourceTracker, "control"), join(f.targetTracker, "control"));
   assertFixedLayoutMove(f.intent);
+  const locator = fixedLayoutBindingEntries(f.intent).find(binding => binding.role === "locator");
+  assert.ok(locator);
+  const locatorPath = join(f.targetTracker, "control", locator.path);
+  const prior = readFileSync(locatorPath);
+  writeFileSync(locatorPath, locator.content);
+  assert.throws(() => assertFixedLayoutMove(f.intent), /binding-prefix-invalid/u);
+  writeFileSync(locatorPath, prior);
   for (const [index, binding] of fixedLayoutBindingEntries(f.intent).entries()) {
     assert.throws(() => assertFixedLayoutMove(f.intent, true), /entry-changed/u);
     const path = join(f.targetTracker, binding.tree, binding.path);
@@ -122,7 +129,10 @@ it("recognizes an exact unpublished journal and only the next phase's exact stag
   renameSync(stage("moving"), f.journal);
   const next = { ...f.intent, phase: "configuring" };
   writeFileSync(stage("configuring"), JSON.stringify(next), { mode: 0o600 });
+  assert.throws(() => readFixedLayoutIntent(f.target), /journal-stage-changed/u);
+  writeFileSync(stage("configuring"), JSON.stringify(next) + "\n");
   assert.deepEqual(readFixedLayoutIntent(f.target), f.intent);
+  assert.throws(() => assertFixedLayoutMove(f.intent), /journal-stage-changed/u);
   writeFileSync(stage("configuring"), JSON.stringify({ ...next, installationId: randomUUID() }));
   assert.throws(() => readFixedLayoutIntent(f.target), /journal-stage-changed/u);
   writeFileSync(stage("configuring"), JSON.stringify(next)); renameSync(stage("configuring"), f.journal);

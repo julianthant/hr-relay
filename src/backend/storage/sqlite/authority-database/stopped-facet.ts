@@ -99,11 +99,8 @@ function inspectBoundStoppedUpgrade(options: { admission: RuntimeAdmission, path
   return stoppedUpgradeInspection.inspectStoppedUpgrade({ admission, path, processLockRoot, clock, snapshotLifetime });
 }
 
-function stoppedUpgradeStopped(inspectUpgrade: typeof inspectBoundStoppedUpgrade, options: { admission: RuntimeAdmission, path: string,
-  processLockRoot: string, clock: Clock, expectedFingerprint?: string, backup?: VerifiedBackup, verifyBackup?: (admission: RuntimeAdmission, manifestPath: string) => VerifiedBackup }) {
-  const { admission, path, processLockRoot, clock, expectedFingerprint, backup, verifyBackup } = options;
-  return upgradeStopped({ admission, path, processLockRoot, clock, expectedFingerprint, backup, verifyBackup },
-    inspectUpgrade);
+function stoppedUpgradeStopped(inspectUpgrade: typeof inspectBoundStoppedUpgrade, options: Parameters<typeof upgradeStopped>[0]) {
+  return upgradeStopped(options, inspectUpgrade);
 }
 
 function stoppedCompactStopped(inspectUpgrade: typeof inspectBoundStoppedUpgrade, options: { admission: RuntimeAdmission, path: string,

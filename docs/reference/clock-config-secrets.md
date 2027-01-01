@@ -856,7 +856,11 @@ Each spreadsheet stores one current content revision, an immutable creation reco
 Fresh workbook storage contains one General type seed. Incomplete-profile inventory reports that row and treats only its exact initial payload as pristine, alongside either bare authority or authenticated Settings initialization. Extra or edited types and workbook masters, creations, operations or named versions remain activity that blocks withdrawal.
 
 The supported READY bound-profile upgrade sources are schemas 8 through 64, as listed in `UPGRADEABLE_AUTHORITY_SCHEMA_VERSIONS`.
-The existing stopped READY issuer, exact source/credential binding, backup and source-closure checks govern that upgrade.
+The stopped READY issuer checks the exact source, credential binding, backup and source closure.
+Before startup or manual upgrade publishes a backup, Relay checks the enrolled witness against a
+read-only snapshot of the protected rows. Under SQLite `BEGIN EXCLUSIVE`, Relay takes the person’s
+witness lock and verifies the same publication and protected rows before migrating any log files.
+It keeps the lock through journal insertion, pending publication, commit, WAL sync and settlement.
 Preference writes require the operator-only command, request-local trusted profile/epoch/account/catalog preparation,
 exact expected revision and command/audit authentication.
 Same-command replay returns its authenticated historical result and never rewinds a newer preference. With the trusted producer absent the command is unavailable.
@@ -1074,11 +1078,25 @@ The worker writes on its own connection. Other dashboard writes can acquire the 
 The observer waits for witness settlement and worker closure before advancing its sample.
 A lost reply leaves the outcome unknown. The observer does not retry the transaction.
 
-A live writer reuses SHA-256 prefixes and up to 8 MiB of encoded restore rows per connection.
-Reuse requires the authenticated prior publication and digest, the same SQLite data and schema
-versions, and a contiguous change log from the committed cursor. Changed tables are sorted again.
-Oversized tables use the private SQLite index. The writer installs the new cache only after
-witness settlement. Offline proof still reads the full source.
+The version 2 witness binds a SHA-256 tree of canonical rows keyed by table and primary key.
+The writer reads all fenced tables on the first save and after another connection commits.
+Connection-local triggers record old and new keys, including replacements and cascades.
+The writer reads each changed key once and updates its path through the tree. A change-log gap
+or uncertain trigger coverage requires a full read. Reuse requires the authenticated publication,
+digest, schema, data version and change cursor. The new tree becomes reusable after settlement.
+
+The writer reserves 1 MiB of its 8 MiB budget for changed keys. Each in-memory tree holds up to
+2,048 leaves. When a save crosses that boundary, the writer moves the branch summaries into its
+private SQLite evidence index without rereading authority rows. The budget allows two trees during
+the transition, a 2 MiB SQLite page cache and 1 MiB for path updates. Each parent authenticates its
+child summaries up to the root held by the writer. The writer checks each summary before using it.
+It discards modified paths after rollback or failed settlement and closes the index with the writer.
+A restart rebuilds from authority. Sealed restore proofs remain read-only.
+
+Under stopped custody Relay verifies a version 1 witness against the original sorted rows
+before publishing version 2 and marking enrollment with the new format. Replaying the old
+witness and pin against that marker fails. Readable restore journals retain their sorted-row
+digest. A lost-source restore checks the backup using the authenticated witness version.
 
 On macOS the writer checks the device IDs of the control and machine directories and the
 database and WAL files. It requires WAL mode with full synchronization and a WAL on the database
@@ -1088,9 +1106,18 @@ flushes the WAL after commit and the machine directory after witness publication
 is on a separate volume from control. Intermediate writes use barriers. A failed barrier requires
 a full flush. If macOS cannot confirm a required full flush, the write reports failure.
 
-An exactly missing `run_search` projection is recreated from the current DDL and
-rebuilt in one stopped transaction that must leave every other row and the authority generation
-unchanged; a failed rebuild is `STORAGE_PROFILE_PROJECTION_REPAIR_FAILED`. A record that fails its strict
+When only `run_search` is missing, startup checks the protected rows inside the stopped
+repair transaction before changing the database. It uses the enrolled witness version and
+holds the person's witness lock through the publication recheck and commit. Only an older
+schema with no enrollment evidence can proceed without a witness. Missing, conflicting or
+pending evidence on an enrolled store holds the person without restore or witness conversion.
+
+Startup rebuilds the projection from the schema's definitions and preserves every other row
+and the authority generation. A failed rebuild is `STORAGE_PROFILE_PROJECTION_REPAIR_FAILED`
+when cleanup succeeds. Startup rolls back only an active transaction. If rollback or database
+closure fails, startup retains the database and stopped custody, preserves the first error
+alongside cleanup failures and stops for everyone, even if the repair committed.
+A record that fails its strict
 parse, or a layout, invariant or foreign-key mismatch over intact SQLite, is version skew
 (`STORAGE_PROFILE_FORMAT_UNSUPPORTED`, or `STORAGE_PROFILE_NEWER_VERSION` for a newer schema) and
 never restores. A refused inspection, repair, upgrade or crash recovery holds only that person:
@@ -1125,7 +1152,22 @@ atomic publication prefixes and conflicting installations refuse.
 records source/target/install identities, file and directory identities, four binding rewrites, and
 verified per-person backup/configuration plans. The private `fixed-layout-publication.ts` moves
 the data directory, publishes the permanent source fence, moves control, then replaces only the
-recorded bindings. The lifetime owner consumes its issued publication proof and transfers the same held
+recorded bindings in order. A private stage must match the next unfinished destination, including when
+installation and locator share a stage name. Publication syncs even a resumed stage through its own descriptor
+and checks its identity and exact bytes through replacement. If the moving or configuring journal
+is already visible on restart, startup syncs its directory before moving data or activating settings.
+Before moving either tree, startup derives the four binding images from the installation and original roots.
+It checks each person’s registry membership, pending logout, backup files, signed witness, settings and planned
+snapshot, then repeats those checks under custody. The verified backup must match the logout’s
+before image for a prepared settlement or its after image for a finished settlement. A commit intent
+can match either image.
+Until conversion finishes, an active account deletion blocks the move and activation. A selected
+person must still be ready at the logout’s recorded session generation with no settlement. After
+revocation, nobody can be selected and the generation must be exactly one higher. The person must
+be cancelling, or ready with no settlement or a finished settlement. Once conversion finishes,
+ordinary session and deletion recovery own later changes.
+An unknown source locator digest stops the move.
+The lifetime owner consumes its issued publication proof and transfers the same held
 listener after source admissions and operations close. It never releases and reacquires the port.
 
 Configuring startup issues only exact-person layout admissions. One SQLite transaction publishes the
@@ -1134,6 +1176,38 @@ new configuration snapshots, and records any saved
 browser-root/default-output changes through ordinary command, audit, and settings repositories.
 The signed store witness and control pin may advance together by one generation for the planned person.
 Both must authenticate and match the live database. All other frozen files outside the planned rewrites retain their original identities and bytes.
+Before the first settings write, startup checks each backup, classifies every database against its plan,
+and authenticates the protected rows for each witness version. It rejects reused snapshot, command and audit
+identities against the verified backups. Layout readers dispose their copies before publication.
+A committed activation skips the settings transaction.
+Only an issued stopped layout claim can advance a settled version 1 witness. It checks the original signed pin,
+witness and file identities again under lock and hashes the sorted protected rows on both sides of the transaction.
+An interrupted activation with a pending pin stays held. The journal cannot reconstruct the old pin inode or its optional replaced image.
+
+After all children close and the complete journal is durable, stopped startup converts version 1 witnesses to version 2.
+On restart, stopped startup syncs the completed journal directory again. Before conversion it compares every
+person’s committed settings, command history and unchanged authority rows with the recorded backup.
+It checks the same journal, stage, registry, backups, protected rows and file identities through both passes.
+Each replacement must match its private stage under the held lock. While activation or conversion is pending,
+startup checks all original members, pending logout records, retained files, backups and settings plans
+before stopped admission can clean up locks. It authenticates signed pins, witnesses and enrollment markers
+without changing them and checks both trees again under custody.
+A matching version 2 publication proves conversion even if the database is later lost. Ordinary stopped recovery
+checks live protected rows, handles unusable databases and owns any interrupted restore journal.
+Until every original person has authenticated version 2 evidence, the registry must match the original plan.
+After conversion, startup accepts new people and checks a removed person’s retained pin, witness and enrollment
+against the original plan without opening a deleted database. A later signed version 2 pending publication
+stays with ordinary stopped recovery. A settled version 2 publication for a registered person
+can reach cold-start lock cleanup after layout preflight authenticates the pin, witness, enrollment
+and private lock format. If a loss restore journal remains, the settled witness must also match
+that exact restore and its signed loss evidence. The cold-start owner rechecks the lock before
+removing it. Initialized sign-ups outside the registry, incomplete conversions and pending
+publications with a witness lock still refuse at layout preflight. A later registry or operation write can be ahead of its continuity
+record. Layout startup validates the publication intent against the visible files without replaying it.
+Ordinary admission finishes the publication. For an interrupted account deletion, layout startup also
+recognizes an unapplied logout publication or a deleted person’s registry change ahead of continuity.
+It checks the deletion evidence without retiring the intent or publishing continuity. Ordinary deletion
+recovery owns both steps. Missing original enrollment evidence refuses startup.
 Command identity checks authenticate protected history through the exact stopped layout admission.
 Retained run snapshots remain immutable. Named output publication binds their former person root to
 the completed same-person layout plan before resolving the moved physical destination; external

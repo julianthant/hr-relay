@@ -27,7 +27,6 @@ export function isAuthoritySourceChanged(error: unknown): boolean {
 function identity(stats: BigIntStats | undefined, includeTimes = true): string {
   return stats === undefined ? "absent" : [stats.dev, stats.ino, stats.mode, stats.size, ...(includeTimes ? [stats.mtimeNs, stats.ctimeNs] : [])].join(":");
 }
-
 function inspect(path: string): BigIntStats | undefined {
   try {
     const stats = lstatSync(path, { bigint: true });
@@ -61,11 +60,14 @@ type ReusableSnapshot = {
   readers: number;
   retired: boolean;
 };
-const reusableSnapshots = new AsyncLocalStorage<{ active: boolean; bytes: bigint; copies: Map<string, ReusableSnapshot> }>();
+const reusableSnapshots = new AsyncLocalStorage<"reader" | { active: boolean; bytes: bigint; copies: Map<string, ReusableSnapshot> }>();
 const maxReusableSnapshotBytes = 256n * 1024n * 1024n;
 
-export async function withReusableReadonlyAuthoritySnapshots<T>(body: () => Promise<T>): Promise<T> {
-  if (reusableSnapshots.getStore()?.active) return body();
+export async function withReusableReadonlyAuthoritySnapshots<T>(body: () => Promise<T>, lifetime: "operation" | "reader" = "operation"): Promise<T> {
+  const prior = reusableSnapshots.getStore();
+  if (prior === "reader") return body();
+  if (lifetime === "reader") return reusableSnapshots.run("reader", body);
+  if (prior?.active) return body();
   const copies = new Map<string, ReusableSnapshot>();
   const scope = { active: true, bytes: 0n, copies };
   let primary: { error: unknown } | undefined;
@@ -83,12 +85,10 @@ export async function withReusableReadonlyAuthoritySnapshots<T>(body: () => Prom
   if (result === undefined) throw new Error("authority-readonly-snapshot-reuse-result-missing");
   return result.value;
 }
-
 function retireSnapshot(copy: ReusableSnapshot): void {
   copy.retired = true;
   if (copy.readers === 0) copy.snapshot.dispose();
 }
-
 function borrowSnapshot(copy: ReusableSnapshot): ReadonlySnapshot {
   copy.readers++;
   let released = false;
@@ -118,7 +118,6 @@ export async function withActiveAuthorityObservation<T>(statePath: string, owner
   releaseObservation(scope);
   return result;
 }
-
 function releaseObservation({ view, snapshot }: ActiveObservation): void {
   if (snapshot !== undefined && !isRetainedSnapshot(snapshot) && (view === undefined || !isRetainedSnapshot(view))) snapshot.dispose();
 }
@@ -156,8 +155,9 @@ export function createReadonlyAuthoritySnapshot(sourcePath: string): ReadonlySna
       return scope.view ??= Object.freeze({ path: scope.snapshot.path, assertUnchanged: scope.snapshot.assertUnchanged, dispose() {}, pointInTime: true, startupProof: scope.snapshot.startupProof, startupRows: scope.snapshot.startupRows });
     }
   }
-  const marker = snapshotMarker(sourcePath);
   const reuse = reusableSnapshots.getStore();
+  if (reuse === "reader") return copyReadonlyAuthoritySnapshot(sourcePath);
+  const marker = snapshotMarker(sourcePath);
   if (reuse?.active) {
     const { copies } = reuse;
     const cached = copies.get(sourcePath);
@@ -393,10 +393,8 @@ export function withReadonlyAuthoritySnapshot<Result>(pathInput: string, read: (
  return result.value;
 }
 
-const RestoreFenceIndexRow = z.strictObject({
-  row_key: z.union([z.string(), z.number()]),
-  canonical: z.custom<Uint8Array>(isUint8Array),
-});
+const RestoreFenceIndexRow = z.strictObject({ row_key: z.union([z.string(), z.number()]), canonical: z.custom<Uint8Array>(isUint8Array) });
+
 export function createRestoreFenceIndex() {
   const prefix = join(realpathSync(tmpdir()), `${readonlyAuthorityCopyPrefix}${process.pid}-fences-`);
   const path = process.platform === "win32" ? `${prefix}${randomUUID()}` : mkdtempSync(prefix);
@@ -419,18 +417,20 @@ export function createRestoreFenceIndex() {
       PRAGMA cache_size=-2048;
       PRAGMA cache_spill=ON;
       PRAGMA temp_store=MEMORY;
-      CREATE TABLE evidence (
-        table_id INTEGER NOT NULL,
-        canonical BLOB NOT NULL,
-        row_key ANY NOT NULL,
-        PRIMARY KEY(table_id,canonical)
-      ) STRICT, WITHOUT ROWID;
+      CREATE TABLE evidence (table_id INTEGER NOT NULL, canonical BLOB NOT NULL, row_key ANY NOT NULL,
+        PRIMARY KEY(table_id,canonical)) STRICT, WITHOUT ROWID;
       BEGIN;
     `);
     const insert = index.prepare("INSERT INTO evidence (table_id,canonical,row_key) VALUES (?,?,?)");
     const rows = index.prepare("SELECT row_key, canonical FROM evidence WHERE table_id=? ORDER BY canonical");
+    const read = index.prepare("SELECT row_key FROM evidence WHERE table_id=-1 AND canonical=?");
+    const write = index.prepare("INSERT OR REPLACE INTO evidence(table_id,canonical,row_key) VALUES(-1,?,?)");
+    const remove = index.prepare("DELETE FROM evidence WHERE table_id=-1 AND canonical=?");
     let sealed = false;
     return Object.freeze({
+      readPath(prefix: string) { return read.get(Buffer.from(prefix))?.row_key; },
+      writePath(prefix: string, value: string) { write.run(Buffer.from(prefix), value); },
+      deletePath(prefix: string) { remove.run(Buffer.from(prefix)); },
       append(tableId: number, rowKey: string | number, canonical: string) {
         insert.run(tableId, Buffer.from(canonical, "utf16le").swap16(), rowKey);
       },

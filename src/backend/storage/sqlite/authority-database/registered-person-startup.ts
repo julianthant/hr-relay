@@ -12,13 +12,13 @@ import { hasUnprovedSourceClosure, retainAuthoritySourceClosure } from "../../so
 import { readIntPragma, readMetaRow } from "../authority-connection.js";
 import { AuthorityFormatUnsupportedError, AuthoritySchemaVersionError, isSqliteDamage, type StartupFailureClassification } from "../authority-errors.js";
 import { assertPublishedAssistantNumbering, checkInspectionPragmas, expectedNativeSchema, inspectNativeAuthority, nonProjectionFingerprint, normalizedNativeSchema,
-  observeReadonlyStartupFile, predecessorRunSearchSources, runSearchDefinitions, startupImageDigest, upgradeInspections } from "../authority-inspection.js";
-import { inspectionRunReader } from "../authority-run-evidence.js";
+  observeReadonlyStartupFile, runSearchDefinitions, startupImageDigest, upgradeInspections } from "../authority-inspection.js";
+import { withProjectionWitness } from "../../admission/stopped-store-witness.js";
 import { readAuthorityUpgradeJournal } from "../authority-upgrades.js";
 import { AUTHORITY_APPLICATION_ID, CURRENT_AUTHORITY_SCHEMA_VERSION, OPENABLE_AUTHORITY_SCHEMA_VERSIONS } from "../migrations.js";
 import { readonlyAuthorityImage, withAuthorityDatabaseReadOnly, withReadonlyAuthoritySnapshot } from "../readonly-authority-snapshot.js";
 import { requireDatabaseSourcePath } from "../recovery-admission.js";
-import { createRunSearchIndex } from "../run-search-index.js";
+import { rebuildStartupSearch } from "./startup-search-rebuild.js";
 import { admitStartupReceipt, hasStartupLogoutContinuation, noteStartupEvidencePlan, readStartupReceipt, sealStartupEvidencePlan, startupEvidencePlanProved,
   startupReceiptAccepted, writeStartupReceipt } from "./registered-person-startup-receipt.js";
 export { issueShutdownStartupReceipt, removeShutdownStartupReceipt, takeShutdownEvidencePlan } from "./registered-person-startup-receipt.js";
@@ -98,28 +98,32 @@ export function repairMissingRunSearchProjection(admission: RuntimeAdmission, op
   requireDatabaseSourcePath(path);
   const database = new DatabaseSync(path, { enableForeignKeyConstraints: true, enableDoubleQuotedStringLiterals: false, allowExtension: false,
     timeout: 250, readBigInts: false, returnArrays: false, allowBareNamedParameters: false, allowUnknownNamedParameters: false, defensive: true });
-  let open = false;
+  let primary: { error: unknown } | undefined;
+  const cleanup: unknown[] = [];
   try {
-    database.exec("PRAGMA synchronous=FULL; PRAGMA secure_delete=ON; BEGIN IMMEDIATE"); open = true;
+    database.exec("PRAGMA synchronous=FULL; PRAGMA secure_delete=ON; BEGIN IMMEDIATE");
     const version = readIntPragma(database, "user_version");
     if (!OPENABLE_AUTHORITY_SCHEMA_VERSIONS.includes(version) || normalizedNativeSchema(database) !== expectedNativeSchema(version, true)) throw new Error("run-search-projection-repair-shape-changed");
-    const before = nonProjectionFingerprint(database);
-    for (const statement of runSearchDefinitions(version)) database.exec(statement);
-    database.exec("UPDATE database_states SET search_generation=NULL,search_state='invalid' WHERE id=1");
-    const index = createRunSearchIndex(database, predecessorRunSearchSources(database, version));
-    const generation = readMetaRow(database).authority_generation, now = clock.now().toISOString();
-    const readRun = inspectionRunReader(version);
-    index.installTracking();
-    let published = index.rebuild({ restart: true, limit: 500 }, generation, now, readRun);
-    while (published.state === "building") published = index.rebuild({ limit: 500 }, generation, now, readRun);
-    index.validateCoverage(readRun);
-    if (normalizedNativeSchema(database) !== expectedNativeSchema(version, false) || nonProjectionFingerprint(database) !== before
-      || readMetaRow(database).authority_generation !== generation) throw new Error("run-search-projection-repair-mutated-authority");
-    database.exec("COMMIT"); open = false;
+    withProjectionWitness(admission, database, recheck => {
+      const before = nonProjectionFingerprint(database);
+      for (const statement of runSearchDefinitions(version)) database.exec(statement);
+      database.exec("UPDATE database_states SET search_generation=NULL,search_state='invalid' WHERE id=1");
+      const generation = rebuildStartupSearch(database, version, clock);
+      if (normalizedNativeSchema(database) !== expectedNativeSchema(version, false) || nonProjectionFingerprint(database) !== before
+        || readMetaRow(database).authority_generation !== generation) throw new Error("run-search-projection-repair-mutated-authority");
+      admission.stopped.assertStoppedProfile(operation);
+      recheck();
+      database.exec("COMMIT");
+    });
   } catch (error) {
-    if (open) database.exec("ROLLBACK");
-    throw error;
-  } finally { database.close(); }
+    primary = { error };
+    try { if (database.isTransaction) database.exec("ROLLBACK"); }
+    catch (rollbackError) { cleanup.push(rollbackError); }
+  }
+  try { database.close(); }
+  catch (error) { cleanup.push(error); }
+  if (cleanup.length !== 0) throw retainAuthoritySourceClosure(primary === undefined ? cleanup : [primary.error, ...cleanup], { database });
+  if (primary !== undefined) throw primary.error;
 }
 
 function inspectStartupEvidence(database: DatabaseSync, version: number, digest: string | undefined, cached: StartupInspectionCheckpoint | undefined) {

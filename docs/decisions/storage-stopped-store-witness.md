@@ -16,8 +16,8 @@ publication. Installation control pins that publication. Relay authenticates bot
 separate HMAC-SHA-256 domains under the machine profile pepper. This assumes trusted installation
 control and key material. Rolling back the entire installation can roll back both records.
 
-Before a dirty commit, the writer pins a pending transition under a per-person lock. It reuses the
-prior digest only for a contiguous set of changes known to leave protected rows alone. After SQLite
+Before a dirty commit, the writer pins a pending transition under a per-person lock. It updates the
+[protected row digest tree](../reference/clock-config-secrets.md) from the keys touched in that transaction. After SQLite
 commits, the writer publishes the witness and settles the pin before reporting success. Clean
 shutdown seals the stopped image again under exclusive custody.
 

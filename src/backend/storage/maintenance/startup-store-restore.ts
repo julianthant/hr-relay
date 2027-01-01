@@ -4,7 +4,7 @@ import { ERROR_CATALOG } from "../../../models/failures/error-catalog.js";
 import type { Clock } from "../../../rules/time/clock.js";
 import { rebuildRuntimeIsolation } from "../../app/config/runtime-isolation.js";
 import { admitLostStore } from "../admission/lost-store.js";
-import { inspectStartupStore } from "../admission/stopped-store-witness.js";
+import { inspectStartupStore, StoreWitnessRefused } from "../admission/stopped-store-witness.js";
 import { acquireRecoveryRuntimeRestore, type RuntimeAdmission } from "../admission/admission.js";
 import { readAuthorityRestoreJournal } from "../admission/installation-recovery.js";
 import type { OfflineMaintenanceOperation, RuntimeLifetimeLock } from "../admission/lifetime-lock.js";
@@ -58,7 +58,7 @@ export async function repairRegisteredPerson({ dependencies, workspace, lifetime
       });
       await withStoppedMachineStorage(workspace, lifetime, async machine => inspectStartupStore(machine, profileId, AuthorityDatabase.stopped.inspectRegisteredPersonAtStartup(machine, profileId)));
     } catch (error) {
-      if (hasUnprovedSourceClosure(error)) throw error;
+      if (hasUnprovedSourceClosure(error) || error instanceof StoreWitnessRefused) throw error;
       throw new StartupProjectionRepairError(error);
     }
     return;

@@ -1,3 +1,5 @@
+import { CommandAuditRecordSchema, CommandRequestSchema } from "../../../../rules/commands/commands.js";
+import { stoppedLayoutParentsOf } from "./session-repositories.js";
 import type { ArtifactRef } from "../../../../models/artifacts/artifacts.js";
 import type { CredentialStore } from "../../../../models/config/credential-store.js";
 import type { Clock } from "../../../../rules/time/clock.js";
@@ -13,7 +15,7 @@ import type { bindTerminalResultProof } from "./execution-binding.js";
 import type { HistoryLaneConnection, HistoryLaneState } from "./history-lanes.js";
 import type { NativeClosure, NativeClosureState } from "./native-closure.js";
 import type { NativeOpenPurpose, ObservedOpen, openNativeHandle, ReadLaneImage } from "./native-open.js";
-import type { createNativeRows } from "./native-rows.js";
+import { createNativeRows } from "./native-rows.js";
 import type { LogoutCustody } from "./pending-logout-custody.js";
 import type { ProfileCustodyConnection } from "./profile-custody.js";
 import type { QueueDayReadConnection } from "./queue-day-reads.js";
@@ -108,3 +110,15 @@ export type AuthoritySession = SessionOwner & RowPorts & {
 };
 
 export type SessionReader<Keys extends keyof AuthoritySession> = () => Pick<AuthoritySession, Keys>;
+
+export function stoppedLayoutRecordReader(database: OpenedAuthority["database"]) {
+  return createNativeRows(database, () => { throw new Error("fixed-layout-source-read-only-required"); }).readRecord;
+}
+
+export function stoppedLayoutCommandReserved(database: OpenedAuthority["database"], command: { commandId: string; auditId: string }) {
+  const read = stoppedLayoutRecordReader(database);
+  const parentsOf = stoppedLayoutParentsOf(database.prepare.bind(database));
+  return read("commands", command.commandId, CommandRequestSchema) !== undefined
+    || read("command_audits", command.auditId, CommandAuditRecordSchema) !== undefined
+    || parentsOf(command.commandId).length !== 0;
+}

@@ -2,7 +2,7 @@ import { rawChangeKey, runRowsChangeIntervalClear } from "./change-position.js";
 import { assertCurrentExecution } from "./terminal-evidence-checks.js";
 import { readProjectionRecord, validateExternalQuerySources, withReadSnapshot } from "./read-snapshots.js";
 import { authorityWrite, publishLogAfterCommit } from "./transaction-scope.js";
-import { bindAuthorityConnection, buildAuthorityRepositories } from "./repository-binding.js";
+import { bindAuthorityConnection, bindStoppedLayoutParentsOf, buildAuthorityRepositories } from "./repository-binding.js";
 import type { AuthorityClaimOperations, AuthorityConnection, AuthorityWriteReads } from "../authority-repositories/connection.js";
 import { createLifecycleCommandLookups, revisionRows, runRevisions } from "../authority-repositories/lifecycle-command-lookups.js";
 import { bindDelegationOperations } from "../authority-repositories/delegation-operations.js";
@@ -16,6 +16,10 @@ import type { AuthorityRepositories } from "../authority-repositories.js";
 import type { SessionReader } from "./session.js";
 
 type SessionDatabase = ReturnType<SessionReader<"database">>["database"];
+
+export function stoppedLayoutParentsOf(prepare: AuthorityConnection["prepare"]) {
+  return bindStoppedLayoutParentsOf(prepare);
+}
 type ReusedStatement = ReturnType<SessionDatabase["prepare"]>;
 const reusedStatements = new WeakMap<object, Map<string, ReusedStatement>>();
 function reusedStatement(database: SessionDatabase, sql: string) {

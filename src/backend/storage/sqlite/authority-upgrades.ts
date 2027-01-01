@@ -12,7 +12,7 @@ import { LogoutOperationSchema, type LogoutOperation } from "../../../models/pro
 import { PredecessorRunRecordSchema, type PredecessorRunRecord } from "../../../models/run/record.js";
 import type { RunResultRecord } from "../../../models/run/result.js";
 import { sha256Hex } from "../../../rules/validation/sha256.js";
-import { commitWithStoreWitness } from "../admission/stopped-store-witness.js";
+import { commitStore } from "../admission/stopped-store-witness.js";
 import { requireRuntimeAdmission } from "../admission/admission-identity.js";
 import { type RuntimeAdmission } from "../admission/admission.js";
 import { inspectArtifactDeletionFile } from "../artifacts/content-addressed-artifact-writer.js";
@@ -217,12 +217,14 @@ export function convertedLogoutOperation(operation: LogoutOperation, sourceFinge
   return LogoutOperationSchema.parse({ ...operation, settlement: { ...prepared, phase: "prepared", before: currentFingerprint } });
 }
 
-export function migrateStoppedAuthority(database: DatabaseSync, clock: Clock, admission: RuntimeAdmission, path: string, expectedFingerprint?: string, backup?: VerifiedBackup, verifyBackup?: (admission: RuntimeAdmission, manifestPath: string) => VerifiedBackup) {
+type ExpectedUpgrade = { expectedFingerprint?: string | undefined; expectedPin?: string | undefined };
+
+export function migrateStoppedAuthority(database: DatabaseSync, clock: Clock, admission: RuntimeAdmission, path: string,
+  expected: ExpectedUpgrade, backup?: VerifiedBackup, verifyBackup?: (admission: RuntimeAdmission, manifestPath: string) => VerifiedBackup) {
   requireRuntimeAdmission(admission);
   const version = readIntPragma(database, "user_version");
   if (version === CURRENT_AUTHORITY_SCHEMA_VERSION) return inspectNormalAuthority(database);
-  const purpose = admission.upgrade.assertProfileMigration(path, version);
-  const binding = admission.profileBinding;
+  const purpose = admission.upgrade.assertProfileMigration(path, version), binding = admission.profileBinding;
   if (!isSupportedStoppedAuthoritySchemaVersion(version)) throw new AuthoritySchemaVersionError(version);
   database.exec("BEGIN EXCLUSIVE");
   try {
@@ -232,8 +234,8 @@ export function migrateStoppedAuthority(database: DatabaseSync, clock: Clock, ad
     const meta = readMetaRow(database);
     if (meta.schema_version !== version) throw new Error("authority-schema-metadata-mismatch");
     admission.upgrade.assertProfileMigration(path, version, fingerprint);
-    if (expectedFingerprint !== undefined && fingerprint !== expectedFingerprint) throw new Error("source-changed: re-plan upgrade");
-    if (backup === undefined || expectedFingerprint === undefined) throw new Error("upgrade-verified-backup-required");
+    if (expected.expectedFingerprint !== undefined && fingerprint !== expected.expectedFingerprint) throw new Error("source-changed: re-plan upgrade");
+    if (backup === undefined || expected.expectedFingerprint === undefined) throw new Error("upgrade-verified-backup-required");
     if (purpose === "ready") {
       if (verifyBackup === undefined) throw new Error("stopped-backup-verifier-required");
       const verified = verifyBackup(admission, backup.manifestPath);
@@ -242,24 +244,24 @@ export function migrateStoppedAuthority(database: DatabaseSync, clock: Clock, ad
     }
     if (backup.manifest.schemaVersion !== version || backup.manifest.authorityContentFingerprint !== fingerprint
       || backup.manifest.authorityGeneration !== meta.authority_generation) throw new Error("source-changed: upgrade backup differs from source");
-    const planDigest = deriveAuthorityUpgradePlanDigest(version, fingerprint);
-    const logout = admission.upgrade.stoppedUpgradeLogout();
+    const planDigest = deriveAuthorityUpgradePlanDigest(version, fingerprint), logout = admission.upgrade.stoppedUpgradeLogout();
     if (logout?.settlement !== undefined && fingerprint !== logout.settlement.before && fingerprint !== logout.settlement.after) throw new Error("profile-startup-logout-source-changed");
-    applyAuthorityMigrationsAfter(database, version, { now: clock.now().toISOString(), binding, captureFile: ref => inspectArtifactDeletionFile(admission, ref),
-      logRoot: dirname(path) });
-    database.prepare("UPDATE database_states SET schema_version=? WHERE id=1").run(CURRENT_AUTHORITY_SCHEMA_VERSION);
-    database.exec(`PRAGMA user_version=${String(CURRENT_AUTHORITY_SCHEMA_VERSION)}`);
-    const record = AuthorityUpgradeRecordSchema.parse({ recordKey: randomUUID(), upgradeId: fingerprint,
-      phase: "settled", fromSchemaVersion: version, toSchemaVersion: CURRENT_AUTHORITY_SCHEMA_VERSION,
-      planDigest, backup: { manifestPath: backup.manifestPath, sha256: backup.manifest.sha256, authorityGeneration: backup.manifest.authorityGeneration },
-      ...(logout?.settlement === undefined ? {} : { startupLogout: { operation: logout, postimage: authorityContentFingerprint(database) } }),
-      by: LOCAL_OPERATOR_ACTOR_ID, recordedAt: clock.now().toISOString() });
-    assertAuthorityUpgradeAppend(database, { type: "forward-upgrade", from: version }, record.phase);
-    database.prepare("INSERT INTO database_upgrades(id,upgrade_id,phase,backup_digest,payload_json,created_at) VALUES(?,?,?,?,?,?)")
-      .run(record.recordKey, record.upgradeId, record.phase, backup.manifest.sha256, canonicalJsonStringify(record), record.recordedAt);
-    optimizeAuthorityPlanner(database);
-    const inspection = inspectNormalAuthority(database);
-    commitWithStoreWitness({ admission, database, path, upgrade: { generation: meta.authority_generation, schemaVersion: version, fingerprint } }, () => commitVerifiedUpgrade(database, path, inspection));
+    const upgrade = { generation: meta.authority_generation, schemaVersion: version, fingerprint };
+    const inspection = commitStore({ admission, database, path, upgrade, expectedPin: expected.expectedPin }, () => {
+      applyAuthorityMigrationsAfter(database, version, { now: clock.now().toISOString(), binding, captureFile: ref => inspectArtifactDeletionFile(admission, ref), logRoot: dirname(path) });
+      database.prepare("UPDATE database_states SET schema_version=? WHERE id=1").run(CURRENT_AUTHORITY_SCHEMA_VERSION);
+      database.exec(`PRAGMA user_version=${String(CURRENT_AUTHORITY_SCHEMA_VERSION)}`);
+      const record = AuthorityUpgradeRecordSchema.parse({ recordKey: randomUUID(), upgradeId: fingerprint,
+        phase: "settled", fromSchemaVersion: version, toSchemaVersion: CURRENT_AUTHORITY_SCHEMA_VERSION,
+        planDigest, backup: { manifestPath: backup.manifestPath, sha256: backup.manifest.sha256, authorityGeneration: backup.manifest.authorityGeneration },
+        ...(logout?.settlement === undefined ? {} : { startupLogout: { operation: logout, postimage: authorityContentFingerprint(database) } }),
+        by: LOCAL_OPERATOR_ACTOR_ID, recordedAt: clock.now().toISOString() });
+      assertAuthorityUpgradeAppend(database, { type: "forward-upgrade", from: version }, record.phase);
+      database.prepare("INSERT INTO database_upgrades(id,upgrade_id,phase,backup_digest,payload_json,created_at) VALUES(?,?,?,?,?,?)")
+        .run(record.recordKey, record.upgradeId, record.phase, backup.manifest.sha256, canonicalJsonStringify(record), record.recordedAt);
+      optimizeAuthorityPlanner(database);
+      return inspectNormalAuthority(database);
+    }, result => commitVerifiedUpgrade(database, path, result));
     return { ...inspection, schemaVersion: version, authorityContentFingerprint: fingerprint };
   } catch (error) {
     try { if (database.isTransaction) database.exec("ROLLBACK"); }

@@ -211,7 +211,8 @@ export function createStartupPersonStores(dependencies: StartupPersonStoreDepend
     },
     async prepareApplicationDataWorkspace(sourceWorkspace: string, targetWorkspace: string, lifetime: RuntimeLifetimeLock,
       { hostFacts, clock = systemClock }: { hostFacts: HostConfigFacts; clock?: Clock }) {
-      await prepareLayout({ dependencies, workspace: sourceWorkspace, lifetime, hostFacts, clock }, targetWorkspace, prepareRegisteredPersonStores);
+      await withReusableReadonlyAuthoritySnapshots(() =>
+        prepareLayout({ dependencies, workspace: sourceWorkspace, lifetime, hostFacts, clock }, targetWorkspace, prepareRegisteredPersonStores), "reader");
     },
   });
 }

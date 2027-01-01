@@ -5,7 +5,7 @@ import type { ProfileRegistryDocument } from "../../../../models/profiles/profil
 import { canonicalJsonStringify } from "../../../../rules/validation/canonical-json.js";
 import { assertMaintenanceCustodyAvailable } from "../../maintenance/custody-availability.js";
 import { AccountDeletionSchema, assertAccountDeletionRetainedBrowserBackups, AccountDeletionRefusedError, captureAccountDeletion,
-  publishAccountDeletion, resumeAccountDeletion } from "../../maintenance/account-deletion.js";
+  inspectAccountDeletion, publishAccountDeletion, resumeAccountDeletion } from "../../maintenance/account-deletion.js";
 import { removeAccountDeletionNotice } from "../../maintenance/interrupted-account-deletion.js";
 import { readPrivateFile, removeExactPath } from "../../configuration/credential-safe-file.js";
 import { fsyncPath } from "../../private-path.js";
@@ -103,7 +103,7 @@ function writtenByDeletion({ document: next, operation }: ProfilePublication, do
     && same(withoutLogoutState(next, profileId), withoutLogoutState(document, profileId));
 }
 
-export function retireUnappliedDeletionPublication(control: string, locator: InstallationLocator, target: DeletionTarget, assertHeld: () => void): void {
+function unappliedDeletionPublication(control: string, locator: InstallationLocator, target: DeletionTarget) {
   const path = join(control, "profile-publication.json"), file = readPrivateFile(path, { label: "lock", maxBytes: 1_048_576 });
   if (file === undefined) return;
   const pending = ProfilePublicationSchema.parse(JSON.parse(new TextDecoder("utf-8", { fatal: true }).decode(file.bytes)));
@@ -111,9 +111,61 @@ export function retireUnappliedDeletionPublication(control: string, locator: Ins
   const { document, path: registry, witness } = readProfilePublicationSource(control, locator);
   if (pending.installationId !== locator.installationId || !writtenByDeletion(pending, document, target)
     || !same(pending.prior, witness) || !same(profileRegistryWitness(locator.installationId, registry, document), witness)) return;
+  return { path, file, document, pending };
+}
+
+export function retireUnappliedDeletionPublication(control: string, locator: InstallationLocator, target: DeletionTarget, assertHeld: () => void): void {
+  const publication = unappliedDeletionPublication(control, locator, target);
+  if (!publication) return;
+  const { path, file } = publication;
   assertHeld();
   removeExactPath(path, file.identity, false, "account-deletion-publication-changed");
   fsyncPath(control);
+}
+
+function deletionValidation(control: string, locator: InstallationLocator, stoppedForward: boolean | "login") {
+  const read = stoppedForward === "login" ? stoppedPublicationSource : readProfilePublicationSource;
+  const validate: Parameters<typeof inspectAccountDeletion>[2]["validate"] = (prior, next) => {
+    const source = read(control, locator);
+    const operations = stoppedForward === "login" ? stoppedOperations(locator.stateRoot) : profileOperationInventory(locator.stateRoot);
+    if (operations.length !== 0 || lstatMaybe(join(control, "profile-publication.json"))
+      || !same(source.document, prior) && !same(source.document, next)
+      || !same(source.witness, profileRegistryWitness(locator.installationId, source.path, prior))
+        && (!same(source.document, next) || !same(source.witness, profileRegistryWitness(locator.installationId, source.path, next)))) fail("account-deletion-registry-changed");
+  };
+  return { stoppedForward, validate, assertBackupsClear: (profileId: string) => assertAccountDeletionRetainedBackups(control, locator, profileId) };
+}
+
+function assertDeletionPublicationOwner(intent: z.infer<typeof AccountDeletionIntentSchema>, publication: ProfilePublication, document: ProfileRegistryDocument) {
+  const selected = document.activeProfileId === intent.profileId && document.sessionGeneration === intent.confirmedEpoch;
+  const revoked = document.activeProfileId === null && document.sessionGeneration === intent.confirmedEpoch + 1;
+  if (!selected && !revoked || !document.profiles.some(row => row.profileId === intent.profileId)) fail("account-deletion-session-changed");
+  const mutation = publication.operation;
+  if (mutation?.kind === "write" && (mutation.operation.kind !== "logout" || mutation.operation.profileId !== intent.profileId
+    || mutation.operation.sessionGeneration !== intent.confirmedEpoch)) fail("account-deletion-intent-changed");
+  const next = publication.document;
+  if (next.activeProfileId === null ? next.sessionGeneration !== intent.confirmedEpoch + 1
+    : next.sessionGeneration !== intent.confirmedEpoch) fail("account-deletion-session-changed");
+}
+
+export function matchesLayoutDeletion(control: string, locator: InstallationLocator, document: ProfileRegistryDocument) {
+  const journal = join(control, "account-deletion.json");
+  if (!lstatMaybe(journal)) return false;
+  const intent = readAccountDeletionIntent(journal);
+  if (intent) {
+    if (intent.installationId !== locator.installationId) fail("account-deletion-intent-changed");
+    const publication = unappliedDeletionPublication(control, locator, intent);
+    if (!publication) return false;
+    assertMaintenanceCustodyAvailable("account-deletion");
+    assertAccountDeletionPublicationClear(journal);
+    assertDeletionPublicationOwner(intent, publication.pending, document);
+    assertAccountDeletionRetainedBackups(control, locator, intent.profileId);
+    return same(document, publication.document);
+  }
+  if (hasAccountDeletionPublicationStage(journal)) fail("account-deletion-publication-stage-changed");
+  const { plan, check } = inspectAccountDeletion(locator, journal, deletionValidation(control, locator, false));
+  check(plan);
+  return same(document, plan.document);
 }
 
 export function finishAccountDeletion(control: string, locator: InstallationLocator, assertHeld: () => void, stoppedForward: boolean | "login" = false): void {
@@ -124,22 +176,11 @@ export function finishAccountDeletion(control: string, locator: InstallationLoca
     if (hasAccountDeletionPublicationStage(journal)) fail("account-deletion-publication-stage-changed");
     assertAccountDeletionIntentResolved(journal);
     resumeAccountDeletion(locator, journal, assertHeld, {
-      stoppedForward,
-      assertBackupsClear: profileId => assertAccountDeletionRetainedBackups(control, locator, profileId),
-      registry: {
-        validate(prior, next) {
-          const source = read(control, locator);
-          const operations = stoppedForward === "login" ? stoppedOperations(locator.stateRoot) : profileOperationInventory(locator.stateRoot);
-          if (operations.length !== 0 || lstatMaybe(join(control, "profile-publication.json"))
-            || !same(source.document, prior) && !same(source.document, next)
-            || !same(source.witness, profileRegistryWitness(locator.installationId, source.path, prior))
-              && (!same(source.document, next) || !same(source.witness, profileRegistryWitness(locator.installationId, source.path, next)))) fail("account-deletion-registry-changed");
-        },
-        publish() {
-          const source = read(control, locator);
-          atomicJson(source.witnessPath, profileRegistryWitness(locator.installationId, source.path, source.document));
-          dropProfileRegistryProof(control, locator);
-        },
+      ...deletionValidation(control, locator, stoppedForward),
+      publish() {
+        const source = read(control, locator);
+        atomicJson(source.witnessPath, profileRegistryWitness(locator.installationId, source.path, source.document));
+        dropProfileRegistryProof(control, locator);
       },
     });
   } catch (cause) {

@@ -4,7 +4,7 @@ import { z } from "zod";
 import { IsoInstantSchema } from "../../rules/identity/ids.js";
 import { ProfileDisplayNameSchema, profileInitials } from "./profile-identity.js";
 import { DuoReenrolCommitIntentSchema, FirstDuoBindingSchema } from "../config/duo-credential-store.js";
-import { NameSchema, type ProfileRegistryRow } from "./profile-registry.js";
+import { NameSchema, type ProfileRegistryDocument, type ProfileRegistryRow } from "./profile-registry.js";
 import { SignUpOnboardingSchema, SignUpDuoAttemptSchema, assertProvedDuoMethods } from "./profile-duo.js";
 export {
   ProfileIdSchema,
@@ -184,3 +184,13 @@ export function assertFinishedProfileOnboarding(operation: SignUpOperation): voi
 export type LogoutOperation = z.infer<typeof LogoutOperationSchema>;
 export const ProfileOperationSchema = z.union([SignUpOperationSchema, LogoutOperationSchema, DuoReenrolOperationSchema]);
 export type ProfileOperation = SignUpOperation | LogoutOperation | DuoReenrolOperation;
+
+export function logoutContinuationRow(selection: ProfileRegistryDocument, operation: LogoutOperation): ProfileRegistryRow | undefined {
+  const row = selection.profiles.find(entry => entry.profileId === operation.profileId);
+  if (selection.activeProfileId === operation.profileId && selection.sessionGeneration === operation.sessionGeneration
+    && row?.lifecycle === "ready" && operation.settlement === undefined) return row;
+  if (selection.activeProfileId !== null || selection.sessionGeneration !== operation.sessionGeneration + 1) return undefined;
+  if (row?.lifecycle === "cancelling" || row?.lifecycle === "ready"
+    && (operation.settlement === undefined || operation.settlement.phase === "done")) return row;
+  return undefined;
+}

@@ -1,7 +1,7 @@
 import { createHash } from "node:crypto";
 import { join } from "node:path";
 import { z } from "zod";
-import { LogoutOperationSchema, ProfileOperationSchema, type ProfileRegistryDocument, type SignUpOperationSchema } from "../../../../models/profiles/profile.js";
+import { logoutContinuationRow, LogoutOperationSchema, ProfileOperationSchema, type ProfileRegistryDocument, type SignUpOperationSchema } from "../../../../models/profiles/profile.js";
 import { credentialHeadStateOf } from "../../../../rules/storage/credential-head.js";
 import { canonicalJsonStringify } from "../../../../rules/validation/canonical-json.js";
 import { CanonicalCredentialHeadSchema, CanonicalCredentialOperationSchema } from "../../configuration/canonical-credential-store.js";
@@ -16,8 +16,8 @@ import { atomicJson, fail, privateDirectory, readProfileEvidence, readStrict } f
 import type { InstallationMode, InstallationMutation } from "./installation-types.js";
 import type { InstallationLocator } from "./locator-records.js";
 import { ProfileContinuitySchema, StoppedOperationV5Schema } from "./profile-control-formats.js";
-import { ProfilePublicationSchema, profileOperationInventory, readProfileOperations } from "./profile-registry-evidence.js";
-import { profileObservation } from "./registry-file-witness.js";
+import { matchesProfileRegistryContinuity, readProfilePublicationSource, ProfilePublicationSchema, profileOperationInventory, readProfileOperations } from "./profile-registry-evidence.js";
+import { assertNativeLogoutSource, profileObservation } from "./registry-file-witness.js";
 import { prepareProfileRegistryPublication } from "./registry-publication.js";
 
 type UpgradeLease = Parameters<typeof AuthorityDatabase.stopped.consumeStartupLogoutConversion>[1];
@@ -96,6 +96,50 @@ function readProfileUpgradeAuthority({ control, resolvedLocator: locator, assert
 }
 
 
+function startupIds(stateRoot: string, document: ProfileRegistryDocument,
+  pending: readonly (z.infer<typeof ProfileOperationSchema> | z.infer<typeof StoppedOperationV5Schema>)[]) {
+  return [...new Set([...document.profiles.map(row => row.profileId), ...pending.filter(operation => operation.kind === "sign-up"
+    && (operation.credentials.phase !== "planned" || lstatMaybe(join(stateRoot, "profiles", operation.profileId, "state.db")) !== undefined
+      || lstatMaybe(join(stateRoot, "machine", "credential-keys", `${operation.profileId}.json`)) !== undefined)).map(operation => operation.profileId)])];
+}
+
+type LayoutRegistryRead = Readonly<{
+  readMachineRegistry(control: string, locator: InstallationLocator, recover: false): ProfileRegistryDocument;
+  matchesLayoutDeletion(control: string, locator: InstallationLocator, document: ProfileRegistryDocument): boolean;
+}>;
+
+function readLaterRegistry(reads: LayoutRegistryRead, control: string, locator: InstallationLocator) {
+  const path = join(control, "profile-publication.json");
+  const intent = lstatMaybe(path) && readProfileEvidence(path, ProfilePublicationSchema);
+  if (intent && intent.kind !== "profile") return reads.readMachineRegistry(control, locator, false);
+  const source = readProfilePublicationSource(control, locator);
+  if (!intent && matchesProfileRegistryContinuity(locator, source)) return source.document;
+  if (reads.matchesLayoutDeletion(control, locator, source.document)) return source.document;
+  if (!intent) fail("fixed-layout-registry-changed");
+  prepareProfileRegistryPublication({ control, resolvedLocator: locator, ...source, intent });
+  return source.document;
+}
+
+type LayoutPlans = readonly { profileId: string; logout?: z.infer<typeof LogoutOperationSchema> | undefined }[];
+
+export function movingProfileIds(stateRoot: string, control: string, installationId: string, plans: LayoutPlans | LayoutRegistryRead) {
+  const locator: InstallationLocator = { schemaVersion: 3, generation: 0, installationId, stateRoot, artifactRoot: join(stateRoot, "artifacts") };
+  if ("readMachineRegistry" in plans) return startupIds(stateRoot, readLaterRegistry(plans, control, locator), readProfileOperations(stateRoot, ProfileOperationSchema));
+  const registry = readProfilePublicationSource(control, locator);
+  if (lstatMaybe(join(control, "profile-publication.json")) || !matchesProfileRegistryContinuity(locator, registry)) fail("fixed-layout-registry-changed");
+  const operations = readProfileOperations(stateRoot, ProfileOperationSchema);
+  const logouts = operations.filter(row => row.kind === "logout" && row.phase !== "complete");
+  if (logouts.length !== plans.filter(plan => plan.logout).length) fail("fixed-layout-logout-changed");
+  for (const plan of plans) {
+    const pending = logouts.filter(row => row.profileId === plan.profileId);
+    if (canonicalJsonStringify(pending) !== canonicalJsonStringify(plan.logout ? [plan.logout] : [])) fail("fixed-layout-logout-changed");
+    if (!plan.logout) continue;
+    if (!logoutContinuationRow(registry.document, plan.logout)) fail("fixed-layout-logout-session-changed");
+    assertNativeLogoutSource(locator, plan.logout);
+  }
+  return startupIds(stateRoot, registry.document, operations);
+}
+
 export function createStoppedProfileUpgrade(ports: UpgradePorts) {
   const { control, resolvedLocator: locator, mode, assertHeld, readRegistry, mutate } = ports;
   return {
@@ -106,9 +150,7 @@ export function createStoppedProfileUpgrade(ports: UpgradePorts) {
       const document = prior ?? readRegistry(false);
       const pending = prior ? readProfileOperations(locator.stateRoot, StoppedOperationV5Schema)
         : readProfileOperations(locator.stateRoot, ProfileOperationSchema);
-      return [...new Set([...document.profiles.map(row => row.profileId), ...pending.filter(operation => operation.kind === "sign-up"
-        && (operation.credentials.phase !== "planned" || lstatMaybe(join(locator.stateRoot, "profiles", operation.profileId, "state.db")) !== undefined
-          || lstatMaybe(join(locator.stateRoot, "machine", "credential-keys", `${operation.profileId}.json`)) !== undefined)).map(operation => operation.profileId)])];
+      return startupIds(locator.stateRoot, document, pending);
     },
     captureStoppedProfileUpgrade(this: UpgradeLease, profileId: string, purpose: UpgradePurpose) {
       if (mode !== "exclusive") fail("profile-stopped-upgrade-exclusive-required");

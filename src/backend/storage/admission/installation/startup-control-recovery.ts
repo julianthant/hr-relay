@@ -7,6 +7,7 @@ import { captureCanonicalCredentialStartupLocks } from "../../configuration/cano
 import { capturePriorPrivateFileLock, fileIdentityObservation, readPrivateFile, removeExactPath } from "../../configuration/credential-safe-file.js";
 import { accountDeletionRecoveryPermitted, readAccountDeletionNotice, recordInterruptedAccountDeletion,
   type InterruptedAccountDeletion } from "../../maintenance/interrupted-account-deletion.js";
+import type { FixedLayoutIntent } from "../../maintenance/fixed-layout.js";
 import { fsyncPath } from "../../private-path.js";
 import type { OfflineMaintenanceOperation, RuntimeLifetimeLock } from "../lifetime-lock.js";
 import { assertNoSymlinkComponents, lstatMaybe } from "../process-root.js";
@@ -23,7 +24,7 @@ import {
   stoppedPublicationSource,
   ProfilePublicationSchema,
   profileOperationInventory,
-  readProfilePublicationSource
+  readProfilePublicationSource, matchesProfileRegistryContinuity
 } from "./profile-registry-evidence.js";
 import { prepareProfileRegistryPublication } from "./registry-publication.js";
 import { assertLoginMembership, ProfileVerifierDocumentSchema } from "../../stopped-login-formats.js";
@@ -172,6 +173,19 @@ function recordStartupLogouts({ lifetime, workspace, coldLogoutObservations }: S
     if (operation.kind !== "logout" || operation.phase === "complete") continue;
     coldLogoutObservations.record(locator, operation, () => lifetime.assertStartupWorkspace(workspace));
   }
+}
+
+export function layoutWitnessLockOwners(intent: FixedLayoutIntent, restoreSource?: InstallationLocator) {
+  const control = join(intent.targetWorkspace, CONTROL);
+  const locator = rawLocator(control, intent.targetWorkspace);
+  if (locator.installationId !== intent.installationId || locator.stateRoot !== join(intent.targetWorkspace, ".tracker", "data")
+    || restoreSource && !equalLocator(locator, restoreSource)) fail("fixed-layout-registry-changed");
+  if (lstatMaybe(join(control, "profile-publication.json")) || lstatMaybe(join(control, "account-deletion.json"))) {
+    fail("profile-startup-workspace-publication-pending");
+  }
+  const source = readProfilePublicationSource(control, locator);
+  if (!matchesProfileRegistryContinuity(locator, source)) fail("profile-registry-continuity-mismatch");
+  return source.document.profiles.map(row => row.profileId);
 }
 
 function captureStartupLocks({ lifetime, workspace }: StartupRecovery, { control, machine, resolvedLocator: locator, removals }: StartupFiles): void {

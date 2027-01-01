@@ -5,7 +5,7 @@ import { createProfileRegistryProof } from "./installation/profile-registry-proo
 import { createStoppedProfileLogout, observeColdLogoutLifetime } from "./installation/stopped-profile-logout.js";
 import { convertStoppedLogin as publishLogin, readStoppedRegistry, readPublishedWorkspace, preflightProfileFormats as checkProfileFormats } from "./installation/profile-control-preflight.js";
 import { createMachineRegistry } from "./installation/machine-registry.js";
-import { createProfileAccountDeletion } from "./installation/profile-account-deletion.js";
+import { createProfileAccountDeletion, matchesLayoutDeletion } from "./installation/profile-account-deletion.js";
 import { createProfileDraftPublication, prepareIncompleteProfileDraft } from "./installation/profile-draft.js";
 import { assertOnboardingFinishPublicationDocument, createProfileOnboardingFinish } from "./installation/profile-onboarding-finish.js";
 import { createRegistryPublication, prepareProfileRegistryPublication, prepareRegistryWrite, retirePublishedWorkspace } from "./installation/registry-publication.js";
@@ -87,6 +87,7 @@ export function convertStoppedLogin(input: Parameters<typeof publishLogin>[0], a
   publishLogin(input, assertStopped, loginLocatorChecks(input.control, input.workspace));
 }
 
+export const layoutRegistry = Object.freeze({ readMachineRegistry, matchesLayoutDeletion });
 export { readMachineRegistry, prepareLeaseMethods, observeColdLogoutLifetime, prepareRegistryWrite };
 
 

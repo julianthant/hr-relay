@@ -1,5 +1,4 @@
 import { authorityIntegrityError } from "./authority-errors.js";
-import { digestSections, hashFenceRows, type FenceDigest } from "./restore-fence-digest.js";
 import { createHash } from "node:crypto";
 import { createRestoreFenceIndex } from "./readonly-authority-snapshot.js";
 import { exclusiveSessionLeaseFromRow } from "./exclusive-session-leases.js";
@@ -7,10 +6,9 @@ import { z } from "zod";
 import { WriteAttemptRecordSchema, WriteIntentRecordSchema } from "../../../rules/write-safety/write-safety.js";
 import { canonicalJsonStringify } from "../../../rules/validation/canonical-json.js";
 
-const Tables = ["deleted_runs", "settings_snapshots", "run_batches", "run_requests", "run_delegations", "delegation_dependencies", "diagnostic_snapshots", "diagnostic_files", "write_intents", "write_attempts", "runs", "run_checkpoints", "gate_results", "run_results", "run_failures", "run_receipts", "artifacts", "run_evidence", "commands", "command_audits"] as const;
-type FenceTable = typeof Tables[number] | "timeline_events" | "exclusive_session_leases";
+export const Tables = Object.freeze(["deleted_runs", "settings_snapshots", "run_batches", "run_requests", "run_delegations", "delegation_dependencies", "diagnostic_snapshots", "diagnostic_files", "write_intents", "write_attempts", "runs", "run_checkpoints", "gate_results", "run_results", "run_failures", "run_receipts", "artifacts", "run_evidence", "commands", "command_audits"] as const);
+export type FenceTable = typeof Tables[number] | "timeline_events" | "exclusive_session_leases";
 type RestoreWriteFences = Readonly<{ unresolved: readonly string[]; tables: readonly Readonly<{ name: FenceTable; rows: readonly string[] }>[] }>;
-
 type FenceReader = Readonly<{ prepare(sql: string): Readonly<{ all(): readonly unknown[] }> }>;
 type FenceRow = Readonly<Record<string, unknown>>;
 type FenceStatement = Readonly<{
@@ -19,13 +17,8 @@ type FenceStatement = Readonly<{
   iterate(...values: (string | number)[]): Iterable<FenceRow>;
   columns(): readonly Readonly<{ name: string }>[];
 }>;
-type FenceSource = Readonly<{ prepare(sql: string): FenceStatement }>;
+export type FenceSource = Readonly<{ prepare(sql: string): FenceStatement }>;
 type ReadRows = (sql: string, key?: "id" | "cursor") => Iterable<unknown>;
-type SummaryParts = Readonly<{
-  writes: ReturnType<typeof readWriteState>; parked: readonly string[];
-  evidence: "run_evidence" | "timeline_events"; spanFence: boolean; hasOutputs: boolean;
-}>;
-type RestoreFenceDigest = FenceDigest & Readonly<{ parts: SummaryParts }>;
 type FenceSummary = Readonly<{ unresolved: readonly string[]; tables: readonly FenceTable[] }>;
 
 const IntentRow = z.strictObject({ id: z.string(), status: z.string(), generation: z.number().int(), run_id: z.string().nullable(), payload_json: z.string() });
@@ -48,17 +41,13 @@ function readWriteState(rows: ReadRows) {
   const unresolved = new Set<string>(), intentIds = new Set<string>();
   let hasWriteEvidence = false;
   for (const raw of rows("SELECT id, status, generation, run_id, payload_json FROM write_intents", "id")) {
-    const row = IntentRow.parse(raw);
-    const intent = fencePayload(WriteIntentRecordSchema, row.payload_json, "restore-write-fence-record-invalid");
-    if (row.id !== intent.writeIntentId || row.status !== intent.status || row.generation !== intent.generation || row.run_id !== ("runId" in intent ? intent.runId : null)) throw new Error("restore-write-fence-record-invalid");
+    const intent = intentOf(raw);
     hasWriteEvidence = true;
     intentIds.add(intent.writeIntentId);
     if (intent.status !== "committed" && intent.status !== "observed-present") unresolved.add(intent.writeIntentId);
   }
   for (const raw of rows("SELECT id, intent_id, generation, run_id, payload_json FROM write_attempts", "id")) {
-    const row = AttemptRow.parse(raw);
-    const attempt = fencePayload(WriteAttemptRecordSchema, row.payload_json, "restore-write-attempt-record-invalid");
-    if (row.id !== attempt.writeAttemptId || row.intent_id !== attempt.writeIntentId || row.generation !== attempt.generation || row.run_id !== attempt.runId) throw new Error("restore-write-attempt-record-invalid");
+    const attempt = attemptOf(raw);
     hasWriteEvidence = true;
     if (!intentIds.has(attempt.writeIntentId)) unresolved.add(attempt.writeIntentId);
   }
@@ -68,9 +57,8 @@ function readWriteState(rows: ReadRows) {
 function readParkedWrites(rows: ReadRows): readonly string[] {
   const parked: string[] = [];
   for (const raw of rows("SELECT id, state, lifecycle_json FROM runs", "id")) {
-    const row = LifecycleRow.parse(raw), { lifecycle } = StoredLifecycle.parse(JSON.parse(row.lifecycle_json));
-    if (row.state !== lifecycle.state) throw new Error("restore-run-fence-record-invalid");
-    if (row.state === "parked-write") parked.push(z.uuid().parse(lifecycle.writeIntentId));
+    const id = parkedId(raw);
+    if (id) parked.push(id);
   }
   return parked;
 }
@@ -88,7 +76,7 @@ function hasTransaction(value: unknown): boolean {
   return typeof object.t === "string" && object.t.startsWith("transaction.") || Object.values(object).some(hasTransaction);
 }
 
-function evidenceTable(rows: ReadRows): "run_evidence" | "timeline_events" {
+export function evidenceTable(rows: ReadRows): "run_evidence" | "timeline_events" {
   return Array.from(rows("SELECT 1 FROM sqlite_schema WHERE type='table' AND name='run_evidence'")).length === 1 ? "run_evidence" : "timeline_events";
 }
 
@@ -100,20 +88,10 @@ function hasSpanFence(rows: ReadRows, evidence: "run_evidence" | "timeline_event
   return false;
 }
 
-function readSummaryParts(rows: ReadRows, changed: ReadonlySet<string>, prior?: SummaryParts): SummaryParts {
-  const kept = (...sources: readonly string[]) => sources.some(source => changed.has(source)) ? undefined : prior;
-  const writes = kept("write_intents", "write_attempts")?.writes ?? readWriteState(rows);
-  const parked = kept("runs")?.parked ?? readParkedWrites(rows);
-  const evidence = evidenceTable(rows);
-  const spans = kept(evidence);
-  const spanFence = spans?.evidence === evidence ? spans.spanFence : hasSpanFence(rows, evidence);
-  const hasOutputs = kept("artifacts")?.hasOutputs
-    ?? Array.from(rows("SELECT 1 FROM artifacts WHERE kind='generated' LIMIT 1")).length !== 0;
-  return { writes, parked, evidence, spanFence, hasOutputs };
-}
-
-function readFenceSummary(rows: ReadRows, parts = readSummaryParts(rows, new Set())): FenceSummary {
-  const { writes, parked, evidence, spanFence, hasOutputs } = parts;
+function readFenceSummary(rows: ReadRows): FenceSummary {
+  const writes = readWriteState(rows), parked = readParkedWrites(rows);
+  const evidence = evidenceTable(rows), spanFence = hasSpanFence(rows, evidence);
+  const hasOutputs = Array.from(rows("SELECT 1 FROM artifacts WHERE kind='generated' LIMIT 1")).length !== 0;
   const unresolved = [...new Set([...writes.unresolved, ...parked])].sort();
   const hasTombstones = Array.from(rows("SELECT 1 FROM deleted_runs LIMIT 1")).length !== 0;
   const hasSessionLeases = Array.from(rows("SELECT name FROM sqlite_schema WHERE type='table' AND name='exclusive_session_leases'")).length === 1;
@@ -139,9 +117,9 @@ export function readRestoreWriteFences(database: FenceReader): RestoreWriteFence
 
 const PrimaryKey = z.tuple([z.strictObject({ name: z.string() })]);
 const RowKey = z.union([z.string(), z.number()]);
-const quoteColumn = (column: string) => `"${column.replaceAll('"', '""')}"`;
+export const quoteColumn = (column: string) => `"${column.replaceAll('"', '""')}"`;
 
-function* pages(database: FenceSource, sql: string, key: string, selection = "") {
+export function* pages(database: FenceSource, sql: string, key: string, selection = "") {
   const column = quoteColumn(key), order = ` ORDER BY ${column} LIMIT 256`;
   const first = database.prepare(sql + selection + order);
   const next = database.prepare(sql + selection + (selection ? " AND " : " WHERE ") + column + ">?" + order);
@@ -161,14 +139,10 @@ function* pages(database: FenceSource, sql: string, key: string, selection = "")
 function streamRows(database: FenceSource): ReadRows {
   return (sql, key) => key ? pages(database, sql, key) : database.prepare(sql).iterate();
 }
-
 type WitnessTable = {
-  readonly name: FenceTable;
-  readonly key: string;
-  readonly columns: readonly string[];
-  readonly rowCount: number;
+  readonly name: FenceTable; readonly key: string;
+  readonly columns: readonly string[]; readonly rowCount: number;
 };
-
 type ReadAuthority = <Result>(read: (database: FenceSource) => Result) => Result;
 
 export type RestoreWriteFenceProof = Readonly<{
@@ -189,7 +163,6 @@ function validateReadableFenceRows(database: FenceSource, tables: readonly Fence
     }
   }
 }
-
 type FenceIndex = ReturnType<typeof createRestoreFenceIndex>;
 
 function indexFenceRows(source: FenceSource, index: Pick<FenceIndex, "append" | "seal">, tables: readonly FenceTable[]): readonly WitnessTable[] {
@@ -214,8 +187,14 @@ function digestFenceProof(tables: readonly WitnessTable[], unresolved: readonly 
   for (const [index, table] of tables.entries()) {
     if (index !== 0) hash.update(",");
     hash.update(`{"name":${JSON.stringify(table.name)},"rows":`);
-    hashFenceRows(hash, rows(index));
-    hash.update("}");
+    hash.update("[");
+    let first = true;
+    for (const row of rows(index)) {
+      if (!first) hash.update(",");
+      first = false;
+      hash.update(JSON.stringify(row.canonical));
+    }
+    hash.update("]}");
   }
   return hash.update(`],"unresolved":${canonicalJsonStringify(unresolved)}}`).digest("hex");
 }
@@ -284,10 +263,36 @@ export function captureRestoreWriteFenceProof(readAuthority: ReadAuthority): Res
   }
 }
 
-export function advanceRestoreFenceDigest(source: FenceSource, changed: ReadonlySet<string>, prior?: RestoreFenceDigest): RestoreFenceDigest {
-  const rows = streamRows(source), parts = readSummaryParts(rows, changed, prior?.parts);
-  const digest = digestSections(readFenceSummary(rows, parts), changed, prior, (name, index) => {
-    indexFenceRows(source, index, [name]);
-  });
-  return { ...digest, parts };
+function intentOf(raw: unknown) {
+  const row = IntentRow.parse(raw);
+  const intent = fencePayload(WriteIntentRecordSchema, row.payload_json, "restore-write-fence-record-invalid");
+  if (row.id !== intent.writeIntentId || row.status !== intent.status || row.generation !== intent.generation || row.run_id !== ("runId" in intent ? intent.runId : null)) throw new Error("restore-write-fence-record-invalid");
+  return intent;
+}
+
+function attemptOf(raw: unknown) {
+  const row = AttemptRow.parse(raw);
+  const attempt = fencePayload(WriteAttemptRecordSchema, row.payload_json, "restore-write-attempt-record-invalid");
+  if (row.id !== attempt.writeAttemptId || row.intent_id !== attempt.writeIntentId || row.generation !== attempt.generation || row.run_id !== attempt.runId) throw new Error("restore-write-attempt-record-invalid");
+  return attempt;
+}
+
+function parkedId(raw: unknown) {
+  const row = LifecycleRow.parse(raw), { lifecycle } = StoredLifecycle.parse(JSON.parse(row.lifecycle_json));
+  if (row.state !== lifecycle.state) throw new Error("restore-run-fence-record-invalid");
+  return row.state === "parked-write" ? z.uuid().parse(lifecycle.writeIntentId) : undefined;
+}
+
+export function protectsHistory(name: FenceTable, row: FenceRow): boolean {
+  const { id, status, generation, run_id, intent_id, payload_json, state, lifecycle_json, cursor, operation_id } = row;
+  switch (name) {
+    case "write_intents": return Boolean(intentOf({ id, status, generation, run_id, payload_json }));
+    case "write_attempts": return Boolean(attemptOf({ id, intent_id, generation, run_id, payload_json }));
+    case "runs": return parkedId({ id, state, lifecycle_json }) !== undefined;
+    case "run_evidence":
+    case "timeline_events": return hasSpanFence(() => [{ cursor, operation_id, payload_json }], name);
+    case "artifacts": return row.kind === "generated";
+    case "deleted_runs": return true;
+    default: return false;
+  }
 }

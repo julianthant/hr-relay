@@ -7,7 +7,8 @@ import { LOCAL_OPERATOR_ACTOR_ID } from "../../../rules/identity/ids.js";
 import { resolveConfigWithProvenance } from "../../app/config/resolve.js";
 import { rebuildRuntimeIsolation, runtimeProfile } from "../../app/config/runtime-isolation.js";
 import type { RuntimeAdmission } from "../admission/admission.js";
-import { recoverFixedLayoutPublication, withDefaultLayoutSource, type FixedLayoutPublication } from "../admission/installation.js";
+import { readAuthorityRestoreJournal } from "../admission/installation-recovery.js";
+import { layoutProfileIds, recoverFixedLayoutPublication, withDefaultLayoutSource, type FixedLayoutPublication } from "../admission/installation.js";
 import { retainAuthoritySourceClosure } from "../source-closure.js";
 import type { AuthorityDatabase } from "../sqlite/authority-database.js";
 import { CURRENT_AUTHORITY_SCHEMA_VERSION } from "../sqlite/migrations.js";
@@ -16,10 +17,11 @@ import { file as layoutFile, hash as layoutHash } from "./existing-data-backup-f
 import {
   assertFixedLayoutSourceFence, createFixedLayoutDirectory, fixedLayoutEntries,
   FixedLayoutIntentSchema, FixedLayoutRefusedError, fixedLayoutOutputPaths, fixedLayoutUnfinished,
-  readFixedLayoutIntent, type FixedLayoutActivation
+  readFixedLayoutIntent, type FixedLayoutActivation, type FixedLayoutIntent
 } from "./fixed-layout.js";
 import { prepareStoppedBackupClosure, type StoppedBackupClosure } from "./profile-inventory.js";
-import { activateFixedLayoutProfiles } from "./startup-layout-activation.js";
+import { needsLayoutConversion, legacyLayout } from "./layout-conversion.js";
+import { activateFixedLayoutProfiles, convertLayoutProfiles, preflightLayoutTarget } from "./startup-layout-activation.js";
 import { startupStandingsFor, startupHolds, type StartupContext } from "./startup-standing.js";
 import { repairBeforeStartupConversion, resumePendingAutomaticRestore } from "./startup-store-restore.js";
 
@@ -139,25 +141,65 @@ async function migrateSource(context: LayoutContext, prepareStores: PrepareStore
   });
 }
 
-export async function prepareLayout(context: StartupContext, targetWorkspace: string, prepareStores: PrepareStores): Promise<void> {
-  const { dependencies: { withStoppedMachineStorage }, workspace: sourceWorkspace, lifetime } = context;
-  if (sourceWorkspace === targetWorkspace) throw new Error("fixed-layout-source-target-equal");
-  lifetime.assertHeld();
+function inspectLayoutCompletion(intent: FixedLayoutIntent) {
+  const restore = readAuthorityRestoreJournal(intent.targetWorkspace, "stopped");
+  return needsLayoutConversion(intent, {
+    members: () => restore?.invalidation?.priorDocument.profiles.map(row => row.profileId) ?? layoutProfileIds(intent, "later"),
+    lockOwners: () => layoutProfileIds(intent, "lock-owners", restore?.source),
+    restore,
+  });
+}
+
+async function resumeLayoutTarget(context: StartupContext, intent: FixedLayoutIntent) {
+  const { lifetime, dependencies: { withStoppedMachineStorage } } = context;
+  const target = intent.targetWorkspace;
+  lifetime.assertExclusiveWorkspaceTarget(target);
+  try {
+    if (intent.phase === "complete" && !inspectLayoutCompletion(intent)) return;
+    const recheck = await preflightLayoutTarget(intent);
+    lifetime.assertExclusiveWorkspaceTarget(target);
+    recheck();
+    await withStoppedMachineStorage(target, lifetime, machine => {
+      recheck();
+      return intent.phase === "complete" ? convertLayoutProfiles(machine, intent) : activateFixedLayoutProfiles(machine);
+    });
+  } catch (error) {
+    lifetime.retainSourceClosure(error);
+    throw error;
+  }
+}
+
+function checkedLayoutJournal(sourceWorkspace: string, targetWorkspace: string) {
   const journal = readFixedLayoutIntent(targetWorkspace);
   const isolated = runtimeProfile !== "production";
   if (isolated && journal !== undefined) throw new Error("runtime-profile-foreign-layout-journal");
   const unfinished = fixedLayoutUnfinished(journal?.phase ?? "absent");
   if (unfinished && journal?.sourceWorkspace !== sourceWorkspace) throw new Error("fixed-layout-recovery-source-foreign");
+  return { journal, isolated, unfinished };
+}
+
+export async function prepareLayout(context: StartupContext, targetWorkspace: string, prepareStores: PrepareStores): Promise<void> {
+  const { workspace: sourceWorkspace, lifetime } = context;
+  if (sourceWorkspace === targetWorkspace) throw new Error("fixed-layout-source-target-equal");
+  lifetime.assertHeld();
+  const { journal, isolated, unfinished } = checkedLayoutJournal(sourceWorkspace, targetWorkspace);
   let publication: FixedLayoutPublication | undefined;
   if (unfinished) {
     assertMaintenanceCustodyAvailable("layout-migration");
     publication = recoverFixedLayoutPublication(targetWorkspace, lifetime);
   }
   else {
-    if (!needsMigration(sourceWorkspace, targetWorkspace, isolated, journal)) return;
+    if (!needsMigration(sourceWorkspace, targetWorkspace, isolated, journal)) {
+      if (journal?.phase === "complete" && legacyLayout(journal)) {
+        await resumeLayoutTarget(context, journal);
+      }
+      return;
+    }
     publication = await migrateSource({ ...context, targetWorkspace }, prepareStores);
   }
   if (publication === undefined) throw new Error("fixed-layout-publication-required");
   await lifetime.transferFixedLayout(publication);
-  await withStoppedMachineStorage(targetWorkspace, lifetime, activateFixedLayoutProfiles);
+  const current = readFixedLayoutIntent(targetWorkspace);
+  if (current?.phase !== "configuring" || current.operationId !== publication.operationId) throw new Error("fixed-layout-publication-missing");
+  await resumeLayoutTarget(context, current);
 }
