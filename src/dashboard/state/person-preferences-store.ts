@@ -11,8 +11,10 @@ import { currentDocument, INITIAL_READ_UNAVAILABLE } from "../surfaces/settings/
 import { dashboardVisible } from "./served-clock.js";
 import { settingsReadResource, SettingsReadSuperseded } from "./settings-read-model.js";
 
-export type PreferencesBinding = Pick<DashboardCommandBinding, "scope" | "executor">
-  & { authority: Pick<DashboardCommandBinding["authority"], "epoch" | "now"> & Partial<Pick<DashboardCommandBinding["authority"], "dayState">> };
+export type PreferencesBinding = Pick<DashboardCommandBinding, "scope" | "executor"> & {
+  authority: Pick<DashboardCommandBinding["authority"], "epoch" | "now">
+    & Partial<Pick<DashboardCommandBinding["authority"], "dayState">>;
+};
 
 export interface PreferencesConnection {
   readonly client: DashboardClient;
@@ -39,7 +41,9 @@ export const patched = (preferences: PersonPreferencesState["value"], patch: Set
 export const recheckRows = ({ rowWaiters }: PreferencesModel) => {
   for (const check of [...rowWaiters]) check();
 };
-export const failInitialRead = (model: PreferencesModel) => publishPreferences(model, { value: model.state.value, state: "failed", problem: operatorFailureSentence("SETTINGS_INITIAL_READ_UNAVAILABLE") });
+export const failInitialRead = (model: PreferencesModel) => publishPreferences(model, {
+  value: model.state.value, state: "failed", problem: operatorFailureSentence("SETTINGS_INITIAL_READ_UNAVAILABLE"),
+});
 
 export function editorResource(client: DashboardClient, { scope, authority }: PreferencesBinding, epoch = authority.epoch) {
   return settingsReadResource<EditableSettingsWire>(client, epoch, canonicalJsonStringify([scope.actorId, authority.epoch.bootstrap.descriptorHash]), "editor");
@@ -47,25 +51,22 @@ export function editorResource(client: DashboardClient, { scope, authority }: Pr
 
 type EditorResource = ReturnType<typeof editorResource>;
 
-function readPreferences(client: DashboardClient, resource: EditorResource, owner: { signal: AbortSignal; current: () => boolean }) {
-  return resource.read(signal => currentDocument(client, resource, signal), INITIAL_READ_UNAVAILABLE, undefined, owner);
-}
-
 export function observePreferenceReads(model: PreferencesModel, client: DashboardClient, resource: EditorResource,
   { owns, accept }: { owns: () => boolean; accept: () => void }): () => void {
   let stale = resource.stale();
   let request: AbortController | undefined;
   const refresh = (reset: boolean) => {
     request?.abort();
-    const controller = request = new AbortController();
+    const controller = new AbortController();
+    request = controller;
     const generation = stale;
     const current = () => owns() && !controller.signal.aborted && resource.stale() === generation;
     const read = (retried = false) => {
       const state = resource.snapshot().state;
       if (!current() || state === "loaded" || reset && state === "failed") return;
-      const owner = { signal: controller.signal, current };
-      void readPreferences(client, resource, owner).catch((error: unknown) => {
-        if (!retried && current() && error instanceof SettingsReadSuperseded && resource.snapshot().state === "idle") read(true);
+      const owner = reset ? "subscribers" : { signal: controller.signal, current };
+      void resource.read(signal => currentDocument(client, resource, signal), INITIAL_READ_UNAVAILABLE, undefined, owner).catch((error: unknown) => {
+        if (!reset && !retried && current() && error instanceof SettingsReadSuperseded && resource.snapshot().state === "idle") read(true);
       });
     };
     if (reset && !dashboardVisible()) void waitForVisibleOutcome(controller.signal).then(() => read());
@@ -83,5 +84,8 @@ export function observePreferenceReads(model: PreferencesModel, client: Dashboar
   };
   const unsubscribe = resource.subscribe(changed);
   refresh(stale > 0 && resource.snapshot().state === "loading");
-  return () => { unsubscribe(); request?.abort(); };
+  return () => {
+    unsubscribe();
+    request?.abort();
+  };
 }

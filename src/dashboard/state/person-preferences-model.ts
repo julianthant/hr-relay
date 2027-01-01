@@ -66,7 +66,10 @@ async function verifySave(model: PreferencesModel, save: PreferencesSave, reply:
 }
 
 async function recheckUnknown({ active, binding, command, patch, readback }: PreferencesSave): Promise<EditableSettingsWire | undefined> {
-  const served = await readBack(async signal => EditableSettingsWireSchema.parse(await active.client.editableSettings({ signal })), served => ordinaryReadbackConfirms(served, patch)) ?? readback;
+  const served = await readBack(
+    async signal => EditableSettingsWireSchema.parse(await active.client.editableSettings({ signal })),
+    served => ordinaryReadbackConfirms(served, patch),
+  ) ?? readback;
   binding.executor.resolve(command.commandId, served !== undefined && ordinaryReadbackConfirms(served, patch), binding.scope);
   return served;
 }
@@ -105,7 +108,9 @@ async function savePreferences(model: PreferencesModel, patch: SettingsPatch): P
 }
 
 function connectPreferences(model: PreferencesModel, connection: PreferencesConnection): () => void {
-  const { client, binding } = connection, started = ++model.generation;
+  const { client, binding } = connection;
+  model.generation += 1;
+  const started = model.generation;
   const owns = () => started === model.generation && connection.current().scope === binding.scope;
   model.connection = connection;
   const resource = editorResource(client, binding);
@@ -132,7 +137,7 @@ function connectPreferences(model: PreferencesModel, connection: PreferencesConn
     model.generation += 1;
     model.connection = undefined;
     model.document = undefined;
-    resource.reset();
+    if (resource.idle() && resource.snapshot().state !== "loading") resource.reset();
     recheckRows(model);
     if (model.state.state === "saving") publishPreferences(model, { value: model.state.value, state: "loading" });
   };

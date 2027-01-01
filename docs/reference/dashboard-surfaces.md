@@ -1014,6 +1014,8 @@ pseudonym field. Storage credential checks list only the three current protected
 A day-stream reset clears the editable Settings document shared by Account and person preferences.
 An open editor or a preferences connection without day rows reads again immediately while the window
 is visible. While hidden, resets share one read on return while either consumer is still connected.
+Closing and reopening Account while hidden keeps credentials unavailable until that read succeeds.
+If either consumer leaves mid-read, the other can finish it. Leaving both cancels the pending read.
 Preferences with day rows continue to receive updates from the stream and share the editor's read.
 The editor and preferences without day rows wait for the fresh document before editing. Explicit
 refresh and save readback can run while hidden.

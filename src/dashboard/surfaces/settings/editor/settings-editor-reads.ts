@@ -50,10 +50,12 @@ export async function readEditorDocument(client: Client, resource: Resource,
 ): Promise<EditableSettingsWire> {
   const read = (requestSignal: AbortSignal) => currentDocument(client, resource, requestSignal);
   if (!publish) return readWithDeadline(read, INITIAL_READ_UNAVAILABLE, undefined, signal);
-  if (reset !== undefined && resource.stale() !== reset) throw new SettingsReadSuperseded();
+  if (reset !== undefined && (signal?.aborted || resource.stale() !== reset)) throw new SettingsReadSuperseded();
   const snapshot = reset === undefined ? undefined : resource.snapshot();
+  if (snapshot?.state === "idle") throw new SettingsReadSuperseded();
   if (snapshot?.state === "failed") throw snapshot.error;
-  return snapshot?.state === "loaded" ? snapshot.value : resource.read(read, INITIAL_READ_UNAVAILABLE, undefined, signal);
+  if (snapshot?.state === "loaded") return snapshot.value;
+  return resource.read(read, INITIAL_READ_UNAVAILABLE, undefined, reset === undefined ? signal : "subscribers");
 }
 
 function refreshEditor(
@@ -61,8 +63,8 @@ function refreshEditor(
 ): () => void {
   const visit = new AbortController();
   const read = () => {
-    void refresh().catch(() => {
-      if (!visit.signal.aborted && resource.stale() === stale && resource.snapshot().value === undefined) {
+    void refresh().catch((error: unknown) => {
+      if (!(error instanceof SettingsReadSuperseded) && !visit.signal.aborted && resource.stale() === stale && resource.snapshot().value === undefined) {
         setEditor({ state: "failed", message: failureText(INITIAL_READ_UNAVAILABLE) });
       }
     });

@@ -10,7 +10,9 @@ import { DashboardAccessContext, useDashboardClient } from "../../../../../src/d
 import { createPersonPreferences, type PersonPreferencesOwner } from "../../../../../src/dashboard/state/person-preferences-model.js";
 import { protectedReadbackConfirms } from "../../../../../src/dashboard/surfaces/settings/editor/settings-attempt-model.js";
 import type { ProfileDetailsChangeResult } from "../../../../../src/dashboard/surfaces/settings/account/account-settings.js";
-import { SettingsPage } from "../../../../../src/dashboard/surfaces/settings/settings.js";
+import { SettingsPage, type SettingsPageProps } from "../../../../../src/dashboard/surfaces/settings/settings.js";
+import { useRoute } from "../../../../../src/dashboard/app/navigation/route-history-model.js";
+import { routeWithoutTakeovers } from "../../../../../src/dashboard/app/navigation/url-state.js";
 import { CommandResultSchema, ProtectedSettingsCommandRequestSchema } from "../../../../../src/rules/commands/commands.js";
 import { FixtureCommandBinding } from "../../../../support/helpers/dashboard/command-binding.js";
 import { createRunJourneyWorld } from "../../../../support/helpers/dashboard/run-journey-world.js";
@@ -43,6 +45,7 @@ function holdSave(origin: string) {
   const send = globalThis.fetch;
   let attempts = 0;
   let reads = 0;
+  let refreshSignal: AbortSignal | undefined;
   let receipt: { request: ReturnType<typeof ProtectedSettingsCommandRequestSchema.parse>; result: ReturnType<typeof CommandResultSchema.parse> } | undefined;
   vi.stubGlobal("fetch", async (url: RequestInfo | URL, init?: RequestInit) => {
     const route = new URL(url instanceof Request ? url.url : url);
@@ -58,11 +61,15 @@ function holdSave(origin: string) {
     }
     if (route.origin === origin && route.pathname === "/api/v1/settings/editable") {
       reads += 1;
-      if (reads === 2) await refresh.promise;
+      if (reads === 2) {
+        assert.ok(init?.signal);
+        refreshSignal = init.signal;
+        await refresh.promise;
+      }
     }
     return send(url, init);
   });
-  return { refresh, reply, attempts: () => attempts, reads: () => reads, receipt: () => receipt };
+  return { refresh, reply, attempts: () => attempts, reads: () => reads, receipt: () => receipt, signal: () => refreshSignal };
 }
 
 function ConnectPreferences({ preferences, scope, day }: { preferences: PersonPreferencesOwner; scope: WorkspaceScope; day: WorkspaceDay }) {
@@ -81,7 +88,12 @@ function ConnectFallbackPreferences({ preferences, scope }: { preferences: Perso
 }
 
 function SettingsWorkspace({ boot, profileId, profileEpoch, preferences, fallback, children }: {
-  boot: Awaited<ReturnType<typeof owner>>["boot"]; profileId: string; profileEpoch: number; preferences?: PersonPreferencesOwner; fallback: boolean; children: ReactNode;
+  boot: Awaited<ReturnType<typeof owner>>["boot"];
+  profileId: string;
+  profileEpoch: number;
+  preferences?: PersonPreferencesOwner;
+  fallback: boolean;
+  children: ReactNode;
 }) {
   const client = useDashboardClient();
   const epoch = useMemo(() => Object.freeze({ client, bootstrap: boot, profileTarget: { profileId, epoch: profileEpoch } }), [client, boot, profileId, profileEpoch]);
@@ -97,19 +109,28 @@ function SettingsWorkspace({ boot, profileId, profileEpoch, preferences, fallbac
     children: createElement(Fragment, null, connection, children) });
 }
 
-function accountMount(workspace?: "streamed" | "fallback") {
+function RoutedAccount({ profile }: Pick<SettingsPageProps, "profile">) {
+  const [route, setRoute] = useRoute({ current: undefined });
+  if (!route.settings) return createElement("button", { onClick: () => setRoute({ ...route, settings: "account" }) }, "Open Account");
+  return createElement(SettingsPage, { profile, navigation: {
+    section: route.settings, onClose: () => setRoute(routeWithoutTakeovers(route)),
+    onSection: settings => setRoute({ ...route, settings }),
+  } });
+}
+
+function accountMount(workspace?: "streamed" | "fallback" | "routed") {
   const host = document.createElement("div");
   document.body.append(host);
   const root = createRoot(host);
   const render = async ({ client, boot, profileId, epoch }: Awaited<ReturnType<typeof owner>>, access: "installed" | "unavailable", open = true, preferences?: PersonPreferencesOwner) => {
     const actorId = boot.actor.id;
-    const page = open ? createElement(SettingsPage, {
-      navigation: { section: "account", onClose: () => undefined, onSection: () => undefined },
-      profile: { actorId, profileName: "Synthetic Operator", descriptorFingerprint: boot.descriptorHash,
-        accountPage: { values: {}, details: async () => ({ state: "refused", code: "PROFILE_INITIALS_REFUSED" } satisfies ProfileDetailsChangeResult) } },
-    }) : null;
+    const profile = { actorId, profileName: "Synthetic Operator", descriptorFingerprint: boot.descriptorHash,
+      accountPage: { values: {}, details: async () => ({ state: "refused", code: "PROFILE_INITIALS_REFUSED" } satisfies ProfileDetailsChangeResult) } };
+    const page = !open ? null : workspace === "routed" ? createElement(RoutedAccount, { profile }) : createElement(SettingsPage, {
+      profile, navigation: { section: "account", onClose: () => undefined, onSection: () => undefined },
+    });
     const children = createElement(DashboardAccessContext, { value: access }, page);
-    const binding = workspace ? createElement(SettingsWorkspace, { boot, profileId, profileEpoch: epoch, preferences, fallback: workspace === "fallback", children })
+    const binding = workspace ? createElement(SettingsWorkspace, { boot, profileId, profileEpoch: epoch, preferences, fallback: workspace !== "streamed", children })
       : createElement(FixtureCommandBinding, { actorId, nowIso: boot.serverClock.now, children });
     await act(async () => root.render(createElement(ToastProvider, { children: createElement(DashboardClientProvider, { client, children: binding }) })));
   };
@@ -137,6 +158,19 @@ function assertPencilsLocked() {
   assert.ok(pencil("username")?.disabled && pencil("password")?.disabled);
 }
 
+function assertCredentialsLoading() {
+  assert.ok(document.querySelector('[data-settings-loading="credentials"]'));
+  assert.equal(pencil("username"), null);
+  assert.equal(pencil("password"), null);
+}
+
+async function assertNoSettingsWrites(current: Awaited<ReturnType<typeof owner>>, held: ReturnType<typeof holdSave>) {
+  assert.equal(held.attempts(), 0);
+  assert.deepEqual((await current.client.editableSettings()).protectedSettings, current.before);
+  assert.equal(current.stored.writeIntents(), 0);
+  assert.deepEqual(current.stored.writeAttempts(), []);
+}
+
 function windowVisibility() {
   const visibility = vi.spyOn(document, "visibilityState", "get").mockReturnValue("visible");
   const show = (state: DocumentVisibilityState) => act(async () => {
@@ -152,12 +186,7 @@ it.each(["Account first", "preferences first"] as const)("defers hidden Account 
   const preferences = createPersonPreferences("person");
   const screen = accountMount("streamed");
   const { show, restore } = windowVisibility();
-  const reset = () => act(async () => { dropKeptResults(current.client); });
-  const loading = () => {
-    assert.ok(document.querySelector('[data-settings-loading="credentials"]'));
-    assert.equal(pencil("username"), null);
-    assert.equal(pencil("password"), null);
-  };
+  const reset = () => act(async () => dropKeptResults(current.client));
   try {
     if (order === "preferences first") {
       await screen.render(current, "installed", false, preferences);
@@ -175,12 +204,12 @@ it.each(["Account first", "preferences first"] as const)("defers hidden Account 
     assert.equal(held.reads(), 1);
     await show("hidden");
     await reset();
-    loading();
+    assertCredentialsLoading();
     await reset();
     assert.equal(held.reads(), 1);
     await show("visible");
     assert.equal(held.reads(), 2);
-    loading();
+    assertCredentialsLoading();
     await act(async () => held.refresh.resolve());
     await ready();
     assert.equal(preferences.snapshot().state, "ready");
@@ -188,15 +217,12 @@ it.each(["Account first", "preferences first"] as const)("defers hidden Account 
 
     await show("hidden");
     await reset();
-    loading();
+    assertCredentialsLoading();
     await screen.render(current, "installed", false, preferences);
     await show("visible");
     assert.equal(held.reads(), 2);
     assert.equal(pencil("username"), null);
-    assert.equal(held.attempts(), 0);
-    assert.deepEqual((await current.client.editableSettings()).protectedSettings, current.before);
-    assert.equal(current.stored.writeIntents(), 0);
-    assert.deepEqual(current.stored.writeAttempts(), []);
+    await assertNoSettingsWrites(current, held);
   } finally {
     restore();
     held.refresh.resolve();
@@ -216,12 +242,12 @@ it.each(["visible", "hidden"] as const)("refreshes preferences without day rows 
     const initial = preferences.snapshot();
     assert.equal(held.reads(), 1);
     await show(state);
-    await act(async () => { dropKeptResults(current.client); });
+    await act(async () => dropKeptResults(current.client));
     assert.equal(preferences.snapshot().state, "loading");
     assert.equal(held.reads(), state === "visible" ? 2 : 1);
     assert.equal(await preferences.change({ "preferences.animations": { set: false } }), false);
     if (state === "hidden") {
-      await act(async () => { dropKeptResults(current.client); });
+      await act(async () => dropKeptResults(current.client));
       assert.equal(held.reads(), 1);
       await show("visible");
     }
@@ -231,15 +257,12 @@ it.each(["visible", "hidden"] as const)("refreshes preferences without day rows 
     assert.notEqual(preferences.snapshot(), initial);
 
     await show("hidden");
-    await act(async () => { dropKeptResults(current.client); });
+    await act(async () => dropKeptResults(current.client));
     await screen.render(current, "installed", false);
     await show("visible");
     assert.equal(held.reads(), 2);
     assert.equal(pencil("username"), null);
-    assert.equal(held.attempts(), 0);
-    assert.deepEqual((await current.client.editableSettings()).protectedSettings, current.before);
-    assert.equal(current.stored.writeIntents(), 0);
-    assert.deepEqual(current.stored.writeAttempts(), []);
+    await assertNoSettingsWrites(current, held);
   } finally {
     restore();
     held.refresh.resolve();
@@ -260,7 +283,7 @@ it("shares the no-row reset read and lets preferences finish it after Account cl
     assert.equal(preferences.snapshot().state, "ready");
     assert.equal(held.reads(), 1);
     await show("hidden");
-    await act(async () => { dropKeptResults(current.client); });
+    await act(async () => dropKeptResults(current.client));
     assert.equal(held.reads(), 1);
     await show("visible");
     assert.equal(held.reads(), 2);
@@ -277,6 +300,56 @@ it("shares the no-row reset read and lets preferences finish it after Account cl
     restore();
     held.refresh.resolve();
     await screen.dispose();
+  }
+}, 180_000);
+
+it.each(["Account remains", "both leave"] as const)("reopens hidden Account and handles a preferences disconnect during the reset read (%s)", async visit => {
+  const current = await owner();
+  const held = holdSave(current.origin);
+  const preferences = createPersonPreferences("person");
+  const screen = accountMount("routed");
+  const { show, restore } = windowVisibility();
+  const state: unknown = window.history.state;
+  const href = window.location.href;
+  const close = async () => {
+    await press("Back to app, Close settings");
+    assert.equal(window.location.search, "");
+    assert.equal(pencil("username"), null);
+  };
+  try {
+    window.history.replaceState(null, "", "/?settings=account");
+    await screen.render(current, "installed", false, preferences);
+    await vi.waitFor(() => assert.equal(preferences.snapshot().state, "ready"), { timeout: 30_000 });
+    await show("hidden");
+    await act(async () => dropKeptResults(current.client));
+    await screen.render(current, "installed", true, preferences);
+    assertCredentialsLoading();
+    await close();
+    await press("Open Account");
+    assert.equal(window.location.search, "?settings=account");
+    assertCredentialsLoading();
+    assert.equal(held.reads(), 1);
+    await show("visible");
+    assert.equal(held.reads(), 2);
+    assert.equal(preferences.snapshot().state, "loading");
+    await screen.render(current, "installed");
+    assert.equal(held.signal()?.aborted, false);
+    assertCredentialsLoading();
+    assert.equal(held.reads(), 2);
+    if (visit === "both leave") {
+      await close();
+      assert.equal(held.signal()?.aborted, true);
+    }
+    await act(async () => held.refresh.resolve());
+    if (visit === "Account remains") await ready();
+    else assert.equal(pencil("username"), null);
+    assert.equal(held.reads(), 2);
+    await assertNoSettingsWrites(current, held);
+  } finally {
+    restore();
+    held.refresh.resolve();
+    await screen.dispose();
+    window.history.replaceState(state, "", href);
   }
 }, 180_000);
 
@@ -301,7 +374,9 @@ async function assertReplacementProfile(screen: ReturnType<typeof accountMount>,
   assert.ok(replacement && replacement.value === (next.before.entries.ucpathUserId?.value ?? "") && replacement.value !== username);
   vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
   await press("Cancel");
-  await act(async () => { await vi.advanceTimersByTimeAsync(2400); });
+  await act(async () => {
+    await vi.advanceTimersByTimeAsync(2400);
+  });
   vi.useRealTimers();
   const unchanged = (await next.client.editableSettings()).protectedSettings;
   assert.ok(unchanged.state === "available" && unchanged.readback.revision === next.before.readback.revision);
@@ -375,7 +450,8 @@ function loseAccountReply(origin: string, competing: boolean) {
     }
     if (route.origin !== origin || route.pathname !== "/api/v1/settings/editable") return send(url, init);
     const response = await send(url, init);
-    const gate = gates.get(++reads);
+    reads += 1;
+    const gate = gates.get(reads);
     if (gate) {
       assert.ok(init?.signal);
       signals.set(reads, init.signal);
@@ -386,12 +462,19 @@ function loseAccountReply(origin: string, competing: boolean) {
   return { reads: () => reads, writes: () => writes, applied: () => applied, gates, signals };
 }
 
+async function assertStoredUsername(first: Awaited<ReturnType<typeof owner>>, held: ReturnType<typeof loseAccountReply>) {
+  const stored = (await first.client.editableSettings()).protectedSettings;
+  assert.ok(stored.state === "available" && stored.entries.ucpathUserId?.value === username);
+  assert.equal(stored.readback.revision, first.before.readback.revision + 1);
+  assert.equal(held.writes(), 1);
+}
+
 it.each([false, true])("keeps a lost Account save private and locked across profiles with an identical competing write %s", async competing => {
   const first = await owner();
   const other = await owner();
   assert.ok(first.profileId !== other.profileId && first.boot.actor.id === other.boot.actor.id);
   const held = loseAccountReply(first.origin, competing);
-  const screen = accountMount(true);
+  const screen = accountMount("streamed");
   const waitReads = async (count: number) => vi.waitFor(async () => {
     await act(async () => undefined);
     assert.equal(held.reads(), count);
@@ -430,10 +513,7 @@ it.each([false, true])("keeps a lost Account save private and locked across prof
     await act(async () => held.gates.get(6)?.resolve());
     assertPencilsLocked();
     assert.ok(visible());
-    const stored = (await first.client.editableSettings()).protectedSettings;
-    assert.ok(stored.state === "available" && stored.entries.ucpathUserId?.value === username);
-    assert.equal(stored.readback.revision, first.before.readback.revision + 1);
-    assert.equal(held.writes(), 1);
+    await assertStoredUsername(first, held);
   } finally {
     for (const gate of held.gates.values()) gate.resolve();
     await screen.dispose();

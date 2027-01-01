@@ -7,21 +7,20 @@ import { SettingsReadSuperseded } from "../../../state/settings-read-model.js";
 import { useProtectedSettings } from "../providers/settings-protected-model.js";
 import { routePresentation } from "../routes/settings-routes-model.js";
 import { settingTitle } from "../settings-presentation.js";
-import { keepNewerProtected, settingsSaveFailure, settingsSaveNotice, type OrdinarySettingsAttempt, type SettingsSaveListener, type SettingsSaveProblemListener, type SettingsSaveState } from "./settings-attempt-model.js";
+import { keepNewerProtected, settingsSaveFailure, settingsSaveNotice, type OrdinarySettingsAttempt, type SettingsSaveListener, type SettingsSaveProblemListener,
+  type SettingsSaveState } from "./settings-attempt-model.js";
 import { blurredSettingsPath, type SettingsBlurEvent } from "./settings-autosave-model.js";
 import { useSettingsClient } from "./settings-client.js";
-import { useSettingsDrafts } from "./settings-editor-drafts.js";
+import { useDiscardChecking, useSettingsDrafts } from "./settings-editor-drafts.js";
 import { ordinaryCommand, orderedSave, runOrdinarySave, type EditorPorts } from "./settings-editor-save.js";
-import { editorShowing, failureText, INITIAL_READ_UNAVAILABLE, ownsEditorReset, readEditorDocument, startEditorRead, useEditorObservation, type EditorVisit, visibleEditor, type EditableSettingsState } from "./settings-editor-reads.js";
+import { editorShowing, failureText, INITIAL_READ_UNAVAILABLE, ownsEditorReset, readEditorDocument,
+  startEditorRead, useEditorObservation, type EditorVisit, visibleEditor, type EditableSettingsState } from "./settings-editor-reads.js";
 export type { SettingsSaveState } from "./settings-attempt-model.js";
 export type { EditableSettingsState } from "./settings-editor-reads.js";
-
 type EditorInput = Readonly<{ actorId: string; descriptorFingerprint: string; onSaved?: SettingsSaveListener; onSaveProblem?: SettingsSaveProblemListener }>;
 type Binding = DashboardCommandBinding | undefined;
-
 const IDLE_SAVE: SettingsSaveState = Object.freeze({ state: "idle" });
 const CONFLICT: SettingsSaveState = { state: "conflict", message: "Settings changed, your draft is kept" };
-const noRows = (): (() => void) => () => undefined;
 function useRequestLifecycle(client: ReturnType<typeof useSettingsClient>, binding: Binding, { actorId, descriptorFingerprint }: EditorInput) {
   const scope = binding?.scope;
   const request = useMemo<object>(() => [client, scope, actorId, descriptorFingerprint], [client, scope, actorId, descriptorFingerprint]);
@@ -30,7 +29,8 @@ function useRequestLifecycle(client: ReturnType<typeof useSettingsClient>, bindi
   const visitRead = useRef<AbortController | undefined>(undefined);
   useEffect(() => {
     generation.current = request;
-    const controller = visitRead.current = new AbortController();
+    const controller = new AbortController();
+    visitRead.current = controller;
     return () => {
       if (generation.current === request) generation.current = undefined;
       controller.abort();
@@ -38,6 +38,7 @@ function useRequestLifecycle(client: ReturnType<typeof useSettingsClient>, bindi
   }, [request]);
   return [request, generation, visitRead] as const;
 }
+const noRows = (): (() => void) => () => undefined;
 function useStreamedRows(binding: Binding) {
   const dayState = binding?.authority.dayState;
   const rowStore = dayState?.rows;
@@ -48,7 +49,9 @@ function useStreamedRows(binding: Binding) {
   const stream = useRef([rowStore, streamStopped] as const);
   stream.current = [rowStore, streamStopped];
   const rowWaiters = useRef(new Set<() => void>());
-  useEffect(() => { for (const check of [...rowWaiters.current]) check(); }, [rowStore, streamStopped]);
+  useEffect(() => {
+    for (const check of [...rowWaiters.current]) check();
+  }, [rowStore, streamStopped]);
   const rowAt = (revision: number) => {
     const [rows] = stream.current;
     return settingsRowAt(rows, revision, () => stream.current[0] !== rows || stream.current[1], rowWaiters.current);
@@ -136,7 +139,11 @@ function useOrdinarySave(binding: Binding, input: EditorInput, ports: EditorPort
         if (conflict(document)) return;
         setSavingPaths(Object.keys(draft));
         let command: OrdinarySettingsAttempt;
-        try { command = ordinaryCommand(binding, document, leaves, draft); } catch { return failed(); }
+        try {
+          command = ordinaryCommand(binding, document, leaves, draft);
+        } catch {
+          return failed();
+        }
         await runOrdinarySave(binding, command, ports, [served => settle(draft, served), saved(command), failed, () => setUncertain(document)]);
         await refreshing;
       });
@@ -147,7 +154,6 @@ function useOrdinarySave(binding: Binding, input: EditorInput, ports: EditorPort
   };
   return [savingPaths, busy, save, uncertain] as const;
 }
-
 export function useEditableSettings(input: EditorInput) {
   const binding = useDashboardCommandBinding();
   const installed = useContext(DashboardAccessContext) === "installed";
@@ -156,13 +162,8 @@ export function useEditableSettings(input: EditorInput) {
   const [isLive, accept, refresh] = ports;
   const document = editor.state === "loaded" ? editor.document : undefined;
   const editable = installed && verified && readProblem === undefined;
-  const [discardPending, setDiscardPending] = useState(false);
-  const discardPendingRef = useRef(false);
-  const setDiscardChecking = useCallback((checking: boolean) => {
-    discardPendingRef.current = checking;
-    setDiscardPending(checking);
-  }, []);
-  const discard = useMemo(() => ({ pending: discardPending, ref: discardPendingRef }), [discardPending]);
+  const [discard, setDiscardChecking] = useDiscardChecking();
+  const { pending: discardPending, ref: discardPendingRef } = discard;
   const drafts = useSettingsDrafts(editable, document);
   const [{ draft, valid }, saveAtOnce] = drafts;
   const [savingPaths, busy, save, uncertain] = useOrdinarySave(binding, input, ports, drafts);
@@ -178,7 +179,10 @@ export function useEditableSettings(input: EditorInput) {
   const autosave = useEffectEvent(submit);
   useEffect(() => {
     if (discardPending || !ready || savingPaths.length > 0 || saveAtOnce.current === "when-left") return;
-    if (saveAtOnce.current) { autosave(); return; }
+    if (saveAtOnce.current) {
+      autosave();
+      return;
+    }
     const timer = window.setTimeout(() => autosave(), 700);
     return () => window.clearTimeout(timer);
   }, [discardPending, ready, draft, editor, saveAtOnce, savingPaths]);
