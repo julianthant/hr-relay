@@ -65,12 +65,12 @@ async function waitFor(check: () => void) {
 }
 
 async function typeMessage(field: HTMLTextAreaElement, text: string) {
-  const setValue = Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, 'value')?.set;
+  const setValue = Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, 'value')?.set?.bind(field);
   assert.ok(setValue);
   await act(async () => {
     field.focus();
     try {
-      setValue.call(field, text);
+      setValue(text);
       field.dispatchEvent(new Event('input', { bubbles: true }));
       field.dispatchEvent(new KeyboardEvent('keyup', { key: text.at(-1), bubbles: true }));
     } finally {
@@ -167,8 +167,9 @@ async function proveRecovery(fixture: ServedAssistantFixture) {
   try {
     const history = await createAssistantHistory({ assistantHistory, assistantConversation, assistantHistoryWrite },
       { getItem: () => null, removeItem() {} }, profileId, abort.signal);
-    assert.ok(client.assistantModelPreference);
-    const { preference } = await client.assistantModelPreference(abort.signal);
+    const assistantModelPreference = client.assistantModelPreference?.bind(client);
+    assert.ok(assistantModelPreference);
+    const { preference } = await assistantModelPreference(abort.signal);
     const chatId = history.chats.selectedId?.();
     assert.ok(chatId);
     const conversationPort = { initial: () => ({ id: chatId, title: 'New chat', files: [] }) };
