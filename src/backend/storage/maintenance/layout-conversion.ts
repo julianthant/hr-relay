@@ -49,6 +49,13 @@ export function legacyLayout(intent: FixedLayoutIntent) {
 
 type LaterRestore = ReturnType<typeof readAuthorityRestoreJournal>;
 
+function assertLaterWitnessLock(path: string, canDefer: boolean) {
+  const lock = readPrivateFile(path, { label: "lock", maxBytes: 4_096 });
+  if (!lock) return;
+  if (!canDefer) throw new StoreWitnessRefused("unproved");
+  assertPrivateFileLockBytes(lock.bytes);
+}
+
 function assertLaterPublication(source: ReturnType<typeof layoutStore>, plan: FixedLayoutActivation, members?: readonly string[], restore?: LaterRestore) {
   const { store, paths, current, pin } = source;
   if (current.generation < plan.preAuthorityGeneration + 1 || pin.upgrade) throw new StoreWitnessRefused("stale");
@@ -60,11 +67,7 @@ function assertLaterPublication(source: ReturnType<typeof layoutStore>, plan: Fi
   const next = pin.pending;
   if (!next) {
     if (!same(published, current)) throw new StoreWitnessRefused("stale");
-    const lock = readPrivateFile(join(store.control, paths.lock), { label: "lock", maxBytes: 4_096 });
-    if (lock) {
-      if (!members || removed || restore) throw new StoreWitnessRefused("unproved");
-      assertPrivateFileLockBytes(lock.bytes);
-    }
+    assertLaterWitnessLock(join(store.control, paths.lock), members !== undefined && !removed && !restore);
     return;
   }
   if (fileStatus(join(store.control, paths.lock), true)) throw new StoreWitnessRefused("unproved");
