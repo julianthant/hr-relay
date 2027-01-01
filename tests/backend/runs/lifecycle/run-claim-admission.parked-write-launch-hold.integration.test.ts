@@ -97,7 +97,7 @@ function heldService({ database, clock }: Awaited<ReturnType<typeof roundTrip>>,
   const { workerId } = testWorkerLifetime(database, held.id, 1);
   const claim = (admit?: (run: RunRecord) => void) => service.claimNext({ commandId: randomUUID(), workflow: held.id, workerId,
     runtimeConfig: selectRunRuntime(database.authority) }, admit);
-  return { service, claim };
+  return { service, claim, held };
 }
 
 it.each(["recheck-write", "resolve-write-absent"] as const)("restores the original park when launch holds a queued %s", async type => {
@@ -488,7 +488,7 @@ it.each(["check-again", "recheck-write", "resolve-write-absent"] as const)("rest
   const runId = queued.envelope.runId;
   const paused = runs.get(runId);
   assert.ok(paused?.pause?.state === "paused" && paused.pause.origin === "shutdown");
-  const { service } = heldService({ ...harness, database }, queued);
+  const { service, held } = heldService({ ...harness, database }, queued);
   const projection = createOperatorQueueProjection({ database, clock, reader: service, stateRoot: profile.stateRoot, appVersion: "0.1.0",
     descriptorSetHash: queued.envelope.contractFingerprint, ledger: createTransactionHistory(database.authority),
     descriptors: { resolve: id => id === writeFixtureDescriptor.id ? writeFixtureDescriptor : undefined } });
@@ -499,7 +499,7 @@ it.each(["check-again", "recheck-write", "resolve-write-absent"] as const)("rest
   assert.equal(service.resumePaused({ ...request, expectedVersion: queued.version }).state, "refused");
   resumeSystemPausedRuns(database, service);
   if (manual) assert.deepEqual(runs.get(runId), paused);
-  const resumed = manual ? resumeCheck(database, clock, paused) : runs.get(runId);
+  const resumed = manual ? resumeCheck(database, clock, paused, held) : runs.get(runId);
   assert.ok(resumed && resumed.pause === undefined);
   assert.equal(resumed.version, paused.version + 1);
   if (!manual) assert.equal(lifecycleJournal.findRunResume(runId, resumed.version)?.request.commandId,
