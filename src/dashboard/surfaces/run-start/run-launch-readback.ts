@@ -16,6 +16,7 @@ type Mismatch = Readonly<{ state: "mismatch"; evidence: unknown }>;
 type ReplyTargets = Extract<CommandResult, { affectedTargets: unknown }>["affectedTargets"];
 type SupersedeTarget = NonNullable<LaunchVerificationPlan["planned"][number]["supersedeTargets"]>[number];
 type DaySnapshot = Awaited<ReturnType<ReadbackClient["dashboardDay"]>>;
+type LaunchReceipt = "interrupted" | "recorded" | "queued" | "confirmed";
 type RunReadback = Readonly<{
   command: LaunchFinalCommand;
   plan: LaunchVerificationPlan | undefined;
@@ -100,6 +101,23 @@ function runRowMatches(runId: string, readback: RunReadback, rootIds: ReadonlySe
   return supersededRowMatches(row, superseded.find(target => target.runId === runId));
 }
 
+function rootReceipt(row: QueueSurfaceWire): LaunchReceipt {
+  if (row.failedLaunch === true) return "interrupted";
+  switch (row.status) {
+    case "queued": return "queued";
+    case "cancelled": return "recorded";
+    case "running":
+    case "cancelling":
+    case "awaiting-approval":
+    case "done":
+    case "failed":
+    case "partial": return "confirmed";
+    case "blocked":
+    case "interrupted":
+      return row.pipeline.some(step => step.state !== "pending" && step.state !== "skipped") ? "confirmed" : "recorded";
+  }
+}
+
 function queueReadback(readback: RunReadback, reply: CommandResult): CommandReadbackVerification {
   const { command, plan, runs, liveRuns, snapshots } = readback;
   const rows = snapshots.flatMap(snapshot => snapshot.queueSurfaces);
@@ -109,12 +127,13 @@ function queueReadback(readback: RunReadback, reply: CommandResult): CommandRead
   if (roots.length === 0 || roots.some(row => !runs.includes(row.runId)) || (plan !== undefined && roots.length !== plan.planned.length)) return mismatch(evidence);
   const superseded = plan?.planned.flatMap(entry => entry.supersedeTargets ?? []) ?? [];
   if (!runs.every(runId => runRowMatches(runId, readback, rootIds, superseded)) || superseded.some(target => !runs.includes(target.runId))) return mismatch(evidence);
-  const receipt = roots.some(row => row.failedLaunch === true) ? "interrupted"
-    : roots.some(row => row.status === "queued") ? "queued" : "confirmed";
+  const receipts = roots.map(rootReceipt);
+  const receipt = receipts.includes("interrupted") ? "interrupted" : receipts.includes("recorded") ? "recorded"
+    : receipts.includes("queued") ? "queued" : "confirmed";
   return { state: "matched", evidence: { ...evidence, createdRuns: roots.map(row => row.runId), receipt } };
 }
 
-export function launchReceipt(outcome: CommandOutcome | undefined): "interrupted" | "recorded" | "queued" | "confirmed" {
+export function launchReceipt(outcome: CommandOutcome | undefined): LaunchReceipt {
   const evidence = outcome?.kind === "confirmed" ? outcome.readback : undefined;
   if (typeof evidence !== "object" || evidence === null || !("receipt" in evidence)) return "recorded";
   const { receipt } = evidence;

@@ -185,8 +185,8 @@ export function createRunLaunchService(client: Pick<DashboardClient, "rerunValue
 
 export function runLaunchAppliedToast({ count, rerun, receipt }: Readonly<{ count: number; rerun: boolean; receipt: ReturnType<typeof launchReceipt> }>) {
   if (receipt === "interrupted") return { tone: "warning" as const, title: count === 1 ? "The worker could not start" : "A worker could not start" };
-  if (rerun) return { tone: "success" as const, title: "Rerun queued" };
   if (receipt === "recorded") return { tone: "info" as const, title: "Start recorded" };
+  if (rerun) return { tone: "success" as const, title: "Rerun queued" };
   if (receipt === "queued") return { tone: "success" as const, title: count === 1 ? "Run queued" : `${String(count)} runs queued` };
   return { tone: "success" as const, title: count === 1 ? "Run started" : `${String(count)} runs started` };
 }
