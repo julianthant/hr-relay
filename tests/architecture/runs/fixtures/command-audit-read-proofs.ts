@@ -192,7 +192,7 @@ export const DELEGATION_AUDIT_READS: Readonly<Record<string, readonly Delegation
         "audit.result.commandId!==command.commandId", "audit.versionChanges.length!==0", "audit.affectedDependencyIds.length!==0",
         '!repositories.commands.matchesOutcome(command.commandId,audit,"refused")'],
       calls: ['repositories.commands.matchesOutcome(command.commandId,audit,"refused")'] },
-    { owner: "shutdownAnswer", id: "commandId",
+    { owner: "hasSettledShutdownAnswer", id: "commandId",
       bindings: { selectedAudit: "repositories.commandAudits.findByCommand(commandId)" },
       guards: ['selectedAudit?.result.state!=="applied"', '!repositories.commands.matchesOutcome(commandId,selectedAudit,"succeeded")'],
       calls: ['repositories.commands.matchesOutcome(commandId,selectedAudit,"succeeded")'] },

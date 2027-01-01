@@ -141,14 +141,19 @@ export function unresolvedAttemptCounts(writes: readonly WriteIntentRecord[]): R
   return counts;
 }
 
+function hasSettledShutdownAnswer(repositories: AuthorityRepositories, commandId: string): boolean {
+  const selectedAudit = repositories.commandAudits.findByCommand(commandId);
+  if (selectedAudit?.result.state !== "applied" || !repositories.commands.matchesOutcome(commandId, selectedAudit, "succeeded")) return false;
+  return true;
+}
+
 export function shutdownAnswer(repositories: AuthorityRepositories, run: RunRecord, counts: ReadonlyMap<string, number>) {
   if (run.lifecycle.state !== "queued" && run.lifecycle.state !== "claimed") return undefined;
   const answers = repositories.commands.listRunWriteAnswers(run.envelope.runId);
   const answer = linkedShutdownAnswer(repositories, run, answers);
   if (answer === undefined || counts.get(answer.currentAttemptId) !== 1 || !latestAnswer(repositories, answer, answers)) return undefined;
   const { commandId, expectedRunVersion } = answer.recheck;
-  const selectedAudit = repositories.commandAudits.findByCommand(commandId);
-  if (selectedAudit?.result.state !== "applied" || !repositories.commands.matchesOutcome(commandId, selectedAudit, "succeeded")) return undefined;
+  if (!hasSettledShutdownAnswer(repositories, commandId)) return undefined;
   const transition = { commandId: lifecycleCommandId("write-recheck", commandId), version: expectedRunVersion + 1 };
   const { lifecycleJournal } = repositories;
   const owner = lifecycleJournal.findRunRevision(answer.runId, transition.version);
