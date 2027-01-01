@@ -71,7 +71,7 @@ function accountRow(account: ChatGptAccountSnapshot, port: ChatGptAccountPort, a
   const signingIn = displayed.state === "signing-in";
   const failure = expired ? undefined : accountFailure(account, port, actions, held);
   const erroring = failure !== undefined && plan === undefined && !signingIn;
-  const blocked = () => readOnly || pending !== undefined || refused && actions.checking;
+  const blocked = () => readOnly || pending !== undefined || expired && actions.checking;
   const button = (label: string, Icon: LucideIcon, onClick: () => void, action?: PendingAction) => <IconButton label={label} variant="ghost" size="sm"
     data-destructive={action === "sign-out" || undefined} disabled={blocked()} loading={action !== undefined && pending === action}
     icon={<Icon aria-hidden className={dsIcon.sm} />} onClick={onClick} />;
@@ -199,10 +199,10 @@ export function ChatGptAccountSettings({ port: override, grouped = false }: { po
   const contextPort = useContext(ChatGptAccountContext);
   const port = override ?? contextPort;
   const readOnly = useContext(DashboardAccessContext) !== "installed";
-  const account = useChatGptAccount(port, !readOnly);
   const access = useAssistantAccess(port, !readOnly);
-  const [actions, confirming, setConfirming, region, actionFocus, mounted] = useAccountActions(port, account, readOnly);
   const entry = useAssistantKey(port, access, readOnly);
+  const account = useChatGptAccount(port, !readOnly, !entry.shown);
+  const [actions, confirming, setConfirming, region, actionFocus, mounted] = useAccountActions(port, account, readOnly);
   const closeQuestion = () => setConfirming(undefined);
   const returnFocus = () => actionFocus.current?.focus();
   const rows = <>

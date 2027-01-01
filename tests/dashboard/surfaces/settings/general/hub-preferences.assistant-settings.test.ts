@@ -5,6 +5,7 @@ import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, describe, it, vi } from "vitest";
 import { ChatGptAccountContext, type ChatGptAccountPort } from "../../../../../src/dashboard/surfaces/settings/general/chatgpt-account-model.js";
 import { AssistantSettings } from "../../../../../src/dashboard/surfaces/settings/general/hub-preferences.js";
+import { ToastProvider } from "../../../../../src/dashboard/ds/ui.js";
 import { PersonPreferencesContext } from "../../../../../src/dashboard/lib/person-preferences.js";
 import { createPersonPreferences } from "../../../../../src/dashboard/state/person-preferences-model.js";
 
@@ -17,11 +18,11 @@ afterEach(() => { act(() => { root?.unmount(); }); host?.remove(); root = undefi
 const snapshot = { state: "connected", name: "Operator", email: "operator@example.com", planUsage: "enabled" } as const;
 const port: ChatGptAccountPort = { mode: "live", getSnapshot: () => snapshot, subscribe: () => () => undefined,
   signIn: () => Promise.resolve(), cancelSignIn: () => Promise.resolve(), signOut: () => Promise.resolve(undefined) };
-async function mount(mode: "preview" | "sample" = "preview") {
+async function mount(mode: "preview" | "sample" = "preview", account = port) {
   host = document.createElement("div"); document.body.append(host); root = createRoot(host);
   const preferences = createPersonPreferences(mode);
   await act(async () => root?.render(createElement(PersonPreferencesContext.Provider, { value: preferences },
-    createElement(ChatGptAccountContext.Provider, { value: port, children: createElement(AssistantSettings) }))));
+    createElement(ChatGptAccountContext.Provider, { value: account, children: createElement(ToastProvider, null, createElement(AssistantSettings)) }))));
   return host;
 }
 describe("General Assistant group", () => {
@@ -47,4 +48,28 @@ describe("General Assistant group", () => {
     assert.equal(host!.querySelector('[aria-label="Model"]') === null, true);
     assert.equal(host!.querySelector('[aria-label="Effort"]') === null, true);
   });
+});
+
+
+it("holds General account refresh demand only while its account card is shown", async () => {
+  let consumers = 0;
+  const account: ChatGptAccountPort = { ...port,
+    getAssistantAccess: () => ({ mode: "subscription", apiKeyAvailable: false }),
+    subscribeForeground: () => {
+      consumers++;
+      return () => { consumers--; };
+    },
+  };
+  const group = await mount("preview", account);
+  assert.equal(consumers, 1);
+  assert.match(group.querySelector('[data-settings-path="chatgpt.account"]')?.textContent ?? "", /operator@example\.com/u);
+  const key = group.querySelector<HTMLInputElement>('input[type="radio"][value="api-key"]');
+  const subscription = group.querySelector<HTMLInputElement>('input[type="radio"][value="subscription"]');
+  assert.ok(key && subscription);
+  await act(async () => key.click());
+  assert.ok(group.querySelector('input[aria-label="API key"]'));
+  assert.equal(consumers, 0);
+  await act(async () => subscription.click());
+  assert.equal(group.querySelector('input[aria-label="API key"]'), null);
+  assert.equal(consumers, 1);
 });

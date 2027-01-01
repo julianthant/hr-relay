@@ -19,6 +19,7 @@ export type ChatGptAccountSnapshot =
 
 export interface ChatGptAccountPort {
   readonly getResource?: () => ChatGptAccountResource;
+  readonly getAssistantAccountBinding?: () => ChatGptAccountSnapshot;
   readonly getAssistantAccess?: () => AssistantAccessView | undefined;
   readonly chooseAssistantAccess?: (mode: AssistantAccessView["mode"]) => Promise<void>;
   readonly changeAssistantKey?: (change: AssistantKeyChange) => Promise<void>;
@@ -61,8 +62,9 @@ export const ChatGptAccountContext = createContext<ChatGptAccountPort>(PREVIEW_C
 
 const readOnlySubscription = (): (() => void) => () => undefined;
 
-export function useChatGptAccount(port: ChatGptAccountPort, enabled = true): ChatGptAccountSnapshot {
-  return useSyncExternalStore(enabled ? port.subscribeForeground ?? port.subscribe : readOnlySubscription, port.getSnapshot, port.getSnapshot);
+export function useChatGptAccount(port: ChatGptAccountPort, enabled = true, foreground = enabled): ChatGptAccountSnapshot {
+  const subscribe = foreground ? port.subscribeForeground ?? port.subscribe : port.subscribe;
+  return useSyncExternalStore(enabled ? subscribe : readOnlySubscription, port.getSnapshot, port.getSnapshot);
 }
 
 export function useAccountChecking(port: ChatGptAccountPort, enabled: boolean): boolean {
@@ -170,7 +172,8 @@ export function createServedChatGptAccountPort(client: ChatGptAccountQueries, op
   return {
     ...subscriptions,
     mode: "live", getSnapshot: () => m.snapshot, getResource: (): ChatGptAccountResource => m.resource.state === "loaded" && (m.busy || m.refreshing !== undefined) ? { state: "loading" } : m.resource,
-    getChecking: () => m.checking === m.epoch, ...assistantAccess,
+    getChecking: () => m.checking === m.epoch || m.expiryCheck === "owed",
+    getAssistantAccountBinding: () => m.expiryBinding ?? m.snapshot, ...assistantAccess,
     refresh,
     dispose: () => {
       m.disposed = true;

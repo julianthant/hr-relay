@@ -1,6 +1,9 @@
 import { CHATGPT_ACCOUNT_READ_DEADLINE_MS, CHATGPT_COMPLETION_READ_DEADLINE_MS, readWithDeadline } from "../../../client/read-deadline.js";
 import type { ChatGptAccountState, ChatGptAccountStatus } from "../../../../models/dashboard/chatgpt-account.js";
-import { accept, expireSignIn, finish, isCurrent, msUntil, notifyAccount, problem, reconcileProblem, scheduleSignInExpiry, signingIn, UNAVAILABLE, type ServedAccount } from "./chatgpt-account-served.js";
+import {
+  accept, expireSignIn, finish, isCurrent, msUntil, notifyAccount, problem, reconcileProblem, refreshExpiredAccount,
+  scheduleSignInExpiry, signingIn, UNAVAILABLE, type ServedAccount,
+} from "./chatgpt-account-served.js";
 
 type Attempt = Readonly<{ attemptId: string; expiresAt: string }>;
 
@@ -106,10 +109,11 @@ async function readAccount(m: ServedAccount): Promise<void> {
 
 export function refreshAccount(m: ServedAccount): Promise<void> {
   if (m.refreshing !== undefined) return m.refreshing;
-  m.expiryRefreshOwed = false;
+  if (m.expiryCheck === "owed") m.expiryCheck = "checked";
   const reading = readAccount(m).finally(() => { if (m.refreshing === reading) {
     m.refreshing = undefined;
     notifyAccount(m);
+    refreshExpiredAccount(m);
   } });
   return m.refreshing = reading;
 }

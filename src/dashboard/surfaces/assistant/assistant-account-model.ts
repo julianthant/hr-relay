@@ -27,8 +27,9 @@ export function useAccountAccess(foreground: boolean): AccountAccess {
   const account = useSyncExternalStore(accountSubscription, accountPort.getSnapshot, accountPort.getSnapshot);
   const readChecking = () => accountPort.getAssistantAccess?.()?.mode !== 'api-key' && (accountPort.getChecking?.() ?? false);
   const checking = useSyncExternalStore(subscribe, readChecking, readChecking);
+  const accountBinding = usingApiKey ? access : accountPort.getAssistantAccountBinding?.() ?? account;
   return {
-    readOnlyReason, accountPort, account, usingApiKey, apiKeyAvailable: usingApiKey && access.apiKeyAvailable, accountBinding: usingApiKey ? access : account, readChecking, checking,
+    readOnlyReason, accountPort, account, usingApiKey, apiKeyAvailable: usingApiKey && access.apiKeyAvailable, accountBinding, readChecking, checking,
   };
 }
 

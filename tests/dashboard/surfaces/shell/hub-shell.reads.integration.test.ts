@@ -8,6 +8,7 @@ import type { DashboardCommandBinding } from "../../../../src/dashboard/app/dash
 import { createDashboardClient, createRowStore } from "../../../../src/dashboard/client/index.js";
 import { ToastProvider, TooltipProvider } from "../../../../src/dashboard/ds/ui.js";
 import { DashboardClientProvider } from "../../../../src/dashboard/state/client-context.js";
+import { ChatGptAccountContext, PREVIEW_CHATGPT_ACCOUNT, type ChatGptAccountPort } from "../../../../src/dashboard/surfaces/settings/general/chatgpt-account-model.js";
 import { assistantOpen } from "../../../../src/dashboard/surfaces/shell/assistant-launcher-model.js";
 import { HubShell } from "../../../../src/dashboard/surfaces/shell/hub-shell.js";
 import { AssistantHistoryOperationSchema } from "../../../../src/models/dashboard/assistant.js";
@@ -33,14 +34,18 @@ function servedRows(): DashboardCommandBinding {
   return { ...binding, authority: { ...binding.authority, dayState: { ...binding.authority.dayState, rows } } };
 }
 
-async function shell(openAtOnce: boolean, commands?: DashboardCommandBinding) {
-  const server = assistantHistoryServer(), { app } = createFixtureBff();
+async function seedChats(server: ReturnType<typeof assistantHistoryServer>) {
   for (const [conversationId, title] of [[OTHER, "Other chat"], [CHAT, "Saved chat"]] as const) {
     await server.client.assistantHistoryWrite({ operation: "create", conversationId, title });
   }
   const list = await server.client.assistantHistory();
   const revision = list.chats.find(chat => chat.id === CHAT)?.revision ?? assert.fail();
   await server.client.assistantHistoryWrite({ operation: "select", conversationId: CHAT, expectedRevision: revision });
+}
+
+async function shell(openAtOnce: boolean, commands?: DashboardCommandBinding, options: { empty?: boolean; account?: ChatGptAccountPort } = {}) {
+  const server = assistantHistoryServer(), { app } = createFixtureBff();
+  if (!options.empty) await seedChats(server);
   let paths: string[] = [];
   const opened = Promise.withResolvers<void>();
   if (!openAtOnce) opened.resolve();
@@ -61,7 +66,8 @@ async function shell(openAtOnce: boolean, commands?: DashboardCommandBinding) {
   const host = document.body.appendChild(document.createElement("div")), root = createRoot(host);
   const settle = () => act(async () => { await new Promise(resolve => setTimeout(resolve, 100)); });
   const children = createElement(TooltipProvider, null, createElement(ToastProvider, null, createElement(HubShell, { settingsOpen: false, commands })));
-  await act(async () => root.render(createElement(DashboardClientProvider, { client, children })));
+  const account = createElement(ChatGptAccountContext.Provider, { value: options.account ?? PREVIEW_CHATGPT_ACCOUNT }, children);
+  await act(async () => root.render(createElement(DashboardClientProvider, { client, children: account })));
   if (openAtOnce) await act(async () => assistantOpen.set(true));
   opened.resolve();
   await settle();
@@ -111,5 +117,30 @@ it("reads the chat list and the open chat once when the panel opens before the f
   const view = await shell(true);
   try {
     expect(view.reads()).toEqual([`conversations/${CHAT}`, "history"]);
+  } finally { await view.close(); }
+});
+
+
+it("leases account refresh for a visible New chat panel with no saved selection", async () => {
+  let consumers = 0;
+  const account: ChatGptAccountPort = { ...PREVIEW_CHATGPT_ACCOUNT, mode: "live",
+    subscribeForeground: () => {
+      consumers++;
+      return () => { consumers--; };
+    },
+  };
+  const view = await shell(false, undefined, { empty: true, account });
+  try {
+    assert.equal(consumers, 0);
+    assert.deepEqual(view.reads(), ["history"]);
+    await act(async () => assistantOpen.set(true));
+    await view.settle();
+    assert.match(document.querySelector('#hub-panel-assistant .hub-chat-title')?.textContent ?? "", /New chat/u);
+    assert.equal(consumers, 1);
+    const history = document.querySelector<HTMLButtonElement>('#hub-panel-assistant [aria-label="History"]');
+    assert.ok(history);
+    await act(async () => history.click());
+    assert.ok(document.querySelector(".hub-history"));
+    assert.equal(consumers, 0);
   } finally { await view.close(); }
 });

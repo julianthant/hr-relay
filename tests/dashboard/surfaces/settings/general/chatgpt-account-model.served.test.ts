@@ -79,7 +79,18 @@ it("reads current state once at connected expiry without starting sign-in", asyn
   const subscribe = visiblePort.subscribeForeground ?? visiblePort.subscribe;
   const stop = subscribe(() => undefined);
   const stopSecond = subscribe(() => undefined);
-  try { await port.refresh(); now += 1000; await vi.advanceTimersByTimeAsync(1000); assert.equal(reads, 2); assert.deepEqual(port.getResource(), { state: "failed", code: "CHATGPT_ACCOUNT_EXPIRED", account: { state: "expired" } }); } finally { stopSecond(); stop(); port.dispose(); vi.useRealTimers(); }
+  try {
+    await port.refresh();
+    now += 1_000;
+    await vi.advanceTimersByTimeAsync(1_000);
+    assert.equal(reads, 2);
+    assert.deepEqual(port.getResource(), { state: "failed", code: "CHATGPT_ACCOUNT_EXPIRED", account: { state: "expired" } });
+  } finally {
+    stopSecond();
+    stop();
+    port.dispose();
+    vi.useRealTimers();
+  }
 });
 
 it("closes its owned popup immediately on disposal while completion is pending", async () => {
@@ -267,4 +278,44 @@ it.each(["before", "during"] as const)("does not publish a cached connected repl
     await Promise.resolve(); assert.deepEqual(port.getSnapshot(), { state: "signed-out" });
     unsubscribe();
   } finally { first.resolve(Response.json({ state: "completed", attemptId, account })); replay.resolve(Response.json({ state: "completed", attemptId, account })); port.dispose(); }
+});
+
+
+it("retains one visible renewal after an earlier connected check arrives past expiry", async () => {
+  vi.useFakeTimers();
+  using visibility = vi.spyOn(document, "visibilityState", "get").mockReturnValue("visible");
+  const held = Promise.withResolvers<ReturnType<typeof chatGptStatusFixture>>();
+  let checks = 0;
+  const f = setup({ chatGptAccount: async () => chatGptStatusFixture(account),
+    checkChatGptAccount: async () => ++checks === 2 ? held.promise : chatGptStatusFixture(account) });
+  const port: ChatGptAccountPort = f.port;
+  const stop = (port.subscribeForeground ?? port.subscribe)(() => undefined);
+  try {
+    await f.port.refresh();
+    await vi.advanceTimersByTimeAsync(3_599_000);
+    const oldRead = f.port.refresh();
+    await vi.advanceTimersByTimeAsync(0);
+    assert.equal(checks, 2);
+    visibility.mockReturnValue("hidden");
+    document.dispatchEvent(new Event("visibilitychange"));
+    await vi.advanceTimersByTimeAsync(1_000);
+    held.resolve(chatGptStatusFixture(account));
+    await oldRead;
+    assert.deepEqual(f.port.getSnapshot(), { state: "expired" });
+    assert.equal(checks, 2);
+
+    visibility.mockReturnValue("visible");
+    document.dispatchEvent(new Event("visibilitychange"));
+    await vi.advanceTimersByTimeAsync(0);
+    assert.equal(checks, 3);
+    assert.deepEqual(f.port.getResource(), { state: "failed", code: "CHATGPT_AUTH_UNAVAILABLE", account: { state: "expired" } });
+    document.dispatchEvent(new Event("visibilitychange"));
+    await vi.advanceTimersByTimeAsync(0);
+    assert.equal(checks, 3);
+  } finally {
+    held.resolve(chatGptStatusFixture(account));
+    stop();
+    f.port.dispose();
+    vi.useRealTimers();
+  }
 });

@@ -230,7 +230,8 @@ function delayedAccount(nowMs: () => number) {
   const port = createServedChatGptAccountPort({ chatGptAccount: async () => stored, checkChatGptAccount: () => { const check = Promise.withResolvers<Status>(); checks.push(check); return check.promise; },
     startChatGptSignIn: refused, completeChatGptSignIn: refused, cancelChatGptSignIn: refused, signOutChatGpt: refused, testChatGptOcr: refused }, { nowMs });
   const settle = () => act(async () => { await vi.advanceTimersByTimeAsync(0); });
-  return { port, checks, settle, resolve: async (index: number, value: unknown) => { stored = chatGptStatusFixture(value); checks[index].resolve(stored); await settle(); } };
+  const resolveStatus = async (index: number, status: Status) => { stored = status; checks[index].resolve(stored); await settle(); };
+  return { port, checks, settle, resolveStatus, resolve: (index: number, value: unknown) => resolveStatus(index, chatGptStatusFixture(value)) };
 }
 it('holds composing through the expiry check and shows only the accepted account model list', async () => {
   vi.useFakeTimers();
@@ -276,7 +277,13 @@ it('holds expired Assistant access after a hidden usage failure until one visibl
   let now = Date.parse('2026-10-12T12:59:59.000Z'), requests = 0, current!: ReturnType<typeof useAssistantController>;
   const account = delayedAccount(() => now);
   const connected = { state: 'connected', name: 'Synthetic', email: 'synthetic@example.com', planUsage: 'enabled', expiresAt: '2026-10-12T13:00:00.000Z' };
-  const client = resultClient({ async assistantRespond(): Promise<ScriptedReply> { requests++; return { state: 'answered', text: 'Unexpected' }; } });
+  const reply = Promise.withResolvers<ScriptedReply>();
+  let replySignal: AbortSignal | undefined;
+  const client = resultClient({ assistantRespond(_request: unknown, signal?: AbortSignal) {
+    requests++;
+    replySignal = signal;
+    return reply.promise;
+  } });
   function Harness({ panelOpen }: { panelOpen: boolean }) {
     current = useAssistantController(client, 'profile', { shellMounted: false, panelOpen });
     return null;
@@ -288,13 +295,22 @@ it('holds expired Assistant access after a hidden usage failure until one visibl
     await render(true);
     await account.settle();
     assert.equal(account.checks.length, 1);
-    const observed = chatGptStatusFixture(connected);
-    account.checks[0].resolve(ChatGptAccountStatusSchema.parse({ ...observed,
-      connection: { ...observed.connection, state: 'refused', failureCode: 'CHATGPT_USAGE_UNAVAILABLE' } }));
+    await account.resolve(0, connected);
+    await act(async () => { current.accountRetry(); });
     await account.settle();
+    const unread = { state: 'unavailable', code: 'CHATGPT_USAGE_UNAVAILABLE', message: ERROR_CATALOG.CHATGPT_USAGE_UNAVAILABLE.text };
+    const observed = chatGptStatusFixture(unread);
+    await account.resolveStatus(1, ChatGptAccountStatusSchema.parse({ ...observed,
+      connection: { ...observed.connection, state: 'refused', failureCode: 'CHATGPT_USAGE_UNAVAILABLE' } }));
     assert.equal(current.canCompose, true);
     assert.equal(current.accountAction, 'retry');
     assert.deepEqual(account.port.getResource(), { state: 'failed', code: 'CHATGPT_USAGE_UNAVAILABLE', account: connected });
+    await act(async () => {
+      current.onAction({ type: 'edit', value: 'Already sent' });
+      current.onAction({ type: 'send' });
+    });
+    assert.equal(requests, 1);
+    assert.ok(replySignal);
 
     await act(async () => {
       visibility.mockReturnValue('hidden');
@@ -304,33 +320,36 @@ it('holds expired Assistant access after a hidden usage failure until one visibl
     });
     assert.deepEqual(account.port.getSnapshot(), { state: 'expired' });
     assert.equal(current.canCompose, false);
-    assert.equal(account.checks.length, 1);
+    assert.equal(account.checks.length, 2);
+    assert.equal(replySignal.aborted, false);
+    await act(async () => { reply.resolve({ state: 'answered', text: 'Delivered after expiry' }); });
+    assert.equal(current.state.messages.at(-1)?.text, 'Delivered after expiry');
     await render(false);
     await act(async () => {
       visibility.mockReturnValue('visible');
       document.dispatchEvent(new Event('visibilitychange'));
     });
-    assert.equal(account.checks.length, 1);
+    assert.equal(account.checks.length, 2);
 
     await render(true);
     await account.settle();
-    assert.equal(account.checks.length, 2);
+    assert.equal(account.checks.length, 3);
     assert.equal(current.canCompose, false);
     await act(async () => { current.onAction({ type: 'edit', value: 'Held while expired' }); current.onAction({ type: 'send' }); });
-    assert.equal(requests, 0);
-    await account.resolve(1, { state: 'unavailable', code: 'CHATGPT_USAGE_UNAVAILABLE', message: ERROR_CATALOG.CHATGPT_USAGE_UNAVAILABLE.text });
+    assert.equal(requests, 1);
+    await account.resolve(2, unread);
     assert.deepEqual(account.port.getResource(), { state: 'failed', code: 'CHATGPT_USAGE_UNAVAILABLE', account: { state: 'expired' } });
     assert.equal(current.canCompose, false);
     assert.equal(current.accountAction, 'retry');
     await act(async () => { document.dispatchEvent(new Event('visibilitychange')); });
-    assert.equal(account.checks.length, 2);
+    assert.equal(account.checks.length, 3);
     await act(async () => { current.accountRetry(); });
     await account.settle();
-    assert.equal(account.checks.length, 3);
-    await account.resolve(2, { ...connected, expiresAt: '2026-10-12T14:00:00.000Z' });
+    assert.equal(account.checks.length, 4);
+    await account.resolve(3, { ...connected, expiresAt: '2026-10-12T14:00:00.000Z' });
     assert.equal(current.canCompose, true);
     assert.equal(current.state.draft, 'Held while expired');
-    assert.equal(requests, 0);
+    assert.equal(requests, 1);
   } finally { account.port.dispose(); vi.useRealTimers(); }
 });
 it('holds composing through a Retry check and offers Retry again when that check fails', async () => {
