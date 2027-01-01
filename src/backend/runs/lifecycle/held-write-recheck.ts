@@ -6,7 +6,7 @@ import { appliedLifecycleCommand, interruptEdit, sameContinuation, type Applied 
 import type { RunRecord } from "../../../models/run/record.js";
 import { lifecycleCommandId } from "../../../rules/identity/identifiers.js";
 import { canonicalJsonStringify } from "../../../rules/validation/canonical-json.js";
-import type { ClaimPark } from "./held-check-replays.js";
+import { checkEvidence, type ClaimPark } from "./held-check-replays.js";
 import { authenticatedPark } from "./held-check-park.js";
 import type { WriteIntentRecord } from "../../../rules/write-safety/write-safety.js";
 import { authenticateStoredParkedWriteRecheck } from "../../storage/sqlite/authority-run-evidence.js";
@@ -96,7 +96,7 @@ function continuationBindsIntent(request: NonNullable<ReturnType<typeof continua
     && resolution.writeAttemptId === intent.currentAttemptId && resolution.bindingProofDigest === intent.bindingProofDigest
     && request.startAt === intent.recheck.nodeId && request.expectedVersion === intent.recheck.expectedRunVersion;
 }
-type History = { proved: Set<string>; pause: ReturnType<typeof interruptEdit> };
+type History = { timeline: readonly TimelineEvent[]; proved: Set<string>; pause: ReturnType<typeof interruptEdit> };
 type Check = { intent: RequestedIntent; queued: Applied & { generation: number; attemptedAt: number; verify(history: History): boolean } };
 type CheckEnd = { descriptor: AnyWorkflowDescriptor | undefined; generation: number; recovery?: boolean; parked?: ClaimPark;
   version: number; continuation: Applied["continuation"]; pause: RunRecord["pause"] };
@@ -113,7 +113,7 @@ function continuationQueuedRun(repositories: AuthorityRepositories, run: RunReco
     || applied.appliedVersion !== request.expectedVersion + 1 || applied.appliedVersion > end.version || applied.terminal !== undefined) return undefined;
   const generation = repositories.lifecycleJournal.claimVersions(request.runId).filter(version => version < applied.appliedVersion).length;
   return { ...applied, generation, attemptedAt: Date.parse(proof.value.attempt.recordedAt),
-    verify: history => authenticatedEdits(repositories, run, applied, { ...end, history, answer: { ...answer, proved: history.proved } }) === generation };
+    verify: history => authenticatedEdits(repositories, run, applied, { ...end, history, answer: { ...answer, proved: history.proved, timeline: history.timeline } }) === generation };
 }
 
 function matchesPause(run: CheckEnd, { pause, outstanding }: Edits) {
@@ -267,9 +267,9 @@ function parkBeforeAnswer(event: TimelineEvent, intent: RequestedIntent) {
   return Date.parse(event.recordedAt) <= requested && Date.parse(event.occurredAt) <= requested;
 }
 
-function verifyOriginal(repositories: AuthorityRepositories, { intent, event, chain, pause }: { intent: RequestedIntent; event: TimelineEvent;
+function verifyOriginal(repositories: AuthorityRepositories, { intent, event, chain, pause, timeline }: { timeline: readonly TimelineEvent[]; intent: RequestedIntent; event: TimelineEvent;
   chain: Check["queued"][]; pause: History["pause"] }) {
-  const history: History = { proved: new Set(), pause };
+  const history: History = { proved: new Set(), pause, timeline };
   return originalPark(repositories, intent, event) && chain.reverse().every(entry => entry.verify(history));
 }
 
@@ -285,7 +285,7 @@ function priorClaim(park: ReturnType<typeof authenticatedPark>) {
 }
 
 function authenticatedLatestPark(repositories: AuthorityRepositories, run: RunRecord,
-  check: Check, { parks, descriptor }: { parks: TimelineEvent[]; descriptor: AnyWorkflowDescriptor | undefined }): boolean {
+  check: Check, { parks, timeline, descriptor }: { timeline: TimelineEvent[]; parks: TimelineEvent[]; descriptor: AnyWorkflowDescriptor | undefined }): boolean {
   let { intent, queued } = check;
   const chain = [queued];
   const history = checkHistory(repositories, intent);
@@ -295,7 +295,7 @@ function authenticatedLatestPark(repositories: AuthorityRepositories, run: RunRe
     const lifecycle = parkedLifecycle(intent, event.occurredAt);
     const renewed = authenticatedPark(repositories, run, { event, lifecycle, check: { intent, queued } }, version);
     if (renewed && parks.length === 1) {
-      return !history.length && verifyOriginal(repositories, { intent, event, chain, pause: pendingPause(repositories, run, queued.generation, version) });
+      return !history.length && verifyOriginal(repositories, { intent, event, chain, timeline, pause: pendingPause(repositories, run, queued.generation, version) });
     }
     if (!renewed) {
       const edit = parkedEdit(repositories, run.envelope.runId, version, { lifecycle, continuation: queued.continuation });
@@ -323,10 +323,12 @@ function authenticatedLatestPark(repositories: AuthorityRepositories, run: RunRe
 function nativeParks(repositories: AuthorityRepositories, run: RunRecord, intent: RequestedIntent, attemptedAt: number) {
   const requestedAt = Date.parse(intent.recheck.requestedAt);
   const parks: TimelineEvent[] = [];
+  const timeline: TimelineEvent[] = [];
   for (let after = 0; ;) {
     const page = repositories.timelineEvents.page({ runId: run.envelope.runId, after, limit: TIMELINE_PAGE });
     for (const event of page) {
       const { payload } = event;
+      if (payload.kind === "checkpoint-recorded" || payload.kind === "checkpoint-replayed" || payload.kind === "write-parked") timeline.push(event);
       if (payload.kind !== "write-parked" || payload.writeIntentId !== intent.writeIntentId || payload.generation !== intent.generation) continue;
       const occurredAt = Date.parse(event.occurredAt);
       if (!parksIntent(event, run, intent)
@@ -337,19 +339,20 @@ function nativeParks(repositories: AuthorityRepositories, run: RunRecord, intent
     if (last === undefined || page.length < TIMELINE_PAGE) break;
     after = last.cursor;
   }
-  return parks;
+  return { parks, timeline };
 }
 
-function heldRecheck(repositories: AuthorityRepositories, run: RunRecord, descriptor: AnyWorkflowDescriptor | undefined, paused = false) {
+function heldRecheck(source: AuthorityRepositories, run: RunRecord, descriptor: AnyWorkflowDescriptor | undefined, paused = false) {
   if (!restingQueued(run, paused) || run.envelope.dryRun || run.envelope.startAt === undefined) return undefined;
+  const repositories = checkEvidence(source, run.envelope.runId);
   const intent = requestedIntent(repositories, run);
   if (intent === undefined) return undefined;
   const queued = continuationQueuedRun(repositories, run, intent, { descriptor, version: run.version, continuation: run.envelope.continuation, generation: run.claimGeneration,
     recovery: run.lifecycle.state === "queued" && run.lifecycle.requeuedFrom === "recovery", pause: run.pause });
   if (queued === undefined) return undefined;
-  const parks = nativeParks(repositories, run, intent, queued.attemptedAt);
-  const event = parks?.at(-1);
-  if (!parks || !event || !authenticatedLatestPark(repositories, run, { intent, queued }, { parks, descriptor })) return undefined;
+  const evidence = nativeParks(repositories, run, intent, queued.attemptedAt);
+  const event = evidence?.parks.at(-1);
+  if (!evidence || !event || !authenticatedLatestPark(repositories, run, { intent, queued }, { ...evidence, descriptor })) return undefined;
   return { intent, parkedAt: event.occurredAt };
 }
 
