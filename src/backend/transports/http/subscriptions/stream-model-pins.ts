@@ -43,12 +43,18 @@ function takeValue(pin: Pinned, seq: number, value: Pinned["value"]): boolean {
   return updated;
 }
 
+function reachedPosition(pin: Pinned, seq: number, body: string): boolean {
+  if (seq >= pin.seq) return true;
+  if (pin.openingPosition !== undefined) pin.value ??= body;
+  return false;
+}
+
 export function changed(frame: Live, pin: Pinned | undefined) {
   if (pin === undefined) return undefined;
   const view = acknowledgedView(frame, pin);
   if (view === undefined) return undefined;
   const seq = view.bodySeq ?? frame.seq;
-  if (seq < pin.seq) return undefined;
+  if (!reachedPosition(pin, seq, view.body)) return undefined;
   const day = pin.key.startsWith("queue-day:");
   if (day && (view.processRevision ?? -1) < (pin.processRevision ?? -1)) return undefined;
   if (day && view.processRevision !== undefined) pin.processRevision = view.processRevision;
@@ -80,7 +86,12 @@ function openPin(model: ReadModel, pin: Pinned, signal: AbortSignal, queue?: Que
   return model.open(pin.key, signal, queue, { onIssued: request => { pin.openRequest = request; } });
 }
 
-export type OpeningBaseline = { position: number; resumed: boolean; processRevision: number | undefined; panelRevision: number | undefined };
+export type OpeningBaseline = {
+  position: number;
+  resumed: boolean;
+  processRevision: number | undefined;
+  panel: { position: number; revision: number | undefined } | undefined;
+};
 
 function dayPin(owner: StreamOutbox, { position, resumed, processRevision }: OpeningBaseline, revision: number | undefined): Pinned {
   const minimumRevision = Math.max(processRevision ?? -1, revision ?? -1);
@@ -91,10 +102,11 @@ function dayPin(owner: StreamOutbox, { position, resumed, processRevision }: Ope
     ...(minimumRevision < 0 ? {} : { processRevision: minimumRevision }) };
 }
 
-function panelPin(owner: StreamOutbox, { position, panelRevision }: OpeningBaseline, revision: number | undefined): Pinned | undefined {
+function panelPin(owner: StreamOutbox, { panel }: OpeningBaseline, revision: number | undefined): Pinned | undefined {
   if (owner.run === undefined) return undefined;
-  const needsBaseline = panelRevision !== undefined && revision !== panelRevision;
-  return { key: `run-panel:${owner.run}`, seq: 0, openingPosition: position, ...(needsBaseline ? { needsBaseline: true } : {}) };
+  if (panel === undefined) throw new DashboardReadModelError();
+  const needsBaseline = panel.revision !== undefined && revision !== panel.revision;
+  return { key: `run-panel:${owner.run}`, seq: panel.position, openingPosition: panel.position, ...(needsBaseline ? { needsBaseline: true } : {}) };
 }
 
 export function pinTopics(owner: StreamOutbox, baseline: OpeningBaseline, stream: ModelStream, context: TopicOwners) {

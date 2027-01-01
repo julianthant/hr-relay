@@ -113,7 +113,7 @@ function modelHold(model: NonNullable<ModelStream["model"]>, close: (owner: Stre
   };
 }
 
-type OpeningHandoff = Pick<OpeningBaseline, "resumed" | "panelRevision">;
+type OpeningHandoff = Pick<OpeningBaseline, "resumed" | "panel">;
 
 function openingBaseline(owner: StreamOutbox, opening: OpeningHandoff, projection: Sources["projection"]): OpeningBaseline {
   const frame = owner.entries?.find(entry => entry.kind === "snapshot")?.frame;
@@ -160,7 +160,10 @@ export function subscribeModelStream(stream: ModelStream, sources: Sources, clos
   const hold = modelHold(model, close);
   return {
     unsubscribe, panelFence: (run: RunId) => panelFence(owners, run), refreshWorkers: watchWorkerFacts(stream, owners, fail), hold,
-    panelRevision: (run: RunId | undefined) => run === undefined ? undefined : stream.queueFacts?.().revision,
+    openingPanel: (run: RunId | undefined) => run === undefined ? undefined : {
+      position: model.body(`run-panel:${run}`)?.seq ?? model.position().seq,
+      revision: stream.queueFacts?.().revision,
+    },
     connect(owner: StreamOutbox, opening: OpeningHandoff) {
       if (!hold(owner)) pinTopics(owner, openingBaseline(owner, opening, sources.projection), stream, { owners, fail });
       return () => {

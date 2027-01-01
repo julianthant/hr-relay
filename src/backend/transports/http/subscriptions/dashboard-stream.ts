@@ -193,7 +193,7 @@ export class DashboardStreamHub {
     });
     const held = this.#model?.hold(subscriber) === true;
     const hello = this.#hello();
-    const panelRevision = this.#model?.panelRevision(run);
+    const panel = this.#model?.openingPanel(run);
     if (held) {
       this.#subscribers.add(subscriber);
     } else if (this.#projection.health().state === "degraded") {
@@ -204,7 +204,7 @@ export class DashboardStreamHub {
       replayHandoff(subscriber, resume, { projection: this.#projection, syncRows: this.#syncRows, runPanels: this.#runPanels });
     }
     const initial: DashboardStreamEnvelope[] = [hello];
-    const check = this.#model?.connect(subscriber, { resumed: resume !== undefined, panelRevision });
+    const check = this.#model?.connect(subscriber, { resumed: resume !== undefined, panel });
     subscriber.drainInitial(initial);
     if (!held && !subscriber.isClosed) this.#subscribers.add(subscriber);
     const read = dayStreamReader(subscriber, { initial, resumed: resume !== undefined, deferMonthCounts },
