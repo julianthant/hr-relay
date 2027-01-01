@@ -169,10 +169,11 @@ function RecordsTable({ model, onOpenRun }: { model: DailyRecordsViewModel; onOp
   if (value?.rows.length === 0) return <div role="status"><EmptyState className="min-h-[60vh]"
     icon={<ClipboardList aria-hidden className="size-6 text-ui-muted" />} title={emptyRecordsTitle(value, today, query.search)} /></div>;
   if (!value && !snapshot.loading) return null;
-  const { from, to, workflow } = value?.selection ?? query;
+  const { from, to, workflow } = value ? value.selection : query;
   const columns = cn("records-frame", !workflow && "records-workflows", from !== to && "records-days",
     scrolls ? `max-h-[min(70vh,640px)] overflow-y-auto ${dsFocus}` : "overflow-visible");
-  return <div role={value ? undefined : "status"} aria-label={value ? undefined : "Loading records"} aria-busy={value ? undefined : true}>
+  const loadingStatus = value ? undefined : { role: "status", "aria-label": "Loading records", "aria-busy": true } as const;
+  return <div {...loadingStatus}>
     {!value && <span className="sr-only">Loading records…</span>}
     <TableScroll ref={frame} className={columns} region={scrolls ? "Record rows" : undefined}>
       <Table label={value ? "Daily record worksheet" : "Records loading"} on="page" layout="fixed" opens>

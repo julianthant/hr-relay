@@ -26,6 +26,42 @@ function brokenWords(cell: Element, name: string) {
   return [...name.matchAll(/\S+/gu)].filter(word => lines(word) > 1).map(([word]) => word);
 }
 
+async function expectKeyboardSorting(page: Page) {
+  const time = page.getByRole("button", { name: "Time", exact: true });
+  const arrow = time.locator(".lucide-arrow-down");
+  await expect(arrow).toHaveCSS("opacity", "0");
+  await time.hover();
+  await expect(arrow).toBeVisible();
+  await expect(arrow).toHaveCSS("opacity", "1");
+  await page.mouse.move(1, 1);
+  await expect(arrow).toHaveCSS("opacity", "0");
+  await page.getByRole("button", { name: "Result", exact: true }).focus();
+  await page.keyboard.press("Tab");
+  await expect(time).toBeFocused();
+  await expect(arrow).toBeVisible();
+  await expect(arrow).toHaveCSS("opacity", "1");
+  await time.press("Enter");
+  await expect(page.getByRole("columnheader", { name: "Time" })).toHaveAttribute("aria-sort", "descending");
+  await expect(time).toBeFocused();
+  await expect(time.locator(".lucide-arrow-down")).toBeVisible();
+  await page.keyboard.press("Tab");
+  await expect(arrow).toHaveCSS("opacity", "1");
+  for (const name of ["Person", "Workflow", "Result"]) {
+    const heading = page.getByRole("columnheader", { name, exact: true });
+    const button = heading.getByRole("button");
+    const icon = button.locator("svg");
+    for (const direction of ["descending", "ascending", "none"]) {
+      await button.press("Enter");
+      await expect(button).toHaveAttribute("aria-disabled", "false");
+      await expect(heading).toHaveAttribute("aria-sort", direction);
+      await expect(button).toBeFocused();
+      await expect(icon).toHaveCSS("opacity", "1");
+      await time.focus();
+      await expect(icon).toHaveCSS("opacity", direction === "none" ? "0" : "1");
+    }
+  }
+}
+
 for (const width of [1024, 1440]) {
   test(`keeps the Records controls compact and keyboard accessible at ${width}px`, async ({ mount, page }) => {
     await page.setViewportSize({ width, height: 900 });
@@ -44,39 +80,7 @@ for (const width of [1024, 1440]) {
     await page.getByRole("button", { name: "Export", exact: true }).press("Enter");
     await expect(page.getByRole("menuitem")).toHaveText(["Separations", "Work-Study"]);
     await page.keyboard.press("Escape");
-    const time = page.getByRole("button", { name: "Time", exact: true });
-    const arrow = time.locator(".lucide-arrow-down");
-    await expect(arrow).toHaveCSS("opacity", "0");
-    await time.hover();
-    await expect(arrow).toBeVisible();
-    await expect(arrow).toHaveCSS("opacity", "1");
-    await page.mouse.move(1, 1);
-    await expect(arrow).toHaveCSS("opacity", "0");
-    await page.getByRole("button", { name: "Result", exact: true }).focus();
-    await page.keyboard.press("Tab");
-    await expect(time).toBeFocused();
-    await expect(arrow).toBeVisible();
-    await expect(arrow).toHaveCSS("opacity", "1");
-    await time.press("Enter");
-    await expect(page.getByRole("columnheader", { name: "Time" })).toHaveAttribute("aria-sort", "descending");
-    await expect(time).toBeFocused();
-    await expect(time.locator(".lucide-arrow-down")).toBeVisible();
-    await page.keyboard.press("Tab");
-    await expect(arrow).toHaveCSS("opacity", "1");
-    for (const name of ["Person", "Workflow", "Result"]) {
-      const heading = page.getByRole("columnheader", { name, exact: true });
-      const button = heading.getByRole("button");
-      const icon = button.locator("svg");
-      for (const direction of ["descending", "ascending", "none"]) {
-        await button.press("Enter");
-        await expect(button).toHaveAttribute("aria-disabled", "false");
-        await expect(heading).toHaveAttribute("aria-sort", direction);
-        await expect(button).toBeFocused();
-        await expect(icon).toHaveCSS("opacity", "1");
-        await time.focus();
-        await expect(icon).toHaveCSS("opacity", direction === "none" ? "0" : "1");
-      }
-    }
+    await expectKeyboardSorting(page);
   });
 }
 

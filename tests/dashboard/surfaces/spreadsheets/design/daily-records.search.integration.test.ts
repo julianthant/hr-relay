@@ -2,6 +2,7 @@
 import readXlsxFile from "read-excel-file/node";
 import { act } from "react";
 import { expect, it, vi } from "vitest";
+import { DailyRecordsExportRequestSchema, DailyRecordsQuerySchema } from "../../../../../src/models/dashboard/daily-records.js";
 import { chooseRecordDates, chooseRecordFieldDay, typeRecordDate } from "../../../../support/helpers/dashboard/records-dates.js";
 import { RECORDS_ON_FILE, withSearchableRecords } from "../../../../support/helpers/dashboard/records-search-world.js";
 import { alertText, withServerDay } from "../../../../support/helpers/dashboard/records-server-day.js";
@@ -77,26 +78,30 @@ it("pages a grouped selection in server order and binds a narrowed export to its
     await pressButton(host, "Next");
     await vi.waitFor(() => expect(text(host)).toContain("101–103 of 103"));
     const release = hold();
-    const time = host.querySelector<HTMLButtonElement>(".records-time button");
-    await act(async () => time?.focus());
+    const timeHeading = host.querySelector("th.records-time");
+    const time = timeHeading?.querySelector("button");
+    if (!timeHeading || !time) throw new Error("Missing Time sort control");
+    await act(async () => time.focus());
     await pressButton(host, "Time");
     expectLoading(host);
-    expect(time?.getAttribute("aria-disabled")).toBe("true");
-    expect(time?.closest("th")?.getAttribute("aria-sort")).toBe("none");
+    expect(time.getAttribute("aria-disabled")).toBe("true");
+    expect(timeHeading.getAttribute("aria-sort")).toBe("none");
     expect(host.querySelector<HTMLButtonElement>("button.ds-menu-trigger:disabled")?.textContent).toBe("Export");
     await pressButton(host, "Time");
     expect(view().dailyRecords?.sort).toBeUndefined();
     await release();
     await vi.waitFor(() => expect(text(host)).toContain("1–100 of 103"));
     expect(document.activeElement === time).toBe(true);
-    expect(time?.closest("th")?.getAttribute("aria-sort")).toBe("descending");
+    expect(timeHeading.getAttribute("aria-sort")).toBe("descending");
     await pressButton(host, "Time");
     await vi.waitFor(() => expect(names(host)[0]).toBe(FOUND));
-    expect(time?.closest("th")?.getAttribute("aria-sort")).toBe("ascending");
+    expect(timeHeading.getAttribute("aria-sort")).toBe("ascending");
     await pressButton(host, "Next");
     await vi.waitFor(() => expect(names(host)).toEqual(["Example, Person 100", "Example, Person 101", "Example, Person 102"]));
-    const page = JSON.parse(exchanges.at(-1)?.body ?? "{}");
-    expect(page).toMatchObject({ ...filters, sort: "time-asc", offset: 100, selectionDigest: expect.any(String) });
+    const page: unknown = JSON.parse(exchanges.at(-1)?.body ?? "{}");
+    expect(page).toMatchObject({ ...filters, sort: "time-asc", offset: 100 });
+    const { selectionDigest } = DailyRecordsQuerySchema.parse(page);
+    expect(typeof selectionDigest).toBe("string");
     await pressButton(host, "Export");
     const options = [...document.querySelectorAll<HTMLElement>('[role="menu"] [role="menuitem"]')];
     expect(options.map(item => item.textContent)).toEqual(["Made-up filing", "Made-up transfer"]);
@@ -107,9 +112,9 @@ it("pages a grouped selection in server order and binds a narrowed export to its
     expect(host.querySelector("thead .records-workflow")).toBeNull();
     await chooseExport(host, 0);
     await vi.waitFor(() => expect(downloads).toHaveLength(1));
-    const request = JSON.parse(exchanges.at(-1)?.body ?? "{}");
-    expect(request.selection).toMatchObject({ workflow: "made-up-filing", outcomes: filters.outcomes, sort: "time-asc" });
-    expect(request.selection.selectionDigest).not.toBe(page.selectionDigest);
+    const request: unknown = JSON.parse(exchanges.at(-1)?.body ?? "{}");
+    expect(request).toMatchObject({ selection: { workflow: "made-up-filing", outcomes: filters.outcomes, sort: "time-asc" } });
+    expect(DailyRecordsExportRequestSchema.parse(request).selection.selectionDigest).not.toBe(selectionDigest);
     expect((await exportedRows(downloads[0], "xlsx")).map(row => row[2])).toEqual(names(host));
     await checkFilter(host, "Result", ["All results"]);
     await checkFilter(host, "Workflow", ["All workflows"]);
@@ -118,7 +123,7 @@ it("pages a grouped selection in server order and binds a narrowed export to its
     expect(view().dailyRecords?.workflow).toBeUndefined();
     await pressButton(host, "Time");
     await vi.waitFor(() => expect(names(host)[0]).toBe("Example, Person 102"));
-    expect(time?.closest("th")?.getAttribute("aria-sort")).toBe("none");
+    expect(timeHeading.getAttribute("aria-sort")).toBe("none");
   }));
 
 it.each(["Person", "Workflow", "Result"])("cycles %s through both directions and normal order", column =>
