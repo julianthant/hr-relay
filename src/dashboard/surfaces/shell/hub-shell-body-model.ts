@@ -113,7 +113,7 @@ function watchTakeover(element: HTMLElement, onSettings: () => void): AbortContr
   return watch;
 }
 
-function useComposerFocus(onOpenTarget: HubShellProps["onOpenTarget"], [panel, conversationId, list, restoreFocus]: readonly [PanelRef, string | undefined, boolean, () => void]) {
+function useComposerFocus(onOpenTarget: HubShellProps["onOpenTarget"], [panel, conversationId, list, afterCommit]: readonly [PanelRef, string | undefined, boolean, () => void]) {
   const navigation = useRef([onOpenTarget, conversationId, list] as const);
   navigation.current = [onOpenTarget, conversationId, list];
   const focusComposer = useRef<string | undefined>(undefined);
@@ -140,7 +140,7 @@ function useComposerFocus(onOpenTarget: HubShellProps["onOpenTarget"], [panel, c
     const id = focusComposer.current;
     focusComposer.current = undefined;
     if (id !== undefined) restoreComposer(id);
-    restoreFocus();
+    afterCommit();
   });
   return onNavigation;
 }

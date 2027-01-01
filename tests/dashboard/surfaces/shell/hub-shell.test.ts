@@ -212,7 +212,7 @@ it("reads the chat history and model preference at load, the history once more o
     };
     await choose('[aria-label="History"]');
     await choose('.hub-chat-open');
-    assert.ok(document.activeElement === composer, "selecting the existing chat restores the composer");
+    await vi.waitFor(() => assert.ok(document.activeElement === composer, "selecting the existing chat restores the composer"));
     await choose('[aria-label="New chat"]');
     const next = host.querySelector<HTMLTextAreaElement>('textarea[name="message"]');
     assert.ok(next && next !== composer);
@@ -224,7 +224,10 @@ it("reads the chat history and model preference at load, the history once more o
       previous.focus();
       previous.click();
     });
-    assert.ok(document.activeElement === host.querySelector('textarea[name="message"]'), "selecting another chat focuses its composer");
+    await vi.waitFor(() => {
+      assert.equal(host.querySelector(".hub-chat-title")?.textContent, "Earlier chat");
+      assert.ok(document.activeElement === host.querySelector('textarea[name="message"]'), "selecting another chat focuses its composer");
+    });
   } finally { await act(async () => root.unmount()); host.remove(); }
 });
 

@@ -70,14 +70,25 @@ function HubShellBody({ shell, history, everOpened, listed, restoreFocus }: {
   const [editor, edit, announcement, setAnnouncement] = useChatEditing(model);
   const hidden = assistantHidden(settingsOpen, opened, runAside);
   const conversationOpen = !hidden && !list;
+  const afterCommit = () => {
+    if (hidden) model.dropSelection();
+    restoreFocus();
+  };
   const controller = useShellAssistant(shell, history, { readModels: everOpened, panelOpen: !hidden, conversationOpen },
-    [panel, model.currentId, list, restoreFocus]);
+    [panel, model.currentId, list, afterCommit]);
   const writable = history.readOnlyReason === undefined;
   const historyPending = !writable || history.pending || history.blocked || history.store === undefined;
   const served = historyPending ? { ...controller, canCompose: false } : controller;
   const current = currentChatOf(model);
   const currentSession = current ? assistant.session(current.id, current.title) : undefined;
-  const leave = () => setList(false);
+  const leave = () => {
+    model.dropSelection();
+    setList(false);
+  };
+  const backToChat = () => {
+    model.dropSelection();
+    back();
+  };
   const retryChats = () => {
     listed[1](true);
     listHeading.current?.focus();
@@ -98,10 +109,10 @@ function HubShellBody({ shell, history, everOpened, listed, restoreFocus }: {
       <section ref={panel} id="hub-shell-assistant" className="hub-slot" tabIndex={-1} aria-label={list ? "Relay assistant" : "Assistant panel"} data-source={model.source} hidden={hidden} inert={hidden} aria-hidden={hidden} onKeyDown={event => {
         if (event.key === "Escape" && !event.defaultPrevented && !editor[0]) {
           event.preventDefault();
-          if (list) back(); else closePanel();
+          if (list) backToChat(); else closePanel();
         }
       }}>
-        {list ? <ChatHistory heading={listHeading} filter={filter} model={model} edit={edit} onBack={back} onNewChat={newChat} onClose={closePanel} onLeave={leave}
+        {list ? <ChatHistory heading={listHeading} filter={filter} model={model} edit={edit} onBack={backToChat} onNewChat={newChat} onClose={closePanel} onLeave={leave}
           reads={{ failed: history.failed, onRetry: retryChats }}
           onOpenTarget={onOpenTarget} /> : null}
         <div className="hub-assistant-slot" data-hub-assistant-slot="" hidden={list} inert={list}>
