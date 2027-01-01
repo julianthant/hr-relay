@@ -1,7 +1,6 @@
 import { createHash } from "node:crypto";
 import { lstatSync } from "node:fs";
 import { join } from "node:path";
-import { z } from "zod";
 import { DuoCredentialRecordSchema, DuoEnrollmentScopeSchema, DuoStoredCredentialSchema, type DuoCredentialRecord,
   type DuoEnrollmentScope, type DuoKeyChange, type DuoReenrolCommitIntent } from "../../../models/config/duo-credential-store.js";
 import { ERROR_CATALOG } from "../../../models/failures/error-catalog.js";
@@ -64,9 +63,10 @@ function duoAccess(admission: RuntimeAdmission, clock: Clock = systemClock) {
     const origin = new URL(scope.origin);
     if (scope.rpId !== "duosecurity.com" || origin.hostname !== scope.rpId && !origin.hostname.endsWith(`.${scope.rpId}`)) throw new Error("duo-rp-origin-mismatch");
   };
-  const required = (credentialId: string, scope?: DuoEnrollmentScope, mode: "read" | "write" = "write") => {
+  const required = (credentialId: string, scope?: DuoEnrollmentScope) => {
     if (scope !== undefined) assertScope(scope);
-    const credential = read(mode).record.credentials.find(value => value.credentialId === credentialId);
+    const credential = read().record.credentials.find(value => value.credentialId === credentialId);
+    if (scope !== undefined) assertScope(scope);
     if (credential === undefined || credential.authenticator === undefined
       || scope !== undefined && canonicalJsonStringify(credential.scope) !== canonicalJsonStringify(scope)) throw new Error("duo-credential-scope-mismatch");
     return { credential, material: { credentialId, privateKeyPkcs8: credential.privateKeyPkcs8, publicKeySpki: credential.publicKeySpki,
@@ -81,10 +81,10 @@ function duoAccess(admission: RuntimeAdmission, clock: Clock = systemClock) {
 
 type DuoAccess = ReturnType<typeof duoAccess>;
 
-function duoSigning({ assertSigningAllowed, access, required, owner, clock, assertScope }: DuoAccess) {
+function duoSigning({ assertSigningAllowed, access, required, owner, clock, assertScope, settle }: DuoAccess) {
   const signAssertion = (request: DuoAssertionRequest, scope: DuoEnrollmentScope | undefined, state: "ready" | "staged") => {
     assertSigningAllowed();
-    return access(() => {
+    return settle(() => {
       const parsed = DuoAssertionRequestSchema.parse(request);
       const { credential, material } = required(parsed.credentialId, scope);
       if (credential.state !== state || credential.scope.rpId !== parsed.rpId
@@ -101,13 +101,7 @@ function duoSigning({ assertSigningAllowed, access, required, owner, clock, asse
   return {
     provision(credentialId: string, scope: DuoEnrollmentScope) {
       assertSigningAllowed();
-      return required(credentialId, scope, "read").material;
-    },
-    reserveForAttempt(credentialId: string, requestId: string, scope: DuoEnrollmentScope) {
-      assertSigningAllowed();
-      z.uuid().parse(requestId);
-      if (required(credentialId, scope).credential.state !== "ready") throw new Error("duo-ready-credential-required");
-      return access(() => owner.reserveDuoCounter(credentialId, requestId));
+      return required(credentialId, scope).material;
     },
     async sign(request: DuoAssertionRequest) { return signAssertion(request, undefined, "ready"); },
     async signForScope(request: DuoAssertionRequest, scope: DuoEnrollmentScope) { return signAssertion(request, scope, "ready"); },

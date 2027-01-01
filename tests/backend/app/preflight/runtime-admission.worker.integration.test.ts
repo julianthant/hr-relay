@@ -4,7 +4,7 @@ import { default as assert } from "node:assert/strict";
 import fs from "node:fs";
 import { syncBuiltinESMExports } from "node:module";
 import { dirname, join } from "node:path";
-import { afterAll, it, vi } from "vitest";
+import { afterAll, describe, it, vi } from "vitest";
 import { blockedClaimCause, claimWithPreflight, preflightSessionFactory } from "../../../../src/backend/app/preflight/worker-admission.js";
 import { OcrPublicationRefusedError } from "../../../../src/backend/runs/lifecycle/ocr-checkpoint-publication.js";
 import { selectRunRuntime } from "../../../../src/backend/runs/settings/run-settings.js";
@@ -276,26 +276,27 @@ function readAcrossPeerDuoCheck<T>(admission: RuntimeAdmission, read: () => T): 
   }
 }
 
-it("rolls back the worker claim without rereading a replaced protected record", async () => {
-  try {
-    const h = await harness();
-    const { original, request } = await queuedClaim(h);
-    const path = join(h.stateRoot, "credentials", "protected.json");
-    const saved = fs.readFileSync(path);
-    const stage = join(h.stateRoot, "damaged-record");
-    fs.writeFileSync(stage, "{}", { flag: "wx", mode: 0o600 });
-    fs.renameSync(stage, path);
-    const wait = vi.spyOn(Atomics, "wait");
+describe("A damaged protected record", () => {
+  it("rolls back the worker claim without rereading a replaced protected record", async () => {
     try {
-      assert.throws(() => h.lifecycle.claimNext(request), { code: "CREDENTIAL_UNAVAILABLE" });
-      assert.equal(wait.mock.calls.length, 0);
-      assert.deepEqual(h.database.authority.runs.get(original.envelope.runId), original);
-      assert.equal(h.database.authority.lifecycleJournal.getCommand(request.commandId), undefined);
-    } finally {
-      wait.mockRestore();
-      fs.writeFileSync(path, saved);
-    }
-  } finally { await dispose(); }
+      const h = await harness();
+      const { original, request } = await queuedClaim(h);
+      const path = join(h.stateRoot, "credentials", "protected.json");
+      const saved = fs.readFileSync(path), stage = join(h.stateRoot, "damaged-record");
+      fs.writeFileSync(stage, "{}", { flag: "wx", mode: 0o600 });
+      fs.renameSync(stage, path);
+      const wait = vi.spyOn(Atomics, "wait");
+      try {
+        assert.throws(() => h.lifecycle.claimNext(request), { code: "CREDENTIAL_UNAVAILABLE" });
+        assert.equal(wait.mock.calls.length, 0);
+        assert.deepEqual(h.database.authority.runs.get(original.envelope.runId), original);
+        assert.equal(h.database.authority.lifecycleJournal.getCommand(request.commandId), undefined);
+      } finally {
+        wait.mockRestore();
+        fs.writeFileSync(path, saved);
+      }
+    } finally { await dispose(); }
+  });
 });
 
 it("journals a worker claim renewal when a peer releases the Duo writer lock during command identity lookup", async () => {
