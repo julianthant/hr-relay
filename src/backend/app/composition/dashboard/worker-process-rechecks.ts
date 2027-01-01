@@ -7,7 +7,7 @@ interface RecheckPorts {
   readonly authority: AuthorityRepositories;
   readonly lifecycle: ReturnType<typeof coldPreflightRecheckPort>;
   readonly signal: AbortSignal;
-  pollingPossible(workflowId: string): boolean;
+  pollingPossible(this: void, workflowId: string): boolean;
 }
 
 export function protectedRechecks(authority: AuthorityRepositories, runs: readonly RunRecord[]): readonly RunRecord[] {
