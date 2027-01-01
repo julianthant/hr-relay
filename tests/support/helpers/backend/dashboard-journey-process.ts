@@ -77,7 +77,7 @@ function storedRows(path: string) {
 function journeyLoader(controls: string, workflowFixture?: "synthetic-onboarding"): string {
   const loader = testProcessImport();
   if (workflowFixture === undefined) return loader;
-  const preload = new URL("./onboarding-journey-preload.mjs", import.meta.url).href;
+  const preload = pathToFileURL(join(process.cwd(), "tests", "support", "helpers", "backend", "onboarding-journey-preload.mjs")).href;
   const combined = join(controls, "onboarding-journey-loader.mjs");
   writeFileSync(combined, `import ${JSON.stringify(loader)};
 import ${JSON.stringify(preload)};
