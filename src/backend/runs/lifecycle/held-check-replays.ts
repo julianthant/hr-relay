@@ -27,13 +27,9 @@ export function checkEvidence(repositories: AuthorityRepositories, runId: string
   const { lifecycleJournal, runStateFacts } = repositories;
   let versions: ReturnType<typeof lifecycleJournal.claimVersions> | undefined;
   let facts: ReturnType<typeof runStateFacts.list> | undefined;
-  const overrides: Pick<AuthorityRepositories, "lifecycleJournal" | "runStateFacts"> = {
+  return { ...repositories,
     lifecycleJournal: { ...lifecycleJournal, claimVersions: id => id === runId ? (versions ??= lifecycleJournal.claimVersions(id)) : lifecycleJournal.claimVersions(id) },
     runStateFacts: { ...runStateFacts, list: id => id === runId ? (facts ??= runStateFacts.list(id)) : runStateFacts.list(id) } };
-  return Object.create(Object.getPrototypeOf(repositories), {
-    ...Object.getOwnPropertyDescriptors(repositories),
-    ...Object.getOwnPropertyDescriptors(overrides),
-  }) as AuthorityRepositories;
 }
 
 function listedEvent({ repositories, run }: Context, event: TimelineEventRecord, id: string) {
