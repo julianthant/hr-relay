@@ -267,7 +267,7 @@ it.each([
   const setter = Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, "value")?.set;
   assert.ok(setter);
   await act(async () => {
-    setter.call(input, "Fixture, Example");
+    setter.call(input, EXECUTOR_EID);
     input.dispatchEvent(new Event("input", { bubbles: true }));
   });
   await relay.press(dialog, /^Next$/u);

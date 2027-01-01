@@ -1,4 +1,6 @@
+import type { ComponentPropsWithoutRef } from "react";
 import { cn } from "../../lib/class-names.js";
+import type { BareButton } from "../../ds/ui.js";
 import { dsBorder, dsFocus, dsMotion, dsRadius } from "../../ds/theme/tokens.js";
 import { statusText, type ProposedStatus, type QueueBusinessOutcome } from "../shared/status/status-model.js";
 import type { ActionDescriptorWire } from "../../../models/dashboard/actions.js";
@@ -142,6 +144,18 @@ function openRow({ surface, handlers }: QueueRowProps, solo: QueueMemberLine | u
   else handlers.onSelect(surface.runId);
 }
 
+type RowName = Readonly<{ surface: QueueSurfaceWire; nowIso: string; status?: ProposedStatus; shownTitle: string }>;
+
+function QueueRowGroup({ surface, nowIso, status, shownTitle, ...props }: ComponentPropsWithoutRef<"div"> & RowName) {
+  const name = useQueueRowName(surface, nowIso, status, shownTitle);
+  return <div aria-label={name} {...props} />;
+}
+
+function QueueRowOpen({ surface, nowIso, status, shownTitle, details, ...props }: ComponentPropsWithoutRef<typeof BareButton> & RowName & { details: readonly string[] }) {
+  const name = useQueueRowName(surface, nowIso, status, shownTitle);
+  return <CutTitleButton fullTitle={shownTitle} details={details} aria-label={name} {...props} />;
+}
+
 function selectsText(card: HTMLElement): boolean {
   const selection = window.getSelection();
   return selection !== null && !selection.isCollapsed && card.contains(selection.anchorNode);
@@ -152,18 +166,18 @@ export function QueueRow(row: QueueRowProps) {
   const announcing = useAttentionAnnounce(derived.view.badge.status);
   const { surface, batch, state } = row;
   const { selected, solo, attemptContext, title } = derived;
-  const selectedName = useQueueRowName(surface, state.nowIso, derived.view.memberStatus, title);
-  const name = attemptContext === undefined ? selectedName : [title, ...attemptContext].join(" · ");
+  const historyName = attemptContext === undefined ? {} : { "aria-label": [title, ...attemptContext].join(" · ") };
   return (
     <div className="px-[var(--ds-space-cozy)] pb-[var(--ds-space-base)]">
-      <div
+      <QueueRowGroup
         onClick={event => {
           if (event.detail > 1 || selectsText(event.currentTarget)) return;
           if (batch === undefined) openRow(row, solo);
           else row.handlers.onToggleWell?.(derived.group?.key ?? batch.key);
         }}
         role="group"
-        aria-label={batch === undefined ? name : `${title} batch — ${statusText(derived.view.badge.status).toLowerCase()}`}
+        surface={surface} nowIso={state.nowIso} status={derived.view.memberStatus} shownTitle={title}
+        {...(batch === undefined ? historyName : { "aria-label": `${title} batch — ${statusText(derived.view.badge.status).toLowerCase()}` })}
         data-demo-row-id={batch === undefined ? surface.runId : undefined}
         data-queue-batch-id={batch?.id}
         data-queue-record-id={recordOf(solo)?.record.recordId}
@@ -176,7 +190,8 @@ export function QueueRow(row: QueueRowProps) {
           announcing && cn(dsMotion.move, "-translate-y-[var(--ds-travel-sm)]"),
         )}
       >
-        {batch === undefined && <CutTitleButton type="button" data-queue-open fullTitle={title} aria-label={name}
+        {batch === undefined && <QueueRowOpen type="button" data-queue-open {...historyName}
+          surface={surface} nowIso={state.nowIso} status={derived.view.memberStatus} shownTitle={title}
           details={[derived.damage, derived.sentence.full, factsText(derived.view.facts)].filter(text => text !== "")}
           aria-pressed={selected}
           onClick={event => {
@@ -190,7 +205,7 @@ export function QueueRow(row: QueueRowProps) {
           <RowMembers row={row} derived={derived} />
         </div>
         <RowProgress steps={derived.group === undefined ? derived.view.steps : undefined} />
-      </div>
+      </QueueRowGroup>
     </div>
   );
 }
