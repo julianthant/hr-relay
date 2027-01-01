@@ -7,9 +7,9 @@ import { z } from "zod";
 import inventory from "../../../docs/guard-inventory.json" with { type: "json" };
 import { developmentRatchetBase, gitVisibleFiles, REPO_ROOT } from "../support/helpers/guard-files.js";
 import { developmentRatchetTarget, git } from "./helpers/development-ratchet.js";
-import { fixedExceptionDelta } from "./helpers/exception-delta-fixture.js";
+import { catchError, catchTransfer, fixedExceptionDelta, listDelta } from "./helpers/exception-delta-fixture.js";
 import { exceptionDelta, survivingTargets } from "./helpers/exception-delta.js";
-import { auditCatchGrowth, auditGrowth, auditInventory, auditModuleGrowth, auditShapeDelta, listRulingFiles } from "./helpers/exception-growth.js";
+import { auditCatchGrowth, auditGrowth, auditInventory, auditListGrowth, auditModuleGrowth, auditShapeDelta } from "./helpers/exception-growth.js";
 import { REVIEWED_CATCH_DEFAULTS } from "./helpers/reviewed-catch-defaults.js";
 
 const helpers = "tests/architecture/tooling/helpers/";
@@ -24,24 +24,6 @@ function auditShapeChanges(path: string, before: string, after: string) {
 
 function sqlSource(tables: Record<string, number>) {
   return JSON.stringify({ "src/backend/storage/sqlite/authority-inspection.ts": { reason: "Inspection", tables } });
-}
-
-function catchError(kind: string, text: string) {
-  const key = JSON.stringify(["extra.ts", kind, createHash("sha256").update(text).digest("hex")]);
-  return helpers + "reviewed-catch-defaults.ts: " + key + " 0 -> 1 requires a ruling";
-}
-
-function catchTransfer(kind: string, original: string) {
-  type Owner = { path: string; text: string };
-  const register = (owners: Owner[]) => "export const REVIEWED_CATCH_DEFAULTS = " + JSON.stringify(owners.map(({ path, text }) => ({
-    path, statements: [{ kind, sha256: createHash("sha256").update(text).digest("hex"), occurrences: 1 }],
-  })));
-  const before = register([{ path: "old.ts", text: original }]);
-  return (owners: Owner[]) => {
-    const delta = owners.map(({ path, text }) => ({ path, before: "", after: text }));
-    delta.push({ path: "old.ts", before: original, after: "" });
-    return auditCatchGrowth(helpers + "reviewed-catch-defaults.ts", { before, after: register(owners), delta }, []);
-  };
 }
 
 describe("exception growth", () => {
@@ -268,7 +250,6 @@ describe("exception growth", () => {
     assert.equal(auditModuleGrowth(before, manifest(), targets, []).length, 1);
     assert.deepEqual(auditModuleGrowth(before, manifest(["a.ts"]), targets, []), []);
   });
-
   it("requires a ruling when a surviving file loses its last private owner", () => {
     const target = "src/rules/onboarding/hire-result.ts";
     const owner = { folder: "src", private: [target], interfaces: [], privateImporters: ["src/step.ts"], frozenImports: [] };
@@ -286,7 +267,6 @@ describe("exception growth", () => {
     const kept = survivingTargets("base", () => Buffer.from(target + "\0"));
     assert.equal(auditModuleGrowth(restricted, open, kept, []).length, 1);
   });
-
   it("compares concrete files across private pattern changes and overlapping owners", () => {
     const targets = ["src/kit/one.ts", "src/kit/two.ts"];
     const owner = (pattern: string, ...callers: string[]) => ({
@@ -302,14 +282,12 @@ describe("exception growth", () => {
     assert.deepEqual(auditModuleGrowth(original, manifest(narrow), [targets[0]], []), []);
     assert.deepEqual(auditModuleGrowth(original, manifest(narrow, owner(targets[1], "a.ts", "b.ts")), targets, []), []);
   });
-
   it.each([
     ["opening", "other + ".repeat(30) + "`start\nend`"],
     ["closing", "`start\nend`" + " + other".repeat(30)],
   ])("counts code on the %s line of a multiline template", (_, expression) => {
     assert.equal(auditShapeChanges("src/example.ts", "", "const value = " + expression).length, 1);
   });
-
   it("exempts long literal content on both template boundaries", () => {
     const text = "x".repeat(250);
     assert.deepEqual(auditShapeChanges("src/example.ts", "", "const value = `" + text + "\n" + text + "`;"), []);
@@ -339,30 +317,52 @@ describe("exception growth", () => {
     assert.deepEqual(auditInventory(files, ["scripts/ci/missing.ts"], ""), ["scripts/ci/missing.ts"]);
   });
 
-  it.each([
-    'export const list = ["new"] as const;',
-    'const list = new Set(["new"]);',
-    'export default Object.freeze(["new"]);',
-    'const map = { file: ["new"] };',
-    'const list = [\n  "new",\n];',
-  ])("reports added architecture list lines in %s", source => {
+  it.each([false, true])("requires exact list decisions without PR text (landing %s)", landing => {
     const path = helpers + "sample.ts";
-    const change = { path, source, added: [source.includes("\n") ? 2 : 1] };
-    assert.deepEqual(listRulingFiles([change]), [path]);
-    assert.deepEqual(listRulingFiles([change], ""), [path]);
-    assert.deepEqual(listRulingFiles([change], path + " Ruling: " + ruling), []);
-    assert.deepEqual(listRulingFiles([change], path + ".other Ruling: " + ruling), [path]);
-    assert.deepEqual(listRulingFiles([change], path + " Ruling: invalid"), [path]);
-    assert.deepEqual(listRulingFiles([{ ...change, added: [] }]), []);
+    const missing = path + ": " + JSON.stringify(["list", "list", '"new"']) + " 0 -> 1 requires a ruling";
+    const unused = (link: string) => path + ": unused ruling " + link;
+    assert.deepEqual(listDelta(landing, ruling), {
+      accepted: [], missing: [missing], wrong: [missing, unused(ruling)], reused: ["Changed ruling " + ruling + "1", missing],
+      duplicate: [unused(ruling)], removal: [], unused: [unused(ruling + "2")],
+    });
   });
-
-  it("ignores local lists, unrelated lines and nonarchitecture files", () => {
+  it.each([
+    ['export const list = ["new"] as const;', "list"],
+    ['const list = new Set(["new"]);', "list"],
+    ['export default Object.freeze(["new"]);', "default"],
+    ['const map = { file: ["new"] };', "map/file"],
+    ['const list = [\n  "new",\n];', "list"],
+  ])("checks list additions in %s even when a PR declaration is supplied", (source, owner) => {
+    const path = helpers + "sample.tsx";
+    const change = { path, before: "", after: source };
+    const permit = { path, key: ["list", ...owner.split("/"), '"new"'], count: 1, ruling };
+    const missing = [path + ": " + JSON.stringify(permit.key) + " 0 -> 1 requires a ruling"];
+    const declaration = path + " Ruling: " + ruling;
+    assert.deepEqual(auditListGrowth(change, []), missing);
+    assert.deepEqual(auditListGrowth(change, [], declaration), missing);
+    for (const body of ["", path + ".other Ruling: " + ruling, path + " Ruling: invalid", declaration + "9"]) {
+      assert.deepEqual(auditListGrowth(change, [permit], body), [path + " requires a Ruling: link in the PR body"]);
+    }
+    assert.deepEqual(auditListGrowth(change, [permit], declaration), []);
+    assert.deepEqual(auditListGrowth({ ...change, before: source }, []), []);
+  });
+  it("matches the list owner, entry and multiplicity", () => {
     const path = helpers + "sample.ts";
-    assert.deepEqual(listRulingFiles([
-      { path, source: "function f() { return []; }", added: [1] },
-      { path, source: "const a = [];\nconst b = 1;", added: [2] },
-      { path: "src/a.ts", source: "const a = [];", added: [1] },
-    ]), []);
+    const change = { path, before: 'const a = ["x"];', after: 'const a = ["x", "x"];' };
+    const permit = { path, key: ["list", "a", '"x"'], count: 2, ruling };
+    assert.deepEqual(auditListGrowth(change, [permit]), []);
+    for (const key of [["list", "b", '"x"'], ["list", "a", '"y"']]) assert.equal(auditListGrowth(change, [{ ...permit, key }]).length, 2);
+    assert.equal(auditListGrowth(change, [{ ...permit, path: path + "x" }]).length, 1);
+    assert.equal(auditListGrowth({ path, before: 'const a = f(["x"], []);', after: 'const a = f([], ["x"]);' }, []).length, 1);
+  });
+  it.each([
+    ['const a = new Set(["a", "b"] as const);', 'const a = new Set(Object.freeze(["b"]));', helpers + "sample.ts"],
+    ["", "function f() { return [1]; }", helpers + "sample.ts"],
+    ["", "class C { values = [1]; }", helpers + "sample.ts"],
+    ["const a = [];", "const a = [];\nconst b = 1;", helpers + "sample.ts"],
+    ["", "const a = [1];", "src/a.ts"],
+  ])("ignores out-of-scope changes and removals from %s to %s in %s", (before, after, path) => {
+    assert.deepEqual(auditListGrowth({ path, before, after }, []), []);
   });
 
   it.each([

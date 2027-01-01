@@ -45,7 +45,7 @@ function changedCatches(delta: readonly SourceChange[], pins: Map<string, number
   });
 }
 
-export function auditCatchGrowth(path: string, change: { before: string; after: string; delta: readonly SourceChange[] }, ledger: unknown) {
+export function auditCatchGrowth(path: string, change: { before: string; after: string; delta: readonly SourceChange[] }, ledger: unknown, body?: string) {
   const prior = exceptionEntries(path, change.before);
   const current = exceptionEntries(path, change.after);
   const removed = changedCatches(change.delta, prior, "before").filter(([id]) => !current.has(id));
@@ -60,7 +60,7 @@ export function auditCatchGrowth(path: string, change: { before: string; after: 
       current.delete(id);
     }
   }
-  return compareEntries(path, prior, current, ledger);
+  return auditListGrowth({ ...change, path }, ledger, body, { prior, current });
 }
 
 export function auditModuleGrowth(before: string, after: string, scope: Parameters<typeof moduleEntries>[2], ledger: unknown) {
@@ -207,38 +207,86 @@ export function auditShapeDelta(changes: readonly SourceChange[]) {
   return additions.filter(({ finding }) => !consume(removed, finding)).map(({ path, finding }) => path + ": " + finding);
 }
 
-interface ListChange {
-  path: string;
-  source: string;
-  added: readonly number[];
-}
-
-function touchesList(change: ListChange) {
-  const tree = ts.createSourceFile(change.path, change.source, ts.ScriptTarget.Latest, true);
-  const line = (offset: number) => tree.getLineAndCharacterOfPosition(offset).line + 1;
-  function visit(node: ts.Node): boolean {
-    if (ts.isFunctionLike(node) || ts.isClassLike(node)) return false;
-    if (ts.isArrayLiteralExpression(node) || (ts.isNewExpression(node) && node.expression.getText() === "Set")) {
-      const start = line(node.getStart());
-      const end = line(node.end);
-      return change.added.some(number => number >= start && number <= end);
-    }
-    return ts.forEachChild(node, visit) ?? false;
+function setInput(node: ts.Expression): ts.Expression {
+  if (ts.isAsExpression(node) || ts.isSatisfiesExpression(node) || ts.isParenthesizedExpression(node)) return setInput(node.expression);
+  if (ts.isCallExpression(node) && node.expression.getText() === "Object.freeze" && node.arguments.length === 1) {
+    return setInput(node.arguments[0]);
   }
-  return tree.statements.some(node => (ts.isVariableStatement(node) || ts.isExportAssignment(node)) && visit(node));
+  return node;
 }
 
-function approvedFiles(body: string) {
-  const files = new Set<string>();
+function listEntries(path: string, source: string) {
+  const tree = ts.createSourceFile(path, source, ts.ScriptTarget.Latest, true);
+  const entries = new Map<string, number>();
+  const printer = ts.createPrinter({ removeComments: true });
+  function record(owner: string[], entry: ts.Node) {
+    const text = printer.printNode(ts.EmitHint.Unspecified, entry, tree);
+    const key = JSON.stringify(["list", ...owner, text]);
+    entries.set(key, (entries.get(key) ?? 0) + 1);
+  }
+  function visit(node: ts.Node, owner: string[]): void {
+    if (ts.isFunctionLike(node) || ts.isClassLike(node)) return;
+    if (ts.isPropertyAssignment(node)) {
+      if (ts.isComputedPropertyName(node.name)) visit(node.name.expression, [...owner, "<computed name>"]);
+      return visit(node.initializer, [...owner, node.name.getText()]);
+    }
+    if (ts.isArrayLiteralExpression(node)) {
+      for (const element of node.elements) record(owner, element);
+      return;
+    }
+    if (ts.isNewExpression(node) && node.expression.getText() === "Set") {
+      for (const arg of node.arguments ?? []) {
+        const input = setInput(arg);
+        if (ts.isArrayLiteralExpression(input)) visit(input, owner);
+        else record(owner, input);
+      }
+      return;
+    }
+    if (ts.isCallExpression(node) && setInput(node) === node) {
+      visit(node.expression, [...owner, "<callee>"]);
+      node.arguments.forEach((arg, index) => visit(arg, [...owner, "<argument " + (index + 1) + ">"]));
+      return;
+    }
+    if (ts.isConditionalExpression(node)) {
+      [node.condition, node.whenTrue, node.whenFalse].forEach((arm, index) => visit(arm, [...owner, "<branch " + index + ">"]));
+      return;
+    }
+    ts.forEachChild(node, child => visit(child, owner));
+  }
+  for (const statement of tree.statements) {
+    if (ts.isExportAssignment(statement)) visit(statement.expression, ["default"]);
+    if (!ts.isVariableStatement(statement)) continue;
+    for (const declaration of statement.declarationList.declarations) {
+      const name = declaration.name.getText();
+      if (path.endsWith("/reviewed-catch-defaults.ts") && name === "REVIEWED_CATCH_DEFAULTS") continue;
+      if (declaration.initializer) visit(declaration.initializer, [name]);
+    }
+  }
+  return entries;
+}
+
+function approvedLinks(path: string, body: string) {
+  const links = new Set<string>();
   for (const line of body.split(/\r?\n/u)) {
     const match = /^(?:[-*] )?`?(tests\/architecture\/\S+?\.tsx?)`?\s+Ruling:\s+(\S+)\s*$/u.exec(line);
-    if (match && rulingUrl.safeParse(match[2]).success) files.add(match[1]);
+    if (match?.[1] === path && rulingUrl.safeParse(match[2]).success) links.add(match[2]);
   }
-  return files;
+  return links;
 }
 
-export function listRulingFiles(changes: readonly ListChange[], body?: string) {
-  const approved = approvedFiles(body ?? "");
-  return changes.filter(change => /^tests\/architecture\/.+\.tsx?$/u.test(change.path)
-    && !approved.has(change.path) && touchesList(change)).map(change => change.path);
+export function auditListGrowth(change: SourceChange, ledger: unknown, body?: string, catches?: { prior: Map<string, number>; current: Map<string, number> }) {
+  const { path, before, after } = change;
+  if (!/^tests\/architecture\/.+\.tsx?$/u.test(path)) return [];
+  const prior = listEntries(path, before);
+  const current = listEntries(path, after);
+  for (const [id, count] of catches?.prior ?? []) prior.set(id, count);
+  for (const [id, count] of catches?.current ?? []) current.set(id, count);
+  const errors = compareEntries(path, prior, current, ledger);
+  if (body !== undefined && [...current].some(([id, count]) => count > (prior.get(id) ?? 0))) {
+    const links = approvedLinks(path, body);
+    if (!links.size || rulings.parse(ledger).some(row => row.path === path && !links.has(row.ruling))) {
+      errors.push(path + " requires a Ruling: link in the PR body");
+    }
+  }
+  return errors;
 }
