@@ -438,6 +438,8 @@ append a result note and may continue a preview timeline; those transitions are 
 States are `completed`, `active`, `waiting`, `parked`, `interrupted`, `cancelling`, `failed`, `pending`, `unrecorded`, `skipped`, and `cancelled`.
 The timeline strip sits under the Logs header: one equal-width bar per planned step, the waiting bar hatched in the warning colour. A run served with `header.claimed` shows it with the first step's heading before any step logs; a Duo wait shows "Duo" and the wait time under the step's time. A paused run marks the step it stopped in, or the last finished step, "Paused". While it is paused, no step reads In progress, also when a parent run stays Running because of its children. A requested pause keeps the current step.
 
+While the first run read is pending, the timeline placeholder reserves a label, a progress bar and a status line. The loaded strip shows status text only where the step has a caption. Pending steps have no status line.
+
 Search logs opens on click as a field that floats over the timeline inside the Logs panel. The rest of the panel stays usable. The field takes focus,
 Enter and Shift+Enter move between matches, and Tab reaches it after the More actions button. Escape, Close search or a second click on Search logs clears the text, closes the field
 and returns focus to the Search logs button. While the logs are covered, the button and the open field are disabled. Another run starts with search closed.
