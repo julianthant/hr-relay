@@ -107,17 +107,24 @@ it("holds a rebuild until live, resets the generation and fails pending demand o
     assert.equal(connection.pending, 2);
     const first = await connection.next();
     assert.ok(first?.type === "snapshot" && first.position === position + 1);
+    const resume = { day: DAY, lastEventId: world.projection.cursor(), lastProjectionGeneration: world.projection.generation() };
     emit({ state: "rebuilding" });
     const held = connection.next();
     assert.equal(connection.pending, 1);
+    const reconnect = await hub.connect(resume);
+    assert.deepEqual(reconnect.initial.map(envelope => envelope.type), ["hello"]);
+    const awaitingReconnect = reconnect.next();
     emit(live);
     assert.equal(connection.pending, 0);
     const reset = await held;
     assert.ok(reset?.type === "reset-required" && reset.reason === "generation-changed");
+    const reconnectedReset = await awaitingReconnect;
+    assert.ok(reconnectedReset?.type === "reset-required" && reconnectedReset.reason === "generation-changed");
     const next = await hub.connect({ day: DAY });
     const waiting = next.next();
     emit({ state: "degraded" });
     await assert.rejects(waiting, DashboardReadModelError);
+    await assert.rejects(hub.connect(resume), DashboardReadModelError);
     assert.equal(hub.subscriberCount(), 0);
   } finally {
     hub.close();
