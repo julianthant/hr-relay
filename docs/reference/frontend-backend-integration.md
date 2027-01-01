@@ -32,8 +32,10 @@ requests, read deadlines and failure reports, and `transport-stream.ts` owns eve
 window's predicted day alongside the first bootstrap read and hands it to the first matching day subscription,
 so the Queue does not wait for bootstrap. The client discards unclaimed frames when the stream ends,
 another stream opens, a new bootstrap starts, or the bootstrap request or schema validation fails.
-The 20-second startup deadline aborts the bootstrap read and closes any unclaimed day stream.
-A subscription that already claimed the stream keeps it.
+The startup owner closes an unclaimed stream after the first settled screen has had a chance to
+subscribe, including when an invalid link prevents the workspace from mounting. Cancelling the
+startup request or reaching its 20-second deadline also closes an unclaimed stream. Once a
+day subscription claims the stream, it owns the stream and its reconnects.
 Feature code uses this facade rather than a second fetch,
 stream, API, or schema layer. Responses are parsed through canonical `src/models/dashboard/**`
 schemas. `src/rules/commands/commands.ts` defines command envelopes and exports the result schema

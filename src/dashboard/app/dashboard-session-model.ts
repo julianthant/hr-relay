@@ -59,8 +59,8 @@ export function useDashboardSession(client: DashboardClient) {
   const duoReenrol = useDuoReenrol(client, active !== undefined && publicProfile.accountDeletion.state === "idle", active, publicProfile.settleProfile);
   const startupFailure = startupFailureSentence(profile, publicProfile.failure, publicProfile.refusal);
   const { target, owner } = useAccountOwner(client, active);
-  const bootstrap = useBootstrap(target, active !== undefined);
-  return { client, publicProfile, profile, active, duoReenrol, startupFailure, bootstrap, target, owner,
+  const { resource: bootstrap, releasePrestart } = useBootstrap(target, active !== undefined);
+  return { client, publicProfile, profile, active, duoReenrol, startupFailure, bootstrap, releasePrestart, target, owner,
     boot: bootstrap.state === "loaded" ? bootstrap.value : undefined };
 }
 

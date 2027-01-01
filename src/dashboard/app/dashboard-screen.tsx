@@ -1,5 +1,5 @@
 import { TriangleAlert } from "lucide-react";
-import { useId, useRef, useState, type ReactNode } from "react";
+import { useEffect, useId, useRef, useState, type ReactNode } from "react";
 import { Button, EmptyState, FailureNotice, Tooltip } from "../ds/ui.js";
 import { startupNeedsRestart, startupProblem } from "./startup/startup-gate.js";
 import { StartupLoading } from "../surfaces/shell/startup-loading.js";
@@ -91,6 +91,14 @@ export function DashboardScreen({ session, ...workspace }: DashboardScreenProps)
   const screen = dashboardScreen(session, route);
   const setupCode = useSetupCode(SETUP_SCREENS.has(screen));
   const keepLaunch = screen === "duo-reenrol" && keepRunForDuo(session, route);
+  const settled = screen !== "startup";
+  const { releasePrestart } = session;
+  useEffect(() => {
+    if (!settled || releasePrestart === undefined) return;
+    let current = true;
+    queueMicrotask(() => { if (current) releasePrestart(); });
+    return () => { current = false; };
+  }, [settled, releasePrestart]);
   const port = duoReenrol.port ?? publicProfile.port;
   const draft = port.onboarding;
   const duoSetup = setupPage(setupCode, <SetupScreen key={draft && `${draft.profileId}:${draft.operationId}`} port={port} />);
