@@ -127,13 +127,25 @@ function pinTopics(owner: StreamOutbox, position: number, stream: ModelStream, c
   if (topic.panel !== undefined) void model.open(topic.panel.key, signal).catch(rejected);
 }
 
+function modelHold(model: NonNullable<ModelStream["model"]>, close: (owner: StreamOutbox) => void) {
+  return (owner?: StreamOutbox): boolean => {
+    const { state } = model.position();
+    if (state === "degraded") {
+      if (owner !== undefined) close(owner);
+      throw new DashboardReadModelError();
+    }
+    const held = state === "rebuilding";
+    if (owner !== undefined) owner.rebuilding = held;
+    return held;
+  };
+}
+
 export function subscribeModelStream(stream: ModelStream, sources: Sources, close: (owner: StreamOutbox) => void) {
   const { model, onModelFrame } = stream;
   if (model === undefined || onModelFrame === undefined) throw new DashboardReadModelError();
   const owners = new Map<StreamOutbox, Topic>();
   const failures = new WeakMap<StreamOutbox, DashboardReadModelError>();
-  let { generation, seq } = model.position();
-  let rebuilding = model.position().state === "rebuilding";
+  let { generation, seq, state } = model.position();
   const fail = (owner: StreamOutbox, cause?: unknown) => {
     const error = new DashboardReadModelError(cause);
     failures.set(owner, error);
@@ -142,17 +154,18 @@ export function subscribeModelStream(stream: ModelStream, sources: Sources, clos
   };
   const unsubscribe = onModelFrame(frame => {
     if (frame.state === "rebuilding") {
-      rebuilding = true;
+      state = "rebuilding";
       for (const owner of sources.subscribers) owner.rebuilding = true;
       return;
     }
     if (frame.state === "degraded") {
+      state = "degraded";
       for (const owner of sources.subscribers) fail(owner);
       return;
     }
     const nextGeneration = model.position().generation;
-    const reset = generation !== nextGeneration || (rebuilding && sources.subscribers.size > 0);
-    rebuilding = false;
+    const reset = generation !== nextGeneration || (state === "rebuilding" && sources.subscribers.size > 0);
+    state = "live";
     if (reset) {
       generation = nextGeneration;
       seq = frame.seq;
@@ -166,16 +179,7 @@ export function subscribeModelStream(stream: ModelStream, sources: Sources, clos
     catch (error) { for (const owner of sources.subscribers) fail(owner, error); }
   });
   const refreshWorkers = watchWorkerFacts(stream, owners, fail);
-  const hold = (owner?: StreamOutbox): boolean => {
-    const { state } = model.position();
-    if (state === "degraded") {
-      if (owner !== undefined) close(owner);
-      throw new DashboardReadModelError();
-    }
-    const held = state === "rebuilding";
-    if (owner !== undefined) owner.rebuilding = held;
-    return held;
-  };
+  const hold = modelHold(model, close);
   return {
     unsubscribe, refreshWorkers, hold,
     connect(owner: StreamOutbox, position: number) {
