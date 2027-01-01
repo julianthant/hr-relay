@@ -48,6 +48,7 @@ export function retainedAttempt({ request, body, scope, state, outcome }: Attemp
 }
 
 export function resolveAttempt(attempt: Attempt, outcome: CommandOutcome, reservations: AttemptReservations): CommandOutcome | undefined {
+  if ("targets" in attempt.request) return undefined;
   const step = attemptTransition(attempt.state, { type: "resolve", retained: commandAttemptView(attempt), outcome });
   if ("refused" in step) return undefined;
   enter(attempt, step);

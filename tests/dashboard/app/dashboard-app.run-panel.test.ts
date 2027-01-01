@@ -301,12 +301,14 @@ it.each(['logs', 'data'] as const)('keeps the selected %s view through a day res
   const { app } = createFixtureBff();
   const transport = createDashboardClient({ baseUrl: 'http://fixture.test', fetchImpl: async (url, init) => app.request(url, init) });
   const subscriptions: Parameters<typeof transport.subscribeDay>[0][] = [];
-  const client: DashboardClient = { ...transport, subscribeDay: input => {
-    subscriptions.push(input);
-    input.onDay(FIXTURE_DAY_WIRE);
-    input.onState({ state: 'live' });
-    return streamingRunPanel(input, client);
-  } };
+  const client: DashboardClient = { ...transport,
+    runDetail: async (runId, signal) => ({ ...await transport.runDetail(runId, signal), captures: { state: 'absent', reason: 'not-captured' } }),
+    subscribeDay: input => {
+      subscriptions.push(input);
+      input.onDay(FIXTURE_DAY_WIRE);
+      input.onState({ state: 'live' });
+      return streamingRunPanel(input, client);
+    } };
   const host = await mountRunLogs(client, run);
   const panel = () => host.querySelector('[aria-label="Selected run logs"]');
   const original = panel();
