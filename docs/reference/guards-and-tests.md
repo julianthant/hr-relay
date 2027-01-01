@@ -574,7 +574,8 @@ entries for missing files fail the check.
 Register each CI entry point in `scripts/ci/` with a `ciFile` on its guard or repository check.
 The inventory and package scripts identify entry points. Workflow text is outside this check.
 The [exception growth guard](../../tests/architecture/tooling/exception-growth.test.ts) compares
-JSON pins and the reviewed catch register against the development merge base. It checks SQL
+JSON pins, the reviewed catch register and TypeScript lists against the development merge base.
+On a `development` checkout it compares against the landing commit's first parent. It checks SQL
 counts in the [SQL register](../../tests/architecture/storage/fixtures/table-sql-owner/exceptions.json)
 and compares caller access for files present at both revisions. All matching private owners
 must allow a caller. Removing the last owner opens the file to every caller and needs a ruling.
@@ -593,10 +594,20 @@ Include the repository-relative `path`, exact new `count` and a `ruling` link to
 issue comment in this repository. Reviewers verify the decision behind the link.
 Remove spent rows.
 
-For additions to top-level or exported arrays and sets under `tests/architecture/`, put the
-file path, `Ruling:` and the issue-comment URL together on one line in the PR body.
-The architecture check enforces these declarations when it receives `PR_BODY`. Without it,
-the check prints the files needing a ruling. Reviewers verify the linked decisions.
+Each added entry or higher occurrence count in a top-level or default-exported array or
+`Set` under `tests/architecture/` requires an exact ledger row. Use the reported owner and
+entry in the key. Removals need no decision. A link recorded in the comparison base cannot
+authorize a new entry. Each new ledger row must correspond to an actual addition.
+When `PR_BODY` is supplied, put the file path, `Ruling:` and the matching ledger link together
+on one line per link. The ledger is required even when the PR body is unavailable.
+
+The [Development workflow](../../.github/workflows/development.yml) verifies these decisions
+in the `checks` job's `Run source guards` step when architecture is selected. The job compares
+the candidate merged with development against that development base. The same guard verifies
+the first-parent comparison in a synthetic landing merge. Staging and Production run the
+guard's test file in their architecture shards. The repository delta check applies to the
+development target.
+
 The guard also rejects new fixture re-exports, joined statements and
 lines over 200 columns excluding literal content. After matching unchanged findings within
 each file, it pairs each removed joined statement or long line with one identical addition
