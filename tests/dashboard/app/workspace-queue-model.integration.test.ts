@@ -168,6 +168,14 @@ it("offers Retry in Queue and Logs when a worker never starts and keeps the firs
   await act(async () => { history.open.click(); });
   assert.equal(new URLSearchParams(location.search).get("run"), id);
   await relay.waitFor(() => logs()?.textContent?.includes("This run never began.") || undefined, "the original failure still open");
+  await relay.show(id);
+  await relay.waitFor(() => logs()?.querySelector('button[aria-label="View data"]'), "Logs on the reopened interrupted attempt");
+  await relay.waitFor(() => logs()?.textContent?.includes("This run never began.") || undefined, "the retained reason after reopening");
+  assert.equal(logs()?.querySelector('button[aria-label="Retry"]'), null);
+  await relay.press(logs, /^View data$/u);
+  await relay.waitFor(() => logs()?.querySelector('button[aria-label="View logs"]'), "the explicit Data selection");
+  await relay.press(logs, /^View logs$/u);
+  assert.match(logs()?.textContent ?? "", /This run never began\./u);
   assert.equal((await relay.client.readProfileSession()).state, "active");
   assert.equal((await relay.client.runDetail(next.runId)).header.retryOf, id);
   const replacement = await relay.queueRow(next.runId);
