@@ -7,7 +7,7 @@ import type { EditableWorkbook } from '../../../rules/spreadsheets/workbook-io.j
 import type { ComposerDraftPort, ComposerResult, ComposerValue } from './composer-model.js';
 import { filePreview, type FilePreview, type FileProblem } from './assistant-file-model.js';
 import {
-  attachedSources, attachedStage, checkAttachmentType, enqueueUpload, leftOutMark, releaseUploads, uploadFiles,
+  attachedSources, attachedStage, checkAttachmentType, enqueueUpload, leftOutMark, releaseUploads, uploadFiles, uploadForSend,
   type AssistantSendQueue, type AssistantUpload, type SendPress,
 } from './assistant-upload-model.js';
 import { failureSentence, reportSend, sendNotices, type SendProgress } from './assistant-send-report.js';
@@ -65,8 +65,13 @@ async function sendQueued(queue: AssistantSendQueue, { value, served, isCurrent,
 async function sendWork(round: SendRound): Promise<AssistantConversation> {
   const { value, conversation, served, ports, isCurrent, progress } = round;
   const press = { revision: served.queue?.displayedRevision(), atPress: served.queue?.unresolved() };
-  const upload = await uploadFiles(value.files, served);
+  const { upload, reconciled } = await uploadForSend(value, served, { ...press, onReceived: round.onReceived });
   const next = ({ sent }: AssistantUpload) => ({ ...conversation, files: [...conversation.files, ...sent] });
+  if (reconciled !== undefined) {
+    progress.requested = true;
+    if (reconciled === 'queued') progress.result = 'settled';
+    return next(upload);
+  }
   for (const file of value.files) if (file.workbook) await ports.onRegisterSpreadsheet?.(file);
   if (!isCurrent()) return next(upload);
   progress.requested = true;

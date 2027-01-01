@@ -499,6 +499,11 @@ it('retries an absent message with its uploaded file and edited text after readb
     expect(composer.files).toEqual([kept.attached]);
     expect(server.repository.queueView(id, server.now())?.items).toEqual([]);
     sends.lost = false;
+    const unavailable = goneFile(kept.source);
+    await act(async () => { await composer.send(); });
+    expect(sent).toHaveLength(1);
+    expect(model.unsentFile?.id).toBe(kept.attached.id);
+    unavailable.mockRestore();
     await act(async () => composer.setText('File these'));
     await act(async () => { await composer.send(); });
     expect(model.error).toBeNull();
