@@ -147,13 +147,14 @@ function modeLaunchHold({ descriptor, definition }: ExplorerModuleView, run: Rev
   if (definition?.modeSkipsTransaction === undefined) return undefined;
   const modes = launchModes(descriptor);
   if (modes.state !== "preview-only" || modes.liveInputMode === undefined) return undefined;
-  const choices = run.choices.get("mode");
-  if (!choices?.includes(modes.liveInputMode) || !run.choices.get(DRY_RUN)?.includes("false")) {
+  const modeField = descriptor.surfaces.inputRun?.typedInput?.modeField;
+  const choices = modeField === undefined ? undefined : run.choices.get(modeField);
+  if (modeField === undefined || !choices?.includes(modes.liveInputMode) || !run.choices.get(DRY_RUN)?.includes("false")) {
     throw new Error(`workflow ${descriptor.id} review omits its live launch option`);
   }
   const blocked = choices.filter(choice => choice !== modes.liveInputMode);
   return blocked.length === 0 ? undefined : {
-    when: [{ mode: blocked, [DRY_RUN]: ["false"] }], reason: modes.reason, stopPoint: modes.stopPoint,
+    when: [{ [modeField]: blocked, [DRY_RUN]: ["false"] }], reason: modes.reason, stopPoint: modes.stopPoint,
   };
 }
 

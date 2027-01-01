@@ -3,7 +3,7 @@ import assert from "node:assert/strict";
 import { afterEach, it } from "vitest";
 import { disposeHttpRouteHarness, harness } from "../../../../support/helpers/backend/http-route-harness.js";
 import { WorkflowExplorerWireSchema } from "../../../../../src/models/dashboard/explorer.js";
-import { applies, resolveExplorer as walk, valueOf, visible } from "../../../../../src/dashboard/surfaces/explorer/explorer-spec.js";
+import { applies, resolveExplorer, valueOf, visible } from "../../../../../src/dashboard/surfaces/explorer/explorer-spec.js";
 import type { ExplorerReviewSpec } from "../../../../../src/models/dashboard/explorer-review-spec.js";
 import { failureCodeFromTaskCode, operatorFailureSentence } from "../../../../../src/models/failures/error-catalog.js";
 import { isUnlistedStorageFailure, operatorFailureLabel } from "../../../../../src/models/failures/failure-labels.js";
@@ -24,6 +24,10 @@ const step = (spec: ExplorerReviewSpec, id: string) => {
 };
 const blocks = <Kind extends ExplorerReviewSpec["steps"][number]["blocks"][number]["kind"]>(spec: ExplorerReviewSpec, stepId: string, kind: Kind) =>
   step(spec, stepId).blocks.filter((block): block is Extract<typeof block, { kind: Kind }> => block.kind === kind);
+
+function walk(spec: ExplorerReviewSpec, chosen: Record<string, string> = {}, decisions: Record<string, string> = {}) {
+  return resolveExplorer(spec, chosen, decisions);
+}
 
 function simulatedAdmission(spec: ExplorerReviewSpec) {
   const { launchHold, ...admitted } = spec;
@@ -314,6 +318,14 @@ it("finishes Onboarding with the master receipt's review outcome, and never pres
   assert.equal(unconfirmed.steps.at(-1)?.id, "reference-check");
 });
 
+function assertWalkModes(spec: ExplorerReviewSpec, mode: string) {
+  for (const dryRun of ["true", "false"]) {
+    const result = walk(spec, { mode, "dry-run": dryRun });
+    if (mode === "new-hire" && dryRun === "false") assert.equal(result.stop?.value, "launch-held");
+    else assert.ok(result.steps.length > 0);
+  }
+}
+
 it("lists every declared task failure deliberately; only undeclared failures use the unlisted-failure rule", async () => {
   for (const id of ["onboarding", "work-study"]) {
     const workflow = await served(id), spec = workflow.reviewSpec;
@@ -328,10 +340,8 @@ it("lists every declared task failure deliberately; only undeclared failures use
       }
     });
     assert.equal(spec.unlistedFailure, "If a run meets anything not listed here, it stops and shows a failure card.");
-    for (const mode of id === "onboarding" ? ["new-hire", "rehire"] : [""]) for (const dryRun of ["true", "false"]) {
-      const result = walk(spec, { mode, "dry-run": dryRun });
-      if (mode === "new-hire" && dryRun === "false") assert.equal(result.stop?.value, "launch-held");
-      else assert.ok(result.steps.length > 0);
+    for (const mode of id === "onboarding" ? ["new-hire", "rehire"] : [""]) {
+      assertWalkModes(spec, mode);
     }
   }
 });

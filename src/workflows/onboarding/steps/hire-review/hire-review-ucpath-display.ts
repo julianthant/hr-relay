@@ -12,7 +12,7 @@ export const UCPATH_HIRE_STEP = Object.freeze({ ...defineWorkflowStep({ key: "uc
   manual: UCPATH_HIRE_MANUAL,
   review: {
     pages: [
-      ...HIRE_SETUP_PAGES.map(page => ({ ...page, when: "when" in page ? page.when : wizardWhen })),
+      ...HIRE_SETUP_PAGES.map(page => ({ ...page, when: wizardWhen })),
       {
         id: "job-data",
         when: wizardWhen,

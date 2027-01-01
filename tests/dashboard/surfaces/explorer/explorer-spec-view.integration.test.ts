@@ -159,11 +159,11 @@ it("colours only the cell that warns in an example table", async () => {
   assert.deepEqual(titles(host), []);
   await choose(host, dryRun, "true");
   assert.equal(titles(host)[0], "Open browser sessions");
-  assert.equal(host.querySelector(tableSelector), null);
+  assert.equal(host.querySelector(tableSelector) === null, true);
   const lookup = () => [...host.querySelectorAll("button")].find(button => button.textContent === "I-9 Lookup");
   assert.ok(lookup());
   await choose(host, '[aria-label="UCPath identity"]', "existing-person");
-  assert.equal(lookup(), undefined);
+  assert.equal(lookup() === undefined, true);
   assert.equal(host.querySelector('[aria-label="Approve the hire path"]')?.getAttribute("data-value"), "existing-person");
   const table = host.querySelector(tableSelector);
   assert.ok(table);
