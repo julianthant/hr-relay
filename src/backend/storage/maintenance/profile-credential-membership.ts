@@ -222,6 +222,7 @@ function verifyRemoval(parent: Entry, remaining: string[], previous: Entry[]) {
   for (const entry of previous) {
     if (!isDeepStrictEqual(entry, inventoryFileIdentity(entry.path))) throw new Error("profile-inventory-file-changed");
   }
+  Object.assign(parent, current);
 }
 
 function visit(walk: Walk, path: string, insideBrowserProfile = false, listedFile = false): void | "missing" {
