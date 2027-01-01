@@ -62,10 +62,11 @@ export function savedCheckDescriptors(state: string) {
   const invalid = state === "invalid new miss", retry = state === "retry" || state === "current retry";
   const freshMiss = state === "invalid resumed miss" || state === "invalid current miss";
   const currentPolicy = invalid || state === "current retry" || state === "invalid current miss", storedMiss = invalid || state === "saved miss";
-  const startDefinition: typeof i9CheckStartWorkflow = { ...i9CheckStartWorkflow, steps: i9CheckStartWorkflow.steps.map(([group, entries]) =>
+  const startDefinition: typeof i9CheckStartWorkflow = { ...i9CheckStartWorkflow,
+    steps: currentPolicy ? i9CheckStartWorkflow.steps : i9CheckStartWorkflow.steps.map(([group, entries]) =>
     [group, entries.map(entry => entry.kind === "delegate" && entry.id === "check-people"
       ? { ...entry, join: "all-settled", policy: { onChildFailed: "allow-partial", cascadeCancel: "cascade", afterChildRetry: "resume-parent", visibility: "inline" } } : entry)]) };
-  const original = currentPolicy ? compileWorkflow({ ...i9CheckStartWorkflow }, i9CheckStartModule.descriptor) : compileWorkflow(startDefinition);
+  const original = compileWorkflow(startDefinition, currentPolicy ? i9CheckStartModule.descriptor : undefined);
   let person = i9CheckModule.descriptor;
   if (storedMiss) {
     const personDefinition: typeof i9CheckWorkflow = { ...i9CheckWorkflow, result: { ...i9CheckWorkflow.result, derive(scope: unknown) {
