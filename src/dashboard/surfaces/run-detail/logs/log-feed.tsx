@@ -131,7 +131,7 @@ export function LogFeed({ onCancelRun, steps, afterStep, timeNote, area = NO_ARE
   const windowed = visual.length > LOG_WINDOW_FROM && !needle;
   const scroll = useLogScroll(visual, windowed ? "listed" : long ? "near" : "every", stops,
     feedOpening(visual, arrival, initialStepId ?? opening, openingReady));
-  const search = useLogSearch(needle, visual, { searchNotes, suspended: covered || data !== undefined }, scroll);
+  const search = useLogSearch(needle, { steps: visual, names }, { searchNotes, suspended: covered || data !== undefined }, scroll);
   const tools: LogTools = {
     query, position: search.position, total: search.total, searchFailed: search.searchFailed, step: search.step, copyState, canCopy: visual.length > 0,
     setQuery: next => {

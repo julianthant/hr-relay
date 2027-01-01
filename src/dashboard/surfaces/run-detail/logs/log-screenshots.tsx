@@ -53,7 +53,7 @@ function CapturePreview({ screenshot, name, onChoose, near, timed, submit = fals
       {screenshot.kind === "form" && !failed && <span className="log-form-hint">{FULL_FORM_HINT}</span>}
     </button></DialogTrigger>
     <figcaption>
-      <span className={screenshot.label === "Failed action" ? "text-ui-danger" : undefined}>{screenshot.label ?? screenshot.time}{name.ordinal !== undefined && ` · Capture ${name.ordinal}`}</span>
+      <span className={screenshot.label === "Failed action" ? "text-ui-danger" : undefined}>{name.caption}</span>
       {timed && !failed && <time className="tabular-nums text-ui-muted">{screenshot.time}</time>}
       {failed && <Button size="sm" variant="ghost" onClick={image.retry}>Retry</Button>}
     </figcaption>

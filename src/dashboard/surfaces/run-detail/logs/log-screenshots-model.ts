@@ -46,7 +46,7 @@ const captureLabel = (shot: LogScreenshot): string => shot.label ?? captureKindL
 
 const captureTitle = (shot: LogScreenshot): string => `${shot.system ?? "Capture"} · ${captureLabel(shot)}`;
 
-export type CaptureName = Readonly<{ moment: string; title: string; detail: string; choice: string; ordinal?: number }>;
+export type CaptureName = Readonly<{ moment: string; title: string; detail: string; choice: string; caption: string }>;
 export type CaptureNames = ReadonlyMap<readonly LogScreenshot[], readonly CaptureName[]>;
 
 export function captureNames(groups: readonly (readonly LogScreenshot[])[]): CaptureNames {
@@ -69,7 +69,7 @@ export function captureNames(groups: readonly (readonly LogScreenshot[])[]): Cap
           title: `${title}${detailSuffix}`,
           detail: `${captureLabel(shot)}${detailSuffix}`,
           choice: detailSuffix ? `${prefix}${time} · ${title}` : title,
-          ...(ordinal === undefined ? {} : { ordinal }),
+          caption: `${shot.label ?? time}${suffix}`,
         };
       });
     }

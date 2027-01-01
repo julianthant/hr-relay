@@ -116,7 +116,7 @@ it("counts every match of a search, draws only the shown one and moves to it", a
 });
 
 it("counts the same matches drawn and undrawn for every kind of line", async () => {
-  const words = ["marker", "HR-1042", "10:00", "read result", "full form", "job data", "new", "capture", "09/01"];
+  const words = ["marker", "HR-1042", "10:00", "read result", "full form", "job data", "new", "capture", "marker form · capture 33", "09/01"];
   const counts = async (steps: readonly LogStep[]) => {
     const root = await mount(feed(steps));
     const found: number[] = [];

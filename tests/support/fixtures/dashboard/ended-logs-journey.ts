@@ -75,7 +75,7 @@ function sameSecondCaptures(store: AuthorityDatabase, admission: Parameters<Prep
       png.data.fill(255);
       const bundle = await service.capture({ trigger: "operator-request", runId, requestedBy: LOCAL_OPERATOR_ACTOR_ID,
         configFingerprint, descriptorFingerprint: contractFingerprint, fields, attachments: [{
-          kind: "screenshot", sensitivity: "restricted", mediaType: "image/png", bytes: PNG.sync.write(png), width, height: 2,
+          kind: "screenshot", sensitivity: "restricted", mediaType: "image/png", bytes: new Uint8Array(PNG.sync.write(png)), width, height: 2,
         }] });
       const [attachment] = bundle.attachments;
       assert.ok(attachment);

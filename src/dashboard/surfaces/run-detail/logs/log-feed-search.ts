@@ -4,6 +4,7 @@ import { createPause } from "../../../state/row-wait.js";
 import { SEARCH_PAUSE_MS } from "../../../state/search-wiring-adapter.js";
 import type { LogStep } from "./log-feed-model.js";
 import { BLOCK_ENTRIES, matchRanges, undrawnMatches } from "./log-feed-text.js";
+import type { CaptureNames } from "./log-screenshots-model.js";
 import type { Near } from "./log-feed-window.js";
 
 export type SearchLogNotes = (query: string, signal: AbortSignal) => Promise<RunLogSearchResponse>;
@@ -11,6 +12,7 @@ export type SearchLogNotes = (query: string, signal: AbortSignal) => Promise<Run
 type Match = Range | HTMLElement;
 type Found = Readonly<{ matches: readonly Match[]; stepIds: ReadonlySet<string> }>;
 type ServedSearch = Readonly<{ query: string; noteIds: string; searchNotes: SearchLogNotes; result?: RunLogSearchResponse }>;
+type SearchFeed = Readonly<{ steps: readonly LogStep[]; names: CaptureNames }>;
 type NoteSearch = Readonly<{ searchNotes: SearchLogNotes | undefined; suspended: boolean }>;
 type SearchScroll = Readonly<{
   scroller: RefObject<HTMLDivElement | null>;
@@ -30,7 +32,7 @@ function blocksByFirstEntry(steps: readonly LogStep[]): ReadonlyMap<string | und
   return new Map(steps.flatMap(step => step.entries.flatMap((entry, index) => index % BLOCK_ENTRIES ? [] : [[entry.id, [step, index]] as const])));
 }
 
-function searchLog(root: HTMLElement | null, needle: string, served: ServedSearch | undefined, steps: readonly LogStep[]): Match[] {
+function searchLog(root: HTMLElement | null, needle: string, served: ServedSearch | undefined, { steps, names }: SearchFeed): Match[] {
   if (!root || !needle) return [];
   const indexed = new Set(served?.result?.indexedNoteIds), matched = new Set(served?.result?.matchedNoteIds);
   const hidden = (id: string) => indexed.has(id) && !matched.has(id);
@@ -40,7 +42,7 @@ function searchLog(root: HTMLElement | null, needle: string, served: ServedSearc
     if (!block) return [];
     const [step, from] = block;
     const title = !from && step.header === false && step.title.toLowerCase().includes(text);
-    const count = node.firstChild ? 0 : undrawnMatches(step, from, text, hidden);
+    const count = node.firstChild ? 0 : undrawnMatches(step, from, text, { hidden, names });
     return Array<HTMLElement>(count + Number(title)).fill(node);
   }).filter(match => {
     const id = match instanceof Range ? elementOf(match)?.closest<HTMLElement>("[data-log-note-message]")?.dataset.logNoteMessage : undefined;
@@ -129,10 +131,10 @@ function useMatchHighlights(found: Found, position: number): void {
   }, [found, position]);
 }
 
-export function useLogSearch(needle: string, steps: readonly LogStep[], notes: NoteSearch, scroll: SearchScroll) {
+export function useLogSearch(needle: string, feed: SearchFeed, notes: NoteSearch, scroll: SearchScroll) {
   const [active, setActive] = useState(0);
-  const [served, resetServed] = useServedSearch(needle, steps, notes);
-  const find = () => searchLog(scroll.scroller.current, needle, served, steps);
+  const [served, resetServed] = useServedSearch(needle, feed.steps, notes);
+  const find = () => searchLog(scroll.scroller.current, needle, served, feed);
   const found = useFound(find, needle, served, scroll);
   const total = found.matches.length;
   const position = total === 0 ? 0 : Math.min(active, total - 1) + 1;
