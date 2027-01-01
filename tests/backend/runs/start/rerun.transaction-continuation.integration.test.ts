@@ -68,11 +68,11 @@ const childReceiptDescriptor = defineWorkflowDescriptor({ ...metadata, flow: flo
   .step("finish", sourceBoundReadContract, { dependsOn: ["receipt"], replay: "checkpoint", bind: ({ input }) => input })
   .build({ schema: WriteFixtureCommit.output, dependsOn: [WRITE_FIXTURE_NODE_ID], derive: ({ outputs }) => outputs[WRITE_FIXTURE_NODE_ID].output }) });
 
-function partialChildDescriptor(mapFailedMember: boolean) {
+function partialChildDescriptor(mapFailedMember: boolean, afterChildRetry: "resume-parent" | "manual-parent-resume" = "resume-parent") {
   return defineWorkflowDescriptor({ ...metadata, flow: flow(Input)
     .childRun("child", { id: sourceBoundReadDescriptor.id, input: Input, result: sourceBoundReadContract.output }, {
       dependsOn: [], edgeId: DelegationEdgeIdSchema.parse("child"), cardinality: "many", await: "terminal", join: "all-settled",
-      policy: { onChildFailed: "allow-partial", cascadeCancel: "cascade", afterChildRetry: "resume-parent", visibility: "inline" },
+      policy: { onChildFailed: "allow-partial", cascadeCancel: "cascade", afterChildRetry, visibility: "inline" },
       bind: ({ input }) => [{ eid: input.eid }, { eid: EidSchema.parse("10899999") }],
       deriveChildItemId: (_input, identity) => identity.canonicalItemId })
     .transaction(WRITE_FIXTURE_NODE_ID, { dependsOn: ["child"],
@@ -192,8 +192,8 @@ it("reuses a completed delegated result and its dependent write through interrup
   const query = createStartCommandResultQuery(h.database, h.descriptors, () => undefined);
   assert.deepEqual(query(commandId), { state: "recorded", request: originalAudit.request, result: originalAudit.result });
 });
-it("requires the recorded Start to include its newly recovered delegated member", async () => {
-  const descriptor = partialChildDescriptor(false);
+it.each(["resume-parent", "manual-parent-resume"] as const)("requires the recorded Start to include its recovered delegated member under %s", async policy => {
+  const descriptor = partialChildDescriptor(false, policy);
   const h = await fixture([2], descriptor, [sourceBoundReadDescriptor], true);
   const source = interruptPaused(h), before = effects(h);
   const originals = h.database.authority.runs.listChildren(source.runId);
@@ -205,8 +205,9 @@ it("requires the recorded Start to include its newly recovered delegated member"
     .filter(key => !values.snapshot.retainedSteps?.some(step => step.key === key));
   const plan = h.planner.plan({ workflowId: descriptor.id, dryRun: false, submissions: [], selectedStepKeys,
     rerunSource: { ...source, intent: "rerun", selectedStepKeys } });
-  const continued = h.start(plan);
   const { database } = h;
+  const command = h.command(plan), result = h.kernel.execute(command);
+  assert.ok(result.state === "applied", JSON.stringify(result));
   const replacement = database.authority.runs.listChildren(source.runId).find(child => child.envelope.retryOf === failed.envelope.runId);
   assert.ok(replacement?.lifecycle.state === "queued");
   const commandId = database.authority.startPlans.get(plan.startPlanId)?.consumedBy?.commandId;
@@ -217,7 +218,11 @@ it("requires the recorded Start to include its newly recovered delegated member"
   const isMember = (target: CommandAuditRecord["versionChanges"][number]["target"]) => target.family === "run" && target.runId === runId;
   assert.ok(audit.result.affectedTargets.some(isMember));
   assert.ok(audit.versionChanges.some(change => isMember(change.target) && change.before === 0 && change.after === replacement.version));
-  assert.ok(audit.result.affectedTargets.some(target => target.family === "run" && target.runId === continued.envelope.runId));
+  const parent = audit.versionChanges.find(change => change.target.family === "run" && change.target.runId !== runId);
+  assert.ok(parent?.target.family === "run" && parent.before === 0);
+  const expected = policy === "manual-parent-resume" ? 2 : 1;
+  assert.equal(parent.after, expected);
+  assert.equal(database.authority.runs.get(parent.target.runId)?.version, expected);
   assert.deepEqual(createStartCommandResultQuery(database, h.descriptors, () => undefined)(commandId),
     { state: "recorded", request: audit.request, result: audit.result });
   const altered = CommandAuditRecordSchema.parse({ ...audit, result: { ...audit.result, affectedTargets: audit.result.affectedTargets.filter(target => !isMember(target)) },

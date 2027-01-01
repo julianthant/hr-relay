@@ -131,7 +131,7 @@ it("keeps native receipt statements constant across a multi-entry Start", async 
   const harness = await createHarness();
   const { database, kernel } = harness;
   const start = (entries: readonly string[]) => {
-    const request = StartCommandRequestSchema.parse(startCommand(createPlan(harness, rejectActiveDescriptor, [...entries])));
+    const request = StartCommandRequestSchema.parse(startCommand(createPlan(harness, rejectActiveDescriptor, entries)));
     const result = kernel.execute(request);
     assert.ok(result.state === "applied");
     assert.equal(result.affectedTargets.filter(target => target.family === "run").length, entries.length);
@@ -146,7 +146,9 @@ it("keeps native receipt statements constant across a multi-entry Start", async 
     assert.deepEqual(query(request.commandId), { state: "recorded", request, result });
     return prepare.mock.calls.filter(([sql]) => /FROM (?:command_audits|commands|json_each)\b/u.test(sql)).length;
   };
-  assert.equal(queryStatements(single), queryStatements(multiple));
+  const singleStatements = queryStatements(single);
+  assert.ok(singleStatements > 0);
+  assert.equal(queryStatements(multiple), singleStatements);
 });
 
 it("refuses an unrelated older run presented as a Start supersession", async () => {
@@ -182,8 +184,46 @@ it("refuses an applied Start missing its native creation receipt", async () => {
   const { database, request } = await recordedStart();
   const missing = lifecycleCommandId("operator-create", { commandId: request.commandId, entry: 0 });
   const lifecycleJournal = { ...database.authority.lifecycleJournal,
-    findAuditByCommand: (id: string) => id === missing ? undefined : database.authority.lifecycleJournal.findAuditByCommand(id) };
+    readRunReceipts: (ids: readonly string[], source?: string) =>
+      database.authority.lifecycleJournal.readRunReceipts(ids.filter(id => id !== missing), source) };
   assert.throws(() => queryWith(database, { lifecycleJournal })(request.commandId), /start-command-result-/u);
+});
+
+it("refuses a native Start creation receipt reporting terminal evidence", async () => {
+  const { database, request } = await recordedStart();
+  const lifecycleJournal = { ...database.authority.lifecycleJournal,
+    readRunReceipts: (ids: readonly string[], source?: string) => {
+      const receipts = new Map(database.authority.lifecycleJournal.readRunReceipts(ids, source));
+      const id = ids[0];
+      assert.ok(id);
+      const audit = receipts.get(id);
+      assert.ok(audit?.result.kind === "run");
+      receipts.set(id, { ...audit, result: { ...audit.result, terminal: { outcome: "superseded", endedAt: audit.completedAt } } });
+      return receipts;
+    } };
+  assert.throws(() => queryWith(database, { lifecycleJournal })(request.commandId), /start-command-result-created-run-mismatch/u);
+});
+
+it("requires the native Start supersession transition to request supersession", async () => {
+  const harness = await createHarness();
+  const { database, kernel } = harness;
+  const start = () => StartCommandRequestSchema.parse(startCommand(createPlan(harness, supersedeDescriptor, ["10800010"])));
+  const prior = singleAppliedRunId(kernel.execute(start()));
+  const request = start();
+  assert.equal(kernel.execute(request).state, "applied");
+  const id = lifecycleCommandId("operator-supersede", { commandId: request.commandId, runId: prior });
+  const lifecycleJournal = { ...database.authority.lifecycleJournal,
+    readRunReceipts: (ids: readonly string[], source?: string) => {
+      const receipts = new Map(database.authority.lifecycleJournal.readRunReceipts(ids, source));
+      const audit = receipts.get(id);
+      assert.ok(audit?.result.kind === "run" && audit.result.terminal?.outcome === "superseded");
+      const original = audit.request.fence;
+      assert.ok(original.kind === "version");
+      const renamed = { commandId: id, runId: prior, expectedVersion: original.expectedVersion, displayName: null };
+      receipts.set(id, { ...audit, request: { ...audit.request, request: renamed } });
+      return receipts;
+    } };
+  assert.throws(() => queryWith(database, { lifecycleJournal })(request.commandId), /start-command-result-supersession-mismatch/u);
 });
 
 it("keeps the exact recorded replies after supersession and deletion, without reading current runs", async () => {
