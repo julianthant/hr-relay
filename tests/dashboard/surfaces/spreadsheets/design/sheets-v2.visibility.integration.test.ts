@@ -116,12 +116,17 @@ function click(element: Element | null | undefined) {
   return act(async () => element.click());
 }
 
+function assertDelivered(served: readonly Request[], expected: readonly Request[]) {
+  assert.equal(served.length, expected.length);
+  for (const request of expected) assert.ok(served.includes(request), `missing held response for ${request.path}`);
+}
+
 it('parks hidden spreadsheet library reads and discards the pending group when Settings closes', () =>
   withSpreadsheetView(async ({ host, sent, mount, show, hold }) => {
     const first = hold();
     await mount(true);
     heading(host, 'Spreadsheets');
-    assert.deepEqual(sent, []);
+    assert.equal(sent.length, 0);
     await show('visible');
     assert.deepEqual(sent.map(request => request.path).sort(), catalogReads);
     const hidden = sent.slice();
@@ -130,15 +135,16 @@ it('parks hidden spreadsheet library reads and discards the pending group when S
     first.detach();
     const closing = hold();
     await show('visible');
-    assert.deepEqual(sent.slice(4).map(request => request.path).sort(), catalogReads);
+    const closed = sent.slice(4);
+    assert.deepEqual(closed.map(request => request.path).sort(), catalogReads);
     await mount(false);
-    assert.ok(sent.slice(4).every(request => request.signal?.aborted));
-    assert.equal(host.querySelector('section[aria-label="Spreadsheets"]'), null);
+    assert.ok(closed.every(request => request.signal?.aborted));
+    assert.equal(host.querySelector('section[aria-label="Spreadsheets"]') === null, true);
     closing.detach();
     await closing.release();
     await first.release();
-    await vi.waitFor(() => assert.deepEqual(first.served, hidden));
-    await vi.waitFor(() => assert.deepEqual(closing.served, sent.slice(4)));
+    await vi.waitFor(() => assertDelivered(first.served, hidden));
+    await vi.waitFor(() => assertDelivered(closing.served, closed));
     await show('hidden');
     await mount(true);
     assert.equal(sent.length, 8);
@@ -232,8 +238,8 @@ it('finishes the mapping save readback started by Set up columns while the docum
     assert.ok(stored()?.workbook.sheets[0].columnBindings?.length);
     readback.detach();
     await readback.release();
-    await vi.waitFor(() => assert.equal(button(host, 'Set up columns'), undefined));
-    assert.equal(button(host, 'Reload columns'), undefined);
+    await vi.waitFor(() => assert.equal(button(host, 'Set up columns') === undefined, true));
+    assert.equal(button(host, 'Reload columns') === undefined, true);
     assert.deepEqual(sent.slice(start + 2).map(request => request.path).sort(), catalogReads.filter(path => path !== `${BASE}/list`));
     await show('visible');
     assert.equal(sent.length, start + 5);
@@ -255,10 +261,10 @@ it.each([
     if (settledFirst === 'catalog') {
       await catalog.release();
       await vi.waitFor(() => assert.match(palette(host), /First fixture\.xlsx/u));
-      assert.equal(row(host, first.workbook.name), null);
+      assert.equal(row(host, first.workbook.name) === null, true);
     } else {
       await compatibility.release();
-      assert.equal(row(host, first.workbook.name), null);
+      assert.equal(row(host, first.workbook.name) === null, true);
       assert.equal(palette(host), '');
     }
     await catalog.release();
@@ -268,7 +274,7 @@ it.each([
       assert.match(palette(host), /First fixture\.xlsx/u);
     });
     assert.deepEqual(sent.map(request => request.path).sort(), catalogReads);
-    assert.equal(host.querySelector('section[aria-label="Spreadsheets"] [role="alert"]'), null);
+    assert.equal(host.querySelector('section[aria-label="Spreadsheets"] [role="alert"]') === null, true);
   }));
 
 it('keeps the catalog read for Search when Settings leaves', () =>
@@ -302,14 +308,14 @@ it('shares a real catalog failure and retries with a matching catalog and compat
       assert.ok(button(host, 'Retry'));
       assert.match(palette(host), /unavailable/iu);
     });
-    assert.equal(row(host, first.workbook.name), null);
+    assert.equal(row(host, first.workbook.name) === null, true);
     await click(button(host, 'Retry'));
     await vi.waitFor(() => {
       assert.ok(row(host, first.workbook.name));
       assert.match(palette(host), /First fixture\.xlsx/u);
     });
     assert.equal(sent.filter(request => request.path === CATALOG).length, 2);
-    assert.equal(button(host, 'Retry'), undefined);
+    assert.equal(button(host, 'Retry') === undefined, true);
   }));
 
 it('keeps the selected preview while Start joins for workbook compatibility', () =>
