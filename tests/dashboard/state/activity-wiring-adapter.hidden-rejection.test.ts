@@ -6,6 +6,7 @@ import { afterEach, beforeEach, it, vi } from "vitest";
 import { createDashboardClient } from "../../../src/dashboard/client/index.js";
 import { useActivityWiring } from "../../../src/dashboard/state/activity-wiring-adapter.js";
 import { ActivityView } from "../../../src/dashboard/surfaces/activity/activity-view.js";
+import { LocalDateSchema } from "../../../src/rules/identity/ids.js";
 import { QueueSurfaceWireSchema, type DashboardDayWire } from "../../../src/models/dashboard/projection.js";
 import { FIXTURE_DAY_WIRE, FIXTURE_IDS } from "../../support/fixtures/dashboard/fixture-day.js";
 import { clientOf, selection } from "../../support/helpers/dashboard/activity-wiring-fixtures.js";
@@ -129,7 +130,7 @@ it("does not enter Logs when a selected day arrives hidden before cleanup", asyn
     visibility.mockReturnValue("hidden");
     await act(async () => {
       assert.equal(days.mock.calls[0]?.[1]?.aborted, false);
-      first.resolve({ ...FIXTURE_DAY_WIRE, day: run.day, queueSurfaces: [row] });
+      first.resolve({ ...FIXTURE_DAY_WIRE, day: LocalDateSchema.parse(run.day), queueSurfaces: [row] });
     });
     assert.equal(vi.mocked(client.runSection).mock.calls.length, 0);
     assert.equal(vi.mocked(client.runDetail).mock.calls.length, 0);
