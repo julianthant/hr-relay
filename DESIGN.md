@@ -805,7 +805,7 @@ Built in `surfaces/spreadsheets/`, `surfaces/activity/` and `surfaces/notificati
   90ms for something leaving; `move` 220ms for a spatial change. Each is a transition, not a
   keyframe animation (`ds/theme/tokens.css`).
 - Travel is `--ds-travel-sm` (4px, a popover leaving its trigger). Never hand-pick a distance.
-- Use `useDsEnterTransition` for an arrival that has no primitive-owned open state.
+- Use CSS `@starting-style` for an arrival without an open state. Settings fades in its content and keeps the frame still.
 - `prefers-reduced-motion` and the Animations preference (`data-motion="off"`, written by
   `useHubMotion` in `ds/theme/motion.ts`) remove motion (`ds/theme/hub-theme.css`).
 
