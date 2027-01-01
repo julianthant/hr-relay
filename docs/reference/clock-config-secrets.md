@@ -1149,9 +1149,10 @@ does not compare later mutable person data with the migration snapshot.
 
 There are no relocation commands, HTTP routes, client methods, assistant actions, or Settings plans.
 
-`stopped-control-upgrade.ts` binds the stopped machine-control conversion to the held lease and
-operation. Its private inventory, browser-plan and run modules issue inventory claims, prepare
-browser custody, verify backups and publish the conversion.
+`admission.ts` opens stopped machine-control upgrades and binds the issuer that checks each
+inventory claim during browser preparation. `stopped-control-upgrade.ts` binds conversion to the held
+lease and operation. Inspection permits planning and refuses direct access to inventory claims.
+Private modules prepare browser custody, verify backups and publish the conversion.
 
 Stopped machine-control conversion verifies retained backup and receipt bytes on capture, checks their
 nanosecond metadata, membership and physical ancestry during the held operation, and fully verifies
