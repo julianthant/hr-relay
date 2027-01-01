@@ -1,3 +1,4 @@
+import { PREVIEW_CHATGPT_ACCOUNT, type ChatGptAccountPort, type ChatGptAccountSnapshot } from "../../../../src/dashboard/surfaces/settings/general/chatgpt-account-model.js";
 import type { AssistantQueries } from "../../../../src/dashboard/client/index.js";
 import type { z } from "zod";
 import { AssistantAcceptedTurnSchema, AssistantReplyPartsSchema, type AssistantFailureCode, type AssistantM1Request, type AssistantM1RespondEnvelope, type AssistantReplyPartSchema } from "../../../../src/models/dashboard/assistant.js";
@@ -26,3 +27,8 @@ export function scriptedEnvelope(input: AssistantM1Request, reply: ScriptedReply
 export function resultClient<Client extends ResultClient>(client: Client): Omit<Client, "assistantRespond"> & Pick<AssistantQueries, "assistantRespond"> {
   return { ...client, assistantRespond: async (input, signal) => scriptedEnvelope(input, await client.assistantRespond(input, signal)) };
 }
+
+const connected: ChatGptAccountSnapshot = { state: "connected", name: "Synthetic", email: "synthetic@example.com", planUsage: "enabled" };
+export const assistantConnectedAccount: ChatGptAccountPort = {
+  ...PREVIEW_CHATGPT_ACCOUNT, mode: "live", getSnapshot: () => connected,
+};
