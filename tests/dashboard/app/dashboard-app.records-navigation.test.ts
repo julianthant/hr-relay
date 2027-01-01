@@ -170,6 +170,41 @@ it("returns from an opened run to the same Records filters with a fresh first pa
   }
 });
 
+it("restores grouped Records filters and normalized newest-first order on a fresh first page after Back", async () => {
+  const { workflow, ...dates } = selection;
+  const linked = { ...dates, workflowIds: ["separations", workflow], outcomes: ["failed", "completed"], sort: "time-desc" };
+  const saved = { ...dates, workflowIds: [workflow, "separations"], outcomes: ["completed", "failed"] };
+  const dailyRecords = vi.fn(async (query: DailyRecordsQuery) => dailyRecordsFixture(query));
+  const host = document.body.appendChild(document.createElement("div"));
+  Element.prototype.scrollIntoView = () => undefined;
+  vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
+  vi.stubGlobal("ResizeObserver", MeasurementFreeResizeObserver);
+  const root = await mountRecords({ dailyRecords: linked }, { ...recordsTransport(), dailyRecords }, host);
+  try {
+    await vi.waitFor(() => expect(host.textContent).toContain("1–100 of 101"));
+    expect(dailyRecords.mock.lastCall?.[0]).toEqual(saved);
+    await clickButton(host, "Next");
+    expect(dailyRecords.mock.lastCall?.[0]).toEqual({ ...saved, offset: 100, selectionDigest: RECORD_DIGEST });
+    expect(host.textContent).toContain("101–101 of 101");
+    await openFirstRecordRun(host);
+    expect(params().get("run")).toBe(RECORD_RUN);
+    await travel(() => window.history.back());
+    await vi.waitFor(() => expect(host.textContent).toContain("1–100 of 101"));
+    expect(params().get("settings")).toBe("records");
+    expect(view()?.dailyRecords).toEqual(saved);
+    expect(dailyRecords).toHaveBeenCalledTimes(3);
+    expect(dailyRecords.mock.lastCall?.[0]).toEqual(saved);
+    expect(params().get("view")).not.toContain(RECORD_DIGEST);
+    expect(host.querySelector('[aria-label="2 workflows Workflow"]')).toBeTruthy();
+    expect(host.querySelector('[aria-label="2 results Result"]')).toBeTruthy();
+  } finally {
+    await act(async () => root.unmount());
+    host.remove();
+    vi.unstubAllGlobals();
+    window.history.replaceState(null, "", "/");
+  }
+});
+
 it.each(["spreadsheets", "records"] as const)("keeps default Records dates after opening from %s and opening a run", async opened => {
   const transport = recordsTransport();
   const dailyRecords = vi.fn(async (query: DailyRecordsQuery) => dailyRecordsFixture(query));

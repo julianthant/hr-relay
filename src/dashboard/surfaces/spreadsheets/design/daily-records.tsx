@@ -18,8 +18,9 @@ import { LoadingRegion, SkeletonText } from "../../shared/loading/loading.js";
 import { READ_ONLY_REASONS } from "../../../state/dashboard-access-model.js";
 import { canExportRecords, failureText } from "./daily-records-read.js";
 import { sortDirection, type SortColumn, useDailyRecords, useSidewaysScroll, useUnreadableRun, type DailyRecordsViewModel } from "./daily-records-model.js";
-import { chosen, exportWorkflows, workflowOptions, workflowPatch, emptyRecordsTitle, evidenceNames, exportGroups, identityExceptions, NOTHING_KEPT,
-  recordEvidence, recordTitle, isStale, RESULT_STATUS, RESULTS, recordTime, useRecordDates, withDraftDates } from "./daily-records-presentation.js";
+import { chosen, RESULTS, workflowPatch } from "./daily-records-selection.js";
+import { exportWorkflows, workflowOptions, emptyRecordsTitle, evidenceNames, exportGroups, identityExceptions,
+  recordEvidence, recordTitle, isStale, RESULT_STATUS, recordTime, useRecordDates, withDraftDates } from "./daily-records-presentation.js";
 import "../spreadsheet-library.css";
 const FAILURE_HEIGHT = "min-h-[calc(100vh-14rem)]";
 type OpenRun = (runId: string, day?: string) => void;
@@ -76,7 +77,7 @@ function RecordExport({ model }: { model: DailyRecordsViewModel }) {
   const { snapshot: { exporting, failure, loading, value }, readOnly } = model;
   const nothingKept = !loading && !failure && value?.coverage.firstDay === null;
   const unavailable = !model.query.workflow && exportWorkflows(model).length === 0;
-  const reason = nothingKept ? NOTHING_KEPT : unavailable ? loading ? "Wait for records to load" : "No records to export" : readOnly;
+  const reason = nothingKept ? emptyRecordsTitle(value, model.today) : unavailable ? loading ? "Wait for records to load" : "No records to export" : readOnly;
   const trigger = <DropdownMenuTrigger asChild><Button className="ds-menu-trigger" disabled={unavailable || exporting || readOnly !== undefined || nothingKept}
       iconAfter={exporting ? <Spinner /> : <ChevronDown aria-hidden className={dsIcon.md} />}>Export</Button></DropdownMenuTrigger>;
   return <DropdownMenu key={String(unavailable)}>
@@ -156,9 +157,8 @@ function SortHead({ column, model, ...cell }: ComponentProps<typeof TH> & { colu
   const direction = sortDirection(column, snapshot.value ? sort : undefined);
   const Arrow = direction === "ascending" ? ArrowUp : ArrowDown;
   return <TH {...cell} sort={direction}>
-    <button type="button" className={cn("ds-table-sort", dsFocus, dsMotion.fast)} aria-disabled={locked}
-      onClick={() => { if (!locked) sortBy(column); }}>{column[0]?.toUpperCase()}{column.slice(1)}
-      <Arrow aria-hidden className={cn(direction === "none" && "invisible")} />
+    <button type="button" className={cn("ds-table-sort", dsFocus, dsMotion.fast)} aria-disabled={locked} onClick={() => { if (!locked) sortBy(column); }}>{column[0]?.toUpperCase()}{column.slice(1)}
+      <Arrow aria-hidden />
     </button>
   </TH>;
 }

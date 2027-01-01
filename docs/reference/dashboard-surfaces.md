@@ -1107,7 +1107,8 @@ Records is a read-only page of its own in Settings, under Spreadsheets. `app/das
 shows the server's order and names the person on every row. The workflow and result menus stay open
 while the operator checks several values. All clears its group. Person, Workflow, Result and Time
 cycle through descending, ascending and normal order. The server orders the entire selection before
-paging. The active heading shows the direction of the served rows. An explicit descending Time arrow
+paging. Hover or keyboard focus reveals an inactive heading’s arrow. The active heading keeps its arrow visible.
+An explicit descending Time arrow
 uses the same query as normal order. Selecting one workflow hides the column and clears a workflow sort.
 One line under the toolbar
 holds the custom Start and End fields at the left and the counts at the right, so neither moves
@@ -1116,7 +1117,7 @@ five exclusive counts that add up to the record total. Rows explain restricted, 
 unverified identities, older evidence, and identified people whose labels are unavailable. Expand
 a row for its evidence, copy the run ID or open the run at the served run partition.
 
-The URL retains the page, workflow and result filters, month, dates and normalized sort for Back from the run. Records
+The URL retains the page, workflow and result filters, month, dates and normalized sort for Back from the run. Back reads the first page with a fresh digest. Records
 saves its initial dates in its own history entry, and opening Records from Settings or Search starts
 from today again. The server decides whether a date is in the future, and a refused date shows
 "Choose dates through today (Pacific)" without Retry. Today reads the later of the

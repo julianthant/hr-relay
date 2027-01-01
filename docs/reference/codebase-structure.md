@@ -549,7 +549,7 @@ catalog is fresh and reports a refusal otherwise, `sheets-v2-filter-model.ts` ow
 `sheets-v2-sentences.ts` words a failed sync and a refused change,
 and `sheets-v2-focus-model.ts` binds reads to the mounted library view and owns focus and scroll when moving between the library and a workbook.
 `daily-records.tsx` renders the Records page of Settings, which `src/dashboard/app/dashboard-takeovers.tsx` loads.
-`daily-records-selection.ts` owns the URL-bound selection, the visible search debounce and transient paging coordinates.
+`daily-records-selection.ts` owns the URL-bound selection, grouped filter values, result choices, workflow changes, the visible search debounce and transient paging coordinates.
 `daily-records-read.ts` owns cancellation and resumption of unfinished selection reads and the separate explicit export state.
 `daily-records-today.ts` owns which day Today selects and its one follow-up read.
 `daily-records-model.ts` owns the view model, sort cycle, page recovery focus and sideways-scroll check.

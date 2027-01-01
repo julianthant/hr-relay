@@ -1,5 +1,5 @@
 import { useCallback, useContext, useMemo, useRef, useState, useSyncExternalStore } from "react";
-import { DailyRecordsViewSchema, type DailyRecordsQuery } from "../../../../models/dashboard/daily-records.js";
+import { DAILY_RECORD_RESULT_LABELS, DailyRecordSchema, DailyRecordsViewSchema, type DailyRecord, type DailyRecordsQuery } from "../../../../models/dashboard/daily-records.js";
 import { PACIFIC_TIME_ZONE } from "../../../../models/dashboard/search-calendar.js";
 import { systemClock } from "../../../../rules/time/clock.js";
 import { useViewState } from "../../../app/navigation/view-route-model.js";
@@ -7,6 +7,20 @@ import { formatLocalDay } from "../../../lib/date-format.js";
 import type { DashboardClient } from "../../../client/index.js";
 import { createPause } from "../../../state/row-wait.js";
 import { ServedClockContext, useClockView } from "../../../state/served-clock.js";
+
+export const RESULTS = DailyRecordSchema.shape.outcome.options.map(value => ({ value, label: DAILY_RECORD_RESULT_LABELS[value] }));
+
+export function chosen<T>(single: T | undefined, group: T[] | undefined): T[] {
+  return group ?? (single === undefined ? [] : [single]);
+}
+
+export function workflowPatch(values: DailyRecord["workflowId"][], sort: DailyRecordsQuery["sort"]) {
+  const workflow = values.length === 1 ? values[0] : undefined;
+  return {
+    workflow, workflowIds: values.length > 1 ? values : undefined,
+    sort: workflow && sort?.startsWith("workflow-") ? undefined : sort,
+  };
+}
 
 const pacificDay = (instant: string) => formatLocalDay(instant, PACIFIC_TIME_ZONE);
 

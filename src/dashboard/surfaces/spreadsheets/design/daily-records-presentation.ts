@@ -1,5 +1,5 @@
 import type { DsStatus } from "../../../ds/ui.js";
-import { DAILY_RECORD_ACTION_LABELS, DAILY_RECORD_RESULT_LABELS, DailyRecordSchema, DailyRecordsSelectionSchema, recordIdentityLabel,
+import { DAILY_RECORD_ACTION_LABELS, DAILY_RECORD_RESULT_LABELS, DailyRecordsSelectionSchema, recordIdentityLabel,
   type DailyRecord, type DailyRecordsQuery, type DailyRecordsWire } from "../../../../models/dashboard/daily-records.js";
 import { UNAVAILABLE_WORKFLOW_LABEL } from "../../../../models/dashboard/queue-fields.js";
 import { PACIFIC_TIME_ZONE } from "../../../../models/dashboard/search-calendar.js";
@@ -7,6 +7,7 @@ import { SYSTEM_NAME } from "../../../../models/dashboard/status-vocabulary.js";
 import { recordJobLabel, type DailyRecordsViewModel } from "./daily-records-model.js";
 import { formatDay, formatDayTime, formatTime } from "../../../lib/date-format.js";
 import { customDatesProblem, shiftDay, useDateRangeChoice, type DateRange, type FinishedDates } from "../../shared/date-range-choice-model.js";
+import { chosen } from "./daily-records-selection.js";
 
 const FIRST_RECORD_DATE = "2000-01-01";
 
@@ -14,12 +15,6 @@ export const RESULT_STATUS: Readonly<Record<DailyRecord["outcome"], DsStatus>> =
   pending: "queued", completed: "verifiedDone", failed: "failed", cancelled: "cancelled", rejected: "cancelled", preview: "queued",
   "observed-existing": "verifiedDone", "verified-submission": "verifiedDone", "verified-recovery": "verifiedDone", unknown: "parked",
 });
-
-export const RESULTS = DailyRecordSchema.shape.outcome.options.map(value => ({ value, label: DAILY_RECORD_RESULT_LABELS[value] }));
-
-export function chosen<T>(single: T | undefined, group: T[] | undefined): T[] {
-  return group ?? (single === undefined ? [] : [single]);
-}
 
 export function workflowOptions({ query, metadata, listed }: DailyRecordsViewModel) {
   const options = metadata?.workflows.map(({ workflowId, label }) => ({ value: workflowId, label })) ?? [];
@@ -35,14 +30,6 @@ export function exportWorkflows({ query, snapshot }: DailyRecordsViewModel) {
   if (isStale(snapshot) || !snapshot.value) return [];
   const { workflowIds } = query;
   return snapshot.value.workflows.filter(({ workflowId }) => workflowIds?.includes(workflowId) ?? true);
-}
-
-export function workflowPatch(values: DailyRecord["workflowId"][], sort: DailyRecordsQuery["sort"]) {
-  const workflow = values.length === 1 ? values[0] : undefined;
-  return {
-    workflow, workflowIds: values.length > 1 ? values : undefined,
-    sort: workflow && sort?.startsWith("workflow-") ? undefined : sort,
-  };
 }
 
 export function isStale({ loading, failure, exportFailure }: DailyRecordsViewModel["snapshot"]): boolean {
@@ -90,10 +77,8 @@ export function withDraftDates(model: DailyRecordsViewModel, { draft, problem }:
   return { ...model, snapshot: { ...snapshot, value: undefined, loading: problem === undefined } };
 }
 
-export const NOTHING_KEPT = "No records yet";
-
 export function emptyRecordsTitle({ coverage, selection }: Pick<DailyRecordsWire, "coverage" | "selection">, today: string, search?: string): string {
-  if (coverage.firstDay === null) return NOTHING_KEPT;
+  if (coverage.firstDay === null) return "No records yet";
   if (search !== undefined) return "No records found";
   if (selection.workflow || selection.workflowIds || selection.outcome || selection.outcomes) return "No records match these filters";
   return selection.from === today && selection.to === today ? "No records today" : "No records in this period";

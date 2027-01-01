@@ -46,11 +46,13 @@ gone after a reload.
 
 Records start newest first. Select Person, Workflow, Result or Time to sort all matching records
 in descending order before paging. Select the same heading again for ascending order and a third time to restore
-newest first. The arrow shows the active direction. With one workflow selected, the Workflow
+newest first. Hover over a heading or focus it with the keyboard to see its sort arrow.
+The active arrow stays visible. With one workflow selected, the Workflow
 column is hidden and a workflow sort returns to normal. Every row names its person. Time is
 when the record started, with the date when several days are chosen. Select a row for its evidence, to open the
 run or to copy the run ID. The evidence of a Separations record names the employment record
-number and that of a Work-Study record the position number, with leading zeros; other workflows have no job. Back returns to the same Records filters, even if the Pacific date has changed. Opening
+number and that of a Work-Study record the position number, with leading zeros; other workflows have no job.
+Back returns to the first page with the same Records filters and order, even if the Pacific date has changed. Opening
 Records from Settings or Search starts from today again. An
 unreadable-run alert gives the short run ID and the workflow label when available, and Open run opens
 that run. If Records changes while you page or export, choose Refresh before trying again.

@@ -45,10 +45,24 @@ for (const width of [1024, 1440]) {
     await expect(page.getByRole("menuitem")).toHaveText(["Separations", "Work-Study"]);
     await page.keyboard.press("Escape");
     const time = page.getByRole("button", { name: "Time", exact: true });
+    const arrow = time.locator(".lucide-arrow-down");
+    await expect(arrow).toHaveCSS("opacity", "0");
+    await time.hover();
+    await expect(arrow).toBeVisible();
+    await expect(arrow).toHaveCSS("opacity", "1");
+    await page.mouse.move(1, 1);
+    await expect(arrow).toHaveCSS("opacity", "0");
+    await page.getByRole("button", { name: "Result", exact: true }).focus();
+    await page.keyboard.press("Tab");
+    await expect(time).toBeFocused();
+    await expect(arrow).toBeVisible();
+    await expect(arrow).toHaveCSS("opacity", "1");
     await time.press("Enter");
     await expect(page.getByRole("columnheader", { name: "Time" })).toHaveAttribute("aria-sort", "descending");
     await expect(time).toBeFocused();
     await expect(time.locator(".lucide-arrow-down")).toBeVisible();
+    await page.keyboard.press("Tab");
+    await expect(arrow).toHaveCSS("opacity", "1");
   });
 }
 
