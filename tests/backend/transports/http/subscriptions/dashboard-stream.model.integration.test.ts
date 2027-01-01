@@ -83,7 +83,6 @@ it("holds a rebuild until live, resets the generation and fails pending demand o
     for (const listener of listeners) listener(frame);
   };
   const live: ModelFrame = { state: "live", seq: 0, acknowledged: 0, views: [], removed: [] };
-  emit(live);
   const hub = createDashboardStreamHub({ projection: world.projection, backfillGaps: { detected: () => assert.fail("unexpected gap") },
     modelStream: {
       model: readModel,
@@ -94,6 +93,14 @@ it("holds a rebuild until live, resets the generation and fails pending demand o
     },
   });
   try {
+    const startup = await hub.connect({ day: DAY });
+    assert.deepEqual(startup.initial.map(envelope => envelope.type), ["hello"]);
+    const starting = startup.next();
+    emit(live);
+    const startupReset = await starting;
+    assert.ok(startupReset?.type === "reset-required" && startupReset.reason === "generation-changed");
+    startup.close();
+
     const connection = await hub.connect({ day: DAY });
     const day = world.projection.buildLaneDay(DAY);
     const position = day.f.position;
