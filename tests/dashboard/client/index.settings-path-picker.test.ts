@@ -79,15 +79,15 @@ it.each(["selected", "unavailable", "rejected"])("ignores a detached %s reply af
   assert.ok(reopened instanceof HTMLButtonElement);
   await act(async () => reopened.click());
   await act(async () => {
-    if (outcome === "rejected") replies[0]!.reject(new Error("picker failed"));
-    else replies[0]!.resolve(outcome === "selected"
+    if (outcome === "rejected") replies[0].reject(new Error("picker failed"));
+    else replies[0].resolve(outcome === "selected"
       ? { state: "selected", field: "paths.i9CheckTrackerPath", path: "/tmp/late.json" }
       : { state: "unavailable", field: "paths.i9CheckTrackerPath", reason: "dialog-failed" });
   });
   assert.deepEqual(selected, []);
-  assert.equal(surface.querySelector('[role="alert"]'), null);
+  assert.ok(surface.querySelector('[role="alert"]') === null);
   assert.equal(reopened.disabled, true);
-  await act(async () => replies[1]!.resolve({ state: "selected", field: "paths.i9CheckTrackerPath", path: "/tmp/current.json" }));
+  await act(async () => replies[1].resolve({ state: "selected", field: "paths.i9CheckTrackerPath", path: "/tmp/current.json" }));
   assert.deepEqual(selected, ["/tmp/current.json"]);
   assert.equal(reopened.disabled, false);
 });
@@ -95,21 +95,21 @@ it.each(["selected", "unavailable", "rejected"])("ignores a detached %s reply af
 it("releases the same control on scope change and keeps a newer pick busy after a stale rejection", async () => {
   const { surface, render, replies, selected, button } = await pendingPicker();
   await render(1);
-  assert.equal(surface.querySelector("button"), button);
+  assert.ok(surface.querySelector("button") === button);
   assert.equal(button.disabled, false);
   await act(async () => button.click());
-  await act(async () => replies[0]!.reject(new Error("old scope")));
+  await act(async () => replies[0].reject(new Error("old scope")));
   assert.equal(button.disabled, true);
-  assert.equal(surface.querySelector('[role="alert"]'), null);
-  await act(async () => replies[1]!.resolve({ state: "cancelled", field: "paths.i9CheckTrackerPath" }));
+  assert.ok(surface.querySelector('[role="alert"]') === null);
+  await act(async () => replies[1].resolve({ state: "cancelled", field: "paths.i9CheckTrackerPath" }));
   assert.equal(button.disabled, false);
   assert.deepEqual(selected, []);
-  assert.equal(surface.querySelector('[role="alert"]'), null);
+  assert.ok(surface.querySelector('[role="alert"]') === null);
 });
 
 it("shows the picker failure when the current request aborts without a cancellation reply", async () => {
   const { surface, replies, selected, button } = await pendingPicker();
-  await act(async () => replies[0]!.reject(new DOMException("Cancelled", "AbortError")));
+  await act(async () => replies[0].reject(new DOMException("Cancelled", "AbortError")));
   assert.equal(button.disabled, false);
   assert.deepEqual(selected, []);
   assert.equal(surface.querySelector('[role="alert"]')?.textContent, formatErrorCatalogFailure(createErrorCatalogFailure("SETTINGS_PATH_PICKER_FAILED", {})).text);
