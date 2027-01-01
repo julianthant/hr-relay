@@ -413,6 +413,8 @@ position and every typed or chosen value. A run whose last two reads failed show
 also from another day, until a read works. Search and log exports are off while it is covered. An unconfirmed answer keeps its row.
 Note searches stop while Logs is covered, while Data shows and while the window is hidden. When Logs shows again, a stopped search runs once for the current text.
 A completed search keeps its matches and position until the text or the notes change. A failed search runs again when the cover lifts or Logs opens again from Data.
+The failed-refresh cover also suspends unfinished screenshot previews in Data and Logs. Loaded previews stay in place.
+When the cover lifts, the visible view reads its current previews. An already open capture viewer remains usable.
 When no read has succeeded, the first failure shows the same words in the same place.
 
 `LogFeed` displays steps and chronological `fields`, `click`, `note`, and `decision` entries.
@@ -1392,6 +1394,12 @@ view-model inputs, ports, hooks, and callbacks while keeping the rendered mock c
 Logs keep a cancelled run’s save question. Shared
 [design rules](../../DESIGN.md) and [state gallery](../../src/dashboard/MOCKS.md)
 own composition and visual checks.
+
+The [separations dry-run screen journey](../../tests/dashboard/surfaces/run-detail/logs/log-sample.dry-run.integration.test.ts)
+uses authenticated rename receipts and matching Run Detail revisions to drive two failed Logs
+refreshes and recovery. The retained Timekeeper binding keeps the rename out of Queue and Run
+Detail titles. The journey checks that the cover aborts pending captures, recovery loads the current
+previews in the visible Data or Logs view, and closing Run Detail releases the recovered capture.
 
 Command results remain `applied`, `already-applied`, `confirmation-required`, `conflict`, or `rejected`
 through the shared settlement owner. Post-dispatch transport failure is unknown. Loading, empty,
