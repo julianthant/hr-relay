@@ -34,24 +34,28 @@ const identityLabels = ["Employee First Name", "Employee Last Name", "UCPath Emp
 async function readIdentity(assertCurrent: () => void, page: Page, recordId: string) {
   assertDocumentRecord(assertCurrent, page, recordId);
   const fields = await page.locator("th, td").evaluateAll((cells, labels) => {
-    const normalize = (text: string) => text.trim().replace(/\s*:$/u, "").toLowerCase();
-    const displayed = (cell: Element) => {
-      if (!(cell instanceof HTMLElement) || cell.isContentEditable) return undefined;
-      const visible = { visibilityProperty: true, opacityProperty: true };
-      if (!cell.checkVisibility(visible)) return undefined;
-      for (const child of Array.from(cell.querySelectorAll("*"))) {
-        if (!child.matches("span, a, b, strong, em, i, label") || child.matches("[role], [contenteditable]") || !child.checkVisibility(visible)) return undefined;
-      }
-      const text = cell.innerText.trim();
-      return text === cell.textContent?.trim() ? text : undefined;
+    const field = {
+      normalize(text: string) {
+        return text.trim().replace(/\s*:$/u, "").toLowerCase();
+      },
+      displayed(cell: Element) {
+        if (!(cell instanceof HTMLElement) || cell.isContentEditable) return undefined;
+        const visible = { visibilityProperty: true, opacityProperty: true };
+        if (!cell.checkVisibility(visible)) return undefined;
+        for (const child of Array.from(cell.querySelectorAll("*"))) {
+          if (!child.matches("span, a, b, strong, em, i, label") || child.matches("[role], [contenteditable]") || !child.checkVisibility(visible)) return undefined;
+        }
+        const text = cell.innerText.trim();
+        return text === cell.textContent?.trim() ? text : undefined;
+      },
     };
     return labels.map(label => {
-      const key = normalize(label);
-      const matches = cells.filter(cell => normalize(cell.textContent ?? "") === key
-        || cell instanceof HTMLElement && normalize(cell.innerText) === key);
+      const key = field.normalize(label);
+      const matches = cells.filter(cell => field.normalize(cell.textContent ?? "") === key
+        || cell instanceof HTMLElement && field.normalize(cell.innerText) === key);
       const heading = matches[0], value = heading?.nextElementSibling;
-      if (matches.length !== 1 || !heading || value?.tagName !== "TD" || normalize(displayed(heading) ?? "") !== key) return undefined;
-      const text = displayed(value);
+      if (matches.length !== 1 || !heading || value?.tagName !== "TD" || field.normalize(field.displayed(heading) ?? "") !== key) return undefined;
+      const text = field.displayed(value);
       return text === "" ? null : text;
     });
   }, identityLabels);
