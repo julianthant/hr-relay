@@ -125,6 +125,22 @@ it("Queue Rerun opens the rerun values for the row and sends no command", async 
   assert.equal(f.sent.length, 0);
 });
 
+it("Queue retries the exact run whose worker never started without opening Rerun", async () => {
+  const title = "EID 10555001";
+  const day = DashboardDayWireSchema.parse({ ...FIXTURE_DAY_WIRE, queueSurfaces: FIXTURE_DAY_WIRE.queueSurfaces.map(row =>
+    row.title !== title ? row : { ...row, status: "interrupted", failedLaunch: true, cardLine: "The worker could not start", actions: [{
+      key: "retry-launch", label: "Retry", kind: "command", command: "retry",
+      expectedVersion: row.rowRevision, intent: "primary", icon: "retry", placement: ["footer", "menu"],
+    }] }) });
+  const { sent, reruns } = await mountApp(`/?day=${day.day}`, MOCK_WORKFLOW_COMPOSITION, false, { day });
+  const { element, row } = rowOf(title);
+  assert.match(element.textContent ?? "", /The worker could not start/u);
+  await click(button(element, "Retry"));
+  assert.equal(sent.length, 1);
+  assertRunCommand(sent[0], "retry", row, "queue");
+  assert.equal(reruns.length, 0);
+});
+
 it("Queue group Retry sends one retry for each served failed member", async () => {
   const title = "Separation audit — August";
   const group = FIXTURE_DAY_WIRE.queueSurfaces.find(row => row.title === title);
