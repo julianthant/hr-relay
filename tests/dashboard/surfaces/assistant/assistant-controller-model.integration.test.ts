@@ -230,7 +230,11 @@ function delayedAccount(nowMs: () => number) {
   const port = createServedChatGptAccountPort({ chatGptAccount: async () => stored, checkChatGptAccount: () => { const check = Promise.withResolvers<Status>(); checks.push(check); return check.promise; },
     startChatGptSignIn: refused, completeChatGptSignIn: refused, cancelChatGptSignIn: refused, signOutChatGpt: refused, testChatGptOcr: refused }, { nowMs });
   const settle = () => act(async () => { await vi.advanceTimersByTimeAsync(0); });
-  const resolveStatus = async (index: number, status: Status) => { stored = status; checks[index].resolve(stored); await settle(); };
+  const resolveStatus = async (index: number, status: Status) => {
+    stored = status;
+    checks[index].resolve(stored);
+    await settle();
+  };
   return { port, checks, settle, resolveStatus, resolve: (index: number, value: unknown) => resolveStatus(index, chatGptStatusFixture(value)) };
 }
 it('holds composing through the expiry check and shows only the accepted account model list', async () => {
@@ -338,7 +342,10 @@ it.each(['CHATGPT_USAGE_UNAVAILABLE', 'CHATGPT_AUTH_UNAVAILABLE'] as const)('hol
     await account.settle();
     assert.equal(account.checks.length, 3);
     assert.equal(current.canCompose, false);
-    await act(async () => { current.onAction({ type: 'edit', value: 'Held while expired' }); current.onAction({ type: 'send' }); });
+    await act(async () => {
+      current.onAction({ type: 'edit', value: 'Held while expired' });
+      current.onAction({ type: 'send' });
+    });
     assert.equal(requests, 1);
     const recovery = chatGptStatusFixture({ state: 'unavailable', code: recoveryCode, message: ERROR_CATALOG[recoveryCode].text });
     await account.resolveStatus(2, ChatGptAccountStatusSchema.parse({ ...recovery,
@@ -359,7 +366,10 @@ it.each(['CHATGPT_USAGE_UNAVAILABLE', 'CHATGPT_AUTH_UNAVAILABLE'] as const)('hol
     assert.equal(current.canCompose, true);
     assert.equal(current.state.draft, 'Held while expired');
     assert.equal(requests, 1);
-  } finally { account.port.dispose(); vi.useRealTimers(); }
+  } finally {
+    account.port.dispose();
+    vi.useRealTimers();
+  }
 });
 it('holds composing through a Retry check and offers Retry again when that check fails', async () => {
   vi.useFakeTimers();
