@@ -11,7 +11,7 @@ import { DashboardClientProvider } from "../../../../src/dashboard/state/client-
 import { AssistantLauncher } from "../../../../src/dashboard/surfaces/shell/assistant-launcher.js";
 import { assistantNeeds, assistantOpen } from "../../../../src/dashboard/surfaces/shell/assistant-launcher-model.js";
 import { HubShell } from "../../../../src/dashboard/surfaces/shell/hub-shell.js";
-import { ASSISTANT_DEFAULT_EFFORT, ASSISTANT_DEFAULT_MODEL, ASSISTANT_FAILURES, AssistantHistoryOperationSchema } from "../../../../src/models/dashboard/assistant.js";
+import { ASSISTANT_DEFAULT_EFFORT, ASSISTANT_DEFAULT_MODEL, ASSISTANT_FAILURES, AssistantHistoryOperationSchema, AssistantRunWatchEventSchema } from "../../../../src/models/dashboard/assistant.js";
 import { assistantHistoryServer } from "../../../support/helpers/dashboard/assistant-history-server.js";
 import { createFixtureBff } from "../../../support/helpers/dashboard/fixture-bff.js";
 import { commandBindingFixture } from "../../../support/helpers/dashboard/run-wiring-logs-harness.js";
@@ -305,8 +305,8 @@ it("keeps the prior chat when another selection is served during transcript read
     const assistantHistory = client.assistantHistory.bind(client), conversation = client.assistantConversation.bind(client);
     const revision = (await conversation(CHAT)).revision, before = await conversation(OTHER);
     const writes = view.server.writes.length;
-    const staleNotice = { id: randomUUID(), conversationId: OTHER, state: "finished", at: view.server.now(), title: "Selection snapshot notice",
-      target: { kind: "run", runId: randomUUID(), day: "2026-11-30", section: "logs" } } as const;
+    const staleNotice = AssistantRunWatchEventSchema.parse({ id: randomUUID(), conversationId: OTHER, state: "finished", at: view.server.now(), title: "Selection snapshot notice",
+      target: { kind: "run", runId: randomUUID(), day: "2026-11-30", section: "logs" } });
     const listRead = vi.spyOn(client, "assistantHistory").mockImplementationOnce(async () => {
       const list = await assistantHistory();
       expect(list.selectedId).toBe(OTHER);
