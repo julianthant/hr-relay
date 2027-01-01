@@ -80,19 +80,36 @@ function useChatReads(controller: Controller, chatId: string, served: Readonly<{
   useEffect(() => reads ? start(open, rows) : undefined, [start, reads, open, rows]);
 }
 
-function useModelCatalog(client: AssistantQueries, readModels: boolean, accountAvailable: boolean, { accountBinding, checking }: AccountAccess) {
-  const [catalog, setCatalog] = useState<{ account: typeof accountBinding; models: AssistantModelCatalog['models'] }>();
-  const models = !checking && catalog?.account === accountBinding ? catalog?.models : undefined;
+function useModelCatalog(client: AssistantQueries, open: boolean, available: boolean, { accountBinding, checking }: AccountAccess) {
+  const selection = useMemo(() => ({ client, accountBinding, available, loaded: false }), [client, accountBinding, available]);
+  const [catalog, setCatalog] = useState<{ selection: typeof selection; models: AssistantModelCatalog['models'] }>();
   useEffect(() => {
-    if (!readModels || !accountAvailable || client.assistantModels === undefined) return;
-    const request = new AbortController();
-    const publish = (next: typeof catalog) => {
-      if (!request.signal.aborted) setCatalog(next);
+    const read = selection.client.assistantModels;
+    if (!open || !selection.available || selection.loaded || read === undefined) return;
+    let request: AbortController | undefined;
+    const followVisibility = () => {
+      if (document.visibilityState === 'hidden') {
+        request?.abort();
+        request = undefined;
+        return;
+      }
+      if (request !== undefined || selection.loaded) return;
+      const current = new AbortController();
+      request = current;
+      void read.call(selection.client, current.signal).then(({ models }) => {
+        if (current.signal.aborted) return;
+        selection.loaded = true;
+        setCatalog({ selection, models });
+      }, () => undefined);
     };
-    client.assistantModels(request.signal).then(({ models }) => publish({ account: accountBinding, models }), () => publish(undefined));
-    return () => request.abort();
-  }, [readModels, accountAvailable, accountBinding, client]);
-  return models;
+    document.addEventListener('visibilitychange', followVisibility);
+    followVisibility();
+    return () => {
+      document.removeEventListener('visibilitychange', followVisibility);
+      request?.abort();
+    };
+  }, [open, selection]);
+  return !checking && catalog?.selection === selection ? catalog.models : undefined;
 }
 
 function hasServedQueue(client: AssistantQueries, state: ReturnType<Controller["snapshot"]>, writable: boolean): boolean {
@@ -106,7 +123,7 @@ const opensChat = ({ readModels = true, panelOpen = true }: AssistantControllerO
 const servedRows = (commands: DashboardCommandBinding | undefined) => commands?.authority.dayState.rows;
 
 export function useAssistantController(client: AssistantQueries, authority: unknown, options: AssistantControllerOptions = {}) {
-  const { subjectRef, view, runLabel, shellMounted = true, chatId = "default", commands, history, preferenceChanged, readModels = true, toast, onNavigation } = options;
+  const { subjectRef, view, runLabel, shellMounted = true, chatId = "default", commands, history, preferenceChanged, toast, onNavigation } = options;
   const access = useAccountAccess();
   const { accountBinding, accountPort, readOnlyReason } = access;
   const writable = readOnlyReason === undefined;
@@ -121,14 +138,15 @@ export function useAssistantController(client: AssistantQueries, authority: unkn
   const { controller, controllers, servedClient } = useChatController(client, history, chatId);
   useControllerBinding(controller, controllers, binding, accountPort);
   useControllerLifecycle(controller, controllers, liveHistory, writable);
-  useListReads(liveHistory, toast, opensChat(options), servedRows(commands));
+  const open = opensChat(options);
+  useListReads(liveHistory, toast, open, servedRows(commands));
   const state = useSyncExternalStore(controller.subscribe, controller.snapshot);
   const servedQueue = hasServedQueue(client, state, writable);
   useChatReads(controller, chatId, { history: liveHistory, reads: servedQueue && liveHistory !== undefined && client.assistantConversation !== undefined,
-    open: opensChat(options), rows: servedRows(commands) });
+    open, rows: servedRows(commands) });
   const queue: Omit<ReturnType<typeof createTurnQueue>, 'refreshQueue' | 'followQueue'> | undefined = servedQueue ? controller : undefined;
   const account = accountPresentation(access);
-  const models = useModelCatalog(servedClient, readModels, account.accountAvailable, access);
+  const models = useModelCatalog(servedClient, open, account.accountAvailable, access);
   return {
     state, currentOrigin, canCompose: account.accountAvailable, models, authorityKey, ...controllerActions(controller, access),
     forgetSession: (id: string) => {
