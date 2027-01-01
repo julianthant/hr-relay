@@ -1,8 +1,9 @@
 import { useCallback, useMemo, useState, useSyncExternalStore } from "react";
+import { systemClock } from "../../rules/time/clock.js";
 import type { DashboardClient } from "../client/index.js";
 import type { ActivityDateRange } from "../surfaces/activity/activity-model.js";
 import { dashboardVisible, subscribeDashboardVisibility } from "./served-clock.js";
-import { subscribeRunData } from "./run-data-changes.js";
+import { keptActivityRanges, subscribeRunData } from "./run-data-changes.js";
 import { useSettingsRead, type RetainedRead, type SettingsReadInvalidation } from "./settings-read-model.js";
 import type { ActivityRange } from "./activity-wiring-adapter.js";
 import type { ActivityPopulationSelection } from "../../models/dashboard/activity.js";
@@ -44,6 +45,30 @@ export function useActivityRead<Value>(client: ActivityClient | undefined, name:
   const resource = useSettingsRead<Value>(client ?? unavailableActivityClient, name, { invalidation });
   return { resource, read: useSyncExternalStore(resource.subscribe, resource.snapshot, resource.snapshot), reset: resource.stale() };
 }
+type KeptPopulation = NonNullable<ReturnType<typeof keptActivityRanges.get>>["value"];
+export function freshPopulation(kept: KeptPopulation | undefined, version: number): kept is KeptPopulation {
+  return kept !== undefined && kept.readVersion === version && systemClock.monotonicMs() - kept.readAt < kept.lifetimeMs;
+}
+
+type PopulationRequest = ActivityDateRange & { enabled: boolean; client: ActivityClient | undefined };
+
+export function usePopulationRead(request: PopulationRequest, owner: readonly unknown[]) {
+  const { client, enabled, from, to } = request;
+  const rangeKey = key(request);
+  const { resource, read, reset } = useActivityRead<ActivityPopulationSelection>(client, "activity:" + rangeKey, "retain-deferred");
+  const { revision, stale } = useMemo(() => {
+    const kept = enabled && client ? keptActivityRanges.get(client, owner, rangeKey)?.value : undefined;
+    const revision = kept?.revision ?? { from, to, version: 0 };
+    const retained = resource.snapshot();
+    const ready = freshPopulation(kept, revision.version) && kept.selection === retained.value;
+    return { revision, stale: ready ? undefined : retained };
+  }, [client, enabled, owner, rangeKey, from, to, resource]);
+  const withheld = stale?.value && (stale === read || read.state !== "loaded" && read.value === stale.value);
+  const base = withheld && read.state !== "failed"
+    ? { state: "loading" as const, value: undefined, refusal: read.state === "loading" ? read.refusal : undefined } : read;
+  return { resource, base, reset, rangeKey, revision, selection: enabled && !withheld ? read.value : undefined };
+}
+
 function isRefused(read: RetainedRead<unknown>) {
   return read.state === "failed" || read.state === "loading" && !!read.refusal;
 }

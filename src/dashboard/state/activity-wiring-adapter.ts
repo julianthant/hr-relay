@@ -8,7 +8,7 @@ import type { ActivityBrowse, ActivityDrilldownData } from "../surfaces/activity
 import type { ActivityDateRange } from "../surfaces/activity/activity-model.js";
 import { activityFailureText, browseFailure, projectActivityBrowse, refused } from "./activity-browse.js";
 import { rememberRefusal, retainedBrowse, sameBrowseSelection, type BrowseRequest, type SettledBrowse } from "./activity-browse-view-model.js";
-import { useActivityRead, useSlots, useAssistantUsage, useReportData, type Slot, type ActivityClient, type PeriodRequest } from "./activity-periods.js";
+import { freshPopulation, usePopulationRead, useActivityRead, useSlots, useAssistantUsage, useReportData, type Slot, type ActivityClient, type PeriodRequest } from "./activity-periods.js";
 import { systemClock } from "../../rules/time/clock.js";
 import { useDashboardCommandBinding } from "./client-context-model.js";
 import { dashboardVisible, subscribeDashboardVisibility } from "./served-clock.js";
@@ -25,15 +25,9 @@ function useActivityOwner(client: ActivityClient | undefined) {
 function useActivityRange(client: ActivityClient | undefined, range: Slot) {
   const { enabled, attempt } = range;
   const request = useMemo(() => ({ client, from: range.from, to: range.to, enabled }), [client, range.from, range.to, enabled]);
-  const { resource, read: base, reset } = useActivityRead<ActivityPopulationSelection>(client, `activity:${range.from}:${range.to}`, "retain-deferred");
-  const selection = enabled ? base.value : undefined;
   const activeClient = enabled ? client : undefined;
   const owner = useActivityOwner(client);
-  const rangeKey = `${range.from}:${range.to}`;
-  const revision = useMemo(() => {
-    const kept = activeClient === undefined ? undefined : keptActivityRanges.get(activeClient, owner, rangeKey);
-    return kept?.value.revision ?? { from: request.from, to: request.to, version: 0 };
-  }, [activeClient, owner, rangeKey, request]);
+  const { resource, base, reset, rangeKey, revision, selection } = usePopulationRead(request, owner);
   const subscribe = useCallback((listener: () => void) => activeClient === undefined ? () => undefined : subscribeRunData(activeClient, revision, () => {
     resource.invalidate();
     listener();
@@ -44,8 +38,10 @@ function useActivityRange(client: ActivityClient | undefined, range: Slot) {
   useEffect(() => {
     if (activeClient === undefined) return;
     const kept = keptActivityRanges.get(activeClient, owner, rangeKey)?.value;
-    if (kept !== undefined && resource.snapshot().value !== kept.selection) resource.accept(kept.selection);
-    if (kept !== undefined && kept.readVersion === version && systemClock.monotonicMs() - kept.readAt < kept.lifetimeMs) return;
+    if (freshPopulation(kept, version)) {
+      if (resource.snapshot().value !== kept.selection) resource.accept(kept.selection);
+      return;
+    }
     const state = resource.snapshot().state;
     if (state === "loaded" || state === "failed") return resource.invalidate();
     if (!shown) return;

@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 import assert from "node:assert/strict";
-import { act, createElement, useState } from "react";
+import { act, createElement, Profiler, useState } from "react";
 import { afterEach, it, vi } from "vitest";
 import { DateCheckNotice } from "../../../../src/dashboard/app/connection-notices.js";
 import { ViewNavigationContext, type ViewNavigation, type ViewRoute } from "../../../../src/dashboard/app/navigation/view-route-model.js";
@@ -224,7 +224,7 @@ it.each(["pending", "failed"] as const)("holds only the default dates while the 
   }
 }, 180_000);
 
-async function routedAnalytics(view: ViewRoute, refuseMonth = false, initialCheck?: "pending" | "failed") {
+async function routedAnalytics(view: ViewRoute, refuseMonth = false, initialCheck?: "pending" | "failed", pending?: Promise<void>) {
   const relay = await world.open(undefined, "2026-03-10T06:59:00.000Z");
   const reads: string[] = [];
   const client = createDashboardClient({ baseUrl: relay.origin, fetchImpl: async (url, init) => {
@@ -232,6 +232,7 @@ async function routedAnalytics(view: ViewRoute, refuseMonth = false, initialChec
     if (pathname.startsWith("/api/v1/reports/activity")) {
       const from = searchParams.get("from");
       reads.push([pathname.split("/").at(-1), from, searchParams.get("to")].join(" "));
+      if (pending && reads.length > 1) await pending;
       if (refuseMonth && from === "2026-02-08") {
         refuseMonth = false;
         return Response.json({}, { status: 503 });
@@ -257,7 +258,8 @@ async function routedAnalytics(view: ViewRoute, refuseMonth = false, initialChec
       },
     }));
   }
-  const mount = () => screen.mountSurface(client, createElement(TooltipProvider, null, createElement(Page)));
+  const mount = (onRender: () => void = () => undefined) => screen.mountSurface(client,
+    createElement(Profiler, { id: "Analytics", onRender }, createElement(TooltipProvider, null, createElement(Page))));
   await mount();
   return { relay, reads, client, mount };
 }
@@ -376,6 +378,34 @@ it("retries a distinct Assistant summary without reading either population again
     assert.deepEqual(reads, [summary, summary, weekRead, summary]);
     assert.equal(relay.stored.writeIntents(), 0);
   } finally {
+    await screen.dispose();
+  }
+}, 180_000);
+
+it("withholds the shared week on the first commit after runs change while Analytics is closed", async () => {
+  const release = Promise.withResolvers<void>();
+  try {
+    const { relay, reads, client, mount } = await routedAnalytics({}, false, undefined, release.promise);
+    await relay.waitFor(() => section("Assistant").textContent?.includes("No assistant use") || undefined, "initial week");
+    await screen.dispose();
+    await act(async () => changeRunData(client, "2026-03-09"));
+    const frames: string[] = [];
+    let pending = true;
+    await mount(() => {
+      if (!pending) return;
+      frames.push(document.body.textContent ?? "");
+      assert.ok(!buttonsIn(document).some(button => button.textContent === "Export" && button.getAttribute("aria-disabled") === null));
+    });
+    await relay.waitFor(() => reads.length === 2 || undefined, "shared refresh");
+    assert.ok(frames.length);
+    for (const frame of frames) assert.doesNotMatch(frame, /No runs in this period|No finished runs|No assistant use/u);
+    pending = false;
+    release.resolve();
+    await relay.waitFor(() => section("Assistant").textContent?.includes("No assistant use") || undefined, "fresh week");
+    assert.deepEqual(reads, [weekRead, weekRead]);
+    assert.equal(relay.stored.writeIntents(), 0);
+  } finally {
+    release.resolve();
     await screen.dispose();
   }
 }, 180_000);
