@@ -4,6 +4,7 @@ import { act } from "react";
 import { afterEach, describe, it, vi } from "vitest";
 import * as resourceClient from "../../../../../src/dashboard/client/resource-client.js";
 import { DashboardStreamEnvelopeSchema } from "../../../../../src/models/dashboard/subscription.js";
+import { ERROR_CATALOG } from "../../../../../src/models/failures/error-catalog.js";
 import { createRunJourneyWorld } from "../../../../support/helpers/dashboard/run-journey-world.js";
 import { personLookupDescriptor, separationsDescriptor } from "../../../../support/helpers/registered-workflows.js";
 import { EXECUTOR_EID } from "../../../../support/helpers/executor-sessions.js";
@@ -52,7 +53,7 @@ function refusePanelRefreshes(runId: string) {
       if (row.model !== "run-panel" || row.key !== runId || row.value.state !== "available") return row;
       refusals++;
       return { ...row, value: { state: "refused", error: { state: "error", code: "DASHBOARD_READ_FAILED",
-        message: "Synthetic panel read refusal", retryable: true } } };
+        message: ERROR_CATALOG.DASHBOARD_READ_FAILED.text, retryable: true } } };
     });
     lines[index] = `data: ${JSON.stringify(DashboardStreamEnvelopeSchema.parse({ ...envelope, rows }))}`;
     return lines.join("\n");
