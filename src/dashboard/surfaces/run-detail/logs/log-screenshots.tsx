@@ -6,24 +6,10 @@ import { useAuthenticatedImage } from "../../shared/authenticated-image.js";
 import { DASHBOARD_LOGS_REGION_ID } from "../../settings/settings-model.js";
 import type { LogScreenshot } from "./log-feed-model.js";
 import { captureGeometry, captureKindLabel, captureLoadProblem, captureSourceDimensions, FULL_FORM_HINT } from "./log-screenshots-model.js";
-import { canTakeFocus, CapturePreviewsWithheldContext, CaptureReadsSuspendedContext, useCaptureViewer, useNearView, type CaptureViewer } from "./log-capture-viewer-model.js";
+import { canTakeFocus, CapturePreviewsWithheldContext, CaptureReadsSuspendedContext, useCaptureImage, useCaptureViewer, useNearView, type CaptureViewer } from "./log-capture-viewer-model.js";
 import "./log-presentation.css";
 
-const LOAD_FAILED = "Could not load screenshot";
 const FOCUS_HOMES = [':is([aria-label="Run logs"], [aria-label="Run data"])[role="region"]', `#${DASHBOARD_LOGS_REGION_ID}`];
-
-function useCaptureImage(screenshot: LogScreenshot, near = true, withheld = false) {
-  const [problem, setProblem] = useState<string>();
-  const [attempt, setAttempt] = useState(0);
-  const suspended = useContext(CaptureReadsSuspendedContext);
-  const image = useAuthenticatedImage(near ? screenshot.src : undefined, attempt, withheld || suspended);
-  const failure = problem ?? (image.failed ? LOAD_FAILED : undefined);
-  const retry = () => {
-    setProblem(undefined);
-    setAttempt(value => value + 1);
-  };
-  return { failure, retry, attempt, src: image.src, fail: setProblem };
-}
 
 type CaptureImageProps = Readonly<{
   screenshot: LogScreenshot; image: ReturnType<typeof useCaptureImage>; className?: string; style?: CSSProperties; viewer?: boolean;
@@ -38,13 +24,13 @@ function CaptureImage({ screenshot, image, className, style, viewer = false }: C
   if (image.src === undefined) return <div role="status" aria-label="Loading screenshot" className={className} style={{ ...style, aspectRatio: `${screenshot.width} / ${screenshot.height}` }} />;
   const loaded = image.src;
   return <img key={attempt} src={loaded} alt={screenshot.alt} width={screenshot.width} height={screenshot.height} loading={viewer ? "eager" : "lazy"}
-    className={className} style={style} onError={() => fail(LOAD_FAILED)} onLoad={event => {
+    className={className} style={style} onError={() => fail()} onLoad={event => {
       const element = event.currentTarget;
       void captureSourceDimensions(loaded).then(actual => {
         if (!element.isConnected) return;
         const failure = captureLoadProblem(screenshot, actual);
         if (failure) fail(failure);
-      }, () => { if (element.isConnected) fail(LOAD_FAILED); });
+      }, () => { if (element.isConnected) fail(); });
     }} />;
 }
 function CaptureThumb({ src }: { src: string }) {
