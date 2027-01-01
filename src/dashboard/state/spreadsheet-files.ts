@@ -11,6 +11,13 @@ async function requestList(library: SpreadsheetLibrary, signal?: AbortSignal): P
   try {
     const records = await (signal ? client.workbookList(signal) : client.workbookList());
     if (signal?.aborted || request !== library.listing) return;
+    const summaries = new Map(records.map(record => [record.libraryId, record]));
+    for (const { opened } of drafts.values()) {
+      if (!opened) continue;
+      const record = summaries.get(opened.libraryId);
+      if (record?.createdAt === opened.createdAt && record.version === opened.version && record.savedAt === opened.savedAt) library.staleMappings.delete(opened);
+      else library.staleMappings.add(opened);
+    }
     const files = records.map(record => {
       const key = draftKey(library, record.libraryId), draft = drafts.get(key);
       return draft ? draftRow(library, key, draft) : withOrigin(library, summaryRow(key, record), record.libraryId);

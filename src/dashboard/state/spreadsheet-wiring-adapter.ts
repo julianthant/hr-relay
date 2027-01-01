@@ -15,6 +15,18 @@ export type { LibraryChangeResult } from './spreadsheet-changes.js';
 type CloneRequest = Parameters<WorkbookLibraryQueries['workbookClone']>[1];
 type SharePointImport = Extract<Parameters<WorkbookLibraryQueries['workbookImport']>[0], { source: 'sharepoint' }>;
 
+async function mappingReady(library: SpreadsheetLibrary, id: string, canEdit: () => boolean) {
+  const key = draftKey(library, id), draft = library.drafts.get(key);
+  const { readAuthority, listing } = library;
+  const pending = library.pendingList;
+  if (pending && draft?.phase !== 'unconfirmed') await pending.result;
+  return () => {
+    if (!canEdit() || library.readAuthority !== readAuthority || draftKey(library, id) !== key || library.drafts.get(key) !== draft || !draft?.opened) return false;
+    if (draft.phase === 'unconfirmed') return true;
+    return library.readReady && library.listing === listing && library.listSettled === listing && !library.snapshot.error && !library.staleMappings.has(draft.opened);
+  };
+}
+
 function libraryReads(library: SpreadsheetLibrary) {
   return {
     subscribe(this: void, listener: () => void) {
@@ -50,7 +62,10 @@ function libraryChanges(library: SpreadsheetLibrary) {
     cloneLibrary: (libraryId: string, request: CloneRequest) => addLibrary(library, () => client.workbookClone(libraryId, request)),
     importSharePoint: (request: SharePointImport) => addLibrary(library, () => client.workbookImport(request)),
     importLocal: (importId: string, workbook: EditableWorkbook, tags: readonly string[]) => addLibrary(library, () => client.workbookImport({ importId, workbook, tags: [...tags] })),
-    copyMapping: (id: string, worksheetId: string) => copyMapping(library, id, worksheetId),
+    async copyMapping(id: string, worksheetId: string, canEdit?: () => boolean): Promise<LibraryChangeResult> {
+      if (canEdit && !(await mappingReady(library, id, canEdit))()) return { state: 'refused', message: 'The library changed, try again' };
+      return copyMapping(library, id, worksheetId);
+    },
   };
 }
 
@@ -69,7 +84,10 @@ function libraryFiles(library: SpreadsheetLibrary) {
       const key = draftKey(library, id);
       showDraft(library, key, stepDraft(library, key, { type: 'changed', document, dirty }));
     },
-    save: (id: string, document: EditableWorkbook) => saveFile(library, id, document),
+    async save(id: string, document: EditableWorkbook, canEdit?: () => boolean): ReturnType<typeof saveFile> {
+      if (canEdit && !(await mappingReady(library, id, canEdit))()) return { state: 'refused', reason: 'The library changed, try again' };
+      return saveFile(library, id, document);
+    },
     reconcileSave: (id: string, canEdit: () => boolean) => reconcileSave(library, id, canEdit),
   };
 }

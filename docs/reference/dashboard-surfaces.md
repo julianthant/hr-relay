@@ -1195,6 +1195,9 @@ selection digest before saving. OCR Records remains in run review.
 
 A saved worksheet without column bindings keeps its preview and picker. Set up columns is
 available with write access. Field pickers return after readback confirms the saved setup.
+Switching workbooks retires queued column edits and copies from the previous visit. Returning
+to the same workbook starts a new visit. A save already sent can finish its readback. Later
+edits stay in the draft with an unsaved notice until the operator edits again or discards them.
 When column edits did not save, the Spreadsheets link asks before it discards them.
 If a mapping save or copy remains unconfirmed, the Spreadsheets link returns to the
 library and restores focus to the workbook row. Other workbooks remain readable. Reopening the

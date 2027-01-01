@@ -91,18 +91,15 @@ export function editMapping(
       return Promise.resolve({ latest: true, result: { state: 'refused', reason: 'Column not found, reopen this spreadsheet' } });
     }
   }
-  adapter.change(id, patch === null ? initializeMissingColumnBindings(current, worksheet) : withSheetMapping(current, worksheet, patch), true);
+  const document = patch === null ? initializeMissingColumnBindings(current, worksheet) : withSheetMapping(current, worksheet, patch);
+  adapter.change(id, document, true);
   const mine = ++writes.edits;
   const turn = writes.queue.then(async () => {
-    await settleEarlier(adapter, id);
-    let result: SpreadsheetSaveResult | undefined;
-    for (let attempt = 0; attempt < 5; attempt++) {
-      const latest = adapter.draft(id);
-      if (!canEdit() || !latest || !draftHasUnsavedWork(latest)) break;
-      result = await adapter.save(id, latest.document);
-      const after = adapter.draft(id);
-      if (latest.phase === 'unconfirmed' || result.state !== 'uncertain' || after?.phase !== 'edited') break;
-    }
+    if (canEdit()) await settleEarlier(adapter, id);
+    const latest = adapter.draft(id);
+    const refused = latest?.phase === 'edited' && latest.refused;
+    const result = canEdit() && !refused && latest?.document === document && draftHasUnsavedWork(latest)
+      ? await adapter.save(id, document, canEdit) : undefined;
     return { result, latest: mine === writes.edits };
   });
   writes.queue = turn;
@@ -134,7 +131,7 @@ export function reloadSavedMapping(adapter: Adapter, id: string, canEdit: () => 
 export function copyMapping(adapter: Adapter, id: string, worksheet: string, canEdit: () => boolean): Promise<LibraryChangeResult> {
   const writes = writesOf(adapter), draft = adapter.draft(id);
   const turn = writes.queue.then(() => canEdit() && draft?.phase === 'saved' && adapter.draft(id) === draft
-    ? adapter.copyMapping(id, worksheet) : changesUnavailable);
+    ? adapter.copyMapping(id, worksheet, canEdit) : changesUnavailable);
   writes.queue = turn;
   return turn;
 }

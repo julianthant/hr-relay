@@ -10,7 +10,7 @@ import { setSpreadsheetColumnField } from '../../../src/dashboard/surfaces/sprea
 import type { WorkbookLibraryQueries } from '../../../src/dashboard/client/queries/workbook-library-queries.js';
 import { encodeSavedWorkbook } from '../../../src/models/dashboard/workbooks.js';
 import type { EditableWorkbook } from '../../../src/rules/spreadsheets/workbook-io.js';
-import { book, saved, savedFromPayload, setup } from '../../support/helpers/dashboard/spreadsheet-wiring-harness.js';
+import { book, saved, savedFromPayload, setup, summaryOf } from '../../support/helpers/dashboard/spreadsheet-wiring-harness.js';
 
 describe('spreadsheet page writes', () => {
   const importReceipt = (document: EditableWorkbook) => ({ workbook: encodeSavedWorkbook(saved(1, { ...document, libraryId: 'generated' })) });
@@ -344,6 +344,26 @@ describe('a confirmed save settles while the catalog refreshes', () => {
     const after = adapter.draft('saved'); assert.ok(after);
     assert.equal(after.saving, undefined); assert.equal(after.phase, edit ? 'edited' : 'saved'); assert.equal(after.dirty, edit);
   });
+});
+
+it.each([
+  { reason: 'missing', records: [] },
+  { reason: 'version', records: [summaryOf(saved(4))] },
+  { reason: 'creation time', records: [summaryOf({ ...saved(), createdAt: '2026-10-02T00:00:00Z' })] },
+  { reason: 'save time', records: [summaryOf({ ...saved(), savedAt: '2026-10-16T00:00:00Z' })] },
+])('holds a queued mapping when the list disagrees with the open revision on $reason', async ({ records }) => {
+  const { client, adapter } = setup();
+  await adapter.open('saved');
+  const sheet = book().sheets[0];
+  const mapping = editMapping(adapter, 'saved', { worksheet: sheet.id, patch: { eid: datasetOf(sheet).headers[0] }, canEdit: () => true });
+  const edited = adapter.draft('saved');
+  assert.ok(edited?.phase === 'edited');
+  client.workbookList.mockResolvedValueOnce(records);
+  await adapter.list();
+  assert.equal((await mapping).result?.state, 'refused');
+  assert.equal(adapter.draft('saved'), edited);
+  assert.deepEqual(client.workbookSave.mock.calls, []);
+  assert.deepEqual(client.workbookOpen.mock.calls, [['saved']]);
 });
 
 it('blocks a queued worksheet copy when spreadsheet access becomes read-only', async () => {

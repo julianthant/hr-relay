@@ -1,7 +1,7 @@
 import type { DashboardClient } from '../client/index.js';
 import { DashboardClientError } from '../client/errors.js';
 import { ERROR_CATALOG, ErrorCatalogCodeSchema } from '../../models/failures/error-catalog.js';
-import type { WorkbookSummary, WorkbookType } from '../../models/dashboard/workbooks.js';
+import type { SavedWorkbook, WorkbookSummary, WorkbookType } from '../../models/dashboard/workbooks.js';
 import type { WorkbookCompatibility, WorkbookLibraryAction, WorkbookLibraryEntry } from '../../models/dashboard/workbook-library.js';
 import { cellText } from '../../rules/spreadsheets/cell-text.js';
 import type { EditableWorkbook } from '../../rules/spreadsheets/workbook-io.js';
@@ -29,6 +29,7 @@ export interface SpreadsheetLibrary {
   readonly client: WorkbookLibraryQueries;
   readonly listeners: Set<() => void>;
   readonly drafts: Map<string, SpreadsheetDraft>;
+  readonly staleMappings: WeakSet<SavedWorkbook>;
   readonly aliases: Map<string, string>;
   readonly origins: Map<string, { version: number; status: OriginStatus }>;
   readonly libraryIntents: Map<string, WorkbookLibraryAction>;
@@ -51,7 +52,7 @@ const UNREAD: LibrarySnapshot = { files: [], loading: true, refreshing: false, o
   catalogLoading: true, catalogRefreshing: false, catalogError: '', catalogReadFailed: false, pendingLibraries: [], pendingTypes: [] };
 
 export function createSpreadsheetLibrary(client: WorkbookLibraryQueries): SpreadsheetLibrary {
-  return { client, listeners: new Set(), drafts: new Map(), aliases: new Map(), origins: new Map(), libraryIntents: new Map(), typeIntents: new Map(),
+  return { client, listeners: new Set(), drafts: new Map(), staleMappings: new WeakSet(), aliases: new Map(), origins: new Map(), libraryIntents: new Map(), typeIntents: new Map(),
     snapshot: UNREAD, readAuthority: client, readReady: true, listing: 0, listSettled: 0, listed: false, opening: 0, catalogRequest: 0 };
 }
 

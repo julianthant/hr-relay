@@ -2,7 +2,7 @@
 import assert from 'node:assert/strict';
 import { act, createElement } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
-import { afterEach, beforeEach, it, vi } from 'vitest';
+import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import { WorkbookLibraryEntrySchema, WorkbookLocalImportRequestSchema } from '../../../../../src/models/dashboard/workbook-library.js';
 import type { EditableWorkbook } from '../../../../../src/rules/spreadsheets/workbook-io.js';
 import { ToastProvider, TooltipProvider } from '../../../../../src/dashboard/ds/ui.js';
@@ -596,5 +596,5 @@ it.each([{ catalogRefreshing: true }, { catalogError: 'down' }])('copies an inst
   await render();
   await click(host.querySelector('li[aria-label="Roster.xlsx"]'));
   await click(button('Use for all 2 worksheets'));
-  await vi.waitFor(() => assert.deepEqual(wiring.adapter.copyMapping.mock.calls, [['roster', 'a']]));
+  await vi.waitFor(() => expect(wiring.adapter.copyMapping.mock.calls).toStrictEqual([['roster', 'a', expect.any(Function)]]));
 });

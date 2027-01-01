@@ -567,6 +567,10 @@ Catalogue actions check both the catalogue and content revisions. The immutable 
 supports a read-only result check after a lost response. Removing a spreadsheet preserves captured run evidence.
 
 Mapping Save and Use for all worksheets check the expected content version and share a held intent.
+The queue checks the originating workbook visit, write access and exact draft before dispatch.
+If a list refresh is pending, it waits for that read and checks the visit again. A list that
+omits the workbook or disagrees with its creation time, version or save time holds the write.
+An earlier save can advance the draft to its verified successor during the same visit.
 For an unconfirmed write, Reload columns
 reads the workbook and checks its library ID and creation timestamp. The expected next version
 with an exact pending-content match confirms the save. A version above the original expected

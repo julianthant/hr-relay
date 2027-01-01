@@ -19,16 +19,22 @@ afterEach(async () => {
   await world.cleanup();
 }, 60_000);
 
-function mount(client: DashboardClient, spreadsheet?: string, access: 'installed' | 'sample' = 'installed') {
+async function mount(client: DashboardClient, spreadsheet?: string, access: 'installed' | 'sample' = 'installed') {
+  let select: ((id: string) => void) | undefined;
   function Library() {
     const [view, setView] = useState<ViewRoute>({ spreadsheet });
+    select = id => setView(current => ({ ...current, spreadsheet: id }));
     const adapter = useWorkbookSession(client);
     return createElement(ViewNavigationContext.Provider, { value: {
       view, start: false, setStart: () => undefined, update: patch => setView(current => ({ ...current, ...patch })),
     } }, createElement(SheetsV2), createElement('button', { onClick: () => void adapter.refreshCatalog() }, 'Refresh catalog'));
   }
-  return screen.mountSurface(client, createElement(DashboardAccessContext.Provider, { value: access },
+  await screen.mountSurface(client, createElement(DashboardAccessContext.Provider, { value: access },
     createElement(ToastProvider, { hold: true, children: createElement(TooltipProvider, null, createElement(Library)) })));
+  return (id: string) => act(async () => {
+    assert.ok(select);
+    select(id);
+  });
 }
 
 const status = () => document.querySelector<HTMLElement>('[data-sheet][role="group"] header [data-sync]');
@@ -164,6 +170,51 @@ it('replaces only the same sheet refusal when Retry confirms a Sync, and none wh
   assert.deepEqual(notifications().sort(), ['Change confirmed', 'Change confirmed', remedy]);
   assert.deepEqual(actions.map(action => action.change.kind), ['sync', 'sync', 'pin', 'sync', 'sync']);
 });
+
+it.each(['switch', 'revisit'])('keeps a queued mapping unsaved after a workbook %s during the first save', async change => {
+  const relay = await world.open();
+  const { client } = relay;
+  await client.readProfileSession();
+  const { libraryId, expectedVersion } = await relay.importSpreadsheet({
+    name: 'First.xlsx', sheet: 'Roster', fields: ['eid', 'fullName'], rows: [['10000001', 'Example, Robin']],
+  });
+  const other = await relay.importSpreadsheet({ name: 'Second.xlsx', sheet: 'Roster', fields: ['eid'], rows: [['10000002']] });
+  const gate = Promise.withResolvers<void>();
+  const save = vi.fn<DashboardClient['workbookSave']>(async (...args) => {
+    const saved = await client.workbookSave(...args);
+    await gate.promise;
+    return saved;
+  });
+  const select = await mount({ ...client, workbookSave: save }, libraryId);
+  const field = (name: string) => document.querySelector<HTMLElement>(`button[aria-label="${name}"]`);
+  const clear = async (name: string) => {
+    await click(await relay.waitFor(() => field(name), name));
+    await click(await relay.waitFor(() => [...document.querySelectorAll<HTMLElement>('[role="menuitemradio"]')]
+      .find(item => item.textContent?.trim() === 'None'), 'the clear mapping choice'));
+  };
+  await clear('Employee ID column, eid');
+  await relay.waitFor(() => save.mock.calls[0], 'the first save');
+  await clear('Legal name column, fullName');
+  await select(other.libraryId);
+  await relay.waitFor(() => document.querySelector('[role="group"][aria-label="Second.xlsx"] [data-mapping-field]'), 'the other workbook');
+  if (change === 'revisit') await select(libraryId);
+  await click(named('Spreadsheets'));
+  await act(async () => gate.resolve());
+  if (change === 'switch') {
+    await click(await relay.waitFor(() => document.querySelector<HTMLElement>(`li[data-sheet="${libraryId}"]`), 'the first workbook row'));
+    await relay.waitFor(() => document.querySelector('[role="group"][aria-label="First.xlsx"]'), 'the reopened workbook');
+    await click(named('Spreadsheets'));
+  }
+  await relay.waitFor(() => named('Discard edits') ?? document.querySelector('li[data-sheet]'), 'the queued edits to settle');
+  const stored = await client.workbookOpen(libraryId);
+  assert.deepEqual(save.mock.calls, [[libraryId, expectedVersion, stored.workbook]]);
+  assert.equal(stored.version, expectedVersion + 1);
+  assert.deepEqual(stored.workbook.sheets[0].columnBindings?.map(binding => binding.fieldId), [null, 'fullName']);
+  assert.ok(named('Discard edits'));
+  assert.match(document.querySelector('[data-column-save]')?.textContent ?? '', /Unsaved column changes/u);
+  assert.ok(field('Legal name column, not mapped'));
+  assert.equal((await client.workbookOpen(other.libraryId)).version, other.expectedVersion);
+}, 180_000);
 
 it('reports one refused sync after navigation and shows the stored failure to a new observer without another alert', async () => {
   const relay = await world.open();
