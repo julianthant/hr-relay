@@ -18,6 +18,7 @@ type ServedRun = Readonly<{
   childWait?: string;
   ended?: boolean;
   preview?: unknown;
+  notes?: readonly (readonly [nodeId: string, attempt: number])[];
   status?: RunDetailWire["header"]["status"];
   seconds?: Readonly<Record<string, number>>;
 }>;
@@ -49,7 +50,12 @@ function servedDetail({ steps, events, childWait, ended = false, preview, status
 }
 
 function logsOf(run: ServedRun, sections: readonly RunDetailSectionResponse[] = []) {
-  const logs = NotePageSchema.parse({ ...longPage(0), ...(run.preview === undefined ? {} : { dryRunPreview: run.preview }) });
+  const notes = (run.notes ?? []).map(([nodeId, attempt], sequence) => {
+    const native = { ...nativeOf(RUN, 100 + sequence, nodeId), attempt };
+    return { native, noteId: native.eventId, runId: RUN, sequence, at: AT, level: "info", message: `Recorded ${nodeId}` };
+  });
+  const logs = NotePageSchema.parse({ ...longPage(0), notes, ...(run.preview === undefined ? {} : { dryRunPreview: run.preview }),
+    rows: notes.map(note => ({ kind: "note", native: note.native, logId: note.noteId, sequence: note.sequence, note })) });
   return projectRunLogs({ detail: servedDetail(run), logs, sections, unavailableEvidence: [] }, { artifactUrl: id => id });
 }
 
@@ -66,19 +72,45 @@ it("uses only the unambiguous served preview fact for the matching member on an 
     { id: "present", label: "Present", ...alreadyPresent },
     { id: "contradiction", label: "Contradiction", ...alreadyPresent, submitNotClicked: true },
     { id: "elsewhere", label: "Same display label", ...wouldPrepare },
+    { id: "replay", label: "Replayed", ...alreadyPresent },
     { id: "corrupt", label: "Repeated", ...alreadyPresent },
     { id: "corrupt", label: "Repeated", ...wouldPrepare },
   ] };
   const [stage] = timelineOf({ ended: true, status: "done", preview,
-    steps: [["write", "active", { save: "pending", present: "done", contradiction: "active", unknown: "pending", corrupt: "active", skip: "skipped" }]],
-    events: [["present", "done"], ["contradiction", "active"], ["corrupt", "active"], ["skip", "skipped"]] });
+    steps: [["write", "active", { save: "pending", present: "done", replay: "replayed", contradiction: "active", unknown: "pending", corrupt: "active", skip: "skipped" }]],
+    events: [["present", "done"], ["replay", "done", 1], ["contradiction", "active"], ["corrupt", "active"], ["skip", "skipped"]] });
   assert.equal(labelOf(stage), "Partly recorded");
-  assert.deepEqual(labelsOf(stage.substeps), { save: "Previewed", present: "Already present", contradiction: "Partly recorded",
+  assert.deepEqual(labelsOf(stage.substeps), { save: "Previewed", present: "Already present", replay: "Done", contradiction: "Partly recorded",
     unknown: "Not recorded", corrupt: "Partly recorded", skip: "Skipped" });
   assert.equal(stage.substeps.find(step => step.id === "present")?.state, "completed");
   const [live] = timelineOf({ preview, steps: [["write", "active", { save: "active" }]], events: [["save", "active"]] });
   assert.equal(labelOf(live), "In progress");
   assert.equal(labelOf(live.substeps[0]), "In progress");
+});
+
+it("does not count a prior attempt's note or span as current activity", () => {
+  const { timeline, steps } = logsOf({ ended: true, status: "done",
+    steps: [["prior", "pending", { earlier: "pending" }], TERMINATIONS],
+    events: [["earlier", "done", 1], ["pending", "done"]],
+    notes: [["earlier", 1]] });
+  assert.deepEqual(labelsOf(timeline), { prior: "Upcoming", terminations: "Done" });
+  assert.deepEqual(labelsOf(timeline[0].substeps), { earlier: "Upcoming" });
+  assert.ok(steps.some(step => step.entries.some(entry => entry.kind === "note" && entry.message === "Recorded earlier")));
+});
+
+it("preserves current activity on either side of a failure without crediting older notes", () => {
+  const checks: ServedStep = ["checks", "failed", { failed: "failed", after: "pending", timed: "pending", missed: "pending" }];
+  const later: ServedStep = ["later", "pending", { later: "pending", prior: "pending" }];
+  const unreached: ServedStep = ["unreached", "pending", { never: "pending" }];
+  const [failed, observed] = timelineOf({ ended: true, steps: [checks, later, unreached], events: [["failed", "failed"]],
+    notes: [["after", ATTEMPT], ["later", ATTEMPT], ["prior", 1]], seconds: { timed: 0 } });
+  assert.equal(labelOf(failed), "Failed");
+  assert.deepEqual(labelsOf(failed.substeps), { failed: "Failed", after: "Partly recorded", timed: "Partly recorded", missed: "Not reached" });
+  assert.equal(labelOf(observed), "Partly recorded");
+  assert.deepEqual(labelsOf(observed.substeps), { later: "Partly recorded", prior: "Not recorded" });
+  const [, unreachedAfterFailure] = timelineOf({ ended: true, steps: [checks, unreached], events: [["failed", "failed"]],
+    notes: [["never", 1]] });
+  assert.equal(labelOf(unreachedAfterFailure), "Not reached");
 });
 
 describe("a running run's timeline after it moves past a step with missing outcomes", () => {

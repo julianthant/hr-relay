@@ -174,5 +174,5 @@ export function validateRunLogSnapshot(snapshot: RunLogSnapshot) {
   for (const event of detail.timeline.events) checkTimelineEvent(check, event);
   for (const row of rows) if (missingCategory(check, row.native?.nodeId)) throw new RunLogIdentityError("RUN_LOG_NODE_CATEGORY_MISSING");
   for (const section of snapshot.sections) checkSection(check, section);
-  return { categories, categoryOf };
+  return { categories, categoryOf, rows };
 }
