@@ -381,18 +381,30 @@ it('holds composing through a Retry check and offers Retry again when that check
     current = useAssistantController(client, 'profile', { shellMounted: false });
     return null;
   }
-  const host = document.createElement('div'); document.body.append(host); root = createRoot(host);
+  root = createRoot(document.body.appendChild(document.createElement('div')));
+  const retry = () => act(async () => {
+    current.accountRetry();
+    await vi.advanceTimersByTimeAsync(0);
+  });
   try {
     await act(async () => root?.render(createElement(ChatGptAccountContext.Provider, { value: account.port, children: createElement(Harness) })));
     await account.settle(); await account.resolve(0, unread);
     assert.equal(current.canCompose, true);
-    await act(async () => { current.accountRetry(); }); await account.settle();
+    await retry();
     assert.equal(account.checks.length, 2); assert.equal(current.canCompose, false);
     await account.resolve(1, unread);
     assert.equal(current.canCompose, true);
-    await act(async () => { current.accountRetry(); }); await account.settle();
+    await retry();
     account.checks[2].reject(new Error('synthetic lost check')); await account.settle();
     assert.equal(current.canCompose, false); assert.equal(current.accountAction, 'retry');
+    await retry();
+    await account.resolve(3, { ...unread, code: 'CHATGPT_AUTH_UNAVAILABLE', message: ERROR_CATALOG.CHATGPT_AUTH_UNAVAILABLE.text });
+    await retry();
+    await account.resolve(4, unread);
+    assert.equal(current.canCompose, false);
+    await retry();
+    await account.resolve(5, { state: 'connected', name: 'Synthetic', email: 'synthetic@example.com', planUsage: 'enabled', expiresAt: '2026-10-12T14:00:00.000Z' });
+    assert.equal(current.canCompose, true);
   } finally { account.port.dispose(); vi.useRealTimers(); }
 });
 it('refuses setup attachments before send callbacks, file readers and registration through the existing composer', async () => {

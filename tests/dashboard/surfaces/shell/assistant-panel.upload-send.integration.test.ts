@@ -49,12 +49,12 @@ async function mountPanel(upload: (name: string) => Promise<AssistantStageResult
   const other = createHubAssistantSession('other', adapter);
   chat.draft.retain({ text: 'Check these', files });
   const change = vi.fn(async (): Promise<void> => { throw new Error('unexpected queue change'); });
-  function Harness({ away }: { away: boolean }) {
+  function Harness({ away, canCompose }: { away: boolean; canCompose: boolean }) {
     const session = away ? other : chat;
     const { draft, conversationPort } = session;
     const served = useAssistantController(client, 'profile', { shellMounted: false, toast });
     return createElement(AssistantPanel, { conversationPort, draft, onAttachFile: file => file ? session.attach(file) : Promise.resolve(null), served: {
-      ...served, canCompose: true, accountAvailable: true, onAction() {}, state: { ...served.state, turnQueue: { revision: 1, activeId, items: activeId ? [row] : [] } },
+      ...served, canCompose, accountAvailable: canCompose, onAction() {}, state: { ...served.state, turnQueue: { revision: 1, activeId, items: activeId ? [row] : [] } },
       stageAttachment: ({ name }) => {
         uploaded.push(name);
         return upload(name);
@@ -65,7 +65,8 @@ async function mountPanel(upload: (name: string) => Promise<AssistantStageResult
   const host = document.body.appendChild(document.createElement('div'));
   const mounted = createRoot(host);
   root = mounted;
-  const show = (away: boolean) => act(async () => mounted.render(createElement(TooltipProvider, null, createElement(Harness, { key: String(away), away }))));
+  const show = (away: boolean, canCompose = true) => act(async () =>
+    mounted.render(createElement(TooltipProvider, null, createElement(Harness, { key: String(away), away, canCompose }))));
   await show(false);
   const button = (label: string) => {
     const found = host.querySelector<HTMLButtonElement>(`button[aria-label="${label}"]`);
@@ -129,6 +130,44 @@ it('does not claim an unsent message when the chat closes after the message left
 });
 
 const expired = new CatalogedError('ASSISTANT_ATTACHMENT_UNAVAILABLE', { disposition: 'refused', retryable: false, wireText: 'catalog' });
+
+it.each([false, true])('keeps a staged draft when account access ends before dispatch (repeat upload %s)', async retry => {
+  const entered = Promise.withResolvers<void>(), release = Promise.withResolvers<void>();
+  let uploads = 0;
+  const panel = await mountPanel(async name => {
+    if (++uploads === (retry ? 2 : 1)) {
+      entered.resolve();
+      await release.promise;
+    }
+    return staged(name);
+  }, async () => { if (retry && uploads === 1) throw expired; }, null, [ready('report.pdf')]);
+  try {
+    await panel.press('Send message');
+    await entered.promise;
+    await panel.show(false, false);
+    assert.equal(panel.queued.mock.calls.length, Number(retry));
+    assert.equal(panel.button('Send message').disabled, true);
+  } finally { await act(async () => { release.resolve(); }); }
+  assert.equal(panel.queued.mock.calls.length, Number(retry));
+  assert.equal(panel.host.querySelector('textarea')?.value, 'Check these');
+  assert.ok(panel.button('Remove attachment report.pdf'));
+
+  await panel.show(false);
+  await panel.press('Send message');
+  await vi.waitFor(() => expect(panel.queued).toHaveBeenCalledTimes(Number(retry) + 1));
+});
+
+it('settles a queue request already dispatched when account access ends', async () => {
+  const settling = Promise.withResolvers<void>();
+  const panel = await mountPanel(async name => staged(name), () => settling.promise, null, [ready('report.pdf')]);
+  try {
+    await panel.press('Send message');
+    await vi.waitFor(() => expect(panel.queued).toHaveBeenCalledTimes(1));
+    await panel.show(false, false);
+  } finally { await act(async () => { settling.resolve(); }); }
+  assert.equal(panel.queued.mock.calls.length, 1);
+  assert.equal(panel.host.querySelector('textarea')?.value, '');
+});
 
 it('uploads expired copies again in the same Send', async () => {
   let refuse = true;
