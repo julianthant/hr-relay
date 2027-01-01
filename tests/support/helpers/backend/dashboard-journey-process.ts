@@ -39,6 +39,7 @@ function storedRows(path: string) {
     return database.prepare(sql).all(...values);
   };
   return {
+    authorityGeneration: () => read("SELECT authority_generation FROM database_states WHERE id = 1")[0]?.authority_generation,
     parkedReview: (parent: string) => read(`SELECT r.id FROM runs r WHERE r.parent_id = ? AND r.state = 'parked-gate'
       AND EXISTS (SELECT 1 FROM ocr_review_revisions v WHERE v.run_id = r.id)`, parent).map(row => String(row.id))[0],
     contacts: () => read(`SELECT i.id, i.run_id, i.status, count(a.id) AS attempts FROM write_intents i

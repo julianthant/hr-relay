@@ -28,11 +28,11 @@ function visibility() {
   });
 }
 
-function observedClient(origin: string, read: (url: URL, forward: () => Promise<Response>) => Promise<Response>) {
+function observedClient(origin: string, read: (url: URL, forward: () => Promise<Response>, signal?: AbortSignal | null) => Promise<Response>) {
   return createDashboardClient({ baseUrl: origin, fetchImpl: (url, init) => {
     const headers = new Headers(init?.headers);
     headers.set("origin", origin);
-    return read(new URL(url), () => fetch(url, { ...init, headers }));
+    return read(new URL(url), () => fetch(url, { ...init, headers }), init?.signal);
   } });
 }
 
@@ -213,6 +213,26 @@ it("coalesces terminal day updates into one visible Analytics population and bro
   assert.deepEqual(relay.stored.writeAttempts(), []);
 }, 180_000);
 
+type Reply<Value> = { value: Value } | { error: unknown };
+type ReadTrace<Value> = { reply?: Reply<Value> };
+
+function traceRead<Value>(pending: Promise<Value>, reads: ReadTrace<Value>[]) {
+  const read: ReadTrace<Value> = {};
+  reads.push(read);
+  return pending.then(value => {
+    read.reply = { value };
+    return value;
+  }, (error: unknown) => {
+    read.reply = { error };
+    throw error;
+  });
+}
+
+function requireReply<Value>(reply: Reply<Value>, stage: string): Value {
+  if ("error" in reply) throw new Error(stage, { cause: reply.error });
+  return reply.value;
+}
+
 it.each(["default", "explicit"] as const)("keeps the active Analytics search when the date check holds the %s range", async range => {
   const relay = await world.open(undefined, "2026-12-22T18:30:00.000Z");
   const serverClock = await readFixtureClock(relay.client);
@@ -220,20 +240,27 @@ it.each(["default", "explicit"] as const)("keeps the active Analytics search whe
   const show = visibility();
   const pendingDate = Promise.withResolvers<"refuse" | "continue">();
   const population: (string | null)[] = [], queries: (string | undefined)[] = [];
+  const populationReads: ReadTrace<Awaited<ReturnType<DashboardClient["activityPopulation"]>>>[] = [];
+  const selectedReads: ReadTrace<Awaited<ReturnType<DashboardClient["readActivityPopulation"]>>>[] = [];
   const terminal = new Set<string>();
   let settledWorkers = new Set<string>();
   let dayLive = false, sleep = false, dateReads = 0;
-  const observed = observedClient(relay.origin, async ({ pathname, searchParams }, forward) => {
+  let heldDateSignal: AbortSignal | null | undefined;
+  const observed = observedClient(relay.origin, async ({ pathname, searchParams }, forward, signal) => {
     if (pathname === activityPath) population.push(searchParams.get("to"));
     if (pathname !== "/api/v1/bootstrap" || !sleep || ++dateReads !== 1) return forward();
+    heldDateSignal = signal;
     if (await pendingDate.promise === "continue") return forward();
     return Response.json({ state: "error", code: "DASHBOARD_READ_FAILED", message: "Synthetic clock refusal", retryable: true }, { status: 503 });
   });
   const client: DashboardClient = {
     ...observed,
+    activityPopulation(from, to, signal) {
+      return traceRead(observed.activityPopulation(from, to, signal), populationReads);
+    },
     readActivityPopulation(selection, browse, signal) {
       queries.push(browse?.query);
-      return observed.readActivityPopulation(selection, browse, signal);
+      return traceRead(observed.readActivityPopulation(selection, browse, signal), selectedReads);
     },
     subscribeDay(input) {
       return observed.subscribeDay({ ...input, onState(state) {
@@ -269,6 +296,7 @@ it.each(["default", "explicit"] as const)("keeps the active Analytics search whe
   assert.ok(region()?.textContent?.includes("1 of 1"));
   assert.equal(decodeURIComponent(window.location.search).includes(first), false);
   const populationBefore = population.length, browsesBefore = queries.length;
+  const populationReadsBefore = populationReads.length;
 
   await show("hidden");
   const second = await start("10800002");
@@ -278,25 +306,54 @@ it.each(["default", "explicit"] as const)("keeps the active Analytics search whe
   sleep = true;
   const wall = Date.now.bind(Date);
   vi.spyOn(Date, "now").mockImplementation(() => wall() + 86_400_000);
-  await show("visible");
-  await relay.waitFor(() => dateReads === 1 || undefined, "the held date read");
+  try {
+    await show("visible");
+    await relay.waitFor(() => dateReads === 1 || undefined, "the held date read");
 
-  if (range === "default") {
-    assert.ok(search() === undefined);
-    assert.equal(population.length, populationBefore);
-    assert.equal(queries.length, browsesBefore);
-    pendingDate.resolve("refuse");
-    const action = await relay.waitFor(retry, "visible Retry for the refused date");
-    assert.equal(queries.length, browsesBefore);
-    await act(async () => action.click());
-    assert.equal(dateReads, 2);
-  } else {
-    assert.equal(search()?.value, first);
-    assert.ok(retry() === undefined);
-    await relay.waitFor(() => queries.length > browsesBefore && search()?.value === first && region()?.getAttribute("aria-busy") === null
-      && region()?.textContent?.includes("1 of 2") || undefined,
-      "the explicit range to finish while the date is held");
-    assert.equal(dateReads, 1);
+    if (range === "default") {
+      assert.ok(search() === undefined);
+      assert.equal(population.length, populationBefore);
+      assert.equal(queries.length, browsesBefore);
+      pendingDate.resolve("refuse");
+      const action = await relay.waitFor(retry, "visible Retry for the refused date");
+      assert.equal(queries.length, browsesBefore);
+      await act(async () => action.click());
+      assert.equal(dateReads, 2);
+    } else {
+      assert.equal(search()?.value, first);
+      assert.ok(retry() === undefined);
+      let stage = "population dispatch";
+      await relay.waitFor(() => {
+        const populationRead = populationReads[populationReadsBefore];
+        if (populationRead === undefined) return undefined;
+        stage = "population reply";
+        if (populationRead.reply === undefined) return undefined;
+        const refreshed = requireReply(populationRead.reply, "The explicit Analytics population read was refused");
+        assert.deepEqual(new Set(refreshed.population.filter(run => run.status === "done").map(run => run.runId)), new Set([first, second]));
+        stage = "selected dispatch";
+        const selectedRead = selectedReads[browsesBefore];
+        if (selectedRead === undefined) return undefined;
+        stage = "selected reply";
+        const selected = selectedRead.reply;
+        if (selected === undefined) return undefined;
+        if ("error" in selected) {
+          const generation = String(refreshed.snapshot.authorityGeneration), stored = String(relay.stored.authorityGeneration());
+          throw new Error(`Explicit Analytics selected read refused, population generation ${generation}, store generation ${stored}`, { cause: selected.error });
+        }
+        assert.ok(selected.value.selection.snapshot.token === refreshed.snapshot.token, "the selected reply matches the refreshed population");
+        assert.equal(selected.value.browse?.identity.browse.query, first);
+        assert.equal(selected.value.browse?.total, 2);
+        assert.equal(selected.value.browse?.totalMatches, 1);
+        assert.deepEqual(selected.value.browse?.rows.map(row => row.runId), [first]);
+        stage = "rendering";
+        return search()?.value === first && region()?.getAttribute("aria-busy") === null && region()?.textContent?.includes("1 of 2") || undefined;
+      }, "the explicit range to finish while the date is held").catch((error: unknown) => {
+        throw new Error(`Explicit Analytics stopped at ${stage}`, { cause: error });
+      });
+      assert.ok(heldDateSignal && !heldDateSignal.aborted, "the first date read still owns the held response");
+      assert.equal(dateReads, 1);
+    }
+  } finally {
     pendingDate.resolve("continue");
   }
 
