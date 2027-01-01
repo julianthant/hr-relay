@@ -616,8 +616,9 @@ The dashboard pins the subscribed Queue day and optional run panel in the read m
 After the opening handoff, the stream takes the day and panel directly from each committed
 model frame. A changed day arrives as a snapshot at the model sequence. A panel from the
 same frame travels with it. A panel-only update arrives as a rows-only change.
-The stream holds delivery during a model rebuild and sends `generation-changed` when the
-new generation goes live. A degraded model closes the stream with `DASHBOARD_READ_MODEL_UNAVAILABLE`.
+The stream holds delivery during model startup and rebuilds. Connections that open during
+either hold receive the hello and wait for `generation-changed` when the model goes live.
+A degraded model refuses new connections and closes open ones with `DASHBOARD_READ_MODEL_UNAVAILABLE`.
 A reconnect across a day snapshot starts with a fresh snapshot.
 
 A change at or below the held cursor is ignored. A change whose `after` is above the held cursor is

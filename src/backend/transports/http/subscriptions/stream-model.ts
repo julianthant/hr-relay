@@ -178,10 +178,9 @@ export function subscribeModelStream(stream: ModelStream, sources: Sources, clos
     try { deliver(sources, stream, frame, owners); }
     catch (error) { for (const owner of sources.subscribers) fail(owner, error); }
   });
-  const refreshWorkers = watchWorkerFacts(stream, owners, fail);
   const hold = modelHold(model, close);
   return {
-    unsubscribe, refreshWorkers, hold,
+    unsubscribe, refreshWorkers: watchWorkerFacts(stream, owners, fail), hold,
     connect(owner: StreamOutbox, position: number) {
       if (!hold(owner)) pinTopics(owner, position, stream, { owners, fail });
       return () => {
