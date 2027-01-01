@@ -3,7 +3,7 @@ import { syncBuiltinESMExports } from "node:module";
 import fs, { copyFileSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { DatabaseSync } from "node:sqlite";
+import { DatabaseSync, StatementSync } from "node:sqlite";
 import { expect, it, onTestFinished, vi } from "vitest";
 import { readAuthorityRestoreJournal } from "../../../../src/backend/storage/admission/installation-recovery.js";
 import { assertReadableStore, requireStoreWitness, storeOwner } from "../../../../src/backend/storage/admission/stopped-store-witness.js";
@@ -33,6 +33,7 @@ import { BOUND_FIXTURE_SIGN_IN, boundProfileCredentials, createBoundProfileFixtu
 import { runRecordOf } from "../../../support/helpers/backend/dashboard-harness.js";
 import { runtimeLifetimeLock } from "../../../support/helpers/backend/runtime-lifetime.js";
 
+const nativeWitnessReads = { DatabaseSync, StatementSync };
 const clock = manualClock(new Date(NOW));
 const OPEN = { busyTimeoutMs: 250, migrationOwner: "startup-damage-fixture" };
 
@@ -387,19 +388,19 @@ it("resumes the second checkpointed loss from the recovered backup without repla
     const { path } = fixture;
     await withRecoveredWriter(fixture, profileId, async database => {
       expect(requireStoreWitness(store, path)).toEqual(second);
-      await assertSettlement({ database, store, path }, 900, true);
+      await assertSettlement(nativeWitnessReads, { database, store, path }, 900, true);
       const cold = requireStoreWitness(store, path);
       expect(cold).toMatchObject({ epoch: second.epoch, generation: second.generation + 1 });
       expect(cold.publication).not.toBe(second.publication);
       expect(assertReadableStore(store)).toEqual({ current: cold });
-      await assertSettlement({ database, store, path }, 902);
+      await assertSettlement(nativeWitnessReads, { database, store, path }, 902);
     });
     const saved = requireStoreWitness(store, path);
     expect(saved).toMatchObject({ epoch: second.epoch, generation: second.generation + 2, version: 2 });
     expect(await bootAndCountRestores(fixture)).toBe(0);
     expect(statSync(path).ino).toBe(inode);
     expect(requireStoreWitness(store, path)).toEqual(saved);
-    expect(assertFullProof(store, path)).toBe(saved.fences);
+    expect(assertFullProof(nativeWitnessReads, store, path)).toBe(saved.fences);
     expectParkedAndDeleted(path, deleted);
   } finally {
     census.mockRestore();

@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
 import { writeFileSync } from "node:fs";
-import { DatabaseSync } from "node:sqlite";
+import { DatabaseSync, StatementSync } from "node:sqlite";
 import { it, vi } from "vitest";
 import { composeProfileActivity } from "../../../../src/backend/profiles/profile-runtime.js";
 import { RunRecordService } from "../../../../src/backend/runs/lifecycle/run-record-service.js";
@@ -17,6 +17,7 @@ import { runRecordOf, uuidOf } from "../../../support/helpers/backend/dashboard-
 import { openAuthorityHarness } from "../../../support/helpers/phase1f-executor-harness.js";
 import { AuthorityDatabase } from "../../../support/helpers/synthetic-database-admission.js";
 
+const nativeWitnessReads = { DatabaseSync, StatementSync };
 type Harness = Awaited<ReturnType<typeof openStore>>;
 
 const RESERVED = /command-group child identity requires its parent/u;
@@ -88,43 +89,43 @@ it("keeps the save proof and the reserved ids right from the first save through 
     const database = reopen(fixture);
     reopened = database;
 
-    assert.deepEqual(await countReads(() => database.withAuthorityTransaction(({ commands }) => {
+    assert.deepEqual(await countReads(nativeWitnessReads, () => database.withAuthorityTransaction(({ commands }) => {
       commands.acceptBulk(ACCEPTANCE);
       commands.insert(command());
       commands.insert(command());
     })), { runProofs: 1, writeSummaries: 1, activity: 0, bulkParents: 2, admissions: 0 });
-    assertFullProof(store, path);
+    assertFullProof(nativeWitnessReads, store, path);
 
     const laterSave = { runProofs: 0, writeSummaries: 0, activity: 0, bulkParents: 1, admissions: 0 };
-    assert.deepEqual(await countReads(() => database.authority.commands.insert(command())), laterSave);
-    assertFullProof(store, path);
+    assert.deepEqual(await countReads(nativeWitnessReads, () => database.authority.commands.insert(command())), laterSave);
+    assertFullProof(nativeWitnessReads, store, path);
 
-    assert.deepEqual(await countReads(() => database.withAuthorityTransaction(({ commands }) => {
+    assert.deepEqual(await countReads(nativeWitnessReads, () => database.withAuthorityTransaction(({ commands }) => {
       assert.throws(() => commands.assertIdentity(CHILD), RESERVED);
       assert.equal(commands.insert(CHILD, ACCEPTANCE.bulkCommandId).state, "inserted");
     })), laterSave);
-    const beforeRollback = assertFullProof(store, path);
+    const beforeRollback = assertFullProof(nativeWitnessReads, store, path);
 
     const undone = command();
     assert.throws(() => database.withAuthorityTransaction(({ commands }) => {
       commands.insert(undone);
       throw new Error("undo-transaction");
     }), /undo-transaction/u);
-    assert.equal(assertFullProof(store, path), beforeRollback);
-    assert.deepEqual(await countReads(() => {
+    assert.equal(assertFullProof(nativeWitnessReads, store, path), beforeRollback);
+    assert.deepEqual(await countReads(nativeWitnessReads, () => {
       assert.equal(database.authority.commands.insert(undone).state, "inserted");
     }), laterSave);
     database.withAuthorityTransaction(({ commands }) => {
       assert.throws(() => commands.insert(WAITING_CHILD), RESERVED);
       commands.insert(command());
     });
-    const beforeStop = assertFullProof(store, path);
+    const beforeStop = assertFullProof(nativeWitnessReads, store, path);
     assert.notEqual(beforeStop, beforeRollback);
 
     const lifecycle = lifecycleOf(fixture);
-    assert.deepEqual(await countReads(() => stop(fixture, lifecycle)), { runProofs: 0, writeSummaries: 0, activity: 1, bulkParents: 1, admissions: 2 });
+    assert.deepEqual(await countReads(nativeWitnessReads, () => stop(fixture, lifecycle)), { runProofs: 0, writeSummaries: 0, activity: 1, bulkParents: 1, admissions: 2 });
     assert.deepEqual(pausedRuns(database), OPEN.map(uuidOf));
-    assert.notEqual(assertFullProof(store, path), beforeStop);
+    assert.notEqual(assertFullProof(nativeWitnessReads, store, path), beforeStop);
     database.close();
     inspectStoppedStore(store, "stop");
 
@@ -142,12 +143,12 @@ it("keeps the save proof and the reserved ids right from the first save through 
     const restarted = reopen(fixture);
     reopened = restarted;
     assert.deepEqual(pausedRuns(restarted), OPEN.map(uuidOf));
-    assert.deepEqual(await countReads(() => restarted.withAuthorityTransaction(({ commands }) => {
+    assert.deepEqual(await countReads(nativeWitnessReads, () => restarted.withAuthorityTransaction(({ commands }) => {
       assert.throws(() => commands.assertIdentity(WAITING_CHILD), RESERVED);
       commands.insert(command());
     })), { runProofs: 1, writeSummaries: 1, activity: 0, bulkParents: 1, admissions: 0 });
-    assertFullProof(store, path);
-    await assertSettlement({ database: restarted, store, path }, 500);
+    assertFullProof(nativeWitnessReads, store, path);
+    await assertSettlement(nativeWitnessReads, { database: restarted, store, path }, 500);
     restarted.close();
     inspectStoppedStore(store, "stop");
 
@@ -172,8 +173,8 @@ it("rebuilds the witness at a change-log gap and starts the next save cold", asy
   const begin = vi.spyOn(witness, "beginStoreWitness");
   try {
     seedRuns(fixture);
-    const before = assertFullProof(store, path);
-    const gap = await countReads(() => database.withAuthorityTransaction(({ commands }) => {
+    const before = assertFullProof(nativeWitnessReads, store, path);
+    const gap = await countReads(nativeWitnessReads, () => database.withAuthorityTransaction(({ commands }) => {
       const call = begin.mock.calls.at(-1);
       assert.ok(call);
       const [{ database: raw }, cursor] = call;
@@ -183,12 +184,12 @@ it("rebuilds the witness at a change-log gap and starts the next save cold", asy
     }));
     assert.equal(gap.runProofs, 1);
     assert.equal(gap.writeSummaries, 1);
-    assert.notEqual(assertFullProof(store, path), before);
-    const save = () => countReads(() => database.authority.commands.insert(command()));
+    assert.notEqual(assertFullProof(nativeWitnessReads, store, path), before);
+    const save = () => countReads(nativeWitnessReads, () => database.authority.commands.insert(command()));
     assert.equal((await save()).runProofs, 1);
-    assertFullProof(store, path);
+    assertFullProof(nativeWitnessReads, store, path);
     assert.equal((await save()).runProofs, 0);
-    assertFullProof(store, path);
+    assertFullProof(nativeWitnessReads, store, path);
   } finally {
     begin.mockRestore();
     await fixture.dispose();
@@ -218,8 +219,8 @@ it("settles fresh commands and audits twice on one writer after signed schema 65
     assert.equal(current.schemaVersion, 65);
     using database = AuthorityDatabase.open({ path, busyTimeoutMs: 250, migrationOwner: "unit-test" }, { clock: systemClock });
     assert.deepEqual(requireStoreWitness(store, path), current);
-    await assertSettlement({ database, store, path }, 600, true);
-    await assertSettlement({ database, store, path }, 602);
+    await assertSettlement(nativeWitnessReads, { database, store, path }, 600, true);
+    await assertSettlement(nativeWitnessReads, { database, store, path }, 602);
   } finally { await fixture.close(); }
 });
 
@@ -234,8 +235,8 @@ it("reads each changed command and audit once without scanning short or long set
       settleCommands(database, next, added);
       const first = next + added;
       next = first + 2;
-      assertFullProof(store, path);
-      await assertSettlement({ database, store, path }, first);
+      assertFullProof(nativeWitnessReads, store, path);
+      await assertSettlement(nativeWitnessReads, { database, store, path }, first);
     }
   } finally {
     await fixture.dispose();

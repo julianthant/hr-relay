@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { DatabaseSync, StatementSync } from "node:sqlite";
+import type { DatabaseSync, StatementSync } from "node:sqlite";
 import { vi } from "vitest";
 import { requireStoreWitness, type storeOwner } from "../../../../src/backend/storage/admission/stopped-store-witness.js";
 import type { AuthorityDatabase } from "../../../../src/backend/storage/sqlite/authority-database.js";
@@ -13,7 +13,9 @@ const REQUEST = BulkRunCommandRequestSchema.parse({ ...accountingRecords().BULK_
   targets: [{ runId: uuidOf(11), expectedVersion: 1 }, { runId: uuidOf(12), expectedVersion: 1 }] });
 export const ACCEPTANCE = { bulkCommandId: REQUEST.bulkCommandId, request: REQUEST, requestFingerprint: deriveBulkRunCommandFingerprint(REQUEST) };
 export const [CHILD, WAITING_CHILD] = REQUEST.targets.map(target => deriveBulkChildCommand(REQUEST, target));
-export async function countReads(work: () => unknown, observe?: (sql: string, key: unknown) => void) {
+type NativeWitnessReads = { DatabaseSync: typeof DatabaseSync; StatementSync: typeof StatementSync };
+
+export async function countReads({ StatementSync }: NativeWitnessReads, work: () => unknown, observe?: (sql: string, key: unknown) => void) {
   const executed: string[] = [];
   // eslint-disable-next-line @typescript-eslint/unbound-method -- called with the original statement.
   const { all, get, iterate } = StatementSync.prototype;
@@ -49,7 +51,7 @@ export async function countReads(work: () => unknown, observe?: (sql: string, ke
   }
 }
 
-export function assertFullProof(store: ReturnType<typeof storeOwner>, path: string) {
+export function assertFullProof({ DatabaseSync }: NativeWitnessReads, store: ReturnType<typeof storeOwner>, path: string) {
   using raw = new DatabaseSync(path, { readOnly: true });
   const proof = readFenceTree(raw);
   assert.equal(requireStoreWitness(store).fences, proof.digest);
@@ -71,12 +73,13 @@ export function settleCommands(database: AuthorityDatabase, first: number, count
 }
 
 export async function assertSettlement(
+  native: NativeWitnessReads,
   { database, store, path }: { database: AuthorityDatabase; store: ReturnType<typeof storeOwner>; path: string },
   first: number, cold = false,
 ) {
   const before = requireStoreWitness(store, path);
   const reads: string[] = [];
-  const counts = await countReads(() => settleCommands(database, first, 2), (sql, key) => {
+  const counts = await countReads(native, () => settleCommands(database, first, 2), (sql, key) => {
     const table = /\bFROM\s+(commands|command_audits)\b/iu.exec(sql)?.[1];
     if (!table || / WHERE id\s*=\s*\?$/u.test(sql) || sql.endsWith(" WHERE family = 'bulk-parent'")) return;
     if (cold && sql === `SELECT * FROM ${table} ORDER BY "id" LIMIT 256`) {
@@ -95,5 +98,5 @@ export async function assertSettlement(
   if (cold) expected.push("commands", "command_audits");
   assert.deepEqual(reads.sort(), expected.sort());
   assert.equal(requireStoreWitness(store, path).generation, before.generation + 1);
-  assert.notEqual(assertFullProof(store, path), before.fences);
+  assert.notEqual(assertFullProof(native, store, path), before.fences);
 }
