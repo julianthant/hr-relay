@@ -187,6 +187,36 @@ it('holds the draft when the live provider changes during staging before the pan
   assert.deepEqual(panel.uploaded, ['report.pdf']);
 });
 
+it.each([false, true])('holds the second file after the provider changes during the first upload (repeat %s)', async repeat => {
+  const entered = Promise.withResolvers<void>(), release = Promise.withResolvers<void>();
+  const beforeChange = repeat ? ['a.pdf', 'b.pdf', 'a.pdf'] : ['a.pdf'];
+  let uploads = 0;
+  const panel = await mountPanel(async name => {
+    if (++uploads === beforeChange.length) {
+      entered.resolve();
+      await release.promise;
+    }
+    return staged(name);
+  }, async () => { if (repeat && uploads === 2) throw expired; });
+  try {
+    await panel.press('Send message');
+    await entered.promise;
+    assert.deepEqual(panel.uploaded, beforeChange);
+    panel.selectApiKey();
+  } finally { await act(async () => { release.resolve(); }); }
+  assert.deepEqual(panel.uploaded, beforeChange);
+  assert.equal(panel.queued.mock.calls.length, Number(repeat));
+  assert.equal(panel.host.querySelector('textarea')?.value, 'Check these');
+  assert.ok(panel.button('Remove attachment a.pdf'));
+  assert.ok(panel.button('Remove attachment b.pdf'));
+
+  await panel.show(false);
+  await panel.press('Send message');
+  await vi.waitFor(() => expect(panel.queued).toHaveBeenCalledTimes(Number(repeat) + 1));
+  assert.deepEqual(panel.uploaded, [...beforeChange, 'b.pdf']);
+  assert.equal(panel.queued.mock.calls.at(-1)?.[2].length, 2);
+});
+
 it('settles a queue request already dispatched when account access ends', async () => {
   const settling = Promise.withResolvers<void>();
   const panel = await mountPanel(async name => staged(name), () => settling.promise, null, [ready('report.pdf')]);
