@@ -408,6 +408,9 @@ and refreshes and list remounts do not repeat the initial scroll. No selection s
 loaded day shows Run unavailable. The served branch mounts `LogSample`, which reads exact run detail, immutable log pages and capture
 sections through the dashboard client. Failed served reads retain their unavailable or refused state.
 
+A new note on its own leaves keyboard focus in place. Decision cards and required screenshot
+failures stay rendered when their log blocks scroll out of view.
+
 `LogPanel` receives selected-run header data, ordered `LogStep[]`, timeline stages, status,
 and decision callbacks. The header shows the row’s status, navigation, search, the view button and More.
 More offers the other view, log exports and, when available, opens Rerun or Records. Opening either dialog leaves the run unchanged.

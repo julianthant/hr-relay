@@ -174,8 +174,20 @@ it("moves nothing when lines arrive or a block above is drawn, and keeps a card 
   const seen = cells().find(inView);
   assert.ok(seen);
   const top = seen.getBoundingClientRect().top;
-  await act(async () => root.render(feed([...steps.slice(0, 3), { ...steps[3], entries: [...steps[3].entries, { kind: "note", id: "late", time, message: "Late" }] }])));
+  const tail = steps[3];
+  const entries: LogEntry[] = [...tail.entries, { kind: "note", id: "late", time, message: "Late" }];
+  await act(async () => root.render(feed([...steps.slice(0, 3), { ...tail, entries }])));
   assert.equal(seen.getBoundingClientRect().top, top);
+  assert.ok(document.activeElement === input);
+
+  const failure: LogEntry = { kind: "note", id: "missing-capture", time, message: "Required screenshot unavailable.",
+    tone: "danger", captureFailure: "post-submit-unknown" };
+  await act(async () => root.render(feed([...steps.slice(0, 3), { ...tail, entries: [...entries, failure] }])));
+  const capture = region().querySelector('figure[role="status"]');
+  assert.ok(capture);
+  assert.equal(inView(capture), false);
+  assert.match(capture.textContent ?? "", /Write outcome unknown/u);
+  assert.ok(document.activeElement === input);
 });
 
 it("names the entries of every block that is not drawn, in order and without a missing one", async () => {
