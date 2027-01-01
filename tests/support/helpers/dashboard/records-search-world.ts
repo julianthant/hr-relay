@@ -21,7 +21,7 @@ import { id } from "../database-foundation/fixtures.js";
 import { summaryFixture } from "../backend/served-database-surfaces-fixtures.js";
 import { stubRecordsDom } from "./records-server-day.js";
 
-type Exchange = { url: string; method: string; body: string | undefined };
+type Exchange = { url: string; method: string; body: string | undefined; signal: AbortSignal | null | undefined };
 type StoredRecord = { number: number; at: string; worker: string; workerName: string; workflow?: (typeof WORKFLOWS)[number] };
 type SearchWorld = {
   host: HTMLElement; downloads: Blob[]; arrive: () => void; exchanges: Exchange[]; view: () => ViewRoute;
@@ -82,7 +82,7 @@ function heldTransport(app: DashboardApp) {
   let gate: Promise<void> | undefined;
   const fetchImpl = async (url: string, init?: RequestInit) => {
     const { pathname, search } = new URL(url);
-    exchanges.push({ url, method: init?.method ?? "GET", body: typeof init?.body === "string" ? init.body : undefined });
+    exchanges.push({ url, method: init?.method ?? "GET", body: typeof init?.body === "string" ? init.body : undefined, signal: init?.signal });
     const waiting = gate;
     const headers = { ...Object.fromEntries(new Headers(init?.headers)), host: "localhost" };
     const response = await app.request(`${pathname}${search}`, { method: init?.method, body: init?.body, headers });
@@ -93,7 +93,7 @@ function heldTransport(app: DashboardApp) {
     const held = Promise.withResolvers<void>();
     gate = held.promise;
     return () => act(async () => {
-      gate = undefined;
+      if (gate === held.promise) gate = undefined;
       held.resolve();
       await held.promise;
     });
