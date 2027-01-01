@@ -24,9 +24,6 @@ it("pushes a peer commit at its model sequence without a projection fold or anot
   const lanes = createComposedDashboardReadHost({ admission: f.profile.admission, database, clock, lanes: ["navigation", "model"] });
   const peer = AuthorityDatabase.open({ path: f.path, busyTimeoutMs: 250, migrationOwner: "stream-model-peer" }, { clock });
   try {
-    assert.equal(typeof lanes.onModelFrame, "function");
-    const { pushedRunPanel } = detailReads;
-    assert.equal(typeof pushedRunPanel, "function");
     const resolve = (id: string) => id === personLookupDescriptor.id ? personLookupDescriptor : undefined;
     const reader = new RunRecordService({ database, clock, ids: systemIdFactory,
       publishQueued: () => assert.fail("unexpected enqueue"), resolveDescriptor: resolve });
@@ -39,7 +36,7 @@ it("pushes a peer commit at its model sequence without a projection fold or anot
     const read = vi.fn((id: string, signal: AbortSignal) => readRunPanel(detail, id, signal));
     const dayRead = vi.spyOn(projection, "requestDashboardDay");
     const hub = createDashboardStreamHub({ projection,
-      modelStream: { ...lanes, panel: (id, body, signal) => pushedRunPanel(detail, id, body, signal) },
+      modelStream: { ...lanes, panel: (id, body, signal) => detailReads.pushedRunPanel(detail, id, body, signal) },
       backfillGaps: { detected: () => assert.fail("unexpected gap") },
       runPanels: { read, describeRefusal: failureStatus } });
     try {
@@ -59,6 +56,8 @@ it("pushes a peer commit at its model sequence without a projection fold or anot
       await vi.waitFor(() => assert.ok(connection.pending > 0));
       const update = await connection.next();
       assert.ok(update?.type === "snapshot");
+      assert.equal(typeof lanes.onModelFrame, "function");
+      assert.equal(typeof detailReads.pushedRunPanel, "function");
       assert.equal(update.position, position);
       assert.equal(update.payload.queueSurfaces[0]?.status, "failed");
       const panel = update.rows.find(row => row.model === "run-panel");

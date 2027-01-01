@@ -371,6 +371,28 @@ it("refreshes the open run panel's worker facts at the same authority sequence",
     assert.equal(updated.position, snapshot.position);
     assert.deepEqual(panelRevisions(updated.rows), [2]);
     assert.equal(read.mock.calls.length, 0);
+
+    const next = await hub.connect({ day: DAY, run });
+    const initial = next.initial.find(message => message.type === "snapshot") ?? await next.next();
+    assert.ok(initial?.type === "snapshot");
+    if (!next.initial.some(message => message.type === "health")) assert.equal((await next.next())?.type, "health");
+    const [queue, details] = requests.filter(item => item.kind === "model-open").slice(-2);
+    assert.ok(queue?.key === `queue-day:${DAY}` && details?.key === `run-panel:${run}` && queue.request < details.request);
+    const day = projection.buildLaneDay(DAY);
+    const seq = ++day.f.position;
+    const view = { key: `run-panel:${run}` as const, body: "next-worker-lifetime", pinned: true };
+    emit({ ...live, seq, acknowledged: queue.request, views: [
+      { key: `queue-day:${DAY}`, body: JSON.stringify(day), pinned: true, processRevision: revision }, view,
+    ] });
+    const full = await connection.next();
+    assert.ok(full?.type === "snapshot" && full.position === seq);
+    assert.deepEqual(panelRevisions(full.rows), [99]);
+    const queueOnly = await next.next();
+    assert.ok(queueOnly?.type === "snapshot" && queueOnly.position === seq);
+    assert.deepEqual(panelRevisions(queueOnly.rows), []);
+    emit({ ...live, seq, acknowledged: details.request, views: [view] });
+    assert.deepEqual(panelRevisions(changeOf(await next.next()).rows), [99]);
+    assert.equal(connection.pending, 0);
   } finally {
     hub.close();
     await world.dispose();
@@ -551,6 +573,11 @@ it.each([false, true])("recovers a pushed panel and a missing note through the m
       assert.ok(renewed?.kind === "model-open" && renewed.request > current && renewed.facts === String(revision));
       current = renewed.request;
       emit({ ...older, acknowledged: recovery.request });
+      await Promise.resolve();
+      await Promise.resolve();
+      assert.equal(releases().length, 0);
+      assert.equal(panel.mock.calls.length, 2);
+      emit({ ...older, acknowledged: current, views: [{ ...older.views[0], bodySeq: frame.seq - 1 }] });
       await Promise.resolve();
       await Promise.resolve();
       assert.equal(releases().length, 0);
