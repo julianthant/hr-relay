@@ -84,12 +84,49 @@ describe("branch prefix scope", () => {
     }
   });
 
+  it("judges only the pull request's files when development has moved", () => {
+    const workflow = readFileSync(new URL("../../../.github/workflows/pr.yml", import.meta.url), "utf8");
+    const step = workflow.split("\n      - name: Read the base of the merge commit\n        run: |\n")[1]?.split("\n      - ")[0] ?? "";
+    expect(step).not.toBe("");
+    const cwd = mkdtempSync(join(tmpdir(), "branch-scope-base-"));
+    const env = { ...process.env, GITHUB_ENV: join(cwd, ".git", "github-env") };
+    const git = (...args: string[]): string => execFileSync("git", [
+      "-c", "user.name=Scope test", "-c", "user.email=scope@example.test", "-c", "commit.gpgsign=false", ...args,
+    ], { cwd, encoding: "utf8" }).trim();
+    const commit = (path: string): string => {
+      writeFileSync(join(cwd, path), path);
+      git("add", ".");
+      git("commit", "-qm", path);
+      return git("rev-parse", "HEAD");
+    };
+    const readBase = () => spawnSync("bash", ["-e", "-c", step], { cwd, env, encoding: "utf8" });
+    try {
+      git("init", "-q", "-b", "development");
+      const stale = commit("start.md");
+      git("checkout", "-q", "-b", "docs/guide-page");
+      commit("guide.md");
+      expect(readBase().status).toBe(1);
+      git("checkout", "-q", "development");
+      const current = commit("code.ts");
+      git("merge", "-q", "--no-ff", "--no-edit", "docs/guide-page");
+
+      expect(readBase().status).toBe(0);
+      expect(readFileSync(env.GITHUB_ENV, "utf8")).toBe(`PR_BASE_SHA=${current}\n`);
+      const check = (base: string) => spawnSync(process.execPath, [script, base, "docs/guide-page", "[]"], { cwd, encoding: "utf8" });
+      expect(check(stale).stderr).toContain('"code.ts"');
+      expect(check(current).status).toBe(0);
+    } finally {
+      rmSync(cwd, { recursive: true, force: true });
+    }
+  });
+
   it("runs in the PR metadata job after the workflow allowlist", () => {
     const workflow = readFileSync(new URL("../../../.github/workflows/pr.yml", import.meta.url), "utf8");
     const step = workflow.split("\n      - name: Check the branch prefix scope\n")[1]?.split("\n\n")[0] ?? "";
     expect(step).toContain("PR_HEAD_REF: ${{ github.head_ref }}");
     expect(step).toContain("PR_LABELS: ${{ toJSON(github.event.pull_request.labels.*.name) }}");
     expect(step).toContain('run: node scripts/ci/branch-scope.ts "$PR_BASE_SHA" "$PR_HEAD_REF" "$PR_LABELS"');
+    expect(step).not.toContain("pull_request.base.sha");
     expect(workflow.indexOf("allowed-workflows.ts")).toBeLessThan(workflow.indexOf("branch-scope.ts"));
   });
 });
