@@ -258,7 +258,7 @@ function observeTransport(origin: string, held: Held) {
       resuming = true;
       stream.terminate();
     },
-    rowsOnly() {
+    rowsOnly: () => {
       assert.notEqual(held.connection(), "stopped", "the first resume must accept the queued frames in order");
       return expected;
     },
