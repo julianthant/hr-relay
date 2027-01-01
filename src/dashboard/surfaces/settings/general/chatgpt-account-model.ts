@@ -22,6 +22,7 @@ export interface ChatGptAccountPort {
   readonly getAssistantNowMs?: () => number;
   readonly getAssistantAccountBinding?: () => ChatGptAccountSnapshot;
   readonly getAssistantAccess?: () => AssistantAccessView | undefined;
+  readonly getAssistantKeyRevision?: () => number;
   readonly chooseAssistantAccess?: (mode: AssistantAccessView["mode"]) => Promise<void>;
   readonly changeAssistantKey?: (change: AssistantKeyChange) => Promise<void>;
   readonly getChecking?: () => boolean;
@@ -93,11 +94,12 @@ export function openChatGptAuthorizationWindow(): ChatGptAuthorizationWindow | u
 }
 
 function createAssistantAccessState(client: ChatGptAccountQueries, active: () => boolean, notify: () => void) {
-  let view: AssistantAccessView | undefined, version = 0, saving = false;
-  const publish = (value: AssistantAccessView | undefined) => {
+  let view: AssistantAccessView | undefined, version = 0, saving = false, keyRevision = 0;
+  const publish = (value: AssistantAccessView | undefined, keySaved = false) => {
     const same = value?.mode === view?.mode && value?.apiKeyAvailable === view?.apiKeyAvailable && value?.apiKeyProblem === view?.apiKeyProblem;
-    if (!active() || same) return;
-    view = value;
+    if (!active() || same && !keySaved) return;
+    if (!same) view = value;
+    if (keySaved) keyRevision++;
     notify();
   };
   const queryStatus = async (signal?: AbortSignal) => {
@@ -106,11 +108,11 @@ function createAssistantAccessState(client: ChatGptAccountQueries, active: () =>
     if (!saving && started === version) publish(status.assistantAccess);
     return status;
   };
-  const change = async (request: (() => Promise<AssistantAccessView>) | undefined) => {
+  const change = async (request: (() => Promise<AssistantAccessView>) | undefined, keySaved = false) => {
     if (!active() || saving || request === undefined) throw new Error("assistant-access-save-unavailable");
     saving = true;
     version++;
-    try { publish(await request()); }
+    try { publish(await request(), keySaved); }
     finally { saving = false; version++; }
   };
   const chooseAssistantAccess = async (mode: AssistantAccessView["mode"]) => {
@@ -118,8 +120,8 @@ function createAssistantAccessState(client: ChatGptAccountQueries, active: () =>
     if (mode === expectedMode) return;
     await change(expectedMode === undefined || client.setAssistantAccess === undefined ? undefined : client.setAssistantAccess.bind(client, { mode, expectedMode }));
   };
-  const changeAssistantKey = (key: AssistantKeyChange) => change(client.changeAssistantKey?.bind(client, key));
-  return { queryStatus, getAssistantAccess: () => view, chooseAssistantAccess, changeAssistantKey };
+  const changeAssistantKey = (key: AssistantKeyChange) => change(client.changeAssistantKey?.bind(client, key), key.action === "save");
+  return { queryStatus, getAssistantAccess: () => view, getAssistantKeyRevision: () => keyRevision, chooseAssistantAccess, changeAssistantKey };
 }
 
 function expiryTimer(): ServedAccount["expiry"] {
