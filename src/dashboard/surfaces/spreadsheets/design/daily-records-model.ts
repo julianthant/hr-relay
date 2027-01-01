@@ -107,6 +107,7 @@ export function useDailyRecords(section: RefObject<HTMLElement | null>) {
   };
   return {
     query, searchField, today, valid, snapshot, sort: sorting.displayedSort(snapshot.value), sortBy: sorting.sortBy, listed: authority?.bootstrap.workflows,
+    searching: valid && snapshot.loading && (typing || query.search !== undefined),
     turning: !typing && snapshot.loading && query.offset !== undefined, metadata, change: edit, page, retry,
     showToday: () => showToday(store.read), download: store.download, cancelDownload: store.cancelDownload, readOnly,
   };
