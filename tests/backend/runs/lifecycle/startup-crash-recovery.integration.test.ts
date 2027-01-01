@@ -186,7 +186,8 @@ it.each(["attempting", "parked"] as const)("skips a settled system pause whose d
 });
 
 const siblingProofDamage = ["missing Pause audit", "missing Pause command and audit", "mismatched Pause audit",
-  "mismatched answer audit", "unsettled answer command", "missing prior Resume audit", "mismatched prior Resume audit"] as const;
+  "mismatched answer audit", "unsettled answer command", "missing prior Resume audit", "mismatched prior Resume audit",
+  "mismatched prior Resume outcome"] as const;
 type SiblingProofDamage = (typeof siblingProofDamage)[number];
 
 function removePauseProof(path: string, damage: SiblingProofDamage, pauseId: string) {
@@ -201,6 +202,14 @@ function damageOpenProof(store: { database: AuthorityDatabase; profile: { path: 
   if (damage === "unsettled answer command") editOpenStore(DatabaseSync, store, raw => {
     editStoredProof(raw, undefined, "UPDATE commands SET state='admitted', outcome_json=NULL WHERE id=?", [ids.answer]);
   });
+  if (damage === "mismatched prior Resume outcome") {
+    const id = ids.priorResume;
+    assert.ok(id);
+    editOpenStore(DatabaseSync, store, raw => {
+      editStoredProof(raw, "command_audits_immutable", `UPDATE command_audits SET payload_json=json_set(payload_json,
+        '$.result.appliedVersion',json_extract(payload_json,'$.result.appliedVersion')-1) WHERE command_id=?`, [id]);
+    });
+  }
   if (damage === "missing prior Resume audit") {
     const id = ids.priorResume;
     assert.ok(id);
@@ -220,7 +229,7 @@ function damageOpenProof(store: { database: AuthorityDatabase; profile: { path: 
 }
 
 function seedPriorResume(database: AuthorityDatabase, service: ReturnType<typeof testRunService>, damage: SiblingProofDamage) {
-  if (damage !== "missing prior Resume audit" && damage !== "mismatched prior Resume audit") return undefined;
+  if (damage !== "missing prior Resume audit" && damage !== "mismatched prior Resume audit" && damage !== "mismatched prior Resume outcome") return undefined;
   const queued = database.authority.runs.get(WRITE_FIXTURE_RUN_ID);
   assert.ok(queued?.lifecycle.state === "queued");
   const first = requireLifecycleApplied(service.pause({ commandId: randomUUID(), runId: WRITE_FIXTURE_RUN_ID, expectedVersion: queued.version, origin: "shutdown" }));
@@ -231,8 +240,8 @@ function seedPriorResume(database: AuthorityDatabase, service: ReturnType<typeof
   return priorResumeId;
 }
 
-it.each((["recheck-write", "resolve-write-absent"] as const).flatMap(type =>
-  siblingProofDamage.map(damage => [type, damage] as const)))(
+const siblingCases = (["recheck-write", "resolve-write-absent"] as const).flatMap(type => siblingProofDamage.map(damage => [type, damage] as const));
+it.each([...siblingCases, ["fail-read-back", "mismatched prior Resume outcome"] as const])(
   "resumes an eligible sibling after a %s answer with a %s", async (type, damage) => {
   const h = await writes.roundTrip();
   await h.park();
@@ -272,8 +281,10 @@ it.each((["recheck-write", "resolve-write-absent"] as const).flatMap(type =>
       assert.throws(() => authority.lifecycleJournal.findRunPause(WRITE_FIXTURE_RUN_ID, held.version), /run-pause-audit-unavailable/u);
     assert.deepEqual(custody.recordedEndingWriteAttempts, [{ runId: intent.runId, writeIntentId: intent.writeIntentId, currentAttemptId: intent.currentAttemptId }]);
   }
-  if (priorResumeId !== undefined)
+  if (priorResumeId !== undefined) {
     assert.throws(() => authority.lifecycleJournal.findRunResume(WRITE_FIXTURE_RUN_ID, held.version), /run-resume-audit-unavailable/u);
+    assert.throws(() => authority.lifecycleJournal.findContinuationIssue(WRITE_FIXTURE_RUN_ID), /run-resume-audit-unavailable/u);
+  }
   const lifecycle = testRunService(database, h.clock);
   const { machine, admission, lifetime: lock } = h.profile;
   reconcileStartupCrash({ database, machine, admission, lock, clock: h.clock, lifecycle });
