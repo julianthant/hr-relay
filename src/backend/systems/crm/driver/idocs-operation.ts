@@ -114,7 +114,7 @@ function documentGuard(assertCurrent: () => void, page: Page, lookup: boolean) {
   };
   return {
     handle,
-    release(evidence: Evidence) {
+    release(this: void, evidence: Evidence) {
       proof.resolve(evidence);
       return failure.signal;
     },
