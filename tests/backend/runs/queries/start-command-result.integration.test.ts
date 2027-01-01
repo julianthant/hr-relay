@@ -3,7 +3,9 @@ import { randomUUID } from "node:crypto";
 import { rmSync } from "node:fs";
 import { afterAll, afterEach, describe, it } from "vitest";
 import { createStartCommandResultQuery } from "../../../../src/backend/runs/queries/start-command-result.js";
-import { CommandRequestSchema, StartCommandRequestSchema } from "../../../../src/rules/commands/commands.js";
+import { CommandAuditRecordSchema, CommandRequestSchema, StartCommandRequestSchema, type CommandAuditRecord } from "../../../../src/rules/commands/commands.js";
+import type { AuthorityDatabase } from "../../../../src/backend/storage/sqlite/authority-database.js";
+import { lifecycleCommandId } from "../../../../src/rules/identity/identifiers.js";
 import { singleAppliedRunId } from "../../../support/fixtures/operator-command-fixtures.js";
 import { NOW } from "../../../support/fixtures/phase1c-contract-fixtures.js";
 import { createProfileFixtureSet } from "../../../support/helpers/admission-fixture.js";
@@ -12,7 +14,7 @@ import { createCommandKernelTestWorld } from "../../../support/helpers/backend/c
 const profileFixtures = createProfileFixtureSet();
 afterAll(() => profileFixtures.close());
 const world = createCommandKernelTestWorld(profileFixtures.create);
-const { createHarness, createPlan, startCommand, rejectActiveDescriptor } = world;
+const { createHarness, createPlan, startCommand, rejectActiveDescriptor, supersedeDescriptor, runCommand } = world;
 const REGISTERED = { resolve: () => true };
 const NOT_HELD = () => undefined;
 
@@ -68,4 +70,89 @@ describe("the recorded answer of a Start", () => {
     harness.database.authority.commands.insert(other);
     assert.deepEqual(query(other.commandId), { state: "unavailable" });
   });
+});
+
+function queryWith(database: AuthorityDatabase, patch: Partial<AuthorityDatabase["authority"]>) {
+  return createStartCommandResultQuery({
+    authority: { ...database.authority, ...patch },
+    withAuthorityReadSnapshot: read => database.withAuthorityReadSnapshot(read),
+  }, REGISTERED, NOT_HELD);
+}
+
+async function recordedStart() {
+  const { database, kernel, ...fixture } = await createHarness();
+  const harness = { database, kernel, ...fixture };
+  const request = StartCommandRequestSchema.parse(startCommand(createPlan(harness, rejectActiveDescriptor, ["10800002"])));
+  const result = kernel.execute(request);
+  const runId = singleAppliedRunId(result);
+  const audit = database.authority.commandAudits.findByCommand(request.commandId);
+  assert.ok(audit?.result.state === "applied");
+  return { database, kernel, harness, request, audit, runId };
+}
+
+const TARGET_MUTATIONS = [
+  { case: "another Start's root", change: (_root: string, other: string) => [other] },
+  { case: "a missing root", change: () => [] },
+  { case: "a duplicate root", change: (root: string) => [root, root] },
+  { case: "an unrelated extra root", change: (root: string, other: string) => [root, other] },
+];
+
+function substituteRunTargets(audit: CommandAuditRecord, ids: readonly string[]) {
+  assert.ok(audit.result.state === "applied");
+  const targets = ids.map(runId => ({ family: "run", runId }));
+  return CommandAuditRecordSchema.parse({ ...audit, result: { ...audit.result,
+    affectedTargets: [...audit.result.affectedTargets.filter(target => target.family !== "run"), ...targets] },
+    versionChanges: [...audit.versionChanges.filter(change => change.target.family !== "run"),
+      ...targets.map(target => ({ target, before: 0, after: 1 }))],
+  });
+}
+
+it.each(TARGET_MUTATIONS)("refuses an applied Start audit naming $case", async ({ change }) => {
+  const { database, harness, kernel, request, audit, runId } = await recordedStart();
+  const unrelated = singleAppliedRunId(kernel.execute(startCommand(createPlan(harness, rejectActiveDescriptor, ["10800003"]))));
+  const altered = substituteRunTargets(audit, change(runId, unrelated));
+  const commandAudits = { ...database.authority.commandAudits,
+    findByCommand: (id: string) => id === request.commandId ? altered : database.authority.commandAudits.findByCommand(id) };
+  const before = database.getMeta().authorityGeneration;
+  assert.throws(() => queryWith(database, { commandAudits })(request.commandId), /start-command-result-/u);
+  assert.equal(database.getMeta().authorityGeneration, before);
+});
+
+it("refuses an applied Start whose consumed plan mode contradicts its creation journal", async () => {
+  const { database, request } = await recordedStart();
+  const plan = database.authority.startPlans.get(request.target.startPlanId);
+  assert.ok(plan);
+  const startPlans = { ...database.authority.startPlans, get: () => ({ ...plan, dryRun: !plan.dryRun }) };
+  const before = database.getMeta().authorityGeneration;
+  assert.throws(() => queryWith(database, { startPlans })(request.commandId), /start-command-result-/u);
+  assert.equal(database.getMeta().authorityGeneration, before);
+});
+
+it("refuses an applied Start missing its native creation receipt", async () => {
+  const { database, request } = await recordedStart();
+  const missing = lifecycleCommandId("operator-create", { commandId: request.commandId, entry: 0 });
+  const lifecycleJournal = { ...database.authority.lifecycleJournal,
+    findAuditByCommand: (id: string) => id === missing ? undefined : database.authority.lifecycleJournal.findAuditByCommand(id) };
+  assert.throws(() => queryWith(database, { lifecycleJournal })(request.commandId), /start-command-result-/u);
+});
+
+it("keeps the exact recorded replies after supersession and deletion, without reading current runs", async () => {
+  const harness = await createHarness();
+  const { database, kernel } = harness;
+  const start = () => {
+    const request = StartCommandRequestSchema.parse(startCommand(createPlan(harness, supersedeDescriptor, ["10800004"])));
+    return { request, result: kernel.execute(request) };
+  };
+  const original = start(), replacement = start();
+  const prior = database.authority.runs.get(singleAppliedRunId(original.result));
+  assert.ok(prior?.lifecycle.state === "terminal" && prior.lifecycle.outcome === "superseded");
+  const runId = prior.envelope.runId;
+  assert.equal(kernel.execute(runCommand("delete", runId, prior.version)).state, "applied");
+  assert.equal(database.authority.runs.get(runId), undefined);
+  assert.ok(database.authority.deletedRuns.get(runId));
+  const runs = { ...database.authority.runs, get: () => { throw new Error("current run lookup is unavailable"); } };
+  const query = queryWith(database, { runs });
+  const before = database.getMeta().authorityGeneration;
+  for (const { request, result } of [original, replacement]) assert.deepEqual(query(request.commandId), { state: "recorded", request, result });
+  assert.equal(database.getMeta().authorityGeneration, before);
 });
