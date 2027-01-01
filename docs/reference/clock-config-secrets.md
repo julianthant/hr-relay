@@ -698,9 +698,13 @@ Each branch has its own frontend ownership file and browser session.
 
 Creation holds the development lifetime lock while copying its tracker and rebinding the
 installation and owner records. Before registration, the command takes the branch lifetime
-lock, upgrades the copied stores if needed, admits the copied workspace exclusively and
-rebases its active settings. A refusal removes the unpublished copy. The disposable clone marker stays in place. The copy retains
-the source keychain references and the restrictions on keychain writes and Duo signing.
+lock and checks for unfinished profile operations, account deletion and legacy credential
+conversion. Finish recovery in development before copying. The command upgrades the copied
+stores if needed, admits the copied workspace exclusively and rebases its active settings.
+The copy retains the source keychain references. During preparation the command blocks
+keychain writes and deletes, even when running as development. An attempted write prevents
+registration even if startup catches the error. A refusal removes the unpublished copy.
+The disposable clone marker continues to block Duo signing and re-enrolment.
 Preview stores, disposable workspaces and library import targets cannot overlap the branch
 directory. Repeating the command leaves the copy intact. `--remove` requires the registered
 folder's ownership marker and both branch locks. Each marker records the original ID and

@@ -55,6 +55,14 @@ refuses the settings change, it removes the new folder and leaves the registry u
 A shutdown hold is allowed. Other admission holds, such as an update, block the settings
 change. Resolve the hold in development, quit the dashboard and try again.
 
+The copy can read saved credentials. It cannot add or delete keychain entries, sign Duo
+requests or re-enrol a device. If sign-out, account deletion, sign-up or Duo setup is
+unfinished, or credentials need conversion, Relay stops with
+`branch-copy-credential-recovery-required`. A blocked keychain write stops creation with
+`branch-copy-keychain-write-refused`. In either case Relay removes the unpublished folder
+and leaves the registry unchanged. Open development, finish recovery there, then quit
+the dashboard and retry.
+
 Repeat the command to see the same values without refreshing the copy. The command leaves Git
 worktrees alone. In the matching checkout, run `npm run dashboard` or start `npm run backend`
 and then `npm run web`. Each dashboard uses its registered folder and ports, so other branches

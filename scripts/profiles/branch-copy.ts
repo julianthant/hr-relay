@@ -66,12 +66,27 @@ async function acquire(options: BranchCopyOptions, port: number, profile: string
   }
 }
 
+async function prepareReadOnlyCopy(workspace: string, row: BranchRow, options: BranchCopyOptions, host: HostConfigFacts): Promise<void> {
+  const { blockKeychainWrites } = await import("../verify/clone-keychain.js");
+  const code = "branch-copy-keychain-write-refused";
+  const guard = blockKeychainWrites(code);
+  try {
+    await prepareBranchSettings(workspace, row, options, host);
+  } catch (cause) {
+    if (guard.attempted) throw new BranchProfileRefusedError(code, { cause });
+    throw cause;
+  } finally { guard.restore(); }
+  if (guard.attempted) throw new BranchProfileRefusedError(code);
+}
+
 async function prepareBranchSettings(workspace: string, row: BranchRow, options: BranchCopyOptions, host: HostConfigFacts): Promise<void> {
+  const { requiresCredentialRecovery } = await import("../../src/backend/storage/admission/release-control.js");
   const { upgradeRegisteredPersonStores } = await import("../../src/backend/app/composition/startup-person-stores.js");
   const { acquireEntrypointAdmission } = await import("../../src/backend/storage/admission/bootstrap-admission.js");
   const { rebaseCloneSettings } = await import("../verify/disposable-clone-settings.js");
   const lifetime = await acquire(options, row.binding.lockPort, row.binding.branch);
   try {
+    if (requiresCredentialRecovery(workspace, lifetime)) throw new BranchProfileRefusedError("branch-copy-credential-recovery-required");
     await upgradeRegisteredPersonStores(workspace, lifetime, host);
     const machine = acquireEntrypointAdmission(workspace, "exclusive", lifetime);
     try {
@@ -98,7 +113,7 @@ async function createBranch(root: string, rows: BranchRow[], options: BranchCopy
     try {
       copyDisposableProfile(source, target, "tracker");
       rebindControlWorkspace(target, target);
-      await prepareBranchSettings(target, row, options, host);
+      await prepareReadOnlyCopy(target, row, options, host);
       writeFileSync(join(target, ownerFile), ownerBytes(row), { flag: "wx", mode: 0o600 });
       writeRegistry(root, [...rows, row]);
     } catch (cause) {
