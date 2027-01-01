@@ -1637,11 +1637,14 @@ separate requirement.
 selection through the current marker service. Bootstrap and the development launcher publish and
 consume the control stop notice through `workspace-stop.ts`; launcher-local and web-owner notes
 keep their existing owners. Bootstrap, production release and benchmark checkpoint teardown use
-the pre-lock probe in `shutdown-markers.ts`. A stage can indicate active publication while another
-process holds the lifetime lock. The probe waits without opening that stage. When the observed
-pending file is removed or replaced and descriptor closure is proved, it checks the same paths
-once more. Startup, stopped conversion and release refuse a stage still present under exclusive
-custody. Release also verifies the backup's manifest and bytes and proves the previous backend
+the pre-lock pending-debt probe in `shutdown-markers.ts`. It leaves the stop notice for the
+lifetime holder. A stage can indicate active publication while another process holds the lock.
+The probe waits without opening that stage. When the observed pending file is removed or replaced
+and descriptor closure is proved, it checks the same paths once more. If a failed bind follows a
+confirmed backup wait and the debt then clears, startup tries the bind once more when the
+dashboard is still offline. Startup, stopped conversion and release refuse a stage still
+present under exclusive custody. Stop-notice publication and cleanup retain lifetime custody
+when descriptor closure is unproved. Release also verifies the backup's manifest and bytes and proves the previous backend
 and launcher have closed. Benchmark teardown requires process disappearance, no pending debt
 and clone retention on failure. The existing Windows backup custody refusal remains in force.
 
