@@ -21,21 +21,24 @@ afterEach(async () => {
 }, 60_000);
 
 async function mount(client: DashboardClient, spreadsheet?: string, access: 'installed' | 'sample' = 'installed') {
-  let select: ((id: string) => void) | undefined;
+  let select: ((id: string, nextAccess?: typeof access) => void) | undefined;
   function Library() {
     const [view, setView] = useState<ViewRoute>({ spreadsheet });
-    select = id => setView(current => ({ ...current, spreadsheet: id }));
+    const [mode, setMode] = useState(access);
+    select = (id, nextAccess = mode) => {
+      setMode(nextAccess);
+      setView(current => ({ ...current, spreadsheet: id }));
+    };
     const adapter = useWorkbookSession(client);
-    return createElement(ViewNavigationContext.Provider, { value: {
+    return createElement(DashboardAccessContext.Provider, { value: mode }, createElement(ViewNavigationContext.Provider, { value: {
       view, start: false, setStart: () => undefined, update: patch => setView(current => ({ ...current, ...patch })),
     } }, createElement(SheetsV2), createElement('button', { onClick: () => void adapter.refreshCatalog() }, 'Refresh catalog'),
-      createElement('button', { onClick: () => void adapter.list() }, 'Refresh list'));
+      createElement('button', { onClick: () => void adapter.list() }, 'Refresh list')));
   }
-  await screen.mountSurface(client, createElement(DashboardAccessContext.Provider, { value: access },
-    createElement(ToastProvider, { hold: true, children: createElement(TooltipProvider, null, createElement(Library)) })));
-  return (id: string) => act(async () => {
+  await screen.mountSurface(client, createElement(ToastProvider, { hold: true, children: createElement(TooltipProvider, null, createElement(Library)) }));
+  return (id: string, nextAccess?: typeof access) => act(async () => {
     assert.ok(select);
-    select(id);
+    select(id, nextAccess);
   });
 }
 
@@ -175,10 +178,10 @@ it('replaces only the same sheet refusal when Retry confirms a Sync, and none wh
 
 const field = (name: string) => document.querySelector<HTMLElement>(`button[aria-label="${name}"]`);
 type Journey = Awaited<ReturnType<typeof world.open>>;
-async function clearMapping({ waitFor }: Journey, name: string) {
+async function chooseMapping({ waitFor }: Journey, name: string, choice = 'None') {
   await click(await waitFor(() => field(name), name));
   await click(await waitFor(() => [...document.querySelectorAll<HTMLElement>('[role="menuitemradio"]')]
-    .find(item => item.textContent?.trim() === 'None'), 'the clear mapping choice'));
+    .find(item => item.textContent?.trim() === choice || item.querySelector('span.whitespace-nowrap')?.textContent === choice), choice));
 }
 
 it.each(['switch', 'revisit'])('keeps a queued mapping unsaved after a workbook %s during the first save', async change => {
@@ -196,9 +199,9 @@ it.each(['switch', 'revisit'])('keeps a queued mapping unsaved after a workbook 
     return saved;
   });
   const select = await mount({ ...client, workbookSave: save }, libraryId);
-  await clearMapping(relay, 'Employee ID column, eid');
+  await chooseMapping(relay, 'Employee ID column, eid');
   await relay.waitFor(() => save.mock.calls[0], 'the first save');
-  await clearMapping(relay, 'Legal name column, fullName');
+  await chooseMapping(relay, 'Legal name column, fullName');
   await select(other.libraryId);
   await relay.waitFor(() => document.querySelector('[role="group"][aria-label="Second.xlsx"] [data-mapping-field]'), 'the other workbook');
   if (change === 'revisit') await select(libraryId);
@@ -218,6 +221,7 @@ it.each(['switch', 'revisit'])('keeps a queued mapping unsaved after a workbook 
   assert.match(document.querySelector('[data-column-save]')?.textContent ?? '', /Unsaved column changes/u);
   assert.ok(field('Legal name column, not mapped'));
   assert.equal((await client.workbookOpen(other.libraryId)).version, other.expectedVersion);
+  assert.deepEqual(notifications(), []);
 }, 180_000);
 
 it.each([
@@ -252,9 +256,9 @@ it.each([
   const copy = vi.spyOn(served, 'workbookCopyMapping');
   summaries.mockResolvedValueOnce(before);
   await mount(served, libraryId);
-  await clearMapping(relay, 'Employee ID column, eid');
+  await chooseMapping(relay, 'Employee ID column, eid');
   await relay.waitFor(() => save.mock.calls[0], 'the first mapping save');
-  await clearMapping(relay, 'Legal name column, fullName');
+  await chooseMapping(relay, 'Legal name column, fullName');
   if (outcome === 'conflict') await client.workbookSave(libraryId, expectedVersion, initial.workbook);
   if (outcome === 'omission' || outcome === 'late list') {
     summaries.mockReturnValueOnce(list.promise);
@@ -279,15 +283,150 @@ it.each([
   assert.deepEqual(copy.mock.calls, []);
 }, 180_000);
 
-it('holds a worksheet copy when the list omits the workbook before its delayed open completes', async () => {
+it.each(['Reload columns', 'queued edit'])('keeps the dispatch list through %s and accepts a fresh successor list', async recovery => {
   const relay = await world.open();
   const { client } = relay;
   await client.readProfileSession();
+  const { libraryId, expectedVersion } = await relay.importSpreadsheet({
+    name: 'Recovery.xlsx', sheet: 'Roster', fields: ['eid', 'fullName'], rows: [['10000001', 'Example, Robin']],
+  });
+  const before = await client.workbookList();
+  const release = Promise.withResolvers<void>();
+  const served = { ...client };
+  const list = vi.spyOn(served, 'workbookList').mockResolvedValueOnce(before).mockResolvedValueOnce(before);
+  const read = vi.spyOn(served, 'workbookOpen');
+  const save = vi.spyOn(served, 'workbookSave').mockImplementationOnce(async (...args) => {
+    const written = await client.workbookSave(...args);
+    await release.promise;
+    return written;
+  });
+  await mount(served, libraryId);
+  await chooseMapping(relay, 'Employee ID column, eid');
+  await relay.waitFor(() => save.mock.calls[0], 'the first save');
+  if (recovery === 'queued edit') await chooseMapping(relay, 'Legal name column, fullName');
+  await click(named('Refresh list'));
+  assert.equal(list.mock.calls.length, 2);
+  read.mockRejectedValueOnce(new Error('Synthetic readback failure'));
+  await act(async () => release.resolve());
+  if (recovery === 'Reload columns') await click(await relay.waitFor(() => named(recovery), recovery));
+  const result = recovery === 'queued edit' ? 'Later column changes are still unsaved' : 'Column save confirmed';
+  await relay.waitFor(() => notifications().find(title => title === result), result);
+  const successor = await client.workbookOpen(libraryId);
+  assert.equal(successor.version, expectedVersion + 1);
+  assert.deepEqual(successor.workbook.sheets[0].columnBindings?.map(binding => binding.fieldId), [null, 'fullName']);
+  assert.deepEqual(save.mock.calls, [[libraryId, expectedVersion, successor.workbook]]);
+  assert.equal(read.mock.calls.length, 3);
+  await chooseMapping(relay, 'Employee ID column, not mapped', 'eid');
+  const held = 'The library changed, reopen this spreadsheet';
+  await relay.waitFor(() => notifications().find(title => title === held), held);
+  assert.equal(save.mock.calls.length, 1);
+  assert.deepEqual(await client.workbookOpen(libraryId), successor);
+  await click(named('Refresh list'));
+  assert.equal(list.mock.calls.length, 3);
+  const name = recovery === 'queued edit' ? 'Legal name column, not mapped' : 'Legal name column, fullName';
+  await chooseMapping(relay, name, recovery === 'queued edit' ? 'fullName' : 'None');
+  await relay.waitFor(() => read.mock.calls[3], 'the new save readback');
+  await act(async () => { await read.mock.results[3].value; });
+  await relay.waitFor(() => document.querySelector('aside[aria-label="Columns"]')?.textContent?.includes('Saving') === false
+    && !document.querySelector('[data-column-save]') || undefined, 'the fresh save to settle');
+  const stored = await client.workbookOpen(libraryId);
+  assert.equal(stored.version, expectedVersion + 2);
+  assert.deepEqual(save.mock.calls[1], [libraryId, successor.version, stored.workbook]);
+  assert.equal(save.mock.calls.length, 2);
+  assert.deepEqual(stored.workbook.sheets[0].columnBindings?.map(binding => binding.fieldId), ['eid', recovery === 'queued edit' ? 'fullName' : null]);
+}, 180_000);
+
+function twoSheets() {
   const document = newEditableWorkbook();
   const first = document.sheets[0];
   const second = { ...first, id: 'sheet-2', name: 'Sheet 2',
     columnBindings: first.columnBindings?.map(binding => ({ ...binding, id: `second-${binding.id}`, fieldId: null, basis: 'unmapped' as const })) };
-  const original = await client.workbookCreate({ ...document, sheets: [first, second] });
+  return { ...document, sheets: [first, second] };
+}
+
+it.each([
+  { command: 'save', access: 'installed', alerts: ['Changed elsewhere, reopen this spreadsheet'] },
+  { command: 'copy', access: 'installed', alerts: ['Changed elsewhere, reopen this spreadsheet'] },
+  { command: 'save', access: 'sample', alerts: [] },
+  { command: 'copy', access: 'sample', alerts: [] },
+] as const)('reports a sent $command refusal after switching only with $access access', async ({ command, access, alerts }) => {
+  const relay = await world.open();
+  const { client } = relay;
+  await client.readProfileSession();
+  const original = await client.workbookCreate(twoSheets());
+  const other = await client.workbookCreate({ ...newEditableWorkbook(), name: 'Other.xlsx' });
+  const release = Promise.withResolvers<void>();
+  const served = { ...client };
+  const save = vi.spyOn(served, 'workbookSave').mockImplementationOnce(async (...args) => {
+    await release.promise;
+    return client.workbookSave(...args);
+  });
+  const copy = vi.spyOn(served, 'workbookCopyMapping').mockImplementationOnce(async (...args) => {
+    await release.promise;
+    return client.workbookCopyMapping(...args);
+  });
+  const select = await mount(served, original.libraryId);
+  if (command === 'save') {
+    await chooseMapping(relay, 'Employee ID column, Employee ID');
+    await relay.waitFor(() => save.mock.calls[0], 'the sent save');
+    await chooseMapping(relay, 'Legal name column, Name');
+  } else {
+    await click(await relay.waitFor(() => named('Use for all 2 worksheets'), 'the copy control'));
+    await relay.waitFor(() => copy.mock.calls[0], 'the sent copy');
+  }
+  await select(other.libraryId, access);
+  await relay.waitFor(() => document.querySelector('[role="group"][aria-label="Other.xlsx"] [aria-label="Preview"]'), 'the other workbook');
+  const newer = await client.workbookSave(original.libraryId, original.version, original.workbook);
+  const sent = (command === 'save' ? save : copy).mock.results[0];
+  assert.equal(sent.type, 'return');
+  await act(async () => {
+    release.resolve();
+    await assert.rejects(sent.value, { code: 'WORKBOOK_VERSION_CONFLICT' });
+  });
+  assert.deepEqual(notifications(), alerts);
+  assert.equal(save.mock.calls.length, command === 'save' ? 1 : 0);
+  assert.equal(copy.mock.calls.length, command === 'copy' ? 1 : 0);
+  assert.deepEqual(await client.workbookOpen(original.libraryId), newer);
+  assert.deepEqual(await client.workbookOpen(other.libraryId), other);
+}, 180_000);
+
+it.each(['save', 'copy'])('retires a %s waiting for a list on switch without dispatching or alerting', async command => {
+  const relay = await world.open();
+  const { client } = relay;
+  await client.readProfileSession();
+  const original = await client.workbookCreate(twoSheets());
+  const other = await client.workbookCreate({ ...newEditableWorkbook(), name: 'Other.xlsx' });
+  const before = await client.workbookList();
+  const pending = Promise.withResolvers<typeof before>();
+  const served = { ...client };
+  const list = vi.spyOn(served, 'workbookList').mockResolvedValueOnce(before).mockReturnValueOnce(pending.promise);
+  const save = vi.spyOn(served, 'workbookSave'), copy = vi.spyOn(served, 'workbookCopyMapping');
+  const select = await mount(served, original.libraryId);
+  const control = 'Use for all 2 worksheets';
+  await relay.waitFor(() => named(control), 'the worksheet copy control');
+  await click(named('Refresh list'));
+  assert.equal(list.mock.calls.length, 2);
+  if (command === 'save') await chooseMapping(relay, 'Employee ID column, Employee ID');
+  else await click(named(control));
+  await select(other.libraryId);
+  await relay.waitFor(() => document.querySelector('[role="group"][aria-label="Other.xlsx"] [data-mapping-field]'), 'the other workbook');
+  await act(async () => pending.resolve(before));
+  assert.deepEqual(save.mock.calls, []);
+  assert.deepEqual(copy.mock.calls, []);
+  assert.deepEqual(notifications(), []);
+  assert.deepEqual(await client.workbookOpen(original.libraryId), original);
+  assert.deepEqual(await client.workbookOpen(other.libraryId), other);
+  await select(original.libraryId);
+  if (command === 'save') await relay.waitFor(() => field('Employee ID column, not mapped'), 'the unsaved mapping');
+  else await relay.waitFor(() => named(control), 'the original copy control');
+  assert.deepEqual(notifications(), []);
+}, 180_000);
+
+it('holds a worksheet copy when the list omits the workbook before its delayed open completes', async () => {
+  const relay = await world.open();
+  const { client } = relay;
+  await client.readProfileSession();
+  const original = await client.workbookCreate(twoSheets());
   const opened = Promise.withResolvers<typeof original>();
   const served = { ...client };
   const read = vi.spyOn(served, 'workbookOpen').mockReturnValueOnce(opened.promise);

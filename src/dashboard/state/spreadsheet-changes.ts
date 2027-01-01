@@ -8,7 +8,7 @@ import { draftHasUnsavedWork, draftHoldsSave, draftTransition } from './spreadsh
 import { closeFile, listFiles, openFile } from './spreadsheet-files.js';
 import { draftKey, errorMessage, publishLibrary, refusedRequest, refusedResult, unconfirmedMessage, type SpreadsheetLibrary } from './spreadsheet-library.js';
 
-export type LibraryChangeResult = Readonly<{ state: 'confirmed' }> | Readonly<{ state: 'refused' | 'uncertain' | 'recorded'; message: string; code?: ErrorCatalogCode }>;
+export type LibraryChangeResult = Readonly<{ state: 'confirmed' }> | Readonly<{ state: 'refused' | 'uncertain' | 'recorded'; message: string; code?: ErrorCatalogCode; sent?: true }>;
 
 const DATA_CHANGES: ReadonlySet<WorkbookLibraryAction['change']['kind']> = new Set(['link', 'unlink', 'sync', 'remove', 'rename', 'metadata']);
 const same = (left: unknown, right: unknown) => canonicalJsonStringify(left) === canonicalJsonStringify(right);

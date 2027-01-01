@@ -571,7 +571,8 @@ The queue checks the originating workbook visit, write access and exact draft be
 If a list refresh is pending, it waits for that read and checks the visit again. A list that
 omits the workbook or disagrees with its creation time, version or save time holds the write.
 Relay retains that evidence by library ID across delayed opens and save readbacks. A confirmed
-save advances a matching list revision only if no list request intervened. A later list must
+save advances a matching list revision only if no list request intervened. Reload columns
+and queued recovery use the list generation from the original dispatch. A later list must
 match the successor before another write can start. After a lost reply, a queued edit can
 check the earlier intent by reading it back. Even an exact match leaves later edits unsaved.
 For an unconfirmed write, Reload columns

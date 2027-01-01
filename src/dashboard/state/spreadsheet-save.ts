@@ -39,7 +39,7 @@ async function writeDraft({ client }: SpreadsheetLibrary, intent: SaveIntent): P
 function saveFailure(intent: SaveIntent, authority: object, error: unknown): Exclude<SpreadsheetSaveResult, SaveReceipt> | undefined {
   if (error instanceof WorkbookSaveRequestError) return { state: 'refused', reason: ERROR_CATALOG.WORKBOOK_INVALID.text };
   if (refusedRequest(error) && error.code && (!intent.libraryId || definitiveSaveRefusals.has(error.code))) {
-    return { state: error.code === 'WORKBOOK_VERSION_CONFLICT' ? 'conflict' : 'refused', reason: errorMessage(error) };
+    return { state: error.code === 'WORKBOOK_VERSION_CONFLICT' ? 'conflict' : 'refused', reason: errorMessage(error), sent: true };
   }
   if (error instanceof DashboardClientError && error.kind === 'http' && error.status === 500 && error.code === 'WORKBOOK_STORAGE_FAILED') {
     intent.completedAuthority = authority;
@@ -54,7 +54,7 @@ function savingDraft(library: SpreadsheetLibrary, key: string, intent: SaveInten
 }
 const canRefreshCatalog = (library: SpreadsheetLibrary) => library.catalogRead !== undefined || !library.snapshot.catalogLoading;
 
-async function readBackSave(library: SpreadsheetLibrary, key: string, intent: SaveIntent, { libraryId, authority, listing, recovered }: { libraryId: string; authority: object; listing: number; recovered: boolean }): Promise<SpreadsheetSaveResult> {
+async function readBackSave(library: SpreadsheetLibrary, key: string, intent: SaveIntent, { libraryId, authority, recovered }: { libraryId: string; authority: object; recovered: boolean }): Promise<SpreadsheetSaveResult> {
   let opened: SavedWorkbook | undefined, error: unknown;
   try {
     if (authority === library.readAuthority) opened = await library.client.workbookOpen(libraryId);
@@ -74,7 +74,7 @@ async function readBackSave(library: SpreadsheetLibrary, key: string, intent: Sa
     moveDraft(library, key, { type: 'readback-mismatch' });
     return { state: 'uncertain', reason: 'The library readback does not match the saved draft.' };
   }
-  advanceRevision(library, listing, current.opened, opened);
+  advanceRevision(library, intent.listing, current.opened, opened);
   const confirmed = stepDraft(library, key, { type: 'confirmed', opened, recovered, refreshes: canRefreshCatalog(library) });
   library.aliases.set(libraryId, key);
   showDraft(library, key, confirmed);
@@ -102,7 +102,7 @@ export async function reconcileSave(library: SpreadsheetLibrary, id: string, can
   if (draft?.phase !== 'unconfirmed' || !draft.opened || !canEdit()) {
     return { state: 'uncertain', reason: 'The pending save is unavailable for reconciliation.' };
   }
-  const { libraryId } = draft.opened, { listing } = library;
+  const { libraryId } = draft.opened;
   let read: Awaited<ReturnType<typeof readSaveReload>>;
   try { read = await readSaveReload(library, draft.opened, draft.intent, authority); }
   catch (error) { return { state: 'uncertain', reason: unconfirmedMessage('Could not reload the saved columns.', error) }; }
@@ -125,7 +125,7 @@ export async function reconcileSave(library: SpreadsheetLibrary, id: string, can
       return true;
     } };
   }
-  if (state === 'confirmed') advanceRevision(library, listing, draft.opened, opened);
+  if (state === 'confirmed') advanceRevision(library, draft.intent.listing, draft.opened, opened);
   const reconciled = stepDraft(library, key, { type: 'reconciled', opened });
   showDraft(library, key, reconciled);
   if (canRefreshCatalog(library)) await refreshCatalog(library);
@@ -133,7 +133,7 @@ export async function reconcileSave(library: SpreadsheetLibrary, id: string, can
 }
 
 async function executeSave(library: SpreadsheetLibrary, key: string, intent: SaveIntent, recovering: boolean): Promise<SpreadsheetSaveResult> {
-  const { readAuthority: authority, listing } = library;
+  const { readAuthority: authority } = library;
   const written = recovering ? undefined : await writeDraft(library, intent);
   if (!savingDraft(library, key, intent)) return { state: 'uncertain', reason: changedIntent };
   const error = written?.kind === 'failed' ? written.error : undefined;
@@ -156,7 +156,7 @@ async function executeSave(library: SpreadsheetLibrary, key: string, intent: Sav
     return { state: 'uncertain', reason: authority === library.readAuthority ? unconfirmedMessage('Save not confirmed.', intent.error) : changedAuthority };
   }
   intent.libraryId = libraryId;
-  return readBackSave(library, key, intent, { libraryId, authority, listing, recovered: written?.kind !== 'written' });
+  return readBackSave(library, key, intent, { libraryId, authority, recovered: written?.kind !== 'written' });
 }
 
 async function settleSave(library: SpreadsheetLibrary, key: string, saving: Promise<SpreadsheetSaveResult>): Promise<SpreadsheetSaveResult> {
@@ -178,7 +178,7 @@ export async function saveFile(library: SpreadsheetLibrary, id: string, document
   const key = draftKey(library, id), draft = library.drafts.get(key);
   if (!draft) return { state: 'refused', reason: 'Open a workbook before saving.' };
   const started = Promise.withResolvers<SpreadsheetSaveResult>();
-  const next = moveDraft(library, key, { type: 'save-started', document, worksheetId, saving: started.promise, readReady: library.readReady,
+  const next = moveDraft(library, key, { type: 'save-started', document, worksheetId, saving: started.promise, listing: library.listing, readReady: library.readReady,
     libraryPending: library.libraryIntents.has(draft.opened?.libraryId ?? id) });
   if (isDraftRefusal(next)) return { state: 'refused', reason: next.refusal === 'library-pending' ? 'Check the pending library change before saving this spreadsheet.' : ERROR_CATALOG.DASHBOARD_READ_FAILED.text };
   if (next?.phase !== 'saving' && next?.phase !== 'settling') throw new Error('SPREADSHEET_DRAFT_UNAVAILABLE');
@@ -196,5 +196,5 @@ export async function copyMapping(library: SpreadsheetLibrary, id: string, works
   }
   const result = await saveFile(library, id, copyColumnMapping(draft.document, worksheetId), worksheetId);
   return result.state === 'confirmed' ? { state: 'confirmed' }
-    : { state: result.state === 'uncertain' ? 'uncertain' : 'refused', message: result.reason };
+    : { state: result.state === 'uncertain' ? 'uncertain' : 'refused', message: result.reason, ...(result.sent && { sent: result.sent }) };
 }

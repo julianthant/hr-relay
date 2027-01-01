@@ -2,7 +2,7 @@ import type { SavedWorkbook } from '../../models/dashboard/workbooks.js';
 import type { EditableWorkbook } from '../../rules/spreadsheets/workbook-io.js';
 import { spreadsheetSaveMatches, type SpreadsheetSaveResult } from '../surfaces/spreadsheets/spreadsheet-editor-model.js';
 
-type SaveIntent = { draft: EditableWorkbook; expectedVersion: number; libraryId?: string; worksheetId?: string; error?: unknown; completedAuthority?: object };
+type SaveIntent = { draft: EditableWorkbook; expectedVersion: number; readonly listing: number; libraryId?: string; worksheetId?: string; error?: unknown; completedAuthority?: object };
 type Saving = Promise<SpreadsheetSaveResult>;
 export type SpreadsheetDraft =
   | { readonly phase: 'saved'; readonly document: EditableWorkbook; readonly opened: SavedWorkbook; readonly dirty: false; readonly intent?: undefined; readonly saving?: undefined }
@@ -15,7 +15,7 @@ export type DraftEvent =
   | { readonly type: 'opened'; readonly opened: SavedWorkbook }
   | { readonly type: 'created'; readonly document: EditableWorkbook }
   | { readonly type: 'changed'; readonly document: EditableWorkbook; readonly dirty: boolean }
-  | { readonly type: 'save-started'; readonly document: EditableWorkbook; readonly worksheetId?: string; readonly saving: Saving; readonly readReady: boolean; readonly libraryPending: boolean }
+  | { readonly type: 'save-started'; readonly document: EditableWorkbook; readonly worksheetId?: string; readonly saving: Saving; readonly listing: number; readonly readReady: boolean; readonly libraryPending: boolean }
   | { readonly type: 'rejected'; readonly reason?: string }
   | { readonly type: 'unknown' | 'readback-mismatch' | 'released' | 'closed' | 'library-settled' }
   | { readonly type: 'reconciled'; readonly opened: SavedWorkbook; readonly discardLaterEdits?: true }
@@ -62,7 +62,7 @@ function startSave(draft: SpreadsheetDraft, event: Extract<DraftEvent, { type: '
   if (draft.phase === 'unconfirmed') return { ...draft, phase: 'saving', saving: event.saving };
   if (!event.readReady) return refuse('read-not-ready');
   return { phase: 'saving', document: draft.document, opened: draft.opened, dirty: draft.dirty, saving: event.saving,
-    intent: { draft: structuredClone(event.document), libraryId: draft.opened?.libraryId, expectedVersion: draft.opened?.version ?? 0, worksheetId: event.worksheetId } };
+    intent: { draft: structuredClone(event.document), listing: event.listing, libraryId: draft.opened?.libraryId, expectedVersion: draft.opened?.version ?? 0, worksheetId: event.worksheetId } };
 }
 
 function confirmSave(draft: Extract<SpreadsheetDraft, { phase: 'saving' }>, { opened, refreshes, recovered }: Extract<DraftEvent, { type: 'confirmed' }>): SpreadsheetDraft {
