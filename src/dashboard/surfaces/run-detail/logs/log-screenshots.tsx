@@ -122,7 +122,7 @@ const viewerCaption = (viewer: CaptureViewer, { keys, names, selected, selection
   <span>{captureKindLabel(viewer.capture.kind)}</span>
   {(selectionMissing || viewer.partnerMissing) && <span role="status">Previous screenshot no longer available</span>}
   {viewer.compare && <label>Compare with<Select aria-label="Comparison capture" value={viewer.other} onChange={event => viewer.setOther(Number(event.target.value))}>
-    {names.map((name, index) => index !== selected && <option key={keys[index]} value={index}>{name.title}</option>)}
+    {names.map((name, index) => index !== selected && <option key={keys[index]} value={index}>{name.choice}</option>)}
   </Select></label>}
 </div>;
 function CaptureWorkspace({ group }: { group: CaptureGroup }) {
