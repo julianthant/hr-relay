@@ -3,7 +3,7 @@ import assert from "node:assert/strict";
 import { act,createElement } from "react";
 import { createRoot,type Root } from "react-dom/client";
 import { afterEach,describe,it } from "vitest";
-import type { DashboardClient } from "../../../src/dashboard/client/index.js";
+import { createDashboardClient, type DashboardClient } from "../../../src/dashboard/client/index.js";
 import { DashboardClientProvider } from "../../../src/dashboard/state/client-context.js";
 import { FixtureCommandBinding } from "../../support/helpers/dashboard/command-binding.js";
 import { createErrorCatalogFailure, formatErrorCatalogFailure } from "../../../src/models/failures/error-catalog.js";
@@ -15,9 +15,14 @@ let root: Root | undefined;
 let host: HTMLElement | undefined;
 afterEach(() => { if (root !== undefined) act(() => root?.unmount()); host?.remove(); root = undefined; host = undefined; });
 
+function pickerClient(pickSettingsPath: DashboardClient["pickSettingsPath"]): DashboardClient {
+  const client = createDashboardClient({ baseUrl: "http://fixture.test", fetchImpl: () => { throw new Error("Unexpected picker request"); } });
+  return { ...client, pickSettingsPath };
+}
+
 async function mount(pickSettingsPath: DashboardClient["pickSettingsPath"], onSelected: (path: string) => void) {
   host = document.createElement("div"); document.body.append(host); root = createRoot(host);
-  const client = { pickSettingsPath } as DashboardClient;
+  const client = pickerClient(pickSettingsPath);
   await act(async () => root?.render(createElement(DashboardClientProvider, { client,
     children: createElement(SettingsPathPicker, { field: "paths.i9CheckTrackerPath", label: "Duo credential file",
       value: "/tmp/private/duo.json", disabled: false, onSelected }) })));
@@ -45,11 +50,11 @@ describe("native Paths picker control", () => {
 async function pendingPicker() {
   const selected: string[] = [];
   const replies: PromiseWithResolvers<NativePathPickerResponse>[] = [];
-  const client = { pickSettingsPath: () => {
+  const client = pickerClient(() => {
     const reply = Promise.withResolvers<NativePathPickerResponse>();
     replies.push(reply);
     return reply.promise;
-  } } as DashboardClient;
+  });
   const surface = document.createElement("div");
   host = surface;
   document.body.append(surface);
@@ -120,7 +125,7 @@ for (const replacement of ["client", "scope", "field", "value", "disabled"] as c
     it(`ignores a delayed ${responseState} picker reply after ${replacement} changes`, async () => {
       const selected: string[] = [];
       let resolveReply: ((value: Awaited<ReturnType<DashboardClient["pickSettingsPath"]>>) => void) | undefined;
-      const client = { pickSettingsPath: () => new Promise(resolve => { resolveReply = resolve; }) } as unknown as DashboardClient;
+      const client = pickerClient(() => new Promise(resolve => { resolveReply = resolve; }));
       host = document.createElement("div"); document.body.append(host); root = createRoot(host);
       const render = async (changed: boolean) => {
         await act(async () => root?.render(createElement(DashboardClientProvider, { client: changed && replacement === "client" ? { ...client } : client,
