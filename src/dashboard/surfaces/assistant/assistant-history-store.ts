@@ -25,6 +25,7 @@ export interface HistoryStore {
   view: AssistantHistoryView;
   lists: Promise<unknown>;
   reportVersion: number;
+  reportedSelectedId: string | null;
   selections: Promise<unknown>;
   notice: string;
   blocked: boolean;
@@ -33,7 +34,8 @@ export interface HistoryStore {
 export function createHistoryStore(client: HistoryClient, profileId: string, signal: AbortSignal, readOnlyReason?: string): HistoryStore {
   return {
     client, profileId, signal, readOnlyReason, conversations: new Map(), drafts: new Map(), listeners: new Set(), watch: createHistoryWatch(profileId), fresh: new Map(),
-    view: { chats: [], selectedId: null }, lists: Promise.resolve(), reportVersion: 0, selections: Promise.resolve(), notice: '', blocked: false,
+    view: { chats: [], selectedId: null }, lists: Promise.resolve(), reportVersion: 0, reportedSelectedId: null,
+    selections: Promise.resolve(), notice: '', blocked: false,
   };
 }
 
@@ -51,8 +53,9 @@ export function flagNotice(store: HistoryStore, text: string): void {
   changed(store);
 }
 
-export function reportServed(store: HistoryStore, { needsYou, watchEvents }: AssistantHistoryWire): void {
+export function reportServed(store: HistoryStore, { selectedId, needsYou, watchEvents }: AssistantHistoryWire): void {
   store.reportVersion += 1;
+  store.reportedSelectedId = selectedId;
   assistantNeeds.reportProposals(needsYou);
   store.watch.announce(watchEvents);
 }

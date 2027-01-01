@@ -40,8 +40,11 @@ async function saveSelection(store: HistoryStore, unverified: Set<string>, id: s
   const known = unverified.has(id) ? (await readServedChat(store, id, signal)).revision : 0;
   signal.throwIfAborted();
   unverified.add(id);
-  const saved = await write(store, { operation: 'select', ...targetOf(store, id, known) }, signal);
-  if (saved.state !== 'saved' || saved.conversationId !== id) throw Error(ASSISTANT_FAILURES.ASSISTANT_HISTORY_UNAVAILABLE);
+  const target = targetOf(store, id, known);
+  const saved = await write(store, { operation: 'select', ...target }, signal);
+  if (saved.state !== 'saved' || saved.conversationId !== id || saved.revision !== target.expectedRevision + 1) {
+    throw Error(ASSISTANT_FAILURES.ASSISTANT_HISTORY_UNAVAILABLE);
+  }
   return saved.revision;
 }
 
@@ -52,12 +55,14 @@ async function selectChat(store: HistoryStore, unverified: Set<string>, id: stri
   const { conversation, list, reportVersion } = await readBack(store, id, signal);
   signal.throwIfAborted();
   const needed = Math.max(saved, listedRevision(list, id) ?? Infinity, listedRevision(store.view, id) ?? Infinity);
-  if (conversation.id !== id || conversation.revision < needed || writable && list.selectedId !== id || !observe(store, conversation)) {
+  const newerReport = store.reportVersion !== reportVersion;
+  const stillSelected = list.selectedId === id && (!newerReport || store.reportedSelectedId === id);
+  if (conversation.id !== id || conversation.revision < needed || writable && !stillSelected || !observe(store, conversation)) {
     throw Error(ASSISTANT_FAILURES.ASSISTANT_HISTORY_UNAVAILABLE);
   }
   store.view = { ...store.view, selectedId: id };
   unverified.delete(id);
-  if (store.reportVersion === reportVersion) reportServed(store, list);
+  if (!newerReport) reportServed(store, list);
   changed(store);
 }
 

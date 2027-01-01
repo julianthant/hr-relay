@@ -930,8 +930,10 @@ the operator then reversed the edit. Refusals, reads in progress and file status
 count as edits. Each text edit saves the same text for the controller and the message box.
 Clearing the box after confirmation leaves the controller prompt intact.
 Choosing a chat in History keeps History open until Relay saves the selection and reads the chat back.
-The chat must still be listed and selected, and the read must include the saved selection and be as new
-as the chat's list entry. Otherwise History stays open with the reason and the chat can be chosen again.
+The save receipt must name the chosen chat and advance its expected revision by one. The chat must
+still be listed and selected on the server, including in the latest list reported while the transcript
+loads. The transcript must include the saved revision and be as new as the chat's list entry.
+Otherwise History keeps the prior chat with the reason, and the chat can be chosen again.
 The read-only dashboard checks the list entry and skips saving the choice and checking the server's selection.
 In both modes, History stays open if the chat or its message queue is older than the copy in the window.
 The selection updates the attention count and delivers run notices only after the chat passes these checks.

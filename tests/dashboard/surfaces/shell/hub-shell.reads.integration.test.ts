@@ -9,9 +9,9 @@ import { createDashboardClient, createRowStore } from "../../../../src/dashboard
 import { ToastProvider, TooltipProvider } from "../../../../src/dashboard/ds/ui.js";
 import { DashboardClientProvider } from "../../../../src/dashboard/state/client-context.js";
 import { AssistantLauncher } from "../../../../src/dashboard/surfaces/shell/assistant-launcher.js";
-import { assistantOpen } from "../../../../src/dashboard/surfaces/shell/assistant-launcher-model.js";
+import { assistantNeeds, assistantOpen } from "../../../../src/dashboard/surfaces/shell/assistant-launcher-model.js";
 import { HubShell } from "../../../../src/dashboard/surfaces/shell/hub-shell.js";
-import { ASSISTANT_DEFAULT_EFFORT, ASSISTANT_DEFAULT_MODEL, AssistantHistoryOperationSchema } from "../../../../src/models/dashboard/assistant.js";
+import { ASSISTANT_DEFAULT_EFFORT, ASSISTANT_DEFAULT_MODEL, ASSISTANT_FAILURES, AssistantHistoryOperationSchema } from "../../../../src/models/dashboard/assistant.js";
 import { assistantHistoryServer } from "../../../support/helpers/dashboard/assistant-history-server.js";
 import { createFixtureBff } from "../../../support/helpers/dashboard/fixture-bff.js";
 import { commandBindingFixture } from "../../../support/helpers/dashboard/run-wiring-logs-harness.js";
@@ -28,8 +28,8 @@ afterEach(() => {
   vi.unstubAllGlobals();
 });
 
-function servedRows(): DashboardCommandBinding {
-  const rows = createRowStore(), { binding } = commandBindingFixture();
+function servedRows(rows = createRowStore()): DashboardCommandBinding {
+  const { binding } = commandBindingFixture();
   rows.apply([{ model: "assistant", key: "chats", value: { state: "available", value: { serverId: randomUUID(), change: 4, chats: [{ id: CHAT, change: 4 }] } } }]);
   return { ...binding, authority: { ...binding.authority, dayState: { ...binding.authority.dayState, rows } } };
 }
@@ -252,5 +252,112 @@ it("pauses conversation polling in Chat History and keeps the visible history li
     }
   } finally {
     vi.useRealTimers();
+  }
+});
+
+const currentChat = '.hub-chat-row[data-current="true"] .hub-chat-open';
+const otherChat = '.hub-chat-row[data-current="false"] .hub-chat-open';
+const openHistory = () => click('#hub-panel-assistant [aria-label="History"]');
+const historyText = () => document.querySelector(".hub-history")?.textContent;
+const chatTitle = () => document.querySelector("[data-hub-assistant-slot] .hub-chat-title")?.textContent;
+
+function expectSelectionFailure() {
+  expect(historyText()).toContain(ASSISTANT_FAILURES.ASSISTANT_HISTORY_UNAVAILABLE);
+  expect(document.querySelector("[data-hub-assistant-slot][hidden][inert]")).not.toBeNull();
+  expect(chatTitle()).toBe("Saved chat");
+}
+
+it("keeps History open for a replayed selection receipt and saves again on retry", async () => {
+  const view = await shell(true);
+  const { client } = view.server;
+  try {
+    await openHistory();
+    await view.settle();
+    view.reads();
+    const { revision } = await client.assistantConversation(CHAT);
+    const write = vi.spyOn(client, "assistantHistoryWrite").mockResolvedValueOnce({ state: "saved", conversationId: CHAT, revision });
+    await click(currentChat);
+    await view.settle();
+    expectSelectionFailure();
+    expect(view.reads()).toEqual([]);
+    expect((await client.assistantConversation(CHAT)).revision).toBe(revision);
+
+    await click(currentChat);
+    await view.settle();
+    expect(historyText()).toBeUndefined();
+    expect(chatTitle()).toBe("Saved chat");
+    expect(write.mock.calls.map(([input]) => input)).toEqual([
+      { operation: "select", conversationId: CHAT, expectedRevision: revision },
+      { operation: "select", conversationId: CHAT, expectedRevision: revision },
+    ]);
+    expect((await client.assistantConversation(CHAT)).revision).toBe(revision + 1);
+  } finally { await view.close(); }
+});
+
+it("keeps the prior chat when another selection is served during transcript readback and lets the operator retry", async () => {
+  const rows = createRowStore(), view = await shell(true, servedRows(rows)), { client } = view.server;
+  const held = Promise.withResolvers<void>();
+  try {
+    await openHistory();
+    await view.settle();
+    view.reads();
+    const needs = assistantNeeds.get(), serverId = rows.assistantChanges()?.serverId ?? assert.fail();
+    const assistantHistory = client.assistantHistory.bind(client), conversation = client.assistantConversation.bind(client);
+    const revision = (await conversation(CHAT)).revision, before = await conversation(OTHER);
+    const writes = view.server.writes.length;
+    const staleNotice = { id: randomUUID(), conversationId: OTHER, state: "finished", at: view.server.now(), title: "Selection snapshot notice",
+      target: { kind: "run", runId: randomUUID(), day: "2026-11-30", section: "logs" } } as const;
+    const listRead = vi.spyOn(client, "assistantHistory").mockImplementationOnce(async () => {
+      const list = await assistantHistory();
+      expect(list.selectedId).toBe(OTHER);
+      return { ...list, needsYou: needs + 1, watchEvents: [staleNotice] };
+    });
+    vi.spyOn(client, "assistantConversation").mockImplementationOnce(async id => {
+      expect(id).toBe(OTHER);
+      const snapshot = await conversation(id);
+      await held.promise;
+      return snapshot;
+    });
+    await click(otherChat);
+    await view.settle();
+    expect(view.reads()).toEqual([`conversations/${OTHER}`, "history"]);
+    expect(assistantNeeds.get()).toBe(needs);
+    const chosen = await conversation(OTHER);
+    expect(await client.assistantHistoryWrite({ operation: "select", conversationId: CHAT, expectedRevision: revision }))
+      .toEqual({ state: "saved", conversationId: CHAT, revision: revision + 1 });
+    listRead.mockImplementationOnce(async () => {
+      const list = await assistantHistory();
+      expect(list.selectedId).toBe(CHAT);
+      return { ...list, needsYou: needs + 2 };
+    });
+    await act(async () => rows.apply([{ model: "assistant", key: "chats", value: { state: "available",
+      value: { serverId, change: 6, chats: [{ id: CHAT, change: 6 }, { id: OTHER, change: 5 }] } } }]));
+    await view.settle();
+    expect(view.reads()).toEqual(["history"]);
+    expect(await conversation(OTHER)).toEqual(chosen);
+    expect(assistantNeeds.get()).toBe(needs + 2);
+
+    await act(async () => held.resolve());
+    await view.settle();
+    expectSelectionFailure();
+    expect(assistantNeeds.get()).toBe(needs + 2);
+    expect(document.body.textContent).not.toContain(staleNotice.title);
+    expect((await assistantHistory()).selectedId).toBe(CHAT);
+
+    await click(otherChat);
+    await view.settle();
+    expect(historyText()).toBeUndefined();
+    expect(chatTitle()).toBe("Other chat");
+    expect((await assistantHistory()).selectedId).toBe(OTHER);
+    expect((await conversation(OTHER)).revision).toBe(chosen.revision + 1);
+    expect(view.server.writes.slice(writes)).toEqual([
+      { operation: "select", conversationId: OTHER, expectedRevision: before.revision },
+      { operation: "select", conversationId: CHAT, expectedRevision: revision },
+      { operation: "select", conversationId: OTHER, expectedRevision: chosen.revision },
+    ]);
+  } finally {
+    await act(async () => held.resolve());
+    await view.close();
+    assistantNeeds.reportProposals(0);
   }
 });
