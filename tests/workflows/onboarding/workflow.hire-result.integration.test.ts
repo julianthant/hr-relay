@@ -242,20 +242,19 @@ it("holds the exact already-attempted concurrent hire UNKNOWN without a probe wh
     }, payload: { occurrenceKeyDigest: intent.idempotencyKeyDigest } }));
   assert.equal(recheck.state, "applied");
   const queued = h.database.authority.runs.get(root.envelope.runId); assert.ok(queued);
-  const authorityTransaction = h.database.withAuthorityTransaction;
-  const readAuthority = authorityTransaction.bind(h.database);
+  const readAuthority = h.database.withAuthorityTransaction.bind(h.database);
   let missingWritePlanRead = false;
-  h.database.withAuthorityTransaction = work => readAuthority(repositories => work({
+  const transaction = vi.spyOn(h.database, "withAuthorityTransaction").mockImplementation(work => readAuthority(repositories => work({
     ...repositories,
     runCheckpoints: { ...repositories.runCheckpoints, get: key => {
       if (key.nodeId !== "write-plan" || key.itemId !== root.envelope.itemId) return repositories.runCheckpoints.get(key);
       missingWritePlanRead = true;
       return undefined;
     } },
-  }));
+  })));
   let outcome;
   try { outcome = await h.rawExecution.execute(queued, signal); }
-  finally { h.database.withAuthorityTransaction = authorityTransaction; }
+  finally { transaction.mockRestore(); }
   assert.equal(missingWritePlanRead, true);
   assert.ok(outcome.run?.lifecycle.state === "parked-write");
   const retained = writeIntents.get(intent.writeIntentId);
