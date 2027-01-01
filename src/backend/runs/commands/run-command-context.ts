@@ -1,3 +1,6 @@
+import { authorizeLaunchRetry } from "../start/recovery-plan.js";
+import { selectNewRunIdentity } from "../settings/run-settings.js";
+import { workflowPreflightScope } from "../start/preflight-scope.js";
 import { launchRefusal } from "../start/launch-modes.js";
 import { stopPauseCommandId } from "../../../rules/commands/lifecycle-command-id.js";
 import { ERROR_CATALOG } from "../../../models/failures/error-catalog.js";
@@ -41,6 +44,23 @@ export function resolveDescriptorOrReject(dependencies: CommandKernelDependencie
 export function requireLaunchMode(request: CommandRequest, descriptor: AnyWorkflowDescriptor, plan: StartPlanRecord, reader: CommandKernelDependencies["inquiryReceipt"]): void {
   const reason = launchRefusal(descriptor, plan.dryRun, { reader, inputs: () => plan.planned.map(entry => entry.input.value) });
   if (reason !== undefined) reject(request, "policy-refused", reason);
+}
+
+export function failedLaunchRetryScope(dependencies: CommandKernelDependencies, repositories: AuthorityRepositories, request: Extract<RunCommand, { type: "retry" | "cancel" | "pause" | "resume" | "bump" }>) {
+  const run = requireRun(repositories, request, request.target.runId);
+  if (run.lifecycle.state !== "terminal" || run.lifecycle.launchFailure === undefined) return undefined;
+  if (run.version !== request.target.expectedVersion) conflict(request, run.version, "run version changed");
+  const descriptor = requireStoredRunWorkflow(dependencies, request, run);
+  requireDescriptorMatchesEnvelope(request, descriptor, run);
+  const commandId = lifecycleCommandId("operator-retry", request.commandId);
+  if (!authorizeLaunchRetry(repositories, run, descriptor, { commandId, sourceCommandId: request.commandId })) {
+    reject(request, "policy-refused", "run policy refuses this operation");
+  }
+  const value = run.input.parsed?.value;
+  if (value === undefined) throw new Error("retry source lacks canonical input");
+  const message = launchRefusal(descriptor, run.envelope.dryRun, { reader: dependencies.inquiryReceipt, inputs: [value] });
+  if (message !== undefined) reject(request, "policy-refused", message);
+  return workflowPreflightScope(descriptor, selectNewRunIdentity(repositories, run.envelope));
 }
 
 export function requireStoredRunWorkflow(dependencies: CommandKernelDependencies, request: CommandRequest, run: RunRecord): AnyWorkflowDescriptor {

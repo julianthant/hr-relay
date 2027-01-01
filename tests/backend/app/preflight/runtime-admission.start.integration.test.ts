@@ -4,6 +4,8 @@ import { DatabaseSync } from "node:sqlite";
 import { RuntimeAlreadyRunningError, RuntimeLifetimeLock } from "../../../../src/backend/storage/admission/lifetime-lock.js";
 import { createOperatorQueueProjection } from "../../../../src/backend/app/composition/dashboard/operator-projection.js";
 import { createTransactionHistory } from "../../../../src/backend/storage/sqlite/transaction-history.js";
+import { RunRecordService } from "../../../../src/backend/runs/lifecycle/run-record-service.js";
+import { admitFixtureSlot } from "../../../support/fixtures/run-lifecycle-fixtures.js";
 import { reconcileStartupCrash } from "../../../../src/backend/runs/lifecycle/startup-crash-recovery.js";
 import { AuthorityDatabase } from "../../../support/helpers/synthetic-storage-admission.js";
 import { randomUUID } from "node:crypto";
@@ -13,7 +15,8 @@ import { createRuntimePreflightRunners } from "../../../../src/backend/app/prefl
 import { createDashboardCommandService } from "../../../../src/backend/runs/commands/command-service.js";
 import { SETTINGS_SCHEMA_HASH, deriveSettingsPatchFingerprint } from "../../../../src/models/config/settings.js";
 import { type RuntimeCapability } from "../../../../src/models/preflight/preflight-contract.js";
-import { PreflightAdmissionRefusal } from "../../../../src/rules/preflight/preflight-admission.js";
+import { StartCommandRequestSchema } from "../../../../src/rules/commands/commands.js";
+import { PreflightAdmissionRefusal, PreflightEvidenceExpiredError } from "../../../../src/rules/preflight/preflight-admission.js";
 import { PreflightRunnerTimeoutError } from "../../../../src/models/preflight/preflight.js";
 import { personLookupDescriptor } from "../../../support/helpers/registered-workflows.js";
 import { fixtureDuoSigningSource } from "../../../support/helpers/browser/duo-signing.js";
@@ -76,6 +79,74 @@ for (const delayMs of [60_000, 300_000]) it(`Start refreshes readiness through t
     assert.equal(h.database.authority.runs.listByWorkflow(plan.workflowId).length, 1);
     await assert.rejects(h.service.submit({ ...command, requestedAt: h.clock.now().toISOString() }),
       /command id 99999999-9999-4999-8999-999999999999 was reused with different content/u);
+    assert.equal(h.probes.length, settledProbes);
+  } finally { await dispose(); }
+});
+
+it("prepares expired failed-launch Retry once and preserves refusal, source, and successor evidence", async () => {
+  try {
+    const h = await harness();
+    await h.plans.prepare?.(h.ingress, signal());
+    const plan = h.plans.plan(h.ingress);
+    const start = StartCommandRequestSchema.parse(h.command(plan));
+    const { authority } = h.database;
+    const result = await h.service.submit(start);
+    assert.ok(result.state === "applied");
+    const [queued] = authority.runs.listByWorkflow(plan.workflowId);
+    assert.ok(queued?.lifecycle.state === "queued");
+    const roster = h.database.withAuthorityTransaction(repositories => [admitFixtureSlot(repositories, plan.workflowId, 1, h.clock.now().toISOString())]);
+    RunRecordService.failedLaunchPort(h.lifecycle)({ submitted: { request: start, result }, candidates: [queued], roster, reason: "ready-timeout" });
+    const runId = queued.envelope.runId;
+    const source = authority.runs.get(runId);
+    assert.ok(source?.lifecycle.state === "terminal" && source.lifecycle.launchFailure);
+    const scope = h.preflight.runScope(source.envelope);
+    assert.doesNotThrow(() => h.preflight.admission.assertReady(scope));
+    const advance = () => {
+      h.clock.advanceWall(60_001);
+      h.clock.advanceMonotonic(60_001);
+    };
+    advance();
+    assert.throws(() => h.preflight.admission.assertReady(scope), PreflightEvidenceExpiredError);
+    const retry = () => ({ commandId: randomUUID(), requestedAt: h.clock.now().toISOString(), requestedBy: "local-operator",
+      source: "run-detail", family: "run", type: "retry", target: { runId, expectedVersion: source.version } });
+    const denied = retry(), initialProbes = h.probes.length;
+    const initialCapacity = h.capacityCalls;
+    const initialPublications = h.publications;
+    h.faults.add("endpoint.ucpath.prod");
+    const refusal = await h.service.submit(denied);
+    assert.ok(refusal.state === "rejected" && refusal.code === "capability-unavailable");
+    assert.ok(h.probes.slice(initialProbes).includes("endpoint.ucpath.prod"));
+    assert.deepEqual(authority.commandAudits.findByCommand(denied.commandId)?.result, refusal);
+    assert.deepEqual(authority.runs.listByWorkflow(plan.workflowId), [source]);
+    assert.equal(h.capacityCalls, initialCapacity);
+    assert.equal(h.publications, initialPublications);
+    assert.deepEqual(authority.writeIntents.listByRun(runId), []);
+    h.faults.clear();
+    const blockedProbes = h.probes.length;
+    assert.deepEqual(await h.service.submit(denied), refusal);
+    assert.equal(h.probes.length, blockedProbes);
+    advance();
+    const permitted = retry(), competing = retry();
+    const secondService = createDashboardCommandService({ kernel: h.kernel, projection: { ingestAuthority: () => undefined,
+      refreshRun: () => { throw new Error("unexpected per-run refresh"); } } });
+    const attempts = await Promise.all([h.service.submit(permitted), secondService.submit(permitted), secondService.submit(competing)]);
+    assert.deepEqual(attempts.map(value => value.state), ["applied", "already-applied", "rejected"]);
+    assert.deepEqual(h.probes.slice(blockedProbes).sort(), h.probes.slice(initialProbes, blockedProbes).sort());
+    assert.equal(h.capacityCalls, initialCapacity + 1);
+    assert.equal(h.publications, initialPublications + 1);
+    const successors = authority.runs.listByWorkflow(plan.workflowId).filter(run => run.envelope.retryOf === runId);
+    assert.equal(successors.length, 1);
+    const [next] = successors;
+    assert.ok(next?.lifecycle.state === "queued");
+    assert.equal(next.envelope.attempt, source.envelope.attempt + 1);
+    assert.equal(next.envelope.configSnapshotId, source.envelope.configSnapshotId);
+    assert.equal(next.envelope.configFingerprint, source.envelope.configFingerprint);
+    assert.equal(next.sessionId, source.sessionId);
+    assert.deepEqual(authority.runs.get(runId), source);
+    assert.deepEqual(authority.writeIntents.listByRun(next.envelope.runId), []);
+    advance();
+    const settledProbes = h.probes.length;
+    assert.equal((await secondService.submit(permitted)).state, "already-applied");
     assert.equal(h.probes.length, settledProbes);
   } finally { await dispose(); }
 });
