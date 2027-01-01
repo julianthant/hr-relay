@@ -166,14 +166,14 @@ describe("classified log screenshot viewer", () => {
     const opener = button("Enlarge screenshot captured at 09:32:38");
     assert.equal(fetchAuthenticatedResource.mock.calls.length, 1);
     assert.match(document.querySelector('[role="alert"]')?.textContent ?? "", /Could not load screenshot/u);
-    assert.equal(document.querySelector(".log-capture-expand, .log-form-hint, time"), null);
+    assert.ok(document.querySelector(".log-capture-expand, .log-form-hint, time") === null);
     await click("Retry");
     assert.equal(fetchAuthenticatedResource.mock.calls.length, 2);
     assert.equal(document.querySelector("img")?.getAttribute("src"), "blob:retried");
-    assert.equal(document.querySelector('[role="alert"]'), null);
+    assert.ok(document.querySelector('[role="alert"]') === null);
     assert.equal(document.querySelector("figcaption")?.textContent, "Termination09:32:38");
     assert.equal(document.querySelector("time")?.textContent, "09:32:38");
-    assert.equal(button("Enlarge screenshot captured at 09:32:38"), opener);
+    assert.ok(button("Enlarge screenshot captured at 09:32:38") === opener);
     assert.ok(opener.querySelector(".log-capture-expand"));
     assert.equal(opener.querySelector(".log-form-hint")?.textContent, "Full form · open to scroll");
     assert.equal(release.mock.calls.length, 0);
