@@ -3,6 +3,9 @@ import { lstatSync, mkdirSync, readdirSync, readFileSync, realpathSync, rmdirSyn
 import { join } from "node:path";
 import { branchProfilesRoot, currentApplicationDataHostFacts, installedApplicationDataWorkspace, type ApplicationDataHostFacts } from "../../src/backend/app/config/launch-workspace.js";
 import { acquireRuntimeLifetimeLock, RuntimeAlreadyRunningError } from "../../src/backend/storage/admission/lifetime-lock.js";
+import { hostConfigFacts, type HostConfigFacts } from "../../src/models/config/host-display.js";
+import { hostAwareResolutionEnvironment } from "../../src/models/config/secrets.js";
+import { probePrimaryDisplay } from "../../src/backend/app/host/primary-display.js";
 import { BranchNameSchema, runtimeProfiles } from "../../src/models/config/define-runtime-isolation.js";
 import { BranchProfileRefusedError, readRegistry, type BranchRow } from "../../src/backend/app/config/branch-registry.js";
 import { allocateBranch, writeRegistry } from "./branch-registry.js";
@@ -63,11 +66,46 @@ async function acquire(options: BranchCopyOptions, port: number, profile: string
   }
 }
 
+async function prepareReadOnlyCopy(workspace: string, row: BranchRow, options: BranchCopyOptions, host: HostConfigFacts): Promise<void> {
+  const { blockKeychainWrites } = await import("../verify/clone-keychain.js");
+  const code = "branch-copy-keychain-write-refused";
+  const guard = blockKeychainWrites(code);
+  try {
+    await prepareBranchSettings(workspace, row, options, host);
+  } catch (cause) {
+    if (guard.attempted) throw new BranchProfileRefusedError(code, { cause });
+    throw cause;
+  } finally { guard.restore(); }
+  if (guard.attempted) throw new BranchProfileRefusedError(code);
+}
+
+async function prepareBranchSettings(workspace: string, row: BranchRow, options: BranchCopyOptions, host: HostConfigFacts): Promise<void> {
+  const { requiresCredentialRecovery } = await import("../../src/backend/storage/admission/release-control.js");
+  const { upgradeRegisteredPersonStores } = await import("../../src/backend/app/composition/startup-person-stores.js");
+  const { acquireEntrypointAdmission } = await import("../../src/backend/storage/admission/bootstrap-admission.js");
+  const { rebaseCloneSettings } = await import("../verify/disposable-clone-settings.js");
+  const lifetime = await acquire(options, row.binding.lockPort, row.binding.branch);
+  try {
+    if (requiresCredentialRecovery(workspace, lifetime)) throw new BranchProfileRefusedError("branch-copy-credential-recovery-required");
+    await upgradeRegisteredPersonStores(workspace, lifetime, host);
+    const machine = acquireEntrypointAdmission(workspace, "exclusive", lifetime);
+    try {
+      const { activeProfileId } = machine.readProfileRegistry();
+      if (activeProfileId === null) throw new BranchProfileRefusedError("branch-copy-active-workspace-required");
+      const person = machine.profiles.admitProfile(activeProfileId);
+      try {
+        rebaseCloneSettings({ person, workspace, host, owner: "branch-copy" });
+      } finally { person.release(); }
+    } finally { machine.release(); }
+  } finally { await lifetime.close(); }
+}
+
 async function createBranch(root: string, rows: BranchRow[], options: BranchCopyOptions): Promise<string> {
   const row = allocateBranch(options.branch, rows);
   const target = join(root, row.binding.folder);
   const source = installedApplicationDataWorkspace(options.host ?? currentApplicationDataHostFacts(), "development");
   const { copyDisposableProfile, rebindControlWorkspace } = await import("../verify/prelogin-rehearsal.js");
+  const host = hostConfigFacts(hostAwareResolutionEnvironment(probePrimaryDisplay));
   const lock = await acquire(options, runtimeProfiles.development.lockPort, "development");
   try {
     requireDirectory(source);
@@ -75,6 +113,7 @@ async function createBranch(root: string, rows: BranchRow[], options: BranchCopy
     try {
       copyDisposableProfile(source, target, "tracker");
       rebindControlWorkspace(target, target);
+      await prepareReadOnlyCopy(target, row, options, host);
       writeFileSync(join(target, ownerFile), ownerBytes(row), { flag: "wx", mode: 0o600 });
       writeRegistry(root, [...rows, row]);
     } catch (cause) {
