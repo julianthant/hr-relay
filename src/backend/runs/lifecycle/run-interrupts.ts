@@ -1,3 +1,4 @@
+import { settleFailedLaunch, type LaunchFailure } from "./failed-launch.js";
 import { queuedCheckControl, queuedWriteRecheck, restoreColdPreflightRechecks } from "./held-write-recheck.js";
 import type { z } from "zod";
 import type { RunExistence } from "../../../models/config/authority.js";
@@ -39,6 +40,12 @@ export abstract class RunInterrupts extends RunHistory {
       inspectJournal: this.inspectJournal.bind(this), recordJournal: this.recordJournal.bind(this),
       transitionRun: this.#operationPort.transitionRun.bind(this.#operationPort),
     } };
+  }
+
+  static failedLaunchPort(service: RunInterrupts) {
+    const { database, clock } = service.dependencies;
+    return (failure: LaunchFailure) => database.withAuthorityTransaction(repositories =>
+      settleFailedLaunch(service.heldRecheckRestore(repositories, clock.now().toISOString()), failure));
   }
 
   static coldPreflightRecheckPort(service: RunInterrupts) {

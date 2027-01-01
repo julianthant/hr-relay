@@ -1,4 +1,5 @@
 import { fileURLToPath } from "node:url";
+import type { RunRecord } from "../../../../models/run/record.js";
 import type { WorkerCliLaunchSpec } from "./worker-spawner.js";
 import { DEVELOPMENT_DEBUG_MIRROR_ENV, workerBootstrapEnvironment } from "../../../../models/config/secrets.js";
 import { backendEntry, workerExecArgv } from "../../host/backend-entry.js";
@@ -35,7 +36,19 @@ export async function prepareWorkerLaunch(input: WorkerPoolCompositionInput["pre
   }
 }
 
-export function trackWorkerStarts(pool: WorkerPool) {
+type FailureReason = NonNullable<Extract<RunRecord["lifecycle"], { state: "terminal" }>["launchFailure"]>["reason"];
+
+function failedLaunchReason(result: PromiseSettledResult<unknown>): FailureReason | undefined {
+  if (result.status !== "rejected" || !(result.reason instanceof WorkerPoolError)) return undefined;
+  switch (result.reason.code) {
+    case "WORKER_START_FAILED": return "spawn-failed";
+    case "WORKER_START_TIMED_OUT": return "ready-timeout";
+    case "WORKER_EXITED": return "exited-before-ready";
+    default: return undefined;
+  }
+}
+
+export function trackWorkerStarts(pool: WorkerPool, active: (workflowId: string) => readonly { workerId: string }[]) {
   const pending = new Map<ReturnType<WorkerPool["start"]>, string>();
   function start(member: WorkerPoolMember) {
     const launch = pool.start(member);
@@ -59,15 +72,26 @@ export function trackWorkerStarts(pool: WorkerPool) {
       const observed = check ? startsFor(workflowId) : [];
       const outcomes = await Promise.allSettled([...launch(), ...observed]);
       const failed = outcomes.find(result => result.status === "rejected");
-      if (!check || signal.aborted) return failed;
+      if (!check || signal.aborted) return { failed, reason: undefined };
       const replacements = startsFor(workflowId);
-      if (failed && replacements.length > 0) await Promise.allSettled(replacements);
+      if (failed && replacements.length > 0) outcomes.push(...await Promise.allSettled(replacements));
+      const reasons = outcomes.map(failedLaunchReason);
+      const reason = reasons.includes(undefined) ? undefined : reasons[0];
       let cause: unknown = failed?.reason;
       for (const exit of observer.exits) cause = settledWorkerCause(exit, cause);
-      return cause === failed?.reason ? failed : { status: "rejected" as const, reason: new WorkerPoolError("WORKER_EXITED", { cause }) };
+      return { reason, failed: cause === failed?.reason ? failed : { status: "rejected" as const, reason: new WorkerPoolError("WORKER_EXITED", { cause }) } };
     } finally { observers.delete(observer); }
   }
-  return { ...pool, start, recordExit, startMembers };
+  function custodySettled(workflowId: string, signal: AbortSignal, deferred: boolean) {
+    if (signal.aborted || deferred || startsFor(workflowId).length > 0) return false;
+    const roster = new Set(active(workflowId).map(slot => slot.workerId));
+    return pool.snapshot().every(view => {
+      if (view.member.workflowId !== workflowId) return true;
+      if (view.state !== "exited" || view.exit?.settlement !== "settled") return false;
+      return !roster.has(view.member.workerId) || view.exit.outcome !== "stopped" || view.exit.reason === "fault";
+    });
+  }
+  return { ...pool, start, recordExit, startMembers, custodySettled };
 }
 
 export function settledWorkerCause(exit: WorkerMemberView["exit"], cause: unknown) {

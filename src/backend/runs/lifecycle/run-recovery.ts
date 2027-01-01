@@ -28,17 +28,13 @@ import {
 } from "../../storage/sqlite/run-store-contracts.js";
 import { runSettingsAvailable, selectNewRunIdentity } from "../settings/run-settings.js";
 import { protectedSubjectDisplay, ProtectedSubjectDisplayRefusedError } from "../start/protected-input.js";
-import { assertRunRecoveryCommandScope, planDelegatedRetry, planRunRecovery } from "../start/recovery-plan.js";
+import { assertRunRecoveryCommandScope, authorizeLaunchRetry, planDelegatedRetry, planRunRecovery } from "../start/recovery-plan.js";
 import { assertOcrChildRetryCurrent, assertOcrRecoverySnapshotCurrent } from "./ocr-review-authority.js";
 import { runRuntimeMatches } from "./run-claim-admission.js";
 import { journalRun, refused, requireLifecycleApplied } from "./run-lifecycle-outcome.js";
-import type {
-  RelatedRunChange, RunMutationOutcome, RunQueuedPublication, RunRecordOperationPort,
-  RunRecordServiceDependencies,
-  RunRecoveryOutcome,
-} from "./run-record-service.js";
-type RecoveryDependencies = Pick<RunRecordServiceDependencies,
-  "clock" | "ids" | "admitQueuedRun" | "inquiryReceipt" | "publishQueued" | "resolveDescriptor"> & {
+import type { RelatedRunChange, RunMutationOutcome, RunQueuedPublication, RunRecordOperationPort,
+  RunRecordServiceDependencies, RunRecoveryOutcome } from "./run-record-service.js";
+type RecoveryDependencies = Pick<RunRecordServiceDependencies, "clock" | "ids" | "admitQueuedRun" | "inquiryReceipt" | "publishQueued" | "resolveDescriptor"> & {
   readonly database: Pick<AuthorityDatabase, "authority" | "withAuthorityTransaction"> & Readonly<{ runLifecycle: Pick<AuthorityDatabase["runLifecycle"], "evidenceSchemaHash"> }>;
 };
 type RecoveryPort = Pick<RunRecordOperationPort,
@@ -109,7 +105,7 @@ function requeueRefusal(run: RunRecord, request: RequeueRequest, held: Held) {
         message: "a claimed run requires its claim fence",
       });
     }
-  } else if (!(run.lifecycle.state === "terminal" && run.lifecycle.outcome === "interrupted")) {
+  } else if (!(run.lifecycle.state === "terminal" && run.lifecycle.outcome === "interrupted" && run.lifecycle.launchFailure === undefined)) {
     return refused({
       reason: "illegal-transition",
       from: run.lifecycle.state,
@@ -173,6 +169,7 @@ export function retry(
     if (run.version !== request.expectedVersion) return refused({ reason: "conflict", currentVersion: run.version });
     if (repositories.runs.admission().state !== "open") return refused({ reason: "policy-refused" });
     if (source.disposition !== "live" || run.lifecycle.state !== "terminal") return refused({ reason: "invalid-state" });
+    if (run.lifecycle.launchFailure && !authorizeLaunchRetry(repositories, run, descriptor, request)) return refused({ reason: "policy-refused" });
     assertOcrChildRetryCurrent(repositories, port, run);
     return retryAttempt({ dependencies, port, repositories, run, descriptor }, request, journal.command, publication);
   });
@@ -222,7 +219,7 @@ export function recover(
     const { run } = source;
     if (run.version !== request.expectedVersion) return refused({ reason: "conflict", currentVersion: run.version });
     if (repositories.runs.admission().state !== "open") return refused({ reason: "policy-refused" });
-    if (source.disposition !== "live" || run.lifecycle.state !== "terminal" || !["failed", "interrupted"].includes(run.lifecycle.outcome)) return refused({ reason: "invalid-state" });
+    if (source.disposition !== "live" || run.lifecycle.state !== "terminal" || run.lifecycle.launchFailure !== undefined || !["failed", "interrupted"].includes(run.lifecycle.outcome)) return refused({ reason: "invalid-state" });
     if (run.envelope.parent !== undefined && run.lifecycle.outcome === "interrupted")
       throw new RunContinuationRefusedError("run-recovery-interrupted-child-terminal-proof-unavailable");
     assertOcrChildRetryCurrent(repositories, port, run, request.continuationOwner);

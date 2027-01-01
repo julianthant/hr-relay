@@ -32,6 +32,17 @@ describe("runLevelDecision", () => {
     assert.equal(runLevelDecision({ status: "cancelling", childRetryKey: "retry-child", paused: false, stalled: false })?.type, "member-failed");
   });
 
+  it("binds a launch failure to the served Retry and removes the choice after a successor exists", () => {
+    const rowActions = queueRowActions(STANDARD_WORKFLOW_ACTIONS, { ...facts, status: "interrupted", memberCount: 0, launchRetry: true });
+    const launch = { status: "interrupted", paused: false, stalled: true, failedLaunch: true };
+    const decision = runLevelDecision({ ...launch, rowActions });
+    assert.equal(decision?.title, "The worker could not start");
+    assert.equal(decision?.context, "This run never began.");
+    assert.deepEqual(decision?.options, [{ id: "retry-launch", label: "Retry", recommended: true,
+      send: { via: "row-action", actionKey: "retry-launch" } }]);
+    assert.deepEqual(runLevelDecision({ ...launch, rowActions: [] })?.options, []);
+  });
+
   it("serves an interrupted run as a line and leaves Rerun to the queue row and the run header", () => {
     const rowActions = queueRowActions(STANDARD_WORKFLOW_ACTIONS, { ...facts, status: "blocked", memberCount: 0, interrupted: true });
     const decision = runLevelDecision({ status: "blocked", paused: false, stalled: true, rowActions });
