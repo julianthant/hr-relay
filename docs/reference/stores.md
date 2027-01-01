@@ -433,9 +433,13 @@ A recovered member produces a fresh publication child and workbook while preserv
 workbook. Retry retains successful upstream reads. Restart reads a changed transaction again.
 
 Only an exact transaction and exact name tokens against either roster spelling can supply an ID.
-Each spelling needs at least two words containing a letter, separated by whitespace or commas.
-Punctuation inside a word cannot increase this count. Relay folds apostrophe variants to a straight
-apostrophe and Unicode dashes and the minus sign to a hyphen. Each token in the shorter spelling
+Relay normalizes each spelling, removes default ignorable and format characters, and folds
+apostrophe variants to a straight apostrophe and Unicode dashes and the minus sign to a hyphen.
+Only Unicode space separators, tabs, line breaks and commas separate words. Relay skips words
+without letters and trims outer characters other than letters and combining marks. Each remaining
+word must form one token of letters and combining marks with optional internal apostrophes or
+hyphens. An invalid word or fewer than two tokens disqualifies that spelling.
+Each token in the shorter spelling
 must match a separate occurrence in the longer spelling, in any order.
 Replacing hyphens with spaces requires the complete spelling in the same order.
 Rows without either name skip lookup. Similar and different names remain unresolved. The Reason

@@ -91,6 +91,18 @@ it("publishes a separate result workbook with no ID for failed rows and preserve
 });
 
 it.each([
+  ["D\uFEFFSouza", "Maria D Souza", "different"],
+  ["Maria D Souza", "D\uFEFFSouza", "different"],
+  ["Ma\u200Bria Lee", "Ria Lee", "similar"],
+  ["Ria Lee", "Ma\u200Bria Lee", "similar"],
+  ["Ma\u00ADria Lee", "Ria Lee", "similar"],
+  ["Ria Lee", "Ma\u00ADria Lee", "similar"],
+  ["Ma1ria Lee", "Ria Lee", "different"],
+  ["Ria Lee", "Ma1ria Lee", "different"],
+  ["Ma.ria Lee", "Ria Lee", "different"],
+  ["Ria Lee", "Ma.ria Lee", "different"],
+  ["Maria D.Souza Lee", "Maria Lee", "different"],
+  ["Maria Lee", "Maria D.Souza Lee", "different"],
   ["D‘Souza", "Maria D Souza", "different"],
   ["D`Souza", "Maria D Souza", "different"],
   ["D.Souza", "Maria D Souza", "different"],
@@ -131,6 +143,12 @@ it.each(["Lee, Jordan Jr.", "Jordan Rae Lee", "Lee Jordan"])("accepts an exact s
 });
 
 it.each([
+  ["Ma\u200Bria Lee", "Maria Lee"],
+  ["Maria Lee", "Ma\u00ADria Lee"],
+  ["Maria D\uFEFFSouza", "Maria DSouza"],
+  ["Maria J. Lee", "Maria J Lee"],
+  ["Maria\u00A0Lee", "Maria Lee"],
+  ["(Bob) Lee", "Bob Lee"],
   ["Anne-Marie Lee", "Anne Marie Lee"],
   ["Anne Marie Lee", "Anne‑Marie Lee"],
   ["Anne—Marie Lee", "Anne-Marie Lee"],

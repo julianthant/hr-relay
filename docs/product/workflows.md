@@ -49,8 +49,10 @@ data row in the selected worksheet order and retains its workbook version and st
 Rows with an existing numeric employee ID or an invalid transaction number are skipped. Repeated
 transaction numbers fail their affected rows before UCPath opens. Each eligible row reads the exact
 UCPath transaction and compares its sole hire name against the lived and optional legal spelling.
-Each spelling needs at least two words containing letters. Only whitespace and commas separate
-words for this count. Apostrophe variants match, as do dashes, minus signs and hyphens.
+Each spelling needs at least two words containing letters. Spaces, tabs, line breaks and commas
+separate words. Hidden formatting characters do not split a word. Relay accepts initials such
+as J. but rejects a spelling with a digit or period inside a word. Apostrophe variants match,
+as do dashes, minus signs and hyphens.
 Anne-Marie Lee matches Anne Marie Lee when the full name agrees in order. Anne-Marie alone
 still counts as one word. A similar name or an ambiguous page leaves the ID blank. Pending IDs
 remain pending.

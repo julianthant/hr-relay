@@ -51,10 +51,18 @@ export const NameSimilarityTierSchema = z.enum(["same", "similar", "different"])
 type NameSimilarityTier = z.infer<typeof NameSimilarityTierSchema>;
 
 function rosterTokens(value: string): string[] {
-  const folded = normalizeName(value).replace(/[‘’`´′＇ʹ]/gu, "'").replace(/[\p{Pd}−]/gu, "-");
-  const words = folded.split(/[\s,]+/u).filter(word => /\p{L}/u.test(word));
-  if (words.length < 2) return [];
-  return folded.match(/\p{L}[\p{L}\p{M}]*(?:['-]\p{L}[\p{L}\p{M}]*)*/gu) ?? [];
+  const folded = normalizeName(value)
+    .replace(/[\p{Default_Ignorable_Code_Point}\p{Cf}]/gu, "")
+    .replace(/[‘’`´′＇ʹ]/gu, "'")
+    .replace(/[\p{Pd}−]/gu, "-");
+  const tokens: string[] = [];
+  for (const word of folded.split(/[\p{Zs}\t\n\v\f\r\u0085\u2028\u2029,]+/u)) {
+    if (!/\p{L}/u.test(word)) continue;
+    const token = word.replace(/^[^\p{L}\p{M}]+|[^\p{L}\p{M}]+$/gu, "");
+    if (!/^\p{L}[\p{L}\p{M}]*(?:['-]\p{L}[\p{L}\p{M}]*)*$/u.test(token)) return [];
+    tokens.push(token);
+  }
+  return tokens.length >= 2 ? tokens : [];
 }
 
 function sameSplitSpelling(left: string[], right: string[]): boolean {
