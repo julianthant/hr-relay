@@ -134,7 +134,7 @@ describe('assistant attachments', () => {
     toast.mockClear();
     await act(async () => { expect(await model.send(sendValue('Check these files', [...kept, gone]))).toBe('stopped'); });
     expect(model.error).toBeNull();
-    expect(staged.map(({ name }) => name)).toEqual(withOther ? ['kept.pdf'] : []);
+    expect(staged.map(({ name }) => name)).toEqual([]);
     expect(requests).toEqual([]);
     expect(controller().state.messages.find(({ role }) => role === 'operator')).toBeUndefined();
     expect(model.unsentFile).toMatchObject({ id: gone.id, words: 'File not found', retry: false });
@@ -151,7 +151,7 @@ describe('assistant attachments', () => {
       expect(model.unsentFile).toEqual({ id: value.files[1].id, words: 'Could not read the file', retry: false });
       expect(toast.mock.calls).toEqual([[NOT_SENT]]);
     }
-    expect(staged.map(({ name }) => name)).toEqual(['kept.pdf']);
+    expect(staged.map(({ name }) => name)).toEqual([]);
     expect(requests).toEqual([]);
   });
   it('sends no mark when every file is present', async () => {
@@ -349,8 +349,10 @@ it('never uploads or sends a received message with its file a second time after 
     await act(async () => { await composer.send(); });
     expect(model.error).toBe(ASSISTANT_UNKNOWN_NOTICE);
     expect(uploaded).toHaveLength(1);
+    const unavailable = goneFile(source);
     reads.failing = false;
     await act(async () => { await composer.send(); });
+    expect(unavailable).toHaveBeenCalledTimes(1);
     expect(model.error).toBeNull();
     expect(composer.text).toBe('');
     expect(composer.files).toEqual([]);
@@ -458,7 +460,7 @@ it.each([
     await act(async () => { await composer.send(); });
     expect(model.error).toBeNull();
     expect(model.unsentFile?.id).toBe(gone.attached.id);
-    expect(uploaded).toHaveLength(1);
+    expect(uploaded).toHaveLength(0);
     expect(sent).toEqual([]);
     expect(server.repository.queueView(id, server.now())?.items).toEqual([]);
     if (back) read.mockRestore();
@@ -468,7 +470,7 @@ it.each([
     if (!back) {
       expect(composer.text).toBe(text);
       expect(composer.files).toEqual([kept.attached, gone.attached]);
-      expect(uploaded).toHaveLength(1);
+      expect(uploaded).toHaveLength(0);
       expect(sent).toEqual([]);
       expect(server.repository.queueView(id, server.now())?.items).toEqual([]);
       return;
@@ -497,6 +499,11 @@ it('retries an absent message with its uploaded file and edited text after readb
     expect(composer.files).toEqual([kept.attached]);
     expect(server.repository.queueView(id, server.now())?.items).toEqual([]);
     sends.lost = false;
+    const unavailable = goneFile(kept.source);
+    await act(async () => { await composer.send(); });
+    expect(sent).toHaveLength(1);
+    expect(model.unsentFile?.id).toBe(kept.attached.id);
+    unavailable.mockRestore();
     await act(async () => composer.setText('File these'));
     await act(async () => { await composer.send(); });
     expect(model.error).toBeNull();

@@ -96,7 +96,7 @@ async function expiredLaunch() {
   const [queued] = authority.runs.listByWorkflow(plan.workflowId);
   assert.ok(queued?.lifecycle.state === "queued");
   const roster = h.database.withAuthorityTransaction(repositories => [admitFixtureSlot(repositories, plan.workflowId, 1, h.clock.now().toISOString())]);
-  RunRecordService.failedLaunchPort(h.lifecycle)({ submitted: { request: start, result }, candidates: [queued], roster, reason: "ready-timeout" });
+  RunRecordService.failedLaunchPort(h.lifecycle)({ submitted: { request: start, result }, candidates: [queued], checks: [], roster, reason: "ready-timeout" });
   const runId = queued.envelope.runId;
   const source = authority.runs.get(runId);
   assert.ok(source?.lifecycle.state === "terminal" && source.lifecycle.launchFailure);

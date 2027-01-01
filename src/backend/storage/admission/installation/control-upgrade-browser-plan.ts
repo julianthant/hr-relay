@@ -33,6 +33,7 @@ type BrowserPlanPorts = Readonly<{
     plans?: Parameters<typeof priorControlUpgradeEvidence>[0]["plans"], browsers?: StoppedBrowserRootsDocument): string;
   validateControl(receipt: StoppedControlUpgradeReceipt): void;
   readRetained: ReturnType<typeof createRetainedControlEvidence>["read"];
+  issueInventory(claim: StoppedControlProfileInventory): RuntimeAdmission;
 }>;
 type BrowserPlanReceiver = Readonly<{
   machineControlCurrent(): boolean;
@@ -123,8 +124,7 @@ export async function prepareControlUpgradeBrowserInventory(ports: BrowserPlanPo
   if (prepared === undefined) return;
   const { pending, prior, priorDocument, sourceEvidence, claims } = prepared;
   const { assertStoppedCredentialSourceFormat } = await import("../../configuration/credential-conversion.js");
-  const { RuntimeAdmission } = await import("../admission.js");
-  const admissions = claims.map(claim => RuntimeAdmission.issue.forStoppedControlInventory(claim));
+  const admissions = claims.map(claim => ports.issueInventory(claim));
   let primary: { error: unknown } | undefined;
   try {
     for (const [index, claim] of claims.entries()) assertStoppedCredentialSourceFormat(requireAdmission(admissions, index), claim);

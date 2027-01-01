@@ -162,7 +162,7 @@ export function useRunStartDraft({ open, catalog, panelWorkflowId, actorId, reru
   const [workflowId, setWorkflowId] = useViewState("launchServed", () => defaultWorkflowId(workflows, panelWorkflowId));
   const selection = useSelectedWorkflowRef(workflowId);
   const [currentStage, setCurrentStage] = useViewState("launchStage", "Input");
-  const draftState = useDraftState(() => launchDraft.freshLaunchDraft(workflowById(workflows, defaultWorkflowId(workflows, panelWorkflowId)), today));
+  const draftState = useDraftState(() => launchDraft.freshLaunchDraft(workflowById(workflows, workflowId), today));
   const { draft } = draftState;
   const spreadsheets = useRunStartSpreadsheets(open, workflows, workflowId, draft);
   const workflow = spreadsheets.selectedWorkflow;
