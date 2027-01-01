@@ -44,7 +44,7 @@ function refreshes() {
   return attempts;
 }
 
-async function confirmedRefresh(relay: Awaited<ReturnType<typeof world.open>>, attempts: ReturnType<typeof refreshes>, index: number) {
+async function confirmedRefresh(relay: Awaited<ReturnType<typeof world.open>>, attempts: ReturnType<typeof refreshes>, index: number, serverBefore: string) {
   const attempt = await relay.waitFor(() => {
     const entry = attempts()[index];
     return entry?.settlement && entry.settlement.type !== "incomplete" ? entry : undefined;
@@ -53,7 +53,11 @@ async function confirmedRefresh(relay: Awaited<ReturnType<typeof world.open>>, a
   assert.equal(attempt.settlement.value.kind, "confirmed");
   const recorded = await relay.client.workerCommandResult(attempt.command.commandId);
   assert.ok(recorded.state === "recorded" && recorded.result.state === "applied");
-  assert.deepEqual(recorded.request, attempt.command);
+  const serverAfter = (await relay.client.bootstrap()).serverClock.now;
+  const { requestedAt } = recorded.request;
+  assert.ok(Date.parse(serverBefore) <= Date.parse(requestedAt) && Date.parse(requestedAt) <= Date.parse(serverAfter), "the recorded request uses the server clock");
+  assert.equal(attempt.command.source, "dashboard-sessions");
+  assert.deepEqual(recorded.request, { ...attempt.command, source: "dashboard", requestedAt });
   return attempt.command;
 }
 
@@ -70,17 +74,18 @@ it("defers idle refresh through closing, collapsing and hiding Sessions, then re
   await toggle();
   await relay.waitFor(idleRing, "the authenticated worker's idle ring");
   await relay.press(() => document, /^Close Sessions$/u);
-  assert.equal(sessions(), null);
+  assert.ok(sessions() === null);
   await time.beyondDeadline();
   assert.equal(attempts().length, 0);
+  const beforeReopen = (await relay.client.bootstrap()).serverClock.now;
   await toggle();
-  const first = await confirmedRefresh(relay, attempts, 0);
+  const first = await confirmedRefresh(relay, attempts, 0, beforeReopen);
   await relay.waitFor(idleRing, "the refreshed worker's rearmed ring");
 
   const collapse = collapseToggle();
   assert.ok(collapse);
   await act(async () => { collapse.click(); });
-  assert.equal(sessions(), null);
+  assert.ok(sessions() === null);
   await time.setVisibility("hidden");
   await time.beyondDeadline();
   await time.setVisibility("visible");
@@ -89,8 +94,9 @@ it("defers idle refresh through closing, collapsing and hiding Sessions, then re
   await act(async () => { collapse.click(); });
   assert.ok(sessions());
   assert.equal(attempts().length, 1);
+  const beforeReveal = (await relay.client.bootstrap()).serverClock.now;
   await time.setVisibility("visible");
-  const second = await confirmedRefresh(relay, attempts, 1);
+  const second = await confirmedRefresh(relay, attempts, 1, beforeReveal);
   assert.equal(attempts().length, 2);
   assert.notEqual(first.commandId, second.commandId);
   assert.equal(first.target.browserSessionId, second.target.browserSessionId);
