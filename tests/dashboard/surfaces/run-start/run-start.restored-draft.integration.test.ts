@@ -50,7 +50,7 @@ it("restores Start for a different workflow and only reports a draft after an ed
 
   const reopen = async () => {
     await relay.press(dialog, /^Close$/u);
-    assert.equal(dialog(), null);
+    await relay.waitFor(() => dialog() === null ? true : undefined, "the Start dialog to close");
     await back();
     const returnedDate = await relay.waitFor(effectiveDate, "the returned Work-Study effective date");
     assert.equal(parseRoute(window.location.search).view?.launchServed, "work-study");
