@@ -91,9 +91,12 @@ establishes live model or operator acceptance.
 
 Each chat summary carries an opaque edit token. Rename and Delete require the revision and token
 from one summary. In the mutation transaction, SQLite checks ownership and expiry, compares the
-revision and verifies the token against the conversation row and complete stored waiting queue.
-A server-only key gives tokens the lifetime of the server process. A restart requires a fresh
-summary. Draft saves and queue changes keep their existing revision rules.
+revision and verifies the token against the conversation row, its creation identity and the
+complete stored waiting queue. Every new chat gets a private identity in its stored payload,
+including an import that creates a chat. Deleting and recreating the same chat ID ends the earlier
+confirmation. Writes to other chats leave its confirmation valid. A server-only key gives tokens
+the lifetime of the server process. A restart requires a fresh summary. Draft saves and queue
+changes keep their existing revision rules.
 
 `src/models/dashboard/assistant-usage.ts` owns token accounting and aggregation. Missing call measurements remain unavailable. Assistant command attribution joins the accepted turn and its exact proposal-row or session claim to canonical command and audit evidence.
 

@@ -1,4 +1,4 @@
-import { createHmac, randomBytes, timingSafeEqual } from "node:crypto";
+import { createHmac, randomBytes, randomUUID, timingSafeEqual } from "node:crypto";
 import { z } from "zod";
 import { ASSISTANT_CHAT_TTL_MS, AssistantConversationRecordSchema, type AssistantHistoryView } from "../../../models/dashboard/assistant.js";
 import { canonicalJsonStringify } from "../../../rules/validation/canonical-json.js";
@@ -7,7 +7,9 @@ import { TurnQueuePayloadSchema } from "./assistant-queued-turns.js";
 const Iso = z.iso.datetime();
 const editKey = randomBytes(32);
 export const SelectionTimestampSchema = Iso.refine(value => Number.isFinite(Date.parse(value)));
-export const ConversationPayloadSchema = z.strictObject({ title: z.string(), turnQueue: TurnQueuePayloadSchema.optional() });
+const ConversationPayloadSchema = z.strictObject({
+  title: z.string(), turnQueue: TurnQueuePayloadSchema.optional(), incarnation: z.uuid().optional(),
+});
 const ConversationRowSchema = z.strictObject({ id: z.uuid(), profile_id: z.uuid(), revision: z.number().int().positive(),
   selected_at: SelectionTimestampSchema.nullable(), payload_json: z.string(), draft: z.string(), composer: z.string(),
   import_total: z.number().int(), import_notice: z.string().nullable(), created_at: Iso, expires_at: Iso });
@@ -28,10 +30,22 @@ export function readConversationRow(input: unknown) {
 
 export function editableConversationFromRow(input: unknown) {
   const { record, payload } = readConversationRow(input);
-  return { ...record, turnQueue: payload.turnQueue ?? { revision: 0, items: [] } };
+  return { ...record, incarnation: payload.incarnation ?? null, turnQueue: payload.turnQueue ?? { revision: 0, items: [] } };
 }
 
 type EditableConversation = ReturnType<typeof editableConversationFromRow>;
+
+export function newConversationPayload(title: string): string {
+  return canonicalJsonStringify(ConversationPayloadSchema.parse({ title, incarnation: randomUUID() }));
+}
+
+export function updatedConversationPayload(
+  chat: EditableConversation, title: string, turnQueue: EditableConversation["turnQueue"],
+): string {
+  return canonicalJsonStringify(ConversationPayloadSchema.parse({
+    title, turnQueue, ...(chat.incarnation === null ? {} : { incarnation: chat.incarnation }),
+  }));
+}
 
 function editDigest(chat: EditableConversation): Buffer {
   return createHmac("sha256", editKey).update(canonicalJsonStringify(chat)).digest();

@@ -11,7 +11,8 @@ import {
 import type { AssistantModelPreference } from "../../../models/config/assistant-model-preference.js";
 import { canonicalJsonStringify } from "../../../rules/validation/canonical-json.js";
 import { createAssistantAttachmentStore } from "./assistant-attachments.js";
-import { ConversationPayloadSchema, conversationHistoryView, editableConversationFromRow, matchesEditToken, readConversationRow, SelectionTimestampSchema } from "./assistant-conversation-row.js";
+import { conversationHistoryView, editableConversationFromRow, matchesEditToken, newConversationPayload,
+  readConversationRow, SelectionTimestampSchema, updatedConversationPayload } from "./assistant-conversation-row.js";
 import { changeQueuedTurn, hasQueuedAttachment, queuedRequest, QueuedTurnSchema, queueTarget, withoutFullAccess,
   type AssistantQueuedTurn, type QueueOperation, type TurnQueuePayload } from "./assistant-queued-turns.js";
 export const ASSISTANT_HISTORY_MIGRATION = Object.freeze({ version: 26, statements: Object.freeze([
@@ -156,14 +157,10 @@ export function createAssistantM1HistoryRepository(ports: Ports & Readonly<{ epo
     return record === undefined || record.profileId !== profileId || record.expiresAt <= now ? undefined : record;
   };
   const requireOwned = (id: string, now: string) => owned(id, now) ?? refuse("ASSISTANT_CONVERSATION_STALE");
-  const requireRevision = (id: string, expected: number, now: string) => {
-    const record = requireOwned(id, now);
-    if (record.revision !== expected) refuse("ASSISTANT_CONVERSATION_STALE");
-    return record;
-  };
-  const requireEdit = (operation: Extract<AssistantHistoryOperation, { operation: "rename" | "clear" }>, now: string) => {
-    const record = requireRevision(operation.conversationId, operation.expectedRevision, now);
-    if (!matchesEditToken(record, operation.expectedEditToken)) refuse("ASSISTANT_CONVERSATION_STALE");
+  const requireRevision = (operation: Extract<AssistantHistoryOperation, { expectedRevision: number }>, now: string) => {
+    const record = requireOwned(operation.conversationId, now);
+    if (record.revision !== operation.expectedRevision) refuse("ASSISTANT_CONVERSATION_STALE");
+    if ("expectedEditToken" in operation && !matchesEditToken(record, operation.expectedEditToken)) refuse("ASSISTANT_CONVERSATION_STALE");
     return record;
   };
   const messageRow = (id: string) => {
@@ -229,9 +226,9 @@ export function createAssistantM1HistoryRepository(ports: Ports & Readonly<{ epo
   const queuedConversations = (now: string) => ports.read(() => database.prepare(`SELECT id FROM assistant_conversations
     WHERE profile_id=? AND expires_at>? AND json_array_length(payload_json,'$.turnQueue.items')>0`).all(profileId, now)
     .map(row => z.strictObject({ id: z.uuid() }).parse(row).id));
-  const writeConversationPayload = (id: string, title: string, turnQueue: TurnQueuePayload) => {
+  const writeConversationPayload = (chat: ReturnType<typeof editableConversationFromRow>, title: string, turnQueue: TurnQueuePayload) => {
     database.prepare("UPDATE assistant_conversations SET payload_json=? WHERE id=?")
-      .run(canonicalJsonStringify(ConversationPayloadSchema.parse({ title, turnQueue })), id);
+      .run(updatedConversationPayload(chat, title, turnQueue), chat.id);
   };
   const appendable = (conversationId: string, count = 1) => {
     const ordinal = nextOrdinal(conversationId), waiting = conversationRow(conversationId)?.turnQueue.items.length ?? 0;
@@ -256,7 +253,8 @@ export function createAssistantM1HistoryRepository(ports: Ports & Readonly<{ epo
     if (z.object({ count: z.number() }).parse(database.prepare("SELECT COUNT(*) AS count FROM assistant_conversations WHERE profile_id=? AND expires_at>?")
       .get(record.profileId, record.createdAt)).count >= ASSISTANT_CHATS_MAX) refuse("ASSISTANT_CHAT_LIMIT");
     database.prepare("INSERT INTO assistant_conversations VALUES(?,?,?,?,?,?,?,?,?,?,?)").run(record.id, record.profileId, record.revision, record.selectedAt,
-      canonicalJsonStringify({ title: record.title }), record.draft, record.composer, record.importTotal, record.importNotice, record.createdAt, record.expiresAt);
+      newConversationPayload(record.title), record.draft, record.composer, record.importTotal, record.importNotice,
+      record.createdAt, record.expiresAt);
   };
   const newConversation = (id: string, title: string, now: string, extra: Partial<AssistantConversationRecord> = {}) => AssistantConversationRecordSchema.parse({
     id, profileId: profileId, revision: 1, selectedAt: null, title, draft: "", composer: "", importTotal: 0, importNotice: null,
@@ -281,17 +279,17 @@ export function createAssistantM1HistoryRepository(ports: Ports & Readonly<{ epo
         return withinBudget(now, { result: saved(operation.conversationId, 1), changes: 1 });
       });
       case "rename": return ports.mutate("assistant_conversations", () => {
-        const record = requireEdit(operation, now);
-        writeConversationPayload(record.id, operation.title, record.turnQueue);
+        const record = requireRevision(operation, now);
+        writeConversationPayload(record, operation.title, record.turnQueue);
         return withinBudget(now, { result: saved(operation.conversationId, bump(operation.conversationId)), changes: 1 });
       });
       case "select": return ports.mutate("assistant_conversations", () => {
-        requireRevision(operation.conversationId, operation.expectedRevision, now);
+        requireRevision(operation, now);
         database.prepare("UPDATE assistant_conversations SET selected_at=? WHERE id=?").run(nextSelection(database, profileId, now), operation.conversationId);
         return { result: saved(operation.conversationId, bump(operation.conversationId)), changes: 1 };
       });
       case "clear": return ports.mutate("assistant_conversations", () => {
-        requireEdit(operation, now);
+        requireRevision(operation, now);
         const sending = database.prepare("SELECT 1 FROM assistant_messages WHERE conversation_id=? AND delivery='sending'").get(operation.conversationId) !== undefined;
         database.prepare("DELETE FROM assistant_conversations WHERE id=?").run(operation.conversationId);
         ports.afterCommit(() => {
@@ -305,7 +303,7 @@ export function createAssistantM1HistoryRepository(ports: Ports & Readonly<{ epo
         return withinBudget(now, { result: saved(record.id, record.revision), changes: 1 });
       });
       case "local": return ports.mutate("assistant_messages", () => {
-        requireRevision(operation.conversationId, operation.expectedRevision, now);
+        requireRevision(operation, now);
         if (messageRow(operation.messageId) !== undefined) refuse("ASSISTANT_CONVERSATION_STALE");
         insertMessage({ id: operation.messageId, conversationId: operation.conversationId, ordinal: appendable(operation.conversationId), role: "assistant", kind: "inert",
           modelText: null, subjectRef: null, actionId: null, delivery: "settled", code: null, payload: convertAssistantHistoryPayloadToM1({ text: operation.text }), createdAt: now, updatedAt: now });
@@ -372,7 +370,7 @@ export function createAssistantM1HistoryRepository(ports: Ports & Readonly<{ epo
           if (operation.operation === "edit" && requiresAnswerable && !hasQueuedAttachment(items[index])) refuse("ASSISTANT_CONVERSATION_BUSY");
           changeQueuedTurn(items, index, operation);
         }
-        writeConversationPayload(id, record.title, { revision: queue.revision + 1, items });
+        writeConversationPayload(record, record.title, { revision: queue.revision + 1, items });
         return withinBudget(now, { result: true, changes: 1 });
       });
     },
@@ -392,8 +390,8 @@ export function createAssistantM1HistoryRepository(ports: Ports & Readonly<{ epo
     queuedConversations,
     withdrawFullAccess(now: string): void {
       for (const id of queuedConversations(now)) ports.mutate("assistant_conversations", () => {
-        const { title, turnQueue } = requireOwned(id, now);
-        writeConversationPayload(id, title, withoutFullAccess(turnQueue));
+        const record = requireOwned(id, now);
+        writeConversationPayload(record, record.title, withoutFullAccess(record.turnQueue));
         return { result: undefined, changes: 1 };
       });
     },
@@ -461,7 +459,7 @@ export function createAssistantM1HistoryRepository(ports: Ports & Readonly<{ epo
         const queue = record.turnQueue, head = queue.items[0];
         if (input.queued) {
           if (head === undefined || !queuedAs(head.request, input)) throw new AssistantHistoryRefusal("ASSISTANT_CONVERSATION_STALE");
-          writeConversationPayload(record.id, record.title, { ...queue, items: queue.items.slice(1) });
+          writeConversationPayload(record, record.title, { ...queue, items: queue.items.slice(1) });
         } else if (head !== undefined) refuse("ASSISTANT_CONVERSATION_BUSY");
         const ordinal = appendable(input.conversationId, 2), revision = bump(input.conversationId);
         const acceptedTurn = AssistantAcceptedTurnSchema.parse({ conversationId: input.conversationId, messageId: input.messageId,

@@ -1,5 +1,8 @@
 import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
+import { mkdtempSync, rmSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import { DatabaseSync, StatementSync } from "node:sqlite";
 import { afterEach, it, vi } from "vitest";
 import { ASSISTANT_HISTORY_METADATA_MAX_UNITS } from "../../../../src/models/dashboard/assistant.js";
@@ -84,6 +87,129 @@ it("reopens the last chat selected in the same millisecond without changing list
 
   reopened.apply({ ...clear, expectedRevision: 2, expectedEditToken: freshToken }, NOW);
   assert.equal(w.restart().list(NOW).selectedId, second);
+});
+
+it("rejects consent after identical recreation while another window can still edit an untouched chat", () => {
+  const w = world(), other = w.create(), conversationId = w.create();
+  const before = w.history.conversation(conversationId, NOW);
+  const token = () => historyEditToken(w.history, conversationId, NOW);
+  const expectedEditToken = token(), otherToken = historyEditToken(w.history, other, NOW);
+  const clear = { operation: "clear" as const, conversationId, expectedRevision: 1, expectedEditToken };
+  w.history.apply(clear, NOW);
+  w.history.apply({ operation: "create", conversationId, title: "Chat" }, NOW);
+  assert.deepEqual(w.history.conversation(conversationId, NOW), before);
+  assert.throws(() => w.history.apply(clear, NOW), /ASSISTANT_CONVERSATION_STALE/u);
+  const fresh = token();
+  assert.notEqual(fresh, expectedEditToken);
+  assert.throws(() => w.history.apply({ ...clear, operation: "rename", title: "Old" }, NOW), /ASSISTANT_CONVERSATION_STALE/u);
+  assert.equal(historyEditToken(w.history, other, NOW), otherToken);
+  assert.equal(w.history.apply({
+    ...clear, operation: "rename", title: "Peer", conversationId: other, expectedEditToken: otherToken,
+  }, NOW).state, "saved");
+  assert.equal(w.history.apply({ ...clear, expectedEditToken: fresh }, NOW).state, "cleared");
+});
+
+it("edits a retained chat with a title-only payload and rejects its consent for a recreation", () => {
+  const w = world(), conversationId = w.create();
+  w.database.prepare("UPDATE assistant_conversations SET payload_json=? WHERE id=?")
+    .run(JSON.stringify({ title: "Chat" }), conversationId);
+  const clear = { operation: "clear" as const, conversationId, expectedRevision: 1,
+    expectedEditToken: historyEditToken(w.history, conversationId, NOW) };
+  assert.equal(w.history.apply(clear, NOW).state, "cleared");
+  w.history.apply({ operation: "create", conversationId, title: "Chat" }, NOW);
+  assert.throws(() => w.history.apply(clear, NOW), /ASSISTANT_CONVERSATION_STALE/u);
+});
+
+it("refuses old consent for a replacement import with different messages and the same summary", () => {
+  const w = world(), conversationId = randomUUID();
+  const load = (text: string) => w.history.apply({ operation: "import", conversationId, title: "Chat", draft: "", composer: "", notice: null,
+    start: 1, total: 1, messages: [{ messageId: randomUUID(), role: "assistant", text }] }, NOW);
+  load("Original");
+  const clear = { operation: "clear" as const, conversationId, expectedRevision: 2,
+    expectedEditToken: historyEditToken(w.history, conversationId, NOW) };
+  w.history.apply(clear, NOW);
+  load("Replacement");
+  const replacement = w.history.conversation(conversationId, NOW);
+  assert.equal(replacement?.revision, 2);
+  assert.throws(() => w.history.apply(clear, NOW), /ASSISTANT_CONVERSATION_STALE/u);
+  assert.deepEqual(w.history.conversation(conversationId, NOW), replacement);
+});
+
+it("tracks repeated replacements through savepoint release and rollback before outer commit", () => {
+  const w = world(), conversationId = w.create();
+  const token = () => historyEditToken(w.history, conversationId, NOW);
+  const clear = (expectedEditToken: string) => w.history.apply({ operation: "clear", conversationId, expectedRevision: 1, expectedEditToken }, NOW);
+  const replace = (current: string) => {
+    clear(current);
+    w.history.apply({ operation: "create", conversationId, title: "Chat" }, NOW);
+    assert.throws(() => clear(current), /ASSISTANT_CONVERSATION_STALE/u);
+    return token();
+  };
+  const original = token();
+  let abandoned = "";
+  const committed = w.outer(() => {
+    const pending = replace(original);
+    assert.throws(() => w.outer(() => {
+      abandoned = replace(pending);
+      throw new Error("undo inner");
+    }), /undo inner/u);
+    assert.equal(token(), pending);
+    assert.throws(() => clear(abandoned), /ASSISTANT_CONVERSATION_STALE/u);
+    return w.outer(() => replace(pending));
+  });
+  assert.equal(token(), committed);
+  assert.throws(() => clear(original), /ASSISTANT_CONVERSATION_STALE/u);
+  assert.equal(clear(committed).state, "cleared");
+});
+
+it("keeps committed consent and rejects a replacement summary after outer rollback", () => {
+  const w = world(), conversationId = w.create();
+  const token = () => historyEditToken(w.history, conversationId, NOW);
+  const clear = (expectedEditToken: string) => w.history.apply({ operation: "clear", conversationId, expectedRevision: 1, expectedEditToken }, NOW);
+  const original = token();
+  let abandoned = "";
+  assert.throws(() => w.outer(() => {
+    clear(original);
+    w.history.apply({ operation: "create", conversationId, title: "Chat" }, NOW);
+    abandoned = token();
+    throw new Error("undo outer");
+  }), /undo outer/u);
+  assert.equal(token(), original);
+  assert.throws(() => clear(abandoned), /ASSISTANT_CONVERSATION_STALE/u);
+  assert.equal(clear(original).state, "cleared");
+  w.history.apply({ operation: "create", conversationId, title: "Chat" }, NOW);
+  assert.throws(() => clear(abandoned), /ASSISTANT_CONVERSATION_STALE/u);
+});
+
+it("keeps consent across peer typeahead and unrelated writes but refuses it after an identical replacement", () => {
+  const root = mkdtempSync(join(tmpdir(), "assistant-consent-"));
+  try {
+    const path = join(root, "chats.sqlite");
+    using database = new DatabaseSync(path);
+    const seed = world();
+    for (const row of seed.database.prepare("SELECT sql FROM sqlite_schema WHERE sql IS NOT NULL ORDER BY rowid").all()) {
+      assert.ok(typeof row.sql === "string");
+      database.exec(row.sql);
+    }
+    const w = assistantM1HistoryFixture({ now: NOW, acceptedAt: LATER }, database);
+    const conversationId = w.create(), expectedEditToken = historyEditToken(w.history, conversationId, NOW);
+    using peer = new DatabaseSync(path);
+    const other = assistantM1HistoryFixture({ now: NOW, acceptedAt: LATER, profileId: w.profileId() }, peer);
+    const unrelated = other.create();
+    other.history.apply({ operation: "draft", conversationId: unrelated, draft: "Peer draft", composer: "" }, NOW);
+    other.history.apply({ operation: "draft", conversationId, draft: "", composer: "" }, NOW);
+    assert.equal(historyEditToken(w.history, conversationId, NOW), expectedEditToken);
+    const rename = { operation: "rename" as const, conversationId, expectedRevision: 1, expectedEditToken, title: "Reviewed" };
+    assert.equal(w.history.apply(rename, NOW).state, "saved");
+    const stale = historyEditToken(w.history, conversationId, NOW);
+    const clear = { operation: "clear" as const, conversationId, expectedRevision: 2 };
+    other.history.apply({ ...clear, expectedEditToken: stale }, NOW);
+    other.history.apply({ operation: "create", conversationId, title: "Chat" }, NOW);
+    assert.equal(other.history.apply({ ...rename, expectedEditToken: historyEditToken(other.history, conversationId, NOW) }, NOW).state, "saved");
+    assert.throws(() => w.history.apply({ ...clear, expectedEditToken: stale }, NOW), /ASSISTANT_CONVERSATION_STALE/u);
+    const fresh = historyEditToken(w.history, conversationId, NOW);
+    assert.equal(w.history.apply({ ...clear, expectedEditToken: fresh }, NOW).state, "cleared");
+  } finally { rmSync(root, { recursive: true, force: true }); }
 });
 
 it("orders selections after a clock regression and includes expired retained selections", () => {
