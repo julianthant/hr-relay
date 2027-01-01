@@ -54,7 +54,9 @@ function pidAlive(pid: number): boolean {
 
 type WitnessFixtureMode = "witness-admission-cancel" | "witness-admission-silent";
 
-type DashboardFixtureMode = WitnessFixtureMode | "stream-close" | "stream-close-unproved" | "stream-handoff" | "transport-close" | "worker-stop" | "unclaimed-worker" | "read-lane-stuck" | "queue-day-get-overtaken";
+type DashboardFixtureMode = WitnessFixtureMode
+  | "stream-close" | "stream-close-unproved" | "stream-handoff" | "transport-close"
+  | "worker-stop" | "unclaimed-worker" | "read-lane-stuck" | "queue-day-get-overtaken";
 
 async function startDashboard(expectedExit: 0 | 1 | "SIGKILL" = 0, fault?: DashboardFixtureMode, maxWorkers?: number, capturedAt?: string) {
   const f = await createBoundProfileFixture();
