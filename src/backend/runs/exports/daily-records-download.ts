@@ -26,7 +26,7 @@ function dailySheets(rows: readonly DailyRecordsExportRow[]): Sheet<Buffer>[] {
     day.push(row);
     days.set(row.day, day);
   }
-  return [...days].map(([sheet, records]) => ({
+  return [...days].sort(([a], [b]) => b.localeCompare(a)).map(([sheet, records]) => ({
     sheet, stickyRowsCount: 1,
     data: [
       columns.map(value => ({ value, type: String, fontWeight: "bold" })),

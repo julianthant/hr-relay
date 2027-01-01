@@ -1070,6 +1070,8 @@ allows another recovery. A timeout, failed closure, missing proof or second cons
 admission exit blocks health writes and leaves shutdown uncertain.
 The error's causes carry the worker's exit code
 or signal and up to 16 bounded cause tokens from the worker, without messages, paths or record data.
+For a runtime control refusal, the dashboard shutdown report keeps the fixed `runtime-control`
+origin and `RUNTIME_CONTROL` code and omits the refusal detail.
 The worker writes on its own connection. Other dashboard writes can acquire the SQLite write lock first.
 The observer waits for witness settlement and worker closure before advancing its sample.
 A lost reply leaves the outcome unknown. The observer does not retry the transaction.
