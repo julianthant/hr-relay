@@ -166,6 +166,38 @@ it("holds implicit Today through a failed wake and accepts one visible Retry", a
   assert.deepEqual(relay.stored.writeAttempts(), []);
 }, 180_000);
 
+it("opens default Analytics while the confirmed Today stream reconnects before its first frame", async () => {
+  const relay = await world.open(undefined, "2026-12-22T18:30:00.000Z");
+  const clock = await readFixtureClock(relay.client);
+  const today = serverLocalDay(clock);
+  const prior = serverLocalDay({ ...clock, now: new Date(Date.parse(clock.now) - 86_400_000).toISOString() });
+  const ends: (string | null)[] = [];
+  let reconnecting = false;
+  const observed = observedClient(relay.origin, async ({ pathname, searchParams }, forward) => {
+    if (pathname === activityPath) ends.push(searchParams.get("to"));
+    return forward();
+  });
+  const client: DashboardClient = { ...observed, subscribeDay(input) {
+    if (input.day !== today) return observed.subscribeDay(input);
+    return observed.subscribeDay({ ...input, onDay() {
+      reconnecting = true;
+      input.onState({ state: "reconnecting" });
+    }, onState(state) {
+      if (!reconnecting) input.onState(state);
+    } });
+  } };
+  window.history.replaceState(null, "", `/?day=${prior}`);
+  await screen.mountSurface(client, createElement(DashboardApp));
+  await relay.waitFor(queueOptions, "the prior day's Queue");
+  await openAnalytics("?settings=activity");
+  await loadLazyPages();
+  await relay.waitFor(() => reconnecting && document.body.textContent?.includes("No runs in this period") || undefined, "Analytics during Queue recovery");
+  assert.deepEqual(ends, [today]);
+  assert.deepEqual(relay.stored.runs(), []);
+  assert.deepEqual(relay.stored.writeAttempts(), []);
+  assert.equal(relay.stored.writeIntents(), 0);
+}, 180_000);
+
 it("coalesces terminal day updates into one visible Analytics population and browse refresh", async () => {
   const relay = await world.open();
   const serverClock = await readFixtureClock(relay.client);
