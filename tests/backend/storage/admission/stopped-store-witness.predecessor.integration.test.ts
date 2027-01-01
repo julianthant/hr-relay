@@ -60,7 +60,7 @@ it("converts a bound schema 65 v1 witness once without migration and refuses rep
 
 function convertPredecessor(fixture: BoundProfileStorageFixture, store: ReturnType<typeof storeOwner>, image: ReturnType<typeof requireStoreWitness>) {
   const { path } = fixture;
-  const signed = signedPredecessor(fixture, store, image);
+  const signed = signedPredecessor(fixture, store, image, DatabaseSync);
   const { files, expected, predecessor, publish, startup, replay } = signed;
   writeFileSync(files.enrolled, image.profileId);
   for (const changed of [{ fences: "a".repeat(64) }, { generation: image.generation + 1 }]) {

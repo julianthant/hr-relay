@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { createHmac } from "node:crypto";
 import { existsSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
-import { DatabaseSync } from "node:sqlite";
+import type { DatabaseSync } from "node:sqlite";
 import { inspectStartupStore, type requireStoreWitness, StoreWitnessRefused, type storeOwner } from "../../../../src/backend/storage/admission/stopped-store-witness.js";
 import { readMetaRow } from "../../../../src/backend/storage/sqlite/authority-connection.js";
 import { authorityContentFingerprint } from "../../../../src/backend/storage/sqlite/authority-inspection.js";
@@ -46,11 +46,11 @@ export function registerProtectedExport(database: DatabaseSync, exportId: string
     request: { requestVersion: 3, selection: { kind: "activity", from: "2026-11-01", to: "2026-11-02", snapshotToken: "as1.synthetic.snapshot" } } });
 }
 
-export function signedPredecessor(fixture: BoundProfileStorageFixture, store: ReturnType<typeof storeOwner>, image: ReturnType<typeof requireStoreWitness>) {
+export function signedPredecessor(fixture: BoundProfileStorageFixture, store: ReturnType<typeof storeOwner>, image: ReturnType<typeof requireStoreWitness>, open: typeof DatabaseSync) {
   const { path } = fixture;
   const files = witnessFiles(store), key = readFileSync(files.seal);
   const capture = () => {
-    using database = new DatabaseSync(path, { readOnly: true });
+    using database = new open(path, { readOnly: true });
     using proof = captureRestoreWriteFenceProof(read => read(database));
     const meta = readMetaRow(database);
     const predecessor = { ...image, schemaVersion: meta.schema_version, generation: meta.authority_generation, version: 1, fences: proof.digest };
@@ -64,7 +64,7 @@ export function signedPredecessor(fixture: BoundProfileStorageFixture, store: Re
     writeFileSync(files[role], canonicalJsonStringify({ value, mac }));
   };
   const fingerprint = () => {
-    using database = new DatabaseSync(path, { readOnly: true });
+    using database = new open(path, { readOnly: true });
     return authorityContentFingerprint(database);
   };
   const startup = () => withOfflineMaintenanceSync(fixture.machine, () => inspectStartupStore(fixture.machine, image.profileId, {

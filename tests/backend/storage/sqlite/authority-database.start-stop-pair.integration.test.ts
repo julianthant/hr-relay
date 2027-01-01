@@ -206,7 +206,7 @@ it("settles fresh commands and audits twice on one writer after signed schema 65
       using raw = new DatabaseSync(path);
       registerProtectedExport(raw, randomUUID());
     }
-    const { predecessor, files, replay, startup, expected } = signedPredecessor(fixture, store, image);
+    const { predecessor, files, replay, startup, expected } = signedPredecessor(fixture, store, image, DatabaseSync);
     assert.equal(predecessor.schemaVersion, 65);
     writeFileSync(files.enrolled, image.profileId);
     replay(predecessor);
