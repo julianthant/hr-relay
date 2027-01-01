@@ -153,7 +153,7 @@ function RecordsPager({ model }: { model: DailyRecordsViewModel }) {
 }
 function SortHead({ column, model, ...cell }: ComponentProps<typeof TH> & { column: SortColumn; model: DailyRecordsViewModel }) {
   const { snapshot, sort, sortBy } = model;
-  const locked = isStale(snapshot) || !snapshot.value || snapshot.exporting;
+  const locked = isStale(snapshot) || !snapshot.value || snapshot.exporting === true;
   const direction = sortDirection(column, snapshot.value ? sort : undefined);
   const Arrow = direction === "ascending" ? ArrowUp : ArrowDown;
   return <TH {...cell} sort={direction}>
