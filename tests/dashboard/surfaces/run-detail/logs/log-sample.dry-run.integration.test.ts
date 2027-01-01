@@ -2,6 +2,7 @@
 import assert from "node:assert/strict";
 import { act } from "react";
 import { afterEach, describe, it, vi } from "vitest";
+import * as resourceClient from "../../../../../src/dashboard/client/resource-client.js";
 import { createRunJourneyWorld } from "../../../../support/helpers/dashboard/run-journey-world.js";
 import { personLookupDescriptor, separationsDescriptor } from "../../../../support/helpers/registered-workflows.js";
 import { EXECUTOR_EID } from "../../../../support/helpers/executor-sessions.js";
@@ -58,11 +59,21 @@ describe("the logs of a separations dry run", () => {
     const reply = Promise.withResolvers<void>();
     const requests: { path: string; signal: AbortSignal; status?: number }[] = [];
     const fetchFromRelay = globalThis.fetch;
+    const delivered = new Map<string, string>(), revoked = vi.fn<(url: string) => void>();
     let visibility: DocumentVisibilityState = "hidden", delayReply = true, urls = 0;
     using _visibility = vi.spyOn(document, "visibilityState", "get").mockImplementation(() => visibility);
     vi.stubGlobal("URL", class FixtureURL extends URL {
       static createObjectURL() { return `blob:synthetic-capture-${++urls}`; }
-      static revokeObjectURL() {}
+      static revokeObjectURL(url: string) { revoked(url); }
+    });
+    const createResourceClient = resourceClient.createResourceClient;
+    using clientFactory = vi.spyOn(resourceClient, "createResourceClient").mockImplementation((transport, session, origin) => {
+      const real = createResourceClient(transport, session, origin);
+      return { ...real, async fetchAuthenticatedResource(url, signal) {
+        const loaded = await real.fetchAuthenticatedResource(url, signal);
+        delivered.set(loaded.url, new URL(url, origin).pathname);
+        return loaded;
+      } };
     });
     vi.stubGlobal("fetch", async (input: Parameters<typeof fetch>[0], init?: RequestInit) => {
       const target = new URL(input instanceof Request ? input.url : input);
@@ -80,7 +91,7 @@ describe("the logs of a separations dry run", () => {
       visibility = next;
       document.dispatchEvent(new Event("visibilitychange"));
     });
-    const picture = () => logs()?.querySelector<HTMLImageElement>('figure img[src^="blob:synthetic-capture-"]');
+    const pictures = () => [...logs()?.querySelectorAll<HTMLImageElement>('figure img[src^="blob:synthetic-capture-"]') ?? []];
     try {
       await relay.show(runId);
       await relay.waitFor(() => logs()?.querySelector('button[aria-label^="Enlarge screenshot captured"]'), "the recorded capture");
@@ -93,15 +104,23 @@ describe("the logs of a separations dry run", () => {
       delayReply = false;
       await act(async () => { reply.resolve(); });
       assert.equal(requests.length, scheduled);
-      assert.equal(picture() === null, true);
+      assert.equal(pictures().length, 0);
+      assert.equal(delivered.size, 0);
+      assert.equal(revoked.mock.calls.length, 0);
       await show("visible");
-      const accepted = await relay.waitFor(() => requests.slice(scheduled).some(request => request.path === unfinished.path && request.status === 200)
-        ? picture() : undefined, "the capture after the window returns");
+      const accepted = await relay.waitFor(() => pictures().find(image => delivered.get(image.src) === unfinished.path), "the requested capture after the window returns");
+      assert.ok(requests.slice(scheduled).some(request => request.path === unfinished.path && request.status === 200));
+      assert.ok(clientFactory.mock.calls.length > 0);
       const source = accepted.src;
+      const releases = () => revoked.mock.calls.filter(([url]) => url === source).length;
       await show("hidden");
       await show("visible");
       assert.equal(accepted.isConnected, true);
       assert.equal(accepted.src, source);
+      assert.equal(releases(), 0);
+      await relay.show();
+      await relay.waitFor(() => releases() ? true : undefined, "the closed run to release the displayed capture");
+      assert.equal(releases(), 1);
       assert.deepEqual(relay.stored.runs(), stored);
       assert.deepEqual(relay.stored.writeAttempts(), []);
       assert.deepEqual(relay.ucpath.transactions(), transactions);
