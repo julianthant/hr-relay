@@ -117,6 +117,7 @@ its own sources. All reports both run and spreadsheet failures when both reads f
 read does not count as No matches. While results are listed, a failure or refusal takes its own row above
 them. Without a message that row takes no space.
 When a later page of runs fails, the loaded runs stay and the row says Could not load more runs, with Retry.
+The All tab hides Show all while Retry is available.
 Retry asks for the same page once and returns focus to the search field. Scrolling never retries a failed page.
 Enter on a filter selects it and returns focus to the search field.
 A refused run also returns focus there. Escape clears a query first, then closes Search and restores
@@ -1207,6 +1208,7 @@ An export sends the search text in its request body, never in the address. A pen
 Changing Records filters or order invalidates paging and downloads. Settings search leaves them intact. A failed read or
 a stale digest hides the previous results and disables exports until the operator reads again. A failed
 export keeps them. An unreadable run failure shows the short run ID and the workflow when available, with Open run.
+Editing dates cancels a pending download and closes the export menu. Export stays off until the dates match the loaded report.
 Export waits for current workflow choices. When several are checked, Export offers only those
 workflows. Picking one reads page one again before offering a file with the new digest. Reopening Records loads the current selection when the window is visible.
 Day and range downloads include every matching page and are disabled when the selection is empty.
