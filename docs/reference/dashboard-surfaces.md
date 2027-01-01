@@ -438,6 +438,8 @@ append a result note and may continue a preview timeline; those transitions are 
 States are `completed`, `active`, `waiting`, `parked`, `interrupted`, `cancelling`, `failed`, `pending`, `unrecorded`, `skipped`, and `cancelled`.
 The timeline strip sits under the Logs header: one equal-width bar per planned step, the waiting bar hatched in the warning colour. A run served with `header.claimed` shows it with the first step's heading before any step logs; a Duo wait shows "Duo" and the wait time under the step's time. A paused run marks the step it stopped in, or the last finished step, "Paused". While it is paused, no step reads In progress, also when a parent run stays Running because of its children. A requested pause keeps the current step.
 
+While the first run read is pending, the timeline placeholder reserves a label, a progress bar and a status line. The loaded strip shows status text only where the step has a caption. Pending steps have no status line.
+
 Search logs opens on click as a field that floats over the timeline inside the Logs panel. The rest of the panel stays usable. The field takes focus,
 Enter and Shift+Enter move between matches, and Tab reaches it after the More actions button. Escape, Close search or a second click on Search logs clears the text, closes the field
 and returns focus to the Search logs button. While the logs are covered, the button and the open field are disabled. Another run starts with search closed.
@@ -497,6 +499,13 @@ Cancel run ends a run waiting for a save answer. The cancelled row carries “Sa
 served as `verification`, the same filing state as a parked Import. Logs keep the question beside
 the cancellation. Answering it never restarts the run. The [save rules](write-safety.md#attempt-attribution)
 govern later runs.
+
+Run Detail includes `cancelledSaveSettlement` after Relay authenticates the cancelled answer
+and its proof. Match `runId`, `commandId`, the original `writeAttemptId`, `requestedBy`
+(`local-operator`) and `optionId` (`saved` or `not-saved`) to the submitted answer.
+The run version can stay the same. A pending answer can appear in the parked question
+before the worker finishes checking the save. Until the settlement matches, confirmation
+remains unresolved.
 
 Mark as failed is the last choice while the run is open and is never recommended. It sends
 `fail-read-back`, and its confirmation says that Relay cannot save the record again and names the system
@@ -1021,6 +1030,17 @@ and UCPath-scoped autocomplete; tokens and secrets never enter logs or URL state
 Workflow configuration shows read-only Timekeeper name and Timekeeper initials from bootstrap
 `actor.label`, with one initial per word and no removal action. Credentials has no historical
 pseudonym field. Storage credential checks list only the three current protected settings.
+
+Account and person preferences without day rows share the editable Settings document. They join
+the same initial read, refresh or retry. Either can finish a pending read after the other leaves.
+The last reader leaving cancels it. Preferences with day rows receive updates from the stream
+and the editor, but their subscription alone cannot keep a read open.
+
+A day-stream reset clears the document. An open editor or preferences connection without day rows
+reads again immediately while visible. Hidden resets share one read on return while a reader remains.
+Closing and reopening Account while hidden keeps credentials unavailable until that read succeeds.
+The editor and preferences without day rows wait for the fresh document before editing. Explicit
+refresh and save readback can run while hidden.
 
 Ordinary typing saves after 700 ms and credential typing after 1200 ms, or when focus leaves the
 whole field. A date saves only while its field shows it: an empty part, a year under
