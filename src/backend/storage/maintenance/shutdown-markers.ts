@@ -5,9 +5,10 @@ import { rebuildRuntimeIsolation } from "../../app/config/runtime-isolation.js";
 import { readOfflineMaintenanceArtifactRoot } from "../admission/installation.js";
 import { CONTROL } from "../admission/installation-recovery.js";
 import { offlineMaintenanceWorkspace, type OfflineMaintenanceOperation } from "../admission/lifetime-lock.js";
-import { noSymlinkAncestry, readPrivateFile, removeExactPath, statDirectory } from "../configuration/credential-safe-file.js";
+import { noSymlinkAncestry, PrivateFileReadTransitionError, readPrivateFile, removeExactPath, statDirectory } from "../configuration/credential-safe-file.js";
 import { fileChanged, fileModified, sameDirectory, type DirectoryIdentity } from "../file-identity.js";
 import { fsyncPath, privatePathRejects, replacePrivateFile, writePrivateStage } from "../private-path.js";
+import { hasUnprovedSourceClosure } from "../source-closure.js";
 import { fixedLayoutUnfinished, readFixedLayoutIntent } from "./fixed-layout.js";
 
 const PendingSchema = z.strictObject({ people: z.array(z.uuid()).min(1), stopping: z.literal(true).optional() });
@@ -70,6 +71,12 @@ export function assertShutdownMarkersCurrent(workspace: string): void {
       throw new Error("shutdown-marker-stopped-upgrade-required: Stop the backend and every launcher for this profile, then run storage upgrade --shutdown-markers --confirm-backend-and-launchers-stopped from the same profile. Keep it stopped until the upgrade succeeds; retained stages require inspection before retrying.");
     }
   }
+}
+
+export function validateStartupShutdownMarkers(workspace: string): void {
+  assertShutdownMarkersCurrent(workspace);
+  const { pending } = paths(workspace);
+  if (lstatSync(pending, { throwIfNoEntry: false }) !== undefined) read(capture(workspace), pending, "pending");
 }
 
 function assertReady(context: Context): void {
@@ -244,6 +251,14 @@ export function shutdownBackupPendingBeforeLock(workspace: string): boolean {
   const candidates = [locations.oldPending, locations.pending, locations.oldStage, locations.stage];
   if (candidates.every(path => lstatSync(path, { throwIfNoEntry: false }) === undefined)) return false;
   const context = capture(workspace);
+  try { return pendingUnderPublication(context); }
+  catch (error) {
+    if (!(error instanceof PrivateFileReadTransitionError) || hasUnprovedSourceClosure(error)) throw error;
+    return pendingUnderPublication(context);
+  }
+}
+
+function pendingUnderPublication(context: Context): boolean {
   if (stagePresent(context)) return true;
   const record = publishedRecords(context).find(entry => entry.kind === "pending");
   const file = record?.before ?? record?.current;

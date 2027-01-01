@@ -34,9 +34,9 @@ type Root = () => RuntimeLifetimeLock;
 
 export async function completePendingShutdownBackup(deps: Readonly<{ read: () => ReadonlySet<string> | undefined; backup: (people: ReadonlySet<string>) => Promise<ReadonlySet<string>>;
   remove: () => void; write: (people: readonly string[]) => void; only?: ReadonlySet<string>; warn?: (error: unknown) => void }>): Promise<void> {
+  const record = deps.read();
+  if (record === undefined) return;
   try {
-    const record = deps.read();
-    if (record === undefined) return;
     const people = new Set([...record].filter(person => deps.only?.has(person) ?? true));
     if (people.size === 0) return;
     const settled = await deps.backup(people);

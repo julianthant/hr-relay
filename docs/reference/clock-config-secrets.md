@@ -1609,7 +1609,9 @@ Shutdown debt lives in `.tracker/control/shutdown-backup.pending.json`; the priv
 publication uses the same name with `.stage` appended. The unfinished-stop notice is the empty
 private file `.tracker/control/stop-incomplete`. Ordinary marker operations validate canonical
 control/data parents and current evidence without changing either ordinary root. Malformed
-pending or stop evidence refuses and stays on disk. Held and signed-out people remain owed;
+pending debt refuses before startup layout preparation or stop-notice consumption and stays on disk.
+Malformed stop evidence also stays on disk. If a backup attempt fails after validation, Relay
+keeps the pending record and reports an unfinished-backup warning. Held and signed-out people remain owed;
 unreadable registry evidence cannot settle anyone's debt.
 
 `storage upgrade --shutdown-markers --confirm-backend-and-launchers-stopped` is the one-way
@@ -1637,9 +1639,9 @@ consume the control stop notice through `workspace-stop.ts`; launcher-local and 
 keep their existing owners. Bootstrap waiting, production release wait/hold checks and benchmark
 checkpoint teardown use `shutdownBackupPendingBeforeLock` from `shutdown-markers.ts`. Before
 the lock is available, a stage means publication may be in progress. The reader waits without
-opening the staged file. After lock acquisition, startup and stopped conversion refuse a stage
-that remains. Release
-manifest/byte verification and captured backend/launcher closure remain independent requirements;
+opening the staged file. If a checked read sees a private file replaced during that read and closes
+its descriptor, the probe checks the stage and published records once more. After lock acquisition,
+startup and stopped conversion refuse a stage that remains. Release manifest and byte verification and captured backend/launcher closure remain independent requirements;
 benchmark teardown still requires process disappearance, no pending debt and clone retention on
 failure. The existing Windows backup custody refusal remains in force.
 

@@ -22,7 +22,7 @@ import {
   BACKEND_STOP_MS, SHUTDOWN_BACKUP_WAIT_MS, STOP_TIMEOUT_EXIT, WORKER_ORPHAN_EXIT_MS, workerExitCustodyUnproved,
 } from "./stop-limit.js";
 import { noteWorkspaceStop, reportWorkspaceStop } from "./workspace-stop.js";
-import { assertShutdownMarkersCurrent, shutdownBackupPendingBeforeLock } from "../../storage/maintenance/shutdown-markers.js";
+import { assertShutdownMarkersCurrent, shutdownBackupPendingBeforeLock, validateStartupShutdownMarkers } from "../../storage/maintenance/shutdown-markers.js";
 import {
   assertShutdownMarkerLayoutPreparation, backendListening, completePendingShutdownBackup, finishBackup, hostConfigFactsOnce,
   parseShutdownMarkerUpgrade, prepareLayout, upgradeControl, upgradeShutdownMarkerCommand, validateBundle,
@@ -235,7 +235,7 @@ export async function initializeDashboard(workspace: string, rootLifetime: () =>
   const lock = rootLifetime();
   if (!(lock instanceof RuntimeLifetimeLock)) throw new Error("exclusive-root-lifetime-required");
   lock.assertHeld();
-  assertShutdownMarkersCurrent(workspace);
+  validateStartupShutdownMarkers(workspace);
   if (!stopping()) reportWorkspaceStop(workspace, writeStopNotice);
   const { initializeRegisteredPersonStores } = await import("../composition/startup-person-stores.js");
   await initializeRegisteredPersonStores(workspace, rootLifetime(), await hostFacts());
@@ -289,6 +289,7 @@ async function runAdmittedEnvironmentBootstrap(
   if (isMachineControlUpgrade(args) && entrypointArgs.includes("--plan")) return upgradeControl(workspace, rootLifetime, entrypointArgs);
   const markerUpgrade = parseShutdownMarkerUpgrade(args);
   if (needsLayoutPreparation(repoRoot, workspace, dependencies, lifetime)) {
+    if (entrypoint === "cli" && entrypointArgs[0] === "dashboard") validateStartupShutdownMarkers(workspace);
     assertShutdownMarkerLayoutPreparation(runtimeProfile === "production" ? repoRoot : workspace, workspace, markerUpgrade);
     await prepareLayout(repoRoot, workspace, rootLifetime, hostFacts);
   }
