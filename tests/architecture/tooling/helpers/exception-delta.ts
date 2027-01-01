@@ -39,7 +39,7 @@ function previousInventory(path: string, base: string, readGit: typeof git) {
   return JSON.stringify(pins);
 }
 
-type LedgerInput = { ledger: string; base: string; read(path: string): string; before(path: string): string };
+type LedgerInput = { ledger: string; base: string; read: (path: string) => string; before: (path: string) => string };
 
 function freshRulings({ ledger, base, read, before }: LedgerInput, readGit: typeof git, violations: string[]) {
   const prior = readGit(["ls-tree", "--name-only", base, "--", ledger]).length ? rulings.parse(JSON.parse(before(ledger))) : [];

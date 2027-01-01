@@ -9,7 +9,10 @@ function unwrapListInput(node: ts.Expression): ts.Expression {
   return node;
 }
 
-type ListEntries = { print(node: ts.Node): string; record(owner: readonly string[], entry: ts.Node): void };
+type ListEntries = {
+  print: (node: ts.Node) => string;
+  record(owner: readonly string[], entry: ts.Node): void;
+};
 
 function bindingNames(name: ts.BindingName): string[] {
   return ts.isIdentifier(name) ? [name.text] : name.elements.flatMap(element => ts.isBindingElement(element) ? bindingNames(element.name) : []);

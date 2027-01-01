@@ -8,7 +8,12 @@ import type { git } from "./development-ratchet.js";
 import { exceptionDelta } from "./exception-delta.js";
 import { auditCatchGrowth, auditShapeDelta } from "./exception-growth.js";
 
-type Fixture = { write(path: string, text: string): void; commit(): void; readGit: typeof git; read(path: string): string };
+type Fixture = {
+  write: (path: string, text: string) => void;
+  commit: () => void;
+  readGit: typeof git;
+  read: (path: string) => string;
+};
 
 const helpers = "tests/architecture/tooling/helpers/";
 function identity() {
