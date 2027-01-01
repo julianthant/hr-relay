@@ -95,7 +95,10 @@ it("does not count a prior attempt's note or span as current activity", () => {
     notes: [["earlier", 1]] });
   assert.deepEqual(labelsOf(timeline), { prior: "Upcoming", terminations: "Done" });
   assert.deepEqual(labelsOf(timeline[0].substeps), { earlier: "Upcoming" });
-  assert.ok(steps.some(step => step.entries.some(entry => entry.kind === "note" && entry.message === "Recorded earlier")));
+  const historical = steps.find(step => step.entries.some(entry => entry.kind === "note" && entry.message === "Recorded earlier"));
+  assert.ok(historical);
+  const target = steps.find(step => step.id === timeline[0].stepId);
+  assert.ok(target?.entries.some(entry => entry.kind === "note" && entry.message === "Earlier · Done"), "the stage still links to its earlier log");
 });
 
 it("preserves current activity on either side of a failure without crediting older notes", () => {
