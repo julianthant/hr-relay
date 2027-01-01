@@ -41,7 +41,7 @@ it("draws each recorded step's state as its own icon", async () => {
   for (const icon of ["circle-check", "loader-circle", "circle-x"]) assert.equal(document.querySelectorAll(`svg.lucide-${icon}`).length, 1, icon);
 });
 
-it("spins only the active note during live work and stops on waits and history", async () => {
+it("spins only the active note on an executing live timeline", async () => {
   const host = document.body.appendChild(document.createElement("div"));
   root = createRoot(host);
   const time = "1:24:05 PM";
@@ -51,9 +51,9 @@ it("spins only the active note during live work and stops on waits and history",
     { kind: "note", id: "active", time, message: "Read dates · Running", state: "active" },
     { kind: "note", id: "failed", time, message: "Read results · Failed", state: "failed" },
   ] }];
-  for (const state of ["active", "waiting", "active", "cancelling", "parked", "interrupted", "completed", "cancelled", "failed", "history"] as const) {
-    const timeline = [{ id: "read", label: "Read record", state: state === "history" ? "active" as const : state, substeps: [] }];
-    const body = { initialStepId: "read", live: state !== "history" };
+  for (const state of ["active", "waiting", "active", "parked", "interrupted", "completed", "cancelled", "failed", "static"] as const) {
+    const timeline = [{ id: "read", label: "Read record", state: state === "static" ? "active" as const : state, substeps: [] }];
+    const body = { initialStepId: "read", live: state !== "static" };
     await act(async () => root?.render(createElement(TooltipProvider, null,
       createElement(LogPanel, { title: "Read record", steps: notes, timeline, body }))));
     const feed = host.querySelector('[aria-label="Run logs"]');
@@ -61,7 +61,7 @@ it("spins only the active note during live work and stops on waits and history",
     assert.ok(feed.textContent?.includes("Read dates · Running"));
     const icon = feed.querySelector("svg.lucide-loader-circle");
     assert.equal(icon?.getAttribute("aria-hidden"), "true");
-    const moving = state === "active" || state === "cancelling";
+    const moving = state === "active";
     assert.equal(icon?.classList.contains("animate-spin"), moving, state);
     assert.equal(icon?.classList.contains("motion-reduce:animate-none"), moving, state);
     assert.equal(feed.querySelectorAll(".animate-spin").length, Number(moving), state);
