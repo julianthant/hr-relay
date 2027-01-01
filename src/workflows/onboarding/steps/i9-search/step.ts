@@ -86,12 +86,13 @@ export function buildI9Search(author: WorkflowAuthor<typeof OnboardingInput>, cr
     bind: ({ input, outputs }) => hireReviewChoices(input.mode, outputs["ucpath-source"], outputs["hire-plan"].employee).newHire ? [i9LookupInput(outputs["hire-plan"])] : [],
     deriveChildItemId: (_input, { canonicalItemId }) => canonicalItemId,
   });
-  const lookup = author.task(entries.task(ONBOARDING_I9_LOOKUP_NODE_ID, OnboardingReadI9Lookup, { replay: "checkpoint" }), [crm.plan, ucpath.subject, child], ({ outputs, protectedInputBindings }) => {
-    const input = i9LookupInput(outputs["hire-plan"]), outcomes = outputs[ONBOARDING_I9_LOOKUP_CHILD_NODE_ID];
-    const priorItemId = i9LookupItemId(input);
-    const expectedItemId = outcomes[0]?.itemId === priorItemId ? priorItemId : i9LookupItemId(input, protectedInputBindings);
-    return { subject: outputs["hire-subject"], expectedItemId, outcomes: [...outcomes] };
-  });
+  const lookup = author.task(entries.task(ONBOARDING_I9_LOOKUP_NODE_ID, OnboardingReadI9Lookup, { replay: "checkpoint" }),
+    [crm.plan, ucpath.subject, child], ({ outputs, protectedInputBindings }) => {
+      const input = i9LookupInput(outputs["hire-plan"]), outcomes = outputs[ONBOARDING_I9_LOOKUP_CHILD_NODE_ID];
+      const priorItemId = i9LookupItemId(input);
+      const expectedItemId = outcomes[0]?.itemId === priorItemId ? priorItemId : i9LookupItemId(input, protectedInputBindings);
+      return { subject: outputs["hire-subject"], expectedItemId, outcomes: [...outcomes] };
+    });
   return { child, lookup, steps: [[group, [child, lookup]]] as const,
     result: author.result(OnboardingReadI9Lookup.output, [lookup], ({ outputs }) => OnboardingReadI9Lookup.output.parse(outputs[ONBOARDING_I9_LOOKUP_NODE_ID])) };
 }

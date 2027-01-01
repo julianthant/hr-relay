@@ -20,8 +20,8 @@ import { RerunRefusedError } from "../start/rerun.js";
 import { applied, type CommandApplication } from "./command-application.js";
 import type { CommandKernelDependencies } from "./command-kernel.js";
 import { conflict, reject } from "./command-refusal.js";
-import { lifecycleRefusal, lifecycleRun, refuseSupersededLookupRetry, requireDescriptorMatchesEnvelope, requireReadableEnding, requireRun, requireStoredRunWorkflow, type RunCommand } from "./run-command-context.js";
-
+import { lifecycleRefusal, lifecycleRun, refuseSupersededLookupRetry, requireDescriptorMatchesEnvelope, requireReadableEnding,
+  requireRun, requireStoredRunWorkflow, type RunCommand } from "./run-command-context.js";
 export type RunBasicCommand = Extract<RunCommand, { type: "retry" | "cancel" | "bump" | "pause" | "resume" }>;
 
 type RunDeleteCommand = Extract<RunCommand, { type: "delete" }>;

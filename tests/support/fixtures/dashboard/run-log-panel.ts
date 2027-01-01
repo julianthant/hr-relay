@@ -54,7 +54,8 @@ export function panel({ detail, steps = STEPS, events = [event(3)], rows = [note
 }
 
 export const failureNative = (change: Fields = {}) => native(50, { nodeId: "job-summary", ...change });
-export const failure = (change: Fields = {}, detail: Fields = {}, steps?: readonly Fields[]) => panel({ detail, steps, sections: { failure: { state: "available", value: { runId: RUN, traceId: TRACE, attempt: 2,
+export const failure = (change: Fields = {}, detail: Fields = {}, steps?: readonly Fields[]) => panel({
+  detail, steps, sections: { failure: { state: "available", value: { runId: RUN, traceId: TRACE, attempt: 2,
   workflowId: "separations", failureId: uuid(60), nodeId: "job-summary", taskId: "ucpath/read-job-summary", fingerprint: "a".repeat(64), code: "EMPLOYEE_NOT_FOUND",
   summary: "Employee absent", transient: false, writeState: "not-attempted", subject: { state: "absent", reason: "No subject" },
   causeChain: [{ code: "EMPLOYEE_NOT_FOUND", summary: "Employee absent", role: "primary", transient: false }],
