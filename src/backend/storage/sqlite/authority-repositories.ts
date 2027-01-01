@@ -67,10 +67,10 @@ type ImmutableRepository<RecordValue> = Readonly<{
   insert(input: unknown): ImmutableInsertResult<RecordValue>;
   get(recordKey: string): RecordValue | undefined;
 }>;
-type ReadRepository<RecordValue> = Readonly<{ get(recordKey: string): RecordValue | undefined }>;
 type CommandNoticeRead = Readonly<{
   request: z.infer<typeof CommandRequestSchema>;
-  state: CommandRowState; result?: z.infer<typeof CommandAuditRecordSchema>["result"];
+  state: CommandRowState;
+  result?: z.infer<typeof CommandAuditRecordSchema>["result"];
 }>;
 type CommandRepository = Readonly<{
   assertIdentity(input: unknown, parentCommandId?: string): void;
