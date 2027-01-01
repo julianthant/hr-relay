@@ -2,12 +2,12 @@ import { activityFailureText } from "../../state/activity-browse.js";
 import { useActivityWiring, type ActivityClient } from "../../state/activity-wiring-adapter.js";
 import { WORKFLOW_SOURCES, type WorkflowSourcePolicy } from "../../app/workflow-sources.js";
 import { ERROR_CATALOG } from "../../../models/failures/error-catalog.js";
-import { useMemo, useState } from "react";
+import { useMemo, useState, type ReactNode } from "react";
 import { FailureNotice, PageHeading } from "../../ds/ui.js";
 import { activityRangeValue, parseActivityRange, type ActivityDateRange } from "./activity-model.js";
 import { ActivityView } from "./activity-view.js";
 import { useViewNavigation, useViewState } from '../../app/navigation/view-route-model.js';
-import type { ActivityDrilldownData, ActivitySelectionHandler } from './activity-drilldown-model.js';
+import type { ActivityBrowse, ActivityDrilldownData, ActivitySelectionHandler } from './activity-drilldown-model.js';
 import type { ActivityViewState } from './activity-view-model.js';
 
 const EXPORT_FAILED = "Could not export report";
@@ -29,17 +29,21 @@ function currentBrowse(wire: ActivityReportWiring) {
   return wire.browse ?? (wire.authoritativeBrowse ? null : undefined);
 }
 
-export function ActivityReport({ range, onRange, client, today = "", useReport = useActivityWiring, workflowSources = WORKFLOW_SOURCES }: {
-  range: string; onRange: (range: string) => void; client?: ActivityClient; today?: string; useReport?: ActivityReportHook; workflowSources?: WorkflowSourcePolicy
+function searchSelection(route: ActivityBrowse | null, query: string | undefined) {
+  return route && query !== undefined ? { ...route, query } : route;
+}
+
+export function ActivityReport({ range, onRange, client, today = "", useReport = useActivityWiring, workflowSources = WORKFLOW_SOURCES, hold }: {
+  range: string; onRange: (range: string) => void; client?: ActivityClient; today?: string; useReport?: ActivityReportHook; workflowSources?: WorkflowSourcePolicy; hold?: ReactNode;
 }) {
   const [attempt, setAttempt] = useState(0);
   const [notice, setNotice] = useState<{ scope: object; text: string }>();
   const [route, setSelection] = useViewState('activityBrowse', null);
   const [query, setQuery] = useState(route?.query);
-  const selection = route && query !== undefined ? { ...route, query } : route;
+  const selection = searchSelection(route, query);
   const navigation = useViewNavigation();
   const resolved = useMemo(() => parseActivityRange(range, today), [range, today]);
-  const wire = useReport(client, resolved, selection, { sources: workflowSources, enabled: !resolved.refusal, attempt });
+  const wire = useReport(client, resolved, selection, { sources: workflowSources, enabled: hold === undefined && !resolved.refusal, attempt });
   const scope = useMemo(() => ({ client, owner: wire.owner, from: resolved.from, to: resolved.to }), [client, wire.owner, resolved.from, resolved.to]);
   const onSelection: ActivitySelectionHandler = (next, mode = 'push') => {
     if (!wire.exportReady && next !== null && (selection === null || next.run !== undefined)) return;
@@ -64,6 +68,7 @@ export function ActivityReport({ range, onRange, client, today = "", useReport =
       window.setTimeout(() => URL.revokeObjectURL(url), 1000);
     }, error => setNotice({ scope, text: exportFailureText(error) }));
   };
+  if (hold !== undefined) return <>{hold}</>;
   const badRange = { state: "unavailable" as const, reason: "Choose a valid date range" };
   if (resolved.refusal && parseActivityRange("", today).refusal) {
     return <section aria-label="Analytics report" className="flex min-w-0 flex-col gap-[var(--ds-space-page-heading-content)] settings-reference-page settings-data-section">

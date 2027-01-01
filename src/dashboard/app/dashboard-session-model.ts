@@ -59,27 +59,41 @@ export function useDashboardSession(client: DashboardClient) {
   const duoReenrol = useDuoReenrol(client, active !== undefined && publicProfile.accountDeletion.state === "idle", active, publicProfile.settleProfile);
   const startupFailure = startupFailureSentence(profile, publicProfile.failure, publicProfile.refusal);
   const { target, owner } = useAccountOwner(client, active);
-  const bootstrap = useBootstrap(target, active !== undefined);
-  return { client, publicProfile, profile, active, duoReenrol, startupFailure, bootstrap, target, owner,
+  const { resource: bootstrap, releasePrestart } = useBootstrap(target, active !== undefined);
+  return { client, publicProfile, profile, active, duoReenrol, startupFailure, bootstrap, releasePrestart, target, owner,
     boot: bootstrap.state === "loaded" ? bootstrap.value : undefined };
 }
 
-function useRetiredRouteCleanup(profile: PublicProfileState | undefined, [route, setRoute, , claimLaunch]: ReturnType<typeof useRoute>): void {
+type RoutingSession = Pick<DashboardSession, "profile"> & Partial<Pick<DashboardSession, "owner" | "releasePrestart">>;
+
+function useStartupRouteHandoff({ profile, owner, releasePrestart }: RoutingSession, [route, setRoute, , claimLaunch]: ReturnType<typeof useRoute>): void {
+  const release = owner === undefined ? undefined : releasePrestart;
   useEffect(() => {
-    if (profile?.state !== "active") return;
-    claimLaunch(`${profile.profileId}:${String(profile.epoch)}`);
-    if (route.viewInvalid || route.archiveBrowseInvalid) return;
-    const legacy = new URLSearchParams(window.location.search).get(PROFILE_ONBOARDING_ROUTE_KEY);
-    if (route.onboarding === undefined && route.onboardingSetup === undefined && legacy !== "login" && legacy !== "signup" && legacy !== "setup") return;
-    setRoute(current => ({ ...current, onboarding: undefined, onboardingSetup: undefined }), "replace");
-  }, [profile, route, setRoute, claimLaunch]);
+    let current = true;
+    if (release !== undefined) {
+      queueMicrotask(() => {
+        if (!current) return;
+        queueMicrotask(() => { if (current) release(); });
+      });
+    }
+    if (profile?.state === "active") {
+      claimLaunch(`${profile.profileId}:${String(profile.epoch)}`);
+      if (!route.viewInvalid && !route.archiveBrowseInvalid) {
+        const legacy = new URLSearchParams(window.location.search).get(PROFILE_ONBOARDING_ROUTE_KEY);
+        if (route.onboarding !== undefined || route.onboardingSetup !== undefined || legacy === "login" || legacy === "signup" || legacy === "setup") {
+          setRoute(current => ({ ...current, onboarding: undefined, onboardingSetup: undefined }), "replace");
+        }
+      }
+    }
+    return () => { current = false; };
+  }, [profile, route, setRoute, claimLaunch, release]);
 }
 
-export function useDashboardRouting({ profile }: Pick<DashboardSession, "profile">): WorkspaceNavigationInput {
+export function useDashboardRouting(session: RoutingSession): WorkspaceNavigationInput {
   const onPopstateRef = useRef<PopstateRouteHandler | undefined>(undefined);
   const routing = useRoute(onPopstateRef);
   const [route, setRoute, nativeHistory] = routing;
-  useRetiredRouteCleanup(profile, routing);
+  useStartupRouteHandoff(session, routing);
   return { route, setRoute, onPopstateRef, nativeHistory };
 }
 

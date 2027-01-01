@@ -18,8 +18,12 @@ type LibrarySnapshot = { files: readonly RegisteredSpreadsheet[]; loading: boole
   catalogLoading: boolean; catalogRefreshing: boolean; catalogError: string; catalogReadFailed: boolean;
   pendingLibraries: readonly string[]; pendingTypes: readonly WorkbookType[] };
 export type CatalogRead = { state: 'ready'; catalog: readonly WorkbookLibraryEntry[] } | { state: 'failed'; error: unknown };
+type CatalogDemand = { join: (signal?: AbortSignal) => void; retain: () => void; cancelPassive: () => void };
+type CatalogFetch = CatalogDemand & { result: Promise<CatalogRead>; pending: boolean };
 export type CatalogRefresh = CatalogRead & { readonly types: readonly WorkbookType[] | undefined };
 export type OriginStatus = 'Attached' | 'Generated' | 'Updated';
+
+type WorkbookRead<Result> = { result: Promise<Result>; view?: AbortController };
 
 export interface SpreadsheetLibrary {
   readonly client: WorkbookLibraryQueries;
@@ -33,12 +37,14 @@ export interface SpreadsheetLibrary {
   readAuthority: object;
   readReady: boolean;
   listing: number;
+  listSettled: number;
   listed: boolean;
-  pendingList?: Promise<void>;
+  pendingList?: WorkbookRead<void>;
   opening: number;
+  pendingOpen?: WorkbookRead<void> & { id: string | null; interrupt?: AbortController; outcome: PromiseWithResolvers<'finished' | 'replaced'> };
   catalogRequest: number;
-  pendingCatalog?: Promise<CatalogRefresh | undefined>;
-  catalogRead?: Promise<CatalogRead>;
+  pendingCatalog?: CatalogDemand & { signal?: AbortSignal; result: Promise<CatalogRefresh | undefined> };
+  catalogRead?: CatalogFetch;
 }
 
 const UNREAD: LibrarySnapshot = { files: [], loading: true, refreshing: false, openError: '', error: '', catalog: [], types: [], typesError: '',
@@ -46,7 +52,7 @@ const UNREAD: LibrarySnapshot = { files: [], loading: true, refreshing: false, o
 
 export function createSpreadsheetLibrary(client: WorkbookLibraryQueries): SpreadsheetLibrary {
   return { client, listeners: new Set(), drafts: new Map(), aliases: new Map(), origins: new Map(), libraryIntents: new Map(), typeIntents: new Map(),
-    snapshot: UNREAD, readAuthority: client, readReady: true, listing: 0, listed: false, opening: 0, catalogRequest: 0 };
+    snapshot: UNREAD, readAuthority: client, readReady: true, listing: 0, listSettled: 0, listed: false, opening: 0, catalogRequest: 0 };
 }
 
 function operatorReason(error: unknown): string | undefined {
@@ -134,8 +140,12 @@ export function resetLibraryReads(library: SpreadsheetLibrary, authority: object
   library.listed = false;
   library.listing++;
   library.opening++;
+  library.pendingList?.view?.abort();
   library.pendingList = undefined;
+  library.pendingOpen?.view?.abort();
+  library.pendingOpen = undefined;
   library.catalogRequest++;
+  library.pendingCatalog?.cancelPassive();
   library.pendingCatalog = undefined;
   library.catalogRead = undefined;
 

@@ -9,8 +9,9 @@ import { operatorMutationIngressGuard } from "./operator-mutation-ingress.js";
 import { rawRouteQuery } from "./request-parameters.js";
 
 const offsetText = z.string().regex(/^(?:0|[1-9]\d*)$/u).transform(Number).optional();
-const addressedQuery = DailyRecordsQuerySchema.refine(({ search }) => search === undefined, {
-  path: ["search"], message: "Send a records search in the request body.",
+const addressedQuery = DailyRecordsQuerySchema.refine(({ search, workflowIds, outcomes }) =>
+  search === undefined && workflowIds === undefined && outcomes === undefined, {
+  message: "Send a records search or multiple filters in the request body.",
 });
 const searchRefusal = "Use valid dates and a search of at most 200 characters.";
 

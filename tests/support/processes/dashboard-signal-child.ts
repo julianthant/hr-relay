@@ -1,5 +1,5 @@
 import { AsyncLocalStorage } from "node:async_hooks";
-import { existsSync, readFileSync, writeSync } from "node:fs";
+import { appendFileSync, existsSync, readFileSync, writeSync } from "node:fs";
 import { Server } from "node:http";
 import { join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
@@ -24,6 +24,7 @@ import { capturedInstantClock, systemClock } from "../../../src/rules/time/clock
 import { healthyRuntimePreflightRunners } from "../fixtures/preflight-seams.js";
 import { fixtureWorkerLaunch } from "../helpers/backend/dashboard-child-world.js";
 import { scriptedWorkerSpawner } from "../helpers/backend/fake-worker-port.js";
+import { isWitnessAdmissionRefusal, recordWitnessStop } from "../helpers/backend/witness-admission-trace.js";
 
 const [workspace, barrier, fault, capturedAt] = process.argv.slice(2);
 if (workspace === undefined || barrier === undefined) throw new Error("dashboard-signal-child requires <workspace> <barrier>");
@@ -156,6 +157,20 @@ function reportJourneyRejection(label: "journeyDetachedRejection" | "journeyTopL
 }
 
 const lifetime = await RuntimeLifetimeLock.acquire(0);
+const witnessTrace = fault === "witness-admission-cancel" || fault === "witness-admission-silent"
+  ? join(barrier, "witness-admission-trace") : undefined;
+if (witnessTrace !== undefined) {
+  const assertClosed = lifetime.assertOwnedChildClosed.bind(lifetime);
+  mock.method(lifetime, "assertOwnedChildClosed", (child: Parameters<typeof assertClosed>[0]) => {
+    const witness = child.spawnargs.some(arg => arg.endsWith("/witness-write-worker.ts"));
+    try { assertClosed(child); }
+    catch (error) {
+      if (witness) appendFileSync(witnessTrace, "parent-closure-unproved\n", { mode: 0o600 });
+      throw error;
+    }
+    if (witness) appendFileSync(witnessTrace, "parent-closure-proved\n", { mode: 0o600 });
+  });
+}
 const clock = capturedAt === undefined ? systemClock : capturedInstantClock(capturedAt);
 try {
   await initializeRegisteredPersonStores(workspace, lifetime, { primaryDisplay: null }, clock);
@@ -194,6 +209,13 @@ try {
         process.stdout.write("UNCLAIMED FIXTURE WORKER\n");
         return child;
       } : observeStop } }) }).catch((error: unknown) => {
+    if (fault === "witness-admission-silent" && isWitnessAdmissionRefusal(error)) {
+      admission.assertLive();
+      lifetime.assertHeld();
+      recordWitnessStop(barrier);
+      process.exitCode = 1;
+      return;
+    }
     if (fault === "stream-close-unproved" && error instanceof RuntimeCustodyUncertainError) {
       admission.assertLive();
       lifetime.assertHeld();
@@ -202,3 +224,4 @@ try {
     throw error;
   });
 } finally { await lifetime.close(); }
+if (witnessTrace !== undefined) appendFileSync(witnessTrace, "parent-lifetime-closed\n", { mode: 0o600 });

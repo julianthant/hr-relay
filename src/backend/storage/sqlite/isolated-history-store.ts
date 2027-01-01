@@ -35,7 +35,7 @@ export { copySeedCheckpointRow };
 export { historyArchivePath, readPreviewArchive } from "./history-archive-admission.js";
 const commandFamilies = "family IN ('run-lifecycle','run','start','bulk-parent','bulk-child','failure-resolution','ocr-review','gate','workflow-batch') OR (family='worker-browser' AND json_extract(request_json,'$.type')='check-parked-write')";
 const dashboardEvidenceTables = {
-  run_requests: " WHERE id IN (SELECT json_extract(payload_json,'$.origin.startPlanId') FROM run_batches WHERE id IN (SELECT session_id FROM runs))",
+  run_requests: " WHERE consumed_by IS NOT NULL AND id IN (SELECT json_extract(payload_json,'$.origin.startPlanId') FROM run_batches)",
   settings_snapshots: " WHERE id IN (SELECT settings_snapshot_id FROM runs)",
   artifacts: " WHERE kind='extracted' AND id IN (SELECT json_extract(payload_json,'$.result.value.extractionId') FROM run_results WHERE workflow='ocr-page')",
 } as const;
