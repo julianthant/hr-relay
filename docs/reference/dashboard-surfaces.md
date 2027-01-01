@@ -171,7 +171,16 @@ step with only recorded skips is skipped. Logs retain each durable skip and any 
 A node without execution evidence remains pending unless a review, authenticated replay, or retained
 terminal dependency record for the displayed run accounts for it. After a recorded step failure,
 Logs marks later categories and later members of the failed category with no recorded activity
-as Not reached. A blocked run whose served `parked-write` section has no answer shows the step of that write
+as Not reached, including gaps before later recorded activity. On ended runs, Logs shows an open
+step or unresolved wait with incomplete evidence as Partly recorded or Not recorded. Logs uses the
+selected attempt's activity to place those labels. Starts without finishes and gate openings from
+earlier attempts stay in the feed with historical labels and their links. Each saved start keeps
+its own line, including repeated starts for the same task. Only the selected attempt's
+gate events establish a current wait or approval. Logs places a gate card at its recorded opening
+or resolution, and places an interruption in the selected attempt. Recorded and replayed outcomes
+keep their status.
+A finished dry run can label an exact substep Previewed or Already present when its served preview
+establishes that result. Missing or conflicting preview evidence cannot establish a save. A blocked run whose served `parked-write` section has no answer shows the step of that write
 as Parked, whatever its submission recorded. That step is the current step. Its open substep for the write
 reads Parked and that substep's last log line ends with Write parked. Finished substeps and earlier attempts keep
 their recorded outcomes. A cancelled, answered or resumed run shows no Parked step.
@@ -413,6 +422,8 @@ position and every typed or chosen value. A run whose last two reads failed show
 also from another day, until a read works. Search and log exports are off while it is covered. An unconfirmed answer keeps its row.
 Note searches stop while Logs is covered, while Data shows and while the window is hidden. When Logs shows again, a stopped search runs once for the current text.
 A completed search keeps its matches and position until the text or the notes change. A failed search runs again when the cover lifts or Logs opens again from Data.
+The failed-refresh cover also suspends unfinished screenshot previews in Data and Logs. Loaded previews stay in place.
+When the cover lifts, the visible view reads its current previews. An already open capture viewer remains usable.
 When no read has succeeded, the first failure shows the same words in the same place.
 
 `LogFeed` displays steps and chronological `fields`, `click`, `note`, and `decision` entries.
@@ -571,6 +582,10 @@ problem is an earlier input or dry run that is gone, spreadsheets that cannot be
 unavailable access. It wraps and scrolls in place when it is long. A command error, a step difference, a typed
 input refusal and a plan refusal that names no entry are cut to one line and open their full text when
 pressed. A plan refusal that names an entry cuts only the name and shows it whole in a tooltip.
+
+When the effective request fingerprint changes, Start and Rerun clear the displayed plan and request
+error during render. Restoring the earlier input leaves both cleared. A submission or expiry re-preview
+holds the fingerprint until it settles.
 
 While dashboard access or the command binding is read-only, the PDF input in Start run opens no file picker and
 reads or uploads no chosen or dropped file. A sample says “Sample dashboard is read-only.” once inside that input, where
@@ -1388,6 +1403,12 @@ view-model inputs, ports, hooks, and callbacks while keeping the rendered mock c
 Logs keep a cancelled run’s save question. Shared
 [design rules](../../DESIGN.md) and [state gallery](../../src/dashboard/MOCKS.md)
 own composition and visual checks.
+
+The [separations dry-run screen journey](../../tests/dashboard/surfaces/run-detail/logs/log-sample.dry-run.integration.test.ts)
+uses authenticated rename receipts and matching Run Detail revisions to drive two failed Logs
+refreshes and recovery. The retained Timekeeper binding keeps the rename out of Queue and Run
+Detail titles. The journey checks that the cover aborts pending captures, recovery loads the current
+previews in the visible Data or Logs view, and closing Run Detail releases the recovered capture.
 
 Command results remain `applied`, `already-applied`, `confirmation-required`, `conflict`, or `rejected`
 through the shared settlement owner. Post-dispatch transport failure is unknown. Loading, empty,

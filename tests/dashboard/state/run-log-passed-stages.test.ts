@@ -4,7 +4,7 @@ import { passedStages } from "../../../src/dashboard/state/run-log-passed-stages
 import { projectRunLogs } from "../../../src/dashboard/state/run-log-projection.js";
 import { claimedLogView } from "../../../src/dashboard/surfaces/run-detail/logs/duo-wait-model.js";
 import { LOG_TIMELINE_STYLES, pauseTimeline, runStatusTimeline, type LogTimelineStage, type LogTimelineSubstep } from "../../../src/dashboard/surfaces/run-detail/logs/log-timeline-model.js";
-import { RunDetailSectionResponseSchema, RunDetailWireSchema, type RunDetailSectionResponse, type RunDetailWire } from "../../../src/models/dashboard/run-detail.js";
+import { NotePageSchema, RunDetailSectionResponseSchema, RunDetailWireSchema, type RunDetailSectionResponse, type RunDetailWire } from "../../../src/models/dashboard/run-detail.js";
 import { projectRunTimeline } from "../../../src/workflow-kit/workflow-definition.js";
 import { FIXTURE_PARKED_WRITE } from "../../support/fixtures/dashboard/run-detail/gates-park.js";
 import { AT, RUN, detail, longPage, nativeOf } from "../../support/fixtures/dashboard/run-wiring-logs-fixtures.js";
@@ -17,6 +17,8 @@ type ServedRun = Readonly<{
   events: readonly ServedEvent[];
   childWait?: string;
   ended?: boolean;
+  preview?: unknown;
+  notes?: readonly (readonly [nodeId: string, attempt: number])[];
   status?: RunDetailWire["header"]["status"];
   seconds?: Readonly<Record<string, number>>;
 }>;
@@ -28,7 +30,7 @@ const UCPATH: ServedStep = ["ucpath", "active", { open: "active", save: "pending
 const APPROVED: readonly ServedEvent[] = [["compare", "skipped"], ["employee", "done"]];
 const REACHED_UCPATH: readonly ServedEvent[] = [...APPROVED, ["pending", "done"], ["open", "active"]];
 
-function servedDetail({ steps, events, childWait, ended = false, status, seconds = {} }: ServedRun) {
+function servedDetail({ steps, events, childWait, ended = false, preview, status, seconds = {} }: ServedRun) {
   const base = detail();
   const live = steps.some(([key, state]) => key === childWait && state === "blocked") ? "blocked" : "running";
   const categoryOf = (nodeId: string) => steps.find(([, , members]) => Object.hasOwn(members, nodeId))?.[0];
@@ -38,8 +40,9 @@ function servedDetail({ steps, events, childWait, ended = false, status, seconds
       notRun: { state: "absent", reason: "not needed here" } };
   });
   return RunDetailWireSchema.parse({ ...base,
-    header: { ...base.header, status: ended ? "failed" : status ?? live, attempt: ATTEMPT },
-    ...(ended ? { outcome: { state: "terminal", result: "failed", completedAt: AT } } : {}),
+    header: { ...base.header, status: status ?? (ended ? "failed" : live), attempt: ATTEMPT },
+    ...(ended ? { outcome: preview === undefined ? { state: "terminal", result: "failed", completedAt: AT }
+      : { state: "terminal", result: "partial", rehearsal: true, completedAt: AT } } : {}),
     timeline: { events: served.toReversed(), steps: steps.map(([key, state, members]) => ({ key, label: key, state,
       ...(key === childWait ? { childWait: true } : {}),
       members: Object.entries(members).map(([nodeId, member]) => ({ nodeId, categoryKey: key, label: nodeId, state: member, durationSec: seconds[nodeId],
@@ -47,13 +50,73 @@ function servedDetail({ steps, events, childWait, ended = false, status, seconds
 }
 
 function logsOf(run: ServedRun, sections: readonly RunDetailSectionResponse[] = []) {
-  return projectRunLogs({ detail: servedDetail(run), logs: longPage(0), sections, unavailableEvidence: [] }, { artifactUrl: id => id });
+  const notes = (run.notes ?? []).map(([nodeId, attempt], sequence) => {
+    const native = { ...nativeOf(RUN, 100 + sequence, nodeId), attempt };
+    return { native, noteId: native.eventId, runId: RUN, sequence, at: AT, level: "info", message: `Recorded ${nodeId}` };
+  });
+  const logs = NotePageSchema.parse({ ...longPage(0), notes, ...(run.preview === undefined ? {} : { dryRunPreview: run.preview }),
+    rows: notes.map(note => ({ kind: "note", native: note.native, logId: note.noteId, sequence: note.sequence, note })) });
+  return projectRunLogs({ detail: servedDetail(run), logs, sections, unavailableEvidence: [] }, { artifactUrl: id => id });
 }
 
 const timelineOf = (run: ServedRun): readonly LogTimelineStage[] => logsOf(run).timeline;
 
 const labelOf = ({ statusLabel, state }: LogTimelineSubstep) => statusLabel ?? LOG_TIMELINE_STYLES[state].label;
 const labelsOf = (steps: readonly LogTimelineSubstep[]) => Object.fromEntries(steps.map(step => [step.id, labelOf(step)]));
+
+it("uses only the unambiguous served preview fact for the matching member on an ended rehearsal", () => {
+  const wouldPrepare = { state: "exercised", detail: "Filled, verified and captured without submitting", submitNotClicked: true };
+  const alreadyPresent = { state: "exercised", detail: "Already in UCPath; the form was not staged." };
+  const preview = { state: "available", coverage: "partial", stages: [
+    { id: "save", label: "Save", ...wouldPrepare },
+    { id: "present", label: "Present", ...alreadyPresent },
+    { id: "contradiction", label: "Contradiction", ...alreadyPresent, submitNotClicked: true },
+    { id: "elsewhere", label: "Same display label", ...wouldPrepare },
+    { id: "replay", label: "Replayed", ...alreadyPresent },
+    { id: "corrupt", label: "Repeated", ...alreadyPresent },
+    { id: "corrupt", label: "Repeated", ...wouldPrepare },
+  ] };
+  const [stage] = timelineOf({ ended: true, status: "done", preview,
+    steps: [["write", "active", { save: "pending", present: "done", replay: "replayed", contradiction: "active", unknown: "pending", corrupt: "active", skip: "skipped" }]],
+    events: [["present", "done"], ["replay", "done", 1], ["contradiction", "active"], ["corrupt", "active"], ["skip", "skipped"]] });
+  assert.equal(labelOf(stage), "Partly recorded");
+  assert.deepEqual(labelsOf(stage.substeps), { save: "Previewed", present: "Already present", replay: "Done", contradiction: "Partly recorded",
+    unknown: "Not recorded", corrupt: "Partly recorded", skip: "Skipped" });
+  assert.equal(stage.substeps.find(step => step.id === "present")?.state, "completed");
+  const [live] = timelineOf({ preview, steps: [["write", "active", { save: "active" }]], events: [["save", "active"]] });
+  assert.equal(labelOf(live), "In progress");
+  assert.equal(labelOf(live.substeps[0]), "In progress");
+});
+
+it("does not count a prior attempt's note or span as current activity", () => {
+  const { timeline, steps } = logsOf({ ended: true, status: "done",
+    steps: [["prior", "pending", { earlier: "pending" }], TERMINATIONS],
+    events: [["earlier", "done", 1], ["pending", "done"]],
+    notes: [["earlier", 1]] });
+  assert.deepEqual(labelsOf(timeline), { prior: "Upcoming", terminations: "Done" });
+  assert.deepEqual(labelsOf(timeline[0].substeps), { earlier: "Upcoming" });
+  const historical = steps.find(step => step.entries.some(entry => entry.kind === "note" && entry.message === "Recorded earlier"));
+  assert.ok(historical);
+  const target = steps.find(step => step.id === timeline[0].stepId);
+  assert.ok(target?.entries.some(entry => entry.kind === "note" && entry.message === "Earlier · Done"), "the stage still links to its earlier log");
+});
+
+it("preserves current activity on either side of a failure without crediting older notes", () => {
+  const checks: ServedStep = ["checks", "failed", { failed: "failed", gap: "pending", after: "pending", timed: "pending", missed: "pending" }];
+  const later: ServedStep = ["later", "pending", { later: "pending", prior: "pending" }];
+  const unreached: ServedStep = ["unreached", "pending", { never: "pending" }];
+  const [failed, untouched, observed] = timelineOf({ ended: true, steps: [checks, unreached, later], events: [["failed", "failed"]],
+    notes: [["after", ATTEMPT], ["later", ATTEMPT], ["prior", 1]], seconds: { timed: 0 } });
+  assert.equal(labelOf(failed), "Failed");
+  assert.deepEqual(labelsOf(failed.substeps), { failed: "Failed", gap: "Not reached", after: "Partly recorded", timed: "Partly recorded", missed: "Not reached" });
+  assert.equal(labelOf(untouched), "Not reached");
+  assert.deepEqual(labelsOf(untouched.substeps), { never: "Not reached" });
+  assert.equal(labelOf(observed), "Partly recorded");
+  assert.deepEqual(labelsOf(observed.substeps), { later: "Partly recorded", prior: "Not recorded" });
+  const [, unreachedAfterFailure] = timelineOf({ ended: true, steps: [checks, unreached], events: [["failed", "failed"]],
+    notes: [["never", 1]] });
+  assert.equal(labelOf(unreachedAfterFailure), "Not reached");
+});
 
 describe("a running run's timeline after it moves past a step with missing outcomes", () => {
   it("keeps recorded outcomes and names only the missing ones", () => {
@@ -234,10 +297,15 @@ describe("a running run's timeline after it moves past a step with missing outco
     assert.deepEqual(labelsOf(shown), { check: "Partly recorded", ucpath: "Duo" });
     assert.deepEqual(shown.map(({ substeps }) => labelsOf(substeps)), [{ read: "Done", match: "Not recorded" }, { open: "Done", save: "Upcoming" }]);
   });
-
-  it("applies only while the run has not ended", () => {
+  it("keeps partial members recorded and only shows UCPath in progress while live", () => {
     const run = { steps: [APPROVE, TERMINATIONS, UCPATH], events: REACHED_UCPATH };
-    assert.deepEqual([false, true].map(ended => timelineOf({ ...run, ended })[0].state), ["unrecorded", "active"]);
+    const live = timelineOf(run), ended = timelineOf({ ...run, ended: true });
+    assert.deepEqual([live, ended].map(stages => stages.map(stage => stage.state)), [["unrecorded", "completed", "active"], ["unrecorded", "completed", "unrecorded"]]);
+    assert.deepEqual(labelsOf(live), { approve: "Partly recorded", terminations: "Done", ucpath: "In progress" });
+    assert.deepEqual(labelsOf(live[2].substeps), { open: "In progress", save: "Upcoming" });
+    assert.deepEqual(labelsOf(ended), { approve: "Partly recorded", terminations: "Done", ucpath: "Partly recorded" });
+    assert.deepEqual(ended.map(stage => labelsOf(stage.substeps)), [{ compare: "Skipped", approval: "Not recorded", employee: "Done" },
+      { pending: "Done" }, { open: "Partly recorded", save: "Not recorded" }]);
   });
 });
 
@@ -273,9 +341,9 @@ describe("a blocked run's timeline while a write waits for its answer", () => {
     const events: readonly ServedEvent[] = [["save", "active", 1], ...APPROVED, ["save", "active"]];
     const parked = logsOf({ ...submitting("active"), events }, [parkedWrite()]);
     const running = logsOf({ ...submitting("active", "running"), events });
-    assert.equal(runningNotes(running).length, 2);
-    assert.deepEqual(runningNotes(parked), runningNotes(running).slice(0, 1));
-    assert.equal(messagesOf(parked).length, messagesOf(running).length);
+    assert.deepEqual([runningNotes(running).length, runningNotes(parked).length], [1, 0]);
+    assert.deepEqual(messagesOf(parked), ["Save · Start recorded in an earlier attempt", "Skipped", "Employee · Done", "Save · Write parked"]);
+    assert.deepEqual(messagesOf(running), [...messagesOf(parked).slice(0, -1), "Save · Running"]);
   });
 
   it("does not leave another unfinished substep of the parked step in progress", () => {
@@ -297,8 +365,10 @@ describe("a blocked run's timeline while a write waits for its answer", () => {
   });
 
   it("does not mark another step when the parked step is not in the timeline", () => {
-    const served = timelineOf({ ...WITHOUT_SAVE, ended: true });
-    assert.deepEqual(labelsOf(served), { approve: "In progress", terminations: "Done", ucpath: "In progress" });
+    const [approve, terminations, ucpath] = timelineOf({ ...WITHOUT_SAVE, ended: true });
+    assert.deepEqual(labelsOf([approve, terminations, ucpath]), { approve: "Partly recorded", terminations: "Done", ucpath: "Partly recorded" });
+    const reopen = (stage: LogTimelineStage): LogTimelineStage => ({ ...stage, state: "active", statusLabel: "In progress" });
+    const served = [reopen(approve), terminations, reopen(ucpath)];
     const shown = passedStages(served, servedDetail(WITHOUT_SAVE), PARKED_NATIVE.nodeId);
     assert.deepEqual(labelsOf(shown), { approve: "Partly recorded", terminations: "Done", ucpath: "In progress" });
   });
