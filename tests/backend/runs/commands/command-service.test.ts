@@ -106,6 +106,14 @@ function capacityService(ensure: RunWorkerCapacity["ensure"]) {
   return { service, executions, publications };
 }
 
+it.each(["pause", "resume", "rename", "bump"] as const)("includes an applied %s in the Queue position before replying", async type => {
+  const h = capacityService(async () => {});
+  const request = { ...resume(), type, source: "dashboard", ...(type === "rename" ? { payload: { displayName: "April lookup" } } : {}) };
+  assert.equal((await h.service.submit(request)).state, "applied");
+  assert.deepEqual(h.executions, [request.commandId]);
+  assert.deepEqual(h.publications, ["authority"]);
+});
+
 it.each(["applied", "already-applied"] as const)("completes a consumed %s Resume without executing or publishing it again", async state => {
   const command = resume(), result = applied(command.commandId, state), seen: unknown[] = [];
   const h = capacityService(async (request, outcome) => { seen.push([request, outcome]); });
@@ -113,7 +121,7 @@ it.each(["applied", "already-applied"] as const)("completes a consumed %s Resume
   assert.deepEqual(seen, [[command, result]]);
   assert.deepEqual(h.executions, []); assert.deepEqual(h.publications, []);
   h.service.publish(command, result);
-  assert.deepEqual(h.publications, state === "applied" ? [runId] : []);
+  assert.deepEqual(h.publications, state === "applied" ? ["authority"] : []);
 });
 
 it("does not ensure capacity for unconsumed results or nonqueueing actions", async () => {
@@ -216,6 +224,7 @@ it("hands a Start's failing capacity step to its owner, which settles it after t
 
 it("admits Starts of one workflow one at a time without waiting for the first Start's worker capacity", async () => {
   const fingerprint = "a".repeat(64), events: string[] = [];
+  const firstCapacity = Promise.withResolvers<void>(), detached: Promise<void>[] = [];
   const start = (tail: string) => CommandRequestSchema.parse({ commandId: `a1000000-0000-4000-8000-00000000000${tail}`, family: "start", type: "start-run",
     requestedBy: "local-operator", source: "dashboard", requestedAt: "2026-11-02T12:00:00.000Z",
     target: { workflowId: "person-lookup", startPlanId: `b1000000-0000-4000-8000-00000000000${tail}`, expectedVersion: 1 },
@@ -228,11 +237,16 @@ it("admits Starts of one workflow one at a time without waiting for the first St
     return CommandResultSchema.parse({ state: "applied", commandId: request.commandId, affectedTargets: [{ family: "start", ...request.target }] });
   }, assistantAvailability: unexpected, assistantManifest: unexpected, executeWorkerPool: unexpected, executeAssistantModelPreference: unexpected },
   projection: { ingestAuthority: () => undefined, refreshRun: unexpected },
-  startWorkerCapacity: { workflowOf: () => "person-lookup", ensure: async request => { events.push(`capacity ${request.commandId.slice(-1)}`); await new Promise(() => undefined); },
-    queuedWorkflows: unexpected, ensureContinuation: unexpected, detach: () => undefined, startupPending: () => false } });
+  startWorkerCapacity: { workflowOf: () => "person-lookup", ensure: async request => {
+      events.push(`capacity ${request.commandId.slice(-1)}`);
+      await firstCapacity.promise;
+    },
+    queuedWorkflows: unexpected, ensureContinuation: unexpected, detach: work => { detached.push(work); }, startupPending: () => false } });
   const replies = await Promise.all([service.submit(start("1")), service.submit(start("2"))]);
   assert.deepEqual(replies.map(reply => reply.state), ["applied", "applied"]);
-  // The second Start admits after the first commits; its capacity queues behind the first one's, which stays open.
   assert.deepEqual(events.filter(event => !event.startsWith("capacity")), ["admit 1", "commit 1", "admit 2", "commit 2"]);
   assert.deepEqual(events.filter(event => event.startsWith("capacity")), ["capacity 1"]);
+  firstCapacity.resolve();
+  await Promise.all(detached);
+  assert.deepEqual(events.filter(event => event.startsWith("capacity")), ["capacity 1", "capacity 2"]);
 });

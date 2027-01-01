@@ -386,6 +386,10 @@ when a run of its item was created after the plan and has ended. An active run o
 Start as before. A start request that arrives late therefore cannot add a second run. Workflows that
 allow parallel runs have no such check.
 
+After Pause, Resume, Rename, Run next or Cancel applies, the command service folds committed
+changes into the Queue projection before replying. The day read waits for the read model to reach
+that position, even when the open Queue has received no events. Delete checks attempt history.
+
 Read-only `/api/v1/run-commands/:commandId/resume-result` returns a local-operator Resume's target
 and the runs its audit changed, with each run's version before and after, or `unavailable`. Resume
 readback confirms only when the reported runs equal those changes, the selected run's change starts

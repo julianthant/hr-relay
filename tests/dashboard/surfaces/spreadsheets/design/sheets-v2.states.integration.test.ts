@@ -198,10 +198,11 @@ it.each([1, 40])('reserves existing mappings outside the workflow until explicit
   let panel = host.querySelector('aside[aria-label="Columns"]');
   assert.ok(panel);
   await click(panel.querySelector('h3 button'));
-  for (const access of ['sample', 'unavailable', 'loading'] as const) {
+  for (const [access, reason] of [['sample', 'Sample dashboard is read-only.'], ['unavailable', 'Dashboard environment is unavailable.'], ['loading', 'Dashboard is still loading.']] as const) {
     await render(undefined, access);
     const names = document.body.querySelector('[role="dialog"][aria-label="Columns"]')?.textContent ?? '';
     assert.match(names, /NotesNotes/u);
+    assert.ok(names.includes(`${reason}Employee IDEmployee IDOther mapped fieldsNotesNotes`), `${access}: ${names}`);
     assert.match(names, /roster\.projectCodeProject code/u);
     assert.ok(document.body.querySelector('button[data-mapping-field]') === null, `mapping controls should be absent with ${access} access`);
   }

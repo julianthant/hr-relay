@@ -249,9 +249,10 @@ Vitest, selects the job's files with that script, and passes the paths explicitl
 an excluded file on the Vitest command line prints that the variable is required and does not run
 the file.
 Selection refuses when a named file is no longer
-listed. Files are packed longest first onto the least-loaded job using
-the preceding successful run's `ci-timings` artifact, seeded by `scripts/test/ci-durations.json`
-when none is retained; unmeasured files count as the positive median, or one second.
+listed. Development, Staging and Production start with `scripts/test/ci-durations.json`.
+The latest retained successful full-check `ci-timings` artifact overrides only the files it
+contains. Each merge drops files that no longer exist. CI packs files longest first onto the
+least-loaded job. Unmeasured files count as the positive median, or one second.
 Zero-rounded measurements still receive positive work. Native proofs and `SERIAL_STORAGE_FILES`
 count their full time and run in separate single-worker invocations. The padded-receipt upgrade
 and startup-upgrade fixture run in the storage group: their stopped backups and real native
@@ -410,10 +411,11 @@ and uses the newest retained artifact. Valid no-history or no-retained-artifact 
 committed seed. A failed discovery API request also uses the committed seed. Download errors
 fail CI.
 
-Coder pushes use those full-check timings for file selection. Landing runs also look for a newer
+Coder pushes use those full-check timings for file selection. Development also looks for a newer
 successful Development run among the latest 100 successful runs with a retained report in the
-latest 100 `ci-timings` artifacts. Development overlays those times on the full-check or committed
-map for `ci-balancing`. Files missing from the newer report keep their full-check times.
+latest 100 `ci-timings` artifacts. Development overlays those times last for `ci-balancing`.
+Files missing from the newer report keep their full-check time or, if neither report includes
+them, their committed time.
 Only landing runs use the combined map for affected file selection. If either Development lookup
 fails, the plan warns and keeps the full-check or committed map.
 Each affected integration shard writes a compact Vitest JSON report.
