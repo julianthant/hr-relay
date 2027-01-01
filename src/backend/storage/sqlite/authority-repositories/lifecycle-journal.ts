@@ -6,7 +6,7 @@ import { canonicalJsonStringify } from "../../../../rules/validation/canonical-j
 import { sqliteChanges } from "../authority-connection.js";
 import type { AuthorityRepositories } from "../authority-repositories.js";
 import { commandFromRow } from "../command-record-row.js";
-import { MissingRunPauseAuditError } from "../authority-errors.js";
+import { MissingRunPauseAuditError } from "../native-lifecycle-request.js";
 import { CanonicalPauseRequestSchema } from "../run-store-contracts.js";
 import type { AuthorityConnection, AuthorityDelegationOperations, AuthorityNativeOperations, LifecycleLookupRow, RunResultRead } from "./connection.js";
 type JournalConnection = Pick<AuthorityConnection, "assertCommandIdentity" | "authorityWrite" | "hasCompetingWriteTransition" | "parseNativeRow" | "prepare" | "projectedLifecycleRows"

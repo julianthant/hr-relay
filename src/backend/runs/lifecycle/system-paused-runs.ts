@@ -1,6 +1,6 @@
 import { startupResumeCommandId } from "../../../rules/commands/lifecycle-command-id.js";
 import { interruptTransition } from "../../../rules/runs/run-interrupt.js";
-import { MissingRunPauseAuditError } from "../../storage/sqlite/authority-errors.js";
+import { MissingRunPauseAuditError } from "../../storage/sqlite/native-lifecycle-request.js";
 import type { AuthorityDatabase } from "../../storage/sqlite/authority-database.js";
 import type { AuthorityRepositories } from "../../storage/sqlite/authority-repositories.js";
 import { captureDelegationResume } from "../../storage/sqlite/delegation-retry-lineage.js";

@@ -7,13 +7,6 @@ import { isNativeRecordIntegrityFailure } from "./native-record-row.js";
 import { TimelineRecordError } from "./timeline-repository.js";
 import { nameUnreadableWriteRun } from "./unreadable-write-run.js";
 
-export class MissingRunPauseAuditError extends Error {
-  constructor(readonly runId: string) {
-    super("run-pause-audit-unavailable");
-    this.name = "MissingRunPauseAuditError";
-  }
-}
-
 export class AuthoritySchemaVersionError extends Error {
   readonly code = "authority-schema-mismatch";
   constructor(readonly schemaVersion: number) {

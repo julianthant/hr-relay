@@ -8,6 +8,13 @@ import { canonicalJsonStringify } from "../../../rules/validation/canonical-json
 import { sha256Hex } from "../../../rules/validation/sha256.js";
 import { ApplicationAdmissionRequestSchema, CanonicalPauseRequestSchema, CanonicalAcknowledgePauseRequestSchema, CanonicalCreateRunRequestSchema, CanonicalClaimNextRequestSchema, CanonicalTransitionRequestSchema, CanonicalRenewClaimRequestSchema, CanonicalWorkerTransitionRequestSchema, CanonicalFailureTerminalizeRequestSchema, CanonicalSuccessTerminalizeRequestSchema, CanonicalCancellationTerminalizeRequestSchema, CanonicalRequeueRequestSchema, CanonicalRetrySourceRequestSchema, CanonicalRecoverRunRequestSchema, CanonicalDeleteRequestSchema, CanonicalPurgeRequestSchema } from "./run-store-contracts.js";
 
+export class MissingRunPauseAuditError extends Error {
+  constructor(readonly runId: string) {
+    super("run-pause-audit-unavailable");
+    this.name = "MissingRunPauseAuditError";
+  }
+}
+
 const schemas = {
   "application-admission": ApplicationAdmissionRequestSchema,
   pause: CanonicalPauseRequestSchema, resume: CanonicalPauseRequestSchema, "acknowledge-pause": CanonicalAcknowledgePauseRequestSchema,
