@@ -1635,7 +1635,10 @@ separate requirement.
 selection through the current marker service. Bootstrap and the development launcher publish and
 consume the control stop notice through `workspace-stop.ts`; launcher-local and web-owner notes
 keep their existing owners. Bootstrap waiting, production release wait/hold checks and benchmark
-checkpoint teardown use `shutdownBackupPendingBeforeLock` from `shutdown-markers.ts`. Release
+checkpoint teardown use `shutdownBackupPendingBeforeLock` from `shutdown-markers.ts`. Before
+the lock is available, a stage means publication may be in progress. The reader waits without
+opening the staged file. After lock acquisition, startup and stopped conversion refuse a stage
+that remains. Release
 manifest/byte verification and captured backend/launcher closure remain independent requirements;
 benchmark teardown still requires process disappearance, no pending debt and clone retention on
 failure. The existing Windows backup custody refusal remains in force.

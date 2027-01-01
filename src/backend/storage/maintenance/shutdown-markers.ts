@@ -163,11 +163,12 @@ export function openShutdownMarkers(workspace: string) {
   });
 }
 
-function upgradeRecords(context: Context) {
+function stagePresent(context: Context): boolean {
   context.assertHeld();
-  for (const path of [context.oldStage, context.stage]) {
-    if (lstatSync(path, { throwIfNoEntry: false }) !== undefined) throw new Error("shutdown-marker-stage-unresolved");
-  }
+  return [context.oldStage, context.stage].some(path => lstatSync(path, { throwIfNoEntry: false }) !== undefined);
+}
+
+function publishedRecords(context: Context) {
   return [
     { kind: "pending", source: context.oldPending, target: context.pending },
     { kind: "stop", source: context.oldStop, target: context.stop },
@@ -195,7 +196,7 @@ function upgradeCustody(operation: OfflineMaintenanceOperation, assertPublishers
   const assertHeld = () => {
     if (offlineMaintenanceWorkspace(operation) !== workspace) throw new Error("shutdown-marker-operation-changed");
     assertPublishersClosed();
-    context.assertHeld();
+    if (stagePresent(context)) throw new Error("shutdown-marker-stage-unresolved");
     readOfflineMaintenanceArtifactRoot(operation);
     if (!sameDirectory(artifact, statDirectory(artifactRoot, "shutdown marker artifacts"))) throw new Error("shutdown-marker-artifacts-changed");
     for (const { path, file } of authority) {
@@ -217,7 +218,7 @@ export function upgradeShutdownMarkers({ operation, assertPublishersClosed }: Re
   assertPublishersClosed: () => void;
 }>): void {
   const { context, assertHeld } = upgradeCustody(operation, assertPublishersClosed);
-  const records = upgradeRecords(context);
+  const records = publishedRecords(context);
   for (const { kind, source, target, before, current } of records) {
     assertHeld();
     assertUnchanged(context, source, kind, before);
@@ -243,7 +244,8 @@ export function shutdownBackupPendingBeforeLock(workspace: string): boolean {
   const candidates = [locations.oldPending, locations.pending, locations.oldStage, locations.stage];
   if (candidates.every(path => lstatSync(path, { throwIfNoEntry: false }) === undefined)) return false;
   const context = capture(workspace);
-  const record = upgradeRecords(context).find(entry => entry.kind === "pending");
+  if (stagePresent(context)) return true;
+  const record = publishedRecords(context).find(entry => entry.kind === "pending");
   const file = record?.before ?? record?.current;
   return file !== undefined && PendingSchema.parse(JSON.parse(new TextDecoder("utf-8", { fatal: true }).decode(file.bytes))).stopping === undefined;
 }
