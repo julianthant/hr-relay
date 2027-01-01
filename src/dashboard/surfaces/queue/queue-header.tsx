@@ -97,7 +97,7 @@ function AttentionToggle({ sort, order, onSort }: SortProps) {
   </DropdownMenuCheckboxItem>;
 }
 
-export type QueueHeaderDays = Readonly<{ held?: boolean; day: string; today: string; onDay: (day: string) => void }>;
+export type QueueHeaderDays = Readonly<{ checking?: boolean; held?: boolean; day: string; today: string; onDay: (day: string) => void }>;
 
 export type QueueHeaderOptions = Readonly<{
   sort: QueueSortKey; order: QueueOrder; onSort: (next: QueueSortKey, order: QueueOrder) => void;
@@ -105,7 +105,7 @@ export type QueueHeaderOptions = Readonly<{
   active: readonly StatusBucket[]; counts: ReadonlyMap<StatusBucket, number>; hidden?: number; onFilter: (next: readonly StatusBucket[]) => void;
 }>;
 
-export function QueueHeader({ title, startId, onStartRun, dayMark, days: { day, today, onDay, held },
+export function QueueHeader({ title, startId, onStartRun, dayMark, days: { day, today, onDay, held, checking },
   options: { sort, order: chosen, onSort, group, groups, onGroup, active, counts, hidden = 0, onFilter } }: Readonly<{
   title: string; startId: string; onStartRun: () => void; dayMark?: ReactNode;
   days: QueueHeaderDays; options: QueueHeaderOptions;
@@ -128,7 +128,7 @@ export function QueueHeader({ title, startId, onStartRun, dayMark, days: { day, 
           {hidden} {hidden === 1 ? "needs" : "need"} you
         </BareButton>
       </Tooltip>}
-      <DropdownMenu>
+      {!checking && <DropdownMenu>
         <OptionsTrigger changed={changed} />
         <DropdownMenuContent aria-label="Queue options" align="end" className="queue-options-menu">
           <DateMenu day={day} today={today} onDay={onDay} {...(held === undefined ? {} : { held })} />
@@ -140,7 +140,7 @@ export function QueueHeader({ title, startId, onStartRun, dayMark, days: { day, 
           <DropdownMenuSeparator />
           <DropdownMenuItem className="queue-options-reset" onSelect={reset}>Reset to defaults</DropdownMenuItem>
         </DropdownMenuContent>
-      </DropdownMenu>
+      </DropdownMenu>}
       <Tooltip side="bottom" content="Start run">
         <IconButton id={startId} variant="ghost" size="sm" label="Start run" title="" onClick={onStartRun} icon={<Plus aria-hidden strokeWidth={1.5} />} />
       </Tooltip>

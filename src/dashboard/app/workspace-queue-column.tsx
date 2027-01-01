@@ -43,12 +43,16 @@ function WorkspaceQueue({ workspace }: { workspace: Workspace }) {
 }
 
 export function WorkspaceQueueColumn({ workspace }: { workspace: Workspace }) {
-  const { dayView: { kept, day, today, dateCheck }, route, setRoute, launch, activeLabel, queueView, queue } = workspace;
+  const { dayView: { kept, day, today, dateCheck, checking, clock }, route, setRoute, launch, activeLabel, queueView, queue } = workspace;
+  const selectDay = (next: string) => {
+    if (route.day === undefined && clock.checking() !== "idle") return;
+    setRoute({ ...route, day: next, run: undefined });
+  };
   return <div className="dashboard-queue-column" aria-busy={kept === undefined ? undefined : true}>
     <h1 className="sr-only">{activeLabel} queue</h1>
     <QueueHeader title={activeLabel} startId={RUN_START_DOOR_ID} onStartRun={launch.openStart}
       dayMark={kept !== undefined ? <KeptDayMark /> : undefined}
-      days={{ day, today, held: dateCheck !== "idle", onDay: next => setRoute({ ...route, day: next, run: undefined }) }}
+      days={{ day, today, checking, held: dateCheck !== "idle", onDay: selectDay }}
       options={{ sort: queueView.sort, order: queueView.order, onSort: queueView.onSort, group: queue.group, groups: queue.groups, onGroup: queueView.onGroup,
         active: queueView.filter, counts: queue.counts, hidden: queue.hidden, onFilter: queueView.onFilter }} />
     <WorkspaceQueue workspace={workspace} />

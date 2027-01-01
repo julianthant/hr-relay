@@ -48,6 +48,27 @@ function openAnalytics(search: string) {
   });
 }
 
+const queueOptions = () => document.querySelector<HTMLButtonElement>('header[aria-label="Queue header"] button[aria-label^="Options"]');
+const dateMenu = () => document.querySelector<HTMLElement>('[role="menu"][aria-label="Pick a date"]');
+
+async function openQueueCalendar(trigger: HTMLButtonElement) {
+  await act(async () => {
+    trigger.focus();
+    trigger.dispatchEvent(new KeyboardEvent("keydown", { bubbles: true, key: "ArrowDown" }));
+  });
+  const menu = document.querySelector('[role="menu"][aria-label="Queue options"]');
+  assert.ok(menu);
+  const date = [...menu.querySelectorAll<HTMLElement>('[role="menuitem"]')].find(item => item.textContent?.startsWith("Date"));
+  assert.ok(date);
+  await act(async () => {
+    date.focus();
+    date.dispatchEvent(new KeyboardEvent("keydown", { bubbles: true, key: "ArrowRight" }));
+  });
+  const calendar = dateMenu();
+  assert.ok(calendar);
+  return calendar;
+}
+
 function retry() {
   const notice = [...document.querySelectorAll('[role="alert"]')].find(node => node.textContent?.includes("Could not check the date"));
   return notice?.querySelector<HTMLButtonElement>("button");
@@ -84,6 +105,8 @@ it("holds implicit Today through a failed wake and accepts one visible Retry", a
   await screen.mountSurface(observed, createElement(DashboardApp));
   const columns = await relay.waitFor(() => document.querySelector<HTMLElement>(".dashboard-panel-columns"), "Queue and Logs");
   await relay.waitFor(() => readDays.includes(`dashboard-day:${oldDay}`) || undefined, "the original Queue stream");
+  const calendar = await openQueueCalendar(await relay.waitFor(queueOptions, "Queue Options"));
+  assert.equal(columns.contains(calendar), false);
   await show("hidden");
   sleeping = true;
   const wall = Date.now.bind(Date);
@@ -93,6 +116,11 @@ it("holds implicit Today through a failed wake and accepts one visible Retry", a
   await show("visible");
   assert.equal(columns.getAttribute("aria-hidden"), "true");
   assert.equal(columns.hasAttribute("inert"), true);
+  assert.equal(calendar.isConnected, false);
+  assert.equal(dateMenu(), null);
+  assert.equal(document.querySelector('[role="menu"][aria-label="Queue options"]'), null);
+  assert.equal(queueOptions(), null);
+  assert.equal(new URLSearchParams(window.location.search).has("day"), false);
   for (const key of ["j", "k", "n", "r"]) {
     const event = new KeyboardEvent("keydown", { key, bubbles: true, cancelable: true });
     await act(async () => { window.dispatchEvent(event); });
@@ -101,6 +129,8 @@ it("holds implicit Today through a failed wake and accepts one visible Retry", a
   failWake.resolve();
   const button = await relay.waitFor(retry, "Retry for the refused date");
   assert.equal(columns.getAttribute("aria-hidden"), "true");
+  assert.equal(queueOptions(), null);
+  assert.equal(dateMenu(), null);
   assert.equal(recoveredReads, 1);
   assert.equal(readDays.includes(`dashboard-day:${today}`), false);
   await show("hidden");
@@ -115,6 +145,9 @@ it("holds implicit Today through a failed wake and accepts one visible Retry", a
   await relay.waitFor(() => columns.getAttribute("aria-hidden") === null && readDays.includes(`dashboard-day:${today}`) || undefined, "Queue on the confirmed day");
   assert.equal(recoveredReads, 3);
   assert.equal(document.querySelector(".dashboard-panel-columns"), columns);
+  assert.ok(queueOptions());
+  assert.equal(dateMenu(), null);
+  assert.equal(new URLSearchParams(window.location.search).has("day"), false);
   assert.equal(retry(), undefined);
   assert.equal(readDays.filter(day => day === `dashboard-day:${today}`).length, 1);
   assert.deepEqual(reportEnds, []);
