@@ -11,12 +11,17 @@ function isProtected(url: URL): boolean {
   return PROTECTED.test(url.pathname) && url.protocol !== "data:" && url.protocol !== "blob:";
 }
 
+function currentSettlement(settled: Settled | undefined, client: DashboardClient | undefined, source: string | undefined, attempt: number) {
+  if (settled === undefined || settled.client !== client || settled.source !== source || settled.attempt !== attempt || settled.signal.aborted) return undefined;
+  return settled;
+}
+
 export function useAuthenticatedImage(source: string | undefined, attempt = 0, withheld = false): AuthenticatedImage {
   const client = useOptionalDashboardClient();
   const parsed = source === undefined ? undefined : URL.parse(source, "http://dashboard.invalid");
   const fetched = client !== undefined && parsed !== undefined && parsed !== null && isProtected(parsed);
   const [settled, setSettled] = useState<Settled>();
-  const current = settled !== undefined && settled.client === client && settled.source === source && settled.attempt === attempt && !settled.signal.aborted ? settled : undefined;
+  const current = currentSettlement(settled, client, source, attempt);
   const waiting = withheld && current === undefined;
   useEffect(() => {
     if (!fetched || waiting || source === undefined) return;
