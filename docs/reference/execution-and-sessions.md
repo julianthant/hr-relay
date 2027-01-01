@@ -939,6 +939,10 @@ settlement only while its custody is uncertain. Relay records a failed launch
 only for an unchanged, never-claimed root created by that Start. The session, consumed plan,
 command and applied audit must match. A source-bound continuation, a held save, a changed
 run, uncertain worker custody or deferred capacity leaves the existing recovery path in charge.
+When the failed startup also carried a Check, Relay first restores the original park through
+the Check's authenticated lifecycle path. A separate fresh Start can then settle as interrupted.
+Every affected Check needs its exact restoration journal and parked intent. If restoration
+cannot be confirmed, the fresh Start stays queued.
 
 The interrupted run stores the Start command ID, queued version and failure reason. It has
 no worker completion or receipt. Queue and Logs verify both the original Start audit and

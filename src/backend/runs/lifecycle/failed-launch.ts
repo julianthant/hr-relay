@@ -3,6 +3,7 @@ import { isLaunchRoot, type RunRecord } from "../../../models/run/record.js";
 import type { WorkerSlotRecord } from "../../../models/run/worker-slot.js";
 import { canonicalJsonStringify } from "../../../rules/validation/canonical-json.js";
 import { appliedLifecycleCommand } from "./held-check-journal.js";
+import { authenticatedPriorRestore } from "./held-write-recheck.js";
 import { lifecycleCommandId } from "../../../rules/identity/identifiers.js";
 import type { AuthorityRepositories } from "../../storage/sqlite/authority-repositories.js";
 import { launchFailureTransition } from "../../storage/sqlite/launch-failure-transition.js";
@@ -16,6 +17,7 @@ type Terminal = Extract<RunRecord["lifecycle"], { state: "terminal" }>;
 export type LaunchFailure = Readonly<{
   submitted: SubmittedStart;
   candidates: readonly RunRecord[];
+  checks: readonly RunRecord[];
   roster: readonly WorkerSlotRecord[];
   reason: NonNullable<Terminal["launchFailure"]>["reason"];
 }>;
@@ -41,8 +43,19 @@ function eligible(run: RunRecord, repositories: AuthorityRepositories, workflow:
     && repositories.dependencies.readiness(runId, "join").state === "ready";
 }
 
-export function settleFailedLaunch({ repositories, journal, now }: Settlement, { submitted, candidates, roster, reason }: LaunchFailure) {
-  if (repositories.runs.admission().state !== "open") return;
+function restoredCheck(repositories: AuthorityRepositories, check: RunRecord): boolean {
+  const { runId } = check.envelope;
+  const restored = repositories.runs.get(runId);
+  if (restored?.lifecycle.state !== "parked-write" || restored.version !== check.version + 1
+    || restored.claimGeneration !== check.claimGeneration) return false;
+  const intent = repositories.writeIntents.get(restored.lifecycle.writeIntentId);
+  return intent?.status === "parked" && intent.recheck === undefined && intent.runId === runId
+    && intent.generation === restored.lifecycle.intentGeneration
+    && authenticatedPriorRestore(repositories, runId, restored.lifecycle, restored.version) !== undefined;
+}
+
+export function settleFailedLaunch({ repositories, journal, now }: Settlement, { submitted, candidates, checks, roster, reason }: LaunchFailure) {
+  if (repositories.runs.admission().state !== "open" || !checks.every(check => restoredCheck(repositories, check))) return;
   const { request: { commandId, target } } = submitted;
   const slots = repositories.workerSlots.active(target.workflowId);
   if (slots.length === 0 || slots.length !== roster.length || slots.some(slot => slot.paused

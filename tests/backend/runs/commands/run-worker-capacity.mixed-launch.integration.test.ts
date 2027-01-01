@@ -4,6 +4,7 @@ import { DatabaseSync } from "node:sqlite";
 import { afterEach, it, vi } from "vitest";
 import { RunWorkerStartupError } from "../../../../src/backend/runs/commands/run-worker-capacity.js";
 import { createStartPlanService } from "../../../../src/backend/runs/commands/start-plan-service.js";
+import type { AuthorityRepositories } from "../../../../src/backend/storage/sqlite/authority-repositories.js";
 import { lifecycleCommandId } from "../../../../src/backend/runs/lifecycle/run-record-service.js";
 import { RunRecordSchema } from "../../../../src/models/run/record.js";
 import { PreflightAdmissionRefusal, PreflightAdmissionScopeSchema } from "../../../../src/rules/preflight/preflight-admission.js";
@@ -19,7 +20,7 @@ const writes = createParkedWriteRoundTripTestWorld();
 afterEach(writes.cleanup);
 
 type World = Awaited<ReturnType<typeof writes.roundTrip>>;
-type Mode = "blocked Preflight" | "settled startup exit" | "unproved Check";
+type Mode = "blocked Preflight" | "settled startup exit" | "unproved Check" | "failed restoration read";
 
 function planSibling({ database, clock }: World) {
   const active = database.authority.runtimeConfig.get();
@@ -44,7 +45,6 @@ function seedUnrelated({ database, clock }: World, lifecycle: ReturnType<typeof 
     configSnapshotId: active.configSnapshotId, configFingerprint: active.configFingerprint } });
   assert.equal(database.authority.runs.enqueue(unrelated).state, "inserted");
   const paused = lifecycle.pause({ commandId: randomUUID(), runId: unrelated.envelope.runId, expectedVersion: unrelated.version, origin: "operator" });
-  assert.equal(paused.state, "applied");
   assert.ok(paused.state === "applied");
   return paused.run;
 }
@@ -65,98 +65,121 @@ function holdColdStartup(f: World, lifecycle: ReturnType<typeof testRunService>,
     }, assertReady() {} } },
     spawn: (spec) => {
       if (mode !== "settled startup exit") return assert.fail("blocked Preflight spawned a worker");
-      if (children.length !== 0) throw new Error("Synthetic replacement could not spawn");
       return child(spec);
     },
   });
   return { ...pool, entered, release, children };
 }
 
-it.each(["blocked Preflight", "settled startup exit", "unproved Check"] as const)(
-  "settles the original Start independently from its held Check after %s", async mode => {
-    const f = await writes.roundTrip();
-    await f.park(true);
-    const { database, clock, kernel, world } = f;
-    const { runs, writeAttempts, commandAudits, lifecycleJournal, timelineEvents } = database.authority;
-    const parked = runs.get(WRITE_FIXTURE_RUN_ID), intent = writes.parkedIntent(database);
-    assert.ok(parked?.lifecycle.state === "parked-write" && intent.status === "parked");
-    const attempts = writeAttempts.listByIntent(intent.writeIntentId), events = [...world.events];
-    const originalPark = timelineEvents.page({ runId: WRITE_FIXTURE_RUN_ID });
-    const lifecycle = testRunService(database, clock, writeFixtureDescriptor);
-    const unrelated = seedUnrelated(f, lifecycle);
-    const startup = holdColdStartup(f, lifecycle, mode);
-    const commands = startup.service(kernel), start = planSibling(f);
-    try {
-      const applied = await commands.submit(start);
-      assert.ok(applied.state === "applied");
-      const target = applied.affectedTargets.find(item => item.family === "run");
-      assert.ok(target?.family === "run");
-      const queued = runs.get(target.runId);
-      assert.ok(queued?.lifecycle.state === "queued" && queued.version === 1 && queued.claimGeneration === 0);
-      assert.notEqual(queued.envelope.itemId, parked.envelope.itemId);
-      const startAudit = commandAudits.findByCommand(start.commandId);
-      assert.ok(startAudit);
+async function assertMixedLaunch(mode: Mode) {
+  const f = await writes.roundTrip();
+  await f.park(true);
+  const { database, clock, kernel, world } = f;
+  const { runs, writeAttempts, commandAudits, lifecycleJournal, timelineEvents } = database.authority;
+  const parked = runs.get(WRITE_FIXTURE_RUN_ID), intent = writes.parkedIntent(database);
+  assert.ok(parked?.lifecycle.state === "parked-write" && intent.status === "parked");
+  const attempts = writeAttempts.listByIntent(intent.writeIntentId), events = [...world.events];
+  const originalPark = timelineEvents.page({ runId: WRITE_FIXTURE_RUN_ID });
+  const lifecycle = testRunService(database, clock, writeFixtureDescriptor);
+  const unrelated = seedUnrelated(f, lifecycle);
+  const startup = holdColdStartup(f, lifecycle, mode);
+  const commands = startup.service(kernel), start = planSibling(f);
+  const restoreError = new Error("Synthetic write attempt proof read failed");
+  let stopRestoreFault = () => {};
+  try {
+    const applied = await commands.submit(start);
+    assert.ok(applied.state === "applied");
+    const target = applied.affectedTargets.find(item => item.family === "run");
+    assert.ok(target?.family === "run");
+    const queued = runs.get(target.runId);
+    assert.ok(queued?.lifecycle.state === "queued" && queued.version === 1 && queued.claimGeneration === 0);
+    assert.notEqual(queued.envelope.itemId, parked.envelope.itemId);
+    const startAudit = commandAudits.findByCommand(start.commandId);
+    assert.ok(startAudit);
 
-      await startup.entered.promise;
-      const check = writes.resolutionCommand("recheck-write", { runId: WRITE_FIXTURE_RUN_ID, expectedVersion: parked.version,
-        writeIntentId: intent.writeIntentId, intentGeneration: intent.generation }, {});
-      const checkResult = await commands.submit(check);
-      assert.equal(checkResult.state, "applied");
-      const checked = runs.get(WRITE_FIXTURE_RUN_ID), requested = writes.parkedIntent(database);
-      assert.ok(checked?.lifecycle.state === "queued" && requested.status === "parked" && requested.recheck?.commandId === check.commandId);
-      const checkAudit = commandAudits.findByCommand(check.commandId);
-      const continuationId = lifecycleCommandId("write-recheck", check.commandId);
-      const continuation = lifecycleJournal.findAuditByCommand(continuationId);
-      assert.ok(checkAudit && continuation);
-      if (mode === "unproved Check") editOpenStore(DatabaseSync, f, raw =>
-        editStoredProof(raw, "command_audits_retained", "DELETE FROM command_audits WHERE command_id=?", [continuationId]));
-
-      startup.release.resolve();
-      if (mode === "settled startup exit") {
-        await vi.waitFor(() => assert.equal(startup.children.length, 1));
-        const worker = startup.children[0];
-        assert.ok(worker);
-        assert.deepEqual(runs.get(target.runId), queued);
-        worker.exit(1, null);
-        await vi.waitFor(() => assert.equal(startup.workers.pool.snapshot().find(view => view.member.workerId === worker.workerId)?.exit?.settlement, "settled"));
-      }
-      await vi.waitFor(() => assert.ok(startup.failures.some(failure => failure instanceof RunWorkerStartupError)));
-      const restoreId = lifecycleCommandId("held-write-recheck", { runId: WRITE_FIXTURE_RUN_ID, version: checked.version });
-      const launchId = lifecycleCommandId("failed-launch", { commandId: start.commandId, runId: target.runId });
-      if (mode === "unproved Check") {
-        assert.deepEqual(runs.get(target.runId), queued);
-        assert.deepEqual(runs.get(WRITE_FIXTURE_RUN_ID), checked);
-        assert.deepEqual(writes.parkedIntent(database), requested);
-        assert.equal(lifecycleJournal.findAuditByCommand(restoreId), undefined);
-        assert.equal(lifecycleJournal.findAuditByCommand(launchId), undefined);
-      } else {
-        const restored = runs.get(WRITE_FIXTURE_RUN_ID), failed = runs.get(target.runId);
-        assert.deepEqual(restored?.lifecycle, parked.lifecycle);
-        assert.equal(restored?.version, checked.version + 1);
-        assert.equal(restored?.claimGeneration, parked.claimGeneration);
-        assert.deepEqual(writes.parkedIntent(database), { ...intent, version: intent.version + 2, updatedAt: clock.now().toISOString() });
-        assert.ok(failed?.lifecycle.state === "terminal");
-        assert.equal(failed.lifecycle.outcome, "interrupted");
-        assert.deepEqual(failed.lifecycle.launchFailure, { commandId: start.commandId, queuedVersion: 1,
-          reason: mode === "settled startup exit" ? "exited-before-ready" : "preflight-refused" });
-        assert.equal(failed.claimGeneration, 0);
-        assert.ok(lifecycleJournal.findAuditByCommand(restoreId));
-        assert.ok(lifecycleJournal.findAuditByCommand(launchId));
-        assert.deepEqual(lifecycleJournal.findAuditByCommand(continuationId), continuation);
-        assert.deepEqual(await commands.submit(start), { ...applied, state: "already-applied" });
-        assert.deepEqual(kernel.execute(check), { ...checkResult, state: "already-applied" });
-        assert.deepEqual(runs.get(target.runId), failed);
-      }
-      assert.deepEqual(commandAudits.findByCommand(start.commandId), startAudit);
-      assert.deepEqual(commandAudits.findByCommand(check.commandId), checkAudit);
-      assert.deepEqual(writeAttempts.listByIntent(intent.writeIntentId), attempts);
-      assert.deepEqual(database.authority.writeIntents.listByRun(target.runId), []);
-      assert.deepEqual(runs.get(unrelated.envelope.runId), unrelated);
-      assert.deepEqual(world.events, events);
-      assert.deepEqual(timelineEvents.page({ runId: WRITE_FIXTURE_RUN_ID }).filter(row => row.payload.kind === "write-parked"),
-        originalPark.filter(row => row.payload.kind === "write-parked"));
-    } finally {
-      startup.release.resolve();
-      await startup.close();
+    await startup.entered.promise;
+    const check = writes.resolutionCommand("recheck-write", { runId: WRITE_FIXTURE_RUN_ID, expectedVersion: parked.version,
+      writeIntentId: intent.writeIntentId, intentGeneration: intent.generation }, {});
+    const checkResult = await commands.submit(check);
+    assert.equal(checkResult.state, "applied");
+    const checked = runs.get(WRITE_FIXTURE_RUN_ID), requested = writes.parkedIntent(database);
+    assert.ok(checked?.lifecycle.state === "queued" && requested.status === "parked" && requested.recheck?.commandId === check.commandId);
+    const checkAudit = commandAudits.findByCommand(check.commandId);
+    const continuationId = lifecycleCommandId("write-recheck", check.commandId);
+    const continuation = lifecycleJournal.findAuditByCommand(continuationId);
+    assert.ok(checkAudit && continuation);
+    if (mode === "unproved Check") editOpenStore(DatabaseSync, f, raw =>
+      editStoredProof(raw, "command_audits_retained", "DELETE FROM command_audits WHERE command_id=?", [continuationId]));
+    if (mode === "failed restoration read") {
+      const transaction = database.withAuthorityTransaction.bind(database);
+      const fault = vi.spyOn(database, "withAuthorityTransaction").mockImplementation(
+        <Result>(work: (repositories: AuthorityRepositories) => Result) => transaction(repositories => work({
+          ...repositories, writeAttempts: { ...repositories.writeAttempts, get: () => { throw restoreError; } },
+        })));
+      stopRestoreFault = () => fault.mockRestore();
     }
-  }, 15_000);
+
+    startup.release.resolve();
+    if (mode === "settled startup exit") {
+      await vi.waitFor(() => assert.equal(startup.children.length, 1));
+      const worker = startup.children[0];
+      assert.ok(worker);
+      assert.deepEqual(runs.get(target.runId), queued);
+      worker.exit(1, null);
+      await vi.waitFor(() => assert.equal(startup.children.length, 2));
+      const replacement = startup.children[1];
+      assert.ok(replacement);
+      assert.deepEqual(runs.get(target.runId), queued);
+      replacement.exit(1, null);
+      await vi.waitFor(() => assert.equal(startup.workers.pool.snapshot().find(view => view.member.workerId === replacement.workerId)?.exit?.settlement, "settled"));
+    }
+    await vi.waitFor(() => assert.ok(startup.failures.some(failure => failure instanceof RunWorkerStartupError)));
+    const restoreId = lifecycleCommandId("held-write-recheck", { runId: WRITE_FIXTURE_RUN_ID, version: checked.version });
+    const launchId = lifecycleCommandId("failed-launch", { commandId: start.commandId, runId: target.runId });
+    if (mode === "unproved Check" || mode === "failed restoration read") {
+      if (mode === "failed restoration read") assert.ok(startup.failures.some(failure =>
+        failure.cause instanceof AggregateError && failure.cause.errors.includes(restoreError)));
+      assert.deepEqual(runs.get(target.runId), queued);
+      assert.deepEqual(runs.get(WRITE_FIXTURE_RUN_ID), checked);
+      assert.deepEqual(writes.parkedIntent(database), requested);
+      assert.equal(lifecycleJournal.findAuditByCommand(restoreId), undefined);
+      assert.equal(lifecycleJournal.findAuditByCommand(launchId), undefined);
+    } else {
+      const restored = runs.get(WRITE_FIXTURE_RUN_ID), failed = runs.get(target.runId);
+      assert.deepEqual(restored?.lifecycle, parked.lifecycle);
+      assert.deepEqual(restored?.envelope, checked.envelope);
+      assert.equal(restored?.version, checked.version + 1);
+      assert.equal(restored?.claimGeneration, parked.claimGeneration);
+      assert.deepEqual(writes.parkedIntent(database), { ...intent, version: intent.version + 2, updatedAt: clock.now().toISOString() });
+      assert.ok(failed?.lifecycle.state === "terminal");
+      assert.equal(failed.lifecycle.outcome, "interrupted");
+      assert.deepEqual(failed.lifecycle.launchFailure, { commandId: start.commandId, queuedVersion: 1,
+        reason: mode === "settled startup exit" ? "exited-before-ready" : "preflight-refused" });
+      assert.equal(failed.claimGeneration, 0);
+      assert.ok(lifecycleJournal.findAuditByCommand(restoreId));
+      assert.ok(lifecycleJournal.findAuditByCommand(launchId));
+      assert.deepEqual(lifecycleJournal.findAuditByCommand(continuationId), continuation);
+      assert.deepEqual(await commands.submit(start), { ...applied, state: "already-applied" });
+      assert.deepEqual(kernel.execute(check), { ...checkResult, state: "already-applied" });
+      assert.deepEqual(runs.get(target.runId), failed);
+    }
+    assert.deepEqual(commandAudits.findByCommand(start.commandId), startAudit);
+    assert.deepEqual(commandAudits.findByCommand(check.commandId), checkAudit);
+    assert.deepEqual(writeAttempts.listByIntent(intent.writeIntentId), attempts);
+    assert.deepEqual(database.authority.writeIntents.listByRun(target.runId), []);
+    assert.deepEqual(runs.get(unrelated.envelope.runId), unrelated);
+    assert.deepEqual(world.events, events);
+    assert.deepEqual(timelineEvents.page({ runId: WRITE_FIXTURE_RUN_ID }).filter(row => row.payload.kind === "write-parked"),
+      originalPark.filter(row => row.payload.kind === "write-parked"));
+  } finally {
+    stopRestoreFault();
+    startup.release.resolve();
+    await startup.close();
+  }
+}
+
+it.each(["blocked Preflight", "settled startup exit"] as const)(
+  "settles the original Start independently from its held Check after %s", assertMixedLaunch, 15_000);
+
+it.each(["unproved Check", "failed restoration read"] as const)(
+  "retains the original Start when restoration cannot prove the Check through %s", assertMixedLaunch, 15_000);
