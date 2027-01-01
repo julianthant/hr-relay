@@ -230,7 +230,8 @@ rounded-up share of files without a time.
 The `development` gate requires checks, docs, every selected proof and
 a skipped result for each omitted job. All development PRs use the result from the head push.
 `pr.yml` runs only `PR metadata`. It checks names, branch scope and the workflow allowlist on
-all development PRs and the closing line on Task PRs.
+all development PRs and the closing line on Task PRs. The branch scope check compares the merge
+commit with its first parent, so files that reach `development` while the PR is open do not count.
 The seeded dashboard integration test runs in the ordinary integration job. It seeds each registered
 scenario into a fresh temporary store and reads it through the dashboard backend. A PR that changes
 stored data must update its affected scenarios in the same PR.
