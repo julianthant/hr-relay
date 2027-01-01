@@ -8,6 +8,8 @@ import { FIXTURE_IDENTITY_GATE, FIXTURE_PARKED_WRITE } from "../../support/fixtu
 const RUN = "00000000-0000-4000-8000-000000000001";
 const TRACE = "pl-100000-0001";
 const AT = "2026-08-03T12:00:00.000Z";
+const LATER = "2026-08-03T12:01:00.000Z";
+const GATE = "reference-field-review-document";
 const id = (value: number) => `10000000-0000-4000-8000-${String(value).padStart(12, "0")}`;
 const native = (order: number, nodeId = "first", spanPath = `${TRACE}/${nodeId}#1`) => NativeRunEventWireSchema.parse({
   eventId: id(order), order, runId: RUN, attempt: 1, traceId: TRACE, nodeId, spanPath,
@@ -35,6 +37,27 @@ function snapshot(): RunLogSnapshot {
   };
 }
 const client = { artifactUrl: () => "unused" };
+const servedReview = { type: "review-before-write", title: "Review identity now",
+  options: [{ id: "continue", label: "Continue anyway", send: { via: "gate-arm", gateNodeId: GATE, expectedVersion: 1, arm: "continue" } }] };
+const recordedAnswer = { optionId: "approve", label: "Approved", at: LATER, actor: { kind: "person" } };
+const gateEvent = (order: number, attempt: number, at: string, state: "blocked" | "done") => ({
+  native: { ...native(order, GATE, TRACE), attempt }, categoryKey: "identity", noteId: id(100 + order),
+  sequence: order, at, state, label: `gate:${GATE}`, notRun: { state: "absent", reason: "operator gate" },
+});
+
+function gateSnapshot(state: "open" | "resolved", events: ReturnType<typeof gateEvent>[]): RunLogSnapshot {
+  const base = snapshot();
+  const gate = state === "open" ? { openedAt: LATER, decision: servedReview }
+    : { resolvedAt: LATER, resolvedBy: "local-operator", resolution: "approved", answer: recordedAnswer };
+  const stepState = state === "open" ? "blocked" : "done";
+  return { ...base, detail: RunDetailWireSchema.parse({ ...base.detail,
+    header: { ...base.detail.header, attempt: 2 },
+    gate: { state, gateId: id(120), nodeId: GATE, label: "Identity approval", revision: 1, ...gate },
+    timeline: { events: [...base.detail.timeline.events, ...events], steps: [...(base.detail.timeline.steps ?? []),
+      { key: "identity", label: "Identity approval", state: stepState,
+        members: [{ nodeId: GATE, categoryKey: "identity", label: "Identity approval", state: stepState }] }] } }) };
+}
+
 
 describe("native Logs chronology and exact joins", () => {
   it("orders interleaved UCPath, CRM and local history by native cursor despite clocks and repeated labels, focusing by key", () => {
@@ -46,10 +69,37 @@ describe("native Logs chronology and exact joins", () => {
   });
 
 
+  it("keeps historical gate notes and places the actionable review on its exact current opening", () => {
+    const source = gateSnapshot("open", [gateEvent(2, 1, LATER, "blocked"), gateEvent(4, 2, AT, "blocked"), gateEvent(6, 2, LATER, "blocked")]);
+    const result = projectRunLogs(source, client);
+    const notes = result.steps.flatMap(step => step.entries);
+    assert.ok(notes.some(entry => entry.kind === "note" && entry.id === id(102) && entry.message === "Reference field review document · Wait recorded in an earlier attempt"));
+    assert.ok(notes.some(entry => entry.kind === "note" && entry.id === id(104) && entry.message === "Waiting"));
+    const card = result.steps.find(step => step.id === id(120));
+    assert.ok(card);
+    assert.equal(result.steps.at(-2)?.id, card.id);
+    assert.equal(result.timeline.find(stage => stage.id === "identity")?.stepId, id(102));
+    assert.deepEqual(card.entries, [{ kind: "decision", id: id(120), time: card.time,
+      decision: { state: "review", title: servedReview.title, served: servedReview } }]);
+  });
+
+  it("attaches a settled answer only to the uniquely matching resolution event", () => {
+    const events = [gateEvent(2, 1, AT, "blocked"), gateEvent(4, 1, LATER, "done"), gateEvent(6, 2, AT, "done")];
+    const result = projectRunLogs(gateSnapshot("resolved", events), client);
+    const answered = result.steps.find(step => step.id === id(120));
+    assert.ok(answered);
+    const answer = answered.entries[0];
+    assert.equal(answer.kind === "decision" && answer.decision.answered?.label, "Approved");
+    assert.deepEqual(result.steps.map(step => step.id), [id(101), id(102), id(103), id(120), id(105), id(106), id(107)]);
+    const ambiguous = projectRunLogs(gateSnapshot("resolved", [...events, gateEvent(8, 2, LATER, "done")]), client);
+    assert.ok(!ambiguous.steps.some(step => step.id === id(120)));
+    assert.deepEqual(ambiguous.steps.map(step => step.id), [id(101), id(102), id(103), id(104), id(105), id(106), id(107), id(108)]);
+  });
+
   it("enriches the exact gate-open mirror once and refuses a contradictory decision identity", () => {
     const base = snapshot();
     const gate = { ...FIXTURE_IDENTITY_GATE, runId: RUN, expectedVersion: 1,
-      actions: FIXTURE_IDENTITY_GATE.actions.map(action => ({ ...action, expectedVersion: 1 })), order: 6 };
+      actions: FIXTURE_IDENTITY_GATE.actions.map(action => ({ ...action, expectedVersion: 1 })), order: 6, parkedAt: AT };
     const section = RunDetailSectionResponseSchema.parse({ section: "identity-gate", payload: { state: "available", value: gate } });
     const detail = RunDetailWireSchema.parse({ ...base.detail,
       gate: { state: "open", gateId: id(106), nodeId: "identity-approval", label: gate.label, openedAt: AT, revision: 1 },
@@ -61,6 +111,10 @@ describe("native Logs chronology and exact joins", () => {
     const projected = projectRunLogs({ ...base, detail, sections: [section] }, client);
     assert.deepEqual(projected.steps.map(step => step.id), [id(101), id(103), id(105), gate.gateRef, id(107)]);
     assert.equal(projected.timeline.find(stage => stage.id === "identity")?.stepId, gate.gateRef);
+    const later = RunDetailWireSchema.parse({ ...detail, header: { ...detail.header, attempt: 2 } });
+    assert.throws(() => projectRunLogs({ ...base, detail: later, sections: [section] }, client), /GATE_IDENTITY_MISMATCH/);
+    const otherTime = RunDetailWireSchema.parse({ ...detail, gate: { ...detail.gate, openedAt: LATER } });
+    assert.throws(() => projectRunLogs({ ...base, detail: otherTime, sections: [section] }, client), /GATE_IDENTITY_MISMATCH/);
     const contradictory = RunDetailSectionResponseSchema.parse({ section: "identity-gate", payload: {
       state: "available", value: { ...gate, order: 7 } } });
     assert.throws(() => projectRunLogs({ ...base, detail, sections: [contradictory] }, client), /DECISION_IDENTITY_DUPLICATE/);

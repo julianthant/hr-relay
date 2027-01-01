@@ -87,7 +87,7 @@ const openChoice = (detail: Fields = {}, gateEvent: Fields = {}, change: Fields 
   sections: { "workbook-writes": { runId: RUN, operations: [], referenceChoices: [{ ...servedChoice, native: referenceNative(change) }] } } });
 
 const identityGate = (change: Fields = {}, detail: Fields = {}, events?: readonly Fields[]) => panel({ detail: { gate: openGate("identity-approval"), ...detail }, events,
-  sections: { "identity-gate": { state: "available", value: { ...FIXTURE_IDENTITY_GATE, runId: RUN, order: 50, ...change } } } });
+  sections: { "identity-gate": { state: "available", value: { ...FIXTURE_IDENTITY_GATE, runId: RUN, order: 50, parkedAt: AT, ...change } } } });
 const GATE_EVENTS = [event(50, native(50, { nodeId: "identity-approval" }), { categoryKey: "identity-approval", state: "blocked" })];
 
 const UNREADABLE = { state: "error", code: "DIAGNOSTIC_BUNDLE_BYTES_MISSING", message: "Bytes missing", retryable: false };
