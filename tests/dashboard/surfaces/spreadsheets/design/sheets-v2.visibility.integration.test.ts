@@ -463,7 +463,6 @@ it('resumes the selected preview when another action replaces its joined open', 
     const replacing = hold(secondPath);
     await click(button(host, 'Open second from action'));
     older.detach();
-    await older.release();
     assert.equal(preview(host) === null, true);
     assert.deepEqual(sent.slice(initial).map(entry => entry.path), [firstPath, secondPath]);
 
@@ -475,6 +474,9 @@ it('resumes the selected preview when another action replaces its joined open', 
     fresh.detach();
     await fresh.release();
     await vi.waitFor(() => assert.match(preview(host)?.textContent ?? '', /First sample row/u));
+    await older.release();
+    await vi.waitFor(() => assertDelivered(older.served, sent.slice(initial, initial + 1)));
+    assert.match(preview(host)?.textContent ?? '', /First sample row/u);
     assert.doesNotMatch(host.textContent ?? '', /Second sample row/u);
     assert.equal(sent.length, initial + 3);
   }));
