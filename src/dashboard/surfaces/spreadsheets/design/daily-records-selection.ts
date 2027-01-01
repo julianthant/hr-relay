@@ -5,6 +5,7 @@ import { systemClock } from "../../../../rules/time/clock.js";
 import { useViewState } from "../../../app/navigation/view-route-model.js";
 import { formatLocalDay } from "../../../lib/date-format.js";
 import type { DashboardClient } from "../../../client/index.js";
+import { createPause } from "../../../state/row-wait.js";
 import { ServedClockContext, useClockView } from "../../../state/served-clock.js";
 
 const pacificDay = (instant: string) => formatLocalDay(instant, PACIFIC_TIME_ZONE);
@@ -17,15 +18,14 @@ function createRecordsSearch(client: DashboardClient, fresh: boolean) {
   let snapshot = { text, committed: { text: text.trim() } };
   let notify: (() => void) | undefined;
   let due: number | undefined;
-  let timer: ReturnType<typeof setTimeout> | undefined;
+  const pause = createPause(RECORDS_SEARCH_PAUSE_MS);
   let reset = fresh;
   const schedule = () => {
-    clearTimeout(timer);
-    timer = undefined;
+    pause.stop();
     if (!notify || due === undefined || document.visibilityState === "hidden") return;
     const remaining = Math.ceil(due - systemClock.monotonicMs());
     if (remaining > 0) {
-      timer = setTimeout(schedule, remaining);
+      pause.start(schedule, remaining);
       return;
     }
     due = undefined;
@@ -53,7 +53,7 @@ function createRecordsSearch(client: DashboardClient, fresh: boolean) {
       return () => {
         notify = undefined;
         document.removeEventListener("visibilitychange", schedule);
-        clearTimeout(timer);
+        pause.stop();
       };
     },
   };

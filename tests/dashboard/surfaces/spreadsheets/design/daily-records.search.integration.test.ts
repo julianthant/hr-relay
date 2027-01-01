@@ -122,14 +122,14 @@ function controlVisibility() {
 
 const advanceSearchPause = (ms: number) => act(async () => { await vi.advanceTimersByTimeAsync(ms); });
 
-it("resumes only the latest Records search across hide, re-hide and close", () =>
-  withSearchableRecords(async ({ host, exchanges, type, hold, leave, open }) => {
-    await vi.waitFor(() => expect(text(host)).toContain(all));
-    const readCount = exchanges.length;
-    using visibility = controlVisibility();
-    const { show } = visibility;
-    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout", "performance"] });
-    try {
+it("resumes only the latest Records search across hide, re-hide and close", async () => {
+  using visibility = controlVisibility();
+  const { show } = visibility;
+  vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout", "performance"] });
+  try {
+    await withSearchableRecords(async ({ host, exchanges, type, hold, leave, open }) => {
+      await vi.waitFor(() => expect(text(host)).toContain(all));
+      const readCount = exchanges.length;
       await type("m");
       await advanceSearchPause(249);
       expect(exchanges).toHaveLength(readCount);
@@ -203,10 +203,11 @@ it("resumes only the latest Records search across hide, re-hide and close", () =
       await vi.waitFor(() => expect(text(host)).toContain("19 records · 19 people"));
       expect(exchanges).toHaveLength(readCount + 6);
       expect(JSON.parse(exchanges.at(-1)?.body ?? "{}")).toMatchObject({ search: "person 7" });
-    } finally {
-      vi.useRealTimers();
-    }
-  }));
+    });
+  } finally {
+    vi.useRealTimers();
+  }
+});
 
 it("keeps an explicit Records export in flight while the document is hidden", () =>
   withSearchableRecords(async ({ host, exchanges, hold, downloads }) => {
