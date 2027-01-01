@@ -510,3 +510,48 @@ it.each([
     });
     assert.deepEqual(sent.filter(entry => entry.path !== `${BASE}/list`), group);
   }));
+
+it.each([
+  { order: 'Search replies first', close: false },
+  { order: 'compatibility replies first', close: false },
+  { order: 'Search closes first', close: true },
+])('uses a newer Search catalog for an unfinished Settings and Start read when $order', ({ order, close }) =>
+  withSpreadsheetView(async ({ host, sent, mount, show, hold }) => {
+    await show('visible');
+    const unavailable = hold(CATALOG, true);
+    const compatibility = hold(`${BASE}/compatibility`);
+    await mount(true, true);
+    unavailable.detach();
+    await unavailable.release();
+    await vi.waitFor(() => assert.match(palette(host), /unavailable/iu));
+    await mount(true);
+    const retry = hold(CATALOG);
+    await mount(true, true);
+    await mount(true, true, true);
+    assert.equal(startCatalog(host), 'Waiting');
+    if (close) await mount(true, false, true);
+    const catalogs = sent.filter(entry => entry.path === CATALOG);
+    assert.equal(catalogs.length, 2);
+    assert.equal(catalogs[1].signal?.aborted, false);
+    retry.detach();
+    compatibility.detach();
+    if (order === 'Search replies first') {
+      await retry.release();
+      await vi.waitFor(() => assert.match(palette(host), /First fixture\.xlsx/u));
+      assert.equal(startCatalog(host), 'Waiting');
+      await compatibility.release();
+    } else {
+      await compatibility.release();
+      await vi.waitFor(() => assert.equal(compatibility.served.length, 1));
+      await retry.release();
+    }
+    await vi.waitFor(() => {
+      assert.equal(startCatalog(host), 'Ready');
+      assert.ok(row(host, 'First fixture.xlsx'));
+    });
+    if (close) await mount(true, true, true);
+    await vi.waitFor(() => assert.match(palette(host), /First fixture\.xlsx/u));
+    assert.ok(button(host, 'Retry') === undefined);
+    assert.deepEqual(sent.map(entry => entry.path).sort(), [...catalogReads, CATALOG].sort());
+    assert.ok(sent.every(request => request.method === 'GET'));
+  }));
