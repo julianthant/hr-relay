@@ -18,11 +18,13 @@ const TraceEvent = z.enum([
 ]);
 
 export function installWitnessTraceLoader(directory: string, exitBeforeReady: boolean, dashboardEntry: string): string {
-  const fixture = pathToFileURL(join(process.cwd(), "tests", "support", "fixtures", "backend", "witness-admission-preload.mjs")).href;
+  const fixture = pathToFileURL(join(process.cwd(), "tests", "support", "fixtures", "backend", "witness-admission-preload.mjs"));
+  fixture.searchParams.set("directory", directory);
+  fixture.searchParams.set("exitBeforeReady", String(exitBeforeReady));
+  fixture.searchParams.set("dashboardEntry", dashboardEntry);
   const loader = join(directory, "witness-admission-loader.mjs");
   writeFileSync(loader, `import ${JSON.stringify(testProcessImport())};
-import { installWitnessAdmissionTrace } from ${JSON.stringify(fixture)};
-installWitnessAdmissionTrace(${JSON.stringify(directory)}, ${JSON.stringify(exitBeforeReady)}, ${JSON.stringify(dashboardEntry)});
+import ${JSON.stringify(fixture.href)};
 `, { mode: 0o600 });
   return pathToFileURL(loader).href;
 }

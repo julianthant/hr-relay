@@ -3,6 +3,7 @@ import fs from "node:fs";
 import process from "node:process";
 import { syncBuiltinESMExports } from "node:module";
 import { basename, join } from "node:path";
+import { URL } from "node:url";
 
 const witnessEntry = "witness-write-worker.ts";
 
@@ -87,9 +88,12 @@ function helperTrace(directory, exitBeforeReady, write) {
   admissionBarrier(directory, exitBeforeReady, write);
 }
 
-export function installWitnessAdmissionTrace(directory, exitBeforeReady, dashboardEntry) {
-  const write = token => fs.appendFileSync(join(directory, "witness-admission-trace"), token + "\n", { mode: 0o600 });
-  const entry = basename(process.argv[1] ?? "");
-  if (process.argv[1] === dashboardEntry) dashboardTrace(write);
-  if (entry === witnessEntry) helperTrace(directory, exitBeforeReady, write);
-}
+const { searchParams } = new URL(import.meta.url);
+const directory = searchParams.get("directory");
+const exitBeforeReady = searchParams.get("exitBeforeReady");
+const dashboardEntry = searchParams.get("dashboardEntry");
+if (!directory || !dashboardEntry || (exitBeforeReady !== "true" && exitBeforeReady !== "false")) throw new Error("invalid-witness-admission-fixture");
+
+const write = token => fs.appendFileSync(join(directory, "witness-admission-trace"), token + "\n", { mode: 0o600 });
+if (process.argv[1] === dashboardEntry) dashboardTrace(write);
+if (basename(process.argv[1] ?? "") === witnessEntry) helperTrace(directory, exitBeforeReady === "true", write);
