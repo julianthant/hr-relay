@@ -128,11 +128,11 @@ Today is chosen from its day in the grid. A future or invalid
 date produces Choose a valid date. Date changes clear the served run selection. Live elapsed
 values use `state/served-clock.ts`, calibrated from the bootstrap server instant with monotonic
 browser time. A completed duration uses its terminal bound rather than advancing with now.
-The clock stops while hidden. On return it immediately adds elapsed monotonic time.
-If that timer paused during sleep across midnight, Today can still show yesterday until the
-server answers. When the clock finds itself 5 seconds
-or more apart from the browser's wall time, it reads the server instant again. A failed read keeps the
-old instant and is tried again when the window next becomes visible or gets the focus.
+The clock stops ticking while hidden. On return it immediately adds elapsed monotonic time.
+A gap of at least five seconds between monotonic elapsed time and the wall clock triggers one check of
+the server instant. During the check, Queue and Logs keep their mounted state and wait to show implicit
+Today. Queue shortcuts wait with them, and any open Queue calendar closes. A refusal offers Retry. The next visible focus, return, or restored
+day stream can also retry. An explicitly selected day remains available under its date.
 
 `app/navigation/url-state.ts` is the single public route owner. Top-level coordinates include
 `day`, `run`, `section`, `start`, `explore`, `activity`, and `settings`. `view` serializes
@@ -1285,7 +1285,12 @@ returns to the run list with its search, order and page. Long names truncate and
 reachable. A cut name shows in full on hover, and on keyboard focus for a parent, without covering
 Logs.
 
-The displayed label is Analytics. Its source folder and route IDs are `activity`. Keyboard Retry keeps
+The displayed label is Analytics. Its source folder and route IDs are `activity`. The default report
+waits for the served date after a clock gap. It can then open even while the Queue reconnects.
+Analytics keeps the active search in memory while the date is checked. An explicit range can
+still load and search during the check. While the window is hidden, overlapping day changes can invalidate the report. Analytics
+asks for the latest range and drilldown on return. Closing the page cancels its reads. Reopening
+starts a replacement read for an unfinished selection. Keyboard Retry keeps
 focus in the report results during recovery and returns to Retry on a repeated refusal of the same
 report read. The named results section accepts scripted focus and stays outside the Tab order.
 A same-authority reset keeps the population refusal and Retry mounted. A successful passive read
