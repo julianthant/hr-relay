@@ -80,6 +80,8 @@ export function nonGrowingListChanges() {
     ['const a = [...(flag ? ["a", "b"] : [])];', 'const a = [...Object.freeze(flag ? ["b"] : [])];', helpers + "sample.ts"],
     ['const a = [...["a", "b"].map(x => x)];', 'const a = [...["b"].map(x => x)];', helpers + "sample.ts"],
     ['const a = [...["a", "b"].map((x, i) => x + i)];', 'const a = [...["a"].map((x, i) => x + i)];', helpers + "sample.ts"],
+    ['const a = (flag ? ["keep", "drop"] : []).map((x, i) => x + i);', 'const a = (flag ? ["keep"] : []).map((x, i) => x + i);', helpers + "sample.ts"],
+    ['const a = ["keep"].flatMap(function (x) { return [x, "drop"]; });', 'const a = ["keep"].flatMap(function (x) { return [x]; });', helpers + "sample.ts"],
     ["", "function f() { return [1]; }", helpers + "sample.ts"],
     ["", "class C { values = [1]; }", helpers + "sample.ts"],
     ["const a = [];", "const a = [];\nconst b = 1;", helpers + "sample.ts"],
@@ -114,8 +116,10 @@ function conditionalLists(condition: string, spreadMembers: string) {
     "const spread = [...(flag ? " + spreadMembers + " : [])];",
     "const setSpread = new Set([...(flag ? " + spreadMembers + " : [])]);",
     "const mapped = [..." + workbookFields + ".map(field => field)];",
-    'const expanded = ["start", "compatibility"].flatMap(surface => { const prefix = surface + "."; return '
-      + spreadMembers + '.map(field => prefix + field); });',
+    'const expanded = ["start", "compatibility"].flatMap(surface => {',
+    '  const prefix = surface + ".";',
+    '  return ' + spreadMembers + '.map(field => prefix + field);',
+    '});',
   ].join("\n");
 }
 

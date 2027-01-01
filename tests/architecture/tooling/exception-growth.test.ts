@@ -358,6 +358,8 @@ describe("exception growth", () => {
     assert.deepEqual(auditListGrowth({ path, before: indexed, after: shifted }, []), [
       path + ": " + JSON.stringify(["list", "a", "<map>", "(x, i) => x + i", "<index 0>", '"keep"']) + " 0 -> 1 requires a ruling",
     ]);
+    const expanded = 'const a = ["keep"].flatMap(function (x) { return [x]; });';
+    assert.equal(auditListGrowth({ path, before: expanded, after: expanded.replace("[x]", '[x, "extra"]') }, []).length, 1);
     const before = 'const a = ["one", "two"].map(field => field);';
     assert.equal(auditListGrowth({ path, before, after: before.replace("=> field", '=> "other." + field') }, []).length, 2);
   });
