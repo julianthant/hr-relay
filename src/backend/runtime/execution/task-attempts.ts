@@ -16,10 +16,13 @@ import { RunAbandonedError } from "./run-execution-outcome.js";
 import type { TaskEnvironment } from "./task-evidence.js";
 import { runAttempts, type ProviderInvocationContext, type TaskCapabilityWiring } from "./run-execution-task.js";
 
-function namedOutputClaimCheck({ context }: TaskEnvironment): NamedOutputClaimCheck {
-  const { runId, envelope, requireOriginalClaim, checkCancellation } = context;
+function namedOutputClaimCheck({ context }: TaskEnvironment, record: RunCheckpointRecord): NamedOutputClaimCheck {
+  const { runId, envelope, claim, requireOriginalClaim, checkCancellation } = context;
   return (sourceRunId, current) => {
-    if (sourceRunId !== runId) throw new Error("named-file-output-run-mismatch");
+    if (sourceRunId !== runId || record.runId !== runId) throw new Error("named-file-output-run-mismatch");
+    if (record.attempt !== envelope.attempt || record.claimGeneration !== claim.claimGeneration) {
+      throw new RunContinuationRefusedError("named-file-output-checkpoint-claim-changed");
+    }
     if (current === undefined) throw new Error("named-file-output-run-unavailable");
     if (current.envelope.attempt !== envelope.attempt) throw new RunAbandonedError("named-file-output-attempt-changed");
     requireOriginalClaim(current);
@@ -69,7 +72,7 @@ async function resumePendingProjections(env: TaskEnvironment, node: TaskRuntimeN
         + "outbox rows, and this composition wires no artifact sink projector",
       );
     }
-    await projector.projectOutbox(pending, () => finishTaskStep("done"), namedOutputClaimCheck(env));
+    await projector.projectOutbox(pending, () => finishTaskStep("done"), namedOutputClaimCheck(env, record));
     if (taskStepPending()) throw new Error("artifact-step-completion-unsettled");
     await flushSettlementDiagnostics(deps.flushDiagnostics, deps.log);
   } catch (error) {
@@ -116,7 +119,7 @@ async function project(env: TaskEnvironment, attempt: Attempt, record: RunCheckp
   commitGeneratedCheckpoint({withTransaction, checkpoint:record, updates:outboxRows,
     ...(deps.publishCheckpoint === undefined ? {} : { publish: deps.publishCheckpoint })});
   await projector.projectOutbox(outboxRows.map(row => row.outboxId),
-    () => finishWithRecord(record, () => finishTaskStep("done")), namedOutputClaimCheck(env));
+    () => finishWithRecord(record, () => finishTaskStep("done")), namedOutputClaimCheck(env, record));
   if (taskStepPending()) throw new Error("artifact-step-completion-unsettled");
 }
 

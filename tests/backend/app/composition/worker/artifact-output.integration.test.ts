@@ -1,9 +1,9 @@
 import { NamedFileArtifactOutputSchema } from "../../../../../src/models/artifacts/artifacts.js";
 import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
-import { existsSync,mkdtempSync,readFileSync,readdirSync,realpathSync,rmSync,statSync } from "node:fs";
+import { existsSync,mkdirSync,mkdtempSync,readFileSync,readdirSync,realpathSync,renameSync,rmSync,statSync,symlinkSync,writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { basename, join } from "node:path";
 import JSZip from "jszip";
 import { it } from "vitest";
 import { runClaim, type RunRecord } from "../../../../../src/models/run/record.js";
@@ -15,6 +15,7 @@ import type { RuntimeAdmission } from "../../../../../src/backend/storage/admiss
 import { createCredentialStore } from "../../../../../src/backend/storage/configuration/credential-store.js";
 import { AuthorityDatabase } from "../../../../../src/backend/storage/sqlite/authority-database.js";
 import { ArtifactOutboxStorageRecordSchema } from "../../../../../src/models/artifacts/generated-artifact.js";
+import { RunAbandonedError } from "../../../../../src/backend/runtime/execution/run-execution-outcome.js";
 import { executeClaimedRun } from "../../../../../src/backend/runtime/execution/run-executor.js";
 import { createContentAddressedArtifactWriter } from "../../../../../src/backend/storage/artifacts/content-addressed-artifact-writer.js";
 import { deriveSchemaHash } from "../../../../../src/models/validation/schema-bound-value.js";
@@ -22,14 +23,14 @@ import { TraceIdSchema } from "../../../../../src/rules/identity/ids.js";
 import { fixtureArtifactCollection } from "../../../../support/fixtures/backend/artifact-collection.js";
 import { defineTaskStoreRegistry, defineWorkflowStore } from "../../../../../src/workflow-kit/task-registry.js";
 import { defineTask } from "../../../../../src/workflow-kit/task.js";
-import { namedFileOutputContract as contract,namedFileOutputDescriptor as descriptor,namedFileOutputScenario as scenario } from "../../../../support/fixtures/named-file-output-workflow.js";
-import { testRunLifecycle, testWorkerPorts } from "../../../../support/fixtures/run-lifecycle-fixtures.js";
+import { crmNamedFileOutputDescriptor,namedFileOutputContract as contract,namedFileOutputDescriptor as descriptor,namedFileOutputScenario as scenario } from "../../../../support/fixtures/named-file-output-workflow.js";
+import { testAdmittedWorker, testRunLifecycle, testWorkerPorts } from "../../../../support/fixtures/run-lifecycle-fixtures.js";
 import { QUEUED_RUN, sequentialIdFactory } from "../../../../support/fixtures/phase1f-run-fixtures.js";
 import { foundationFixture } from "../../../../support/helpers/database-foundation/fixtures.js";
 import { createRunRecordServiceTestWorld } from "../../../../support/helpers/backend/run-record-service-world.js";
 import { happySessionHarness, ManualScheduler, recordingEmitter, recordingLogger, sessionManagerFor } from "../../../../support/helpers/phase1f-executor-harness.js";
 
-it.each(["single", "collection"] as const)("publishes a task's %s output through its checkpoint, outbox, worker sink and retained documents path", async kind => {
+it.each(["single", "collection", "crm-collection"] as const)("publishes a task's %s output through its checkpoint, outbox, worker sink and retained documents path", async kind => {
   const f = await foundationFixture(), fileName = `Onboarding Docs ${randomUUID()}.zip`;
   const zip = new JSZip(); zip.file("Worksheet A/Synthetic One/document.pdf", "synthetic one"); zip.file("Worksheet B/Synthetic Two/document.pdf", "synthetic two");
   const bytes = await zip.generateAsync({ type: "nodebuffer" });
@@ -50,16 +51,17 @@ it.each(["single", "collection"] as const)("publishes a task's %s output through
   try {
     const artifacts = createContentAddressedArtifactWriter({ admission: f.profile.admission }); await artifacts.ready;
     const artifactProjector = composeWorkerArtifactProjector({ admission: f.profile.admission, database: f.db, artifacts, clock: f.clock });
-    const ports = testWorkerPorts(f.db, f.clock, { path: f.path, descriptor, poolIndex: 1 });
-    const slot = f.db.authority.workerSlots.list(descriptor.id).find(row => row.poolIndex === 1); assert.ok(slot);
+    const workflow = kind === "crm-collection" ? crmNamedFileOutputDescriptor : descriptor;
+    const ports = testWorkerPorts(f.db, f.clock, { path: f.path, descriptor: workflow, poolIndex: 1 });
+    const slot = f.db.authority.workerSlots.list(workflow.id).find(row => row.poolIndex === 1); assert.ok(slot);
     const runId = randomUUID();
-    f.db.authority.runs.enqueue({ ...QUEUED_RUN, envelope: { ...QUEUED_RUN.envelope, runId, itemId: runId, workflow: descriptor.id, contractFingerprint: descriptor.contractFingerprint,
+    f.db.authority.runs.enqueue({ ...QUEUED_RUN, envelope: { ...QUEUED_RUN.envelope, runId, itemId: runId, workflow: workflow.id, contractFingerprint: workflow.contractFingerprint,
       traceId: TraceIdSchema.parse("wj-170000-2222"), configSnapshotId: f.snapshot.configSnapshotId, configFingerprint: f.snapshot.fingerprint, resolvedInstance: {} },
-      input: { raw: { name: "Synthetic batch" }, parsed: { schemaHash: deriveSchemaHash(descriptor.canonicalInput, "output"), value: { name: "Synthetic batch" }, protectedBindings: [] }, ingressSchemaHash: "a".repeat(64) } });
-    const claimed = ports.claimNext({ commandId: randomUUID(), workflow: descriptor.id, workerId: slot.workerId }); assert.equal(claimed.state, "applied");
+      input: { raw: { name: "Synthetic batch" }, parsed: { schemaHash: deriveSchemaHash(workflow.canonicalInput, "output"), value: { name: "Synthetic batch" }, protectedBindings: [] }, ingressSchemaHash: "a".repeat(64) } });
+    const claimed = ports.claimNext({ commandId: randomUUID(), workflow: workflow.id, workerId: slot.workerId }); assert.equal(claimed.state, "applied");
     if (claimed.state !== "applied") throw new Error("synthetic output run was not claimed");
     const sessions = await sessionManagerFor(happySessionHarness(), f.clock);
-    const result = await executeClaimedRun({ descriptor, lifecycle: testRunLifecycle(f.db, f.clock), stores: defineTaskStoreRegistry([defineWorkflowStore(descriptor.id, { publishArchive: task })],
+    const result = await executeClaimedRun({ descriptor: workflow, lifecycle: testRunLifecycle(f.db, f.clock), stores: defineTaskStoreRegistry([defineWorkflowStore(workflow.id, { publishArchive: task })],
       { scenarioIds: [scenario], tasks: [{ id: contract.id, effect: "read" }] }), authority: f.db, sessions, emitter: recordingEmitter().emitter, clock: f.clock,
       ids: sequentialIdFactory("f"), scheduler: new ManualScheduler(f.clock, 0), taskDeadlineMs: 60_000, log: recordingLogger().log, artifacts, artifactProjector },
       { run: claimed.run, claim: { workerId: slot.workerId, claimGeneration: claimed.run.claimGeneration }, signal: new AbortController().signal });
@@ -84,6 +86,83 @@ it.each(["single", "collection"] as const)("publishes a task's %s output through
     assert.deepEqual(await artifactProjector.projectOutbox([update.record.outboxId]), { projected: 0 });
     for (const output of observed) { assert.equal(statSync(output.path).ino, output.inode); assert.deepEqual(readFileSync(output.path), output.bytes); }
     assert.throws(() => f.db.authority.artifactOutbox.insert({ ...update.record, outboxId: randomUUID(), projectedAt: undefined, state: "pending" }), /already-registered/u);
+  } finally { await f.dispose(); }
+});
+
+it("refuses to replay an unprepared CRM archive under a replacement worker claim", async () => {
+  const f = await foundationFixture(), workflow = crmNamedFileOutputDescriptor;
+  const fileName = "Synthetic retained archive.zip";
+  let reads = 0;
+  const task = defineTask(contract, { sessions: [], async run({ ctx }) {
+    reads += 1;
+    const artifact = await ctx.artifacts.put(Buffer.from("synthetic archive"), { mediaType: "application/zip" });
+    for (const [field, value] of Object.entries(artifact)) ctx.recordData({ direction: "read", field: `archive.artifact.${field}`, value });
+    ctx.recordData({ direction: "read", field: "archive.fileName", value: fileName });
+    return { archive: { fileName, artifact } };
+  } });
+  try {
+    const artifacts = createContentAddressedArtifactWriter({ admission: f.profile.admission });
+    await artifacts.ready;
+    const artifactProjector = composeWorkerArtifactProjector({ admission: f.profile.admission, database: f.db, artifacts, clock: f.clock });
+    const original = testAdmittedWorker(f.db, f.clock, { path: f.path, workflow: workflow.id, poolIndex: 1, browserSystems: [] });
+    const replacement = testAdmittedWorker(f.db, f.clock, { path: f.path, workflow: workflow.id, poolIndex: 2, browserSystems: [] });
+    const runId = randomUUID(), sinkId = `documents-file-${runId}`;
+    f.db.authority.runs.enqueue({ ...QUEUED_RUN, envelope: { ...QUEUED_RUN.envelope, runId, itemId: runId,
+      workflow: workflow.id, contractFingerprint: workflow.contractFingerprint, traceId: TraceIdSchema.parse("wj-170000-2222"),
+      configSnapshotId: f.snapshot.configSnapshotId, configFingerprint: f.snapshot.fingerprint, resolvedInstance: {} },
+      input: { raw: { name: "Synthetic batch" }, parsed: { schemaHash: deriveSchemaHash(workflow.canonicalInput, "output"),
+        value: { name: "Synthetic batch" }, protectedBindings: [] }, ingressSchemaHash: "a".repeat(64) } });
+    const claim = (workerId: string) => {
+      const result = f.db.authority.runs.claimNext({ workflow: workflow.id, workerId, now: f.clock.now().toISOString() });
+      if (result.state !== "claimed") throw new Error(`synthetic claim failed: ${result.state}`);
+      assert.equal(result.run.envelope.runId, runId);
+      return { run: result.run, claim: { workerId, claimGeneration: result.run.claimGeneration }, signal: new AbortController().signal };
+    };
+    const deps = { descriptor: workflow, lifecycle: testRunLifecycle(f.db, f.clock),
+      stores: defineTaskStoreRegistry([defineWorkflowStore(workflow.id, { publishArchive: task })],
+        { scenarioIds: [scenario], tasks: [{ id: contract.id, effect: "read" }] }),
+      authority: f.db, sessions: await sessionManagerFor(happySessionHarness(), f.clock), emitter: recordingEmitter().emitter,
+      clock: f.clock, ids: sequentialIdFactory("f"), scheduler: new ManualScheduler(f.clock, 0), taskDeadlineMs: 60_000, log: recordingLogger().log, artifacts };
+    const first = claim(original.workerId);
+    const interrupted = await executeClaimedRun({ ...deps, artifactProjector: { ...artifactProjector, async projectOutbox() {
+      const running = f.db.authority.runs.get(runId);
+      assert.ok(running);
+      const queued = f.db.authority.runs.requeue({ runId, expectedVersion: running.version, claim: first.claim,
+        now: f.clock.now().toISOString(), cause: "recovery" });
+      assert.equal(queued.state, "applied");
+      throw new RunAbandonedError("synthetic-process-left-before-publication");
+    } } }, first);
+    assert.equal(interrupted.state, "abandoned");
+    const checkpoints = f.db.authority.runCheckpoints.listByItem(workflow.id, runId);
+    assert.equal(checkpoints.length, 1);
+    assert.equal(checkpoints[0]?.claimGeneration, first.claim.claimGeneration);
+    const pending = f.db.authority.artifactOutbox.listPending();
+    assert.equal(pending.length, 1);
+    const update = pending[0];
+    assert.ok(update);
+    assert.equal(update.projectionId, "worksheet-archives");
+    const unprepared = { sinkId, updateId: update.outboxId, expectedGeneration: 0 };
+    assert.doesNotThrow(() => f.db.authority.generatedArtifacts.publication.assertAvailable(unprepared));
+    assert.equal(f.db.authority.artifactSinkHeads.get(sinkId), undefined);
+    const second = claim(replacement.workerId);
+    assert.notEqual(second.claim.workerId, first.claim.workerId);
+    assert.ok(second.claim.claimGeneration > first.claim.claimGeneration);
+    assert.equal(second.run.envelope.attempt, first.run.envelope.attempt);
+    let replayed: readonly string[] | undefined;
+    const result = await executeClaimedRun({ ...deps, artifactProjector: { ...artifactProjector, async projectOutbox(...args) {
+      replayed = args[0];
+      return await artifactProjector.projectOutbox(...args);
+    } } }, second);
+    assert.deepEqual(replayed, [update.outboxId]);
+    assert.equal(result.state, "failed");
+    assert.equal(reads, 1);
+    assert.deepEqual(f.db.authority.artifactOutbox.listPending(), pending);
+    assert.doesNotThrow(() => f.db.authority.generatedArtifacts.publication.assertAvailable(unprepared));
+    assert.deepEqual(f.db.authority.runCheckpoints.listByItem(workflow.id, runId), checkpoints);
+    assert.equal(f.db.authority.artifactSinkHeads.get(sinkId), undefined);
+    assert.equal(existsSync(f.snapshot.config.paths.onboardingDocsDir), false);
+    assert.equal(f.db.authority.runResults.get(runId), undefined);
+    if (result.state === "failed") assert.equal(f.db.authority.failures.get(result.failureId)?.code, "RUN_CONTINUATION_REFUSED");
   } finally { await f.dispose(); }
 });
 
@@ -230,10 +309,10 @@ async function crmPublicationAuthorityFixture() {
       : database.authority.runs.requeue({ ...request, claim: runClaim(current), cause: "recovery" });
     assert.equal(result.state, "applied");
   };
-  const make = (fault: (point: string) => void = () => undefined, database = f.db) => createArtifactSinkProjector({
+  const make = (fault: (point: string) => void = () => undefined, database = f.db, documentsRoot = directory) => createArtifactSinkProjector({
     authority: database.authority, withAuthorityTransaction: work => database.withAuthorityTransaction(work),
     assertCurrent: () => f.profile.admission.assertProfileRuntime(), lockDir: join(f.root, "scratch"), clock: f.clock, fault,
-    sinks: { "documents-file": createNamedFileOutputSink({ artifacts, documentsDirectory: () => directory, fault }) },
+    sinks: { "documents-file": createNamedFileOutputSink({ artifacts, documentsDirectory: () => documentsRoot, fault }) },
   });
   const snapshot = () => existsSync(directory) ? readdirSync(directory, { recursive: true }).filter(path => path.endsWith(".zip")).sort().map(path => {
     const destination = join(directory, path), status = statSync(destination, { bigint: true });
@@ -246,6 +325,52 @@ async function crmPublicationAuthorityFixture() {
   const writerLockExists = () => existsSync(join(directory, ".collection.relay-output.lock"));
   return { ...f, row, sinkId, assertClaim, lose, make, snapshot, custody, writerLockExists };
 }
+
+it.each(["configured root", "ancestor"] as const)("handles a symlink at the CRM output %s without redirecting the root", async location => {
+  const f = await crmPublicationAuthorityFixture();
+  const parent = join(f.root, "configured-parent"), target = join(f.root, "redirected-documents");
+  const directory = join(parent, basename(f.snapshot.config.paths.onboardingDocsDir));
+  try {
+    mkdirSync(target);
+    if (location === "ancestor") {
+      symlinkSync(target, parent, "dir");
+      const projected = await f.make(undefined, f.db, directory).projectOutbox([f.row.outboxId], undefined, f.assertClaim);
+      assert.deepEqual(projected, { projected: 1 });
+      assert.deepEqual(readdirSync(target), ["onboarding"]);
+      assert.equal(existsSync(join(directory, "First", "First.zip")), true);
+      assert.equal(existsSync(join(directory, "Second", "Second.zip")), true);
+    } else {
+      mkdirSync(parent, { recursive: true });
+      symlinkSync(target, directory, "dir");
+      await assert.rejects(f.make(undefined, f.db, directory).projectOutbox([f.row.outboxId], undefined, f.assertClaim), /directory-custody-changed/u);
+      assert.deepEqual(readdirSync(target), []);
+      assert.equal(f.db.authority.artifactOutbox.get(f.row.outboxId)?.state, "pending");
+      assert.equal(f.db.authority.artifactSinkHeads.get(f.sinkId), undefined);
+    }
+  } finally { await f.dispose(); }
+});
+
+it("preserves a replacement stage after CRM publication loses stage custody", async () => {
+  const f = await crmPublicationAuthorityFixture();
+  const directory = f.snapshot.config.paths.onboardingDocsDir;
+  const staged = join(directory, `.relay-${f.row.outboxId}-0.tmp`);
+  const moved = join(f.root, "retained-original-stage"), replacement = "synthetic unowned replacement";
+  let swapped = false;
+  try {
+    await assert.rejects(f.make(point => {
+      if (point !== "published" || swapped) return;
+      swapped = true;
+      renameSync(staged, moved);
+      writeFileSync(staged, replacement);
+    }).projectOutbox([f.row.outboxId], undefined, f.assertClaim), /staged-bytes-changed/u);
+    assert.equal(swapped, true);
+    assert.equal(readFileSync(staged, "utf8"), replacement);
+    assert.equal(statSync(moved).ino, statSync(join(directory, "First", "First.zip")).ino);
+    assert.equal(f.db.authority.artifactOutbox.get(f.row.outboxId)?.state, "pending");
+    assert.equal(f.db.authority.artifactSinkHeads.get(f.sinkId), undefined);
+    assert.equal(f.writerLockExists(), false);
+  } finally { await f.dispose(); }
+});
 
 it.each([
   ["cancel", "before-settlement"], ["claim", "staged"], ["claim", "prepared"],

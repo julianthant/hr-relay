@@ -2,7 +2,7 @@ import { asyncFileStatus, asyncDescriptorStatus, privateFileNumber } from "../fi
 import { createHash } from "node:crypto";
 import { constants, linkSync } from "node:fs";
 import { link, mkdir, open, readFile, realpath, unlink } from "node:fs/promises";
-import { dirname, isAbsolute, join, resolve } from "node:path";
+import { basename, dirname, isAbsolute, join, resolve } from "node:path";
 import { ArtifactCollectionManifestSchema, NamedArtifactOutputSchema, type ArtifactRef } from "../../../models/artifacts/artifacts.js";
 import { canonicalJsonStringify } from "../../../rules/validation/canonical-json.js";
 import type { ContentAddressedArtifactWriter } from "../../../workflow-kit/artifacts.js";
@@ -83,12 +83,29 @@ async function destination(options: NamedOptions, row: ArtifactOutboxStorageReco
   if (row.sinkId !== `documents-file-${row.sourceRunId}`) throw new Error("named-file-output-run-mismatch");
   const output = NamedArtifactOutputSchema.parse(row.payload.value), directory = options.documentsDirectory(row);
   if (!isAbsolute(directory) || resolve(directory) !== directory) throw new Error("named-file-output-directory-invalid");
-  await mkdir(directory, { recursive: true, mode: 0o700 });
-  const canonical = await realpath(directory);
+  const canonical = await documentsRoot(directory);
   const name = "fileName" in output ? output.fileName : "collection";
   const files = "files" in output ? output.files : [{ relativePath: output.fileName, artifact: output.artifact }];
   return { output, directory: canonical, lockPath: join(canonical, `.${name}.relay-output.lock`),
     files: files.map(file => ({ ...file, path: join(canonical, file.relativePath) })) };
+}
+
+async function documentsRoot(directory: string) {
+  const configured = await optionalStat(directory);
+  if (configured !== undefined && !configured.isDirectory()) throw new Error("named-file-output-directory-custody-changed");
+  if (configured === undefined) await mkdir(dirname(directory), { recursive: true, mode: 0o700 });
+  const parent = await realpath(dirname(directory));
+  const candidate = join(parent, basename(directory));
+  const current = await optionalStat(candidate);
+  if (current === undefined) await mkdir(candidate, { mode: 0o700, recursive: true });
+  const canonical = await realpath(candidate);
+  const status = await asyncFileStatus(candidate), selected = await asyncFileStatus(directory);
+  if (!status.isDirectory() || !selected.isDirectory() || await realpath(directory) !== canonical
+    || status.dev !== selected.dev || status.ino !== selected.ino
+    || configured !== undefined && (status.dev !== configured.dev || status.ino !== configured.ino)) {
+    throw new Error("named-file-output-directory-custody-changed");
+  }
+  return canonical;
 }
 
 type Destination = Awaited<ReturnType<typeof destination>>;
@@ -120,10 +137,10 @@ function parentCustody(target: Destination, request: ArtifactSinkProjectionReque
   return { orderedParents, assertParents, assertParent };
 }
 
-const assertStageIdentity = async (file: StagedFile) => {
+const assertStageIdentity = async (file: StagedFile, links = 1) => {
   const current = await asyncFileStatus(file.stage);
   if (!current.isFile() || current.isSymbolicLink() || current.dev !== file.identity.dev || current.ino !== file.identity.ino
-    || privateFileNumber(current.nlink) !== 1) throw new Error("named-file-output-staged-bytes-changed");
+    || privateFileNumber(current.nlink) !== links) throw new Error("named-file-output-staged-bytes-changed");
 };
 const assertStage = async (file: StagedFile) => {
   await assertStageIdentity(file);
@@ -187,6 +204,7 @@ async function verifyPublished(staged: StagedFile[], conflict: () => ArtifactSin
     const published = await asyncFileStatus(file.path);
     if (!published.isFile() || published.isSymbolicLink() || published.dev !== file.identity.dev || published.ino !== file.identity.ino
       || !(await matchesArtifact(file.path, file.artifact))) throw conflict();
+    await assertStageIdentity(file, 2);
     await unlink(file.stage);
   }
 }

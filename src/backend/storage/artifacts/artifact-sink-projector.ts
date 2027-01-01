@@ -188,6 +188,7 @@ export function createArtifactSinkProjector(options: ArtifactSinkProjectorOption
             `no ${row.sinkId} sink is composed; a blocking projection cannot proceed without its sink`,
           );
         }
+        if (assertClaim !== undefined) options.withAuthorityTransaction(assertClaim);
         const settled = await withSinkLock(options, row, sink, (lockPath, assertCurrent) =>
           projectLocked(options, row, sink, { lockPath, assertCurrent, settle, assertClaim }));
         if (settled) projected += 1;
