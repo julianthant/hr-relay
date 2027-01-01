@@ -24,6 +24,7 @@ export interface HistoryStore {
   readonly fresh: Map<string, FreshRead>;
   view: AssistantHistoryView;
   lists: Promise<unknown>;
+  reportVersion: number;
   selections: Promise<unknown>;
   notice: string;
   blocked: boolean;
@@ -32,7 +33,7 @@ export interface HistoryStore {
 export function createHistoryStore(client: HistoryClient, profileId: string, signal: AbortSignal, readOnlyReason?: string): HistoryStore {
   return {
     client, profileId, signal, readOnlyReason, conversations: new Map(), drafts: new Map(), listeners: new Set(), watch: createHistoryWatch(profileId), fresh: new Map(),
-    view: { chats: [], selectedId: null }, lists: Promise.resolve(), selections: Promise.resolve(), notice: '', blocked: false,
+    view: { chats: [], selectedId: null }, lists: Promise.resolve(), reportVersion: 0, selections: Promise.resolve(), notice: '', blocked: false,
   };
 }
 
@@ -51,6 +52,7 @@ export function flagNotice(store: HistoryStore, text: string): void {
 }
 
 export function reportServed(store: HistoryStore, { needsYou, watchEvents }: AssistantHistoryWire): void {
+  store.reportVersion += 1;
   assistantNeeds.reportProposals(needsYou);
   store.watch.announce(watchEvents);
 }
@@ -137,19 +139,21 @@ async function readChat(store: HistoryStore, id: string): Promise<void> {
   changed(store);
 }
 
-async function readServed(store: HistoryStore, signal = store.signal): Promise<AssistantHistoryWire> {
-  const list = await readServedList(store, signal);
-  signal.throwIfAborted();
-  reportServed(store, list);
-  return list;
+export async function readBack(store: HistoryStore, id: string, signal: AbortSignal) {
+  const [conversation, snapshot] = await Promise.all([
+    readServedChat(store, id, signal),
+    inTurn(store, async () => ({ list: await readServedList(store, signal), reportVersion: store.reportVersion })),
+  ]);
+  return { conversation, ...snapshot };
 }
-
-export const readBack = (store: HistoryStore, id: string, signal: AbortSignal): Promise<[AssistantM1ConversationWire, AssistantHistoryWire]> =>
-  Promise.all([readServedChat(store, id, signal), inTurn(store, () => readServed(store, signal))]);
 
 export async function refresh(store: HistoryStore, id: string): Promise<void> {
   store.signal.throwIfAborted();
-  await Promise.all([readChat(store, id), inTurn(store, () => readServed(store))]);
+  await Promise.all([readChat(store, id), inTurn(store, async () => {
+    const list = await readServedList(store);
+    store.signal.throwIfAborted();
+    reportServed(store, list);
+  })]);
 }
 
 export function requireRevision(store: HistoryStore, id: string): number {

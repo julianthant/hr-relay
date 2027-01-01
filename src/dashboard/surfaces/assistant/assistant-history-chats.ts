@@ -3,7 +3,7 @@ import type { AssistantChanges } from '../../../models/dashboard/subscription.js
 import { systemClock } from '../../../rules/time/clock.js';
 import type { HubChat, HubChatsPort } from '../shell/hub-shell-model.js';
 import {
-  changed, inTurn, observe, readBack, readServedChat, refresh, reload, requireRevision, write, type HistoryStore,
+  changed, inTurn, observe, readBack, readServedChat, refresh, reload, reportServed, requireRevision, write, type HistoryStore,
 } from './assistant-history-store.js';
 
 const DAY_MS = 86_400_000;
@@ -49,13 +49,15 @@ async function selectChat(store: HistoryStore, unverified: Set<string>, id: stri
   const writable = store.readOnlyReason === undefined;
   if (!writable && listedRevision(store.view, id) === undefined) throw Error('HUB_CHAT_UNAVAILABLE');
   const saved = writable ? await inTurn(store, () => saveSelection(store, unverified, id, signal), 'selections') : 0;
-  const [conversation, list] = await readBack(store, id, signal);
+  const { conversation, list, reportVersion } = await readBack(store, id, signal);
   signal.throwIfAborted();
   const needed = Math.max(saved, listedRevision(list, id) ?? Infinity, listedRevision(store.view, id) ?? Infinity);
-  if (conversation.revision < needed || writable && list.selectedId !== id) throw Error(ASSISTANT_FAILURES.ASSISTANT_HISTORY_UNAVAILABLE);
-  observe(store, conversation);
+  if (conversation.id !== id || conversation.revision < needed || writable && list.selectedId !== id || !observe(store, conversation)) {
+    throw Error(ASSISTANT_FAILURES.ASSISTANT_HISTORY_UNAVAILABLE);
+  }
   store.view = { ...store.view, selectedId: id };
   unverified.delete(id);
+  if (store.reportVersion === reportVersion) reportServed(store, list);
   changed(store);
 }
 

@@ -2,6 +2,7 @@ import assert from 'node:assert/strict';
 import { randomUUID } from 'node:crypto';
 import { afterEach, it, vi } from 'vitest';
 import { ASSISTANT_FAILURES, ASSISTANT_HISTORY_BODY_MAX_BYTES, ASSISTANT_HISTORY_METADATA_MAX_UNITS, type AssistantHistoryOperation } from '../../../../src/models/dashboard/assistant.js';
+import { historyChats } from '../../../../src/dashboard/surfaces/assistant/assistant-history-chats.js';
 import { createAssistantHistory } from '../../../../src/dashboard/surfaces/assistant/assistant-history-model.js';
 import { createHistoryStore, observe, reload } from '../../../../src/dashboard/surfaces/assistant/assistant-history-store.js';
 import { assistantNeeds } from '../../../../src/dashboard/surfaces/shell/assistant-launcher-model.js';
@@ -236,6 +237,28 @@ it.each(['New chat', 'a refused selection'])('publishes nothing from the reload 
   assert.equal(store.chats.version?.(), view);
   assert.equal(store.revision(own), revision);
   assert.equal(assistantNeeds.get(), needs);
+});
+
+it('keeps the current chat when a newer transcript carries an older queue and accepts a fresh choice', async () => {
+  const { server } = world(), { client } = server;
+  const assistantConversation = vi.fn(client.assistantConversation.bind(client));
+  const store = createHistoryStore({ ...client, assistantConversation }, server.profileId, new AbortController().signal);
+  const chats = historyChats(store), { id } = await chats.create(), open = await chats.create();
+  const cached = { ...await client.assistantConversation(id), turnQueue: { revision: 3, activeId: null, items: [] } };
+  assert.ok(observe(store, cached));
+  const view = store.view;
+  let revision = 2;
+  assistantConversation.mockImplementation(async key => ({
+    ...await client.assistantConversation(key), turnQueue: { ...cached.turnQueue, revision },
+  }));
+  await assert.rejects(chats.select?.(id) ?? assert.fail(), { message: ASSISTANT_FAILURES.ASSISTANT_HISTORY_UNAVAILABLE });
+  assert.equal(store.view, view);
+  assert.equal(chats.selectedId?.(), open.id);
+  assert.equal(store.conversations.get(id), cached);
+  revision = cached.turnQueue.revision;
+  await chats.select?.(id);
+  assert.equal(chats.selectedId?.(), id);
+  assert.ok((store.conversations.get(id)?.revision ?? 0) > cached.revision);
 });
 
 it('rejects a transcript behind the served list before publishing a reload', async () => {

@@ -6,7 +6,10 @@ import { createRoot, type Root } from 'react-dom/client';
 import { afterEach, it, vi } from 'vitest';
 import type { AssistantQueries } from '../../../../src/dashboard/client/index.js';
 import { useAssistantController, watchToast } from '../../../../src/dashboard/surfaces/assistant/assistant-controller-model.js';
+import { historyChats } from '../../../../src/dashboard/surfaces/assistant/assistant-history-chats.js';
 import { createAssistantHistory, useAssistantHistory } from '../../../../src/dashboard/surfaces/assistant/assistant-history-model.js';
+import { createHistoryStore, refresh } from '../../../../src/dashboard/surfaces/assistant/assistant-history-store.js';
+import { assistantNeeds } from '../../../../src/dashboard/surfaces/shell/assistant-launcher-model.js';
 import { DashboardAccessContext } from '../../../../src/dashboard/state/client-context-model.js';
 import { ASSISTANT_DEFAULT_EFFORT, ASSISTANT_DEFAULT_MODEL, ASSISTANT_FAILURES, AssistantModelPreferenceViewSchema, AssistantRunWatchEventSchema, type AssistantRunWatchEvent } from '../../../../src/models/dashboard/assistant.js';
 import { assistantHistoryServer } from '../../../support/helpers/dashboard/assistant-history-server.js';
@@ -47,6 +50,47 @@ it('shows one toast per watch event, sticky only when it needs the operator, and
   await act(async () => { await history.poll(); });
   assert.equal(toasts.length, 3, 'a reload repeats nothing');
   server.close();
+});
+
+it.each(['cancel', 'fail', 'refresh', 'accept'])('waits for the selected transcript before reporting attention and watch events with %s', async outcome => {
+  const server = assistantHistoryServer(), { client } = server;
+  const assistantHistory = vi.fn(client.assistantHistory.bind(client));
+  const assistantConversation = vi.fn(client.assistantConversation.bind(client));
+  try {
+    const store = createHistoryStore({ ...client, assistantHistory, assistantConversation }, server.profileId, new AbortController().signal);
+    const chats = historyChats(store), { id } = await chats.create(), open = await chats.create(), choice = new AbortController();
+    const seenKey = 'relay-assistant-watch-seen:' + server.profileId, seen = localStorage.getItem(seenKey);
+    const receive = vi.fn(), needs = assistantNeeds.get(), notice = event('finished', 'Run finished', id);
+    store.watch.onWatch(receive);
+    const listed = Promise.withResolvers<void>();
+    const held = Promise.withResolvers<Awaited<ReturnType<typeof assistantConversation>>>();
+    assistantConversation.mockReturnValueOnce(held.promise);
+    assistantHistory.mockImplementationOnce(async () => {
+      const list = await client.assistantHistory();
+      listed.resolve();
+      return { ...list, needsYou: 1, watchEvents: [notice] };
+    });
+    const pending = Promise.allSettled([chats.select?.(id, choice.signal)]);
+    await listed.promise;
+    await store.lists;
+    assert.equal(chats.selectedId?.(), open.id);
+    assert.equal(assistantNeeds.get(), needs);
+    assert.equal(localStorage.getItem(seenKey), seen);
+    assert.equal(receive.mock.calls.length, 0);
+    if (outcome === 'cancel') choice.abort();
+    if (outcome === 'refresh') await refresh(store, open.id);
+    if (outcome === 'fail') held.reject(Error('offline'));
+    else held.resolve(await client.assistantConversation(id));
+    const accepted = outcome === 'refresh' || outcome === 'accept';
+    assert.equal((await pending)[0].status, accepted ? 'fulfilled' : 'rejected');
+    assert.equal(chats.selectedId?.(), accepted ? id : open.id);
+    assert.equal(assistantNeeds.get(), outcome === 'accept' ? needs + 1 : needs);
+    assert.equal(localStorage.getItem(seenKey), outcome === 'accept' ? JSON.stringify([notice.id]) : seen);
+    assert.deepEqual(receive.mock.calls, outcome === 'accept' ? [[[notice]]] : []);
+  } finally {
+    assistantNeeds.reportProposals(0);
+    server.close();
+  }
 });
 
 it('says chats could not load only until a later read succeeds', async () => {
