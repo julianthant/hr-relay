@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { EventEmitter } from "node:events";
 import fs from "node:fs";
 import { syncBuiltinESMExports } from "node:module";
-import { join } from "node:path";
+import { dirname, join } from "node:path";
 import { tmpdir } from "node:os";
 import { existsSync, lstatSync, mkdtempSync, readFileSync, readdirSync, realpathSync, renameSync, rmSync, writeFileSync } from "node:fs";
 import { afterEach, it, vi } from "vitest";
@@ -13,12 +13,13 @@ import * as display from "../../../../src/backend/app/host/primary-display.js";
 import { HOST_PRIMARY_DISPLAY_ENV } from "../../../../src/models/config/host-display.js";
 import * as workspaceStop from "../../../../src/backend/app/bootstrap/workspace-stop.js";
 import * as shutdownMarkers from "../../../../src/backend/storage/maintenance/shutdown-markers.js";
-import { BACKEND_STOP_MS, STOP_NOTICE_FAILURE } from "../../../../src/backend/app/bootstrap/stop-limit.js";
+import { BACKEND_STOP_MS, STOP_NOTICE_FAILURE, STOP_RECORD_FAILURE } from "../../../../src/backend/app/bootstrap/stop-limit.js";
 import * as isolation from "../../../../src/backend/app/config/runtime-isolation.js";
-import { AuthoritySourceClosureUnprovedError } from "../../../../src/backend/storage/source-closure.js";
+import { AuthoritySourceClosureUnprovedError, createBrowserSourceRecovery } from "../../../../src/backend/storage/source-closure.js";
 import { RuntimeCustodyUncertainError } from "../../../../src/backend/storage/maintenance/startup-person-stores.js";
 import { initializeDashboard, runSecureEnvironmentBootstrap, SHUTDOWN_BACKUP_WAIT_MS } from "../../../../src/backend/app/bootstrap/secure-env-bootstrap.js";
-import { RuntimeLifetimeLock } from "../../../../src/backend/storage/admission/lifetime-lock.js";
+import { RuntimeAlreadyRunningError, RuntimeLifetimeLock } from "../../../../src/backend/storage/admission/lifetime-lock.js";
+import * as privatePaths from "../../../../src/backend/storage/private-path.js";
 import { createBoundProfileFixture } from "../../../support/helpers/admission-fixture.js";
 
 vi.mock("../../../../src/backend/app/config/runtime-isolation.js", async importOriginal => ({
@@ -519,6 +520,49 @@ it("retires the stop notice before abandoning a surviving child and preserves pe
     assert.deepEqual(process.listeners("SIGTERM"), before);
   } finally {
     child.emit("close");
+    process.argv.splice(0, process.argv.length, ...argv);
+    await profile.close();
+  }
+});
+
+it("keeps the lifetime listener after unproved closure publishing the stop notice", async () => {
+  const profile = await createBoundProfileFixture({ sharedMachine: true });
+  const marker = useWorkspace(profile.workspace);
+  const argv = [...process.argv], before = process.listeners("SIGTERM");
+  const lock = await RuntimeLifetimeLock.acquire(0);
+  const failure = new AuthoritySourceClosureUnprovedError([new Error("synthetic stop notice descriptor close")]);
+  const recovery = createBrowserSourceRecovery();
+  recovery.retain(failure);
+  const sync = privatePaths.fsyncPath;
+  const stderr = vi.spyOn(process.stderr, "write").mockReturnValue(true);
+  try {
+    await assert.rejects(runSecureEnvironmentBootstrap(["cli", "dashboard"], {
+      acquireLifetimeLock: async () => lock,
+      installCrashHandlers: () => undefined,
+      acquireAdmission: () => profile.machine,
+      assertEnvironment: () => undefined,
+      runCli: async (_admission, _accept, lifetime) => {
+        const stop = process.listeners("SIGTERM").find(listener => !before.includes(listener));
+        assert.ok(stop);
+        using flush = vi.spyOn(privatePaths, "fsyncPath").mockImplementation((path, mode) => {
+          if (path === dirname(marker)) throw failure;
+          sync(path, mode);
+        });
+        stop("SIGTERM");
+        assert.equal(lifetime.parentSignal.aborted, true);
+        assert.equal(readFileSync(marker, "utf8"), "");
+      },
+    }), error => error === failure);
+    assert.deepEqual(stderr.mock.calls, [[STOP_RECORD_FAILURE + "\n"]]);
+    await assert.rejects(lock.close(), error => error === failure);
+    await assert.rejects(async () => {
+      const contender = await RuntimeLifetimeLock.acquire(lock.port);
+      await contender.close();
+    }, RuntimeAlreadyRunningError);
+    assert.equal(readFileSync(marker, "utf8"), "");
+    assert.deepEqual(process.listeners("SIGTERM"), before);
+  } finally {
+    await recovery.prove(() => lock.close());
     process.argv.splice(0, process.argv.length, ...argv);
     await profile.close();
   }

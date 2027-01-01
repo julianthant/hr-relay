@@ -7,7 +7,7 @@ import { DatabaseSync } from "node:sqlite";
 import { it, onTestFinished, vi } from "vitest";
 import * as fileIdentity from "../../../../src/backend/storage/file-identity.js";
 import * as privatePaths from "../../../../src/backend/storage/private-path.js";
-import { shutdownBackupPendingBeforeLock } from "../../../../src/backend/storage/maintenance/shutdown-markers.js";
+import { shutdownBackupPendingBeforeLock, shutdownBackupPendingWithLock } from "../../../../src/backend/storage/maintenance/shutdown-markers.js";
 import { acquireEntrypointAdmission } from "../../../../src/backend/storage/admission/bootstrap-admission.js";
 import { RuntimeAlreadyRunningError, RuntimeLifetimeLock, RuntimeLifetimeLockReleasedError } from "../../../../src/backend/storage/admission/lifetime-lock.js";
 import { addPendingShutdownBackup, hasPendingShutdownBackup, readPendingShutdownBackup, removePendingShutdownBackup, writePendingShutdownBackup } from "../../../../src/backend/storage/maintenance/shutdown-backup-launch.js";
@@ -122,6 +122,26 @@ it.each([
     if (next.startsWith("removed")) assert.equal(existsSync(path), false);
     else if (next === "invalid early") assert.equal(statSync(path).isDirectory(), true);
     else assert.equal(readFileSync(path, "utf8"), bytes);
+  } finally {
+    admission.release();
+    await lifetime.close();
+    rmSync(workspace, { recursive: true, force: true });
+  }
+});
+
+it("leaves stop notice inspection to held custody even during a pending backup", async () => {
+  const workspace = realpathSync(mkdtempSync(join(tmpdir(), "synthetic-debt-stop-")));
+  const lifetime = await RuntimeLifetimeLock.acquire(0);
+  const admission = acquireEntrypointAdmission(workspace, "exclusive", lifetime);
+  const notice = join(workspace, ".tracker", "control", "stop-incomplete");
+  try {
+    writePendingShutdownBackup(workspace, ["00000000-0000-4000-8000-000000000001"]);
+    writeFileSync(notice, "malformed", { mode: 0o600 });
+    using observe = vi.spyOn(fileIdentity, "fileStatus");
+    assert.equal(shutdownBackupPendingBeforeLock(workspace), true);
+    assert.equal(observe.mock.calls.some(([candidate]) => candidate === notice), false);
+    assert.throws(() => shutdownBackupPendingWithLock(workspace, lifetime), /shutdown-marker-stop-invalid/u);
+    assert.equal(readFileSync(notice, "utf8"), "malformed");
   } finally {
     admission.release();
     await lifetime.close();

@@ -8,18 +8,17 @@ import * as fs from "node:fs";
 import { acquireEntrypointAdmission } from "../../../../src/backend/storage/admission/bootstrap-admission.js";
 import { rebuildRuntimeIsolation } from "../../../../src/backend/app/config/runtime-isolation.js";
 import { addPendingShutdownBackup, createShutdownBackupLaunch, hasPendingShutdownBackup, readPendingShutdownBackup, removePendingShutdownBackup, writePendingShutdownBackup } from "../../../../src/backend/storage/maintenance/shutdown-backup-launch.js";
+import { shutdownBackupPendingBeforeLock } from "../../../../src/backend/storage/maintenance/shutdown-markers.js";
 import { acquireLifetimeLockAfterShutdownBackup, completePendingShutdownBackup, SHUTDOWN_BACKUP_WAIT_MS } from "../../../../src/backend/app/bootstrap/secure-env-bootstrap.js";
 import { RuntimeAlreadyRunningError, RuntimeLifetimeLock } from "../../../../src/backend/storage/admission/lifetime-lock.js";
 import { retainCleanShutdownBackups } from "../../../../src/backend/storage/maintenance/clean-shutdown-backups.js";
 import { AuthoritySourceClosureUnprovedError } from "../../../../src/backend/storage/source-closure.js";
 import * as stoppedInventory from "../../../../src/backend/storage/sqlite/authority-database/stopped-inventory-reads.js";
 import { AuthorityDatabase } from "../../../../src/backend/storage/sqlite/authority-database.js";
-
 vi.mock("node:fs", async original => {
   const actual = await original<typeof import("node:fs")>();
   return { ...actual, lstatSync: vi.fn(actual.lstatSync) };
 });
-
 vi.mock("../../../../src/backend/storage/admission/stopped-store-witness.js", async importOriginal => ({
   ...await importOriginal<typeof import("../../../../src/backend/storage/admission/stopped-store-witness.js")>(),
   storeOwner: vi.fn((_machine: unknown, profileId: string) => ({ profileId })),
@@ -41,7 +40,6 @@ vi.mock("../../../../src/backend/storage/sqlite/readonly-authority-snapshot.js",
   ...await importOriginal<typeof import("../../../../src/backend/storage/sqlite/readonly-authority-snapshot.js")>(),
   createReadonlyAuthoritySnapshot: vi.fn((path: string) => ({ path, assertUnchanged: vi.fn(), dispose: vi.fn() })),
 }));
-
 async function initializedWorkspace() {
   const workspace = realpathSync(mkdtempSync(join(tmpdir(), "pending-backup-")));
   const lifetime = await RuntimeLifetimeLock.acquire(0);
@@ -52,7 +50,6 @@ async function initializedWorkspace() {
     rmSync(workspace, { recursive: true, force: true });
   } };
 }
-
 function waiting(busyAttempts: number, backendListening = false, backupPending = true) {
   const lock = {} as RuntimeLifetimeLock, calls = { acquire: 0, sleeps: [] as number[], waits: 0 };
   let now = 0;
@@ -66,19 +63,16 @@ function waiting(busyAttempts: number, backendListening = false, backupPending =
   };
   return { lock, calls, wait };
 }
-
 it("waits for a finishing quit-time backup to release the lifetime lock, announcing the wait once", async () => {
   const f = waiting(3);
   assert.equal(await acquireLifetimeLockAfterShutdownBackup(3939, f.wait), f.lock);
   assert.deepEqual(f.calls, { acquire: 4, sleeps: [1000, 1000, 1000], waits: 1 });
 });
-
 it("does not wait when the lock is free", async () => {
   const f = waiting(0);
   assert.equal(await acquireLifetimeLockAfterShutdownBackup(3939, f.wait), f.lock);
   assert.deepEqual(f.calls, { acquire: 1, sleeps: [], waits: 0 });
 });
-
 it("refuses at once while a dashboard is serving", async () => {
   const f = waiting(Infinity, true);
   await assert.rejects(acquireLifetimeLockAfterShutdownBackup(3939, f.wait), RuntimeAlreadyRunningError);
@@ -95,9 +89,33 @@ it("refuses once the pending quit-time backup is gone but the lock stays held", 
   const f = waiting(Infinity);
   let checks = 0;
   await assert.rejects(acquireLifetimeLockAfterShutdownBackup(3939, { ...f.wait, backupPending: () => ++checks < 3 }), RuntimeAlreadyRunningError);
-  assert.deepEqual(f.calls, { acquire: 3, sleeps: [1000, 1000], waits: 1 });
+  assert.deepEqual(f.calls, { acquire: 4, sleeps: [1000, 1000], waits: 1 });
 });
 
+it("takes the real lifetime lock when an observed finisher settles after a failed bind", async () => {
+  const fixture = await initializedWorkspace(), port = fixture.lifetime.port;
+  const f = waiting(0);
+  let binds = 0, acquired: RuntimeLifetimeLock | undefined;
+  try {
+    writePendingShutdownBackup(fixture.workspace, ["00000000-0000-4000-8000-000000000001"]);
+    acquired = await acquireLifetimeLockAfterShutdownBackup(port, { ...f.wait,
+      backupPending: () => shutdownBackupPendingBeforeLock(fixture.workspace),
+      acquire: async target => {
+        binds++;
+        try { return await RuntimeLifetimeLock.acquire(target); }
+        catch (error) {
+          if (binds === 2 && error instanceof RuntimeAlreadyRunningError) {
+            removePendingShutdownBackup(fixture.workspace);
+            await fixture.lifetime.close();
+          }
+          throw error;
+        }
+      } });
+    acquired.assertHeld();
+    assert.equal(binds, 3);
+    assert.deepEqual(f.calls.sleeps, [1000]);
+  } finally { await acquired?.close(); await fixture.close(); }
+});
 it("refuses once the wait limit passes", async () => {
   const f = waiting(Infinity);
   await assert.rejects(acquireLifetimeLockAfterShutdownBackup(3939, f.wait), RuntimeAlreadyRunningError);
