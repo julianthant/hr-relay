@@ -389,7 +389,9 @@ it('retains an unsettled catalog reader and prevents later selection requests', 
   const before = f.calls.length;
   await assert.rejects(f.service.prepareAssistantModelPreference(capabilityPreference, () => true), { code: 'CHATGPT_RESOURCE_CLOSURE_UNPROVED' });
   assert.equal(f.calls.length, before);
+  assert.equal(retained?.body?.locked, true);
   await assert.rejects(f.cleanup(), { code: 'CHATGPT_RESOURCE_CLOSURE_UNPROVED' });
+  assert.ok(retainedFixtures.has(f));
   assert.equal(attempts, 1); assert.equal(retained?.body?.locked, true);
 });
 

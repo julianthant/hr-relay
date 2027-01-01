@@ -366,8 +366,10 @@ it.each(["CHATGPT_USAGE_UNAVAILABLE", "CHATGPT_AUTH_UNAVAILABLE"] as const)(
     let checks = 0;
     const refused = chatGptStatusFixture({ state: "unavailable", code, message: ERROR_CATALOG[code].text });
     const status = ChatGptAccountStatusSchema.parse({ ...refused, connection: { ...refused.connection, failureCode: code } });
-    const f = setup({ chatGptAccount: async () => chatGptStatusFixture(account), checkChatGptAccount: async () =>
-      ++checks === 1 ? status : chatGptStatusFixture({ ...account, expiresAt: "2026-10-12T14:00:00.000Z" }) });
+    const connected = (hour: number) => chatGptStatusFixture({ ...account, expiresAt: `2026-10-12T${hour}:00:00.000Z` });
+    const replies = [status, connected(14), { ...connected(15), connection: status.connection }, connected(15), connected(16)];
+    const f = setup({ chatGptAccount: async () => chatGptStatusFixture(account),
+      checkChatGptAccount: async () => ChatGptAccountStatusSchema.parse(replies[checks++]) });
     const port: ChatGptAccountPort = f.port;
     const stop = (port.subscribeForeground ?? port.subscribe)(() => undefined);
     try {
@@ -381,6 +383,14 @@ it.each(["CHATGPT_USAGE_UNAVAILABLE", "CHATGPT_AUTH_UNAVAILABLE"] as const)(
       await vi.advanceTimersByTimeAsync(0);
       assert.equal(checks, 2);
       assert.deepEqual(f.port.getSnapshot(), { ...account, expiresAt: "2026-10-12T14:00:00.000Z" });
+      await vi.advanceTimersByTimeAsync(3_600_000);
+      assert.equal(checks, 3);
+      assert.deepEqual(f.port.getResource(), { state: "failed", code, account: { state: "expired" } });
+      await f.port.refresh();
+      assert.deepEqual(f.port.getSnapshot(), connected(15).account);
+      await vi.advanceTimersByTimeAsync(3_600_000);
+      assert.equal(checks, 5);
+      assert.deepEqual(f.port.getSnapshot(), connected(16).account);
     } finally {
       stop();
       f.port.dispose();
