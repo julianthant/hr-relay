@@ -209,6 +209,7 @@ it.each([
     if (saved === undefined) panel.selectApiKey();
     else {
       const access = saved.account.getAssistantAccess?.();
+      assert.deepEqual(access, { mode: 'api-key', apiKeyAvailable: true });
       await act(async () => { await saved.replace(); });
       assert.equal(saved.account.getAssistantAccess?.(), access);
     }
