@@ -243,9 +243,13 @@ it("opens default Analytics while the confirmed Today stream reconnects before i
 function settledBatch(frame: DashboardDayWire, runs: readonly string[]) {
   const count = frame.monthCounts.find(row => row.day === frame.day)?.count;
   if (count !== runs.length || !runs.every(run => frame.queueSurfaces.some(row => row.runId === run && row.status === "done"))) return false;
+  if (frame.workerAuthority.state !== "present" || frame.unavailableWorkerCards?.some(card => card.member.workflowId === "person-lookup")) return false;
+  const members = frame.workerAuthority.members.filter(member => member.workflow === "person-lookup" && member.retiredAt === null);
   const workers = frame.workerCards.filter(card => card.workflowId === "person-lookup");
-  return workers.every(card => card.state === "idle" && card.currentRun.state === "absent")
-    && workers.some(card => card.lastRun?.state === "present" && card.lastRun.outcome === "done" && runs.includes(card.lastRun.runId));
+  return members.length > 0
+    && members.every(member => workers.some(card => !card.sample && card.workerId === member.workerId))
+    && workers.every(card => card.state === "idle" && card.currentRun.state === "absent")
+    && workers.some(card => !card.sample && card.lastRun?.state === "present" && card.lastRun.outcome === "done" && runs.includes(card.lastRun.runId));
 }
 
 it("coalesces terminal day updates into one visible Analytics population and browse refresh", async () => {
@@ -256,12 +260,12 @@ it("coalesces terminal day updates into one visible Analytics population and bro
   const population: { from: string | null; to: string | null; shown: DocumentVisibilityState }[] = [];
   const browse: DocumentVisibilityState[] = [];
   const dispatches: { live: boolean; cursor: string | undefined; signal: AbortSignal | null | undefined }[] = [];
-  let current: DashboardDayWire | undefined;
+  let current: { frame: DashboardDayWire; cursor: string | undefined; ready: boolean } | undefined;
   let live = false;
   const observed = observedClient(relay.origin, ({ pathname, searchParams }, forward, init) => {
     if (pathname === activityPath) {
       population.push({ from: searchParams.get("from"), to: searchParams.get("to"), shown: document.visibilityState });
-      dispatches.push({ live, cursor: current?.snapshotCursor, signal: init?.signal });
+      dispatches.push({ live, cursor: current?.cursor, signal: init?.signal });
     }
     if (pathname === `${activityPath}/selected`) browse.push(document.visibilityState);
     return forward();
@@ -274,13 +278,13 @@ it("coalesces terminal day updates into one visible Analytics population and bro
       live = state.state === "live";
       if (state.state === "connecting") current = undefined;
     }, onDay(frame, cursor, counts) {
+      if (frame.day === day) current = { frame, cursor, ready: counts === "ready" };
       input.onDay(frame, cursor, counts);
-      if (frame.day === day) current = counts === "ready" ? frame : undefined;
     } }),
   };
   const selection = encodeURIComponent(JSON.stringify({ activityBrowse: { metric: "completed", page: 0 } }));
   await screen.mountSurface(client, createElement(DashboardApp));
-  await relay.waitFor(() => live && current !== undefined || undefined, "the live opening day with month counts");
+  await relay.waitFor(() => live && current?.ready || undefined, "the live opening day with month counts");
   await openAnalytics(`?settings=activity&activity=${day}..${day}&view=${selection}`);
   await loadLazyPages();
   const results = await relay.waitFor(() => document.querySelector<HTMLElement>('[aria-label="Analytics results"]'), "Analytics results");
@@ -293,8 +297,8 @@ it("coalesces terminal day updates into one visible Analytics population and bro
   }));
   const runs = await relay.startBatch("person-lookup", submissions);
   for (const run of runs) await relay.ends(run, "done");
-  await relay.waitFor(() => live && current !== undefined && settledBatch(current, runs) || undefined,
-    "both terminal rows, the matching day count and idle workers in one live frame");
+  await relay.waitFor(() => live && current?.ready && settledBatch(current.frame, runs) || undefined,
+    "both terminal rows, the matching day count and all Person Lookup workers idle in one live frame");
   assert.deepEqual(population, [{ from: day, to: day, shown: "visible" }]);
   assert.deepEqual(browse, ["visible"]);
 
