@@ -38,12 +38,15 @@ async function chooseExport(host: HTMLElement, item: number) {
   await pressButton(host, "Export");
   await act(async () => document.querySelectorAll<HTMLElement>('[role="menu"] [role="menuitem"]')[item]?.click());
 }
-
 async function exportedRows(file: Blob, format: "xlsx" | "csv") {
   const bytes = Buffer.from(await file.arrayBuffer());
   if (format === "xlsx") return (await readXlsxFile(bytes)).flatMap(({ data }) => data.slice(1).map(row => [row[0], row[1], row[4]]));
   const lines = bytes.toString("utf8").trimEnd().split("\r\n").slice(1);
-  return lines.map(line => /^([^,]+),([^,]+),[^,]+,\d+,"([^"]+)",/u.exec(line)?.slice(1));
+  return lines.map(line => {
+    const match = /^([^,]+),([^,]+),[^,]+,\d+,"([^"]+)",/u.exec(line);
+    if (match === null) throw new Error("Expected a Records CSV row with a quoted name");
+    return match.slice(1);
+  });
 }
 
 it("lists the records of all workflows newest first, in the order the server sends them", () =>

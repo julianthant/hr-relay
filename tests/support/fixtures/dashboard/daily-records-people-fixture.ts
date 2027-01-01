@@ -20,7 +20,7 @@ const PEOPLE = [
   { name: "Sample Casey Avery", workflow: LOOKUP, time: "16:30", outcome: "pending", job: null },
   { name: "Sample Robin Tate", workflow: WORK_STUDY, time: "15:58", outcome: "unknown", job: { kind: "position-number", number: "40005678" } },
   { name: null, workflow: LOOKUP, time: "15:20", outcome: "failed", job: null },
-];
+] as const;
 
 const plain = (text: string) => text.normalize("NFD").replace(/\p{M}/gu, "").toLowerCase();
 
