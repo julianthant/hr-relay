@@ -11,6 +11,7 @@ import { it, vi } from "vitest";
 import { createDashboardStreamHub, type DashboardStreamConnection } from "../../../../../src/backend/transports/http/subscriptions/dashboard-stream.js";
 import { failureStatus } from "../../../../../src/backend/transports/http/routes/failure-status.js";
 import { WorkerCardWireSchema } from "../../../../../src/models/dashboard/worker-card.js";
+import { workerPoolMember, WorkerSlotRecordSchema } from "../../../../../src/models/run/worker-slot.js";
 import { personLookupDescriptor } from "../../../../support/helpers/registered-workflows.js";
 import { createReadModel } from "../../../../../src/backend/storage/sqlite/read-model/read-model.js";
 
@@ -135,11 +136,13 @@ it("refreshes worker facts at the same committed sequence on a resumed day witho
 
 function changedWorkerDay(world: Awaited<ReturnType<typeof makeWorld>>, revision: number) {
   const day = world.projection.buildLaneDay(DAY);
-  const { id: workflowId } = personLookupDescriptor;
-  const workerId = workflowId + "-worker-1";
+  const workflowId = personLookupDescriptor.id, workerId = workflowId + "-worker-1", startedAt = world.clock.now().toISOString();
+  const slot = WorkerSlotRecordSchema.parse({ workerId, workflow: workflowId, ordinal: 1, poolIndex: 1,
+    paused: true, retiredAt: null, createdAt: startedAt, updatedAt: startedAt });
+  day.d.workerAuthority = { state: "present", members: [slot] };
   day.d.workerCards = [WorkerCardWireSchema.parse({
-    workerId, workflowId, member: { workerId, workflowId, ordinal: 1, poolIndex: 1 }, state: "idle", directive: "pause",
-    startedAt: world.clock.now().toISOString(), currentRun: { state: "absent", reason: "idle" }, browsers: [], revision,
+    workerId, workflowId, member: workerPoolMember(slot), state: "idle", directive: "pause",
+    startedAt, currentRun: { state: "absent", reason: "idle" }, browsers: [], revision,
   })];
   return { day, workerId };
 }
@@ -439,7 +442,7 @@ async function verifyPanelOpening(refresh: boolean, cachedBehindQueue = false) {
       assert.deepEqual([connection.pending, panel.mock.calls.length], [0, 0]);
       frame.views = [{ ...view, body: "2" }];
     }
-    if (recovery) {
+    const retryPanelOpening = async () => {
       timers.fireOldest();
       await Promise.resolve();
       const retry = requests.findLast(item => item.kind === "model-open" && item.key === key);
@@ -448,7 +451,8 @@ async function verifyPanelOpening(refresh: boolean, cachedBehindQueue = false) {
       await Promise.resolve();
       assert.equal(panel.mock.calls.length, 0);
       frame.acknowledged = retry.request;
-    }
+    };
+    if (recovery) await retryPanelOpening();
     emit(frame);
     const expectedReads = Number(refresh || cachedBehindQueue) + Number(recovery);
     for (let remaining = expectedReads; remaining > 0; remaining--) {
@@ -468,11 +472,8 @@ async function verifyPanelOpening(refresh: boolean, cachedBehindQueue = false) {
     await world.dispose();
   }
 }
-
 it.each([true, false])("reconciles the first same-sequence panel when worker facts change before pinning (%s)", refresh => verifyPanelOpening(refresh));
-
 it.each([false, true])("keeps an older acknowledged panel as the baseline for a subsequent panel at the Queue sequence (recovering %s)", refresh => verifyPanelOpening(refresh, true));
-
 it.each([false, true])("won't release an overflow reset during rebuild (overflow already pending %s)", async pendingBeforeRebuild => {
   const world = await makeWorld();
   const { emit, live, stream, listeners } = syntheticModel(world.projection.position());

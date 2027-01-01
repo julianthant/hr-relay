@@ -5,6 +5,7 @@ import type { ModelFrame } from "../../../../../src/backend/storage/sqlite/read-
 import { createReadModel } from "../../../../../src/backend/storage/sqlite/read-model/read-model.js";
 import { createDashboardStreamHub } from "../../../../../src/backend/transports/http/subscriptions/dashboard-stream.js";
 import { WorkerCardWireSchema } from "../../../../../src/models/dashboard/worker-card.js";
+import { workerPoolMember, WorkerSlotRecordSchema } from "../../../../../src/models/run/worker-slot.js";
 import { DAY, makeWorld, uuidOf } from "../../../../support/helpers/backend/dashboard-harness.js";
 import { personLookupDescriptor } from "../../../../support/helpers/registered-workflows.js";
 
@@ -13,10 +14,13 @@ it.each([false, true])("releases the open Queue's Duo wait without a commit or w
   const { projection } = world;
   const { id: workflowId } = personLookupDescriptor;
   const workerId = workflowId + "-worker-1", openedAt = world.clock.now().toISOString();
+  const slot = WorkerSlotRecordSchema.parse({ workerId, workflow: workflowId, ordinal: 1, poolIndex: 1,
+    paused: true, retiredAt: null, createdAt: openedAt, updatedAt: openedAt });
   const day = (signIn: "needs-duo" | "signing-in") => {
     const result = projection.buildLaneDay(DAY);
+    result.d.workerAuthority = { state: "present", members: [slot] };
     result.d.workerCards = [WorkerCardWireSchema.parse({
-      workerId, workflowId, member: { workerId, workflowId, ordinal: 1, poolIndex: 1 }, state: "idle", directive: "pause",
+      workerId, workflowId, member: workerPoolMember(slot), state: "idle", directive: "pause",
       startedAt: openedAt, currentRun: { state: "absent", reason: "idle" }, revision: 1,
       browsers: [{ sessionId: uuidOf(2), system: "ucpath", openedAt, signIn }],
     })];

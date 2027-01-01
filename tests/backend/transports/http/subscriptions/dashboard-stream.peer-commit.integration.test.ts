@@ -22,8 +22,44 @@ import { DAY, makeWorld, runRecordOf } from "../../../../support/helpers/backend
 import { lane } from "../../../../support/helpers/backend/model-replica.js";
 import { setRunViewFacts } from "../../../../../src/backend/storage/sqlite/read-model/read-model.js";
 import { RunRecordSchema } from "../../../../../src/models/run/record.js";
-import type { ModelFrame } from "../../../../../src/backend/storage/sqlite/read-model/model-protocol.js";
-import { panelOf, panelRevisions } from "./dashboard-stream.panel-reader.js";
+import type { ModelFrame, ModelRequest, ViewKey } from "../../../../../src/backend/storage/sqlite/read-model/model-protocol.js";
+import { panelOf, panelRevisions, snapshotOf } from "./dashboard-stream.panel-reader.js";
+
+async function assertOpeningPanel(connection: DashboardStreamConnection) {
+  const opening = snapshotOf(connection.initial.find(item => item.type === "snapshot") ?? await connection.next());
+  assert.deepEqual(panelRevisions(opening.rows), [1]);
+  if (!connection.initial.some(item => item.type === "health")) assert.equal((await connection.next())?.type, "health");
+}
+
+function assertColdPinRequests(requests: readonly [ModelRequest][], key: ViewKey, position: number) {
+  const messages = requests.map(([message]) => message);
+  const opens = messages.filter(message => message.kind === "model-open").filter(message => message.key === key);
+  assert.equal(opens.length, 4);
+  const [firstRead, firstOpen, secondRead, secondOpen] = opens;
+  assert.ok(firstRead && firstOpen && secondRead && secondOpen);
+  assert.equal(firstRead.minimumPosition, undefined);
+  assert.equal(secondRead.minimumPosition, undefined);
+  assert.equal(firstOpen.minimumPosition, position);
+  assert.equal(secondOpen.minimumPosition, position);
+  assert.ok(firstRead.request < firstOpen.request && firstOpen.request < secondRead.request && secondRead.request < secondOpen.request);
+  const releases = messages.flatMap(item => item.kind === "model-release" && item.key === key ? [item.openId] : []);
+  assert.deepEqual(releases, [firstRead.request, secondRead.request]);
+  return { firstRead, secondOpen };
+}
+
+async function assertQueueUpdate(connection: DashboardStreamConnection, position: number) {
+  assert.equal(connection.pending, 1);
+  const update = snapshotOf(await connection.next());
+  assert.equal(update.position, position);
+  assert.deepEqual(panelRevisions(update.rows), []);
+  assert.equal(connection.pending, 0);
+}
+
+function deliverAcknowledgedFrames(frames: readonly ModelFrame[], deliver: (frame: ModelFrame) => void, request: number) {
+  for (const frame of frames) {
+    if (frame.state === "live" && frame.acknowledged >= request) deliver(frame);
+  }
+}
 
 it("closes the subscriber and releases the day pin when run facts throw during handoff", async () => {
   const world = await makeWorld();
@@ -80,7 +116,8 @@ it("acknowledges two cold stream pins at the opening position without another co
           assert.ok(input !== null && typeof input === "object" && "run" in input);
           const opened = RunRecordSchema.parse(input.run);
           assert.equal(opened.envelope.runId, id);
-          return panelOf(id, opened.version);
+          const { detail, logs, logsPosition, sections } = panelOf(id, opened.version);
+          return { detail, logs, logsPosition, sections };
         } });
       settle();
       return { state: "available", ...LanePanelSchema.parse(JSON.parse(await pending)) };
@@ -99,6 +136,7 @@ it("acknowledges two cold stream pins at the opening position without another co
     settle();
     const position = model.position().seq;
     assert.ok(position > before);
+    assert.equal(database.changes.capturedChangeKey().changeLogSeq, position);
     assert.equal(model.body(key)?.seq, before);
     const requests = vi.spyOn(replica, "request");
     const subscriptions: DashboardStreamConnection[] = [];
@@ -109,26 +147,12 @@ it("acknowledges two cold stream pins at the opening position without another co
       assert.equal(model.body(key), undefined);
       const connection = await hub.connect({ day: DAY, run });
       subscriptions.push(connection);
-      const opening = connection.initial.find(item => item.type === "snapshot") ?? await connection.next();
-      assert.ok(opening?.type === "snapshot");
-      assert.deepEqual(panelRevisions(opening.rows), [1]);
-      if (!connection.initial.some(item => item.type === "health")) assert.equal((await connection.next())?.type, "health");
+      await assertOpeningPanel(connection);
       if (index === 0) assert.equal(model.body(key)?.seq, before);
     }
     const [first, second] = subscriptions;
     assert.ok(first !== undefined && second !== undefined);
-    const opens = requests.mock.calls.map(([message]) => message).filter(message => message.kind === "model-open" && message.key === key);
-    assert.equal(opens.length, 4);
-    const [firstRead, firstOpen, secondRead, secondOpen] = opens;
-    assert.ok(firstRead?.kind === "model-open" && secondRead?.kind === "model-open");
-    assert.equal(firstRead.minimumPosition, undefined);
-    assert.equal(secondRead.minimumPosition, undefined);
-    assert.ok(firstOpen?.kind === "model-open" && secondOpen?.kind === "model-open");
-    assert.equal(firstOpen.minimumPosition, position);
-    assert.equal(secondOpen.minimumPosition, position);
-    assert.ok(firstRead.request < firstOpen.request && firstOpen.request < secondRead.request && secondRead.request < secondOpen.request);
-    const releases = requests.mock.calls.flatMap(([item]) => item.kind === "model-release" && item.key === key ? [item.openId] : []);
-    assert.deepEqual(releases, [firstRead.request, secondRead.request]);
+    const { firstRead, secondOpen } = assertColdPinRequests(requests.mock.calls, key, position);
     settle();
     const frame = frames.at(-1);
     assert.ok(frame?.state === "live" && deliver !== undefined);
@@ -136,16 +160,8 @@ it("acknowledges two cold stream pins at the opening position without another co
     assert.equal(frame.acknowledged, secondOpen.request);
     assert.deepEqual(frame.views.find(view => view.key === key), { key, pinned: true, bodySeq: position, body });
     assert.equal(model.body(key, { request: secondOpen.request, position })?.seq, position);
-    for (const reply of frames) {
-      if (reply.state === "live" && reply.acknowledged >= firstRead.request) deliver(reply);
-    }
-    for (const connection of subscriptions) {
-      assert.equal(connection.pending, 1);
-      const update = await connection.next();
-      assert.ok(update?.type === "snapshot" && update.position === position);
-      assert.deepEqual(panelRevisions(update.rows), []);
-      assert.equal(connection.pending, 0);
-    }
+    deliverAcknowledgedFrames(frames, deliver, firstRead.request);
+    for (const connection of subscriptions) await assertQueueUpdate(connection, position);
     assert.equal(panel.mock.calls.length, 0);
     first.close();
     settle();
