@@ -3,11 +3,13 @@ import assert from "node:assert/strict";
 import { act, createElement } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, describe, it, vi } from "vitest";
+import { createDashboardClient } from "../../../../src/dashboard/client/index.js";
 import { TooltipProvider } from "../../../../src/dashboard/ds/ui.js";
+import { DashboardClientProvider } from "../../../../src/dashboard/state/client-context.js";
 import type { RunLogSnapshot } from "../../../../src/dashboard/state/run-log-identity.js";
 import { rowSteps } from "../../../../src/dashboard/state/run-log-rows.js";
 import { LogPanel, type LogPanelBody } from "../../../../src/dashboard/surfaces/run-detail/log-panel.js";
-import type { LogStep } from "../../../../src/dashboard/surfaces/run-detail/logs/log-feed-model.js";
+import type { LogScreenshot, LogStep } from "../../../../src/dashboard/surfaces/run-detail/logs/log-feed-model.js";
 import type { LogTimelineStage } from "../../../../src/dashboard/surfaces/run-detail/logs/log-timeline-model.js";
 import { RUN_DECISIONS } from "../../../support/fixtures/dashboard/run-panel-story-fixtures.js";
 
@@ -86,6 +88,43 @@ afterEach(async () => {
 });
 
 describe("the Data and Logs views", () => {
+  it.each(["data", "logs"] as const)("suspends %s screenshot previews under a failed-refresh cover", async view => {
+    const late = Promise.withResolvers<{ url: string; release: () => void }>();
+    const release = vi.fn();
+    const fetchAuthenticatedResource = vi.fn((source: string, _signal: AbortSignal) => source.endsWith("/pending")
+      ? late.promise : Promise.resolve({ url: `blob:${source}`, release: vi.fn() }));
+    const transport = createDashboardClient({ baseUrl: "http://fixture.test", fetchImpl: async () => { throw new Error("Unexpected dashboard request"); } });
+    const client = { ...transport, fetchAuthenticatedResource };
+    const render = (steps: readonly LogStep[], cover?: string) => act(async () => root.render(createElement(DashboardClientProvider, { client,
+      children: createElement(TooltipProvider, null, createElement(LogPanel, { title: "Run", steps, timeline: TIMELINE, body: { cover } })) })));
+    const withCaptures = (next: string): LogStep => ({ ...LOOKUP, entries: [...LOOKUP.entries, {
+      kind: "decision", id: "captures", time: TIME, decision: { title: "Screenshot", state: "recorded",
+        screenshots: ["kept", next].map<LogScreenshot>(name => ({ src: `/artifacts/v1/${name}`, alt: name, time: TIME, width: 850, height: 300, kind: "browser" })) },
+    }] });
+    const reads = () => fetchAuthenticatedResource.mock.calls.map(([source]) => source);
+    const images = () => (view === "data" ? data() : logs())?.querySelectorAll("img");
+    await render([LOOKUP]);
+    if (view === "logs") await choose(view);
+    await render([withCaptures("pending")]);
+    assert.deepEqual(reads(), ["/artifacts/v1/kept", "/artifacts/v1/pending"]);
+    const kept = images()?.[0];
+    assert.equal(kept?.getAttribute("src"), "blob:/artifacts/v1/kept");
+    const [, signal] = fetchAuthenticatedResource.mock.calls[1];
+    assert.equal(signal.aborted, false);
+    await render([withCaptures("pending")], "Could not load logs");
+    assert.equal(host.querySelector("[data-log-cover]")?.textContent, "Could not load logs");
+    assert.equal(signal.aborted, true);
+    await act(async () => late.resolve({ url: "blob:late", release }));
+    assert.equal(release.mock.calls.length, 1);
+    await render([withCaptures("current")], "Could not load logs");
+    assert.deepEqual(reads(), ["/artifacts/v1/kept", "/artifacts/v1/pending"]);
+    assert.equal(images()?.length, 1);
+    await render([withCaptures("current")]);
+    assert.deepEqual(reads().slice(2), ["/artifacts/v1/current"]);
+    assert.ok(images()?.[0] === kept);
+    assert.equal(images()?.[1]?.getAttribute("src"), "blob:/artifacts/v1/current");
+  });
+
   it("opens an ordinary run on its recorded values, directly below the timeline", async () => {
     await show([LOOKUP], { summary: { facts: [{ label: "Document", value: "T00000001" }], ended: true } });
     assertView("data");
