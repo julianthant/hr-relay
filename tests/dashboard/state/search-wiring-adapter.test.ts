@@ -6,7 +6,7 @@ import { builtinEnvironments } from "vitest/runtime";
 import { WorkbookLibraryEntrySchema } from "../../../src/models/dashboard/workbook-library.js";
 import { SEARCH_PAUSE_MS, paletteSheets, readMoreSearch, readSearchSnapshot, searchResults, withQueueRows, useLibrarySheets, useSearchWiring, searchMessage, workspaceSearchQuery } from "../../../src/dashboard/state/search-wiring-adapter.js";
 import { CrossDateSearchPageSchema, type CrossDateSearchQueryInput } from "../../../src/models/dashboard/search.js";
-import { createDashboardClient } from "../../../src/dashboard/client/index.js";
+import { createDashboardClient, type DashboardClient } from "../../../src/dashboard/client/index.js";
 import { useWorkbookSession } from "../../../src/dashboard/state/spreadsheet-wiring-adapter.js";
 import { zeroMatchSearchPage } from "../../support/helpers/dashboard/search-page-fixtures.js";
 import type { QueueSurfaceWire } from "../../../src/dashboard/surfaces/queue/queue-model.js";
@@ -285,4 +285,105 @@ it.each(["responds", "fails"] as const)("keeps the active cursor guarded when a 
   await act(async () => activePage.resolve(page(4)));
   assert.deepEqual(data?.results.map(row => row.id), [result(3).runId, result(4).runId]);
   assert.equal(data?.more, undefined);
+});
+
+function mountSearch(searchRuns: DashboardClient["searchRuns"]) {
+  const client = { ...createDashboardClient({ baseUrl: "http://fixture.test" }), searchRuns };
+  const epoch = {}, workflows: Parameters<typeof workspaceSearchQuery>[1] = [];
+  let data: NavbarData | undefined;
+  function Probe({ query, today }: { query: string; today: string }) {
+    data = useSearchWiring({ client, enabled: true, query, today, epoch, workflows });
+    return null;
+  }
+  root = createRoot(document.createElement("div"));
+  return {
+    show: async (query: string, today = "2026-08-03") => {
+      await act(async () => root?.render(createElement(Probe, { query, today })));
+      await pause();
+    },
+    data: () => {
+      assert.ok(data);
+      return data;
+    },
+    ids: () => data?.results.map(row => row.id),
+  };
+}
+
+it.each([
+  ["that is rejected", async () => { throw new Error("page unavailable"); }],
+  ["from another snapshot", async () => ({ ...page(2), snapshot: { ...page(2).snapshot, token: "different" } })],
+  ["that repeats a row", async () => page(1)],
+] as const)("keeps the loaded rows after a next page %s and retries its cursor once", async (_failure, failedPage) => {
+  const retried = Promise.withResolvers<ReturnType<typeof page>>();
+  const requests: (string | undefined)[] = [];
+  const search = mountSearch(async ({ cursor: requestedCursor }) => {
+    requests.push(requestedCursor);
+    if (requestedCursor === undefined) return page(1, true);
+    return requests.length === 2 ? failedPage() : retried.promise;
+  });
+  await search.show("");
+  await act(async () => search.data().more?.());
+  assert.deepEqual(search.ids(), [result(1).runId]);
+  assert.equal(search.data().more, undefined);
+  const retry = search.data().retryMore;
+  assert.ok(retry);
+  assert.deepEqual(requests, [undefined, cursor]);
+  await act(async () => {
+    retry();
+    retry();
+  });
+  assert.deepEqual(requests, [undefined, cursor, cursor]);
+  await act(async () => retried.resolve(page(2)));
+  await act(async () => retry());
+  assert.deepEqual(requests, [undefined, cursor, cursor]);
+  assert.deepEqual(search.ids(), [result(1).runId, result(2).runId]);
+  assert.equal(search.data().retryMore, undefined);
+  assert.equal(search.data().more, undefined);
+});
+
+it.each(["responds", "fails"] as const)("ignores a retried page that %s after the query changes", async outcome => {
+  const retried = Promise.withResolvers<ReturnType<typeof page>>();
+  const requests: (string | undefined)[][] = [];
+  const search = mountSearch(async ({ q, cursor: requestedCursor }) => {
+    requests.push([q, requestedCursor]);
+    if (requestedCursor === undefined) return page(q === "old" ? 1 : 3, true);
+    if (requests.length === 2) throw new Error("page unavailable");
+    return retried.promise;
+  });
+  await search.show("old");
+  await act(async () => search.data().more?.());
+  const retry = search.data().retryMore;
+  assert.ok(retry);
+  await act(async () => retry());
+  await search.show("active");
+  await act(async () => {
+    if (outcome === "responds") retried.resolve(page(2));
+    else retried.reject(new Error("page unavailable"));
+  });
+  await act(async () => retry());
+  assert.deepEqual(requests, [["old", undefined], ["old", cursor], ["old", cursor], ["active", undefined]]);
+  assert.deepEqual(search.ids(), [result(3).runId]);
+  assert.equal(search.data().retryMore, undefined);
+  assert.ok(search.data().more);
+});
+
+it("retires the failed page cursor when the dashboard day changes", async () => {
+  const fresh = Promise.withResolvers<ReturnType<typeof page>>();
+  const requests: (string | undefined)[] = [];
+  const search = mountSearch(async ({ cursor: requestedCursor }) => {
+    requests.push(requestedCursor);
+    if (requests.length === 1) return page(1, true);
+    if (requests.length === 2) throw new Error("page unavailable");
+    return fresh.promise;
+  });
+  await search.show("");
+  await act(async () => search.data().more?.());
+  const retry = search.data().retryMore;
+  assert.ok(retry);
+  await search.show("", "2026-08-04");
+  assert.equal(search.data().retryMore, undefined);
+  await act(async () => retry());
+  assert.deepEqual(requests, [undefined, cursor, undefined]);
+  await act(async () => fresh.resolve(page(3, true)));
+  assert.deepEqual(search.ids(), [result(3).runId]);
 });
