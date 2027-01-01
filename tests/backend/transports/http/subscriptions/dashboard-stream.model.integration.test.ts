@@ -136,8 +136,8 @@ it("holds a rebuild until live, resets the generation and fails pending demand o
 });
 
 
-function syntheticModel(seq: number) {
-  const { readModel, publish } = createReadModel(() => {});
+function syntheticModel(seq: number, send: Parameters<typeof createReadModel>[0] = () => {}) {
+  const { readModel, publish } = createReadModel(send);
   const listeners = new Set<(frame: ModelFrame) => void>();
   const emit = (frame: ModelFrame) => {
     publish(frame);
@@ -266,6 +266,59 @@ it.each(["when framed", "while the day read is held", "unchanged"] as const)(
     }
   },
 );
+
+it("holds every pinned Queue to the newest worker facts observed while a reply is in flight", async () => {
+  const world = await makeWorld();
+  const { projection } = world;
+  const requests: number[] = [];
+  const { emit, live, stream } = syntheticModel(projection.position(), request => {
+    if (request.kind === "model-open" && request.queue !== undefined) requests.push(request.queue.revision);
+  });
+  emit(live);
+  let revision = 1;
+  const opening = { ...await projection.requestDashboardDay(DAY), processRevision: revision };
+  const reads = vi.spyOn(projection, "requestDashboardDay").mockReturnValue(opening);
+  const changes = vi.spyOn(projection, "onChange");
+  const hub = createDashboardStreamHub({ projection, backfillGaps: { detected: () => assert.fail("unexpected gap") },
+    modelStream: { ...stream, queueFacts: () => ({ revision, facts: {} }) } });
+  try {
+    const fresh = await hub.connect({ day: DAY });
+    const snapshot = fresh.initial.find(message => message.type === "snapshot");
+    assert.ok(snapshot?.type === "snapshot");
+    const resumed = await hub.connect({ day: DAY, lastEventId: snapshot.cursor, lastProjectionGeneration: snapshot.payload.projectionGeneration });
+    assert.ok(resumed.initial.some(message => message.type === "change"));
+    const observe = changes.mock.calls[0]?.[0];
+    assert.ok(observe);
+    const moveWorker = () => {
+      revision += 1;
+      observe({ kind: "snapshot", cursor: projection.takeCursor(), position: snapshot.position });
+    };
+    assert.deepEqual(requests.splice(0), [1, 1]);
+    moveWorker();
+    moveWorker();
+    assert.deepEqual(requests, [2, 3]);
+    const publish = (processRevision: number) => emit({ ...live, seq: snapshot.position, views: [{
+      key: `queue-day:${DAY}`, pinned: true, processRevision, body: JSON.stringify(changedWorkerDay(world, processRevision).day),
+    }] });
+    publish(2);
+    assert.equal(fresh.pending, 0);
+    assert.equal(resumed.pending, 0);
+    publish(3);
+    for (const connection of [fresh, resumed]) {
+      assert.equal(connection.pending, 1);
+      const update = await connection.next();
+      assert.ok(update?.type === "snapshot" && update.position === snapshot.position);
+      assert.equal(update.payload.workerCards[0]?.revision, 3);
+    }
+    publish(3);
+    assert.equal(fresh.pending, 0);
+    assert.equal(resumed.pending, 0);
+    assert.equal(reads.mock.calls.length, 1);
+  } finally {
+    hub.close();
+    await world.dispose();
+  }
+});
 
 it("delivers healthy topics in the same frame that refuses another pinned day", async () => {
   const world = await makeWorld();
