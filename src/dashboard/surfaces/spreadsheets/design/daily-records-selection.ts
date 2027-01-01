@@ -34,7 +34,7 @@ function createRecordsSearch(client: DashboardClient, fresh: boolean) {
   };
   return {
     snapshot: () => snapshot,
-    type(next: string) {
+    type(this: void, next: string) {
       if (snapshot.text === next) return;
       typedSearches.set(client, next);
       const words = next.trim();

@@ -122,6 +122,10 @@ function controlVisibility() {
 
 const advanceSearchPause = (ms: number) => act(async () => { await vi.advanceTimersByTimeAsync(ms); });
 
+function expectSearchRequest(exchange: { body: string | undefined } | undefined, search: string) {
+  expect(JSON.parse(exchange?.body ?? "{}")).toMatchObject({ search });
+}
+
 it("resumes only the latest Records search across hide, re-hide and close", async () => {
   using visibility = controlVisibility();
   const { show } = visibility;
@@ -145,7 +149,7 @@ it("resumes only the latest Records search across hide, re-hide and close", asyn
       expect(exchanges).toHaveLength(readCount);
       await advanceSearchPause(1);
       expect(exchanges).toHaveLength(readCount + 1);
-      expect(JSON.parse(exchanges.at(-1)?.body ?? "{}")).toMatchObject({ search: "maria" });
+      expectSearchRequest(exchanges.at(-1), "maria");
       const old = exchanges.at(-1);
       await show("hidden");
       expect(old?.signal?.aborted).toBe(true);
@@ -155,7 +159,7 @@ it("resumes only the latest Records search across hide, re-hide and close", asyn
       const releaseInterrupted = hold();
       await show("visible");
       expect(exchanges).toHaveLength(readCount + 2);
-      expect(JSON.parse(exchanges.at(-1)?.body ?? "{}")).toMatchObject({ search: "maria" });
+      expectSearchRequest(exchanges.at(-1), "maria");
       const interrupted = exchanges.at(-1);
       await show("hidden");
       expect(interrupted?.signal?.aborted).toBe(true);
@@ -167,7 +171,7 @@ it("resumes only the latest Records search across hide, re-hide and close", asyn
       await show("visible");
       await vi.waitFor(() => expect(text(host)).toContain("19 records · 19 people"));
       expect(exchanges).toHaveLength(readCount + 3);
-      expect(JSON.parse(exchanges.at(-1)?.body ?? "{}")).toMatchObject({ search: "person 7" });
+      expectSearchRequest(exchanges.at(-1), "person 7");
       await releaseOld();
       expect(text(host)).toContain("19 records · 19 people");
       expect(names(host)).not.toContain(FOUND);
@@ -183,7 +187,7 @@ it("resumes only the latest Records search across hide, re-hide and close", asyn
       await show("visible");
       await vi.waitFor(() => expect(names(host)).toEqual([FOUND]));
       expect(exchanges).toHaveLength(readCount + 4);
-      expect(JSON.parse(exchanges.at(-1)?.body ?? "{}")).toMatchObject({ search: "maria" });
+      expectSearchRequest(exchanges.at(-1), "maria");
       await show("hidden");
       await show("visible");
       await advanceSearchPause(1_000);
@@ -202,7 +206,7 @@ it("resumes only the latest Records search across hide, re-hide and close", asyn
       await open();
       await vi.waitFor(() => expect(text(host)).toContain("19 records · 19 people"));
       expect(exchanges).toHaveLength(readCount + 6);
-      expect(JSON.parse(exchanges.at(-1)?.body ?? "{}")).toMatchObject({ search: "person 7" });
+      expectSearchRequest(exchanges.at(-1), "person 7");
     });
   } finally {
     vi.useRealTimers();
