@@ -30,7 +30,8 @@ async function back() {
 async function enterEmployee() {
   const input = typed();
   assert.ok(input);
-  const setValue = Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, "value")?.set;
+  const descriptor: { set?: (this: HTMLTextAreaElement, value: string) => void } | undefined = Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, "value");
+  const setValue = descriptor?.set;
   assert.ok(setValue);
   await act(async () => {
     setValue.call(input, "10812345");
