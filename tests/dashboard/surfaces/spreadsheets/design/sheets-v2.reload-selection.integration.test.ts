@@ -251,7 +251,12 @@ it('keeps later mapping edits until the operator discards them and opens a newer
     await act(async () => finish.resolve());
     await vi.waitFor(() => assert.ok(reload()));
 
-    assert.deepEqual([...open.mock.calls], [['plain'], ['plain'], ['plain']]);
+    const [preview, ...readbacks] = open.mock.calls;
+    assert.ok(preview);
+    assert.equal(preview.length, 2);
+    assert.equal(preview[0], 'plain');
+    assert.ok(preview[1] instanceof AbortSignal);
+    assert.deepEqual(readbacks, [['plain'], ['plain']]);
     open.mockResolvedValueOnce(original);
     await click(reload());
     assert.equal([...open.mock.calls].length, 4, 'Reload reads the original revision after both failed readbacks');
