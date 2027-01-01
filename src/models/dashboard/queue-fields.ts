@@ -30,6 +30,7 @@ export const PipelineStepWireSchema = z.strictObject({
 export const RunFactWireSchema = z.strictObject({
   label: z.string().min(1),
   value: z.string().min(1),
+  groupable: z.literal(true).optional(),
 });
 
 export const LinkedRunWireSchema = z.strictObject({

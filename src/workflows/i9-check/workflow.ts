@@ -40,10 +40,14 @@ export const i9CheckWorkflow = defineWorkflow({
   role: defineWorkflowRole({ kind: "composition" }),
   scenarios: ["i9-check/person", "i9-check/reference-check"],
   details: [
+    { key: "employee-id", label: "EID", source: { kind: "result", fieldPath: "row.ucpathEmplId" }, display: "eid", queue: { order: 1,
+      from: [{ nodeId: "retention-row", fieldPath: "identity.eid" }, { nodeId: "match-outcome", fieldPath: "identity.eid" }] } },
     { key: "outcome", label: "UCPath", source: { kind: "result", fieldPath: "row.foundInUcpath" }, display: "text" },
-    { key: "action", label: "Retention action", source: { kind: "result", fieldPath: "row.action" }, display: "text" },
+    { key: "action", label: "Retention action", source: { kind: "result", fieldPath: "row.action" }, display: "text",
+      queue: { order: 2, from: [{ nodeId: "retention-row", fieldPath: "row.action" }], groupable: true } },
     { key: "pps", label: "PPS ID", source: { kind: "result", fieldPath: "row.ppsEid" }, display: "text" },
-    { key: "separation", label: "Separation date", source: { kind: "result", fieldPath: "row.separationDate" }, display: "text" },
+    { key: "separation", label: "Separation date", source: { kind: "result", fieldPath: "row.separationDate" }, display: "date",
+      queue: { order: 3, from: [{ nodeId: "retention-row", fieldPath: "row.separationDate" }] } },
   ],
   nodePurposes: I9_CHECK_NODE_PURPOSES,
   steps: author => {

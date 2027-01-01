@@ -26,7 +26,7 @@ function plainObjects(text: string): readonly PlainObject[] {
 function streamLength(head: string, objects: PdfObjects): number {
   const reference = /\/Length\s+(\d+)\s+\d+\s+R/u.exec(head);
   if (reference === null) return first(head, /\/Length\s+(\d+)/u, 'stream length');
-  return first(objects.get(Number(reference[1])), /^\s*(\d+)/u, 'stream length');
+  return first(objects.get(Number(reference[1])), /^\s{0,9}(\d{1,10})(?!\d)/u, 'stream length');
 }
 
 function streamEnd(from: number, { head, end }: PlainObject, objects: PdfObjects): number {

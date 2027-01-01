@@ -1,8 +1,10 @@
+import { commandFeedback } from "../../../../src/dashboard/app/commands/command-reply.js";
+import { ERROR_CATALOG } from "../../../../src/models/failures/error-catalog.js";
 import assert from "node:assert/strict";
 import { describe, it } from "vitest";
 import { shownRepeatWarning } from "../../../../src/dashboard/surfaces/run-start/run-dialog-state.js";
 import type { RunDialogEvent, RunDialogState } from "../../../../src/dashboard/surfaces/run-start/run-dialog-model.js";
-import { StartCommandRequestSchema } from "../../../../src/rules/commands/commands.js";
+import { CommandResultSchema, StartCommandRequestSchema } from "../../../../src/rules/commands/commands.js";
 import {
   FP, OLD, HASH, kinds, DIGEST, WORKFLOW, PLAN_A, PLAN_B, plan, REQUEST, EXPIRY_REQUEST, command, RERUN_PLAN_SOURCE,
   REPEAT, WARNING, ANSWER, applied, feedback, authorityText, at, rerunReady, shownA, startEvent, submitting, moved,
@@ -42,6 +44,16 @@ describe("planning", () => {
 });
 
 describe("start and the outcome", () => {
+  it("keeps the blocking entry when confirmation loses a race and drops the consumed plan", () => {
+    const activity = submitting({ plannedCount: 2 });
+    const reply = CommandResultSchema.parse({ state: "rejected", code: "policy-refused", activeEntry: 2,
+      commandId: activity.command.commandId, message: "Private.pdf" });
+    const result = moved(at({ stage: "Start", shown: shownA, activity }), { type: "submit-settled", request: 7,
+      view: { view: "rejected", feedback, code: "policy-refused" }, reply });
+    assert.deepEqual(result.next.problem, { activeEntry: 2 });
+    assert.equal(result.next.shown, undefined);
+  });
+
   it("start with a replaced authority sets the problem and prepares nothing", () => {
     const prepared: string[] = [];
     const result = moved(at({ stage: "Start", shown: shownA }), startEvent({}, "replaced", prepared));
@@ -143,14 +155,26 @@ describe("start and the outcome", () => {
     assert.deepEqual(result.effects, [{ kind: "request-plan", request: 7, planRequest: EXPIRY_REQUEST }]);
   });
 
-  it("another rejection or a conflict closes the dialog", () => {
+  it("another rejection or a conflict keeps the dialog open with its reason and drops the answered command", () => {
     const sent = command(PLAN_A);
     for (const view of [{ view: "rejected", feedback, code: "invalid-state" }, { view: "conflict", feedback }] as const) {
       const result = moved(at({ stage: "Start", shown: shownA, prepared: sent, activity: submitting() }), settled(view));
-      assert.equal(result.next.stage, "Input");
-      assert.equal(result.next.prepared, undefined);
-      assert.deepEqual(result.effects, [{ kind: "feedback" }, { kind: "close-dialog" }]);
+      assert.equal(result.next.stage, "Start");
+      assert.equal(result.next.problem, feedback.text);
+      assert.deepEqual(result.next.activity, { kind: "idle" });
+      assert.equal(result.next.shown, undefined, "a new Start needs a new plan");
+      assert.equal(result.next.prepared, undefined, "the refused command cannot be sent again");
+      assert.deepEqual(result.effects, [{ kind: "feedback" }]);
     }
+  });
+
+  it("gives a generic conflict one recovery instruction and clears the answered plan", () => {
+    const view = { view: "conflict", feedback: commandFeedback("COMMAND_CONFLICT") } as const;
+    const result = moved(at({ stage: "Start", shown: shownA, prepared: command(PLAN_A), activity: submitting() }), settled(view));
+    assert.equal(result.next.problem, "Refresh and review the newer change");
+    assert.equal(result.next.shown, undefined);
+    assert.equal(result.next.prepared, undefined);
+    assert.deepEqual(result.effects, [{ kind: "feedback" }]);
   });
 
   it("confirmation-required sets the problem and drops the plan and its command", () => {
@@ -196,11 +220,12 @@ describe("start and the outcome", () => {
     assert.equal(shownRepeatWarning(warned.next, FP)?.rerun.warningDigest, DIGEST);
   });
 
-  it("a failed re-plan closes with the refusal toast", () => {
+  it("a failed re-plan keeps the dialog open with its reason", () => {
     const result = moved(at({ stage: "Start", activity: { kind: "replanning", request: 7, for: FP, planRequest: EXPIRY_REQUEST } }), { type: "plan-failed", request: 7, message: "down" });
-    assert.equal(result.next.stage, "Input");
+    assert.equal(result.next.stage, "Start");
     assert.deepEqual(result.next.activity, { kind: "idle" });
-    assert.deepEqual(result.effects, [{ kind: "close-dialog" }, { kind: "refusal-toast" }]);
+    assert.equal(result.next.problem, ERROR_CATALOG.RUN_START_READINESS_UNAVAILABLE.text);
+    assert.deepEqual(result.effects, []);
   });
 });
 

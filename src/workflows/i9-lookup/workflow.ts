@@ -32,8 +32,11 @@ export const i9LookupWorkflow = defineWorkflow({
   identity: { matchKey: i9LookupMatchKey },
   presentation: { title: input => `${input.lastName}, ${input.firstName}` },
   details: [
-    { key: "signer-name", label: "Authorized Official Signer", source: { kind: "result", fieldPath: "signerName" }, display: "text" },
-    { key: "i9-status", label: "I-9 Status", source: { kind: "result", fieldPath: "i9Status" }, display: "text" },
+    { key: "signer-name", label: "Authorized Official Signer", source: { kind: "result", fieldPath: "signerName" }, display: "text",
+      queue: { order: 2, from: [{ nodeId: "lookup", fieldPath: "signerName" }] } },
+    { key: "i9-status", label: "I-9 Status", source: { kind: "result", fieldPath: "i9Status" }, display: "text",
+      queue: { order: 1, from: [{ nodeId: "lookup", fieldPath: "i9Status" }], groupable: true,
+        words: { signed: "Signed", unsigned: "Unsigned", historical: "Historical", "not-found": "Not found", "unable-to-access": "Unable to access" } } },
   ],
   scenarios: I9ReadSection2Signer.scenarios,
   nodePurposes: [

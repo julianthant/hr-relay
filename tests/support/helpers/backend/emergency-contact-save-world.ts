@@ -51,6 +51,8 @@ const desired = contactEffect(contact);
 
 type FailurePoint = "pending" | "save-before" | "save-after" | "partial" | "primary-conflict" | "unreadable" | "mismatch" | "staged-readback" | "stale-readback" | "verifier" | "prepare" | "identity" | "drift" | "capture-before" | "capture-after" | "read" | "probe" | "capture-prepare" | "staged-page-drift" | "timeout" | "lost-page" | "unknown-response" | "foreign-eid" | "foreign-name" | "identity-before-click";
 type SaveOptions = {
+  useRunClock?: boolean;
+  nextRecord?: typeof approved.record;
   contactRead?: (verdict: unknown) => unknown;
   contactCaptured?: () => void;
   sequencerAuthority?: (database: WriteSequencerAuthority) => WriteSequencerAuthority;
@@ -67,11 +69,11 @@ type SaveOptions = {
   stepOmissions?: StepOmissions;
   reference?: "missing" | "name-mismatch";
 };
-function contactState(options: SaveOptions) {
+function contactState(options: SaveOptions, now: () => string) {
   const page = UcpathContactPageSnapshotSchema.parse({ ...fixture.page, rows: options.rows ?? fixture.page.rows, totalRows: (options.rows ?? fixture.page.rows).length });
   const ports: UcpathContactPagePort[] = [], captures: UcpathContactPageSnapshot[] = [];
   let ticks = Date.parse(page.observedAt);
-  const persistence = createDeterministicContactPersistence(page, () => new Date(++ticks).toISOString());
+  const persistence = createDeterministicContactPersistence(page, options.useRunClock ? now : () => new Date(++ticks).toISOString());
   let entered = (): void => undefined, release = (): void => undefined;
   const inFlight = new Promise<void>(resolve => { entered = resolve; });
   const maySettle = new Promise<void>(resolve => { release = resolve; });
@@ -152,7 +154,10 @@ async function openMember(world: ReturnType<typeof createRunExecutorTestWorld>, 
   const entries: readonly RegisteredTaskStore[] = [...taskStoreRegistry.stores.filter(store => !["ucpath", "ocr", "workflow:emergency-contact-member"].includes(store.namespace)), browser, service, emergencyContactMemberStore];
   const tasks = entries.flatMap(store => Object.values(store.tasks));
   const stores = defineTaskStoreRegistry(entries, { scenarioIds: [...new Set(tasks.flatMap(task => task.contract.scenarios))], tasks: tasks.map(task => ({ id: task.contract.id, effect: task.contract.effect })) });
-  const state = contactState(options);
+  const state = contactState(options, () => {
+    h.authority.clock.advanceWall(1);
+    return h.authority.clock.now().toISOString();
+  });
   const { ports, captures } = state;
   const filing = await onbaseFilingFixture();
   const sessions = sessionFactoryHarness({ onbase: options.onbaseUnavailable === true ? () => { throw new Error("fixture-onbase-unavailable"); } : filing.session(() => h.authority.clock), ucpath: () => contactDriver(state, options) });
@@ -175,6 +180,7 @@ async function openMember(world: ReturnType<typeof createRunExecutorTestWorld>, 
 
 function memberExecution({ h, stores, state, filing }: Awaited<ReturnType<typeof openMember>>, options: SaveOptions) {
   const { database, clock, path } = h.authority;
+  const recordFor = (recordId: typeof approved.record.recordId) => options.nextRecord?.recordId === recordId ? options.nextRecord : { ...approved.record, recordId };
   const workbooks = createWorkbookLibraryService({ repository: database.authority.workbooks, clock, sync: unexpectedWorkbookSync });
   const runWorkbooks = createRunWorkbookService({ database, clock });
   const reference = options.reference === undefined ? undefined : workbooks.create({ name: "Badge list", themes: [], hasFormulas: false, sheets: [{
@@ -203,7 +209,7 @@ function memberExecution({ h, stores, state, filing }: Awaited<ReturnType<typeof
           state.providerCalls++;
           const request = schemaBoundValueSchema(OcrApprovalReadRequestSchema, deriveSchemaHash(OcrApprovalReadRequestSchema, "output")).parse(_request.payload).value;
           assert.equal(request.kind, "record");
-          const record = { ...approved.record, recordId: request.kind === "record" ? request.recordId : approved.record.recordId };
+          const record = recordFor(request.recordId);
           return { response: { state: "produced", value: { schemaHash: deriveSchemaHash(OcrApprovalReadResultSchema, "output"), value: { state: "record", record } } },
             evidence: { summary: "Synthetic isolated approved member", capturedAt: IsoInstantSchema.parse(clock.now().toISOString()), providerRequestId: options.requestId } };
         } },

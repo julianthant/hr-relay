@@ -22,7 +22,7 @@ export function runTarget(runId: string): TargetReference {
   return { family: "run", runId };
 }
 
-export function requireApplied(outcome: { state: string }, what: string): void {
+function requireApplied(outcome: { state: string }, what: string): void {
   if (outcome.state !== "applied") {
     throw new Error(`${what} unexpectedly reported ${outcome.state} inside an exclusive authority transaction`);
   }
@@ -78,7 +78,7 @@ export interface FanOutEnvelope {
   readonly session: Readonly<{ sessionId: string; origin: RunSessionOrigin }>;
 }
 
-export type FanOutRefusal = (message: string, refusal?: RunRecordRefusal) => never;
+export type FanOutRefusal = (message: string, refusal?: RunRecordRefusal, activeEntry?: number) => never;
 
 interface FanOutContext {
   repositories: AuthorityRepositories;
@@ -92,14 +92,11 @@ interface FanOutContext {
   versionChanges: VersionChange[];
 }
 
-function supersedeActive({ repositories, lifecycle, refuse, descriptor, envelope, now, origin, affectedTargets, versionChanges }: FanOutContext,
-  entry: PlannedRunInsert) {
+function supersedeActive({ repositories, lifecycle, refuse, descriptor, envelope, now, affectedTargets, versionChanges }: FanOutContext,
+  entry: PlannedRunInsert, ordinal: number) {
   const active = activeRunsForItem(repositories, envelope.workflow, entry.itemId);
   if (descriptor.enqueue === "reject-active" && active.length > 0) {
-    refuse(
-      `${envelope.workflow} item ${entry.itemId} (${entry.matchKey}) already has an active run `
-      + `(${active[0].envelope.traceId}); nothing from ${origin} was started`,
-    );
+    refuse(`Entry ${ordinal} is already running, so nothing started`, undefined, ordinal);
   }
   if (descriptor.enqueue !== "supersede-active") return;
   for (const activeRun of active) {
@@ -194,8 +191,8 @@ export function fanOutQueuedRuns(
     );
   }
   const context = { repositories, lifecycle, refuse, descriptor, envelope, now, origin, affectedTargets, versionChanges };
-  for (const entry of planned) {
-    supersedeActive(context, entry);
+  for (const [index, entry] of planned.entries()) {
+    supersedeActive(context, entry, index + 1);
     enqueueMember(context, entry, runs, runtimeConfig);
   }
   return Object.freeze({ affectedTargets, versionChanges, runs });

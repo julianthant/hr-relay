@@ -4,7 +4,7 @@ import type { AuthorityRepositories, RunRepository } from "../authority-reposito
 import type { AuthorityConnection } from "../authority-repositories/connection.js";
 import { bindNativeOperations } from "../authority-repositories/native-operations.js";
 import { createEvidenceReceiptRepositories } from "../authority-repositories/evidence-receipts.js";
-import { assertCommandIdentity, createBulkReservationReads, createCommandJournalRepositories } from "../authority-repositories/command-journal.js";
+import { assertCommandIdentity, createBulkReservationReads, createCommandJournalRepositories, listStarts } from "../authority-repositories/command-journal.js";
 import { createLifecycleJournalRepository } from "../authority-repositories/lifecycle-journal.js";
 import { createRunOutcomeRepositories } from "../authority-repositories/run-outcome-records.js";
 import { createRunQueryRepository } from "../authority-repositories/run-queries.js";
@@ -64,7 +64,7 @@ export function buildAuthorityRepositories(connection: AuthorityConnection,
     assistantRunWatches: assistant.runWatches(),
     workbooks: native.workbooks(),
     timelineEvents: native.timeline(),
-    ...createRunOutcomeRepositories(connection),
+    ...createRunOutcomeRepositories(connection, ids => listStarts(connection, "refused", ids).length > 0),
     ...createEvidenceReceiptRepositories(connection),
     runs: buildRunRepository(connection),
     diagnosticBundles: createDiagnosticBundleRepository(connection),

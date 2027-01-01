@@ -1,3 +1,4 @@
+import { createStartCommandResultQuery } from '../../../runs/queries/start-command-result.js';
 import { AssistantAuthorizationError, createAssistantSessionAuthorization } from '../../../assistant/authorization.js';
 import { createAssistantChangeFeed, reportChainChanges, reportHistoryChanges } from '../../../assistant/change-feed.js';
 import type { AssistantPlugin } from '../../../assistant/plugins/plugin.js';
@@ -91,6 +92,7 @@ function proposalPorts(options: AssistantOptions) {
 function composeProposals(options: AssistantOptions, common: ReturnType<typeof proposalPorts>) {
   const { database, service } = options, store = database.authority.assistantProposals;
   return createAssistantTypedProposals({ ...common, store, chainAnswerTurn: store.answerTurn, chainStore: options.chainStore,
+    readStart: createStartCommandResultQuery(database, options.starts.descriptors, () => undefined),
     chainHistory: database.authority.assistantHistory,
     saveDecision: (runId, checkId) => database.withAuthorityReadSnapshot(() => {
       service.owner();

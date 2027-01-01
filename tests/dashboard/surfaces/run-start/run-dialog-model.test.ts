@@ -268,7 +268,7 @@ describe("useRunDialogMachine", () => {
         },
         feedback: settled => calls.push(`feedback ${settled.kind}`),
         applied: (workflowId, count) => calls.push(`applied ${workflowId} ${String(count)}`),
-        closeDialog: () => calls.push("close"), refusalToast: () => calls.push("toast"),
+        closeDialog: () => calls.push("close"),
         autoStart: () => { const result = send?.(startEvent()); calls.push(`auto-start ${result !== undefined && "refused" in result ? result.refused : "sent"}`); },
       };
       const machine = useRunDialogMachine({ stage, setStage, fingerprint: FP, effects });

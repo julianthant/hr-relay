@@ -135,7 +135,7 @@ function StepListRow({ row, scope }: { row: StepRow; scope: StepsScope }) {
 }
 
 export function RunStartSteps(props: Omit<StepsScope, "stepLabels" | "forcedByChild"> & { stepLabel: (key: string) => string }) {
-  const { view, isRerun, stepLabel } = props;
+  const { view, stepLabel } = props;
   const { rows, selectedStepKeys, manualRows, snapshot, stepsFailure } = view;
   const stepLabels = (keys: readonly string[]): string => keys.map(key => rows.find(row => row.stepKey === key)?.label ?? stepLabel(key)).join(", ");
   const children = childStepViews(rows);
@@ -145,7 +145,6 @@ export function RunStartSteps(props: Omit<StepsScope, "stepLabels" | "forcedByCh
     <section aria-labelledby="run-start-steps" className="launch-section">
       <div className="launch-section-head">
         <div><h4 id="run-start-steps">Steps</h4><span>{includedRowCount(rows, selectedStepKeys, manualRows, snapshot)} of {rows.length} included</span></div>
-        <p>{isRerun ? "Status is from the earlier run." : "Turn off steps done by hand."}</p>
       </div>
       <RunList label="Steps">
         {rows.map(row => <StepListRow key={row.key} row={row} scope={scope} />)}

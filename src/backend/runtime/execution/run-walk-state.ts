@@ -1,4 +1,6 @@
 import { deliverSettlementDiagnostic } from "./settlement-diagnostics.js";
+import { isUnreadableSave } from "./run-execution-write.js";
+import { isStoredRecordIntegrityFailure } from "../../storage/sqlite/authority-errors.js";
 import { AuthenticatedRunContinuation } from "../../storage/sqlite/run-continuation-delegation.js";
 import { timelineCheckpointReference } from "../../../models/events/timeline.js";
 import { localDatePart } from "../../../rules/time/clock.js";
@@ -46,6 +48,19 @@ function branchState(context: RunExecutionContext, state: RunExecutionState) {
   return { markUnavailable, branchExcluded, excludedByBranch };
 }
 
+function failureWrites({ deps, getRun }: RunExecutionContext, error: unknown) {
+  return deps.authority.withAuthorityTransaction?.(repositories => {
+    const envelope = getRun().envelope;
+    const continuation = AuthenticatedRunContinuation.authenticate(repositories, envelope);
+    try {
+      return continuation.writeRunIds().flatMap(id => repositories.writeIntents.listByRun(id));
+    } catch (failure) {
+      if (envelope.continuation !== undefined && isUnreadableSave(error) && isStoredRecordIntegrityFailure(failure)) return "unknown" as const;
+      throw failure;
+    }
+  }) ?? [];
+}
+
 function failureHandling(context: RunExecutionContext) {
   const { deps, clock, envelope, runId, instant, getRun, input, pauseAtBoundary, runSpanIdentity, drainBrowserActions, terminalizeAsFailure } = context;
   const failNode = (
@@ -61,8 +76,7 @@ function failureHandling(context: RunExecutionContext) {
     error,
     secondaryCauses,
     occurredAt: instant(),
-    writes: deps.authority.withAuthorityTransaction?.(repositories => AuthenticatedRunContinuation.authenticate(repositories, getRun().envelope)
-      .writeRunIds().flatMap(id => repositories.writeIntents.listByRun(id))) ?? [],
+    writes: failureWrites(context, error),
   }));
 
   const abortReason = (fallback: string): RunAbandonedError => new RunAbandonedError(
@@ -88,7 +102,7 @@ function failureHandling(context: RunExecutionContext) {
 }
 
 function stepRecording(context: RunExecutionContext, state: RunExecutionState) {
-  const { deps, claim, descriptor, envelope, runId, instant, recordSteps, runSpanIdentity, emit } = context;
+  const { deps, claim, descriptor, envelope, runId, instant, recordSteps, finishWithRecord, runSpanIdentity, emit } = context;
   const { skippedReasons, dryRunSteps } = state;
   const recordCheckpointReplay = (nodeId: string, record: RunCheckpointRecord): void => {
     const now = deps.clock.now();
@@ -115,8 +129,8 @@ function stepRecording(context: RunExecutionContext, state: RunExecutionState) {
       if (deps.authority.withAuthorityTransaction === undefined) throw new Error("checkpoint-completion-transaction-unavailable");
       deps.authority.withAuthorityTransaction(repositories => {
         repositories.runCheckpoints.insert(checkpoint);
-        repositories.runStateFacts.step(runId, claim, started);
-        repositories.runStateFacts.step(runId, claim, finished);
+        recordSteps(started);
+        finishWithRecord(checkpoint, () => recordSteps(finished));
       });
     }
     deliverSettlementDiagnostic(() => emit({ t: "span.started", kind: "task", ts: at,

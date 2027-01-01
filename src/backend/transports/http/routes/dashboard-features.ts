@@ -9,7 +9,6 @@ import { registerStorageRoutes } from "./storage.js";
 import { registerExplorerRoutes } from "./explorer.js";
 import { registerActivityRoutes } from "./activity.js";
 import { registerQueueRoutes } from "./queue.js";
-import { registerIntakeRoutes } from "./intake.js";
 import { registerOcrRoutes } from "./ocr.js";
 import { registerCommandResultReads, registerCommandsRoutes } from "./commands.js";
 import { resolveGateArmAnswer, resolveIdentityGateAnswer, resolveSavedWriteAnswer } from "../../../runs/queries/run-detail.js";
@@ -35,12 +34,11 @@ export function registerDashboardFeatures(app: DashboardApp, deps: DashboardAppD
   registerActivityRoutes(app, { activityPopulation: deps.activityPopulation, activity: deps.activity ?? { read: () => { throw new Error("activity-service-not-configured"); } } });
   registerQueueRoutes(app, { startPlans: deps.startPlans, queue: { day: (day, request) => deps.projection.servedDashboardDay(day, {
     signal: request.signal, ...(request.tab === undefined ? {} : { slot: { subscriberId: request.tab, slot: "queue-day" } }) }) } });
-  registerIntakeRoutes(app, deps);
   registerOcrRoutes(app, deps);
   registerWorkbookRoutes(app, deps);
   registerCommandsRoutes(app, { clock: deps.bootstrap.clock, commands: deps.commands, resolveWriteCommand: deps.resolveWriteCommand, commandJournal: deps.commandJournal,
     bulkCommandAcceptances: deps.bulkCommandAcceptances, protectedCommandAcceptedAt: deps.protectedCommandAcceptedAt,
-    intake: deps.intake, resolveIdentityGateAnswer: (answer, journaled) => resolveIdentityGateAnswer(deps.runDetail, answer, journaled),
+    resolveIdentityGateAnswer: (answer, journaled) => resolveIdentityGateAnswer(deps.runDetail, answer, journaled),
     resolveGateArmAnswer: (answer, journaled) => resolveGateArmAnswer(deps.runDetail, answer, journaled),
     resolveSavedWriteAnswer: (answer, journaled) => resolveSavedWriteAnswer(deps.runDetail, answer, journaled),
     ...(deps.refuseSampleCommand === undefined ? {} : { refuseSampleCommand: deps.refuseSampleCommand }) });

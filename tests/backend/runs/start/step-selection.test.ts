@@ -359,6 +359,7 @@ describe("authored start selection admission", () => {
 describe("served start rows", () => {
   const SERVED_ROWS: Readonly<Record<string, readonly (readonly [string, string, string | null])[]>> = {
     "person-lookup": [["searching", "switch", null], ["cross-verify", "switch", null], ["active-status", "switch", null], ["crm-dates", "switch", null]],
+    "process-eid": [["roster", "locked", null]],
     separations: [["kuali-extraction", "switch", null], ["identity-check", "switch", null], ["kronos-timecard", "switch", null], ["identity-review", "switch", null],
       ["pending-termination", "switch", null], ["submit-termination", "switch", null], ["kuali-finalization", "switch", null]],
     onboarding: [["crm-data", "switch", null], ["ucpath-search", "switch", null], ["i9-search", "switch", null], ["hire-review", "switch", null],
@@ -371,6 +372,9 @@ describe("served start rows", () => {
     "emergency-contact": [["ocr-source-pages", "switch", null], ["read-emergency-contact", "switch", null], ["ocr-group-records", "switch", null],
       ["match-extracted-people", "switch", null], ["ocr-signer-lookups", "switch", null], ["review-extracted-records", "switch", null],
       ["read-existing-contacts", "switch", null], ["fill-emergency-contact", "switch", null], ["file-to-onbase", "switch", null]],
+    "oath-upload": [["ocr-source-pages", "switch", null], ["read-oaths", "switch", null], ["ocr-group-records", "switch", null],
+      ["match-extracted-people", "switch", null], ["ocr-signer-lookups", "switch", null], ["review-extracted-records", "switch", null],
+      ["check-signers", "locked", "approval"], ["save-oath-dates", "locked", "form-action"], ["file-inquiry", "locked", "form-action"]],
     "ucpath-transaction-lookup": [["search", "locked", null]],
     "oath-signature": [["reference-check", "switch", null], ["crm-witness", "locked", null], ["employment", "locked", null], ["signature-save", "switch", null]],
     "onbase-lookup": [["reference-check", "locked", "approval"], ["lookup", "locked", null]],

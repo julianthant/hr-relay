@@ -1,5 +1,5 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { useToasts } from "../../ds/primitives/toast-model.js";
+import { useCallback, useContext, useEffect, useMemo, useRef, useState } from "react";
+import { ToastContext, toastSentence, type ToastContextValue } from "../../ds/primitives/toast-model.js";
 import type { WorkflowCatalogEntry } from "../workflows/workflow-catalog-model.js";
 import { requestAdd, requestControl } from "./session-preview-actions.js";
 import type { SessionPreviewCommandPort, SessionPreviewOperation, SessionPreviewRequest, SessionPreviewResult } from "./session-preview-contract.js";
@@ -42,13 +42,27 @@ function useScopeEpoch(scope: object) {
   return { epoch, scopeChanged };
 }
 
+function showAddFeedback(toast: ToastContextValue["toast"], operation: SessionPreviewOperation) {
+  if (operation.state === "confirmed") toast({ tone: "success", title: operation.message });
+  if (operation.state === "refused") toast({ tone: "danger", duration: 6000,
+    title: operation.code === "COMMAND_REFUSED" ? "Could not add workers" : toastSentence(operation.message, "Could not add workers") });
+}
+
 function useOperationStore(port: SessionPreviewCommandPort, scopeChanged: boolean) {
+  const toast = useContext(ToastContext)?.toast;
+  const latestToast = useRef(toast);
+  latestToast.current = toast;
   const [operations, setOperations] = useState<Operations>(() => Object.fromEntries((port.retained?.() ?? []).map(operation => [operation.request.target, operation])));
   const operationsRef = useRef<Record<string, SessionPreviewOperation>>(operations);
   if (scopeChanged && Object.keys(operationsRef.current).length > 0) { operationsRef.current = {}; setOperations(operationsRef.current); }
   const retain = useCallback((operation: SessionPreviewOperation) => {
-    operationsRef.current = { ...operationsRef.current, [operation.request.target]: operation };
+    const { request } = operation;
+    const previous = operationsRef.current[request.target];
+    operationsRef.current = { ...operationsRef.current, [request.target]: operation };
     setOperations(operationsRef.current);
+    if (request.action === "add" && previous?.state === "pending" && previous.request.id === request.id && latestToast.current) {
+      showAddFeedback(latestToast.current, operation);
+    }
   }, []);
   const drop = useCallback((request: SessionPreviewRequest) => {
     if (operationsRef.current[request.target]?.request.id !== request.id) return;
@@ -88,12 +102,4 @@ export function useSessionPreviewCommands(initial: SessionsViewState, catalog: r
     control: (target: string, action: SessionControl) => requestControl(data, perform, target, action),
     add: (workflow: string, count: number) => requestAdd({ data, catalog, operationsRef, ordinal, perform }, workflow, count),
   };
-}
-
-export function useSessionAddFeedback(operation?: SessionPreviewOperation) {
-  const { toast } = useToasts();
-  useEffect(() => {
-    if (operation?.state === "confirmed") toast({ tone: "success", title: operation.message });
-    if (operation?.state === "refused") toast({ tone: "danger", title: "Could not add workers", description: operation.message, duration: 6000 });
-  }, [operation, toast]);
 }

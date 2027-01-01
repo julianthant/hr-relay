@@ -8,7 +8,6 @@ import type { NotificationWire } from "../../../../models/dashboard/notification
 import type { SettingsRouteDeps } from "./settings-types.js";
 import type { StorageRouteDeps } from "./storage-types.js";
 import type { ExplorerRouteDeps } from "./explorer-types.js";
-import type { IntakeRouteDeps } from "./intake-types.js";
 import type { CommandsRouteDeps } from "./commands-types.js";
 import type { RunDetailRouteDeps } from "./run-detail-types.js";
 import type { composeDataQueries } from "../../../app/composition/dashboard/data.js";
@@ -24,18 +23,16 @@ import type { RequestIdentityCheckpoint } from "../request-identity.js";
 import type { OcrRouteDeps } from "./ocr.js";
 
 export interface DashboardAppDeps extends
-  OcrRouteDeps, ChatGptAccountRouteDeps, WorkbooksRouteDeps, TrustRouteDeps, ShellRouteDeps, SettingsRouteDeps, StorageRouteDeps, ExplorerRouteDeps, IntakeRouteDeps, RunDetailRouteDeps,
+  OcrRouteDeps, ChatGptAccountRouteDeps, WorkbooksRouteDeps, TrustRouteDeps, ShellRouteDeps, SettingsRouteDeps, StorageRouteDeps, ExplorerRouteDeps, RunDetailRouteDeps,
   Pick<CommandsRouteDeps, "workerCommandResult" | "resumeCommandResult" | "startCommandResult" | "resolveWriteCommand" | "refuseSampleCommand"> {
   readonly debugReportRunReader?: Pick<RunRecordService, "read">;
   readonly notifications?: {
     withSnapshot?(actor: string, respond: PositionedRead<readonly NotificationWire[]>): Response;
-    collection?(actor: string, operation: import("../../../../models/notifications/notifications.js").NotificationCollectionOperation): import("../../../../models/notifications/notifications.js").NotificationCollectionTarget;
     snapshot(actor: string): readonly NotificationWire[];
     target: ReturnType<typeof import("../../../runs/queries/notifications.js").createNotificationTargetQuery>;
     status(): import("../../../runs/notifications/observation.js").NotificationObservationStatus;
     lane?: Readonly<{
       list(actor: string, signal?: AbortSignal): Promise<string>;
-      collection(actor: string, operation: import("../../../../models/notifications/notifications.js").NotificationCollectionOperation): Promise<string>;
       target(id: string, actor: string): Promise<string>;
     }>;
   };

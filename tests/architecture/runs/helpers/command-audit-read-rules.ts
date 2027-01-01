@@ -3,8 +3,9 @@ import { DELEGATION_AUDIT_READS, refusalPredicates, type DelegationAuditRead } f
 import { admitsCanonicalCommandScope, type readCommandScopeSources } from "./control-command-single-path-scope.js";
 import { compactSource, importsName, isProofExpression, nearestSourceNode, sourceNodes } from "./control-command-source-nodes.js";
 
-export const RECEIPT_QUERIES: readonly string[] = ["src/backend/runs/queries/intake-command-result.ts", "src/backend/runs/queries/resume-command-result.ts", "src/backend/runs/queries/start-command-result.ts", "src/backend/runs/queries/worker-command-result.ts"];
-function withoutIntakeCommandReceiptRead(content: string): string {
+export const RECEIPT_QUERIES: readonly string[] = [
+  "src/backend/runs/queries/resume-command-result.ts", "src/backend/runs/queries/start-command-result.ts", "src/backend/runs/queries/worker-command-result.ts"];
+function withoutCommandReceiptRead(content: string): string {
   const source = ts.createSourceFile("candidate.ts", content, ts.ScriptTarget.Latest, true);
   const auditUses: ts.PropertyAccessExpression[] = [];
   let admitted: ts.PropertyAccessExpression | undefined;
@@ -169,6 +170,6 @@ function withoutDelegationAuditReads(content: string, path: string, commandSourc
 
 export function withoutCommandAuditReads(content: string, path: string, commandSources: ReturnType<typeof readCommandScopeSources>): string {
   return RECEIPT_QUERIES.includes(path)
-    ? withoutIntakeCommandReceiptRead(content)
+    ? withoutCommandReceiptRead(content)
     : withoutDelegationAuditReads(content, path, commandSources);
 }

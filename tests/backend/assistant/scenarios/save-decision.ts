@@ -174,7 +174,7 @@ async function assertAnswer(decision: Decision) {
 }
 
 function refusalText(scenario: Scenario) {
-  if (scenario === "unbound") return "I can’t prove which UCPath transaction belongs to this decision.";
+  if (scenario === "unbound") return "I cannot prove which UCPath transaction belongs to this decision.";
   if (scenario === "no-proof" || scenario === "failed-check") return "I don’t have a finished check that proves this record saved in UCPath.";
   if (scenario === "conflicting-proof" || scenario === "Error" || scenario === "Pushed Back" || scenario === "wrong-person")
     return "The UCPath check conflicts with the waiting record. I left the decision unanswered.";

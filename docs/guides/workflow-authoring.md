@@ -110,7 +110,9 @@ For a new operator workflow:
    the proof takes different inputs. Reference typed build results directly, never search the
    parent graph by group key or entry id. Declare proof result dependencies in the step module.
    Add `records` when Records should name the person, as in [Records declaration](#records-declaration).
-3. Add one line to `src/workflows/registry.ts`: put operator-started registrations in `PUBLIC_WORKFLOWS` in Run picker order. Use `ASSISTANT_ONLY_WORKFLOWS` with `surfaces.inputRun.assistantOnly: true` for Assistant-only entries and `CHILD_ONLY_WORKFLOWS` for workflows admitted through delegation. `src/backend/app/registries/workflow-registry.ts` composes each entry
+3. In `src/workflows/registry.ts`, put operator-started registrations in `PUBLIC_WORKFLOWS` in Run picker order.
+   Use `ASSISTANT_ONLY_WORKFLOWS` with `surfaces.inputRun.assistantOnly: true` for Assistant-only entries.
+   Put delegated workflows in `CHILD_ONLY_WORKFLOWS` in `src/workflows/child-registry.ts`. `src/backend/app/registries/workflow-registry.ts` composes each entry
    against the task-store inventory; a store or contract that does not bind fails at startup.
 4. Add the workflow's failure codes to `src/models/failures/error-catalog.ts`.
 5. Record copied source provenance, acceptance evidence and unfinished checks in the brief's
@@ -154,7 +156,7 @@ Harnesses derived from the step definitions in `index.ts` enter `STEP_PROOF_MODU
 They do not enter the operator tuple or picker.
 A group without a harness needs no step folder.
 
-List delegated-only workflows in `CHILD_ONLY_WORKFLOWS` in `src/workflows/registry.ts`, outside
+List delegated-only workflows in `CHILD_ONLY_WORKFLOWS` in `src/workflows/child-registry.ts`, outside
 `PUBLIC_WORKFLOWS`. Give them no start surface.
 The registry resolves a child only for a parent that declares its delegation edge. A child may
 remain registered without a parent; I-9 Lookup uses this shape.
@@ -181,8 +183,22 @@ timeline group a `description` and `operatorFields` with fictional examples, and
   `composition` or `chunk-harness`. A harness names its composition and timeline step.
 - Use shared models for parsing, details, identity, presentation and capabilities; examples must
   parse. Scenario IDs are contract metadata, not execution evidence.
-- For spreadsheet intake, use `defineIntakeProjection` with canonical fields from
-  `src/models/fields/registry.ts`; reuse their schema objects.
+- Explorer displays optional `intake` projection metadata. Use `defineIntakeProjection` with the
+  canonical schema objects from `src/models/fields/registry.ts`. A projection does not enable
+  a start option. Declare saved row inputs through the workflow's start surface.
+
+Choose up to three [Queue facts](../reference/workflow-model.md) in `details`. Add
+`queue: { order: 1 }` to the first answer an operator needs, then use 2 and 3. Reuse the field's
+label. Leave `queue` off names, internal codes, failure messages and values that repeat the status
+or outcome badge. Leave it off a batch with no shared result.
+
+A fact comes from a finished task. When the detail reads the terminal result, list the task fields
+that prove it in `from`, final answer first. The first listed step that returned the field decides,
+and an explicit null leaves the fact out. For an employee ID, use `label: "EID"` and
+`display: "eid"`, and list only a unique match or a verified read. Never list a value that only repeats what
+the operator typed; add `provenWhen` when the same field can hold either. For a list of confirmed people, add `only` to read the one entry. Use `words` to turn a stored code
+into operator text; a code without words is left out. Set `groupable: true` when many people share
+the value, such as a department. Never group by an employee ID, a name or a date.
 
 ### 4.2 Entries and binds
 

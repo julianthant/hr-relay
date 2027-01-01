@@ -1,26 +1,24 @@
 import { assertRowSelection } from "../workflow-kit/validation/row-selection.js";
 import { bindWorkflowDelegationTargets, descriptorRuntimeNodes, type AnyWorkflowDescriptor } from "../workflow-kit/workflow.js";
+import { CHILD_ONLY_WORKFLOWS } from "./child-registry.js";
 import { registration as crmDocDownload } from "./crm-doc-download/index.js";
 import { registration as emergencyContact } from "./emergency-contact/index.js";
-import { registration as emergencyContactMember } from "./emergency-contact-member/index.js";
-import { registration as i9Check } from "./i9-check/index.js";
 import { registration as i9CheckStart } from "./i9-check-start/index.js";
-import { registration as i9Lookup } from "./i9-lookup/index.js";
-import { registration as ocr } from "./ocr/index.js";
-import { registration as ocrPage } from "./ocr-page/index.js";
 import { registration as onbaseLookup } from "./onbase-lookup/index.js";
-import { registration as onbase } from "./onbase/index.js";
 import { registration as onboarding } from "./onboarding/index.js";
+import { registration as processEid } from "./process-eid/index.js";
 import { registration as personLookup } from "./person-lookup/index.js";
 import { registration as separations } from "./separations/index.js";
 import { registration as ucpathCheck } from "./ucpath-check/index.js";
 import { registration as ucpathTransactionLookup } from "./ucpath-transaction-lookup/index.js";
 import { registration as workStudy } from "./work-study/index.js";
 import { registration as oathSignature } from "./oath-signature/index.js";
+import { registration as oathUpload } from "./oath-upload/index.js";
 
 export const PUBLIC_WORKFLOWS = Object.freeze([
   personLookup,
   ucpathTransactionLookup,
+  processEid,
   separations,
   onboarding,
   workStudy,
@@ -28,19 +26,13 @@ export const PUBLIC_WORKFLOWS = Object.freeze([
   crmDocDownload,
   emergencyContact,
   oathSignature,
+  oathUpload,
   onbaseLookup,
 ] as const);
 
 export const ASSISTANT_ONLY_WORKFLOWS = Object.freeze([ucpathCheck] as const);
 
-export const CHILD_ONLY_WORKFLOWS = Object.freeze([
-  emergencyContactMember,
-  i9Check,
-  i9Lookup,
-  ocr,
-  ocrPage,
-  onbase,
-] as const);
+export { CHILD_ONLY_WORKFLOWS };
 
 export const WORKFLOW_REGISTRATIONS = Object.freeze([...PUBLIC_WORKFLOWS, ...ASSISTANT_ONLY_WORKFLOWS, ...CHILD_ONLY_WORKFLOWS]);
 

@@ -6,6 +6,7 @@ import type { useToasts } from "../ds/primitives/toast-model.js";
 import type { PersonPreferencesOwner } from "../state/person-preferences-model.js";
 import type { RunStartWorkflow } from "../surfaces/run-start/run-start.js";
 import type { AccountPage } from "../surfaces/settings/account/account-settings.js";
+import type { AccountDeletionControl } from "../surfaces/settings/general/delete-account-model.js";
 import type { DashboardAuthority } from "./dashboard-app-model.js";
 import type { NativeRouteHistory, PopstateRouteHandler } from "./navigation/route-history-model.js";
 import type { AppRouteState } from "./navigation/url-state.js";
@@ -27,7 +28,7 @@ export interface WorkspaceNavigationInput {
 export interface WorkspaceInput {
   readonly profile: Readonly<{
     target?: DashboardAuthority["profileTarget"];
-    deleteAccount?: ReactNode;
+    deleteAccount?: AccountDeletionControl | undefined;
     deletionNotice?: ReactNode;
     accountPage?: AccountPage;
     duoSetup?: ReactNode;

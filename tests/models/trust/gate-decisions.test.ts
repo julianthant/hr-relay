@@ -1,8 +1,15 @@
 import assert from "node:assert/strict";
 import { describe, it } from "vitest";
-import { GateDecisionArmSchema, GATE_DECISIONS, GateDecisionDeclarationSchema, gateDecisionFor } from "../../../src/models/trust/gate-decisions.js";
+import { DecisionEvidenceSchema } from "../../../src/models/trust/evidence.js";
+import { GateDecisionOutcomeSchema, GateDecisionArmSchema, GATE_DECISIONS, GateDecisionDeclarationSchema, gateDecisionFor } from "../../../src/models/trust/gate-decisions.js";
 
 describe("gate resolution declarations", () => {
+  it("shares the exact gate outcomes with decision receipts and refuses unknown outcomes", () => {
+    assert.ok(DecisionEvidenceSchema.shape.outcome === GateDecisionOutcomeSchema);
+    assert.deepEqual(GateDecisionOutcomeSchema.options, ["taken", "not-taken", "blocked", "approved", "rejected"]);
+    assert.equal(DecisionEvidenceSchema.shape.outcome.safeParse("unknown").success, false);
+  });
+
   it("declares the private workbook source and exact pending input binding for every roster proof", () => {
     for (const declaration of GATE_DECISIONS.filter(value => value.gateId === "roster-choice")) {
       assert.deepEqual(declaration.resolution, { source: "workbook-reference", boundInputPath: "roster.binding.referenceDigest",

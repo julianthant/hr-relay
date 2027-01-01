@@ -2,8 +2,8 @@ import assert from "node:assert/strict";
 import { chmodSync, mkdirSync, readFileSync } from "node:fs";
 import { randomUUID } from "node:crypto";
 import { dirname, join } from "node:path";
-import { DatabaseSync } from "node:sqlite";
-import { it } from "vitest";
+import { DatabaseSync, StatementSync } from "node:sqlite";
+import { it, vi } from "vitest";
 import { createDebugEventWriter } from "../../../../src/backend/logs/debug-events.js";
 import { LogMutationSchema, type LogMutation } from "../../../../src/backend/storage/events/log-mutations.js";
 import { startLogWriter } from "../../../../src/backend/storage/events/log-writer.js";
@@ -150,6 +150,7 @@ it("keeps a mirrored native note searchable on first startup after the stopped a
       const reader = openTimelineLogReader(fixture.root, binding, 250);
       try {
         assert.deepEqual(reader.searchStepNotes("cutover").map(row => row.eventId), [eventId]);
+        assert.ok(reader.searchStepNotes("cutover").every(row => row.cursor > addedNote.cursor));
         assert.deepEqual(reader.searchStepNotes("imported").map(row => row.eventId).sort(), [archivedNote.eventId, addedNote.eventId].sort());
       } finally { reader.close(); }
     } finally { await writer.close(); }
@@ -266,6 +267,35 @@ it("hands log rows only to the log files, which assign their cursors and prune t
         logs.apply(published);
         assert.deepEqual(reader.page({ after: since }).map(record => record.payload.kind === "note" ? record.payload.note.message : undefined),
           ["Later worker publication"]);
+        using rows = vi.spyOn(StatementSync.prototype, "all");
+        assert.deepEqual(reader.searchStepNotes("V").map(row => row.cursor), [1]);
+        assert.equal(rows.mock.results.flatMap(result => result.type === "return" ? result.value : []).length, 1);
+        published.length = 0;
+        ["Éclair", "Unrelated", "École"].forEach(message => {
+          note.emitNote({ workflow: "person-lookup", address: { workerId: "person-lookup-worker-1", spanPath: "worker" }, level: "step", message });
+        });
+        logs.apply(published);
+        rows.mockClear();
+        const short = reader.searchStepNotes(" ÉC ");
+        assert.deepEqual(short.map(row => row.cursor), [4, 6]);
+        assert.equal(rows.mock.results.flatMap(result => result.type === "return" ? result.value : []).length, 2);
+        assert.deepEqual(reader.searchStepNotes("%"), []);
+        assert.throws(() => reader.searchStepNotes("a".repeat(257)));
+        published.length = 0;
+        const append = (message: string) => note.emitNote({
+          workflow: "person-lookup", address: { workerId: "person-lookup-worker-1", spanPath: "worker" }, level: "step", message,
+        });
+        assert.throws(() => append(""), /message/u);
+        append("50%");
+        append("step_name");
+        append("prefix\0QZ");
+        logs.apply(published);
+        using raw = new DatabaseSync(join(stateRoot, "timeline.db"));
+        const empty = raw.prepare("UPDATE timeline_events SET payload_json=json_set(payload_json,'$.payload.note.message','') WHERE cursor=5");
+        assert.equal(empty.run().changes, 1);
+        assert.deepEqual(reader.searchStepNotes("%").map(row => row.cursor), [7]);
+        assert.deepEqual(reader.searchStepNotes("_").map(row => row.cursor), [8]);
+        assert.deepEqual(reader.searchStepNotes("qz").map(row => row.cursor), [9]);
       } finally { reader.close(); }
       published.length = 0;
       repository.pruneLogs({ timelineBefore: "2099-01-01", debugBefore: "2099-01-01" });
@@ -273,6 +303,31 @@ it("hands log rows only to the log files, which assign their cursors and prune t
       logs.apply(published);
       assert.equal(timeline.prepare("SELECT rowid FROM timeline_notes_fts").all().length, 0);
       assert.equal(dashboard.prepare("SELECT id FROM debug_events").all().length, 0);
+    } finally { logs.close(); }
+  } finally { await dispose(); }
+});
+
+it("keeps only the pinned unscoped debug event unchanged after a combined prune", async () => {
+  const { database, clock, path, stateRoot, dispose } = await openAuthorityHarness();
+  try {
+    const pending: LogMutation[] = [];
+    database.bindLogPublisher(mutation => { pending.push(mutation); });
+    const writer = createDebugEventWriter({ repository: database.authority.timelineEvents, clock, build: "test" });
+    for (const pinned of [true, false]) {
+      assert.equal(writer.emit({ category: "worker", phase: "failed", correlationId: randomUUID(), pinned }).state, "queued");
+    }
+    const logs = openLogDatabases(path, stateRoot);
+    try {
+      logs.apply(pending);
+      using debug = new DatabaseSync(join(stateRoot, "dashboard.db"), { readOnly: true });
+      const rows = () => debug.prepare("SELECT id,pinned,payload_json FROM debug_events ORDER BY cursor").all();
+      const beforePrune = rows();
+      assert.deepEqual(beforePrune.map(row => row.pinned), [1, 0]);
+      const meta = database.getMeta();
+      const prune = logs.apply([{ kind: "prune", timelineBefore: "2099-01-01", debugBefore: "2099-01-01" }]);
+      assert.equal(prune.pruneDeferred, false);
+      assert.deepEqual(rows(), [beforePrune[0]]);
+      assert.deepEqual(database.getMeta(), meta);
     } finally { logs.close(); }
   } finally { await dispose(); }
 });
@@ -382,6 +437,12 @@ it("purges a deleted run's log rows at restart when the writer never received it
       family: "run", type: "delete", target: { runId, expectedVersion: terminal.run.version } });
     database.authority.runs.delete({ runId, origin: "queue", commandId: UUID_7, cascadeRunIds: [runId], now });
     assert.deepEqual(pending.splice(0), [{ kind: "purge-runs", runIds: [runId] }]);
+    assert.deepEqual(rows(), [1, 1, 1]);
+    const beforeReconcile = openLogDatabases(path, stateRoot);
+    try {
+      const prune = beforeReconcile.apply([{ kind: "prune", timelineBefore: "2099-01-01", debugBefore: "2099-01-01" }]);
+      assert.equal(prune.pruneDeferred, false);
+    } finally { beforeReconcile.close(); }
     assert.deepEqual(rows(), [1, 1, 1]);
     const restarted = openLogDatabases(path, stateRoot);
     try { restarted.reconcile(); } finally { restarted.close(); }

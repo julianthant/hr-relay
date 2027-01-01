@@ -81,10 +81,26 @@ function confirmExit(latest: RefObject<PendingExit | undefined>, closeConfirmati
   });
 }
 
+type ExitFocus = { element: HTMLElement; fallback: HTMLElement | null };
+
+function focusedOrigin(): ExitFocus | null {
+  const element = document.activeElement;
+  return element instanceof HTMLElement ? { element, fallback: element.closest<HTMLElement>('[role="dialog"]') } : null;
+}
+
+function takeExitFocus(latest: RefObject<PendingExit | undefined>, owed: RefObject<ExitFocus | null>): ExitFocus | null {
+  if (latest.current !== undefined) return null;
+  const origin = owed.current;
+  owed.current = null;
+  return origin;
+}
+
 export function useExitGuard(editor: Editor, onClose: () => void, onExitGuardChange: SettingsNavigation["onExitGuardChange"]) {
   const [pendingExit, setPendingExit] = useState<PendingExit>();
   const latestExit = useRef<typeof pendingExit>(undefined);
-  const exitFocusTarget = useRef<{ element: HTMLElement; fallback: HTMLElement | null } | null>(null);
+  const exitFocusTarget = useRef<ExitFocus | null>(null);
+  const confirmationShown = useRef(false);
+  confirmationShown.current = pendingExit !== undefined;
   const { setDiscardChecking } = editor;
   const totalDirty = editor.dirtyCount + editor.protectedEditor.dirtyCount;
   const hasDirtyDraft = totalDirty > 0;
@@ -92,14 +108,12 @@ export function useExitGuard(editor: Editor, onClose: () => void, onExitGuardCha
   dirtyNow.current = hasDirtyDraft;
   useBeforeUnload(hasDirtyDraft);
   const requestExit = useCallback<SettingsExitGuard>((proceed, cancel, current, prepare) => {
-    const replacing = latestExit.current !== undefined;
+    const replacing = latestExit.current !== undefined || confirmationShown.current;
     cancelExit(latestExit, setDiscardChecking);
     const next = dirtyNow.current ? { proceed, cancel, current, prepare, checking: false } : undefined;
-    if (next === undefined || !replacing) {
-      const element = document.activeElement;
-      exitFocusTarget.current = next !== undefined && element instanceof HTMLElement
-        ? { element, fallback: element.closest<HTMLElement>('[role="dialog"]') } : null;
-    }
+    const originOwed = exitFocusTarget.current !== null && (replacing || document.activeElement === document.body);
+    if (next === undefined) exitFocusTarget.current = null;
+    else if (!originOwed) exitFocusTarget.current = focusedOrigin();
     latestExit.current = next;
     setPendingExit(next);
     if (next !== undefined) return;
@@ -124,7 +138,8 @@ export function useExitGuard(editor: Editor, onClose: () => void, onExitGuardCha
     latestExit.current = undefined;
     setPendingExit(undefined);
   };
-  return { pendingExit, keepEditing, exitFocusTarget, totalDirty, requestExit,
+  return { pendingExit, keepEditing, totalDirty, requestExit,
+    takeExitFocus: () => takeExitFocus(latestExit, exitFocusTarget),
     discardAndExit: () => confirmExit(latestExit, closeConfirmation, keepEditing, editor) };
 }
 
@@ -136,6 +151,7 @@ type Arrival = Readonly<{
 export function useSectionArrival(content: RefObject<HTMLDivElement | null>, { activeId, searchTarget, requestedTarget, backToRun, selected, hold, duoReturnFocus }: Arrival) {
   const [searchVisit, setSearchVisit] = useState(0);
   const scrollPositions = useRef(new Map<string, number>());
+  const leaveSheet = useRef<(() => void) | undefined>(undefined);
   const target = selected?.target;
   const searchContext = useMemo(() => ({ target, visit: searchVisit }), [target, searchVisit]);
   useEffect(() => {
@@ -153,5 +169,5 @@ export function useSectionArrival(content: RefObject<HTMLDivElement | null>, { a
     duoReturnFocus: target === DUO_SECURITY_TARGET ? duoReturnFocus : undefined,
   });
   useEffect(() => { if (backToRun && requestedTarget === undefined) content.current?.focus(); }, [content, backToRun, requestedTarget]);
-  return { searchContext, onVisit: () => setSearchVisit(visit => visit + 1) };
+  return { searchContext, leaveSheet, onVisit: () => setSearchVisit(visit => visit + 1) };
 }

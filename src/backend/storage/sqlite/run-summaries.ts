@@ -1,3 +1,4 @@
+import { displayResult } from "./preview-result.js";
 import { runIndex } from "./isolated-history-store.js";
 import { CURRENT_RUN_SETTLEMENT_SQL } from "./run-settlement-row.js";
 import { nativeOrdinaryRecordFromRow } from "./native-record-row.js";
@@ -25,6 +26,12 @@ export const RunSummaryQuerySchema = SummaryQuerySchema.extend({
   { message: "run-summary-range-invalid" });
 export type RunSummaryQuery = z.infer<typeof RunSummaryQuerySchema>;
 
+function summarySource(table: "run_results" | "run_receipts" | "run_failures", raw: unknown, owner: RunRecord | undefined) {
+  const read = () => nativeOrdinaryRecordFromRow(table, raw);
+  return table === "run_results" && owner?.completion?.kind === "done" && owner.envelope.dryRun
+    && owner.envelope.parent?.edgeId === "approved-records" ? displayResult(read) : read();
+}
+
 export function createRunSummaries(database: DatabaseSync, waitState: (run: RunRecord) => DelegationWaitState | null,
   parentage: (envelopes: readonly RunRecord["envelope"][]) => ReadonlyMap<string, QueueParent | null>) {
   const cache = new Map<string, StatementSync>();
@@ -41,6 +48,7 @@ export function createRunSummaries(database: DatabaseSync, waitState: (run: RunR
     parentFacts?: ReadonlyMap<string, QueueParent | null>) => {
     const runs = selected ?? statements.prepare("SELECT * FROM runs ORDER BY id").all().map(runRecordFromRow);
     const parents = parentFacts ?? parentage(runs.map(run => run.envelope));
+    const byRun=new Map(runs.map(run=>[String(run.envelope.runId),run]));
     const ids = JSON.stringify(runs.map(run => run.envelope.runId));
     const selectSources = (table: string, key: string, suffix: string) => selected === undefined
       ? statements.prepare(`SELECT * FROM ${table} ${suffix}`).all()
@@ -54,9 +62,9 @@ export function createRunSummaries(database: DatabaseSync, waitState: (run: RunR
           WHERE ${CURRENT_RUN_SETTLEMENT_SQL} ${selected === undefined ? "" : "AND source.run_id IN (SELECT value FROM json_each(?))"} ORDER BY source.run_id`)
           .all(...(selected === undefined ? [] : [ids]));
       for(const raw of selectedRows) {
-        const record=nativeOrdinaryRecordFromRow(table,raw);
         const row=z.object({run_id:z.string()}).parse(raw);
         if(grouped.has(row.run_id))throw new Error("summary-source-ambiguous");
+        const record = summarySource(table, raw, byRun.get(row.run_id));
         grouped.set(row.run_id,record);
         if(table === "run_failures")resolutions.set(row.run_id,failureResolutionFromRow(raw).resolution);
       }
@@ -65,7 +73,6 @@ export function createRunSummaries(database: DatabaseSync, waitState: (run: RunR
     const results=sources("run_results").grouped,receipts=sources("run_receipts").grouped,failureSources=sources("run_failures");
     const failures=failureSources.grouped,resolutions=failureSources.resolutions;
     const events=new Map<string,{cursor:number;startedAt:string|null;queueTitle:string|null}>();
-    const byRun=new Map(runs.map(run=>[String(run.envelope.runId),run]));
     const stateFilter = "kind IN ('admitted','claimed')";
     const stateRows = selected === undefined
       ? statements.prepare(`SELECT * FROM run_state_facts WHERE ${stateFilter} ORDER BY cursor`).all()

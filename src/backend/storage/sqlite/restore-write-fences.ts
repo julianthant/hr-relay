@@ -1,3 +1,4 @@
+import { authorityIntegrityError } from "./authority-errors.js";
 import { digestSections, hashFenceRows, type FenceDigest } from "./restore-fence-digest.js";
 import { createHash } from "node:crypto";
 import { createRestoreFenceIndex } from "./readonly-authority-snapshot.js";
@@ -34,18 +35,29 @@ const StoredLifecycle = z.object({ lifecycle: z.object({ state: z.string(), writ
 const SpanRow = z.strictObject({ cursor: z.number().int(), operation_id: z.string().nullable(), payload_json: z.string() });
 const SpanObject = z.record(z.string(), z.unknown());
 
+function fencePayload<T>(schema: z.ZodType<T>, json: string, refusal: string): T {
+  try {
+    return schema.parse(JSON.parse(json));
+  } catch (error) {
+    if (error instanceof z.ZodError || error instanceof SyntaxError) throw authorityIntegrityError(refusal);
+    throw error;
+  }
+}
+
 function readWriteState(rows: ReadRows) {
   const unresolved = new Set<string>(), intentIds = new Set<string>();
   let hasWriteEvidence = false;
   for (const raw of rows("SELECT id, status, generation, run_id, payload_json FROM write_intents", "id")) {
-    const row = IntentRow.parse(raw), intent = WriteIntentRecordSchema.parse(JSON.parse(row.payload_json));
+    const row = IntentRow.parse(raw);
+    const intent = fencePayload(WriteIntentRecordSchema, row.payload_json, "restore-write-fence-record-invalid");
     if (row.id !== intent.writeIntentId || row.status !== intent.status || row.generation !== intent.generation || row.run_id !== ("runId" in intent ? intent.runId : null)) throw new Error("restore-write-fence-record-invalid");
     hasWriteEvidence = true;
     intentIds.add(intent.writeIntentId);
     if (intent.status !== "committed" && intent.status !== "observed-present") unresolved.add(intent.writeIntentId);
   }
   for (const raw of rows("SELECT id, intent_id, generation, run_id, payload_json FROM write_attempts", "id")) {
-    const row = AttemptRow.parse(raw), attempt = WriteAttemptRecordSchema.parse(JSON.parse(row.payload_json));
+    const row = AttemptRow.parse(raw);
+    const attempt = fencePayload(WriteAttemptRecordSchema, row.payload_json, "restore-write-attempt-record-invalid");
     if (row.id !== attempt.writeAttemptId || row.intent_id !== attempt.writeIntentId || row.generation !== attempt.generation || row.run_id !== attempt.runId) throw new Error("restore-write-attempt-record-invalid");
     hasWriteEvidence = true;
     if (!intentIds.has(attempt.writeIntentId)) unresolved.add(attempt.writeIntentId);

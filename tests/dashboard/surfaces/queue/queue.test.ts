@@ -162,13 +162,14 @@ describe_m1("approved mixed queue presentation", () => {
     const row = single("running");
     const host = render(row);
     const current = row.pipeline.filter(step => step.state === "done").length + 1;
-    assert_m1.ok(host.querySelector("[data-queue-line]")?.textContent?.startsWith(`Step ${current} of ${row.pipeline.length}`));
+    assert_m1.equal(host.querySelector("[data-queue-step-count]")?.textContent, `${current} of ${row.pipeline.length}`);
+    assert_m1.equal(host.querySelector("[data-queue-progress]")?.getAttribute("aria-label"), `Step ${current} of ${row.pipeline.length}`);
     assert_m1.ok(!host.textContent?.includes("nodes"));
     assert_m1.equal(host.querySelectorAll(".animate-spin").length, 1);
     assert_m1.ok(host.querySelector(".animate-spin")?.closest("[data-queue-mark]"));
     const absent = QueueSurfaceWireSchema_m1.parse({ ...row, pipeline: [], liveMessage: { state: "absent", reason: "No active step was recorded" } });
     const empty = render(absent);
-    assert_m1.doesNotMatch(empty.textContent ?? "", /Step \d/u);
+    assert_m1.ok(empty.querySelector("[data-queue-step-count], [data-queue-progress]") === null);
   });
   it_m1("spins the mark only while a run works", () => {
     const row = single("running");
@@ -184,10 +185,11 @@ describe_m1("approved mixed queue presentation", () => {
   it_m1("omits an unmeasured terminal duration and preserves measured zero", () => {
     const done = single("done");
     const unknown = render(QueueSurfaceWireSchema_m1.parse({ ...done, endedAt: { state: "absent", reason: "Historical end not retained" } }));
-    assert_m1.ok(!unknown.textContent?.includes("duration unknown"));
-    assert_m1.ok(!unknown.textContent?.includes("<1s"));
+    const duration = (row: Element) => row.querySelector("[data-queue-mark]")?.getAttribute("data-hover-label");
+    assert_m1.equal(duration(unknown), "Done");
     const zero = render(QueueSurfaceWireSchema_m1.parse({ ...done, endedAt: { state: "present", value: done.startedAt } }));
-    assert_m1.ok(zero.textContent?.includes("<1s"));
+    assert_m1.equal(duration(zero), "Done in <1s");
+    assert_m1.match(zero.querySelector("[data-queue-time]")?.getAttribute("data-hover-label") ?? "", /^Started \d/u);
   });
   it_m1("shows the served group counter and ordered member statuses in Name/Status columns", () => {
     const operation = FIXTURE_DAY_WIRE_m1.queueSurfaces.find(row => row.surfaceKind === "operation" && row.memberRunIds.length === 3);
@@ -199,13 +201,13 @@ describe_m1("approved mixed queue presentation", () => {
     const ordered = orderMembers_m1(members);
     assert_m1.deepEqual([...host.querySelectorAll("tbody tr")].map(row => row.getAttribute("data-demo-row-id")), ordered.map(row => String(row.runId)));
     for (const line of host.querySelectorAll("tbody tr")) {
-      const normal = members.find(member => member.runId === line.getAttribute("data-demo-row-id"))?.status === "done";
-      assert_m1.equal(line.querySelector("td:last-child svg") === null, normal);
-      assert_m1.equal(line.querySelector("td:last-child")?.textContent === "", normal);
+      const finished = members.find(member => member.runId === line.getAttribute("data-demo-row-id"))?.status === "done";
+      assert_m1.equal(line.querySelectorAll("td:last-child [data-queue-member-word] > svg").length, 1);
+      assert_m1.equal(line.querySelector("td:last-child")?.textContent === "Done", finished);
     }
     const unloaded = render(operation);
     assert_m1.ok(unloaded.textContent?.includes("Members not loaded"));
-    assert_m1.equal(unloaded.querySelector('[data-queue-member-count]')?.textContent?.trim(), `${operation.memberRollup.terminal} of ${operation.memberRollup.total} finished`);
+    assert_m1.equal(unloaded.querySelector('[data-queue-member-count]')?.textContent?.trim(), `${operation.memberRollup.terminal} of ${operation.memberRollup.total} ended`);
     assert_m1.deepEqual([...unloaded.querySelectorAll("th")].map(cell => cell.textContent), ["Name", "Status"]);
   });
   it_m1("uses blue for the Review mark and keeps the Write parked mark yellow", () => {
@@ -236,8 +238,8 @@ describe_m2("the row's accessible name carries the age", () => {
       surface: QueueSurfaceWireSchema_m1.parse({ ...row, linkedRuns: [{ runId: "22222222-2222-4222-8222-222222222222", partitionDay: "2026-08-14", workflowId: "ocr", label: "OCR", status: "awaiting-approval", panelKind: "review" }] }),
       state: { openWells: new Set<string>(), nowIso: NOW }, handlers: { onSelect() {} }, workflowLabelOf: () => "OCR",
     }));
-    assert_m2.match(markup, /data-hover-label="Waiting on OCR"/);
-    assert_m2.match(markup, /aria-label="OCR · [a-z ]+"/);
+    assert_m2.match(markup, /data-hover-label="Open OCR run, [a-z ]+"/);
+    assert_m2.match(markup, /aria-label="Open OCR run, [a-z ]+"/);
     assert_m2.doesNotMatch(markup, /starts the review/);
   });
 

@@ -60,7 +60,6 @@ export function registerCommandsRoutes(app: DashboardApp, deps: CommandsRouteDep
     const result = await operatorCommands.submit(body, async (accepted) => {
       try {
         const resolved = deps.resolveWriteCommand(accepted);
-        await deps.intake.prepare(resolved);
         return await deps.commands.submit(resolved);
       } catch (error) {
         if (error instanceof CommandRefusal) return error.result;

@@ -144,6 +144,7 @@ it('reads the list and opens another chat after a conversation request that neve
   const own = history.chats.selectedId?.();
   assert.ok(own);
   vi.useFakeTimers();
+  vi.setSystemTime(Date.now() + 1000);
   assistantConversation.mockReturnValueOnce(Promise.withResolvers<never>().promise);
   const creating = expect(history.chats.create()).rejects.toThrow();
   await vi.advanceTimersByTimeAsync(0);

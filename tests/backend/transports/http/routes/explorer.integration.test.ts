@@ -225,7 +225,9 @@ it("lists main workflows in the picker and serves delegated workflows on the ste
     block.kind === "starts" ? [`${workflow.id} > ${block.workflowId}`] : [])));
   assert.deepEqual([...new Set(pairs)].sort(), [
     "emergency-contact > emergency-contact-member", "emergency-contact > ocr", "emergency-contact-member > onbase",
-    "i9-check > person-lookup", "i9-check-start > i9-check", "i9-check-start > ocr", "ocr > i9-lookup", "ocr > ocr-page", "ocr > person-lookup", "onboarding > i9-lookup",
+    "i9-check > person-lookup", "i9-check-start > i9-check", "i9-check-start > ocr", "oath-upload > oath-signature", "oath-upload > ocr",
+    "ocr > i9-lookup", "ocr > ocr-page", "ocr > person-lookup", "onboarding > i9-lookup",
+    "process-eid > process-eid-results", "process-eid > process-eid-row",
   ]);
   const titles = workflows.map(workflow => workflow.label);
   assert.deepEqual(titles.filter((title, index) => titles.indexOf(title) !== index), []);
@@ -242,12 +244,14 @@ it("lists main workflows in the picker and serves delegated workflows on the ste
       { id: "person-lookup", title: "Person Lookup", depth: 0 },
       { id: "ucpath-transaction-lookup", title: "Search Smart HR Transactions", depth: 0 },
       { id: "onbase-lookup", title: "OnBase Document Lookup", depth: 0 },
+      { id: "process-eid", title: "Process EID", depth: 0 },
       { id: "separations", title: "Separations", depth: 0 },
       { id: "i9-check-start", title: "I-9 Check", depth: 0 },
       { id: "onboarding", title: "Onboarding", depth: 0 },
       { id: "work-study", title: "Work-Study", depth: 0 },
       { id: "emergency-contact", title: "Emergency Contact", depth: 0 },
       { id: "oath-signature", title: "Oath Signature", depth: 0 },
+      { id: "oath-upload", title: "Oath Upload", depth: 0 },
     ]);
   } finally {
     await world.dispose();

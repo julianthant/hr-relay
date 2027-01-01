@@ -7,10 +7,12 @@ export type NoticeSection = Readonly<{ label: string; rows: readonly NoticeRowVi
 const BARE_ID = /^\d+$/u;
 const LAST_FIRST = /^([^,·]+), ([^,·]+?)(?= · |$)/u;
 
-export function personName({ kind, subject }: NotificationItem): string {
-  if (kind === "storage") return "";
+function knownName({ kind, subject, workflow }: NotificationItem): string {
+  if (kind === "storage" || subject === workflow) return "";
   return BARE_ID.test(subject) ? `ID ${subject}` : subject.replace(LAST_FIRST, "$2 $1");
 }
+
+export const personName = (item: NotificationItem): string => knownName(item) || item.workflow;
 
 function rowKey(item: NotificationItem): string {
   const { event, at, mode } = item;
@@ -22,21 +24,35 @@ function listed(names: readonly string[]): string {
   return names.length < 2 ? names.join("") : `${names.slice(0, -1).join(", ")} and ${names.at(-1)}`;
 }
 
+function namedPeople(items: readonly NotificationItem[]): readonly string[] {
+  const byName = new Map<string, Map<string, Set<string>>>();
+  for (const item of items) {
+    const name = knownName(item);
+    if (name === "") continue;
+    const kinds = byName.get(name) ?? new Map<string, Set<string>>();
+    byName.set(name, kinds);
+    if (item.personKey === undefined) continue;
+    const [kind] = item.personKey.split(":");
+    kinds.set(kind, (kinds.get(kind) ?? new Set<string>()).add(item.personKey));
+  }
+  return [...byName].flatMap(([name, kinds]) => Array<string>(Math.max(1, ...[...kinds.values()].map(keys => keys.size))).fill(name));
+}
+
 function people(items: readonly NotificationItem[]): string {
-  const named = items.map(personName).filter(name => name !== ""), names = [...new Set(named)];
-  const total = names.length + items.length - named.length;
+  const names = namedPeople(items), total = names.length + items.filter(item => knownName(item) === "").length;
   if (names.length === 0) return items.length > 1 ? `${items.length} runs` : "";
   const shown = total > 3 ? names.slice(0, 2) : names;
   return shown.length === total ? listed(shown) : `${shown.join(", ")} and ${total - shown.length} more`;
 }
 
 function occurrences(items: readonly NotificationItem[]): string {
-  const total = items.reduce((sum, item) => sum + (item.count ?? 1), 0);
-  return total > 1 && new Set(items.map(personName)).size === 1 && (items.length === 1 || personName(items[0]) !== "") ? `${total} times` : "";
+  const total = items.reduce((sum, item) => sum + (item.count ?? 1), 0), unnamed = items.filter(item => knownName(item) === "").length;
+  const onePerson = unnamed === 0 ? namedPeople(items).length === 1 : items.length === 1;
+  return total > 1 && onePerson ? `${total} times` : "";
 }
 
 export function personDetail(item: NotificationItem, mixed: boolean): string {
-  return [mixed ? item.workflow : "", item.count !== undefined ? `${item.count} times` : ""].filter(Boolean).join(", ");
+  return [mixed && knownName(item) !== "" ? item.workflow : "", item.count !== undefined ? `${item.count} times` : ""].filter(Boolean).join(", ");
 }
 
 export const mixedWorkflows = (items: readonly NotificationItem[]): boolean => new Set(items.map(item => item.workflow)).size > 1;
@@ -47,7 +63,9 @@ function rowDetail(items: readonly NotificationItem[]): string {
   const [first] = items, workflow = mixedWorkflows(items) ? "" : first.workflow;
   const who = people(items), place = who !== "" && workflow !== "" ? `${who} in ${workflow}` : who || workflow;
   const subject = [place, occurrences(items)].filter(Boolean).join(", ");
-  return [subject, first.event === undefined && !first.gone ? first.detail : "", first.mode === "dry-run" ? "Dry run" : "", first.gone ? "This run was deleted" : ""].filter(Boolean).join(" · ");
+  return [subject,
+    first.event === undefined && !first.gone ? first.detail : "",
+    first.mode === "dry-run" ? "Dry run" : "", first.gone ? "This run was deleted" : ""].filter(Boolean).join(" · ");
 }
 
 function noticeRows(items: readonly NotificationItem[]): readonly NoticeRowView[] {

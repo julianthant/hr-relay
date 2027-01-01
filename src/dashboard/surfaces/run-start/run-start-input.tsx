@@ -26,6 +26,7 @@ export type RunStartInputView = {
   pdfInput: ReturnType<typeof usePdfRunInput>;
   draft: launchDraft.LaunchDraft;
   typedValues: TypedInputDraft;
+  errorId?: string | undefined;
   typedInputRef: RefObject<HTMLTextAreaElement | null>;
   preview: RunInputPreview;
   busy: boolean;
@@ -47,8 +48,8 @@ function WorksheetRows({ rows, preview, worksheetName }: { rows: readonly Workbo
   </>;
 }
 
-function ReferenceLoading({ description }: { description?: string }) {
-  return <RunList title="References" description={description}>
+function ReferenceLoading({ optional }: { optional?: boolean }) {
+  return <RunList title="References" optional={optional}>
     <div className="flex min-h-[var(--ds-row-h-1)] items-center justify-center"><Spinner label="Loading reference data" /></div>
   </RunList>;
 }
@@ -89,7 +90,7 @@ function ReferenceSpreadsheet({ scope, typeId, check }: { scope: InputScope; typ
   const { library, selectedWorkflow, checkSheets, worksheetSources } = spreadsheets;
   const requiredFields = selectedWorkflow?.requiredWorkbookFields.map(id => spreadsheetField(id).label) ?? [];
   return <RunSpreadsheets check={check !== undefined && checkSheets.length > 0 ? check : undefined} {...libraryProps(scope)} inspectWorksheets={referencesOnly}
-    reference={{ requiredFields, sheets: referenceSheets(spreadsheets),
+    reference={{ requiredFields, optionalFields: spreadsheets.workbookReference?.optionalFields?.map(id => spreadsheetField(id).label), sheets: referenceSheets(spreadsheets),
       chosenLibraryId: referenceDrafts[typeId]?.libraryId, chosenSheetIds: referenceSelections[typeId]?.sheetIds ?? [], several: true,
       worksheets: worksheetSources.map(source => ({ sheetId: source.sheetId, sheetName: source.sheetName })),
       onPick: libraryId => {
@@ -108,7 +109,7 @@ function ReferenceControls({ scope, types, withCheck }: { scope: InputScope; typ
   const check = withCheck && workbookCheck !== undefined ? checkControls(scope) : undefined;
   if (types.length === 0) {
     if (check === undefined) return null;
-    if (library.catalogLoading) return <ReferenceLoading description="Optional." />;
+    if (library.catalogLoading) return <ReferenceLoading optional />;
     return <RunSpreadsheets check={check} {...libraryProps(scope)} />;
   }
   if (library.catalogLoading) return <ReferenceLoading />;
@@ -148,19 +149,22 @@ function InputSource({ scope }: { scope: InputScope }) {
   const { pdfSurface, pdfInput, inputRun, workflow, busy, sending, spreadsheets, savedRows: { rowCapability, workbookRows } } = view;
   if (pdfSurface !== undefined) {
     return <WorkflowPdfInput files={pdfInput.draft?.files.map(file => ({ name: file.source.fileName, size: file.source.artifact.bytes })) ?? []}
-      busy={busy || sending || pdfInput.loading} onChoose={files => { void pdfInput.choose(pdfSurface, files); }} onRemove={pdfInput.remove} onClear={pdfInput.clear} />;
+      busy={busy || sending || pdfInput.loading} readOnlyReason={pdfInput.readOnlyReason}
+      onChoose={files => { void pdfInput.choose(pdfSurface, files); }} onRemove={pdfInput.remove} onClear={pdfInput.clear} />;
   }
   if (inputRun.state !== "present") {
     return <Well>
       <EmptyState className="p-[var(--ds-space-base)]" icon={<Keyboard aria-hidden className={dsIcon.lg} />} title="No typed start for this workflow" description={inputRun.reason} />
     </Well>;
   }
+  if (inputRun.surface.worksheetInput !== undefined) return null;
   return <TypedInput
+    key={view.workflowId}
     surface={inputRun.surface}
-    workflowId={view.workflowId}
     text={view.draft.text}
     onText={next => update(current => launchOptions.changeText(current, next))}
     preview={view.preview}
+    footerErrorId={view.errorId}
     inputRef={view.typedInputRef}
     draft={view.typedValues}
     locked={sending}
@@ -180,7 +184,7 @@ export function RunStartInput({ view, update, referencesOnly = false }: { view: 
   return (
     <section aria-label="Input" className="launch-form-sections flex min-h-0 flex-1 flex-col">
       <InputSource scope={scope} />
-      {optionalRows && rowCapability === undefined && <p className="text-caption text-ui-muted">To launch from a worksheet, leave the input empty and choose a spreadsheet.</p>}
+      {optionalRows && rowCapability === undefined && <p className="text-caption text-ui-muted">Or choose a spreadsheet</p>}
       <ReferenceControls scope={scope} types={requiredTypes.filter(typeId => typeId !== rowCapability?.typeId)} withCheck={rowCapability === undefined} />
     </section>
   );

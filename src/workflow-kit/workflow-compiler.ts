@@ -1,3 +1,4 @@
+import { deepFreeze } from "../rules/validation/immutability.js";
 import { WorkbookReferenceLookupSchema, type RunWorkbookReference } from "../models/dashboard/workbooks.js";
 import { PlannedRunOutputSchema } from "../models/dashboard/run-outputs.js";
 import { validateRerunValueMappings } from "../models/validation/rerun-values.js";
@@ -119,6 +120,7 @@ export function compileDescriptor<
   const surfaces = projectSurfaces(spec, dryRun);
   const descriptor: WorkflowDescriptor<InputSchema, ResultSchema, Nodes, Completion, S, D> = Object.freeze({
     ...spec,
+    presentation: deepFreeze(spec.presentation),
     ...(spec.protectedInputs === undefined ? {} : { protectedInputs: Object.freeze(ProtectedInputDeclarationSchema.array().max(1).parse(spec.protectedInputs)) }),
     id,
     contractFingerprint,

@@ -30,7 +30,7 @@ type RowContext = Readonly<{ mark: AssistantProposalMark | undefined; framed: Re
 function rowMessage(row: Row, explained: ReadonlySet<string>, { mark, framed, origins, imported }: RowContext): AssistantMessage {
   const saved: readonly AssistantReplyPart[] = row.payload.parts, text = replyText(saved);
   const onFrame = (part: AssistantReplyPart) => part.kind === 'answered' && part.attribution.kind === 'assistant' && framed.has(part.attribution.acceptedMessageId);
-  const parts = saved.filter(part => !onFrame(part));
+  const parts = saved.filter(part => !onFrame(part)), shown = (at: number) => at - saved.slice(0, at).filter(onFrame).length;
   const record = row.payload.recording;
   const origin = record.kind === 'reply' ? origins?.get(record.acceptedMessageId) : origins?.get(row.id);
   if (row.kind === 'proposal' && text === ASSISTANT_PROPOSAL_CAPTION) return withOrigin({ id: row.id, role: 'assistant', text: RESTORED_PROPOSAL }, origin);
@@ -39,7 +39,8 @@ function rowMessage(row: Row, explained: ReadonlySet<string>, { mark, framed, or
   return withOrigin({
     id: row.id, role: row.role, text, ...(imported ? {} : { at: row.at }),
     ...(record.kind === 'reply' ? { parts } : {}),
-    ...(mark === undefined ? {} : { proposal: { ...mark, from: mark.from - saved.slice(0, mark.from).filter(onFrame).length } }),
+    ...(mark === undefined ? {} : { proposal: { ...mark, from: shown(mark.from),
+      ...(mark.plan === undefined ? {} : { plan: { ...mark.plan, steps: mark.plan.steps.map(step => ({ ...step, at: shown(step.at) })) } }) } }),
     ...(row.attachments.length === 0 ? {} : { attachments: row.attachments }),
   }, origin);
 }

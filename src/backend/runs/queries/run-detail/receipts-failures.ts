@@ -86,7 +86,7 @@ function failureSection(deps: RunDetailQueryDeps, runId: string, authority: RunR
   if (failure.failureId !== failureId) throw new Error(`TRUST_EVIDENCE_IDENTITY_MISMATCH: failure ${failureId}`);
   const { records, event, native } = failureEvents(deps, authority, failure, runId);
   const recovery = failureRecovery(deps, authority, failure);
-  const earlierSave = earlierSaveOf(deps.canonical, failure);
+  const earlierSave = earlierSaveOf(deps.canonical, failure, deps);
   const value = FailureDetailWireSchema.parse(readStoredFailureEvidence(FailureDetailWireSchema.parse({ ...native,
     ...recovery, ...failureDetailWire(
       runId,

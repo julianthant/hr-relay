@@ -9,7 +9,7 @@ import { RunDetailWireSchema } from "../../src/models/dashboard/run-detail.js";
 import { SEEDED_DAY, SEEDED_NOW, startSeededServer, type SeededServer } from "../support/helpers/dashboard/served-fixtures/seeded-bff.js";
 import { seededRequestOver, startScriptedRun } from "../support/helpers/dashboard/served-fixtures/seeded-scripted-executor.js";
 import { test as scriptedTest } from "../support/helpers/dashboard/smoke/scripted-run-fixtures.js";
-import { expect, SEEDED_PREFERENCE_WRITE, test } from "../support/helpers/dashboard/smoke/smoke-fixtures.js";
+import { expect, SEEDED_PREFERENCE_WRITE, showLogs, test } from "../support/helpers/dashboard/smoke/smoke-fixtures.js";
 import { MOCK_DIST_DIR } from "../support/helpers/dashboard/served-fixtures/bundle.js";
 
 test.use({ scenario: "live-lifecycle" });
@@ -65,10 +65,11 @@ test("notification row: hovering puts Erase in the time's place and moves nothin
   await page.mouse.move(0, 0);
   await expect(remove).toHaveCSS("opacity", "0");
   await expect(row.locator(".notice-age")).toBeVisible();
+  await expect(row.locator(".notice-age")).toHaveCSS("opacity", "1");
   const resting = await boxes();
   await row.hover();
   await expect(remove).toHaveCSS("opacity", "1");
-  await expect(row.locator(".notice-age")).toBeHidden();
+  await expect(row.locator(".notice-age")).toHaveCSS("opacity", "0");
   expect(await boxes()).toEqual(resting);
   const [title, age] = await Promise.all([row.locator(".notice-title").boundingBox(), row.locator(".notice-age").boundingBox()]);
   expect(title !== null && age !== null && title.x + title.width <= age.x).toBe(true);
@@ -188,7 +189,7 @@ test("opening a run: one stream request and no run reads", async ({ dashboard, p
   seen.length = 0;
 
   await dashboard.openRun(seeded.runIds.runningRun ?? "");
-  await expect(dashboard.runPanel.getByRole("region", { name: "Run logs" })).toBeVisible();
+  await showLogs(dashboard.runPanel);
   await quiet(page, seen);
 
   expect(seen).toEqual([STREAM]);
@@ -206,7 +207,7 @@ test("a cold link to a run: one stream request, opened with that run", async ({ 
 
   await page.goto(url.toString());
   await dashboard.expectRunOpen(runId);
-  await expect(dashboard.runPanel.getByRole("region", { name: "Run logs" })).toBeVisible();
+  await showLogs(dashboard.runPanel);
   await quiet(page, seen);
 
   expect(streams, "the first connection carries the run topic and nothing reopens it").toEqual([`dashboard-day:${SEEDED_DAY},run:${runId}`]);
@@ -218,7 +219,7 @@ test("a note-only commit reaches the open panel with no request", async ({ dashb
   const seen = watchRequests(page);
   await dashboard.open();
   await dashboard.openRun(runId);
-  await expect(dashboard.runPanel.getByRole("region", { name: "Run logs" })).toBeVisible();
+  await showLogs(dashboard.runPanel);
   await quiet(page, seen);
   seen.length = 0;
 

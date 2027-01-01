@@ -1,23 +1,22 @@
 import { ASSISTANT_UNKNOWN_NOTICE, assistantSetupCommand } from '../assistant/assistant-model.js';
 import type { useAssistantController } from "../assistant/assistant-controller-model.js";
-import { useEffect, useRef, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import { useTranscript } from './assistant-scroll-model.js';
 import { importSpreadsheetInWorker } from '../spreadsheets/spreadsheet-import-client.js';
 import type { EditableWorkbook } from '../../../rules/spreadsheets/workbook-io.js';
-import type { ComposerValue } from './composer-model.js';
-import { catalogedError } from '../../../models/failures/cataloged-error.js';
-import { FileNotSent, fileProblem, filePreview, type FilePreview, type FileProblem } from './assistant-file-model.js';
+import type { ComposerDraftPort, ComposerResult, ComposerValue } from './composer-model.js';
+import { filePreview, type FilePreview, type FileProblem } from './assistant-file-model.js';
 import {
-  SPREADSHEET_NAME, attachedSources, checkAttachmentType, enqueueUpload, leftOutMark, releaseUploads, uploadFiles,
+  attachedSources, attachedStage, checkAttachmentType, enqueueUpload, leftOutMark, releaseUploads, uploadFiles,
   type AssistantSendQueue, type AssistantUpload, type SendPress,
 } from './assistant-upload-model.js';
-import { AssistantTurnDeliveryUnknown } from '../assistant/assistant-turn-queue-model.js';
-import { ASSISTANT_ATTACHMENTS_PER_SEND, ASSISTANT_FAILURES } from '../../../models/dashboard/assistant.js';
+import { failureSentence, reportSend, sendNotices, type SendProgress } from './assistant-send-report.js';
+import { ASSISTANT_ATTACHMENTS_PER_SEND, ASSISTANT_FAILURES, type AssistantDataTarget } from '../../../models/dashboard/assistant.js';
 
 export type AssistantFileStage = { readonly state: 'ready'; readonly source: File } | { readonly state: 'spreadsheet' };
 export interface AssistantFile {
   readonly id: string; readonly name: string; readonly status: 'Attached' | 'Updated' | 'Generated'; readonly workbook?: EditableWorkbook; readonly stage?: AssistantFileStage;
-  readonly preview?: FilePreview | undefined }
+  readonly missing?: true; readonly preview?: FilePreview | undefined }
 export interface AssistantConversation { readonly id: string; readonly title: string; readonly files: readonly AssistantFile[] }
 export interface AssistantConversationPort {
   initial(): AssistantConversation;
@@ -40,14 +39,7 @@ function attachmentRefusal(value: Pick<ComposerValue, 'text' | 'files'>): string
   return undefined;
 }
 
-function attachedStage(source: File): AssistantFileStage {
-  return SPREADSHEET_NAME.test(source.name) ? { state: 'spreadsheet' } : { state: 'ready', source };
-}
-
-const SOLVED_BY_SEND: ReadonlySet<string | undefined> = new Set(['ASSISTANT_CONVERSATION_STALE', 'ASSISTANT_ATTACHMENT_UNAVAILABLE']);
-
 export type UnsentFile = FileProblem & { readonly id: string };
-type SendProgress = { requested: boolean; dispatched: boolean };
 type SendRound = Readonly<{ value: ComposerValue; conversation: AssistantConversation; served: Served; ports: AssistantPorts;
   isCurrent: () => boolean; progress: SendProgress; onReceived: () => void }>;
 
@@ -57,9 +49,12 @@ async function sendQueued(queue: AssistantSendQueue, { value, served, isCurrent,
   let expired: Error | undefined;
   for (;;) {
     const outcome = await enqueueUpload(queue, value, upload, tracking);
-    if (outcome.state === 'queued') return upload;
+    if (outcome.state !== 'expired') {
+      if (outcome.state === 'queued') progress.result = 'settled';
+      return upload;
+    }
     if (expired !== undefined) throw expired;
-    if (outcome.state === 'expired') expired = outcome.cause;
+    expired = outcome.cause;
     progress.requested = false;
     upload = await uploadFiles(value.files, served);
     if (!isCurrent()) return upload;
@@ -77,19 +72,19 @@ async function sendWork(round: SendRound): Promise<AssistantConversation> {
   progress.requested = true;
   if (served.queue !== undefined && assistantSetupCommand(value.text) === undefined) {
     const queued = await sendQueued(served.queue, round, upload, press);
-    progress.dispatched = progress.requested;
     return next(queued);
   }
   if (served.state.turnQueue?.activeId != null || (served.state.turnQueue?.items.length ?? 0) > 0) throw new Error(ASSISTANT_FAILURES.ASSISTANT_CONVERSATION_BUSY);
   served.onAction({ type: 'edit', value: value.text });
-  served.onAction({ type: 'send', approvalMode: value.approvalMode, attachments: upload.sent.map(({ id, name }) => ({ id, name })), staged: upload.staged,
-    ...(value.worksheet === undefined ? {} : { worksheet: value.worksheet }), ...leftOutMark(upload, value) });
-  releaseUploads(value.files);
-  progress.dispatched = true;
+  const onDispatch = () => {
+    progress.result = 'waiting';
+    releaseUploads(value.files);
+    return round.onReceived;
+  };
+  served.onAction({ type: 'send', onDispatch, approvalMode: value.approvalMode, attachments: upload.sent.map(({ id, name }) => ({ id, name })), staged: upload.staged,
+    ...(value.worksheet === undefined ? {} : { worksheet: value.worksheet }), ...leftOutMark(value) });
   return next(upload);
 }
-
-const failureSentence = (cause: unknown) => cause instanceof Error ? cause.message : 'The assistant action failed. Try again.';
 
 async function runStop(stop: () => Promise<void>, generation: { readonly current: number }, report: (sentence: string) => void): Promise<void> {
   const identity = generation.current;
@@ -120,26 +115,24 @@ function usePanelWork(conversationPort: AssistantConversationPort) {
   return { conversation, error, setError, busy, unsentFile, setUnsentFile, generation, perform };
 }
 
-type SendResult = Readonly<{ failure: unknown; progress: SendProgress; shown: boolean; current: boolean }>;
-type SendReport = Readonly<{ notSent: (description?: string) => void; setError: (sentence: string) => void; setUnsentFile: (file: UnsentFile) => void }>;
+type OpenTarget = (target: AssistantDataTarget) => void;
 
-function reportSend({ failure, progress, shown, current }: SendResult, { notSent, setError, setUnsentFile }: SendReport): void {
-  if (failure instanceof AssistantTurnDeliveryUnknown) {
-    if (shown) setError(failureSentence(failure));
-  } else if (!current) {
-    if (!progress.requested || catalogedError(failure) !== undefined) notSent('Open the chat and send it again.');
-  } else if (failure instanceof FileNotSent) {
-    setUnsentFile({ id: failure.fileId, ...fileProblem(failure) });
-    notSent();
-  } else if (failure !== undefined) notSent(SOLVED_BY_SEND.has(catalogedError(failure)?.code) ? undefined : failureSentence(failure));
+function useSteadyOpen(onOpenTarget: OpenTarget | undefined): OpenTarget {
+  const latest = useRef(onOpenTarget);
+  latest.current = onOpenTarget;
+  return useCallback(target => latest.current?.(target), []);
 }
 
-export function useAssistantPanel({ conversationPort, ports, served }: { served: Served; conversationPort: AssistantConversationPort; ports: AssistantPorts }) {
+export function useAssistantPanel({ conversationPort, ports, served, onOpenTarget, draft }: {
+  draft?: ComposerDraftPort;
+  served: Served; conversationPort: AssistantConversationPort; ports: AssistantPorts; onOpenTarget?: OpenTarget | undefined;
+}) {
+  const onOpen = useSteadyOpen(onOpenTarget);
   const { conversation, error, setError, busy, unsentFile, setUnsentFile, generation, perform } = usePanelWork(conversationPort);
   const scrolling = useTranscript();
   const [stoppingId, setStoppingId] = useState<string>();
   const currentAuthority = useRef(served.authorityKey); currentAuthority.current = served.authorityKey;
-  const notSent = (description?: string) => { served.toast?.({ tone: 'warning', title: 'Message not sent', description }); };
+  const { notSent, notSentClosed } = sendNotices(served.toast, setError);
   function refuseAttachments(value: Pick<ComposerValue, 'text' | 'files'>) {
     const refusal = attachmentRefusal(value);
     if (refusal !== undefined) notSent(refusal);
@@ -151,10 +144,10 @@ export function useAssistantPanel({ conversationPort, ports, served }: { served:
     const attached = await ports.onAttachFile?.(file) ?? null;
     return attached === null || file === undefined ? attached : { ...attached, stage: attachedStage(file), preview: await filePreview(file) };
   }
-  async function send(value: ComposerValue, onReceived?: () => void) {
-    if (refuseAttachments(value)) return false;
+  async function send(value: ComposerValue, onReceived?: () => void): Promise<ComposerResult> {
+    if (refuseAttachments(value)) return 'stopped';
     const identity = generation.current, authority = currentAuthority.current;
-    const progress = { requested: false, dispatched: false };
+    const progress: SendProgress = { requested: false, result: 'stopped' };
     const isShown = () => identity === generation.current;
     const isCurrent = () => isShown() && authority === currentAuthority.current;
     const received = () => {
@@ -164,11 +157,11 @@ export function useAssistantPanel({ conversationPort, ports, served }: { served:
     };
     const failures: unknown[] = [];
     await perform(() => sendWork({ value, conversation, served, ports, isCurrent, progress, onReceived: received }), cause => { failures.push(cause); });
-    reportSend({ failure: failures[0], progress, shown: isShown(), current: isCurrent() }, { notSent, setError, setUnsentFile });
-    return progress.dispatched;
+    reportSend({ failure: failures[0], progress, shown: isShown(), current: isCurrent() }, { notSent, notSentClosed, setError, setUnsentFile, draft });
+    return progress.result;
   }
   const changeQueue = (work: () => Promise<void>) => perform(async () => { await work(); return conversation; });
-  return { conversation, error, busy, unsentFile, stoppingId, refuseAttachments, attachFile, ...scrolling, send, changeQueue,
+  return { conversation, error, busy, onOpen, unsentFile, stoppingId, refuseAttachments, attachFile, ...scrolling, send, changeQueue,
     stopTurn: (activeId: string, stop: () => Promise<void>) => {
       setStoppingId(activeId);
       return runStop(stop, generation, sentence => {

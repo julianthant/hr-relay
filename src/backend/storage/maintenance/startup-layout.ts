@@ -14,11 +14,12 @@ import { CURRENT_AUTHORITY_SCHEMA_VERSION } from "../sqlite/migrations.js";
 import { assertMaintenanceCustodyAvailable } from "./custody-availability.js";
 import { file as layoutFile, hash as layoutHash } from "./existing-data-backup-files.js";
 import {
-  activateFixedLayoutProfiles, assertFixedLayoutSourceFence, createFixedLayoutDirectory, fixedLayoutEntries,
+  assertFixedLayoutSourceFence, createFixedLayoutDirectory, fixedLayoutEntries,
   FixedLayoutIntentSchema, FixedLayoutRefusedError, fixedLayoutOutputPaths, fixedLayoutUnfinished,
   readFixedLayoutIntent, type FixedLayoutActivation
 } from "./fixed-layout.js";
 import { prepareStoppedBackupClosure, type StoppedBackupClosure } from "./profile-inventory.js";
+import { activateFixedLayoutProfiles } from "./startup-layout-activation.js";
 import { startupStandingsFor, startupHolds, type StartupContext } from "./startup-standing.js";
 import { repairBeforeStartupConversion, resumePendingAutomaticRestore } from "./startup-store-restore.js";
 

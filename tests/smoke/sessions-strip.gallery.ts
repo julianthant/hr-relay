@@ -1,4 +1,3 @@
-/** The open Sessions panel is one row of equal cards that scrolls sideways and is as tall as one card, however many workers there are. */
 import { expect, test } from "../support/helpers/dashboard/smoke/gallery-fixtures.js";
 import type { Page } from "@playwright/test";
 import { STATE_RULES } from "../support/helpers/dashboard/smoke/state-rules.js";
@@ -30,7 +29,6 @@ for (const width of [1280, 1024]) {
       expect(seen.overflow, "the row scrolls sideways").toBeGreaterThan(0);
       expect(seen.bodyHeight - seen.cardHeight, "the panel is its one card and the panel's padding").toBe(31);
     }
-    // Two cards exactly fill the row at 1024, so there the third starts past its edge.
     if (width === 1280) expect(all.peeking, "the next card shows at the right edge").toBe(true);
 
     const strip = page.getByRole("group", { name: "Workers", exact: true });
@@ -59,8 +57,7 @@ test("a 340px-high window (680px at 200% zoom) keeps the open panel's worker con
   await expect(retry).toBeInViewport({ ratio: 1 });
 });
 
-// Title only, title and one line, and a line that wraps: the panel's top follows whatever the expanded stack's bottom is.
-for (const [id, retry] of [["sessions/toast/stack", false], ["sessions/toast/stack-described", true], ["sessions/toast/stack-wrapped", true]] as const) {
+for (const [id, retry] of [["sessions/toast/stack", false], ["sessions/toast/stack-named", true]] as const) {
   test(`at 340px high the expanded three-toast stack and the open panel do not cover each other: ${id}`, async ({ mount, page, diagnostics }) => {
     await page.setViewportSize({ width: 1280, height: 340 });
     const entry = CATALOGUE.find(item => item.id === id);
@@ -75,5 +72,40 @@ for (const [id, retry] of [["sessions/toast/stack", false], ["sessions/toast/sta
     const button = page.getByRole("group", { name: "Workers", exact: true }).getByRole("article").filter({ hasText: "Failed" }).getByRole("button", { name: "Restart" });
     await button.focus();
     await expect(button, "Restart stays reachable beneath the stack").toBeInViewport({ ratio: 1 });
+  });
+}
+
+for (const width of [1024, 1440]) {
+  test(`worker refusal keeps the panel height at ${width}`, async ({ mount, page }) => {
+    await page.setViewportSize({ width, height: 720 });
+    await mount("sessions/bar/ready");
+    const panel = page.locator(".session-console");
+    const bounds = await panel.boundingBox();
+    expect(bounds).not.toBeNull();
+    const card = page.getByRole("article").first();
+    const before = await card.boundingBox();
+    expect(before).not.toBeNull();
+    expect(before?.height).toBe(195);
+    await expect(card.getByRole("status")).toHaveCount(0);
+    await expect(card.getByRole("listitem")).toHaveCount(3);
+    const chip = await card.getByRole("listitem").last().boundingBox();
+    const divider = await card.locator("footer").boundingBox();
+    if (!chip || !divider) throw new Error("Missing browser chip or worker footer");
+    expect(divider.y - chip.y - chip.height).toBe(12);
+    for (const story of ["sessions/bar/loading", "sessions/combination/adding-empty", "sessions/combination/all-states", "sessions/combination/wide",
+      "sessions/operation/pending", "sessions/operation/confirmed", "sessions/operation/refused"]) {
+      await mount(story);
+      expect(await panel.boundingBox()).toEqual(bounds);
+      const footers = await panel.locator("footer").evaluateAll(rows => rows.map(row => row.getBoundingClientRect().top));
+      if (story !== "sessions/bar/loading") expect([...new Set(footers)]).toEqual([divider.y]);
+      if (story === "sessions/combination/wide") await expect(card.getByRole("listitem")).toHaveCount(5);
+      if (story === "sessions/operation/pending") {
+        await expect(card.getByRole("status")).toHaveText("Pausing the worker…");
+        await expect(card.getByRole("button", { name: "Pause" })).toBeDisabled();
+      }
+      if (story === "sessions/operation/confirmed") await expect(card.getByRole("status")).toHaveText("Worker paused.");
+    }
+    await expect(card.getByRole("alert")).toHaveText("Review the current state");
+    expect(await card.boundingBox()).toEqual(before);
   });
 }

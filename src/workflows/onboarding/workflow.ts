@@ -1,6 +1,7 @@
 import { defineWorkflow, REFERENCE_CHECK_STEP } from "../../workflow-kit/workflow-definition.js";
 import { defineWorkflowRole } from "../../workflow-kit/validation/module-role.js";
 import { STANDARD_WORKFLOW_ACTIONS } from "../../models/workflow/presentation.js";
+import { I9CreateRemoteRecord } from "../../models/systems/i9/create-remote-record.js";
 import { OnboardingInput, OnboardingCanonicalInput } from "../../models/workflows/onboarding/input.js";
 import { ONBOARDING_ROSTER_FIELDS, ONBOARDING_ROSTER_OUTPUT_FIELDS, ONBOARDING_ROSTER_TYPE_ID } from "../../models/workflows/onboarding/roster.js";
 import { onboardingCrmDataDefinition } from "./steps/crm-data/step.js";
@@ -24,6 +25,7 @@ export const onboardingWorkflow = defineWorkflow({
   } }),
   referenceKeys: input => [input.email],
   summary: "Review CRM hire data, independently confirmed UCPath identities and complete transaction findings. Create or reuse the I-9 record, verify the filed hire and fill result cells through the captured master reference.",
+  modeSkipsTransaction: Object.freeze({ mode: "rehire", nodeId: "i9-remote-create", commit: I9CreateRemoteRecord }),
   input: OnboardingInput, canonicalInput: OnboardingCanonicalInput, inputSubject: "email",
   surface: { shape: "single" }, surfaces: { inputRun: {
     placeholder: "Email from the saved roster row",
@@ -47,6 +49,11 @@ export const onboardingWorkflow = defineWorkflow({
   outcomeProjection: { fieldPath: "state", cases: [{ value: "filed", label: "Hire filed", tone: "success" }, { value: "master-review-required", label: "Master needs review", tone: "warning" },
     { value: "completed-with-manual-steps", label: "Completed with manual steps", tone: "warning" }] },
   details: [
+    { key: "employee-id", label: "EID", source: { nodeId: "hire-receipt", fieldPath: "emplId" }, display: "eid", queue: { order: 1,
+      from: [{ nodeId: "hire-subject", fieldPath: "person.emplId" }, { nodeId: "concurrent-hire-receipt", fieldPath: "emplId" }] } },
+    { key: "start-date", label: "Start date", source: { nodeId: "hire-plan", fieldPath: "employee.effectiveDate" }, display: "date", queue: { order: 2 } },
+    { key: "transaction-status", label: "Transaction status", source: { nodeId: "hire-receipt", fieldPath: "approvalStatus" }, display: "text",
+      queue: { order: 3, from: [{ nodeId: "concurrent-hire-receipt", fieldPath: "approvalStatus" }], groupable: true } },
     { key: "hire-write", label: "Hire submission", source: { kind: "result", fieldPath: "hireWrite.state" }, display: "badge" },
     { key: "subject", label: "UCPath match", source: { kind: "result", fieldPath: "subject.state" }, display: "badge" },
     { key: "i9-plan", label: "I-9 record", source: { kind: "result", fieldPath: "i9.state" }, display: "badge" },

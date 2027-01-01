@@ -1,11 +1,5 @@
 [
   {
-    "path": "tests/scripts/bench/dashboard-checkpoint-screens.test.ts",
-    "title": "opens every %s screen once per pass and ends on the Queue",
-    "line": "expect(checkpointTraceFile(\"Run Detail with Logs\")).toBe(\"trace-run-detail-with-logs.json\");",
-    "ruling": "https://github.com/julianthant/hr-relay/issues/3192#issuecomment-7678177443"
-  },
-  {
     "path": "tests/backend/storage/maintenance/upgrade.test.ts",
     "title": "native authority backup > plans a fresh native root without creating authority and initializes only behind stopped admission",
     "line": "await expect(withOfflineMaintenance(admission, operation => upgradeStorage(profileBrowserClosure, admission, {stateRoot:root,processLockRoot,plan:true}, clock, operation))).resolves.toMatchObject({state:\"planned\",fromSchemaVersion:0,toSchemaVersion:CURRENT_AUTHORITY_SCHEMA_VERSION});",
@@ -28,12 +22,6 @@
     "title": "red-on-base workflow proof > runs the red-on-base proof only on fast task pushes on Ubuntu",
     "line": "expect(expression(condition, {}, taskPush, kind)).toBe(false);",
     "ruling": "https://github.com/julianthant/hr-relay/issues/3256#issuecomment-7734169006"
-  },
-  {
-    "path": "tests/backend/runs/queries/activity-population.integration.test.ts",
-    "title": "selected Analytics population > keeps summary, workflow, population and export readback counts bound to verified receipts",
-    "line": "expect(rows.find(row => row[0] === \"Read back\")).toEqual([\"Read back\", \"1\"]);",
-    "ruling": "https://github.com/julianthant/hr-relay/issues/3563#issuecomment-7942100636"
   },
   {
     "path": "tests/scripts/bench/speed-profile-store.test.ts",
@@ -60,93 +48,21 @@
     "ruling": "https://github.com/julianthant/hr-relay/issues/3561#issuecomment-7980236084"
   },
   {
-    "path": "tests/backend/runs/queries/daily-records.integration.test.ts",
-    "title": "serves Pacific day worksheets from native retained rows and invalidates the selection after deletion",
-    "line": "expect(wire.workflows[0]?.days).toContainEqual(expect.objectContaining({ day: \"2026-08-03\" }));",
-    "ruling": "https://github.com/julianthant/hr-relay/issues/3561#issuecomment-7980236084"
-  },
-  {
-    "path": "tests/dashboard/surfaces/settings/navigation/settings-keyboard.test.ts",
-    "title": "disables sample keyboard changes and emits no saved notice",
-    "line": "expect(host.textContent).toContain('Read-only');",
-    "ruling": "https://github.com/julianthant/hr-relay/issues/3687#issuecomment-7982288885"
-  },
-  {
-    "path": "tests/dashboard/surfaces/shell/assistant-panel-model.integration.test.ts",
-    "title": "blocks every setup attachment before panel registration and both local file ports",
-    "line": "expect(await model.attachFile(new File(['fixture'], 'fixture.txt'))).toBeNull();",
-    "ruling": "https://github.com/julianthant/hr-relay/issues/3687#issuecomment-8015330596"
-  },
-  {
-    "path": "tests/dashboard/surfaces/shell/assistant-panel-model.integration.test.ts",
-    "title": "blocks every setup attachment before panel registration and both local file ports",
-    "line": "expect(model.error).toContain('text only');",
-    "ruling": "https://github.com/julianthant/hr-relay/issues/3687#issuecomment-8015330596"
-  },
-  {
-    "path": "tests/dashboard/surfaces/shell/assistant-panel-model.integration.test.ts",
-    "title": "assistant attachments > refuses eleven PDFs at send and sends the first ten in order after removal",
-    "line": "expect(model.error).toBe('Attach at most 10 files to one message.');",
-    "ruling": "https://github.com/julianthant/hr-relay/issues/3687#issuecomment-8015330596"
-  },
-  {
-    "path": "tests/dashboard/surfaces/shell/assistant-panel-model.integration.test.ts",
-    "title": "reconciles the composer draft after unknown delivery with %s",
-    "line": "expect(model.error).toBe('Your earlier message was received. Send again only if you want to send it a second time.');",
-    "ruling": "https://github.com/julianthant/hr-relay/issues/3687#issuecomment-8015330596"
-  },
-  {
-    "path": "tests/dashboard/surfaces/shell/assistant-panel-model.integration.test.ts",
-    "title": "reconciles the composer draft after unknown delivery with %s",
-    "line": "expect(composer.text).toBe('yes');",
-    "ruling": "https://github.com/julianthant/hr-relay/issues/3687#issuecomment-8015330596"
-  },
-  {
-    "path": "tests/dashboard/surfaces/shell/assistant-panel-model.integration.test.ts",
-    "title": "reconciles the composer draft after unknown delivery with %s",
-    "line": "expect(sent[1].request.attachments).toBeUndefined();",
-    "ruling": "https://github.com/julianthant/hr-relay/issues/3687#issuecomment-8015330596"
-  },
-  {
-    "path": "tests/dashboard/surfaces/shell/assistant-panel-model.integration.test.ts",
-    "title": "never sends a message twice when its reply was lost after a file was left out",
-    "line": "expect(model.error).toBe('Your earlier message was received. Send again only if you want to send it a second time.');",
-    "ruling": "https://github.com/julianthant/hr-relay/issues/3687#issuecomment-8015330596"
-  },
-  {
-    "path": "tests/dashboard/surfaces/shell/assistant-panel.upload-send.integration.test.ts",
-    "title": "uploads expired copies again in the same Send",
-    "line": "expect(panel.host.querySelector('.hub-attachment')).toBeNull();",
-    "ruling": "https://github.com/julianthant/hr-relay/issues/3687#issuecomment-8015330596"
-  },
-  {
-    "path": "tests/dashboard/surfaces/shell/assistant-panel.upload-send.integration.test.ts",
-    "title": "uploads expired copies again only once for one Send",
-    "line": "await vi.waitFor(() => expect(panel.host.textContent).toContain('Files expired. Send again.'));",
-    "ruling": "https://github.com/julianthant/hr-relay/issues/3687#issuecomment-8015330596"
-  },
-  {
-    "path": "tests/dashboard/surfaces/shell/assistant-panel.upload-send.integration.test.ts",
-    "title": "uploads expired copies again only once for one Send",
-    "line": "expect(panel.host.querySelectorAll('.hub-attachment')).toHaveLength(2);",
-    "ruling": "https://github.com/julianthant/hr-relay/issues/3687#issuecomment-8015330596"
-  },
-  {
-    "path": "tests/dashboard/surfaces/shell/assistant-panel.upload-send.integration.test.ts",
-    "title": "uploads expired copies again only once for one Send",
-    "line": "expect(panel.host.querySelector('.hub-attachment')).toBeNull();",
-    "ruling": "https://github.com/julianthant/hr-relay/issues/3687#issuecomment-8015330596"
-  },
-  {
-    "path": "tests/dashboard/surfaces/shell/assistant-panel.upload-send.integration.test.ts",
-    "title": "leaves an expired file out when it is gone by the second upload",
-    "line": "expect(panel.host.querySelector('.hub-attachment')).toBeNull();",
-    "ruling": "https://github.com/julianthant/hr-relay/issues/3687#issuecomment-8015330596"
-  },
-  {
     "path": "tests/dashboard/surfaces/run-detail/review/review.test.ts",
     "title": "marks an unconfirmed card and identifies each blocking record beside the disabled Approve",
     "line": "expect(markup).toContain(\"Record 1 · Page 3: No UCPath match\");",
     "ruling": "https://github.com/julianthant/hr-relay/issues/3687#issuecomment-7997751315"
+  },
+  {
+    "path": "tests/dashboard/surfaces/spreadsheets/design/sheets-v2-grid.test.ts",
+    "title": "copies the selected filtered cells and clears their selection when the search is cleared",
+    "line": "expect.soft(copy.isConnected).toBe(false);",
+    "ruling": "https://github.com/julianthant/hr-relay/issues/3392#issuecomment-8193091617"
+  },
+  {
+    "path": "tests/backend/app/composition/dashboard/notification-sources.integration.test.ts",
+    "title": "reuses inbox projections across a pool change and refreshes them after a notification update",
+    "line": "expect(unchanged.collections).toBe(first.collections);",
+    "ruling": "https://github.com/julianthant/hr-relay/issues/3831#issuecomment-8084636991"
   }
 ]

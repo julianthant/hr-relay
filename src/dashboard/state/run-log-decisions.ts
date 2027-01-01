@@ -1,5 +1,5 @@
 import { projectFailureDisplay } from "../../models/dashboard/failure-display.js";
-import type { FailureDetailWire, IdentityGateDetailWire, ParkedWriteDetailWire, RunDetailSectionResponse, RunDetailWire } from "../../models/dashboard/run-detail.js";
+import type { FailureDetailWire, IdentityGateDetailWire, NativeRunEventWire, ParkedWriteDetailWire, RunDetailSectionResponse, RunDetailWire } from "../../models/dashboard/run-detail.js";
 import { createErrorCatalogFailure, formatErrorCatalogFailure, operatorFailureSentence } from "../../models/failures/error-catalog.js";
 import { directIdentifierDisplay } from "../../rules/redaction/redaction.js";
 import { formatTimeWithSeconds } from "../lib/date-format.js";
@@ -30,8 +30,16 @@ function parkedWriteStep(write: ParkedWriteDetailWire, detail: RunDetailWire): P
   const message = write.lastCheck === undefined ? write.parkedMessage
     : formatErrorCatalogFailure(createErrorCatalogFailure(write.lastCheck.code, {})).text;
   const decision: LogDecision = { title: write.decision?.title ?? "Write parked", state: "parked", message,
-    ...(write.decision === undefined || detail.header.workflowUnavailable === true ? {} : { served: write.decision }) };
+    writeKey: `${id}/${write.generation}/${write.runAttempt}`, attempt: write.runAttempt, checkId: write.lastCheck?.commandId,
+    ...(write.decision === undefined || detail.header.workflowUnavailable === true ? {} : { served: write.decision }),
+    ...(write.decision?.answer === undefined ? {} : { answered: write.decision.answer }) };
   return { step: { id, time, title: "Write parked", system: write.system, entries: [{ kind: "decision", id, time, decision }] }, order, nodeId };
+}
+
+export function unansweredParkedWrite(detail: RunDetailWire, sections: readonly RunDetailSectionResponse[]): NativeRunEventWire | undefined {
+  if (detail.header.status !== "blocked") return undefined;
+  const parked = sections.find(section => section.section === "parked-write");
+  return parked === undefined || parked.payload.decision?.answer !== undefined ? undefined : requireNative(parked.payload.native);
 }
 
 function settledSaveStep({ id, order, decision: served }: NonNullable<RunDetailWire["settledSaveDecisions"]>[number]): PlacedStep[] {
@@ -53,10 +61,18 @@ function failureDecision(failure: FailureDetailWire, title: string): LogDecision
     ...(failure.decision === undefined ? {} : { served: failure.decision }) };
 }
 
+const failureTitle = (failure: FailureDetailWire): string => failure.display?.title ?? projectFailureDisplay(failure).title;
+
+function failedEventId(failure: FailureDetailWire, { timeline }: RunDetailWire): string[] {
+  const { nodeId } = requireNative(failure.native), title = plainStepLabel(failureTitle(failure));
+  const named = timeline.events.findLast(event => event.state === "failed" && requireNative(event.native).nodeId === nodeId && plainStepLabel(event.label) === title);
+  return named === undefined ? [] : [requireNative(named.native).eventId];
+}
+
 function failureStep(failure: FailureDetailWire): PlacedStep {
   const { order, nodeId } = requireNative(failure.native);
   const id = failure.failureId, time = formatTimeWithSeconds(failure.occurredAt);
-  const title = failure.display?.title ?? projectFailureDisplay(failure).title;
+  const title = failureTitle(failure);
   return { step: { id, time, title, entries: [{ kind: "decision", id, time, decision: failureDecision(failure, title) }] }, order, nodeId };
 }
 
@@ -96,6 +112,7 @@ export function decisionSteps(detail: RunDetailWire, sections: readonly RunDetai
 export function decisionEventIds(detail: RunDetailWire, sections: readonly RunDetailSectionResponse[]): ReadonlySet<string> {
   return new Set(sections.flatMap((section): string[] => {
     if (section.section === "workbook-writes") return (section.payload.referenceChoices ?? []).map(choice => choice.native.eventId);
+    if (section.section === "failure" && section.payload.state === "available") return failedEventId(section.payload.value, detail);
     const owner = section.section === "identity-gate" && section.payload.state === "available" ? gateTimelineOwner(detail, section.payload.value) : undefined;
     return owner?.native === undefined ? [] : [owner.native.eventId];
   }));

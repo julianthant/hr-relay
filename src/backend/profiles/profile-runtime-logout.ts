@@ -8,6 +8,7 @@ import { appendEmergencyFault } from "../logs/emergency-faults.js";
 import { reconcileStoppedLogout } from "../runs/lifecycle/startup-crash-recovery.js";
 import { profileBrowserClosure } from "../runtime/browser/profile-browser-closure.js";
 import type { RuntimeAdmission } from "../storage/admission/admission.js";
+import { closeArtifactWrites } from "../storage/artifacts/content-addressed-artifact-writer.js";
 import { RuntimeLifetimeLock } from "../storage/admission/lifetime-lock.js";
 import { readPrivateFile } from "../storage/configuration/credential-safe-file.js";
 import { appendLocalDebug } from "../storage/events/local-debug-log.js";
@@ -112,6 +113,7 @@ function prepareClosure(state: ClosureState, profileId: string): void {
       const lifetime = machine.lifetime;
       if (!(lifetime instanceof RuntimeLifetimeLock)) throw new Error("profile-logout-controller-required");
       await lifetime.awaitOwnedChildrenClosed();
+      await closeArtifactWrites(entry.admission, "logout");
       if (entry.logoutDrain?.state !== "ready") throw new Error("profile-logout-drain-unproved");
       const operation = pendingLogout(state, profileId, entry);
       const stopped = await entry.context!.database.logout.settlePendingLogout(machine, operation, pendingLogoutServices);

@@ -1,3 +1,8 @@
+import { PositiveIntSchema } from "../../../../src/rules/identity/ids.js";
+import { histories, damagedRenewal, checkCommit, commitDamage } from "../../../support/helpers/backend/held-check-renewal.js";
+import { testRunService } from "../../../support/fixtures/run-lifecycle-fixtures.js";
+import { pauseAtPrerequisite, recoverInterruptedCheck, resumeCheck } from "../../../support/helpers/backend/held-check-interrupts.js";
+import { refuseDamagedHistory, rejectCheckDamage, requireReplayProof } from "../../../support/helpers/backend/held-check-replays.js";
 import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
 import { afterEach, describe, it } from "vitest";
@@ -84,7 +89,7 @@ async function secondSaveWorld(review: Review = false) {
     const { occurrenceKeyDigest } = request.payload;
     assert.equal(h.kernel.execute(saved ? request : { ...request, payload: { occurrenceKeyDigest } }).state, "applied");
   };
-  return { h, eids, clicks, probes, approve, control, stop, assertStopRefused, parked,
+  return { h, descriptor, eids, clicks, probes, approve, control, stop, assertStopRefused, parked,
     answerSaved: () => answer("recheck-write"), checkAgain: () => answer("recheck-write", false), answerNotSaved: () => answer("resolve-write-absent") };
 }
 
@@ -94,7 +99,7 @@ async function parkedSecondSave(review: Exclude<Review, "bound"> = false) {
   w.h.enqueue();
   await w.h.resume();
   assert.equal(w.clicks(), 2);
-  return { ...w, original: w.parked().intent };
+  return { ...w, original: w.parked().intent, originalRun: w.parked().run };
 }
 
 type World = Awaited<ReturnType<typeof parkedSecondSave>>;
@@ -267,9 +272,21 @@ describe("Not saved on a save behind an earlier save", () => {
       assert.equal(clicks(), 3);
     });
 
-  it("refuses Stop while the save waits, and while no worker holds the answered run", async () => {
+  it("ends the run while the save waits unanswered and keeps the hold, intent, attempt and clicks", async () => {
+    const { h, clicks, parked, stop } = await parkedSecondSave();
+    const { intent } = parked();
+    const attempt = h.database.authority.writeAttempts.get(intent.currentAttemptId);
+    assert.ok(attempt);
+    stop();
+    const ended = h.database.authority.runs.get(WRITE_FIXTURE_RUN_ID);
+    assert.ok(ended?.lifecycle.state === "terminal" && ended.lifecycle.outcome === "cancelled");
+    assert.deepEqual(h.database.authority.writeIntents.get(intent.writeIntentId), intent);
+    assert.deepEqual(h.database.authority.writeAttempts.get(intent.currentAttemptId), attempt);
+    assert.equal(clicks(), 2);
+  });
+
+  it("refuses Stop after Not saved while no worker holds the answered run", async () => {
     const { assertStopRefused, answerNotSaved, clicks } = await parkedSecondSave();
-    assertStopRefused();
     answerNotSaved();
     assertStopRefused();
     assert.equal(clicks(), 2);
@@ -390,4 +407,181 @@ describe("Not saved on a save behind an earlier save", () => {
     assert.equal(probes(), before);
     assert.equal(clicks(), 2);
   });
+});
+
+it("keeps the paused submit held without its exact draft replay and original checkpoint", async () => {
+  const { h, descriptor, clicks } = await pausedAfterLookUp();
+  const { database } = h.restart();
+  requireReplayProof({ database, clock: h.clock }, descriptor, WRITE_FIXTURE_RUN_ID, "draft");
+  assert.equal(clicks(), 2);
+});
+
+it.each([[true, "cold"], [false, "cold"], [true, "held"], [false, "held"]] as const)(
+  "restores an expired read after draft with cancellation %s through %s", async (cancel, recovery) => {
+    const { h, descriptor, parked, clicks, answerNotSaved } = await parkedSecondSave("read");
+    const { run } = parked();
+    h.clock.advanceWall(READ_AGE_LIMIT_MS + 1);
+    answerNotSaved();
+    const offset = h.world.events.length;
+    h.world.onRead = hook("Pause during expired confirmation", () => {
+      const current = h.database.authority.runs.get(WRITE_FIXTURE_RUN_ID);
+      assert.ok(current?.lifecycle.state === "running" && current.lifecycle.currentNodeId === "confirmed");
+      const result = h.kernel.execute({ commandId: randomUUID(), family: "run", type: "pause", source: "dashboard", requestedBy: "local-operator",
+        requestedAt: h.clock.now().toISOString(), target: { runId: WRITE_FIXTURE_RUN_ID, expectedVersion: current.version } });
+      assert.equal(result.state, "applied");
+      if (cancel) signalStop(h);
+    });
+    assert.deepEqual((await h.resume()).outcomes, [{ state: "abandoned", reason: "paused", runId: WRITE_FIXTURE_RUN_ID }]);
+    const { database } = h.restart();
+    const { runs, runStateFacts } = database.authority;
+    const paused = runs.get(WRITE_FIXTURE_RUN_ID);
+    assert.ok(paused?.pause?.state === "paused");
+    const facts = runStateFacts.list(WRITE_FIXTURE_RUN_ID);
+    const last = facts.at(-1)?.fact;
+    assert.ok(last?.kind === "step-finished" && last.outcome === (cancel ? "cancelled" : "done"));
+    rejectCheckDamage({ database, clock: h.clock }, descriptor, WRITE_FIXTURE_RUN_ID, { runStateFacts: { ...runStateFacts, list: () => facts.slice(0, -1) } });
+    h.clock.advanceWall(READ_AGE_LIMIT_MS + 1);
+    recoverInterruptedCheck({ ...h, database }, run, descriptor, recovery);
+    assert.deepEqual(h.world.events.slice(offset), ["read:absent"]);
+    assert.equal(clicks(), 2);
+  });
+
+it.each(["cold", "held"] as const)("restores a continued settled draft without another walk replay through %s", async recovery => {
+  const { h, descriptor, parked, clicks, answerNotSaved } = await parkedSecondSave("read");
+  const { run } = parked();
+  answerNotSaved();
+  await pauseAtPrerequisite(h.kernel, h.clock, [], () => h.resume());
+  const first = h.database.authority.runs.get(WRITE_FIXTURE_RUN_ID);
+  assert.ok(first?.pause?.state === "paused");
+  const resumed = resumeCheck(h.database, h.clock, first, descriptor);
+  assert.equal(resumed.envelope.continuation?.checkpoints.find(row => row.nodeId === "draft")?.claimGeneration, run.claimGeneration);
+  const offset = h.world.events.length;
+  await pauseAtPrerequisite(h.kernel, h.clock, ["draft"], () => h.resume());
+  const { database } = h.restart();
+  const { runs, writeIntents, timelineEvents } = database.authority;
+  const paused = runs.get(WRITE_FIXTURE_RUN_ID);
+  assert.ok(paused?.pause?.state === "paused");
+  assert.equal(timelineEvents.page({ runId: WRITE_FIXTURE_RUN_ID, limit: 1000 }).some(({ payload }) =>
+    payload.kind === "checkpoint-replayed" && payload.claimGeneration === Number(paused.claimGeneration) && payload.checkpoint.nodeId === "draft"), false);
+  rejectCheckDamage({ database, clock: h.clock }, descriptor, WRITE_FIXTURE_RUN_ID, { writeIntents: { ...writeIntents, getPublication: () => undefined } });
+  recoverInterruptedCheck({ ...h, database }, run, descriptor, recovery);
+  assert.deepEqual(h.world.events.slice(offset), []);
+  assert.equal(clicks(), 2);
+});
+
+function interruptHistory(history: typeof histories[number], world: Awaited<ReturnType<typeof parkedSecondSave>>["h"]["world"],
+  { crash, abort, stopCheck }: { crash: () => void; abort: () => void; stopCheck: () => void }) {
+  if (history === "lost read") world.onRead = hook(history, crash, "worker exited");
+  if (history === "aborted read") world.onRead = hook(history, abort);
+  if (history === "lost prepare") world.onPrepare = hook(history, crash, "worker exited");
+  if (history === "failed read") failSourceBoundReadCalls(world, [2]);
+  if (history.endsWith("stopped lookup")) world.onProbe = hook(history, stopCheck);
+  return async () => {
+    if (history === "lost commit") crash();
+    if (history === "stopped commit") stopCheck();
+    if (history === "failed commit") throw new Error("Synthetic refusal before fence");
+    if (history === "aborted commit") abort();
+  };
+}
+
+function interruptionMessage(history: typeof histories[number]) {
+  if (history === "failed read") return UNREAD;
+  if (history === "failed commit") return NOT_STARTED;
+  return history.startsWith("stopped") ? STOPPED : INTERRUPTED;
+}
+
+it.each(histories.flatMap(history => (["cold", "held"] as const).map(recovery => ({ history, recovery }))))(
+  "restores a fresh Not saved through $recovery after $history", async ({ history, recovery }) => {
+    const read = history.endsWith(" read");
+    const worker = new AbortController();
+    const abort = () => { worker.abort(new Error("Shared Chromium disconnected")); };
+    const { h, descriptor, clicks, probes, original, parked, answerNotSaved } = await parkedSecondSave(read ? "read" : false);
+    const runId = WRITE_FIXTURE_RUN_ID;
+    const { database, clock, world } = h;
+    const { writeIntentId, currentAttemptId } = original;
+    const attempts = database.authority.writeAttempts.listByIntent(writeIntentId);
+    const before = probes();
+    const starts = crashOnce(h);
+    const stop = randomUUID();
+    if (read) clock.advanceWall(READ_AGE_LIMIT_MS + 1);
+    else world.probeResults.push(submitAbsence());
+    answerNotSaved();
+    const stopCheck = () => {
+      const current = database.authority.runs.get(runId);
+      assert.ok(current?.lifecycle.state === "running");
+      const result = h.kernel.execute({ commandId: stop, family: "run", type: "cancel", source: "dashboard", requestedBy: "local-operator",
+        requestedAt: clock.now().toISOString(), target: { runId, expectedVersion: current.version } });
+      assert.equal(result.state, "applied");
+      assert.equal(database.authority.runs.get(runId)?.version, current.version + 1);
+      if (history === "lost stopped lookup") starts.crash();
+    };
+    const beforeFence = interruptHistory(history, world, { crash: starts.crash, abort, stopCheck });
+    await h.resume(undefined, undefined, history.endsWith("commit") ? beforeFence : undefined, worker.signal);
+    if (history.startsWith("aborted")) starts.crash();
+    assert.deepEqual(starts.refusals, []);
+    assert.equal(starts.count(), history.startsWith("lost") || history.startsWith("aborted") ? 1 : 0);
+    const { run, intent } = parked();
+    assert.equal(intent.message, interruptionMessage(history));
+    assert.equal(intent.currentAttemptId, currentAttemptId);
+    assert.equal(intent.recheck, undefined);
+    const damage = damagedRenewal(database.authority, { run, intent }, history, stop);
+    answerNotSaved();
+    const queued = database.authority.runs.get(runId);
+    assert.ok(queued?.lifecycle.state === "queued");
+    assert.equal(testRunService(database, clock, descriptor).pause({ commandId: randomUUID(), runId, expectedVersion: queued.version, origin: "shutdown" }).state, "applied");
+    const input = { ...h, database: h.restart().database };
+    const beforeRestore = refuseDamagedHistory(input, descriptor, runId, damage);
+    recoverInterruptedCheck({ ...input, beforeRestore }, run, descriptor, recovery);
+    assert.deepEqual(input.database.authority.writeAttempts.listByIntent(writeIntentId), attempts);
+    assert.equal(probes() - before, read ? 0 : 1);
+    assert.equal(clicks(), 2);
+  });
+
+it.each(["held", "cold"] as const)("requires Resume after Pause during successful preparation through %s", async recovery => {
+  const { h, descriptor, clicks, originalRun } = await pausedAfterLookUp();
+  const { database } = h.restart();
+  const runId = WRITE_FIXTURE_RUN_ID;
+  checkCommit(database.authority.runStateFacts.list(runId), "cancelled");
+  const input = { ...h, database };
+  const beforeRestore = refuseDamagedHistory(input, descriptor, runId, commitDamage());
+  recoverInterruptedCheck({ ...input, beforeRestore }, originalRun, descriptor, recovery);
+  assert.equal(clicks(), 2);
+});
+
+it.each(["lost", "stopped"] as const)("restores Check when the worker is %s at confirmed entry before any attempt", async interruption => {
+  const { h, parked, descriptor, answerNotSaved, clicks, stop } = await parkedSecondSave("read");
+  const { database, clock, world } = h;
+  const runId = WRITE_FIXTURE_RUN_ID;
+  clock.advanceWall(READ_AGE_LIMIT_MS + 1);
+  answerNotSaved();
+  const offset = world.events.length;
+  const starts = crashOnce(h);
+  let entered = false;
+  await h.resume(undefined, async () => {
+    const current = database.authority.runs.get(runId);
+    if (entered || current?.lifecycle.state !== "running" || current.lifecycle.currentNodeId !== "confirmed") return;
+    entered = true;
+    if (interruption === "lost") starts.crash();
+    else stop();
+  });
+  assert.equal(entered, true);
+  assert.deepEqual(starts.refusals, []);
+  const { run, intent } = parked();
+  assert.equal(intent.message, interruption === "lost" ? INTERRUPTED : STOPPED);
+  assert.equal(database.authority.runStateFacts.list(runId).at(-1)?.fact.kind, "claimed");
+  assert.deepEqual(world.events.slice(offset), []);
+  answerNotSaved();
+  const queued = database.authority.runs.get(runId);
+  assert.ok(queued?.lifecycle.state === "queued");
+  const service = testRunService(database, clock, descriptor);
+  assert.equal(service.pause({ commandId: randomUUID(), runId, expectedVersion: queued.version, origin: "shutdown" }).state, "applied");
+  const input = { ...h, database: h.restart().database };
+  const beforeRestore = refuseDamagedHistory(input, descriptor, runId, [
+    ({ runCheckpoints }) => ({ runCheckpoints: { ...runCheckpoints, listByRunAttempt: (...args) =>
+      runCheckpoints.listByRunAttempt(...args).map(row => row.nodeId === "confirmed" ? { ...row, claimGeneration: PositiveIntSchema.parse(run.claimGeneration) } : row) } }),
+    ({ timelineEvents }) => ({ timelineEvents: { ...timelineEvents, page: request => timelineEvents.page(request).filter(({ payload }) =>
+      payload.kind !== "checkpoint-replayed" || payload.claimGeneration !== Number(run.claimGeneration) || payload.checkpoint.nodeId !== "draft") } }),
+  ]);
+  recoverInterruptedCheck({ ...input, beforeRestore }, run, descriptor, interruption === "lost" ? "cold" : "held");
+  assert.equal(clicks(), 2);
 });

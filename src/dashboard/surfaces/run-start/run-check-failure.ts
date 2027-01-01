@@ -5,7 +5,7 @@ import { readDeadlineExpired } from "../../client/read-deadline.js";
 function httpStatusFailure(cause: DashboardClientError): string | undefined {
   if (cause.kind !== "http" || cause.status === undefined || cause.status < 400) return undefined;
   if ((cause.status === 409 || cause.status === 429) && cause.code?.startsWith("PREFLIGHT_")) return cause.message;
-  return `The readiness service returned HTTP ${String(cause.status)}.`;
+  return "Could not run checks";
 }
 
 function clientFailure(cause: DashboardClientError): string | undefined {

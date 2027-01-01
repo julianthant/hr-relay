@@ -3,7 +3,7 @@ import { inboxMessage, type InboxWiring } from "../../state/inbox-wiring-adapter
 import { useCallback, useLayoutEffect, useRef, useState, type RefObject } from "react";
 import { useToasts } from "../../ds/primitives/toast-model.js";
 import { usePersonPreferences } from "../../lib/person-preferences.js";
-import type { NotificationItem, NotificationsState } from "./notifications-view-model.js";
+import { listedItems, type NotificationItem, type NotificationsState } from "./notifications-view-model.js";
 import type { PersonPreferences } from "../../../models/config/person-preferences.js";
 
 type NotificationRailInput = Readonly<{
@@ -28,22 +28,21 @@ export type NotificationRailModel = Readonly<{
   onOpenItem: (item: NotificationItem) => void;
 }>;
 export function alertSwitch(item: NotificationItem, preferences: PersonPreferences["notifications"]): boolean {
-  if (item.read || item.quiet === true) return false;
+  if (item.read || item.quiet === true || item.event?.kind === "write-parked") return false;
   if (item.tone === "positive") return preferences.runFinished !== "never";
   if (item.tone === "warning") return preferences.needsYou;
   if (item.tone === "danger") return preferences.failures;
   return false;
 }
 
-const unreadCount = (state: NotificationsState) => state.state === "ready" ? state.items.filter(item => !item.read).length : undefined;
+const unreadCount = (state: NotificationsState) => state.state === "ready" || state.local !== undefined ? listedItems(state).filter(item => !item.read).length : undefined;
 
 export type NotificationOpenError = Readonly<{ message: string; revision: number }>;
 type OpenAttempt = Readonly<{ item: NotificationItem; scope: object | undefined }>;
 
 function visibleAttempt(served: InboxWiring, scope: object | undefined, attempt: OpenAttempt): boolean {
-  const { state } = served;
-  if (attempt.scope !== scope || state.state !== "ready") return false;
-  const row = state.items.find(item => item.id === attempt.item.id);
+  if (attempt.scope !== scope) return false;
+  const row = listedItems(served.state).find(item => item.id === attempt.item.id);
   if (row === undefined || row.gone || row.targetKey !== attempt.item.targetKey) return false;
   return row.targetKey !== undefined || JSON.stringify(row.destination) === JSON.stringify(attempt.item.destination);
 }
@@ -110,6 +109,10 @@ export function useNotificationRailModel(input: NotificationRailInput): Notifica
     onClearAll: show => { void served.clearAll(show); },
   };
 }
+function alertLine({ title, subject, event }: NotificationItem): { title: string; name?: string } {
+  const line = event?.kind === "verified-done" ? event.text : title.replace(/\.$/u, "");
+  return subject === "" ? { title: line } : { title: `${line}: ${subject}`, name: subject };
+}
 function playNotificationSound(): void {
   const Context = typeof AudioContext === "undefined" ? undefined : AudioContext;
   if (Context === undefined) return;
@@ -129,8 +132,7 @@ export function useNotificationAlert(play: () => void = playNotificationSound) {
   const { toast } = useToasts();
   return useCallback((item: NotificationItem, sound: boolean) => {
     const finished = item.tone === "positive";
-    toast({ tone: finished ? "success" : item.tone === "danger" ? "danger" : item.tone === "warning" ? "warning" : "info", title: item.title,
-      description: finished ? `${item.subject} · ${item.workflow}` : item.tone === "info" ? undefined : item.detail, ...(item.tone === "danger" ? { duration: 6000 } : {}) });
+    toast({ tone: finished ? "success" : item.tone === "danger" ? "danger" : item.tone === "warning" ? "warning" : "info", ...alertLine(item), ...(item.tone === "danger" ? { duration: 6000 } : {}) });
     if (sound) play();
   }, [toast, play]);
 }

@@ -94,7 +94,7 @@ describe("editable Settings surface", () => {
     assert.equal(host.querySelectorAll("input").length, 3, "navigation search and the two UCPath credentials remain editable");
   });
 
-  it("guards a credentials draft, then settles a lost write by reading it back", async () => {
+  it("releases the draft guard but holds a saved username without a reply", async () => {
     let guard: ((proceed: () => void) => void) | undefined;
     let exited = 0;
     const applied: unknown[] = [];
@@ -103,10 +103,10 @@ describe("editable Settings surface", () => {
     const host = await mountSettingsPage(transport.client, "credentials", { onExitGuardChange: next => { guard = next; } });
     const input = host.querySelector<HTMLInputElement>('input[name="ucpathUserId"]');
     assert.ok(input);
-    await act(async () => { // eslint-disable-next-line @typescript-eslint/unbound-method -- Reflect.apply calls the native value setter with the input as receiver.
-      const setter = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")?.set;
-      if (setter === undefined) throw new Error("input setter unavailable");
-      Reflect.apply(setter, input, ["synthetic-local"]); input.dispatchEvent(new Event("input", { bubbles: true })); });
+    await act(async () => {
+      Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")?.set?.call(input, "synthetic-local");
+      input.dispatchEvent(new Event("input", { bubbles: true }));
+    });
     assert.ok(guard);
     await act(async () => guard?.(() => { exited += 1; }));
     assert.equal(exited, 0);
@@ -117,13 +117,16 @@ describe("editable Settings surface", () => {
       await act(async () => undefined);
       assert.equal(applied.length, 1);
       assert.equal(transport.authority.credentials.read().revision, initialRevision + 1);
-      assert.equal(input.disabled, false);
+      assert.equal(host.querySelector(".settings-save-problem")?.textContent, "Could not confirm the save");
+      assert.equal(window.dispatchEvent(new Event("beforeunload", { cancelable: true })), true);
+      assert.equal(input.disabled, true);
       assert.equal(input.value, "synthetic-local", "the served username replaces the draft");
     }, { timeout: 8000, interval: 100 });
+    assert.equal(host.querySelector('[aria-label="Retry"]') === null, true);
     assert.equal(applied.length, 1, "read-back does not resend the write");
     assert.doesNotMatch(host.textContent ?? "", /unconfirmed|Retry exact attempt|outcome is uncertain/u);
     await act(async () => guard?.(() => { exited += 1; }));
-    assert.equal(exited, 1, "nothing is left to guard once the save settles");
+    assert.equal(exited, 1, "the submitted draft is gone even while the save is held");
     assert.doesNotMatch(host.textContent ?? "", /Provider keys|Add key/u);
   });
 

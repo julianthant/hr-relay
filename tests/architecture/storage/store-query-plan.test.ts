@@ -2,6 +2,7 @@ import { createReadPreparer } from "../../support/helpers/backend/sqlite-read-au
 import { trustWorld } from "../../support/helpers/backend/trust-authority-fixture.js";
 import { auditBatchReads as batch, auditStartupReads as startup, reopenForAudit } from "./helpers/query-plan-audit-budgets.js";
 import assert from "node:assert/strict";
+import { randomUUID } from "node:crypto";
 import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
 import { z } from "zod";
 import { QUERY_INDEXES, SQLITE_MIGRATIONS } from "../../../src/backend/storage/sqlite/migrations.js";
@@ -18,43 +19,65 @@ const validations = await vi.hoisted(async () => {
   return installRowValidations(z);
 });
 afterAll(() => validations.restore());
-
 function auditBatchReads(database: Parameters<typeof batch>[1], pages: readonly string[][], repeat = false, extra?: () => void) {
   batch(validations, database, pages, extra ? { repeat, extra } : { repeat });
 }
 const auditStartupReads = startup.bind(undefined, validations);
 const probe = (statements: readonly string[]) => new Map(statements.map(sql => [sql, new Set(["probe"])]));
-
 describe("store query plans", () => {
   let audit: PlanAudit;
   beforeAll(async () => { audit = await auditStoreQueryPlans(); }, 120_000);
-
   it("plans the store's literal statements and the statements traced from the dashboard and a worker", () => {
     expect(audit.planned.length).toBeGreaterThan(150);
     const traced = new Set(audit.planned.flatMap(statement => statement.sources.filter(source => source.startsWith("traced: "))));
     expect([...traced].some(source => source.startsWith("traced: dashboard"))).toBe(true);
     expect([...traced].some(source => source.startsWith("traced: worker"))).toBe(true);
   });
-
   it("plans every collected statement that names a listed table", () => {
     expect(audit.unexplained.map(entry => `${entry.sources.join(", ")}: ${entry.error}`)).toEqual([]);
   });
-
+  it("plans the archived timeline replay", () => {
+    expect(audit.planned.map(statement => statement.sql)).toContain(
+      "SELECT * FROM history.timeline_events WHERE kind NOT IN ('operation-confirmed','debug') ORDER BY cursor");
+  });
   it("reads no listed table by a scan that no index or limit bounds", () => {
     expect(audit.scans.map(scan => `${scan.table}: ${scan.plan} <- ${scan.sql.slice(0, 160)} (${scan.sources.join(", ")})`)).toEqual([]);
   });
-
   it("keeps a reason only for whole-table reads that are still collected", () => {
     const planned = new Set(audit.planned.map(statement => statement.sql));
     expect(Object.keys(WHOLE_TABLE_READS).filter(sql => !planned.has(sql))).toEqual([]);
   });
-
   it("uses every current index added for store queries", () => {
     const unused = Object.keys(QUERY_INDEXES).filter(name =>
       !audit.planned.some(statement => statement.plan.some(line => new RegExp(` USING (?:COVERING )?INDEX ${name}\\b`, "u").test(line))));
     expect(unused).toEqual([]);
   });
 
+  it("plans the command repository's target-run lookup with its full record projection", () => {
+    const reads = audit.planned.filter(statement => statement.sources.includes("traced: commands.listRunBumpCommands"));
+    expect(reads).toHaveLength(1);
+    expect(reads[0]?.sql).toBe("SELECT * FROM commands WHERE family=? AND json_extract(request_json,'$.type')=? "
+      + "AND json_extract(request_json,'$.target.runId')=? AND (? IS NULL OR json_extract(request_json,'$.target.expectedVersion')=?) ORDER BY id");
+    expect(reads[0]?.plan.join("\n")).toMatch(/SEARCH commands USING INDEX commands_target_run_idx \(family=\? AND <expr>=\?\)/u);
+  });
+
+  it("uses the status index for one bound unresolved contact lookup", async () => {
+    const fixture = await trustWorld();
+    try {
+      const { statements } = traceSqliteStatements(() =>
+        fixture.database.authority.writeIntents.listBySystem("ucpath", "unresolved", "ucpath/save-emergency-contact"));
+      const reads = statements.filter(({ sql }) => sql.includes("FROM write_intents"));
+      assert.equal(reads.length, 1);
+      const [read] = reads;
+      assert.ok(read);
+      assert.match(read.sql, /json_extract\(payload_json, '\$\.taskId'\) = \?/u);
+      using raw = new DatabaseSync(fixture.profile.path, { readOnly: true });
+      const plan = raw.prepare(`EXPLAIN QUERY PLAN ${read.sql}`).all("ucpath", "ucpath/save-emergency-contact");
+      assert.match(plan.map(row => row.detail).join(" "), /SEARCH write_intents USING INDEX write_intents_status_idx/u);
+    } finally {
+      await fixture.dispose();
+    }
+  });
   it("replays checkpoints through the table's unique key", () => {
     const replays = audit.planned.filter(statement => /FROM run_checkpoints WHERE workflow ?= ?\? AND item_id ?= ?\?/u.test(statement.sql));
     expect(replays.length).toBeGreaterThan(0);
@@ -68,22 +91,41 @@ describe("the plan audit", () => {
     CREATE TABLE run_batches(id TEXT PRIMARY KEY);
     CREATE TRIGGER run_batches_guard BEFORE INSERT ON run_batches WHEN EXISTS(SELECT 1 FROM runs WHERE batch_id=NEW.id)
     BEGIN SELECT RAISE(ABORT,'guard'); END`);
-
   it("fails on an unbounded scan of a listed table", () => {
     expect(auditPlans(database, probe(["SELECT * FROM runs WHERE batch_id=?"])).scans.map(scan => scan.plan)).toEqual(["SCAN runs"]);
   });
-
+  it("audits qualified table scans and indexed lookups", () => {
+    const scans = ["SELECT * FROM main.runs WHERE batch_id=?", "SELECT r.* FROM main.runs AS r WHERE r.batch_id=?"];
+    const lookup = "SELECT id FROM main.runs WHERE id=?";
+    const audit = auditPlans(database, probe([...scans, lookup]));
+    expect(audit.planned.map(statement => statement.sql)).toEqual([...scans, lookup].sort((a, b) => a.localeCompare(b)));
+    expect(audit.scans.map(scan => scan.sql)).toEqual(scans.sort((a, b) => a.localeCompare(b)));
+  });
+  it("audits attached and main tables sharing the same name", () => {
+    const scans = ["SELECT * FROM history.runs WHERE batch_id=?", "SELECT r.* FROM history.runs AS r WHERE r.batch_id=?",
+      "SELECT * FROM main.runs WHERE batch_id=?"];
+    const lookups = ["SELECT id FROM history.runs WHERE id=?", "SELECT id FROM main.runs WHERE id=?"];
+    expect(auditPlans(database, probe([scans[0]])).unexplained.map(entry => entry.sql)).toEqual([scans[0]]);
+    database.exec(`ATTACH ':memory:' AS history;
+      CREATE TABLE history.runs(id, batch_id, created_at);
+      CREATE INDEX history.runs_lookup ON runs(id)`);
+    try {
+      const audit = auditPlans(database, probe([...scans, ...lookups]));
+      expect(audit.unexplained).toEqual([]);
+      expect(audit.planned.map(statement => statement.sql)).toEqual([...scans, ...lookups].sort((a, b) => a.localeCompare(b)));
+      expect(audit.scans.map(scan => scan.sql)).toEqual(scans.sort((a, b) => a.localeCompare(b)));
+      expect(audit.scans.map(scan => scan.table)).toEqual(["runs", "runs", "runs"]);
+    } finally { database.exec("DETACH history"); }
+  });
   it("fails when a sort runs before the limit", () => {
     expect(auditPlans(database, probe(["SELECT * FROM runs WHERE batch_id=? ORDER BY created_at LIMIT 1"])).scans).toHaveLength(1);
   });
-
   it("fails when an aggregate, grouping or DISTINCT reads every row before the limit", () => {
     for (const sql of ["SELECT sum(created_at) FROM runs LIMIT 1", "SELECT count(*) FROM runs WHERE batch_id=? LIMIT 1",
       "SELECT batch_id FROM runs GROUP BY batch_id LIMIT 1", "SELECT DISTINCT batch_id FROM runs LIMIT 1"]) {
       expect(auditPlans(database, probe([sql])).scans.map(scan => scan.sql)).toEqual([sql]);
     }
   });
-
   it("fails an outer scan when only a subquery or one arm of a compound has the limit", () => {
     for (const sql of ["SELECT * FROM runs WHERE batch_id IN (SELECT id FROM run_batches LIMIT 1)",
       "SELECT * FROM runs WHERE created_at > (SELECT created_at FROM runs LIMIT 1)",
@@ -91,7 +133,6 @@ describe("the plan audit", () => {
       expect(auditPlans(database, probe([sql])).scans.map(scan => scan.table)).toContain("runs");
     }
   });
-
   it("fails when the statement has no finite limit clause", () => {
     for (const sql of ["SELECT * FROM runs LIMIT -1", "SELECT * FROM runs WHERE batch_id='LIMIT 1'", "SELECT * FROM runs WHERE batch_id=? LIMIT -1 OFFSET 2",
       "SELECT * FROM runs WHERE batch_id=') LIMIT 1 --' AND created_at IN ('a', 'b')",
@@ -99,15 +140,12 @@ describe("the plan audit", () => {
       expect(auditPlans(database, probe([sql])).scans.map(scan => scan.sql)).toEqual([sql]);
     }
   });
-
   it("passes a scan a bound parameter limits", () => {
     expect(auditPlans(database, probe(["SELECT * FROM runs WHERE batch_id=? LIMIT ?", "SELECT * FROM runs WHERE batch_id='x' LIMIT 500 OFFSET ?"])).scans).toEqual([]);
   });
-
   it("passes a scan the limit stops and a scan inside a trigger body", () => {
     expect(auditPlans(database, probe(["SELECT * FROM runs WHERE batch_id=? LIMIT 1", "INSERT INTO run_batches(id) VALUES(?)"])).scans).toEqual([]);
   });
-
   it("passes a walk of a partial index, which holds only its working set", () => {
     database.exec("CREATE INDEX runs_open_batch_idx ON runs(created_at) WHERE batch_id IS NULL");
     try {
@@ -116,7 +154,6 @@ describe("the plan audit", () => {
       database.exec("DROP INDEX runs_open_batch_idx");
     }
   });
-
   it("passes a search through an index", () => {
     database.exec("CREATE INDEX runs_batch_idx ON runs(batch_id)");
     try {
@@ -126,11 +163,11 @@ describe("the plan audit", () => {
     }
   });
 });
-
 const plan = (database: DatabaseSync, sql: string) => database.prepare(`EXPLAIN QUERY PLAN ${sql}`).all()
   .map(row => z.object({ detail: z.string() }).parse(row).detail).join("\n");
-
 const PINNED_PLANS: readonly (readonly [RegExp, RegExp, string?])[] = [
+  [/^SELECT runs\.id FROM json_each\(\?\) ids CROSS JOIN main\.runs WHERE runs\.id=ids\.value AND runs\.state='terminal'/u,
+    /SEARCH (?:main\.)?runs USING INDEX sqlite_autoindex_runs_1 \(id=\?\)/u],
   [/^SELECT id, request_json, parent_id FROM commands WHERE id IN \(SELECT value FROM json_each\(\?1\)\) OR parent_id IN \(SELECT value FROM json_each\(\?1\)\)/u,
     /SEARCH commands USING INDEX commands_child_idx \(parent_id=\?\)/u, `bounded: it orders one ${String(CHANGE_LOG_PAGE_ENTRIES)}-entry change-log page's command groups (their commands, children and referenced parents), since each page's closure is checked on its own`],
   [/^SELECT \* FROM run_state_facts WHERE run_id=\? ORDER BY cursor$/u,
@@ -156,9 +193,12 @@ const PINNED_PLANS: readonly (readonly [RegExp, RegExp, string?])[] = [
   [/^SELECT \* FROM run_failures WHERE fingerprint = \? ORDER BY created_at, id$/u, /SEARCH run_failures USING INDEX failures_fingerprint_idx \(fingerprint=\?\)/u],
   [/^SELECT count\(\*\) AS count FROM run_failures WHERE fingerprint = \?$/u, /SEARCH run_failures USING COVERING INDEX failures_fingerprint_idx \(fingerprint=\?\)/u],
   [/^SELECT \* FROM ocr_approved_snapshots WHERE run_id=\? ORDER BY created_at,id$/u, /SEARCH ocr_approved_snapshots USING INDEX ocr_approved_run_idx \(run_id=\?\)/u],
+  [/^SELECT \* FROM write_intents WHERE status IN \('attempting', \?\) ORDER BY created_at, id$/u,
+    /SEARCH write_intents USING INDEX write_intents_\w+ \(status=\?\)/u, "bounded: it orders only the unresolved saves, normally none or a few"],
+  [/^SELECT \* FROM deleted_runs WHERE workflow = \? AND item_id = \? ORDER BY attempt$/u,
+    /SEARCH deleted_runs USING INDEX sqlite_autoindex_deleted_runs_2 \(workflow=\? AND item_id=\?\)/u],
   [/^SELECT 1 FROM commands WHERE family IN \('settings','settings-initialization'\) LIMIT 1$/u, /SEARCH commands USING (?:COVERING )?INDEX commands_\w+ \(family=\?\)/u],
 ];
-
 async function shippedStatements(): Promise<readonly string[]> {
   const statements = new Set([...literalStatements().statements.keys(), ...(await tracedStatements()).keys()]);
   const fixture = await seedStorageReadFixture(3);
@@ -167,13 +207,14 @@ async function shippedStatements(): Promise<readonly string[]> {
     assert.ok(workflow !== undefined);
     for (const work of [(): unknown => fixture.reader.authority.runs.listPage({ offset: 0, limit: 50 }),
       () => fixture.reader.authority.runs.listPage({ workflow, offset: 0, limit: 50 }),
+      () => fixture.reader.authority.writeIntents.listUnresolved(),
+      () => fixture.reader.authority.deletedRuns.listByItem({ workflow, itemId: randomUUID() }),
       () => fixture.reader.authority.failures.listByFingerprint("0".repeat(64))]) {
       for (const { sql } of traceSqliteStatements(work).statements) statements.add(normalizeSql(sql));
     }
   } finally { await fixture.close(); }
   return [...statements];
 }
-
 describe("list index plans", () => {
   it("plans each shipped list and lookup it serves through its index, with no temporary sort unless its pin names the bound", async () => {
     const shipped = await shippedStatements();
@@ -192,7 +233,6 @@ describe("list index plans", () => {
     } finally { database.close(); }
   }, 120_000);
 });
-
 function checkExtraPageReads(fixture: Awaited<ReturnType<typeof trustWorld>>, pages: string[][]) {
   using tagged = new DatabaseSync(fixture.profile.path, { readOnly: true });
   const store = tagged.createTagStore();
@@ -221,7 +261,6 @@ function checkExtraPageReads(fixture: Awaited<ReturnType<typeof trustWorld>>, pa
     }
   }
 }
-
 it("rejects per-page failure and receipt prepares and accepts connection reuse across pages and reopen", async () => {
   const fixture = await trustWorld();
   try {
@@ -272,7 +311,6 @@ it("rejects per-page failure and receipt prepares and accepts connection reuse a
     finally { reopened.close(); }
   } finally { await fixture.dispose(); }
 });
-
 describe("SQLite authorizer reads on synthetic tables", () => {
   const expected: Record<string, Record<string, number>> = {
     "fts-config": { run_search_fts_config: 2 },

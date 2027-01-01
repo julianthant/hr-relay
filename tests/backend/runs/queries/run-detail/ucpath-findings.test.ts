@@ -128,6 +128,15 @@ describe("retained UCPath findings", () => {
     f.events.clear();
     refuses(() => read(f));
   });
+  it("authenticates older findings before declining their unfamiliar output schema", () => {
+    const f = fixture();
+    assert.ok(f.ack.findingsIdentity);
+    Object.assign(f.ack.findingsIdentity, { implFingerprint: "a".repeat(64) });
+    f.ack.evidence = SchemaBoundCanonicalValueSchema.parse({ schemaHash: "b".repeat(64), value: { state: "legacy" } });
+    refuses(() => read(f));
+    f.seal();
+    assert.deepEqual(read(f), { state: "unavailable" });
+  });
   for (const patch of [{ descriptorVersion: 2 }, { contractFingerprint: "a".repeat(64) }, { claimGeneration: 2 }]) {
     it(`refuses mismatched retained ${Object.keys(patch)[0]} even when its digest agrees`, () => {
       const f = fixture(); Object.assign(f.ack.findingsIdentity!, patch); f.seal(); refuses(() => read(f));

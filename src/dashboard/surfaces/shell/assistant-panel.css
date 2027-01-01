@@ -74,7 +74,8 @@ html[data-motion=off] :is(#hub-panel-assistant,.hub-assistant-menu) *,html[data-
 
 
 #hub-panel-assistant[data-source=served] .hub-message{white-space:pre-line}
-#hub-panel-assistant .hub-queue{flex:none;box-sizing:border-box;max-height:130px;margin:0 0 8px;padding:4px 8px 4px 14px;overflow-y:auto;overscroll-behavior:contain;scrollbar-width:thin;list-style:none;border-radius:20px;background:color-mix(in srgb,var(--ui-primary) 6%,transparent);font-size:13px;line-height:20px}
+#hub-panel-assistant .hub-queue{flex:none;box-sizing:border-box;max-height:116px;margin:0 0 8px;padding:4px 8px 4px 14px;
+  overflow-y:auto;overscroll-behavior:contain;scrollbar-width:thin;list-style:none;border-radius:20px;background:color-mix(in srgb,var(--ui-primary) 6%,transparent);font-size:13px;line-height:20px}
 #hub-panel-assistant .hub-queue li{display:flex;align-items:center;gap:2px;height:36px}
 #hub-panel-assistant .hub-queue li+li{border-top:1px solid var(--ds-soft-border)}
 #hub-panel-assistant .hub-queue li>span{flex:1;min-width:0;margin-right:10px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
@@ -118,3 +119,4 @@ html[data-motion=off] #hub-panel-assistant .hub-typing{-webkit-text-fill-color:c
 #hub-panel-assistant .hub-chat-notice>.hub-icon svg{width:14px;height:14px}
 #hub-panel-assistant .hub-chat-notice-action{flex:none;height:28px;padding:0 8px;border:0;border-radius:8px;background:transparent;color:var(--ui-primary);font-size:13px;font-weight:500;cursor:pointer}
 #hub-panel-assistant .hub-chat-notice-action:hover{background:var(--hub-tint-hover)}
+#hub-panel-assistant .hub-composer-wrap .hub-chat-notice{margin-inline:0}

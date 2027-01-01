@@ -175,14 +175,17 @@ it("serves archived notices as read alongside actionable copy notices", async ()
   try { await ready.promise; } finally { unsubscribe(); stream.close(); }
   const streamed = streamRows.notificationList(LOCAL_OPERATOR_ACTOR_ID)?.rows;
   assert.ok(streamed);
-  for (const rows of [await client.notificationSnapshot(), streamed]) {
+  const listed = await client.notificationSnapshot();
+  for (const rows of [listed, streamed]) {
     expect(rows.find(row => row.notificationId === archivedId)).toMatchObject(archived);
     const local = rows.find(row => row.notificationId === localId);
     expect(local).toMatchObject({ readState: "unread", state: "unread", revision: 1 });
     expect(local).not.toHaveProperty("readOnlyHistory");
   }
   const command = { requestedAt: now, requestedBy: LOCAL_OPERATOR_ACTOR_ID, source: "dashboard", family: "notification" };
-  const target = await client.notificationCollection?.("read");
+  const native = listed.filter(row => row.kind !== "backfill-gap").filter(row => row.readOnlyHistory !== true);
+  const members = native.map(row => ({ notificationId: row.notificationId, expectedVersion: row.revision }));
+  const target = { actorId: LOCAL_OPERATOR_ACTOR_ID, members, matchingCount: native.filter(row => row.readState === "unread").length };
   expect(target).toEqual({ actorId: LOCAL_OPERATOR_ACTOR_ID, members: [{ notificationId: localId, expectedVersion: 1 }], matchingCount: 1 });
   const readAll = NotificationCommandRequestSchema.parse({ ...command, commandId: randomUUID(), type: "notification-read-all", target });
   const applied = await client.executeCommand(readAll);

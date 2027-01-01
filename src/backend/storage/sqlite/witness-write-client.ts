@@ -1,10 +1,14 @@
 import { fork, type ChildProcess } from "node:child_process";
+import { join } from "node:path";
 import { z } from "zod";
 import { workerBootstrapEnvironment } from "../../../models/config/secrets.js";
 import { ProfileDatabaseBindingSchema } from "../../../models/profiles/profile.js";
 import { copySigninFixtureWorkspace } from "../../app/config/runtime-isolation.js";
 import { BACKEND_BUNDLE, backendEntry, workerExecArgv } from "../../app/host/backend-entry.js";
-import { retainAuthoritySourceClosure } from "../source-closure.js";
+import { requireStoreWitness, storeOwner } from "../admission/stopped-store-witness.js";
+import { lstatMaybe } from "../admission/process-root.js";
+import { readLiveAuthorityMeta } from "./live-authority-read.js";
+import { assertSourceClosuresProved, createBrowserSourceRecovery, retainAuthoritySourceClosure } from "../source-closure.js";
 import type { RuntimeAdmission } from "../admission/admission.js";
 import { RuntimeLifetimeLock } from "../admission/lifetime-lock.js";
 
@@ -52,7 +56,9 @@ function receive(child: ChildProcess, admission: RuntimeAdmission, state: Exchan
         if (state.failure !== undefined) return;
         if (state.phase !== "starting") throw unknown();
         state.phase = "admitting";
-        child.send({ kind: "admit" }, error => { if (error !== null) options.fail(error); });
+        child.send({ kind: "admit", profileId: admission.profileBinding.profileId }, error => {
+          if (error !== null) options.fail(error);
+        });
         return;
       }
       if (reply.kind === "settled") {
@@ -127,10 +133,63 @@ async function launch(admission: RuntimeAdmission, payload: object, entry: URL, 
     void transfer.catch(fail);
   } catch (error) { fail(error); }
   await closed;
-  return finishExchange(child, state, owned ? lifetime : undefined, options);
+  return finishExchange(child, state, owned ? lifetime : undefined, { ...options, admission });
 }
 
-function finishExchange(child: ChildProcess, state: Exchange, lifetime: RuntimeLifetimeLock | undefined, options: WriteOptions) {
+const admissionProofs = new WeakMap<Error, () => Promise<void>>();
+
+export function createHealthAdmissionRecovery() {
+  const closures = new Set<unknown>();
+  let resumed = false;
+  return {
+    closures,
+    canResume: (mode: "prepare" | "observe", signal?: AbortSignal) => closures.size > 0 && mode === "observe" && !signal?.aborted,
+    settled() { resumed = false; },
+    async resume() {
+      if (!resumed) {
+        resumed = true;
+        await proveHealthAdmissionExit(closures);
+      }
+      assertSourceClosuresProved(closures);
+      closures.clear();
+    },
+  };
+}
+
+async function proveHealthAdmissionExit(closures: Set<unknown>) {
+  const [error] = closures;
+  if (closures.size !== 1 || !(error instanceof Error)) return;
+  const prove = admissionProofs.get(error);
+  admissionProofs.delete(error);
+  if (!prove) return;
+  try { await prove(); }
+  catch (cause) {
+    const failure = new AggregateError([error, cause], "authority-source-closure-unproved", { cause: error });
+    closures.add(failure);
+    throw failure;
+  }
+}
+
+function retainAdmissionExit(failures: unknown[], child: ChildProcess, admission: RuntimeAdmission) {
+  const failure = retainAuthoritySourceClosure(failures, { nativeResource: child });
+  const recovery = createBrowserSourceRecovery();
+  recovery.retain(failure);
+  admissionProofs.set(failure, () => recovery.prove(async () => {
+    admission.assertProfileRuntime();
+    const store = storeOwner(admission, admission.profileBinding.profileId);
+    if (lstatMaybe(join(store.control, `stopped-store-${store.binding.profileId}.lock`))) {
+      throw new Error("witness-write-admission-lock-present");
+    }
+    requireStoreWitness(store, join(admission.stateRoot, "state.db"), readLiveAuthorityMeta);
+  }));
+  return failure;
+}
+
+function interruptedAdmission(state: Exchange) {
+  return state.phase === "admitting" && state.timeout === undefined && state.failure === undefined;
+}
+
+function finishExchange(child: ChildProcess, state: Exchange, lifetime: RuntimeLifetimeLock | undefined, options: WriteOptions & { admission: RuntimeAdmission }) {
   const failures: unknown[] = [];
   if (state.phase === "admitting") {
     failures.push(new Error("witness-write-admission-release-unproved"), state.timeout ?? new Error("witness-write-admission-exited", { cause: exitCause(child, state.helperCauses) }));
@@ -140,7 +199,10 @@ function finishExchange(child: ChildProcess, state: Exchange, lifetime: RuntimeL
     try { lifetime.assertOwnedChildClosed(child); }
     catch (error) {
       if (!failures.length) throw error;
-      failures.push(error);
+      throw retainAuthoritySourceClosure([...failures, error], { nativeResource: child });
+    }
+    if (interruptedAdmission(state)) {
+      throw retainAdmissionExit(failures, child, options.admission);
     }
     if (state.phase === "starting" || state.phase === "ready") options.onUnusedClosed?.();
   }

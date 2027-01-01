@@ -3,7 +3,7 @@ import { testRunService, testRunLifecycle } from "../../fixtures/run-lifecycle-f
 import { taskStoreRegistry } from "../../../../src/backend/app/registries/task-registry.js";
 import { ucpathStore } from "../../../../src/backend/systems/ucpath/task-registry.js";
 import { createCommandKernel } from "../../../../src/backend/runs/commands/command-kernel.js";
-import { NO_INTAKE_PROJECTIONS, UNWIRED_INTAKE_PARSER } from "../../fixtures/intake-kernel-seams.js";
+
 import { executeClaimedRun } from "../../../../src/backend/runtime/execution/run-executor.js";
 import type { RunExecutionAuthority, RunExecutorDependencies } from "../../../../src/backend/runtime/execution/run-execution-contract.js";
 import { RunRecordSchema, type RunRecord } from "../../../../src/models/run/record.js";
@@ -170,7 +170,7 @@ function approveParked(value: FinalizationHarness) {
     clock: value.clock, ids: value.ids, appVersion: "0.1.0",
     descriptors: { resolve: id => id === separationsKualiFinalizationDescriptor.id ? separationsKualiFinalizationDescriptor : undefined },
     configIdentity: { configSnapshotId: active.configSnapshotId, configFingerprint: active.configFingerprint },
-    intakeParser: UNWIRED_INTAKE_PARSER, intakeProjections: NO_INTAKE_PROJECTIONS,
+
     writeResolution: { recheck: unrelated, resolveAbsent: unrelated },
     workerRuntime: { pool: unusedWorkerPool(unrelated) } });
   const resolved = kernel.execute({ commandId: UUID_7, requestedAt: value.clock.now().toISOString(),

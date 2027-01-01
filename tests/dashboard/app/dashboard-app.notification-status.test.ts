@@ -44,14 +44,10 @@ async function mount(day: string = FIXTURE_DAY_WIRE.day, bulkOutcome?: BulkBatch
     requested.push(path);
     if (path === "/api/v1/notifications") return Response.json(listedByServer());
     if (path === `/api/v1/notifications/${NOTIFICATION.notificationId}/target`) return Response.json({ kind: "run", runId: FIXTURE_DAY_WIRE.queueSurfaces[0].runId, day: FIXTURE_DAY_WIRE.day });
-    if (path === "/api/v1/notifications/collection") {
-      const members = listedByServer().flatMap(row => row.kind === "backfill-gap" || row.readState === "read" ? [] : [{ notificationId: row.notificationId, expectedVersion: row.revision }]);
-      return Response.json({ actorId: "local-operator", members, matchingCount: members.length });
-    }
     if (path === "/api/v1/commands") {
       const body = init?.body; if (typeof body !== "string") throw new Error("command body must be JSON text");
       const command = NotificationCommandRequestSchema.parse(JSON.parse(body)); commands.push(command.type);
-      if (["notification-read", "notification-read-all"].includes(command.type) && served?.kind === "notification") served = NotificationWireSchema.parse({ ...served, readState: "read", state: "read", revision: served.revision + 1 });
+      if (["notification-read", "notification-read-listed"].includes(command.type) && served?.kind === "notification") served = NotificationWireSchema.parse({ ...served, readState: "read", state: "read", revision: served.revision + 1 });
       const members = "members" in command.target ? command.target.members : [command.target];
       if (command.type === "notification-clear") {
         const ids = members.map(({ notificationId }) => notificationId); cleared.push(...ids);
@@ -154,7 +150,7 @@ it("confirms read and clear from the command replies without requesting the inbo
   await act(async () => m.control("Erase").click());
   await settle();
   assert.deepEqual(m.listed(), []);
-  assert.deepEqual(m.commands, ["notification-read-all", "notification-clear"]);
+  assert.deepEqual(m.commands, ["notification-read-listed", "notification-clear"]);
   assert(!m.requested.includes("/api/v1/notifications"));
   assert.doesNotMatch(m.notice(), /could not|replaced|pending/iu);
 });
@@ -226,7 +222,7 @@ it("shows a first snapshot whose status could not be read as display-only rows, 
   assert.equal(m.open().disabled, false);
   await act(async () => m.readAll().click());
   await m.change(READY);
-  assert.deepEqual(m.commands, ["notification-read-all"]);
+  assert.deepEqual(m.commands, ["notification-read-listed"]);
   await act(async () => m.open().click()); await settle();
   assert.equal(m.targetReads(), 1, "Open reads the row's target once the status is back");
 });
@@ -317,7 +313,7 @@ for (const link of ["2099-01-01", "not-a-date"]) it(`loads the inbox from today'
   await act(async () => m.readAll().click());
   await settle();
 
-  assert.deepEqual(m.commands, ["notification-read-all"]);
+  assert.deepEqual(m.commands, ["notification-read-listed"]);
   assert.equal(m.unread(), false, "the accepted Mark all read's readback shows the row as read");
   assert.doesNotMatch(m.notice(), /could not|replaced/iu);
 });

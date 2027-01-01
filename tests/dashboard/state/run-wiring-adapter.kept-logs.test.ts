@@ -17,7 +17,7 @@ import { WorkflowIdSchema } from "../../../src/rules/identity/ids.js";
 import { OTHER, RUN, clientFor, detail, nativeOf, page, selection } from "../../support/fixtures/dashboard/run-wiring-logs-fixtures.js";
 import { TipClient, bound, commandBindingFixture, openStore, refused, serveRows, unreadable } from "../../support/helpers/dashboard/run-wiring-logs-harness.js";
 import { mountRunWiring, mountedGateHarness } from "../../support/helpers/dashboard/run-wiring-harness.js";
-import { serveRunPanel } from "../../support/helpers/dashboard/serve-run-panel.js";
+import { panelLogs, serveRunPanel } from "../../support/helpers/dashboard/serve-run-panel.js";
 import { spokenText } from "../../support/helpers/dashboard/spoken-text.js";
 
 const mount = mountRunWiring();
@@ -38,7 +38,7 @@ const LOAD_FAILED = [["Could not load logs"], false];
 
 const FINAL_REFUSALS = [
   ["an identity refusal", () => refused("LOGS_IDENTITY_REFUSED", false)],
-  ["logs of another run", () => ({ state: "available" as const, detail: detail(), logs: page(OTHER), sections: [] })],
+  ["logs of another run", () => ({ state: "available" as const, detail: detail(), logs: panelLogs(page(OTHER)), sections: [] })],
   ["a run that is gone", () => refused("TARGET_NOT_FOUND", false)],
 ] as const;
 
@@ -47,8 +47,8 @@ const rowAt = (runId = RUN, ahead = 0): LogSelection => {
   return { ...rest, row: { ...row, rowRevision: RowRevisionSchema.parse(row.rowRevision + ahead) } };
 };
 const secondPanel = (): RunPanel => ({ state: "available", detail: detail(rowAt(RUN, 1)), sections: [],
-  logs: NotePageSchema.parse(JSON.parse(JSON.stringify(page()).replaceAll("Authoritative note 0", "Second read"))) });
-const openPanel = (): RunPanel => ({ state: "available", detail: detail(), logs: page(), logsPosition: 1, sections: [] });
+  logs: panelLogs(NotePageSchema.parse(JSON.parse(JSON.stringify(page()).replaceAll("Authoritative note 0", "Second read")))) });
+const openPanel = (): RunPanel => ({ state: "available", detail: detail(), logs: panelLogs(page()), logsPosition: 1, sections: [] });
 
 function runNotes(spanPath: string | undefined) {
   const [note] = page(RUN, 1).notes;

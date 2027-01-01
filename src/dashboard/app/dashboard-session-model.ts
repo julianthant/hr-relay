@@ -118,7 +118,8 @@ export function accountPageOf({ client, active, owner, duoReenrol, publicProfile
   if (active?.account === undefined) return undefined;
   const available = publicProfile.accountDeletion.state === "idle";
   const readAccount = async (signal?: AbortSignal) => sameSessionAccount(await client.readProfileSession(signal), active);
-  return { values: active.account, returnFocus: duoReenrol.returnFocus, duoKeys: available ? owner?.duoKeys : undefined, duoNotSetUp: active.duoState === "not-set-up",
+  return { values: active.account, checkingStart: duoReenrol.checkingStart, returnFocus: duoReenrol.returnFocus,
+    duoKeys: available ? owner?.duoKeys : undefined, duoNotSetUp: active.duoState === "not-set-up",
     onDuoSetup: !available || active.duoState === "pending" ? undefined : (present, requestExit) => duoReenrol.begin(present, ownsAccountRoute, requestExit),
     details: request => client.changeProfileDetails(request), readAccount: available ? readAccount : undefined };
 }

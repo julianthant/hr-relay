@@ -97,7 +97,7 @@ async function settingsClient(applied: unknown[], mode: "confirmed" | "held" | "
     }
     throw new Error("unexpected-settings-editor-request");
   } });
-  return { client, authority, release: () => { release(); } };
+  return { client, authority, rows, release: () => { release(); } };
 }
 
 type MountOptions = Partial<SettingsPageProps["navigation"] & SettingsPageProps["profile"]>;
@@ -128,24 +128,24 @@ async function mountSettingsPage(client: DashboardClient, section: string, optio
 }
 
 function button(name: string): HTMLButtonElement {
-  const found = [...(host?.querySelectorAll("button") ?? [])].find((candidate) => candidate.textContent === name);
+  const found = [...(host?.querySelectorAll("button") ?? [])].find((candidate) => candidate.textContent === name || candidate.getAttribute("aria-label") === name);
   if (!(found instanceof HTMLButtonElement)) throw new Error(`missing ${name} button`);
   return found;
 }
 
 function overlayButton(name: string): HTMLButtonElement {
-  const found = [...document.querySelectorAll("button")].find((candidate) => candidate.textContent === name);
+  const found = [...document.querySelectorAll("button")].find((candidate) => candidate.textContent === name || candidate.getAttribute("aria-label") === name);
   if (!(found instanceof HTMLButtonElement)) throw new Error(`missing ${name} overlay button`);
   return found;
 }
 
-function mountReopenable(client: DashboardClient, page?: () => ReturnType<typeof createElement>): (open: boolean) => Promise<void> {
+function mountReopenable(client: DashboardClient, page?: () => ReturnType<typeof createElement>) {
   host = document.createElement("div"); document.body.append(host);
   const element = host;
-  return async open => { await act(async () => {
+  return async (open: boolean, nowIso = "2026-08-28T18:00:00.000Z", requestKey = 0) => { await act(async () => {
     root ??= createRoot(element);
     root.render(createElement(ToastProvider, { children: createElement(DashboardClientProvider, { client,
-      children: createElement(FixtureCommandBinding, { actorId: "local-operator", nowIso: "2026-08-28T18:00:00.000Z",
+      children: createElement(FixtureCommandBinding, { actorId: "local-operator", nowIso, requestKey,
         children: open ? page?.() ?? settingsPage("general") : null }) }) }));
   });
   await act(async () => undefined); };

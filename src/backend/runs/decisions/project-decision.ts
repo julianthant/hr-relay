@@ -12,13 +12,14 @@ export type ServedOption = Readonly<{
   confirm?: z.infer<typeof ActionConfirmWireSchema>;
 }>;
 
-type DecisionExtra = Readonly<{ title?: string; context?: string; answer?: DecisionAnswerWire; recommend?: string | null; strip?: RunDecisionWire["strip"]; earlierRun?: RunDecisionWire["earlierRun"] }>;
+type DecisionExtra = Readonly<{ title?: string; context?: string; answer?: DecisionAnswerWire; recommend?: string | null }
+  & Pick<RunDecisionWire, "spreadsheetDifferences" | "earlierRun">>;
 
-function decisionDetail({ context, earlierRun, strip }: DecisionExtra) {
+function decisionDetail({ context, earlierRun, spreadsheetDifferences }: DecisionExtra) {
   return {
     ...(context === undefined ? {} : { context }),
     ...(earlierRun === undefined ? {} : { earlierRun }),
-    ...(strip === undefined ? {} : { strip }),
+    ...(spreadsheetDifferences === undefined ? {} : { spreadsheetDifferences }),
   };
 }
 

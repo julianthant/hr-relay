@@ -138,7 +138,7 @@ export class RuntimeLifetimeLock extends ListenerLifetime {
   async transferFixedLayout(proof: FixedLayoutPublication): Promise<void> {
     this.assertSourceCustody();
     assertLayoutTransferAvailable(this.#runtime);
-    const { consumeFixedLayoutPublication } = await import("./installation.js");
+    const { consumeFixedLayoutPublication } = await import("./layout-transfer.js");
     this.assertSourceCustody();
     assertLayoutTransferAvailable(this.#runtime);
     try { this.#runtime.workspace = consumeFixedLayoutPublication(proof, this); }

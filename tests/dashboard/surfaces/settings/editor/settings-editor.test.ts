@@ -18,7 +18,7 @@ function inputNamed(host: HTMLElement, name: string): HTMLInputElement {
   assert(input, `Missing ${name} input`);
   return input;
 }
-const FAILURE = { tone: 'danger', title: "Settings weren't saved. The previous value is back.", key: 'settings-save' } as const;
+const FAILURE = { tone: 'danger', title: "Settings not saved", key: 'settings-save' } as const;
 describe('confirmed Settings feedback through the current editor', () => {
   it("toasts a failure and reverts when the ordinary envelope cannot be composed before dispatch", async () => {
     const h = await setup();
@@ -154,7 +154,7 @@ describe('confirmed Settings feedback through the current editor', () => {
     };
     await act(async () => controller().update('display.screenWidth', '1980'));
     await act(async () => vi.advanceTimersByTimeAsync(701));
-    assert.deepEqual(notices, [{ key: 'settings-save', title: 'Saved settings. Restart to use them.' }]);
+    assert.deepEqual(notices, [{ key: 'settings-save', title: 'Saved settings, restart to use them' }]);
     assert.match(host.textContent ?? '', /Restart Relay to apply saved settings\./);
     assert.doesNotMatch(host.textContent ?? '', /Saved|Saving/, 'no inline saved row');
   });
@@ -245,7 +245,7 @@ describe('confirmed Settings feedback through the current editor', () => {
     assert.deepEqual(notices[1], { key: 'settings-save', title: `Saved ${label}` });
     assert.doesNotMatch(JSON.stringify(notices), /private-roster-sentinel/);
   });
-  it('withholds a protected toast on conflict and ends an unreadable save with one failure toast', async () => {
+  it('withholds a protected toast on conflict and keeps an unreadable save locked until a fresh receipt check', async () => {
     const { controller, authority, ports, notices, problems, commands } = await setup();
     await act(async () => controller().protectedEditor.update('sharepointOnboardingRosterUrl', 'https://roster.example.test/local'));
     assert.equal(authority.protectedApply({ sharepointOnboardingRosterUrl: { set: 'https://roster.example.test/other' } }).state, 'applied');
@@ -260,7 +260,14 @@ describe('confirmed Settings feedback through the current editor', () => {
     assert.equal(problems.length, 1, 'an unconfirmed save is read back, not shown');
     const sent = commands.length;
     await act(async () => vi.advanceTimersByTimeAsync(5000));
-    assert.deepEqual(problems.slice(1).map(problem => problem.title), ["Credentials weren't saved"]);
+    assert.equal(problems.length, 1);
+    assert.equal(controller().protectedEditor.verification?.title, "Could not confirm the save");
+    assert.equal(controller().protectedEditor.locked, true);
+    const retry = controller().protectedEditor.verification?.retry;
+    assert.ok(retry);
+    ports.read = () => authority.read();
+    await act(async () => retry());
+    await act(async () => vi.advanceTimersByTimeAsync(1));
     assert.equal(controller().protectedEditor.save.state, 'idle');
     assert.equal(controller().protectedEditor.locked, false, 'the control works again without a reload');
     assert.equal(commands.length, sent, 'the unknown save is read back, never resent');

@@ -24,7 +24,10 @@ async function openSampleWorkbookByKeyboard({ page }: { page: Page }) {
   await expect(page.getByRole("button", { name: "Import", exact: true })).toHaveCount(0);
   await row.press("Enter");
   await expect(page.getByRole("region", { name: "Preview" })).toBeVisible();
-  await expect(page.getByRole("navigation", { name: "Breadcrumb" }).getByRole("button")).toBeFocused();
+  const trail = page.getByRole("navigation", { name: "Breadcrumb" });
+  await expect(trail.getByRole("button")).toBeFocused();
+  await expect(trail.locator('[aria-current="page"]')).toHaveText(name);
+  await expect(trail.locator("svg")).toHaveCount(1);
   await expect(page.getByText("Read-only", { exact: true })).toHaveCount(0);
   await page.keyboard.press("Enter");
   await expect(row).toBeFocused();
@@ -42,7 +45,7 @@ async function explainFailedSyncByKeyboard({ page }: { page: Page }) {
   await page.keyboard.press("Tab");
   await expect(status).toBeFocused();
   await expect(status).toHaveCSS("outline-style", "solid");
-  await expect(status).toHaveAccessibleDescription(/Sync did not finish\. Start Sync again\./u);
+  await expect(status).toHaveAccessibleDescription(/^Choose a supported workbook \(.+\)$/u);
   await page.keyboard.press("Shift+Tab");
   await expect(row).toBeFocused();
 }
@@ -227,6 +230,16 @@ for (const viewport of VIEWPORTS) {
     for (const story of ["loaded", "sample"] as const) {
       test(`keeps keyboard focus on the worksheet button after a choice or Escape (${story})`, ({ page }) => chooseWorksheetByKeyboard(page, story));
     }
+    test("returns to Spreadsheets when Escape keeps unsaved columns", async ({ page }) => {
+      const id = "spreadsheets/interactions/back-unsaved";
+      await mount(page, id);
+      await storyOf(CATALOGUE, id).play?.(page);
+      await expect(page.getByRole("button", { name: "Cancel", exact: true })).toBeFocused();
+      await page.keyboard.press("Escape");
+      await expect(page.getByRole("dialog")).toHaveCount(0);
+      await expect(page.getByRole("navigation", { name: "Breadcrumb" }).getByRole("button")).toBeFocused();
+      await expect(page.getByRole("button", { name: "Employee ID column, Employee ID", exact: true })).toBeVisible();
+    });
     test("finds a worksheet by keyboard and gives focus back when the list closes", findWorksheetByKeyboard);
     for (const floating of FLOATING) {
       test(`moves nothing on the page when the list opens, filters or closes (${floating.story})`, ({ page }) => keepSheetInPlace(page, floating));

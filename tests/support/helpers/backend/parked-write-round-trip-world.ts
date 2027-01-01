@@ -1,5 +1,5 @@
 import type { GateSourceRuntime } from "../../../../src/backend/runtime/gates/gate-source-runtime.js";
-import { eligibilityRead, sourceBoundReadStores } from "../../fixtures/source-bound-read-fixtures.js";
+import { eligibilityRead, retryingRead, sourceBoundReadStores } from "../../fixtures/source-bound-read-fixtures.js";
 import { defineTaskStoreRegistry } from "../../../../src/workflow-kit/task-registry.js";
 import { unusedWorkerPool } from "./unused-worker-pool.js";
 import { resolveConfigWithProvenance } from "../../../../src/backend/app/config/resolve.js";
@@ -11,7 +11,7 @@ import { createTimelineEmitter } from "../../../../src/backend/storage/events/ti
 import { runQueuedSpanEvent } from "../../../../src/backend/runs/commands/run-queued-span.js";
 import { RunRecordService } from "../../../../src/backend/runs/lifecycle/run-record-service.js";
 import { CONFIG_SNAPSHOT } from "../../fixtures/phase1c-contract-fixtures.js";
-import { testRunContinuation, testRunLifecycle, testWorkerPorts } from "../../fixtures/run-lifecycle-fixtures.js";
+import { testRunContinuation, testRunLifecycle, testWorkerLifetime, testWorkerPorts } from "../../fixtures/run-lifecycle-fixtures.js";
 import assert from "node:assert/strict";
 import { createBoundProfileFixture, boundProfileCredentials } from "../admission-fixture.js";
 import { createCommandKernel, type CommandKernel } from "../../../../src/backend/runs/commands/command-kernel.js";
@@ -21,10 +21,10 @@ import { createWriteSequencer, type WriteSequencerHooks } from "../../../../src/
 import { LOCAL_OPERATOR_ACTOR_ID, WorkerIdSchema, WorkflowIdSchema } from "../../../../src/rules/identity/ids.js";
 import { manualClock, type TestClock } from "../../../../src/rules/time/clock.js";
 import { descriptorRuntimeNodes, type AnyWorkflowDescriptor } from "../../../../src/workflow-kit/workflow.js";
-import { NO_INTAKE_PROJECTIONS, UNWIRED_INTAKE_PARSER } from "../../fixtures/intake-kernel-seams.js";
+
 import { sequentialIdFactory } from "../../fixtures/phase1f-run-fixtures.js";
 import {
-  absentProbeEvidence, WRITE_FIXTURE_KEY, WRITE_FIXTURE_NOW, WRITE_FIXTURE_WORKER_ID, WRITE_FIXTURE_WORKFLOW_ID,
+  absentProbeEvidence, WRITE_FIXTURE_KEY, WRITE_FIXTURE_NOW, WRITE_FIXTURE_WORKFLOW_ID,
 } from "../../fixtures/write-sequencer-contracts.js";
 import { buildWriteFixtureRegistry, createWriteFixtureWorld, writeFixtureSessions, type WriteFixtureWorld } from "../../fixtures/write-sequencer-fixtures.js";
 import { writeFixtureDescriptor, writeFixtureQueuedRun } from "../../fixtures/write-sequencer-descriptors.js";
@@ -39,6 +39,7 @@ import { OfflineAuthorityRestoreService } from "../../../../src/backend/storage/
 import { registerBoundFixtureWorker } from "../synthetic-database-admission.js";
 
 interface RoundTrip {
+  readonly stores: ReturnType<typeof defineTaskStoreRegistry>;
   readonly profile: Awaited<ReturnType<typeof createBoundProfileFixture>>;
   readonly database: AuthorityDatabase;
   readonly clock: TestClock;
@@ -46,10 +47,11 @@ interface RoundTrip {
   readonly kernel: CommandKernel;
   readonly scheduler: ManualScheduler;
   readonly enqueue: (runId?: string, attempt?: number, stepOmissions?: StepOmissions, dryRun?: boolean) => void;
-  readonly park: (failCommit?: boolean) => Promise<WorkerLoopReport>;
-  readonly resume: (gateSources?: GateSourceRuntime, flushDiagnostics?: () => Promise<void>, beforeFence?: () => Promise<void>) => Promise<WorkerLoopReport>;
+  readonly park: (failCommit?: boolean, sessionId?: string) => Promise<WorkerLoopReport>;
+  readonly resume: (gateSources?: GateSourceRuntime, flushDiagnostics?: () => Promise<void>, beforeFence?: () => Promise<void>, stopSignal?: AbortSignal) => Promise<WorkerLoopReport>;
   readonly restart: (updated?: typeof writeFixtureDescriptor) => { database: AuthorityDatabase; resume: (gateSources?: GateSourceRuntime) => Promise<WorkerLoopReport> };
   readonly restoreBackup: () => Promise<{ database: AuthorityDatabase; resume: () => Promise<WorkerLoopReport> }>;
+  readonly logs: ReturnType<typeof recordingLogger>["entries"];
   readonly spans: RecordingEmitter["events"];
 }
 
@@ -180,50 +182,48 @@ function prepareWorker({ database, clock, profile, active }: Awaited<ReturnType<
   resolutionDescriptor: AnyWorkflowDescriptor, resolutionHooks?: WriteSequencerHooks, commit?: Parameters<typeof buildWriteFixtureRegistry>[1]) {
   const world = createWriteFixtureWorld();
   const writes = buildWriteFixtureRegistry(world, commit);
-  const reads = sourceBoundReadStores(world, undefined, undefined, eligibilityRead);
-  const stores = descriptorRuntimeNodes(resolutionDescriptor).some(node => node.kind === "task" && node.uses === eligibilityRead)
+  const contract = descriptorRuntimeNodes(resolutionDescriptor).some(node => node.kind === "task" && node.uses === retryingRead) ? retryingRead : eligibilityRead;
+  const reads = sourceBoundReadStores(world, undefined, undefined, contract);
+  const stores = descriptorRuntimeNodes(resolutionDescriptor).some(node => node.kind === "task" && node.uses === contract)
     ? defineTaskStoreRegistry([...reads.stores, ...writes.stores], {
       scenarioIds: [...reads.corpus.scenarioIds, ...writes.corpus.scenarioIds], tasks: [...reads.corpus.tasks, ...writes.corpus.tasks],
     }) : writes;
   const sessions = writeFixtureSessions(world);
   const scheduler = new ManualScheduler(clock);
   const ids = sequentialIdFactory("c");
-  const log = recordingLogger().log;
+  const { log, entries: logs } = recordingLogger();
   const recorded = recordingEmitter(), emitter = recorded.emitter;
 
+  const resolve = (workflowId: string) => workflowId === resolutionDescriptor.id ? resolutionDescriptor : undefined;
   const kernel = createCommandKernel({
-    lifecycle: new RunRecordService({ database: database, clock: clock, ids: sequentialIdFactory("e"), publishQueued: () => {} }),
+    applicationQuitAvailable: true,
+    lifecycle: new RunRecordService({ database, clock, resolveDescriptor: resolve, ids: sequentialIdFactory("e"), publishQueued: () => {} }),
     appVersion: "0.1.0",
     configIdentity: { configFingerprint: active.configFingerprint, configSnapshotId: active.configSnapshotId },
-    intakeParser: UNWIRED_INTAKE_PARSER,
-    intakeProjections: NO_INTAKE_PROJECTIONS,
+
     authority: { withAuthorityTransaction: (work) => database.withAuthorityTransaction(work) },
     clock,
     ids: sequentialIdFactory("d"),
-    descriptors: {
-      resolve: (workflowId) => (workflowId === WRITE_FIXTURE_WORKFLOW_ID ? resolutionDescriptor : undefined),
-    },
+    descriptors: { resolve },
     writeResolution: createWriteResolutionExecutor({
       hooks: resolutionHooks,
       continuation: testRunContinuation(database, clock),
-      descriptors: {
-        resolve: (workflowId) => (workflowId === WRITE_FIXTURE_WORKFLOW_ID ? resolutionDescriptor : undefined),
-      },
+      descriptors: { resolve },
       ids
     }),
     workerRuntime: { pool: unusedWorkerPool() },
   });
-  return { database, clock, profile, active, world, stores, sessions, scheduler, ids, log, recorded, emitter, kernel };
+  return { database, clock, profile, active, world, stores, sessions, scheduler, ids, log, logs, recorded, emitter, kernel };
 }
 
 function workerResume({ database, clock, profile, stores, sessions, scheduler, ids, log, emitter }: ReturnType<typeof prepareWorker>,
   executionDescriptor: typeof writeFixtureDescriptor) {
-  return (gateSources?: GateSourceRuntime, flushDiagnostics?: () => Promise<void>, beforeFence?: () => Promise<void>) => runWorkerLoop({
+  return (gateSources?: GateSourceRuntime, flushDiagnostics?: () => Promise<void>, beforeFence?: () => Promise<void>, stopSignal = new AbortController().signal) => runWorkerLoop({
       ...(gateSources && { gateSources }),
       ...(flushDiagnostics === undefined ? {} : { flushDiagnostics }),
       ...testWorkerPorts(database, clock, { path: profile.path, descriptor: executionDescriptor, poolIndex: 1 }),
-      workflowId: WorkflowIdSchema.parse(WRITE_FIXTURE_WORKFLOW_ID),
-      workerId: WorkerIdSchema.parse(WRITE_FIXTURE_WORKER_ID),
+      workflowId: WorkflowIdSchema.parse(executionDescriptor.id),
+      workerId: WorkerIdSchema.parse(testWorkerLifetime(database, executionDescriptor.id, 1).workerId),
       descriptor: executionDescriptor,
       stores,
       authority: database,
@@ -238,7 +238,7 @@ function workerResume({ database, clock, profile, stores, sessions, scheduler, i
       heartbeatIntervalMs: 600_000,
       idleRepollMs: 1_000,
       log,
-      stopSignal: new AbortController().signal,
+      stopSignal,
       exitWhenIdle: true,
       writeSequencerFor: (manager) => createWriteSequencer({
         ...(beforeFence === undefined ? {} : { flushDiagnostics: beforeFence }),
@@ -257,15 +257,16 @@ function workerResume({ database, clock, profile, stores, sessions, scheduler, i
     });
 }
 
-export function createParkedWriteRoundTripTestWorld() {
+export function createParkedWriteRoundTripTestWorld(queuedRun = writeFixtureQueuedRun) {
   const { roots, openDatabases, cleanup, open, reopen, reopenFromBackup } = fixtureResources();
   async function roundTrip(resolutionDescriptor: AnyWorkflowDescriptor = writeFixtureDescriptor, resolutionHooks?: WriteSequencerHooks, executionDescriptor = writeFixtureDescriptor,
     commit?: Parameters<typeof buildWriteFixtureRegistry>[1]): Promise<RoundTrip> {
     const prepared = prepareWorker(await open(), resolutionDescriptor, resolutionHooks, commit);
     const { profile, database, clock, active, world, kernel, scheduler, recorded } = prepared;
+    let sessionId: string | undefined;
     const enqueue = (runId?: string, attempt = 1, stepOmissions?: StepOmissions, dryRun = false) => {
-      const queued = RunRecordSchema.parse(writeFixtureQueuedRun({ runId, dryRun }));
-      const run = RunRecordSchema.parse({ ...queued, envelope: { ...queued.envelope, attempt,
+      const queued = RunRecordSchema.parse(queuedRun({ runId, dryRun }));
+      const run = RunRecordSchema.parse({ ...queued, ...(sessionId === undefined ? {} : { sessionId }), envelope: { ...queued.envelope, attempt,
         ...(stepOmissions === undefined ? {} : { stepOmissions }),
         ...(attempt === 1 ? {} : { traceId: "wf-090000-3333" }), contractFingerprint: executionDescriptor.contractFingerprint,
         configSnapshotId: active.configSnapshotId, configFingerprint: active.configFingerprint } });
@@ -273,7 +274,8 @@ export function createParkedWriteRoundTripTestWorld() {
       createTimelineEmitter({ repository: database.authority.timelineEvents, clock }).emit(
         runQueuedSpanEvent({ run, actorId: LOCAL_OPERATOR_ACTOR_ID, title: "Synthetic write-resolution rehearsal" }));
     };
-    const park = async (failCommit = true) => {
+    const park = async (failCommit = true, batchId?: string) => {
+      sessionId = batchId;
       enqueue();
 
       world.probeResults.push(absentProbeEvidence(WRITE_FIXTURE_NOW));
@@ -281,15 +283,16 @@ export function createParkedWriteRoundTripTestWorld() {
       return resume();
     };
     const resume = workerResume(prepared, executionDescriptor);
+    let current = database;
     const restart = (updated = executionDescriptor) => {
-      const successor = reopen(database, clock);
-      return { database: successor, resume: workerResume({ ...prepared, database: successor }, updated) };
+      current = reopen(current, clock);
+      return { database: current, resume: workerResume({ ...prepared, database: current }, updated) };
     };
     const restoreBackup = async () => {
       const successor = await reopenFromBackup(database, clock);
       return { database: successor, resume: workerResume({ ...prepared, database: successor }, executionDescriptor) };
     };
-    return { profile, database, clock, world, kernel, scheduler, enqueue, park, resume, restart, restoreBackup, spans: recorded.events };
+    return { profile, database, clock, world, kernel, scheduler, enqueue, park, resume, restart, restoreBackup, stores: prepared.stores, logs: prepared.logs, spans: recorded.events };
   }
 
   return { roots, openDatabases, cleanup, roundTrip, parkedIntent, ...resolutionCommands(openDatabases) };

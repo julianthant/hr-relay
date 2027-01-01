@@ -25,7 +25,7 @@ it("shows both names when the spreadsheet disagrees and files nothing until the 
   await relay.show(runId);
   await relay.waitFor(() => buttonsIn(nameCard() ?? document.createDocumentFragment())
     .find(button => button.textContent === "Continue anyway" && !button.disabled), "the name question to accept an answer");
-  assert.match(nameCard()?.textContent ?? "", new RegExp(`Separations roster › People, row 2Legal name.+Spreadsheet: ${SHEET_NAME}Continue anywayCancel run`, "u"));
+  assert.match(nameCard()?.textContent ?? "", new RegExp(`Separations roster › People, row 2FieldRunSpreadsheetLegal name.+${SHEET_NAME} \\(differs\\)Continue anywayCancel run`, "u"));
   assert.deepEqual(relay.stored.gateAnswers(runId), []);
   assert.equal(relay.stored.writeIntents(), 0);
 

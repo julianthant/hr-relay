@@ -78,7 +78,8 @@ function preparePreference(ctx: Application) {
 }
 
 function commandKernel(ctx: Application, deferred: Deferred) {
-  const { notificationInbox, trustReads, readableDescriptors, database, clock, runtimePreflight, ocrReadiness, workflowSources, factsSha256, lifecycle, assertCurrent, ids, appVersion, descriptors, writeResolution, workers, intakeParser, intakeProjections, resolved, configSnapshotId, settingsBoundary, publishSettingsChanged, admission, samples } = ctx;
+  const { notificationInbox, trustReads, readableDescriptors, database, clock, runtimePreflight, ocrReadiness, workflowSources, factsSha256, lifecycle,
+    assertCurrent, ids, appVersion, descriptors, writeResolution, workers, resolved, configSnapshotId, settingsBoundary, publishSettingsChanged, admission, samples } = ctx;
   const nativeKernel = createCommandKernel({
     commandNotices: notificationInbox,
     ensureReceipt: runId => trustReads.trust.ensureReceipt(runId),
@@ -101,8 +102,6 @@ function commandKernel(ctx: Application, deferred: Deferred) {
     descriptors,
     writeResolution,
     workerRuntime: { pool: workers.seam },
-    intakeParser,
-    intakeProjections,
     configIdentity: { configFingerprint: resolved.fingerprint, configSnapshotId },
     settings: settingsBoundary.executor,
     settingsCommitted: publishSettingsChanged,
@@ -145,7 +144,7 @@ export function dashboardCommands(ctx: Ready, deferred: Deferred) {
   const ready = { ...ctx, ...application };
   const { applicationLifecycle, publishSettingsChanged } = application;
   const kernel = commandKernel(ready, deferred);
-  const startWorkerCapacity = createRunWorkerCapacity({ kernel, authority: database.authority, nextRosterSize: workers.nextRosterSize, ensureRunning: workers.ensureRunning,
+  const startWorkerCapacity = createRunWorkerCapacity({ kernel, authority: database.authority, clock: ctx.clock, nextRosterSize: workers.nextRosterSize, ensureRunning: workers.ensureRunning,
     own: workers.own, reportDetachedFailure: reportSupervisorFault, startupPendingChanged: () => { projection.reconcileWorkerAuthority(); } });
   ctx.workerState.startupPending = startWorkerCapacity.startupPending;
   const commands = createDashboardCommandService({

@@ -66,7 +66,6 @@ function runEffect(machine: Machine, fx: RunDialogEffects, effect: RunDialogEffe
       break;
     case "applied": fx.applied(effect.workflowId, effect.count, effect.workerStartup, effect.runId); break;
     case "close-dialog": fx.closeDialog(); break;
-    case "refusal-toast": fx.refusalToast(); break;
     case "check-warnings": {
       const { request } = effect;
       void fx.checkWarnings().then(warning => dispatch(machine, { type: "warnings-settled", request, warning }),

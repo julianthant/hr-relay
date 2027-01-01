@@ -16,7 +16,6 @@ import { DashboardClientError } from "../../../../../src/dashboard/client/errors
 import {
   dailyRecordsFixture, RECORD_DIGEST, RECORD_RUN, RECORD_WORKFLOW, RECORDS_STALE, RECORDS_UNREADABLE, RECORDS_UNREADABLE_RUN,
 } from '../../../../support/fixtures/dashboard/daily-records-fixture.js';
-import { SheetsV2 } from '../../../../../src/dashboard/surfaces/spreadsheets/design/sheets-v2.js';
 import { sheetsStoryServer } from '../../../../support/fixtures/dashboard/spreadsheets-story-fixtures.js';
 import { chooseRecordDates, chooseRecordFieldDay } from '../../../../support/helpers/dashboard/records-dates.js';
 import { alertText, datesStatus, stubRecordsDom, withServerDay } from '../../../../support/helpers/dashboard/records-server-day.js';
@@ -40,7 +39,7 @@ async function exportDisabled(host: HTMLElement, index: number): Promise<boolean
   return disabled;
 }
 
-it('exposes Records alongside References and preserves the library search', async () => {
+it('keeps counts out of a failed first read', async () => {
   const host = document.body.appendChild(document.createElement('div'));
   const root = createRoot(host);
   setupRecordsDom();
@@ -50,31 +49,11 @@ it('exposes Records alongside References and preserves the library search', asyn
       throw new Error('Synthetic records failure');
     } };
     await act(async () => root.render(createElement(DashboardClientProvider, {
-      client: served, children: createElement(ToastProvider, null, createElement(TooltipProvider, null, createElement(SheetsV2))),
+      client: served, children: createElement(TooltipProvider, null, createElement(DailyRecords)),
     })));
-    await vi.waitFor(() => assert.ok(host.querySelector('input[aria-label="Search spreadsheets"]')));
-    const search = host.querySelector<HTMLInputElement>('input[aria-label="Search spreadsheets"]');
-    assert.ok(search);
-    await act(async () => {
-      Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')?.set?.call(search, 'Onboarding');
-      search.dispatchEvent(new Event('input', { bubbles: true }));
-    });
-    const records = host.querySelector<HTMLInputElement>('input[type="radio"][value="records"]');
-    assert.ok(records);
-    assert.ok(!records.closest("fieldset")?.parentElement?.classList.contains("mb-3"));
-    await act(async () => {
-      records.focus();
-      records.click();
-    });
-    assert.ok(document.activeElement === records);
-    assert.ok(host.querySelector('[aria-label="Daily records"]'));
+    assert.equal(host.querySelector('h1')?.textContent, 'Records');
     await vi.waitFor(() => assert.match(host.textContent ?? '', /Could not load records/u));
     assert.doesNotMatch(host.textContent ?? '', /0 records/u);
-    const references = host.querySelector<HTMLInputElement>('input[type="radio"][value="references"]');
-    assert.ok(references);
-    await act(async () => references.click());
-    assert.equal(search.value, 'Onboarding');
-    assert.ok(search.closest('[hidden]') === null);
   } finally {
     await act(async () => root.unmount());
     host.remove();
@@ -82,7 +61,21 @@ it('exposes Records alongside References and preserves the library search', asyn
   }
 });
 
-it('shows selection totals, expands evidence, opens Logs and binds paging and exports to the current selection', async () => {
+it('orders the dates menu, the filters and Export, then the custom dates, before the table rows', () =>
+  withServerDay('2026-12-21', '2026-12-21', async ({ host }) => {
+    await chooseRecordDates(host, 'Custom date');
+    const [dates, workflow, result, start, end] = [' Dates', ' Workflow', ' Result', 'Choose start date', 'Choose end date']
+      .map(name => host.querySelector(`button[aria-label*="${name}"]`));
+    const exports = [...host.querySelectorAll('button')].find(element => element.textContent?.trim() === 'Export');
+    const placed = [dates, workflow, result, exports, start, end, host.querySelector('[aria-label="Daily record worksheet"]')];
+    placed.slice(1).forEach((element, index) => {
+      const before = placed[index];
+      assert.ok(before && element);
+      assert.ok(before.compareDocumentPosition(element) & Node.DOCUMENT_POSITION_FOLLOWING);
+    });
+  }));
+
+it('shows selection totals, expands evidence, opens the run and binds paging and exports to the current selection', async () => {
   const host = document.body.appendChild(document.createElement('div'));
   const root = createRoot(host);
   const { client } = sheetsStoryServer();
@@ -142,7 +135,7 @@ it('shows selection totals, expands evidence, opens Logs and binds paging and ex
     assert.equal(dailyRecords.mock.lastCall?.[0].selectionDigest, undefined);
     await vi.waitFor(() => assert.match(host.textContent ?? '', /Could not load records/u));
     assert.doesNotMatch(host.textContent ?? '', /\d+ records?/u);
-    assert.ok(button('Open Logs') === undefined);
+    assert.ok(button('Open run') === undefined);
     await click(button('Retry'));
     assert.ok(document.activeElement === host.querySelector('[aria-label="Daily records"]'));
     await vi.waitFor(() => assert.ok(host.querySelector('tbody button[aria-expanded]')));
@@ -153,11 +146,13 @@ it('shows selection totals, expands evidence, opens Logs and binds paging and ex
     const exceptions = document.querySelector('[role="dialog"]')?.textContent ?? '';
     for (const label of ['Unidentified', 'Identity restricted', 'Not identified, older evidence', 'Identity not verified']) assert.ok(exceptions.includes(label));
     await click(button('4 not fully identified'));
-    assert.match(host.textContent ?? '', /Position 001234/u);
+    assert.equal([...host.querySelectorAll('tbody th')].filter(cell => cell.textContent === 'Synthetic person').length, 96);
+    assert.deepEqual([...host.querySelectorAll('tbody th')].slice(0, 3).map(cell => cell.textContent), ['Synthetic person', 'Identified, name unavailable', 'Synthetic person']);
+    assert.deepEqual([...host.querySelectorAll('thead th')].map(cell => cell.textContent), ['Evidence', 'Person', 'Workflow', 'Result', 'Time']);
     assert.match(host.textContent ?? '', /DoneAttempt 3/u);
     const names = [...host.querySelectorAll('tbody button[aria-expanded]')].map(control => control.getAttribute('aria-label'));
     assert.equal(new Set(names).size, 100);
-    assert.match(host.textContent ?? '', /Employment record 02/u);
+    assert.doesNotMatch(host.textContent ?? '', /Employment record|Position \d/u);
     assert.match(host.textContent ?? '', /Not identified, older evidence/u);
     assert.match(host.textContent ?? '', /Identity not verified/u);
     const evidence = host.querySelector('tbody button[aria-expanded]');
@@ -167,11 +162,11 @@ it('shows selection totals, expands evidence, opens Logs and binds paging and ex
     assert.ok(button('Copy run ID'));
     assert.match(host.textContent ?? '', /UCPath · Saved and verified/u);
     assert.match(host.textContent ?? '', /Emergency Contact · page 1/u);
-    assert.match(host.querySelector('dl')?.textContent ?? '', /[AP]M Pacific/u);
-    await click(button('Open Logs'));
+    assert.match(host.querySelector('dl')?.textContent ?? '', /[AP]M(?! Pacific)/u);
+    await click(button('Open run'));
     assert.deepEqual(onOpenRun.mock.calls[0], [RECORD_RUN, '2026-12-18']);
     await click(host.querySelectorAll('tbody button[aria-expanded="false"]')[0]);
-    await click([...host.querySelectorAll('button')].filter(element => element.textContent === 'Open Logs')[1]);
+    await click([...host.querySelectorAll('button')].filter(element => element.textContent === 'Open run')[1]);
     assert.deepEqual(onOpenRun.mock.calls[1], [RECORD_RUN, '2026-12-20']);
   }
 
@@ -213,9 +208,14 @@ it('shows selection totals, expands evidence, opens Logs and binds paging and ex
     await click(stale[2]);
     assert.equal(exportDailyRecords.mock.calls.length, 3);
     await click(button('Export'));
-    assert.equal(button('Open Logs')?.getAttribute('aria-disabled'), 'true');
-    assert.match(host.textContent ?? '', /Previous result/u);
-    await click(button('Open Logs'));
+    assert.ok(button('Open run') === undefined);
+    assert.equal(host.querySelectorAll('tbody button').length, 0);
+    assert.doesNotMatch(host.textContent ?? '', /Previous result|\d+ records?/u);
+    assert.equal(host.querySelector('[aria-label="Loading records"]')?.getAttribute('aria-busy'), 'true');
+    assert.equal(next.getAttribute('aria-disabled'), 'true');
+    const reads = dailyRecords.mock.calls.length;
+    await click(next);
+    assert.equal(dailyRecords.mock.calls.length, reads);
     assert.equal(onOpenRun.mock.calls.length, 2);
     await click(host.querySelector('[aria-label="All results Result"]'));
     await click(document.querySelector('[role="menuitemradio"][aria-label="Failed"]'));
@@ -251,15 +251,15 @@ type RecordsCase = "loading" | "empty" | "no-match" | "unreadable" | "unreadable
 const shortRun = runDisplayId(RECORD_RUN, "");
 const recordsCases: Record<RecordsCase, RegExp> = {
   loading: /Loading records…/u,
-  empty: /No retained records yet/u,
-  "no-match": /No records match this selection/u,
-  unreadable: new RegExp(`run ${shortRun} \\(Person Lookup\\).*Open that run’s Logs`, "u"),
-  "unreadable-run": new RegExp(`run ${shortRun}\\. Open that run’s Logs`, "u"),
+  empty: /No records yet/u,
+  "no-match": /No records match these filters/u,
+  unreadable: new RegExp(`Could not read run ${shortRun} in Person Lookup`, "u"),
+  "unreadable-run": new RegExp(`Could not read run ${shortRun}`, "u"),
   paged: /101–101 of 101/u,
   "stale-page": /Records changed/u,
   "stale-export": /Records changed/u,
   "export-error": /Could not download records/u,
-  "unreadable-export": new RegExp(`run ${shortRun} \\(Person Lookup\\).*Open that run’s Logs`, "u"),
+  "unreadable-export": new RegExp(`Could not read run ${shortRun} in Person Lookup`, "u"),
 };
 
 function recordsCaseRead(state: RecordsCase, query: DailyRecordsQuery): Promise<DailyRecordsWire> {
@@ -280,9 +280,16 @@ it.each(Object.entries(recordsCases) as [RecordsCase, RegExp][])("presents the %
     if (state === "unreadable-export") throw RECORDS_UNREADABLE;
     throw new Error("Synthetic person and job details must stay out of alerts");
   });
+  const onOpenRun = vi.fn();
   const downloads = vi.spyOn(HTMLAnchorElement.prototype, 'click').mockImplementation(() => undefined);
   const clock = createServedClock('2026-12-22T07:30:00Z');
   const button = (label: string) => [...host.querySelectorAll('button')].find(element => element.textContent?.trim() === label);
+  const served = { ...client, dailyRecords, exportDailyRecords };
+  const openPage = () => act(async () => root.render(createElement(DashboardClientProvider, { client: served,
+    children: createElement(ServedClockContext.Provider, { value: clock },
+      createElement(DashboardAccessContext.Provider, { value: "installed" },
+        createElement(TooltipProvider, null, createElement(DailyRecords, { onOpenRun })))),
+  })));
   async function verifyPageState() {
     if (state === "paged") {
       assert.equal(host.querySelectorAll('tbody button[aria-expanded]').length, 1);
@@ -301,7 +308,7 @@ it.each(Object.entries(recordsCases) as [RecordsCase, RegExp][])("presents the %
     if (state.startsWith("stale")) {
       assert.deepEqual(scrolled.mock.calls.map(([label]) => label), state === "stale-page" ? ['Daily records'] : []);
       assert.equal(await exportDisabled(host, 0), true);
-      await act(async () => button('Refresh selection')?.click());
+      await act(async () => button('Refresh')?.click());
       assert.ok(document.activeElement === host.querySelector('[aria-label="Daily records"]'));
       assert.equal(await exportDisabled(host, 0), false);
       const query = dailyRecords.mock.lastCall?.[0];
@@ -315,15 +322,18 @@ it.each(Object.entries(recordsCases) as [RecordsCase, RegExp][])("presents the %
     if (state.startsWith("unreadable")) {
       const reads = dailyRecords.mock.calls.length;
       assert.doesNotMatch(host.querySelector('[role="alert"]')?.textContent ?? '', new RegExp(RECORD_RUN, 'u'));
-      const retry = host.querySelector<HTMLButtonElement>('[role="alert"] button');
-      assert.equal(retry?.textContent?.trim(), state === "unreadable-export" ? 'Refresh selection' : 'Retry');
-      assert.ok(button('Open Logs') === undefined);
-      if (state !== "unreadable-export") dailyRecords.mockImplementation(query => Promise.resolve(dailyRecordsFixture(query)));
-      await act(async () => retry?.click());
+      await act(async () => button('Open run')?.click());
+      assert.deepEqual(onOpenRun.mock.calls, [[RECORD_RUN]]);
+      assert.ok(button('Retry') === undefined);
+      assert.ok(button('Refresh') === undefined);
+      assert.equal(dailyRecords.mock.calls.length, reads);
+      dailyRecords.mockImplementation(query => Promise.resolve(dailyRecordsFixture(query)));
+      await act(async () => root.render(null));
+      await openPage();
       assert.equal(dailyRecords.mock.calls.length, reads + 1);
-      assert.ok(document.activeElement === host.querySelector('[aria-label="Daily records"]'));
-      await vi.waitFor(() => assert.ok(host.querySelector('[role="alert"]') === null));
-      assert.match(host.textContent ?? '', /101 records/u);
+      await vi.waitFor(() => assert.match(host.textContent ?? '', /101 records · 2 people/u));
+      assert.ok(host.querySelector('[role="alert"]') === null);
+      assert.equal(host.querySelectorAll('tbody button[aria-expanded]').length, 100);
     }
   }
 
@@ -332,6 +342,8 @@ it.each(Object.entries(recordsCases) as [RecordsCase, RegExp][])("presents the %
       assert.ok(host.querySelector('table') === null);
       const files = (await exportItems(host)).filter(item => /Excel|CSV/u.test(item.textContent ?? ''));
       assert.equal(files.length, state === "empty" ? 0 : 4);
+      assert.equal(button('Export')?.disabled, state === "empty");
+      assert.equal(host.querySelector('[role="group"][aria-label="No records yet"]')?.contains(button('Export') ?? null) ?? false, state === "empty");
       if (state === "no-match") assert.equal(await exportDisabled(host, 2), false);
       assert.doesNotMatch(host.textContent ?? '', state === "empty" ? recordsCases["no-match"] : recordsCases.empty);
     }
@@ -339,12 +351,7 @@ it.each(Object.entries(recordsCases) as [RecordsCase, RegExp][])("presents the %
 
   setupRecordsDom();
   try {
-    const served = { ...client, dailyRecords, exportDailyRecords };
-    await act(async () => root.render(createElement(DashboardClientProvider, { client: served,
-      children: createElement(ServedClockContext.Provider, { value: clock },
-        createElement(DashboardAccessContext.Provider, { value: "installed" },
-          createElement(TooltipProvider, null, createElement(DailyRecords)))),
-    })));
+    await openPage();
     assert.equal(dailyRecords.mock.calls[0]?.[0].from, "2026-12-21");
     const paging = state === "paged" || state === "stale-page";
     const chooseWorkflow = ["unreadable", "no-match"].includes(state) || state.includes("export") || paging;
@@ -358,6 +365,8 @@ it.each(Object.entries(recordsCases) as [RecordsCase, RegExp][])("presents the %
       else await act(async () => (await exportItems(host))[0]?.click());
     }
     await vi.waitFor(() => assert.match(host.textContent ?? '', message));
+    const counted = ["paged", "export-error"].includes(state);
+    assert.equal(/101 records · 2 people/u.test(host.querySelector('[data-records-line]')?.textContent ?? ''), counted);
     assert.doesNotMatch(host.querySelector('[role="alert"]')?.textContent ?? '', /Synthetic person|001234/u);
     assert.equal(downloads.mock.calls.length, 0);
     assert.equal(host.querySelector('[aria-label="Loading records"]') === null, state !== "loading");
@@ -381,7 +390,7 @@ it("offers workbook export when a result filter hides a populated date", async (
   const dailyRecords = vi.fn(async (query: DailyRecordsQuery) => dailyRecordsFixture(query, query.outcome ? "no-match" : "records"));
   const exportDailyRecords = vi.fn(async (_request: DailyRecordsExportRequest) => {
     throw new DashboardClientError({
-      kind: "http", code: "SECTION_UNAVAILABLE", status: 409, message: "No retained daily records match this selection.",
+      kind: "http", code: "SECTION_UNAVAILABLE", status: 409, message: "No retained daily records match this selection",
     });
   });
   setupRecordsDom();
@@ -395,7 +404,7 @@ it("offers workbook export when a result filter hides a populated date", async (
     await act(async () => document.querySelector<HTMLElement>('[role="menuitemradio"][aria-label="Person Lookup"]')?.click());
     await act(async () => host.querySelector<HTMLButtonElement>('[aria-label="All results Result"]')?.click());
     await act(async () => document.querySelector<HTMLElement>('[role="menuitemradio"][aria-label="Failed"]')?.click());
-    assert.match(host.textContent ?? '', /No records match this selection/u);
+    assert.match(host.textContent ?? '', /No records match these filters/u);
     const items = await exportItems(host);
     assert.deepEqual(items.map(item => item.getAttribute('aria-disabled') === 'true'), [true, true, false, false]);
     await act(async () => items[0]?.click());
@@ -403,7 +412,7 @@ it("offers workbook export when a result filter hides a populated date", async (
     await act(async () => items[2]?.click());
     assert.equal(exportDailyRecords.mock.lastCall?.[0].scope, 'workbook');
     assert.equal(exportDailyRecords.mock.lastCall?.[0].selection.selectionDigest, RECORD_DIGEST);
-    assert.match(host.textContent ?? '', /No retained daily records match this selection./u);
+    assert.match(host.textContent ?? '', /No records match this selection/u);
   } finally {
     await act(async () => root.unmount());
     host.remove();
@@ -423,7 +432,7 @@ it("uses the unavailable label for a row whose workflow is missing from the serv
       children: createElement(ServedClockContext.Provider, { value: clock }, createElement(TooltipProvider, null, createElement(DailyRecords))),
     })));
     const firstRow = host.querySelector("tbody button[aria-expanded]")?.closest("tr");
-    assert.equal(firstRow?.querySelectorAll("td")[2]?.textContent, UNAVAILABLE_WORKFLOW_LABEL);
+    assert.equal(firstRow?.querySelectorAll("td")[1]?.textContent, UNAVAILABLE_WORKFLOW_LABEL);
   } finally {
     await act(async () => root.unmount());
     host.remove();
@@ -464,6 +473,51 @@ it("shows the normal failure when the follow-up read fails", () =>
     assert.match(alertText(host) ?? "", /^Could not load records/u);
   }));
 
+it.each(["empty", "records"] as const)("hides the %s snapshot and export choices on Today retry", async prior => {
+  const host = document.body.appendChild(document.createElement("div"));
+  const root = createRoot(host);
+  const { client } = sheetsStoryServer();
+  const dailyRecords = vi.fn(async (query: DailyRecordsQuery) => dailyRecordsFixture(query, prior));
+  const button = (label: string) => [...host.querySelectorAll("button")].filter(element => element.textContent?.trim() === label);
+  const exportReason = () => host.querySelector('[role="group"][aria-label="No records yet"]');
+  setupRecordsDom();
+  try {
+    await act(async () => root.render(createElement(DashboardClientProvider, { client: { ...client, dailyRecords },
+      children: createElement(ServedClockContext.Provider, { value: createServedClock("2026-12-21T20:00:00Z") },
+        createElement(TooltipProvider, null, createElement(DailyRecords))),
+    })));
+    await vi.waitFor(() => assert.match(host.textContent ?? "", prior === "empty" ? /No records yet/u : /101 records/u));
+    assert.equal(Boolean(exportReason()), prior === "empty");
+    dailyRecords.mockRejectedValueOnce(new Error("read failed"));
+    await chooseRecordDates(host, "Today");
+    await vi.waitFor(() => assert.match(alertText(host) ?? "", /^Could not load records/u));
+    assert.doesNotMatch(host.textContent ?? "", /No records yet/u);
+    assert.ok(exportReason() === null);
+    assert.equal(button("Retry").length, 1);
+    const retry = Promise.withResolvers<void>();
+    dailyRecords.mockImplementationOnce(async query => {
+      await retry.promise;
+      return dailyRecordsFixture(query);
+    });
+    await act(async () => button("Retry")[0]?.click());
+    assert.ok(host.querySelector('[aria-label="Loading records"]'));
+    assert.doesNotMatch(host.textContent ?? "", /No records yet/u);
+    assert.ok(exportReason() === null);
+    assert.ok(host.querySelector('[aria-label="Daily record worksheet"]') === null);
+    assert.ok(button("Export")[0]?.disabled);
+    assert.ok(button("Export")[0]?.closest('[aria-label="Wait for records to load"]'));
+    await act(async () => button("Export")[0]?.click());
+    assert.ok(document.querySelector('[aria-label="Export records"]') === null);
+    await act(async () => retry.resolve());
+    await vi.waitFor(() => assert.match(host.textContent ?? "", /101 records/u));
+    assert.ok(alertText(host) === undefined);
+  } finally {
+    await act(async () => root.unmount());
+    host.remove();
+    vi.unstubAllGlobals();
+  }
+});
+
 it("offers the shortcuts and Custom date as plain rows with a check on the present one", () =>
   withServerDay("2026-12-21", "2026-12-21", async ({ host }) => {
     await act(async () => host.querySelector<HTMLElement>('button[aria-label$=" Dates"]')?.click());
@@ -489,13 +543,14 @@ it("opens Start and End on the shown range and reads again when a day changes", 
     assert.equal(datesStatus(host), undefined);
   }));
 
-it("keeps the last result and names its dates when End is before Start", () =>
+it("shows no rows and says why when End is before Start", () =>
   withServerDay("2026-12-21", "2026-12-21", async ({ host, reads }) => {
     await chooseRecordDates(host, "Last 7 days");
     await chooseRecordDates(host, "Custom date");
     await chooseRecordFieldDay(host, "to", "December 10");
     assert.equal(reads().length, 2);
-    assert.equal(datesStatus(host), "Select up to 31 consecutive days in order. Showing Dec 15 – 21, 2026.");
+    assert.equal(datesStatus(host), "Select up to 31 consecutive days in order");
+    assert.equal(host.querySelectorAll("tbody tr").length, 0);
     await chooseRecordFieldDay(host, "to", "December 18");
     assert.deepEqual(reads().slice(2), ["2026-12-15..2026-12-18"]);
     assert.equal(datesStatus(host), undefined);
@@ -510,14 +565,15 @@ it("turns off the days after the server's day in a field's month", () =>
     assert.deepEqual([...document.querySelectorAll('[role="grid"] thead th')].map(cell => cell.textContent), ["Su", "Mo", "Tu", "We", "Th", "Fr", "Sa"]);
   }));
 
-it("keeps the last result under one line when a custom range is longer than 31 days", () =>
+it("shows no rows under one line when a custom range is longer than 31 days", () =>
   withServerDay("2026-12-21", "2026-12-21", async ({ host, reads }) => {
     await chooseRecordDates(host, "Custom date");
     await act(async () => host.querySelector<HTMLElement>('[role="group"][aria-label="Custom dates"] button')?.click());
     await act(async () => document.querySelector<HTMLElement>('button[aria-label="Previous month"]')?.click());
     await act(async () => document.querySelector<HTMLElement>('[role="button"][aria-label*="November 10, 2026"]')?.click());
-    assert.equal(datesStatus(host), "Select up to 31 consecutive days in order. Showing Dec 21, 2026.");
+    assert.equal(datesStatus(host), "Select up to 31 consecutive days in order");
     assert.deepEqual(reads(), ["2026-12-21..2026-12-21"]);
+    assert.equal(host.querySelectorAll("tbody tr").length, 0);
   }));
 
 it("accepts a Start before the first record and lets End change after Last 30 days", () =>

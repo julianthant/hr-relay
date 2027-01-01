@@ -41,9 +41,9 @@ function appendSummaryRows(read: QueueRowRead, page: SummaryPage, input: DayBuil
     if (summary.localDay !== input.day) throw new ProjectionDegradedError("queue-summary-day-mismatch");
     const run = read.readRun(summary.runId);
     const children = summary.children.map(child => read.readRun(child.runId));
-    const { surface } = projectQueueRow({ run, children, read, deps: input.deps });
+    const { surface, sourceStatus } = projectQueueRow({ run, children, read, deps: input.deps, waitView: "timeline" });
     const duoWait = summary.status === "running" && surface.status === "awaiting-approval" && surface.operatorWait.state === "present";
-    if (surface.status !== summary.status && !duoWait) throw new ProjectionDegradedError("run-summary-status-stale");
+    if (sourceStatus !== summary.status && !duoWait) throw new ProjectionDegradedError("run-summary-status-stale");
     surfaces.push(surface);
   }
 }
@@ -152,7 +152,7 @@ function projectedDayRows(input: DayBuildInput, monthPrefix: string, summaries?:
       monthCounts.set(rowDay, (monthCounts.get(rowDay) ?? 0) + 1);
     }
     if (rowDay !== day) continue;
-    surfaces.push(projectQueueRow({ run, children: children.get(run.envelope.runId) ?? [], read, deps }).surface);
+    surfaces.push(projectQueueRow({ run, children: children.get(run.envelope.runId) ?? [], read, deps, waitView: "timeline" }).surface);
   }
   return { read, fixtureRuns, surfaces, monthCounts };
 }
@@ -179,7 +179,7 @@ function appendRelatedMembers(deps: QueueProjectionReadDeps, read: QueueRowRead,
       for (const runId of missing) {
         const run = read.readRun(runId);
         related.set(runId, run);
-        surfaces.push(projectQueueRow({ run, children: children.get(runId) ?? [], read, deps }).surface);
+        surfaces.push(projectQueueRow({ run, children: children.get(runId) ?? [], read, deps, waitView: "timeline" }).surface);
       }
     });
   }
@@ -223,8 +223,8 @@ function readAttemptHistory(input: DayBuildInput, dayRows: ReturnType<typeof rea
   });
 }
 
-function queueCounts(surfaces: readonly QueueSurfaceWire[]) {
-  const countable = surfaces.filter(isQueueTopLevel);
+function queueCounts(surfaces: readonly QueueSurfaceWire[], failedStarts: DashboardDayWire["failedStarts"]) {
+  const countable = [...surfaces.filter(isQueueTopLevel), ...(failedStarts ?? [])];
   const workflowCounts = new Map<string, number>();
   const statusCounts = new Map<string, number>();
   const workflowStatusCounts = new Map<string, Map<string, number>>();
@@ -238,7 +238,7 @@ function queueCounts(surfaces: readonly QueueSurfaceWire[]) {
     }
     byStatus.set(surface.status, (byStatus.get(surface.status) ?? 0) + 1);
   }
-  return { workflowCounts, statusCounts, workflowStatusCounts };
+  return { workflowCounts, statusCounts, workflowStatusCounts, failedStarts };
 }
 
 function sortedCounts(counts: ReadonlyMap<string, number>) {
@@ -276,6 +276,7 @@ function dayWire(input: DayBuildInput, parts: Readonly<{
     })),
     statusCounts: sortedCounts(statusCounts).map(([status, count]) => ({ status, count })),
     queueSurfaces: surfaces,
+    ...(parts.counts.failedStarts?.length ? { failedStarts: parts.counts.failedStarts } : {}),
     attemptHistory: parts.attemptHistory,
     workerCards,
     ...(unavailableWorkerCards.length === 0 ? {} : { unavailableWorkerCards }),
@@ -339,7 +340,7 @@ export function buildQueueDay(input: DayBuildInput): DayBuild {
   const rows = readDayRows(input, month, summaries);
   const attemptHistory = readAttemptHistory(input, rows, summaries);
   rows.surfaces.sort((a, b) => priorityOrder(a.priority) - priorityOrder(b.priority) || a.startedAt.localeCompare(b.startedAt) || a.runId.localeCompare(b.runId));
-  const counts = queueCounts(rows.surfaces);
+  const counts = queueCounts(rows.surfaces, deps.authority.failedStarts?.(input.day));
   const workers = projectQueueWorkerCards({ authority: deps.authority, descriptors: deps.descriptors, context: rows.read,
     surfaces: rows.surfaces, readRun: id => deps.reader.read(id) });
   const wire = dayWire(input, { rows, attemptHistory, workers, counts });

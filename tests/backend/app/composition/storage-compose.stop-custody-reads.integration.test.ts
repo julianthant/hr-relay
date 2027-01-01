@@ -8,6 +8,16 @@ import { createBoundProfileFixture } from "../../../support/helpers/admission-fi
 
 type Custody = ReturnType<AuthorityDatabase["custody"]["readProfileResourceCustody"]>;
 
+function inClosure() {
+  const limit = Error.stackTraceLimit;
+  try {
+    Error.stackTraceLimit = 32;
+    return new Error().stack?.includes("prepareCurrent") === true;
+  } finally {
+    Error.stackTraceLimit = limit;
+  }
+}
+
 async function shutdownWith(closureReading: (reading: Custody, index: number) => Custody) {
   const f = await createBoundProfileFixture(), clock = manualClock(new Date("2026-11-16T08:00:00.000Z"));
   const runtime = composeProfileRuntime({ admission: f.machine, clock, hostFacts: { primaryDisplay: null } });
@@ -17,7 +27,7 @@ async function shutdownWith(closureReading: (reading: Custody, index: number) =>
   const read = database.custody.readProfileResourceCustody.bind(database), readings = { all: 0, closure: 0 };
   vi.spyOn(database.custody, "readProfileResourceCustody").mockImplementation(() => {
     readings.all++;
-    if (!(new Error().stack ?? "").includes("prepareCurrent")) return read();
+    if (!inClosure()) return read();
     return closureReading(read(), readings.closure++);
   });
   const outcome = await runtime.logout.close("shutdown").then(() => undefined, (error: unknown) => error);
@@ -43,6 +53,7 @@ it("one shutdown without a worker pool reads the full custody six times: two qui
 it("a source that changes between the two closure readings refuses the shutdown", async () => {
   const { outcome, readings } = await shutdownWith((reading, index) => index === 1 ? { ...reading, authorityGeneration: reading.authorityGeneration + 1 } : reading);
   assert.equal(refusal(outcome), "profile-closure-source-changed");
+  assert.equal(readings.all, 6);
   assert.equal(readings.closure, 2);
 });
 
@@ -50,5 +61,6 @@ it("a session not released in the first closure reading refuses the shutdown bef
   const { outcome, readings } = await shutdownWith(reading => ({ ...reading,
     exclusiveSessionLeases: [{ ...reading.exclusiveSessionLeases[0], releasedAt: null }] }));
   assert.equal(refusal(outcome), "credential-maintenance-custody-unproved");
+  assert.equal(readings.all, 5);
   assert.equal(readings.closure, 1);
 });

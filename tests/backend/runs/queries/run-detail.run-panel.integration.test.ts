@@ -190,7 +190,7 @@ describe("the run panel read", () => {
       const second = await readRunSection(deps, uuidOf(1), "logs", { cursorInput: first.payload.nextCursor.value });
       if (second.section !== "logs") assert.fail("expected the second log page");
       assert.deepEqual(panel.logs.rows, [...first.payload.rows ?? [], ...second.payload.rows ?? []], "the same rows the pages serve, in order");
-      assert.deepEqual(panel.logs.notes, [...first.payload.notes, ...second.payload.notes]);
+      assert.deepEqual(panel.logs.rows.flatMap(row => row.kind === "note" ? [row.note] : []), [...first.payload.notes, ...second.payload.notes]);
       assert.deepEqual(panel.sections, [], "a queued run offers none of the panel's sections");
     } finally { await current.dispose(); }
   });

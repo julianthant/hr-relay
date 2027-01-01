@@ -55,6 +55,10 @@ describe("Person Lookup task implementations", () => {
 
         "roster/match-spreadsheet",
 
+        "servicenow/match-inquiry",
+        "servicenow/read-attachment",
+        "servicenow/stage-inquiry",
+        "servicenow/submit-inquiry",
         "ucpath/create-hire",
         "ucpath/create-termination",
         "ucpath/delete-pending-terminations",
@@ -73,6 +77,7 @@ describe("Person Lookup task implementations", () => {
         "ucpath/read-oath-profile",
         "ucpath/read-paypath-position",
         "ucpath/read-pending-termination-set",
+        "ucpath/read-transaction-employee",
         "ucpath/read-transaction-findings",
         "ucpath/save-emergency-contact",
         "ucpath/save-oath-signature",
@@ -115,6 +120,7 @@ describe("Person Lookup task implementations", () => {
         "workflow:oath-signature/read-employment",
         "workflow:oath-signature/read-signature-plan",
         "workflow:oath-signature/read-skipped-signature",
+        "workflow:oath-upload/read-signers",
         "workflow:ocr-page/read-manual-reading",
         "workflow:ocr-page/read-page-reading",
         "workflow:ocr/read-result",
@@ -125,10 +131,15 @@ describe("Person Lookup task implementations", () => {
         "workflow:onboarding/read-hire-plan",
         "workflow:onboarding/read-i9-lookup",
         "workflow:onboarding/read-i9-profile-plan",
+        "workflow:onboarding/read-other-hires",
         "workflow:onboarding/read-write-plan",
 
         "workflow:person-lookup/read-active-status",
         "workflow:person-lookup/read-resolved-identity",
+
+        "workflow:process-eid-row/match-employee",
+        "workflow:process-eid-row/verify-row",
+        "workflow:process-eid/read-roster",
 
         "workflow:separations/match-active-employment",
         "workflow:separations/match-department-option",

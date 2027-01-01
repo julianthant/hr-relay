@@ -24,7 +24,7 @@ import { RunRecordSchema } from "../../../../src/models/run/record.js";
 import { FingerprintSchema, PositiveIntSchema, RunIdSchema, IsoInstantSchema, GateIdSchema } from "../../../../src/rules/identity/ids.js";
 import { manualClock } from "../../../../src/rules/time/clock.js";
 import { fixtureDescriptor } from "../../../support/fixtures/descriptor-fixtures.js";
-import { NO_INTAKE_PROJECTIONS, UNSTORED_CONFIG_IDENTITY, UNWIRED_INTAKE_PARSER } from "../../../support/fixtures/intake-kernel-seams.js";
+import { UNSTORED_CONFIG_IDENTITY } from "../../../support/fixtures/intake-kernel-seams.js";
 import { seedInitialSettingsRuntimeConfig, singleAppliedRunId } from "../../../support/fixtures/operator-command-fixtures.js";
 import { NOW } from "../../../support/fixtures/phase1c-contract-fixtures.js";
 import { sequentialIdFactory } from "../../../support/fixtures/phase1f-run-fixtures.js";
@@ -66,11 +66,13 @@ async function fixture(descriptor: AnyWorkflowDescriptor = fixtureDescriptor, dr
   const active = database.authority.runtimeConfig.get();
   assert.ok(active);
   const descriptors = { resolve: (workflow: string) => workflow === descriptor.id ? descriptor : undefined };
-  const lifecycle = new RunRecordService({ database, clock, ids: sequentialIdFactory("a"), publishQueued: () => undefined });
+  const lifecycle = new RunRecordService({
+    resolveDescriptor: descriptors.resolve,
+    database, clock, ids: sequentialIdFactory("a"), publishQueued: () => undefined });
   const unused = (): never => { throw new Error("unrequested process effect"); };
   const kernel = createCommandKernel({ authority: database, lifecycle, clock, ids: sequentialIdFactory("c"),
     appVersion: "0.1.0", descriptors, configIdentity: UNSTORED_CONFIG_IDENTITY,
-    intakeParser: UNWIRED_INTAKE_PARSER, intakeProjections: NO_INTAKE_PROJECTIONS,
+
     writeResolution: { recheck: unused, resolveAbsent: unused },
     workerRuntime: { pool: unusedWorkerPool(unused) } });
   const planner = createStartPlanService({ authority: database, authorityRead: database, descriptors, clock,
@@ -229,7 +231,6 @@ describe("retained canonical start-plan authority for a delegation root", () => 
   });
 
 });
-
 
 describe("canonical synchronous run command custody", () => {
   it("observes the exact scope in actual canonical dispatch and revokes before returning", async () => {

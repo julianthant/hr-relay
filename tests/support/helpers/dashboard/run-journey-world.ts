@@ -24,10 +24,21 @@ async function seen<T>(read: () => T | undefined | null, what: string, diagnosti
   }
 }
 
+async function servedRow(client: DashboardClient, runId: string) {
+  const day = await client.dashboardDay(systemClock.todayLocal());
+  return day.queueSurfaces.find(candidate => candidate.runId === runId);
+}
+
+async function openQueueRow(client: DashboardClient | undefined, runId: string) {
+  assert.ok(client);
+  const row = await servedRow(client, runId);
+  assert.ok(row);
+  return row;
+}
+
 async function rereadLogs(client: DashboardClient, runId: string): Promise<string> {
   try {
-    const day = await client.dashboardDay(systemClock.todayLocal());
-    const row = day.queueSurfaces.find(candidate => candidate.runId === runId);
+    const row = await servedRow(client, runId);
     if (row === undefined) return "the run has no Queue row";
     const snapshot = await readRunLogs(client, { row, workflowLabel: "" }, AbortSignal.timeout(scaledMs(10_000)));
     projectRunLogs(snapshot, client);
@@ -42,7 +53,7 @@ export function buttonsIn(scope: ParentNode): HTMLButtonElement[] {
 }
 
 function enabledButton(scope: ParentNode | null, name: RegExp) {
-  return scope === null ? undefined : buttonsIn(scope).find(node => name.test(node.textContent ?? "") && !node.disabled);
+  return scope === null ? undefined : buttonsIn(scope).find(node => [node.textContent, node.getAttribute("aria-label")].some(label => name.test(label ?? "")) && !node.disabled);
 }
 
 function typeInto(input: HTMLInputElement, text: string) {
@@ -82,6 +93,14 @@ function runFilesInTurn() {
   afterAll(() => { endTurn(); });
 }
 
+function clientForWindow(origin: string) {
+  return createDashboardClient({ baseUrl: origin, fetchImpl: (url, init) => {
+    const headers = new Headers(init?.headers);
+    headers.set("origin", origin);
+    return fetch(url, { ...init, headers });
+  } });
+}
+
 export function createRunJourneyWorld() {
   const cleanups: (() => Promise<void> | void)[] = [];
   const screen = createDashboardAppMount();
@@ -89,34 +108,38 @@ export function createRunJourneyWorld() {
   Element.prototype.scrollTo = () => undefined;
   Element.prototype.scrollIntoView = () => undefined;
 
-  async function open() {
+  async function open(fault?: "fail-run-insert" | "refuse-retry", capturedAt?: string) {
     vi.stubGlobal("IntersectionObserver", class {
       observe() {}
       disconnect() {}
     });
-    const dashboard = await startDashboardJourneyProcess(cleanups);
+    const dashboard = await startDashboardJourneyProcess(cleanups, fault, capturedAt);
     const { origin } = dashboard;
     let shown: Readonly<{ client: DashboardClient; runId: string }> | undefined;
     const diagnostics = () => JSON.stringify({ screen: document.body.textContent, runs: dashboard.stored.runs(), failures: dashboard.stored.failures(), parkedWrites: dashboard.stored.parkedWrites(),
       output: dashboard.output().slice(-6_000) });
     const waitFor: WaitFor = (read, what) => seen(read, what, async () =>
       `logs read again: ${shown === undefined ? "no run is open" : await rereadLogs(shown.client, shown.runId)}\n${diagnostics()}`);
-    return { ...dashboard, waitFor, ...screenActions(waitFor), ...journeyRequests(origin),
+    return { ...dashboard, client: clientForWindow(origin), waitFor, ...screenActions(waitFor), ...journeyRequests(origin),
+      async secondWindow() {
+        const other = createDashboardAppMount();
+        cleanups.push(other.dispose);
+        const client = clientForWindow(origin);
+        await other.mountSurface(client, createElement(DashboardApp));
+        return client;
+      },
       waitingOnAnswer: (runId: string, state: "parked-gate" | "parked-write" = "parked-gate") =>
         waitFor(() => dashboard.stored.runs().find(run => run.runId === runId && run.state === state), `run ${runId} to reach ${state}`),
       async ends(runId: string, outcome: string) {
         const run = await waitFor(() => dashboard.stored.runs().find(stored => stored.runId === runId && stored.state === "terminal"), `run ${runId} to end`);
         assert.equal(run.outcome, outcome, diagnostics());
       },
-      async show(runId: string) {
+      queueRow: (runId: string) => openQueueRow(shown?.client, runId),
+      async show(runId?: string, section?: "review") {
         await screen.dispose();
-        window.history.replaceState(null, "", `/?day=${systemClock.todayLocal()}&run=${runId}`);
-        const client = createDashboardClient({ baseUrl: origin, fetchImpl: (url, init) => {
-          const headers = new Headers(init?.headers);
-          headers.set("origin", origin);
-          return fetch(url, { ...init, headers });
-        } });
-        shown = { client, runId };
+        window.history.replaceState(null, "", `/?day=${systemClock.todayLocal()}${runId === undefined ? "" : `&run=${runId}`}${section === undefined ? "" : "&section=review"}`);
+        const client = clientForWindow(origin);
+        shown = runId === undefined ? undefined : { client, runId };
         await screen.mountSurface(client, createElement(DashboardApp));
         await loadLazyPages();
       } };

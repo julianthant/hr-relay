@@ -54,11 +54,23 @@ const HealthEnvelopeSchema = z.strictObject({
   state: z.enum(["live", "reconnecting", "degraded"]),
 });
 
+export const PanelLogsSchema = z.strictObject({
+  runId: RunIdSchema,
+  dryRunPreview: NotePageSchema.shape.dryRunPreview,
+  rows: NotePageSchema.shape.rows.unwrap(),
+  nextCursor: NotePageSchema.shape.nextCursor,
+}).superRefine((page, context) => {
+  const notes = page.rows.flatMap(row => row.kind === "note" ? [row.note] : []);
+  if (notes.some(note => note.runId !== page.runId)) context.addIssue({ code: "custom", path: ["rows"], message: "note run identities must match page" });
+  if (new Set(notes.map(note => note.noteId)).size !== notes.length) context.addIssue({ code: "custom", path: ["rows"], message: "note ids must be unique" });
+  if (new Set(page.rows.map(row => row.sequence)).size !== page.rows.length) context.addIssue({ code: "custom", path: ["rows"], message: "log row sequences must be unique" });
+});
+
 export const RunPanelSchema = z.discriminatedUnion("state", [
   z.strictObject({
     state: z.literal("available"),
     detail: RunDetailWireSchema,
-    logs: NotePageSchema,
+    logs: PanelLogsSchema,
     logsPosition: z.number().int().nonnegative().optional(),
     sections: z.array(RunDetailSectionResponseSchema),
   }).superRefine((panel, context) => {

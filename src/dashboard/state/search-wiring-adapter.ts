@@ -10,7 +10,7 @@ import type { DashboardClient } from "../client/index.js";
 import type { NavbarData, NavbarSearchResult } from "../surfaces/shell/search/navbar-view-model.js";
 import type { PaletteSheet } from "../surfaces/shell/search/search-palette-model.js";
 import type { WorkbookLibraryEntry } from "../../models/dashboard/workbook-library.js";
-import { queueStatusWord } from "../surfaces/shell/search/search-run-status.js";
+import { queueStatusMark, queueStatusWord } from "../surfaces/shell/search/search-run-status.js";
 import type { QueueSurfaceWire } from "../surfaces/queue/queue-model.js";
 import { sheetOf } from "../surfaces/spreadsheets/design/sheets-v2-model.js";
 import { formatMonthDay } from "../lib/date-format.js";
@@ -59,7 +59,7 @@ const SEARCH_STATE_TO_QUEUE: Readonly<Record<CrossDateSearchPage["results"][numb
 };
 
 export function searchResults(snapshot: Pick<SearchSnapshot, "results">, openable?: ReadonlySet<string>): readonly NavbarSearchResult[] {
-  return snapshot.results.map(row => ({ id: row.runId,
+  return snapshot.results.map(row => ({ id: row.runId, status: queueDisplayOf(SEARCH_STATE_TO_QUEUE[row.state]),
     ...(openable !== undefined && row.registration.state === "registered" && !openable.has(row.workflowId) ? { unopenable: true } : {}),
     subject: row.displayTitle ?? (row.metadata.subject.state === "available" ? row.metadata.subject.value : searchMessage("SEARCH_SUBJECT_UNAVAILABLE")),
     workflow: row.registration.state === "registered" ? row.registration.label : UNAVAILABLE_WORKFLOW_LABEL,
@@ -74,7 +74,7 @@ export function withQueueRows(results: readonly NavbarSearchResult[], queue: Rea
   return results.map(result => {
     const row = queue.get(result.id);
     if (row === undefined) return result;
-    return { ...result, state: queueStatusWord(row), ...(result.subject === missing ? { subject: row.title } : {}) };
+    return { ...result, ...queueStatusMark(row), state: queueStatusWord(row), ...(result.subject === missing ? { subject: row.title } : {}) };
   });
 }
 
@@ -104,6 +104,18 @@ export function useLibrarySheets(client: DashboardClient, enabled: boolean, auth
 const NO_QUEUE: ReadonlyMap<string, QueueSurfaceWire> = new Map();
 export const SEARCH_PAUSE_MS = 150;
 
+function scheduleSearch(controller: AbortController, read: () => void) {
+  const search = () => {
+    if (document.visibilityState === "hidden") document.addEventListener("visibilitychange", search, { once: true, signal: controller.signal });
+    else read();
+  };
+  const timer = setTimeout(search, SEARCH_PAUSE_MS);
+  return () => {
+    clearTimeout(timer);
+    controller.abort();
+  };
+}
+
 export function useSearchWiring({ client, enabled, query, today, epoch, workflows, queue = NO_QUEUE }: { client: DashboardClient; enabled: boolean; query: string; today: string; epoch: object; workflows: readonly Pick<WorkflowBootstrapPrimitive, "id" | "label">[]; queue?: ReadonlyMap<string, QueueSurfaceWire> }): NavbarData {
   const request = useMemo(() => ({ client, enabled, query, epoch, workflows }), [client, enabled, query, epoch, workflows]);
   const active = useRef(request); active.current = request;
@@ -113,16 +125,16 @@ export function useSearchWiring({ client, enabled, query, today, epoch, workflow
   useEffect(() => {
     if (!enabled) return;
     const controller = new AbortController();
-    reading.current = controller; paging.current = false;
-    const timer = setTimeout(() => {
+    reading.current = controller;
+    paging.current = false;
+    return scheduleSearch(controller, () => {
       void readSearchSnapshot(client, workspaceSearchQuery(query, workflows), controller.signal).then(snapshot => {
         if (active.current !== request || controller.signal.aborted) return;
         setSettled({ request, snapshot });
       }, () => {
         if (active.current === request && !controller.signal.aborted) setSettled({ request });
       });
-    }, SEARCH_PAUSE_MS);
-    return () => { clearTimeout(timer); controller.abort(); };
+    });
   }, [client, enabled, query, today, workflows, request]);
   const openable = useMemo(() => new Set(workflows.map(flow => flow.id)), [workflows]);
   const more = useCallback(() => {

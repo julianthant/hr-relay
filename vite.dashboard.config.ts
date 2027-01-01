@@ -1,6 +1,6 @@
 /// <reference types="vite/client" />
 import { prepareWindowsObserverPolicy } from "./scripts/build/windows-observer-policy.js";
-import { defineConfig, searchForWorkspaceRoot } from "vite";
+import { defineConfig, searchForWorkspaceRoot, type Plugin } from "vite";
 import react from "@vitejs/plugin-react";
 import tailwindcss from "@tailwindcss/vite";
 import optimizeLocales from "@react-aria/optimize-locales-plugin";
@@ -29,6 +29,28 @@ const ownerNonce = ownerNonceInput === undefined
   : DashboardLaunchNonceSchema.parse(ownerNonceInput);
 if (seededLaunch !== undefined && ownerNonce === undefined) throw new SeededLaunchRefusedError("launch", "requires a dashboard launch nonce");
 const seededCache = seededLaunch !== undefined && ownerNonce !== undefined ? seededViteCacheDirectory(ownerNonce) : undefined;
+
+const DROPPABLE_WITHOUT_MARK = new Set(["Literal", "Identifier", "ArrowFunctionExpression", "FunctionExpression", "ClassExpression"]);
+
+function dropUnusedModelConstants(): Plugin {
+  return {
+    name: "hrauto-dashboard-drop-unused-model-constants",
+    apply: "build",
+    enforce: "post",
+    transform: {
+      filter: { id: /\/src\/(?:models|rules)\/.+\.ts$/u },
+      handler(code) {
+        const values = this.parse(code).body
+          .map(statement => statement.type === "ExportNamedDeclaration" ? statement.declaration : statement)
+          .flatMap(statement => statement?.type === "VariableDeclaration" && statement.kind === "const" ? statement.declarations : [])
+          .flatMap(({ id, init }) => id.type === "Identifier" && init && !DROPPABLE_WITHOUT_MARK.has(init.type) ? [init] : []);
+        const marked = values.reduceRight((text, { start, end }) =>
+          `${text.slice(0, start)}/* @__PURE__ */ (() => (${text.slice(start, end)}))()${text.slice(end)}`, code);
+        return { code: marked, map: null };
+      },
+    },
+  };
+}
 
 export function dashboardConfig(outDir = resolve(import.meta.dirname, "dist/dashboard"), ref?: string) {
 const installedBranch = seededLaunch === undefined && ownerNonce !== undefined && runtimeProfile !== "production"
@@ -73,7 +95,7 @@ return defineConfig({
     name: "hrauto-dashboard-build-stamp",
     transformIndexHtml: () => [{ tag: "meta", injectTo: "head",
       attrs: { name: DASHBOARD_BUILD_STAMP_META, content: JSON.stringify(buildStamp) } }],
-  }, { ...optimizeLocales.vite({ locales: ["en-US"] }), apply: "build" }, react(), tailwindcss()],
+  }, { ...optimizeLocales.vite({ locales: ["en-US"] }), apply: "build" }, dropUnusedModelConstants(), react(), tailwindcss()],
   resolve: {
     alias: {
       "@": resolve(import.meta.dirname, "src/dashboard"),

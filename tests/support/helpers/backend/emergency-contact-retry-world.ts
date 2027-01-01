@@ -107,12 +107,12 @@ function seedSecondMember(f: OcrFixture, live: ReturnType<typeof pieces>) {
     displayedEid: input.emplId, displayedName: input.expectedName, rows }), live.now));
 }
 
-function retryScenario(failedMemberOnly = false): { pages: typeof facts; onbaseFiling: "skip" | "file" } {
-  return failedMemberOnly ? { pages: facts.slice(1), onbaseFiling: "skip" } : { pages: facts, onbaseFiling: "file" };
+function retryScenario({ failedMemberOnly, singleContact }: { failedMemberOnly?: boolean; singleContact?: boolean }): { pages: typeof facts; onbaseFiling: "skip" | "file" } {
+  return failedMemberOnly ? { pages: facts.slice(1), onbaseFiling: "skip" } : { pages: singleContact ? facts.slice(0, 1) : facts, onbaseFiling: "file" };
 }
 
-async function build({ world, starts }: RetryWorld, options: RetryOptions & { failedMemberOnly?: boolean }, startSteps?: OcrFixtureStartSteps, dryRun = false) {
-  const { pages, onbaseFiling } = retryScenario(options.failedMemberOnly);
+async function build({ world, starts }: RetryWorld, options: RetryOptions & { failedMemberOnly?: boolean; singleContact?: boolean }, startSteps?: OcrFixtureStartSteps, dryRun = false) {
+  const { pages, onbaseFiling } = retryScenario(options);
   const live = pieces({ ...options, onFencedSave: undefined }, await onbaseFilingFixture(pages.length));
   live.filing.next.unavailable = options.filingFailures ?? 0;
   const ids = sequentialIdFactory("b");
@@ -267,8 +267,8 @@ export function createEmergencyContactRetryWorld() {
     await profile.closeController();
     startProfile = location;
   }, async startWithSteps(startSteps: OcrFixtureStartSteps,
-    { dryRun = false, failApprovedRecordOnce = false } = {}) {
-    const { live, ...started } = await build(state, { failures: 0, failApprovedRecordOnce }, startSteps, dryRun);
+    { dryRun = false, failApprovedRecordOnce = false, singleContact = false } = {}) {
+    const { live, ...started } = await build(state, { failures: 0, failApprovedRecordOnce, singleContact }, startSteps, dryRun);
     return present(state, started, live, () => started.mintedIds);
   }, async startAfterMemberFailure({ failedMemberOnly = false } = {}) {
     const { live, ...started } = await build(state, { failures: 1, failedMemberOnly });

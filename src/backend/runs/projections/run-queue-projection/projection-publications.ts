@@ -302,7 +302,7 @@ export class QueuePublications {
     const previous = this.#rows.get(runId);
     const day = searchPartitionDay(new Date(run.envelope.enqueuedAt));
     const children = scope.children.get(runId) ?? [];
-    const replacement = projectQueueRow({ run, children, read: scope.read, deps: this.#deps, ...(scope.fold === true ? { fold: true as const } : {}) }).surface;
+    const replacement = projectQueueRow({ run, children, read: scope.read, deps: this.#deps, waitView: "timeline", ...(scope.fold === true ? { fold: true as const } : {}) }).surface;
     if (this.#batchMoved(replacement)) {
       pass.batchChanged = true;
       pass.snapshotNeeded = true;

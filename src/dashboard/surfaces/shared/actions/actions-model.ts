@@ -87,29 +87,6 @@ export function commandResultFeedEntry(input: {
   };
 }
 
-export function toastAppliedCommandResult(
-  toast: (input: { tone: "success"; title: string; description: string }) => string,
-  input: {
-    readonly settlement: CommandSettlement;
-    readonly actionLabel: string;
-    readonly subject: string;
-    readonly clock: string;
-    readonly actorId: string;
-  },
-): void {
-  if (input.settlement.kind !== "applied") {
-    throw new Error(
-      `an applied-command toast was composed for a ${input.settlement.kind} settlement `
-      + `of ${input.actionLabel} on ${input.subject}`,
-    );
-  }
-  toast({
-    tone: "success",
-    title: input.actionLabel,
-    description: `${input.subject} · ${input.clock}`,
-  });
-}
-
 const REFUSAL_REASON: Partial<Record<Extract<CommandSettlement, { reason: "rejected" }>["code"], string>> = {
   "invalid-state": "the run already finished or changed",
   "target-not-found": "the run no longer exists",

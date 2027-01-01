@@ -11,7 +11,7 @@ test.use({ scenario: "live-lifecycle" });
 const SHEETS = 'section[aria-label="Spreadsheets"]';
 const RUN_PANEL = '[aria-label="Selected run logs"]', QUEUE = '[aria-label="Queue"]';
 const RUN_LOADING = `${RUN_PANEL} div:has(> [aria-label="Loading logs"])`;
-const RUN_SETTLED = `${RUN_PANEL} [role="region"][aria-label="Run logs"]`;
+const RUN_SETTLED = `${RUN_PANEL} [role="region"][aria-label="Run data"]`;
 const QUEUE_LOADING = `${QUEUE} [aria-label="Loading queue"]`;
 const QUEUE_SETTLED = `${QUEUE} .queue-filter-content`;
 const SETTINGS_FORM = '#dashboard-settings-content .settings-compact-form';
@@ -54,7 +54,7 @@ function immediateReads() {
         Spreadsheets: page.getByText("No spreadsheets yet", { exact: true }),
         Explorer: page.locator("#explorer-step-1"),
         Analytics: page.getByRole("figure", { name: "Runs per day" }),
-        "Run logs": dashboard.runPanel.getByRole("region", { name: "Run logs" }),
+        "Run logs": dashboard.runPanel.getByRole("region", { name: /^Run (?:data|logs)$/u }),
       }[surface];
       await primeSettings(surface, page, control, content);
       const activate = () => surface === "Run logs" ? control.press("Enter") : control.click();
@@ -101,7 +101,8 @@ function rangeChange() {
     const drillIn = page.getByRole("region", { name: "Analytics runs" });
     await expect(openRuns).toBeVisible();
     await expect(openRuns).toBeEnabled();
-    const selectRange = page.getByRole("group", { name: "Report period" }).getByText("90d", { exact: true });
+    await page.getByRole("button", { name: / Dates$/u }).click();
+    const selectRange = page.getByRole("menuitemradio", { name: "Last 90 days", exact: true });
     const hold = await holdDashboardSkeletonRead(page, { pathname: "/api/v1/reports/activity/population", query: { from, to } });
     await measure(page, selectRange, { act: async () => {
       await selectRange.click();
@@ -125,10 +126,11 @@ function rangeChange() {
 }
 
 function sheetReads() {
-  test("a held catalog read uses no guessed-height skeleton", async ({ page }) => {
+  test("a held catalog read keeps its placeholders in the waiting region", async ({ page }) => {
     const open = await dataPageLink(page, "Spreadsheets");
     const hold = await holdDashboardSkeletonRead(page, { pathname: "/api/v1/workbooks/catalog" });
-    await measure(page, open, { act: () => open.click(), settled: () => expect(page.getByText("No spreadsheets yet", { exact: true })).toBeVisible(), hold });
+    await measure(page, open, { act: () => open.click(), settled: () => expect(page.getByText("No spreadsheets yet", { exact: true })).toBeVisible(),
+      scene: { pendingRegion: '[aria-label="Loading spreadsheets"]' }, hold });
   });
 
   test("a held large sheet read reserves the grid and keeps the sheet heading mounted", async ({ dashboard, page, seeded }) => {
@@ -170,7 +172,7 @@ function runReads() {
     const runId = dashboard.runId("doneRun");
     const open = seededQueueCard(dashboard, runId).locator("button[data-queue-open]");
     const hold = await holdDashboardSkeletonRead(page, { run: runId });
-    await measure(page, open, { act: () => open.press("Enter"), settled: () => expect(dashboard.runPanel.getByRole("region", { name: "Run logs" })).toBeVisible(), scene: {
+    await measure(page, open, { act: () => open.press("Enter"), settled: () => expect(dashboard.runPanel.getByRole("region", { name: /^Run (?:data|logs)$/u })).toBeVisible(), scene: {
       pendingRegion: RUN_PANEL, bounds: { pending: RUN_LOADING, settled: RUN_SETTLED },
     }, hold });
   });

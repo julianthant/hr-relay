@@ -84,6 +84,14 @@ const rowSurface = InputRunSurfaceSchema.parse({ placeholder: "Emails", parser, 
 } });
 
 describe("selected physical row preview", () => {
+  it("keeps a name from one record intact even when it looks like a list", () => {
+    const name = "10000001,10000002";
+    const surface = InputRunSurfaceSchema.parse({ placeholder: "Name", workbookRows: { typeId: logicalId, inputField: "name" },
+      parser: { split: parser.split, rules: [{ when: { kind: "otherwise" }, emit: "name" }] } });
+    const choice = { ...workbookRowChoices(workbook(), "email", "first")[0], key: { state: "available" as const, value: name } };
+    expect(previewWorkbookRows(surface, [choice]).submissions).toEqual([{ name }]);
+  });
+
   it("parses each physical row separately and repeats explicit mode/options without deduplicating keys", () => {
     const choices = workbookRowChoices(workbook(), "email", "first");
     const preview = previewWorkbookRows(rowSurface, [choices[0], choices[1]], { mode: "rehire", postalCodeOverride: "92093" });
@@ -171,7 +179,7 @@ describe("selected physical row preview", () => {
     const surface = structuredClone(rowSurface);
     surface.workbookRows = { typeId: logicalId, inputField: "lookupEmail" };
     surface.parser.rules[0].emit = "lookupEmail";
-    expect(previewWorkbookRows(surface, [choices[0]], { mode: "new-hire" }).problem).toContain("preserve the saved row key exactly");
+    expect(previewWorkbookRows(surface, [choices[0]], { mode: "new-hire" }).problem).toContain("Check the lookup key in the spreadsheet for extra spaces or characters.");
     delete surface.typedInput;
     expect(previewWorkbookRows(surface, [choices[0]]).submissions).toEqual([{ lookupEmail: "duplicate@example.test" }]);
   });

@@ -30,17 +30,21 @@ export function useApplicationLifecycle(client: DashboardClient, authority: obje
           shown.current = { request, value };
           setResult(shown.current);
         }
-        if (value.state === "loaded" && changePending(value.value)) timer = setTimeout(() => { if (document.visibilityState !== "hidden") poll(); }, 1000);
+        if (document.visibilityState === "visible" && value.state === "loaded" && changePending(value.value)) timer = setTimeout(poll, 1000);
       });
     };
+    const onVisibility = () => {
+      clearTimeout(timer);
+      if (document.visibilityState === "visible") refresh();
+    };
+    document.addEventListener("visibilitychange", onVisibility);
     poll();
-    return () => { close(); clearTimeout(timer); };
-  }, [client, request, revision]);
-  useEffect(() => {
-    const onVisible = () => { if (document.visibilityState === "visible") refresh(); };
-    document.addEventListener("visibilitychange", onVisible);
-    return () => document.removeEventListener("visibilitychange", onVisible);
-  }, [refresh]);
-  const readQuit = useCallback(() => client.quitCheck(), [client]);
+    return () => {
+      document.removeEventListener("visibilitychange", onVisibility);
+      close();
+      clearTimeout(timer);
+    };
+  }, [client, request, revision, refresh]);
+  const readQuit = useCallback((signal: AbortSignal) => client.quitCheck(signal), [client]);
   return { resource: result?.request === request ? result.value : LOADING, refresh, readQuit };
 }

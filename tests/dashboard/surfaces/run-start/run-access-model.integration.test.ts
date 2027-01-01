@@ -299,7 +299,7 @@ it.each([false, true])("identifies an unavailable settings read and requires exp
   const checks = document.querySelector('section[aria-label="Checks"]');
   assert.ok(checks);
   const alert = checks.querySelector('[role="alert"]');
-  assert.equal(alert?.textContent, "Relay could not check UCSD or Duo settings.Check again");
+  assert.equal(alert?.textContent, "Relay could not check UCSD or Duo settings");
   assert.equal(alert?.querySelector("[title]") === null, true);
   assert.equal(dialog.disabled("Start live run"), true);
   assert.equal(await dialog.enter({ on: document.body }), false);
@@ -307,7 +307,10 @@ it.each([false, true])("identifies an unavailable settings read and requires exp
   assert.equal(rerunPreflight.mock.calls.length, 0);
 
   recovered = true;
-  await dialog.press("Check again");
+  const retry = alert?.querySelector<HTMLButtonElement>('button[aria-label="Retry"]');
+  assert.ok(retry);
+  await act(async () => retry.click());
+  await settleAll();
   assert.equal(rerunPreflight.mock.calls.length, 1);
   assert.equal(checks.querySelector('[role="status"]')?.textContent, "Checking");
   assert.ok(document.activeElement?.closest(".launch-dialog"));

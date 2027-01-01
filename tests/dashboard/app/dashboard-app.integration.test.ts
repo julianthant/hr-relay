@@ -139,11 +139,11 @@ afterEach_m1(_afterEachFixture0);
       },
     }, served => servedWorkflowComposition(servedFixtureSources(served)), "sample");
     await click(button("Settings"));
-    await click(button("Close settings"));
+    await click(button("Back to app, Close settings"));
     await click(workflowButton("Separations"));
     assert_m1.equal(workflowButton("Separations").getAttribute("aria-current"), "page");
     await click(button("Settings"));
-    await click(button("Close settings"));
+    await click(button("Back to app, Close settings"));
     assert_m1.equal(workflowButton("Separations").getAttribute("aria-current"), "page");
     assert_m1.equal(button("Add workers").disabled, true);
     assert_m1.ok(document.querySelector('[aria-label="Sample dashboard is read-only."]'));
@@ -183,7 +183,7 @@ afterEach_m1(_afterEachFixture0);
     await click(button("Settings"));
     assert_m1.match(document.body.textContent ?? "", /Dashboard environment is unavailable/u);
     assert_m1.doesNotMatch(document.body.textContent ?? "", /Sign in to save appearance preferences/u);
-    await click(button("Close settings"));
+    await click(button("Back to app, Close settings"));
     await click(button("Sessions console"));
     assert_m1.match(document.body.textContent ?? "", /Dashboard environment is unavailable/u);
     assert_m1.equal(button("Remove worker").disabled, true);
@@ -212,7 +212,7 @@ afterEach_m1(_afterEachFixture0);
     const before = window.location.search;
     const preference = shellPreferences.snapshot().value.selectedWorkflowId;
     await click(link);
-    assert_m1.match(document.body.textContent ?? "", /Workflow unavailable/);
+    assert_m1.match(document.body.textContent ?? "", /Could not open the linked run/);
     assert_m1.equal(window.location.search, before);
     assert_m1.equal(shellPreferences.snapshot().value.selectedWorkflowId, preference);
     assert_m1.equal(workflowButton("Person Lookup").getAttribute("aria-current"), "page");
@@ -303,7 +303,8 @@ afterEach_m1(_afterEachFixture0);
     assert_m1.ok(target);
     await click(target);
     assert_m1.equal(document.body.textContent?.includes("Discard changes?"), false);
-    assert_m1.match(document.body.textContent ?? "", /This workflow is not available to select\./);
+    if (surface === "search") assert_m1.equal(document.querySelector(".search-palette-notice")?.textContent, "This workflow is not available to select");
+    else assert_m1.match(document.body.textContent ?? "", /This workflow is not available to select\./);
     assert_m1.equal(location.search, before);
     assert_m1.equal(shellPreferences.snapshot().value.selectedWorkflowId, preference);
     assert_m1.equal(jobEndDate()?.value, editedJobEndDate);
@@ -329,7 +330,7 @@ afterEach_m1(_afterEachFixture0);
   it_m1("Close settings closes Settings opened from the Run dialog and keeps the dialog's route", async () => {
     await mount("?day=" + FIXTURE_DAY_WIRE_m1.day + "&start=1&settings=account&settingsFrom=run");
     assert_m1.ok(document.querySelector('nav[aria-label="Settings sections"]'));
-    await click(button("Close settings"));
+    await click(button("Back to app, Close settings"));
     const route = parseRoute_m1(location.search);
     assert_m1.equal(route.settings, undefined);
     assert_m1.equal(route.settingsFrom, undefined);
@@ -350,7 +351,7 @@ afterEach_m1(_afterEachFixture0);
     assert_m1.ok(document.querySelector('[aria-label="Settings"]'));
     assert_m1.equal(document.querySelector('[aria-label="Session actions"]') === null, true);
     const cursor = Number(Reflect.get(Object(window.history.state), "hrDashboardRouteCursor"));
-    await click(button("Close settings"));
+    await click(button("Back to app, Close settings"));
     assert_m1.equal(new URLSearchParams(location.search).has("settings"), false);
     assert_m1.equal(new URLSearchParams(location.search).has("archive"),false);
     assert_m1.equal(new URLSearchParams(location.search).has("explore"),false);
@@ -387,7 +388,7 @@ try {
   await click(account()!);
   await click(button("Discard changes"));
   assert_m1.equal(new URLSearchParams(location.search).get("settings"), "account");
-  await click(button("Close settings"));
+  await click(button("Back to app, Close settings"));
   assert_m1.equal(new URLSearchParams(location.search).has("settings"),false);
 
 } finally {
@@ -403,9 +404,9 @@ try {
   assert_m1.equal(document.querySelector('[aria-label="Archive"]') === null, true);
   assert_m1.equal(document.querySelector('a[href="?settings=archive"]') === null, true);
   assert_m1.deepEqual([...document.querySelectorAll('nav[aria-label="Settings sections"] a')].map(link => link.getAttribute("href")),
-    ["general", "account", "spreadsheets", "explorer", "activity", "keyboard"].map(id => `?settings=${id}`));
+    ["general", "account", "spreadsheets", "records", "explorer", "activity", "keyboard"].map(id => `?settings=${id}`));
   assert_m1.equal(document.querySelector('nav[aria-label="Settings sections"] a[href="?settings=subscription"]') === null, true);
-  await click(button("Close settings"));
+  await click(button("Back to app, Close settings"));
   assert_m1.equal(parseRoute_m1(location.search).archive, undefined);
   assert_m1.equal(parseRoute_m1(location.search).settings, undefined);
   assert_m1.ok(document.querySelector('[data-demo-row-id]'));
@@ -509,8 +510,8 @@ it_m1("passes the app client to a served Explorer read", async () => {
       workflowExplorer: async () => { calls++; return { ...explorer, workflows: explorer.workflows.map(workflow => workflow.id === "person-lookup" ? { ...workflow, version: parseWorkflows(FIXTURE_BOOTSTRAP_m1.workflows).find(entry => entry.id === workflow.id)!.start.version } : workflow) }; },
     }, workflows => servedWorkflowComposition(servedFixtureSources(workflows)));
     assert_m1.equal(calls, 1);
-    assert_m1.ok(document.body.textContent?.includes("Search UCPath by employee ID or name and read the matching person records."), document.body.textContent ?? "");
-    assert_m1.ok(document.body.textContent?.includes("If a run meets anything not listed here, it stops and shows a failure card."));
+    assert_m1.ok(document.querySelector('button[aria-label="About Search for person"]'), document.body.textContent ?? "");
+    assert_m1.equal(document.body.textContent?.includes("If a run meets anything not listed here"), false);
     assert_m1.equal(document.body.textContent?.includes("Separation filed and Kuali document verified"), false);
   } finally { await _afterEachFixture0(); }
 });
@@ -556,7 +557,7 @@ try {
   const {DashboardClientError}=await import("../../../src/dashboard/client/index.js");
   await mount(`?day=${FIXTURE_DAY_WIRE_m1.day}`,{subscribeDay(input){input.onState({state:"stopped",error:new DashboardClientError({kind:"network",message:"Queue transport failed"})});return { select() {}, close(){} };}});
   assert_m1.equal((document.body.textContent??"").split("Could not load the queue").length-1,1,"one queue failure notice");
-  assert_m1.doesNotMatch(document.body.textContent??"",/Run unavailable/);
+  assert_m1.doesNotMatch(document.body.textContent??"",/Could not open this run/);
   assert_m1.ok([...document.querySelectorAll("button")].some(button => button.textContent?.trim()==="Retry"),"the queue notice offers Retry");
   assert_m1.doesNotMatch(document.body.textContent ?? "", /Queue transport failed/);
   assert_m1.equal(document.querySelector('[aria-label="Filter the queue by status"]') === null, true, "failed authority must not expose zero-count status controls");

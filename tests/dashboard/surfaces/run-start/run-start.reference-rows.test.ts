@@ -216,7 +216,7 @@ it("opens Onboarding with its required reference unpicked, the check rows beside
     { workflows: [onboardingFlow], panelWorkflowId: onboarding.id });
   await h.settle();
   assert.equal(text().includes("Selected rows need attention"), false);
-  assert.equal(text().includes("Fix the refused entry first."), false);
+  assert.equal(text().includes("No row can start"), false);
   assert.equal(text().includes("Also check"), false);
   assert.equal(dialog.disabled("Next"), true, "the required reference keeps Continue off until picked");
 });

@@ -84,7 +84,7 @@ function applyRow(state: RowStoreState, row: StreamRow, rowRevision: RowRevision
     return true;
   }
   if (row.model === "notification-list") {
-    const held = state.inbox?.actorId === row.key ? state.inbox.list.rows : undefined;
+    const held = state.inbox?.actorId === row.key && !state.inbox.list.unavailable ? state.inbox.list.rows : undefined;
     state.inbox = { actorId: row.key, list: row.value.state === "available" ? { rows: row.value.value, unavailable: false }
       : { ...(held === undefined ? {} : { rows: held }), unavailable: true } };
     return true;

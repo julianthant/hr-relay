@@ -54,7 +54,7 @@ export function ucpathPendingTransactionSetDigest(
 export const UcpathDeletePendingTerminations = defineTaskContract({
   id: taskId("ucpath/delete-pending-terminations"),
   title: "Clear Pending UCPath Terminations",
-  effect: "commit",
+  effect: "commit", launch: { state: "live" },
   input: UcpathPendingSweepTargetSchema,
   output: UcpathDeletePendingTerminationsOutputSchema,
   errorCodes: ["ucpath-unavailable", "unexpected-page-state", "subject-mismatch", "delete-refused"],

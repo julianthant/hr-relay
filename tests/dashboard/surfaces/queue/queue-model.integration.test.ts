@@ -18,7 +18,7 @@ import assert_m1 from "node:assert/strict";
 import { act as act_m1,createElement as createElement_m1 } from "react";
 import { createRoot as createRoot_m1,type Root as Root_m1 } from "react-dom/client";
 import { afterEach as afterEach_m1,describe as describe_m1,it as it_m1 } from "vitest";
-import { filterQueueSurfaces } from "../../../../src/dashboard/surfaces/queue/queue-filter-model.js";
+import { filterQueueSurfaces, queueCards } from "../../../../src/dashboard/surfaces/queue/queue-filter-model.js";
 import { queueMemberLines } from "../../../../src/dashboard/surfaces/queue/queue-members-model.js";
 import { attentionQueueKeys, visibleQueueKeys as visibleQueueKeys_m1 } from "../../../../src/dashboard/surfaces/queue/queue-keyboard-model.js";
 import { QueuePanel as QueuePanel_m1,type QueueViewState, type QueueHandlers as QueueHandlers_m1 } from "../../../../src/dashboard/surfaces/queue/queue.js";
@@ -234,10 +234,29 @@ describe_m1("nondelegated Lookup batch presentation", () => {
     const group = document.querySelector('[data-queue-batch-id]');
     assert_m1.ok(group);
     assert_m1.equal(group.getAttribute("aria-label"), "Person Lookup batch — done");
-    assert_m1.equal(group.querySelector('[data-queue-member-count]')?.textContent, "1 of 2 done");
+    assert_m1.equal(group.querySelector('[data-queue-member-count]')?.textContent, "2 of 2 ended");
     assert_m1.match(group.querySelector(`tr[data-demo-row-id="${rows[1].runId}"]`)?.textContent ?? "", /Cancelled/u);
     assert_m1.equal(group.querySelector('[data-hover-label="Review the result"]') !== null, warning);
     assert_m1.equal(document.querySelector('[data-queue-band="finished"]')?.textContent, band);
+  });
+
+  it_m1("states Done or the served result for each finished person of a done batch beside Cancelled", async () => {
+    const rows = [
+      lookupRow(1, { status: "done" }),
+      lookupRow(2, { status: "done", outcome: { label: "Not found", tone: "neutral" } }),
+      lookupRow(3, { status: "done", warnings: { state: "present", count: 1, first: "Review the result" } }),
+      lookupRow(4, { status: "cancelled" }),
+    ];
+    assert_m1.equal(queueBatches_m1(rows)[0]?.status, "done");
+    await render(rows);
+    const line = ({ runId }: QueueSurfaceWire_m1) => document.querySelector(`[data-queue-members] tr[data-demo-row-id="${runId}"]`);
+    const word = (row: QueueSurfaceWire_m1) => line(row)?.querySelector("td:last-child [data-queue-member-word]");
+    assert_m1.deepEqual(rows.map(row => word(row)?.textContent), ["Done", "Not found", "Done", "Cancelled"]);
+    assert_m1.deepEqual(rows.map(row => word(row)?.querySelectorAll("svg").length), [1, 1, 1, 1]);
+    assert_m1.deepEqual(rows.map(row => line(row)?.querySelector("td:last-child [data-hover-label='Review the result']") !== null), [false, false, true, false]);
+    for (const [index, status] of ["done", "not found", "done", "cancelled"].entries()) {
+      assert_m1.match(line(rows[index])?.querySelector("button")?.getAttribute("aria-label") ?? "", new RegExp(`, Person Lookup, ${status}$`, "u"));
+    }
   });
 
   it_m1("uses session identity and aggregate timing as members change, preserving independent overlapping starts", () => {
@@ -277,16 +296,23 @@ describe_m1("nondelegated Lookup batch presentation", () => {
     const group = document.querySelector(`[data-queue-batch-id="${batch.id}"]`); assert_m1.ok(group);
     assert_m1.equal(group.querySelector('[data-queue-member-count]')?.textContent?.trim(), "3 of 3 done");
     assert_m1.equal(group.querySelectorAll('tr[data-demo-row-id]').length, 3);
-    assert_m1.equal(group.querySelectorAll('[data-queue-member-word]').length, 2);
-    const footer = group.querySelector('[data-queue-row-footer]'); assert_m1.ok(footer);
-    for (const row of rows) assert_m1.ok(!footer.textContent?.includes(row.traceId));
-    assert_m1.equal(footer.querySelectorAll('button').length, 0);
+    assert_m1.deepEqual([...group.querySelectorAll('[data-queue-member-word]')].map(word => word.textContent).toSorted(), ["Active", "Inactive", "Not found"]);
+    const heading = group.querySelector('.queue-row-lines');
+    assert_m1.ok(heading);
+    for (const row of rows) assert_m1.ok(!group.textContent?.includes(row.traceId));
+    assert_m1.equal(heading.querySelectorAll('button:not([data-queue-chevron])').length, 0);
     for (const label of ["Inactive", "Not found"]) assert_m1.ok(group.textContent?.includes(label));
     assert_m1.match(group.querySelector(`tr[data-demo-row-id="${rows[0].runId}"] button`)?.getAttribute("aria-label") ?? "", /, active$/u);
     const failed = lookupRow(2, { status: "failed" });
-    assert_m1.deepEqual(filterQueueSurfaces([rows[0], failed, rows[2]], "failed"), [rows[0], failed, rows[2]]);
+    const mixed = [rows[0], failed, rows[2]];
+    const cards = queueCards(mixed);
+    assert_m1.deepEqual(Object.fromEntries(filterQueueSurfaces(mixed, ["all"], cards).counts), { all: 1, done: 1, failed: 1, needsYou: 1 });
+    assert_m1.equal(cards.byRun.get(failed.runId)?.status, "failed");
+    assert_m1.equal(new Set(cards.byRun.values()).size, 1);
+    assert_m1.deepEqual(filterQueueSurfaces([rows[0], failed, rows[2]], ["done"]).surfaces, [rows[0], failed, rows[2]]);
+    assert_m1.deepEqual(filterQueueSurfaces([rows[0], failed, rows[2]], ["failed"]).surfaces, [rows[0], failed, rows[2]]);
     await render([lookupRow(1, { status: "done" }), rows[1], rows[2]]);
-    assert_m1.match(document.querySelector('[data-queue-row-footer]')?.textContent ?? "", /duration unknown/u);
+    assert_m1.match(document.querySelector('[data-queue-mark]')?.getAttribute('data-hover-label') ?? "", /^Done, duration unknown$/u);
   });
 
   it_m1("selects actual member runs from the full line or name, keeps old attempts reachable, and preserves the group across refresh", async () => {
@@ -327,46 +353,45 @@ describe_m1("nondelegated Lookup batch presentation", () => {
     assert_m1.deepEqual(selected, [third.runId]);
   });
 
-  it_m1("retains every served footer action for the explicitly selected person and exact historical attempt", async () => {
-    const memberButton = (): HTMLButtonElement | null => document.querySelector<HTMLButtonElement>('[data-queue-member-actions] button');
+  it_m1("retains every served row button on the person's own line and sends the exact historical attempt", async () => {
+    const line = (runId: string) => document.querySelector(`tr[data-demo-row-id="${runId}"] [data-queue-row-actions]`);
     const actions = [
       { kind: "command", key: "cancel", command: "cancel", label: "Cancel run", expectedVersion: 11, intent: "destructive", placement: ["footer"], icon: "cancel" },
       { kind: "command", key: "pause", command: "pause", label: "Pause", expectedVersion: 12, intent: "neutral", placement: ["footer"], icon: "pause" },
       { kind: "navigation", key: "rerun", navigate: { kind: "rerun", expectedVersion: 13 }, label: "Rerun", intent: "primary", placement: ["footer"], icon: "retry" },
-      { kind: "command", key: "delete", command: "delete", label: "Delete run", expectedVersion: 14, intent: "destructive", placement: ["footer"], icon: "delete" },
-      { kind: "command", key: "resume", command: "resume", label: "Resume", expectedVersion: 15, intent: "neutral", placement: ["footer"], icon: "resume" },
+      { kind: "command", key: "resume", command: "resume", label: "Resume", expectedVersion: 14, intent: "neutral", placement: ["footer"], icon: "resume" },
+      { kind: "command", key: "delete", command: "delete", label: "Delete run", expectedVersion: 15, intent: "destructive", placement: ["footer"], icon: "delete" },
     ];
     const rows = actions.map((action, index) => lookupRow(index + 1, { rowRevision: 11 + index, actions: [action] }));
     const sent: unknown[] = [], selected: string[] = [];
     const handlers: QueueHandlers_m1 = { onSelect: id => { selected.push(id); }, onAction: (action, target) => { sent.push([action, target]); } };
     await render(rows, handlers);
-    assert_m1.match(document.querySelector('[data-queue-member-actions]')?.textContent ?? "", /Select a person for run actions/u);
-    assert_m1.ok(memberButton() === null);
-    const identity = document.querySelector('[data-queue-batch-id] [data-queue-row-footer]')?.textContent;
+    const identity = document.querySelector('[data-queue-batch-id] [data-queue-text]')?.textContent;
     assert_m1.match(identity ?? "", /\d of \d done/u);
-    for (const row of rows) {
+    for (const [index, row] of rows.entries()) {
       await render(rows, handlers, row.runId);
-      const footer = document.querySelector('[data-queue-member-actions]'); assert_m1.ok(footer);
-      assert_m1.equal(footer.getAttribute("aria-label"), `Actions for ${row.title}, attempt ${row.attempt}`);
-      assert_m1.equal(footer.getAttribute("aria-description"), `Run ${row.runId}, revision ${row.rowRevision}`);
-      const button = memberButton(); assert_m1.ok(button);
+      const group = line(row.runId);
+      assert_m1.ok(group);
+      assert_m1.equal(group.getAttribute("aria-label"), `Actions for ${row.title}`);
+      const button = group.querySelector<HTMLButtonElement>("button");
+      assert_m1.ok(button);
+      assert_m1.equal(button.getAttribute("aria-label"), actions[index]?.label);
       await act_m1(async () => button.click());
       assert_m1.deepEqual(sent.at(-1), [row.actions[0], { runId: row.runId, expectedVersion: row.rowRevision }]);
-      assert_m1.equal(document.querySelector('[data-queue-batch-id] [data-queue-row-footer]')?.textContent, identity);
-      assert_m1.equal(document.querySelectorAll('[data-queue-batch-id] [data-queue-row-footer]').length, 1);
-      assert_m1.equal(footer.closest('[data-queue-batch-id]')?.getAttribute('data-queue-batch-id'), document.querySelector('[data-queue-batch-id]')?.getAttribute('data-queue-batch-id'));
-      assert_m1.equal(document.querySelectorAll('[data-queue-member-actions]').length, 1);
+      assert_m1.equal(document.querySelector('[data-queue-batch-id] [data-queue-text]')?.textContent, identity);
     }
+    assert_m1.equal(sent.length, 5);
     assert_m1.deepEqual(selected, []);
     const retry = lookupRow(6, { itemId: rows[0].itemId, attempt: 2, rowRevision: 16, actions: [] });
     await render([...rows, retry], handlers, rows[0].runId);
-    const previous = memberButton(); assert_m1.ok(previous);
-    await act_m1(async () => previous.click());
+    await act_m1(async () => line(rows[0].runId)?.querySelector<HTMLButtonElement>('button[aria-label="Cancel run"]')?.click());
     assert_m1.deepEqual(sent.at(-1), [rows[0].actions[0], { runId: rows[0].runId, expectedVersion: rows[0].rowRevision }]);
+    assert_m1.equal(sent.length, 6);
     await render([...rows, retry], handlers, retry.runId);
-    assert_m1.ok(memberButton() === null);
+    assert_m1.ok(document.querySelector(`tr[data-demo-row-id="${retry.runId}"]`));
+    assert_m1.equal(line(retry.runId) === null, true);
     await render(rows.map(row => ({ ...row, actions: [] })), handlers, rows[1].runId);
-    assert_m1.ok(memberButton() === null);
+    assert_m1.equal(document.querySelectorAll("[data-queue-row-actions] button").length, 0);
   });
 
   it_m1("shows a row action pending until the reply arrives, ignores a second press, and frees it on a refusal", async () => {
@@ -376,7 +401,7 @@ describe_m1("nondelegated Lookup batch presentation", () => {
     let reply: () => void = () => undefined;
     const handlers: QueueHandlers_m1 = { onSelect: () => undefined, onAction: (action, target) => { sent.push([action, target]); return new Promise<void>(resolve => { reply = resolve; }); } };
     await render([row], handlers, row.runId);
-    const button = (): HTMLButtonElement | null => document.querySelector<HTMLButtonElement>('[data-queue-member-actions] button[aria-label="Bump"]');
+    const button = (): HTMLButtonElement | null => document.querySelector<HTMLButtonElement>('[data-queue-row-actions] button[aria-label="Bump"]');
     const before = button(); assert_m1.ok(before);
     assert_m1.equal(before.disabled, false);
     await act_m1(async () => before.click());

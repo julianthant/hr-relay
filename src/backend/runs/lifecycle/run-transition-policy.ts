@@ -1,3 +1,4 @@
+import { canCancelWaitingSave } from "../../storage/sqlite/write-answer-authority.js";
 import type { z } from "zod";
 import { runTransitionViolation, type RunRecord } from "../../../models/run/record.js";
 import { lifecycleCommandId } from "../../../rules/identity/identifiers.js";
@@ -40,12 +41,15 @@ export function cascadeMembers(repositories: AuthorityRepositories, root: RunRec
   return members;
 }
 
+function blocksCancellation(repositories: AuthorityRepositories, request: StateChange, run: RunRecord) {
+  return request.lifecycle.state === "terminal" && request.lifecycle.outcome === "cancelled"
+    && !("cancellationSource" in request && request.cancellationSource?.rootRunId === request.runId && canCancelWaitingSave(repositories, run))
+    && repositories.writeIntents.listByRun(request.runId).some(intent => intent.status === "parked" || intent.status === "attempting");
+}
+
 export function transitionRefusal(repositories: AuthorityRepositories, request: StateChange, run: RunRecord) {
   const isWriteResolution = "writeResolution" in request;
-  if (request.lifecycle.state === "terminal" && request.lifecycle.outcome === "cancelled"
-    && repositories.writeIntents.listByRun(request.runId).some(intent => intent.status === "parked" || intent.status === "attempting")) {
-    return refused({ reason: "policy-refused" });
-  }
+  if (blocksCancellation(repositories, request, run)) return refused({ reason: "policy-refused" });
   if (!isWriteResolution && run.lifecycle.state === "parked-write"
     && request.lifecycle.state === "queued") {
     return refused({ reason: "illegal-transition", from: run.lifecycle.state,

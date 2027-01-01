@@ -47,7 +47,7 @@ function identifyReceipt(proof: ReturnType<typeof WriteFixtureProofSchema.parse>
 function unattributedCommit(afterRead: () => void = () => undefined, optedIn = true) {
   const { id, title, effect, input, output, errorCodes, subject, scenarios, writeSafety, example } = matchingWriteCommit(false);
   const { completion, idempotency, matchesRetainedProof } = writeSafety;
-  return defineTaskContract({ id, title, effect, input, output, errorCodes, subject, scenarios, example,
+  return defineTaskContract({ id, title, effect, launch: { state: "live" }, input, output, errorCodes, subject, scenarios, example,
     writeSafety: { completion, idempotency, ...(optedIn ? { savedRecovery: {
       membership: "complete-and-stable", identify: identifyReceipt, observations: [
         savedObservationSource(WriteFixtureProofSchema, proof => [identifyReceipt(proof)]),
@@ -272,6 +272,17 @@ describe("the operator's Saved answer", () => {
     h.world.probeResults.push({ state: "present", proof: receipt });
     assert.equal((await h.resume()).outcomes[0]?.state, "parked-write");
     assert.equal(assertHeld().message, "Relay found a record indistinguishable from one it read before this write was sent. The write stays parked.");
+  });
+
+  it("admits six digits but never records or schedules a five-digit termination recheck", async () => {
+    const short = await answerSaved({ operatorConfirmedSaved: true, transactionId: "T12345" });
+    assert.equal(short.state, "rejected");
+    assert.equal(short.recorded, undefined);
+    assert.deepEqual(short.intent, short.original);
+    const valid = await answerSaved({ operatorConfirmedSaved: true, transactionId: "T123456" });
+    assert.equal(valid.state, "applied");
+    assert.ok(valid.intent?.status === "parked");
+    assert.equal(valid.intent.recheck?.transactionId, "T123456");
   });
 
   it("refuses a termination's Saved answer without its transaction ID", async () => {

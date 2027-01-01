@@ -1,5 +1,7 @@
 // @vitest-environment jsdom
 import assert from "node:assert/strict";
+import { readFileSync } from "node:fs";
+import { resolve } from "node:path";
 import { act, createElement } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, it } from "vitest";
@@ -22,9 +24,10 @@ const waiting = (id: string): NotificationItem => ({ ...person(id), title: "Run 
 
 async function draw(itemOf = person) {
   const calls: string[] = [];
+  let current = itemOf;
   root = createRoot(document.body.appendChild(document.createElement("div")));
   const render = (...ids: readonly string[]) => act(async () => root?.render(createElement(TooltipProvider, null, createElement(ToastProvider, null, createElement(NotificationsPopover, {
-    state: { state: "ready", items: ids.map(itemOf), pinned: [] }, view: { open: true, onOpenChange() {}, show: "all", onShow() {} },
+    state: { state: "ready", items: ids.map(id => current(id)), pinned: [] }, view: { open: true, onOpenChange() {}, show: "all", onShow() {} },
     actions: { onReadAll() {}, onClearAll() {}, onClear: (...erased) => { calls.push(`erase:${erased.join("+")}`); }, onOpen: item => { calls.push(`open:${item.id}`); }, canAct: () => true, canClear: () => true },
   })))));
   await render("a", "b", "c");
@@ -32,7 +35,11 @@ async function draw(itemOf = person) {
   const eraseAll = () => document.querySelector<HTMLButtonElement>(".notice-row > .notice-line .notice-action button");
   const erase = (key: string) => document.querySelector<HTMLButtonElement>(`li[data-key="${key}"] button[aria-label="Erase"]`);
   const press = (key: string) => act(async () => { document.activeElement?.dispatchEvent(new KeyboardEvent("keydown", { key, bubbles: true })); });
-  return { calls, render, buttons, erase, eraseAll, press };
+  const change = (next: typeof itemOf) => {
+    current = next;
+    return render("a", "b", "c");
+  };
+  return { calls, render, change, buttons, erase, eraseAll, press };
 }
 
 it("opens a row of several people in place and opens each person's own run", async () => {
@@ -89,4 +96,33 @@ it("moves with the arrow keys, opens with Right and closes with Left", async () 
   assert.equal(document.activeElement === view.buttons()[0], true);
   await view.press("ArrowLeft");
   assert.equal(view.buttons().length, 1);
+});
+
+it("keeps the age of a focused row readable by assistive technology while Erase covers it", () => {
+  const css = readFileSync(resolve(import.meta.dirname, "../../../../src/dashboard/surfaces/notifications/notifications-popover.css"), "utf8");
+  const covered = css.split("\n").find(line => line.startsWith(".notice-line[data-clearable]:is(:hover, :focus-within) .notice-age"));
+  assert(covered);
+  assert.match(covered, /\{ opacity: 0; \}$/u);
+  assert.doesNotMatch(css, /visibility:|display: none/u);
+});
+
+it("keeps focus on the same notice when its mode becomes known", async () => {
+  const unknown = (id: string): NotificationItem => {
+    const { mode: _mode, ...rest } = person(id);
+    return { ...rest, event: { kind: "verified-done", text: `Done ${id}` } };
+  };
+  const view = await draw(unknown);
+  await act(async () => view.buttons()[1].focus());
+  await view.change(id => ({ ...unknown(id), mode: "live" }));
+  assert.equal(document.activeElement === view.buttons()[1], true);
+  assert.equal(document.activeElement?.closest("li")?.getAttribute("data-id"), "b");
+});
+
+it("keeps a row open and focus on its person when the row's key changes", async () => {
+  const view = await draw();
+  await act(async () => view.buttons()[0].click());
+  await act(async () => view.buttons()[2].focus());
+  await view.change(id => ({ ...person(id), read: true }));
+  assert.equal(view.buttons()[0].getAttribute("aria-expanded"), "true");
+  assert.equal(document.activeElement?.closest("li")?.getAttribute("data-key"), "b");
 });

@@ -19,7 +19,7 @@ Reflect.set(globalThis, "ResizeObserver", MeasurementFreeResizeObserver);
 
 const APPROVED_NAV: [string, string[]][] = [
   ["Workspace", ["general", "account"]],
-  ["Data", ["spreadsheets", "explorer", "activity"]],
+  ["Data", ["spreadsheets", "records", "explorer", "activity"]],
   ["Help", ["keyboard"]],
 ];
 const navOf = (groups: ReturnType<typeof buildSettingsNav>) => groups.map(group => [group.heading, group.entries.map(entry => entry.id)]);
@@ -128,9 +128,9 @@ describe("canonical Settings navigation", () => {
 
   it("reports a credential read failure instead of leaving its loading spinner", async () => {
     const page = await mountFailedRead("credentials");
-    assert.ok(page.textContent?.includes("Credentials unavailable"), page.textContent ?? "");
+    assert.ok(page.textContent?.includes("Could not load credentials"), page.textContent ?? "");
     assert.equal(page.querySelectorAll("[data-notice]").length, 1);
-    assert.ok([...page.querySelectorAll("button")].some(button => button.textContent === "Retry"));
+    assert.ok([...page.querySelectorAll("button")].some(button => button.getAttribute("aria-label") === "Retry"));
     assert.ok(![...page.querySelectorAll("button")].some(button => button.textContent?.includes("Try again")));
     assert.ok(!page.textContent?.includes("Reading settings authorities"), page.textContent ?? "");
   });

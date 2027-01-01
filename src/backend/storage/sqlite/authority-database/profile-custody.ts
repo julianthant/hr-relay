@@ -185,7 +185,7 @@ export function bindCustody(session: SessionReader<"admission" | "database" | "n
   return {
     readProfileResourceCustody: () => readProfileResourceCustody(session().profileCustodyConnection),
     readManagedArtifactReferences: (candidate?: ArtifactRef): readonly ArtifactRef[] => readManagedArtifactReferences(session().profileCustodyConnection, candidate),
-    sweepOrdinaryDiagnostics: (now: string): Readonly<{ purged: readonly string[]; retainedBytes: number }> => sweepOrdinaryDiagnostics({
+    sweepOrdinaryDiagnostics: (now: string, turn?: Parameters<typeof sweepOrdinaryDiagnostics>[2]) => sweepOrdinaryDiagnostics({
       admission: session().admission,
       prepare: sql => session().database.prepare(sql),
       readRun: id => session().repositories().runs.get(id),
@@ -194,7 +194,7 @@ export function bindCustody(session: SessionReader<"admission" | "database" | "n
       readBundle: bundleId => session().nativeRows.readRecord("diagnostic_snapshots", bundleId, DiagnosticBundleSchema),
       parseBundle: row => session().nativeRows.parseNativeRow("diagnostic_snapshots", row, DiagnosticBundleSchema),
       write: work => authorityWrite(session().transactionConnection, "diagnostic_snapshots", work),
-    }, now),
+    }, now, turn),
     canonicalPerson: (runId: string) => canonicalPerson(session().profileCustodyConnection, runId),
     assistantStartedRunIds: (): ReadonlySet<string> => assistantStartedRunIds(session().profileCustodyConnection),
     heldDuoLeases: (workerId: string) => heldDuoLeases(session().profileCustodyConnection, workerId),

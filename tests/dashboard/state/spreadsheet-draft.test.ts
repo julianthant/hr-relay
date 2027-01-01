@@ -98,7 +98,11 @@ describe('spreadsheet draft transition table', () => {
   it('saving: rejected returns to saved when clean and edited when dirty', () => {
     const clean = saved(), cleanSaving = arm(clean, start(original));
     const back = arm(cleanSaving, { type: 'rejected' }); assert.equal(back.phase, 'saved'); assert.equal(back.intent, undefined); assert.equal(back.saving, undefined); assert.equal(back.opened, v3);
-    const dirty = arm(saving(), { type: 'rejected' }); assert.equal(dirty.phase, 'edited'); assert.equal(dirty.intent, undefined); assert.equal(dirty.saving, undefined);
+    const dirty = arm(saving(), { type: 'rejected' }); assert.equal(dirty.phase, 'edited');
+    assert.equal(dirty.phase === 'edited' && dirty.refused, true);
+    const edited = arm(dirty, { type: 'changed', document: dirty.document, dirty: true });
+    assert.equal(edited.phase === 'edited' && edited.refused, undefined);
+    assert.equal(dirty.intent, undefined); assert.equal(dirty.saving, undefined);
   });
   it('saving: unknown and readback-mismatch keep the intent as unconfirmed', () => {
     for (const type of ['unknown', 'readback-mismatch'] as const) {

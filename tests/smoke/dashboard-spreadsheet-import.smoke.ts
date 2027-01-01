@@ -1,6 +1,6 @@
 import type { Locator, Page, Route } from "@playwright/test";
-import { failMappingReadback, mappingFocusCsv } from "../support/fixtures/dashboard/spreadsheet-focus-fixtures.js";
-import type { DashboardPage } from "../support/helpers/dashboard/smoke/dashboard-page.js";
+import { failMappingReadback, mappingFocusCsv, selectFilteredRows } from "../support/fixtures/dashboard/spreadsheet-focus-fixtures.js";
+import { DESKTOP_VIEWPORTS, type DashboardPage } from "../support/helpers/dashboard/smoke/dashboard-page.js";
 import { expect, SEEDED_PREFERENCE_WRITE, test } from "../support/helpers/dashboard/smoke/smoke-fixtures.js";
 
 test.use({ actionTimeout: 10_000, scenario: "live-lifecycle" });
@@ -21,7 +21,7 @@ test("imports both CSV sizes, opens their saved rows, and picks both as run refe
     await importRoster(page, dashboard, file, { name, rows, windowed });
   }, { timeout: 45_000 });
 
-  await page.getByRole("button", { name: /^(Back to dashboard|Close settings)$/u }).click();
+  await page.getByRole("button", { name: /^(Back to dashboard|Back to app, Close settings)$/u }).click();
   const checks = dashboard.dialog.getByRole("region", { name: "References" });
   for (const { name } of inputs) await test.step(`Pick ${name} as a reference`, async () => {
     await dashboard.openStartDialog();
@@ -36,7 +36,7 @@ test("imports both CSV sizes, opens their saved rows, and picks both as run refe
   }, { timeout: 20_000 });
 });
 
-async function saveRoster(page: Page, name: string) {
+async function saveRoster(page: Page) {
   const save = page.getByRole("button", { name: "Add to library", exact: true });
   await expect(save).toBeEnabled();
   const release = Promise.withResolvers<void>();
@@ -53,14 +53,16 @@ async function saveRoster(page: Page, name: string) {
   };
   await page.route(importPath, holdImport);
   try {
+    const imported = page.locator('[data-slot="toast-title"]').filter({ hasText: /^Spreadsheet imported$/u });
+    await expect(imported).toBeHidden();
     await save.click();
     await expect.poll(() => posts, { message: "The local CSV reached the workbook import route" }).toBe(1);
     await expect(save).toBeDisabled();
     await expect(page.getByRole("button", { name: "Discard", exact: true })).toBeDisabled();
-    await expect(page.getByText(`Added ${name}`, { exact: true })).toBeHidden();
+    await expect(page.getByText("Spreadsheet imported", { exact: true })).toBeHidden();
     release.resolve();
     await expect(save).toBeHidden();
-    await expect(page.locator('[data-slot="toast-title"]').filter({ hasText: `Added ${name}` })).toBeVisible();
+    await expect(imported).toBeVisible();
     expect(posts, "Exactly one POST added the roster to the library").toBe(1);
   } finally {
     release.resolve();
@@ -80,7 +82,7 @@ async function importRoster(page: Page, dashboard: DashboardPage, file: Locator,
   await expect(page.getByRole("button", { name: "Add to library", exact: true })).toBeVisible();
   await expect(page.getByRole("listitem", { name, exact: true })).toHaveCount(0);
 
-  await saveRoster(page, name);
+  await saveRoster(page);
   const entry = page.getByRole("listitem", { name, exact: true });
   await expect(entry).toHaveCount(1);
   await entry.click();
@@ -110,7 +112,7 @@ async function openMappingWorkbook(page: Page, dashboard: DashboardPage, name: s
   const field = page.getByRole("button", { name: "Employee ID column, Employee ID", exact: true });
   const entry = page.getByRole("listitem", { name, exact: true });
   await expect(field).toBeEnabled();
-  await saveRoster(page, name);
+  await saveRoster(page);
   await expect(entry).toHaveCount(1);
   await entry.click();
   await expect(field).toBeEnabled();
@@ -205,7 +207,7 @@ test("focuses Reload when a keyboard mapping loses its save reply and readback",
   const field = await openMappingWorkbook(page, dashboard, "Unconfirmed keyboard mapping", false);
   const failure = await failMappingReadback(page, (pattern, reason) => failures.allow(pattern, reason));
   const updated = page.getByRole("button", { name: "Employee ID column, Alternate key", exact: true });
-  const reload = page.getByRole("button", { name: "Reload saved columns", exact: true });
+  const reload = page.getByRole("button", { name: "Reload columns", exact: true });
   try {
     await field.press("Enter");
     await page.getByRole("menuitemradio", { name: /^Alternate key\b/u }).press("Enter");
@@ -215,7 +217,7 @@ test("focuses Reload when a keyboard mapping loses its save reply and readback",
     failure.release();
   }
   await expect(updated).toHaveCount(0);
-  await expect(page.getByRole("alert").getByText(/Column save unconfirmed\./u)).toBeVisible();
+  await expect(page.getByRole("alert").getByText(/Save not confirmed/u)).toBeVisible();
   await expect(reload).toBeEnabled();
   await expect(reload).toBeInViewport();
   await expect(reload).toBeFocused();
@@ -249,7 +251,7 @@ for (const { wide, moveToSearch } of [
   } finally {
     failure.release();
   }
-  const reload = page.getByRole("button", { name: "Reload saved columns", exact: true });
+  const reload = page.getByRole("button", { name: "Reload columns", exact: true });
   await expect(reload).toBeEnabled();
   await expect(reload).not.toBeFocused();
   await expect(focused).toBeFocused();
@@ -257,4 +259,42 @@ for (const { wide, moveToSearch } of [
   await expect(selected).toHaveAttribute("data-selected", "true");
   await expect(selected).toBeInViewport();
   await expect(grid.locator('td[data-selected]')).toHaveCount(1);
+});
+
+test("keeps worksheet keyboard focus and the range anchor after wheel scrolling", async ({ dashboard, page }) => {
+  const field = await openMappingWorkbook(page, dashboard, "Wheel selection", true);
+  const grid = page.getByRole("region", { name: "Worksheet cells" });
+  await page.getByRole("searchbox", { name: "Search this sheet" }).click();
+  await page.keyboard.press("Tab");
+  await expect(grid).toBeFocused();
+  await page.keyboard.press("ArrowDown");
+  await page.keyboard.press("Shift+ArrowDown");
+  await expect(grid.locator('[data-cell="1:0"]')).toBeFocused();
+  await grid.hover();
+  await page.mouse.wheel(0, 1000);
+  await expect(grid.locator("[data-selected]")).toHaveCount(0);
+  await expect(grid).toBeFocused();
+  await expect(grid).toHaveAttribute("tabindex", "0");
+  await page.keyboard.press("Shift+ArrowRight");
+  await expect(grid.locator('[data-cell="1:1"]')).toBeFocused();
+  const announcement = page.getByRole("region", { name: "Preview", exact: true }).locator('[aria-live="polite"]');
+  await expect(announcement).toHaveText("A1 to B2 selected");
+  await page.mouse.wheel(0, 1000);
+  await expect(grid.locator("[data-selected]")).toHaveCount(0);
+  await page.keyboard.press("Escape");
+  await expect(announcement).toBeEmpty();
+  await expect(page.getByRole("button", { name: "Copy", exact: true })).toHaveCount(0);
+  await expect(grid).toBeFocused();
+  for (const label of ["Email", "Legal name", "Lived name"]) {
+    await page.keyboard.press("Tab");
+    await expect(page.getByRole("button", { name: `${label} column, not mapped`, exact: true })).toBeFocused();
+  }
+  await page.keyboard.press("Tab");
+  await expect(field).toBeFocused();
+});
+
+for (const viewport of DESKTOP_VIEWPORTS) test(`selects filtered source rows by keyboard at ${viewport.width}px`, async ({ dashboard, page }) => {
+  await page.setViewportSize(viewport);
+  await openMappingWorkbook(page, dashboard, "Filtered selection", true);
+  await selectFilteredRows(page);
 });

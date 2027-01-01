@@ -1,3 +1,4 @@
+import { inventoryRowOrder } from "../../../support/fixtures/storage/historical-recent-schema.js";
 import assert from "node:assert/strict";
 import { createHash, randomUUID } from "node:crypto";
 import { EventEmitter } from "node:events";
@@ -269,7 +270,7 @@ function searchState(path: string): unknown {
 
 function nonProjectionRows(database: DatabaseSync) {
   return migrationTableNames(CURRENT_AUTHORITY_SCHEMA_VERSION).filter(table => table !== "run_search").map(table => [table,
-    database.prepare(`SELECT * FROM ${table} ORDER BY rowid`).all().map(row => {
+    database.prepare(`SELECT * FROM ${table} ORDER BY ${inventoryRowOrder(table)}`).all().map(row => {
       if (table === "database_states") { delete row.search_generation; delete row.search_state; }
       return row;
     }),

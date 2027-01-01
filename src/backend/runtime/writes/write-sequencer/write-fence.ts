@@ -1,3 +1,4 @@
+import { refuseCompetingSave, type SubjectWrite } from "./open-subject-write.js";
 import type { RunRecord } from "../../../../models/run/record.js";
 import { WorkerControlRefusal } from "../../../../models/run/worker-control.js";
 import { hasProtectedTransactionInput } from "../../../../models/write-safety/protected-input.js";
@@ -24,10 +25,10 @@ import { refuseStoppedRun, RunLifecycleRefusedError } from "../../../runs/lifecy
 import { ERROR_CATALOG } from "../../../../models/failures/error-catalog.js";
 import { TaskError } from "../../../../workflow-kit/errors.js";
 import { WorkerLogChannelError } from "../../../storage/events/log-mutations.js";
-import { RunAbandonedError, RunCancellationRequestedError } from "../../execution/run-execution-outcome.js";
+import { RunAbandonedError, RunCancellationRequestedError, RunControlAbortError } from "../../execution/run-execution-outcome.js";
 import type { WriteSequencerContext } from "../../execution/run-execution-write.js";
 import type { createTransactionTaskSteps } from "./transaction-task-steps.js";
-import { settleProvedAbsence, type ProvedAbsence, type WriteSequencerDependencies, type WriteSequencerRepositories } from "./write-sequencer-ports.js";
+import { requireEarlierSavesSettled, settleProvedAbsence, type ProvedAbsence, type WriteSequencerDependencies, type WriteSequencerRepositories } from "./write-sequencer-ports.js";
 
 type FenceDeps = Pick<WriteSequencerDependencies, "authority" | "clock" | "ids">;
 type StepSpanPath = ReturnType<typeof createTransactionTaskSteps>["transactionTaskSpanPath"];
@@ -61,6 +62,12 @@ export class FenceLostRaceError extends Error {
 export function saveNotStarted(taskId: TaskId, error: unknown): unknown {
   if (error instanceof RunAbandonedError || error instanceof RunLifecycleRefusedError || error instanceof WorkerLogChannelError) return error;
   return new TaskError(taskId, "WRITE_NOT_STARTED", ERROR_CATALOG.WRITE_NOT_STARTED.text, { cause: error });
+}
+
+export function abortedWithoutControl(deps: Pick<FenceDeps, "authority">, { run, signal }: WriteSequencerContext): boolean {
+  const current = deps.authority.authority.runs.get(run.envelope.runId);
+  return signal.aborted && !(signal.reason instanceof RunControlAbortError)
+    && current?.pause?.state !== "requested" && current?.cancelRequested !== true;
 }
 
 export function refuseRequestedCancellation(deps: Pick<FenceDeps, "authority">, context: WriteSequencerContext): void {
@@ -143,6 +150,7 @@ type FenceAttempt = ReturnType<typeof fenceRecords> & Readonly<{
   keyDigest: string;
   absence: ProvedAbsence | undefined;
   assertProbeFresh: () => void;
+  subjectWrite: SubjectWrite;
 }>;
 
 function unfencedWrite(context: WriteSequencerContext, keyDigest: string,
@@ -155,10 +163,13 @@ function unfencedWrite(context: WriteSequencerContext, keyDigest: string,
 }
 
 export function fenceWrite(deps: Pick<WriteSequencerDependencies, "authority" | "lifecycle">, input: FenceAttempt): WriteIntentRecord {
-  const { context, intentRecord, attemptRecord, refenceExpectedVersion, keyDigest, absence, assertProbeFresh } = input;
+  const { context, intentRecord, attemptRecord, refenceExpectedVersion, keyDigest, absence, assertProbeFresh, subjectWrite } = input;
   const settleAbsence = () => { if (absence !== undefined) settleProvedAbsence(deps, context, absence); };
-  const resolution = deps.authority.withAuthorityTransaction(({ writeIntents }) => {
+  const resolution = deps.authority.withAuthorityTransaction(repositories => {
+    const { writeIntents } = repositories;
     if (deps.lifecycle.stopBeforeWrite({ runId: context.run.envelope.runId, claim: context.claim, beforeStop: settleAbsence })) return { state: "stop-requested" as const };
+    refuseCompetingSave(repositories, subjectWrite);
+    requireEarlierSavesSettled(repositories, context);
     settleAbsence();
     const fence = { intent: intentRecord, attempt: attemptRecord, claim: context.claim };
     const result = refenceExpectedVersion === undefined

@@ -1,14 +1,11 @@
-import { randomUUID } from "node:crypto";
 import { yieldToTimersAndRequests } from "./startup-turn.js";
-import { emitFaultWithCauses } from "../../../logs/debug-events.js";
 import { join } from "node:path";
 import type { ClearRunHistoryRequest } from "../../../../models/dashboard/run-history.js";
 import { parseDashboardWorkflowSources } from "../../../../models/config/dashboard-workflow-sources.js";
-import { WorkerSetupRefusedError, type WorkerMemberView } from "../../../runtime/workers/worker-pool.js";
-import { WorkerIdSchema } from "../../../../rules/identity/ids.js";
+import type { WorkerMemberView } from "../../../runtime/workers/worker-pool.js";
 import { createCopyAssistantAccess } from "../../../accounts/assistant-api-key-account.js";
 import { ProfileSessionRefusedError } from "../../../profiles/profile-errors.js";
-import { RunWorkerStartupError } from "../../../runs/commands/run-worker-capacity.js";
+import { emitFaultWithCauses } from "../../../logs/debug-events.js";
 import { RunRecordService } from "../../../runs/lifecycle/run-record-service.js";
 import { createRunHistoryService } from "../../../runs/commands/run-history-service.js";
 import { readAdmittedProfileIdentity } from "../../../runtime/settings/settings-runtime.js";
@@ -29,7 +26,7 @@ import { composeShell } from "./shell.js";
 import { composeDashboardShutdown } from "./shutdown-custody.js";
 import { composeDashboardTimeline } from "./timeline.js";
 import { foldOnlyTimeline, openMainThreadTimelineLog } from "./timeline-log-views.js";
-import { supervisorFaultMessage } from "./supervisor-fault.js";
+import { supervisorReporter } from "./supervisor-fault.js";
 import { composeWriteSafety } from "./write-safety.js";
 import { readCommittedRunNotes, readRunPanel } from "../../../runs/queries/run-detail.js";
 import { failureStatus } from "../../../transports/http/routes/failure-status.js";
@@ -81,19 +78,7 @@ function historyCommands(ctx: Reads) {
 
 function faultReports(ctx: Startup) {
   const { debugEvents, input } = ctx;
-  const reportSupervisorFault = (error: Error, origin?: Readonly<{ workerId: string; pid?: number }>): void => {
-    if (error instanceof RunWorkerStartupError && error.cause instanceof WorkerSetupRefusedError) return;
-    if (error instanceof WorkerSetupRefusedError) {
-      const event = { category: "worker", area: "supervisor", phase: "failed", correlationId: randomUUID(),
-        code: error.code, message: error.message, reason: "setup-refused" };
-      void debugEvents.emit(event, origin === undefined ? undefined : { kind: "worker", workerId: WorkerIdSchema.parse(origin.workerId) });
-      input.workerProcess?.faultSink?.(JSON.stringify(event));
-      return;
-    }
-    const message = supervisorFaultMessage(error, origin);
-    emitFaultWithCauses(debugEvents, input.workerProcess?.faultSink, error, { category: "worker", area: "supervisor", code: "WORKER_SUPERVISOR_FAILED",
-      reason: error instanceof RuntimeCustodyUncertainError ? "custody-unproved" : "supervisor-failed", ...(message === undefined ? {} : { message }) });
-  };
+  const reportSupervisorFault = supervisorReporter(debugEvents, input.workerProcess?.faultSink);
   const reportDashboardTransferFault = (error: Error): void => {
     emitFaultWithCauses(debugEvents, input.workerProcess?.faultSink, error, { category: "http", area: "response-transfer", code: "DASHBOARD_TRANSFER_FAILED",
       reason: error instanceof RuntimeCustodyUncertainError ? "custody-unproved" : "transfer-failed" });
@@ -103,15 +88,17 @@ function faultReports(ctx: Startup) {
 
 export type DashboardStartup = Reads & ReturnType<typeof historyCommands> & ReturnType<typeof faultReports>;
 
-function safety(ctx: SupervisedDashboard, artifacts: ReturnType<typeof prepareArtifacts>["artifacts"], artifactReader: ReturnType<typeof createServerVerifiedArtifactReader>) {
+function safety(ctx: SupervisedDashboard, artifactReader: ReturnType<typeof createServerVerifiedArtifactReader>) {
   const { admission, database, lifecycle, history, reader, stateRoot, projection, workerMembers, readLanes, logWriter, startupCleanups, requiredClosure, assertCurrent, machineAdmission } = ctx;
-  const { intakeParser, intakeProjections, trustReads, runDetailDeps } = composeWriteSafety({ admission, database, lifecycle, history, reader, stateRoot, projection, workerMembers, artifacts, artifactReader, readLanes, waitForRunLogs: logWriter.waitForRunLogs, timeline: openMainThreadTimelineLog(history.authority.timelineEvents, stateRoot, admission.profileBinding, close => startupCleanups.push(requiredClosure(close))),
+  const { trustReads, runDetailDeps } = composeWriteSafety({ admission, database, lifecycle, history, reader, stateRoot, projection, workerMembers, artifactReader, readLanes,
+    waitForRunLogs: logWriter.waitForRunLogs,
+    timeline: openMainThreadTimelineLog(history.authority.timelineEvents, stateRoot, admission.profileBinding, close => startupCleanups.push(requiredClosure(close))),
     operatorName: () => {
       assertCurrent();
       const row = machineAdmission.readProfileRegistry().profiles.find(person => person.profileId === admission.profileBinding.profileId);
       return row?.registration.workspace ? undefined : readAdmittedProfileIdentity(machineAdmission, admission)?.displayName;
     } });
-  return { intakeParser, intakeProjections, trustReads, runDetailDeps };
+  return { trustReads, runDetailDeps };
 }
 
 function dashboardShell(ctx: DashboardServices) {
@@ -154,7 +141,8 @@ function dashboardShell(ctx: DashboardServices) {
   return shell;
 }
 
-async function launchDashboard(ctx: DashboardServices, shell: ReturnType<typeof composeShell>, timeline: Pick<Awaited<ReturnType<typeof composeDashboardTimeline>>, "noteWriter" | "stopTimeline" | "diagnosticRetentionTimer">, assemble: () => ReturnType<typeof dashboardApp>) {
+async function launchDashboard(ctx: DashboardServices, shell: ReturnType<typeof composeShell>, timeline: Pick<Awaited<ReturnType<typeof composeDashboardTimeline>>,
+  "noteWriter" | "stopTimeline" | "diagnosticRetentionTimer"> & { onResponseFinished: () => void }, assemble: () => ReturnType<typeof dashboardApp>) {
   const { preflightAuthority, assertCurrent, input, profile, selected, requireProducerClosure, notificationObserver, loopDelayMonitor, shutdownRequested, readLanes, settingsProcesses, stopLogWriter, workers, composedAssistant, custody, bootImport } = ctx;
   const { hub } = shell;
   const { noteWriter, stopTimeline, diagnosticRetentionTimer } = timeline;
@@ -164,7 +152,7 @@ async function launchDashboard(ctx: DashboardServices, shell: ReturnType<typeof 
   input.onInitialPreflight?.(initialPreflight);
   const mounted = { ...ctx, shell, ...assemble() };
   const reconcileWatches = recoverWatches(mounted);
-  const server = await listen(mounted);
+  const server = await listen(mounted, timeline.onResponseFinished);
   const { gateParkTimer, historyTimer, watchTimer } = observeDashboard(mounted, reconcileWatches);
   return composeDashboardShutdown({ profile, selected, requireProducerClosure, notificationObserver, loopDelayMonitor, shutdownRequested, noteWriter, stopTimeline, stopAssistant: composedAssistant.assistant.closeQueuedTurns, readLanes, settingsProcesses, diagnosticRetentionTimer, hub, stopLogWriter, stopWorkerControl: ctx.stopWorkerControl, takeWorkerStopFailures: workers.pool.takeShutdownStopFailures, server, gateParkTimer, historyTimer, watchTimer, custody });
 }
@@ -185,8 +173,9 @@ export async function composeDashboardRuntimeStartup(input: DashboardComposeInpu
   const { projection, workerState } = reads;
   await yieldToTimersAndRequests();
   const history = historyCommands(reads);
+  const firstResponse = Promise.withResolvers<void>();
   const { noteWriter, stopTimeline, diagnosticRetentionTimer } = await composeDashboardTimeline({ database, clock, loggingRepository, projection,
-    startupCleanups, admission, readLanes, logs: logWriter, lifecycle, debugEvents });
+    startupCleanups, admission, readLanes, logs: logWriter, lifecycle, debugEvents, firstResponse: firstResponse.promise });
   await yieldToTimersAndRequests();
   const prepared = { ...reads, ...history, ...faultReports(startup) };
   const supervisor = superviseDashboard(prepared, commandId => services.composedAssistant.assertEffect(commandId));
@@ -199,7 +188,7 @@ export async function composeDashboardRuntimeStartup(input: DashboardComposeInpu
   await artifacts.ready;
   const artifactReader = createServerVerifiedArtifactReader({ admission });
   await artifactReader.ready;
-  const ready = { ...supervised, ...control, ...preparedArtifacts, artifactReader, ...safety(supervised, artifacts, artifactReader) };
+  const ready = { ...supervised, ...control, ...preparedArtifacts, artifactReader, ...safety(supervised, artifactReader) };
   const commands = dashboardCommands(ready, {
     assistant: () => services.composedAssistant, surface: () => mounted.assistantSurface,
     workbooks: () => services.workbookLibrary, ocr: () => services.ocrSources,
@@ -208,7 +197,7 @@ export async function composeDashboardRuntimeStartup(input: DashboardComposeInpu
   const services: DashboardServices = { ...configured, ...dashboardServices(configured, () => shell.search) };
   const shell = dashboardShell(services);
   let mounted: ReturnType<typeof dashboardApp>;
-  return launchDashboard(services, shell, { noteWriter, stopTimeline, diagnosticRetentionTimer }, () => {
+  return launchDashboard(services, shell, { noteWriter, stopTimeline, diagnosticRetentionTimer, onResponseFinished: firstResponse.resolve }, () => {
     mounted = dashboardApp({ ...services, shell });
     return mounted;
   });

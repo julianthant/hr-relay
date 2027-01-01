@@ -14,6 +14,8 @@ import { TaskError } from "../../../src/workflow-kit/errors.js";
 import { PositiveIntSchema } from "../../../src/rules/identity/ids.js";
 import { systemClock } from "../../../src/rules/time/clock.js";
 import { healthyRuntimePreflightRunners } from "../fixtures/preflight-seams.js";
+import { contactJourneyDriver } from "../helpers/backend/contact-journey.js";
+import { journeySessionFactory } from "../helpers/backend/journey-worker-controls.js";
 import { duoCeremonyGatesOver } from "../helpers/duo-ceremony-fixtures.js";
 import { healthyCrmDriver, healthyUcpathDriver, sessionFactoryHarness } from "../helpers/phase1f-executor-harness.js";
 import { onboardingJourneySessions } from "../helpers/onboarding-journey-sessions.js";
@@ -48,6 +50,7 @@ try {
   try {
     const failing = () => existsSync(join(barrier, "fail-ucpath"));
     const ucpath = () => {
+      if (args[0] === "emergency-contact" && barrier !== "-") return contactJourneyDriver(barrier);
       const earlierWriteIntentId = failing() ? readFileSync(join(barrier, "fail-ucpath"), "utf8") : "";
       if (earlierWriteIntentId) throw new TaskError(SearchPersonOrg.id, "EARLIER_SAVE_UNRESOLVED", "An earlier save is unresolved.", { earlierWriteIntentId });
       const driver = healthyUcpathDriver();
@@ -59,7 +62,13 @@ try {
     };
     const separationsUcpath = () => {
       const driver = journeySeparationsUcpath(barrier, systemClock);
-      return { ...driver, readJobSummary: async (input: Parameters<typeof driver.readJobSummary>[0]) => failing()
+      return { ...driver, async scanTerminationTransactions(input: Parameters<typeof driver.scanTerminationTransactions>[0]) {
+        if (barrier !== "-" && input.transactionId !== undefined && !existsSync(join(barrier, "release"))) {
+          await held();
+          if (failing()) throw new Error("Synthetic transaction check failed");
+        }
+        return driver.scanTerminationTransactions(input);
+      }, readJobSummary: async (input: Parameters<typeof driver.readJobSummary>[0]) => failing()
         ? { state: "employee-not-found" as const, emplId: input.emplId, observedMarker: "No matching values were found." }
         : driver.readJobSummary(input) };
     };
@@ -69,7 +78,7 @@ try {
       : sessionFactoryHarness({ ucpath, crm: () => healthyCrmDriver() });
     const report = await composeWorkerRuntime({ lifetimeLock: lock, stopSignal: controller.signal, admission: machine, repoRoot: lock.workspace, isolation: rebuildRuntimeIsolation,
       env: {}, args, ids: { uuid: randomUUID }, preflightRunnerFactory: healthyRuntimePreflightRunners,
-      sessionFactory: sessions.factory, duoCeremony: duoCeremonyGatesOver(database, systemClock) });
+      createSessionFactory: () => journeySessionFactory(barrier, sessions.factory), duoCeremony: duoCeremonyGatesOver(database, systemClock) });
     if (report.closure === "unproved") process.exitCode = 1;
   } finally { database.close(); profile.release(); machine.release(); }
 } catch (error) {

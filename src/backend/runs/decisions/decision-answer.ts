@@ -5,6 +5,7 @@ import type { RunRecord } from "../../../models/run/record.js";
 import { confirmsSavedWrite } from "../../../rules/write-safety/parked-resolution.js";
 import { authenticateStoredParkedWriteRecheck } from "../../storage/sqlite/authority-run-evidence.js";
 import type { AuthorityRepositories } from "../../storage/sqlite/authority-repositories.js";
+import { cancelledSaveHistory } from "../trust/cancelled-save-receipt.js";
 import { PARKED_WRITE_RECORDS } from "./decision-catalog.js";
 import type { RunDetailQueryDeps } from "../queries/run-detail-types.js";
 
@@ -17,7 +18,8 @@ export function decisionAnswerer(commands: Pick<AuthorityRepositories["commands"
     if (command.requestedBy !== LOCAL_OPERATOR_ACTOR_ID) throw new Error(`DECISION_ANSWER_ACTOR_UNKNOWN: ${command.requestedBy}`);
     const name = operatorName(), person = name === undefined ? {} : { name };
     const evidence = command.type === "recheck-write" ? command.payload.assistantEvidence : undefined;
-    return DecisionAnswerWireSchema.parse({ optionId: option.id, label: option.label, at,
+    const number = command.type === "recheck-write" && option.id === "saved" ? command.payload.transactionId : undefined;
+    return DecisionAnswerWireSchema.parse({ optionId: option.id, label: number === undefined ? option.label : `${option.label} · ${number}`, at,
       actor: command.source.startsWith("assistant") ? { kind: "assistant", onBehalfOf: person } : { kind: "person", ...person },
       ...(evidence === undefined ? {} : { evidence: { runId: evidence.runId, day: evidence.day } }) });
   };
@@ -35,7 +37,7 @@ function savedDecisionText(taskId: string, exact: boolean) {
   return {
     title: record === undefined ? "Did the write save?" : `Did the ${record.record} save in ${record.system}?`,
     option: { id: "saved", label: record === undefined ? "Saved" : `Saved in ${record.system}`,
-      hint: exact ? "The operator answered Saved. Relay verified the selected transaction number."
+      hint: exact ? "Relay verified the selected transaction number"
         : "Confirmed by the operator. Relay found one matching record but did not prove that this run made it.",
       send: { via: "command", family: "run", type: "recheck-write" } } as const,
   };
@@ -72,10 +74,28 @@ export function settledSaveDecisions(repositories: SavedDecisionReads, run: RunR
     .sort((left, right) => left.order - right.order);
 }
 
-export function runDetailDecisions({ canonical, operatorName }: Pick<RunDetailQueryDeps, "canonical" | "operatorName">,
+function answeredSaves(repositories: AuthorityRepositories, run: RunRecord, operatorName: () => string | undefined,
+  auditFor: RunDetailQueryDeps["cancelledAnswerAudit"]) {
+  const decisions = settledSaveDecisions(repositories, run, operatorName);
+  const history = cancelledSaveHistory(repositories, run, auditFor);
+  if (history?.after.status !== "retryable") return decisions;
+  const { eventId, after, answer } = history;
+  const event = repositories.timelineEvents.get(eventId);
+  if (event === undefined) throw new Error("SAVE_DECISION_ORDER_MISSING");
+  const option = { id: "not-saved", label: "Not saved", send: { via: "command", family: "run", type: "resolve-write-absent" } } as const;
+  const decision: RunDecisionWire = {
+    type: answer.before.parkedCode === "unknown" ? "write-unknown" : "write-parked",
+    title: savedDecisionText(after.taskId, false).title,
+    options: [option],
+    answer: decisionAnswerer(repositories.commands, operatorName)(answer.command.commandId, option, after.resolvedAt),
+  };
+  return [...decisions, { id: eventId, order: event.cursor, decision }];
+}
+
+export function runDetailDecisions({ canonical, operatorName, cancelledAnswerAudit }: Pick<RunDetailQueryDeps, "canonical" | "operatorName" | "cancelledAnswerAudit">,
   run: RunRecord, workflowAvailable: boolean, decision: RunDecisionWire | undefined) {
   const database = canonical?.database;
   const settled = workflowAvailable && database !== undefined && operatorName !== undefined
-    ? database.withAuthorityReadSnapshot(() => settledSaveDecisions(database.authority, run, operatorName)) : [];
+    ? database.withAuthorityReadSnapshot(() => answeredSaves(database.authority, run, operatorName, cancelledAnswerAudit)) : [];
   return { ...(decision === undefined ? {} : { decision }), ...(settled.length === 0 ? {} : { settledSaveDecisions: settled }) };
 }

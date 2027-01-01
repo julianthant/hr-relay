@@ -22,6 +22,9 @@ it("normalizes Search people, removes a duplicate identity from the textbox and 
     return h.planResponse("5a000000-0000-4000-8000-000000000001");
   } }), { workflows: [workflow], panelWorkflowId: descriptor.id });
   await dialog.type(" 10000001 ; Example,   Person\r\n10000002; example, person ; 10000001\n Other,\tPerson ");
+  assert.equal(dialog.disabled("Next"), true);
+  assert.equal(document.querySelector('[role="alert"]')?.textContent, "Check row 3");
+  await dialog.type(dialog.typedInput().value.replace("\t", "\u00a0"));
   const box = dialog.typedInput();
   await act(async () => { box.focus(); box.blur(); });
   assert.equal(box.value, "10000001;Example, Person;10000002;Other, Person");

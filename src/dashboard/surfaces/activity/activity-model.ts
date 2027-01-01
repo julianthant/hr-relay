@@ -66,8 +66,8 @@ export function parseActivityRange(value: string, today: string): { from: string
   }
   const parts = value.split("..");
   const from = parts[0] ?? "";
-  const to = parts[1] ?? "";
-  if (parts.length === 2 && isActivityCalendarDate(from) && isActivityCalendarDate(to) && from <= to) return { from, to };
+  const to = parts.length === 2 ? parts[1] : "";
+  if (isActivityCalendarDate(from) && isActivityCalendarDate(to) && from <= to) return { from, to };
   return { from, to, refusal: ACTIVITY_RANGE_REFUSAL };
 }
 

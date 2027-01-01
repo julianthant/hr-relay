@@ -26,14 +26,14 @@ async function qualifyStoppedProtectedSettingsUpgrade(self: RuntimeAdmission, in
   assertStoppedProtectedSettingsUpgrade(self);
   const { closure, backupManifestPath, operation, clock, processLockRoot } = input;
   const { assertStoppedBackupClosure } = await import("../../maintenance/profile-inventory.js");
-  const { verifyStoppedBackupManifestAtPath } = await import("../../sqlite/backup-service.js");
-  const { AuthorityDatabase } = await import("../../sqlite/authority-database.js");
+  const { verifyStoppedBackupManifestAtPath } = await import("../../sqlite/stopped-backup-verification.js");
+  const { stoppedUpgradeInspection } = await import("../../sqlite/authority-database/stopped-upgrade-inspection.js");
   const assertCurrent = (): Qualified => {
     assertStoppedProtectedSettingsUpgrade(self);
     self.machine.assertOfflineMaintenance(operation);
     assertStoppedBackupClosure(closure, self, operation);
     const backup = verifyStoppedBackupManifestAtPath(self, backupManifestPath).manifest;
-    const source = AuthorityDatabase.stopped.inspectStoppedUpgrade({ admission: self, path: join(recordOf(self).stateRoot, "state.db"), processLockRoot, clock });
+    const source = stoppedUpgradeInspection.inspectStoppedUpgrade({ admission: self, path: join(recordOf(self).stateRoot, "state.db"), processLockRoot, clock });
     if (backup.schemaVersion !== source.schemaVersion || backup.authorityGeneration !== source.authorityGeneration
       || backup.authorityContentFingerprint !== source.authorityContentFingerprint) throw new Error("protected-settings-upgrade-backup-mismatch");
     return { sourceFingerprint: source.authorityContentFingerprint, backupSha256: backup.sha256 };

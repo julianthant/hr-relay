@@ -1,3 +1,4 @@
+import { matchesFencedKey } from "../../../rules/write-safety/fenced-key.js";
 import type { AuthorityRepositories } from "../../storage/sqlite/authority-repositories.js";
 import { timelineCheckpointReference, type TimelineEventRecord } from "../../../models/events/timeline.js";
 import { originalCheckpoint, readContinuationGate, readRunCheckpoint } from "../../storage/sqlite/run-continuation.js";
@@ -7,7 +8,6 @@ import { evaluateNodeCondition, nodeConditionDependency, type NodeCondition } fr
 import { orderOnlyOmission } from "../../../models/workflow/step-omission.js";
 import { taskImplFingerprint } from "../../../workflow-kit/fingerprints.js";
 import { retainedRunProtectedBindings } from "../../../models/write-safety/protected-input.js";
-import { repeatOccurrenceKey } from "../../../models/run/rerun.js";
 import { z } from "zod";
 import { descriptorRuntimeNodes, type AnyWorkflowDescriptor } from "../../../workflow-kit/workflow.js";
 import { canonicalJsonStringify, JsonValueSchema } from "../../../rules/validation/canonical-json.js";
@@ -15,7 +15,7 @@ import type { JsonValue } from "../../../rules/validation/canonical-json.js";
 import { deriveSchemaHash } from "../../../models/validation/schema-bound-value.js";
 import { sha256Hex } from "../../../rules/validation/sha256.js";
 import { FingerprintSchema, NodeIdSchema, PositiveIntSchema } from "../../../rules/identity/ids.js";
-import { deriveIdempotencyKeyDigest, IdempotencyKeySchema, type WriteIntentRecord } from "../../../rules/write-safety/write-safety.js";
+import { IdempotencyKeySchema, type WriteIntentRecord } from "../../../rules/write-safety/write-safety.js";
 import type { RunRecord } from "../../../models/run/record.js";
 import { delegationEvidenceOutput } from "../../../models/run/result.js";
 import { projectTransactionOutcome, type RuntimeFlowNode, type RuntimeScope } from "../../../models/workflow/graph.js";
@@ -51,16 +51,6 @@ export class UnprovedRetiredTargetError extends WriteCommitInputRebuildError {
 
 export function sameContractAndBuild(descriptor: AnyWorkflowDescriptor, run: RunRecord): boolean {
   return descriptor.contractFingerprint === run.envelope.contractFingerprint && run.envelope.buildId === currentBuildId();
-}
-
-export function matchesFencedKey(key: string, node: TransactionRuntimeNode, intent: WriteIntentRecord): boolean {
-  const digest = deriveIdempotencyKeyDigest(intent.system, key);
-  const occurrence = intent.status === "observed-present" ? undefined : intent.occurrence;
-  if (occurrence === undefined) return key === intent.idempotencyKey && digest === intent.idempotencyKeyDigest;
-  return digest === occurrence.businessKeyDigest && occurrence.nodeId === node.id
-    && occurrence.taskId === intent.taskId && occurrence.system === intent.system
-    && intent.idempotencyKey === repeatOccurrenceKey(digest, occurrence.confirmationCommandId, occurrence.nodeId)
-    && intent.idempotencyKeyDigest === deriveIdempotencyKeyDigest(intent.system, intent.idempotencyKey);
 }
 
 function matchesRunConfirmation(
@@ -114,7 +104,7 @@ export function rebuildCommitInput(
       if (policy.retiredKeys.some(rule => matchesFencedKey(deriveKey(rule.key), node, intent))) {
         throw new UnprovedRetiredTargetError();
       }
-      if (run.lifecycle.state === "parked-write" && !matchesRunConfirmation(run, node, intent)) {
+      if ((run.lifecycle.state === "parked-write" || run.lifecycle.state === "terminal" && run.lifecycle.outcome === "cancelled") && !matchesRunConfirmation(run, node, intent)) {
         throw new WriteCommitInputRebuildError("key-drift", "parked-confirmation-binding-moved");
       }
     }
@@ -138,7 +128,7 @@ export function rebuildPrepareInput(repositories: RebuildRepositories, descripto
   return node.prepare.uses.input.parse(node.prepare.bind(scope));
 }
 
-function rebuildScope(
+export function rebuildScope(
   repositories: RebuildRepositories,
   descriptor: AnyWorkflowDescriptor,
   node: TransactionRuntimeNode,

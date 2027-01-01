@@ -5,7 +5,7 @@ import { createRoot, type Root } from 'react-dom/client';
 import { afterEach, beforeEach, it, vi } from 'vitest';
 import { TooltipProvider } from '../../../../src/dashboard/ds/ui.js';
 import { useAssistantController } from '../../../../src/dashboard/surfaces/assistant/assistant-controller-model.js';
-import type { ComposerDraft } from '../../../../src/dashboard/surfaces/shell/composer-model.js';
+import { createSessionDraft } from '../../../../src/dashboard/surfaces/shell/composer-model.js';
 import { PersonPreferencesContext } from '../../../../src/dashboard/lib/person-preferences.js';
 import { createPersonPreferences } from '../../../../src/dashboard/state/person-preferences-model.js';
 import { NEUTRAL_PERSON_PREFERENCES } from '../../../../src/models/config/person-preferences.js';
@@ -31,27 +31,20 @@ afterEach(async () => {
   document.body.replaceChildren();
 });
 
-function memoryDraft(initial: ComposerDraft) {
-  let held = initial;
-  return {
-    read: () => held,
-    retain(next: ComposerDraft) { held = next; },
-  };
-}
-
 async function mountQueue(historyNotice?: string) {
-  const editQueued = vi.fn(async (_messageId: string, _message: string) => {});
+  const editQueued = vi.fn(async (_messageId: string, _message: string, _revision: number) => {});
   const removeQueued = vi.fn(async (_messageId: string) => {});
-  const enqueue = vi.fn(async (_message: string) => {});
+  const steerQueued = vi.fn(async (_messageId: string) => {});
+  const enqueue = vi.fn(async (_message: string, _approvalMode: string) => {});
   const preferences = createPersonPreferences('preview', { ...NEUTRAL_PERSON_PREFERENCES, assistantFullAccess: true });
   const allowFullAccess = (enabled: boolean) => act(async () => { await preferences.change({ 'preferences.assistantFullAccess': { set: enabled } }); });
-  const draft = memoryDraft({ text: 'Not sent yet', files: [] });
+  const draft = createSessionDraft('Not sent yet');
   function Harness({ items }: { items: AssistantTurnQueue['items'] }) {
     const served = useAssistantController(client, 'profile', { shellMounted: false });
     return createElement(AssistantPanel, { conversationPort, draft, history: { notice: historyNotice, modelPreference: { slug: 'gpt-6.1-sol', effort: 'medium' } }, served: {
       ...served, canCompose: true, onAction() {},
-      state: { ...served.state, messages: [{ id: 'active', role: 'operator', text: 'What changed today?' }], turnQueue: { revision: 1, activeId: 'active', items } },
-      queue: { displayedRevision: () => 1, unresolved: () => undefined, enqueue, editQueued, removeQueued, stopTurn: async () => {} },
+      state: { ...served.state, messages: [{ id: 'active', role: 'operator', text: 'What changed today?' }], turnQueue: { revision: items[0] === FIRST ? 1 : 2, activeId: 'active', items } },
+      queue: { displayedRevision: () => 1, unresolved: () => undefined, enqueue, editQueued, removeQueued, steerQueued, stopTurn: async () => {} },
     } });
   }
   const host = document.body.appendChild(document.createElement('div'));
@@ -82,7 +75,7 @@ async function mountQueue(historyNotice?: string) {
     await act(async () => choice.click());
     assert.ok(host.querySelector('button[aria-label="Full access"]'));
   };
-  return { host, show, press, type, rows, pickFullAccess, allowFullAccess, editQueued, removeQueued, enqueue, box: () => host.querySelector('textarea') };
+  return { host, show, press, type, rows, pickFullAccess, allowFullAccess, editQueued, removeQueued, steerQueued, enqueue, box: () => host.querySelector('textarea') };
 }
 
 it('lists queued messages in sending order between the notice and the composer, without files', async () => {
@@ -132,7 +125,7 @@ it('saves an edited message in its place and brings the unsent draft back', asyn
   assert.match(panel.host.textContent ?? '', /requests\.pdf/u);
   await panel.type('Read this file first.');
   await panel.press('Save message');
-  assert.deepEqual(panel.editQueued.mock.calls, [[SECOND.messageId, 'Read this file first.']]);
+  assert.deepEqual(panel.editQueued.mock.calls, [[SECOND.messageId, 'Read this file first.', 1]]);
   assert.equal(panel.box()?.value, 'Not sent yet');
   assert.ok(document.activeElement === panel.box());
 });
@@ -186,6 +179,24 @@ it('closes an unchanged edit when the original is sent', async () => {
   assert.equal(panel.box()?.value, 'Not sent yet');
 });
 
+it('steers the selected message without replacing the draft', async () => {
+  const panel = await mountQueue();
+  await panel.press('Steer', 1);
+  assert.deepEqual(panel.steerQueued.mock.calls, [[SECOND.messageId]]);
+  assert.equal(panel.box()?.value, 'Not sent yet');
+  assert.ok(document.activeElement === panel.box());
+});
+
+it('asks before every action for a changed message whose original left under Full access', async () => {
+  const panel = await mountQueue();
+  await panel.pickFullAccess();
+  await panel.press('Edit');
+  await panel.type('Read the next row.');
+  await panel.show([SECOND]);
+  await panel.press('Send message');
+  assert.equal(panel.enqueue.mock.calls[0]?.[1], 'ask');
+});
+
 it('removes one message and returns to the composer', async () => {
   const panel = await mountQueue();
   await panel.press('Remove', 1);
@@ -203,4 +214,52 @@ it.each([{ steer: false, names: ['Edit', 'Remove'] }, { steer: true, names: ['Ed
   assert.deepEqual([...host.querySelectorAll('button')].map(button => button.getAttribute('aria-label')), names);
   host.querySelector<HTMLButtonElement>('button[aria-label="Steer"]')?.click();
   assert.equal(onSteer.mock.calls.length, steer ? 1 : 0);
+});
+
+it('keeps each unfinished queued edit separate from the composer and other messages', async () => {
+  const panel = await mountQueue();
+  await panel.press('Edit');
+  await panel.type('First revision');
+  await panel.press('Edit');
+  assert.equal(panel.box()?.value, SECOND.message);
+  await panel.type('Second revision');
+  await panel.press('Edit');
+  assert.equal(panel.box()?.value, 'First revision');
+  await panel.press('Cancel');
+  assert.equal(panel.box()?.value, 'Not sent yet');
+  await panel.press('Edit', 1);
+  assert.equal(panel.box()?.value, 'Second revision');
+  await panel.press('Save message');
+  assert.deepEqual(panel.editQueued.mock.calls, [[SECOND.messageId, 'Second revision', 1]]);
+  await panel.press('Edit');
+  assert.equal(panel.box()?.value, FIRST.message);
+});
+
+it.each(['open', 'parked'])('preserves the %s edit until a second save against the same refreshed message', async state => {
+  const panel = await mountQueue();
+  await panel.press('Edit');
+  await panel.type('My revision');
+  if (state === 'parked') await panel.press('Edit');
+  await panel.show([{ ...FIRST, message: 'Other revision' }, SECOND]);
+  if (state === 'parked') await panel.press('Edit');
+  const editNotice = () => panel.host.querySelector('.hub-composer-wrap > .hub-chat-notice[role="status"]')?.textContent;
+  for (const message of ['Other revision', 'Another change']) {
+    await panel.show([{ ...FIRST, message }, SECOND]);
+    assert.equal(panel.host.querySelector('[data-notice] .hub-chat-notice-copy')?.textContent?.trim(), 'Connect ChatGPT to use the assistant.');
+    assert.equal(editNotice(), 'Changed in another window');
+    await panel.press('Save message');
+    assert.equal(panel.editQueued.mock.calls.length, 0);
+    assert.equal(panel.box()?.value, 'My revision');
+    assert.equal(editNotice(), 'Changed in another window');
+  }
+  const save = Promise.withResolvers<void>();
+  panel.editQueued.mockImplementationOnce(() => save.promise);
+  await panel.press('Save message');
+  assert.deepEqual(panel.editQueued.mock.calls, [[FIRST.messageId, 'My revision', 2]]);
+  assert.equal(panel.box()?.readOnly, true);
+  await act(async () => { panel.box()?.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', shiftKey: true, bubbles: true })); });
+  assert.equal(panel.box()?.value, 'My revision');
+  await act(async () => save.resolve());
+  assert.equal(panel.box()?.value, 'Not sent yet');
+  assert.equal(panel.box()?.readOnly, false);
 });

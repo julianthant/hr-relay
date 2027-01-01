@@ -11,6 +11,7 @@ import { acquireLifetimeLockAfterShutdownBackup, completePendingShutdownBackup, 
 import { RuntimeAlreadyRunningError, RuntimeLifetimeLock } from "../../../../src/backend/storage/admission/lifetime-lock.js";
 import { retainCleanShutdownBackups } from "../../../../src/backend/storage/maintenance/clean-shutdown-backups.js";
 import { AuthoritySourceClosureUnprovedError } from "../../../../src/backend/storage/source-closure.js";
+import * as stoppedInventory from "../../../../src/backend/storage/sqlite/authority-database/stopped-inventory-reads.js";
 import { AuthorityDatabase } from "../../../../src/backend/storage/sqlite/authority-database.js";
 
 vi.mock("../../../../src/backend/storage/admission/stopped-store-witness.js", async importOriginal => ({
@@ -165,7 +166,7 @@ it("replays a held READY saved person's pending backup once the profile becomes 
       } },
     };
     const leases = vi.spyOn(AuthorityDatabase.stopped, "readProfileSessionLeases").mockReturnValue({ duoLeases: [], exclusiveSessionLeases: [] });
-    const fullInventory = vi.spyOn(AuthorityDatabase.stopped, "readProfileMaintenanceInventory");
+    const fullInventory = vi.spyOn(stoppedInventory, "stoppedReadProfileMaintenanceInventory");
     const takenReceipts = vi.spyOn(AuthorityDatabase.stopped, "takeShutdownEvidencePlan").mockReturnValue(undefined);
     const issuedReceipts = vi.spyOn(AuthorityDatabase.stopped, "issueShutdownStartupReceipt").mockReturnValue(undefined);
     const { backupRegisteredPeopleAtCleanShutdown } = createShutdownBackupLaunch({

@@ -36,7 +36,10 @@ it('keeps drafts on refused or failed sends, clears successful sends and forgets
   let outcome: 'refused' | 'failed' | 'sent' = 'refused';
   function Harness() {
     model = useHubAssistant(() => {});
-    composer = useComposer({ draft: model.session('chat').draft, async onSend() { if (outcome === 'failed') throw Error('Fixture send failed'); return outcome === 'sent'; } });
+    composer = useComposer({ draft: model.session('chat').draft, async onSend() {
+      if (outcome === 'failed') throw Error('Fixture send failed');
+      return outcome === 'sent' ? 'settled' : 'stopped';
+    } });
     return null;
   }
   const host = document.createElement('div'); document.body.append(host); root = createRoot(host);

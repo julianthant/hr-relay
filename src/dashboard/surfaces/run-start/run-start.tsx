@@ -1,5 +1,6 @@
-import { useContext, useRef, type Ref } from "react";
+import { useContext, useId, useRef, type Ref } from "react";
 import { Check, TriangleAlert } from "lucide-react";
+import type { WorkflowWorkbookRequirementInput } from "../../../models/dashboard/workbook-library.js";
 import type { WorkflowStartWire } from "../../../models/dashboard/bootstrap.js";
 import type { InputRunSurface, UploadRunSurface } from "../../../models/workflow/ingress.js";
 import type { EnqueuePolicy, IconName } from "../../../models/workflow/presentation.js";
@@ -12,7 +13,7 @@ import { RunAssistantContext, useRunDialogReportRef } from "./run-assistant-mode
 import { useRunStartDialog, type RunStartDialogProps } from "./run-start-dialog-model.js";
 import { RunStartFooter } from "./run-start-footer.js";
 import { RunWorkflowPicker } from "./run-start-picker.js";
-import { RunStartNotice, RunStartSections } from "./run-start-sections.js";
+import { RunStartSections } from "./run-start-sections.js";
 import type { StartStep } from "./run-steps-model.js";
 
 export interface RunStartWorkflow {
@@ -28,12 +29,12 @@ export interface RunStartWorkflow {
   readonly version: number;
   readonly steps: readonly StartStep[];
   readonly rows?: NonNullable<WorkflowStartWire["rows"]>;
+  readonly launchHold?: Exclude<WorkflowStartWire["launchModes"], { state: "live" }>;
   readonly inputRun:
     | { readonly state: "present"; readonly surface: InputRunSurface }
     | { readonly state: "absent"; readonly reason: string };
-  readonly spreadsheetIntake: boolean;
   readonly requiredWorkbookFields: readonly string[];
-  readonly workbookReference?: Readonly<{ id: string; keyFieldId: string; mode: "keys" | "all"; writableFields: readonly string[] }>;
+  readonly workbookReference?: WorkflowWorkbookRequirementInput["workbookReference"];
   readonly workbookCheck?: Readonly<{ id: string; keyFieldId: string }>;
 }
 
@@ -63,7 +64,7 @@ function retrySourceOf({ view, sending, send }: Lifecycle): (() => void) | null 
 }
 
 function dialogDescription({ isRerun, workflow }: Lifecycle, rerun: RunStartDialogProps["rerun"]): string {
-  if (isRerun) return [workflow?.label, rerun?.source.label].filter(Boolean).join(" · ");
+  if (isRerun) return [workflow?.label, rerun?.displayName].filter(Boolean).join(" · ");
   return workflow ? workflow.label : "Choose a workflow to begin";
 }
 
@@ -96,6 +97,13 @@ function unavailableReason(catalog: RunStartDialogProps["catalog"], workflowId: 
   return launch?.state === 'unavailable' ? launch.reason : undefined;
 }
 
+function typedNotice({ currentStage, unanswered, error, planRefusal, input }: DialogState["dialogView"], notice: DialogState["notice"]) {
+  const { preview, savedRows, pdfSurface, inputRun, spreadsheets } = input;
+  return currentStage === "Input" && !unanswered && error === null && planRefusal === null && notice === null
+    && preview.problem !== null && preview.dateProblems === undefined && savedRows.rowCapability === undefined
+    && pdfSurface === undefined && inputRun.state === "present" && !spreadsheets.compatibilityMissing;
+}
+
 export function RunStartDialog(props: RunStartDialogProps) {
   const { catalog, hidden = false, onCloseAutoFocus, rerun } = props;
   const assistant = useContext(RunAssistantContext);
@@ -104,6 +112,8 @@ export function RunStartDialog(props: RunStartDialogProps) {
   const closeFocus = (event: Event) => handleCloseFocus(event, closeState.current);
   const { lifecycle, fixCheck, recheck, submit, gates, dialogView, notice } = useRunStartDialog(props);
   const { isRerun, workflowId, sending, pickerQuery, setPickerQuery, pickWorkflow, drawn, draftKept, closeAndReset, update, setCustomizeSteps } = lifecycle;
+  const errorId = useId();
+  const view = { ...dialogView, input: { ...dialogView.input, errorId: typedNotice(dialogView, notice) ? errorId : undefined } };
   const launchRefusal = unavailableReason(catalog, workflowId);
   const reportRef = useRunDialogReportRef(assistant, drawn, launchRefusal === undefined && dialogView.showChecks);
   return (
@@ -120,17 +130,15 @@ export function RunStartDialog(props: RunStartDialogProps) {
         {launchRefusal ? <UnavailableWorkflow reason={launchRefusal} onClose={() => closeAndReset(false)} reportRef={reportRef} /> : <>
           <div className="flex min-h-0 min-w-0 flex-1 flex-col">
             <StageBar lifecycle={lifecycle} path={gates.gates.path} />
-            <RunStartNotice view={dialogView} notice={notice} onGoToQueue={() => closeAndReset(false)} />
-            {notice === null && !dialogView.unanswered && draftKept && <p role="status" className="m-0 shrink-0 px-5 pt-3 text-center text-caption text-ui-muted">Draft kept</p>}
             <RunStartSections
               reportRef={reportRef}
-              view={dialogView}
+              view={view}
               actions={{
                 update, setCustomizeSteps, fixCheck, recheck, retrySource: retrySourceOf(lifecycle),
               }}
             />
           </div>
-          <RunStartFooter view={dialogView} submit={submit} />
+          <RunStartFooter view={view} submit={submit} draftKept={draftKept} notice={notice} onGoToQueue={() => closeAndReset(false)} />
         </>}
       </DialogContent>
     </Dialog>

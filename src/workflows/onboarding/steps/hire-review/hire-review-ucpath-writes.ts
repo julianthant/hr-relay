@@ -13,7 +13,7 @@ const hireEntries = defineStepEntries(UCPATH_HIRE_STEP), masterEntries = defineS
 export function buildUcpathWrites({ author, reviewed }: HireWriteSources, { plan, notRequired, profile, remote }: ReturnType<typeof buildI9Writes>) {
   const { approval } = reviewed;
   const hire = author.transaction(hireEntries.transaction("hire-create", { label: "Submit the reviewed hire", prepare: UcpathStageHire, commit: UcpathCreateHire,
-    dryRun: "stop-after-prepare", probePolicy: "always", probeToFenceMaxMs: 120_000 }), [plan, approval, profile, remote], {
+    dryRun: "stop-after-prepare", onAbsence: "stay-parked", probePolicy: "always", probeToFenceMaxMs: 120_000 }), [plan, approval, profile, remote], {
     prepareBind: ({ outputs }) => ({ ...outputs["write-plan"].hire, comments: outputs["write-plan"].comments,
       profileId: outputs["i9-remote-create"].output.receipt.profileId }),
     commitBind: ({ outputs }) => ({ ...outputs["write-plan"].hire, comments: outputs["write-plan"].comments,

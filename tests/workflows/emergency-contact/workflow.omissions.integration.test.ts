@@ -8,6 +8,7 @@ import { readRunPanel } from "../../../src/backend/runs/queries/run-detail.js";
 import { projectStartSteps } from "../../../src/backend/runs/start/step-selection.js";
 import { createReceiptService } from "../../../src/backend/runs/trust/receipt-service.js";
 import { createTransactionHistory } from "../../../src/backend/storage/sqlite/transaction-history.js";
+import { snapshotOfPanel } from "../../support/helpers/dashboard/serve-run-panel.js";
 import { projectRunLogs } from "../../../src/dashboard/state/run-wiring-adapter.js";
 import { logPlainText } from "../../../src/dashboard/surfaces/run-detail/logs/log-feed-model.js";
 import { deriveEvidenceEntryId } from "../../../src/models/trust/evidence-identity.js";
@@ -75,7 +76,7 @@ it.each([
     assert.equal(database.authority.writeIntents.listByRun(runId).length, saves / 2);
     assert.equal(database.authority.runs.listChildren(runId).length, imports / 2);
     const panel = await readRunPanel(detail, runId, signal);
-    const logs = projectRunLogs({ ...panel, unavailableEvidence: [] }, { artifactUrl: () => "unused" });
+    const logs = projectRunLogs(snapshotOfPanel(panel), { artifactUrl: () => "unused" });
     for (const step of omitted) {
       const stepId = logs.timeline.find(stage => stage.id === step)?.stepId;
       const line = logs.steps.find(entry => entry.id === stepId);
@@ -144,7 +145,7 @@ it.each([false, true])("stops before starting any members when reading existing 
   assert.deepEqual(queueMemberStatuses(f), [["record", "cancelled", "Skipped"], ["record", "cancelled", "Skipped"]]);
   using logFiles = bindFixtureLogFiles(database, f.harness.authority.profile, true);
   const panel = await readRunPanel(operatorDetail(f, logFiles.reader), runId, signal);
-  const logs = logPlainText(projectRunLogs({ ...panel, unavailableEvidence: [] }, { artifactUrl: () => "unused" }).steps);
+  const logs = logPlainText(projectRunLogs(snapshotOfPanel(panel), { artifactUrl: () => "unused" }).steps);
   assert.match(logs, /Required evidence unavailable/u);
 
   const receipt = createReceiptService({ database, runReader: f.canonical.lifecycle, descriptors: [descriptor] }).ensureReceipt(runId);

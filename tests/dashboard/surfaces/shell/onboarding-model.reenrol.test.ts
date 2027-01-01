@@ -32,6 +32,24 @@ async function fixture(routes: Record<string, () => Response | Promise<Response>
   return { calls, reenrol: () => reenrol, async close() { await act(async () => root.unmount()); host.remove(); } };
 }
 
+it("holds replacement after a lost cancellation and refuses both commands", async () => {
+  const f = await fixture({
+    "/api/v1/profile/duo/reenrol/begin": () => Response.json(ready),
+    "/api/v1/profile/duo/reenrol/read": () => Response.json(ready),
+    "/api/v1/profile/duo/reenrol/cancel": () => Promise.reject(new Error("lost reply")),
+  });
+  try {
+    await act(() => f.reenrol().begin());
+    await act(async () => { await assert.rejects(f.reenrol().port!.cancel()); });
+    const port = f.reenrol().port!;
+    assert.equal(port.reenrolSwitch?.held, true);
+    assert.equal(port.reenrolSwitch?.feedback, "Could not confirm the cancellation");
+    await assert.rejects(port.complete());
+    await assert.rejects(port.cancel());
+    assert.equal(f.calls.filter(call => /cancel|commit/u.test(call.path)).length, 1);
+  } finally { await f.close(); }
+});
+
 it("opens a served re-enrolment as the setup window's draft, never a mock", async () => {
   const f = await fixture({ "/api/v1/profile/duo/reenrol/begin": () => Response.json(draft), "/api/v1/profile/duo/reenrol/read": () => Response.json(draft) });
   try {
@@ -96,17 +114,21 @@ it.each(["settles", "settles after a transition wait", "cancels", "loses the com
     "/api/v1/profile/duo/reenrol/cancel": () => Response.json(active),
   });
   const tick = () => act(async () => { await vi.advanceTimersByTimeAsync(1000); });
+  async function requestSwitch() {
+    if (outcome === "settles after a transition wait") {
+      await act(async () => { await assert.rejects(f.reenrol().port!.complete(), { code: "PROFILE_TRANSITION_BLOCKED" }); });
+      assert.equal(f.reenrol().port?.reenrolSwitch?.waiting, true);
+      assert.equal(f.reenrol().port?.reenrolSwitch?.feedback, "Switches when current work is done");
+    } else {
+      await act(async () => { await assert.rejects(f.reenrol().port!.complete(), { code: busy.code }); });
+      assert.match(f.reenrol().port?.reenrolSwitch?.feedback ?? "", /^Switches when current work is done$/u);
+    }
+  }
   try {
     await act(() => f.reenrol().begin());
     await tick();
     assert.equal(commits, 0);
-    if (outcome === "settles after a transition wait") {
-      await act(async () => { await assert.rejects(f.reenrol().port!.complete(), { code: "PROFILE_TRANSITION_BLOCKED" }); });
-      assert.equal(f.reenrol().port?.reenrolSwitch?.waiting, true);
-    } else {
-      await act(async () => { await assert.rejects(f.reenrol().port!.complete(), { code: busy.code }); });
-      assert.match(f.reenrol().port?.reenrolSwitch?.feedback ?? "", /1 run, 2 artifacts/u);
-    }
+    await requestSwitch();
     current = draft;
     await tick();
     assert.equal(commits, 1);
@@ -122,7 +144,8 @@ it.each(["settles", "settles after a transition wait", "cancels", "loses the com
     assert.equal(commits, outcome === "cancels" ? 1 : 2);
     if (outcome === "loses the commit reply") {
       assert.equal(f.reenrol().port?.onboarding?.operationId, operationId);
-      assert.match(f.reenrol().port?.reenrolSwitch?.feedback ?? "", /may not have finished/u);
+      assert.equal(f.reenrol().port?.reenrolSwitch?.held, true);
+      assert.match(f.reenrol().port?.reenrolSwitch?.feedback ?? "", /^Key change uncertain, restart Relay if locked out$/u);
     } else assert.equal(f.reenrol().port, undefined);
   } finally { await f.close(); vi.useRealTimers(); }
 });
@@ -148,7 +171,7 @@ it("keeps a waiting switch available with its last counts through every later wa
       assert.equal(f.reenrol().port?.unavailable, false, `${reply.code} read`);
       if (read.status === 409) await tick();
       assert.equal(f.reenrol().port?.reenrolSwitch?.waiting, true, reply.code);
-      assert.match(f.reenrol().port?.reenrolSwitch?.feedback ?? "", /1 run, 2 artifacts/u, reply.code);
+      assert.match(f.reenrol().port?.reenrolSwitch?.feedback ?? "", /^Switches when current work is done$/u, reply.code);
     }
     await tick();
     assert.equal(f.reenrol().port, undefined);
@@ -172,7 +195,7 @@ it.each([...PROFILE_PENDING_WAITS["duo-cancel"]])("keeps a cancelled setup pendi
     await act(async () => { await assert.rejects(f.reenrol().port!.cancel(), { code }); });
     for (const step of ["after the cancel click", "after a countless wait"]) {
       assert.equal(f.reenrol().port?.reenrolSwitch?.waiting, true, step);
-      assert.match(f.reenrol().port?.reenrolSwitch?.feedback ?? "", /cancel setup.*1 run, 2 artifacts/u, step);
+      assert.match(f.reenrol().port?.reenrolSwitch?.feedback ?? "", /Cancels setup when current work is done/u, step);
       await tick();
     }
     assert.equal(f.reenrol().port, undefined);
@@ -193,20 +216,21 @@ it("ends a waiting switch when a read says the draft is gone, and switches nothi
     await act(() => f.reenrol().begin());
     await act(async () => { await assert.rejects(f.reenrol().port!.complete(), { code: busy.code }); });
     assert.equal(f.reenrol().port?.reenrolSwitch?.waiting, true);
+    assert.equal(f.reenrol().port?.reenrolSwitch?.feedback, "Switches when current work is done");
     await tick();
     assert.equal(f.reenrol().port?.unavailable, true);
     assert.equal(f.reenrol().port?.reenrolSwitch?.waiting, false);
-    assert.doesNotMatch(f.reenrol().port?.reenrolSwitch?.feedback ?? "", /will switch/u);
+    assert.doesNotMatch(f.reenrol().port?.reenrolSwitch?.feedback ?? "", /will switch|Switches after|Switches when/iu);
     gone = false;
     await tick(); await tick();
     assert.equal(commits, 1);
   } finally { await f.close(); vi.useRealTimers(); }
 });
 
-it("shows the newer counts of a waiting status read on the pending switch without sending a commit", async () => {
+it.each([[1, "Switches after 1 run"], [3, "Switches after 3 runs"]] as const)("shows %i runs on the pending switch without sending a commit", async (runs, label) => {
   vi.useFakeTimers();
   let commits = 0;
-  const newer = { state: "refused", code: "PROFILE_TRANSITION_BLOCKED", busyCounts: { ...busy.busyCounts, runs: 3, artifacts: 0 } };
+  const newer = { state: "refused", code: "PROFILE_TRANSITION_BLOCKED", busyCounts: { ...busy.busyCounts, runs, artifacts: 0 } };
   const f = await fixture({
     "/api/v1/profile/duo/reenrol/begin": () => Response.json(ready),
     "/api/v1/profile/duo/reenrol/read": () => Response.json(newer, { status: 409 }),
@@ -215,11 +239,11 @@ it("shows the newer counts of a waiting status read on the pending switch withou
   try {
     await act(() => f.reenrol().begin());
     await act(async () => { await assert.rejects(f.reenrol().port!.complete(), { code: busy.code }); });
-    assert.match(f.reenrol().port?.reenrolSwitch?.feedback ?? "", /1 run, 2 artifacts/u);
+    assert.match(f.reenrol().port?.reenrolSwitch?.feedback ?? "", /^Switches when current work is done$/u);
     await act(async () => { await vi.advanceTimersByTimeAsync(1000); });
     assert.equal(f.reenrol().port?.reenrolSwitch?.waiting, true);
-    assert.match(f.reenrol().port?.reenrolSwitch?.feedback ?? "", /will switch.*3 runs/u);
-    assert.doesNotMatch(f.reenrol().port?.reenrolSwitch?.feedback ?? "", /artifact/u);
+    assert.equal(f.reenrol().port?.reenrolSwitch?.feedback, label);
+    assert.doesNotMatch(f.reenrol().port?.reenrolSwitch?.feedback ?? "", /artifact|file/u);
     assert.equal(f.reenrol().port?.unavailable, false);
     assert.equal(commits, 1);
   } finally { await f.close(); vi.useRealTimers(); }
@@ -262,17 +286,31 @@ it("shows the terminal refusal of a retried cancellation after its busy wait and
   function assertCancellationRefused() {
     assert.equal(f.reenrol().port?.reenrolSwitch?.waiting, false);
     assert.match(f.reenrol().port?.reenrolSwitch?.feedback ?? "", /^Duo setup not cancelled\. /u);
-    assert.doesNotMatch(f.reenrol().port?.reenrolSwitch?.feedback ?? "", /will cancel|1 run/u);
+    assert.doesNotMatch(f.reenrol().port?.reenrolSwitch?.feedback ?? "", /will cancel|Cancels setup|1 run/iu);
   }
   try {
     await act(() => f.reenrol().begin());
     await act(async () => { await assert.rejects(f.reenrol().port!.cancel(), { code: busy.code }); });
     assert.equal(f.reenrol().port?.reenrolSwitch?.waiting, true);
-    assert.match(f.reenrol().port?.reenrolSwitch?.feedback ?? "", /will cancel setup.*1 run, 2 artifacts/u);
+    assert.match(f.reenrol().port?.reenrolSwitch?.feedback ?? "", /Cancels setup when current work is done/u);
     await tick();
     assertCancellationRefused();
     await tick(); await tick();
     assert.equal(asked, 2);
     assert.equal(f.reenrol().port?.onboarding?.operationId, operationId);
   } finally { await f.close(); vi.useRealTimers(); }
+});
+
+it("reads status instead of beginning again after a lost setup reply", async () => {
+  const f = await fixture({
+    "/api/v1/profile/duo/reenrol/begin": () => { throw new Error("offline"); },
+    "/api/v1/profile/state": () => { throw new Error("offline"); },
+  });
+  try {
+    await act(() => f.reenrol().begin());
+    await act(() => f.reenrol().begin());
+    assert.equal(f.calls.filter(call => call.path.endsWith("/begin")).length, 1);
+    assert.ok(f.calls.some(call => call.path.endsWith("/state")));
+    assert.equal(f.reenrol().port, undefined);
+  } finally { await f.close(); }
 });

@@ -3,11 +3,11 @@ import {
   ASSISTANT_FAILURES, ASSISTANT_MODEL_COMMAND, AssistantModelPreferenceViewSchema,
   type AssistantM1RespondEnvelope, type AssistantModelPreferenceView,
 } from '../../../models/dashboard/assistant.js';
-import { assistantSetupCommand, assistantReducer, type AssistantAction, type AssistantMessage, type AssistantTurn } from './assistant-model.js';
+import { assistantSetupCommand, assistantReducer, type AssistantAction, type AssistantMessage, type AssistantState, type AssistantTurn } from './assistant-model.js';
 import { replyText } from './assistant-reply-parts-model.js';
 import { ASSISTANT_UNSAVED_REPLY } from './assistant-transcript-model.js';
 import {
-  abortTurn, announceEdit, announceMissingSource, publish, publishSettled, refreshProgress, refreshSessions,
+  abortTurn, announceEdit, announceMissingSource, publish, publishSettled, refreshProgress, refreshSessions, retainEdit,
   type AssistantControllerHistory, type Binding, type ControllerContext, type Outstanding,
 } from './assistant-controller-state.js';
 import { savePreference } from './assistant-controller-commands.js';
@@ -41,6 +41,7 @@ async function settleStored(ctx: ControllerContext, request: Outstanding): Promi
   const stored = await ctx.history?.outcome(messageId);
   if (stored === undefined || !live(ctx, request)) return false;
   publishSettled(ctx, { type: 'settle', requestId, message: { ...stored, id: `assistant-${requestId}` } });
+  request.onReceived?.();
   notifyEdit(binding, stored);
   if (hasSession(stored)) await refreshSessions(ctx);
   return true;
@@ -63,6 +64,7 @@ async function complete(ctx: ControllerContext, request: Outstanding, text: stri
   if (!live(ctx, request)) return;
   const { requestId } = request;
   publish(ctx, assistantReducer(ctx.state, { type: "settle", requestId, message: replyLine(requestId, text) }));
+  request.onReceived?.();
 }
 
 async function showPreference(ctx: ControllerContext, request: Outstanding): Promise<void> {
@@ -107,6 +109,10 @@ function turnContext({ staged, screen, subjectRef, worksheet, attachmentsLeftOut
   };
 }
 
+function confirmReceipt(request: Outstanding, conversationId: string, receipt: AssistantM1RespondEnvelope['receipt']) {
+  if (receipt?.conversationId === conversationId && receipt.messageId === request.messageId) request.onReceived?.();
+}
+
 async function sendTurn(ctx: ControllerContext, request: Outstanding, turn: SentTurn): Promise<void> {
   const { prompt: message, approvalMode = 'ask' } = turn;
   const { client, history, conversationId } = ctx;
@@ -117,6 +123,7 @@ async function sendTurn(ctx: ControllerContext, request: Outstanding, turn: Sent
   const { receipt } = envelope;
   if (receipt !== undefined) history?.receipt(receipt);
   if (!live(ctx, request)) return;
+  confirmReceipt(request, conversationId, receipt);
   if (envelope.kind === 'delivery') return readBack(ctx, request, { type: 'settle', requestId, message: replyLine(requestId, ASSISTANT_UNSAVED_REPLY) });
   const { result } = envelope;
   const reply = presentResult(result, requestId);
@@ -142,9 +149,10 @@ function watchProgress(ctx: ControllerContext, request: Outstanding, timer: Prog
   };
 }
 
-async function respond(ctx: ControllerContext, turn: SentTurn, timer: ProgressTimer) {
+async function respond(ctx: ControllerContext, turn: SentTurn, timer: ProgressTimer, action: AssistantAction) {
   const { requestId, prompt, messageId = crypto.randomUUID() } = turn;
-  const request = { requestId, messageId, abort: new AbortController(), binding: ctx.binding };
+  const onReceived = action.type === 'send' ? action.onDispatch?.() : undefined;
+  const request = { requestId, messageId, onReceived, abort: new AbortController(), binding: ctx.binding };
   ctx.outstanding = request;
   const setup = assistantSetupCommand(prompt);
   const stopProgress = setup === 'model' ? undefined : watchProgress(ctx, request, timer);
@@ -162,9 +170,24 @@ async function respond(ctx: ControllerContext, turn: SentTurn, timer: ProgressTi
   }
 }
 
+function editShows({ draft, turn }: AssistantState, value: string): boolean {
+  const offersRetry = (text: string) => turn.state === 'failed' && text === turn.prompt;
+  return offersRetry(draft) !== offersRetry(value) || assistantSetupCommand(draft) !== assistantSetupCommand(value);
+}
+
+function editDraft(ctx: ControllerContext, action: Extract<AssistantAction, { type: 'edit' }>): void {
+  const next = assistantReducer(ctx.state, action);
+  if (editShows(ctx.state, action.value)) publish(ctx, next);
+  else retainEdit(ctx, next);
+}
+
 export function controllerAction(ctx: ControllerContext, action: AssistantAction, timer: ProgressTimer): void {
   const { type } = action;
   if (ctx.retired || type === 'settle' || type === 'fail' || type === 'uncertain') return;
+  if (action.type === 'edit') {
+    editDraft(ctx, action);
+    return;
+  }
   if (type === 'new-chat') ctx.conversationId = crypto.randomUUID();
   if (type === 'new-chat' || type === 'cancel') abortTurn(ctx);
   const previous = ctx.state;
@@ -172,5 +195,5 @@ export function controllerAction(ctx: ControllerContext, action: AssistantAction
     ? { ...action, messageId: action.messageId ?? crypto.randomUUID(), screen: ctx.screen, subjectRef: ctx.subjectRef, origin: ctx.origin }
     : action));
   const { turn } = ctx.state;
-  if (ctx.state !== previous && turn.state === 'waiting' && (type === 'send' || type === 'retry')) void respond(ctx, turn, timer);
+  if (ctx.state !== previous && turn.state === 'waiting' && (type === 'send' || type === 'retry')) void respond(ctx, turn, timer, action);
 }

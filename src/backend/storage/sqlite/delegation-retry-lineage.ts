@@ -3,12 +3,14 @@ import { authenticateRunGateResume, authenticateRunPriority } from "./delegation
 import { provesWriteAnswer } from "./write-answer-authority.js";
 import type { z } from "zod";
 import type { RunRecord } from "../../../models/run/record.js";
-import { RunResultRecordSchema, readRunPreviewResult, terminalEvidenceResult } from "../../../models/run/result.js";
+import { RunResultRecordSchema, isRunPreviewSchemaHash, readRunPreviewResult, terminalEvidenceResult } from "../../../models/run/result.js";
 import { delegationChildInputFingerprint } from "../../../models/workflow/delegation.js";
 import { retainedRunProtectedBindings, valueFreeProtectedData } from "../../../models/write-safety/protected-input.js";
 import { canonicalJsonStringify } from "../../../rules/validation/canonical-json.js";
 import { lifecycleCommandId } from "../../../rules/identity/identifiers.js";
-import type { DelegationManifest } from "../../../rules/workflow/dependencies.js";
+import { displayPreview, displayResult } from "./preview-result.js";
+import { authenticateDelegationRefresh } from "./delegation-refresh.js";
+import type { DelegationManifest, DependencyRecord } from "../../../rules/workflow/dependencies.js";
 import { type DelegationInvocationRequestSchema, DelegationRetryRequestSchema } from "./delegation-contracts.js";
 import type { AuthorityRepositories } from "./authority-repositories.js";
 import { LOCAL_OPERATOR_ACTOR_ID } from "../../../rules/identity/ids.js";
@@ -32,12 +34,44 @@ export function childTerminalSettlement(child: RunRecord, repositories: Authorit
   return readChildTerminalSettlement(child,() => repositories.runResults.get(child.envelope.runId));
 }
 
-export function readChildTerminalSettlement(child: RunRecord, readResult: () => z.infer<typeof RunResultRecordSchema> | undefined):
-  | Readonly<{ state: "satisfied"; kind: "ordinary" | "preview"; result: z.infer<typeof RunResultRecordSchema> }>
+function previewMember(child: RunRecord, dependency: DependencyRecord) {
+  return child.envelope.dryRun && child.completion?.kind === "done" && dependency.state === "satisfied";
+}
+
+function matchesCompletion(child: RunRecord, appliedVersion: number) {
+  return child.completion !== undefined && child.completion.expectedVersion + 1 === appliedVersion;
+}
+
+export function memberSettlement(repositories: AuthorityRepositories, child: RunRecord, dependency: DependencyRecord, display: boolean) {
+  const { runId } = child.envelope;
+  const optional = display && previewMember(child, dependency);
+  const read = () => dependency.settlement === undefined ? repositories.runResults.getInitialSettlement(runId)
+    : repositories.runResults.getSettlement(runId, dependency.settlement.appliedVersion);
+  const retained = dependency.state === "active" ? undefined : optional ? displayResult(read) : read();
+  const settledRun = retained?.run ?? child;
+  const settlement = dependency.settlement;
+  if (settlement !== undefined && (settledRun.delegationRefresh?.commandId !== settlement.commandId
+    || retained === undefined && (!optional || !matchesCompletion(child, settlement.appliedVersion)))) {
+    throw new Error("delegation-dependency-settlement-unavailable");
+  }
+  authenticateDelegationRefresh(repositories, settledRun);
+  const terminal = readChildTerminalSettlement(settledRun, () => optional ? retained?.result : retained?.result ?? repositories.runResults.get(runId), optional);
+  return settlementEvidence(settledRun, terminal, optional);
+}
+
+function settlementEvidence(settledRun: RunRecord, terminal: ReturnType<typeof readChildTerminalSettlement>, optional: boolean) {
+  const unavailable = optional && terminal === undefined;
+  const digest = unavailable && settledRun.completion?.kind === "done" ? settledRun.completion.resultDigest : terminal?.result.resultDigest;
+  return { settledRun, terminal, digest, unavailable };
+}
+
+export function readChildTerminalSettlement(child: RunRecord, readResult: () => z.infer<typeof RunResultRecordSchema> | undefined, display = false):
+  | Readonly<{ state: "satisfied"; kind: "ordinary" | "preview"; preview?: ReturnType<typeof readRunPreviewResult>; result: z.infer<typeof RunResultRecordSchema> }>
   | Readonly<{ state: "failed" | "cancelled"; kind: "terminal-evidence"; result: z.infer<typeof RunResultRecordSchema> }>
   | undefined {
   if (child.lifecycle.state !== "terminal" || !["done", "failed", "cancelled"].includes(child.lifecycle.outcome)) return undefined;
   const stored = readResult();
+  if (stored === undefined && display) return undefined;
   if (stored === undefined) throw new Error("delegation-child-terminal-evidence-unavailable");
   const result = RunResultRecordSchema.parse(stored), evidence = terminalEvidenceResult(result);
   if (result.runId !== child.envelope.runId || result.workflowId !== child.envelope.workflow || result.attempt !== child.envelope.attempt
@@ -45,9 +79,11 @@ export function readChildTerminalSettlement(child: RunRecord, readResult: () => 
     || result.configSnapshotId !== child.envelope.configSnapshotId || result.configFingerprint !== child.envelope.configFingerprint) throw new Error("delegation-child-terminal-evidence-mismatch");
   if (child.lifecycle.outcome === "done") {
     if (child.completion?.kind !== "done" || child.completion.resultDigest !== result.resultDigest || evidence !== undefined) throw new Error("delegation-child-terminal-evidence-mismatch");
-    const preview = readRunPreviewResult(result);
+    const preview = display ? displayPreview(result) : readRunPreviewResult(result);
+    if (display && preview === undefined && isRunPreviewSchemaHash(result.resultSchemaHash)) return undefined;
     if (preview !== undefined && !child.envelope.dryRun) throw new Error("delegation-child-result-schema-mismatch");
-    return { state: "satisfied", kind: preview === undefined ? "ordinary" : "preview", result };
+    return preview === undefined ? { state: "satisfied", kind: "ordinary", result }
+      : { state: "satisfied", kind: "preview", preview, result };
   }
   if (child.lifecycle.outcome === "failed") {
     if (evidence?.kind !== "failed-evidence" || child.completion?.kind !== "failed"

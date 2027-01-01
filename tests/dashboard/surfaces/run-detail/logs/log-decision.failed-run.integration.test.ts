@@ -3,7 +3,7 @@ import assert from "node:assert/strict";
 import { act } from "react";
 import { afterEach, it } from "vitest";
 import { separationsDescriptor } from "../../../../support/helpers/registered-workflows.js";
-import { COMPOSITION_DOCUMENT } from "../../../../support/helpers/separations-composition-data.js";
+import { COMPOSITION_DOCUMENT, COMPOSITION_EID } from "../../../../support/helpers/separations-composition-data.js";
 import { KRONOS_DONE_BY_HAND } from "../../../../support/helpers/separations-session-drivers.js";
 import { EXECUTOR_EID } from "../../../../support/helpers/executor-sessions.js";
 import { buttonsIn, createRunJourneyWorld } from "../../../../support/helpers/dashboard/run-journey-world.js";
@@ -28,9 +28,11 @@ it("shows why a run failed and what it was doing, then Retry step starts a run t
   await relay.waitFor(() => buttonsIn(card).find(button => !button.disabled), "the failure card to accept an answer");
   const text = card.textContent ?? "";
   assert.equal(card.querySelector("h4")?.textContent, "Search for person");
+  assert.doesNotMatch(document.querySelector('[aria-label="Run logs"]')?.textContent ?? "", /· Failed/u, "the card alone names the failed action");
   assert.match(text, /UCPath search failed\. No changes were made\./u);
   assert.doesNotMatch(text, /While trying to|Last completed|Confirm|Note/u);
   assert.deepEqual(buttonsIn(card).map(button => button.textContent), ["Retry step"]);
+  assert.ok(buttonsIn(document.querySelector('[aria-label="Selected run logs"] header') ?? document).every(button => button.textContent !== "Retry step"), "the card owns the answer, not the header");
   assert.ok(card.querySelector("a") === null, "no link to an earlier run");
   assert.equal(relay.stored.writeIntents(), 0);
 
@@ -65,6 +67,26 @@ it("retries one failed person of a batch from the header and leaves the other al
   assert.equal(relay.stored.writeIntents(), 0);
 }, 180_000);
 
+it("shows the served launch reason when Queue Retry is refused without starting or writing", async () => {
+  const relay = await world.open("refuse-retry");
+  relay.breakUcpath();
+  const ids = await relay.startBatch("person-lookup",
+    [EXECUTOR_EID, "10800001"].map(emplId => ({ ...START_DIALOG_DEFAULTS, emplId })));
+  for (const id of ids) await relay.ends(id, "failed");
+  const runs = relay.stored.runs();
+  const starts = relay.stored.startOutcomes();
+  await relay.show(ids[0]);
+  await relay.press(runActions, /^Retry$/u);
+  const refusals = () => [...document.querySelectorAll('[data-slot="toast-title"]')].filter(title => title.textContent === "Oath Upload requires a dry run");
+  await relay.waitFor(() => refusals()[0], "the Retry refusal");
+  assert.equal(refusals().length, 1);
+  assert.deepEqual(relay.stored.runCommands(ids[0], "retry").map(command => command.state), ["rejected"]);
+  assert.deepEqual(relay.stored.runs(), runs);
+  assert.deepEqual(relay.stored.startOutcomes(), starts);
+  assert.equal(relay.stored.writeIntents(), 0);
+  assert.deepEqual(relay.stored.writeAttempts(), []);
+}, 180_000);
+
 it("withdraws batch Retry while the failed member stays open when the earlier save ends unresolved", async () => {
   const relay = await world.open();
   relay.ucpath.loseNextSubmit("not-landed");
@@ -88,6 +110,9 @@ it("withdraws batch Retry while the failed member stays open when the earlier sa
 
   await act(async () => relay.markFailed(earlier));
   await relay.ends(earlier, "failed");
+  const { facts } = await relay.queueRow(earlier);
+  assert.ok(facts.state === "present");
+  assert.deepEqual(facts.value[0], { label: "EID", value: COMPOSITION_EID });
   await relay.waitFor(() => runActions() && !batchRetry() && failureCard()?.textContent?.includes("Check and finish it") ? true : undefined,
     "the open member to lose Retry and show how to finish the save");
   assert.doesNotMatch(failureCard()?.textContent ?? "", /Retry step/u);

@@ -96,7 +96,7 @@ it("rereads a started run each time and links its name to its Logs", () => {
   const row = run(), { envelope } = row, part = assistantSessionPart(row, "Lookup");
   const fixture = FIXTURE_DAY_WIRE.queueSurfaces.find(value => value.status === "queued" && value.surfaceKind === "single"); assert.ok(fixture);
   const surface = QueueSurfaceWireSchema.parse({ ...fixture, itemId: envelope.itemId, workflowId: envelope.workflow, traceId: envelope.traceId,
-    runId: envelope.runId, rowRevision: row.version, actions: [] });
+    runId: envelope.runId, rowRevision: row.version, actions: [], facts: { state: "present", value: [{ label: "Department", value: "Private Queue sentinel" }] } });
   let current = { run: row, surface, workflow: "Person Lookup" }, reads = 0;
   const read = () => { reads++; return current; };
   assert.deepEqual(readAssistantSession(part, read), { runId: envelope.runId, label: fixture.title, workflow: "Person Lookup",

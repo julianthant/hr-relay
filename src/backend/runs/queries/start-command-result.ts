@@ -4,7 +4,7 @@ import { canonicalJsonStringify } from "../../../rules/validation/canonical-json
 import { StartCommandResultWireSchema, type StartCommandResultWire } from "../../../models/dashboard/start-command-result.js";
 import type { AuthorityDatabase } from "../../storage/sqlite/authority-database.js";
 
-export function createStartCommandResultQuery(database: AuthorityDatabase, descriptors: { resolve(workflowId: string): unknown },
+export function createStartCommandResultQuery(database: Pick<AuthorityDatabase, "authority" | "withAuthorityReadSnapshot">, descriptors: { resolve(workflowId: string): unknown },
   heldStart: (commandId: string) => CommandRequest | undefined) {
   return (commandId: string): StartCommandResultWire => {
     const id = CommandIdSchema.parse(commandId);

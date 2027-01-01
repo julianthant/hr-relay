@@ -1,5 +1,5 @@
 import { expect, it } from "vitest";
-import { dateShortcuts, evidenceNames, exportGroups, recordEvidence, recordGroups } from "../../../../../src/dashboard/surfaces/spreadsheets/design/daily-records-presentation.js";
+import { dateShortcuts, emptyRecordsTitle, evidenceNames, exportGroups, recordEvidence, recordTime } from "../../../../../src/dashboard/surfaces/spreadsheets/design/daily-records-presentation.js";
 import { failureText } from "../../../../../src/dashboard/surfaces/spreadsheets/design/daily-records-read.js";
 import type { DailyRecord, DailyRecordsQuery } from "../../../../../src/models/dashboard/daily-records.js";
 import { PositiveIntSchema } from "../../../../../src/rules/identity/ids.js";
@@ -14,29 +14,26 @@ function firstRow(): DailyRecord {
   return row;
 }
 
-it("puts one person's records together and keeps every record without a verified person on its own", () => {
-  const row = firstRow();
-  const rows: DailyRecord[] = [
-    row, { ...row, id: "second" },
-    { ...row, id: "unidentified-1", person: null }, { ...row, id: "unidentified-2", person: null },
-    { ...row, id: "restricted-1", identityRestricted: true }, { ...row, id: "restricted-2", identityRestricted: true },
-    { ...row, id: "older-1", person: null, unavailableReason: "older-evidence-format" },
-    { ...row, id: "older-2", person: null, unavailableReason: "older-evidence-format" },
-    { ...row, id: "not-verified-1", person: null, unavailableReason: "identity-not-verified" },
-    { ...row, id: "not-verified-2", person: null, unavailableReason: "identity-not-verified" },
-  ];
-  expect(recordGroups(rows).map(group => group.map(({ id }) => id))).toEqual([
-    [row.id, "second"], ["unidentified-1"], ["unidentified-2"], ["restricted-1"], ["restricted-2"],
-    ["older-1"], ["older-2"], ["not-verified-1"], ["not-verified-2"],
-  ]);
-});
-
 it("names each evidence button by person, job and attempt, and numbers the repeats", () => {
-  const row: DailyRecord = { ...firstRow(), attempt: PositiveIntSchema.parse(1) };
+  const row: DailyRecord = { ...firstRow(), attempt: PositiveIntSchema.parse(1), job: { kind: "position-number", number: "001234" } };
   const names = evidenceNames([row, { ...row, id: "retry", attempt: PositiveIntSchema.parse(2) }, { ...row, id: "repeat" }]);
   expect([...names.values()]).toEqual([
     "Synthetic person, Position 001234", "Synthetic person, Position 001234, attempt 2", "Synthetic person, Position 001234, record 2",
   ]);
+});
+
+it.each([
+  [{ kind: "position-number" as const, number: "40001234" }, ["Position 40001234"]],
+  [{ kind: "employment-record-number" as const, number: "0" }, ["Employment record 0"]],
+  [null, []],
+])("shows the job %o in the evidence only when there is one", (job, shown) => {
+  expect(recordEvidence({ ...firstRow(), job }).filter(({ key }) => key === "Job").map(({ value }) => value)).toEqual(shown);
+});
+
+it("shows the start time for one day and the date with it for several", () => {
+  const row = firstRow();
+  expect(recordTime(row, { from: "2026-12-20", to: "2026-12-20" })).toBe("11:30 PM");
+  expect(recordTime(row, { from: "2026-12-19", to: "2026-12-20" })).toMatch(/^Dec 20, .*11:30 PM$/u);
 });
 
 it("states the result filter in the dated and the workbook export", () => {
@@ -46,15 +43,22 @@ it("states the result filter in the dated and the workbook export", () => {
   for (const label of labels) expect(label).toMatch(/ · Failed only$/u);
 });
 
-it("marks every evidence time as Pacific", () => {
+it("leaves out every evidence line without a value", () => {
+  const row: DailyRecord = { ...firstRow(), outcome: "verified-submission", action: null, document: null, finishedAt: null };
+  expect(recordEvidence(row).map(({ key }) => key)).toEqual(["Queued"]);
+});
+
+it("shows every evidence time in Pacific time without naming the zone", () => {
   const times = recordEvidence(firstRow()).map(item => item.value).filter(value => /\d\s[AP]M/u.test(value));
   expect(times.length).toBeGreaterThan(0);
-  for (const time of times) expect(time).toMatch(/[AP]M Pacific$/u);
+  for (const time of times) expect(time).toMatch(/\d\s[AP]M$/u);
 });
 
 it("offers a refresh for changed records and no action for a future day", () => {
-  expect(failureText({ kind: "stale" }, false)).toEqual({ sentence: "Records changed. Refresh the selection.", action: "Refresh selection" });
-  expect(failureText({ kind: "future" }, false)).toEqual({ sentence: "Choose dates through today (Pacific)." });
+  expect(failureText({ kind: "stale" }, false)).toEqual({ sentence: "Records changed", action: "Refresh" });
+  expect(failureText({ kind: "future" }, false)).toEqual({ sentence: "Choose dates through today (Pacific)" });
+  const refusal = { kind: "future", today: "2026-12-21" } as const;
+  expect(failureText(refusal, true)).toEqual({ sentence: "Choose dates through today (Pacific)" });
 });
 
 it("marks the first shortcut that matches and leaves out one that ends before the first covered day", () => {
@@ -63,4 +67,20 @@ it("marks the first shortcut that matches and leaves out one that ends before th
   expect(shortcuts.map(shortcut => shortcut.label)).toEqual(["Today", "Yesterday", "Last 7 days", "Last 30 days", "This month"]);
   expect(shortcuts[3]).toMatchObject({ from: "2026-11-08", to: "2026-12-07" });
   expect(dateShortcuts({ from: "", to: "" }, "2026-12-07", "2026-11-01").at(-1)).toMatchObject({ from: "2026-11-01", to: "2026-11-30" });
+});
+
+it.each([
+  ["No records yet", null, {}],
+  ["No records match these filters", "2026-10-01", { outcome: "failed" as const }],
+  ["No records today", "2026-10-01", {}],
+  ["No records in this period", "2026-10-01", { from: "2026-12-20" }],
+])("says %s on an empty page", (title, firstDay, selection) => {
+  const today = "2026-12-21";
+  const coverage = { firstDay, lastDay: firstDay };
+  expect(emptyRecordsTitle({ coverage, selection: { from: today, to: today, ...selection } }, today)).toBe(title);
+});
+
+it("names a search without a result before the other filters", () => {
+  const days = { coverage: { firstDay: "2026-10-01", lastDay: "2026-10-01" }, selection: { from: "2026-12-21", to: "2026-12-21", outcome: "failed" as const } };
+  expect(emptyRecordsTitle(days, "2026-12-21", "nobody")).toBe("No records found");
 });

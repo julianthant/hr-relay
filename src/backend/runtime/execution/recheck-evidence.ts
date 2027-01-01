@@ -1,7 +1,7 @@
-import { findGateDecision } from "../../../models/trust/gate-decisions.js";
-import { authenticateWorkbookReferenceExecution } from "../../runs/workbooks.js";
+import { behindSettledWork } from "../../../rules/workflow/read-replay.js";
+import { matchesApproval, matchesGateBinding } from "../../runs/lifecycle/held-check-gates.js";
 import type { GateSourceRuntime } from "../gates/gate-source-runtime.js";
-import { deriveGateResultCheckpointFingerprint, type GateResultRecord, type OperatorGateResultRecord, type SourceGateResultRecord } from "../../../models/workflow/gates.js";
+import { deriveGateResultCheckpointFingerprint, type GateResultRecord, type SourceGateResultRecord } from "../../../models/workflow/gates.js";
 import { authenticateStoredParkedWriteRecheck } from "../../storage/sqlite/authority-run-evidence.js";
 import type { AuthorityRepositories } from "../../storage/sqlite/authority-repositories.js";
 import { timelineCheckpointReference, type TimelineEventRecord } from "../../../models/events/timeline.js";
@@ -12,26 +12,18 @@ import { requestedParkedWriteRecheck } from "./run-execution-write.js";
 import { checkpointLookupKey, type RunCheckpointRecord } from "../../../models/workflow/checkpoint.js";
 import type { RuntimeFlowNode, RuntimeScope } from "../../../models/workflow/graph.js";
 import { canonicalJsonStringify } from "../../../rules/validation/canonical-json.js";
-import { IdempotencyKeySchema } from "../../../rules/write-safety/write-safety.js";
-import { TransactionOutcomeSchema } from "../../../rules/write-safety/write-safety-primitives.js";
+import { priorWriteIntent } from "../../runs/lifecycle/held-check-replays.js";
 import { matchesGateSettlement, RunContinuationRefusedError } from "../../storage/sqlite/run-continuation.js";
-import { matchesFencedKey } from "../writes/write-resolution-binding.js";
 import type { RunExecutionContext } from "./run-execution-contract.js";
 
-export function authenticatePriorWrite(context: RunExecutionContext, node: Extract<RuntimeFlowNode, { kind: "transaction" }>,
+export function authenticatePriorWrite(context: Pick<RunExecutionContext, "runId" | "envelope"> & {
+  deps: Pick<RunExecutionContext["deps"], "authority">;
+}, node: Extract<RuntimeFlowNode, { kind: "transaction" }>,
   record: RunCheckpointRecord, { scope, attemptId }: { scope: RuntimeScope; attemptId?: string }) {
   const { deps, runId, envelope } = context;
-  const commit = node.commit.uses;
-  const input = commit.input.parse(node.commit.bind(scope));
-  const key = IdempotencyKeySchema.parse(Reflect.apply(commit.writeSafety.idempotency.key, undefined, [input]));
-  const outcome = TransactionOutcomeSchema.parse(record.output.value);
-  const matches = deps.authority.withAuthorityTransaction?.(repositories => repositories.writeIntents.listByRun(runId).filter(intent => intent.status === "committed"
-    && intent.runAttempt === envelope.attempt && intent.taskId === commit.id
-    && intent.bindingProof.afterPrepareSpanPath === `${envelope.traceId}/${node.id}/prepare`
-    && matchesFencedKey(key, node, intent) && outcome.disposition === "committed"
-    && intent.confirmedAt === outcome.confirmedAt && canonicalJsonStringify(intent.completionProof) === canonicalJsonStringify(outcome.proof)));
-  if (record.runId !== runId || record.attempt !== envelope.attempt || matches?.length !== 1
-    || attemptId !== undefined && !matches.some(intent => intent.status === "committed" && intent.currentAttemptId === attemptId)) {
+  const matched = deps.authority.withAuthorityTransaction?.(repositories => priorWriteIntent(repositories, envelope, node, { scope, record }));
+  if (runId !== envelope.runId || record.runId !== runId || record.attempt !== envelope.attempt || !matched
+    || attemptId !== undefined && matched.currentAttemptId !== attemptId) {
     throw new RunContinuationRefusedError("recheck-prior-write-unproved");
   }
 }
@@ -47,22 +39,12 @@ function retainedRecord(record: RunCheckpointRecord | undefined, initial: RunExe
 
 function authenticateSource(authority: RunExecutionContext["deps"]["authority"], run: RunExecutionContext["initial"],
   gate: SourceGateResultRecord, binding: ReturnType<GateSourceRuntime["bind"]>) {
-  const { source } = gate;
-  if (source.attempt !== binding.attempt || source.kind !== binding.kind || source.sourceId !== binding.sourceId
-    || source.correlationKey !== binding.correlationKey || source.correlationDigest !== binding.correlationDigest) {
+  if (!matchesGateBinding(gate, binding)) {
     throw new RunContinuationRefusedError("recheck-gate-source-mismatch");
   }
   if (!authority.withAuthorityTransaction?.(repositories => matchesGateSettlement(repositories, run, gate))) {
     throw new RunContinuationRefusedError("recheck-gate-source-unproved");
   }
-}
-
-function matchesApproval(repositories: AuthorityRepositories, initial: RunExecutionContext["initial"], gate: OperatorGateResultRecord) {
-  if (findGateDecision(initial.envelope.workflow, gate.gateId)?.resolution.source !== "workbook-reference") {
-    return repositories.commands.matchesGateApproval(gate);
-  }
-  const choice = authenticateWorkbookReferenceExecution(repositories, initial, "recheck");
-  return choice !== undefined && canonicalJsonStringify(choice.gate) === canonicalJsonStringify(gate);
 }
 
 export function authenticateRecheckGate(
@@ -115,17 +97,13 @@ function approvalBoundary(context: RunExecutionContext, repositories: AuthorityR
     && event.event.t === "gate.resolved" && event.event.gate === gate.gateId && event.event.attempt === envelope.attempt };
 }
 
-function repeatsBehindSettledWork({ nodes, envelope }: RunExecutionContext, startNode: RuntimeFlowNode) {
-  return envelope.continuation === undefined && nodes.slice(0, nodes.indexOf(startNode))
-    .some(node => node.kind === "transaction" || node.kind === "child-run" || node.kind === "branch");
-}
-
 function checkBoundary(context: RunExecutionContext, repositories: AuthorityRepositories, startNode: RuntimeFlowNode,
   gate?: GateResultRecord): Boundary | undefined {
   const { initial, envelope, descriptor, runId } = context;
   const request = startNode.kind === "transaction" ? requestedParkedWriteRecheck(repositories, initial, startNode) : undefined;
   if (request === undefined && gate !== undefined) return approvalBoundary(context, repositories, gate, startNode);
-  const refresh = request?.command.type === "resolve-write-absent" && repeatsBehindSettledWork(context, startNode);
+  const refresh = request?.command.type === "resolve-write-absent" && envelope.continuation === undefined
+    && behindSettledWork(context.nodes, context.nodes.indexOf(startNode));
   if (request === undefined || request.command.type !== "recheck-write" && !refresh) return;
   const { intent } = request;
   if (intent.bindingProof.afterPrepareSpanPath !== `${envelope.traceId}/${startNode.id}/prepare`

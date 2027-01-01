@@ -1,9 +1,11 @@
-import type { Page, Response } from "@playwright/test";
-import { SavedWorkbookWireSchema, WorkbookImportResultSchema } from "../../src/models/dashboard/workbooks.js";
+import type { Locator, Page, Response } from "@playwright/test";
+import { encodeSavedWorkbook, SavedWorkbookWireSchema, WorkbookImportResultSchema } from "../../src/models/dashboard/workbooks.js";
+import { DESCRIPTORS } from "../../src/backend/app/registries/workflow-registry.js";
 import type { WorkbookSyncCommand } from "../../src/backend/workbooks/workbook-library-service.js";
 import { sheetsStoryServer } from "../support/fixtures/dashboard/spreadsheets-story-fixtures.js";
 import { MOCK_DIST_DIR } from "../support/helpers/dashboard/served-fixtures/bundle.js";
 import { startSeededServer } from "../support/helpers/dashboard/served-fixtures/seeded-bff.js";
+import { DESKTOP_VIEWPORTS } from "../support/helpers/dashboard/smoke/dashboard-page.js";
 import { expect, test as base } from "../support/helpers/dashboard/smoke/smoke-fixtures.js";
 
 const name = "Synthetic linked workbook";
@@ -54,16 +56,75 @@ const test = base.extend<{ linkRequests: LinkRequests }>({
 
 test.use({ actionTimeout: 10_000 });
 
+async function serveFailedSync(page: Page, sample: boolean) {
+  const { client } = sheetsStoryServer({ workflows: DESCRIPTORS });
+  const compatibility = await client.workbookCompatibility();
+  const lookup = compatibility.workflows.find(workflow => workflow.workflowId === "person-lookup");
+  expect(lookup).toMatchObject({ requiredWorkbookFields: [], sources: [] });
+  expect(lookup).not.toHaveProperty("workbookReference");
+  const linked = compatibility.libraries.find(library => library.libraryId === "linked");
+  expect(linked?.sheets[0].mappings).toContainEqual(expect.objectContaining({ fieldId: "eid" }));
+  const environment = { kind: "installed", profile: "development", ...(sample && { scenario: "everyday" }) };
+  await page.route("**/api/v1/environment", route => route.fulfill({ json: environment }));
+  await page.route("**/api/v1/workbooks/catalog", async route => route.fulfill({ json: await client.workbookCatalog() }));
+  await page.route("**/api/v1/workbooks/compatibility", route => route.fulfill({ json: compatibility }));
+  await page.route("**/api/v1/workbooks/types", async route => route.fulfill({ json: await client.workbookTypes() }));
+  await page.route("**/api/v1/workbooks/linked", async route => route.fulfill({ json: encodeSavedWorkbook(await client.workbookOpen("linked")) }));
+  await page.route("**/api/v1/workbooks/linked/library-actions", route => route.fulfill({ status: 204 }));
+  await page.route("**/api/v1/workbooks/linked/library-actions/*", route => route.fulfill({ json: { state: "absent" } }));
+}
+
+async function checkSyncFocus(page: Page) {
+  const description = page.locator("#dashboard-settings-content .ds-body-scope .ds-page-heading-description");
+  const status = description.getByRole("status", { name: "Sync failed", exact: true });
+  await expect(page.getByRole("navigation", { name: "Breadcrumb" }).getByRole("button", { name: "Spreadsheets", exact: true })).toBeFocused();
+  await page.keyboard.press("Tab");
+  await expect(status).toBeFocused();
+  await expect(status).toHaveAccessibleDescription(/^Choose a supported workbook \(.+\)$/u);
+  await expect(page.locator(".ds-tooltip").filter({ hasText: "Choose a supported workbook" })).toBeInViewport({ ratio: 1 });
+  await expect(description).toBeInViewport({ ratio: 1 });
+  expect(await status.evaluate(node => {
+    const box = node.getBoundingClientRect();
+    const clip = node.closest(".ds-page-heading-description")?.getBoundingClientRect();
+    const style = getComputedStyle(node);
+    return clip && node.matches(":focus-visible") && style.outlineStyle === "solid"
+      && style.outlineWidth === "2px" && style.outlineOffset === "1px"
+      && box.left >= clip.left + 3 && box.right <= clip.right - 3
+      && box.top >= clip.top + 3 && box.bottom <= clip.bottom - 3;
+  })).toBe(true);
+}
+
+for (const viewport of DESKTOP_VIEWPORTS) {
+  for (const mode of ["sample", "editable", "pending"] as const) {
+    test(`Tab shows the full failed sync ring and remedy in Settings (${mode}, ${viewport.width}px)`, async ({ dashboard, page }) => {
+      await page.setViewportSize(viewport);
+      await serveFailedSync(page, mode === "sample");
+      await dashboard.open();
+      await dashboard.openDataPage("Spreadsheets");
+      const row = page.getByRole("listitem", { name: "Hiring tracker.xlsx", exact: true });
+      if (mode === "pending") {
+        await row.getByRole("button", { name: "Pin Hiring tracker.xlsx" }).press("Enter");
+        await expect(row.getByRole("alert")).toContainText("Save not confirmed");
+      }
+      await row.press("Enter");
+      await expect(page.getByRole("region", { name: "Preview" })).toBeVisible();
+      await expect(page.getByRole("button", { name: "Pin Hiring tracker.xlsx" })).toHaveCount(mode === "sample" ? 0 : 1);
+      await checkSyncFocus(page);
+      if (mode === "pending") await expect(page.locator("header [data-notice]")).toBeInViewport({ ratio: 1 });
+    });
+  }
+}
+
 function matches(response: Response, method: string, path: string): boolean {
   return response.request().method() === method && new URL(response.url()).pathname === path;
 }
 
-async function importLinkedWorkbook(page: Page, link: string) {
+async function importLinkedWorkbook(page: Page, link: string, workbookName = name) {
   await page.getByRole("button", { name: "Import", exact: true }).first().click();
   await page.getByRole("menuitem", { name: /^SharePoint link/u }).click();
   const dialog = page.getByRole("dialog", { name: "Add a SharePoint link", exact: true });
   await dialog.getByRole("textbox", { name: "Workbook link", exact: true }).fill(link);
-  await dialog.getByRole("textbox", { name: "Name", exact: true }).fill(name);
+  await dialog.getByRole("textbox", { name: "Name", exact: true }).fill(workbookName);
   const [response] = await Promise.all([
     page.waitForResponse(reply => matches(reply, "POST", importPath)),
     dialog.getByRole("button", { name: "Add", exact: true }).click(),
@@ -96,6 +157,49 @@ function expectImportedSheet(sheets: SavedWorkbookWire["workbook"]["sheets"]) {
   ]);
   return sheet;
 }
+
+async function boxOf(locator: Locator) {
+  const box = await locator.boundingBox();
+  if (!box) throw new Error("Missing workbook layout");
+  return box;
+}
+
+async function expectPathInPaneCorner(page: Page) {
+  const pane = page.locator("#dashboard-settings-content");
+  const trail = pane.getByRole("navigation", { name: "Breadcrumb" });
+  const area = await boxOf(pane);
+  const path = await boxOf(trail);
+  const link = await boxOf(trail.getByRole("button", { name: "Spreadsheets", exact: true }));
+  const current = await boxOf(trail.locator('[aria-current="page"]'));
+  const heading = await boxOf(pane.locator(".ds-page-heading"));
+  const width = await pane.evaluate(node => node.clientWidth);
+  expect(Math.abs(link.x - area.x - 28)).toBeLessThanOrEqual(2);
+  expect(Math.abs(area.x + width - path.x - path.width - 28)).toBeLessThanOrEqual(2);
+  const center = link.y + link.height / 2;
+  expect(Math.abs(center - area.y - 28)).toBeLessThanOrEqual(4);
+  expect(Math.abs(current.y + current.height / 2 - center)).toBeLessThanOrEqual(1);
+  expect(current.x + current.width).toBeLessThanOrEqual(path.x + path.width + 1);
+  expect(link.y + link.height).toBeLessThan(heading.y);
+  return heading.x - link.x;
+}
+
+test("keeps the workbook path in the pane corner and shows a clipped name on hover", async ({ dashboard, page, linkRequests }) => {
+  const longName = Array.from({ length: 7 }, () => name).join(" ");
+  await page.setViewportSize({ width: 1440, height: 900 });
+  await dashboard.open();
+  await dashboard.openDataPage("Spreadsheets");
+  await importLinkedWorkbook(page, linkRequests.link, longName);
+  await page.getByRole("listitem", { name: longName, exact: true }).click();
+  await expect(dashboard.pageHeading(longName)).toBeVisible();
+  expect(await expectPathInPaneCorner(page)).toBeGreaterThan(100);
+  await page.setViewportSize({ width: 1024, height: 720 });
+  await expectPathInPaneCorner(page);
+  const current = page.getByRole("navigation", { name: "Breadcrumb" }).locator('[aria-current="page"]');
+  await expect(current).toHaveText(longName);
+  expect(await current.evaluate(node => node.scrollWidth > node.clientWidth)).toBe(true);
+  await current.hover();
+  await expect(page.getByRole("tooltip")).toHaveText(longName);
+});
 
 test("imports a linked workbook and retains its mapping and source positions after reopening", async ({ dashboard, page, linkRequests }) => {
   const { link } = linkRequests;

@@ -1,9 +1,9 @@
-import { ArrowUp, ChartNoAxesColumn, Check, CircleAlert, Folder, Gauge, Keyboard, ListTree, Monitor, SlidersHorizontal, Table2, User, X } from "lucide-react";
-import { useMemo, useRef, type KeyboardEvent, type ReactNode } from "react";
+import { ArrowLeft, ArrowUp, ChartNoAxesColumn, Check, CircleAlert, ClipboardList, Folder, Gauge, Keyboard, ListTree, Monitor, SlidersHorizontal, Table2, User } from "lucide-react";
+import { useMemo, useRef, type KeyboardEvent, type ReactNode, type RefObject } from "react";
 import { EditableSettingsSectionIdSchema } from "../../../models/dashboard/settings-editor.js";
 import type { SettingsExitGuard } from "../../app/navigation/navigation-model.js";
 import { useViewState } from "../../app/navigation/view-route-model.js";
-import { Button, Dialog, DialogContent, DialogFooter, FailureNotice, IconButton, NavRow, Banner, PageHeading, SearchInput, SectionLabel } from "../../ds/ui.js";
+import { Button, Dialog, DialogContent, DialogFooter, FailureNotice, NavRow, Banner, PageHeading, SearchInput, SectionLabel } from "../../ds/ui.js";
 import { dsFocus, dsIcon, dsText } from "../../ds/theme/tokens.js";
 import { cn } from "../../lib/class-names.js";
 import { plural } from "../shared/status/format.js";
@@ -41,6 +41,7 @@ const NAV_ICON: Record<SettingsNavIcon, typeof Folder> = {
   keyboard: Keyboard,
   unrendered: CircleAlert,
   spreadsheets: Table2,
+  records: ClipboardList,
   explorer: ListTree,
   activity: ChartNoAxesColumn,
 };
@@ -125,14 +126,18 @@ export function SettingsNav({ header, groups, index, activeId, searchTarget, edi
     {navQuery.trim() ? <div id="settings-search-results" ref={searchResults} className="settings-search-results" onKeyDown={event => moveResultFocus(event, searchResults.current, navSearch.current)}>
       {results.length > 0 && <span className="sr-only" role="status">{plural(results.length, "setting")} found</span>}
       {results.map(result => <SearchResultLink key={result.id} result={result} active={result.entry.id === activeId && result.target === searchTarget} onSelect={() => select(result)} />)}
-      {results.length === 0 && <p role="status" className="text-caption text-ui-muted px-3">{emptySearchText(editorState)}</p>}
+      {results.length === 0 && <p role="status" className="text-caption text-ui-muted px-2">{emptySearchText(editorState)}</p>}
     </div> : groups.map(group => <div key={group.id} className="settings-nav-group"><span>{group.heading}</span>
       {group.entries.map(entry => <SectionButton key={entry.id} entry={entry} active={entry.id === activeId} onClick={() => openSection(entry.id)} />)}</div>)}
   </nav>;
 }
 
 export function SettingsNavHeader({ refreshMark, onClose }: { refreshMark: ReactNode; onClose: () => void }) {
-  return <header className="settings-nav-header"><h2>Settings</h2>{refreshMark}<IconButton label="Close settings" title="" size="sm" icon={<X className={dsIcon.md} />} onClick={onClose} /></header>;
+  return <header className="settings-nav-header">
+    <h2 className="sr-only">Settings</h2>
+    <NavRow className="settings-nav-back" icon={<ArrowLeft />} label="Back to app" aria-label="Back to app, Close settings" onClick={onClose} />
+    {refreshMark}
+  </header>;
 }
 
 function credentialsReady(editor: Editor): boolean | "unknown" {
@@ -167,8 +172,8 @@ function AccountSection({ page, editor, saveProblem, requestExit }: {
   }) } : accountPage;
   return <AccountSettings page={account} saveProblem={saveProblem} credentialsReady={credentialsReady(editor)}
     ucpath={<SettingsAuthoritySection editor={editor} sectionId="credentials" profileName={profileName} embedded />}
-    credentialsNotice={editor.editor.state === "failed" ? <FailureNotice sentence={CREDENTIALS_UNAVAILABLE} action={{ label: "Retry", onClick: editor.reload }} /> : undefined}
-    deleteAccount={deleteAccount ?? <DeleteAccountControl presentation={{ state: "unavailable" }} />} />;
+    credentialsNotice={editor.editor.state === "failed" ? <FailureNotice form="row" sentence={CREDENTIALS_UNAVAILABLE} action={{ label: "Retry", onClick: editor.reload }} /> : undefined}
+    deleteAccount={<DeleteAccountControl key={deleteAccount?.owner} presentation={deleteAccount?.presentation ?? { state: "unavailable" }} />} />;
 }
 
 function UnrenderedSection({ entry }: { entry: SettingsNavEntry }) {
@@ -180,12 +185,14 @@ function UnrenderedSection({ entry }: { entry: SettingsNavEntry }) {
   </section>;
 }
 
-function OpenSectionBody({ page, editor, entry, saveProblem, requestExit }: {
-  page: SettingsPageProps; editor: Editor; entry: SettingsNavEntry; saveProblem: SettingsSaveProblemRow; requestExit: SettingsExitGuard;
+type LeaveSheet = RefObject<(() => void) | undefined>;
+
+function OpenSectionBody({ page, editor, entry, saveProblem, requestExit, leaveSheet }: {
+  page: SettingsPageProps; editor: Editor; entry: SettingsNavEntry; saveProblem: SettingsSaveProblemRow; requestExit: SettingsExitGuard; leaveSheet: LeaveSheet;
 }) {
   const editable = editor.editor.state !== "failed" && EditableSettingsSectionIdSchema.safeParse(entry.id).success;
   return <>
-    {entry.id === "spreadsheets" && <SheetsV2 onOpenRun={page.onOpenRun} />}
+    {entry.id === "spreadsheets" && <SheetsV2 onOpenRun={page.onOpenRun} leaveSheet={leaveSheet} />}
     {entry.id === SETTINGS_KEYBOARD_SECTION_ID && <KeyboardSection onSaved={page.save?.onSaved} />}
     {editable && <EditableSettingsSection editor={editor} sectionId={entry.id} appearance={page.appearance} />}
     {entry.id === "account" && <AccountSection page={page} editor={editor} saveProblem={saveProblem} requestExit={requestExit} />}
@@ -193,8 +200,8 @@ function OpenSectionBody({ page, editor, entry, saveProblem, requestExit }: {
   </>;
 }
 
-export function SettingsBody({ page, editor, resolution, isDataSection, saveProblem, requestExit }: {
-  page: SettingsPageProps; editor: Editor; resolution: SettingsSectionResolution; isDataSection: boolean; saveProblem: SettingsSaveProblemRow; requestExit: SettingsExitGuard;
+export function SettingsBody({ page, editor, resolution, isDataSection, saveProblem, requestExit, leaveSheet }: {
+  page: SettingsPageProps; editor: Editor; resolution: SettingsSectionResolution; isDataSection: boolean; saveProblem: SettingsSaveProblemRow; requestExit: SettingsExitGuard; leaveSheet: LeaveSheet;
 }) {
   const active = resolution.state === "open" ? resolution.entry : undefined;
   const failed = editor.editor.state === "failed" && !isDataSection && active?.id !== "spreadsheets" && active?.id !== "account";
@@ -205,20 +212,19 @@ export function SettingsBody({ page, editor, resolution, isDataSection, saveProb
     )}
     {resolution.state === "empty" && <Banner tone="warning" title="No settings sections" />}
     {isDataSection && page.dataContent}
-    {resolution.state === "open" && <OpenSectionBody page={page} editor={editor} entry={resolution.entry} saveProblem={saveProblem} requestExit={requestExit} />}
+    {resolution.state === "open" && <OpenSectionBody page={page} editor={editor} entry={resolution.entry} saveProblem={saveProblem} requestExit={requestExit} leaveSheet={leaveSheet} />}
   </>;
 }
 
-type DiscardDialogProps = { open: boolean; totalDirty: number; focusTarget: ReturnType<typeof useExitGuard>["exitFocusTarget"]; onKeep: () => void; onDiscard: () => void };
+type DiscardDialogProps = { open: boolean; totalDirty: number; takeExitFocus: ReturnType<typeof useExitGuard>["takeExitFocus"]; onKeep: () => void; onDiscard: () => void };
 
-export function DiscardDialog({ open, totalDirty, focusTarget, onKeep, onDiscard }: DiscardDialogProps) {
+export function DiscardDialog({ open, totalDirty, takeExitFocus, onKeep, onDiscard }: DiscardDialogProps) {
   return <Dialog open={open} onOpenChange={(next) => { if (!next) onKeep(); }}>
     <DialogContent
       size="sm"
       className="ds-body-overlay"
       onCloseAutoFocus={(event) => {
-        const origin = focusTarget.current;
-        focusTarget.current = null;
+        const origin = takeExitFocus();
         const target = origin?.element.isConnected && !origin.element.matches(":disabled,[hidden], [hidden] *") ? origin.element : origin?.fallback;
         if (!target?.isConnected) return;
         event.preventDefault();

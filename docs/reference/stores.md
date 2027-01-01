@@ -47,7 +47,7 @@ stores have empty task maps and no runtime system binding. The declaration's sta
 a factory check that prohibits tasks.
 
 `src/backend/runtime/browser/system-bindings.ts` owns concrete driver construction, login recipes,
-and authenticated-application verification for UCPath, CRM, I-9, OnBase, Kuali, and New Kronos. Registration
+and authenticated-application verification for UCPath, CRM, I-9, OnBase, Kuali, New Kronos, and ServiceNow. Registration
 alone does not provide those runtime bindings. Missing bindings refuse rather than substituting a
 driver. [Execution and sessions](execution-and-sessions.md) owns session acquisition and teardown.
 
@@ -90,7 +90,7 @@ neither proves a live session, successful dry run, or operator sign-off.
 
 Update the entry when you add or change a store task.
 
-_31 registered stores · 123 bound tasks · 0 pending contracts._
+_32 registered stores · 128 bound tasks · 0 pending contracts._
 
 ### `ucpath`
 
@@ -111,10 +111,10 @@ _31 registered stores · 123 bound tasks · 0 pending contracts._
 | `ucpath/save-emergency-contact` | Save Emergency Contact | commit | save | `ucpath` (transaction) | — | `emplId`, `expectedName`, `contact`, `plan` | `proof` | — | bound |
 | `ucpath/read-hire-receipt` | Read the current hire receipt | read | read | `ucpath` (read) | — | `query`, `transactionId` | `transactionId`, `approvalStatus`, `profileId`, `action`, `displayedName`, `emplId`, `effectiveDate`, `positionNumber`, `email`, `dob`, `detailVerified`, `kind`, `source` | 0 (re-read every run) | bound |
 | `ucpath/read-hire-findings` | Read UCPath hire transactions | read | read | `ucpath` (read) | — | `employee`, `expectedName` | `state`, `rows`, `queryDigest`, `observedAt`, `source` | 0 (re-read every run) | bound |
-| `ucpath/match-hire` | Check for an existing UCPath hire | read | match | `ucpath` (read) | — | `employee`, `expectedName`, `mode`, `emplId`, `profileId`, `comments` | `state="present"` + `proof` / `state="absent"` + `evidence` / `state="ambiguous"` + `matches`, `observedAt`, `queryDigest`, `evidence` / `state="unknown"` + `reason`, `observedAt` | 0 (re-read every run) | bound |
-| `ucpath/verify-hire` | Verify the filed UCPath hire | read | verify | `ucpath` (read) | — | `employee`, `expectedName`, `mode`, `emplId`, `profileId`, `comments` | `state="present"` + `proof` / `state="absent"` + `evidence` / `state="ambiguous"` + `matches`, `observedAt`, `queryDigest`, `evidence` / `state="unknown"` + `reason`, `observedAt` | 0 (re-read every run) | bound |
-| `ucpath/stage-hire` | Fill UCPath hire wizard | prepare | stage | `ucpath` (transaction) | — | `employee`, `expectedName`, `mode`, `emplId`, `profileId`, `comments` | `stagedPageState`, `observedName`, `transactionIdDisplay`, `template`, `reason` | — | bound |
-| `ucpath/create-hire` | Submit UCPath hire | commit | create | `ucpath` (transaction) | — | `employee`, `expectedName`, `mode`, `emplId`, `profileId`, `comments` | `receipt` | — | bound |
+| `ucpath/match-hire` | Check for an existing UCPath hire | read | match | `ucpath` (read) | — | `employee`, `expectedName`, `mode`, `emplId`, `reviewedTransactionIds`, `profileId`, `comments` | `state="present"` + `proof` / `state="absent"` + `evidence` / `state="ambiguous"` + `matches`, `observedAt`, `queryDigest`, `evidence` / `state="unknown"` + `reason`, `observedAt` | 0 (re-read every run) | bound |
+| `ucpath/verify-hire` | Verify the filed UCPath hire | read | verify | `ucpath` (read) | — | `employee`, `expectedName`, `mode`, `emplId`, `reviewedTransactionIds`, `profileId`, `comments` | `state="present"` + `proof` / `state="absent"` + `evidence` / `state="ambiguous"` + `matches`, `observedAt`, `queryDigest`, `evidence` / `state="unknown"` + `reason`, `observedAt` | 0 (re-read every run) | bound |
+| `ucpath/stage-hire` | Fill UCPath hire wizard | prepare | stage | `ucpath` (transaction) | — | `employee`, `expectedName`, `mode`, `emplId`, `reviewedTransactionIds`, `profileId`, `comments` | `stagedPageState`, `observedName`, `transactionIdDisplay`, `template`, `reason` | — | bound |
+| `ucpath/create-hire` | Submit UCPath hire | commit | create | `ucpath` (transaction) | — | `employee`, `expectedName`, `mode`, `emplId`, `reviewedTransactionIds`, `profileId`, `comments` | `receipt` | — | bound |
 | `ucpath/search-person-match` | Search for person | read | search | `ucpath` (read) | — | `lastName`, `firstName`, `dob`, `ssn` | `hits`, `confirmed`, `dropped` | 4h | bound |
 | `ucpath/search-person-org` | Searching | read | search | `ucpath` (read) | — | `kind="by-eid"` + `emplId` / `kind="by-name"` + `name`, `keepNonHdh` | `results`, `selection` | 4h | bound |
 | `ucpath/search-person-org-assignments` | Search employee assignments | read | search | `ucpath` (read) | — | `kind="by-eid"`, `emplId` | `results`, `selection` | 4h | bound |
@@ -211,9 +211,16 @@ not return action text or an exact transaction number.
 
 ### `servicenow`
 
-**Kind:** browser store · **Browser system:** `servicenow` · **Driver declaration:** `unwired` · **Tasks:** 0 (0 read · 0 prepare · 0 commit)
+**Kind:** browser store · **Browser system:** `servicenow` · **Driver declaration:** `semantic-ready` · **Tasks:** 4 (2 read · 1 prepare · 1 commit)
 
-_No tasks registered._
+| Contract id | Title | Effect | Verb | Session | Capability | Inputs | Outputs | Freshness | Status |
+|---|---|---|---|---|---|---|---|---|---|
+| `servicenow/read-attachment` | Check the reviewed PDF | read | read | `servicenow` (read) | — | `document`, `fileName`, `preview` | `document`, `fileName` | 0 (re-read every run) | bound |
+| `servicenow/match-inquiry` | Check for the recorded inquiry | read | match | `servicenow` (read) | — | `document`, `fileName` | `state`, `proof`, `evidence`, `reason`, `matches`, `observedAt`, `queryDigest` | 0 (re-read every run) | bound |
+| `servicenow/stage-inquiry` | Prepare the HR inquiry | prepare | stage | `servicenow` (transaction) | — | `document`, `fileName` | `document`, `fileName`, `stagedPageState` | — | bound |
+| `servicenow/submit-inquiry` | Submit the HR inquiry | commit | submit | `servicenow` (transaction) | — | `document`, `fileName` | `ticketNumber`, `attachment` | — | bound |
+
+Live Oath Upload starts are refused until the driver can read a filed ticket and its PDF back.
 
 ### `i9`
 
@@ -374,6 +381,14 @@ _No tasks registered._
 | `workflow:ocr-page/read-page-reading` | Retain page reading | read | read | — (sessionless) | — | `request`, `extraction` | `input`, `extractionId`, `extraction` | ∞ | bound |
 | `workflow:ocr-page/read-manual-reading` | Read operator assertion | read | read | — (sessionless) | — | `page`, `reading` | `input`, `extractionId`, `extraction` | ∞ | bound |
 
+### `workflow:oath-upload`
+
+**Kind:** workflow mini-store · **Browser system:** none (sessionless) · **Driver declaration:** none · **Tasks:** 1 (1 read · 0 prepare · 0 commit)
+
+| Contract id | Title | Effect | Verb | Session | Capability | Inputs | Outputs | Freshness | Status |
+|---|---|---|---|---|---|---|---|---|---|
+| `workflow:oath-upload/read-signers` | Verify every approved signer | read | read | — (sessionless) | — | `snapshot`, `approval`, `target`, `members`, `preview` | `document`, `fileName` | 0 (re-read every run) | bound |
+
 ### `workflow:oath-signature`
 
 **Kind:** workflow mini-store · **Browser system:** none (sessionless) · **Driver declaration:** none · **Tasks:** 3 (3 read · 0 prepare · 0 commit)
@@ -405,8 +420,48 @@ _No tasks registered._
 | `workflow:onboarding/read-write-plan` | Verify the reviewed hire path | read | read | — (sessionless) | — | `mode`, `plan`, `subject`, `match`, `lookup`, `findings`, `approval` | `roster`, `hire`, `subject`, `i9`, `comments` | 0 (re-read every run) | bound |
 | `workflow:onboarding/read-hire-plan` | Validate hire data | read | read | — (sessionless) | — | `crm`, `roster`, `postalCodeOverride`, `configuredJobEndDate` | `recordId`, `roster`, `employee`, `postalCodeOverride`, `jobEndDateSource`, `ssnState` | ∞ | bound |
 | `workflow:onboarding/match-hire-subject` | Check UCPath duplicate identity | read | match | — (sessionless) | — | `mode`, `firstName`, `lastName`, `ssnSearched`, `match` | `state="new-hire"` + `candidateEids` / `state="existing-person"` + `person`, `matchedBy` / `state="review-required"` + `candidates` | ∞ | bound |
+| `workflow:onboarding/read-other-hires` | Find other hire transactions | read | read | — (sessionless) | — | `employee`, `match`, `subject`, `findings` | `review`, `transactions` | 0 (re-read every run) | bound |
 | `workflow:onboarding/read-i9-lookup` | Retain delegated I-9 lookup | read | read | — (sessionless) | — | `subject`, `expectedItemId`, `outcomes` | `state="not-required"` + `subjectState` / `state="checked"` + `childRunId`, `result` | ∞ | bound |
 | `workflow:onboarding/read-i9-profile-plan` | Plan I-9 profile creation | read | read | — (sessionless) | — | `plan`, `lookup` | `state="not-required"` + `subjectState` / `state="existing-profile"` + `profileId`, `i9Status` / `state="review-required"` + `reason` / `state="creation-required"` + `request` | ∞ | bound |
+
+### `workflow:process-eid` and `workflow:process-eid-row`
+
+Process EID reads approved all-row spreadsheet captures and delegates one read-only child per
+eligible row. The parent publishes a new results workbook through `workbooks/read-result`; it
+never patches a source workbook. A hidden `process-eid-results` child binds the exact result table to its own immutable publication.
+A recovered member produces a fresh publication child and workbook while preserving the earlier
+workbook. Retry retains successful upstream reads. Restart reads a changed transaction again.
+
+Only an exact transaction and exact name tokens against either roster spelling can supply an ID.
+Relay normalizes each spelling, removes default ignorable and format characters, and folds
+apostrophe variants to a straight apostrophe and Unicode dashes and the minus sign to a hyphen.
+Only Unicode space separators, tabs, line breaks and commas separate words. Relay skips words
+without letters and trims outer characters other than letters and combining marks. Each remaining
+word must form one token of letters and combining marks with optional internal apostrophes or
+hyphens. An invalid word or fewer than two tokens disqualifies that spelling.
+Each token in the shorter spelling
+must match a separate occurrence in the longer spelling, in any order.
+Replacing hyphens with spaces requires the complete spelling in the same order.
+Rows without either name skip lookup. Similar and different names remain unresolved. The Reason
+column explains every blank ID without changing the source worksheet. A failed child supplies
+a failure ID. A blocked child also supplies a reason. For either outcome the workbook directs
+the operator to the row in Run details unless the roster itself proves a repeated transaction.
+
+Process EID refuses pre-existing no-match, detail or grid evidence before submitting the search.
+It accepts an explicit no-match banner only when processing made the search form unavailable
+and the plain search form returns with the requested transaction number. An unproven banner
+keeps the search pending within its 45-second response budget. An exact hire detail with a
+pending ID is a separate result. It checks the Smart HR counter against the rows and expands
+partial results with View All. It rechecks the complete ordered transaction list and counter
+before opening a unique exact transaction and reads the complete detail binding twice. At 300 rows the search may be capped, so Process EID
+refuses the grid before opening any transaction. Missing or contradictory evidence stops the lookup.
+
+| Task ID | Purpose | Freshness |
+| --- | --- | --- |
+| `workflow:process-eid/read-roster` | Retain the approved captured roster and skipped rows | ∞ |
+| `workflow:process-eid-row/verify-row` | Reject repeated transaction bindings before acquisition | ∞ |
+| `ucpath/read-transaction-employee` | Read the exact transaction, sole hire name, ID, approval and date | 0 |
+| `workflow:process-eid-row/match-employee` | Compare both roster names and withhold mismatched IDs | ∞ |
 
 ### `workflow:person-lookup`
 
@@ -475,11 +530,13 @@ Each registry imports implementations from its adjacent `tasks/` folder.
 | `new-kronos` | Employee search and separation timecard reads. The timecard contract includes subject, requested range, and grid observations; downstream separation rules classify the dates. |
 | `onbase` | Presence and exact-page lookup, source-page extraction, exclusive browser staging and Import, and saved-PDF probe and verification. |
 | `i9` | Profile search and record reads, protected profile Save and remote-record creation, and saved-effect verification. |
-| `servicenow`, `old-kronos`, `sharepoint` | Browser store declarations without tasks or runtime system bindings. |
+| `servicenow` | HR inquiry preparation and receipt verification contracts for Oath Upload. |
+| `old-kronos`, `sharepoint` | Browser store declarations without tasks or runtime system bindings. |
 | `extraction` | Spreadsheet extraction and PDF page rendering to content-addressed artifacts. |
 | `normalization` | Contact normalization rules and optional Census or Nominatim geocode advice for operator review. It does not apply changes to an HR system. |
 | `ocr` | Form-page instruction construction, `ocr.extract` provider invocation, and response admission through `admitOcrExtraction`. A partial or mismatched form answer refuses. |
 | `roster` | Spreadsheet mapping verification, canonical cell coercion, and subject matching. |
+| `workflow:process-eid`, `workflow:process-eid-row` | Captured roster validation and name comparison without external writes. |
 | `workflow:person-lookup` | Active-status fold over UCPath and CRM facts. |
 | `workflow:separations` | Termination type, identity, identity approval, department option, separation plan, subject, active employment, dates, and termination receipt folds. |
 
@@ -506,12 +563,14 @@ ChatGPT connection remains an execution requirement.
 
 ## 3 · Workflow consumers
 
-`src/workflows/registry.ts` lists public, Assistant-only, and child-only workflows.
+`src/workflows/registry.ts` combines public and Assistant-only workflows with the child list from `src/workflows/child-registry.ts`.
 `src/backend/app/registries/workflow-bindings.ts` composes their modules from compiled contract
 namespaces. These examples show two of those compositions.
 
 | Workflow | Stores used | Composition |
 | --- | --- | --- |
+| `process-eid` | `workbooks`, `workflow:process-eid` | Captured-roster delegation and separate results publication. |
+| `process-eid-row` | `ucpath`, `workflow:process-eid-row` | Exact transaction lookup, duplicate refusal and lived/legal name comparison. |
 | `person-lookup` | `ucpath`, `crm`, `workbooks`, `workflow:person-lookup` | UCPath search, CRM cross-verification, active-status fold, conditional CRM dates, and the optional reference spreadsheet check. The active-status fold uses `always-rerun`; page reads use checkpoints. |
 | `separations` | `kuali`, `ucpath`, `new-kronos`, `workbooks`, `workflow:separations` | Kuali document facts, subject and employment resolution, timecard reads, date reconciliation, identity authority, pending termination sweep, termination filing, receipt validation, and Kuali field save. |
 
@@ -521,7 +580,7 @@ wired to that workflow.
 
 ## 4 · Not built yet
 
-- `servicenow`, `old-kronos`, and `sharepoint` have no semantic task implementations
+- `old-kronos` and `sharepoint` have no semantic task implementations
   or runtime browser bindings.
 - Kuali document advancement controls such as Send Back and Mark Complete are not exposed by its
   current commit path.

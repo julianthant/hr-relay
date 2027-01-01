@@ -6,9 +6,11 @@ import { RunSessionRecordSchema } from "../../src/models/run/session.js";
 import { deriveSchemaHash } from "../../src/models/validation/schema-bound-value.js";
 import { canonicalInputSamples } from "../../src/models/workflow/canonical-input.js";
 import { I9_CHECK_START_EXAMPLE } from "../../src/models/workflows/i9-check/start.js";
+import { OathUploadCanonicalInput } from "../../src/models/workflows/oath-upload/input.js";
 import { OCR_INPUT_EXAMPLE } from "../../src/models/workflows/ocr/input.js";
 import { OathSignatureCanonicalInput } from "../../src/models/workflows/oath-signature/input.js";
 import { ONBOARDING_INPUT_EXAMPLE } from "../../src/models/workflows/onboarding/input.js";
+import { PROCESS_EID_EXAMPLE } from "../../src/models/workflows/process-eid/input.js";
 import { WorkStudyCanonicalInput } from "../../src/models/workflows/work-study/input.js";
 import { onbaseLookupWorkflow } from "../../src/workflows/onbase-lookup/workflow.js";
 import { ucpathCheckWorkflow } from "../../src/workflows/ucpath-check/workflow.js";
@@ -146,11 +148,13 @@ function sampleSession({ session, state, workflow }: ReturnType<typeof planLiveR
 
 const seedInputs = new Map<string, unknown>([
   ["person-lookup", { name: "Example, Person" }],
+  ["process-eid", PROCESS_EID_EXAMPLE],
   ["separations", { documentNumber: "4510", timekeeperName: "Synthetic Timekeeper", timekeeperInitials: "ST" }],
   ["onboarding", ONBOARDING_INPUT_EXAMPLE],
   ["work-study", canonicalInputSamples(WorkStudyCanonicalInput)[0]],
   ["i9-check-start", I9_CHECK_START_EXAMPLE],
   ["crm-doc-download", { people: "fixture@example.test" }],
+  ["oath-upload", canonicalInputSamples(OathUploadCanonicalInput)[0]],
   ["emergency-contact", {
     document: OCR_INPUT_EXAMPLE.document, readingId: OCR_INPUT_EXAMPLE.readingId, reading: OCR_INPUT_EXAMPLE.reading,
     roster: null, onbaseFiling: "skip",

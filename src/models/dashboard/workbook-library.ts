@@ -5,7 +5,7 @@ import {
   WorkbookIdSchema, WorkbookRevisionSchema, WorkbookMetadataSchema, WorkbookTypeSchema, EditableWorkbookWireSchema,
   WorkbookLinkSchema, WorkbookImportRequestSchema,
 } from "./workbooks.js";
-import { WorkbookRowSubjectSchema } from "../processing/workbooks/read-result.js";
+import { WorkbookRowSubjectSchema } from "./workbook-vocabulary.js";
 import {
   WorkbookSourceSelectionSchema, WorkflowWorkbookSelectionRecordSchema, WorkflowWorkbookRequirementSchema,
   WorkbookMappedFieldSchema, sheetCoverage, WorkbookCompatibilitySchema,
@@ -24,7 +24,7 @@ export interface WorkflowWorkbookRequirementInput {
   readonly id: string;
   readonly label: string;
   readonly requiredWorkbookFields: readonly string[];
-  readonly workbookReference?: Readonly<{ id: string; keyFieldId: string; mode: 'keys' | 'all'; writableFields: readonly string[] }>;
+  readonly workbookReference?: Readonly<{ id: string; keyFieldId: string; mode: 'keys' | 'all'; writableFields: readonly string[]; optionalFields?: readonly string[] }>;
 }
 export interface WorkflowWorkbookSelectionInput {
   readonly workflowId: string;

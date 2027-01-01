@@ -5,6 +5,7 @@ import {
 } from "../../../models/dashboard/actions.js";
 import {
   TERMINAL_QUEUE_STATUSES,
+  type QueueRecordMembers,
   type QueueSurfaceWire,
 } from "../../../models/dashboard/projection.js";
 import type {
@@ -21,6 +22,7 @@ export function hasUnresolvedWrite(intents: readonly Pick<WriteIntentRecord, "st
 }
 
 export interface QueueRowActionFacts {
+  readonly queuedCheck?: boolean;
   readonly pauseControl?: QueueSurfaceWire["pauseControl"];
   readonly status: QueueStatus;
   readonly interrupted?: boolean;
@@ -28,8 +30,11 @@ export interface QueueRowActionFacts {
   readonly rowRevision: number;
   readonly dryRun: boolean;
   readonly isChild: boolean;
+  readonly damaged?: boolean;
+  readonly recordMembers?: QueueRecordMembers | undefined;
   readonly parkedWrite: boolean;
   readonly unresolvedWrite?: boolean;
+  readonly writeInFlight?: boolean;
   readonly memberCount: number;
 
   readonly isMember: boolean;
@@ -44,11 +49,12 @@ type ServedCommand = "cancel" | "bump" | "rename" | "delete";
 
 
 const KERNEL_ADMITS: Readonly<Record<ServedCommand, (facts: QueueRowActionFacts) => boolean>> = {
-  cancel: (facts) => !TERMINAL_QUEUE_STATUSES.has(facts.status) && !facts.parkedWrite,
+  cancel: (facts) => !facts.damaged && !TERMINAL_QUEUE_STATUSES.has(facts.status)
+    && !facts.recordMembers?.members.some(member => member.kind === "record" && member.filing?.state === "damaged"),
 
-  bump: (facts) => facts.status === "queued",
+  bump: (facts) => facts.status === "queued" && !facts.queuedCheck,
 
-  rename: (facts) => !facts.isMember,
+  rename: (facts) => !facts.isMember && !facts.queuedCheck,
 
   delete: (facts) => TERMINAL_QUEUE_STATUSES.has(facts.status) && !facts.isChild && facts.unresolvedWrite !== true,
 };
@@ -84,6 +90,7 @@ function placementOf(command: ServedCommand): ActionDescriptorWire["placement"] 
 
 function cancelBody(facts: QueueRowActionFacts): string {
   const scope = facts.memberCount > 0 ? `Cancels the group and its ${String(facts.memberCount)} delegated members. ` : "";
+  if (facts.parkedWrite) return `${scope}This run will end. You can still answer the save question in Logs.`;
   return `${scope}Final: a cancelled run is never resumed.`;
 }
 
@@ -150,7 +157,7 @@ function retryActions(policy: WorkflowActionPolicy, facts: QueueRowActionFacts) 
 }
 
 function rerunActions(policy: WorkflowActionPolicy, facts: QueueRowActionFacts) {
-  return !facts.isChild && !facts.parkedWrite && facts.unresolvedWrite !== true
+  return !facts.isChild && !facts.parkedWrite && !facts.writeInFlight
     && (facts.interrupted || ["done", "failed", "partial"].includes(facts.status) || facts.status === "cancelled" && facts.cancelled === true)
     && (policyEnables(policy, "retry", facts) || policyEnables(policy, "restart", facts))
     ? [ActionDescriptorWireSchema.parse({ key: "rerun", label: "Rerun", kind: "navigation",

@@ -148,7 +148,7 @@ function reconstructQueue(database: RepairDatabase, request: RepairRequest) {
     title: planned.title,
     ...(planned.subtitle === undefined ? {} : { subtitle: planned.subtitle }),
   });
-  return queued;
+  return { queued, planned };
 }
 
 export class OfflineSpanRootRepairService {
@@ -180,20 +180,22 @@ export class OfflineSpanRootRepairService {
 
   #repairRoot(database: RepairDatabase, request: RepairRequest,
     before: { authorityGeneration: number; authorityContentFingerprint: string }) {
-    const queued = reconstructQueue(database, request);
+    const { queued, planned } = reconstructQueue(database, request);
     const after = database.getMeta();
     if (before.authorityGeneration !== after.authorityGeneration) {
       throw new Error("timeline root repair authority changed during reconstruction");
     }
     const history = readTimelineRecords(database.authority.timelineEvents, 0, request.runId);
     const roots = history.records.filter((row) => row.payload.kind === "span" && row.payload.event.t === "run.queued");
-    const expectedIdentity = withoutProcessRepairFields(SpanEventWireSchema.parse({ ...queued, pid: this.#pid }));
+    const matches = (root: z.infer<typeof SpanEventWireSchema>) => [queued, { ...queued, title: planned.title,
+      ...(planned.subtitle === undefined ? {} : { subtitle: planned.subtitle }) }].some(candidate =>
+      sameJson(withoutProcessRepairFields(root), withoutProcessRepairFields(SpanEventWireSchema.parse({ ...candidate, pid: this.#pid }))));
     if (roots.length > 0) {
       const row = roots[0];
       const root = row?.payload.kind === "span" ? row.payload.event : undefined;
       if (roots.length === 1 && root?.t === "run.queued"
         && root.repair?.kind === "timeline-authority-reconstruction"
-        && sameJson(withoutProcessRepairFields(root), expectedIdentity)) {
+        && matches(root)) {
         const { kind: _kind, ...evidence } = root.repair;
         return SpanRootRepairReportSchema.parse({ state: "already-repaired", runId: request.runId,
           workflow: root.workflow, eventId: row?.eventId, ...evidence });

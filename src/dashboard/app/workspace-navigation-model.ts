@@ -16,9 +16,15 @@ export type WorkspaceLaunch = ReturnType<typeof useWorkspaceLaunch>;
 
 const ASIDE_RUN_NOTICE = {
   tone: "info" as const,
-  title: "Finish or close the run you started first.",
+  title: "Finish or close the run you started first",
   key: "run-aside-finish-first",
 };
+
+export function sectionView({ settings, view }: AppRouteState, next: string): AppRouteState["view"] {
+  if (settings === next) return view;
+  if (next === "records" && view?.dailyRecords) return { ...view, dailyRecords: undefined };
+  return next === "spreadsheets" && view?.spreadsheet ? { ...view, spreadsheet: undefined } : view;
+}
 
 export function settingsArrival(route: AppRouteState, revealed: boolean) {
   const linkedDuo = route.settings === "account" && route.settingsTarget === DUO_SECURITY_TARGET;
@@ -76,9 +82,9 @@ export function useWorkspaceNavigation({ route, setRoute, onPopstateRef, nativeH
       return { ...next, section: target.section, view: { ...next.view, queueMember: queueMemberSelection(member) } };
     }));
   }, [setRoute, day, served, leaveSettings]);
-  const openSettings = useCallback((section = "", settingsTarget?: string): void => {
+  const openSettings = useCallback((section = "", settingsTarget?: string, spreadsheet?: string): void => {
     setRoute(current => ({ ...routeWithoutTakeovers(current), archiveBrowse: current.archiveBrowse, archiveBrowseInvalid: current.archiveBrowseInvalid,
-      settingsFrom: current.settingsFrom, settings: section, settingsTarget }));
+      settingsFrom: current.settingsFrom, settings: section, settingsTarget, view: spreadsheet === undefined ? sectionView(current, section) : { ...current.view, spreadsheet } }));
   }, [setRoute]);
   return { leaveSettings, onSettingsExitGuardChange, popstateRevision, openRunAt, selectRun, openQueueMember, openSettings };
 }

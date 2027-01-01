@@ -90,7 +90,9 @@ export const RunDecisionWireSchema = z.strictObject({
   context: Text.optional(),
   earlierRun: RunLinkSchema.optional(),
   choiceLabel: Text.optional(),
-  strip: z.strictObject({ label: Text, value: Text, outcome: Text }).optional(),
+  spreadsheetDifferences: z.array(z.strictObject({
+    source: Text, rows: z.array(z.strictObject({ label: Text, run: Text, spreadsheet: z.string() })).min(1),
+  })).min(1).optional(),
   options: z.array(DecisionOptionWireSchema),
   answer: DecisionAnswerWireSchema.optional(),
 }).superRefine((decision, context) => {
@@ -104,6 +106,6 @@ export const RunDecisionWireSchema = z.strictObject({
   if (decision.answer !== undefined && !ids.includes(decision.answer.optionId)) {
     context.addIssue({ code: "custom", path: ["answer", "optionId"], message: "the answer must name a declared option" });
   }
-  if (decision.type === "cancelling" && decision.options.length > 0) context.addIssue({ code: "custom", path: ["options"], message: "a cancelling decision is a line, with no options" });
+  if ((decision.type === "cancelling" || decision.type === "stalled") && decision.options.length > 0) context.addIssue({ code: "custom", path: ["options"], message: "a cancelling or interrupted run is a line, with no options" });
 });
 export type RunDecisionWire = z.infer<typeof RunDecisionWireSchema>;

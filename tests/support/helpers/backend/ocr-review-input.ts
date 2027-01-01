@@ -76,7 +76,7 @@ async function uploadReview(context: Review) {
   const upload = await sources.upload({ actorId: "local-operator", fileName: "source.pdf", mediaType: "application/pdf",
     bytes: options.documentBytes ?? new TextEncoder().encode("%PDF-1.7\nSynthetic renderer fixture\n%%EOF") });
   const pageBytes = Buffer.from("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+jGvwAAAAASUVORK5CYII=", "base64");
-  const image = await artifacts.put(pageBytes, { mediaType: "image/png" });
+  const image = await artifacts.put(new Uint8Array(pageBytes), { mediaType: "image/png" });
   rendered.value = { pageCount: options.pageCount ?? 1, pages: Array.from({ length: options.pageCount ?? 1 }, (_, index) => ({ sourcePage: index + 1, image })) };
   const manifest = buildOcrSourceManifest(upload.artifact, rendered.value);
   if (options.lookupNames !== undefined) { assert.equal(options.lookupNames.length, manifest.pageCount); assert.equal(options.record, true); }
@@ -109,7 +109,9 @@ export async function startReview(context: Review) {
               rows: [{ id: "header", cells: check.fields.map(value => ({ value })) }, ...check.rows.map((cells, index) => ({ id: `row-${String(index)}`, cells: cells.map(value => ({ value })) }))] }] });
             return { entry: 1, typeId: REFERENCE_CHECK_ID, libraryId: extra.libraryId, sheetId: "sheet", expectedVersion: workbooks.read(extra.libraryId).version };
           })];
-  const submission = coordinator === undefined ? request : EmergencyContactInputSchema.parse({ document: request.document, ...(options.fileName === undefined ? {} : { fileName: options.fileName }), readingId: request.readingId, roster: request.roster, reading: request.reading,
+  const submission = root.descriptor.id === "oath-upload" ? { document: request.document, fileName: "source.pdf", readingId: request.readingId,
+    roster: request.roster, reading: request.reading } : coordinator === undefined ? request : EmergencyContactInputSchema.parse({
+    document: request.document, ...(options.fileName === undefined ? {} : { fileName: options.fileName }), readingId: request.readingId, roster: request.roster, reading: request.reading,
     ...(options.extractWithOcr === undefined ? {} : { extractWithOcr: options.extractWithOcr }), onbaseFiling: options.onbaseFiling ?? "file" });
   const parentRun = canonical.start(root.descriptor, submission, { dryRun: options.dryRun ?? false,
     ...(workbookReferences === undefined ? {} : { workbookReferences }), ...options.startSteps });
@@ -118,7 +120,7 @@ export async function startReview(context: Review) {
 
 type Readings = Awaited<ReturnType<typeof uploadReview>>["readings"];
 
-export function reviewCommands({ database, clock, root }: Review, run: RunRecord, readings: Readings) {
+export function reviewCommands({ database, clock, root }: Pick<Review, "database" | "clock" | "root">, run: RunRecord, readings: Readings) {
   const command = (type: "correct-ocr-record" | "discard-ocr-record" | "restore-ocr-record", expectedRevision: number, recordIndex = 0) => {
     const review = database.authority.ocrReviews.latest(run.envelope.runId); assert.ok(review);
     const record = review.records[recordIndex], correctedRecord = readings[recordIndex]?.corrected; assert.ok(record && correctedRecord);

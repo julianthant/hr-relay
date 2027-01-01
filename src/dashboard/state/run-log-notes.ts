@@ -2,7 +2,7 @@ import type { RunDetailWire } from "../../models/dashboard/run-detail.js";
 import { formatTimeWithSeconds } from "../lib/date-format.js";
 import type { LogEntry, LogScreenshot, LogStep } from "../surfaces/run-detail/logs/log-feed-model.js";
 import type { LogTimelineState } from "../surfaces/run-detail/logs/log-timeline-model.js";
-import { SYSTEM_NAME } from "../../models/dashboard/status-vocabulary.js";
+import { SKIP_DETAILS, SYSTEM_NAME } from "../../models/dashboard/status-vocabulary.js";
 
 type TimelineEventState = RunDetailWire["timeline"]["events"][number]["state"];
 
@@ -41,10 +41,7 @@ export const reasoned = (text: string, reason: string | undefined): string => {
 
 function operatorActionReason(reason: string): string | undefined {
   switch (reason) {
-    case "condition-false": return "Not needed for this run";
-    case "branch-not-selected": return "Another path was selected";
-    case "operator-asserted": return "Manual values";
-    case "step-omitted": return "Done outside Relay";
+    case "condition-false": case "branch-not-selected": case "operator-asserted": case "step-omitted": return SKIP_DETAILS[reason];
     case "required-evidence-unavailable": return "Required evidence unavailable";
     case "dry-run": return "Dry run";
     case "cancelled": return "Cancelled";
@@ -65,11 +62,9 @@ const SCREENSHOT_REASON: Readonly<Record<string, string>> = {
 };
 
 const SCREENSHOT_STOPPED = "Screenshot capture stopped at ";
-// Longest stage first: "final-sign-in-check" also ends in "sign-in-check".
 const CAPTURE_STAGE: readonly (readonly [string, string])[] = [["final-sign-in-check", "while re-confirming the sign-in"],
   ["sign-in-check", "while confirming the sign-in"], ["secret-check", "while checking for secret fields"], ["page-capture", "while capturing the page"]];
 
-/** Why a step has no screenshot, in the operator's words; any other recorded reason is a browser error. A detail names the capture stage and its value-free browser call. */
 export function noScreenshotLine(reason: string, detail?: string): string {
   const text = Object.hasOwn(SCREENSHOT_REASON, reason) ? SCREENSHOT_REASON[reason] : "the browser could not take it";
   const stage = detail === undefined ? undefined : CAPTURE_STAGE.find(([token]) => detail.startsWith(`${token}-`));
@@ -93,7 +88,6 @@ export function heldSteps(held: RunDetailWire["heldBeforeStart"]): readonly LogS
   });
 }
 
-/** The served cancelled ending closes the log; it is a run-level fact, never a node's timeline event. */
 const RUN_CANCELLED_STEP_ID = "run-cancelled";
 export function cancelledEnding(cancellation: RunDetailWire["cancellation"]): readonly LogStep[] {
   if (cancellation === undefined) return [];
@@ -101,17 +95,15 @@ export function cancelledEnding(cancellation: RunDetailWire["cancellation"]): re
   return [{ id: RUN_CANCELLED_STEP_ID, time, title: cancellation.title, entries: [{ kind: "note", id: RUN_CANCELLED_STEP_ID, time, message: cancellation.outcome }] }];
 }
 
-/** The run-level decision (paused, stalled, cancelling) closes the log; a failed member's retry stays the header icon. */
 const RUN_DECISION_STEP_ID = "run-decision";
 export function runDecisionStep(decision: RunDetailWire["decision"], lastTime: string | undefined): readonly LogStep[] {
   if (decision === undefined || decision.type === "member-failed") return [];
   const time = lastTime ?? "—";
-  const entry: LogEntry = decision.type === "cancelling" ? { kind: "note", id: RUN_DECISION_STEP_ID, time, message: decision.title }
-    : { kind: "decision", id: RUN_DECISION_STEP_ID, time, decision: { title: decision.title, state: decision.type === "stalled" ? "failed" : "held", served: decision } };
-  return [{ id: RUN_DECISION_STEP_ID, time, title: decision.title, header: false, entries: [entry] }];
+  const entry: LogEntry = decision.type === "cancelling" || decision.type === "stalled" ? { kind: "note", id: RUN_DECISION_STEP_ID, time, message: decision.title }
+    : { kind: "decision", id: RUN_DECISION_STEP_ID, time, decision: { title: decision.title, state: "held", served: decision } };
+  return [{ id: RUN_DECISION_STEP_ID, time, title: decision.title, header: false, ...(decision.type === "stalled" ? { interrupted: true } : {}), entries: [entry] }];
 }
 
-/** One staff sentence for why the logs were refused; the internal code stays in the diagnostic. */
 export function identityRefusalReason(cause: unknown): string {
   const code = cause instanceof Error ? cause.message : "";
   if (code.endsWith("_MISSING")) return "These logs lack the details that tie them to this run.";

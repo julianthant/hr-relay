@@ -65,12 +65,12 @@ afterEach(() => {
   vi.resetModules();
 });
 
-async function shell(failed = false, isPackaged = false) {
+async function shell(failed = false, isPackaged = false, trialReady?: () => Promise<void>) {
   vi.stubEnv("RELAY_RUNTIME_PROFILE", "staging");
   const app = Object.assign(new EventEmitter(), {
     isPackaged, setName: vi.fn(), commandLine: { hasSwitch: (name: string) => name === "user-data-dir", getSwitchValue: () => tmpdir() },
     getPath: () => tmpdir(), getVersion: () => "1.0.0",
-    requestSingleInstanceLock: () => true, exit: vi.fn(), whenReady: () => Promise.resolve(),
+    requestSingleInstanceLock: () => true, exit: vi.fn(), whenReady: trialReady ?? (() => Promise.resolve()),
   });
   const child = Object.assign(new EventEmitter(), {
     stdout: new PassThrough(), stderr: new PassThrough(), pid: failed ? undefined : 12345, connected: true, send: vi.fn(), kill: vi.fn(),
@@ -99,7 +99,11 @@ async function shell(failed = false, isPackaged = false) {
   vi.doMock("electron", () => ({ app, BrowserWindow: Window, dialog: { showMessageBox: question } }));
   vi.doMock("../../src/models/config/secrets.js", () => ({ workerBootstrapEnvironment: () => ({}) }));
   vi.doMock("../../electron/update/mac-updater.js", () => ({
-    UPDATE_READY_SWITCH: "trial", UPDATE_ROLLBACK_SWITCH: "rollback", macUpdateStartup: () => "normal", MacUpdater: class {},
+    UPDATE_READY_SWITCH: "trial", UPDATE_ROLLBACK_SWITCH: "rollback", macUpdateStartup: () => trialReady ? "trial" : "normal",
+    MacUpdater: class {
+      tryInstallOnQuit = vi.fn().mockResolvedValue(false);
+      finishShutdown = vi.fn();
+    },
   }));
   vi.doMock("node:child_process", () => ({ spawn }));
   const log = new PassThrough();
@@ -257,5 +261,50 @@ it("pauses the backend group only at the force deadline and reports an unavailab
     expect(written).toHaveBeenCalledWith(JSON.stringify({ code: "BROWSER_CLOSURE_UNPROVED", pid: 12345 }) + "\n");
   } finally {
     vi.useRealTimers();
+  }
+});
+
+it.each([false, true])("drains once on trial SIGTERM after readiness with a pending quit confirmation: %s", async pendingQuit => {
+  const platform = process.platform;
+  const resources = Object.getOwnPropertyDescriptor(process, "resourcesPath");
+  const before = process.listeners("SIGTERM");
+  const handlers = () => process.listeners("SIGTERM").filter(listener => !before.includes(listener));
+  Object.defineProperty(process, "platform", { value: "darwin" });
+  Object.defineProperty(process, "resourcesPath", { configurable: true, value: join(tmpdir(), "trial-resources") });
+  try {
+    let earlyHandlers: number | undefined;
+    const { app, child, kill, question } = await shell(false, true, async () => { earlyHandlers = handlers().length; });
+    expect(earlyHandlers).toBe(0);
+    vi.useFakeTimers();
+    const confirmation = Promise.withResolvers<{ response: number }>();
+    if (pendingQuit) {
+      question.mockReturnValueOnce(confirmation.promise);
+      app.emit("window-all-closed");
+      await vi.advanceTimersByTimeAsync(0);
+      expect(question).toHaveBeenCalledOnce();
+      expect(child.send).not.toHaveBeenCalled();
+    }
+    expect(handlers()).toHaveLength(1);
+    handlers()[0]("SIGTERM");
+    expect(handlers()).toHaveLength(1);
+    handlers()[0]("SIGTERM");
+    expect(child.send).toHaveBeenCalledExactlyOnceWith({ type: "relay-dashboard-stop" });
+    confirmation.resolve({ response: 0 });
+    await vi.advanceTimersByTimeAsync(0);
+    expect(question).toHaveBeenCalledTimes(pendingQuit ? 1 : 0);
+    expect(child.send).toHaveBeenCalledOnce();
+    expect(vi.getTimerCount()).toBe(1);
+    child.emit("message", { type: "relay-dashboard-stopped", state: "clean" });
+    expect(app.exit).not.toHaveBeenCalled();
+    child.emit("exit", 0, null);
+    expect(vi.getTimerCount()).toBe(0);
+    expect(kill).toHaveBeenCalledExactlyOnceWith(-12345, "SIGKILL");
+    await vi.waitFor(() => { expect(app.exit).toHaveBeenCalledExactlyOnceWith(1); });
+  } finally {
+    vi.useRealTimers();
+    for (const listener of handlers()) process.removeListener("SIGTERM", listener);
+    Object.defineProperty(process, "platform", { value: platform });
+    if (resources) Object.defineProperty(process, "resourcesPath", resources);
+    else Reflect.deleteProperty(process, "resourcesPath");
   }
 });

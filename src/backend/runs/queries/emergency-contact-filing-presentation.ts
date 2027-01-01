@@ -8,6 +8,7 @@ import { OnbaseCommitImport } from "../../../models/systems/onbase/upload-import
 import { TransactionOutcomeSchema } from "../../../rules/write-safety/write-safety.js";
 import { deriveRunStatus, panelKindOf } from "../../../rules/runs/run-status.js";
 import type { AuthorityRepositories } from "../../storage/sqlite/authority-repositories.js";
+import { hasUnreadableEnding } from "../../storage/sqlite/write-answer-authority.js";
 import { childTerminalSettlement } from "../../storage/sqlite/delegation-retry-lineage.js";
 import { finishedEmergencyContactFilingAncestors } from "../../storage/sqlite/emergency-contact-filing-retry.js";
 import { RunContinuationRefusedError } from "../../storage/sqlite/run-continuation.js";
@@ -15,6 +16,7 @@ import { ocrChildRetryAvailable } from "../lifecycle/ocr-review-authority.js";
 import { earlierSaveBlocksRetry, memberEarlierSave } from "./run-detail/failure-retry.js";
 import { aggregateMemberRetryAvailable } from "./run-retry.js";
 import type { RunDetailQueryDeps } from "./run-detail-types.js";
+import { cancelledUnresolvedSave } from "./cancelled-save-fact.js";
 
 type Repositories = AuthorityRepositories;
 type Group = ReturnType<Repositories["dependencies"]["groups"]>[number]["group"];
@@ -34,10 +36,10 @@ function filingSlot(repositories: Repositories, member: RunRecord) {
   return slot;
 }
 
-function attemptLink(run: RunRecord) {
+function attemptLink(run: RunRecord, status = deriveRunStatus(run)) {
   const { runId, workflow, shape, enqueuedAt, attempt } = run.envelope;
   return FilingAttemptLinkSchema.parse({ runId, workflowId: workflow, label: "OnBase Emergency Contact",
-    panelKind: panelKindOf(shape, false), status: deriveRunStatus(run), partitionDay: searchPartitionDay(new Date(enqueuedAt)),
+    panelKind: panelKindOf(shape, false), status, partitionDay: searchPartitionDay(new Date(enqueuedAt)),
     section: "logs", attempt, version: run.version });
 }
 
@@ -64,11 +66,14 @@ function filingState(repositories: Repositories, slot: Group["children"][number]
   switch (child.lifecycle.state) {
     case "parked-gate": return "review";
     case "parked-write": return "verification";
-    case "queued": return history.length > 1 ? "retry-queued" : "queued";
+    case "queued":
+      if (hasUnreadableEnding(repositories, child)) return "damaged";
+      return history.length > 1 ? "retry-queued" : "queued";
     case "terminal":
       if (child.lifecycle.outcome === "done") return completedFilingState(repositories, slot);
       if (filedDespiteStop(repositories, child)) return "filed-after-stop";
-      return child.lifecycle.outcome === "failed" || child.lifecycle.outcome === "interrupted" ? "failed" : "cancelled";
+      if (child.lifecycle.outcome === "failed" || child.lifecycle.outcome === "interrupted") return "failed";
+      return cancelledUnresolvedSave(repositories, child) ? "verification" : "cancelled";
     default: return history.length > 1 ? "retrying" : "filing";
   }
 }
@@ -96,7 +101,8 @@ export function readMemberFiling(repositories: Repositories, member: RunRecord) 
   if (slot === undefined) return undefined;
   const state = filingState(repositories, slot);
   if (state === undefined) return undefined;
-  return { history: slot.history, legacy: slot.dependency.policy.onChildFailed === "block-parent", filing: { state, saveLabel: saveLabel(repositories, member), current: attemptLink(slot.child) } };
+  const current = attemptLink(slot.child, state === "damaged" ? "blocked" : undefined);
+  return { history: slot.history, legacy: slot.dependency.policy.onChildFailed === "block-parent", filing: { state, saveLabel: saveLabel(repositories, member), current } };
 }
 
 function readFilingAttempts(repositories: Repositories, run: RunRecord): RunDetailWire["filingAttempts"] {

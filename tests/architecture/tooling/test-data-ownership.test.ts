@@ -254,15 +254,29 @@ describe("test-data ownership", () => {
   });
 
   it("capability checks reject eager calls, aliases, namespaces, unlisted symbols and IIFEs", () => {
-    const path = "tests/support/helpers/admission-fixture.ts";
-    const prefix = 'import { createCredentialStore as factory } from "../../../src/backend/storage/configuration/credential-store.js";';
-    assert.deepEqual(capabilityViolations(path, `${prefix} export function fixture() { return factory({}); }`), []);
-    for (const suffix of ['factory({});', 'new factory({});', 'const alias = factory;', '(() => factory({}))();',
-      'function fixture() { return factory({}); } fixture();', '[1].map(() => factory({}));',
-      'const fixture = () => factory({}); fixture();',
-      'function inner() { return factory({}); } function outer() { return inner(); } outer();']) {
-      assert.ok(capabilityViolations(path, `${prefix} ${suffix}`).length > 0, suffix);
+    const store = "../../../src/backend/storage/configuration/credential-store.js";
+    const current = "../../../src/backend/storage/configuration/current-credential-document.js";
+    for (const [path, modulePath, symbol] of [
+      ["tests/support/helpers/admission-fixture.ts", store, "createCredentialStore"],
+      ["tests/support/helpers/predecessor-profile-credentials.ts", current, "authenticateDocument"],
+      ["tests/support/fixtures/storage/historical-incomplete-profile-fixture.ts", "../" + current, "authenticateDocument"],
+    ] as const) {
+      const prefix = `import { ${symbol} as factory } from "${modulePath}";`;
+      assert.deepEqual(capabilityViolations(path, `${prefix} export function fixture() { return factory({}); }`), []);
+      for (const suffix of [
+        `import { authenticateDocument } from "${modulePath.replace("current-credential-document", "credential-store")}";`,
+        `export * from "${modulePath}";`,
+        `import * as credential from "${modulePath}";`,
+        `import { unlisted } from "${modulePath}";`,
+        `import("${modulePath}");`,
+        'factory({});', 'new factory({});', 'const alias = factory;', '(() => factory({}))();',
+        'function fixture() { return factory({}); } fixture();', '[1].map(() => factory({}));',
+        'const fixture = () => factory({}); fixture();',
+        'function inner() { return factory({}); } function outer() { return inner(); } outer();']) {
+        assert.ok(capabilityViolations(path, `${prefix} ${suffix}`).length > 0, suffix);
+      }
     }
+    const path = "tests/support/helpers/admission-fixture.ts";
     assert.ok(capabilityViolations(path, 'import * as credential from "../../../src/backend/storage/configuration/credential-store.js";').length > 0);
     assert.ok(capabilityViolations(path, 'import { unlisted } from "../../../src/backend/storage/configuration/credential-store.js";').length > 0);
     assert.ok(capabilityViolations(path, 'import("../../../src/backend/storage/configuration/credential-store.js");').length > 0);

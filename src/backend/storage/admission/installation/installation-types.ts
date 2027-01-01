@@ -46,7 +46,7 @@ export type InstallationLease = Readonly<{ retainSourceClosure(error: unknown): 
   requiresFlatStoreMigration(): boolean;
   flatStoreMigrationPending(): boolean;
   readFlatStartCleanIntent(): FlatStartCleanIntent | undefined;
-  prepareFlatStartClean(restore: OfflineMaintenanceOperation, timing: FlatStartCleanIntent["timing"]): void;
+  prepareFlatStartClean(restore: OfflineMaintenanceOperation, backup: RuntimeAdmission, closure: StoppedBackupClosure): Promise<void>;
   startCleanFlatStore(restore: OfflineMaintenanceOperation, backup: RuntimeAdmission, closure: StoppedBackupClosure): Promise<void>;
   assertProfileAccountDeletionArchiveClear(profileId: string, confirmedEpoch: number): void;
   prepareProfileAccountDeletion(profileId: string, confirmedEpoch: number, assistant: AssistantDisconnect): AccountDeletionAttempt;

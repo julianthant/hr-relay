@@ -89,8 +89,8 @@ export function launchWorkflows(workflows: readonly WorkflowBootstrapPrimitive[]
     role: entry.role, icon: entry.icon, code: entry.code, ...(entry.start.summary === undefined ? {} : { summary: entry.start.summary }),
     enqueue: entry.start.enqueue, version: entry.start.version, steps: entry.start.steps,
     ...(entry.start.rows === undefined ? {} : { rows: entry.start.rows }),
-    spreadsheetIntake: entry.start.spreadsheetIntake,
     ...(entry.start.uploadRun === undefined ? {} : { uploadRun: entry.start.uploadRun }),
+    ...(entry.start.launchModes.state === "live" ? {} : { launchHold: entry.start.launchModes }),
     requiredWorkbookFields: entry.start.requiredWorkbookFields,
     workbookReference: entry.start.workbookReference,
     workbookCheck: entry.start.workbookCheck,
@@ -183,7 +183,7 @@ export function createRunLaunchService(client: Pick<DashboardClient, "rerunValue
   });
 }
 
-export function runLaunchAppliedToast(input: Readonly<{ label: string; count: number; rerun: boolean }>) {
-  return { tone: "success" as const, title: input.rerun ? "Rerun queued" : "Run started",
-    description: input.rerun ? input.label : `${String(input.count)} ${input.label} ${input.count === 1 ? "run" : "runs"} created.` };
+export function runLaunchAppliedToast({ count, rerun }: Readonly<{ count: number; rerun: boolean }>) {
+  if (rerun) return { tone: "success" as const, title: "Rerun queued" };
+  return { tone: "success" as const, title: count === 1 ? "Run started" : `${String(count)} runs started` };
 }

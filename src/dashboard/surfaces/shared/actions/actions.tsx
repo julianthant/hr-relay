@@ -1,8 +1,7 @@
 import { useDashboardReadOnlyReason } from "../../../state/client-context-model.js";
 import { useEffect, useState } from "react";
-import { ArrowUpRight, RotateCcw, Trash2 } from "lucide-react";
+import { ArrowUpRight } from "lucide-react";
 import { cn } from "../../../lib/class-names.js";
-import { IconActionButton } from "./icon-action-button.js";
 import { FooterActionButton, type Flip, type Pressed } from "./footer-action-button.js";
 import { isToggle } from "./action-toggle-model.js";
 import {
@@ -40,12 +39,10 @@ export function FooterActions({
   actions,
   target,
   onAction = NOOP_ACTION,
-  onPreviewAction,
 }: {
   actions: readonly ActionDescriptorWire[];
   target: ActionTarget;
   onAction?: DashboardActionHandler;
-  onPreviewAction?: (action: 'retry' | 'delete') => void;
 }) {
   const footer = actionsAt(actions, "footer");
   const [pressed, setPressed] = useState<Pressed>(null);
@@ -63,21 +60,13 @@ export function FooterActions({
     if (flip.runId === target.runId && flip.queued && servedToggle !== undefined && servedToggle.command !== flip.command) void onAction(servedToggle, target);
     setFlip(null);
   }, [flip, flipHolds, servedToggle, target, onAction]);
-  if (footer.length === 0 && !onPreviewAction) return null;
+  if (footer.length === 0) return null;
   return (
     <span className="flex items-center gap-[var(--ds-space-hair)]">
-      {onPreviewAction && footer.length === 0 && <PreviewActions onPreviewAction={onPreviewAction} />}
       {footer.map(action => <FooterActionButton key={action.key} action={action} target={target} onAction={onAction}
         flipped={isToggle(action) && flipHolds && action === servedToggle} flip={flip} setFlip={setFlip} pressed={pressed} setPressed={setPressed} />)}
     </span>
   );
-}
-
-function PreviewActions({ onPreviewAction }: { onPreviewAction: (action: 'retry' | 'delete') => void }) {
-  return <>
-    <IconActionButton tone="muted" icon={<RotateCcw aria-hidden className={dsIcon.sm} />} label="Retry" onClick={event => { event.stopPropagation(); onPreviewAction('retry'); }} />
-    <IconActionButton tone="destructive" icon={<Trash2 aria-hidden className={dsIcon.sm} />} label="Delete" onClick={event => { event.stopPropagation(); onPreviewAction('delete'); }} />
-  </>;
 }
 
 export function OutcomeActionButton({
@@ -151,6 +140,20 @@ export interface PendingCommand {
   triggerElement?: HTMLElement | null | undefined;
 }
 
+const GROUP_SCOPE = "Cancels the group";
+
+function confirmDescription({ action, subject }: PendingCommand): string | undefined {
+  const body = action.confirm?.body;
+  if (action.command === "cancel") {
+    const named = `Cancels ${subject}`;
+    if (body?.startsWith(GROUP_SCOPE) === true) return `${named}${body.slice(GROUP_SCOPE.length)}`;
+    const scope = action.key === "cancel-tree" ? `${named} and its people.` : `${named}.`;
+    return body === undefined ? scope : `${scope} ${body}`;
+  }
+  if (body !== undefined || action.command !== "delete") return body;
+  return action.label === "Delete group" ? `Removes ${subject}, its people and their logs from the queue.` : `Removes ${subject} and its logs from the queue.`;
+}
+
 export function ConfirmCommandDialog({
   pending,
   onCancel,
@@ -166,16 +169,13 @@ export function ConfirmCommandDialog({
   if (pending === null || confirm === undefined) return null;
   const destructive = confirm.tone === "destructive";
   const isDelete = pending.action.command === "delete";
-  const group = pending.action.label === "Delete group";
   return (
     <ConfirmDialog
       open
       onOpenChange={(open) => !open && onCancel()}
       destructive={destructive}
       title={`${confirm.title.replace(/\?+$/, "")}?`}
-      description={confirm.body ?? (isDelete
-        ? (group ? `Removes ${pending.subject}, its people and their logs from the queue.` : `Removes ${pending.subject} and its logs from the queue.`)
-        : undefined)}
+      description={confirmDescription(pending)}
       confirmLabel={isDelete ? pending.action.label : confirm.confirmLabel}
       onConfirm={() => onConfirm(pending)}
       onCloseAutoFocus={event => restoreFocus(event, pending.triggerElement)}

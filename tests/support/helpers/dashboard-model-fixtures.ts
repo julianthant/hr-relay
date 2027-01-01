@@ -124,7 +124,8 @@ function workflowPrimitive() {
 
       version: 7,
 
-      readiness: { scope: "workbook-sources", state: "ready" }, spreadsheetIntake: true, requiredWorkbookFields: [],
+      launchModes: { state: "live", supportsDryRun: false },
+      readiness: { scope: "workbook-sources", state: "ready" }, requiredWorkbookFields: [],
       inputRun: {
         placeholder: "Enter EIDs or names, semicolon-separated",
         parser: {

@@ -10,21 +10,30 @@ const NOTE = "mt-[var(--ds-row-gap)] truncate text-[length:var(--ds-row-desc)] f
 
 const NOTE_WRAP = "mt-[var(--ds-row-gap)] text-[length:var(--ds-row-desc)] font-normal leading-[var(--ds-row-desc-lh)] text-[color:var(--ds-fg-secondary)]";
 
-export function RunHeading({ title, description, aside }: { title: string; description?: ReactNode; aside?: ReactNode }) {
-  return <div className="flex flex-col gap-0.5"><div className="flex items-baseline justify-between gap-3"><h4 className="m-0 text-[14px] font-medium leading-5 text-[color:var(--ds-fg)]">{title}</h4>{aside && <span className="text-[13px] text-ui-muted">{aside}</span>}</div>{description && <p className="m-0 text-[12px] leading-4 text-[color:var(--ds-fg-muted)]">{description}</p>}</div>;
+export function RunHeading({ title, optional, description, aside }: { title: string; optional?: boolean; description?: ReactNode; aside?: ReactNode }) {
+  return <div className="flex flex-col gap-0.5">
+    <div className="flex items-baseline justify-between gap-3">
+      <div className="flex items-baseline gap-2">
+        <h4 className="m-0 text-[14px] font-medium leading-5 text-[color:var(--ds-fg)]">{title}</h4>
+        {optional && <span className="text-[12px] text-ui-muted">Optional</span>}
+      </div>
+      {aside && <span className="text-[13px] text-ui-muted">{aside}</span>}
+    </div>
+    {description && <p className="m-0 text-[12px] leading-4 text-[color:var(--ds-fg-muted)]">{description}</p>}
+  </div>;
 }
 
-export function RunList({ title, label, description, aside, fullLines, children }: {
-  title?: string; label?: string; description?: ReactNode; aside?: ReactNode; fullLines?: boolean; children?: ReactNode;
+export function RunList({ title, optional, label, description, aside, fullLines, children }: {
+  title?: string; optional?: boolean; label?: string; description?: ReactNode; aside?: ReactNode; fullLines?: boolean; children?: ReactNode;
 }) {
   return <DsBodyScope role="region" aria-label={label ?? title} className="flex min-w-0 flex-col gap-3" style={{ background: "transparent" }}>
-    {title && <RunHeading title={title} description={description} aside={aside} />}
+    {title && <RunHeading title={title} optional={optional} description={description} aside={aside} />}
     {children && <div className={cn("overflow-hidden rounded-[var(--ds-row-radius)] border border-ui-stroke bg-ui-table", fullLines ? "[--ds-row-h-1:40px] [&_.ds-run-row]:px-[var(--ds-row-pad-x)]" : "px-[var(--ds-row-pad-x)]")}>{children}</div>}
   </DsBodyScope>;
 }
 
-export function RunSection({ title, description, children }: { title: string; description?: ReactNode; children: ReactNode }) {
-  return <section aria-label={title} className="flex min-w-0 flex-col gap-3"><RunHeading title={title} description={description} />{children}</section>;
+export function RunSection({ title, optional, description, children }: { title: string; optional?: boolean; description?: ReactNode; children: ReactNode }) {
+  return <section aria-label={title} className="flex min-w-0 flex-col gap-3"><RunHeading title={title} optional={optional} description={description} />{children}</section>;
 }
 
 export function RunListRow({ title, description, wrapNote, check, locked, lead, dimmed, below, children }: {

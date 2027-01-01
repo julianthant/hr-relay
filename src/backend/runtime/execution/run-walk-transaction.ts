@@ -10,7 +10,7 @@ import { TransactionDryRunPreviewSchema, TransactionOutcomeSchema, type Transact
 import type { RuntimeFlowNode, RuntimeScope } from "../../../models/workflow/graph.js";
 import { rethrowIfOwnerLost } from "../../runs/lifecycle/run-record-service.js";
 import { RunAbandonedError, RunExecutionOutcomeSchema } from "./run-execution-outcome.js";
-import { WriteParkedError } from "./run-execution-write.js";
+import { isUnreadableSave, readEarlierSave, WriteParkedError } from "./run-execution-write.js";
 import { VerifiedWriteDispositionSchema, WriteProofSourceSchema } from "../../../models/write-safety/write-resolution.js";
 import type { Walk } from "./run-walk-state.js";
 
@@ -18,7 +18,7 @@ function verifyTransaction(walk: Walk, node: Extract<RuntimeFlowNode, { kind: "t
   const { deps, envelope, runId } = walk.context;
   const { boundAt, sourceScopeFor, reachesChild } = walk.preparedPlan;
   if (!envelope.dryRun && envelope.continuation !== undefined) {
-    const settled = readRunCheckpoint(deps.authority.authority, envelope, String(node.id), true);
+    const settled = readEarlierSave(node.commit.uses.id, () => readRunCheckpoint(deps.authority.authority, envelope, String(node.id), true));
     const checkpoint = settled?.runId === runId && envelope.injected === undefined && !reachesChild(node.dependsOn) ? undefined : settled;
     if (checkpoint !== undefined) {
       const originalScope = sourceScopeFor(checkpoint.runId, node.dependsOn, boundAt(checkpoint), { reader: node.id });
@@ -90,7 +90,7 @@ async function settleTransaction(walk: Walk, node: Extract<RuntimeFlowNode, { ki
   const settled = JsonValueSchema.parse(OutcomeSchema.parse(raw));
   outputs[String(node.id)] = settled;
 
-  const stored = readRunCheckpoint(deps.authority.authority, envelope, String(node.id));
+  const stored = readEarlierSave(node.commit.uses.id, () => readRunCheckpoint(deps.authority.authority, envelope, String(node.id)));
   if (stored === undefined) {
     throw new Error(
       `transaction node "${node.id}" settled but run ${runId} has no durable checkpoint for it; `
@@ -98,13 +98,16 @@ async function settleTransaction(walk: Walk, node: Extract<RuntimeFlowNode, { ki
     );
   }
   const record = stored;
-  const storedOutcome = TransactionOutcomeSchema.parse(record.output.value);
-  const projected = JsonValueSchema.parse(OutcomeSchema.parse({
-    disposition: storedOutcome.disposition,
-    proofSource: storedOutcome.proofSource,
-    output: storedOutcome.output.value,
-    proof: storedOutcome.proof.value,
-  }));
+  const decode = () => {
+    const storedOutcome = TransactionOutcomeSchema.parse(record.output.value);
+    return JsonValueSchema.parse(OutcomeSchema.parse({
+      disposition: storedOutcome.disposition,
+      proofSource: storedOutcome.proofSource,
+      output: storedOutcome.output.value,
+      proof: storedOutcome.proof.value,
+    }));
+  };
+  const projected = record.runId === runId || envelope.continuation !== undefined ? decode() : readEarlierSave(node.commit.uses.id, decode);
   if (canonicalJsonStringify(projected) !== canonicalJsonStringify(settled)) {
     throw new Error(
       `transaction node "${node.id}" durable checkpoint does not carry the settlement `
@@ -189,7 +192,12 @@ export async function executeTransaction(walk: Walk, node: Extract<RuntimeFlowNo
     ));
   }
   const transactionScope = scopeFor(node.dependsOn);
-  verifyTransaction(walk, node, transactionScope);
+  try {
+    verifyTransaction(walk, node, transactionScope);
+  } catch (error) {
+    if (!isUnreadableSave(error)) throw error;
+    return transactionFailure(walk, node, error);
+  }
   let previewBinding: DryRunBinding | undefined;
   if (envelope.dryRun) {
     try {

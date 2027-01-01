@@ -4,6 +4,7 @@ import assert from "node:assert/strict";
 import type { z } from "zod";
 import { readdirSync } from "node:fs";
 import { join } from "node:path";
+import { workerExecArgv } from "../../src/backend/app/host/backend-entry.js";
 import { WORKFLOW_MODULES, workflowQueueCapabilities } from "../../src/backend/app/registries/workflow-registry.js";
 import { artifactReferencesIn } from "../../src/backend/storage/sqlite/artifact-references.js";
 import { COPY_HISTORY_SEED_BUILD, type CopyHistorySeed } from "../../src/backend/storage/sqlite/isolated-history-store.js";
@@ -186,7 +187,8 @@ type SeededStoreBuild = Readonly<{ checkout?: string; checkpoint?: boolean; logP
 export function seededStoreBuilderArgs(directory: string, size: SeededStoreSize, build: SeededStoreBuild = {}): string[] {
   const builder = build.checkout === undefined ? import.meta.filename : join(build.checkout, "scripts", "bench", "seeded-store.ts");
   const flags = build.logPush === true ? [LOG_PUSH_FLAG] : build.checkpoint === true ? [CHECKPOINT_OCR_FLAG] : [];
-  return ["--import", "tsx", builder, directory, JSON.stringify(size), ...flags];
+  const loader = build.checkout === undefined ? workerExecArgv() : ["--import", "tsx"];
+  return [...loader, builder, directory, JSON.stringify(size), ...flags];
 }
 
 export async function withSeededStore<T>(input: z.input<typeof SeededStoreSizeSchema>,

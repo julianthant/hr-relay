@@ -1,5 +1,5 @@
 import { DashboardClientError } from "../../../../src/dashboard/client/errors.js";
-import { DAILY_RECORDS_FUTURE, DailyRecordsWireSchema, type DailyRecordsQuery } from "../../../../src/models/dashboard/daily-records.js";
+import { DailyRecordsWireSchema, type DailyRecordsQuery } from "../../../../src/models/dashboard/daily-records.js";
 import { WorkflowIdSchema } from "../../../../src/rules/identity/ids.js";
 
 export const RECORD_WORKFLOW = WorkflowIdSchema.parse("person-lookup");
@@ -9,9 +9,10 @@ export const RECORD_TOTALS = { records: 101, distinctPeople: 2, identified: 97, 
 const EMPTY_TOTALS = { records: 0, distinctPeople: 0, identified: 0, unidentified: 0, restricted: 0, olderFormat: 0, notVerified: 0 };
 const COVERED = { firstDay: "2026-12-01", lastDay: "2026-12-21" };
 
-export const RECORDS_FUTURE = new DashboardClientError({
-  kind: "http", code: "SECTION_UNAVAILABLE", status: 409, message: DAILY_RECORDS_FUTURE,
+export const futureRecords = (day: string) => new DashboardClientError({
+  kind: "http", code: "SECTION_UNAVAILABLE", status: 409, message: `Daily records are available through ${day}`,
 });
+export const RECORDS_FUTURE = futureRecords("2026-12-21");
 export const RECORDS_STALE = new DashboardClientError({
   kind: "http", code: "DASHBOARD_SNAPSHOT_OVERTAKEN", status: 503, message: "The dashboard selection changed.", retryable: true,
 });
@@ -34,7 +35,7 @@ function recordRow(query: DailyRecordsQuery, number: number) {
     ...(number === 97 ? { unavailableReason: "older-evidence-format" } : {}),
     ...(number === 98 ? { unavailableReason: "identity-not-verified" } : {}),
     ...(number === 99 ? { identityRestricted: true } : {}),
-    job: number >= 97 ? null : { kind: number === 1 ? "employment-record-number" : "position-number", number: number === 1 ? "02" : "001234" },
+    job: null,
     document: number >= 97 ? null : "Emergency Contact · page 1", outcome: query.outcome ?? "completed",
     ...(number === 0 ? { retryOfRunId: "00000000-0000-4000-8000-000000000013" } : {}),
     action: number === 0 ? { system: "ucpath", completion: "save-verify", at: "2026-12-21T07:30:00.000Z" } : null,
@@ -44,7 +45,7 @@ function recordRow(query: DailyRecordsQuery, number: number) {
 }
 
 export function dailyRecordsFixture(query: DailyRecordsQuery, population: "records" | "empty" | "no-match" = "records") {
-  const { month, offset = 0, selectionDigest: _digest, ...selection } = query;
+  const { month, offset = 0, selectionDigest: _digest, search: _search, ...selection } = query;
   const totals = population !== "records" ? EMPTY_TOTALS
     : query.outcome === "failed" ? { ...EMPTY_TOTALS, records: 1, distinctPeople: 1, identified: 1 } : RECORD_TOTALS;
   const workflows = [{ workflowId: RECORD_WORKFLOW, label: "Person Lookup",
@@ -65,7 +66,6 @@ export function longNameRecordsFixture(query: DailyRecordsQuery) {
   const rows = Array.from({ length: 3 }, (_, index) => ({
     ...recordRow(query, index), attempt: 2,
     person: { key: String(index).repeat(64), label: index === 2 ? UNBROKEN_RECORD_NAME : LONG_RECORD_NAME },
-    job: { kind: "employment-record-number", number: `100000000000000${index}` },
   }));
   return DailyRecordsWireSchema.parse({
     ...dailyRecordsFixture(query), rows, offset: 0, nextOffset: null,

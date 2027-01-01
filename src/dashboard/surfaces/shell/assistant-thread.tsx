@@ -28,6 +28,9 @@ type FileTileProps = {
   disabled?: boolean | undefined; onRetry?: (() => void) | undefined; onRemove?: () => void;
 };
 
+const stop = (event: React.SyntheticEvent) => event.stopPropagation();
+const OWN_LABEL = { onPointerMove: stop, onFocus: stop };
+
 export function FileTile({ name, preview, reading = false, problem, note, disabled, onRetry, onRemove }: FileTileProps) {
   const picture = isPicture(name) && problem === undefined && (reading || preview?.thumbnail !== undefined);
   const [start, end] = nameParts(name);
@@ -38,8 +41,9 @@ export function FileTile({ name, preview, reading = false, problem, note, disabl
       <TileNote problem={problem} reading={reading} detail={preview?.detail} />
       {note && <span className="sr-only">{note}</span>}
     </span>
-    {onRetry && <Tooltip content="Retry"><button className="hub-icon" type="button" aria-label={`Retry ${name}`} onClick={onRetry}><RotateCw aria-hidden /></button></Tooltip>}
-    {onRemove && <button className="hub-file-remove" type="button" aria-label={`Remove attachment ${name}`} disabled={disabled} onClick={onRemove}><X aria-hidden /></button>}
+    {onRetry && <Tooltip content="Retry"><button {...OWN_LABEL} className="hub-icon" type="button" aria-label={`Retry ${name}`} onClick={onRetry}><RotateCw aria-hidden /></button></Tooltip>}
+    {onRemove && <Tooltip content="Remove">
+      <button {...OWN_LABEL} className="hub-file-remove" type="button" aria-label={`Remove attachment ${name}`} disabled={disabled} onClick={onRemove}><X aria-hidden /></button></Tooltip>}
   </li></Tooltip>;
 }
 
@@ -58,17 +62,18 @@ function QueueAction({ label, icon: Icon, message, disabled, onClick }: { label:
 
 type QueuedItem = AssistantTurnQueue["items"][number];
 
-export function QueueCard({ items, disabled, onEdit, onSteer, onRemove }: {
-  items: readonly QueuedItem[]; disabled: boolean; onEdit: (item: QueuedItem) => void; onSteer?: (item: QueuedItem) => void; onRemove: (item: QueuedItem) => void;
+export function QueueCard({ items, disabled, onEdit, onSteer, onRemove, steering }: {
+  items: readonly QueuedItem[]; disabled: boolean; steering?: string | undefined;
+  onEdit: (item: QueuedItem) => void; onSteer?: (item: QueuedItem) => void; onRemove: (item: QueuedItem) => void;
 }) {
   const id = useId();
   if (items.length === 0) return null;
   return <ul className="hub-queue" data-assistant-queued="" aria-label="Queued messages">{items.map(item => {
     const row = { message: `${id}-${item.messageId}`, disabled };
     return <li key={item.messageId}>
-      <Tooltip content={<span className="line-clamp-12">{item.message}</span>} whenCut variant="wrap"><span id={row.message}>{item.message}</span></Tooltip>
+      <Tooltip content={item.message} whenCut variant="wrap"><span id={row.message}>{item.message}</span></Tooltip>
       <QueueAction {...row} label="Edit" icon={Pencil} onClick={() => onEdit(item)} />
-      {onSteer && <QueueAction {...row} label="Steer" icon={CornerDownRight} onClick={() => onSteer(item)} />}
+      {onSteer && <QueueAction {...row} label="Steer" disabled={disabled || steering === item.messageId} icon={CornerDownRight} onClick={() => onSteer(item)} />}
       <QueueAction {...row} label="Remove" icon={Trash2} onClick={() => onRemove(item)} />
     </li>;
   })}</ul>;

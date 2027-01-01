@@ -6,13 +6,13 @@ import { DashboardClientProvider } from "../../../../src/dashboard/state/client-
 import { createServedClock, ServedClockContext, type ServedClock } from "../../../../src/dashboard/state/served-clock.js";
 import { DailyRecords } from "../../../../src/dashboard/surfaces/spreadsheets/design/daily-records.js";
 import type { DailyRecordsQuery } from "../../../../src/models/dashboard/daily-records.js";
-import { dailyRecordsFixture, RECORDS_FUTURE } from "../../fixtures/dashboard/daily-records-fixture.js";
+import { dailyRecordsFixture, futureRecords } from "../../fixtures/dashboard/daily-records-fixture.js";
 import { sheetsStoryServer } from "../../fixtures/dashboard/spreadsheets-story-fixtures.js";
 import { chooseRecordDates } from "./records-dates.js";
 
 export const recordDateValue = (host: HTMLElement, field: "from" | "to") => host.querySelector<HTMLInputElement>(`input[name="${field}"]`)?.value;
 
-export const datesStatus = (host: HTMLElement) => host.querySelector('.records-choices > [role="status"]:not(.sr-only)')?.textContent;
+export const datesStatus = (host: HTMLElement) => host.querySelector('[data-records-line] > [role="status"]:not(.sr-only)')?.textContent;
 
 export const alertText = (host: HTMLElement) => host.querySelector('[role="alert"]')?.textContent;
 
@@ -29,7 +29,7 @@ export function stubRecordsDom(scrolled: (label: string | null, options?: boolea
 }
 
 type ServerDayPage = {
-  host: HTMLElement; reads: () => string[]; server: (day: string, broken?: boolean) => void; press: () => Promise<void>; midnight: (day: string) => Promise<void>;
+  host: HTMLElement; reads: () => string[]; server: (day: string, broken?: boolean) => void; press: () => Promise<void>; hold: () => () => Promise<void>; midnight: (day: string) => Promise<void>;
 };
 
 function movableClock(instant: string) {
@@ -61,8 +61,10 @@ export async function withServerDay(clockDay: string, firstServerDay: string, ru
   const { client } = sheetsStoryServer();
   let serverDay = firstServerDay;
   let failing = false;
+  let answered = Promise.resolve();
   const dailyRecords = vi.fn(async (query: DailyRecordsQuery) => {
-    if (query.to > serverDay) throw RECORDS_FUTURE;
+    await answered;
+    if (query.to > serverDay) throw futureRecords(serverDay);
     if (failing && query.to === serverDay) throw new Error("read failed");
     const fixture = dailyRecordsFixture(query);
     return { ...fixture, coverage: { ...fixture.coverage, firstDay: "2026-12-01" }, today: serverDay };
@@ -81,6 +83,11 @@ export async function withServerDay(clockDay: string, firstServerDay: string, ru
         failing = broken;
       },
       press: () => chooseRecordDates(host, "Today"),
+      hold: () => {
+        const { promise, resolve } = Promise.withResolvers<void>();
+        answered = promise;
+        return () => act(async () => resolve());
+      },
       midnight: day => act(async () => move(`${day}T08:00:01Z`)),
     });
   } finally {

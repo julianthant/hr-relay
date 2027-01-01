@@ -30,7 +30,7 @@ export function ChoicePicker({ label, value, options, onChange, disabled, hideLa
       <DropdownMenuTrigger asChild><Button id={id} disabled={disabled} aria-label={selected === undefined ? label : `${selected.label} ${label}`} className="ds-menu-trigger w-full justify-between">
         <span className="min-w-0 flex-1 truncate text-left">{selected?.label ?? "Choose an answer"}</span><ChevronDown aria-hidden data-icon="inline-end" className={cn(dsIcon.md, "shrink-0")} />
       </Button></DropdownMenuTrigger>
-      <DropdownMenuContent aria-label={label} className="w-[var(--anchor-width)]">
+      <DropdownMenuContent aria-label={label} className={hideLabel ? "min-w-[var(--anchor-width)]" : "w-[var(--anchor-width)]"}>
         <DropdownMenuGroup><DropdownMenuRadioGroup value={value ?? ""} onValueChange={next => { onChange(next); setOpen(false); }}>
           {options.map(option => <DropdownMenuRadioItem key={option.value} value={option.value} aria-label={option.label} aria-description={option.description}>
             <ChoiceOptionText label={option.label} description={option.description} />
@@ -41,8 +41,8 @@ export function ChoicePicker({ label, value, options, onChange, disabled, hideLa
   </div>;
 }
 
-export function SegmentedChoice<T extends string>({ label, value, options, onChange, hideLabel = false, disabled = false }: {
-  label: string; value: T; options: readonly { value: T; label: string }[]; onChange: (value: T) => void; hideLabel?: boolean; disabled?: boolean;
+export function SegmentedChoice<T extends string>({ label, value, options, onChange, hideLabel = false, disabled = false, busy }: {
+  label: string; value: T; options: readonly { value: T; label: string }[]; onChange: (value: T) => void; hideLabel?: boolean; disabled?: boolean; busy?: boolean;
 }) {
   const name = useId();
   const list = useRef<HTMLDivElement>(null);
@@ -52,7 +52,7 @@ export function SegmentedChoice<T extends string>({ label, value, options, onCha
     <div ref={list} className="ds-segment relative inline-flex h-7 items-center gap-[2px] rounded-[10px] p-[2px]">
       <span ref={thumb} aria-hidden="true" className="ds-segment-thumb" />
       {options.map(option => <label key={option.value} data-segment data-state={option.value === value ? "active" : "inactive"} className="relative h-full cursor-pointer">
-        <input type="radio" name={`${label}-${name}`} value={option.value} checked={option.value === value} onChange={() => onChange(option.value)} className="peer sr-only" />
+        <input type="radio" aria-busy={busy} name={`${label}-${name}`} value={option.value} checked={option.value === value} onChange={() => onChange(option.value)} className="peer sr-only" />
         <span className="flex h-full items-center whitespace-nowrap rounded-[8px] px-[10px] text-[13px] leading-none text-[color:var(--ds-segment-fg)] transition-colors duration-[140ms] ease-out hover:text-[color:var(--ds-fg)] peer-checked:text-[color:var(--ds-fg)] peer-focus-visible:outline-2 peer-focus-visible:outline-[color:var(--ds-accent)] motion-reduce:transition-none">{option.label}</span>
       </label>)}
     </div>

@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
-import { afterAll, afterEach, it } from "vitest";
+import { afterAll, afterEach, it, vi } from "vitest";
 import { z } from "zod";
 import { CanonicalListRunsRequestSchema } from "../../../../src/backend/storage/sqlite/run-store-contracts.js";
 import { createAssistantM1Service } from "../../../../src/backend/assistant/service.js";
@@ -48,6 +48,7 @@ afterEach(async () => { for (const w of worlds.splice(0)) await w.dispose(); });
 
 const { descriptor: subjectDescriptor, searchingCheckpoint, RESOLVED } = createSubjectTitleTestWorld();
 const CANARIES = {
+  queueFact: "Canary Queue department",
   subject: RESOLVED.selected.name, eid: RESOLVED.selected.emplId, actor: "canary-actor-operator", runTitle: "Canary run title",
   notificationTitle: "Canary notification title", notificationSummary: "Canary notification summary",
   workbook: "Canary Roster Workbook", worksheet: "Canary Worksheet", cell: "Canary cell value", typeName: "Canary Workbook Type",
@@ -101,7 +102,7 @@ async function seededOwners() {
       authorityGeneration: database.getMeta().authorityGeneration, searchRuns: input => database.authority.runs.search(input) })) } });
   const lifecycle = new RunRecordService({ database, clock, ids: { uuid: randomUUID }, publishQueued: () => undefined });
   const runDetail = createRunDetailTestWorld().depsOf(w);
-  const notifications = composeNotificationRoutes({ database, clock, lifecycle, descriptors: { resolve: () => subjectDescriptor }, assertCurrent() {},
+  const notifications = composeNotificationRoutes({ database, clock, lifecycle, descriptors: { resolve: () => subjectDescriptor },
     notificationObserver: { status: () => { throw new Error("observer unused by the snapshot"); } } as never,
     notificationTarget: createNotificationTargetQuery({ get: database.authority.notifications.get, read: id => lifecycle.read(id), failure: database.authority.failures.get,
       command: commandId => database.authority.commands.readForNotice(commandId), bulk: () => undefined, descriptors: { resolve: id => DESCRIPTORS.find(descriptor => descriptor.id === id) } }) });
@@ -115,6 +116,12 @@ async function seededOwners() {
 
 it("keeps every seeded personal value out of the provider requests across all production read tools", async () => {
   const owners = await seededOwners();
+  owners.w.authority.put(owners.run);
+  const surface = owners.w.projection.queueSurface(owners.run.envelope.runId);
+  assert.ok(surface);
+  const queue = vi.spyOn(owners.w.projection, "queueSurface").mockReturnValue({
+    ...surface, facts: { state: "present", value: [{ label: "Department", value: CANARIES.queueFact }] },
+  });
   const f = await chatGptFixture(undefined, profiles.create);
   try {
     await f.connected();
@@ -157,6 +164,9 @@ it("keeps every seeded personal value out of the provider requests across all pr
     const library = await service.respond({ conversationId, expectedRevision: envelope.receipt.revision, messageId: randomUUID(), message: "What is in the Spreadsheets library?" }, new AbortController().signal);
     assert.equal(library.kind === "result" ? library.result.state : library.kind, "answered");
     assert.equal(bodies.length, 11);
+    assert.ok(queue.mock.calls.some(([id]) => id === owners.run.envelope.runId));
+    assert.equal(JSON.stringify(outputs).includes(CANARIES.queueFact), false);
+    assert.equal(JSON.stringify(envelope).includes(CANARIES.queueFact), false);
     for (const [index, body] of bodies.entries()) for (const [name, value] of Object.entries(CANARIES)) assert.equal(body.includes(value), false, `request ${String(index + 1)} carried ${name}`);
     for (const value of [owners.run.envelope.runId, owners.run.envelope.traceId]) assert.ok(bodies.every(body => !body.includes(value)));
     const [runs, people, read, logs, notifications, settings, sheets, opened, types] = outputs;

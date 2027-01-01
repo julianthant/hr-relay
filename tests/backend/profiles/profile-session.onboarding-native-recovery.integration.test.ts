@@ -344,7 +344,6 @@ it("limits finished publishing to value-free metadata and refuses key provisioni
   const signingRequest = { credentialId, requestId: randomUUID(), rpId: "duosecurity.com" as const, origin: scope.origin, challenge: "AQID" };
   assert.throws(() => store.readForScope(scope), refused);
   assert.throws(() => store.provision(credentialId, scope), refused);
-  assert.throws(() => store.reserveForAttempt(credentialId, randomUUID(), scope), refused);
   await assert.rejects(store.signForScope(signingRequest, scope), refused);
   await assert.rejects(store.sign({ ...signingRequest, requestId: randomUUID() }), refused);
   assert.throws(() => store.confirm(credentialId, scope), refused);

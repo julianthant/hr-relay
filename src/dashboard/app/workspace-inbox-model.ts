@@ -1,8 +1,8 @@
 import { useDashboardReadOnlyReason } from "../state/client-context-model.js";
-import { useState } from "react";
+import { useMemo, useState } from "react";
 import type { FrontendBootstrapWire } from "../../models/dashboard/bootstrap.js";
 import { inboxMessage, useInboxWiring, type InboxWiring } from "../state/inbox-wiring-adapter.js";
-import { withCommandNotices, type NotificationItem } from "../surfaces/notifications/notifications-view-model.js";
+import { listedItems, withCommandNotices, type NotificationItem } from "../surfaces/notifications/notifications-view-model.js";
 import { bulkResultNotice } from "../surfaces/queue/queue-toolbar-model.js";
 import { commandResultDetail, commandResultTitle, type CommandResultFeedEntry } from "../surfaces/shared/actions/actions-model.js";
 import { recoveryDetail, recoveryTitle, type CommandRecoveryEntry } from "../surfaces/shared/actions/command-recovery-model.js";
@@ -38,37 +38,39 @@ function useLocalNotices(inbox: InboxWiring, recovery: readonly CommandRecoveryE
   const writable = useDashboardReadOnlyReason() === undefined;
   const [read, setRead] = useState<ReadonlySet<string>>(() => new Set());
   const [cleared, setCleared] = useState<ReadonlySet<string>>(() => new Set());
-  const notices = localNotices(recovery, commandResults, bulk).filter(notice => !cleared.has(notice.id));
-  const ids = new Set(notices.map(notice => notice.id));
-  return { ...inbox,
-    state: withCommandNotices(inbox.state, notices.map(notice => read.has(notice.id) ? { ...notice, read: true } : notice)),
-    open: (item, navigation) => {
-      if (!ids.has(item.id)) inbox.open(item, navigation);
-      else if (item.destination.kind === "none") navigation.refused(inboxMessage("NOTIFICATION_TARGET_UNAVAILABLE"));
-      else navigation.navigate(item.destination, () => {
-        navigation.opened();
-        if (writable) setRead(previous => withId(previous, item.id));
-      }, navigation.refused, navigation);
-    },
-    canAct: id => ids.has(id) || inbox.canAct(id),
-    canClear: id => writable && (ids.has(id) || inbox.canClear(id)),
-    readAll: async () => {
-      if (!writable) return;
-      setRead(previous => withId(previous, ...ids));
-      await inbox.readAll();
-    },
-    clear: async (...chosen) => {
-      if (!writable || notices.some(notice => notice.standing === true && chosen.includes(notice.id))) return false;
-      setCleared(previous => withId(previous, ...chosen.filter(id => ids.has(id))));
-      const served = chosen.filter(id => !ids.has(id));
-      return served.length === 0 || inbox.clear(...served);
-    },
-    clearAll: async show => {
-      if (!writable) return;
-      const local = notices.filter(notice => notice.standing !== true && (show === "all" || !(notice.read || read.has(notice.id)))).map(notice => notice.id);
-      setCleared(previous => withId(previous, ...local));
-      return inbox.clearAll(show);
-    } };
+  return useMemo<InboxWiring>(() => {
+    const notices = localNotices(recovery, commandResults, bulk).filter(notice => !cleared.has(notice.id));
+    const ids = new Set(notices.map(notice => notice.id));
+    return { ...inbox,
+      state: withCommandNotices(inbox.state, notices.map(notice => read.has(notice.id) ? { ...notice, read: true } : notice)),
+      open: (item, navigation) => {
+        if (!ids.has(item.id)) inbox.open(item, navigation);
+        else if (item.destination.kind === "none") navigation.refused(inboxMessage("NOTIFICATION_TARGET_UNAVAILABLE"));
+        else navigation.navigate(item.destination, () => {
+          navigation.opened();
+          if (writable) setRead(previous => withId(previous, item.id));
+        }, navigation.refused, navigation);
+      },
+      canAct: id => ids.has(id) || inbox.canAct(id),
+      canClear: id => writable && (ids.has(id) || inbox.canClear(id)),
+      readAll: async () => {
+        if (!writable) return;
+        setRead(previous => withId(previous, ...ids));
+        await inbox.readAll();
+      },
+      clear: async (...chosen) => {
+        if (!writable || notices.some(notice => notice.standing === true && chosen.includes(notice.id))) return false;
+        setCleared(previous => withId(previous, ...chosen.filter(id => ids.has(id))));
+        const served = chosen.filter(id => !ids.has(id));
+        return served.length === 0 || inbox.clear(...served);
+      },
+      clearAll: async show => {
+        if (!writable) return;
+        const local = notices.filter(notice => notice.standing !== true && (show === "all" || !(notice.read || read.has(notice.id)))).map(notice => notice.id);
+        setCleared(previous => withId(previous, ...local));
+        return inbox.clearAll(show);
+      } };
+  }, [inbox, recovery, commandResults, bulk, writable, read, cleared]);
 }
 
 export function useWorkspaceInbox(input: InboxInput, recovery: readonly CommandRecoveryEntry[], bulk: BulkBatchOutcome | null): InboxWiring {
@@ -82,5 +84,5 @@ export function useWorkspaceInbox(input: InboxInput, recovery: readonly CommandR
 }
 
 export function priorityUnread({ state }: InboxWiring): number {
-  return state.state === "ready" ? state.items.filter(item => !item.read && item.priority === true).length : 0;
+  return listedItems(state).filter(item => !item.read && item.priority === true).length;
 }

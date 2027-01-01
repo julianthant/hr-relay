@@ -34,7 +34,7 @@ function seedScenario(content: Content) {
 
 export const seedScenarios = Object.freeze({
   empty: seedScenario({}),
-  everyday: seedScenario({ history: everydayHistory, populate: (database, seed) => seedDemoContent(database.authority, seed), afterHistory: seedLiveNotifications }),
+  everyday: seedScenario({ history: everydayHistory, populate: seedDemoContent, afterHistory: seedLiveNotifications }),
   "needs-you": seedScenario({ history: needsYouHistory, populate: seedStorageNotice, afterHistory: (database, seed) => seedLiveNotifications(database, seed, ["run-failed", "write-parked"]) }),
   "signed-out": seedScenario({ signedOut: true }),
 } satisfies Record<SeedScenario, unknown>);
@@ -60,16 +60,21 @@ function seedLiveNotifications(database: Parameters<Populate>[0], { now, profile
   } };
   const inbox = createNotificationInbox({ authority: database, actorId: LOCAL_OPERATOR_ACTOR_ID, runReader,
     ids: systemIdFactory, clock: capturedInstantClock(now.toISOString()) });
-  const record = (event: NotificationTriggerEvent) => { if (kinds.includes(event.kind)) inbox.record(event); };
+  const events: NotificationTriggerEvent[] = [];
   const today = runs.filter(row => "live" in row);
   const ref = (row: (typeof runs)[number]) => ({ runId: row.run.envelope.runId, workflowId: row.run.envelope.workflow });
   const waiting = today.find(row => row.run.lifecycle.state === "parked-gate");
-  if (waiting?.run.lifecycle.state === "parked-gate") record({ kind: "gate-opened", ...ref(waiting), gateId: waiting.run.lifecycle.gateId });
+  if (waiting?.run.lifecycle.state === "parked-gate") events.push({ kind: "gate-opened", ...ref(waiting), gateId: waiting.run.lifecycle.gateId });
   const failed = today.find(row => row.failure !== undefined);
-  if (failed?.failure !== undefined) record({ kind: "run-failed", ...ref(failed), failureId: failed.failure.failureId,
+  if (failed?.failure !== undefined) events.push({ kind: "run-failed", ...ref(failed), failureId: failed.failure.failureId,
     failureFingerprint: failed.failure.fingerprint, code: failed.failure.code });
   const parked = runs.find(row => row.write !== undefined);
-  if (parked?.write !== undefined) record({ kind: "write-parked", ...ref(parked), writeIntentId: parked.write.intent.writeIntentId });
+  if (parked?.write !== undefined) events.push({ kind: "write-parked", ...ref(parked), writeIntentId: parked.write.intent.writeIntentId });
+  database.withAuthorityTransaction(() => {
+    for (const event of events) {
+      if (kinds.includes(event.kind)) inbox.record(event);
+    }
+  });
 }
 
 function seedStorageNotice(database: Parameters<Populate>[0], { now }: { now: Date }): void {

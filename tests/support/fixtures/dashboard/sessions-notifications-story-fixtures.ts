@@ -1,3 +1,4 @@
+import { ERROR_CATALOG } from "../../../../src/models/failures/error-catalog.js";
 import { RunIdSchema } from "../../../../src/rules/identity/ids.js";
 import type { SessionBrowserState, SessionNode, SessionWorker, SessionWorkerState } from "../../../../src/dashboard/surfaces/sessions/sessions-view-model.js";
 import type { SessionPreviewOperation } from "../../../../src/dashboard/surfaces/sessions/session-preview-contract.js";
@@ -42,7 +43,7 @@ const request = { id: "operation-1", target: SESSION_WORKER_BY_STATE.running.id,
 export const SESSION_OPERATION_BY_STATE: Readonly<Record<SessionPreviewOperation["state"], SessionPreviewOperation>> = {
   pending: { request, state: "pending", message: "Pausing the worker…" },
   confirmed: { request, state: "confirmed", message: "Worker paused." },
-  refused: { request, state: "refused", message: "Worker control was refused. No change was applied." },
+  refused: { request, state: "refused", code: "COMMAND_REFUSED", message: ERROR_CATALOG.COMMAND_REFUSED.text },
 };
 
 const at = "2026-08-26T21:00:00.000Z";
@@ -55,7 +56,8 @@ export const NOTICE_BY_TONE: Readonly<Record<NotificationItem["tone"], Notificat
     destination: { kind: "run", runId: run(4), day: "2026-08-26" } },
   warning: { ...NOTICE_BASE, id: "tone-warning", kind: "run", priority: true, title: "Run waiting for you", subject: "Morrow, Bea", workflow: "Person Lookup", detail: "Waiting on identity review.", tone: "warning", action: "Review run",
     destination: { kind: "run", runId: run(5), day: "2026-08-26" } },
-  positive: { ...NOTICE_BASE, id: "tone-positive", kind: "run", title: "Run completed", subject: "EID 10101010", workflow: "Person Lookup", detail: "Completed successfully.", tone: "positive", read: true, action: "Open log",
+  positive: { ...NOTICE_BASE, id: "tone-positive", kind: "run", event: { kind: "verified-done", text: "Done" }, title: "Verified completion",
+    subject: "EID 10101010", workflow: "Person Lookup", detail: "Completed successfully.", tone: "positive", read: true, action: "Open log",
     destination: { kind: "run", runId: run(3), day: "2026-08-26" } },
   info: { ...NOTICE_BASE, id: "tone-info", kind: "storage", title: "Relay repaired a saved file", detail: "Nothing needs your attention.", tone: "info" },
 };

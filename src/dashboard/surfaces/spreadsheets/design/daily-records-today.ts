@@ -8,16 +8,7 @@ type TodayInput = {
 };
 type Pressed = { day: string; answered: boolean };
 
-const dayBefore = (day: string) => new Date(Date.parse(`${day}T00:00:00Z`) - 86_400_000).toISOString().slice(0, 10);
 const later = (clockDay: string, servedDay = clockDay) => servedDay > clockDay ? servedDay : clockDay;
-
-function serverDay({ day, answered }: Pressed, snapshot: Snapshot, served: DailyRecordsWire | undefined) {
-  if (snapshot.failure) {
-    if (snapshot.failure.kind !== "future") return undefined;
-    return served && served.today < day ? served.today : dayBefore(day);
-  }
-  return answered ? snapshot.value?.today : undefined;
-}
 
 export function useRecordsToday({ clockDay, served, opened, query, select }: TodayInput) {
   const [preferred, setPreferred] = useState<{ clockDay: string; day: string }>();
@@ -27,7 +18,7 @@ export function useRecordsToday({ clockDay, served, opened, query, select }: Tod
     const asked = pressed.current;
     pressed.current = undefined;
     if (!asked || query.from !== asked.day || query.to !== asked.day) return;
-    const day = serverDay(asked, snapshot, served);
+    const day = snapshot.failure?.kind === "future" ? snapshot.failure.today : asked.answered ? snapshot.value?.today : undefined;
     if (day === undefined || day === asked.day) return;
     setPreferred({ clockDay, day });
     select(day);

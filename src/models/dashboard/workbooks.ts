@@ -15,7 +15,7 @@ export {
   encodeWorkbookCellValue, encodeEditableWorkbook, decodeEditableWorkbook, encodeSavedWorkbook,
   decodeSavedWorkbook, WorkbookSummarySchema, type WorkbookSummary, WorkbookListWireSchema,
   WorkbookCreateRequestSchema, WorkbookImportRequestSchema, WorkbookImportResultSchema, WorkbookSaveRequestSchema,
-  WorkbookCopyMappingRequestSchema, IntakeCommandResultWireSchema, type IntakeCommandResultWire,
+  WorkbookCopyMappingRequestSchema,
 } from "./editable-workbook.js";
 
 export {

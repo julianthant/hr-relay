@@ -125,8 +125,11 @@ function rowsForRun(database: Database, run: RunRecord, day: string, context: Se
     const unresolved = dailyOcrRows(database, run, children, { day, keyOf, records, present });
     if (unresolved.length > 0 || children.some(child => isDailyRecordsBatchMember(child, run, records.edges))) return unresolved;
   }
+  const unresolvedSave = run.lifecycle.state === "terminal" && run.lifecycle.outcome === "cancelled"
+    && database.authority.writeIntents.listByRun(runId).some(intent => intent.status === "parked" || intent.status === "attempting");
   return dailyRecordRows(run, { workflow, day, keyOf, records, ...readRunActivityEvidence(database, run),
     checkpoints: database.authority.runCheckpoints, verifiedIdentity: eid => verifiedRelatedIdentity(database, run, context, eid),
+    unresolvedSave,
   });
 }
 

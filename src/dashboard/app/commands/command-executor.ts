@@ -5,11 +5,14 @@ import { deepFreeze } from "../../../rules/validation/immutability.js";
 import { checkedBulkCommandResult,checkedCommandResult,type SharedCommands } from "../../client/commands/shared-commands.js";
 import { AttemptReservations,draftAttempt,enter,retainedAttempt,sameAuthority,sameScope,type Attempt } from "./command-attempt.js";
 import { commandsOf,lockKey } from "./command-lock.js";
-import { attemptTransition,bulkOutcome,checkedAppliedObservation,commandAttemptView,retainedAppliedIntakeReply,uncertainOutcome } from "./command-outcome.js";
+import { attemptTransition,bulkOutcome,commandAttemptView,uncertainOutcome } from "./command-outcome.js";
 import { commandFeedback,refusalFeedback,staleWorkerRefusal,unlandedOutcome } from "./command-reply.js";
 import { beforeEffectRefusal } from "./command-result.js";
+import type { EditableSettingsWire } from "../../../models/dashboard/settings-editor.js";
+import { protectedResolution } from "./protected-settings-owner.js";
 
 export interface CommandExecutionScope {
+  readonly settingsOwner?: Readonly<{ profileId: string; epoch: number; descriptorHash: string }> | undefined;
   readonly actorId: string;
   readonly client: SharedCommands;
   readonly authority: object;
@@ -59,7 +62,6 @@ export class CommandExecutor {
   private readonly reservations = new AttemptReservations();
 
   constructor(private readonly currentScope: () => CommandExecutionScope | undefined) {}
-
   isCurrentAuthority(scope: CommandExecutionScope): boolean {
     return sameAuthority(this.currentScope(), scope);
   }
@@ -90,16 +92,16 @@ export class CommandExecutor {
 
   async check(commandId: string, options: CheckOptions): Promise<CommandOutcome> {
     const attempt = this.attempts.get(commandId);
-    if (attempt === undefined || "targets" in attempt.request) return this.publish(this.refuse(commandId, "attempt-unavailable"), options);
+    if (!attempt || "targets" in attempt.request || attempt.request.type === "apply-protected-settings") return this.publish(this.refuse(commandId, "attempt-unavailable"), options);
     if (!sameScope(this.currentScope(), options.scope) || !sameAuthority(attempt.scope, options.scope)) return this.publish(this.refuse(commandId, "scope-replaced"), options);
     const opened = attemptTransition(attempt.state, { type: "check", retained: commandAttemptView(attempt) });
     if ("refused" in opened) return this.publish(this.refuse(commandId, opened.refused), options);
-    const request = attempt.request, key = lockKey(request), retainedReply = retainedAppliedIntakeReply(request.family, attempt.outcome?.reply);
+    const request = attempt.request, key = lockKey(request);
     if (!this.reservations.holds(key, attempt)) return this.publish(this.refuse(commandId, "attempt-unavailable"), options);
     enter(attempt, opened);
     const release = this.reservations.settling([key]);
-    const outcome = staleWorkerRefusal(request, await this.observe(request, options, retainedReply));
-    const settled = attemptTransition(attempt.state, { type: "reply", via: "check", outcome, retainedReply, family: request.family, scopeCurrent: sameScope(this.currentScope(), options.scope) });
+    const outcome = staleWorkerRefusal(request, await this.observe(request, options));
+    const settled = attemptTransition(attempt.state, { type: "reply", via: "check", outcome, scopeCurrent: sameScope(this.currentScope(), options.scope) });
     enter(attempt, settled);
     release(settled);
     return this.publish(settled.outcome, options);
@@ -110,15 +112,18 @@ export class CommandExecutor {
     if (attempt === undefined) return this.publish(this.refuse(commandId, "attempt-unavailable"), options);
     if (!sameScope(this.currentScope(), options.scope)) return this.publish(this.refuse(commandId, "scope-replaced"), options);
     if (attempt.scope.actorId !== options.scope.actorId) return this.publish(this.refuse(commandId, "actor-mismatch"), options);
-    if (attempt.state === "pending") return this.publish(this.refuse(commandId, "locked"), options);
+    if (attempt.state === "pending" || attempt.request.type === "apply-protected-settings") return this.publish(this.refuse(commandId, "locked"), options);
     return this.send(attempt, options, "replay");
   }
 
-  resolve(commandId: string, landed: boolean, scope: CommandExecutionScope): CommandOutcome | undefined {
+  resolve(commandId: string, landed: boolean, scope: CommandExecutionScope, proof?: EditableSettingsWire): CommandOutcome | undefined {
     const attempt = this.attempts.get(commandId);
-    if (attempt === undefined || "targets" in attempt.request || !RESOLVABLE.has(attempt.request.family) || attempt.request.type === "check-parked-write"
-      || !sameAuthority(attempt.scope, scope)) return undefined;
-    const outcome: CommandOutcome = landed ? { kind: "confirmed", commandId, readback: undefined }
+    if (attempt === undefined || "targets" in attempt.request || !RESOLVABLE.has(attempt.request.family) || attempt.request.type === "check-parked-write") return undefined;
+    if (attempt.request.type === "apply-protected-settings") {
+      if (attempt.outcome?.kind !== "uncertain" || !protectedResolution(attempt, this.currentScope(), scope, { landed, proof })) return undefined;
+    } else if (!sameAuthority(attempt.scope, scope)) return undefined;
+    const receipt = attempt.request.type === "apply-protected-settings" ? attempt.outcome?.reply : undefined;
+    const outcome: CommandOutcome = landed ? { kind: "confirmed", commandId, readback: undefined, ...(receipt && { reply: receipt }) }
       : { kind: "refused", commandId, feedback: commandFeedback("COMMAND_REFUSED") };
     const step = attemptTransition(attempt.state, { type: "resolve", retained: commandAttemptView(attempt), outcome });
     if ("refused" in step) return undefined;
@@ -130,17 +135,15 @@ export class CommandExecutor {
   private refuse(commandId: string, reason: Extract<CommandOutcome, { kind: "refused" }>["reason"]): CommandOutcome {
     return { kind: "refused", commandId, reason, feedback: commandFeedback(reason === "scope-replaced" ? "DASHBOARD_AUTHORITY_REPLACED" : "COMMAND_REFUSED") };
   }
-
-  private async observe(request: DashboardCommandRequest, options: CheckOptions, retainedReply: ReturnType<typeof retainedAppliedIntakeReply>): Promise<CommandOutcome> {
+  private async observe(request: DashboardCommandRequest, options: CheckOptions): Promise<CommandOutcome> {
     const { commandId } = request;
     try {
       const observed = await options.observe(request);
       if (!sameScope(this.currentScope(), options.scope)) return uncertainOutcome(commandId, "scope-replaced");
       if (observed === undefined) return uncertainOutcome(commandId, "readback-unavailable");
-      return await this.settle(request, checkedAppliedObservation(retainedReply, checkedCommandResult(request, observed)), options);
+      return await this.settle(request, checkedCommandResult(request, observed), options);
     } catch (cause) { return uncertainOutcome(commandId, cause); }
   }
-
   private async settle(request: DashboardCommandRequest, reply: CommandResult | BulkRunCommandOutcome, options: CommandExecutionOptions): Promise<CommandOutcome> {
     const { commandId } = request, unlanded = unlandedOutcome(request, reply);
     if (unlanded !== undefined) return unlanded;
@@ -151,7 +154,6 @@ export class CommandExecutor {
       return { kind: "uncertain", commandId, reply, cause: readback, feedback: commandFeedback("COMMAND_READBACK_MISMATCH") };
     } catch (cause) { return uncertainOutcome(commandId, cause, reply); }
   }
-
   private async send(attempt: Attempt, input: CommandExecutionOptions, origin: "execute" | "replay"): Promise<CommandOutcome> {
     const options = { ...input, scope: Object.freeze({ ...input.scope }) };
     const request = attempt.request;
@@ -172,7 +174,6 @@ export class CommandExecutor {
     attempt.outcome = this.publish(settled.outcome, options);
     return attempt.outcome;
   }
-
   private async dispatch(request: RetainedCommandRequest, commands: readonly DashboardCommandRequest[], options: CommandExecutionOptions): Promise<CommandOutcome> {
     const { commandId } = request;
     try {
@@ -189,7 +190,6 @@ export class CommandExecutor {
       return beforeEffectRefusal(cause) ? { kind: "refused", commandId, feedback: commandFeedback("COMMAND_REFUSED"), cause } : uncertainOutcome(commandId, cause);
     }
   }
-
   private publish(outcome: CommandOutcome, options: CommandExecutionOptions): CommandOutcome {
     if (sameScope(this.currentScope(), options.scope)) {
       try { options.publish?.(outcome); }

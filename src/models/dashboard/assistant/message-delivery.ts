@@ -5,7 +5,7 @@ import {
   AssistantAcceptedTurnSchema, AssistantDeliverySchema, AssistantMessageKindSchema,
   AssistantStoredMessageSchema, AssistantTurnQueueSchema,
 } from "./edits.js";
-import { ASSISTANT_START_ROWS_MAX } from "./proposals.js";
+import { ASSISTANT_START_ROWS_MAX, AssistantProposalStepSchema } from "./proposals.js";
 import { FailureCode, ReplyLabelSchema } from "./vocabulary.js";
 import {
   ASSISTANT_MESSAGES_MAX, AssistantMessageRecordSchema, AssistantConversationViewSchema,
@@ -72,7 +72,12 @@ export const AssistantChainProgressSchema = z.strictObject({
     AssistantSessionPartSchema,
   ])).min(1).max(3 + ASSISTANT_START_ROWS_MAX),
 });
-const ProposalMarkPlace = { messageId: z.uuid(), from: z.number().int().nonnegative() };
+const PartIndex = z.number().int().nonnegative();
+const AssistantProposalPlanSchema = z.strictObject({
+  steps: z.array(AssistantProposalStepSchema.extend({ at: PartIndex })).min(1).max(5), ask: z.string().min(1).max(200).optional(),
+});
+export type AssistantProposalPlan = z.infer<typeof AssistantProposalPlanSchema>;
+const ProposalMarkPlace = { messageId: z.uuid(), from: PartIndex, plan: AssistantProposalPlanSchema.optional() };
 export const AssistantProposalMarkSchema = z.discriminatedUnion("state", [
   z.strictObject({ ...ProposalMarkPlace, state: z.enum(["open", "superseded"]) }),
   z.strictObject({ ...ProposalMarkPlace, state: z.literal("answered"), answer: z.strictObject({ messageId: z.uuid(), at: z.iso.datetime() }) }),

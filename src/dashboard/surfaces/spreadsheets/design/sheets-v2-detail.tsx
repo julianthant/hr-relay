@@ -1,8 +1,8 @@
-import { Component, useEffect, useMemo, useState, type MouseEvent, type ReactNode } from 'react';
-import { ArrowLeft, ExternalLink } from 'lucide-react';
-import { PageHeading, Skeleton } from '../../../ds/ui.js';
+import { Component, useMemo, useState, type MouseEvent, type ReactNode } from 'react';
+import { ExternalLink } from 'lucide-react';
+import { Breadcrumb, BreadcrumbItem, BreadcrumbLink, BreadcrumbList, BreadcrumbPage, BreadcrumbSeparator } from '../../../ds/primitives/breadcrumb.js';
+import { PageHeading, Skeleton, Tooltip } from '../../../ds/ui.js';
 import { dsIcon, dsRadius } from '../../../ds/theme/tokens.js';
-import { useToasts } from '../../../ds/primitives/toast-model.js';
 import { LoadingRegion, SkeletonText } from '../../shared/loading/loading.js';
 import type { EditableWorkbook } from '../../../../rules/spreadsheets/workbook-io.js';
 import { useDashboardReadOnlyReason } from '../../../state/client-context-model.js';
@@ -10,14 +10,14 @@ import type { SpreadsheetDraft } from '../../../state/spreadsheet-draft.js';
 import { MappingGrid } from './sheets-v2-grid.js';
 import { sameHeaderWorksheets, spreadsheetHeaderDiagnostics } from '../../../../rules/spreadsheets/column-mapping.js';
 import { cellText } from '../../../../rules/spreadsheets/cell-text.js';
-import { stamp, syncFailureWhy, type Field, type Sheet } from './sheets-v2-model.js';
+import { stamp, type Field, type Sheet } from './sheets-v2-model.js';
 import { datasetOf, mappingOf, matchedCount, type Mapping } from './sheets-v2-dataset-model.js';
 import { TOOLBAR_ROW, TOOLBAR_SEARCH, TOOLBAR_TRACKS } from './sheets-v2-menu.js';
-import { PinButton, SheetChips, SheetMenu, V2Button, type MenuAction } from './sheets-v2-ui.js';
+import { PinButton, SheetChips, SheetMenu, SyncStatus, type MenuAction } from './sheets-v2-ui.js';
 
 type SheetDetailProps = {
   sheet: Sheet; onBack: () => void; onMenu?: (action: MenuAction) => void; children: ReactNode;
-  focusRef: (element: HTMLElement | null) => void; mappingReadOnly: boolean;
+  focusRef: (element: HTMLElement | null) => void; mappingReadOnly: boolean; notice?: ReactNode;
 };
 
 type MappingFocus = { trigger: Element; active: Element };
@@ -32,10 +32,24 @@ function focusedMappingPicker(detail: HTMLElement): MappingFocus | null {
   return trigger ? { trigger, active } : null;
 }
 
-export const LibraryLink = ({ onClick, disabled }: { onClick: (event: MouseEvent<HTMLButtonElement>) => void; disabled?: boolean }) => <nav aria-label="Breadcrumb" className="mb-2">
-  <V2Button look="plain" size="sm" className="-ml-2" disabled={disabled} icon={<ArrowLeft aria-hidden className={dsIcon.sm} />} onClick={onClick}
-    onKeyDown={event => { if (event.key === 'Enter' && event.repeat) event.preventDefault(); }}>Spreadsheets</V2Button>
-</nav>;
+export function LibraryLink({ name, onClick, disabled }: {
+  name: string; onClick: (event: MouseEvent<HTMLButtonElement>) => void; disabled?: boolean;
+}) {
+  return <Breadcrumb className="settings-pane-path mb-3 min-w-0">
+    <BreadcrumbList className="flex-nowrap">
+      <BreadcrumbItem className="shrink-0">
+        <BreadcrumbLink asChild>
+          <button type="button" className="bg-transparent p-0 disabled:pointer-events-none disabled:opacity-45" disabled={disabled} onClick={onClick}
+            onKeyDown={event => { if (event.key === 'Enter' && event.repeat) event.preventDefault(); }}>Spreadsheets</button>
+        </BreadcrumbLink>
+      </BreadcrumbItem>
+      <BreadcrumbSeparator className="shrink-0" />
+      <BreadcrumbItem>
+        <Tooltip content={name} whenCut variant="wrap"><BreadcrumbPage className="truncate">{name}</BreadcrumbPage></Tooltip>
+      </BreadcrumbItem>
+    </BreadcrumbList>
+  </Breadcrumb>;
+}
 
 export class SheetDetail extends Component<SheetDetailProps, object> {
   private detail: HTMLDivElement | null = null;
@@ -60,15 +74,26 @@ export class SheetDetail extends Component<SheetDetailProps, object> {
   }
 
   override render() {
-    const { sheet, onBack, onMenu, children } = this.props;
+    const { sheet, onBack, onMenu, children, notice } = this.props;
+    const metadata = notice ? <span className="min-w-0 flex-1">{notice}</span> : <>
+      {(sheet.workflow || sheet.tags.length > 0) && <><SheetChips sheet={sheet} /><span aria-hidden>·</span></>}
+      {sheet.sharePoint && onMenu
+        ? <a href={sheet.sharePoint} target="_blank" rel="noreferrer" className="inline-flex items-center gap-1 hover:underline">SharePoint<ExternalLink aria-hidden className={dsIcon.sm} /></a>
+        : <span>{sheet.sharePoint ? 'SharePoint' : sheet.run ? 'Run output' : 'Imported'}</span>}
+      <span aria-hidden>·</span><span className="truncate">Updated {stamp(sheet.updatedAt)}</span>
+    </>;
     return <div ref={this.bindDetail} role="group" aria-label={sheet.name} data-sheet={sheet.id} className="min-w-0">
-      <LibraryLink onClick={onBack} />
-      <PageHeading className="mb-[var(--ds-space-page-heading-content)]" title={sheet.name} description={<span className="flex min-w-0 items-center gap-1.5 whitespace-nowrap">
-        {(sheet.workflow || sheet.tags.length > 0) && <><SheetChips sheet={sheet} /><span aria-hidden>·</span></>}
-        {sheet.sharePoint && onMenu
-          ? <a href={sheet.sharePoint} target="_blank" rel="noreferrer" className="inline-flex items-center gap-1 hover:underline">SharePoint<ExternalLink aria-hidden className={dsIcon.sm} /></a>
-          : <span>{sheet.sharePoint ? 'SharePoint' : sheet.run ? 'Run output' : 'Imported'}</span>}
-        <span aria-hidden>·</span><span className="truncate">Updated {stamp(sheet.updatedAt)}</span></span>}
+      <LibraryLink name={sheet.name} onClick={onBack} />
+      <PageHeading className="mb-[var(--ds-space-page-heading-content)]" title={sheet.name} description={
+        <span className="flex min-h-6 min-w-0 items-center gap-1.5 whitespace-nowrap">
+          {sheet.sync && <>
+            <span className="inline-flex shrink-0 has-[[data-sync=failed]]:ps-[var(--ds-space-tight)] has-[[data-sync=failed]]:leading-[var(--ds-lh-body-caption)]">
+              <SyncStatus sheet={sheet} />
+            </span>
+            <span aria-hidden>·</span>
+          </>}
+          {metadata}
+        </span>}
         actions={onMenu && <><PinButton sheet={sheet} onClick={() => onMenu('pin')} /><SheetMenu sheet={sheet} label={sheet.name} onAction={onMenu} /></>} />
       {children}
     </div>;
@@ -81,6 +106,10 @@ function copyControl(document: EditableWorkbook, worksheetId: string, onCopy: (w
 
 const uneditableReason = ({ hasFormulas, unsupportedMetadata }: EditableWorkbook) =>
   hasFormulas || unsupportedMetadata ? 'This spreadsheet contains formulas or formatting Relay cannot edit.' : undefined;
+const uneditableNotice = (document: EditableWorkbook, writable: boolean) => {
+  const reason = uneditableReason(document);
+  return { readOnly: true, reason, remedy: reason && writable ? 'To change columns, import this worksheet as a CSV file.' : undefined };
+};
 
 export function WorkbookGrid({ document, fields, onMap, onCopy, readOnly, repair, previewOnly, mappingUnavailable, draft }: {
   document: EditableWorkbook; fields: readonly Field[]; onMap: (worksheet: string, patch: Mapping) => void; onCopy: (worksheet: string) => void;
@@ -100,28 +129,26 @@ export function WorkbookGrid({ document, fields, onMap, onCopy, readOnly, repair
     };
     const competing = new Map(diagnostics.ambiguities
       .filter(({ column }) => (worksheet.columnBindings?.[column]?.fieldId ?? null) === null)
-      .map(({ column }) => [column, 'Competing field match'] as const));
+      .map(({ column }) => [column, 'Several matches'] as const));
     return { original, competing };
   }, [worksheet]);
   const mapping = mappingOf(worksheet, fields);
   const canMap = !readOnly && intent?.worksheetId === undefined;
   const needsRepair = canMap && repair?.missing.has(worksheet.id);
   const catalogReadFailed = mappingUnavailable?.catalogReadFailed;
-  const notice = previewOnly ? { readOnly: true, reason: uneditableReason(document) } : needsRepair && !catalogReadFailed
-    ? { reason: 'Column mapping has not been set up for this worksheet.', repair: () => repair?.onRepair(worksheet.id) }
+  const notice = previewOnly ? uneditableNotice(document, !readOnly) : needsRepair && !catalogReadFailed
+    ? { repair: () => repair?.onRepair(worksheet.id) }
     : mappingUnavailable && { reason: mappingUnavailable.reason, keepFields: true };
-  return <MappingGrid saved={draft !== undefined} notice={notice} headerReview={headerReview} key={worksheet.id} fields={fields} dataset={dataset} mapping={mapping}
+  return <MappingGrid draft={draft} notice={notice} headerReview={headerReview} key={worksheet.id}
+    fields={fields} dataset={dataset} mapping={mapping}
     onMap={canMap ? patch => onMap(worksheet.id, patch) : undefined}
     copy={readOnly || catalogReadFailed ? undefined : copyControl(document, worksheet.id, onCopy, draft)}
     worksheets={{ items: document.sheets.map(item => ({ name: item.name, matched: matchedCount(fields, item === worksheet ? mapping : mappingOf(item, fields)) })), current: worksheet.name,
       onSelect: name => setTab(document.sheets.find(item => item.name === name)!.id) }} />;
 }
 
-export function SheetDetailGrid({ sheet, draft, ...grid }: { sheet: Sheet; draft: SpreadsheetDraft } & Omit<Parameters<typeof WorkbookGrid>[0], 'document' | 'draft'>) {
-  const { toast } = useToasts();
+export function SheetDetailGrid({ draft, ...grid }: { draft: SpreadsheetDraft } & Omit<Parameters<typeof WorkbookGrid>[0], 'document' | 'draft'>) {
   const readOnlyDashboard = useDashboardReadOnlyReason() !== undefined;
-  const why = syncFailureWhy(sheet), failedAt = sheet.sync?.lastFinishedAt;
-  useEffect(() => { if (why) toast({ tone: 'danger', key: `sheets-sync-${sheet.id}`, title: 'Sync failed', description: why }); }, [why, failedAt, sheet.id, toast]);
   return <WorkbookGrid {...grid} document={draft.document} draft={draft} previewOnly={readOnlyDashboard || uneditableReason(draft.document) !== undefined} />;
 }
 

@@ -65,15 +65,41 @@ function sessionMode(descriptor: AnyWorkflowDescriptor, approvalMode: AssistantA
   return dryRun;
 }
 
-function sessionWorkflow(ports: AssistantSessionPorts, { acceptedTurn, request, approvalMode, fullAccessHeld }: SessionStart) {
+function sessionWorkflow(ports: AssistantSessionPorts, { acceptedTurn, request, approvalMode }: SessionStart) {
   const turn = AssistantAcceptedTurnSchema.parse(acceptedTurn), current = ports.current();
   if (turn.profileId !== current.profileId || turn.epoch !== current.epoch) throw new AssistantAuthorizationError("assistant-session-owner-stale", "ASSISTANT_BINDING_STALE");
   if (request.entries.length === 0 || request.entries.length > ASSISTANT_START_ROWS_MAX) throw sessionRefusal();
-  if (approvalMode === "full-access" && !fullAccessHeld()) throw sessionRefusal();
   const descriptor = ports.descriptors.resolve(request.workflowId);
   if (descriptor === undefined || !ports.served(descriptor.id) || descriptor.workbookReference !== undefined) throw sessionRefusal();
   const dryRun = sessionMode(descriptor, approvalMode);
   return { turn, descriptor, dryRun };
+}
+
+function sessionSubmissions(descriptor: AnyWorkflowDescriptor, entries: readonly string[]) {
+  const parser = descriptor.surfaces.inputRun?.parser;
+  if (!parser) throw sessionRefusal();
+  return entries.map(entry => {
+    let parsed;
+    try { parsed = parseInputRunText(parser, entry); }
+    catch (error) {
+      if (error instanceof Error && error.constructor === Error) throw sessionRefusal();
+      throw error;
+    }
+    if (parsed.length !== 1 || !parsed[0]) throw sessionRefusal();
+    return JsonValueSchema.parse(toRawSubmission(parsed[0]));
+  });
+}
+
+export function sessionComparison(descriptors: AssistantSessionPorts["descriptors"]) {
+  return (request: SessionStart["request"]) => {
+    const descriptor = descriptors.resolve(request.workflowId);
+    if (!descriptor) return request;
+    try { return { workflowId: descriptor.id, submissions: sessionSubmissions(descriptor, request.entries) }; }
+    catch (error) {
+      if (error instanceof AssistantToolRefusal && error.code === "ASSISTANT_PROPOSAL_REFUSED") return request;
+      throw error;
+    }
+  };
 }
 
 function sessionPlan(ports: AssistantSessionPorts, args: SessionStart) {
@@ -83,19 +109,16 @@ function sessionPlan(ports: AssistantSessionPorts, args: SessionStart) {
     assertCurrent();
     if (dryRun && !fullAccessHeld()) throw sessionRefusal();
   };
-  const parser = descriptor.surfaces.inputRun?.parser;
-  const submissions = request.entries.map(entry => {
-    const [parsed, ...rest] = parser === undefined ? [] : parseInputRunText(parser, entry);
-    if (parsed === undefined || rest.length > 0) throw sessionRefusal();
-    return JsonValueSchema.parse(toRawSubmission(parsed));
-  });
+  stillAllowed();
+  const submissions = sessionSubmissions(descriptor, request.entries);
   const plan = { workflowId: descriptor.id, submissions, dryRun, browserMode: ports.browserMode(), captureBrowserScreenshots: true };
   return { turn, descriptor, dryRun, stillAllowed, submissions, plan };
 }
 
 function claimSession(ports: AssistantSessionPorts, prepared: ReturnType<typeof sessionPlan>, args: SessionStart) {
   const { turn, descriptor, dryRun, stillAllowed, submissions, plan } = prepared;
-  const { approvalMode, chainStep } = args;
+  const { chainStep } = args;
+  const approvalMode = args.fullAccessHeld() ? args.approvalMode : "ask";
   stillAllowed();
   const planned = ports.plans.plan(plan);
   if (planned.workflowId !== descriptor.id || planned.dryRun !== dryRun || planned.planned.length !== submissions.length || planned.refused.length > 0
@@ -153,6 +176,7 @@ function turnSessions(ports: AssistantSessionPorts, active: Active, approvalMode
   const fullAccessHeld = approvalMode === "full-access" ? fullAccessGrant(ports) : () => false;
   return Object.freeze({
     fullAccessHeld,
+    compare: sessionComparison(ports.descriptors),
     start: (acceptedTurn: AssistantAcceptedTurn, request: SessionStart["request"], options: SessionOptions) =>
       startSession(ports, active, { ...options, acceptedTurn, request, fullAccessHeld }),
   });

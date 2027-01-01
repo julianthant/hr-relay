@@ -1,38 +1,44 @@
 import { useCallback, useMemo, useRef, useState, useSyncExternalStore, type RefObject } from "react";
 import { DailyRecordsQuerySchema, type DailyRecord, type DailyRecordsWire } from "../../../../models/dashboard/daily-records.js";
 import { UNAVAILABLE_WORKFLOW_LABEL } from "../../../../models/dashboard/queue-fields.js";
-import { sameDailyRecordsSelection } from "../../../client/index.js";
 import { useDashboardClient, useDashboardCommandBinding, useDashboardReadOnlyReason } from "../../../state/client-context-model.js";
 import { runDisplayId } from "../../shared/status/run-display-model.js";
 import { createRecordsRead, type Snapshot } from "./daily-records-read.js";
 import { useRecordsQuery } from "./daily-records-selection.js";
 import { useRecordsToday } from "./daily-records-today.js";
 
+function useServedRecords(storeOwner: object, value: DailyRecordsWire | undefined) {
+  const served = useRef<{ storeOwner: object; metadata: DailyRecordsWire }>(undefined);
+  if (served.current?.storeOwner !== storeOwner) served.current = undefined;
+  if (value) served.current = { storeOwner, metadata: value };
+  return served.current?.metadata;
+}
+
 export function useDailyRecords(section: RefObject<HTMLElement | null>) {
   const client = useDashboardClient();
   const authority = useDashboardCommandBinding()?.authority.epoch;
   const readOnly = useDashboardReadOnlyReason();
-  const { query, today: clockDay, opened, change, page: setPage, saveDefault } = useRecordsQuery();
+  const { query, today: clockDay, opened, change, page: setPage, saveDefault, searchField, typing } = useRecordsQuery(client);
   const parsed = DailyRecordsQuerySchema.safeParse(query);
   const owner = useMemo(() => ({ client, authority, readOnly }), [client, authority, readOnly]);
-  const catalog = useRef<{ storeOwner: unknown; value: DailyRecordsWire } | undefined>(undefined);
-  if (catalog.current?.storeOwner !== owner) catalog.current = undefined;
   const valid = parsed.success;
   const onSettled = useRef<(result: Snapshot) => void>(undefined);
   const store = useMemo(() => createRecordsRead(owner, valid ? query : undefined, result => onSettled.current?.(result)),
     [owner, query, valid]);
   const subscribe = useCallback((listener: () => void) => {
     saveDefault();
-    return store.subscribe(listener);
-  }, [saveDefault, store]);
-  const snapshot = useSyncExternalStore(subscribe, store.snapshot, store.snapshot);
-  if (snapshot.value) catalog.current = { storeOwner: owner, value: snapshot.value };
-  const metadata = catalog.current?.value;
+    return typing ? () => undefined : store.subscribe(listener);
+  }, [saveDefault, store, typing]);
+  const read = useSyncExternalStore(subscribe, store.snapshot, store.snapshot);
+  const snapshot: Snapshot = valid && typing ? { loading: true } : read;
+  const metadata = useServedRecords(owner, read.value);
   const { today, settled, showToday, forget } = useRecordsToday({
     clockDay, served: metadata, opened, query, select: day => change({ month: day.slice(0, 7), from: day, to: day }),
   });
   const turned = useRef<number>(undefined);
   onSettled.current = result => {
+    const pager = section.current?.querySelector('nav[aria-label="Record pages"]');
+    if (result.failure && pager?.contains(document.activeElement)) section.current?.focus({ preventScroll: true });
     if (turned.current !== undefined && turned.current === query.offset) section.current?.scrollIntoView({ block: "start", behavior: "instant" });
     turned.current = undefined;
     settled(result);
@@ -43,9 +49,6 @@ export function useDailyRecords(section: RefObject<HTMLElement | null>) {
       setPage(offset, snapshot.value.selectionDigest);
     }
   };
-  const retained = metadata && metadata.month === query.month && metadata.selectionDigest === query.selectionDigest
-    && sameDailyRecordsSelection(metadata.selection, query);
-  const presentation = valid && retained && !snapshot.value ? { ...snapshot, value: metadata } : snapshot;
   const retry = () => {
     if (query.selectionDigest !== undefined) change({});
     else store.read();
@@ -54,7 +57,10 @@ export function useDailyRecords(section: RefObject<HTMLElement | null>) {
     forget();
     change(patch);
   };
-  return { query, today, valid, snapshot: presentation, metadata, change: edit, page, retry, showToday: () => showToday(store.read), download: store.download, readOnly };
+  return {
+    query, searchField, today, valid, snapshot, turning: !typing && snapshot.loading && query.offset !== undefined, metadata, change: edit, page, retry,
+    showToday: () => showToday(store.read), download: store.download, cancelDownload: store.cancelDownload, readOnly,
+  };
 }
 
 export type DailyRecordsViewModel = ReturnType<typeof useDailyRecords>;
@@ -88,21 +94,8 @@ export function recordIdentityLabel({ person, identityRestricted, unavailableRea
   return person.label ?? "Identified, name unavailable";
 }
 
-export function recordJobLabel({ job, identityRestricted }: DailyRecord): string {
-  if (!job || identityRestricted) return "Unavailable";
+export function recordJobLabel({ job, identityRestricted }: DailyRecord): string | undefined {
+  if (!job || identityRestricted) return undefined;
   const kind = job.kind === "position-number" ? "Position" : "Employment record";
   return `${kind} ${job.number}`;
-}
-
-export function groupRecordPage(rows: DailyRecordsWire["rows"]): DailyRecord[] {
-  const workflows = new Map<string, Map<string, DailyRecord[]>>();
-  for (const row of rows) {
-    const people = workflows.get(row.workflowId) ?? new Map<string, DailyRecord[]>();
-    const person = !row.identityRestricted && row.person ? row.person.key : recordIdentityLabel(row);
-    const group = people.get(person) ?? [];
-    group.push(row);
-    people.set(person, group);
-    workflows.set(row.workflowId, people);
-  }
-  return [...workflows.values()].flatMap(people => [...people.values()].flat());
 }

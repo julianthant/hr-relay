@@ -348,7 +348,7 @@ describe("keptRunLogsState", () => {
 
     const [oldest, kept] = runs;
     assert.equal(keptRunLogsState(client, authority, rowOf(oldest)), undefined);
-    assert.deepEqual(keptRunLogsState(client, authority, rowOf(kept)), { state: "loading", snapshot: snapshotOf(kept) });
+    assert.deepEqual(keptRunLogsState(client, authority, rowOf(kept)), { snapshot: snapshotOf(kept), projection: projectRunLogs(snapshotOf(kept), client) });
     for (const change of [{ traceId: TraceIdSchema.parse(OTHER_TRACE) }, { attempt: 1 }, { workflowId: WorkflowIdSchema.parse("onboarding") }]) {
       assert.equal(keptRunLogsState(client, authority, { ...rowOf(kept), ...change }), undefined);
     }

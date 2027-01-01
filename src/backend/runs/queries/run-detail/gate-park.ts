@@ -1,3 +1,4 @@
+import { UcpathTransactionReceiptSchema } from "../../../../models/ui/ucpath-ss-smart-hr.js";
 import { publicWriteCommand, publicWriteTarget } from "../../commands/write-command-target.js";
 import { SectionUnavailableError } from "../../commands/refusals.js";
 import type { IdentityGateAnswerResolution } from "../../commands/operator-command-ingress.js";
@@ -10,11 +11,10 @@ import type { WriteIntentRecord } from "../../../../rules/write-safety/write-saf
 import type { RunRecord } from "../../../../models/run/record.js";
 import type { RunDetailQueryDeps } from "../run-detail-types.js";
 import { requireTrustRun } from "../../trust/run-reader.js";
-import { availableSections, runWorkflowAvailable } from "./availability.js";
+import { availableSections, cancelledLogsIntent, cancelledQuestion, runWorkflowAvailable } from "./availability.js";
 import { canonicalJsonStringify } from "../../../../rules/validation/canonical-json.js";
 import { ActionDescriptorWireSchema } from "../../../../models/dashboard/actions.js";
 import { BATCH_STOPPED_HINT, MARK_READ_BACK_FAILED, IDENTITY_REVIEW_TEXT, SAVED_ANSWER_HINT, SAVED_STAYS_PARKED_HINT, savedRecordSystem } from "../../decisions/decision-catalog.js";
-
 import { identityDetail, identityReviewReason } from "./identity-gate-detail.js";
 import { identityGateRef, identityOptionRef, readIdentityGate, type IdentityGateFacts } from "./identity-gate-evidence.js";
 import { readParkedWrite, parkedCheck, parkedPermissions, parkedDetail, type ParkedWrite } from "./parked-write.js";
@@ -197,7 +197,7 @@ function resolutionActions(authority: RunRecord, intent: Extract<WriteIntentReco
     ...(canFileAgain ? [{
       key: "resolve-write-absent",
       label: "I confirmed it is NOT there",
-      detail: batchStopped ? BATCH_STOPPED_HINT : "Relay checks the system before filing again.",
+      detail: authority.lifecycle.state === "terminal" ? "Relay checks the save without restarting this run." : batchStopped ? BATCH_STOPPED_HINT : "Relay checks the system before filing again.",
       intent: "primary",
       icon: "resolve",
       placement: ["banner", "footer"],
@@ -206,13 +206,14 @@ function resolutionActions(authority: RunRecord, intent: Extract<WriteIntentReco
       expectedVersion: authority.version,
       confirm: {
         title: "Confirm the transaction is absent",
-        body: batchStopped ? `Relay reads ${intent.system} again. ${BATCH_STOPPED_HINT}` : `Relay reads ${intent.system} again and files only if the write is absent.`,
+        body: authority.lifecycle.state === "terminal" ? "Relay checks again without submitting. A later run may save the record if it is absent."
+          : batchStopped ? `Relay reads ${intent.system} again. ${BATCH_STOPPED_HINT}` : `Relay reads ${intent.system} again and files only if the write is absent.`,
         confirmLabel: "It is not there",
         tone: "destructive",
       },
       writeTarget,
     }] : []),
-    {
+    ...(authority.lifecycle.state === "terminal" ? [] : [{
       key: "fail-read-back",
       label: MARK_READ_BACK_FAILED.label,
       intent: "destructive",
@@ -228,7 +229,7 @@ function resolutionActions(authority: RunRecord, intent: Extract<WriteIntentReco
         tone: "destructive",
       },
       writeTarget,
-    },
+    }]),
   ];
 }
 
@@ -259,7 +260,8 @@ function matchesSavedWriteChoice(panel: ReturnType<typeof buildParkedWritePayloa
   return action?.kind === "command" && action.command === "recheck-write" && action.confirmsSaved === true && action.writeTarget !== undefined
     && action.expectedVersion === expectedVersion
     && canonicalJsonStringify(action.writeTarget) === canonicalJsonStringify({ ...target, occurrenceKeyDigest: payload.occurrenceKeyDigest })
-    && (payload.transactionId === undefined || panel.acceptsTransactionId);
+    && (payload.transactionId === undefined || panel.acceptsTransactionId
+      && (panel.taskId !== "ucpath/create-termination" || UcpathTransactionReceiptSchema.safeParse(payload.transactionId).success));
 }
 
 export function resolveSavedWriteAnswer(deps: RunDetailQueryDeps, answer: SavedWriteAnswerRequest,
@@ -274,19 +276,18 @@ export function resolveSavedWriteAnswer(deps: RunDetailQueryDeps, answer: SavedW
       : { state: "refused", code: "command-divergent", message: "This command was already used for a different answer." };
   }
   const authority = requireTrustRun(deps.runReader, answer.target.runId);
-  if (authority.lifecycle.state !== "parked-write" || authority.version !== answer.target.expectedVersion) return stale;
+  if ((authority.lifecycle.state !== "parked-write" && cancelledQuestion(deps, authority) === undefined) || authority.version !== answer.target.expectedVersion) return stale;
   return matchesSavedWriteChoice(buildParkedWritePayload(deps, authority), answer) ? { state: "accepted", request } : stale;
 }
 
 export type GateParkSection = "parked-write" | "identity-gate";
-
 export function buildGateParkSection(
   deps: RunDetailQueryDeps,
   runId: string,
   section: GateParkSection,
 ): RunDetailSectionResponse {
   const authority = requireTrustRun(deps.runReader, runId);
-  const served = availableSections(runWorkflowAvailable(deps, authority), authority, deps.trust);
+  const served = availableSections(runWorkflowAvailable(deps, authority), authority, deps.trust, { cancelled: cancelledLogsIntent(deps, authority) !== undefined });
   if (!served.includes(section)) {
     throw new SectionUnavailableError(
       `section ${section} is not available for run ${runId}; served sections are ${served.join(", ")}`,

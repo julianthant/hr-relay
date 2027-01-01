@@ -67,7 +67,8 @@ describe("served Person Lookup Run and Rerun", () => {
     const dialog = await h.openDialog(h.stubClient({ submitStartPlan: async input => { request = input; return h.planResponse("5a000000-0000-4000-8000-000000000001"); } }),
       { workflows: [{ ...workflow, inputRun: { state: "present", surface: supplied } }], panelWorkflowId: descriptor.id });
     assert.match(dialog.text(), /Identity method/u); assert.match(dialog.text(), /By identity/u);
-    assert.match(dialog.text(), /Identifiers to inspect\./u);
+    assert.equal(dialog.typedInput().getAttribute("aria-label"), "Identifiers to inspect");
+    assert.equal(dialog.text().includes("Identifiers to inspect"), false);
     assert.match(dialog.text(), /Cross-check CRM records/u);
     assert.equal(dialog.typedInput().placeholder, "10000001|10000002");
     await dialog.type("10000001|10000002"); await dialog.press("Next"); await dialog.press("Start run");

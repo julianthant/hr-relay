@@ -27,7 +27,8 @@ function cancelCapturedRuns({ database, path, expectedDigest, clock, assertHeld 
   const now = clock.now().toISOString();
   for (const current of inventory.candidates) cancelQueuedRun(database, current, now, clock);
   if (inventory.candidates.length > 0) database.prepare("UPDATE database_states SET authority_generation=authority_generation+1,search_generation=NULL,search_state='invalid',updated_at=? WHERE id=1").run(now);
-  inspectNativeAuthority(database, 6); assertHeld();
+  inspectNativeAuthority(database, 6);
+  assertHeld();
   database.exec("COMMIT");
   return inventory.candidates.map(run => run.envelope.runId);
 }
@@ -48,8 +49,8 @@ type CancellationInput = Readonly<{ browserClosure: ProfileBrowserClosure; lease
   expectedDigest: string; clock: Clock }>;
 
 async function heldCancellationSource({ browserClosure, lease, restore, expectedDigest, clock }: CancellationInput) {
-  const { assertInstallationLease: assertLease, inspectFlatOfflineRunMaintenance } = await import("../../admission/installation.js");
-  const assertInstallationLease: typeof import("../../admission/installation.js").assertInstallationLease = assertLease;
+  const { assertInstallationLease: assertLease, inspectFlatOfflineRunMaintenance } = await import("../../admission/installation-recovery.js");
+  const assertInstallationLease: typeof import("../../admission/installation-recovery.js").assertInstallationLease = assertLease;
   const { probeFlatBrowserInventoryClosed } = await import("../../maintenance/profile-inventory.js");
   assertInstallationLease(lease);
   if (lease.mode !== "exclusive") throw new Error("queued-run-cancellation-exclusive-required");
@@ -57,12 +58,14 @@ async function heldCancellationSource({ browserClosure, lease, restore, expected
   const installation = inspectFlatOfflineRunMaintenance(workspace);
   const stateRoot = lease.locator.stateRoot, path = join(stateRoot, "state.db");
   const assertHeld = () => {
-    lease.assertHeld(); assertOfflineMaintenanceForProcessRoot(restore, installation.processLockRoot);
+    lease.assertHeld();
+    assertOfflineMaintenanceForProcessRoot(restore, installation.processLockRoot);
     lease.assertOfflineMaintenance(restore);
     if (canonicalJsonStringify(inspectFlatOfflineRunMaintenance(workspace)) !== canonicalJsonStringify(installation)
       || lease.locator.installationId !== installation.installationId) throw new Error("queued-run-cancellation-installation-changed");
   };
-  assertHeld(); requireDatabaseSourcePath(path);
+  assertHeld();
+  requireDatabaseSourcePath(path);
   const initial = await readFlatQueuedRunCancellation(path);
   if (initial.digest !== expectedDigest) throw new Error("queued-run-cancellation-capture-changed");
   await probeFlatBrowserInventoryClosed({ owner: lease, operation: restore, root: stateRoot, clock, browserClosure });

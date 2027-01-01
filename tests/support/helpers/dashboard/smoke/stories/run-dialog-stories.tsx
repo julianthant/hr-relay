@@ -2,8 +2,7 @@ import type { Page } from "@playwright/test";
 import type { DashboardClient } from "../../../../../../src/dashboard/client/index.js";
 import { CommandResultSchema, StartCommandRequestSchema } from "../../../../../../src/rules/commands/commands.js";
 import { DashboardClientError } from "../../../../../../src/dashboard/client/errors.js";
-import type { RunStartStage } from "../../../../../../src/dashboard/surfaces/run-start/run-dialog-model.js";
-import type { LaunchActivity, RerunLoad } from "../../../../../../src/dashboard/surfaces/run-start/run-dialog-model.js";
+import type { RunStartStage, LaunchActivity, RerunLoad } from "../../../../../../src/dashboard/surfaces/run-start/run-dialog-model.js";
 import { PreflightCheckIdSchema } from "../../../../../../src/models/preflight/preflight-contract.js";
 import { ERROR_CATALOG } from "../../../../../../src/models/failures/error-catalog.js";
 import { RerunValuesResponseSchema } from "../../../../../../src/models/dashboard/rerun-values.js";
@@ -11,9 +10,9 @@ import type { StartRefusalCode } from "../../../../../../src/models/run/start-re
 import type { RunChecksState } from "../../../../../../src/dashboard/surfaces/run-start/run-checks-model.js";
 import {
   RUN_DIALOG_APPLIED, RUN_DIALOG_CHECK_CATALOG, RUN_DIALOG_DRY_RUN_CATALOG, RUN_DIALOG_PDF_CATALOG, RUN_DIALOG_PDF_REFERENCE_CATALOG, RUN_DIALOG_REFERENCE_CATALOG,
-  RUN_DIALOG_SAVED_ROWS_CATALOG, RUN_DIALOG_CRM, RUN_DIALOG_SEVERAL_SHEETS_CATALOG, runDialogUpload, RUN_DIALOG_CATALOG, RUN_DIALOG_CONFLICT, RUN_DIALOG_RERUN_CATALOG,
-  RUN_DIALOG_RERUN_SOURCE, RUN_DIALOG_TYPED,
-  never, runDialogClient, runDialogPlan, runDialogReadiness, runDialogRerunSnapshot, runDialogRerunWarning, runDialogWriteRerunSnapshot, runDialogWriteRerunWarning, RUN_DIALOG_WRITE_RERUN_CATALOG, RUN_DIALOG_WORK_STUDY, type ServedCheck,
+  RUN_DIALOG_SAVED_ROWS_CATALOG, RUN_DIALOG_CRM, RUN_DIALOG_SEVERAL_SHEETS_CATALOG, runDialogUpload, RUN_DIALOG_CONFLICT, RUN_DIALOG_RERUN_CATALOG,
+  RUN_DIALOG_RERUN_SOURCE, RUN_DIALOG_TYPED, never, runDialogClient, runDialogPlan, runDialogReadiness, runDialogRerunSnapshot, runDialogRerunWarning,
+  runDialogWriteRerunSnapshot, runDialogWriteRerunWarning, RUN_DIALOG_WRITE_RERUN_CATALOG, RUN_DIALOG_WORK_STUDY, type ServedCheck,
   RUN_DIALOG_ONBOARDING_CATALOG, RUN_DIALOG_SEPARATIONS, RUN_DIALOG_SEPARATIONS_CATALOG, RUN_DIALOG_SEPARATIONS_TYPED, runDialogSeparationsRerunSnapshot,
 } from "../../../../fixtures/dashboard/run-dialog-story-fixtures.js";
 import { RUN_DIALOG_CRM_SHAPE, RUN_DIALOG_REFERENCE_READS, runDialogReferenceReads } from "../../../../fixtures/dashboard/run-dialog-reference-fixtures.js";
@@ -21,35 +20,8 @@ import { FIXTURE_CHATGPT_OCR_SIGNED_OUT } from "../../../../fixtures/dashboard/f
 import { compileWorkflow } from "../../../../../../src/workflow-kit/workflow-definition.js";
 import { onboardingWorkflow } from "../../../../../../src/workflows/onboarding/workflow.js";
 import { defineSurface, type Story } from "../story-catalogue.js";
-import { DialogScene, visitSettings } from "./run-dialog-story-host.js";
-
-const dialog = (page: Page) => page.getByRole("dialog");
-const press = (page: Page, name: string) => dialog(page).getByRole("button", { name, exact: true }).click();
-const current = (page: Page) => dialog(page).locator('[aria-current="step"]');
-const at = (page: Page, stage: string) => current(page).filter({ hasText: stage }).waitFor();
-
-const START_PATH = ["Input", "Start"] as const;
-const RERUN_PATH = ["Steps", "Start"] as const;
-async function reach(page: Page, stage: RunStartStage, rerun: boolean, typed = RUN_DIALOG_TYPED): Promise<void> {
-  const path: readonly string[] = rerun ? RERUN_PATH : START_PATH;
-  if (!rerun && stage !== "Input") await dialog(page).locator("textarea").first().fill(typed);
-  await at(page, path[0] ?? "");
-  for (const next of path.slice(1)) {
-    if (stage === path[0]) return;
-    if (path.indexOf(next) > path.indexOf(stage)) return;
-    await press(page, "Next");
-    await at(page, next);
-    if (next === stage) return;
-  }
-}
-
-interface SceneOptions { readonly catalog?: typeof RUN_DIALOG_CATALOG; readonly workflowId?: string; readonly typed?: string; readonly rerun?: boolean; readonly then?: (page: Page) => Promise<void> }
-const scene = (title: string, client: () => DashboardClient, stage: RunStartStage, extra: Partial<Story> & SceneOptions = {}): Story => {
-  const { rerun = false, then, catalog, workflowId, typed, ...story } = extra;
-  return { title, render: () => <DialogScene client={client()} rerun={rerun} {...(catalog === undefined ? {} : { catalog })} {...(workflowId === undefined ? {} : { workflowId })} />, ready: '[role="dialog"]',
-    play: async page => { await reach(page, stage, rerun, typed); await then?.(page);
-      await page.mouse.move(0, 0); }, ...story };
-};
+import { HELD_LAUNCH } from "./run-dialog-held-stories.js";
+import { at, dialog, inSample, press, stage, visitSettings, type StageOptions } from "./run-dialog-story-host.js";
 const reading = (...checks: ServedCheck[]) => () => runDialogClient({ readPreflight: async () => runDialogReadiness(checks) });
 const PASS: ServedCheck = { check: PreflightCheckIdSchema.parse("config.valid"), status: "pass" };
 const ALL_PASS = ["secrets.ucpath-sso", "browser.assets", "config.valid", "filesystem.health", "fiscal.current"]
@@ -65,13 +37,15 @@ const rerunClient = (served: Partial<DashboardClient> = {}, outcome: "failed" | 
 const writeRerunClient = (served: Partial<DashboardClient> = {}) => () => runDialogClient({ rerunValues: async () => runDialogWriteRerunSnapshot(), previewRerunWarnings: async () => runDialogRerunWarning(false), ...served });
 const planning = (served: Partial<DashboardClient> = {}) => () => runDialogClient({ submitStartPlan: async () => runDialogPlan(), executeCommand: async () => RUN_DIALOG_APPLIED, ...served });
 const start = (page: Page) => press(page, "Start run");
-
-const stage = scene;
 const WORK_STUDY_RERUN = { catalog: RUN_DIALOG_WRITE_RERUN_CATALOG, workflowId: RUN_DIALOG_WORK_STUDY } as const;
-
 const customizeSteps = (page: Page) => dialog(page).getByRole("switch", { name: "Customize steps" }).click();
-
 const STAGE = {
+  NoMatches: stage("No matching workflow", () => runDialogClient(), "Input", { then: async page => { await dialog(page).getByRole("searchbox").fill("Missing"); } }),
+  Draft: stage("Edited input before Next", () => runDialogClient(), "Input", { then: async page => { await dialog(page).locator("textarea").fill("Rivera, Ana"); } }),
+  Many: stage("Several pages of people", () => runDialogClient(), "Input", { then: async page => {
+    await dialog(page).locator("textarea").fill(Array.from({ length: 30 }, (_, index) => String(10000001 + index)).join("\n"));
+  } }),
+  Ambiguous: stage("Mixed comma list", () => runDialogClient(), "Input", { then: async page => { await dialog(page).locator("textarea").fill("10000001, Bad!!, 12"); } }),
   Input: stage("Input, nothing typed", () => runDialogClient(), "Input"),
   RerunSteps: stage("A rerun's Steps, each step as the source ended", rerunClient(), "Steps", { rerun: true, catalog: RUN_DIALOG_RERUN_CATALOG }),
   Warning: stage("A succeeded write run's rerun, warned that the source already filed", rerunClient({ previewRerunWarnings: async () => runDialogRerunWarning() }, "done"), "Steps", { rerun: true, catalog: RUN_DIALOG_RERUN_CATALOG,
@@ -86,7 +60,6 @@ const STAGE = {
   CancelledWarning: stage("That rerun warned before its filing step files again", writeRerunClient({ previewRerunWarnings: async () => runDialogWriteRerunWarning() }), "Start", { rerun: true, ...WORK_STUDY_RERUN,
     then: async page => { await press(page, "Start live run"); await dialog(page).getByText("already submitted").waitFor(); } }),
 } satisfies Record<string, Story>;
-
 const CHECKS = {
   checking: stage("Checks still being read", () => runDialogClient({ readPreflight: never }), "Start"),
   ready: stage("Checks with a warning", reading(PASS, WARN), "Start"),
@@ -94,7 +67,6 @@ const CHECKS = {
     readPreflight: async () => ({ state: "unavailable", code: "PREFLIGHT_SAMPLE_READ_ONLY", reason: "Synthetic sample reason." }) }), "Start"),
   unavailable: stage("Checks that could not be read", () => runDialogClient({ readPreflight: async () => ({ state: "unavailable", reason: "The runtime is restarting." }) }), "Start"),
 } satisfies Record<RunChecksState["state"], Story>;
-
 const CHECK_COMBINATION = {
   "fixable-failure": stage("A failed check with a Fix button", reading(PASS, FIXABLE), "Start"),
   "unfixable-failure": stage("A failed check with no Fix button", reading(UNFIXABLE, PASS), "Start"),
@@ -103,13 +75,11 @@ const CHECK_COMBINATION = {
   "duo-key-missing": stage("A missing Duo key blocks Start", reading({ check: PreflightCheckIdSchema.parse("browser.duo-key"), status: "fail",
     summary: ERROR_CATALOG.DUO_READY_CREDENTIAL_REQUIRED.text }), "Start", { ready: '[data-run-check-fix="browser.duo-key"]' }),
 } satisfies Record<string, Story>;
-
 const RERUN_LOAD = {
   loading: stage("A rerun reading its source", () => runDialogClient({ rerunValues: never }), "Steps", { rerun: true, slowFetch: { region: '[aria-label="Loading the earlier run"]' } }),
   failed: stage("A rerun whose source could not be read", () => runDialogClient({ rerunValues: async () => { throw new Error("The source run could not be read."); } }), "Steps", { rerun: true }),
   ready: stage("A rerun with its source read", rerunClient(), "Steps", { rerun: true, catalog: RUN_DIALOG_RERUN_CATALOG }),
 } satisfies Record<RerunLoad["state"], Story>;
-
 const ACTIVITY = {
   planning: stage("Start pressed, the plan being built", planning({ submitStartPlan: never }), "Start", { then: start }),
   "checking-warnings": stage("A rerun looking for repeat warnings", rerunClient({ previewRerunWarnings: never }), "Steps", { rerun: true, then: async page => { await press(page, "Next"); await press(page, "Start run"); } }),
@@ -117,7 +87,6 @@ const ACTIVITY = {
   replanning: stage("An expired plan being built again", planning({ executeCommand: async () => CommandResultSchema.parse({ state: "rejected", commandId: "3a000000-0000-4000-8000-000000000003",
     code: "RUN_START_PLAN_EXPIRED", message: "The plan expired." }), submitStartPlan: never }), "Start", { then: start }),
 } satisfies Record<Exclude<LaunchActivity["kind"], "idle">, Story>;
-
 const REFUSAL_COPY: Readonly<Record<StartRefusalCode, string>> = {
   "input-invalid": "The employee number is not valid.", "active-run-exists": "A run for this person is already going.",
   "dry-run-unsupported": "This workflow cannot do a dry run.", "preflight-failed": "A check failed.", "capability-unavailable": "This workflow is not available.",
@@ -136,15 +105,15 @@ const failingAtStart = () => {
 };
 const failedCheckRefusal = stage("A start refused by a check that failed after the list was read", failingAtStart, "Start", { then: async page => {
   await start(page);
-  await dialog(page).getByText("A check failed.", { exact: true }).waitFor();
+  await dialog(page).getByText("A check failed", { exact: true }).waitFor();
   await visitSettings(page);
-  await dialog(page).getByText("A check failed. Fix it in Checks.").waitFor();
+  await dialog(page).getByText("1 check failed", { exact: true }).last().waitFor();
+  await dialog(page).getByText("A check failed").waitFor({ state: "detached" });
 } });
 const REFUSAL = {
   "input-invalid": refusal("input-invalid"), "active-run-exists": refusal("active-run-exists"), "dry-run-unsupported": refusal("dry-run-unsupported"),
   "preflight-failed": failedCheckRefusal, "capability-unavailable": refusal("capability-unavailable"),
 } satisfies Record<StartRefusalCode, Story>;
-
 const ANSWER = {
   conflict: stage("The start answered with a version conflict", planning({
     executeCommand: async input => CommandResultSchema.parse({ ...RUN_DIALOG_CONFLICT, commandId: StartCommandRequestSchema.parse(input).commandId }),
@@ -153,25 +122,31 @@ const ANSWER = {
     executeCommand: async () => { throw new DashboardClientError({ kind: "network", message: "offline", retryable: true }); }, startCommandResult: never,
   }), "Start", { then: async page => {
     await start(page);
-    await dialog(page).getByText("Relay has not answered yet").waitFor();
+    await dialog(page).getByText("The run may have started, check the Queue first").waitFor();
   } }),
 } satisfies Record<string, Story>;
-
 type OptionsControl = "priority" | "dry-run" | "browser-mode";
 const OPTIONS = {
   priority: stage("Options with Priority switched off", () => runDialogClient(), "Start", { then: page => dialog(page).getByRole("switch", { name: "Priority" }).click() }),
   "dry-run": stage("Options with Dry run switched on", () => runDialogClient(), "Start", { catalog: RUN_DIALOG_DRY_RUN_CATALOG, then: page => dialog(page).getByRole("switch", { name: "Dry run" }).click() }),
   "browser-mode": stage("Options with the browser hidden", () => runDialogClient(), "Start", { then: page => dialog(page).getByText("Hidden", { exact: true }).click() }),
 } satisfies Record<OptionsControl, Story>;
-
-type PdfInputState = "none" | "reading" | "selected" | "several" | "wrong-type" | "refused" | "upload-failed" | "choice-unpicked" | "choice-picked" | "ocr-unavailable";
+type PdfInputState = "none" | "sample" | "reading" | "selected" | "several" | "wrong-type" | "refused" | "upload-failed" | "choice-unpicked" | "choice-picked" | "ocr-unavailable";
 const pdfFile = (name: string, contents = "%PDF-1.4 story") => ({ name, mimeType: name.endsWith(".pdf") ? "application/pdf" : "text/plain", contents });
 const attach = (...files: ReturnType<typeof pdfFile>[]) => async (page: Page) => { await dialog(page).locator('input[type="file"]').setInputFiles(files.map(({ name, mimeType, contents }) => ({ name, mimeType, buffer: Buffer.from(contents) }))); };
 const pdfStage = (title: string, served: Partial<DashboardClient>, at: RunStartStage, then?: (page: Page) => Promise<void>): Story =>
   stage(title, () => runDialogClient({ uploadOcrSource: runDialogUpload, ...served }), at, { catalog: RUN_DIALOG_PDF_CATALOG, ...(then === undefined ? {} : { then }) });
-const afterAttach = (...files: ReturnType<typeof pdfFile>[]) => async (page: Page) => { await attach(...files)(page); await dialog(page).getByText(/PDFs? selected|Choose valid|refused|could not/u).first().waitFor(); };
+const afterAttach = (...files: ReturnType<typeof pdfFile>[]) => async (page: Page) => {
+  await attach(...files)(page);
+  await dialog(page).getByText(/PDFs? selected|Choose valid|refused|[Cc]ould not/u).first().waitFor();
+};
 const PDF = {
   none: pdfStage("A PDF workflow, no PDFs chosen", {}, "Input", page => dialog(page).getByRole("button", { name: "Add PDFs" }).waitFor()),
+  sample: inSample(stage("A sample: the PDF input locked, References usable", () => runDialogClient(RUN_DIALOG_REFERENCE_READS), "Input", { catalog: RUN_DIALOG_PDF_REFERENCE_CATALOG,
+    then: async page => {
+      await dialog(page).getByText("Sample dashboard is read-only.", { exact: true }).waitFor();
+      await dialog(page).getByRole("button", { name: "Add spreadsheet", disabled: false }).waitFor();
+    } })),
   reading: pdfStage("PDFs being read", { uploadOcrSource: never }, "Input", attach(pdfFile("first.pdf"))),
   selected: pdfStage("One PDF chosen", {}, "Input", afterAttach(pdfFile("first.pdf"))),
   several: pdfStage("Seven PDFs chosen, the list capped", {}, "Input", afterAttach(...Array.from({ length: 7 }, (_unused, index) => pdfFile(`scan-${index + 1}.pdf`, `%PDF-1.4 ${index}`)))),
@@ -190,15 +165,13 @@ const PDF = {
     await dialog(page).focus();
   }),
 } satisfies Record<PdfInputState, Story>;
-
 type ReferenceState = "none-added" | "pdfs-none-added" | "loading" | "catalog-failed" | "compatibility-failed" | "unchecked" | "check-loading" | "check-failed" | "chosen" | "spreadsheet-menu" | "long-name-menu" | "worksheet-menu" | "one-of-several" | "three-worksheets" | "several-menu" | "two-start" | "two-rerun" | "start";
 const unreadable = () => { throw new Error("The spreadsheets could not be read."); };
-const reference = (title: string, served: Partial<DashboardClient>, catalog = RUN_DIALOG_REFERENCE_CATALOG, extra: Partial<Story> & SceneOptions = {}): Story =>
+const reference = (title: string, served: Partial<DashboardClient>, catalog = RUN_DIALOG_REFERENCE_CATALOG, extra: StageOptions = {}): Story =>
   stage(title, () => runDialogClient({ workbookTypes: async () => [], ...served }), "Input", { catalog, ...extra });
 const READING = { ready: '[role="status"][aria-label="Loading reference data"]' };
 const chooseRoster = async (page: Page) => {
-  await dialog(page).getByRole("button", { name: /Add spreadsheet|Change spreadsheet/u }).click();
-  await page.getByRole("searchbox", { name: "Find a spreadsheet" }).fill("Roster");
+  await searchRoster(page);
   await page.getByRole("menuitem").filter({ hasText: "Roster" }).first().click();
   await dialog(page).getByText("Roster").first().waitFor();
 };
@@ -223,6 +196,11 @@ const waitForTwoWorksheets = async (page: Page) => {
   }
 };
 export const LONG_NAME = "Roster of all onboarding and separation candidates for the fall quarter 2026 final reviewed edition v3 (do not edit).xlsx";
+async function searchRoster(page: Page) {
+  await dialog(page).getByRole("button", { name: /Add spreadsheet|Change spreadsheet/u }).click();
+  await page.getByRole("searchbox", { name: "Find a spreadsheet" }).fill("Roster");
+  await page.getByRole("menuitem").filter({ hasText: "Roster" }).first().waitFor();
+}
 const REFERENCE = {
   "none-added": reference("The reference field before any spreadsheet is picked", RUN_DIALOG_REFERENCE_READS),
   "pdfs-none-added": reference("PDFs chosen, the reference field still empty", { ...RUN_DIALOG_REFERENCE_READS, uploadOcrSource: runDialogUpload }, RUN_DIALOG_PDF_REFERENCE_CATALOG, { then: afterAttach(pdfFile("first.pdf"), pdfFile("second.pdf", "%PDF-1.4 two")) }),
@@ -233,10 +211,9 @@ const REFERENCE = {
   "check-loading": reference("The optional check still loading", { workbookCatalog: never, workbookCompatibility: never }, RUN_DIALOG_CHECK_CATALOG, READING),
   "check-failed": reference("The optional check's list could not be read", { workbookCatalog: async () => unreadable(), workbookCompatibility: async () => ({ workflows: [], libraries: [] }) }, RUN_DIALOG_CHECK_CATALOG),
   chosen: reference("A saved spreadsheet chosen for the reference field", RUN_DIALOG_REFERENCE_READS, RUN_DIALOG_REFERENCE_CATALOG, { then: chooseRoster }),
-  "spreadsheet-menu": reference("The Add spreadsheet menu open, searching Roster", RUN_DIALOG_REFERENCE_READS, RUN_DIALOG_REFERENCE_CATALOG, { knownFailures: { "named-and-focusable": "#532" }, then: async page => {
-    await dialog(page).getByRole("button", { name: /Add spreadsheet|Change spreadsheet/u }).click(); await page.getByRole("searchbox", { name: "Find a spreadsheet" }).fill("Roster"); await page.getByRole("menuitem").filter({ hasText: "Roster" }).first().waitFor(); } }),
-  "long-name-menu": reference("The Add spreadsheet menu open on a spreadsheet with a very long name", runDialogReferenceReads(["First"], "roster-type", undefined, LONG_NAME), RUN_DIALOG_REFERENCE_CATALOG, { knownFailures: { "named-and-focusable": "#532" }, then: async page => {
-    await dialog(page).getByRole("button", { name: /Add spreadsheet|Change spreadsheet/u }).click(); await page.getByRole("searchbox", { name: "Find a spreadsheet" }).fill("Roster"); await page.getByRole("menuitem").filter({ hasText: "Roster" }).first().waitFor(); } }),
+  "spreadsheet-menu": reference("The Add spreadsheet menu open, searching Roster", RUN_DIALOG_REFERENCE_READS, RUN_DIALOG_REFERENCE_CATALOG, { then: searchRoster }),
+  "long-name-menu": reference("The Add spreadsheet menu open on a spreadsheet with a very long name",
+    runDialogReferenceReads(["First"], "roster-type", undefined, LONG_NAME), RUN_DIALOG_REFERENCE_CATALOG, { then: searchRoster }),
   "worksheet-menu": reference("The chosen spreadsheet's worksheet menu open", runDialogReferenceReads(SHEETS), RUN_DIALOG_REFERENCE_CATALOG, { then: async page => { await chooseRoster(page);
     await dialog(page).getByRole("button", { name: /worksheets, /u }).click(); await page.getByRole("searchbox", { name: "Find a worksheet" }).waitFor(); } }),
   "one-of-several": several("A reference that takes several worksheets, one chosen", chooseRoster),
@@ -291,9 +268,8 @@ const SEPARATIONS_STEPS = {
   rerun: stage("A Separations rerun: timecard typed, UCPath done by hand, finalize failed", () => runDialogClient({ rerunValues: async () => runDialogSeparationsRerunSnapshot(),
     previewRerunWarnings: async () => runDialogRerunWarning(false) }), "Steps", { rerun: true, catalog: RUN_DIALOG_SEPARATIONS_CATALOG, workflowId: RUN_DIALOG_SEPARATIONS }),
 } satisfies Record<string, Story>;
-
 export const RUN_DIALOG_STORIES = defineSurface("run-dialog", {
   "separations-steps": SEPARATIONS_STEPS,
   stage: STAGE, checks: CHECKS, "check-combination": CHECK_COMBINATION, "rerun-load": RERUN_LOAD,
-  activity: ACTIVITY, refusal: REFUSAL, answer: ANSWER, options: OPTIONS, pdf: PDF, reference: REFERENCE, "saved-rows": SAVED_ROWS,
+  activity: ACTIVITY, refusal: REFUSAL, answer: ANSWER, options: OPTIONS, pdf: PDF, reference: REFERENCE, "saved-rows": SAVED_ROWS, "held-launch": HELD_LAUNCH,
 });

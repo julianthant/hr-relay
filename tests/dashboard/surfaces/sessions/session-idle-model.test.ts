@@ -164,13 +164,22 @@ it('runs its timer only while a session counts down, and never after it unmounts
   const root = createRoot(document.createElement('div'));
   const show = (data: SessionsViewState) => act(async () => root.render(createElement(Harness, { data })));
   const counting = sessionsSample('active');
+  const visibility = vi.spyOn(document, 'visibilityState', 'get');
+  const change = (state: DocumentVisibilityState) => act(async () => {
+    visibility.mockReturnValue(state);
+    document.dispatchEvent(new Event('visibilitychange'));
+  });
   try {
     await show(sessionsSample('empty'));
     assert.equal(vi.getTimerCount(), 0);
     await show(counting);
     assert.equal(vi.getTimerCount(), 1);
+    await change('hidden');
+    assert.equal(vi.getTimerCount(), 0);
     clock.advanceWall(IDLE_REFRESH_MS);
-    await act(async () => { vi.advanceTimersByTime(1000); });
+    await act(async () => { vi.advanceTimersByTime(IDLE_REFRESH_MS); });
+    assert.equal(requests.length, 0);
+    await change('visible');
     assert.equal(requests.length, 1);
     assert.equal(vi.getTimerCount(), 0, 'an unanswered refresh is not repeated');
     await act(async () => idle?.confirmed(requests[0]));
@@ -181,5 +190,8 @@ it('runs its timer only while a session counts down, and never after it unmounts
     await act(async () => idle?.confirmed(requests[1]));
     await act(async () => root.unmount());
     assert.equal(vi.getTimerCount(), 0);
-  } finally { await act(async () => root.unmount()); }
+  } finally {
+    visibility.mockRestore();
+    await act(async () => root.unmount());
+  }
 });

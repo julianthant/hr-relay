@@ -197,7 +197,7 @@ it("resumes a set-aside run with a clear notice when a different Start or Rerun 
   await act(async () => launch.aside.ask());
   await act(async () => launch.openStartFor("separations"));
   assert.equal(launch.aside.active, false);
-  assert.deepEqual(notices, ["Finish or close the run you started first."]);
+  assert.deepEqual(notices, ["Finish or close the run you started first"]);
 
   await act(async () => launch.aside.ask());
   await act(async () => launch.controller.openRerun(RerunValuesRequestSchema.parse({ runId: FIXTURE_IDS.failedRun, expectedVersion: 1 })));

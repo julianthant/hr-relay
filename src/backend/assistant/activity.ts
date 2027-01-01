@@ -143,6 +143,7 @@ function appendNotifications(ctx: ActivityContext, rows: ActivityRow[]) {
       "notification-unsnooze": [`Unsnoozed ${noun}`, `Unsnooze ${noun}`],
       "notification-unsnooze-all": [`Unsnoozed ${noun}`, `Unsnooze ${noun}`],
       "notification-clear": [`Cleared ${noun}`, `Clear ${noun}`],
+      "notification-read-listed": [`Marked ${noun} read`, `Mark ${noun} read`],
     } as const;
     const [applied, requested] = labels[activity.operation];
     const status = activity.outcome === "applied" || activity.outcome === "already-applied" ? "applied" : "refused";

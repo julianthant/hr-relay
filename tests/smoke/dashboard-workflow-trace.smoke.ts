@@ -4,7 +4,7 @@ import { PERSON_LOOKUP_SCRIPT } from "../support/helpers/dashboard/served-fixtur
 import { setTimeout as delay } from "node:timers/promises";
 import { appliedRunIds } from "../support/fixtures/operator-command-fixtures.js";
 import { RunDetailWireSchema } from "../../src/models/dashboard/run-detail.js";
-import { SEEDED_PREFERENCE_WRITE } from "../support/helpers/dashboard/smoke/smoke-fixtures.js";
+import { SEEDED_PREFERENCE_WRITE, showLogs } from "../support/helpers/dashboard/smoke/smoke-fixtures.js";
 import { expect, test } from "../support/helpers/dashboard/smoke/scripted-run-fixtures.js";
 import { lookupPerson, downloadDocuments, failDownload, saveContacts, failContact, parkContactSave, repairContactAddress, checkI9, failI9 } from "./document-traces.js";
 import { completeSeparation, submitHire, failHireRead, parkHireSubmit, failSeparation } from "./employment-traces.js";
@@ -120,7 +120,7 @@ test("Work-Study: the Start run dialog starts one run, a second press while pend
   await expect.poll(start.sent, { message: "the held Start reached the server" }).toBe(1);
   await dashboard.pressAgain(startButton);
   start.release();
-  await dashboard.expectOneToast({ title: "Run started", line: "1 Work-Study run created." }, "Work-Study has no worker. Open Sessions.");
+  await dashboard.expectOneToast("Run started", "Work-Study has no worker, open Sessions");
   await expect(dashboard.dialog).toBeHidden();
   expect(start.sent(), "a second press while pending sent a second command").toBe(1);
   const row = page.locator("[data-demo-row-id]");
@@ -136,7 +136,7 @@ test("Work-Study: the Start run dialog starts one run, a second press while pend
   await expect(page.getByText("Select a run", { exact: true })).toBeVisible();
   await row.click();
   await dashboard.expectRunOpen(runId);
-  await expect(dashboard.runPanel.getByRole("region", { name: "Run logs" })).toBeVisible();
+  await showLogs(dashboard.runPanel);
 });
 
 test("Person Lookup: Rerun starts one new run, a second press while pending sends nothing", async ({ dashboard, seeded, page, failures }) => {
@@ -167,7 +167,7 @@ test("Person Lookup: Rerun starts one new run, a second press while pending send
   await expect(page.getByText("Still queuing the last rerun").first()).toBeVisible();
   await dashboard.clearToasts();
   started.release();
-  await dashboard.expectOneToast({ title: "Rerun queued", line: "Person Lookup" });
+  await dashboard.expectOneToast("Rerun queued");
   expect(started.sent(), "a second press while pending sent a second command").toBe(1);
   const queued = appliedRunIds(await started.result()).filter(id => id !== runId);
   expect(queued).toHaveLength(1);

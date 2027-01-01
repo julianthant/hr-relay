@@ -65,3 +65,10 @@ export const SYSTEM_NAME: Readonly<Record<z.infer<typeof BrowserSystemIdSchema>,
   ucpath: "UCPath", crm: "CRM", onbase: "OnBase", kuali: "Kuali", servicenow: "ServiceNow", i9: "I-9",
   "new-kronos": "Kronos", "old-kronos": "Kronos", sharepoint: "SharePoint",
 });
+
+export const SKIP_DETAILS = {
+  "condition-false": "Not needed for this run",
+  "branch-not-selected": "Another path was selected",
+  "operator-asserted": "Manual values",
+  "step-omitted": "Done outside Relay",
+} as const;

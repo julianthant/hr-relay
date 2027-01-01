@@ -56,6 +56,11 @@ function operatorReason(error: unknown): string | undefined {
   return ERROR_CATALOG[code.data].text;
 }
 
+export function refusedResult(error: unknown) {
+  const code = error instanceof DashboardClientError ? ErrorCatalogCodeSchema.safeParse(error.code) : undefined;
+  return { state: 'refused' as const, message: errorMessage(error), ...(code?.success ? { code: code.data } : {}) };
+}
+
 export const errorMessage = (error: unknown): string => operatorReason(error) ?? ERROR_CATALOG.INTERNAL_FAILURE.text;
 
 export function unconfirmedMessage(sentence: string, error: unknown): string {

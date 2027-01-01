@@ -464,7 +464,7 @@ describe("selected Analytics population", () => {
     f.add(507, { lifecycle: done(1000), displayName: "Zebra 10" });
     f.add(508, { lifecycle: done(2000), displayName: "Zebra 2" });
     f.add(509, { lifecycle: done(-1), displayName: "Zebra 1" });
-    f.add(510, { lifecycle: { state: "terminal", outcome: "interrupted", endedAt: at } });
+    f.add(510, { displayName: "Interrupted", lifecycle: { state: "terminal", outcome: "interrupted", endedAt: at } });
     f.publish();
     const selected = f.service.read(range);
     expect(selected.population).toHaveLength(510);
@@ -473,6 +473,18 @@ describe("selected Analytics population", () => {
     expect(outstanding).toMatchObject({ total: 507, totalMatches: 507, start: 500 });
     expect(outstanding?.rows).toHaveLength(7);
     expect(outstanding?.rows).toContainEqual(expect.objectContaining({ runId: uuidOf(510), status: "interrupted" }));
+    for (const column of ["name", "duration"]) {
+      const sorts = vi.spyOn(Array.prototype, "sort");
+      try {
+        const sorted = f.service.readSelected(range, selected.snapshot.token, {
+          metric: "outstanding", query: "person", page: 1, sort: { column, direction: "descending" }, run: uuidOf(1),
+        }).browse;
+        const sizes = sorts.mock.contexts.filter(Array.isArray).map(rows => rows.length);
+        expect(Math.max(...sizes)).toBe(40);
+        expect(sorted).toMatchObject({ total: 507, totalMatches: 506, start: 20, run: { runId: uuidOf(1) } });
+        expect(sorted?.rows.map(row => row.runId)).toEqual(Array.from({ length: 20 }, (_, i) => uuidOf(column === "name" ? 486 - i : 21 + i)));
+      } finally { sorts.mockRestore(); }
+    }
     const request = { metric: "completed", page: 0, query: "  ZEBRA  ", sort: { column: "name", direction: "ascending" }, run: uuidOf(508) };
     const browse = f.service.readSelected(range, selected.snapshot.token, request).browse;
     expect(browse?.rows.map(row => row.title)).toEqual(["Zebra 1", "Zebra 2", "Zebra 10"]);

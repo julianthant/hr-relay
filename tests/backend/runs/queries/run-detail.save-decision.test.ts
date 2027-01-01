@@ -54,7 +54,7 @@ it("projects the assistant answer and the check run only after the audited verif
   assert.deepEqual(settledSaveDecisions(f.repos, f.run, () => "Fixture Operator"), []);
   f.commit();
   const decision = RunDecisionWireSchema.parse(settledSaveDecisions(f.repos, f.run, () => "Fixture Operator")[0]?.decision);
-  assert.deepEqual(decision.answer, { optionId: "saved", label: "Saved in UCPath", at: f.confirmedAt,
+  assert.deepEqual(decision.answer, { optionId: "saved", label: "Saved in UCPath · T1234567", at: f.confirmedAt,
     actor: { kind: "assistant", onBehalfOf: { name: "Fixture Operator" } }, evidence: { runId: f.check.runId, day: f.check.day } });
 });
 
@@ -64,7 +64,8 @@ it("keeps a manual recheck's operator attribution without any assistant evidence
   const [settled] = settledSaveDecisions(f.repos, f.run, () => "Fixture Operator");
   assert.ok(settled);
   assert.equal(settled.id, f.repos.commands.get().commandId);
-  assert.equal(settled.decision.options[0]?.hint, "The operator answered Saved. Relay verified the selected transaction number.");
+  assert.equal(settled.decision.options[0]?.hint, "Relay verified the selected transaction number");
+  assert.equal(settled.decision.answer?.label, "Saved in UCPath · T1234567");
   assert.equal(settled.decision.answer?.evidence, undefined);
   const command = f.repos.commands.get();
   const answer = decisionAnswerer(f.repos.commands, () => "Fixture Operator")(command.commandId, { id: "saved", label: "Saved in UCPath" }, f.confirmedAt);

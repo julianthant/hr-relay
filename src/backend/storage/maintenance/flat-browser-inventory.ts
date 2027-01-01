@@ -7,12 +7,15 @@ import type { Clock } from "../../../rules/time/clock.js";
 import { canonicalJsonStringify } from "../../../rules/validation/canonical-json.js";
 import { resolveConfigWithProvenance } from "../../app/config/resolve.js";
 import { rebuildRuntimeIsolation } from "../../app/config/runtime-isolation.js";
+import type { RuntimeAdmission } from "../admission/admission.js";
 import type { InstallationLease } from "../admission/installation.js";
 import { offlineMaintenanceWorkspace, type OfflineMaintenanceOperation } from "../admission/lifetime-lock.js";
 import { assertOfflineMaintenanceForProcessRoot } from "../admission/process-root.js";
 import { privatePathRejects } from "../private-path.js";
 import { retainAuthoritySourceClosure } from "../source-closure.js";
-import { AuthorityDatabase } from "../sqlite/authority-database.js";
+import { stoppedReadFlatArchiveInventory } from "../sqlite/authority-database/stopped-inventory-reads.js";
+import { UnboundPredecessorBackupManifestSchema } from "../sqlite/recovery-contracts.js";
+import { type captureFlatArchiveSource, file, hash } from "./existing-data-backup-files.js";
 import type { RetainedBrowserProfile, ProfileBrowserClosure } from "./profile-browser-inventory.js";
 
 type FlatBrowserProbe = Readonly<{
@@ -82,6 +85,14 @@ function collectFlatRoot(profileRoot: string, directories: ReturnType<typeof fla
   }
 }
 
+function readFlatSourceInventory(root: string, operation: OfflineMaintenanceOperation) {
+  return stoppedReadFlatArchiveInventory(join(root, "state.db"), operation);
+}
+
+export function assertFlatBackupSource(root: string, operation: OfflineMaintenanceOperation): void {
+  readFlatSourceInventory(root, operation);
+}
+
 export function flatBackupBrowserCensus(root: string, operation: OfflineMaintenanceOperation, clock: Clock,
   timing?: Readonly<{ launchTimeoutMs: number; closeProofMs: number }>) {
   operation.assertHeld();
@@ -90,7 +101,7 @@ export function flatBackupBrowserCensus(root: string, operation: OfflineMaintena
   assertOfflineMaintenanceForProcessRoot(operation, join(workspace, rebuildRuntimeIsolation.processLockRoot));
   const profileRoot = join(root, "browsers");
   if (timing === undefined) {
-    const { settings } = AuthorityDatabase.stopped.readFlatArchiveInventory(join(root, "state.db"), operation);
+    const { settings } = readFlatSourceInventory(root, operation);
     const config = resolveConfigWithProvenance(settings, { primaryDisplay: null }, clock, { stateRoot: root, artifactRoot: join(root, "artifacts") }).config;
     if (config.paths.browserProfileRoot !== profileRoot) throw new StorageBackupClosureUnprovedError();
     timing = { launchTimeoutMs: config.timeouts.sessionAcquireMs, closeProofMs: config.browser.closeProofMs };
@@ -100,4 +111,19 @@ export function flatBackupBrowserCensus(root: string, operation: OfflineMaintena
   if (lstatSync(profileRoot, { throwIfNoEntry: false }) !== undefined) collectFlatRoot(profileRoot, directories);
   return { profiles, identities, identity: canonicalJsonStringify({ profileRoot, identities, profiles }),
     timing };
+}
+
+export function verifyAuthorityPairs(admission: RuntimeAdmission, source: ReturnType<typeof captureFlatArchiveSource>) {
+  const authorityFiles = source.document.members.filter(member => member.kind === "file" && member.path.startsWith("profile/backups/authority/"));
+  for (const entry of authorityFiles) {
+    const databasePath = entry.path.endsWith(".manifest.json") ? entry.path.slice(0, -".manifest.json".length) : entry.path;
+    if (!authorityFiles.some(member => member.path === databasePath) || !authorityFiles.some(member => member.path === `${databasePath}.manifest.json`)) throw new Error("flat-archive-authority-pair-required");
+    if (entry.path !== databasePath) continue;
+    const physicalPath = join(admission.stateRoot, databasePath.slice("profile/".length));
+    const manifest = UnboundPredecessorBackupManifestSchema.parse(JSON.parse(file(`${physicalPath}.manifest.json`).bytes.toString("utf8")));
+    const bytes = file(physicalPath, "authority database").bytes;
+    if (manifest.schemaVersion !== 6 || manifest.backupFileName !== databasePath.split("/").at(-1)
+      || manifest.sha256 !== hash(bytes) || manifest.byteSize !== bytes.byteLength) throw new Error("flat-archive-authority-pair-refused");
+    stoppedReadFlatArchiveInventory(physicalPath, admission.machine.maintenanceOperation());
+  }
 }

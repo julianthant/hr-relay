@@ -6,6 +6,7 @@ import {
 import { dsFocus, dsIcon, dsRadius, dsText } from '../../../ds/theme/tokens.js';
 import { DropdownMenuCheckboxItem, DropdownMenuRadioGroup, DropdownMenuRadioItem } from '../../../ds/primitives/dropdown-menu-selection.js';
 import { handleSearchMenuKey } from '../../../ds/primitives/overlay-model.js';
+import { useDashboardReadOnlyReason } from '../../../state/client-context-model.js';
 import { type Field, type Sheet, addTag, searchProps, stamp, syncFailureWhy, tagsOf, MAX_TAG_LENGTH } from './sheets-v2-model.js';
 import { holdMenuWidth, leaveWorksheetList, MENU, TOOLBAR_ROW, TOOLBAR_SEARCH, worksheetListFinalFocus } from './sheets-v2-menu.js';
 import { matchedCount, type Mapping } from './sheets-v2-dataset-model.js';
@@ -22,19 +23,21 @@ export const Picker = forwardRef<HTMLButtonElement, Omit<ComponentProps<typeof B
   return <Button ref={ref} variant="outline" className={`ds-menu-trigger min-w-0 justify-between ${className}`} iconAfter={<ChevronDown aria-hidden className={`${dsIcon.md} shrink-0 text-ui-muted`} />} {...props}><span className="min-w-0 truncate">{children}</span></Button>;
 });
 
-export interface SheetSearch { query: string; onQuery: (query: string) => void; onCopy?: () => void }
-export function SheetToolbar({ query, onQuery, onCopy, tracks, children }: SheetSearch & { tracks: string; children?: ReactNode }) {
+export interface SheetSearch { query: string; onQuery: (query: string) => void }
+export function SheetToolbar({ query, onQuery, tracks, children }: SheetSearch & { tracks: string; children?: ReactNode }) {
   return <div className="@container mb-3"><div className={`${TOOLBAR_ROW} ${tracks}`}>
-    <div className={`flex items-center gap-3 ${TOOLBAR_SEARCH}`}>
+    <div className={`flex items-center ${TOOLBAR_SEARCH}`}>
       <SearchInput aria-label="Search this sheet" placeholder="Search this sheet" {...searchProps(query, onQuery)} className="flex-1" />
-      {onCopy && <V2Button className="h-8 shrink-0" onClick={onCopy}>Copy</V2Button>}
     </div>
     {children}
   </div></div>;
 }
 
 export const Grey = ({ children, className = '' }: { children: ReactNode; className?: string }) => <span className={`${dsText.body} text-ui-muted ${className}`}>{children}</span>;
-const UnmappedFields = ({ labels }: { labels: readonly string[] }) => labels.length > 0 && <Grey className="block px-2 py-1">Not mapped: {labels.join(', ')}</Grey>;
+const UnmappedFields = ({ labels }: { labels: readonly string[] }) => labels.length > 0 && <>
+  <h4 className="ds-menu-label m-0">Not mapped</h4>
+  <ul className={`m-0 list-none px-2 pb-1 ${dsText.body} leading-6`}>{labels.map(label => <li key={label}>{label}</li>)}</ul>
+</>;
 const WORKFLOW_ICONS: Readonly<Record<string, LucideIcon>> = { 'Person Lookup': Search, Separations: LogOut, Onboarding: UserPlus, 'Emergency Contact': Users };
 export const WorkflowIcon = ({ name }: { name: string }) => { const Icon = WORKFLOW_ICONS[name]; return Icon ? <Icon aria-hidden className={`${dsIcon.md} shrink-0`} /> : null; };
 export const Tag = ({ children, onRemove, workflow }: { children: string; onRemove?: () => void; workflow?: boolean }) => {
@@ -131,7 +134,7 @@ export function SheetMenu({ sheet, onAction, label }: { sheet: Sheet; onAction: 
   </DropdownMenuContent></DropdownMenu>;
 }
 
-export type MappingNotice = { reason?: string; readOnly?: boolean; repair?: () => void; keepFields?: boolean };
+export type MappingNotice = { reason?: string; remedy?: string; readOnly?: boolean; repair?: () => void; keepFields?: boolean };
 export interface WorksheetControl { items: readonly { name: string; matched: number }[]; current: string; onSelect: (name: string) => void }
 export interface CopyControl { count: number; busy: boolean; onCopy: () => void }
 const FIND_ABOVE = 7;
@@ -178,14 +181,27 @@ export function WorksheetPicker({ items, current, onSelect, total }: WorksheetCo
   </DropdownMenu>;
 }
 
-export function ReadOnlyColumns({ fields, existing, mapping, picker }: { fields: readonly Field[]; existing: readonly Field[]; mapping: Mapping; picker: ReactNode }) {
+const MappedFields = ({ fields, mapping }: { fields: readonly Field[]; mapping: Mapping }) => <>{fields.map(item => <div key={item.key} className="ds-menu-item">
+  <span className="shrink-0">{item.label}</span><Grey className="ml-auto min-w-0 truncate">{mapping[item.key]}</Grey></div>)}</>;
+
+export function ReadOnlyColumns({ fields, existing, mapping, picker, notice }: {
+  fields: readonly Field[]; existing: readonly Field[]; mapping: Mapping; picker: ReactNode; notice?: MappingNotice;
+}) {
+  const readOnlyReason = useDashboardReadOnlyReason();
+  const reason = notice?.reason ?? readOnlyReason;
+  const matched = matchedCount(fields, mapping);
+  const additional = existing.filter(item => mapping[item.key]);
   return <aside aria-label="Columns" className="contents">
     {picker}
     <Popover>
-      <h3 className="m-0"><PopoverTrigger asChild><Picker>Columns <span className="tabular-nums text-ui-muted">{matchedCount(fields, mapping)} of {fields.length}</span></Picker></PopoverTrigger></h3>
+      <h3 className="m-0"><PopoverTrigger asChild><Picker>Columns <span className="tabular-nums text-ui-muted">{matched > 0 || fields.length === 0 ? `${matched} of ${fields.length}` : 'Not mapped'}</span></Picker></PopoverTrigger></h3>
       <PopoverContent title="Columns" hideTitle hideClose align="end" sideOffset={4} width="lg" className={MENU}>
-        {[...fields, ...existing].filter(item => mapping[item.key]).map(item => <div key={item.key} className="ds-menu-item">
-          <span className="shrink-0">{item.label}</span><Grey className="ml-auto min-w-0 truncate">{mapping[item.key]}</Grey></div>)}
+        {reason && <p className="m-0 px-2 py-1.5">{[reason, notice?.remedy].filter(Boolean).join(' ')}</p>}
+        <MappedFields fields={fields.filter(item => mapping[item.key])} mapping={mapping} />
+        {additional.length > 0 && <>
+          <h4 className="ds-menu-label m-0">Other mapped fields</h4>
+          <MappedFields fields={additional} mapping={mapping} />
+        </>}
         <UnmappedFields labels={fields.filter(item => !mapping[item.key]).map(item => item.label)} />
       </PopoverContent>
     </Popover>

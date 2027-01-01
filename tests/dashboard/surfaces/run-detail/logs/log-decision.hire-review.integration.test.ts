@@ -1,7 +1,7 @@
 // @vitest-environment jsdom
 import assert from "node:assert/strict";
 import { afterEach, describe, it } from "vitest";
-import { ONBOARDING_ROSTER_FIELDS } from "../../../../../src/models/workflows/onboarding/roster.js";
+import { ONBOARDING_ROSTER_FIELDS, ONBOARDING_ROSTER_TYPE_ID } from "../../../../../src/models/workflows/onboarding/roster.js";
 import { buttonsIn, createRunJourneyWorld } from "../../../../support/helpers/dashboard/run-journey-world.js";
 import { JOURNEY_HIRE_EMAIL, JOURNEY_NAMESAKE } from "../../../../support/helpers/onboarding-journey-data.js";
 
@@ -25,10 +25,41 @@ async function startHire(rows: readonly (readonly (string | null)[])[]) {
   const runId = await relay.start("onboarding", { email: JOURNEY_HIRE_EMAIL, mode: "new-hire", configuredJobEndDate: "06/30/2027" }, { workbookReferences: [roster] });
   await relay.waitingOnAnswer(runId);
   await relay.show(runId);
-  return { ...relay, runId, rosterRows: () => relay.spreadsheetRows(roster.libraryId) };
+  return { ...relay, runId, roster, rosterRows: () => relay.spreadsheetRows(roster.libraryId) };
 }
 
 describe("a hire the operator reviews before anything is filed", () => {
+  it("shows the saved roster and worksheet in Queue Rerun without starting or writing", async () => {
+    const relay = await startHire([HIRE_ROW]);
+    const { runId, roster, stored } = relay;
+    await relay.press(reviewCard, /^Cancel run$/u);
+    await relay.ends(runId, "cancelled");
+    const savedRuns = stored.runs();
+    assert.equal(savedRuns.length, 2);
+    assert.deepEqual(savedRuns[0], { runId, state: "terminal", outcome: "cancelled" });
+    assert.equal(savedRuns[1]?.state, "terminal");
+    assert.equal(savedRuns[1]?.outcome, "done");
+    const rowSelector = `[data-demo-row-id="${runId}"]`;
+    await relay.waitFor(() => document.querySelector(`${rowSelector} button[aria-label="Rerun"]:enabled`), "Rerun on the cancelled hire before reopening");
+    await relay.show(runId);
+    await relay.press(() => document.querySelector(rowSelector), /^Rerun$/u);
+
+    const row = await relay.queueRow(runId);
+    assert.equal((await relay.client.readProfileSession()).state, "active");
+    const response = await relay.client.rerunValues({ runId, expectedVersion: row.rowRevision });
+    assert.ok(response.state === "available", response.state === "refused" ? response.code : "Expected saved Rerun values");
+    assert.equal(response.snapshot.retainedSteps, undefined);
+    assert.deepEqual(response.snapshot.spreadsheets, [{ typeId: ONBOARDING_ROSTER_TYPE_ID, libraryId: roster.libraryId, sheetId: roster.sheetId }]);
+    await relay.press(confirmDialog, /^Onboarding roster worksheets, People$/u);
+    const worksheet = await relay.waitFor(() => document.querySelector('[aria-label="Onboarding roster worksheets"] [role="menuitemcheckbox"]'), "the saved worksheet in Rerun");
+    assert.equal(worksheet.textContent, "People");
+    assert.equal(worksheet.getAttribute("aria-checked"), "true");
+    assert.equal(worksheet.getAttribute("aria-disabled"), "true");
+    assert.deepEqual(stored.runs(), savedRuns);
+    assert.equal(stored.writeIntents(), 0);
+    assert.deepEqual(await relay.rosterRows(), [HIRE_ROW]);
+  }, 180_000);
+
   it("asks which roster row to use, then files under the existing person the operator picks", async () => {
     const relay = await startHire([HIRE_ROW, SECOND_ROW]);
     await relay.waitFor(() => rowCard()?.querySelector("input:enabled"), "the row question to accept an answer");

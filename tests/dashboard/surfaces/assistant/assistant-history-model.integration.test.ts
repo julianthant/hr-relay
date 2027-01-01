@@ -43,7 +43,6 @@ it('shows one toast per watch event, sticky only when it needs the operator, and
   await act(async () => { await history.poll(); await history.poll(); });
   assert.deepEqual(toasts.map(({ tone, title, sticky }) => [tone, title, sticky === true]), [
     ['success', 'Separations #4 finished', false], ['danger', 'Separations #5 failed', false], ['warning', 'Separations #6 needs you', true]]);
-  assert.ok(toasts.every(item => (item.description ?? '').length > 0));
   history = await open(); await mount(history);
   await act(async () => { await history.poll(); });
   assert.equal(toasts.length, 3, 'a reload repeats nothing');

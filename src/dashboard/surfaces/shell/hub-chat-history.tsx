@@ -96,16 +96,19 @@ export function EditChatDialog({ editor: [editing, setEditing, title, setTitle, 
       if (saved) onSaved(id, rename);
     });
   };
-  return <Dialog open={writable && editing !== undefined} onOpenChange={open => { if (!open) close(); }}><DialogContent size="sm" title={rename ? "Rename chat" : "Delete chat?"} description={rename ? "Keep it short and recognizable" : `“${title}” cannot be restored.`}
+  return <Dialog open={writable && editing !== undefined} onOpenChange={open => { if (!open) close(); }}><DialogContent size="sm" title={rename ? "Rename chat" : "Delete chat?"}
+    description={rename ? undefined : <span className="[overflow-wrap:anywhere]">“{title}” cannot be restored</span>}
     onCloseAutoFocus={event => {
       event.preventDefault();
       restoreEditFocus(returnFocus.current);
     }}>
-    <form className="flex min-h-0 flex-col" onSubmit={event => {
+    <form className="contents" onSubmit={event => {
       event.preventDefault();
       submit();
     }}>
-      {rename && <DialogBody><Input aria-label="Chat title" autoComplete="off" maxLength={200} value={title} onFocus={event => event.target.select()} onChange={event => setTitle(event.target.value)} /></DialogBody>}
+      {rename && <DialogBody>
+        <Input aria-label="Chat title" autoComplete="off" maxLength={200} value={title} onFocus={event => event.target.select()} onChange={event => setTitle(event.target.value)} />
+      </DialogBody>}
       <DialogFooter><Button variant="secondary" type="button" onClick={close}>Cancel</Button>
         <Button variant={editing && !rename ? "danger" : "primary"} type="submit" aria-busy={saving || undefined} disabled={saving || rename && !title.trim()}>
           {rename ? "Save" : "Delete"}</Button></DialogFooter>

@@ -3,7 +3,6 @@ import { randomUUID } from "node:crypto";
 import { DatabaseSync } from "node:sqlite";
 import { afterAll, afterEach, it } from "vitest";
 import { z } from "zod";
-import { createIntakeCommandResultQuery } from "../../../../src/backend/runs/queries/intake-command-result.js";
 import { createStartCommandResultQuery } from "../../../../src/backend/runs/queries/start-command-result.js";
 import { createWorkerCommandResultQuery } from "../../../../src/backend/runs/queries/worker-command-result.js";
 import type { AuthorityDatabase } from "../../../../src/backend/storage/sqlite/authority-database.js";
@@ -80,20 +79,6 @@ async function withRejectedCommand(
     await f.dispose();
   }
 }
-
-it("refuses the intake receipt whose audit request names another actor", async () => {
-  const intakeSessionId = randomUUID();
-  await withRejectedCommand({
-    family: "intake", type: "validate-intake", target: { intakeSessionId, expectedVersion: 1 },
-  }, ({ db, request, result, changeActor }) => {
-    const intake = createIntakeCommandResultQuery(db);
-    const read = () => intake(intakeSessionId, request.commandId);
-    assert.deepEqual(read(), { state: "recorded", request, result, appliedVersion: null });
-
-    changeActor();
-    assert.throws(read, { message: "intake-command-result-request-mismatch" });
-  });
-});
 
 it("refuses the worker-browser receipt whose audit request names another actor", async () => {
   await withRejectedCommand({

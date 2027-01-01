@@ -93,7 +93,7 @@ it.each([
       assert.equal(population.mock.calls.length, 2);
       return;
     }
-    const period = host.querySelector<HTMLElement>('[aria-label="Previous period"]');
+    const period = host.querySelector<HTMLElement>('button[aria-label$=" Dates"]');
     assert.ok(period);
     if (outcome === "moved focus") outside.focus();
     if (outcome === "temporary toolbar" || outcome === "surviving toolbar") {
@@ -103,7 +103,7 @@ it.each([
     await act(async () => reply.resolve(selected));
     assert.equal(retry.isConnected, false);
     if (outcome === "surviving toolbar") {
-      assert.equal(host.querySelector('[aria-label="Previous period"]') === period, true);
+      assert.equal(host.querySelector('button[aria-label$=" Dates"]') === period, true);
       assert.equal(document.activeElement === period, true);
       assert.ok(host.querySelector('[aria-label="Runs"]'));
       return;
@@ -263,21 +263,21 @@ it("announces and retains the latest cold Runs refusal for the exact requested p
   const alerts = () => [...host.querySelectorAll('[role="alert"]')].map(node => node.querySelector("span")?.textContent);
   try {
     await render();
-    assert.deepEqual(alerts(), ["This could not load."]);
+    assert.deepEqual(alerts(), ["Could not load Analytics"]);
     const retry = button(host, "Retry");
     retry.focus();
     await activateLoadedRetry(host, retry);
     assert.deepEqual(read.mock.calls.map(call => call.slice(0, 2)), [[selected, browse], [selected, browse]]);
     await act(async () => replacement.reject(httpError(409, { state: "error", code, message: ERROR_CATALOG[code].text, retryable: false })));
-    assert.deepEqual(alerts(), [ERROR_CATALOG[code].text]);
+    assert.deepEqual(alerts(), ["This workflow has no runs in the selected Analytics period"]);
     const nextRetry = button(host, "Retry");
     assert.ok(document.activeElement === nextRetry);
     vi.mocked(client.activityPopulation).mockReturnValueOnce(refresh.promise);
     await act(async () => changeRunData(client, selected.report.from));
-    assert.deepEqual(alerts(), [ERROR_CATALOG[code].text]);
+    assert.deepEqual(alerts(), ["This workflow has no runs in the selected Analytics period"]);
     assert.ok(document.activeElement === nextRetry);
     await act(async () => refresh.reject(unavailable));
-    assert.deepEqual(alerts(), [ERROR_CATALOG[code].text]);
+    assert.deepEqual(alerts(), ["This workflow has no runs in the selected Analytics period"]);
     assert.ok(document.activeElement === nextRetry);
   } finally { await dispose(); }
 });
@@ -338,7 +338,7 @@ it.each([
     assert.equal(host.querySelector(selector) === search, true);
     assert.equal(document.activeElement === search, true);
     assert.equal(host.querySelector(loadingSelector) === null, true);
-    const row = host.querySelector<HTMLAnchorElement>('a[aria-label^="Open logs for"]');
+    const row = host.querySelector<HTMLAnchorElement>('a[aria-label^="Open run for"]');
     assert.equal(search.value, "Person");
     if (surface === "Runs") {
       assert.ok(row);
@@ -497,7 +497,7 @@ it.each([
     assert.equal(host.querySelector('[role="alert"]') === null, true);
     assert.equal([...host.querySelectorAll("button")].some(node => node.textContent === "Retry"), false);
     assert.equal(document.activeElement === (mode === "outside" ? outside : host.querySelector(focusTarget)), true);
-    if (surface === "Runs") assert.equal(host.querySelector('a[aria-label^="Open logs for"]')?.getAttribute("aria-disabled"), null);
+    if (surface === "Runs") assert.equal(host.querySelector('a[aria-label^="Open run for"]')?.getAttribute("aria-disabled"), null);
     assert.equal(vi.mocked(client.exportActivityPopulationCsv).mock.calls.length, 0);
   } finally {
     await dispose();

@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
-import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, linkSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { it } from "vitest";
@@ -141,6 +141,28 @@ it("persists one unhandled worker rejection and exits non-zero", () => {
     assert.equal(payload.event.message, "RangeError");
     assert.equal(payload.event.stack, undefined);
     assert.equal(readFileSync(join(root, "logs", "boot.jsonl"), "utf8").includes(CREDENTIAL), false);
+  } finally { rmSync(root, { recursive: true, force: true }); }
+});
+
+it("records the inventory check and file kind when a second link survives until the rejection", () => {
+  const root = mkdtempSync(join(tmpdir(), "relay-inventory-rejection-"));
+  try {
+    const path = join(root, "invented-private-entry");
+    writeFileSync(path, CREDENTIAL, { mode: 0o600 });
+    linkSync(path, join(root, "invented-private-link"));
+    const inventory = new URL("../../../../src/backend/storage/maintenance/profile-credential-membership.ts", import.meta.url);
+    const child = crash(root, `import { inventoryFileIdentity } from ${JSON.stringify(inventory.href)};
+      void Promise.resolve().then(() => inventoryFileIdentity(${JSON.stringify(path)}));`);
+    assert.equal(child.error, undefined);
+    assert.equal(child.status, 1);
+    const local = readLocalDebugLog(root);
+    assert.ok(local.state === "present");
+    const payload = local.records[0]?.payload;
+    assert.ok(payload?.kind === "debug");
+    assert.equal(payload.event.reason, "unhandled-rejection");
+    assert.equal(payload.event.message, "unsafe-link-count-other <- Error");
+    const spool = readFileSync(join(root, "logs", "boot.jsonl"), "utf8");
+    for (const privateText of [CREDENTIAL, "invented-private", root]) assert.ok(!spool.includes(privateText));
   } finally { rmSync(root, { recursive: true, force: true }); }
 });
 

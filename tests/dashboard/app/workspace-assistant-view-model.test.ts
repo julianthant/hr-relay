@@ -9,7 +9,6 @@ const logs = { ...queue, route: { run: "alpha" }, logShown: true } as const;
 
 it.each([
   { move: "Records to Logs of the same run", from: { ...logs, route: { run: "alpha", section: "review" } }, to: logs, subjectRef: "run_alpha_1", label: "Asked from Records" },
-  { move: "Intake to Queue", from: { ...queue, takeover: "intake" }, to: queue, subjectRef: undefined, label: "Asked from Intake" },
   { move: "an Input-stage dialog set aside to Queue", from: { ...queue, aside: { ...closed, active: true } }, to: queue, subjectRef: "run_alpha_1", label: "Asked from the Run dialog" },
   { move: "an invalid day to Queue", from: { ...queue, dayValid: false }, to: queue, subjectRef: undefined, label: "Asked from another view" },
   { move: "an unavailable run to Queue", from: { ...logs, logShown: false }, to: queue, subjectRef: undefined, label: "Asked from another view" },

@@ -13,12 +13,12 @@ function DryRunMark({ className, title = "Dry run: nothing is written." }: { cla
     Dry run</span></Tooltip>;
 }
 
-export function StartedByLine({ surface, className, wrap = false }: { surface: Pick<QueueSurfaceWire, "startedBy">; className?: string; wrap?: boolean }) {
+export function StartedByLine({ surface, className }: { surface: Pick<QueueSurfaceWire, "startedBy">; className?: string }) {
   const operator = useContext(OperatorLabelContext);
   const text = startedByText(surface.startedBy, operator);
   if (text === undefined) return null;
   return <Tooltip content={text} whenCut><span data-started-by
-    className={cn(dsText.meta, "min-w-0 text-[color:var(--ds-fg-muted)]", wrap ? "block break-words" : "truncate", className)}>{text}</span></Tooltip>;
+    className={cn(dsText.meta, "min-w-0 truncate text-[color:var(--ds-fg-muted)]", className)}>{text}</span></Tooltip>;
 }
 
 function heldResumeReason({ pauseControl, liveMessage }: QueueSurfaceWire): string | undefined {

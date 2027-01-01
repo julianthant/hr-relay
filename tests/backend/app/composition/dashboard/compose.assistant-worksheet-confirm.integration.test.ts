@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
 import { it, vi } from "vitest";
+import { sessionComparison } from "../../../../../src/backend/assistant/authorization.js";
 import { DESCRIPTORS } from "../../../../../src/backend/app/registries/workflow-registry.js";
 import { sessionsPlugin } from "../../../../../src/backend/assistant/plugins/sessions/index.js";
 import { assistantWorkflowFacts } from "../../../../../src/backend/assistant/plugins/workflows/facts.js";
@@ -12,6 +13,7 @@ import { AssistantTransportRequestSchema, clientDoor, withServedAssistant, type 
 import { captured, fixtureRoster, openChat } from "../../../../support/helpers/backend/worksheet-check-roster.js";
 import { completedResponseStream } from "../../../../support/helpers/chatgpt-response-stream.js";
 
+const compare = sessionComparison({ resolve: id => DESCRIPTORS.find(descriptor => descriptor.id === id) });
 const EID = String(10_990_000), MODEL = { slug: 'gpt-6.1-sol', effort: 'medium' } as const;
 const FILED = 'Check these rows for Emergency Contact documents filed by Relay', ON_FILE = 'Check these rows for Emergency Contact documents on file';
 const NOT_STARTED = 'Failed: The check did not start. Ask again to get a new proposal.';
@@ -49,7 +51,7 @@ function checkService({ context, clock, transport }: ServedAssistantFixture, por
     owner: () => ({ profileId: context.admission.profileBinding.profileId, epoch: context.profileEpoch }),
     history: () => context.database.authority.assistantHistory, selectedModel: () => ({ preference: MODEL, assertCurrent() {} }),
     facts: () => assistantWorkflowFacts(DESCRIPTORS.filter(descriptor => descriptor.id === 'person-lookup')), runReferenceLabel: () => 'Lookup',
-    tools: () => ({ plugins: [sessionsPlugin()], sessions: { start, fullAccessHeld: () => true }, bindings: () => [] }), crossCheck: { clock, runs: unusedRuns, ...ports } });
+    tools: () => ({ plugins: [sessionsPlugin()], sessions: { start, compare, fullAccessHeld: () => true }, bindings: () => [] }), crossCheck: { clock, runs: unusedRuns, ...ports } });
   let service = create();
   const door: ReturnType<typeof clientDoor> = { history: async operation => service.history(operation),
     respond: request => service.respond(request, new AbortController().signal) };

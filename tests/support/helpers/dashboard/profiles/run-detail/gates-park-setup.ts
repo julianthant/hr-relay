@@ -122,9 +122,9 @@ function parkedActions(PARKED_WRITE_TARGET: ReturnType<typeof parkedIntent>["PAR
   } as const;
   return [
     recheck,
-    { ...recheck, key: "confirm-write-saved", label: "Saved", detail: "Relay cannot confirm this one. It stays parked.",
+    { ...recheck, key: "confirm-write-saved", label: "Saved", detail: "Saved leaves the save unresolved",
       placement: ["review"], confirmsSaved: true,
-      confirm: { title: "Confirm the write saved", body: "Submits nothing. Relay cannot confirm this one. It stays parked.",
+      confirm: { title: "Confirm the write saved", body: "Submits nothing. Saved leaves the save unresolved",
         confirmLabel: "It saved", tone: "neutral" },
     },
     { ...recheck, key: "resolve-write-absent", label: "I confirmed it is NOT there", detail: "Relay checks the system before filing again.",

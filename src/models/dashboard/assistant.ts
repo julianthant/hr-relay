@@ -54,6 +54,7 @@ export {
   type AssistantM1Settlement,
   AssistantM1SettlementSchema,
   type AssistantProposalMark,
+  type AssistantProposalPlan,
   AssistantProposalMarkSchema,
   type AssistantMessageRecord,
   AssistantMessageRecordSchema,
@@ -98,7 +99,10 @@ export {
 export {
   ASSISTANT_START_ROWS_MAX,
   AssistantProposalOperationSchema,
+  type AssistantProposalFact,
   type AssistantProposalOptions,
+  type AssistantProposalStep,
+  AssistantProposalStepSchema,
   type AssistantProposalRecord,
   AssistantProposalRecordSchema,
   type AssistantProposalRow,

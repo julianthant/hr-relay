@@ -1,10 +1,12 @@
 import { useCallback, useLayoutEffect, useMemo, useRef, useState, type Dispatch, type SetStateAction } from 'react';
-import { closeDraft, copyMapping, dropImport, editMapping, importWorkbook, pendingImportName, useShownTags } from './sheets-v2-writes.js';
+import { closeDraft, copyMapping, dropImport, editMapping, changesUnavailable, importWorkbook, useShownTags } from './sheets-v2-writes.js';
 import { useToasts } from '../../../ds/primitives/toast-model.js';
 import type { useSpreadsheetWiringAdapter } from '../../../state/spreadsheet-wiring-adapter.js';
 import type { EditableWorkbook } from '../../../../rules/spreadsheets/workbook-io.js';
 import { fieldsOf, sheetOf, useImportDraft, type Field } from './sheets-v2-model.js';
+import { refusalSentence, workbookFailure } from './sheets-v2-sentences.js';
 import type { SheetAccess } from './sheets-v2-access-model.js';
+import { MAX_WORKBOOK_FILE_BYTES, MAX_WORKBOOK_FILE_MEGABYTES } from '../../../../rules/spreadsheets/workbook-size.js';
 import { prepareSpreadsheetColumns } from '../../../../rules/spreadsheets/column-mapping.js';
 import { importSpreadsheetInWorker } from '../spreadsheet-import-client.js';
 import { SPREADSHEET_FIELDS } from '../../../../models/fields/workbook-fields.js';
@@ -14,18 +16,14 @@ export function additionalMappedFields(fields: readonly Field[], mappedKeys: rea
   return mappedKeys.filter(key => !active.has(key)).map(key => ({ key, label: SPREADSHEET_FIELDS.find(field => field.id === key)?.label ?? key }));
 }
 
-function unusableRowsNote(count: number) {
-  return count > 0 ? `${count} ${count === 1 ? 'row has' : 'rows have'} no usable employee ID and will be read as missing.` : undefined;
-}
-
 type Wiring = ReturnType<typeof useSpreadsheetWiringAdapter>;
 export type Adapter = Wiring['adapter'];
+type ToastExtra = Readonly<{ key?: string }>;
 export type SheetToasts = ReturnType<typeof useSheetToasts>;
 export function useSheetToasts() {
-  const { toast, dismiss } = useToasts();
-  return { dismiss,
-    added: (title: string, description?: string, key?: string) => toast({ tone: 'success', title, description, key }),
-    failed: (title: string, description: string, key?: string) => toast({ tone: 'danger', title, description, key }) };
+  const { toast } = useToasts();
+  return { added: (title: string, line: ToastExtra = {}) => toast({ tone: 'success', title, ...line }),
+    failed: (title: string, line: ToastExtra = {}) => toast({ tone: 'danger', title, ...line }) };
 }
 
 type SetOpenId = Dispatch<SetStateAction<string | null>>;
@@ -39,108 +37,110 @@ export function useSheetCatalog({ adapter, catalog, compatibility, mappingFieldI
   return { sheets, fields, workbookFields: compatibility ? fields : retainedFields, catalogSettled: !catalogLoading && !catalogError };
 }
 
-function useBackNavigation(adapter: Adapter, openId: string | null, setOpenId: SetOpenId, { dismiss, failed }: SheetToasts) {
-  const backAttempt = useRef<{ id: string; warning?: string }>(undefined);
+function useBackNavigation(adapter: Adapter, openId: string | null, setOpenId: SetOpenId, { failed }: SheetToasts) {
+  const attempt = useRef<object>(undefined);
+  const [askingId, setAskingId] = useState<string>();
   const resetBack = useCallback(() => {
-    if (backAttempt.current?.warning) dismiss(backAttempt.current.warning);
-    backAttempt.current = undefined;
-  }, [dismiss]);
-  useLayoutEffect(() => resetBack, [adapter, openId, resetBack]);
-  const back = () => {
+    attempt.current = undefined;
+    setAskingId(undefined);
+  }, []);
+  if (askingId !== undefined && askingId !== openId) setAskingId(undefined);
+  useLayoutEffect(() => () => { attempt.current = undefined; }, [adapter, openId]);
+  const leave = (discard: boolean) => {
     const id = openId;
     if (!id) return;
-    const attempt = { id, warning: backAttempt.current?.id === id ? backAttempt.current.warning : undefined };
-    backAttempt.current = attempt;
-    const current = () => backAttempt.current === attempt;
-    void closeDraft(adapter, id, attempt.warning !== undefined, { current, retainUnconfirmed: true }).then(closed => {
+    const mine = {};
+    attempt.current = mine;
+    const current = () => attempt.current === mine;
+    void closeDraft(adapter, id, discard, { current, retainUnconfirmed: true }).then(closed => {
       if (!current()) return;
-      if (!closed) {
-        if (attempt.warning) dismiss(attempt.warning);
-        attempt.warning = adapter.draft(id)?.intent
-          ? failed('Column save unconfirmed', 'Reload saved columns to resolve the pending save.')
-          : failed("Column changes aren't saved", 'Edit a column to retry, or choose Back again to discard.');
-      }
-      else {
+      if (closed) {
         resetBack();
         setOpenId(selected => selected === id ? null : selected);
-      }
+      } else if (discard) failed('Could not close the spreadsheet');
+      else setAskingId(id);
     });
   };
-  return { back, resetBack };
+  return { back: () => leave(false), resetBack,
+    discardOnBack: { open: askingId !== undefined, close: () => setAskingId(undefined), confirm: () => leave(true) } };
 }
 
-const notAdded = ({ failed }: SheetToasts, reason: string) => failed("Could not add the spreadsheet", reason);
+const IMPORT_FAILED = 'Could not import the spreadsheet';
+const IMPORTED = 'Spreadsheet imported';
 
-async function addSharePoint(adapter: Adapter, toasts: SheetToasts, { url, name }: { url: string; name: string }, current: () => boolean) {
-  const result = await adapter.importSharePoint({ source: 'sharepoint', url, name }).catch(() => ({
-    state: 'uncertain' as const,
-    message: 'The spreadsheet may not have been added. Check the list before trying again.',
-  }));
-  if (!current()) return false;
-  const confirmed = result.state === 'confirmed';
-  if (confirmed) toasts.added(`Added ${name}`);
-  else notAdded(toasts, result.message);
-  return confirmed;
+async function addSharePoint(adapter: Adapter, toasts: SheetToasts, { url, name }: { url: string; name: string }, current: () => boolean): Promise<string | null | undefined> {
+  const result = await adapter.importSharePoint({ source: 'sharepoint', url, name }).catch(() => ({ state: 'uncertain' as const }));
+  if (result.state === 'uncertain') return null;
+  if (result.state !== 'confirmed') return workbookFailure(result.code, IMPORT_FAILED);
+  if (current()) toasts.added(IMPORTED);
+  return undefined;
 }
 
 async function addImport(adapter: Adapter, toasts: SheetToasts, { importId, document, tags }: { importId: string; document: EditableWorkbook; tags: readonly string[] }) {
   const outcome = await importWorkbook(adapter, importId, document, tags);
   if (outcome.state === 'added') {
-    toasts.added(`Added ${outcome.name}`, unusableRowsNote(outcome.rowsWithoutEid));
-    return true;
+    toasts.added(IMPORTED);
+    return { saved: true };
   }
-  if (outcome.state === 'pending') toasts.failed(`Still confirming ${pendingImportName(adapter)}`, 'Choose Add to library again to check.');
-  else notAdded(toasts, outcome.reason);
-  return false;
+  if (outcome.state === 'pending') return { saved: false, pendingNote: 'Choose Add to library to check the save' };
+  toasts.failed(workbookFailure(outcome.code, IMPORT_FAILED));
+  return { saved: false };
+}
+
+async function readFile(file: File, { read, update }: ReturnType<typeof useImportDraft>, canEdit: SheetAccess['canEdit'], { failed }: SheetToasts) {
+  if (!canEdit()) return;
+  if (file.size > MAX_WORKBOOK_FILE_BYTES) {
+    failed(`That file is over ${MAX_WORKBOOK_FILE_MEGABYTES} MB`);
+    return;
+  }
+  const id = crypto.randomUUID();
+  update({ id, name: file.name.replace(/\.(xlsx|csv)$/iu, ''), tags: [] });
+  try {
+    const data = await file.arrayBuffer();
+    if (read()?.id !== id) return;
+    if (!canEdit()) {
+      update(undefined);
+      return;
+    }
+    const document = prepareSpreadsheetColumns(await importSpreadsheetInWorker(file.name, data));
+    update(current => current?.id === id ? { ...current, document } : current);
+  } catch {
+    if (read()?.id !== id) return;
+    update(undefined);
+    failed('Choose a readable .xlsx or .csv file');
+  }
 }
 
 export function useSheetImport(adapter: Adapter, toasts: SheetToasts, { readOnly, canEdit }: SheetAccess) {
-  const { draft, read: readImportDraft, update: setImportDraft } = useImportDraft(adapter);
+  const store = useImportDraft(adapter);
+  const { draft, update: setImportDraft } = store;
   const [sharePoint, setSharePoint] = useState(false);
   const input = useRef<HTMLInputElement>(null);
   if (readOnly && sharePoint) setSharePoint(false);
-  const onFile = async (file: File) => {
-    if (!canEdit()) return;
-    const id = crypto.randomUUID();
-    setImportDraft({ id, name: file.name.replace(/\.(xlsx|csv)$/iu, ''), tags: [] });
-    try {
-      const data = await file.arrayBuffer();
-      if (readImportDraft()?.id !== id) return;
-      if (!canEdit()) {
-        setImportDraft(undefined);
-        return;
-      }
-      const document = prepareSpreadsheetColumns(await importSpreadsheetInWorker(file.name, data));
-      setImportDraft(current => current?.id === id ? { ...current, document } : current);
-    } catch {
-      if (readImportDraft()?.id !== id) return;
-      setImportDraft(undefined);
-      toasts.failed("Could not read that file", 'Choose an .xlsx or .csv file.');
-    }
-  };
   const onDiscard = () => {
     setImportDraft(undefined);
     dropImport(adapter);
   };
   const onAdd = () => {
-    const draft = readImportDraft();
+    const draft = store.read();
     if (!canEdit() || !draft?.document || draft.adding) return;
-    setImportDraft({ ...draft, adding: true });
-    void addImport(adapter, toasts, { importId: draft.id, document: { ...draft.document, name: draft.name.trim() }, tags: draft.tags }).then(saved => {
+    setImportDraft({ ...draft, adding: true, pendingNote: undefined });
+    void addImport(adapter, toasts, { importId: draft.id, document: { ...draft.document, name: draft.name.trim() }, tags: draft.tags }).then(({ saved, pendingNote }) => {
       setImportDraft(current => {
         if (current?.id !== draft.id) return current;
-        return saved ? undefined : { ...current, adding: false };
+        return saved ? undefined : { ...current, adding: false, pendingNote };
       });
     });
   };
   return {
     importDraft: !readOnly && draft && { draft, adding: draft.adding === true, onChange: (next: typeof draft) => { if (canEdit()) setImportDraft({ ...next, edited: true }); }, onDiscard, onAdd },
-    importFile: { input, readOnly, onFile: (file: File) => void onFile(file) },
+    importFile: { input, readOnly, onFile: (file: File) => void readFile(file, store, canEdit, toasts) },
     importMenu: { onBrowse: () => { if (canEdit()) input.current?.click(); }, onSharePoint: () => { if (canEdit()) setSharePoint(true); } },
     sharePoint: !readOnly && sharePoint && {
       onClose: () => setSharePoint(false),
+      onCheck: () => void adapter.refreshCatalog(),
       onAdd: (source: { url: string; name: string }, current: () => boolean) =>
-        canEdit() ? addSharePoint(adapter, toasts, source, () => current() && canEdit()) : Promise.resolve(false),
+        canEdit() ? addSharePoint(adapter, toasts, source, () => current() && canEdit()) : Promise.resolve(changesUnavailable.message),
     },
   };
 }
@@ -148,21 +148,25 @@ export function useSheetImport(adapter: Adapter, toasts: SheetToasts, { readOnly
 export interface SheetNavigation { readonly setOpenId: SetOpenId; readonly access: SheetAccess }
 
 function mappingUnavailable({ catalogReadFailed, catalogLoading, catalogRefreshing, catalogError }: Pick<Wiring, 'catalogReadFailed' | 'catalogLoading' | 'catalogRefreshing' | 'catalogError'>) {
-  if ((catalogLoading || catalogRefreshing) && !catalogReadFailed) return { reason: 'Refreshing column mapping options.' };
-  if (catalogReadFailed || catalogError) return { reason: 'Reload Spreadsheets to restore access to column mapping.', catalogReadFailed };
+  if ((catalogLoading || catalogRefreshing) && !catalogReadFailed) return { reason: 'Refreshing column mapping options' };
+  if (catalogReadFailed || catalogError) return { reason: 'Reload Spreadsheets to restore access to column mapping', catalogReadFailed };
   return undefined;
 }
 
+const CHANGED_ELSEWHERE = 'Changed elsewhere, reopen this spreadsheet';
+
 export function useOpenSheetActions(adapter: Adapter, openId: string | null, { setOpenId, access: { canEdit } }: SheetNavigation, toasts: SheetToasts) {
   const { added, failed } = toasts;
-  const { back, resetBack } = useBackNavigation(adapter, openId, setOpenId, toasts);
+  const { back, resetBack, discardOnBack } = useBackNavigation(adapter, openId, setOpenId, toasts);
   const onMap = (worksheet: string, patch: Record<string, string | null> | null) => {
     if (!canEdit() || !openId) return;
     if (patch !== null && mappingUnavailable(adapter.snapshot())) return;
     resetBack();
     void editMapping(adapter, openId, { worksheet, patch, canEdit }).then(({ result, latest }) => {
       if (result && result.state !== 'confirmed' && latest && adapter.draft(openId)?.phase !== 'unconfirmed') {
-        failed("Could not save the columns", result.reason);
+        const held = adapter.draft(openId);
+        const failure = held?.phase === 'edited' && held.refused ? 'Columns not saved, reopen this spreadsheet' : 'Could not save the columns, try again';
+        failed(refusalSentence(result.reason, { conflict: CHANGED_ELSEWHERE, failure }));
       }
     });
   };
@@ -170,10 +174,10 @@ export function useOpenSheetActions(adapter: Adapter, openId: string | null, { s
     if (!canEdit() || !openId) return;
     void copyMapping(adapter, openId, worksheet, canEdit).then(result => {
       if (result.state === 'confirmed') added('Columns copied');
-      else if (adapter.draft(openId)?.phase !== 'unconfirmed') failed("Could not copy the columns", result.message);
+      else if (adapter.draft(openId)?.phase !== 'unconfirmed') failed(refusalSentence(result.message, { conflict: CHANGED_ELSEWHERE, failure: 'Columns not copied, reopen this spreadsheet' }));
     });
   };
-  return { back, resetBack, mapping: { onMap, onCopy }, repair: (worksheet: string) => onMap(worksheet, null) };
+  return { back, resetBack, discardOnBack, mapping: { onMap, onCopy }, repair: (worksheet: string) => onMap(worksheet, null) };
 }
 
 export function mappingSetup(wiring: Wiring, onRepair: (worksheet: string) => void) {

@@ -26,7 +26,6 @@ then imports `app/boot.tsx`. Boot mounts `DashboardApp` from `app/dashboard-app.
 | `surfaces/activity/` | Analytics view, range, timing, population, drilldown, and local producer |
 | `surfaces/explorer/` | Workflow timeline, source views, choices, and local definitions |
 | `surfaces/spreadsheets/` | CSV/XLSX worker import/export, library, typed mappings, editor, and undo history |
-| `surfaces/intake/` | Served intake session, mapping, validation, and enqueue workspace |
 | `app/navigation/archive-route-model.ts` | Removal-notice URL state |
 | `surfaces/shared/` | Shared actions, recovery, loading, evidence styles, status, and formatting |
 | `client/` | Typed transport, query/command facades, errors, and subscription |
@@ -54,7 +53,7 @@ An undeclared ID throws `WORKFLOW_SOURCE_UNDECLARED`.
 A served failure never falls back to a mock. I-9 Check's live acceptance is blocked pending the
 operator's choice of ordinary execution with local publication or a separate preview implementation.
 
-Bootstrap, Settings, Preflight, storage, and the served intake workspace use the typed client.
+Bootstrap, Settings, Preflight, and storage use the typed client.
 Current Logs, worker cards, Analytics, Explorer, notifications, and workflow runs have local
 producers. Retained client methods do not prove those consumers are wired. The
 [current frontend mock wiring checklist](../../docs/reference/frontend-backend-integration.md#current-frontend-mock-wiring-checklist)

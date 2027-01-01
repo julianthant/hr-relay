@@ -1,3 +1,4 @@
+import { cancelledRunDigest } from "../../storage/sqlite/cancelled-save.js";
 import { randomUUID } from "node:crypto";
 import { ERROR_CATALOG } from "../../../models/failures/error-catalog.js";
 import { RecoveryActivitySchema, recoveryActivitySpanPath } from "../../../models/run/recovery-activity.js";
@@ -25,6 +26,7 @@ export class RecoveryActivityError extends WorkerControlRefusal {
 }
 
 export type RecoveryReadInput = Readonly<{
+  answer?: NonNullable<import("../../../models/run/recovery-activity.js").RecoveryActivity["cancelledSave"]>;
   operation: "diagnostic-recovery" | "parked-write-check";
   repositories: AuthorityRepositories;
   run: RunRecord;
@@ -45,7 +47,9 @@ function startActivity(input: RecoveryReadInput) {
   if (instance === undefined) throw new RecoveryActivityError(new Error("recovery-instance-unavailable"));
   const runVersion = run.version;
   const activity = RecoveryActivitySchema.parse({
-    activityId: randomUUID(), operation: input.operation,
+    activityId: input.answer === undefined ? randomUUID() : deriveStableUuid("cancelled-save-read", input.answer.commandId),
+    ...(input.answer === undefined ? {} : { cancelledSave: input.answer }),
+    operation: input.operation,
     runId: run.envelope.runId, workflow: run.envelope.workflow, attempt: run.envelope.attempt,
     traceId: run.envelope.traceId, nodeId: input.node.id, writeIntentId: intent.writeIntentId,
     generation: intent.generation, writeAttemptId: intent.currentAttemptId, openedAt: probe.clock.now().toISOString()
@@ -113,7 +117,7 @@ export function openActivity(input: RecoveryReadInput) {
   return { activity, instance, drain, accept, close: closeActivity };
 }
 
-function requireOpen({ repositories }: RecoveryReadInput, { started, activity, runVersion }: ReturnType<typeof startActivity>,
+function requireOpen({ repositories, run }: RecoveryReadInput, { started, activity, runVersion }: ReturnType<typeof startActivity>,
   active: boolean, endId: ReturnType<typeof deriveStableUuid>) {
   const saved = repositories.timelineEvents.get(activity.activityId);
   const current = repositories.runs.get(activity.runId);
@@ -121,7 +125,7 @@ function requireOpen({ repositories }: RecoveryReadInput, { started, activity, r
   if (!active || saved?.payload.kind !== "recovery-activity-started"
     || canonicalJsonStringify(saved.payload) !== canonicalJsonStringify(started.payload)
     || repositories.timelineEvents.get(endId) !== undefined) throw new Error("recovery-activity-not-open");
-  if (current?.version !== runVersion
+  if (current === undefined || (activity.cancelledSave === undefined ? current.version !== runVersion : cancelledRunDigest(current) !== cancelledRunDigest(run))
     || current.envelope.attempt !== activity.attempt || current.envelope.traceId !== activity.traceId
     || currentIntent === undefined || currentIntent.status === "observed-present"
     || currentIntent.currentAttemptId !== activity.writeAttemptId || currentIntent.generation !== activity.generation) {

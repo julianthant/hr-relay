@@ -41,8 +41,10 @@ export function RunStatus({ row }: { row: Row }) {
 export function RunToolbar({ runId, parentRun, onOpenLinked, filingAttempts }: { runId: string; parentRun: Row["parent"]; onOpenLinked?: (target: LinkedRunWire) => void; filingAttempts?: RunDetail["filingAttempts"] }) {
   return <>{parentRun !== null && onOpenLinked !== undefined && <LogActionButton variant="ghost" label={`Back to ${parentRun.title}`}
     aria-label={`Back to ${parentRun.title}`}
-    className="max-w-48" icon={<ArrowLeft aria-hidden className="size-4 shrink-0" />}
-    text={<Tooltip content={`Back to ${parentRun.title}`} whenCut><span className="min-w-0 truncate">{parentRun.title}</span></Tooltip>} onClick={() => onOpenLinked(parentRun)} />}
+    className="log-group-back shrink" icon={<ArrowLeft aria-hidden className="size-4 shrink-0" />}
+    text={<span className="grid min-w-8 grid-cols-[minmax(0,max-content)]">
+      <Tooltip content={`Back to ${parentRun.title}`} whenCut><span className="min-w-0 truncate">{parentRun.title}</span></Tooltip>
+    </span>} onClick={() => onOpenLinked(parentRun)} />}
     {filingAttempts !== undefined && <FilingAttemptLinks history={filingAttempts} runId={runId} />}</>;
 }
 
@@ -69,7 +71,7 @@ export function LogsNotLoaded({ sentence = ERROR_CATALOG.LOGS_READ_FAILED_TITLE.
 
 export function LogNotices({ unconfirmed }: { unconfirmed?: UnconfirmedAnswer }) {
   if (unconfirmed === undefined) return null;
-  return <div data-log-notices className="shrink-0 border-b border-ui-stroke px-4 py-1.5">
+  return <div data-log-notices className="relative z-1 shrink-0 border-b border-ui-stroke px-4">
     <div className="flex min-h-[var(--ds-h-sm)] items-center justify-between gap-2">
       <RunFact icon={unconfirmed.replaying && <Spinner />}><span role="status">{unconfirmed.replaying ? "Pending" : "Answer not confirmed yet"}</span></RunFact>
       {unconfirmed.replay && !unconfirmed.replaying && <IconButton size="sm" variant="ghost" label="Send the same answer again"
@@ -83,7 +85,7 @@ export function RunActionControls({ selection, onAction, filingAttempts, detail,
 }) {
   return <span role="group" aria-label="Run actions" className="flex items-center gap-[inherit] empty:hidden">
     <MemberRunControls selection={selection} onAction={onAction} filingAttempts={filingAttempts} controlsReady={retry.enabled} />
-    {detail?.ocrReviewChanges !== undefined && <Notice sticky tone="warning" title="Earlier review changes no longer apply" description="Review the new values." />}
+    {detail?.ocrReviewChanges !== undefined && <Notice sticky tone="warning" title="Earlier review changes no longer apply" />}
     {detail?.childRetry !== undefined && <IconButton size="md" label={detail.childRetry.label}
       icon={<RotateCcw aria-hidden className="size-4" />} disabled={retry.onChild === undefined} onClick={retry.onChild} />}
     {retry.batch !== undefined && <IconButton size="md" label={retry.batch.label} icon={<RotateCcw aria-hidden className="size-4" />} disabled={retry.onBatchMember === undefined} onClick={retry.onBatchMember} />}

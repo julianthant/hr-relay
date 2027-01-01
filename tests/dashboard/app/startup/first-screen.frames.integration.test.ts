@@ -10,7 +10,7 @@ import { STARTUP_READ_DEADLINE_MS } from "../../../../src/dashboard/app/startup/
 import { assistantOpen } from "../../../../src/dashboard/surfaces/shell/assistant-launcher-model.js";
 import { FIXTURE_DAY_WIRE } from "../../../support/helpers/dashboard/mock-world/fixture-queue.js";
 import { browseResult, selection } from "../../../support/helpers/dashboard/activity-wiring-fixtures.js";
-import { ActivityPopulationBrowseSchema } from "../../../../src/models/dashboard/activity.js";
+import { ActivityPopulationSelectedRequestSchema } from "../../../../src/models/dashboard/activity.js";
 import { parseRoute } from "../../../../src/dashboard/app/navigation/url-state.js";
 
 const ASSISTANT_PROFILE_ID = "00000000-0000-4000-8000-000000000001";
@@ -37,7 +37,7 @@ async function focusWorkflowMenu(app: ParentNode, toolbar: HTMLElement): Promise
 it.each([
   ["HTTP 503 refusal", "results", 503],
   ["HTTP 503 refusal with moved focus", "outside", 503],
-  ["HTTP 503 refusal with focus on Previous period", "toolbar", 503],
+  ["HTTP 503 refusal with focus on Dates", "toolbar", 503],
   ["malformed successful response", "results", 200],
   ["HTTP 503 refusal with focus in the workflow menu", "menu", 503],
 ] as const)("reveals a cold Analytics Failed runs link and recovers on Retry after %s", async (_case, moveFocus, status) => {
@@ -61,7 +61,11 @@ it.each([
       return reads === 1 ? firstResponse : retryResponse.promise;
     }
     if (request.pathname === browsePath) {
-      const requested = ActivityPopulationBrowseSchema.parse(JSON.parse(request.searchParams.get("browse") ?? "null"));
+      assert.equal(init?.method, "POST");
+      assert.equal(request.search, "");
+      assert.ok(typeof init?.body === "string");
+      const { browse: requested } = ActivityPopulationSelectedRequestSchema.parse(JSON.parse(init.body));
+      assert.ok(requested);
       assert.deepEqual(requested, browse);
       return Response.json({ selection: selected, browse: browseResult(selected, requested) });
     }
@@ -81,7 +85,7 @@ it.each([
     assert.deepEqual(parseRoute(window.location.search).view?.activityBrowse, browse);
     const retry = [...region.querySelectorAll("button")].find(button => button.textContent === "Retry");
     assert.ok(retry);
-    const outside = app.host.querySelector<HTMLButtonElement>('button[aria-label="Close settings"]');
+    const outside = app.host.querySelector<HTMLButtonElement>('button[aria-label="Back to app, Close settings"]');
     assert.ok(outside);
     await act(async () => {
       retry.focus();
@@ -89,7 +93,7 @@ it.each([
     });
     assert.equal(document.activeElement === region, true);
     assert.equal(region.getAttribute("aria-busy"), "true");
-    const period = app.host.querySelector<HTMLButtonElement>('[aria-label="Previous period"]');
+    const period = app.host.querySelector<HTMLButtonElement>('button[aria-label$=" Dates"]');
     assert.ok(period);
     const toolbar = period.closest<HTMLElement>(".ds-toolbar-row");
     assert(toolbar);
@@ -127,7 +131,7 @@ async function delayedStart(at: string) {
 }
 
 for (const [page, at, loaded] of [["the queue", "/", "Person Lookup queue"], ["a Settings URL", "/?settings=general", "Prevent sleep while running"],
-  ["an Analytics URL", `/?activity=${DAY}..${DAY}`, "Report period"]] as const) {
+  ["an Analytics URL", `/?activity=${DAY}..${DAY}`, "Custom date"]] as const) {
   it(`goes from the loader straight to the complete dashboard on ${page} when every read takes 2.5 s`, async () => {
     const app = await delayedStart(at);
     try {
@@ -237,7 +241,7 @@ it(`shows the date recovery, not an endless loader, for a cold link to a future 
     assert.ok(app.host.querySelector(".dashboard-queue-column .lucide-calendar-days"));
     const bar = app.host.querySelector('[aria-label="Session actions"]')?.textContent ?? "";
     assert.doesNotMatch(bar, /Loading/u, `the Sessions bar is settled: ${bar}`);
-    if (view !== "") assert.match(app.host.querySelector('[aria-label="Sessions"]')?.textContent ?? "", /Sessions unavailable/u);
+    if (view !== "") assert.match(app.host.querySelector('[aria-label="Sessions"]')?.textContent ?? "", /Could not load sessions/u);
   } finally { await app.stop(); }
 }, 20_000);
 

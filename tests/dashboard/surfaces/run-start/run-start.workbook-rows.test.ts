@@ -136,7 +136,7 @@ it("uses saved rows only, requires a common explicit mode and preserves duplicat
   assert.deepEqual(planned.workbookReferences?.map(reference => [reference.entry, reference.libraryId, reference.expectedVersion, reference.selectedRow]), [
     [1, "roster", 1, { sheetId: "first", rowId: "same-row" }], [2, "roster", 1, { sheetId: "first", rowId: "next-row" }],
   ]);
-  assert.match(dialog.text(), /First · Row 3: duplicate@example\.test already has a run in progress\./u);
+  assert.match(dialog.text(), /First · Row 3: duplicate@example\.test already has a run in progressGo to queue/u);
   assert.doesNotMatch(dialog.text(), /Duplicate email refused/u, "the refusal notice is one plain sentence, never the server text");
 });
 
@@ -249,7 +249,7 @@ it("names the submitted person when a skipped row sits before a server refusal",
   await mode("new-hire");
   await dialog.press("Next");
   await dialog.press("Start live run");
-  assert.match(dialog.text(), /third@example\.test already has a run in progress\./u);
+  assert.match(dialog.text(), /third@example\.test already has a run in progressGo to queue/u);
   assert.doesNotMatch(dialog.text(), /not-an-email already has a run in progress/u);
 });
 

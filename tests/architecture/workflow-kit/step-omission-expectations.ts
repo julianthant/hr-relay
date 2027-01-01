@@ -212,7 +212,7 @@ export const PRODUCTION_PLANS: Readonly<Record<string, Readonly<{ asserted: read
   "onboarding::crm-data": { asserted: ["crm-source"], omitted: [] },
   "onboarding::ucpath-search": { asserted: [], omitted: ["hire-subject", "ucpath-source"] },
   "onboarding::i9-search": { asserted: [], omitted: ["i9-lookup", "i9-lookup-child"] },
-  "onboarding::hire-review": { asserted: [], omitted: ["hire-findings", "hire-review"] },
+  "onboarding::hire-review": { asserted: [], omitted: ["hire-findings", "hire-review", "other-hires"] },
   "onboarding::reference-check": { asserted: [], omitted: ONBOARDING_REFERENCE_NODES },
   "onboarding::i9-creation": { asserted: [], omitted: [], manual: ["i9-profile-plan", "i9-profile-save", "i9-remote-create", "i9-route", "write-plan"] },
   "onboarding::ucpath-hire": { asserted: [], omitted: [], manual: ["concurrent-hire-create", "concurrent-hire-receipt", "hire-create", "hire-receipt"] },
@@ -248,7 +248,7 @@ export const PRODUCTION_WHOLE_DESCRIPTOR_PLANS: Readonly<Record<string, Readonly
   },
   [ONBOARDING_ID]: {
     asserted: ["crm-source"],
-    omitted: sorted(["hire-findings", "hire-review", "hire-subject", "i9-lookup", "i9-lookup-child", ...ONBOARDING_REFERENCE_NODES, "ucpath-source"]),
+    omitted: sorted(["hire-findings", "other-hires", "hire-review", "hire-subject", "i9-lookup", "i9-lookup-child", ...ONBOARDING_REFERENCE_NODES, "ucpath-source"]),
     manual: ["concurrent-hire-create", "concurrent-hire-receipt", "concurrent-master-results", "hire-create", "hire-receipt", "i9-profile-plan",
       "i9-profile-save", "i9-remote-create", "i9-route", "master-results", "write-plan"],
   },

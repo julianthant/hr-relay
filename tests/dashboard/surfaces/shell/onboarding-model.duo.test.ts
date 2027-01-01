@@ -154,6 +154,10 @@ it("confirmation retains the displayed attempt and rejects replacement, expiry, 
     await act(async () => oldConfirm(replacement!)); assert.equal(requests.length, 0);
     await act(async () => { replacement = await setup.start("key"); }); assert.ok(replacement);
     await act(async () => setup.confirm(replacement!));
+    assert.deepEqual(requests, []);
+    draft = { ...draft, methods: { key: { ...draft.methods.key, ceremonyObserved: true } } };
+    await act(async () => root.render(createElement(Probe)));
+    await act(async () => setup.confirm(replacement!));
     assert.deepEqual(requests, [{ operationId: replacement.operationId, method: "key", attemptId: secondAttempt, operatorConfirmed: true }]);
     signedOut = true;
     await act(async () => root.render(createElement(Probe)));
@@ -320,7 +324,7 @@ for (const code of ["PROFILE_LOGOUT_BLOCKED", "PROFILE_ALREADY_SET_UP", "BROWSER
 });
 
 it("maps each Duo method state to its approved label, note and track without inventing completion", () => {
-  assert.deepEqual(duoMethodLabels, { idle: "Not started", pending: "Pending", complete: "Completed", unknown: "Not confirmed", unavailable: "Unavailable" });
+  assert.deepEqual(duoMethodLabels, { idle: "Not started", pending: "Pending", complete: "Done", unknown: "Not confirmed", unavailable: "Unavailable" });
   {
     for (const state of ["idle", "pending", "complete", "unknown", "unavailable"] as const) {
       const { note, track } = duoMethodPresentation(state);

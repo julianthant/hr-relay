@@ -25,9 +25,9 @@ export const helpTopics: readonly Topic[] = [
     terms: "global search across days dates find run filter",
     detail: `Open Search in the workspace rail (or press ${SEARCH_KEY} by default) to jump to actions, workflows, spreadsheets and retained runs across dates.` },
   { title: "Queue", source: "Dashboard → Queue",
-    terms: "queued pending running pause resume cancel delegated rows date filter sort status",
-    detail: "Choose a workflow in the workspace rail and use Options in the Queue header to set Date, Sort by, Status or Attention first. Select a row to open its " +
-      "Logs. Row actions depend on the run's current state." },
+    terms: "queued pending running pause resume cancel delegated rows date filter sort group status run type started by",
+    detail: "Choose a workflow in the workspace rail and use Options in the Queue header to set Date, Group by, Sort by, Status or Attention first. Select a row to open its " +
+      "Logs. Point at a row, or move the keyboard focus to it, for its buttons, such as Pause, Resume, Cancel run or Rerun. They depend on the run's current state." },
   { title: "Run logs", source: "Queue → Run → Logs",
     terms: "timeline log logs steps evidence receipt debug screenshot copy download",
     detail: "Select a run in Queue to open its Logs, timeline, step details, decisions and retained evidence. Use More actions to rerun, copy or download logs, or " +
@@ -85,6 +85,10 @@ export const helpTopics: readonly Topic[] = [
   { title: "Spreadsheets library", source: "Settings → Spreadsheets",
     terms: "spreadsheet spreadsheets workbook worksheet mapping library import download",
     detail: "Open Settings → Spreadsheets (or choose Spreadsheets in Search) to browse, search, filter and import workbooks, view sheets and edit column mappings." },
+  { title: "Records", source: "Settings → Records",
+    terms: "records daily people results export excel csv dates",
+    detail: "Open Settings → Records (or choose Records in Search) to view who each workflow handled on a day or a range of up to 31 days, filter by workflow " +
+      "and result, open Logs and export. Assistant is hidden when Records is opened from Settings or Search." },
   { title: "Explorer", source: "Settings → Explorer",
     terms: "explorer workflow definition review spec options field sources",
     detail: "Open Settings → Explorer (or choose Explorer in Search) and pick a workflow to browse its run options, workflow steps, decisions and field sources. " +

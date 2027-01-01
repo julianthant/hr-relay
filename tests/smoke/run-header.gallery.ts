@@ -1,10 +1,94 @@
-import type { Page } from "@playwright/test";
+import type { Locator, Page } from "@playwright/test";
 import { expect, test } from "../support/helpers/dashboard/smoke/gallery-fixtures.js";
+import { watchListTop } from "../support/helpers/dashboard/smoke/review-layout.js";
+
+for (const viewport of [{ width: 1024, height: 700 }, { width: 512, height: 420 }]) {
+  test(`review keeps the list still after a failed refresh at ${viewport.width}`, async ({ mount, page }) => {
+    await page.setViewportSize(viewport);
+    await mount("run-panel/review-notice/refresh-failed");
+    const review = page.getByRole("dialog", { name: "Review records" });
+    const check = review.getByRole("button", { name: "Check result" });
+    await expect(review.getByText("Save unclear · Could not refresh review", { exact: true })).toBeVisible();
+    await check.hover();
+    const checkTop = await watchListTop(review);
+    await check.click();
+    await expect(check).toHaveCount(0);
+    await checkTop();
+  });
+}
+
+const instruction = "Make Reviewed contact address match the address under Emergency Information or Employee";
+
+async function checkConflict(review: Locator, record: number, scrolls: boolean) {
+  const action = review.getByRole("button", { name: "Discard changes", exact: true });
+  const message = review.getByRole("alert").getByText(`Record ${record}: ${instruction}`, { exact: true });
+  await expect(message).toBeInViewport({ ratio: 1 });
+  expect(await message.evaluate(node => node.getBoundingClientRect().height)).toBeLessThanOrEqual(40);
+  await action.hover();
+  const before = await action.boundingBox();
+  if (scrolls) {
+    await action.focus();
+    await action.press("Shift+Tab");
+    await expect(message).toBeFocused();
+    await message.press("End");
+    await expect.poll(() => message.evaluate(node => node.scrollTop)).toBeGreaterThan(0);
+    await message.press("Home");
+    await expect.poll(() => message.evaluate(node => node.scrollTop)).toBe(0);
+    await message.press("Tab");
+  } else {
+    await review.getByRole("button", { name: "Close", exact: true }).press("Tab");
+  }
+  await expect(action).toBeFocused();
+  await action.press("ArrowDown");
+  await expect(action).toBeFocused();
+  await expect(action).toBeInViewport({ ratio: 1 });
+  expect(await action.boundingBox()).toEqual(before);
+  expect(await action.evaluate(node => {
+    const box = node.getBoundingClientRect();
+    const row = node.closest("[role=alert]")?.getBoundingClientRect();
+    return row && node.matches(":focus-visible") && getComputedStyle(node).outlineWidth === "2px"
+      && box.top >= row.top + 3 && box.bottom <= row.bottom - 3 && box.right <= row.right - 3;
+  })).toBe(true);
+}
+
+for (const viewport of [{ width: 1024, height: 700 }, { width: 512, height: 420 }]) {
+  for (const story of ["conflict", "refreshing", "unlisted", "second", "conflict-stale"] as const) {
+    test(`review keeps Discard visible during an address conflict: ${story} at ${viewport.width}`, async ({ mount, page }) => {
+      await page.setViewportSize(viewport);
+      await mount(`run-panel/review-notice/${story}`);
+      const review = page.getByRole("dialog", { name: "Review records" });
+      const record = story === "second" ? 2 : 1;
+      const refreshing = story === "refreshing" || story === "unlisted";
+      await expect(review.getByText("Refreshing", { exact: true })).toHaveCount(refreshing ? 1 : 0);
+      if (story !== "unlisted") {
+        await expect(review.getByRole("region", { name: "Record 1" }).getByText(instruction)).toBeVisible();
+        if (record === 2) await expect(review.getByRole("region", { name: "Record 2" }).getByText(instruction)).toBeVisible();
+      }
+      const stale = story === "conflict-stale";
+      await expect(review.getByText("Refresh failed", { exact: true })).toHaveCount(stale ? 1 : 0);
+      const scrolls = viewport.width === 512;
+      const checkTop = await watchListTop(review);
+      await checkConflict(review, record, scrolls);
+      await checkTop();
+      await review.getByRole("button", { name: "Full screen", exact: true }).nth(record - 1).click();
+      await expect(review.getByLabel("Record review cards")).toBeHidden();
+      const exit = review.getByRole("button", { name: "Exit full screen" });
+      await expect(exit).toBeFocused();
+      await checkConflict(review, record, scrolls);
+      await exit.click();
+      const checkRecovery = await watchListTop(review);
+      const action = review.getByRole("button", { name: "Discard changes", exact: true });
+      await action.click();
+      await expect(action).toHaveCount(0);
+      await checkRecovery();
+    });
+  }
+}
 
 const WIDTHS = [1024, 1280, 1440] as const;
 const STATES = ["refreshing", "refresh-failed", "refresh-retrying", "evidence-missing", "unconfirmed", "replaying", "refresh-failed-unconfirmed", "all-notices"] as const;
 const NOTICES = [["refresh-failed-unconfirmed", "Could not load logs"], ["all-notices", "Decision details unavailable"], ["all-notices", "Answer not confirmed yet"]] as const;
-const CONTROLS = ["Back to Emergency Contact batch", "Pause Alex Morgan", "Stop Alex Morgan", "Search logs", "More actions"] as const;
+const CONTROLS = ["Back to Emergency Contact batch", "Pause Alex Morgan", "Stop Alex Morgan", "Search logs", "View data", "More actions"] as const;
 
 async function controlsAt(page: Page) {
   const boxes: Record<string, unknown> = {};
@@ -91,6 +175,34 @@ for (const width of WIDTHS) {
     await mount("run-panel/member/replaying");
     await expect(page.getByText("Pending", { exact: true })).toBeInViewport({ ratio: 1 });
     expect([await region.boundingBox(), await row.boundingBox()], "a replay is being sent").toEqual([shown, notice]);
+  });
+}
+
+test("a crowded header pads the badges by 4px and the unavailable workflow text by nothing", async ({ mount, page }) => {
+  await page.setViewportSize({ width: 1024, height: 720 });
+  await mount("run-panel/member/workflow-unavailable");
+  const panel = page.getByRole("region", { name: "Selected run logs" });
+  expect((await panel.boundingBox())?.width).toBe(420);
+  const header = panel.locator("header").first();
+  await expect(header.getByRole("button", { name: "Search logs", exact: true }), "the header is crowded").toHaveCSS("width", "24px");
+  const padding = await header.locator(".log-status > span").evaluateAll(parts => parts.map(part => {
+    const { paddingLeft, paddingRight } = getComputedStyle(part);
+    return [part.textContent, paddingLeft, paddingRight];
+  }));
+  expect(padding).toEqual([["Unavailable workflow", "0px", "0px"], ["Dry run", "4px", "4px"], ["Done", "4px", "4px"]]);
+});
+
+for (const [story, view, locked] of [
+  ["member/refresh-failed", "Run logs", "View data"], ["logs/refresh-failed", "Run logs", "View data"],
+  ["logs/refresh-failed-empty", "Run logs", "View data"], ["data/refresh-failed", "Run data", "View logs"],
+] as const) {
+  test(`a failed refresh covers ${view} and locks the other view in ${story}`, async ({ mount, page }) => {
+    await mount(`run-panel/${story}`);
+    await expect(page.getByRole("alert").filter({ hasText: "Could not load logs" })).toBeInViewport({ ratio: 1 });
+    await expect(page.getByRole("button", { name: locked, exact: true })).toBeDisabled();
+    await expect(page.getByRole("region", { name: view, exact: true, includeHidden: true })).toBeHidden();
+    await expect(page.locator("[aria-label='Run data']")).toHaveCount(view === "Run data" ? 1 : 0);
+    await expect(page.locator("[aria-label='Run logs']")).toBeHidden();
   });
 }
 

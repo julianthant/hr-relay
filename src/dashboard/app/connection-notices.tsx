@@ -5,9 +5,9 @@ export function ConnectionNotices({ streamDown, dayFailed, lifecycleFailed, froz
   const stream = useStreamNotice(streamDown, frozenIso);
   return (
     <>
-      {!dayFailed && stream === "down" ? <Notice sticky tone="warning" title="Could not reach Relay" description="Reconnecting…" /> : null}
+      {!dayFailed && stream === "down" ? <Notice sticky tone="warning" title="Could not reach Relay, reconnecting" /> : null}
       {stream === "reconnected" ? <Notice tone="success" title="Reconnected" /> : null}
-      {lifecycleFailed ? <Notice sticky tone="warning" title="Relay is running, but Pause and Quit are unavailable. Reopen the app." /> : null}
+      {lifecycleFailed ? <Notice sticky tone="warning" title="Reopen the app to pause or quit Relay" /> : null}
     </>
   );
 }

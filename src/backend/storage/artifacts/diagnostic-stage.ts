@@ -2,7 +2,8 @@ import { fileModified, fileChanged, descriptorStatus, fileStatus, asyncDescripto
 import { createHash, randomUUID } from "node:crypto";
 import { constants, openSync, closeSync, readSync, unlinkSync, fsyncSync, linkSync } from "node:fs";
 import { link, open } from "node:fs/promises";
-import { join } from "node:path";
+import { basename, join } from "node:path";
+import { privatePathRejects } from "../private-path.js";
 import { z } from "zod";
 import type { StagedDiagnosticArtifact } from "../../../workflow-kit/artifacts.js";
 import { type RuntimeAdmission } from "../admission/admission.js";
@@ -18,16 +19,16 @@ import {
   diagnosticStageName,
 } from "./stored-artifact.js";
 
-export function syncArtifactDirectory(root: string): void {
+function syncArtifactDirectory(root: string): void {
   const descriptor = openSync(root, constants.O_RDONLY | constants.O_NOFOLLOW);
   try { fsyncSync(descriptor); } finally { closeSync(descriptor); }
 }
 
 const MAX_DIAGNOSTIC_ENVELOPE_BYTES = Math.ceil(10 * 1024 * 1024 / 3) * 4 + 4096;
 
-type ReadPurpose = "stage" | "pending" | "reclaim" | "publish";
+type ReadPurpose = "sync" | "stage" | "pending" | "reclaim" | "publish";
 
-export function inspectStoredFile(admission: RuntimeAdmission, path: string, digest: string, purpose: ReadPurpose = "publish") {
+function inspectStoredFile(admission: RuntimeAdmission, path: string, digest: string, purpose: ReadPurpose = "publish") {
   admission.checks.assertArtifactRoot(path);
   return inspectOwnedStoredFile(path, digest, purpose);
 }
@@ -53,7 +54,7 @@ function allowsSecondLinkRelease(purpose: ReadPurpose, before: ReturnType<typeof
   return (purpose === "publish" || purpose === "pending") && privateFileNumber(before.nlink) === 2 && privateFileNumber(after.nlink) === 1;
 }
 
-function assertStagePath(path: string, status: ReturnType<typeof descriptorStatus>) {
+function assertStagePath(path: string, status: { dev: number | bigint; ino: number | bigint }) {
   const pathStatus = fileStatus(path);
   if (!pathStatus.isFile() || pathStatus.isSymbolicLink() || pathStatus.dev !== status.dev || pathStatus.ino !== status.ino)
     throw new Error("diagnostic-stage-custody-changed");
@@ -74,23 +75,92 @@ function inspectOwnedStoredFile(path: string, digest: string, purpose: ReadPurpo
       const verified = descriptorStatus(descriptor);
       if (!sameStage(after, verified) || verified.nlink !== after.nlink || fileChanged(verified) !== fileChanged(after)) throw new Error("diagnostic-stage-custody-changed");
     } else if (after.nlink !== status.nlink || fileChanged(after) !== fileChanged(status)) throw new Error("diagnostic-stage-custody-changed");
-    assertStagePath(path, status);
     const decoded = decodeStoredArtifact(JSON.parse(stored.toString("utf8")) as unknown, digest);
-    return { path, device: status.dev, inode: status.ino, storedDigest: createHash("sha256").update(stored).digest("hex"), ...decoded };
+    const storedDigest = createHash("sha256").update(stored).digest("hex");
+    if (purpose === "sync") fsyncSync(descriptor);
+    assertStagePath(path, status);
+    return { path, device: status.dev, inode: status.ino, storedDigest, ...decoded };
   } finally { closeSync(descriptor); }
 }
 
 export function inspectDiagnosticStage(admission: RuntimeAdmission, path: string, purpose: "stage" | "pending" = "pending") {
-  const match = diagnosticStageName.exec(path.slice(path.lastIndexOf("/") + 1));
-  if (match === null) throw new Error("diagnostic-stage-name-invalid");
+  const match = diagnosticStageName.exec(basename(path));
+  if (match === null || Number(match[2]) > 0x7fff_ffff || !z.uuidv4().safeParse(match[3]).success) throw new Error("diagnostic-stage-name-invalid");
   return { ...inspectStoredFile(admission, path, match[1], purpose), retention: match[4] };
 }
-export function assertDiagnosticStage(admission: RuntimeAdmission, captured: ReturnType<typeof inspectDiagnosticStage>): void {
-  admission.assertReadable();
-  const current = inspectDiagnosticStage(admission, captured.path, "stage");
+
+type FileIdentity = Pick<ReturnType<typeof inspectOwnedStoredFile>, "device" | "inode" | "storedDigest">;
+
+function assertSameFile(current: FileIdentity, captured: FileIdentity) {
   if (current.device !== captured.device || current.inode !== captured.inode || current.storedDigest !== captured.storedDigest) {
     throw new Error("diagnostic-stage-custody-changed");
   }
+}
+
+export function assertDiagnosticPublication(admission: RuntimeAdmission, final: ReturnType<typeof inspectStoredFile>, sync = false) {
+  const current = inspectStoredFile(admission, final.path, final.ref.sha256, sync ? "sync" : "reclaim");
+  if (current.device !== final.device || current.inode !== final.inode || current.storedDigest !== final.storedDigest) throw new Error("diagnostic-final-custody-changed");
+  if (sync) syncArtifactDirectory(admission.artifactRoot);
+}
+
+export function assertDiagnosticStage(admission: RuntimeAdmission, captured: ReturnType<typeof inspectDiagnosticStage>): void {
+  admission.assertReadable();
+  assertSameFile(inspectDiagnosticStage(admission, captured.path, "stage"), captured);
+}
+
+type Stage = ReturnType<typeof inspectDiagnosticStage>;
+type Publication = ReturnType<typeof inspectStoredFile>;
+
+function assertLinks(file: Publication, expected: number) {
+  const status = fileStatus(file.path);
+  if (!status.isFile() || status.dev !== file.device || status.ino !== file.inode || privateFileNumber(status.nlink) !== expected
+    || privatePathRejects(file.path, status, "group-write")) throw new Error("diagnostic-stage-custody-changed");
+}
+
+export function diagnosticGroup(admission: RuntimeAdmission, siblings: Stage[],
+  referenced: (ref: ArtifactRef, stages: readonly ArtifactRef[]) => boolean | "unresolved") {
+  const digest = siblings[0].ref.sha256;
+  const path = join(admission.artifactRoot, `${digest}.artifact`);
+  let final: Publication | undefined;
+  try { final = inspectStoredFile(admission, path, digest, "reclaim"); }
+  catch (error) {
+    if (!(error instanceof Error && "code" in error && error.code === "ENOENT")) throw error;
+  }
+  const retained = referenced(final?.ref ?? siblings[0].ref, siblings.map(stage => stage.ref));
+  const protect = retained === "unresolved" || (retained ? final === undefined : siblings.some(stage => stage.retention === "pinned"));
+  const owner = siblings.find(stage => final !== undefined && stage.device === final.device && stage.inode === final.inode && stage.storedDigest === final.storedDigest);
+  if (!protect && !retained && final !== undefined && (owner === undefined || siblings.length !== 1)) {
+    throw new Error("diagnostic-stage-shared-publication-unresolved");
+  }
+  return { siblings, final, path, owner, retained, protect };
+}
+
+export function removeDiagnosticGroup(admission: RuntimeAdmission, group: ReturnType<typeof diagnosticGroup>, assertOwner: () => void) {
+  const { siblings, final, path, owner, retained, protect } = group;
+  if (protect) return 0;
+  if (final !== undefined && !retained && owner !== undefined) {
+    assertOwner();
+    assertDiagnosticStage(admission, owner);
+    assertDiagnosticPublication(admission, final);
+    assertLinks(owner, 2);
+    assertLinks(final, 2);
+    unlinkSync(path);
+    syncArtifactDirectory(admission.artifactRoot);
+  }
+  let linked = owner !== undefined;
+  for (const stage of siblings) {
+    assertOwner();
+    assertDiagnosticStage(admission, stage);
+    if (final !== undefined && retained) {
+      assertDiagnosticPublication(admission, final);
+      assertLinks(final, linked ? 2 : 1);
+    } else if (fileStatus(path, true) !== undefined) throw new Error("diagnostic-stage-publication-changed");
+    assertLinks(stage, retained && stage === owner ? 2 : 1);
+    unlinkSync(stage.path);
+    syncArtifactDirectory(admission.artifactRoot);
+    if (stage === owner) linked = false;
+  }
+  return siblings.length;
 }
 
 export async function stageDiagnostic(admission: RuntimeAdmission, options: ContentAddressedArtifactWriterOptions,
@@ -151,23 +221,25 @@ async function prepareStage(admission: RuntimeAdmission, options: ContentAddress
 function stagedArtifact(admission: RuntimeAdmission, options: ContentAddressedArtifactWriterOptions,
   { root, path, digest, captured, metadata, ref, finish }: { root: string; path: string; digest: string; finish: () => void;
     captured: ReturnType<typeof inspectDiagnosticStage>; metadata: ArtifactPutMetadata; ref: ArtifactRef }): StagedDiagnosticArtifact {
-  let published = false;
+  const finalPath = join(root, `${digest}.artifact`);
+  let published: FileIdentity | undefined;
   let disposed = false;
   return Object.freeze({ ref,
-    get published() { return published; },
+    get published() { return published !== undefined; },
     publish() {
       if (disposed) throw new Error("diagnostic-stage-disposed");
       admission.assertWritable();
       assertDiagnosticStage(admission, captured);
-      const finalPath = join(root, `${digest}.artifact`);
       let result = ref;
-      try { linkSync(path, finalPath); published = true; }
-      catch (error) {
+      try {
+        linkSync(path, finalPath);
+        published = captured;
+      } catch (error) {
         if (!(error instanceof Error && "code" in error && error.code === "EEXIST")) throw error;
         const winner = inspectStoredFile(admission, finalPath, digest);
         assertMatchingMediaType(winner, metadata);
         result = winner.ref;
-        published = true;
+        published = { device: winner.device, inode: winner.inode, storedDigest: winner.storedDigest };
       }
       try {
         options.injectFault?.("published");
@@ -184,8 +256,8 @@ function stagedArtifact(admission: RuntimeAdmission, options: ContentAddressedAr
       if (disposed) return;
       try {
         admission.assertLive();
-        const current = inspectOwnedStoredFile(path, digest);
-        if (current.device !== captured.device || current.inode !== captured.inode || current.storedDigest !== captured.storedDigest) throw new Error("diagnostic-stage-custody-changed");
+        assertSameFile(inspectOwnedStoredFile(path, digest), captured);
+        if (published !== undefined) assertSameFile(inspectOwnedStoredFile(finalPath, digest, "publish"), published);
         unlinkSync(path);
         syncArtifactDirectory(root);
         disposed = true;

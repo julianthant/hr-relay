@@ -1,4 +1,6 @@
 import type { KeyboardEvent } from "react";
+import { noticeSections } from "./notice-rows-model.js";
+import type { NotificationItem } from "./notifications-view-model.js";
 
 const NOTICE_BUTTON = "button.notice-main:not(:disabled)";
 const ARROW_STEPS: Readonly<Partial<Record<string, number>>> = { ArrowDown: 1, ArrowUp: -1 };
@@ -19,6 +21,17 @@ export function entryAfterClear(move: FocusMove, scroll: HTMLElement | null): HT
   const entries = noticeEntries(scroll).filter(entry => entry.querySelector(NOTICE_BUTTON) !== null);
   const next = move.after === undefined ? entries[0] : move.after.map(key => entries.find(entry => entry.dataset.key === key)).find(entry => entry !== undefined);
   return next?.querySelector<HTMLElement>("button.notice-main");
+}
+
+export function noticeIdOf(target: HTMLElement): string | undefined {
+  const person = target.closest<HTMLElement>("li.notice-person");
+  return person === null ? target.closest<HTMLElement>("li.notice-row")?.dataset.id : person.dataset.key;
+}
+
+export function entryOfNotice(scroll: HTMLElement | null, id: string | undefined, items: readonly NotificationItem[]): HTMLElement | null | undefined {
+  const row = noticeSections(items).flatMap(section => section.rows).find(candidate => candidate.items.some(item => item.id === id));
+  const entries = noticeEntries(scroll), person = entries.find(entry => entry.classList.contains("notice-person") && entry.dataset.key === id);
+  return (person ?? entries.find(entry => entry.dataset.key === row?.key))?.querySelector<HTMLElement>(NOTICE_BUTTON);
 }
 
 export function moveBetweenNotices(event: KeyboardEvent<HTMLElement>): void {

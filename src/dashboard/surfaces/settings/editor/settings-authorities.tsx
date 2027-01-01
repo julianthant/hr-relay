@@ -1,4 +1,4 @@
-import { CREDENTIALS_UNAVAILABLE } from "../settings-model.js";
+import { CREDENTIALS_UNKNOWN, CREDENTIALS_UNAVAILABLE } from "../settings-model.js";
 import { profileInitials } from "../../../../models/profiles/profile-identity.js";
 import { SettingsSectionSkeleton } from "../settings-loading.js";
 import { Fragment } from "react";
@@ -18,16 +18,19 @@ import { useSettingsFormFocus } from "./settings-autosave-model.js";
 
 type Editor = ReturnType<typeof useEditableSettings>;
 
+function workflowProfile(profileName: string) {
+  return profileName.trim() === "" ? { displayName: undefined, initials: undefined } : { displayName: profileName, initials: profileInitials(profileName) };
+}
+
 function CredentialsSection({ editor, profileName, embedded }: { editor: Editor; profileName: string; embedded: boolean }) {
   const settingsFocus = useSettingsFormFocus<HTMLFormElement>(editor.locked || editor.protectedEditor.locked, editor.onFieldBlur);
   if (editor.editor.state === "loading") return <SettingsSectionSkeleton section="credentials" contentOnly={embedded} />;
-  if (editor.editor.state === "failed") return embedded ? null : <FailureNotice sentence={CREDENTIALS_UNAVAILABLE} action={{ label: "Retry", onClick: editor.reload }} />;
+  if (editor.editor.state === "failed") return embedded ? null : <FailureNotice form="row" sentence={CREDENTIALS_UNAVAILABLE} action={{ label: "Retry", onClick: editor.reload }} />;
   const settingsDocument = editor.editor.document;
   const authority = settingsDocument.protectedSettings;
   const credentials = editor.protectedEditor;
   const Root = embedded ? Fragment : "div";
-  const name = profileName.trim() === "" ? undefined : profileName;
-  const profile = embedded ? undefined : { displayName: name, initials: name === undefined ? undefined : profileInitials(name) };
+  const profile = embedded ? undefined : workflowProfile(profileName);
   const fields = (
   <FormGroup label="UCSD sign-in">
     {authority.rows.filter(row => row.name === "ucpathUserId" || row.name === "ucpathPassword").map(row => embedded
@@ -37,7 +40,7 @@ function CredentialsSection({ editor, profileName, embedded }: { editor: Editor;
   );
   return <Root {...embedded ? {} : { className: "settings-compact-page settings-credentials-page" }}>
     {!embedded && <PageHeading title="Account" />}
-    {authority.state === "unknown" && <Banner form="row" tone="warning" title="Credentials unavailable; reopen Settings" />}
+    {!embedded && authority.state === "unknown" && !editor.credentialsUncertain && <Banner form="row" tone="warning" title={CREDENTIALS_UNKNOWN} />}
     <SettingsSaveFeedback save={credentials.save} />
     <Form validationBehavior="aria" className="settings-compact-form" ref={settingsFocus} onSubmit={event => { event.preventDefault(); credentials.submit(); }}>
       {embedded ? fields : <BodySection title="UCSD sign-in">{fields}</BodySection>}

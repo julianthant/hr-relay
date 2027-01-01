@@ -1,7 +1,7 @@
 import { ReviewPageSchema, type RunDetailSectionResponse } from "../../../models/dashboard/run-detail.js";
 import { ocrReviewDescriptor, readOcrReviewAuthority, readOcrSnapshotsAuthority } from "../lifecycle/ocr-review-authority.js";
 import type { RunDetailQueryDeps } from "./run-detail-types.js";
-import { hostedOcrRun } from "./ocr-record-members.js";
+import { displayMembers, hostedOcrRun } from "./ocr-record-members.js";
 import { UNAVAILABLE_WORKFLOW_LABEL } from "../../../models/dashboard/projection.js";
 import { SectionUnavailableError } from "../commands/refusals.js";
 import { deterministicUuid } from "../lifecycle/support.js";
@@ -45,13 +45,14 @@ export function buildOcrReviewSection(deps: RunDetailQueryDeps, requestedRunId: 
     if (requested.state !== "present") throw new SectionUnavailableError("OCR review has no published source reading");
     const resolve = (id: string) => canonical.descriptors.resolve(id);
     if (resolve(requested.run.envelope.workflow) === undefined) throw new SectionUnavailableError(UNAVAILABLE_WORKFLOW_LABEL);
-    const owner = hostedOcrRun(canonical.database.authority, requested.run) ?? requested.run;
-    const descriptor = ocrReviewDescriptor(canonical.database.authority, owner, resolve);
+    const repositories = displayMembers(canonical.database.authority, requested.run);
+    const owner = hostedOcrRun(repositories, requested.run) ?? requested.run;
+    const descriptor = ocrReviewDescriptor(repositories, owner, resolve);
     if (descriptor === undefined) throw new SectionUnavailableError(UNAVAILABLE_WORKFLOW_LABEL);
     const runId = owner.envelope.runId;
-    const review = readOcrReviewAuthority(canonical.database.authority, canonical.reader, runId);
+    const review = readOcrReviewAuthority(repositories, canonical.reader, runId);
     if (review === undefined) throw new SectionUnavailableError("OCR review has no published source reading");
-    const snapshots = readOcrSnapshotsAuthority(canonical.database.authority, review);
+    const snapshots = readOcrSnapshotsAuthority(repositories, review);
     const { run } = review;
     const current = descriptor.contractFingerprint === run.envelope.contractFingerprint && descriptor.version === run.envelope.descriptorVersion;
     const editing = editingState(run, current, snapshots.length > 0);

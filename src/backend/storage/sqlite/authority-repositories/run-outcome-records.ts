@@ -17,6 +17,7 @@ import { nativeOrdinaryRecordFromRow } from "../native-record-row.js";
 import { runRecordFromRow } from "../run-record-row.js";
 import { runSettlementContext } from "../run-settlement-row.js";
 import type { RunAdmissionFact, RunStepFact } from "../run-state-facts.js";
+import { RunItemQuerySchema } from "../run-store-contracts.js";
 import { timelineEventFromRow } from "../timeline-repository.js";
 import type { AuthorityConnection, AuthorityNativeOperations } from "./connection.js";
 
@@ -52,7 +53,8 @@ function appendRunFact(connection: OutcomeConnection, runId: string, fact: RunAd
   });
 }
 
-function runChanges(connection: OutcomeConnection, after: number | undefined) {
+type HasFailedStart = (ids: readonly string[]) => boolean;
+function runChanges(connection: OutcomeConnection, after: number | undefined, hasFailedStart: HasFailedStart) {
   return connection.withReadSnapshot(() => {
     const position = connection.nativeOperations.changeLogHighWater();
     if (after === undefined || after > position || position - after > 512) return { position, runIds: null, evidenceRunIds: [] };
@@ -68,17 +70,20 @@ function runChanges(connection: OutcomeConnection, after: number | undefined) {
         if (change.table !== "runs") evidenceRunIds.add(key.slice(4));
       }
     }
-    return { position, runIds: [...runIds], evidenceRunIds: [...evidenceRunIds] };
+    const audits = changes.filter(change => change.table === "command_audits" && change.op === "insert");
+    const ids = audits.flatMap(change => change.keys.filter(key => key.startsWith("command:")).map(key => key.slice(8)));
+    const failedStart = ids.length > 0 && hasFailedStart(ids);
+    return { position, runIds: [...runIds], evidenceRunIds: [...evidenceRunIds], ...(failedStart ? { failedStart } : {}) };
   });
 }
 
-function createRunStateFactRepository(connection: OutcomeConnection): AuthorityRepositories["runStateFacts"] {
+function createRunStateFactRepository(connection: OutcomeConnection, hasFailedStart: HasFailedStart): AuthorityRepositories["runStateFacts"] {
   const { runStateFacts } = connection.nativeOperations;
   return {
     list: runId => connection.withReadSnapshot(() => runStateFacts.list(runId)),
     admission: runId => connection.withReadSnapshot(() => runStateFacts.admission(runId)),
     lastClaim: workerId => connection.withReadSnapshot(() => runStateFacts.lastClaim(workerId)),
-    changes: after => runChanges(connection, after),
+    changes: after => runChanges(connection, after, hasFailedStart),
     admit: (runId, fact) => { appendRunFact(connection, runId, fact); },
     step: (runId, claim, fact) => { appendRunFact(connection, runId, fact, claim); },
   };
@@ -237,6 +242,11 @@ function createRunResultRepository(connection: OutcomeConnection): AuthorityRepo
   });
 }
 
+function listDeletedRuns(connection: OutcomeConnection, selection: string, ...values: readonly string[]) {
+  const rows = connection.prepare(`SELECT * FROM deleted_runs ${selection}`).all(...values);
+  return Object.freeze(rows.map((row) => deletedRunFromRow(row).receipt));
+}
+
 function createSimpleRecordRepositories(connection: OutcomeConnection): Pick<AuthorityRepositories, "configSnapshots" | "deletedRuns" | "gateResults"> {
   return {
     gateResults: Object.freeze({
@@ -263,19 +273,18 @@ function createSimpleRecordRepositories(connection: OutcomeConnection): Pick<Aut
     }),
     deletedRuns: Object.freeze({
       get: (runId: string) => connection.readRecord("deleted_runs", RunIdSchema.parse(runId), DeletedRunRecordSchema),
-      list: () => {
-        const rows = connection.prepare(
-          "SELECT * FROM deleted_runs ORDER BY deleted_at, run_id",
-        ).all();
-        return Object.freeze(rows.map((row) => deletedRunFromRow(row).receipt));
+      list: () => listDeletedRuns(connection, "ORDER BY deleted_at, run_id"),
+      listByItem: (input: unknown) => {
+        const { workflow, itemId } = RunItemQuerySchema.parse(input);
+        return listDeletedRuns(connection, "WHERE workflow = ? AND item_id = ? ORDER BY attempt", workflow, itemId);
       },
     }),
   };
 }
 
-export function createRunOutcomeRepositories(connection: OutcomeConnection): RunOutcomeRepositories {
+export function createRunOutcomeRepositories(connection: OutcomeConnection, hasFailedStart: HasFailedStart): RunOutcomeRepositories {
   return {
-    runStateFacts: createRunStateFactRepository(connection),
+    runStateFacts: createRunStateFactRepository(connection, hasFailedStart),
     failures: createFailureRepository(connection),
     dryRunScenarioResults: createDryRunScenarioResultRepository(connection),
     confirmedTransactionSources: {

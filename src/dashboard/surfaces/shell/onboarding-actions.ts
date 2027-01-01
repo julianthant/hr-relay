@@ -4,9 +4,9 @@ import { signInSentence, type ServedOnboardingPort } from "./onboarding-model.js
 import { failedState } from "./onboarding-profile-state.js";
 import { type Cancellation, type SignInMessages, type Submission } from "./onboarding-page-model.js";
 
-export type PageScope = Readonly<{ port: ServedOnboardingPort; onCancelled: () => void; onDashboard: () => void; messages: SignInMessages; submission: Submission }>;
+export type PageScope = Readonly<{ port: ServedOnboardingPort; onDashboard: () => void; messages: SignInMessages; submission: Submission }>;
 
-export function sessionActions({ port, onCancelled, onDashboard, messages, submission }: PageScope, cancellation: Cancellation) {
+export function sessionActions({ port, onDashboard, messages, submission }: PageScope, cancellation: Cancellation) {
   const draft = port.onboarding;
   const { inFlight } = cancellation;
   const blocked = () => submission.busy.current || submission.completionUnknown;
@@ -22,7 +22,7 @@ export function sessionActions({ port, onCancelled, onDashboard, messages, submi
       try {
         const result = await port.cancel();
         if (cancellation.replaced(current)) return;
-        if (result.state === "signed-out") onCancelled();
+        if (result.state === "signed-out") onDashboard();
         else refuse(result, "PROFILE_TRANSITION_BLOCKED");
       } finally { inFlight.current = false; }
     }, () => {

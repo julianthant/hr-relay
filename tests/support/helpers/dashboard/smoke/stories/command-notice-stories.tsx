@@ -1,4 +1,3 @@
-/** Command failure notices: a refused command in the feed and a batch that sent nothing, each with its in-place Dismiss. */
 import type { Page } from "@playwright/test";
 import type { BulkBatchOutcome } from "../../../../../../src/dashboard/app/commands/bulk-dispatch.js";
 import { BulkCommandFeedback } from "../../../../../../src/dashboard/surfaces/queue/queue-toolbar.js";
@@ -12,7 +11,7 @@ const noop = () => undefined;
 const dismiss = async (page: Page): Promise<void> => { await page.getByRole("button", { name: "Dismiss", exact: true }).click(); };
 
 const REFUSAL = "run 1a000000-0000-4000-8000-000000000001 is already terminal; there is nothing to cancel";
-const ENTRY: CommandResultFeedEntry = {
+export const ENTRY: CommandResultFeedEntry = {
   id: "refused-1", targetRunId: "1a000000-0000-4000-8000-000000000001", partitionDay: "2026-08-03", expectedVersion: 3, subject: "Jordan Reyes", workflowLabel: "Separations",
   actionLabel: "Cancel run", clock: "9:41 AM", actorId: "actor-1",
   settlement: { kind: "refused", reason: "rejected", problem: REFUSAL, message: REFUSAL, code: "invalid-state" },

@@ -17,7 +17,6 @@ export interface AppRouteState {
   readonly start: boolean;
   readonly onboardingSetup?: "fast" | "duo";
   readonly onboarding?: "duo" | "ready";
-  readonly intake?: string;
   readonly explore?: string;
   readonly catalog?: string;
   readonly catalogView?: CatalogView;
@@ -57,11 +56,10 @@ function parseView(params: URLSearchParams, route: MutableRoute): void {
 }
 
 function parseRun(params: URLSearchParams, route: MutableRoute): void {
-  const day = params.get("day"), run = filled(params.get("run")), section = params.get("section"), intake = filled(params.get("intake"));
+  const day = params.get("day"), run = filled(params.get("run")), section = params.get("section");
   if (day !== null) route.day = day;
   if (run !== undefined) route.run = run;
   if (section !== null && RunDetailSectionSchema.safeParse(section).success) route.section = section;
-  if (intake !== undefined) route.intake = intake;
 }
 
 function parseCatalog(params: URLSearchParams, route: MutableRoute): void {
@@ -123,7 +121,7 @@ function setView(params: URLSearchParams, route: AppRouteState): void {
 export function routeToSearch(route: AppRouteState): string {
   const params = new URLSearchParams();
   setPresent(params, { onboardingSetup: route.onboardingSetup, [PROFILE_ONBOARDING_ROUTE_KEY]: route.onboarding, day: route.day, run: route.run,
-    section: route.section, start: route.start ? "1" : undefined, intake: route.intake, explore: route.explore });
+    section: route.section, start: route.start ? "1" : undefined, explore: route.explore });
   if (route.catalog !== undefined && route.settings === SETTINGS_UI_CATALOG_SECTION_ID) setPresent(params, { catalog: route.catalog, catalogView: route.catalogView });
   setArchive(params, route);
   setPresent(params, { activity: route.activity });
@@ -143,7 +141,6 @@ export function routeForCrossDateSearchResult(
     run: result.runId,
     section: undefined,
     start: false,
-    intake: undefined,
     explore: undefined,
     catalog: undefined,
     catalogView: undefined,
@@ -162,7 +159,6 @@ export function routeAdvancesHistory(next: AppRouteState, currentSearch: string)
 
 export type ActiveTakeover =
   | "settings"
-  | "intake"
   | "archive"
   | "activity"
   | "explore"
@@ -170,7 +166,6 @@ export type ActiveTakeover =
 
 export function activeTakeover(route: AppRouteState): ActiveTakeover {
   if (route.settings !== undefined) return "settings";
-  if (route.intake !== undefined) return "intake";
   if (route.archive !== undefined) return "archive";
   if (route.activity !== undefined) return "activity";
   if (route.explore !== undefined) return "explore";
@@ -183,13 +178,12 @@ export function shellViewOf(takeover: ActiveTakeover): ShellViewSelection {
     case "activity": return "activity";
     case "none": return "queue";
     case "archive":
-    case "settings":
-    case "intake": return "none";
+    case "settings": return "none";
   }
 }
 
 export function routeWithoutTakeovers(route: AppRouteState): AppRouteState {
-  return { ...route, intake: undefined, explore: undefined, archive: undefined, archiveView: undefined,
+  return { ...route, explore: undefined, archive: undefined, archiveView: undefined,
     archiveDashboard: undefined, archiveWorkflow: undefined, archiveBrowse: undefined, archiveBrowseInvalid: undefined,
     activity: undefined, settings: undefined, settingsTarget: undefined, settingsFrom: undefined, catalog: undefined, catalogView: undefined };
 }

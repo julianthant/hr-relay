@@ -161,6 +161,7 @@ async function finishShutdown(clean: boolean): Promise<void> {
 }
 
 function stopBackend(child: ChildProcess): void {
+  if (stopping) return;
   stopping = true;
   if (child.connected) child.send(DashboardStopSchema.parse({ type: "relay-dashboard-stop" }));
   else child.kill("SIGTERM");
@@ -172,7 +173,7 @@ function stopBackend(child: ChildProcess): void {
 
 function stopTrial(): void {
   if (backend === undefined) app.exit(1);
-  else if (!stopping) stopBackend(backend);
+  else stopBackend(backend);
 }
 
 async function activeRuns(): Promise<number | string | undefined> {
@@ -205,7 +206,6 @@ if (updateStartup === "refused") {
   app.exit(1);
 } else if (updateStartup === "blocked") app.exit(0);
 else {
-  if (trialBoot) process.once("SIGTERM", stopTrial);
   app.on("second-instance", () => {
     if (trialBoot || window === undefined || window.isDestroyed()) return;
     if (window.isMinimized()) window.restore();
@@ -216,6 +216,7 @@ else {
   app.on("before-quit", event => { if (backend !== undefined || updater !== undefined) { event.preventDefault(); void quit(); } });
   app.on("window-all-closed", () => { void quit(); });
   void app.whenReady().then(() => {
+    if (trialBoot) process.on("SIGTERM", stopTrial);
     window = openDashboardWindow({ show: !trialBoot, origin: () => origin, onCredential: credential => {
       if (credential === sessionCredential) return;
       sessionCredential = credential;

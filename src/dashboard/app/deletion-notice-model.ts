@@ -9,12 +9,12 @@ const REASONS: Record<PublicAccountDeletionNotice["reason"], string> = {
 
 const ASSISTANT: Record<PublicAccountDeletionNotice["assistant"], string | undefined> = {
   "not-needed": undefined,
-  local: "Sign in to the Assistant again.",
-  confirmed: "Sign in to the Assistant again.",
-  unconfirmed: "Sign in to the Assistant again. ChatGPT settings may list Relay.",
+  local: "· Sign back in to Assistant",
+  confirmed: "· Sign back in to Assistant",
+  unconfirmed: "· Reconnect Assistant · ChatGPT may still list Relay",
 };
 
 export function deletionNoticeText({ reason, assistant }: PublicAccountDeletionNotice): Readonly<{ sentence: string; detail?: string }> {
   const detail = ASSISTANT[assistant];
-  return { sentence: `Account not deleted: ${REASONS[reason]}.`, ...(detail !== undefined && { detail }) };
+  return { sentence: `Could not delete account · ${REASONS[reason]}`, ...(detail !== undefined && { detail }) };
 }

@@ -79,6 +79,8 @@ function toastTextOnly({ page }: StateRuleContext): Promise<readonly string[]> {
       if (box.width <= 1 || box.height <= 1) continue;
       const extras = toast.querySelectorAll("button, a[href], input, select, textarea, img, video");
       if (extras.length > 0) found.push(`the toast "${toast.innerText.trim().slice(0, 60)}" holds ${String(extras.length)} control or image; a toast is text only`);
+      const sentence = toast.querySelector<HTMLElement>('[data-slot="toast-title"]');
+      if (sentence !== null && sentence.getBoundingClientRect().height > 20) found.push(`the toast "${toast.innerText.trim().slice(0, 60)}" takes more than one line`);
     }
     return found;
   });

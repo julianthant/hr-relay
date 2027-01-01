@@ -11,7 +11,7 @@ async function setup(readDocument?: () => unknown) {
   const mounted = await mountSettingsHarness(authority, "general", readDocument); cleanups.push(mounted.close); return { ...mounted, authority };
 }
 type Harness = Awaited<ReturnType<typeof setup>>;
-const FAILURE = { tone: "danger", title: "Settings weren't saved. The previous value is back.", key: "settings-save" } as const;
+const FAILURE = { tone: "danger", title: "Settings not saved", key: "settings-save" } as const;
 const settingsReads = (h: Harness): number => h.requests.filter(request => request === "GET /api/v1/settings/editable").length;
 const labelValue = (h: Harness): unknown => {
   const editor = h.controller().editor;
@@ -21,7 +21,6 @@ const labelValue = (h: Harness): unknown => {
 const settled = async (check: () => void): Promise<void> => {
   await vi.waitFor(async () => { await settingsAction(() => undefined); check(); }, { timeout: 5000, interval: 50 });
 };
-/** Holds each row the save would deliver until the test releases them, so the reply arrives first; releasing delivers at once again. */
 const holdRows = (h: Harness): (() => void) => {
   const deliver = h.ports.deliver;
   let held = 0;
@@ -80,7 +79,7 @@ describe("an ordinary save's readback joins its reply to the stream's settings r
     h.ports.read = () => { throw new Error("synthetic-sensitive-server-message"); };
     release();
     h.ports.read = read;
-    await settled(() => assert.deepEqual(h.problems, [FAILURE]));
+    await settled(() => assert.deepEqual(h.problems, [{ ...FAILURE, title: "Could not confirm the save" }]));
     assert.equal(settingsReads(h), reads, "an unresolved save reads no Settings");
     assert.equal(labelValue(h), before, "the held document stays");
     assert.equal(h.controller().dirtyCount, 0); assert.equal(h.commands.length, 1); assert.deepEqual(h.notices, []);
@@ -101,12 +100,11 @@ describe("an ordinary save's readback joins its reply to the stream's settings r
     assert.deepEqual(h.problems, [], "the wait is still open");
     assert.equal(h.controller().dirtyCount, 1);
     await vi.advanceTimersByTimeAsync(1);
-    await settled(() => assert.deepEqual(h.problems, [FAILURE]));
+    await settled(() => assert.deepEqual(h.problems, [{ ...FAILURE, title: "Could not confirm the save" }]));
     assert.equal(settingsReads(h), reads);
     assert.equal(labelValue(h), before, "the last held row shows");
     assert.equal(h.controller().dirtyCount, 0); assert.equal(h.commands.length, 1);
     vi.useRealTimers();
-    // The held row is behind the store, so the next edit waits for a fresh row first.
     await settingsAction(() => h.ports.deliver());
     await save(h, "Next draft");
     await settled(() => assert.equal(h.commands.length, 2));
@@ -134,7 +132,7 @@ describe("an ordinary save's readback joins its reply to the stream's settings r
     await settled(() => assert.equal(h.commands.length, 1));
     assert.equal(h.controller().dirtyCount, 1);
     await h.stop();
-    await settled(() => assert.deepEqual(h.problems, [FAILURE]));
+    await settled(() => assert.deepEqual(h.problems, [{ ...FAILURE, title: "Could not confirm the save" }]));
     assert.deepEqual(h.notices, []); assert.equal(h.commands.length, 1);
   });
 

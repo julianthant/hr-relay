@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { afterEach, describe, it } from "vitest";
+import { afterEach, describe, it, vi } from "vitest";
 import { READBACK_WAITS_MS } from "../../../../src/dashboard/app/commands/command-readback.js";
 import type { DashboardCommandBinding } from "../../../../src/dashboard/app/dashboard-app-model.js";
 import type { DashboardClient } from "../../../../src/dashboard/client/index.js";
@@ -28,6 +28,15 @@ const wanted = () => true;
 const unanswered = () => undefined;
 
 describe("looking up a lost start", () => {
+  it("shows the recorded Start failure after losing the reply", async () => {
+    const { command, reading } = await lostStart();
+    const binding = reading(async () => ({ state: "recorded", request: StartCommandRequestSchema.parse(command),
+      result: { state: "rejected", commandId: command.commandId, code: "RUN_START_FAILED", message: "Synthetic failure" } }));
+    const outcome = await lookUpStart(command, { binding: () => binding, wanted, unanswered });
+    assert.ok(outcome?.kind === "refused");
+    assert.equal(outcome.feedback?.text, "Relay could not start this work. No run was created.");
+  });
+
   it("confirms a start that arrives while it looks, through the binding of that moment", async () => {
     const { h, command, reading } = await lostStart();
     let reads = 0;
@@ -87,6 +96,33 @@ describe("looking up a lost start", () => {
     });
     assert.equal(await lookUpStart(command, { binding: () => binding, wanted: () => reads < 2, unanswered }), undefined);
     assert.equal(reads, 2);
+  });
+
+  it("reads the original Start while owned and skips the next read when ownership ends during backoff", async () => {
+    const { h, command, reading } = await lostStart();
+    const reads: string[] = [];
+    const binding = reading(async id => {
+      reads.push(id);
+      return { state: "pending" };
+    });
+    let owned = true;
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+    try {
+      const result = lookUpStart(command, { binding: () => binding, wanted: () => owned, unanswered });
+      await vi.advanceTimersByTimeAsync(249);
+      assert.deepEqual(reads, [command.commandId]);
+      await vi.advanceTimersByTimeAsync(1);
+      assert.deepEqual(reads, [command.commandId, command.commandId]);
+      await vi.advanceTimersByTimeAsync(749);
+      owned = false;
+      await vi.advanceTimersByTimeAsync(1);
+      assert.equal(await result, undefined);
+      assert.deepEqual(reads, [command.commandId, command.commandId]);
+      assert.equal(h.finalCommands.length, 1);
+      assert.equal(h.queueRoots.length, 0);
+    } finally {
+      vi.useRealTimers();
+    }
   });
 
   it("reads nothing for another operator", async () => {

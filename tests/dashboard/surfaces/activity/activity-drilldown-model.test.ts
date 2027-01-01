@@ -132,11 +132,13 @@ describe('Activity drilldown records and navigation', () => {
       assert.equal(document.activeElement === input, true); assert.equal(input.value, 'Jordan');
       const result = activityDrilldown(value.runs, searched); if (result.state !== 'loaded') throw new Error('filtered-run-missing');
       assert.match(host.querySelector('[role="status"]')?.textContent ?? '', new RegExp(`${result.matches.length} of 24 done runs`));
-      await act(async () => host.querySelector<HTMLAnchorElement>('tbody a[aria-label^="Open logs for"]')!.click());
+      await act(async () => host.querySelector<HTMLAnchorElement>('tbody a[aria-label^="Open run for"]')!.click());
       assert.deepEqual(onSelection.mock.calls[0], [{ ...searched, run: result.rows[0].id }]);
       const empty = { ...searched, query: 'no such person' };
       await act(async () => root.render(createElement(ActivityDrilldown, { report: value, selection: empty, onSelection, children: null })));
-      assert.match(host.textContent ?? '', /No runs match your search/);
+      assert.match(host.textContent ?? '', /No runs match your search/u);
+      assert.ok(host.querySelector('table') === null);
+      assert.doesNotMatch(host.textContent ?? '', /Previous|Next/u);
       assert.equal(host.querySelector('[role="combobox"]')?.getAttribute('data-value'), 'name-ascending');
     } finally { await act(async () => root.unmount()); host.remove(); }
   });

@@ -48,6 +48,11 @@ The effect adds these fields and capabilities.
 | `prepare` | `checkpoint: "in-memory-only"`. | Stages ephemeral browser state within a transaction. No mutation token. |
 | `commit` | Required `writeSafety`. | Receives `MutationCapability` through the protected transaction path. |
 
+The server checks each commit's `launch` declaration before starting a workflow. A `live` declaration
+leaves every write safeguard in force. A `preview-only` declaration supplies a safe reason and the
+preview stop point. A missing declaration blocks both modes. See the
+[workflow model](workflow-model.md) for delegated and input-dependent checks.
+
 For a one-time commit, set `writeSafety.idempotency.repeat` to `"forbidden"`.
 The natural key must cover every attempt at that operation. A repeat acknowledgment cannot
 authorize another submission. If the key omits requested details, declare
@@ -499,7 +504,7 @@ Declared dependencies supply provenance and freshness authority, rather than inf
 Tasks receive the semantic driver, never the worker's login handle.
 
 Session acquisition is lazy at the node that needs a driver.
-`src/backend/runtime/browser/system-bindings.ts` binds UCPath, CRM, I-9, OnBase, Kuali, and New Kronos
+`src/backend/runtime/browser/system-bindings.ts` binds UCPath, CRM, I-9, OnBase, Kuali, New Kronos, and ServiceNow
 to their concrete drivers, login recipes, and authenticated-application verifiers.
 The other browser stores have declarations without runnable system bindings.
 Missing bindings refuse rather than creating an unauthenticated substitute.
@@ -622,7 +627,7 @@ Failed-lease diagnostic screenshots remain separate from required workflow captu
 
 ## 10. Not built yet
 
-- SharePoint, Old Kronos, and ServiceNow need concrete bindings and task families for their planned workflows.
+- SharePoint and Old Kronos need concrete bindings and task families for their planned workflows.
 - New Kronos pay-rule work needs its own explicit commit family, protected transaction, probe, and verifier.
 - OCR needs the operator's ChatGPT connection before `ocr.extract` can execute.
 - Workflow wiring needs defined task failure codes and corresponding dashboard text at each new failure seam.

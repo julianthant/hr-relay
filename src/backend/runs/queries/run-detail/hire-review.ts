@@ -6,6 +6,7 @@ import { z } from "zod";
 import { HirePlanSchema } from "../../../../models/workflows/onboarding/read-hire-plan.js";
 import { SearchPersonMatchOutputSchema } from "../../../../models/systems/ucpath/search-person-match.js";
 import { ONBOARDING_WRITE_REVIEW_GATE, OnboardingWriteApprovalSchema } from "../../../../models/workflows/onboarding/read-write-plan.js";
+import { OnboardingReadOtherHires } from "../../../../models/workflows/onboarding/read-other-hires.js";
 import { OnboardingInput } from "../../../../models/workflows/onboarding/input.js";
 import { hireReviewChoices, type HireReviewChoices } from "../../../../rules/onboarding/match-hire-subject.js";
 import type { RunRecord } from "../../../../models/run/record.js";
@@ -23,7 +24,9 @@ export function hireReviewFacts(deps: RunDetailQueryDeps, authority: RunRecord) 
   const mode = RunModeSchema.safeParse(authority.input.parsed.value);
   const match = hireReviewCheckpoint(deps, authority, "ucpath-source", { schema: SearchPersonMatchOutputSchema });
   const plan = hireReviewCheckpoint(deps, authority, "hire-plan", { schema: HirePlanSchema });
-  return !mode.success || match === undefined || plan === undefined ? undefined : { mode: mode.data.mode, match, plan };
+  const others = hireReviewCheckpoint(deps, authority, "other-hires", { schema: OnboardingReadOtherHires.output });
+  return !mode.success || match === undefined || plan === undefined || others === undefined ? undefined
+    : { mode: mode.data.mode, match, plan, transactions: others.transactions };
 }
 
 const UNCLASSIFIED_HIRE_MATCH = { state: "unclassified" } as const;
@@ -51,16 +54,18 @@ function classifyHireReviewChoices(mode: "new-hire" | "rehire", match: z.infer<t
   }
 }
 
+type OtherHires = z.infer<typeof OnboardingReadOtherHires.output>["transactions"];
 type HireNames = Pick<z.infer<typeof HirePlanSchema>["employee"], "firstName" | "middleName" | "lastName"
   | "preferredFirstName" | "preferredMiddleName" | "preferredLastName" | "ssn">;
 const nameParts = (first: string, middle: string, last: string) => `last ${last}, first ${first}${middle === "" ? "" : `, middle ${middle}`}`;
 
 export function hireReviewDecision(mode: "new-hire" | "rehire", match: z.infer<typeof SearchPersonMatchOutputSchema>, names: HireNames,
-  { arms, gateId, expectedVersion, protectedRoster = false }: {
+  { arms, gateId, expectedVersion, protectedRoster = false, transactions = [] }: {
     arms: readonly Readonly<{ value: string; label: string; hint?: string }>[];
     gateId: string;
     expectedVersion: number;
     protectedRoster?: boolean;
+    transactions?: OtherHires;
   }): RunDecisionWire | undefined {
   const choices = safeHireReviewChoices(mode, match, names);
   if (choices === undefined) return undefined;
@@ -95,6 +100,8 @@ export function hireReviewDecision(mode: "new-hire" | "rehire", match: z.infer<t
   const context = [
     ...protectedRoster ? ["Protected test subject"] : [`Legal: ${legal}`, ...preferred === legal ? [] : [`Preferred: ${preferred}`]],
     ...unconfirmed ? [`UCPath: ${String(count)} ${count === 1 ? "match" : "matches"}, 0 confirmed`, `Searched: ${names.ssn === null ? "name, DOB" : "name, DOB, SSN"}`] : [],
+    ...transactions.map((row, index) => protectedRoster ? `Transaction ${String(index + 1)}: ${row.approvalStatus}`
+      : `${row.transactionId}: ${row.approvalStatus}, ${row.effectiveDate}, position ${row.positionNumber}`),
     ...unpickable.map(hit => protectedRoster ? `Other match: ${maskedEid(hit.emplId)}`
       : `Other name: ${hit.name} (${directIdentifierDisplay(maskedEid(hit.emplId))}, ${hit.reason})`),
     ...unpickable.length === 0 ? [] : ["If one is this person, cancel and file the rehire by hand in UCPath"],
@@ -129,10 +136,11 @@ function approveHire(answer: GateArmAnswerRequest, review: ReturnType<typeof hir
   const value = arm === "new-hire" && choices.newHire && rowId === undefined
     ? { decision: "new-hire" as const, ruledOut: review.match.hits.map(hit => hit.emplId).sort() }
     : arm === "existing-person" && person !== undefined ? { decision: "existing-person" as const, emplId: person.emplId, confirmedBy: person.confirmedBy } : undefined;
+  const seen = review.transactions.length === 0 ? {} : { transactionIds: review.transactions.map(row => row.transactionId) };
   if (value === undefined) return refused("invalid-state", STALE_HIRE_REVIEW);
   const { commandId, requestedAt, requestedBy, source, target } = answer;
   return { state: "accepted", request: parseCommand({ commandId, requestedAt, requestedBy, source, family: "gate", type: "resolve-gate",
-    target, payload: { result: { schemaHash: deriveSchemaHash(OnboardingWriteApprovalSchema, "output"), value: OnboardingWriteApprovalSchema.parse(value) } } }) };
+    target, payload: { result: { schemaHash: deriveSchemaHash(OnboardingWriteApprovalSchema, "output"), value: OnboardingWriteApprovalSchema.parse({ ...value, ...seen }) } } }) };
 }
 
 export function hireReviewCheckpoint<S extends z.ZodType>(deps: RunDetailQueryDeps, authority: RunRecord, nodeId: string,

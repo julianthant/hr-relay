@@ -1,12 +1,10 @@
 import { z } from "zod";
-import { NotificationCollectionOperationSchema } from "../../../../models/notifications/notifications.js";
 import { RefusalCauseSchema } from "./refusal-cause.js";
 
 const runId = z.string().min(1);
 const NotificationKeySchema = z.union([
   z.enum(["notifications", "notification-list"]),
   z.templateLiteral(["notification-target:", z.uuid()]), z.templateLiteral(["notification-publication:", z.uuid()]),
-  z.templateLiteral(["notification-collection:", NotificationCollectionOperationSchema]),
 ]);
 export type NotificationKey = z.infer<typeof NotificationKeySchema>;
 const ViewKeySchema = z.union([

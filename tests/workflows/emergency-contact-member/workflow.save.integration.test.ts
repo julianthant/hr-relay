@@ -6,6 +6,7 @@ import { readRunPanel, resolveGateArmAnswer } from "../../../src/backend/runs/qu
 import { projectTypedSteps } from "../../../src/backend/runs/queries/run-detail/typed-values.js";
 import { readRerunValues } from "../../../src/backend/runs/start/rerun-values.js";
 import { projectStartRows, projectStartSteps, startRowWire } from "../../../src/backend/runs/start/step-selection.js";
+import { snapshotOfPanel } from "../../support/helpers/dashboard/serve-run-panel.js";
 import { projectRunLogs } from "../../../src/dashboard/state/run-wiring-adapter.js";
 import { logPlainText } from "../../../src/dashboard/surfaces/run-detail/logs/log-feed-model.js";
 import { sourceBadge, startRowsOf } from "../../../src/dashboard/surfaces/run-start/run-steps-model.js";
@@ -284,7 +285,7 @@ it("turns off the UCPath Save without preparing, fencing or clicking it and logs
   projection.ingestFromTimeline();
   const panel = await readRunPanel(createOperatorRunDetail({ database: f.database, timeline, stateRoot, projection, runReader: reader,
     canonical: { database: f.database, reader, descriptors } }), runId, world.SIGNAL);
-  assert.match(logPlainText(projectRunLogs({ ...panel, unavailableEvidence: [] }, { artifactUrl: () => "unused" }).steps), /Done outside Relay/u);
+  assert.match(logPlainText(projectRunLogs(snapshotOfPanel(panel), { artifactUrl: () => "unused" }).steps), /Done outside Relay/u);
 });
 
 it.each([

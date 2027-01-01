@@ -8,6 +8,7 @@ import { buildRunLogsSection, searchRunStepNotes } from "../../../../src/backend
 import { readStoredRunWorkflow } from "../../../../src/backend/runs/queries/stored-run-read.js";
 import { dataOriginViewsOf } from "../../../../src/backend/app/composition/dashboard/run-detail-descriptors.js";
 import { readRunLogs } from "../../../../src/dashboard/state/run-log-adapter.js";
+import { snapshotOfPanel } from "../../../support/helpers/dashboard/serve-run-panel.js";
 import { projectRunLogs } from "../../../../src/dashboard/state/run-wiring-adapter.js";
 import { timelineCheckpointReference, TimelineAppendSchema, TimelineEventRecordSchema } from "../../../../src/models/events/timeline.js";
 import { assertRunTimelineCompatible } from "../../../../src/backend/runs/queries/run-timeline-compatibility.js";
@@ -148,7 +149,7 @@ it("opens a historical run's timeline from the log database when an earlier scre
   assert.equal(panel.detail.captures.code, "DIAGNOSTIC_BUNDLE_BYTES_MISSING");
   assert.deepEqual(panel.detail.timeline.events.map(event => event.native?.attempt), [1, 2]);
   assert.ok(panel.logs.rows?.some(row => row.kind === "note" && row.native?.attempt === 1 && row.note.screenshot !== undefined));
-  const projected = projectRunLogs({ ...panel, unavailableEvidence: [] }, { artifactUrl: () => assert.fail("unavailable screenshot has no URL") });
+  const projected = projectRunLogs(snapshotOfPanel(panel), { artifactUrl: () => assert.fail("unavailable screenshot has no URL") });
   const completed = projected.timeline.flatMap(stage => stage.substeps).filter(step => step.state === "completed");
   assert.deepEqual(completed.map(step => step.id), ["searching", "active-status"]);
   const placeholder = projected.steps.flatMap(step => step.entries).find(entry => entry.kind === "note" && entry.message === "Screenshot unavailable.");
@@ -291,7 +292,7 @@ it.each([false, true])("adds an unmapped action-only node to open Logs (declared
     assert.ok(panel?.state === "available");
     assert.equal(panel.detail.timeline.steps?.find(step => step.label === "Historical steps")?.members[0]?.nodeId, "removed-node");
     assert.deepEqual(panel.detail.timeline.events, []);
-    assert.ok(panel.logs.notes.some(note => note.native?.eventId === action.eventId && note.native.nodeId === "removed-node"));
+    assert.ok(panel.logs.rows.some(row => row.kind === "note" && row.note.native?.eventId === action.eventId && row.note.native.nodeId === "removed-node"));
   } finally { hub.close(); }
 });
 
@@ -448,7 +449,7 @@ it("opens the run panel for a retained run whose workflow this build does not de
   assert.match(logs, /Unavailable for this historical run/u);
   assert.match(logs, /transaction-fenced/u);
   assert.doesNotMatch(JSON.stringify(panel), /retired-result/u);
-  const projected = projectRunLogs({ ...panel, unavailableEvidence: [] }, { artifactUrl: () => assert.fail("no artifacts were recorded") });
+  const projected = projectRunLogs(snapshotOfPanel(panel), { artifactUrl: () => assert.fail("no artifacts were recorded") });
   assert.match(JSON.stringify(projected.steps), /Unavailable for this historical run/u);
   assert.deepEqual(buildRunSection(unavailable, run.envelope.runId, "context-data"), {
     section: "context-data", payload: { runId: run.envelope.runId, state: "unavailable",
@@ -472,9 +473,10 @@ it("shows only neutral note metadata for an undeclared workflow in the Logs pane
   const logs = async (runId: string) => (await readRunPanel(mixed, runId, new AbortController().signal)).logs;
   const registered = await logs(run.envelope.runId);
   const unavailable = await logs(retained.envelope.runId);
-  assert.deepEqual(registered.notes.map(({ message, fields }) => ({ message, fields })),
+  const visible = (logs: typeof registered) => logs.rows.flatMap(row => row.kind === "note" ? [{ message: row.note.message, fields: row.note.fields }] : []);
+  assert.deepEqual(visible(registered),
     [{ message, fields: [{ key: "department", kind: "text", value: "Synthetic research department" }] }]);
-  assert.deepEqual(unavailable.notes.map(({ message, fields }) => ({ message, fields })), [{ message: "Unavailable workflow", fields: undefined }]);
+  assert.deepEqual(visible(unavailable), [{ message: "Unavailable workflow", fields: undefined }]);
   assert.doesNotMatch(JSON.stringify(unavailable.rows), /Synthetic employee status note|Synthetic research department/u);
 });
 

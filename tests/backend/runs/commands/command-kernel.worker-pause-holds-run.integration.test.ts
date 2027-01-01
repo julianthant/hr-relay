@@ -5,7 +5,7 @@ import { canonicalChildExecution } from "../../../support/helpers/backend/canoni
 import { createRunExecutorTestWorld } from "../../../support/helpers/backend/run-executor-world.js";
 import { childMixedPolicyModules, childMixedPolicyRoot } from "../../../support/fixtures/child-execution-workflows.js";
 import { plan1Stores } from "../../../support/fixtures/plan1-operation-workflows.js";
-import { NO_INTAKE_PROJECTIONS, UNSTORED_CONFIG_IDENTITY, UNWIRED_INTAKE_PARSER } from "../../../support/fixtures/intake-kernel-seams.js";
+import { UNSTORED_CONFIG_IDENTITY } from "../../../support/fixtures/intake-kernel-seams.js";
 import { createCommandKernel } from "../../../../src/backend/runs/commands/command-kernel.js";
 import { testAdmittedWorker, testRunService } from "../../../support/fixtures/run-lifecycle-fixtures.js";
 import { singleAppliedRunId } from "../../../support/fixtures/operator-command-fixtures.js";
@@ -39,8 +39,8 @@ function poolKernel(base: Pick<KernelDeps, "authority" | "lifecycle" | "clock" |
   const unused = (): never => { throw new Error("unrequested worker effect"); };
   const member = { lifetimeId: UUID_4, version: 3, state: "running" as const };
   return createCommandKernel({ ...base, ids: { uuid: randomUUID },
-    appVersion: "0.1.0", configIdentity: UNSTORED_CONFIG_IDENTITY, intakeParser: UNWIRED_INTAKE_PARSER,
-    intakeProjections: NO_INTAKE_PROJECTIONS, writeResolution: { recheck: unused, resolveAbsent: unused },
+    appVersion: "0.1.0", configIdentity: UNSTORED_CONFIG_IDENTITY,
+    writeResolution: { recheck: unused, resolveAbsent: unused },
     workerRuntime: { pool: { admit: async () => undefined, assertMember: () => member.state, start: async () => undefined, ensure: unused,
       stop: async () => undefined, remove: unused, direct: async () => undefined, browser: unused, checkParkedWrite: unused } } });
 }
@@ -189,7 +189,6 @@ describe("worker pause holds the run the worker claimed", () => {
     const cascadeChildId = children.find(child => child.envelope.parent?.edgeId === "cascade")?.envelope.runId;
     const independentChildId = children.find(child => child.envelope.parent?.edgeId === "independent")?.envelope.runId;
     assert.ok(cascadeChildId && independentChildId);
-    // The worker's Pause held the parent as it released into its delegation.
     requireLifecycleApplied(execution.lifecycle.pause({ runId: parentId, expectedVersion: parent.version,
       commandId: lifecycleCommandId("worker-pause", { workerId, runId: parentId, claimGeneration: parent.claimGeneration }) }));
     assert.equal(database.authority.runs.get(parentId)?.pause?.state, "paused");
@@ -226,7 +225,6 @@ describe("worker pause holds the run the worker claimed", () => {
       assert.ok(record);
       return record;
     };
-    // Exclusions: the home run holds a row pause, the other child a pause that belongs to another worker.
     requireLifecycleApplied(execution.lifecycle.pause({ runId: rootId, expectedVersion: get(rootId).version, commandId: randomUUID() }));
     requireLifecycleApplied(execution.lifecycle.pause({ runId: otherChildId, expectedVersion: get(otherChildId).version,
       commandId: lifecycleCommandId("worker-pause", { workerId: "another-worker", runId: otherChildId, claimGeneration: 0 }) }));

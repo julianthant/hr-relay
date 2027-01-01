@@ -30,8 +30,7 @@ async function mount(element: ReturnType<typeof createElement>) {
   return host;
 }
 const advance = async (ms: number) => { for (let step = 0; step < ms; step += 250) await act(async () => { await vi.advanceTimersByTimeAsync(Math.min(250, ms - step)); }); };
-const paused = (port: SessionPreviewCommandPort, problems: string[] = []) => {
-  const initial = sessionsSample("active");
+const paused = (port: SessionPreviewCommandPort, problems: string[] = [], initial = sessionsSample("active")) => {
   const source = { snapshot: initial, scope: {}, actorId: "local-operator", onRefused: (problem: string) => { problems.push(problem); } };
   function Harness() {
     const commands = useSessionPreviewCommands(initial, SERVED_CATALOG, port, source);
@@ -43,6 +42,52 @@ const firstPause = (host: HTMLElement) => host.querySelector<HTMLButtonElement>(
 const confirmedPause = (request: SessionPreviewRequest): SessionPreviewResult => ({ id: request.id, state: "confirmed", data: previewSessionControl(sessionsSample("active"), request.target, "pause") });
 
 describe("worker controls", () => {
+  it.each([
+    ["Pause", "active", "Pause requested…"],
+    ["Resume", "attention", "Resume requested…"],
+    ["Stop", "active", "Stop requested…"],
+    ["Restart", "attention", "Retry requested…"],
+  ])("announces the first %s request in the worker's existing polite region", async (control, scenario, message) => {
+    const reply = Promise.withResolvers<void>();
+    const send = async (request: SessionPreviewRequest): Promise<SessionPreviewResult> => {
+      await reply.promise;
+      return { id: request.id, state: "refused", message: "Busy elsewhere" };
+    };
+    const host = await mount(paused({ send, check: send }, [], sessionsSample(scenario)));
+    const panel = host.querySelector('section[aria-label="Session Panel"]');
+    assert.ok(panel);
+    const progress = panel.querySelector(':scope > p[aria-live="polite"]');
+    assert.ok(progress);
+    const button = host.querySelector<HTMLButtonElement>(`button[aria-label="${control}"]`);
+    assert.ok(button);
+    const live = button.closest("article")?.querySelector('[aria-live="polite"]');
+    assert.ok(live);
+    const checkRegions = () => {
+      assert.ok(panel.isConnected && panel.querySelector(':scope > p[aria-live="polite"]') === progress);
+      assert.equal(progress.textContent, "");
+      assert.equal(progress.hasAttribute("role"), false);
+      assert.ok(panel.contains(live) && button.closest("article")?.querySelector('[aria-live="polite"]') === live);
+    };
+    checkRegions();
+    assert.equal(live.textContent, "");
+    assert.equal(panel.querySelectorAll('[role="status"]').length, 0);
+    await act(async () => button.click());
+    checkRegions();
+    const statuses = panel.querySelectorAll('[role="status"]');
+    assert.equal(statuses.length, 1);
+    assert.ok(statuses[0] === live);
+    assert.equal(live.getAttribute("aria-live"), "polite");
+    assert.equal(live.textContent, message);
+    assert.equal(button.disabled, true);
+    assert.equal(host.querySelectorAll('[role="alert"]').length, 0);
+    await act(async () => reply.resolve());
+    checkRegions();
+    assert.equal(live.textContent, "");
+    assert.equal(panel.querySelectorAll('[role="status"]').length, 0);
+    assert.match(panel.querySelector('[role="alert"]')?.textContent ?? "", /Busy elsewhere/u);
+    assert.equal(button.disabled, false);
+  });
+
   it("blocks repeat worker commands until acknowledgment and preserves peer state", async () => {
     let resolve!: (result: SessionPreviewResult) => void;
     const requests: SessionPreviewRequest[] = [];
@@ -91,7 +136,7 @@ describe("worker controls", () => {
       check: async request => ({ id: request.id, state: "uncertain", message: "No served effect yet" }), abandon: async request => { abandoned.push(request); } }, problems));
     await act(async () => firstPause(host)?.click());
     await advance(READBACK_MS);
-    assert.deepEqual(problems, ["Could not pause this worker"]);
+    assert.deepEqual(problems, ["Pause not confirmed"]);
     assert.deepEqual(abandoned, sent, "the unproved command's lock is freed");
     assert.equal(host.querySelectorAll('button[aria-label="Resume"]').length, 0);
     assert.equal(firstPause(host)?.disabled, false, "the control works again without a reload");
@@ -105,6 +150,18 @@ describe("worker controls", () => {
     const host = await mount(paused({ send: async request => ({ id: request.id, state: "refused", message: "Busy elsewhere" }), check: async request => ({ id: request.id, state: "uncertain", message: "Unknown" }) }));
     await act(async () => firstPause(host)?.click());
     assert.match(host.textContent ?? "", /Busy elsewhere/u); assert.equal(host.querySelectorAll('button[aria-label="Resume"]').length, 0);
+  });
+
+  it.each([
+    ["That was refused. Review the current state.", "Review the current state"],
+    ["A newer change conflicts with this. Refresh and review.", "Refresh and review"],
+    ["Could not cancel: the run already finished or changed", "Run changed, check it again"],
+  ])("keeps the whole refusal accessible for %s", async (message, short) => {
+    const host = await mount(paused({ send: async request => ({ id: request.id, state: "refused", message }),
+      check: async request => ({ id: request.id, state: "uncertain", message: "Unknown" }) }));
+    await act(async () => firstPause(host)?.click());
+    assert.equal(host.querySelector('[role="alert"]')?.textContent, short);
+    assert.equal(host.querySelector('[data-worker-operation]')?.getAttribute("aria-label"), message);
   });
 
   it("drops a pending control when the scope changes during its read-back", async () => {

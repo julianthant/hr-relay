@@ -12,14 +12,14 @@ import { isSchemaPathFailure, resolveSchemaPath, type SchemaPathFailure } from "
 import { CanonicalFieldIdSchema, isFactoryDefinedCanonicalField } from "../fields/registry.js";
 import type { CanonicalField } from "../fields/registry.js";
 
-export const IntakeTargetSchema = z.strictObject({
+const IntakeTargetSchema = z.strictObject({
   targetFieldId: IntakeTargetFieldIdSchema,
   canonicalFieldId: CanonicalFieldIdSchema,
   label: z.string().min(1),
   required: z.boolean(),
   schemaHash: FingerprintSchema,
 });
-export type IntakeTarget = z.infer<typeof IntakeTargetSchema>;
+type IntakeTarget = z.infer<typeof IntakeTargetSchema>;
 
 export interface IntakeProjection {
   readonly inputSchema: z.ZodType;

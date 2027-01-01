@@ -53,10 +53,8 @@ export interface DashboardCommandService {
 
 export { deriveBulkChildCommandId } from "../../../rules/commands/command-groups.js";
 
-
 const SPANLESS_RUN_TYPES = new Set([
-  "pause", "resume", "rename", "bump", "cancel", "delete",
-  "recheck-write", "resolve-write-absent", "fail-read-back",
+  "delete", "recheck-write", "resolve-write-absent", "fail-read-back",
 ]);
 
 const CAPACITY_AFTER_COMMIT = {
@@ -67,7 +65,7 @@ const CAPACITY_AFTER_COMMIT = {
   "recover-run": "none",
   "resolve-gate": "publish",
   "resolve-workbook-reference-row": "publish",
-  "enqueue-intake-manifest": "publish",
+  "enqueue-intake-manifest": "none",
   "recheck-write": "publish",
   "resolve-write-absent": "publish",
   "fail-read-back": "publish",
@@ -111,6 +109,7 @@ const CAPACITY_AFTER_COMMIT = {
   "notification-snooze-all": "none",
   "notification-unsnooze-all": "none",
   "notification-clear": "none",
+  "notification-read-listed": "none",
 } as const satisfies Record<CommandRequest["type"], "submit" | "publish" | "worker" | "none">;
 
 function publishProjection(update: () => void, reportFailure: DashboardCommandServiceDeps["reportProjectionFailure"]): void {
@@ -159,8 +158,7 @@ function executeOne(context: CommandContext, input: unknown, parentCommandId?: s
 
 function needsAuthorityRefresh(request: CommandRequest) {
   return request.family === "start" || request.family === "gate"
-    || (request.family === "intake" && request.type === "enqueue-intake-manifest")
-    || (request.family === "run" && (request.type === "retry" || request.type === "resolve-workbook-reference-row"));
+    || (request.family === "run" && ["retry", "cancel", "pause", "resume", "rename", "bump", "resolve-workbook-reference-row"].includes(request.type));
 }
 
 function publish({ deps, inWorkflowLane }: CommandContext, input: unknown, result: CommandResult): void {
@@ -278,7 +276,6 @@ function executeChildren(context: CommandContext, request: BulkRunCommandRequest
   }
   return { results, queued, workflowOfRun };
 }
-
 
 type BulkChildren = ReturnType<typeof executeChildren>;
 

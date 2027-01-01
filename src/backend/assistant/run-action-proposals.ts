@@ -23,7 +23,7 @@ export const runActionParameters = z.strictObject({ run: referenceSchema("R"),
   input => input.action === "answer-save" || input.check === null,
 );
 
-const refusal = (text: string): AssistantProposalDraft => ({ label: "", dryRun: false, options: null, effect: "", rows: [],
+const refusal = (text: string): AssistantProposalDraft => ({ label: "", dryRun: false, options: null, effect: null, rows: [],
   failure: { kind: "bullets", items: [[{ kind: "plain", text }]] } });
 const noProof = "I don’t have a finished check that proves this record saved in UCPath.";
 const conflict = "The UCPath check conflicts with the waiting record. I left the decision unanswered.";
@@ -35,7 +35,7 @@ export function prepareRunAction(input: z.output<typeof runActionParameters>, ru
   if (input.action !== "answer-save") {
     if (hasProtectedSubject(run.input.parsed.protectedBindings)) throw new AssistantToolRefusal("ASSISTANT_PROPOSAL_REFUSED");
     const verb = input.action === "pause" ? "Pause" : input.action === "resume" ? "Resume" : "Cancel";
-    return { ...base, label: `${verb} ${workflow}`, effect: "Changes only this run in the queue.", rows: [{ title: run.displayName ?? workflow,
+    return { ...base, label: `${verb} ${workflow}`, effect: { label: "Changes", value: "This run in the queue", line: "Changes only this run in the queue." }, rows: [{ title: run.displayName ?? workflow,
       display: display(), operation: { kind: "run-action", runId, expectedVersion, action: input.action } }] };
   }
   return prepareSaveAnswer(input, run, context, read);
@@ -53,11 +53,11 @@ function saveAnswer(run: RunRecord, check: { version?: number } | null, proof: S
   const runId = run.envelope.runId, expectedVersion = run.version;
   const base = { dryRun: false, options: null } as const;
   if (proof?.state === "ineligible") return refusal("I can only answer a waiting UCPath save decision.");
-  if (proof?.state === "unbound") return refusal("I can’t prove which UCPath transaction belongs to this decision.");
+  if (proof?.state === "unbound") return refusal("I cannot prove which UCPath transaction belongs to this decision.");
   if (proof?.state === "conflict") return refusal(conflict);
   if (proof?.state !== "saved" || check === null || proof.target.expectedVersion !== expectedVersion
     || (check.version !== undefined && check.version !== proof.evidence.version)) return refusal(noProof);
-  return { ...base, label: "Saved in UCPath", effect: "Relay will check this transaction number and record your answer.", reply: [{ kind: "bullets", items: [[
+  return { ...base, label: "Saved in UCPath", effect: null, reply: [{ kind: "bullets", items: [[
     { kind: "plain", text: `UCPath shows ${proof.transactionId} saved ${proof.date}. ` },
     assistantSkippedRunLink(proof.checkRun, "Check in UCPath"),
   ]] }, { kind: "text", runs: [{ kind: "plain", text: "Reply yes to answer ‘Saved in UCPath’." }] }], rows: [{
@@ -86,7 +86,7 @@ export function runActionCommand(identity: z.input<typeof CommandEnvelopeSchema>
 
 export function saveDecisionAnswerReply(result: z.output<typeof AssistantRowResultSchema> | undefined): { modelText: string; parts: AssistantReplyPart[] } {
   const text = result?.state === "applied" ? "I sent your Saved answer. It will appear in Logs once Relay verifies the selected transaction number and records your answer."
-    : result?.state === "unknown" ? "I couldn’t confirm the answer was sent. Check the run in Logs."
+    : result?.state === "unknown" ? "I could not confirm the answer was sent. Check the run in Logs."
       : "The save decision could no longer be verified. I left it unanswered.";
   return { modelText: text, parts: [{ kind: "text", runs: [{ kind: "plain", text }] }] };
 }

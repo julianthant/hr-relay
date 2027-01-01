@@ -12,9 +12,8 @@ export function workflowsPlugin(facts: () => AssistantWorkflowFacts): AssistantP
   const parameters = z.strictObject({ workflow: z.union([z.string().min(1).max(80), z.string().max(240).startsWith(helpPrefix)]) });
   return { domain: "workflows", tools: [{
     kind: "read", tier: "read", name: "describe_workflow",
-    description: "Look up local Relay help for a screen, button, setting, term, error or workflow. Set workflow to help: followed by a short topic, or use the served " +
-      "workflow ID for exact input, steps and start/rerun facts. Help answers should cite the returned source by name and ask the question when matches are ambiguous or missing. "
-      + "Workflow facts describe supported entry points only. Fresh start, current access and retained-run rerun eligibility are separate.",
+    description: "Use help: TOPIC for Relay screens, buttons, settings, terms or errors, or a served workflow ID for inputs, steps and start/rerun facts. " +
+      "Cite the source and ask the returned question for missing or ambiguous matches. Entry points do not prove access, fresh start or rerun eligibility.",
     parameters, output: z.union([WorkflowDescription, HelpSearchResult]),
     privacy: ["id", "label", "summary", "category", "input.placeholder", "input.entries", "input.fields[]", "input.examples[].label", "input.examples[].text",
       "input.examples[].note", "steps[].label", "steps[].description", "omittableSteps[]", "matches[].title", "matches[].source",

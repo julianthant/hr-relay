@@ -44,18 +44,28 @@ it("switches through the served port when the security key is proven and shows a
     assert.equal(f.button("Use new key")?.disabled, false);
     await act(async () => { f.button("Use new key")?.click(); });
     assert.deepEqual(calls, ["complete"]);
-    assert.match(f.host.querySelector("[role=alert]")?.textContent ?? "", /The new Duo setup can only switch in while idle\. Try later\./u);
+    assert.match(f.host.querySelector("[role=alert]")?.textContent ?? "", /^Cannot switch keys while Relay is busy$/u);
     assert.ok(f.button("Cancel setup"));
   } finally { await f.close(); }
 });
 
 it("shows what the automatic switch is waiting for and keeps cancellation available", async () => {
-  const feedback = "Relay will switch to the new key when this profile is idle. Busy with 1 run, 2 artifacts.";
+  const feedback = "Switches when current work is done";
   const f = await mount(draft({ key: done }, "ready"), { reenrolSwitch: { waiting: true, switching: false, feedback } });
   try {
-    assert.equal(f.host.querySelector(".setup-footer [role=status]")?.textContent, feedback);
+    assert.equal(f.host.querySelector(".heading [role=status]")?.textContent, feedback);
     assert.equal(f.button("Use new key")?.disabled, true);
     assert.equal(f.button("Cancel setup")?.disabled, false);
+  } finally { await f.close(); }
+});
+
+it("offers only Reload while a key change is uncertain", async () => {
+  const reenrolSwitch = { held: true, feedback: "Could not confirm the key change", waiting: false, switching: false };
+  const f = await mount(draft({ key: done }, "ready"), { reenrolSwitch });
+  try {
+    assert.equal(f.button("Use new key")?.disabled, true);
+    assert.equal(f.button("Cancel setup")?.disabled, true);
+    assert.equal(f.host.querySelector<HTMLButtonElement>('[aria-label="Reload"]')?.disabled, false);
   } finally { await f.close(); }
 });
 

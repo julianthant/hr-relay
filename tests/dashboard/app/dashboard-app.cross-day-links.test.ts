@@ -42,7 +42,7 @@ it('opens a linked child using its own partition day and exact run identity', as
   const host = document.createElement('div'); document.body.append(host); root = createRoot(host);
   await act(async () => root?.render(createElement(DashboardClientProvider, { client, children: createElement(DashboardApp, { workflowComposition: MOCK_WORKFLOW_COMPOSITION, previewPreferences: preview }) })));
   await act(async () => { await new Promise(resolve => setTimeout(resolve, 20)); });
-  const chip = host.querySelector<HTMLButtonElement>('button[aria-label^="Next day child · "]');
+  const chip = host.querySelector<HTMLButtonElement>('button[aria-label^="Open Next day child run, "]');
   assert(chip);
   await act(async () => { chip.click(); await new Promise(resolve => setTimeout(resolve, 20)); });
   const params = new URLSearchParams(window.location.search);
@@ -50,7 +50,7 @@ it('opens a linked child using its own partition day and exact run identity', as
   assert.equal(params.get('run'), child.runId);
   assert.equal(params.get('section'), 'logs');
   assert.equal(requestedDays.at(-1), childDay);
-  assert.equal(host.textContent?.includes('Run unavailable'), false);
+  assert.equal(host.textContent?.includes('Could not open this run'), false);
 });
 
 it('authenticates a child-only OCR destination after midnight when every approved record targets a downstream member', async () => {
@@ -63,11 +63,12 @@ it('authenticates a child-only OCR destination after midnight when every approve
   assert.ok(f.reads.includes(`day:${f.childDay}`));
   assert.ok(f.reads.includes(`run:${f.parent.runId}`));
   assert.ok(f.reads.includes(`run:${f.child.runId}`));
-  assert.equal(f.host.textContent?.includes('Workflow unavailable'),false);
-  assert.equal(f.host.textContent?.includes('Run unavailable'),false);
+  assert.equal(f.host.textContent?.includes('Could not open the linked run'),false);
+  assert.equal(f.host.textContent?.includes('Could not open this run'),false);
   await vi.waitFor(() => assert.equal(f.host.querySelector('[aria-label="Selected run logs"] h2')?.textContent,f.child.title));
   assert.ok(f.host.querySelector(`[data-demo-row-id="${f.child.runId}"]`));
-  const back = f.host.querySelector<HTMLButtonElement>('button[aria-label*="the run that delegated this one"]');assert.ok(back);
+  const back = f.host.querySelector<HTMLButtonElement>('button[aria-label^="Open parent run "]');
+  assert.ok(back);
   await act(async () => back.click());
   await vi.waitFor(() => assert.equal(new URLSearchParams(window.location.search).get('run'),f.parent.runId));
   assert.equal(new URLSearchParams(window.location.search).get('day'),f.parentDay);
@@ -79,7 +80,7 @@ for (const failure of ['missing','wrong-parent','owner-trace','read-failed','wro
   const f = await relatedFixture({ failure });
   const before = window.location.search,preference = f.preferences.snapshot().value.selectedWorkflowId;
   await act(async () => f.chip().click());
-  await vi.waitFor(() => assert.ok(f.host.textContent?.includes('Workflow unavailable')));
+  await vi.waitFor(() => assert.ok(f.host.textContent?.includes('Could not open the linked run')));
   assert.equal(window.location.search,before);
   assert.equal(f.preferences.snapshot().value.selectedWorkflowId,preference);
   assert.equal(f.host.textContent?.includes('Discard changes?'),false);
@@ -96,7 +97,7 @@ it('drops an old owner revision while exact related-run reads are pending',async
   await act(async () => { release();await pending; });
   await vi.waitFor(() => assert.ok(f.reads.includes(`run:${f.child.runId}`)));
   assert.equal(window.location.search,before);
-  assert.equal(f.host.textContent?.includes('Workflow unavailable'),false);
+  assert.equal(f.host.textContent?.includes('Could not open the linked run'),false);
 });
 
 it.each(['ready','read-failed'] as const)('leaves a new dirty Settings draft untouched when an older related destination is %s',async outcome => {
@@ -119,7 +120,7 @@ it.each(['ready','read-failed'] as const)('leaves a new dirty Settings draft unt
   assert.equal(f.preferences.snapshot().value.selectedWorkflowId,preference);
   assert.equal(date()?.value,edited);
   assert.equal(f.host.textContent?.includes('Discard changes?'),false);
-  assert.equal(f.host.textContent?.includes('Workflow unavailable'),false);
+  assert.equal(f.host.textContent?.includes('Could not open the linked run'),false);
 });
 
 async function relatedFixture(options: Readonly<{ failure?: 'missing' | 'wrong-parent' | 'owner-trace' | 'read-failed' | 'wrong-day';pending?: Promise<void> }> = {}) {

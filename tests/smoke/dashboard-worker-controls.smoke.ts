@@ -2,7 +2,6 @@ import type { Page } from "@playwright/test";
 import type { DashboardPage } from "../support/helpers/dashboard/smoke/dashboard-page.js";
 import { DashboardDayWireSchema, WorkerCardWireSchema } from "../../src/models/dashboard/projection.js";
 import { DashboardStreamEnvelopeSchema } from "../../src/models/dashboard/subscription.js";
-import { ERROR_CATALOG } from "../../src/models/failures/error-catalog.js";
 import { workerPoolMember, WorkerSlotRecordSchema } from "../../src/models/run/worker-slot.js";
 import { CommandRequestSchema, CommandResultSchema } from "../../src/rules/commands/commands.js";
 import { SEEDED_NOW } from "../support/helpers/dashboard/served-fixtures/seeded-bff.js";
@@ -15,8 +14,15 @@ test("worker add and remove settle after delayed or refused replies and clear on
   const state: WorkerState = { added: false, version: 0 };
   const publishWorkers = await installWorkers(page, seeded, state);
   await dashboard.open();
-  const controls = workerControls(page);
+  const controls = await workerControls(page);
   try {
+    await controls.checkProgress();
+    await controls.add.click();
+    await controls.dialog.getByRole("button", { name: "Cancel", exact: true }).click();
+    await expect(controls.dialog).toBeHidden();
+    await expect(controls.add).toBeEnabled();
+    await expect(controls.adding).toBeHidden();
+    await controls.checkProgress();
     await checkAdditions(page, controls, state, publishWorkers);
     await checkRemovals(controls, state, publishWorkers);
     await checkWorkflowSwitch(page, dashboard, controls, state);
@@ -109,7 +115,7 @@ function installCommands(page: Page, slot: { workflow: string; workerId: string 
   });
 }
 
-function workerControls(page: Page) {
+async function workerControls(page: Page) {
   const add = page.getByRole("navigation", { name: "Workflows" }).locator("xpath=ancestor::aside").getByRole("button", { name: "Add workers" });
   const dialog = page.getByRole("dialog", { name: "Add workers" });
   const worker = page.getByRole("article", { name: "Worker 99 · Separations" });
@@ -117,17 +123,33 @@ function workerControls(page: Page) {
   const toasts = page.locator('[data-slot="toast-title"]');
   const adding = page.locator("li[aria-busy]");
   const failedAdd = toasts.filter({ hasText: "Could not add workers" });
-  const failedRemove = toasts.filter({ hasText: ERROR_CATALOG.COMMAND_REFUSED.text });
-  const progress = page.getByRole("region", { name: "Session Panel" }).getByRole("status");
+  const failedRemove = toasts.filter({ hasText: "Could not remove this worker" });
+  const panel = page.getByRole("region", { name: "Session Panel", exact: true });
+  const progress = panel.getByRole("status");
+  const paragraph = panel.locator(":scope > p");
+  const original = await paragraph.elementHandle();
+  const checkProgress = async (message?: string) => {
+    await expect(progress).toHaveCount(message === undefined ? 0 : 1);
+    if (message === undefined) {
+      await expect(paragraph).toBeEmpty();
+      expect(await paragraph.getAttribute("role")).toBeNull();
+    } else {
+      await expect(progress).toHaveText(message);
+      await expect(paragraph).toHaveAttribute("role", "status");
+      expect(await progress.evaluate((node, initial) => node === initial, original)).toBe(true);
+    }
+    await expect(paragraph).toHaveAttribute("aria-live", "polite");
+    expect(await paragraph.evaluate((node, initial) => node === initial, original)).toBe(true);
+  };
   const success = toasts.filter({ hasText: "Workers added" });
 
-  return { add, dialog, worker, remove, adding, failedAdd, failedRemove, progress, success };
+  return { add, dialog, worker, remove, adding, failedAdd, failedRemove, checkProgress, success };
 }
 
-type Controls = ReturnType<typeof workerControls>;
+type Controls = Awaited<ReturnType<typeof workerControls>>;
 type Publish = () => Promise<boolean>;
 
-async function startAdd(page: Page, { add, dialog, adding, progress, worker }: Controls, state: WorkerState) {
+async function startAdd(page: Page, { add, dialog, adding, checkProgress, worker }: Controls, state: WorkerState) {
   state.reply = Promise.withResolvers<boolean>();
   await add.click();
   await dialog.getByRole("combobox", { name: "Workflow" }).click();
@@ -135,18 +157,19 @@ async function startAdd(page: Page, { add, dialog, adding, progress, worker }: C
   await expect(dialog.getByRole("spinbutton", { name: "Workers" })).toHaveValue("1");
   await dialog.getByRole("button", { name: /^Add \d+ workers?$/ }).click();
   await expect(adding).toBeVisible();
-  await expect(progress).toHaveText("Starting a worker for Separations.");
+  await checkProgress("Starting a worker for Separations.");
   await expect(add).toBeDisabled();
   await expect(worker).toBeHidden();
 }
 
 async function checkAdditions(page: Page, controls: Controls, state: WorkerState, publishWorkers: Publish) {
-  const { failedAdd, adding, add, worker, success } = controls;
+  const { failedAdd, adding, add, worker, success, checkProgress } = controls;
   await startAdd(page, controls, state);
   state.reply?.resolve(false);
   await expect(failedAdd).toBeVisible();
   await expect(failedAdd).toHaveCount(1);
   await expect(adding).toBeHidden();
+  await checkProgress();
   await expect(add).toBeEnabled();
   await expect(worker).toBeHidden();
 
@@ -155,45 +178,49 @@ async function checkAdditions(page: Page, controls: Controls, state: WorkerState
   await expect(worker).toBeVisible();
   await expect(success).toBeVisible();
   await expect(adding).toBeHidden();
+  await checkProgress();
   await publishWorkers();
 }
 
-async function checkRemovals({ remove, worker, progress, failedRemove }: Controls, state: WorkerState, publishWorkers: Publish) {
+async function checkRemovals({ remove, worker, checkProgress, failedRemove }: Controls, state: WorkerState, publishWorkers: Publish) {
   state.reply = Promise.withResolvers<boolean>();
   await remove.click();
   await expect(remove).toBeDisabled();
   await expect(worker).toContainText("Removing");
   await expect(worker.getByRole("status")).toHaveCount(0);
-  await expect(progress).toHaveText("Removing Worker 99, Separations.");
+  await checkProgress("Removing Worker 99, Separations.");
   state.reply.resolve(false);
   await expect(failedRemove).toBeVisible();
   await expect(failedRemove).toHaveCount(1);
   await expect(worker).toContainText("Idle");
-  await expect(progress).toBeEmpty();
+  await checkProgress();
   await expect(remove).toBeEnabled();
 
   state.reply = Promise.withResolvers<boolean>();
   await remove.click();
   await expect(worker).toContainText("Removing");
   await expect(worker.getByRole("status")).toHaveCount(0);
-  await expect(progress).toHaveText("Removing Worker 99, Separations.");
+  await checkProgress("Removing Worker 99, Separations.");
   state.reply.resolve(true);
   await expect(worker).toBeHidden();
+  await checkProgress();
   await publishWorkers();
 }
 
 async function checkWorkflowSwitch(page: Page, dashboard: DashboardPage, controls: Controls, state: WorkerState) {
-  const { adding, failedAdd, add, worker } = controls;
+  const { adding, failedAdd, add, worker, checkProgress } = controls;
   await startAdd(page, controls, state);
   const late = page.waitForResponse(response => new URL(response.url()).pathname === "/api/v1/commands"
     && CommandRequestSchema.parse(response.request().postDataJSON()).family === "worker-browser");
   await dashboard.openWorkflow("Separations");
   await expect(adding).toBeHidden();
+  await checkProgress();
   await expect(failedAdd).toBeHidden();
   await expect(add).toBeEnabled();
   state.reply?.resolve(false);
   await late;
   await dashboard.settleReads();
+  await checkProgress();
   await expect(failedAdd).toBeHidden();
   await expect(worker).toBeHidden();
   await expect(page.getByText(/outcome uncertain/i)).toBeHidden();

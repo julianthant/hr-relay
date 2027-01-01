@@ -1,7 +1,7 @@
 import { z } from "zod";
 import { RunDeleteInputSchema } from "../../../../models/run/deleted-run.js";
 import { type RunRecord } from "../../../../models/run/record.js";
-import { RunIdSchema, RunSessionIdSchema, TraceIdSchema, WorkerIdSchema } from "../../../../rules/identity/ids.js";
+import { ItemIdSchema, RunIdSchema, RunSessionIdSchema, TraceIdSchema, WorkerIdSchema, WorkflowIdSchema } from "../../../../rules/identity/ids.js";
 import { inspectArtifactDeletionFile } from "../../artifacts/content-addressed-artifact-writer.js";
 import type { AuthorityRepositories } from "../authority-repositories.js";
 import { runRecordFromRow } from "../run-record-row.js";
@@ -18,7 +18,7 @@ type RunQueryConnection = Pick<AuthorityConnection, "admission" | "authorityWrit
 type Runs = AuthorityRepositories["runs"];
 type RunQueryRepository = Pick<Runs, "assertDeletionAllowed" | "countByTerminal" | "delete" | "findByTrace" | "get" | "listActiveOwners" | "listByItem"
   | "listByPauseState" | "listBySession" | "listByWorker" | "listByWorkflow" | "listChildren" | "listCurrentByWorkflow" | "listNonTerminal" | "listNotificationSourcePage" | "listPage"
-  | "listParkedAtGate" | "listWorkflows" | "nextItemAttempt" | "nextWorkflowRunNumber" | "search">;
+  | "listParkedAtGate" | "listStartedFrom" | "listWorkflows" | "nextItemAttempt" | "nextWorkflowRunNumber" | "search">;
 
 const RunPageInputSchema = z.strictObject({ workflow: z.string().optional(),
   offset: z.number().int().nonnegative(), limit: z.number().int().min(1).max(1001) });
@@ -26,6 +26,7 @@ const RunPageStateSchema = z.strictObject({ generation: z.number().int(), change
   workflow: z.string().nullable() }).optional();
 
 const WriteIntentIdRowSchema = z.strictObject({ id: z.string() });
+const StartedFromRunSchema = z.strictObject({ sourceRunId: RunIdSchema, workflow: WorkflowIdSchema, itemId: ItemIdSchema });
 
 function records(rows: readonly unknown[]): readonly RunRecord[] {
   return Object.freeze(rows.map((row) => runRecordFromRow(row)));
@@ -158,13 +159,13 @@ function listByWorkflow(connection: RunQueryConnection, workflow: string): reado
   `).all(workflow));
 }
 
-function listCurrentByWorkflow(connection: RunQueryConnection, workflow: string): readonly RunRecord[] {
-  return records(connection.prepare(`
-    SELECT t.* FROM runs AS t
-    WHERE t.workflow = ?
-      AND 1=1
-    ORDER BY t.created_at, t.id
-  `).all(workflow));
+function listStartedFrom(connection: RunQueryConnection, workflow: string): ReturnType<Runs["listStartedFrom"]> {
+  return Object.freeze(connection.prepare(`
+    SELECT COALESCE(json_extract(envelope_json,'$.sourceBound.source.runId'), json_extract(envelope_json,'$.retryOf')) AS sourceRunId,
+      workflow, item_id AS itemId FROM runs WHERE workflow = ?
+      AND COALESCE(json_extract(envelope_json,'$.sourceBound.source.runId'), json_extract(envelope_json,'$.retryOf')) IS NOT NULL
+    ORDER BY created_at, id
+  `).all(workflow).map(row => Object.freeze(StartedFromRunSchema.parse(row))));
 }
 
 function listByPauseState(connection: RunQueryConnection, state: "requested" | "paused"): readonly RunRecord[] {
@@ -210,8 +211,9 @@ export function createRunQueryRepository(connection: RunQueryConnection): RunQue
     listNotificationSourcePage: (input) => listNotificationSourcePage(connection, input),
     countByTerminal: () => countByTerminal(connection),
     listByWorkflow: (workflow) => listByWorkflow(connection, workflow),
+    listStartedFrom: (workflow) => listStartedFrom(connection, workflow),
     listActiveOwners: (workflow) => listActiveOwners(connection, workflow),
-    listCurrentByWorkflow: (workflow) => listCurrentByWorkflow(connection, workflow),
+    listCurrentByWorkflow: (workflow) => listByWorkflow(connection, workflow),
     listByPauseState: (state) => listByPauseState(connection, state),
     listWorkflows: () => Object.freeze(connection.runQueries.runSummaryWorkflows()),
     findByTrace: (traceId) => findByTrace(connection, traceId),

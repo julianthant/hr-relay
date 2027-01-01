@@ -6,7 +6,7 @@ import { DashboardAccessContext } from "../../../state/client-context-model.js";
 import { dsIcon } from "../../../ds/theme/tokens.js";
 import { LoadingRegion, SkeletonText } from "../../shared/loading/loading.js";
 import { type AssistantAccessView } from "../../../../models/dashboard/chatgpt-account.js";
-import { useAccountActions, type AccountActions, type PendingAction } from "./chatgpt-account-actions-model.js";
+import { renewalRefused, useAccountActions, type AccountActions, type PendingAction } from "./chatgpt-account-actions-model.js";
 import { useAssistantKey, type AssistantKeyEntry } from "./assistant-api-key-model.js";
 import { CHATGPT_USAGE_URL, ChatGptAccountContext, useAssistantAccess, useChatGptAccount, type ChatGptAccountPort, type ChatGptAccountSnapshot } from "./chatgpt-account-model.js";
 
@@ -19,6 +19,7 @@ type Failure = readonly [sentence: string, retry: () => void, named?: boolean];
 function accountFailure(account: ChatGptAccountSnapshot, port: ChatGptAccountPort, { error, disconnectError, disconnect, signIn }: AccountActions, held: boolean): Failure | undefined {
   const refresh = () => { void port.refresh?.(); };
   if (disconnectError !== undefined) return [disconnectError, disconnect, true];
+  if (port.getResource?.().state === "uncertain") return ["Could not check ChatGPT", refresh, true];
   const checkFailed = account.state === "unavailable" && account.account === undefined && port.getResource?.().state !== "refused";
   if (error !== undefined) return [error, signIn, checkFailed];
   if (account.state !== "unavailable") return undefined;
@@ -43,7 +44,7 @@ function accountStatus(account: Exclude<ChatGptAccountSnapshot, { state: "loadin
 }
 
 function rowAlert(sentence: string | undefined) {
-  return sentence !== undefined && <span role="alert" className="text-[color:var(--ds-danger)]">{sentence}</span>;
+  return sentence !== undefined && <span role="alert" className="ml-3 inline-flex rounded-md border border-[var(--ds-border)] px-2 text-ui-muted">{sentence}</span>;
 }
 
 function iconLink(label: string, href: string, readOnly: boolean) {
@@ -61,23 +62,24 @@ function accountRow(account: ChatGptAccountSnapshot, port: ChatGptAccountPort, a
       <ResultRow className={FIT} label={<SkeletonText className="w-20" />} value={control} />
     </LoadingRegion>;
   }
-  const { pending, error, disconnectError, signIn } = actions;
+  const { pending, error, disconnectError, signIn } = actions, refused = renewalRefused(account);
   const [displayed, code] = account.state === "unavailable" ? [account.account ?? account, account.code ?? ""] : [account, undefined];
-  const renewalRefused = code === "CHATGPT_RENEWAL_REFUSED";
   const held = displayed !== account && displayed.state !== "signed-out";
-  const ended = () => (error ?? disconnectError) === undefined && (code === undefined || renewalRefused || code === "CHATGPT_ACCOUNT_EXPIRED");
+  const ended = () => (error ?? disconnectError) === undefined && (code === undefined || refused || code === "CHATGPT_ACCOUNT_EXPIRED");
   const expired = displayed.state === "expired" && ended();
   const plan = displayed.state === "connected" ? displayed.planUsage : undefined;
   const signingIn = displayed.state === "signing-in";
   const failure = expired ? undefined : accountFailure(account, port, actions, held);
   const erroring = failure !== undefined && plan === undefined && !signingIn;
+  const blocked = () => readOnly || pending !== undefined || refused && actions.checking;
   const button = (label: string, Icon: LucideIcon, onClick: () => void, action?: PendingAction) => <IconButton label={label} variant="ghost" size="sm"
-    data-destructive={action === "sign-out" || undefined} disabled={readOnly || pending !== undefined} loading={action !== undefined && pending === action}
+    data-destructive={action === "sign-out" || undefined} disabled={blocked()} loading={action !== undefined && pending === action}
     icon={<Icon aria-hidden className={dsIcon.sm} />} onClick={onClick} />;
   const sentence = () => failure !== undefined && erroring && !failure[2] ? "ChatGPT unavailable" : failure?.[0];
   const connect = () => {
-    if (signingIn || erroring || renewalRefused || !expired && (held || plan !== undefined && plan !== "disabled")) return null;
-    return <Button variant="ghost" size="sm" disabled={readOnly || pending !== undefined} loading={pending === "sign-in"} onClick={signIn}>
+    if (signingIn || erroring || !expired && (held || plan !== undefined && plan !== "disabled")) return null;
+    return <Button variant="ghost" size="sm" disabled={blocked()} loading={pending === "sign-in"}
+      onClick={refused ? () => actions.confirm("sign-in") : signIn}>
       {expired ? "Reconnect" : displayed.state === "sign-in-expired" ? "Sign in" : "Connect"}
     </Button>;
   };
@@ -91,9 +93,9 @@ function accountRow(account: ChatGptAccountSnapshot, port: ChatGptAccountPort, a
   </>;
   const session = () => <>
     {connect()}
-    {(plan !== undefined && displayed === account || expired && renewalRefused) && button("Disconnect", Unplug, actions.confirm, "sign-out")}
+    {(plan !== undefined && displayed === account || expired && refused) && button("Disconnect", Unplug, () => actions.confirm("sign-out"), "sign-out")}
   </>;
-  return <ResultRow className={FIT} label="ChatGPT" description={rowAlert(sentence())}
+  return <ResultRow className={FIT} label={<>ChatGPT{rowAlert(sentence())}</>}
     value={<div className="flex min-w-0 max-w-full items-center justify-end gap-3">
       {!erroring && accountStatus(displayed)}
       <span className={ICONS}>{recovery()}{session()}</span>
@@ -168,27 +170,28 @@ function AssistantAccessRow({ access, entry, port, mounted, readOnly }: {
   const { toast } = useToasts();
   const [accessDraft, setAccessDraft] = useState<AssistantAccessView["mode"]>();
   const [accessError, setAccessError] = useState(false);
+  const busy = entry.pending !== undefined || accessDraft !== undefined;
   const choose = (choice: AssistantAccessView["mode"]) => {
-    if (readOnly || accessDraft !== undefined) return;
+    if (readOnly || busy) return;
     entry.enter(choice === "api-key" && !access.apiKeyAvailable);
     if (choice === access.mode || choice === "api-key" && !access.apiKeyAvailable || port.chooseAssistantAccess === undefined) return;
     setAccessDraft(choice);
     setAccessError(false);
     void port.chooseAssistantAccess(choice).then(() => {
-      if (mounted.current) toast({ tone: "success", title: "Saved Connection", ...(choice === "subscription" && { description: "Until Relay restarts." }) });
+      if (mounted.current) toast({ tone: "success", title: choice === "subscription" ? "Connection saved until Relay restarts" : "Saved Connection" });
     }, () => {
       if (mounted.current) { setAccessError(true); void port.refresh?.(); }
     }).finally(() => { if (mounted.current) setAccessDraft(undefined); });
   };
   const problem = entry.shown || entry.problem === undefined ? undefined : "Relay cannot use the API key file or its folder";
-  return <ResultRow label="Connection" description={accessError ? rowAlert("Could not confirm the change") : keyNotice(problem, "status")}
-    value={<SegmentedChoice hideLabel label="Connection" value={accessDraft ?? (entry.shown ? "api-key" : access.mode)}
-      disabled={readOnly || accessDraft !== undefined || entry.pending !== undefined}
+  return <ResultRow label={<>Connection{accessError && rowAlert("Could not confirm the change")}</>} description={!accessError && keyNotice(problem, "status")}
+    value={<SegmentedChoice hideLabel label="Connection" busy={busy} disabled={readOnly}
+      value={accessDraft ?? (entry.pending === "remove" ? "subscription" : entry.shown ? "api-key" : access.mode)}
       options={[{ value: "subscription", label: "Subscription" }, { value: "api-key", label: "API key" }]} onChange={choose} />} />;
 }
 
 function disconnectEffect(account: ChatGptAccountSnapshot) {
-  if (account.state === "unavailable" && account.code === "CHATGPT_RENEWAL_REFUSED") return "This copy cannot renew the expired session. Connect again afterwards.";
+  if (renewalRefused(account)) return "This copy cannot renew the expired session. Connect again afterwards.";
   return "Assistant and OCR stop until you sign in.";
 }
 
@@ -198,8 +201,10 @@ export function ChatGptAccountSettings({ port: override, grouped = false }: { po
   const readOnly = useContext(DashboardAccessContext) !== "installed";
   const account = useChatGptAccount(port, !readOnly);
   const access = useAssistantAccess(port, !readOnly);
-  const [actions, confirming, setConfirming, region, actionFocus, mounted] = useAccountActions(port, account.state, readOnly);
+  const [actions, confirming, setConfirming, region, actionFocus, mounted] = useAccountActions(port, account, readOnly);
   const entry = useAssistantKey(port, access, readOnly);
+  const closeQuestion = () => setConfirming(undefined);
+  const returnFocus = () => actionFocus.current?.focus();
   const rows = <>
     {access !== undefined && <div ref={entry.connection} className="settings-compact-row">
       <AssistantAccessRow access={access} entry={entry} port={port} mounted={mounted} readOnly={readOnly} />
@@ -212,8 +217,11 @@ export function ChatGptAccountSettings({ port: override, grouped = false }: { po
   </>;
   const content = <>
     {grouped ? rows : <FormGroup label="ChatGPT">{rows}</FormGroup>}
-    <ConfirmDialog open={!readOnly && confirming} onOpenChange={setConfirming} title="Disconnect ChatGPT?"
-      description={disconnectEffect(account)} confirmLabel="Disconnect" destructive onConfirm={actions.disconnect} />
+    <ConfirmDialog open={!readOnly && confirming === "sign-in"} onOpenChange={closeQuestion} title="Reconnect ChatGPT?"
+      description="This disconnects the expired session, then opens ChatGPT sign-in." confirmLabel="Reconnect"
+      onConfirm={actions.signIn} onCloseAutoFocus={returnFocus} />
+    <ConfirmDialog open={!readOnly && confirming === "sign-out"} onOpenChange={closeQuestion} title="Disconnect ChatGPT?"
+      description={disconnectEffect(account)} confirmLabel="Disconnect" destructive onConfirm={actions.disconnect} onCloseAutoFocus={returnFocus} />
   </>;
   return grouped ? content : <BodySection title="ChatGPT">{content}</BodySection>;
 }

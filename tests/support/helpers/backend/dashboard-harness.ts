@@ -32,6 +32,7 @@ type TimelineEmitter = ReturnType<typeof createTimelineEmitter>;
 export interface DashboardWorld {
   readonly database: AuthorityDatabase;
   persistRunOwner(run: RunRecord): void;
+  appendStateFact(runId: string, fact: RunStateFact): void;
   readonly timeline: TimelineRepository;
   readonly publishLog: ReturnType<typeof bindFixtureLogFiles>["publish"];
   readonly stateRoot: string;
@@ -106,6 +107,11 @@ function persistOwner({ fixture, held, database, clock }: TimelineContext, owner
     throw held.failure;
   }
   if (primary !== undefined) throw primary.error;
+}
+
+function appendStateFact(path: string, runId: string, fact: RunStateFact) {
+  using raw = new DatabaseSync(path);
+  appendRunStateFact(raw, runId, fact);
 }
 
 function queuedOwner(run: RunRecord) {
@@ -213,6 +219,7 @@ export async function makeWorld(input?: WorldInput): Promise<DashboardWorld> {
     return {
       database,
       persistRunOwner: run => persistOwner(context, run),
+      appendStateFact: (runId, fact) => appendStateFact(fixture.path, runId, fact),
       timeline,
       publishLog: logs.publish,
       stateRoot,

@@ -38,7 +38,7 @@ const graph = transactionFlow()
     .build({ schema: WriteFixtureCommit.output, dependsOn: [WRITE_FIXTURE_NODE_ID], derive: ({ outputs }) => outputs[WRITE_FIXTURE_NODE_ID].output });
 const descriptor = defineWorkflowDescriptor({ ...metadata, flow: graph });
 const memoCommit = defineTaskContract({ id: WriteFixtureCommit.id, title: WriteFixtureCommit.title,
-  effect: WriteFixtureCommit.effect, input: Input, output: WriteFixtureCommit.output,
+  effect: WriteFixtureCommit.effect, launch: WriteFixtureCommit.launch, input: Input, output: WriteFixtureCommit.output,
   errorCodes: WriteFixtureCommit.errorCodes, subject: WriteFixtureCommit.subject,
   scenarios: WriteFixtureCommit.scenarios, writeSafety: WriteFixtureCommit.writeSafety, example: WriteFixtureCommit.example });
 const commitMemoDescriptor = defineWorkflowDescriptor({ ...metadata, flow: flow(Input)

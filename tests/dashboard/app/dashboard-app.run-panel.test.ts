@@ -131,7 +131,7 @@ it('shows the day-loading failure for a selected run instead of calling the run 
   const text = panel.textContent ?? '';
   assert.ok(text.includes('No run open'), text);
   assert.equal(text.includes('Select a run'), false);
-  assert.equal(text.includes('Run unavailable'), false);
+  assert.equal(text.includes('Could not open this run'), false);
   assert.ok((host.textContent ?? '').includes("Could not load the queue"), 'the queue column says the day failed');
   assert.equal(text.includes('is not in the queue'), false);
 });
@@ -190,7 +190,7 @@ function assertGateAnswer(envelope: DashboardCommandRequest, run: QueueRun, oneC
 }
 
 function assertSampleRefusalToast(host: HTMLElement, bell: Element | null, previousCount: string | null | undefined): void {
-  const message = 'Sample run: nothing runs.';
+  const message = 'Sample run: nothing runs';
   assert.deepEqual([...document.querySelectorAll('[data-slot="toast"]')].map(toast => toast.textContent), [message]);
   assert.ok(!host.querySelector('.dashboard-log-column')?.textContent?.includes(message), 'Logs does not retain the sample refusal');
   assert.ok(bell);

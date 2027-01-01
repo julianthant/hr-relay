@@ -4,6 +4,7 @@ import { buildRunResult } from "../../src/backend/runs/lifecycle/run-result.js";
 import { ReadActiveStatus } from "../../src/models/workflows/person-lookup/read-active-status.js";
 import { deriveSchemaHash } from "../../src/models/validation/schema-bound-value.js";
 import type { RunRecord } from "../../src/models/run/record.js";
+import { RunClaimTokenSchema, type RunClaimToken } from "../../src/models/run/worker.js";
 import { RunCheckpointRecordSchema } from "../../src/models/workflow/checkpoint.js";
 import { personLookupDescriptor } from "../support/helpers/registered-workflows.js";
 import { ID_SPACE, uuidOf, type SeedContext } from "./dashboard-run-seed.js";
@@ -40,11 +41,11 @@ export function taskSpan(
   }
 }
 
-export function claimOf(run: RunRecord): { workerId: string; claimGeneration: number } {
+export function claimOf(run: RunRecord): RunClaimToken {
   if (!("workerId" in run.lifecycle)) {
     throw new Error(`run ${run.envelope.runId} holds no claim to authorize a terminal transition`);
   }
-  return { workerId: run.lifecycle.workerId, claimGeneration: run.claimGeneration };
+  return RunClaimTokenSchema.parse({ workerId: run.lifecycle.workerId, claimGeneration: run.claimGeneration });
 }
 
 export function terminalizeFailed(context: SeedContext, run: RunRecord, seed: number): void {

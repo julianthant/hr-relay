@@ -1,5 +1,4 @@
 import { isQueueTopLevel } from "../../../../src/models/dashboard/queue-parent.js";
-import { fixtureIntakePresentation } from "./mock-world/fixture-intake-routes.js";
 import { fixturePreflightReport } from "./mock-world/fixture-preflight-routes.js";
 import { DEFAULT_DASHBOARD_PROFILE } from "./mock-world/fixture-profile.js";
 
@@ -17,10 +16,6 @@ FIXTURE_RUN_DETAILS,
 FIXTURE_SECTIONS,
 } from "./mock-world/fixture-day.js";
 import {
-FIXTURE_INTAKE_MAPPING,
-FIXTURE_INTAKE_VALIDATED,
-} from "../../fixtures/dashboard/fixture-intake.js";
-import {
 fixtureHealthEnvelope,
 fixtureHelloEnvelope,
 fixtureSnapshotEnvelope,
@@ -32,66 +27,14 @@ afterAll(async () => {
   for (const cleanup of cleanups.splice(0)) await cleanup();
 });
 
-
-describe("intake fixture corpus", () => {
-  it("keeps suggestions out of bindings, which is the whole §2.5 invariant", () => {
-
-    expect(FIXTURE_INTAKE_MAPPING.bindings.map((binding) => binding.targetFieldId)).toEqual(["emplId"]);
-    const proposed = FIXTURE_INTAKE_MAPPING.suggestions.map((suggestion) => suggestion.targetFieldId);
-    expect(proposed).toContain("name");
-    for (const suggestion of FIXTURE_INTAKE_MAPPING.suggestions) {
-      expect(Object.keys(suggestion).sort()).toEqual(
-        ["ambiguous", "score", "sourceColumnId", "targetFieldId", "why"],
-      );
-    }
-  });
-
-  it("covers every source row exactly once across valid, rejected and excluded", () => {
-    const validation = FIXTURE_INTAKE_VALIDATED.validation;
-    expect(validation.state).toBe("validated");
-    if (validation.state !== "validated") return;
-    const rejectedRows = new Set(validation.rejected.map((reject) => reject.sourceRow));
-    expect(validation.validRows + rejectedRows.size + validation.excluded.length)
-      .toBe(FIXTURE_INTAKE_VALIDATED.rowCount);
-  });
-
-  it("exercises the rejection kinds an operator actually has to decide about", () => {
-    const validation = FIXTURE_INTAKE_VALIDATED.validation;
-    if (validation.state !== "validated") throw new Error("the validated fixture is not validated");
-    const codes = new Set(validation.rejected.map((reject) => reject.code));
-
-    expect(codes).toContain("cell-coercion");
-    expect(codes).toContain("duplicate-identity");
-    expect(codes).toContain("cross-field");
-  });
-
+describe("mock fixture corpus", () => {
   it("binds preflight reports to served authority rather than presentation identity", () => {
     const profile = { ...DEFAULT_DASHBOARD_PROFILE, descriptorHash: "d".repeat(64) };
     expect(fixturePreflightReport(profile).descriptorFingerprint).toBe(profile.bootstrap.descriptorHash);
     const workflow = WorkflowBootstrapPrimitiveSchema.parse(profile.bootstrap.workflows[0]);
     expect(fixturePreflightReport(profile, workflow.id).descriptorFingerprint).toBe(workflow.descriptorFingerprint);
   });
-  it("retains the complete rejected cell in local evidence", () => {
-    const validation = FIXTURE_INTAKE_VALIDATED.validation;
-    if (validation.state !== "validated") throw new Error("the validated fixture is not validated");
-    const coercion = validation.rejected.find((reject) => reject.kind === "cell-coercion");
-    expect(coercion).toBeDefined();
-    expect(coercion?.kind === "cell-coercion" ? coercion.raw : undefined).toEqual({
-      state: "allowed", classification: "direct-identifier", transform: "allow", value: "10-4567",
-    });
-    const presentation = fixtureIntakePresentation(FIXTURE_INTAKE_VALIDATED).validation;
-    if (presentation.state !== "validated") throw new Error("the presentation fixture is not validated");
-    const displayed = presentation.rejected.find(reject => reject.kind === "cell-coercion");
-    expect(displayed?.kind === "cell-coercion" ? displayed.raw : undefined).toEqual({
-      state: "transformed", classification: "direct-identifier", transform: "last4", value: "4567",
-    });
-    expect(coercion?.kind === "cell-coercion" ? coercion.raw : undefined).toEqual({
-      state: "allowed", classification: "direct-identifier", transform: "allow", value: "10-4567",
-    });
-  });
-});
 
-describe("mock fixture corpus", () => {
   it("keeps count semantics: statusCounts recount exactly from non-member surfaces", () => {
     const countable = FIXTURE_DAY_WIRE.queueSurfaces.filter((surface) => isQueueTopLevel(surface));
     const recount = new Map<string, number>();
@@ -102,15 +45,12 @@ describe("mock fixture corpus", () => {
       .sort(([left], [right]) => left.localeCompare(right))
       .map(([status, count]) => ({ status, count }));
     expect(FIXTURE_DAY_WIRE.statusCounts).toEqual(expected);
-    // The fixture serves ONE workflow, so the per-workflow status dimension
-    // must be the day's own — the agreement the single projector fold gives.
     expect(FIXTURE_DAY_WIRE.workflowCounts).toEqual([
       { workflowId: "person-lookup", count: countable.length, statusCounts: expected },
     ]);
     expect(
       FIXTURE_DAY_WIRE.monthCounts.find(({ day }) => day === FIXTURE_DAY_WIRE.day)?.count,
     ).toBe(countable.length);
-    // The full eight-status vocabulary is present among countable surfaces.
     expect([...recount.keys()].sort()).toEqual([
       "awaiting-approval", "blocked", "cancelled", "done", "failed", "partial", "queued", "running",
     ]);

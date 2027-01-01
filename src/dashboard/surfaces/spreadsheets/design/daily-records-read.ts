@@ -1,5 +1,5 @@
 import {
-  DAILY_RECORDS_EXPORT_EMPTY, DAILY_RECORDS_FUTURE,
+  DAILY_RECORDS_EXPORT_EMPTY, refusedRecordsDay,
   type DailyRecordsExportRequest, type DailyRecordsQuery, type DailyRecordsWire,
 } from "../../../../models/dashboard/daily-records.js";
 import { RunIdSchema, WorkflowIdSchema } from "../../../../rules/identity/ids.js";
@@ -7,7 +7,7 @@ import { DashboardClientError } from "../../../client/errors.js";
 import type { SelectionDownload, DashboardClient } from "../../../client/index.js";
 import { observeResource } from "../../../state/async-resource.js";
 
-type RecordsFailure = { kind: "future" } | { kind: "stale" } | { kind: "unreadable"; runId: string; workflow?: string } | { kind: "empty" } | { kind: "other" };
+type RecordsFailure = { kind: "future"; today: string } | { kind: "stale" } | { kind: "unreadable"; runId: string; workflow?: string } | { kind: "empty" } | { kind: "other" };
 export type Snapshot = { value?: DailyRecordsWire; loading: boolean; failure?: RecordsFailure; exporting?: boolean; exportFailure?: RecordsFailure };
 type RecordsOwner = { client: DashboardClient; readOnly: string | undefined };
 type ExportChoice = Pick<DailyRecordsExportRequest, "scope" | "format">;
@@ -16,7 +16,8 @@ function recordsFailure(error: unknown): RecordsFailure {
   if (error instanceof DashboardClientError && error.kind === "http") {
     if (error.code === "SECTION_UNAVAILABLE") {
       if (error.message === DAILY_RECORDS_EXPORT_EMPTY) return { kind: "empty" };
-      if (error.message === DAILY_RECORDS_FUTURE) return { kind: "future" };
+      const today = refusedRecordsDay(error.message);
+      if (today) return { kind: "future", today };
     }
     if (error.code === "DASHBOARD_SNAPSHOT_OVERTAKEN") return { kind: "stale" };
     if (error.code === "DAILY_RECORDS_RUN_UNREADABLE") {
@@ -41,11 +42,11 @@ function saveDownload(result: SelectionDownload) {
   }
 }
 
-async function downloadRecords(owner: RecordsOwner, value: DailyRecordsWire, choice: ExportChoice, signal: AbortSignal) {
-  const { month, selectionDigest, selection } = value;
+async function downloadRecords(owner: RecordsOwner, shown: { value: DailyRecordsWire; search: DailyRecordsQuery["search"] }, choice: ExportChoice, signal: AbortSignal) {
+  const { value: { month, selectionDigest, selection }, search } = shown;
   if (!selection.workflow) return;
   const result = await owner.client.exportDailyRecords({
-    ...choice, selection: { ...selection, workflow: selection.workflow, month, selectionDigest },
+    ...choice, selection: { ...selection, workflow: selection.workflow, month, search, selectionDigest },
   }, signal);
   if (!signal.aborted) saveDownload(result);
 }
@@ -58,17 +59,20 @@ export function canExportRecords(snapshot: Snapshot, scope: ExportChoice["scope"
   return value.totals.records > 0 && (scope === "range" || value.selection.from === value.selection.to);
 }
 
-function observeRecords(load: () => Promise<DailyRecordsWire>, kept: () => DailyRecordsWire | undefined,
-  settle: (next: Snapshot) => void) {
-  return observeResource(load, value => settle({ loading: false, value }),
-    error => settle({ loading: false, failure: recordsFailure(error), value: kept() }));
+function observeRecords(load: (signal: AbortSignal) => Promise<DailyRecordsWire>, settle: (next: Snapshot) => void) {
+  const request = new AbortController();
+  const cancel = observeResource(() => load(request.signal), value => settle({ loading: false, value }),
+    error => settle({ loading: false, failure: recordsFailure(error) }));
+  return () => {
+    request.abort();
+    cancel();
+  };
 }
 
 export function createRecordsRead(owner: RecordsOwner, query: DailyRecordsQuery | undefined, settled: (result: Snapshot) => void) {
   let snapshot: Snapshot = { loading: query !== undefined };
   let notify: (() => void) | undefined;
   let cancelRead: (() => void) | undefined;
-  let controller: AbortController | undefined;
   let exportController: AbortController | undefined;
   const publish = (next: Snapshot) => {
     snapshot = next;
@@ -76,13 +80,10 @@ export function createRecordsRead(owner: RecordsOwner, query: DailyRecordsQuery 
   };
   const read = () => {
     if (!query || !notify) return;
-    controller?.abort();
     cancelRead?.();
     exportController?.abort();
-    const request = new AbortController();
-    controller = request;
-    publish({ value: snapshot.value, loading: true });
-    cancelRead = observeRecords(() => owner.client.dailyRecords(query, request.signal), () => snapshot.value, next => {
+    publish({ loading: true });
+    cancelRead = observeRecords(signal => owner.client.dailyRecords(query, signal), next => {
       publish(next);
       settled(next);
     });
@@ -96,27 +97,31 @@ export function createRecordsRead(owner: RecordsOwner, query: DailyRecordsQuery 
       if (!request.signal.aborted && notify) publish({ ...snapshot, exporting: false, exportFailure: failure });
     };
     publish({ ...snapshot, exporting: true, exportFailure: undefined });
-    void downloadRecords(owner, value, choice, request.signal)
+    void downloadRecords(owner, { value, search: query?.search }, choice, request.signal)
       .then(() => settle(), (error: unknown) => settle(recordsFailure(error)));
   };
+  const cancelDownload = () => {
+    exportController?.abort();
+    if (snapshot.exporting) publish({ ...snapshot, exporting: false });
+  };
   return {
-    snapshot: () => snapshot, read, download,
+    snapshot: () => snapshot, read, download, cancelDownload,
     subscribe(this: void, listener: () => void) {
       notify = listener;
       read();
       return () => {
         notify = undefined;
-        controller?.abort();
         cancelRead?.();
         exportController?.abort();
+        snapshot = { loading: query !== undefined };
       };
     },
   };
 }
 
-export function failureText({ kind }: Exclude<RecordsFailure, { kind: "unreadable" }>, exporting: boolean): { sentence: string; action?: string } {
-  if (kind === "future") return { sentence: "Choose dates through today (Pacific)." };
-  if (kind === "empty") return { sentence: DAILY_RECORDS_EXPORT_EMPTY };
-  if (kind === "stale") return { sentence: "Records changed. Refresh the selection.", action: "Refresh selection" };
+export function failureText({ kind }: { kind: Exclude<RecordsFailure["kind"], "unreadable"> }, exporting: boolean): { sentence: string; action?: string } {
+  if (kind === "future") return { sentence: "Choose dates through today (Pacific)" };
+  if (kind === "empty") return { sentence: "No records match this selection" };
+  if (kind === "stale") return { sentence: "Records changed", action: "Refresh" };
   return exporting ? { sentence: "Could not download records" } : { sentence: "Could not load records", action: "Retry" };
 }

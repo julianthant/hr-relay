@@ -27,7 +27,7 @@ export function instrumentG4Host(source: string, lanes: readonly string[]) {
 
 function withG4Routes(lanes: readonly string[], logPush: boolean, target: string) {
   const wiring = new URL("../../src/backend/app/composition/dashboard/dashboard-wiring.ts", import.meta.url).href;
-  const workerProcess = new URL("worker-process.ts", wiring).href;
+  const workerProcess = new URL("worker-process-start.ts", wiring).href;
   const probe = 'globalThis[Symbol.for("relay.read-lanes.g4")]';
   const logHooks = new Map<string, (source: string) => string>(logPush ? [
     [wiring, source => bindG4LogPush(source, probe)],

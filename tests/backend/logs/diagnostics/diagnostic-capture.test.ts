@@ -297,3 +297,60 @@ it("lists managed artifact references by sha256 regardless of row order, so stop
     assert.deepEqual(f.db.custody.readManagedArtifactReferences().map(reference => reference.sha256), sorted);
   } finally { await f.dispose(); }
 });
+
+it("keeps the diagnostic stage if its published file disappears before disposal", async () => {
+  const f = await fixture();
+  try {
+    const stage = await f.writer.stageDiagnostic(Buffer.from("synthetic"), { mediaType: "application/json" }, "ordinary");
+    const ref = stage.publish();
+    rmSync(join(f.admission.artifactRoot, `${ref.sha256}.artifact`));
+    assert.throws(() => stage.dispose(), { code: "ENOENT" });
+    assert.deepEqual(pendingDiagnosticArtifacts(f.admission), [ref]);
+  } finally {
+    await f.dispose();
+  }
+});
+
+it.each(["missing", "replaced", "rewritten"])("keeps the stage and both errors when the shared publication is %s during readback", async scenario => {
+  const f = await fixture();
+  try {
+    const request = f.request();
+    const winner = await f.writer.put(request.attachments[0].bytes, { mediaType: "application/json" });
+    const path = join(f.admission.artifactRoot, `${winner.sha256}.artifact`);
+    const bundles = f.db.authority.diagnosticBundles;
+    const readError = new Error("committed-read-failed");
+    const service = createDiagnosticCaptureService({
+      artifacts: f.writer, clock: f.clock, ids: { uuid: randomUUID },
+      authority: { diagnosticBundles: { ...bundles, get(id) {
+        assert.equal(bundles.get(id)?.attachments[0]?.artifactId, winner.id);
+        if (scenario === "missing") rmSync(path);
+        if (scenario === "replaced") {
+          writeFileSync(`${path}.replacement`, readFileSync(path), { mode: 0o600 });
+          renameSync(`${path}.replacement`, path);
+        }
+        if (scenario === "rewritten") writeFileSync(path, " ", { flag: "a" });
+        throw readError;
+      } } },
+    });
+    const prepared = await service.prepare(request);
+    const pending = pendingDiagnosticArtifacts(f.admission);
+    assert.equal(pending.length, 1);
+    assert.throws(() => service.persist(prepared), (error: unknown) => {
+      assert.ok(error instanceof AggregateError);
+      assert.equal(error.cause, readError);
+      assert.equal(error.errors.length, 2);
+      assert.equal(error.errors[0], readError);
+      const cleanup: unknown = error.errors[1];
+      assert.ok(cleanup instanceof AggregateError);
+      assert.equal(cleanup.message, "diagnostic-stage-disposal-failed");
+      const disposalError: unknown = cleanup.errors[0];
+      assert.ok(disposalError instanceof Error);
+      if (scenario === "missing") assert.ok("code" in disposalError && disposalError.code === "ENOENT");
+      else assert.match(disposalError.message, /custody-changed/u);
+      return true;
+    });
+    assert.deepEqual(pendingDiagnosticArtifacts(f.admission), pending);
+  } finally {
+    await f.dispose();
+  }
+});

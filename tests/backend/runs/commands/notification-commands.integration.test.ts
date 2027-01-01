@@ -199,3 +199,28 @@ describe("clearing notifications", () => {
     assert.equal(database.dashboard.checkQueueDaySources(day, previous)?.kind, "unchanged", "command recovery standing belongs to the inbox");
   });
 });
+
+describe("marking listed notifications read", () => {
+  afterEach(_afterEachFixture0);
+  const readListed = (...ids: readonly string[]) => ({ ...clear(ids.map(id => [id, 1] as const)), type: "notification-read-listed" });
+
+  it("reads exactly the listed notices and leaves one that arrived later unread", async () => {
+    const { database, kernel } = await harness();
+    const shown = randomUUID(), late = randomUUID();
+    database.authority.notifications.create(record({ notificationId: shown, dedupeFingerprint: "1".repeat(64) }));
+    database.authority.notifications.create(record({ notificationId: late, dedupeFingerprint: "2".repeat(64) }));
+    assert.equal(kernel.execute(readListed(shown)).state, "applied");
+    assert.equal(database.authority.notifications.get(shown)?.status, "read");
+    assert.deepEqual(database.authority.notifications.get(late), record({ notificationId: late, dedupeFingerprint: "2".repeat(64) }));
+  });
+
+  it("changes nothing when a listed notice repeated after it was shown", async () => {
+    const { database, kernel } = await harness();
+    const kept = randomUUID(), repeated = randomUUID();
+    database.authority.notifications.create(record({ notificationId: kept, dedupeFingerprint: "1".repeat(64) }));
+    database.authority.notifications.create(record({ notificationId: repeated, dedupeFingerprint: "2".repeat(64) }));
+    database.withAuthorityTransaction(repositories => repositories.notifications.fold({ actorId: ACTOR, dedupeFingerprint: "2".repeat(64), seenAt: LATER, title: "Run failed", summary: "person-lookup run failed again" }));
+    assert.equal(kernel.execute(readListed(kept, repeated)).state, "rejected");
+    assert.deepEqual([kept, repeated].map(id => database.authority.notifications.get(id)?.status), ["unread", "unread"]);
+  });
+});

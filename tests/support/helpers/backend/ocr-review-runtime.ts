@@ -3,7 +3,7 @@ import { createWorkbookLibraryAdapter } from "../../../../src/backend/processing
 import { ocrModule } from "../registered-workflows.js";
 import type { SpanEmitter } from "../../../../src/backend/logs/span-emitter.js";
 import type { createRetainedApprovedRecordReader } from "../../fixtures/ocr/retained-approved-records.js";
-import { descriptorRuntimeNodes } from "../../../../src/workflow-kit/workflow.js";
+import { descriptorRuntimeNodes, type AnyWorkflowDescriptor } from "../../../../src/workflow-kit/workflow.js";
 import { runClaim } from "../../../../src/models/run/record.js";
 import { createNoteTimelineWriter } from "../../../../src/backend/storage/events/note-timeline-writer.js";
 import { createApprovedOcrRecordReader } from "../../../../src/backend/runs/lifecycle/approved-ocr-records.js";
@@ -34,7 +34,9 @@ import { createWriteSequencer } from "../../../../src/backend/runtime/writes/wri
 import type { RunRecord } from "../../../../src/models/run/record.js";
 import { testRunLifecycle } from "../../fixtures/run-lifecycle-fixtures.js";
 import type { SessionFactoryHarness } from "../phase1f-executor-harness.js";
-import type { WorkflowModule } from "../../../../src/workflow-kit/workflow-definition.js";
+import { compileWorkflow, composeWorkflowModule, type WorkflowModule } from "../../../../src/workflow-kit/workflow-definition.js";
+import { emergencyContactWorkflow } from "../../../../src/workflows/emergency-contact/workflow.js";
+import { ocrWorkflow } from "../../../../src/workflows/ocr/workflow.js";
 import { ocrPageStore } from "../../../../src/workflows/ocr-page/task-registry.js";
 import { TaskError } from "../../../../src/workflow-kit/errors.js";
 import { readManualOcrReadingTask } from "../../../../src/workflows/ocr-page/tasks/read-manual-reading.js";
@@ -55,6 +57,7 @@ export type OcrFixtureStartSteps = Pick<Parameters<ReturnType<typeof canonicalCh
 
 type World = ReturnType<typeof createRunExecutorTestWorld<BoundProfileStorageFixture>>;
 export type ReviewOptions = Readonly<{ actorId?: string; onbaseFiling?: "file" | "skip"; record?: boolean; release?: boolean; pageCount?: number;
+  inquiryReceipt?: import("../../../../src/backend/systems/servicenow/driver-declaration.js").InquiryReceiptReader;
   retainedProducer?: boolean; coordinator?: boolean; fileName?: string; dryRun?: boolean; extractWithOcr?: boolean;
   parent?: WorkflowModule; ocr?: Pick<WorkflowModule, "descriptor"> & Partial<Pick<WorkflowModule, "stores">>; ocrPage?: WorkflowModule;
   startSteps?: OcrFixtureStartSteps;
@@ -134,13 +137,23 @@ function reviewStores(options: ReviewOptions, { pages }: ReturnType<typeof revie
   return stores;
 }
 
+function reviewCoordinator(options: ReviewOptions, ocr: AnyWorkflowDescriptor, member: WorkflowModule | undefined) {
+  if (options.coordinator !== true) return undefined;
+  const coordinator = workflowModuleOf("emergency-contact");
+  if (options.parent !== undefined || (ocr === ocrModule.descriptor
+    && member?.descriptor === childWorkflowModuleOf("emergency-contact", "emergency-contact-member").descriptor)) return coordinator;
+  return composeWorkflowModule(compileWorkflow({ ...emergencyContactWorkflow }), coordinator.stores);
+}
+
 async function openReview(world: World, options: ReviewOptions) {
   const actorId = options.actorId ?? "local-operator";
   if (options.reviewedPages !== undefined) assert.equal(options.reviewedPages.length, options.pageCount);
   const renderer = rendering();
-  const ocrRoot = options.ocr ?? (options.retainedProducer === true ? retainedOcrModule : ocrModule);
-  const coordinator = options.coordinator === true ? workflowModuleOf("emergency-contact") : undefined;
+  const ocrRoot = options.ocr ?? (options.retainedProducer === true ? retainedOcrModule
+    : options.ocrPage === undefined ? ocrModule
+    : composeWorkflowModule(compileWorkflow({ ...ocrWorkflow }), ocrModule.stores));
   const member = options.member ?? (options.coordinator === true ? childWorkflowModuleOf("emergency-contact", "emergency-contact-member") : undefined);
+  const coordinator = reviewCoordinator(options, ocrRoot.descriptor, member);
   const root = options.parent ?? coordinator ?? ocrRoot;
   const drivers = reviewDrivers(options);
   const { sessions } = drivers;
@@ -222,7 +235,7 @@ export async function prepareReview(world: World, options: ReviewOptions) {
     : (CHILD_ONLY_WORKFLOW_MODULES.find(module => module.descriptor.id === id) ?? SERVER_REGISTRY[id])?.descriptor;
   const writeSequencer = reviewSequencer(opened);
   const notes = options.operatorEvidence === true ? createNoteTimelineWriter({ repository: database.authority.timelineEvents, clock }) : undefined;
-  const canonical = canonicalChildExecution({ ...harness.deps, emitter: { emit: event => {
+  const canonical = canonicalChildExecution({ ...harness.deps, ...(options.inquiryReceipt === undefined ? {} : { inquiryReceipt: options.inquiryReceipt }), emitter: { emit: event => {
     harness.deps.emitter.emit(event);
     options.onSpan?.(event);
   } }, artifacts, ...(writeSequencer === undefined ? {} : { writeSequencer }) }, database, path, { resolve,

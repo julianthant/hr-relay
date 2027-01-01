@@ -8,6 +8,7 @@ import type { DashboardClient } from '../../../../../src/dashboard/client/index.
 import { DashboardClientError } from '../../../../../src/dashboard/client/errors.js';
 import { DashboardAccessContext } from '../../../../../src/dashboard/state/client-context-model.js';
 import { DashboardClientProvider } from '../../../../../src/dashboard/state/client-context.js';
+import * as writes from '../../../../../src/dashboard/surfaces/spreadsheets/design/sheets-v2-writes.js';
 import { SheetsV2 } from '../../../../../src/dashboard/surfaces/spreadsheets/design/sheets-v2.js';
 import { sheetsStoryServer } from '../../../../support/fixtures/dashboard/spreadsheets-story-fixtures.js';
 
@@ -87,6 +88,27 @@ it('consumes workbook-row Enter while leaving a nested button Enter alone', asyn
   assert.equal(document.activeElement === button('Spreadsheets'), true);
 });
 
+it('names the opening workbook beside the one Spreadsheets link and returns to its row', async () => {
+  const { client } = sheetsStoryServer();
+  const pending = Promise.withResolvers<Awaited<ReturnType<typeof client.workbookOpen>>>();
+  await render({ ...client, workbookOpen: () => pending.promise }, 'sample');
+  await enterRow();
+  const trail = host.querySelector('nav[aria-label="Breadcrumb"]');
+  assert.ok(trail);
+  assert.equal(trail.querySelector('[aria-current="page"]')?.textContent, 'Onboarding list.xlsx');
+  assert.equal(trail.querySelectorAll('button, a, [tabindex]').length, 1);
+  assert.equal(trail.querySelectorAll('svg').length, 1);
+  assert.ok(trail.querySelector('[data-slot="breadcrumb-separator"] svg'));
+  const link = trail.querySelector<HTMLButtonElement>('button');
+  assert.equal(link?.textContent, 'Spreadsheets');
+  assertElementIdentity(document.activeElement, link);
+  const repeat = new KeyboardEvent('keydown', { key: 'Enter', repeat: true, bubbles: true, cancelable: true });
+  await act(async () => { link?.dispatchEvent(repeat); });
+  assert.equal(repeat.defaultPrevented, true);
+  await click(link);
+  assertElementIdentity(document.activeElement, storyRow());
+});
+
 it('announces a safe open error, focuses Retry and returns to the row after recovery', async () => {
   const { client } = sheetsStoryServer();
   const cause = new DashboardClientError({ kind: 'http', status: 503, message: '/private/synthetic-workbook read failed' });
@@ -151,7 +173,7 @@ it('keeps worksheet selection and reads across access changes without dispatchin
   });
   assert.equal(button('Copy') === undefined, true);
   const copy = new KeyboardEvent('keydown', { key: 'c', ctrlKey: true, bubbles: true, cancelable: true });
-  await act(async () => { preview.dispatchEvent(copy); });
+  await act(async () => { cell.dispatchEvent(copy); });
   assert.equal(copy.defaultPrevented, false);
   await click(button('Spreadsheets'));
   assert.equal(host.querySelector('input[type="file"], button[aria-label^="Pin "], button[aria-label^="Unpin "], button[aria-label^="Add a tag"], a[href]') === null, true);
@@ -313,7 +335,7 @@ it.each(['field', 'search', 'outside'] as const)('keeps focus in the operator’
   assert.ok(preview?.classList.contains('ds-focus'));
   assert.equal(preview?.tabIndex, 0);
   assert.equal(field.isConnected, false);
-  assert.equal(button('Reload saved columns') === undefined, true);
+  assert.equal(button('Reload columns') === undefined, true);
   assert.equal(document.activeElement === (location === 'field' ? preview : focused), true);
 });
 
@@ -336,7 +358,7 @@ async function failMappingReadback(moveFocusToSearch: boolean) {
   await click([...options].find(option => option.textContent?.trim() === 'None'));
   await vi.waitFor(() => assert.equal(open.mock.calls.length, 2));
   assert.equal(save.mock.calls.length, 1);
-  assertElementIdentity(button('Reload saved columns'), undefined);
+  assertElementIdentity(button('Reload columns'), undefined);
 
   const picker = host.querySelector<HTMLButtonElement>('button[aria-label="Legal name column, Name"]');
   const search = host.querySelector<HTMLInputElement>('input[aria-label="Search this sheet"]');
@@ -358,7 +380,7 @@ async function failMappingReadback(moveFocusToSearch: boolean) {
   }
 
   await act(async () => { readback.reject(new Error('Synthetic readback failure')); });
-  const reload = button('Reload saved columns');
+  const reload = button('Reload columns');
   assert.ok(reload && !reload.disabled);
   assert.equal(picker.isConnected, false);
   assert.equal(popup.isConnected, false);
@@ -366,7 +388,7 @@ async function failMappingReadback(moveFocusToSearch: boolean) {
   assert.equal(save.mock.calls.length, 1);
 }
 
-it('focuses Reload saved columns when a keyboard mapping menu disappears after readback fails', async () => {
+it('focuses Reload columns when a keyboard mapping menu disappears after readback fails', async () => {
   await failMappingReadback(false);
 });
 
@@ -443,7 +465,7 @@ it('keeps a sample library readable from the start without sending writes', asyn
   });
   assert.equal(button('Copy') === undefined, true);
   const copy = new KeyboardEvent('keydown', { key: 'c', ctrlKey: true, bubbles: true, cancelable: true });
-  await act(async () => { preview.dispatchEvent(copy); });
+  await act(async () => { cell.dispatchEvent(copy); });
   assert.equal(copy.defaultPrevented, false);
   await click(button('Spreadsheets'));
   assert.equal(document.activeElement === storyRow(), true);
@@ -469,17 +491,38 @@ it('keeps the tag filter after opening a matching row and returning', async () =
   assert.equal(host.querySelector('li[aria-label="Imported contacts.xlsx"]') === null, true);
 });
 
-it.each([
-  ['fails', () => Promise.reject(new DashboardClientError({ kind: 'http', status: 503, message: 'synthetic catalog failure' }))],
-  ['is still pending', () => new Promise<never>(() => {})],
-] as const)('requests one file picker from installed Import while the catalog read %s', async (state, workbookCatalog) => {
+it.each(['is still pending', 'is retried after a failure'] as const)('requests one file picker from installed Import while the catalog read %s', async state => {
   const { client } = sheetsStoryServer();
+  const workbookCatalog = vi.fn(() => client.workbookCatalog());
+  if (state === 'is still pending') workbookCatalog.mockReturnValue(new Promise<never>(() => {}));
+  else workbookCatalog.mockRejectedValueOnce(new DashboardClientError({ kind: 'http', status: 503, message: 'synthetic catalog failure' }));
   const picker = vi.spyOn(HTMLInputElement.prototype, 'click').mockImplementation(() => undefined);
   try {
     await render({ ...client, workbookCatalog });
-    if (state === 'fails') await vi.waitFor(() => assert.match(host.textContent ?? '', /Could not load spreadsheets/u));
+    if (state !== 'is still pending') {
+      await vi.waitFor(() => assert.match(host.textContent ?? '', /Could not load spreadsheets/u));
+      assert.equal(button('Import') === undefined, true);
+      await click(button('Retry'));
+      await vi.waitFor(() => assert.ok(host.querySelector('li[data-sheet]')));
+    }
     await click(button('Import'));
     await click([...document.body.querySelectorAll('[role="menuitem"]')].find(node => node.textContent?.startsWith('From this computer')));
     assert.equal(picker.mock.calls.length, 1);
   } finally { picker.mockRestore(); }
+});
+
+it('keeps the sheet open and reports when Back cannot discard the draft', async () => {
+  await render(sheetsStoryServer().client);
+  await enterRow();
+  await readyPreview();
+  const close = vi.spyOn(writes, 'closeDraft').mockResolvedValue(false);
+  try {
+    await click(button('Spreadsheets'));
+    await click(button('Discard edits'));
+    await vi.waitFor(() => assert.match(document.body.textContent ?? '', /Could not close the spreadsheet/u));
+    assert.deepEqual(close.mock.calls.map(call => call[2]), [false, true]);
+    assert.ok(host.querySelector('section[aria-label="Preview"]'));
+  } finally {
+    close.mockRestore();
+  }
 });
