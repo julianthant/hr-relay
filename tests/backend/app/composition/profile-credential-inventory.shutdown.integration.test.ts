@@ -39,7 +39,7 @@ async function shutdownFixture() {
     context.database.close();
     stopped = true;
   };
-  return { f, context, inventory, stop, close: async () => { await stop(); await f.close(); } };
+  return { f, context, inventory, stop, close: () => stop().then(() => f.close()) };
 }
 
 it("shutdown waits for evidence publication to remove its temporary hard link and refuses a lasting second link", async () => {
@@ -146,11 +146,10 @@ async function checkListedFiles(scenario: string, ...expected: number[]) {
     const target = targets.find(({ directory }) => directory === args[0]);
     if (!target) return list(...args);
     target.listings++;
-    const { listings, files } = target;
-    if (listings > 1 && scenario === "repeated") create(path);
+    if (target.listings > 1 && scenario === "repeated") create(path);
     const entries = list(...args);
     if (scenario === "hard-linked") linkSync(path, join(f.stateRoot, "second-link"));
-    else if (listings === 1 || scenario === "repeated") files.forEach(file => unlinkSync(file));
+    else if (target.listings === 1 || scenario === "repeated") target.files.forEach(file => unlinkSync(file));
     return entries;
   });
   try {
@@ -165,7 +164,8 @@ async function checkListedFiles(scenario: string, ...expected: number[]) {
     else await assert.rejects(inventory.prepareShutdown(), error => error === observed.original() && error instanceof Error && "code" in error && error.code === "ENOENT");
     assert.deepEqual(targets.map(target => target.listings), expected);
   } finally {
-    observed.restore(); spy.mockRestore();
+    observed.restore();
+    spy.mockRestore();
     syncBuiltinESMExports();
     await close();
   }
