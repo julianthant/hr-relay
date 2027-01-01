@@ -12,7 +12,7 @@ import type { RuntimeLifetimeLock } from "../admission/lifetime-lock.js";
 import { inspectStoppedStore, storeOwner } from "../admission/stopped-store-witness.js";
 import { forgetRetiredChatGptCredentials } from "../configuration/chatgpt-credential-repository.js";
 import { readPrivateFile } from "../configuration/credential-safe-file.js";
-import { hasUnprovedSourceClosure, retainAuthoritySourceClosure } from "../source-closure.js";
+import { hasUnprovedSourceClosure, IdleLogoutRolledBackError, retainAuthoritySourceClosure } from "../source-closure.js";
 import { inspectNativeAuthority } from "../sqlite/authority-inspection.js";
 import { assertCanonicalProfileBinding } from "../sqlite/profile-local-databases.js";
 import { withReadonlyAuthoritySnapshot } from "../sqlite/readonly-authority-snapshot.js";
@@ -75,7 +75,7 @@ export function deletionLogoutRolledBack(machine: RuntimeAdmission, interrupted:
   const { intent } = interrupted, logout = pendingLogout(machine, interrupted);
   if (logout?.kind !== "logout" || logout.settlement?.phase !== "commit-intent") return false;
   const { before, after } = logout.settlement;
-  if (after === undefined || before === after) return false;
+  if (after === undefined || before === after && !accountDeletionWithdrawalDecided(interrupted)) return false;
   assertRollbackOwner(machine, interrupted, logout);
   const path = join(machine.stateRoot, "profiles", intent.profileId, "state.db");
   const image = withReadonlyAuthoritySnapshot(path, database => inspectNativeAuthority(database));
@@ -118,20 +118,30 @@ function writeWithdrawalNotice({ intent, control }: InterruptedAccountDeletion, 
     profileId: intent.profileId, reason: reasonFor(error), assistant: intent.assistant ?? "unconfirmed", withdrawnAt: IsoInstantSchema.parse(clock.now().toISOString()) });
 }
 
-function logoutProvedUncommitted(workspace: string, { intent, control }: InterruptedAccountDeletion): boolean {
+function provedIdleRollback(error: unknown, logout: LogoutOperation): boolean {
+  if (logout.settlement?.phase !== "commit-intent" || logout.settlement.before !== logout.settlement.after) return false;
+  const seen = new Set<Error>();
+  for (let cause = error; cause instanceof Error && !seen.has(cause); cause = cause.cause) {
+    seen.add(cause);
+    if (cause instanceof IdleLogoutRolledBackError) return cause.operationId === logout.operationId;
+  }
+  return false;
+}
+
+function logoutProvedUncommitted(workspace: string, { intent, control }: InterruptedAccountDeletion, error: unknown): boolean {
   if (lstatSync(join(control, "profile-publication.json"), { throwIfNoEntry: false }) !== undefined) return false;
   const file = readPrivateFile(join(workspace, rebuildRuntimeIsolation.stateRoot, "machine", "operations", `${intent.operationId}.json`), { label: "lock", maxBytes: logoutMaxBytes });
   if (file === undefined) return false;
   const logout = LogoutOperationSchema.parse(JSON.parse(new TextDecoder("utf-8", { fatal: true }).decode(file.bytes)));
   return logout.operationId === intent.operationId && logout.profileId === intent.profileId && logout.sessionGeneration === intent.confirmedEpoch
-    && logout.phase !== "complete" && (logout.settlement === undefined || logout.settlement.phase === "prepared");
+    && logout.phase !== "complete" && (logout.settlement === undefined || logout.settlement.phase === "prepared" || provedIdleRollback(error, logout));
 }
 
 export function refuseUnsettledAccountDeletion({ workspace, lifetime, clock, interrupted }: Settlement, error: unknown): never {
   let cause = error;
   try {
     lifetime.assertHeld();
-    if (interrupted.unpublished() && logoutProvedUncommitted(workspace, interrupted)) writeWithdrawalNotice(interrupted, clock, error);
+    if (interrupted.unpublished() && logoutProvedUncommitted(workspace, interrupted, error)) writeWithdrawalNotice(interrupted, clock, error);
   } catch (recording) { cause = new AggregateError([error, recording], "account-deletion-withdrawal-unrecorded", { cause: error }); }
   interrupted.attempt.release();
   throw new AccountDeletionRefusedError(cause);
