@@ -70,7 +70,12 @@ function useStartupRouteHandoff({ profile, owner, releasePrestart }: RoutingSess
   const release = owner === undefined ? undefined : releasePrestart;
   useEffect(() => {
     let current = true;
-    if (release !== undefined) queueMicrotask(() => { if (current) release(); });
+    if (release !== undefined) {
+      queueMicrotask(() => {
+        if (!current) return;
+        queueMicrotask(() => { if (current) release(); });
+      });
+    }
     if (profile?.state === "active") {
       claimLaunch(`${profile.profileId}:${String(profile.epoch)}`);
       if (!route.viewInvalid && !route.archiveBrowseInvalid) {

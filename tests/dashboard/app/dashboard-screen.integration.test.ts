@@ -88,7 +88,7 @@ it("releases a successful startup day prediction on an invalid link and opens a 
   const { relay, watched, predicted } = await currentStartup(true);
   await relay.waitFor(() => predicted.aborted || undefined, "the unused stream to close");
   assert.match(document.body.textContent ?? "", /Invalid navigation link/u);
-  assert.equal(document.querySelector("[data-queue-scroll]"), null);
+  assert.ok(document.querySelector("[data-queue-scroll]") === null);
   assert.equal(watched.streams.length, 1);
   await relay.press(() => document.body, /^Open dashboard$/u);
   await relay.waitFor(emptyQueue, "the Queue from the replacement day stream");
@@ -105,7 +105,8 @@ it("keeps the claimed startup stream while its Queue owns it", async () => {
   const { relay, watched, predicted } = await currentStartup(false);
   await relay.waitFor(emptyQueue, "the Queue from the predicted day stream");
   assert.equal(watched.bootstrapReplies(), 1);
-  assert.deepEqual(watched.streams, [predicted]);
+  assert.equal(watched.streams.length, 1);
+  assert.ok(watched.streams[0] === predicted);
   assert.equal(predicted.aborted, false);
   assert.deepEqual(relay.stored.runs(), []);
   assert.equal(relay.stored.writeIntents(), 0);
