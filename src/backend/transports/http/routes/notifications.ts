@@ -21,8 +21,9 @@ export function registerNotificationRoutes(app: DashboardApp, deps: Pick<Dashboa
   });
   app.get("/api/v1/notifications/:notificationId/target", async c => {
     if (deps.notifications === undefined) throw new SectionUnavailableError("Notification destinations are unavailable");
-    if (deps.notifications.lane !== undefined) return laneJson(await deps.notifications.lane.target(c.req.param("notificationId"), c.get("requestActorId")));
+    const id = c.req.param("notificationId"), actor = c.get("requestActorId");
+    if (deps.notifications.lane !== undefined) return laneJson(await deps.notifications.lane.target(id, actor, c.req.raw.signal));
     c.header("Cache-Control", "no-store");
-    return c.json(NotificationTargetSchema.parse(deps.notifications.target(c.req.param("notificationId"), c.get("requestActorId"))));
+    return c.json(NotificationTargetSchema.parse(deps.notifications.target(id, actor)));
   });
 }

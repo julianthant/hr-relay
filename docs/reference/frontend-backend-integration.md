@@ -232,7 +232,7 @@ for a workflow. Malformed JSON never selects general readiness.
 | Settings | `queries/settings-queries.ts`, `commands/settings-commands.ts` | `settings.ts`: `GET /api/v1/settings/editable`, with `?view=launch` for runtime status and presence only; `POST /api/v1/settings/path-picker`; commands through `/api/v1/commands` |
 | Preflight | `queries/preflight-queries.ts`, `queries/chatgpt-account-queries.ts` | `settings-preflight.ts`: `GET /api/v1/preflight`, `POST /api/v1/preflight/rerun`; explicit diagnostic through the existing `chatgpt-account.ts`: `POST /api/v1/settings/chatgpt-account/test-ocr` |
 | Clear run history | `commands/settings-commands.ts` | `storage.ts`: confirmed `POST /api/v1/storage/run-history/clear`, result-only `POST /api/v1/storage/run-history/result` (never starts an unrecorded command); requires the selected-person `runHistory` service in composition; Clear/result carry the confirmed profile ID and session epoch, admitted before effects and stripped from the internal journal request |
-| Notifications | `queries/notification-queries.ts` | `notifications.ts`: `GET /api/v1/notifications` and `/:notificationId/target` under the notifications path. The target request belongs to the active notice click. |
+| Notifications | `queries/notification-queries.ts` | `notifications.ts` serves `GET /api/v1/notifications` and `/:notificationId/target` under the notifications path. The target request follows the active notice click. Both model reads end when the request disconnects or the read deadline expires. |
 | Analytics | `queries/activity-queries.ts` | `activity.ts`: `GET /api/v1/reports/activity`, `/api/v1/reports/activity/population`, `/api/v1/reports/activity/population.csv`, `POST /api/v1/reports/activity/population/selected` |
 | Explorer | `queries/explorer-queries.ts` | `explorer.ts`: read-only `GET /api/v1/explorer` |
 | Assistant | `queries/assistant-queries.ts` | `assistant.ts` under `/api/v1/assistant`. Reads models, model preference, history, conversations and activity. Posts respond, queued turns, history operations and conversation attachments. |
@@ -746,9 +746,9 @@ decodes only candidates and diagnostics. Stream refreshes decode only the inbox.
 
 Opening a notice owns one destination read through target lookup, day verification, and the
 required run detail. Closing the panel, replacing the click, or navigating elsewhere cancels the
-dashboard's pending requests. A disconnected target lookup can still wait for the server's read
-deadline. While the window is hidden, the click waits before sending a new read or retrying a busy
-day request. A refused lookup leaves the notice unread and you can select it again. Relay marks
+dashboard's pending requests. The server stops a target model read when the request disconnects
+or its deadline expires. While the window is hidden, the click waits before sending a new read or
+retrying a busy day request. A refused lookup leaves the notice unread and you can select it again. Relay marks
 the notice read only after the verified destination opens.
 If a sample notice opens Settings and its discard confirmation is answered while hidden, Relay
 keeps the draft and leaves the notice unread.
