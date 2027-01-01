@@ -361,3 +361,84 @@ it('keeps the reopened Search retry when Settings remounts and cancels its own r
     assert.deepEqual(retry.served, [request]);
     assert.equal(sent.filter(entry => entry.path === CATALOG).length, 2);
   }));
+
+it.each([
+  { first: 'Settings', leavesFirst: 'Settings' },
+  { first: 'Settings', leavesFirst: 'Search' },
+  { first: 'Search', leavesFirst: 'Settings' },
+  { first: 'Search', leavesFirst: 'Search' },
+])('cancels when the last catalog consumer leaves after $first opens first and $leavesFirst closes first', ({ first, leavesFirst }) =>
+  withSpreadsheetView(async ({ host, sent, mount, show, hold }) => {
+    await show('visible');
+    const held = hold(CATALOG);
+    await mount(first === 'Settings', first === 'Search');
+    await mount(true, true);
+    const requests = sent.filter(entry => entry.path === CATALOG);
+    assert.equal(requests.length, 1);
+    await mount(leavesFirst !== 'Settings', leavesFirst !== 'Search');
+    assert.equal(requests[0]?.signal?.aborted, false);
+    await mount(false);
+    assert.equal(requests[0]?.signal?.aborted, true);
+    held.detach();
+    await held.release();
+    await vi.waitFor(() => assertDelivered(held.served, requests));
+
+    const fresh = hold(CATALOG);
+    await mount(false, true);
+    assert.equal(sent.filter(entry => entry.path === CATALOG).length, 2);
+    assert.equal(palette(host), '');
+    fresh.detach();
+    await fresh.release();
+    await vi.waitFor(() => assert.match(palette(host), /First fixture\.xlsx/u));
+  }));
+
+it('waits for visible Search demand and cancels a catalog when both open screens hide', () =>
+  withSpreadsheetView(async ({ host, sent, mount, show, hold }) => {
+    const held = hold(CATALOG);
+    await mount(false, true);
+    assert.equal(sent.length, 0);
+    await mount(true, true);
+    assert.equal(sent.length, 0);
+    await show('visible');
+    assert.deepEqual(sent.map(request => request.path).sort(), catalogReads);
+    const request = sent.find(entry => entry.path === CATALOG);
+    await show('hidden');
+    assert.equal(request?.signal?.aborted, true);
+    held.detach();
+    await held.release();
+    assert.equal(palette(host), '');
+    await mount(false);
+    await show('visible');
+    assert.equal(sent.length, 4);
+    await mount(false, true);
+    await vi.waitFor(() => assert.match(palette(host), /First fixture\.xlsx/u));
+    assert.deepEqual(sent.slice(4).map(entry => entry.path), [CATALOG]);
+  }));
+
+it('forces a new catalog on explicit Retry and keeps that read alive when both views leave', () =>
+  withSpreadsheetView(async ({ host, sent, mount, show, hold }) => {
+    await show('visible');
+    const compatibility = hold(`${BASE}/compatibility`, true);
+    await mount(true, true);
+    compatibility.detach();
+    await compatibility.release();
+    await vi.waitFor(() => {
+      assert.match(palette(host), /First fixture\.xlsx/u);
+      assert.ok(button(host, 'Retry'));
+    });
+    const fresh = hold(CATALOG);
+    await click(button(host, 'Retry'));
+    const catalogs = sent.filter(entry => entry.path === CATALOG);
+    assert.equal(catalogs.length, 2);
+    await show('hidden');
+    await mount(false);
+    assert.equal(catalogs[1]?.signal?.aborted, false);
+    fresh.detach();
+    await fresh.release();
+    await vi.waitFor(() => assertDelivered(fresh.served, catalogs.slice(1)));
+    await show('visible');
+    await mount(true, true);
+    await vi.waitFor(() => assert.ok(row(host, 'First fixture.xlsx')));
+    assert.equal(sent.filter(entry => entry.path === CATALOG).length, 2);
+    assert.equal(button(host, 'Retry') === undefined, true);
+  }));
