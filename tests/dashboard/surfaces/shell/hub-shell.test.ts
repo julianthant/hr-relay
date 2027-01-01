@@ -105,12 +105,14 @@ it("opens the assistant with the saved shortcut and stops opening it after remov
     const panel = host.querySelector<HTMLElement>("#hub-shell-assistant");
     assert.ok(panel);
     assert.equal(panel.hidden, false);
-    assert.equal(resizeListeners().length, 1);
+    const whileOpening = resizeListeners();
+    assert.equal(whileOpening.length, 1);
     window.dispatchEvent(new Event("resize"));
     assert.deepEqual([panel.style.left, panel.style.top, panel.style.right, panel.style.bottom], ["", "", "", ""]);
     await press("j");
     assert.equal(panel.hidden, true);
-    assert.deepEqual(removed.mock.calls.filter(([type]) => type === "resize").map(([, listener]) => listener), resizeListeners());
+    assert.deepEqual(removed.mock.calls.filter(([type]) => type === "resize").map(([, listener]) => listener), whileOpening);
+    assert.equal(document.documentElement.style.getPropertyValue("--logs-top"), "");
     await act(async () => assert.equal(await preferences.change({ "preferences.shortcuts.bindings.assistant": { set: ["Meta+o"] } }), true));
     await press("j");
     assert.equal(expanded(), "false");
