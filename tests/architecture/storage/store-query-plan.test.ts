@@ -54,12 +54,9 @@ describe("store query plans", () => {
   });
   it("traces both indexed targets of the save decision lookup", () => {
     expect(QUERY_INDEXES).toMatchObject({ commands_target_write_attempt_idx: { serves: "commands.listSaveDecisions" } });
-    const lookup = audit.planned.find(statement => statement.sources.includes("traced: commands.listSaveDecisions")
-      && statement.sql.includes("$.target.writeAttemptId"));
+    const lookup = audit.planned.find(({ sources, sql }) => sources.includes("traced: commands.listSaveDecisions") && sql.includes("$.target.writeAttemptId"));
     assert.ok(lookup);
-    for (const key of ["run", "write_attempt"]) {
-      expect(lookup.plan).toContain(`SEARCH commands USING INDEX commands_target_${key}_idx (family=? AND <expr>=?)`);
-    }
+    for (const key of ["run", "write_attempt"]) expect(lookup.plan).toContain(`SEARCH commands USING INDEX commands_target_${key}_idx (family=? AND <expr>=?)`);
   });
   it("plans the command repository's target-run lookup with its full record projection", () => {
     const reads = audit.planned.filter(statement => statement.sources.includes("traced: commands.listRunBumpCommands"));
@@ -68,7 +65,6 @@ describe("store query plans", () => {
       + "AND json_extract(request_json,'$.target.runId')=? AND (? IS NULL OR json_extract(request_json,'$.target.expectedVersion')=?) ORDER BY id");
     expect(reads[0]?.plan.join("\n")).toMatch(/SEARCH commands USING INDEX commands_target_run_idx \(family=\? AND <expr>=\?\)/u);
   });
-
   it("uses the status index for one bound unresolved contact lookup", async () => {
     const fixture = await trustWorld();
     try {
@@ -82,9 +78,7 @@ describe("store query plans", () => {
       using raw = new DatabaseSync(fixture.profile.path, { readOnly: true });
       const plan = raw.prepare(`EXPLAIN QUERY PLAN ${read.sql}`).all("ucpath", "ucpath/save-emergency-contact");
       assert.match(plan.map(row => row.detail).join(" "), /SEARCH write_intents USING INDEX write_intents_status_idx/u);
-    } finally {
-      await fixture.dispose();
-    }
+    } finally { await fixture.dispose(); }
   });
   it("replays checkpoints through the table's unique key", () => {
     const replays = audit.planned.filter(statement => /FROM run_checkpoints WHERE workflow ?= ?\? AND item_id ?= ?\?/u.test(statement.sql));
