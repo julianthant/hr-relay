@@ -222,10 +222,11 @@ it('reads the model list again for each account the guarded check settles, inclu
   await act(async () => { snapshot = { ...connected }; for (const listener of listeners) listener(); });
   assert.equal(reads, 2); assert.deepEqual(current.models, [{ slug: 'synthetic-model', displayName: 'Synthetic model' }]);
 });
-function delayedAccount(nowMs: () => number) {
+const CONNECTED_SESSION = { state: 'connected', name: 'Synthetic', email: 'synthetic@example.com', planUsage: 'enabled', expiresAt: '2026-10-12T13:00:00.000Z' };
+function delayedAccount(nowMs: () => number, initial: unknown = { state: 'expired' }) {
   type Status = ReturnType<typeof chatGptStatusFixture>;
   const checks: PromiseWithResolvers<Status>[] = [];
-  let stored = chatGptStatusFixture({ state: 'expired' });
+  let stored = chatGptStatusFixture(initial);
   const refused = async (): Promise<never> => { throw new Error('unexpected account command'); };
   const port = createServedChatGptAccountPort({ chatGptAccount: async () => stored, checkChatGptAccount: () => { const check = Promise.withResolvers<Status>(); checks.push(check); return check.promise; },
     startChatGptSignIn: refused, completeChatGptSignIn: refused, cancelChatGptSignIn: refused, signOutChatGpt: refused, testChatGptOcr: refused }, { nowMs });
@@ -280,7 +281,6 @@ it.each(['CHATGPT_USAGE_UNAVAILABLE', 'CHATGPT_AUTH_UNAVAILABLE'] as const)('hol
   using visibility = vi.spyOn(document, 'visibilityState', 'get').mockReturnValue('visible');
   let now = Date.parse('2026-10-12T12:59:59.000Z'), requests = 0, current!: ReturnType<typeof useAssistantController>;
   const account = delayedAccount(() => now);
-  const connected = { state: 'connected', name: 'Synthetic', email: 'synthetic@example.com', planUsage: 'enabled', expiresAt: '2026-10-12T13:00:00.000Z' };
   const reply = Promise.withResolvers<ScriptedReply>();
   let replySignal: AbortSignal | undefined;
   const client = resultClient({ assistantRespond(_request: unknown, signal?: AbortSignal) {
@@ -299,7 +299,7 @@ it.each(['CHATGPT_USAGE_UNAVAILABLE', 'CHATGPT_AUTH_UNAVAILABLE'] as const)('hol
     await render(true);
     await account.settle();
     assert.equal(account.checks.length, 1);
-    await account.resolve(0, connected);
+    await account.resolve(0, CONNECTED_SESSION);
     await act(async () => { current.accountRetry(); });
     await account.settle();
     const unread = { state: 'unavailable', code: 'CHATGPT_USAGE_UNAVAILABLE', message: ERROR_CATALOG.CHATGPT_USAGE_UNAVAILABLE.text };
@@ -308,7 +308,7 @@ it.each(['CHATGPT_USAGE_UNAVAILABLE', 'CHATGPT_AUTH_UNAVAILABLE'] as const)('hol
       connection: { ...observed.connection, state: 'refused', failureCode: 'CHATGPT_USAGE_UNAVAILABLE' } }));
     assert.equal(current.canCompose, true);
     assert.equal(current.accountAction, 'retry');
-    assert.deepEqual(account.port.getResource(), { state: 'failed', code: 'CHATGPT_USAGE_UNAVAILABLE', account: connected });
+    assert.deepEqual(account.port.getResource(), { state: 'failed', code: 'CHATGPT_USAGE_UNAVAILABLE', account: CONNECTED_SESSION });
     await act(async () => {
       current.onAction({ type: 'edit', value: 'Already sent' });
       current.onAction({ type: 'send' });
@@ -360,7 +360,7 @@ it.each(['CHATGPT_USAGE_UNAVAILABLE', 'CHATGPT_AUTH_UNAVAILABLE'] as const)('hol
     await act(async () => { current.accountRetry(); });
     await account.settle();
     assert.equal(account.checks.length, 4);
-    await account.resolve(3, { ...connected, expiresAt: '2026-10-12T14:00:00.000Z' });
+    await account.resolve(3, { ...CONNECTED_SESSION, expiresAt: '2026-10-12T14:00:00.000Z' });
     assert.equal(current.canCompose, true);
     assert.equal(current.state.draft, 'Held while expired');
     assert.equal(requests, 1);
@@ -372,7 +372,7 @@ it.each(['CHATGPT_USAGE_UNAVAILABLE', 'CHATGPT_AUTH_UNAVAILABLE'] as const)('hol
 it('holds composing through a Retry check and offers Retry again when that check fails', async () => {
   vi.useFakeTimers();
   let current!: ReturnType<typeof useAssistantController>;
-  const account = delayedAccount(() => Date.parse('2026-10-12T12:00:00.000Z'));
+  const account = delayedAccount(() => Date.parse('2026-10-12T12:00:00.000Z'), CONNECTED_SESSION);
   const unread = { state: 'unavailable', code: 'CHATGPT_USAGE_UNAVAILABLE', message: ERROR_CATALOG.CHATGPT_USAGE_UNAVAILABLE.text };
   const client = resultClient({ async assistantRespond(): Promise<ScriptedReply> { return { state: 'answered', text: 'Unused' }; } });
   function Harness() {
@@ -397,9 +397,10 @@ it('holds composing through a Retry check and offers Retry again when that check
     await account.resolveStatus(2, ChatGptAccountStatusSchema.parse({ ...status, connection: { ...status.connection, failureCode: code } }));
     await retry();
     await account.resolve(3, unread);
+    assert.deepEqual(account.port.getResource(), { state: 'failed', code: 'CHATGPT_USAGE_UNAVAILABLE', account: CONNECTED_SESSION });
     assert.equal(current.canCompose, false);
     await retry();
-    await account.resolve(4, { state: 'connected', name: 'Synthetic', email: 'synthetic@example.com', planUsage: 'enabled', expiresAt: '2026-10-12T14:00:00.000Z' });
+    await account.resolve(4, { ...CONNECTED_SESSION, expiresAt: '2026-10-12T14:00:00.000Z' });
     assert.equal(current.canCompose, true);
     await retry();
     account.checks[5].reject(new Error('synthetic lost check'));
@@ -555,7 +556,6 @@ it('retires an admitted reply when renewal replaces the served Assistant authori
   using visibility = vi.spyOn(document, 'visibilityState', 'get').mockReturnValue('visible');
   let now = Date.parse('2026-10-12T12:59:59.000Z'), requests = 0, current!: ReturnType<typeof useAssistantController>;
   const account = delayedAccount(() => now);
-  const connected = { state: 'connected', name: 'Synthetic', email: 'synthetic@example.com', planUsage: 'enabled', expiresAt: '2026-10-12T13:00:00.000Z' };
   const reply = Promise.withResolvers<ScriptedReply>();
   let replySignal: AbortSignal | undefined;
   const client = resultClient({ assistantRespond(_request: unknown, signal?: AbortSignal) {
@@ -572,7 +572,7 @@ it('retires an admitted reply when renewal replaces the served Assistant authori
     await act(async () => root?.render(
       createElement(ChatGptAccountContext.Provider, { value: account.port, children: createElement(Harness) })));
     await account.settle();
-    await account.resolve(0, connected);
+    await account.resolve(0, CONNECTED_SESSION);
     await act(async () => {
       current.onAction({ type: 'edit', value: 'Accepted under the held grant' });
       current.onAction({ type: 'send' });
@@ -586,7 +586,7 @@ it('retires an admitted reply when renewal replaces the served Assistant authori
     assert.equal(replySignal.aborted, false);
     assert.equal(current.canCompose, false);
 
-    await account.resolve(1, { ...connected, expiresAt: '2026-10-12T14:00:00.000Z' });
+    await account.resolve(1, { ...CONNECTED_SESSION, expiresAt: '2026-10-12T14:00:00.000Z' });
     assert.equal(current.canCompose, true);
     assert.equal(replySignal.aborted, true);
     await act(async () => { reply.resolve({ state: 'answered', text: 'Late old-grant reply' }); });
